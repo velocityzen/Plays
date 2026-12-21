@@ -117,9 +117,9 @@ impl VideoLayers {
     /// `with_transaction` says; take away those it doesn't paint. Hands back
     /// the keys of those shown, which the window leaves holes for: the
     /// others it draws itself. `viewport` is the window's drawable's size,
-    /// `scale` its scale factor, `headroom` the screen's EDR headroom; the
-    /// layers' frames are drawn as `display` refreshes, none while the
-    /// window doesn't show.
+    /// `scale` its scale factor, `headroom` the screen's EDR headroom and
+    /// `primaries` its primaries; the layers' frames are drawn as `display`
+    /// refreshes, none while the window doesn't show.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn place(
         &mut self,
@@ -129,6 +129,7 @@ impl VideoLayers {
         viewport: Size<DevicePixels>,
         scale: f32,
         headroom: f32,
+        primaries: hdr::Primaries,
         with_transaction: bool,
         device: &metal::Device,
         display: Option<CGDirectDisplayID>,
@@ -148,7 +149,7 @@ impl VideoLayers {
         let renderer = state
             .renderer
             .get_or_insert_with(|| MetalRenderer::for_videos(device.clone()));
-        renderer.set_edr_headroom(headroom);
+        renderer.set_screen(headroom, primaries);
         let view = *self
             .view
             .get_or_insert_with(|| unsafe { new_view(content_view, blurred_view) });

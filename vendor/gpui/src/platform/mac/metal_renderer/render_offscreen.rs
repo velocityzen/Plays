@@ -156,9 +156,9 @@ pub fn render_offscreen(
 }
 
 /// Draws surfaces as windows draw video, with the renderer windows
-/// use but off screen, on a screen of a given EDR headroom, at a scale of
-/// 1, frame after frame, and reads back the pixels each made as
-/// `render_offscreen` does.
+/// use but off screen, on a screen of a given EDR headroom, BT.709's
+/// primaries unless it's given others, at a scale of 1, frame after frame,
+/// and reads back the pixels each made as `render_offscreen` does.
 pub struct OffscreenSurfaces {
     renderer: MetalRenderer,
     size: Size<DevicePixels>,
@@ -171,6 +171,12 @@ impl OffscreenSurfaces {
         let mut renderer = MetalRenderer::new(Arc::new(Mutex::new(InstanceBufferPool::default())));
         renderer.edr_headroom = edr_headroom;
         Self { renderer, size }
+    }
+
+    /// For a screen of `primaries`.
+    pub fn on_screen_of(mut self, primaries: hdr::Primaries) -> Self {
+        self.renderer.screen_primaries = primaries;
+        self
     }
 
     /// `surfaces` (each its bounds, pixel buffer and how it's drawn) drawn,

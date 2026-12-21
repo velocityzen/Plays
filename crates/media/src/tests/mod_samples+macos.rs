@@ -407,7 +407,7 @@ fn dovi_surface_to_sdr(surface: &crate::picture::Frame) -> SurfaceRgb {
     let shot = look
         .shot_curve
         .expect("its shot's curve, from its RPU")
-        .fitted(GRADED_WHITE_NITS);
+        .fitted(GRADED_WHITE_NITS, ::hdr::Primaries::Bt709);
 
     let (width, height) = (buffer.get_width(), buffer.get_height());
     assert_eq!(buffer.lock_base_address(kCVPixelBufferLock_ReadOnly), 0);

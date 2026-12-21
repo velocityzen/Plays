@@ -191,6 +191,9 @@ pub(crate) struct MetalRenderer {
     seen: Option<(Size<DevicePixels>, metal::Texture)>,
     /// How bright the screen can go now, relative to SDR white; read each frame.
     edr_headroom: f32,
+    /// Plays: the screen's primaries, which pick a Dolby Vision shot's
+    /// trims; read each frame.
+    screen_primaries: hdr::Primaries,
     /// Frames since one had an HDR surface, while EDR is on.
     frames_without_hdr: Option<u32>,
     unit_vertices: metal::Buffer,
@@ -415,6 +418,7 @@ impl MetalRenderer {
             layered_videos: Vec::new(),
             seen: None,
             edr_headroom: 1.0,
+            screen_primaries: hdr::Primaries::Bt709,
             frames_without_hdr: None,
             unit_vertices,
             instance_buffer_pool,
@@ -509,7 +513,7 @@ impl MetalRenderer {
     /// Draw `scene`, or leave it out, handing back false, as the screen
     /// hasn't let a drawable go for it (Plays).
     pub fn draw(&mut self, scene: &Scene) -> bool {
-        self.edr_headroom = self.read_edr_headroom();
+        self.read_screen();
         let has_hdr = scene.surfaces.iter().any(|s| is_hdr(&s.image_buffer));
         self.update_edr(has_hdr);
         let layer = self.window_layer().clone();
@@ -1532,8 +1536,12 @@ impl MetalRenderer {
                 } else {
                     &self.hdr_surfaces_pipeline_state
                 });
-                let mut params =
-                    HdrSurfaceParams::new(&surface.image_buffer, &surface.look, self.edr_headroom);
+                let mut params = HdrSurfaceParams::new(
+                    &surface.image_buffer,
+                    &surface.look,
+                    self.edr_headroom,
+                    self.screen_primaries,
+                );
                 let detail = self.tone_detail_of(&surface.image_buffer, &mut params);
                 command_encoder
                     .set_fragment_texture(SurfaceInputIndex::DetailTexture as u64, Some(&detail));

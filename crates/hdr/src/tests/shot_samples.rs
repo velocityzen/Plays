@@ -92,7 +92,12 @@ fn dolby_vision_samples_give_their_first_shots_curve() {
                     [12, 1911, 2945],
                     [2255, 2048, 2048],
                     3079,
-                    &[trim(2547, NONE)],
+                    // Its level 10's display: P3, a black of 0.
+                    &[Trim {
+                        black: 0,
+                        primaries: Some(Primaries::DisplayP3),
+                        ..trim(2547, NONE)
+                    }],
                 )
                 .for_version(CmVersion::V4_0),
             ),

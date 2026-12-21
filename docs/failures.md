@@ -56,6 +56,10 @@ out:
 - Level 4, its anchor PQ and anchor power.
 - Level 11, the content type, the white point and the reference mode.
 
+Dolby has not published the black and the primaries of the displays that
+level 8 names by a preset number. Plays takes their black as 0.005 nits and
+does not pick their trims by primaries.
+
 ## Prompts
 
 - The firewall can ask about Plays while it casts. While the stream server
