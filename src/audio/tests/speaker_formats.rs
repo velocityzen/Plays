@@ -6,7 +6,7 @@ use super::*;
 
 const ID: &str = "02:00:00:00:00:02";
 
-/// The best there is: PCM, 24-bit stereo at 48 kHz, buffered.
+/// The best there is: ALAC, 24-bit stereo at 48 kHz, buffered.
 fn best() -> Sound {
     Sound::buffered(Format::ALL[0])
 }
