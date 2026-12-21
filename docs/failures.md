@@ -49,8 +49,12 @@ Plays does not do yet but that are possible, see
 
 ## Dolby Vision
 
-- The tone mapping leaves out the clip trim of level 8. Dolby has not
-  published how a player applies it.
+Dolby has not published how a player applies these, so Plays leaves them
+out:
+
+- The clip trim of level 8.
+- Level 4, its anchor PQ and anchor power.
+- Level 11, the content type, the white point and the reference mode.
 
 ## Prompts
 
