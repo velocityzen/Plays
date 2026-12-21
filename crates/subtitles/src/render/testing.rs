@@ -142,7 +142,7 @@ pub(crate) fn installed(family: &str) -> bool {
     });
     cx.quit();
     if !here {
-        skipped::skip(skipped::Need::Fonts, &format!("no {family} font here"));
+        test_skipped::skip(test_skipped::Need::Fonts, &format!("no {family} font here"));
     }
     here
 }

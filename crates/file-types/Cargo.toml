@@ -33,4 +33,4 @@ resvg = { version = "0.51", default-features = false, optional = true, features 
 # Reads back the document types written for macOS.
 plist = { workspace = true }
 # Tests of macOS's fonts skip where there are none.
-skipped = { workspace = true }
+test-skipped = { workspace = true }

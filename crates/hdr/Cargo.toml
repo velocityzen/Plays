@@ -41,7 +41,7 @@ hegeltest = { workspace = true }
 serde_json = { workspace = true }
 # Tests that can't run here said, listed and, where required, failed: the
 # samples in `ignore/` they read where they've been put, and a GPU.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # The WGSL prelude read and checked, and written as Metal's to run it.
 naga = { version = "25.0", features = ["wgsl-in", "msl-out"] }
 

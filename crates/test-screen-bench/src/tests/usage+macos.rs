@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use skipped::Need;
+use test_skipped::Need;
 
 use super::*;
 
@@ -51,7 +51,7 @@ fn a_process_running_is_accounted_for_and_its_cpu_time_grows() {
     assert!(after.performance_seconds <= after.cpu_seconds + 1e-6);
     assert!(after.wakeups >= before.wakeups);
     if after.energy_joules == 0.0 {
-        skipped::skip(Need::Energy, "no energy counted for a busy process");
+        test_skipped::skip(Need::Energy, "no energy counted for a busy process");
         return;
     }
     assert!(
@@ -75,7 +75,7 @@ fn a_process_gone_counts_for_nothing() {
 
 #[test]
 fn decoders_are_the_processes_named_so() {
-    assert!(name_of(this()).is_some_and(|name| name.starts_with("screen_bench")));
+    assert!(name_of(this()).is_some_and(|name| name.starts_with("test_screen_bench")));
     let decoders = decoders();
     assert!(!decoders.contains(&this()));
     for decoder in decoders {

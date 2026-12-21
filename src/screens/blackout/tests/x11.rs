@@ -2,7 +2,7 @@ use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
 
 use gpui::{Bounds, Pixels, size};
-use skipped::Need;
+use test_skipped::Need;
 use x11rb::CURRENT_TIME;
 use x11rb::NONE;
 use x11rb::protocol::xproto::{BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ImageFormat, MapState};
@@ -33,7 +33,7 @@ impl Server {
         let mut xvfb = match started {
             Ok(xvfb) => xvfb,
             Err(err) => {
-                skipped::skip(Need::X11, &format!("Xvfb can't start: {err}"));
+                test_skipped::skip(Need::X11, &format!("Xvfb can't start: {err}"));
                 return None;
             }
         };

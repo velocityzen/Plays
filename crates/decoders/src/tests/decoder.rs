@@ -20,7 +20,10 @@ fn on_the_gpu_it_gives_each_frame_in_memory_as_software_does() {
     let (parameters, time_base, packets) = packets(&clip());
     let mut decoder = decoder(pool(Policy::NONE), &parameters, time_base);
     if decoder.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     let frames = decoded(&mut decoder, &packets, true);
@@ -61,7 +64,10 @@ fn its_decoder_goes_back_to_the_pool_and_on_from_a_keyframe_that_starts_afresh()
     let (parameters, time_base, packets) = packets(&clip());
     let mut first = decoder(pool, &parameters, time_base);
     if first.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     let frames = decoded(&mut first, &packets, false).len();
@@ -91,7 +97,10 @@ fn one_the_pool_kept_is_opened_anew_where_decoding_starts_at_a_keyframe_that_doe
     let pooled = pool(Policy::POOLED);
     let mut first = decoder(pooled, &parameters, time_base);
     if first.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     decoded(&mut first, &packets, true);
@@ -125,7 +134,10 @@ fn on_the_gpu_from_an_open_gops_keyframe_it_decodes_the_frames_software_does_and
         .unwrap();
     let mut on_gpu = decoder(pool(Policy::NONE), &parameters, time_base);
     if on_gpu.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     let times = |frames: Vec<frame::Video>| frames.iter().map(|f| f.pts()).collect::<Vec<_>>();
@@ -197,7 +209,10 @@ fn opened_again_or_in_software_it_decodes_on_the_threads_its_setup_gives() {
     assert_eq!((software.hardware(), count(&software)), (None, 3));
     let mut decoder = Decoder::open(pool(Policy::NONE), &parameters, true, setup).unwrap();
     if decoder.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     assert_eq!(count(&decoder), 1);
@@ -215,7 +230,7 @@ fn one_that_only_decodes_on_the_gpu_is_given_up_at_its_first_error_for_software(
     let (parameters, time_base, packets) = packets(&av1_clip());
     let mut decoder = decoder(pool, &parameters, time_base);
     if !decoder.hardware().is_some_and(|hardware| hardware.only) {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes AV1 on a GPU");
+        test_skipped::skip(test_skipped::Need::Gpu, "nothing here decodes AV1 on a GPU");
         return;
     }
     let second = packets.iter().skip(1).position(Packet::is_key).unwrap() + 1;
@@ -240,7 +255,10 @@ fn on_the_gpu_one_that_keeps_failing_goes_on_in_software_from_the_next_keyframe(
     let (parameters, time_base, packets) = packets(&open_gop_clip());
     let mut decoder = decoder(pool(Policy::NONE), &parameters, time_base);
     if decoder.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     let second = packets.iter().skip(1).position(Packet::is_key).unwrap() + 1;
@@ -300,7 +318,10 @@ fn where_the_gpu_declines_a_stream_it_says_its_in_software_and_goes_on_there_on_
     };
     let mut decoder = Decoder::open(pool(Policy::POOLED), &parameters, true, setup).unwrap();
     if decoder.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     let mut frame = frame::Video::empty();
@@ -322,8 +343,8 @@ fn where_the_gpu_declines_a_stream_it_says_its_in_software_and_goes_on_there_on_
     times.sort_unstable();
     assert_eq!(shown, times, "every frame, in turn: the one held too");
     if on_gpu.iter().all(|&gpu| gpu) {
-        skipped::skip(
-            skipped::Need::Fallback,
+        test_skipped::skip(
+            test_skipped::Need::Fallback,
             "this GPU decodes H.264 8192 pixels wide, declining none of it",
         );
         return;
@@ -351,7 +372,10 @@ fn opened_again_mid_gop_it_goes_on_from_the_next_keyframe_as_a_fresh_one_on_the_
         };
         let mut decoder = open().unwrap();
         if hardware && decoder.hardware().is_none() {
-            skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+            test_skipped::skip(
+                test_skipped::Need::Gpu,
+                "nothing here decodes H.264 on a GPU",
+            );
             return;
         }
         decoded(&mut decoder, &packets[..10], false);
@@ -375,7 +399,10 @@ fn given_packets_while_its_frames_wait_it_passes_them_over_and_stays_on_the_gpu(
     let (parameters, time_base, packets) = packets(&clip());
     let mut decoder = decoder(pool(Policy::NONE), &parameters, time_base);
     if decoder.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     for packet in &packets {
@@ -393,7 +420,10 @@ fn one_the_pool_kept_of_a_codec_whose_frames_stand_alone_is_not_opened_anew() {
     let pooled = pool(Policy::POOLED);
     let mut first = decoder(pooled, &parameters, time_base);
     if first.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes ProRes on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes ProRes on a GPU",
+        );
         return;
     }
     decoded(&mut first, &packets, true);

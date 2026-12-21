@@ -31,7 +31,10 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
         .join(name);
     let there = path.is_file();
     if !there {
-        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+        test_skipped::skip(
+            test_skipped::Need::Assets,
+            &format!("{name} isn't in ignore"),
+        );
     }
     there.then_some(path)
 }
@@ -101,8 +104,8 @@ pub fn decoded(decoder: &mut Decoder, packets: &[Packet], end: bool) -> Vec<fram
 pub fn refused(decoder: &Decoder) -> bool {
     let refused = decoder.refused();
     if refused {
-        skipped::skip(
-            skipped::Need::Gpu,
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
             "the GPU here refused a stream it decodes at other times",
         );
     }

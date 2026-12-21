@@ -357,7 +357,10 @@ fn one_kept_passes_over_no_frame_whatever_its_last_holder_had_it_pass_over() {
     let open = || Decoder::open(pool, &parameters, true, setup(&parameters, time_base)).unwrap();
     let mut first = open();
     if first.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     first.skip_frame(Discard::NonKey);
@@ -406,7 +409,10 @@ fn a_decoder_kept_for_one_stream_gives_none_of_its_colors_or_side_data_to_anothe
     assert_ne!(Key::new(&plain, 1), Key::new(&turned, 1));
     let mut first = Decoder::open(pool, &plain, true, setup(&plain, time_base)).unwrap();
     if first.hardware().is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     decoded(&mut first, &packets, true);

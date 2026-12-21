@@ -37,4 +37,4 @@ ffmpeg-link = { workspace = true }
 hegeltest = { workspace = true }
 # Tests that can't run here said, listed and, where required, failed: the
 # samples in `ignore/` they read where they've been put, and a GPU.
-skipped = { workspace = true }
+test-skipped = { workspace = true }

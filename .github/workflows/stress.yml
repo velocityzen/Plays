@@ -31,7 +31,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
-      # What a test may not skip for lacking (crates/skipped), as Tests
+      # What a test may not skip for lacking (crates/test-skipped), as Tests
       # has it on this runner.
       PLAYS_REQUIRE: unprivileged,network,x11
     steps:

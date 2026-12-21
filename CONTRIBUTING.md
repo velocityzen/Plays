@@ -246,7 +246,7 @@ cargo test -p stream-server bench_reencoding -- --ignored --nocapture        # r
 
 divan's, in `crates/*/benches/`, and the gpui fork's own, in
 `vendor/gpui/benches/`. `script/screen-bench` plays the clips in
-`ignore/bench/` (`crates/screen-bench/BENCHMARKS.md` says which), and
+`ignore/bench/` (`crates/test-screen-bench/BENCHMARKS.md` says which), and
 needs Accessibility and Screen Recording for the app it runs from. Each one's `BENCHMARKS.md` keeps the numbers: run them before and after a change that moves them, and write the
 new ones down.
 The ignored tests are in a `bench/` folder beside the code they need,

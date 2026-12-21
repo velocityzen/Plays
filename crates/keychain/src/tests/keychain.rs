@@ -25,8 +25,8 @@ fn a_secret_is_kept_read_back_replaced_and_deleted() {
     let keychain = Keychain::new(TESTS);
     let account = account("kept");
     if let Err(err) = keychain.set(&account, "Plays' tests", "first") {
-        skipped::skip(
-            skipped::Need::Keychain,
+        test_skipped::skip(
+            test_skipped::Need::Keychain,
             &format!("can't keep a secret: {err}"),
         );
         return;

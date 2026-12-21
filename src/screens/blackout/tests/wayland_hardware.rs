@@ -2,7 +2,7 @@
 //! drives it by.
 
 use gpui::{Bounds, px, size};
-use skipped::{Need, skip};
+use test_skipped::{Need, skip};
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1;
 use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1;
 

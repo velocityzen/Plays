@@ -23,7 +23,10 @@ pub(crate) fn permissions_hold_here() -> bool {
     // A folder made now is this process's user's.
     let hold = fs::metadata(&Scratch::new().0).unwrap().uid() != 0;
     if !hold {
-        skipped::skip(skipped::Need::Unprivileged, "root goes past permissions");
+        test_skipped::skip(
+            test_skipped::Need::Unprivileged,
+            "root goes past permissions",
+        );
     }
     hold
 }

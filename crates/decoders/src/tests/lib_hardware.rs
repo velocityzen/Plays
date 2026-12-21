@@ -10,8 +10,8 @@ use super::*;
 #[test]
 fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
     let Some(frames) = gpu_frames(&crate::testing::clip()) else {
-        skipped::skip(
-            skipped::Need::Gpu,
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
             "no GPU here decoded H.264: there's none, or it refused",
         );
         return;
@@ -47,8 +47,8 @@ fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
 #[test]
 fn a_frame_holds_room_for_a_gpu_frame_of_its_size_and_format_alone() {
     let Some(frames) = gpu_frames(&crate::testing::clip()) else {
-        skipped::skip(
-            skipped::Need::Gpu,
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
             "no GPU here decoded H.264: there's none, or it refused",
         );
         return;

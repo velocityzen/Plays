@@ -233,7 +233,7 @@ impl Capture {
                 &config,
                 None,
             );
-            let queue = DispatchQueue::new("screen-bench.capture", None);
+            let queue = DispatchQueue::new("test-screen-bench.capture", None);
             stream
                 .addStreamOutput_type_sampleHandlerQueue_error(
                     ProtocolObject::from_ref(&*output),

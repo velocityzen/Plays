@@ -12,7 +12,10 @@ fn first_picture(name: &str) -> Option<frame::Video> {
         .join("../../ignore")
         .join(name);
     if !path.is_file() {
-        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+        test_skipped::skip(
+            test_skipped::Need::Assets,
+            &format!("{name} isn't in ignore"),
+        );
         return None;
     }
     let mut input = ffmpeg_safe::input_file(&path).expect("the sample opens");

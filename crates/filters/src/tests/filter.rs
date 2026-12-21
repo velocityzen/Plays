@@ -1,7 +1,7 @@
 use ffmpeg_next::format::Pixel;
 use hegel::TestCase;
 use hegel::generators as gs;
-use skipped::Need;
+use test_skipped::Need;
 
 use super::*;
 use crate::tests::reference::{self, FORMATS, Values, frame_deblocked, frame_fields, made, values};
@@ -14,7 +14,7 @@ pub(super) fn gpu_here() -> bool {
     match Gpu::new() {
         Ok(_) => true,
         Err(err) => {
-            skipped::skip(Need::Gpu, &err);
+            test_skipped::skip(Need::Gpu, &err);
             false
         }
     }

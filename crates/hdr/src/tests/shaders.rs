@@ -730,7 +730,7 @@ mod gpu {
     use ::metal::{
         CompileOptions, ComputePipelineState, Device, MTLResourceOptions, MTLSize, NSUInteger,
     };
-    use skipped::Need;
+    use test_skipped::Need;
 
     use super::*;
 
@@ -738,7 +738,7 @@ mod gpu {
     pub(super) fn device() -> Option<Device> {
         let device = Device::system_default();
         if device.is_none() {
-            skipped::skip(Need::Gpu, "no Metal device");
+            test_skipped::skip(Need::Gpu, "no Metal device");
         }
         device
     }

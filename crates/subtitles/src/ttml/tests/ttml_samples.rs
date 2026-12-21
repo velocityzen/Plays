@@ -14,8 +14,8 @@ fn suites() -> Vec<std::path::PathBuf> {
         .filter(|folder| folder.is_dir())
         .collect();
     if folders.is_empty() {
-        skipped::skip(
-            skipped::Need::Assets,
+        test_skipped::skip(
+            test_skipped::Need::Assets,
             "no test suites of TTML in ignore/subtitles",
         );
     }

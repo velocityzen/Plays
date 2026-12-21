@@ -1,5 +1,5 @@
 [package]
-name = "screen-bench"
+name = "test-screen-bench"
 version = "0.1.0"
 edition = "2024"
 description = "A video player timed by what its window shows: real input posted, the window captured, each picture matched to the clip's frame it is (macOS)"
@@ -100,4 +100,4 @@ ffmpeg-link = { workspace = true }
 [dev-dependencies]
 # The clips in `ignore/bench/` the reference is decoded from, where they've
 # been put.
-skipped = { workspace = true }
+test-skipped = { workspace = true }

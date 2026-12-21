@@ -1,4 +1,4 @@
-//! `screen-bench`: a player timed by what its window shows. See the
+//! `test-screen-bench`: a player timed by what its window shows. See the
 //! library for how.
 
 #[cfg(target_os = "macos")]
@@ -8,7 +8,7 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(not(target_os = "macos"))]
 fn main() -> std::process::ExitCode {
-    eprintln!("screen-bench runs players on macOS only");
+    eprintln!("test-screen-bench runs players on macOS only");
     std::process::ExitCode::FAILURE
 }
 
@@ -20,13 +20,13 @@ mod macos {
     use std::process::ExitCode;
 
     use clap::Parser;
-    use screen_bench::input::wait;
-    use screen_bench::matching::Matcher;
-    use screen_bench::metrics;
-    use screen_bench::plan::{self, Scenario, Speed};
-    use screen_bench::reference;
-    use screen_bench::report::{self, Measured, Record};
-    use screen_bench::run::{self, Bar, Keys, Outcome, Setup};
+    use test_screen_bench::input::wait;
+    use test_screen_bench::matching::Matcher;
+    use test_screen_bench::metrics;
+    use test_screen_bench::plan::{self, Scenario, Speed};
+    use test_screen_bench::reference;
+    use test_screen_bench::report::{self, Measured, Record};
+    use test_screen_bench::run::{self, Bar, Keys, Outcome, Setup};
 
     /// How many times a run is tried when it has to be done again.
     const TRIES: usize = 3;
@@ -124,7 +124,7 @@ mod macos {
                 ExitCode::SUCCESS
             }
             Err(err) => {
-                eprintln!("screen-bench: {err}");
+                eprintln!("test-screen-bench: {err}");
                 ExitCode::FAILURE
             }
         }
@@ -134,8 +134,8 @@ mod macos {
         let (Some(player), Some(bar), Some(label)) = (&args.player, args.bar, &args.label) else {
             return Err("--player, --bar and --label are needed to run".to_owned());
         };
-        screen_bench::player::permitted()?;
-        screen_bench::player::unlocked()?;
+        test_screen_bench::player::permitted()?;
+        test_screen_bench::player::unlocked()?;
         fs::create_dir_all(&args.frames)
             .map_err(|err| format!("{}: {err}", args.frames.display()))?;
         let setup = Setup {
@@ -278,7 +278,7 @@ mod macos {
         let mut why = String::new();
         for _ in 0..TRIES {
             // Locked meanwhile, none of it runs.
-            screen_bench::player::unlocked()?;
+            test_screen_bench::player::unlocked()?;
             eprintln!("{}: {}…", path.display(), scenario.name());
             match run::once(setup, path, clip, matcher, scenario)? {
                 Outcome::Measured(ran) => return Ok(ran),

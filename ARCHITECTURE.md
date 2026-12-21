@@ -179,12 +179,12 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `updater` | Updating the app, and making a release's update files |
 | `keychain` | Secrets kept in macOS's keychain or the Secret Service |
 | `completions` | Shell completion scripts |
-| `skipped` | Tests skipped for what a machine lacks |
+| `test-skipped` | Tests skipped for what a machine lacks |
 | `test-timers` | The timers left in test files, counted so that none is added |
 | `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work, test folders |
 | `media` | The playback engine: decoding, the audio mixer and its outputs, clocks, framing and speeds; `decoder/`: its threads; and media made for tests |
 | `ui` | Generic components, the theme, the fonts installed, the text field, Markdown, the window's frame, the debug gallery, and helpers that drive windows in tests |
-| `screen-bench` | A player timed by what its window shows, macOS |
+| `test-screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:
 
@@ -237,6 +237,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   and the events `.on` and `.off`. Events are named as commands are
   (`block.playback.ended`).
 - Commands, events and their help name only windows and blocks.
+- A crate made for testing starts with `test-` (`test-hooks`,
+  `test-skipped`, `test-timers`, `test-screen-bench`).
 - No crate knows Plays. The protocol crates use neither gpui nor FFmpeg;
   `subtitles` uses gpui only with its `gpui` feature. `stream-server`
   draws text into video through `subtitles::typeset`, and the app gives

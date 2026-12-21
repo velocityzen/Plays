@@ -385,14 +385,17 @@ fn network_address() -> Option<IpAddr> {
         .find(|interface| !interface.is_loopback() && interface.ip().is_ipv4())
         .map(|interface| interface.ip())
     else {
-        skipped::skip(skipped::Need::Network, "no address but this computer's own");
+        test_skipped::skip(
+            test_skipped::Need::Network,
+            "no address but this computer's own",
+        );
         return None;
     };
     // Where this computer doesn't let the tests on the local network, as
     // macOS may not, there's no listening there.
     if let Err(err) = TcpListener::bind((address, 0)) {
-        skipped::skip(
-            skipped::Need::Network,
+        test_skipped::skip(
+            test_skipped::Need::Network,
             &format!("can't listen at {address}: {err}"),
         );
         return None;

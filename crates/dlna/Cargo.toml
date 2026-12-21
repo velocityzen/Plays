@@ -28,4 +28,4 @@ socket2 = { workspace = true, features = ["all"] }
 hegeltest = { workspace = true }
 # A clock the tests step, and waiting on what changes.
 network = { workspace = true, features = ["testing"] }
-skipped = { workspace = true }
+test-skipped = { workspace = true }
