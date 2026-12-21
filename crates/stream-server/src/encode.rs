@@ -142,6 +142,11 @@ impl Colors {
         space: Some(ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL),
     };
 
+    /// Whether these are PQ's, as HDR10 is.
+    pub fn is_pq(&self) -> bool {
+        self.transfer == Some(ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084)
+    }
+
     /// Whether these are HDR's, PQ or HLG.
     pub fn is_hdr(&self) -> bool {
         use ffi::AVColorTransferCharacteristic::{AVCOL_TRC_ARIB_STD_B67, AVCOL_TRC_SMPTE2084};
@@ -171,6 +176,51 @@ pub(crate) struct VideoSettings<'a> {
     pub reshapes: bool,
     /// Parameter sets in the stream's header, as MP4 needs.
     pub global_header: bool,
+}
+
+/// HDR10's static values a frame is encoded with, for the encoders that
+/// write them: a mastering display, and MaxCLL and MaxFALL, each where
+/// known.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub(crate) struct Hdr10 {
+    pub display: Option<ffmpeg_safe::sys::MasteringDisplay>,
+    pub light: Option<ffmpeg_safe::sys::ContentLightLevel>,
+}
+
+impl Hdr10 {
+    /// `decoded`'s own, as FFmpeg's decoders give each frame its stream's
+    /// and its coded video sequence's; Dolby Vision's IPT that's
+    /// `reshaped` into HDR10 has its RPU's instead (`hdr10_values`).
+    pub fn of(decoded: &frame::Video, reshaped: bool) -> Self {
+        if reshaped {
+            return ffmpeg_safe::rpu(decoded).map_or_else(Self::default, |rpu| {
+                let (display, light) = ::hdr::hdr10_values(&rpu);
+                Self {
+                    display: Some(display),
+                    light,
+                }
+            });
+        }
+        Self {
+            display: ffmpeg_safe::frame(decoded).copied(),
+            light: ffmpeg_safe::frame(decoded).copied(),
+        }
+    }
+
+    /// Put on `frame`, in place of any of their kinds it had, and none of
+    /// a kind that's unknown. False without memory.
+    pub fn put(self, frame: &mut frame::Video) -> bool {
+        fn set<T: ffmpeg_safe::Framed + Copy>(frame: &mut frame::Video, value: Option<T>) -> bool {
+            match value {
+                Some(value) => ffmpeg_safe::put_frame(frame, value),
+                None => {
+                    ffmpeg_safe::remove_frame::<T>(frame);
+                    true
+                }
+            }
+        }
+        set(frame, self.display) && set(frame, self.light)
+    }
 }
 
 /// `spare` to make a frame of `format` at `width` × `height` in, where it's
@@ -237,6 +287,8 @@ pub(crate) struct VideoEncoder {
     scaler: Option<Scaler>,
     /// Whether it's tagged with the source's colors, not BT.709.
     keeps_colors: bool,
+    /// Whether those are PQ's, so that its frames carry HDR10's values.
+    pq: bool,
     /// Whether Dolby Vision's IPT is reshaped.
     reshapes: bool,
     /// HDR frames' conversion, made for the first of them.
@@ -340,6 +392,7 @@ impl VideoEncoder {
             height: settings.height,
             scaler: None,
             keeps_colors: settings.colors.is_some(),
+            pq: settings.colors.is_some_and(|colors| colors.is_pq()),
             reshapes: settings.reshapes,
             converter: None,
             tone: ToneMapping::default(),
@@ -431,24 +484,24 @@ impl VideoEncoder {
 
     /// `decoded` at the encoder's size and in its format, made on the CPU,
     /// with `adjustments` done and, where it's `fitted`, there, black
-    /// around it; a frame on the GPU copied into memory first. Dolby
-    /// Vision's IPT reshaped into HDR10 has HDR10's static values, as its
-    /// RPU says (`hdr10_values`), for the encoders that write them.
+    /// around it; a frame on the GPU copied into memory first. Encoded in
+    /// PQ, it has HDR10's static values (`Hdr10::of`), for the encoders
+    /// that write them: `decoded`'s own, or, for Dolby Vision's IPT
+    /// reshaped into HDR10, its RPU's.
     pub fn on_cpu(
         &mut self,
         mut decoded: frame::Video,
         adjustments: Option<&Adjustments>,
         fitted: Option<[u32; 4]>,
     ) -> Result<frame::Video, Error> {
+        // Read before it's copied into memory, which leaves them.
+        let hdr10 = self.pq.then(|| Hdr10::of(&decoded, self.reshapes));
         if decoders::is_hardware_frame(&decoded) {
             let mut memory = frame::Video::empty();
             decoders::download(&decoded, &mut memory)
                 .map_err(|err| Error::Encode(format!("{err:#}")))?;
             decoded = memory;
         }
-        let hdr10 = (self.reshapes && self.keeps_colors)
-            .then(|| ffmpeg_safe::rpu(&decoded).map(|rpu| ::hdr::hdr10_values(&rpu)))
-            .flatten();
         let size = self.size();
         let [left, top, width, height] = fitted.unwrap_or([0, 0, size.0, size.1]);
         let frame = match adjustments {
@@ -465,12 +518,8 @@ impl VideoEncoder {
             Some(_) => adjust::pad(&frame, size, (left, top)),
             None => frame,
         };
-        if let Some((display, light)) = hdr10 {
-            let put = ffmpeg_safe::put_frame(&mut frame, display)
-                && light.is_none_or(|light| ffmpeg_safe::put_frame(&mut frame, light));
-            if !put {
-                return Err(Error::Encode("no memory for HDR10's values".into()));
-            }
+        if hdr10.is_some_and(|hdr10| !hdr10.put(&mut frame)) {
+            return Err(Error::Encode("no memory for HDR10's values".into()));
         }
         Ok(frame)
     }

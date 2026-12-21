@@ -9,7 +9,7 @@ use ffmpeg_next::{Packet, codec, ffi};
 // module.
 use super::{
     DisplayMatrix, DolbyVision, add_dovi_metadata, add_hdr_plus, add_packet_side_data, coded,
-    frame, has_coded, packet_side_data, put_encoder, put_frame, rpu, sys,
+    frame, has_coded, packet_side_data, put_encoder, put_frame, remove_frame, rpu, sys,
 };
 
 #[test]
@@ -665,6 +665,24 @@ fn side_data_put_on_a_frame_is_the_only_of_its_kind() {
     // SAFETY: the frame is valid while borrowed.
     let count = unsafe { (*video.as_ptr()).nb_side_data };
     assert_eq!(count, 2);
+}
+
+#[test]
+fn side_data_removed_from_a_frame_is_that_of_its_kind_only() {
+    let light = sys::ContentLightLevel {
+        max_cll: 1000,
+        max_fall: 400,
+    };
+    let display = mastering_display(4000, (50, 10000));
+    let mut video = frame::Video::new(Pixel::YUV420P, 2, 2);
+    assert!(put_frame(&mut video, light));
+    assert!(put_frame(&mut video, display));
+    remove_frame::<sys::ContentLightLevel>(&mut video);
+    assert_eq!(frame::<sys::ContentLightLevel>(&video), None);
+    assert_eq!(frame::<sys::MasteringDisplay>(&video), Some(&display));
+    // A kind it doesn't have is no matter.
+    remove_frame::<sys::ContentLightLevel>(&mut video);
+    assert_eq!(frame::<sys::MasteringDisplay>(&video), Some(&display));
 }
 
 #[test]

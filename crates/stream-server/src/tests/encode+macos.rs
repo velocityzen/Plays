@@ -154,6 +154,46 @@ fn reshaped_into_hdr10_a_frame_has_hdr10s_values() {
     assert!(ffmpeg_safe::frame::<ContentLightLevel>(&made).is_none());
 }
 
+/// An HDR10 frame keeps its own HDR10 values on its way to an encoder in
+/// PQ, turned or fitted too. One without has none, and SDR has none.
+#[test]
+fn an_hdr10_frame_keeps_its_own_hdr10_values() {
+    use ::hdr::testing::attach_hdr10;
+    use ffmpeg::color::{Space, TransferCharacteristic};
+
+    use crate::adjust::Adjustments;
+    use crate::hdr::tests::{grey, pq};
+    let bare = grey(
+        TransferCharacteristic::SMPTE2084,
+        Space::BT2020NCL,
+        pq(203.0),
+    );
+    let mut said = bare.clone();
+    attach_hdr10(&mut said, Some(1000), Some((4000, 1, true)));
+    let own = Hdr10::of(&said, false);
+    assert!(own.display.is_some() && own.light.is_some());
+    let turned = Adjustments {
+        turns: 1,
+        ..Adjustments::default()
+    };
+
+    let mut hdr10 = video_encoder(true, Some(Colors::HDR10), false);
+    for (adjustments, fitted) in [
+        (None, None),
+        (Some(&turned), None),
+        (None, Some([8, 0, 16, 16])),
+    ] {
+        let made = hdr10.on_cpu(said.clone(), adjustments, fitted).unwrap();
+        assert_eq!(Hdr10::of(&made, false), own, "{adjustments:?} {fitted:?}");
+    }
+    let made = hdr10.on_cpu(bare, None, None).unwrap();
+    assert_eq!(Hdr10::of(&made, false), Hdr10::default());
+
+    let mut sdr = video_encoder(true, None, false);
+    let made = sdr.on_cpu(said, None, None).unwrap();
+    assert_eq!(Hdr10::of(&made, false), Hdr10::default());
+}
+
 /// Every frame reaches the encoder, in order, while subtitles show and
 /// after: a frame held while they're blended into it is sent with the
 /// next, and the last before the end.

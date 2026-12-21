@@ -285,3 +285,66 @@ fn keeps_the_sources_colors_only_as_the_device_shows_them() {
         assert!(reshaped(false, Some(Hdr::Hdr10)).is_none());
     }
 }
+
+/// A frame on its way to the encoder carries its source's HDR10 values,
+/// each where known: an HDR10 frame its own, Dolby Vision's IPT reshaped
+/// into HDR10 its RPU's. Put on a frame, they take the place of any it
+/// had, and an unknown one takes its kind away.
+#[test]
+fn a_frames_hdr10_values_are_its_own_or_its_rpus() {
+    use ::hdr::testing::{Block, attach_hdr10};
+    use ffmpeg_safe::sys::{ContentLightLevel, DmLevel6};
+
+    let blank = || frame::Video::new(Pixel::YUV420P10LE, 8, 8);
+    let mut said = blank();
+    attach_hdr10(&mut said, Some(1000), Some((4000, 1, true)));
+    let own = Hdr10::of(&said, false);
+    assert_eq!(
+        own.light,
+        Some(ContentLightLevel {
+            max_cll: 1000,
+            max_fall: 500
+        })
+    );
+    let display = own.display.expect("its mastering display");
+    assert_eq!(
+        (display.max_luminance.num, display.has_luminance),
+        (4000, 1)
+    );
+    // A mastering display only, and neither.
+    let mut display_only = blank();
+    attach_hdr10(&mut display_only, None, Some((1000, 1, true)));
+    let shown = Hdr10::of(&display_only, false);
+    assert!(shown.display.is_some() && shown.light.is_none());
+    assert_eq!(Hdr10::of(&blank(), false), Hdr10::default());
+
+    // Dolby Vision's IPT: its RPU's, not side data of its own.
+    let level6 = Block::L6(DmLevel6 {
+        max_luminance: 4000,
+        min_luminance: 50,
+        max_cll: 1500,
+        max_fall: 400,
+    });
+    let mut dovi = crate::hdr::tests::rpu_frame_with([512; 3], &[level6]);
+    attach_hdr10(&mut dovi, Some(100), None);
+    let (display, light) = ::hdr::hdr10_values(&ffmpeg_safe::rpu(&dovi).unwrap());
+    let reshaped = Hdr10::of(&dovi, true);
+    assert_eq!(
+        reshaped,
+        Hdr10 {
+            display: Some(display),
+            light
+        }
+    );
+    assert_eq!(light.map(|light| light.max_cll), Some(1500));
+    assert_eq!(Hdr10::of(&said, true), Hdr10::default(), "no RPU");
+
+    let mut made = frame::Video::new(Pixel::P010LE, 8, 8);
+    assert!(reshaped.put(&mut made));
+    assert!(own.put(&mut made));
+    assert_eq!(Hdr10::of(&made, false), own);
+    assert!(shown.put(&mut made));
+    assert_eq!(Hdr10::of(&made, false), shown);
+    assert!(Hdr10::default().put(&mut made));
+    assert_eq!(Hdr10::of(&made, false), Hdr10::default());
+}

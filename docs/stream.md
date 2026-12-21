@@ -152,6 +152,8 @@ in code. If a sample is missing, the tests skip it.
     that moves between versions at a segment gets each frame once
   - Video above 60 frames a second re-encoded at half its rate
 - MPEG-TS from a start time (DLNA), with SubRip
+- HDR10 re-encoded as HDR10 keeps the mastering display and MaxCLL of
+  each frame, on Linux
 - HDR10 and HLG for a device that does not get them, in 8-bit or 10-bit:
   fitted to SDR in BT.709, and PQ fitted by the curves of the video itself
   where asked. Those are the curves of Dolby Vision with their trims, or

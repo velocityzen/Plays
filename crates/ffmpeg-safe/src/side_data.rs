@@ -653,6 +653,13 @@ pub fn put_frame<T: Framed + Copy>(frame: &mut frame::Video, value: T) -> bool {
     true
 }
 
+/// Take `frame`'s side data of `T`'s kind away, any it has.
+pub fn remove_frame<T: Framed>(frame: &mut frame::Video) {
+    // SAFETY: the frame is valid while borrowed, and FFmpeg frees what it
+    // takes away.
+    unsafe { ffi::av_frame_remove_side_data(frame.as_mut_ptr(), T::KIND) }
+}
+
 /// Give an encoder, not yet open, side data of `T`'s kind, `value`, for
 /// the frames it's given: FFmpeg's `decoded_side_data`, which some
 /// encoders read as they open, and take where a frame has none. False

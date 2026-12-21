@@ -86,3 +86,37 @@ fn a_frames_hdr10_values_go_with_it_to_the_gpu() {
     // SAFETY: the frame is valid while borrowed.
     assert_eq!(unsafe { (*uploaded.as_ptr()).nb_side_data }, 0);
 }
+
+/// NVENC encoding in PQ, HDR10 or Dolby Vision reshaped into it, opens
+/// with HDR10's values all unknown, so that it writes its frames'. In HLG
+/// or SDR it doesn't, and VA-API, which writes a frame's own, never does.
+#[test]
+fn nvenc_in_pq_opens_with_hdr10s_values() {
+    use crate::encode::Colors;
+
+    let opens = |encoder, colors, reshapes| {
+        opens_with_hdr10(&VideoSettings {
+            encoder,
+            codec: VideoCodec::Hevc,
+            width: 64,
+            height: 32,
+            ten_bit: true,
+            bit_rate: 1_000_000,
+            time_base: ffmpeg::Rational::new(1, 25),
+            frame_rate: None,
+            colors,
+            reshapes,
+            global_header: false,
+        })
+    };
+    let hlg = Colors {
+        transfer: Some(ffi::AVColorTransferCharacteristic::AVCOL_TRC_ARIB_STD_B67),
+        ..Colors::HDR10
+    };
+    assert!(opens("hevc_nvenc", Some(Colors::HDR10), false));
+    assert!(opens("hevc_nvenc", Some(Colors::HDR10), true));
+    assert!(!opens("hevc_nvenc", Some(hlg), false));
+    assert!(!opens("hevc_nvenc", Some(Colors::default()), false));
+    assert!(!opens("hevc_nvenc", None, true));
+    assert!(!opens("hevc_vaapi", Some(Colors::HDR10), false));
+}
