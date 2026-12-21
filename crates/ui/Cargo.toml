@@ -2,7 +2,7 @@
 name = "ui"
 version = "0.1.0"
 edition = "2024"
-description = "Plays' generic presentation on gpui: components, the theme, the text field, Markdown, the window's frame and its buttons, and the debug gallery"
+description = "Plays' generic presentation on gpui: components, the theme, the fonts installed, the text field, Markdown, the window's frame and its buttons, and the debug gallery"
 license = "MIT"
 publish = false
 

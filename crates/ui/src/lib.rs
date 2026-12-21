@@ -1,12 +1,13 @@
-//! Generic presentation: components, the theme, the text field,
-//! Markdown, the window's frame and its buttons, and the debug gallery.
-//! The app's features draw with it; it names none of them, and is told
-//! what it needs as values, such as how the app looks (`theme::Look`).
+//! Generic presentation: components, the theme, the fonts installed, the
+//! text field, Markdown, the window's frame and its buttons, and the debug
+//! gallery. The app's features draw with it; it names none of them, and is
+//! told what it needs as values, such as how the app looks (`theme::Look`).
 
 pub mod components;
 pub mod double_click;
 pub mod fade;
 pub mod focus;
+pub mod fonts;
 pub mod frame;
 #[cfg(debug_assertions)]
 pub mod gallery;

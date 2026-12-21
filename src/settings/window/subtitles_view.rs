@@ -19,7 +19,6 @@ use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
-use crate::settings::fonts::installed_fonts;
 use crate::settings::{
     SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, Settings, SubtitleStyle, fields,
 };
@@ -28,6 +27,7 @@ use media::framing::{self, Adjustments, Framing};
 use ui::components::{
     Button, Card, ComponentSize, Dismiss, MenuFade, MenuRow, Panel, Popover, Segmented, Switch,
 };
+use ui::fonts::installed_fonts;
 use ui::theme::menu;
 use ui::theme::settings::{
     FONT_BUTTON_WIDTH, FONT_MENU_WIDTH, MENU_TOP, PREVIEW_PICTURE, PREVIEW_SIZE, PREVIEW_SKY,

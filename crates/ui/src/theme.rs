@@ -1,6 +1,7 @@
 use gpui::{App, Global, Hsla, SharedString, Window, WindowAppearance, black, rgb, white};
 use serde::{Deserialize, Serialize};
 
+use super::fonts::installed_fonts;
 use super::system_colors;
 
 /// Light, dark, or as the system is.
@@ -69,29 +70,31 @@ pub fn pick_ui_font(cx: &App) -> SharedString {
     if cfg!(target_os = "macos") {
         return ".SystemUIFont".into();
     }
-    let installed = cx.text_system().all_font_names();
-    const PREFERRED: &[&str] = &[
-        "Inter",
-        "Cantarell",
-        "Noto Sans",
-        "Ubuntu",
-        "Roboto",
-        "Open Sans",
-        "DejaVu Sans",
-        "Liberation Sans",
-        "IBM Plex Sans",
-        "FreeSans",
-    ];
+    pick_installed(&installed_fonts(cx))
+}
+
+/// The fonts the UI's is picked from on Linux, the one wanted most first.
+const PREFERRED: &[&str] = &[
+    "Inter",
+    "Cantarell",
+    "Noto Sans",
+    "Ubuntu",
+    "Roboto",
+    "Open Sans",
+    "DejaVu Sans",
+    "Liberation Sans",
+    "IBM Plex Sans",
+    "FreeSans",
+];
+
+/// Of the fonts `installed`, the first of [`PREFERRED`]; with none of them,
+/// the first installed; and with none at all, the system's.
+fn pick_installed(installed: &[SharedString]) -> SharedString {
     PREFERRED
         .iter()
-        .find(|name| installed.iter().any(|n| n == *name))
+        .find(|name| installed.iter().any(|font| font == *name))
         .map(|name| SharedString::from(*name))
-        .or_else(|| {
-            installed
-                .into_iter()
-                .find(|n| !n.starts_with('.'))
-                .map(Into::into)
-        })
+        .or_else(|| installed.first().cloned())
         .unwrap_or_else(|| ".SystemUIFont".into())
 }
 
@@ -804,8 +807,9 @@ pub mod console {
     /// How often it updates while nothing else redraws the block.
     pub const REFRESH: Duration = Duration::from_millis(250);
     /// The least its window is wide: as wide as its widest row, the aspect
-    /// ratio's, takes in the system's font. On Linux, as it takes in DejaVu
-    /// Sans, which text falls back to where the UI's font isn't installed.
+    /// ratio's, takes in the UI's font. On Linux, as it takes in DejaVu
+    /// Sans, the UI's font on a system with none of the fonts preferred to
+    /// it.
     const MIN_WIDTH: Pixels = if cfg!(target_os = "macos") {
         px(456.)
     } else {

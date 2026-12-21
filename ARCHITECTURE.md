@@ -183,7 +183,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `test-timers` | The timers left in test files, counted so that none is added |
 | `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work, test folders |
 | `media` | The playback engine: decoding, the audio mixer and its outputs, clocks, framing and speeds; `decoder/`: its threads; and media made for tests |
-| `ui` | Generic components, the theme, the text field, Markdown, the window's frame, the debug gallery, and helpers that drive windows in tests |
+| `ui` | Generic components, the theme, the fonts installed, the text field, Markdown, the window's frame, the debug gallery, and helpers that drive windows in tests |
 | `screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:

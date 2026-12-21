@@ -14,7 +14,6 @@ use media::picture::Tone;
 pub use ui::theme::{PanelLook, ThemeMode};
 
 pub mod fields;
-pub mod fonts;
 pub mod window;
 
 mod appearance;

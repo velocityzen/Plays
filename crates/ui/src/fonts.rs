@@ -1,5 +1,6 @@
-//! The fonts installed, which a font setting can name: the subtitles' in
-//! the Settings window, the palette and the API.
+//! The fonts installed: what a font setting can name, the subtitles' in
+//! Plays' Settings window, palette and API, and what the UI's font is
+//! picked from.
 
 use gpui::{App, SharedString};
 

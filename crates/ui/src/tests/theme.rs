@@ -61,3 +61,37 @@ fn the_front_blocks_name_glows_as_glow_panels_do_in_the_accent_through_no_glass(
 #[cfg(target_os = "macos")]
 #[path = "theme+macos.rs"]
 mod glows;
+
+/// On Linux, the UI's font is the first installed of those it's picked
+/// from, whatever order they're installed in.
+#[test]
+fn the_ui_font_is_the_first_preferred_font_installed() {
+    let installed = ["Arial", "DejaVu Sans", "Noto Sans", "Ubuntu"].map(SharedString::from);
+    assert_eq!(pick_installed(&installed), "Noto Sans");
+}
+
+/// With none of them installed, it's the first font installed, and with
+/// no fonts at all, the system's.
+#[test]
+fn with_no_preferred_font_the_ui_font_is_the_first_installed_or_the_systems() {
+    let installed = ["Comic Neue", "Zapfino"].map(SharedString::from);
+    assert_eq!(pick_installed(&installed), "Comic Neue");
+    assert_eq!(pick_installed(&[]), ".SystemUIFont");
+}
+
+/// The UI's font is found by its own name, as subtitles find the font
+/// they name: one installed, not one of the fonts gpui falls back to,
+/// which it lists whether they're installed or not.
+#[test]
+fn the_ui_font_is_installed() {
+    let cx = gpui::TestAppContext::with_native_text();
+    let (picked, found) = cx.update(|cx| {
+        let picked = pick_ui_font(cx);
+        let found = cx
+            .text_system()
+            .font_id(&gpui::font(picked.clone()))
+            .is_ok();
+        (picked, found)
+    });
+    assert!(found, "{picked} isn't installed");
+}
