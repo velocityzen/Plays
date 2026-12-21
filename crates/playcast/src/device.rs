@@ -1,6 +1,8 @@
 //! The devices PlayCast acts as, which its device menu lists, and how
 //! senders sign in to them. Each says of itself what the real device
-//! says, so Plays sends it what it sends that device.
+//! says, so Plays sends it what it sends that device. All but the last
+//! are AirPlay's (`AirPlayDevice`); the last is another Plays, which
+//! senders pair with by a PIN alone.
 
 use airplay::receiver::{Access, Kind};
 use plist::{Dictionary, Value};
@@ -22,15 +24,28 @@ pub enum Device {
     /// its screen, so Plays fills the picture to the screen's shape.
     #[serde(rename = "airplay-tv")]
     AirPlayTv,
+    /// Another Plays, sent the file or stream as it is.
+    #[serde(rename = "plays")]
+    Plays,
 }
 
 impl Device {
-    /// Every one, in the menu's order.
-    pub const ALL: [Self; 4] = [
+    /// The AirPlay ones, in the menu's order.
+    #[cfg(test)]
+    pub const AIRPLAY: [Self; 4] = [
         Self::AppleTv4k,
         Self::AppleTvHd,
         Self::AppleTv3,
         Self::AirPlayTv,
+    ];
+
+    /// Every one, in the menu's order.
+    pub const ALL: [Self; 5] = [
+        Self::AppleTv4k,
+        Self::AppleTvHd,
+        Self::AppleTv3,
+        Self::AirPlayTv,
+        Self::Plays,
     ];
 
     /// What the menu calls it.
@@ -40,27 +55,44 @@ impl Device {
             Self::AppleTvHd => "Apple TV HD",
             Self::AppleTv3 => "Apple TV 3",
             Self::AirPlayTv => "LG TV, AirPlay 2 built in",
+            Self::Plays => "Plays",
         }
     }
 
-    /// The model it says it is.
+    /// The model it says it is; for a Plays, the service it's found as.
     pub fn model(self) -> &'static str {
         match self {
             Self::AppleTv4k => "AppleTV11,1",
             Self::AppleTvHd => "AppleTV5,3",
             Self::AppleTv3 => "AppleTV3,1",
             Self::AirPlayTv => "OLED65C3PUA",
+            Self::Plays => "_plays._tcp",
         }
+    }
+
+    /// The AirPlay device it is; none for a Plays.
+    pub fn airplay(self) -> Option<AirPlayDevice> {
+        (self != Self::Plays).then_some(AirPlayDevice(self))
+    }
+}
+
+/// A device PlayCast acts as over AirPlay: any but a Plays.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct AirPlayDevice(Device);
+
+impl AirPlayDevice {
+    pub fn model(self) -> &'static str {
+        self.0.model()
     }
 
     /// The AirPlay features it says it has, low word first: video and
     /// AirPlay 2 for an Apple TV; AirPlay 2's video alone for a TV with it
     /// built in; AirPlay 1's video for an Apple TV 3.
     pub fn features(self) -> &'static str {
-        match self {
-            Self::AppleTv4k | Self::AppleTvHd => "0x4A7FDFD5,0x3C177FDE",
-            Self::AppleTv3 => "0x5A7FFFF7,0xE",
-            Self::AirPlayTv => "0x7F8AD0,0x38BCF46",
+        match self.0 {
+            Device::AppleTv3 => "0x5A7FFFF7,0xE",
+            Device::AirPlayTv => "0x7F8AD0,0x38BCF46",
+            _ => "0x4A7FDFD5,0x3C177FDE",
         }
     }
 
@@ -71,9 +103,9 @@ impl Device {
             SignIn::Password => Access::Password,
             SignIn::Open => Access::Open,
         };
-        match self {
-            Self::AppleTv3 => Kind::OldTv(access),
-            Self::AppleTv4k | Self::AppleTvHd | Self::AirPlayTv => Kind::Tv(access),
+        match self.0 {
+            Device::AppleTv3 => Kind::OldTv(access),
+            _ => Kind::Tv(access),
         }
     }
 
@@ -81,7 +113,7 @@ impl Device {
     /// what its screen shows, 4K with HDR10, HLG and Dolby Vision; an Apple
     /// TV says nothing.
     pub fn info(self) -> Option<Dictionary> {
-        if self != Self::AirPlayTv {
+        if self.0 != Device::AirPlayTv {
             return None;
         }
         let number = |n: u64| Value::Integer(n.into());

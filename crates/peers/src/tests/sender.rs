@@ -1,0 +1,201 @@
+use std::io::Write;
+use std::net::{Ipv4Addr, TcpListener};
+use std::thread;
+
+use network::events;
+use pairing::{Accessory, Controller, Identity, Outcome, Verifying};
+
+use super::*;
+use crate::message::Opening;
+use crate::receiver::request;
+use crate::wire::read_frame;
+
+/// A receiver by hand, which takes one sender, answers its hello, says
+/// `lines` as they are, then goes.
+pub(super) struct Speaking {
+    pub address: SocketAddr,
+    pub paired: Paired,
+}
+
+pub(super) fn speaking(lines: Vec<Vec<u8>>) -> Speaking {
+    speaking_after(true, lines)
+}
+
+/// As `speaking`, which answers what the sender says first only where
+/// `answers`.
+pub(super) fn speaking_after(answers: bool, lines: Vec<Vec<u8>>) -> Speaking {
+    let identity = crate::identity([4; 32]);
+    let secret = [6; 32];
+    let paired = Paired {
+        id: "sender".into(),
+        secret,
+        accessory: identity.id().to_owned(),
+        accessory_key: identity.public(),
+    };
+    let controller = Controller {
+        id: "sender".into(),
+        key: Identity::from_secret("sender", secret).public(),
+    };
+    let accessory = Accessory::new(identity, vec![controller]);
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut verifying = Verifying::default();
+        let secret = loop {
+            let Ok(Some((_, message))) = read_frame(&mut stream) else {
+                return;
+            };
+            let Ok((reply, outcome)) = accessory.verify(&mut verifying, &message) else {
+                return;
+            };
+            if write_frame(&mut stream, Kind::Verify, &reply).is_err() {
+                return;
+            }
+            if let Outcome::Secret { secret, .. } = outcome {
+                break secret;
+            }
+        };
+        let keys = wire::keys(&secret).swapped();
+        let mut heard = Lines::new(Sealed::new(stream.try_clone().unwrap(), keys));
+        let mut writer = Sealed::new(stream, keys);
+        let Ok(Some(hello)) = heard.next() else {
+            return;
+        };
+        let (id, _) = request::<Opening>(&hello).unwrap();
+        if answers {
+            write_line(&mut writer, &Said::Done { re: id }).unwrap();
+        }
+        for line in lines {
+            let _ = writer.write_all(&[line.as_slice(), b"\n"].concat());
+        }
+    });
+    Speaking { address, paired }
+}
+
+fn lines(lines: &[&str]) -> Vec<Vec<u8>> {
+    lines.iter().map(|line| line.as_bytes().to_vec()).collect()
+}
+
+fn heard_all(heard: &mut Receiver<Event>) -> Vec<Event> {
+    let mut all = Vec::new();
+    while let Some(event) = events::wait(heard) {
+        all.push(event);
+    }
+    all
+}
+
+#[test]
+fn what_a_newer_receiver_says_is_let_go_of() {
+    let receiver = speaking(lines(&[
+        r#"{"said":"dancing"}"#,
+        r#"{"said":"done","re":99}"#,
+        r#"{"said":"ended"}"#,
+        r#"{"said":"ended","with":"applause"}"#,
+        r#"{"said":"replaced"}"#,
+        r#"{"said":"ended"}"#,
+    ]));
+    let (sender, mut heard) =
+        Sender::connect(&[receiver.address], &receiver.paired, "Den", "1").unwrap();
+    assert_eq!(
+        heard_all(&mut heard),
+        [Event::Ended, Event::Ended, Event::Replaced]
+    );
+    assert!(matches!(sender.status(), Err(Error::Ended)));
+}
+
+#[test]
+fn a_receiver_that_doesnt_speak_plays_is_gone() {
+    for garbage in ["not json", r#"{"said":"ended""#, "\u{0}\u{1}"] {
+        let receiver = speaking(lines(&[garbage, r#"{"said":"ended"}"#]));
+        let (sender, mut heard) =
+            Sender::connect(&[receiver.address], &receiver.paired, "Den", "1").unwrap();
+        assert_eq!(heard_all(&mut heard), [Event::Gone], "{garbage}");
+        assert!(matches!(sender.play(), Err(Error::Ended)));
+    }
+}
+
+#[test]
+fn a_receiver_that_goes_ends_what_waits_for_it() {
+    let receiver = speaking(Vec::new());
+    let (sender, mut heard) =
+        Sender::connect(&[receiver.address], &receiver.paired, "Den", "1").unwrap();
+    assert_eq!(heard_all(&mut heard), [Event::Gone]);
+    assert!(matches!(sender.status(), Err(Error::Ended)));
+}
+
+#[test]
+fn a_receiver_that_isnt_the_one_paired_with_is_refused() {
+    let receiver = speaking(Vec::new());
+    let mut someone_else = receiver.paired.clone();
+    someone_else.accessory_key = crate::identity([1; 32]).public();
+    assert!(matches!(
+        Sender::connect(&[receiver.address], &someone_else, "Den", "1"),
+        Err(Error::Pairing(pairing::Error::Unproven(_)))
+    ));
+    let nobody = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = nobody.local_addr().unwrap();
+    drop(nobody);
+    assert!(matches!(
+        Sender::connect(&[address], &receiver.paired, "Den", "1"),
+        Err(Error::Io(_))
+    ));
+    assert!(matches!(pair(&[address], "Den"), Err(Error::Io(_))));
+}
+
+#[test]
+fn only_json_is_heard() {
+    assert_eq!(heard(br#"{"said":"stopped"}"#), Ok(Some(Said::Stopped)));
+    assert_eq!(heard(br#"{"said":"dancing"}"#), Ok(None));
+    assert_eq!(heard(b"[]"), Ok(None));
+    assert!(heard(b"stopped").is_err());
+    assert!(heard(b"").is_err());
+}
+
+#[test]
+fn a_forget_is_done_once_the_receiver_answers_it_so() {
+    let receiver = speaking_after(
+        false,
+        lines(&[
+            r#"{"said":"ended"}"#,
+            r#"{"said":"dancing"}"#,
+            r#"{"said":"done","re":7}"#,
+            r#"{"said":"done","re":1}"#,
+        ]),
+    );
+    forget(&[receiver.address], &receiver.paired).unwrap();
+}
+
+#[test]
+fn a_forget_refused_unanswered_or_to_another_receiver_fails() {
+    let refused = speaking_after(false, lines(&[r#"{"said":"refused","re":1,"why":"no"}"#]));
+    assert!(matches!(
+        forget(&[refused.address], &refused.paired),
+        Err(Error::Refused(why)) if why == "no"
+    ));
+    let gone = speaking_after(false, Vec::new());
+    assert!(matches!(
+        forget(&[gone.address], &gone.paired),
+        Err(Error::Ended)
+    ));
+    // An answer to another request isn't to this one.
+    let others = speaking_after(false, lines(&[r#"{"said":"done","re":7}"#]));
+    assert!(matches!(
+        forget(&[others.address], &others.paired),
+        Err(Error::Ended)
+    ));
+    let garbage = speaking_after(false, lines(&["done"]));
+    assert!(matches!(
+        forget(&[garbage.address], &garbage.paired),
+        Err(Error::Protocol(_))
+    ));
+    let receiver = speaking_after(false, Vec::new());
+    let mut someone_else = receiver.paired.clone();
+    someone_else.accessory_key = crate::identity([1; 32]).public();
+    assert!(matches!(
+        forget(&[receiver.address], &someone_else),
+        Err(Error::Pairing(pairing::Error::Unproven(_)))
+    ));
+}

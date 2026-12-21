@@ -1790,9 +1790,9 @@ impl Scrubbed {
     }
 }
 
-/// Take from `frames` the one to show: the latest while scrubbing, a
-/// keyframe on its way (`VideoFrame::lead`) only where it's nearer where
-/// the `scrub` goes than the frame shown; the first if what's shown is
+/// Take from `frames` the one to show: the latest while scrubbing, one on
+/// its way (`VideoFrame::lead`) only where it's nearer where the `scrub`
+/// goes than the frame shown; the first if what's shown is
 /// `stale`, and while running the last due by `now`; with how many were
 /// taken for being due. Those passed over go in `passed`, to be freed once
 /// the queue's let go of, as freeing a picture can take a while.
@@ -1805,10 +1805,12 @@ fn take(
 ) -> (Option<VideoFrame>, u32) {
     let mut next = None;
     if let Some(scrub) = scrub {
-        // A scrub queues only what is to be seen: the latest. Not its
-        // keyframe where the frame shown is nearer: a move back a little
-        // would show another shot, seconds back; the frame of the scrub
-        // before, carried over, if that's there.
+        // A scrub queues only what is to be seen: the latest. Not one on
+        // its way where the frame shown is nearer: its keyframe, as a move
+        // back a little would show another shot, seconds back; nor a
+        // frame of a scrub before, as the frame shown may be a later
+        // one's, kept, and the picture would jump back and forth as a
+        // drag holds still.
         let from = passed.len();
         passed.extend(frames.drain(..));
         let at = (passed[from..].iter()).rposition(|f| !f.lead || scrub.nearer(f.pts));

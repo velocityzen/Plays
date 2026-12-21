@@ -16,6 +16,6 @@ clap_complete_nushell = "4"
 
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # What Nushell says it offers, as an editor asks it.
 serde_json = { workspace = true }

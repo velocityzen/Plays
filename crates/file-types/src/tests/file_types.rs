@@ -124,3 +124,15 @@ fn a_desktop_files_mime_types_are_put_in_place_of_its_own() {
     assert_eq!(linux::desktop_file(given), expected);
     assert_eq!(linux::desktop_file(&expected), expected);
 }
+
+#[test]
+fn each_stream_scheme_is_listed_once_in_lowercase_and_none_is_of_a_file() {
+    let mut seen = HashSet::new();
+    for scheme in STREAM_SCHEMES {
+        assert_eq!(*scheme, scheme.to_ascii_lowercase());
+        assert!(seen.insert(scheme), "{scheme} is listed twice");
+    }
+    for local in ["file", "pipe", "fd", "data", "concat", "subfile", "smb"] {
+        assert!(!STREAM_SCHEMES.contains(&local), "{local}");
+    }
+}

@@ -132,3 +132,15 @@ fn drawing_text_subtitles_into_cast_video_is_switched_here(cx: &mut gpui::TestAp
     click(&mut settings, "draw-text-subtitles");
     assert!(!drawn(&mut settings));
 }
+
+#[test]
+fn other_plays_found_are_left_to_their_own_pane() {
+    let devices = [
+        device(Protocol::Plays, "0123456789abcdef", "Den", Shows::Video),
+        device(Protocol::Dlna, "uuid-1", "Phantom", Shows::Sound),
+    ];
+    assert_eq!(
+        listed(&found_devices(&devices, &[], true)),
+        [("Phantom", Protocol::Dlna, Shows::Sound)]
+    );
+}

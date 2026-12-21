@@ -530,7 +530,8 @@ pub mod layout {
     /// Room a window sized for its videos leaves on its screen, for the
     /// panels and docks of desktops gpui can't ask (macOS tells).
     pub const SCREEN_MARGIN: Size<Pixels> = size(px(48.), px(96.));
-    pub const SETTINGS_WINDOW_SIZE: Size<Pixels> = size(px(720.), px(520.));
+    /// Tall enough for every pane in the sidebar.
+    pub const SETTINGS_WINDOW_SIZE: Size<Pixels> = size(px(720.), px(560.));
     pub const SETTINGS_WINDOW_MIN_SIZE: Size<Pixels> = size(px(680.), px(420.));
     /// Where the macOS traffic lights go in the other windows without a
     /// title bar: Settings, About and the gallery.
@@ -853,6 +854,13 @@ pub mod playlist {
     pub const MENU_WIDTH: Pixels = px(200.);
 }
 
+/// The window showing a PIN for another Plays to pair with this one.
+pub mod pin {
+    use gpui::{Pixels, Size, px, size};
+
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(320.), px(240.));
+}
+
 /// The About window.
 pub mod about {
     use gpui::{Pixels, Size, px, size};
@@ -927,6 +935,8 @@ pub mod settings {
     pub const APPEARANCE_COLOR: u32 = light::GRAY;
     /// As Plays' own icon is.
     pub const DEFAULT_PLAYER_COLOR: u32 = 0xfc0a6e;
+    /// As Plays' own icon is, as Default Player is.
+    pub const PLAYS_ON_PLAYS_COLOR: u32 = DEFAULT_PLAYER_COLOR;
     /// Dark, as a terminal is.
     pub const COMMAND_LINE_COLOR: u32 = dark::GRAY3;
     pub const ABOUT_COLOR: u32 = light::TEAL;

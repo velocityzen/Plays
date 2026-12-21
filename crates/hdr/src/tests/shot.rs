@@ -38,8 +38,19 @@ pub(super) fn contrasted(target: u16, codes: [u16; 5], mid_contrast: u16) -> Tri
 /// The mid-contrast of `level8`'s trims, `ignore/DVprofile10.mkv`'s.
 const MID_CONTRAST: u16 = 2664;
 
+/// The tone detail of `level8`'s trims, `ignore/DVprofile10.mkv`'s.
+const TONE_DETAIL: u16 = 2048;
+
+/// Trims of these codes as `level8` gives them.
+fn of_level8(target: u16, codes: [u16; 5]) -> Trim {
+    Trim {
+        tone_detail: TONE_DETAIL,
+        ..contrasted(target, codes, MID_CONTRAST)
+    }
+}
+
 /// Level 8's trims for the display numbered `index`, its mid-contrast
-/// `MID_CONTRAST`.
+/// `MID_CONTRAST` and tone detail `TONE_DETAIL`.
 fn level8(index: u8, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Block {
     Block::L8(sys::DmLevel8 {
         target_display_index: index,
@@ -48,7 +59,7 @@ fn level8(index: u8, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Bl
         trim_power: power,
         trim_chroma_weight: chroma,
         trim_saturation_gain: saturation,
-        ms_weight: 2048,
+        ms_weight: TONE_DETAIL,
         target_mid_contrast: MID_CONTRAST,
         clip_trim: 0,
         saturation_vector_field: [0; 6],
@@ -100,18 +111,35 @@ fn a_frames_rpu_gives_its_shot_its_offsets_and_its_trims_level_2s_first() {
                 avg_pq_offset: 1434,
             }),
             level2(2081, [2602, 2079, 2580, 993, 2089]),
-            // Its display's peak a level 10 of its number gives.
+            // Its display's peak, black and primaries a level 10 of its
+            // number gives.
             level8(255, [2100, 2048, 2048, 2048, 2048]),
             Block::L10(sys::DmLevel10 {
                 target_display_index: 255,
                 target_max_pq: 2547,
-                target_min_pq: 0,
-                target_primary_index: 0,
+                target_min_pq: 20,
+                target_primary_index: 1,
             }),
             // A display none says the peak of.
             level8(200, [3000, 2048, 2048, 2048, 2048]),
-            // A preset's: 1,000 nits.
+            // A display level 2 has trims for, though its primaries are
+            // known.
+            level8(254, [3000, 2048, 2048, 2048, 2048]),
+            Block::L10(sys::DmLevel10 {
+                target_display_index: 254,
+                target_max_pq: 2851,
+                target_min_pq: 0,
+                target_primary_index: 0,
+            }),
+            // A preset's: 1,000 nits, its black and primaries unsaid, a
+            // level 10 of its number though there is one.
             level8(48, [2300, 2048, 2048, 2048, 2048]),
+            Block::L10(sys::DmLevel10 {
+                target_display_index: 48,
+                target_max_pq: 2000,
+                target_min_pq: 40,
+                target_primary_index: 2,
+            }),
         ],
     );
     let curve = ShotCurve::of(&frame).expect("a shot's curve");
@@ -122,9 +150,13 @@ fn a_frames_rpu_gives_its_shot_its_offsets_and_its_trims_level_2s_first() {
         curve.trims(),
         [
             trim(2081, [2602, 2079, 2580, 993, 2089]),
-            contrasted(2547, [2100, 2048, 2048, 2048, 2048], MID_CONTRAST),
+            Trim {
+                black: 20,
+                primaries: Some(Primaries::Bt709),
+                ..of_level8(2547, [2100, 2048, 2048, 2048, 2048])
+            },
             trim(2851, [2256, 2048, 2256, 2048, 2048]),
-            contrasted(3079, [2300, 2048, 2048, 2048, 2048], MID_CONTRAST),
+            of_level8(3079, [2300, 2048, 2048, 2048, 2048]),
         ]
     );
     assert_eq!(curve.version, CmVersion::V2_9);
@@ -152,8 +184,8 @@ fn a_frame_whose_rpu_has_a_level_254_gives_cm_v4s_curve_and_only_level_8s_trims(
     assert_eq!(
         curve.trims(),
         [
-            contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST),
-            contrasted(3079, [2300, 2048, 2048, 2048, 2048], MID_CONTRAST),
+            of_level8(2081, [2216, 2048, 2828, 2048, 2048]),
+            of_level8(3079, [2300, 2048, 2048, 2048, 2048]),
         ]
     );
 }
@@ -343,15 +375,29 @@ fn a_frame_gives_back_the_curve_put_on_it() {
         &[
             Trim {
                 vectors: [[0, 1, 128, 200, 255, 128], [128, 128, 60, 128, 128, 7]],
+                tone_detail: 512,
+                black: 0,
+                primaries: Some(Primaries::DisplayP3),
                 ..contrasted(2081, [2216, 2048, 2828, 2048, 2048], MID_CONTRAST)
+            },
+            // Another for a display of that peak, of other primaries.
+            Trim {
+                black: 4095,
+                primaries: Some(Primaries::Bt709),
+                ..trim(2081, NONE)
             },
             contrasted(2851, NONE, 0),
         ],
     );
+    let p3 = Gamut::of_level9(0, [[0; 2]; 3]);
+    // P3's own primaries, as codes.
+    let own = Gamut::of_level9(255, [[22282, 10485], [8683, 22609], [4915, 1966]]);
+    assert!(own.is_some());
     for curve in [
         sample(),
         sample().for_version(CmVersion::V4_0),
-        contrasted.for_version(CmVersion::V4_0),
+        contrasted.for_version(CmVersion::V4_0).mastered_in(p3),
+        sample().for_version(CmVersion::V4_0).mastered_in(own),
     ] {
         let mut frame = frame_of(TransferCharacteristic::SMPTE2084);
         assert!(curve.attach(&mut frame));
@@ -381,7 +427,18 @@ fn a_curve_keeps_the_first_trims_for_each_display_the_dimmest_first_as_many_as_i
 fn trims_and_offsets_are_read_as_their_codes_say() {
     let none = trim(2081, NONE).values();
     assert_eq!(none[..7], [2081.0 / 4095.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
-    assert_eq!(none[7..], [0.0; 12]);
+    assert_eq!(none[7..], [0.0; 14]);
+    // A display's black, less the code taken as a screen's.
+    let black = |code| {
+        Trim {
+            black: code,
+            ..trim(2081, NONE)
+        }
+        .values()[20]
+    };
+    assert_eq!(black(DEFAULT_BLACK), 0.0);
+    assert_eq!(black(0), -62.0 / 4095.0);
+    assert_eq!(black(1000), 938.0 / 4095.0);
     let values = contrasted(2081, [2602, 2079, 2580, 993, 2089], MID_CONTRAST).values();
     let [_, slope, offset, power, chroma, saturation, contrast] = values[..7].try_into().unwrap();
     assert!(close(contrast, 0.150_39, 1e-5));
@@ -397,9 +454,22 @@ fn trims_and_offsets_are_read_as_their_codes_say() {
         [-1.0, -0.5, 0.0, 0.5, 127.0 / 128.0, 1.0 / 128.0]
     );
     assert_eq!(
-        vectored[13..],
+        vectored[13..19],
         [-0.5, -0.25, 0.0, 0.25, 127.0 / 256.0, 1.0 / 256.0]
     );
+    // Tone detail: a code over 4096, no more than 1.
+    let detail = |tone_detail| {
+        Trim {
+            tone_detail,
+            ..trim(2081, NONE)
+        }
+        .values()[19]
+    };
+    assert_eq!(
+        [0, 512, 2048, 4095].map(detail),
+        [0.0, 0.125, 0.5, 4095.0 / 4096.0]
+    );
+    assert_eq!(detail(8191), 1.0);
     assert!(close(slope, 1.135_25, 1e-5));
     assert!(close(offset, 0.007_57, 1e-5));
     assert!(close(power, 1.129_88, 1e-5));
@@ -414,6 +484,250 @@ fn trims_and_offsets_are_read_as_their_codes_say() {
     let moved = ShotCurve::new([10, 2000, 4000], [0, 2048, 4095], 3079, &[]);
     assert_eq!(moved.signals()[0], 0.0);
     assert_eq!(moved.signals()[2], 1.0);
+}
+
+#[test]
+fn primaries_are_known_by_the_numbers_dolbys_tools_give_them() {
+    for primaries in [Primaries::DisplayP3, Primaries::Bt709, Primaries::Bt2020] {
+        assert_eq!(Primaries::of_index(primaries.index()), Some(primaries));
+    }
+    assert_eq!(
+        [0, 1, 2].map(|index| Primaries::of_index(index).map(Primaries::index)),
+        [Some(0), Some(1), Some(2)]
+    );
+    // DCI-P3 (5), whose white isn't D65, those of cameras, those of its
+    // own (255) and numbers of none.
+    for index in 3..=255 {
+        assert_eq!(Primaries::of_index(index), None, "{index}");
+    }
+    // The black a display has where nothing says: the code nearest a
+    // screen's.
+    assert_eq!(
+        (crate::nits_to_pq(0.005) * 4095.0).round() as u16,
+        DEFAULT_BLACK
+    );
+}
+
+#[test]
+fn a_level_10s_primaries_of_no_known_number_are_unsaid_and_its_black_read() {
+    let display = |index, primaries| {
+        Block::L10(sys::DmLevel10 {
+            target_display_index: index,
+            target_max_pq: 2547,
+            target_min_pq: 30,
+            target_primary_index: primaries,
+        })
+    };
+    let frame = rpu_frame(
+        TransferCharacteristic::SMPTE2084,
+        &[
+            Block::L1(sys::DmLevel1 {
+                min_pq: 12,
+                max_pq: 3026,
+                avg_pq: 1716,
+            }),
+            level8(255, NONE),
+            display(255, 255),
+            level8(254, [2100, 2048, 2048, 2048, 2048]),
+            display(254, 5),
+        ],
+    );
+    let curve = ShotCurve::of(&frame).expect("a shot's curve");
+    let read: Vec<_> = (curve.trims().iter())
+        .map(|trim| (trim.target, trim.black, trim.primaries))
+        .collect();
+    // Two for one peak, kept apart by nothing: the first.
+    assert_eq!(read, [(2547, 30, None)]);
+    assert_eq!(curve.trims()[0].codes, NONE);
+}
+
+/// A frame of a shot's level 1 and this level 9.
+fn level9_frame(source_primary_index: u8, primaries: [[i32; 2]; 8]) -> frame::Video {
+    rpu_frame(
+        TransferCharacteristic::SMPTE2084,
+        &[
+            Block::L1(sys::DmLevel1 {
+                min_pq: 12,
+                max_pq: 3026,
+                avg_pq: 1716,
+            }),
+            Block::L9(sys::DmLevel9 {
+                source_primary_index,
+                source_display_primaries: primaries,
+            }),
+        ],
+    )
+}
+
+#[test]
+fn a_level_9_gives_the_gamut_of_the_display_it_was_mastered_on() {
+    let mastering = |frame: &frame::Video| ShotCurve::of(frame).expect("a curve").mastering;
+    // BT.2020's, as Dolby's tools number them.
+    let bt2020 = mastering(&level9_frame(2, [[0; 2]; 8]));
+    assert_eq!(bt2020, Gamut::of_level9(2, [[0; 2]; 3]));
+    // Its own: P3's, after D65's white, in any denominator.
+    let rational = |x: f64| [(x * 50000.0).round() as i32, 50000];
+    let own = [D65, [0.68, 0.32], [0.265, 0.69], [0.15, 0.06]]
+        .into_iter()
+        .flatten()
+        .map(rational);
+    let mut primaries = [[0; 2]; 8];
+    for (rational, read) in primaries.iter_mut().zip(own) {
+        *rational = read;
+    }
+    let p3 = mastering(&level9_frame(255, primaries)).expect("P3's own");
+    assert_eq!(
+        p3.own(),
+        Some([[22282, 10485], [8683, 22609], [4915, 1966]])
+    );
+    assert!(GamutSqueeze::of(p3, Primaries::Bt709).is_some());
+    assert!(GamutSqueeze::of(p3, Primaries::DisplayP3).is_none());
+}
+
+#[test]
+fn a_level_9_of_no_known_number_or_no_gamut_is_unsaid() {
+    let mastering = |frame: &frame::Video| ShotCurve::of(frame).expect("a curve").mastering;
+    assert_eq!(mastering(&level9_frame(9, [[0; 2]; 8])), None);
+    // Of its own, too short to have them, FFmpeg's left 0.
+    assert_eq!(mastering(&level9_frame(255, [[0; 2]; 8])), None);
+    // Of its own, a denominator of 0.
+    assert_eq!(mastering(&level9_frame(255, [[1, 0]; 8])), None);
+    // None at all.
+    assert_eq!(mastering(&shot_frame([12, 1716, 3026])), None);
+}
+
+#[test]
+fn a_curve_of_no_mastering_gamut_or_one_inside_the_screens_squeezes_nothing() {
+    let p3 = Gamut::of_level9(0, [[0; 2]; 3]);
+    assert!(sample().squeeze(Primaries::Bt709).is_none());
+    assert!(
+        sample()
+            .mastered_in(p3)
+            .squeeze(Primaries::DisplayP3)
+            .is_none()
+    );
+    let squeeze = sample().mastered_in(p3).squeeze(Primaries::Bt709);
+    assert_eq!(squeeze, GamutSqueeze::of(p3.unwrap(), Primaries::Bt709));
+    assert!(squeeze.is_some());
+}
+
+#[test]
+fn of_trims_for_displays_of_one_peak_the_screens_primaries_pick_one() {
+    let made_for = |primaries, slope| Trim {
+        primaries,
+        ..trim(2081, [slope, 2048, 2048, 2048, 2048])
+    };
+    let curve = ShotCurve::new(
+        [0, 1229, 2774],
+        [2048; 3],
+        3079,
+        &[
+            made_for(None, 2100),
+            made_for(Some(Primaries::DisplayP3), 2200),
+            made_for(Some(Primaries::Bt709), 2300),
+            // Another for BT.709's: the first is kept.
+            made_for(Some(Primaries::Bt709), 2400),
+            Trim {
+                primaries: Some(Primaries::DisplayP3),
+                ..trim(2851, NONE)
+            },
+        ],
+    );
+    assert_eq!(curve.trims().len(), 4);
+    let slopes = |screen| {
+        (curve.trims_for(screen).iter())
+            .map(|trim| (trim.target, trim.codes[0]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(slopes(Primaries::Bt709), [(2081, 2300), (2851, 2048)]);
+    assert_eq!(slopes(Primaries::DisplayP3), [(2081, 2200), (2851, 2048)]);
+    // None made for the screen's: the first for each peak.
+    assert_eq!(slopes(Primaries::Bt2020), [(2081, 2100), (2851, 2048)]);
+    // The fit follows the screen's.
+    for (screen, slope) in [(Primaries::Bt709, 2300), (Primaries::DisplayP3, 2200)] {
+        let fitted = curve.fitted(48.0, screen);
+        assert_eq!(fitted.trims[0], made_for(None, slope).values()[1]);
+    }
+}
+
+#[test]
+fn the_screens_black_is_that_of_the_displays_its_trims_were_made_for_mixed_as_they_are() {
+    let screens = crate::nits_to_pq(0.005);
+    let black = |code: u16| (screens + (f32::from(code) - 62.0) / 4095.0).max(0.0);
+    let trims = [
+        Trim {
+            black: 0,
+            ..trim(2081, NONE)
+        }
+        .values(),
+        Trim {
+            black: 400,
+            ..trim(2851, NONE)
+        }
+        .values(),
+    ];
+    let shot = [0.0, 0.3, 0.7];
+    let mastered = 3079.0 / 4095.0;
+    let at = |nits: f32| fit(CmVersion::V2_9, shot, mastered, &trims, nits);
+    // A dimmer display's, and the first's own: the shot's darkest taken to
+    // its black of 0, the shadows darker than a screen's own black leaves
+    // them.
+    let own = fit(
+        CmVersion::V2_9,
+        shot,
+        mastered,
+        &[trim(2081, NONE).values()],
+        48.0,
+    );
+    for nits in [48.0, crate::pq_to_nits(2081.0 / 4095.0)] {
+        let fitted = at(nits);
+        assert_eq!(fitted.target[0], 0.0, "{nits}");
+        assert!(close(fitted.signal(0.0), 0.0, 1e-6));
+    }
+    assert!(at(48.0).signal(0.05) < own.signal(0.05));
+    // The brighter display's own, and halfway between their peaks halfway
+    // between their blacks.
+    let second = at(crate::pq_to_nits(2851.0 / 4095.0)).target[0];
+    assert!(close(second, black(400), 1e-4), "{second}");
+    let halfway = at(crate::pq_to_nits((2081.0 + 2851.0) / 2.0 / 4095.0)).target[0];
+    assert!(
+        close(halfway, (black(0) + black(400)) / 2.0, 1e-3),
+        "{halfway}"
+    );
+    // Eased to a screen's own black at the mastering peak.
+    for nits in [crate::pq_to_nits(mastered), 4000.0] {
+        assert!(close(at(nits).target[0], screens, 1e-5), "{nits}");
+    }
+    // Trims that don't say, and none, leave a screen's own black exactly.
+    let unsaid = fit(
+        CmVersion::V4_0,
+        shot,
+        mastered,
+        &[trim(2081, NONE).values()],
+        100.0,
+    );
+    let none = fit(CmVersion::V4_0, shot, mastered, &[], 100.0);
+    assert_eq!(unsaid.target[0], none.target[0]);
+    assert!(close(none.target[0], screens, 1e-6));
+}
+
+#[test]
+fn a_black_past_the_screens_peak_is_kept_under_it_and_leaves_the_peak_be() {
+    for version in [CmVersion::V2_9, CmVersion::V4_0] {
+        let trims = [Trim {
+            black: 4095,
+            ..trim(2081, NONE)
+        }
+        .values()];
+        let fitted = fit(version, [0.0, 0.3, 0.7], 0.75, &trims, 100.0);
+        let [black, peak] = fitted.target;
+        assert!(close(peak, crate::nits_to_pq(100.0), 1e-6), "{peak}");
+        assert!(close(black, peak - 4.0 / 4095.0, 1e-6), "{black}");
+        for x in [0.0, 0.2, 0.5, 0.9, 1.0] {
+            let y = fitted.signal(x);
+            assert!(y.is_finite() && (black..=peak).contains(&y), "{x}: {y}");
+        }
+    }
 }
 
 #[test]
@@ -565,6 +879,30 @@ fn saturation_scales_each_channel_by_its_share_of_the_luminance() {
 }
 
 #[test]
+fn a_curves_table_squeezes_colors_of_its_mastering_gamut_into_bt709s() {
+    let p3 = Gamut::of_level9(0, [[0; 2]; 3]).unwrap();
+    let curve = ShotCurve::new([12, 1716, 3026], [2048; 3], 3079, &[]);
+    let plain = ShotTable::new(&curve);
+    let mastered = ShotTable::new(&curve.mastered_in(Some(p3)));
+    let squeeze = GamutSqueeze::of(p3, Primaries::Bt709).unwrap();
+    // P3's green, out of BT.709's gamut, and a gray and a skin tone in it.
+    let green = crate::bt2020_to_bt709([0.1, 0.5, 0.1]);
+    for rgb in [green, [0.4; 3], [0.5, 0.35, 0.25]] {
+        let toned = plain.tone(rgb, [0.0; 2]);
+        let squeezed = mastered.tone(rgb, [0.0; 2]);
+        let exact = squeeze.squeezed(toned, GRADED_WHITE_NITS);
+        for (squeezed, exact) in squeezed.iter().zip(exact) {
+            assert!(close(*squeezed, exact, 2e-3), "{rgb:?}: {squeezed} {exact}");
+        }
+    }
+    let [_, g, _] = mastered.tone(green, [0.0; 2]);
+    let [_, plain_g, _] = plain.tone(green, [0.0; 2]);
+    assert!(g < plain_g, "{g} {plain_g}");
+    let gray = plain.tone([0.4; 3], [0.0; 2]);
+    assert_eq!(mastered.tone([0.4; 3], [0.0; 2]), gray);
+}
+
+#[test]
 fn a_curves_table_follows_it_for_an_sdr_screen() {
     let curve = ShotCurve::new(
         [12, 1716, 3026],
@@ -572,11 +910,11 @@ fn a_curves_table_follows_it_for_an_sdr_screen() {
         3079,
         &[trim(2081, [2310, 2048, 2363, 993, 2089])],
     );
-    let fitted = curve.fitted(GRADED_WHITE_NITS);
+    let fitted = curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
     let table = ShotTable::new(&curve);
     for nits in [0.001, 0.05, 1.0, 20.0, 100.0, 203.0, 600.0, 1000.0, 4000.0] {
         let light = nits / REFERENCE_WHITE_NITS;
-        let [tabled, ..] = table.tone([light; 3]);
+        let [tabled, ..] = table.tone([light; 3], [0.0; 2]);
         let [.., chroma, saturation] = fitted.trims;
         let exact = fitted.light(light);
         let [exact, ..] = saturated([exact; 3], chroma, saturation, fitted.peak_light);
@@ -590,7 +928,7 @@ fn a_curves_table_follows_it_for_an_sdr_screen() {
 
 #[test]
 fn a_fitted_curves_params_are_its_parts_in_order() {
-    let fitted = sample().fitted(400.0);
+    let fitted = sample().fitted(400.0, Primaries::Bt709);
     let params = fitted.params();
     let ShotShape::Rational {
         source,
@@ -607,7 +945,9 @@ fn a_fitted_curves_params_are_its_parts_in_order() {
     assert!(close(params[13], 4.0, 1e-3), "{}", params[13]);
     assert_eq!(params[14], GRADED_WHITE_NITS);
     assert!(params[15..].iter().all(|&p| p == 0.0), "{params:?}");
-    let fitted = sample().for_version(CmVersion::V4_0).fitted(400.0);
+    let fitted = sample()
+        .for_version(CmVersion::V4_0)
+        .fitted(400.0, Primaries::Bt709);
     let params = fitted.params();
     let ShotShape::Spline {
         source: [x1, x2, x3],
@@ -886,13 +1226,13 @@ fn a_fitted_curves_six_vector_trims_are_the_screens_and_in_its_params() {
     };
     let curve =
         ShotCurve::new([0, 1229, 2774], [2048; 3], 3079, &[vectored]).for_version(CmVersion::V4_0);
-    let fitted = curve.fitted(100.0);
+    let fitted = curve.fitted(100.0, Primaries::Bt709);
     let values = vectored.values();
     assert_eq!(fitted.vectors[0], values[7..13]);
-    assert_eq!(fitted.vectors[1], values[13..]);
+    assert_eq!(fitted.vectors[1], values[13..19]);
     let params = fitted.params();
     assert_eq!(params[20..26], values[7..13]);
-    assert_eq!(params[26..32], values[13..]);
+    assert_eq!(params[26..32], values[13..19]);
     // Eased to none past the brightest display, by the mastering peak.
     let curve = ShotCurve::new(
         [0, 1229, 2774],
@@ -903,5 +1243,67 @@ fn a_fitted_curves_six_vector_trims_are_the_screens_and_in_its_params() {
             ..vectored
         }],
     );
-    assert_eq!(curve.fitted(4000.0).vectors, [[0.0; 6]; 2]);
+    assert_eq!(
+        curve.fitted(4000.0, Primaries::Bt709).vectors,
+        [[0.0; 6]; 2]
+    );
+}
+
+#[test]
+fn a_fitted_curves_tone_detail_is_the_screens_and_in_its_params() {
+    let detailed = |target, tone_detail| Trim {
+        tone_detail,
+        ..trim(target, NONE)
+    };
+    let curve = ShotCurve::new(
+        [0, 1229, 2774],
+        [2048; 3],
+        3079,
+        &[detailed(2081, 2048), detailed(2851, 512)],
+    );
+    let sdr = curve.fitted(100.0, Primaries::Bt709);
+    assert_eq!(sdr.detail, 0.5);
+    assert_eq!(sdr.params()[19], 0.5);
+    // Mixed between displays by their signals, eased to none past the
+    // brightest by the mastering peak.
+    let between = curve.fitted(300.0, Primaries::Bt709).detail;
+    assert!(0.125 < between && between < 0.5, "{between}");
+    let past = [600.0, 800.0, 1000.0].map(|nits| curve.fitted(nits, Primaries::Bt709).detail);
+    assert!(
+        past[0] <= 0.125 && past[0] > past[1] && past[1] > past[2],
+        "{past:?}"
+    );
+    assert_eq!(curve.fitted(4000.0, Primaries::Bt709).detail, 0.0);
+    // None without trims.
+    let bare = ShotCurve::new([0, 1229, 2774], [2048; 3], 3079, &[]);
+    assert_eq!(bare.fitted(100.0, Primaries::Bt709).params()[19], 0.0);
+}
+
+#[test]
+fn levels_2_and_8_give_their_tone_detail_and_level_2s_minus_1_is_none() {
+    let read = |blocks: &[Block]| {
+        let mut all = vec![Block::L1(sys::DmLevel1 {
+            min_pq: 0,
+            max_pq: 2774,
+            avg_pq: 1229,
+        })];
+        all.extend_from_slice(blocks);
+        let frame = rpu_frame(TransferCharacteristic::SMPTE2084, &all);
+        let curve = ShotCurve::of(&frame).expect("a shot's curve");
+        curve
+            .trims()
+            .iter()
+            .map(|t| t.tone_detail)
+            .collect::<Vec<_>>()
+    };
+    let weighted = |ms_weight| {
+        let Block::L2(trim) = level2(2081, NONE) else {
+            unreachable!("level2 gives a level 2")
+        };
+        Block::L2(sys::DmLevel2 { ms_weight, ..trim })
+    };
+    assert_eq!(read(&[weighted(-1)]), [0]);
+    assert_eq!(read(&[weighted(512)]), [512]);
+    assert_eq!(read(&[weighted(-300)]), [0], "below none is none");
+    assert_eq!(read(&[level8(48, NONE)]), [TONE_DETAIL]);
 }

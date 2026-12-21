@@ -3544,14 +3544,14 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Put Block Beside
 
-`block.place`: Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
+`block.place`: Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
 
 - Acts on a block.
 - Arguments:
   - `beside` (text): The block, by its id or label in any window, or by its place from 1 in the window in front.
   - `side` (one of left, right, above, below): The side of that block.
 - Returns: nothing.
-- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
+- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Swap Block With
 
@@ -3565,22 +3565,22 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move Block to Window
 
-`block.move_to_window`: Move the block to the last place in another window, where it continues to play.
+`block.move_to_window`: Move the block to the last place in another window, where it continues to play. If the block was the last in its window, that window closes.
 
 - Acts on a block.
 - Arguments:
   - `window` (text): The id or label of the window, or its number from 1.
 - Returns: nothing.
-- Events: [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed).
+- Events: [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Move Block to New Window
 
-`block.move_to_new_window`: Move the block to a window of its own beside this one, where it continues to play.
+`block.move_to_new_window`: Move the block to a window of its own beside this one, where it continues to play. If the block was the last in its window, that window closes.
 
 - Acts on a block.
 - Arguments: none.
 - Returns: {window}: the new window's id.
-- Events: [`window.created`](#windowcreated), [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed).
+- Events: [`window.created`](#windowcreated), [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Copy File Path
 
@@ -3866,7 +3866,7 @@ A block's playlist window closed, and the block stays open.
 
 #### Open…
 
-`window.open_files`: Choose files or folders to play in the window. If there is no window, they play in a new one.
+`window.open_files`: Choose files or folders to play in the window. If there is no window, they play in a new one. If Settings say to open in a new window, they play in a new one unless the window is empty.
 
 - Acts on a player window.
 - Keys: ⌘O
@@ -4189,7 +4189,7 @@ A player window closed. Plays tells this after it tells that each of its blocks 
 - Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`: the values for its window.
-- Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), or Plays quitting.
+- Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), [`block.place`](#put-block-beside), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or Plays quitting.
 
 #### window.label_changed
 
@@ -4208,7 +4208,7 @@ Another player window came to the front, or no window is in front. If no window 
 - Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`: the values for its window.
-- Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#quit-plays), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), or a click on another window.
+- Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#quit-plays), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), [`block.place`](#put-block-beside), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on another window.
 
 #### window.video_only.on
 
@@ -4300,7 +4300,7 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 
 - Acts on the app.
 - Arguments: none.
-- Returns: {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A protocol with no devices found is not there.
+- Returns: {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by each kind, as "ProRes 422 HQ"), the HDR its screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, the last two null where it does not say. A protocol with no devices found is not there.
 - Events: none.
 
 #### Play On
@@ -4345,6 +4345,33 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 - Returns: nothing.
 - Events: none.
 
+#### Let Other Plays Cast Here/Stop
+
+`cast.receiving.toggle`: Let other Plays on the network cast here, or stop. What each casts plays in a window of its own, named after it, a block for each of its blocks. Settings → Plays on Plays does the same.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged), [`cast.receiving.on`](#castreceivingon), [`cast.receiving.off`](#castreceivingoff).
+
+#### Let Other Plays Cast Here
+
+`cast.receiving.on`: Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. What each casts plays in a window of its own, named after it, a block for each of its blocks. Settings → Plays on Plays does the same.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged), [`cast.receiving.on`](#castreceivingon).
+
+#### Stop Letting Other Plays Cast Here
+
+`cast.receiving.off`: Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Plays on Plays does the same.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`app.settings.changed`](#appsettingschanged), [`cast.receiving.off`](#castreceivingoff).
+
 ### Casting events
 
 #### cast.devices_changed
@@ -4375,6 +4402,22 @@ A block stopped playing on a TV or speaker.
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `device`: The device that the block played on, with its id, kind and name.
 - Caused by: [`cast.stop`](#play-here), or the device stopping or leaving the network.
+
+#### cast.receiving.on
+
+Other Plays on the network began to be let cast here.
+
+- Heard by listeners to the events of the app.
+- Payload: none.
+- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Plays on Plays, importing a settings file, or resetting every setting.
+
+#### cast.receiving.off
+
+Other Plays on the network stopped being let cast here.
+
+- Heard by listeners to the events of the app.
+- Payload: none.
+- Caused by: [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), or a change to letting other Plays cast here in Settings → Plays on Plays, importing a settings file, or resetting every setting.
 
 ## Audio output
 
@@ -4464,7 +4507,7 @@ The sound of the app now goes somewhere else.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
+- Returns: [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys, languages or name. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
 - Events: none.
 
 #### Get Setting
@@ -4534,7 +4577,7 @@ Settings changed.
 - Heard by listeners to the events of the app.
 - Payload:
   - `keys`: The keys of the settings that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 
@@ -4569,13 +4612,14 @@ The keys that run commands changed.
 
 #### Open Paths or URLs
 
-`app.open`: Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
+`app.open`: Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. If Settings say to open in a new window, open a new one unless that window is empty. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
 
 - Acts on a player window.
 - Arguments:
   - `urls` (a list of text): Each is the path of a file or folder, a file:// URL, or the URL of a stream.
   - `autoplay` (true or false, optional): Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
   - `several_files` (one of together, playlist, windows, optional): How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+  - `new_window` (true or false, optional): Whether to open in a new window, unless the window it would open in is empty. If it is not given, Settings decide.
   - `kind` (one of video, audio, optional): Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
 - Returns: {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
 - Events: [`window.created`](#windowcreated), [`window.active_changed`](#windowactive_changed), [`block.created`](#blockcreated), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`block.playback.opened`](#blockplaybackopened).

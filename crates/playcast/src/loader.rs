@@ -91,10 +91,14 @@ impl Playhead {
         }
     }
 
-    /// Where it is at `now`, played on to `end` at most.
+    /// Where it is at `now`, played on to `end` at most: at `end` from
+    /// when `reaches` says it gets there, however that time was rounded.
     pub fn at(&self, now: Instant, end: f64) -> f64 {
         if self.waiting || self.rate <= 0.0 {
             return self.position;
+        }
+        if self.reaches(end).is_some_and(|reached| now >= reached) {
+            return end;
         }
         let played = now.saturating_duration_since(self.since).as_secs_f64() * self.rate;
         (self.position + played).min(end.max(self.position))
@@ -208,6 +212,13 @@ impl Playback {
     /// Whether it has what plays at `now`: it waits for none.
     pub fn ready(&self) -> bool {
         self.loaded.end_from(self.playhead.position) > self.playhead.position || self.to_end
+    }
+
+    /// Whether it played to its end at `now`: all of it is loaded, and it
+    /// is where it ends.
+    pub fn ended(&self, now: Instant) -> bool {
+        self.duration
+            .is_some_and(|duration| self.to_end && self.position(now) >= duration)
     }
 
     /// Whether it ran out of what's loaded at `now`, short of the end.
@@ -635,13 +646,13 @@ impl Loader {
     }
 
     /// Wait till `until` at the latest, or till told something; and till
-    /// where it plays runs out of what's loaded, which changes what it
-    /// says.
+    /// where it plays runs out of what's loaded, or gets to its end, which
+    /// changes what it says.
     fn wait(&self, now: Instant, until: Option<Instant>) -> Next {
         let runs_out = self
             .playhead
             .reaches(self.play_end())
-            .filter(|&at| at > now && !self.to_end());
+            .filter(|&at| at > now);
         match (until, runs_out) {
             (Some(until), Some(runs_out)) => Next::At(until.min(runs_out)),
             (Some(at), None) | (None, Some(at)) => Next::At(at),

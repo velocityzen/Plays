@@ -453,3 +453,74 @@ fn a_url_names_a_user_where_one_is_before_its_host_alone() {
         assert!(!names_a_user(unnamed), "{unnamed}");
     }
 }
+
+/// A player is sent the file as it is, whatever is asked: of any codecs,
+/// in any container, with the streams picked, which it plays as it picks
+/// them itself, and no subtitles drawn, sound delayed or picture changed,
+/// which it shows itself.
+#[test]
+fn a_player_is_sent_the_file_as_it_is_whatever_is_asked() {
+    let mut media = with_pictures(VideoCodec::Other);
+    media.container = Container::Other;
+    let asked = CastRequest {
+        audio: Pick::Off,
+        subtitles: Some(SubtitleSource::Track(2)),
+        audio_delay: 0.5,
+        adjustments: Some(Adjustments {
+            turns: 1,
+            ..Adjustments::default()
+        }),
+        filters: Filters {
+            deinterlace: true,
+            ..Filters::default()
+        },
+        ..CastRequest::new(Source::File("film.xyz".into()), Profile::player())
+    };
+    let plan = plan(&media, &asked).unwrap();
+    assert_eq!(plan.delivery, Delivery::File);
+    assert_eq!(
+        plan.video,
+        Some(VideoPlan::Copy {
+            stream: 0,
+            codec: VideoCodec::Other,
+            dolby_vision: false,
+        })
+    );
+    assert_eq!(plan.audio, None, "as picked");
+    assert_eq!(plan.subtitles, None);
+    assert_eq!(plan.audio_delay, 0.0);
+    assert_eq!(plan.adjustments, None);
+    assert_eq!(plan.filters, Filters::default());
+    assert_eq!(plan.describe(), "as is");
+
+    // The same of a stream, by its URL.
+    let stream = CastRequest {
+        source: Source::Stream {
+            url: "https://example.com/live.m3u8".into(),
+            live: true,
+        },
+        ..asked
+    };
+    assert_eq!(
+        super::plan(&media, &stream).unwrap().delivery,
+        Delivery::Direct
+    );
+}
+
+/// Another device, not a player of its own, isn't sent the file of what
+/// it can't play.
+#[test]
+fn a_device_that_is_no_player_isnt_sent_what_it_cant_play() {
+    let mut media = with_pictures(VideoCodec::Other);
+    media.container = Container::Other;
+    let request = CastRequest::new(Source::File("film.xyz".into()), Profile::default());
+    assert!(!matches!(
+        plan(&media, &request),
+        Ok(Plan {
+            delivery: Delivery::File,
+            ..
+        })
+    ));
+    assert!(!Profile::default().player);
+    assert!(Profile::player().player);
+}

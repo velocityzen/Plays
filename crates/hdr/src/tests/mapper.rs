@@ -3,7 +3,7 @@ use hegel::generators as gs;
 
 use super::*;
 use crate::shot::{GRADED_WHITE_NITS, TABLE_STEPS, saturated, six_vectored};
-use crate::{CmVersion, MOST_ANCHORS, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
+use crate::{CmVersion, MOST_ANCHORS, Primaries, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -202,7 +202,7 @@ fn maps_a_row_pixel_by_pixel_as_far_as_both_go() {
     // Half a pixel over, which isn't read.
     rgb48.extend([0xff; 3]);
     let mut bgra = vec![7; 2 * 4 + 3];
-    mapper.row(&rgb48, &mut bgra);
+    mapper.row(0, &rgb48, &mut bgra);
     assert_eq!(&bgra[..4], &mapper.pixel(pixels[0]));
     assert_eq!(&bgra[4..8], &mapper.pixel(pixels[1]));
     assert_eq!(&bgra[8..], &[7; 3]);
@@ -219,7 +219,7 @@ fn reshapes_a_row_through_pq() {
     let luma = [code(0.0), code(((white - 0.25) * 2.0).sqrt())].concat();
     let chroma = [code(testing::NEUTRAL); 2].concat();
     let mut bgra = [0; 8];
-    mapper.reshaped_row(&reshaping, [&luma, &chroma, &chroma], &mut bgra);
+    mapper.reshaped_row(&reshaping, 0, [&luma, &chroma, &chroma], &mut bgra);
     let [b, g, r, a] = bgra[4..] else {
         unreachable!()
     };
@@ -311,6 +311,9 @@ fn shot_curve(tc: &TestCase) -> Option<ShotCurve> {
                 vectors: std::array::from_fn(|_| {
                     std::array::from_fn(|_| tc.draw(gs::integers::<u8>()))
                 }),
+                tone_detail: code(),
+                black: code(),
+                primaries: Primaries::of_index(tc.draw(gs::integers::<u8>().max_value(3))),
             })
             .collect();
         let version = if tc.draw(gs::booleans()) {
@@ -402,7 +405,7 @@ fn faint(shot: &ShotCurve, light: [f32; 3]) -> f32 {
     let brightest = crate::bt2020_to_bt709(light)
         .into_iter()
         .fold(0.0, f32::max);
-    let fitted = shot.fitted(GRADED_WHITE_NITS);
+    let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
     let steps = TABLE_STEPS as f32;
     let mut faint = 0.0;
     let [darkest, brightest_in_shot] = fitted.shape.ends();
@@ -437,7 +440,7 @@ fn fitted_by(
         if brightest <= 0.0 {
             return rgb;
         }
-        let fitted = shot.fitted(GRADED_WHITE_NITS);
+        let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
         let lit = fitted.light(brightest);
         let [.., chroma, saturation] = fitted.trims;
         let rgb = rgb.map(|c| c * lit / brightest);
@@ -497,7 +500,7 @@ fn a_row_comes_out_as_its_curves_work_out(tc: TestCase) {
         .collect();
     // A pixel more than there are, which stays as it was.
     let mut bgra = vec![7; (pixels.len() + 1) * 4];
-    mapper.row(&rgb48, &mut bgra);
+    mapper.row(0, &rgb48, &mut bgra);
     for (&rgb, out) in pixels.iter().zip(bgra.chunks(4)) {
         let signal = rgb.map(|c| f32::from(c) / 65535.0);
         let nits = match transfer {
@@ -546,7 +549,12 @@ fn a_reshaped_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     let plane = |c: usize| -> Vec<u8> { pixels.iter().flat_map(|p| p[c].to_le_bytes()).collect() };
     let planes = [plane(0), plane(1), plane(2)];
     let mut bgra = vec![7; (pixels.len() + 1) * 4];
-    mapper.reshaped_row(&reshaping, planes.each_ref().map(Vec::as_slice), &mut bgra);
+    mapper.reshaped_row(
+        &reshaping,
+        0,
+        planes.each_ref().map(Vec::as_slice),
+        &mut bgra,
+    );
     for (&codes, out) in pixels.iter().zip(bgra.chunks(4)) {
         let samples = codes.map(|c| f32::from(c) / 65536.0);
         let nits = reshaping.lms_to_rgb(reshaping.lms_signal(samples).map(pq_to_nits));
@@ -630,7 +638,7 @@ fn a_tv_row_comes_out_in_place_as_its_curves_work_out(tc: TestCase) {
     let mut row = rgb48(&pixels);
     // Half a pixel over, which stays as it was.
     row.extend([7; 3]);
-    mapper.row(transfer, &mut row);
+    mapper.row(transfer, 0, &mut row);
     for (&rgb, out) in pixels.iter().zip(row.chunks(6)) {
         let signal = rgb.map(|c| f32::from(c) / 65535.0);
         let nits = match transfer {
@@ -695,7 +703,12 @@ fn a_reshaped_tv_row_comes_out_as_its_curves_work_out(tc: TestCase) {
     mapper.set_shot_curve(shot.as_ref());
     // A pixel more than there are, which stays as it was.
     let mut row = vec![7; (pixels.len() + 1) * 6];
-    mapper.reshaped_row(&reshaping, planes.each_ref().map(Vec::as_slice), &mut row);
+    mapper.reshaped_row(
+        &reshaping,
+        0,
+        planes.each_ref().map(Vec::as_slice),
+        &mut row,
+    );
     for (&codes, out) in pixels.iter().zip(row.chunks(6)) {
         let nits = reshaped_nits(&reshaping, codes);
         let light = fitted_by(
@@ -758,4 +771,264 @@ fn a_reshaped_hdr10_row_comes_out_in_pq_as_its_curves_work_out(tc: TestCase) {
         }
     }
     assert_eq!(&row[pixels.len() * 6..], &[7; 6]);
+}
+
+/// A shot whose trim for 100 nits keeps tone detail of `code`, fitting a
+/// 1,000-nit master's highlights down.
+fn detailed_shot(code: u16) -> ShotCurve {
+    let trim = Trim {
+        tone_detail: code,
+        ..Trim::new(2081, [2048; 5])
+    };
+    ShotCurve::new([0, 1229, 3079], [2048; 3], 3079, &[trim])
+}
+
+/// PQ signals as 16-bit codes.
+fn pq_code(signal: f32) -> u16 {
+    (signal * 65535.0).round() as u16
+}
+
+/// A `width` x `height` picture of greys, `signal(x, y)` each, as rows of
+/// RGB48LE.
+fn greys(width: usize, height: usize, signal: impl Fn(usize, usize) -> f32) -> Vec<Vec<u8>> {
+    (0..height)
+        .map(|y| {
+            rgb48(
+                &(0..width)
+                    .map(|x| [pq_code(signal(x, y)); 3])
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect()
+}
+
+/// Fine stripes in a shot's highlights, which its fitting flattens.
+fn stripes(x: usize, y: usize) -> f32 {
+    if (x + y).is_multiple_of(2) {
+        0.60
+    } else {
+        0.66
+    }
+}
+
+/// `picture`'s rows fitted by `mapper` with `shot`'s curve, its tone detail
+/// readied first where `ready` says.
+fn fitted_rows(
+    mapper: &mut ToneMapper,
+    shot: &ShotCurve,
+    picture: &[Vec<u8>],
+    ready: bool,
+) -> Vec<Vec<u8>> {
+    mapper.set_shot_curve(Some(shot));
+    let width = picture[0].len() / 6;
+    if ready {
+        mapper.ready_detail(width, picture.len(), |y| &picture[y]);
+    }
+    (picture.iter().enumerate())
+        .map(|(y, row)| {
+            let mut bgra = vec![0; width * 4];
+            mapper.row(y, row, &mut bgra);
+            bgra
+        })
+        .collect()
+}
+
+/// The green of the pixel at `(x, y)` of BGRA rows.
+fn green(rows: &[Vec<u8>], x: usize, y: usize) -> i32 {
+    i32::from(rows[y][x * 4 + 1])
+}
+
+#[test]
+fn tone_detail_adds_back_the_contrast_a_shots_fitting_flattens_as_far_as_it_says() {
+    let picture = greys(32, 16, stripes);
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    let contrast = |rows: &[Vec<u8>]| green(rows, 16, 8) - green(rows, 17, 8);
+    let flat = contrast(&fitted_rows(&mut mapper, &detailed_shot(0), &picture, true));
+    let half = contrast(&fitted_rows(
+        &mut mapper,
+        &detailed_shot(2048),
+        &picture,
+        true,
+    ));
+    let all = contrast(&fitted_rows(
+        &mut mapper,
+        &detailed_shot(4095),
+        &picture,
+        true,
+    ));
+    assert!(flat < 0, "the brighter stripe is the brighter: {flat}");
+    assert!(all < half && half < flat, "{flat}, {half}, {all}");
+    // Each pixel as the shot's fitted curve gives it, with the blur and the
+    // share kept that its picture's detail gives there.
+    let shot = detailed_shot(4095);
+    let rows = fitted_rows(&mut mapper, &shot, &picture, true);
+    let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
+    for (x, y) in [(16, 8), (17, 8), (0, 0), (31, 15), (5, 0)] {
+        let detail = mapper.detail.rows(y).expect("readied").at(x);
+        let signal = f32::from(pq_code(stripes(x, y))) / 65535.0;
+        let light = pq_to_nits(signal) / REFERENCE_WHITE_NITS;
+        let lit = fitted.detailed_light(light, detail);
+        let slack = Slack {
+            relative: 2e-3,
+            absolute: 1e-4,
+        };
+        let out = &rows[y][x * 4..][..4];
+        assert!(
+            encodes(&mapper, [lit; 3], out, slack),
+            "({x}, {y}): {out:?}, not {lit} by {detail:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flat_picture_fits_alike_with_tone_detail_and_without() {
+    let picture = greys(24, 10, |_, _| 0.63);
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    let shot = detailed_shot(4095);
+    let with = fitted_rows(&mut mapper, &shot, &picture, true);
+    let without = fitted_rows(&mut mapper, &shot, &picture, false);
+    for (a, b) in with.iter().flatten().zip(without.iter().flatten()) {
+        assert!(a.abs_diff(*b) <= 1, "{a} and {b}");
+    }
+}
+
+#[test]
+fn rows_get_no_tone_detail_unreadied_for_their_picture_or_without_any() {
+    let picture = greys(32, 16, stripes);
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    let shot = detailed_shot(4095);
+    let none = fitted_rows(&mut mapper, &shot, &picture, false);
+    let readied = fitted_rows(&mut mapper, &shot, &picture, true);
+    assert_ne!(readied, none);
+    // The next picture's shot set, its detail not yet readied: the rows
+    // get none of the last picture's.
+    mapper.set_shot_curve(Some(&shot));
+    let mut bgra = vec![0; 32 * 4];
+    mapper.row(8, &picture[8], &mut bgra);
+    assert_eq!(bgra, none[8]);
+    // A shot without tone detail: readied or not, alike.
+    let bare = detailed_shot(0);
+    assert_eq!(
+        fitted_rows(&mut mapper, &bare, &picture, true),
+        fitted_rows(&mut mapper, &bare, &picture, false)
+    );
+    // No shot: alike too.
+    mapper.set_shot_curve(None);
+    mapper.ready_detail(32, 16, |y| &picture[y]);
+    mapper.row(8, &picture[8], &mut bgra);
+    let mut unreadied = ToneMapper::new(Transfer::Pq);
+    unreadied.set_shot_curve(None);
+    let mut plain = vec![0; 32 * 4];
+    unreadied.row(8, &picture[8], &mut plain);
+    assert_eq!(bgra, plain);
+}
+
+#[test]
+fn a_tv_and_reshaped_rows_get_tone_detail_too() {
+    let (width, height) = (32, 16);
+    let shot = detailed_shot(4095);
+    let picture = greys(width, height, stripes);
+    // A TV's rows, in place.
+    let tv_rows = |ready: bool| {
+        let mut mapper = TvMapper::new();
+        mapper.set_shot_curve(Some(&shot));
+        if ready {
+            mapper.ready_detail(Transfer::Pq, width, height, |y| &picture[y]);
+        }
+        let mut rows = picture.clone();
+        for (y, row) in rows.iter_mut().enumerate() {
+            mapper.row(Transfer::Pq, y, row);
+        }
+        rows
+    };
+    let green48 = |rows: &[Vec<u8>], x: usize| {
+        i32::from(u16::from_le_bytes([rows[8][x * 6 + 2], rows[8][x * 6 + 3]]))
+    };
+    let tv_contrast = |rows: &[Vec<u8>]| green48(rows, 17) - green48(rows, 16);
+    assert!(tv_contrast(&tv_rows(true)) > tv_contrast(&tv_rows(false)));
+    // Dolby Vision's IPT, reshaped: luma whose PQ signal is the stripes'
+    // (the second piece of its curve, x² / 2 + 1/4), chroma neutral.
+    let reshaping = testing::reshaping();
+    let code = |v: f32| ((v * 65536.0).round() as u16).to_le_bytes();
+    let luma: Vec<Vec<u8>> = (0..height)
+        .map(|y| {
+            (0..width)
+                .flat_map(|x| code(((stripes(x, y) - 0.25) * 2.0).sqrt()))
+                .collect()
+        })
+        .collect();
+    let chroma: Vec<u8> = (0..width).flat_map(|_| code(testing::NEUTRAL)).collect();
+    let planes = |y: usize| [luma[y].as_slice(), &chroma, &chroma];
+    let screen_rows = |ready: bool| {
+        let mut mapper = ToneMapper::new(Transfer::Pq);
+        mapper.set_shot_curve(Some(&shot));
+        if ready {
+            mapper.ready_reshaped_detail(&reshaping, width, height, planes);
+        }
+        (0..height)
+            .map(|y| {
+                let mut bgra = vec![0; width * 4];
+                mapper.reshaped_row(&reshaping, y, planes(y), &mut bgra);
+                bgra
+            })
+            .collect::<Vec<_>>()
+    };
+    let contrast = |rows: &[Vec<u8>]| green(rows, 17, 8) - green(rows, 16, 8);
+    assert!(contrast(&screen_rows(true)) > contrast(&screen_rows(false)));
+    let tv_reshaped = |ready: bool| {
+        let mut mapper = TvMapper::new();
+        mapper.set_shot_curve(Some(&shot));
+        if ready {
+            mapper.ready_reshaped_detail(&reshaping, width, height, planes);
+        }
+        (0..height)
+            .map(|y| {
+                let mut rgb48 = vec![0; width * 6];
+                mapper.reshaped_row(&reshaping, y, planes(y), &mut rgb48);
+                rgb48
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(tv_contrast(&tv_reshaped(true)) > tv_contrast(&tv_reshaped(false)));
+}
+
+/// Any picture, as small as a pixel, each of its pixels a grey: readied
+/// with any shot's tone detail, each comes out as the shot's fitted curve
+/// gives it with the blur and the share kept there.
+#[hegel::test]
+fn a_readied_pictures_pixels_come_out_as_their_detail_works_out(tc: TestCase) {
+    let width = tc.draw(gs::integers::<usize>().min_value(1).max_value(24));
+    let height = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+    let codes = tc.draw(
+        gs::vecs(gs::integers::<u16>())
+            .min_size(width * height)
+            .max_size(width * height),
+    );
+    let code = tc.draw(gs::integers::<u16>().max_value(4095));
+    let shot = detailed_shot(code);
+    let picture: Vec<Vec<u8>> = codes
+        .chunks(width)
+        .map(|row| rgb48(&row.iter().map(|&c| [c; 3]).collect::<Vec<_>>()))
+        .collect();
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    let rows = fitted_rows(&mut mapper, &shot, &picture, true);
+    let fitted = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
+    // A shot without tone detail readies none.
+    assert_eq!(mapper.detail.rows(0).is_some(), code > 0);
+    for (y, row) in rows.iter().enumerate() {
+        for (x, out) in row.chunks(4).enumerate() {
+            let detail = (mapper.detail.rows(y)).map_or([0.0; 2], |rows| rows.at(x));
+            let light =
+                pq_to_nits(f32::from(codes[y * width + x]) / 65535.0) / REFERENCE_WHITE_NITS;
+            let lit = fitted.detailed_light(light, detail);
+            let slack = Slack {
+                relative: 2e-3,
+                absolute: 4.0 * (2e-3 * 0.01 + faint(&shot, [light; 3])),
+            };
+            assert!(
+                encodes(&mapper, [lit; 3], out, slack),
+                "({x}, {y}) of {width} x {height}: {out:?}, not {lit} by {detail:?}"
+            );
+        }
+    }
 }

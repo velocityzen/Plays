@@ -2,14 +2,20 @@
 //! textures of their own, uploaded once for each frame while it is on
 //! screen, the parameters `fs_yuv` converts them with as it draws them,
 //! and ProRes RAW's mosaics, developed once for each frame as they are
-//! uploaded.
+//! uploaded. A Dolby Vision shot's tone detail is readied at the frame's
+//! size, its differences drawn then blurred across and down, once for each
+//! frame and shot, and the table its colors are squeezed into BT.709's
+//! gamut by uploaded once for each squeeze.
 
 use crate::{PaintSurface, RAW_PARAMS_SIZE, Scene, YuvFrame, YuvLayout, YuvTransfer};
 use blade_graphics::{self as gpu, ShaderData as _};
 use blade_util::{BufferBelt, BufferBeltDescriptor};
 use bytemuck::{Pod, Zeroable};
 use collections::FxHashMap;
-use hdr::{GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, SCENE_PARAMS, SHOT_PARAMS, TONE_PARAMS};
+use hdr::{
+    GRADED_WHITE_NITS, GamutSqueeze, HUES, INTENSITIES, Primaries, REFERENCE_WHITE_NITS,
+    SCENE_PARAMS, SHOT_DETAIL_PARAM, SHOT_PARAMS, TONE_PARAMS,
+};
 use std::sync::Arc;
 
 use super::{BladeRenderer, GlobalParams, PodBounds};
@@ -33,7 +39,10 @@ pub(super) struct YuvParams {
     peak_nits: f32,
     /// How it's scaled up, as `Upscaling` numbers it.
     upscaling: u32,
-    _padding: [f32; 2],
+    /// SDR white in nits where the shot's colors are squeezed into BT.709's
+    /// gamut, by the table `t_yuv_gamut` holds; 0 where they aren't.
+    gamut_white: f32,
+    _padding: f32,
     /// HDR10+'s curve for the scene fitted under SDR white, its degree 0
     /// without one (`SceneCurve::params`).
     scene_curve: [[f32; 4]; SCENE_PARAMS / 4],
@@ -52,6 +61,14 @@ impl YuvParams {
         let frame = &surface.frame;
         let color = frame.color();
         let content = surface.content;
+        // The swapchain's top is SDR white, Dolby's 100 nits, and its
+        // primaries BT.709's.
+        let shot_fit =
+            (surface.shot_curve).map(|curve| curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709));
+        let gamut_white = match shot_fit {
+            Some(fit) if gamut_squeeze(surface).is_some() => fit.white,
+            _ => 0.,
+        };
         Self {
             bounds: surface.bounds.into(),
             content_mask: surface.content_mask.bounds.into(),
@@ -75,7 +92,8 @@ impl YuvParams {
             chroma_siting: [color.chroma_siting[0], color.chroma_siting[1], 0., 0.],
             peak_nits: color.peak_nits.unwrap_or(0.),
             upscaling: surface.upscaling as u32,
-            _padding: [0.; 2],
+            gamut_white,
+            _padding: 0.,
             scene_curve: bytemuck::cast(surface.scene_curve.map_or(
                 [0.; SCENE_PARAMS],
                 |curve| {
@@ -83,10 +101,7 @@ impl YuvParams {
                     curve.params(REFERENCE_WHITE_NITS)
                 },
             )),
-            shot_curve: bytemuck::cast(surface.shot_curve.map_or([0.; SHOT_PARAMS], |curve| {
-                // The swapchain's top is SDR white, Dolby's 100 nits.
-                curve.fitted(GRADED_WHITE_NITS).params()
-            })),
+            shot_curve: bytemuck::cast(shot_fit.map_or([0.; SHOT_PARAMS], |fit| fit.params())),
             // Under the swapchain's top, SDR white.
             tone_curve: bytemuck::cast(surface.tone_curve.params(1., color.peak_nits)),
             raw: frame.raw().map_or([[0; 4]; RAW_PARAMS_SIZE / 16], |raw| {
@@ -94,6 +109,34 @@ impl YuvParams {
             }),
         }
     }
+
+    /// Whether the shot keeps tone detail, which only HDR has.
+    fn keeps_tone_detail(&self) -> bool {
+        self.transfer != 0 && self.shot_curve[SHOT_DETAIL_PARAM / 4][SHOT_DETAIL_PARAM % 4] > 0.
+    }
+
+    /// The fitted shot, as bits: what tone detail is readied for.
+    fn shot(&self) -> [u32; SHOT_PARAMS] {
+        bytemuck::cast(self.shot_curve)
+    }
+
+    /// Keep none of the shot's tone detail, where it wasn't readied.
+    fn without_tone_detail(&mut self) {
+        self.shot_curve[SHOT_DETAIL_PARAM / 4][SHOT_DETAIL_PARAM % 4] = 0.;
+    }
+
+    /// Squeeze none of the shot's colors, where their table wasn't
+    /// uploaded.
+    fn without_gamut_squeeze(&mut self) {
+        self.gamut_white = 0.;
+    }
+}
+
+/// How `surface`'s Dolby Vision shot squeezes its colors from the gamut of
+/// the display it was mastered on into BT.709's, the swapchain's, if it
+/// does.
+fn gamut_squeeze(surface: &PaintSurface) -> Option<Arc<GamutSqueeze>> {
+    surface.shot_curve?.squeeze(Primaries::Bt709)
 }
 
 /// A texture for one plane.
@@ -108,7 +151,24 @@ struct PlaneTexture {
 /// mosaic's are its samples and the picture they develop into.
 struct Uploaded {
     planes: Vec<PlaneTexture>,
+    /// Its shot's tone detail, where it was readied.
+    detail: Option<Detail>,
     drawn: bool,
+}
+
+/// A squeeze's table on the GPU, and whether a frame drawn this frame is
+/// squeezed by it.
+struct GamutTexture {
+    squeeze: Arc<GamutSqueeze>,
+    texture: PlaneTexture,
+    drawn: bool,
+}
+
+/// A frame's tone detail, readied for a shot: its blur, then its blur
+/// across, at the frame's size.
+struct Detail {
+    shot: [u32; SHOT_PARAMS],
+    textures: [PlaneTexture; 2],
 }
 
 /// The frames on screen, uploaded, and textures to upload others into.
@@ -116,6 +176,8 @@ pub(super) struct YuvTextures {
     gpu: Arc<gpu::Context>,
     upload_belt: BufferBelt,
     frames: FxHashMap<u64, Uploaded>,
+    /// The tables of the squeezes of the frames on screen.
+    gamuts: Vec<GamutTexture>,
     /// Textures no frame on screen uses any more, to use again.
     spare: Vec<PlaneTexture>,
 }
@@ -123,6 +185,13 @@ pub(super) struct YuvTextures {
 /// What a mosaic's picture is developed into: its light, relative to SDR
 /// white.
 const DEVELOPED_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba16Float;
+
+/// What tone detail's differences and their blur are drawn into.
+const DETAIL_FORMAT: gpu::TextureFormat = gpu::TextureFormat::R16Float;
+
+/// What a squeeze's table is uploaded into: the screen's edge and how hard
+/// it squeezes, at each of its intensities and hues.
+const GAMUT_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rg32Float;
 
 /// How a plane's samples go in a texture: 8-bit ones as they are, 16-bit
 /// ones as their two bytes in two channels (blade has no 16-bit unorm
@@ -146,13 +215,15 @@ impl YuvTextures {
                 alignment: 64,
             }),
             frames: FxHashMap::default(),
+            gamuts: Vec::new(),
             spare: Vec::new(),
         }
     }
 
-    /// Upload the frames in `surfaces` that aren't yet, with copies on
-    /// `encoder` before the frame's render pass; hand back the ProRes RAW
-    /// frames among them, to develop before it.
+    /// Upload the frames in `surfaces` that aren't yet, and the tables of
+    /// their squeezes, with copies on `encoder` before the frame's render
+    /// pass; hand back the ProRes RAW frames among them, to develop before
+    /// it.
     fn prepare(
         &mut self,
         surfaces: &[PaintSurface],
@@ -161,10 +232,16 @@ impl YuvTextures {
         for uploaded in self.frames.values_mut() {
             uploaded.drawn = false;
         }
+        for gamut in &mut self.gamuts {
+            gamut.drawn = false;
+        }
         let mut created = Vec::new();
         let mut copies = Vec::new();
         let mut developing = Vec::new();
         for surface in surfaces {
+            if let Some(squeeze) = gamut_squeeze(surface) {
+                self.upload_gamut(squeeze, &mut created, &mut copies);
+            }
             let frame = &surface.frame;
             if let Some(uploaded) = self.frames.get_mut(&frame.id()) {
                 uploaded.drawn = true;
@@ -180,6 +257,7 @@ impl YuvTextures {
                 frame.id(),
                 Uploaded {
                     planes,
+                    detail: None,
                     drawn: true,
                 },
             );
@@ -232,6 +310,37 @@ impl YuvTextures {
             .collect()
     }
 
+    /// A texture holding `squeeze`'s table, once the `copies` are made,
+    /// drawn this frame.
+    fn upload_gamut(
+        &mut self,
+        squeeze: Arc<GamutSqueeze>,
+        created: &mut Vec<gpu::Texture>,
+        copies: &mut Vec<(gpu::BufferPiece, u32, gpu::Texture, (u32, u32))>,
+    ) {
+        if let Some(gamut) = (self.gamuts.iter_mut()).find(|g| Arc::ptr_eq(&g.squeeze, &squeeze)) {
+            gamut.drawn = true;
+            return;
+        }
+        let size = (HUES as u32, INTENSITIES as u32);
+        let texture = self.texture(GAMUT_FORMAT, size, created);
+        let bytes: &[u8] = bytemuck::cast_slice(squeeze.table());
+        let data = self.upload_belt.alloc_bytes(bytes, &self.gpu);
+        copies.push((data, size.0 * 8, texture.texture, size));
+        self.gamuts.push(GamutTexture {
+            squeeze,
+            texture,
+            drawn: true,
+        });
+    }
+
+    /// The view of `squeeze`'s table, if it's uploaded.
+    fn gamut(&self, squeeze: &Arc<GamutSqueeze>) -> Option<gpu::TextureView> {
+        (self.gamuts.iter())
+            .find(|gamut| Arc::ptr_eq(&gamut.squeeze, squeeze))
+            .map(|gamut| gamut.texture.view)
+    }
+
     /// A spare texture of this format and size, or a new one.
     fn texture(
         &mut self,
@@ -258,7 +367,7 @@ impl YuvTextures {
             mip_level_count: 1,
             sample_count: 1,
             dimension: gpu::TextureDimension::D2,
-            usage: if format == DEVELOPED_FORMAT {
+            usage: if format == DEVELOPED_FORMAT || format == DETAIL_FORMAT {
                 gpu::TextureUsage::TARGET | gpu::TextureUsage::RESOURCE
             } else {
                 gpu::TextureUsage::COPY | gpu::TextureUsage::RESOURCE
@@ -291,10 +400,51 @@ impl YuvTextures {
         Some([view(0), view(1), view(2)])
     }
 
+    /// Frame `id`'s tone detail, as readied for `shot`.
+    fn detail(&self, id: u64, shot: [u32; SHOT_PARAMS]) -> Option<gpu::TextureView> {
+        let detail = self.frames.get(&id)?.detail.as_ref()?;
+        (detail.shot == shot).then_some(detail.textures[0].view)
+    }
+
+    /// Textures for frame `id`'s tone detail for `shot`, its blur then its
+    /// blur across, to ready with draws on `encoder`; none where it's
+    /// readied for it already, or the frame isn't uploaded.
+    fn detail_to_ready(
+        &mut self,
+        id: u64,
+        shot: [u32; SHOT_PARAMS],
+        encoder: &mut gpu::CommandEncoder,
+    ) -> Option<[gpu::TextureView; 2]> {
+        let uploaded = self.frames.get_mut(&id)?;
+        if let Some(detail) = &mut uploaded.detail {
+            if detail.shot == shot {
+                return None;
+            }
+            detail.shot = shot;
+            return Some(detail.textures.each_ref().map(|texture| texture.view));
+        }
+        let size = (uploaded.planes.first()?).size;
+        let mut created = Vec::new();
+        let textures = [(); 2].map(|_| self.texture(DETAIL_FORMAT, size, &mut created));
+        for texture in created {
+            encoder.init_texture(texture);
+        }
+        let views = textures.each_ref().map(|texture| texture.view);
+        self.frames.get_mut(&id)?.detail = Some(Detail { shot, textures });
+        Some(views)
+    }
+
     /// Once the frame is submitted and the one before it is done: frames
-    /// not drawn in it give their textures back, as nothing uses them now.
+    /// not drawn in it, and squeezes none of its frames is squeezed by,
+    /// give their textures back, as nothing uses them now.
     pub(super) fn after_frame(&mut self, sync_point: &gpu::SyncPoint) {
         self.upload_belt.flush(sync_point);
+        let (drawn, gone) = std::mem::take(&mut self.gamuts)
+            .into_iter()
+            .partition(|gamut| gamut.drawn);
+        self.gamuts = drawn;
+        self.spare
+            .extend(gone.into_iter().map(|gamut: GamutTexture| gamut.texture));
         let gone: Vec<u64> = self
             .frames
             .iter()
@@ -304,6 +454,12 @@ impl YuvTextures {
         for id in gone {
             if let Some(uploaded) = self.frames.remove(&id) {
                 self.spare.extend(uploaded.planes);
+                self.spare.extend(
+                    uploaded
+                        .detail
+                        .into_iter()
+                        .flat_map(|detail| detail.textures),
+                );
             }
         }
         // Keep enough to reuse for the next frames of the videos on screen,
@@ -325,7 +481,14 @@ impl YuvTextures {
         let planes: Vec<PlaneTexture> = self
             .frames
             .drain()
-            .flat_map(|(_, uploaded)| uploaded.planes)
+            .flat_map(|(_, uploaded)| {
+                let detail = uploaded
+                    .detail
+                    .into_iter()
+                    .flat_map(|detail| detail.textures);
+                uploaded.planes.into_iter().chain(detail)
+            })
+            .chain(self.gamuts.drain(..).map(|gamut| gamut.texture))
             .chain(self.spare.drain(..))
             .collect();
         for plane in planes {
@@ -344,6 +507,8 @@ struct ShaderYuvData {
     t_yuv_cb: gpu::TextureView,
     t_yuv_cr: gpu::TextureView,
     s_yuv: gpu::Sampler,
+    t_yuv_detail: gpu::TextureView,
+    t_yuv_gamut: gpu::TextureView,
 }
 
 /// What draws video frames' planes and ProRes RAW's pictures, and what
@@ -355,6 +520,8 @@ pub(super) struct YuvPipelines {
     raw: gpu::RenderPipeline,
     /// Develops a mosaic into its picture.
     develop: gpu::RenderPipeline,
+    /// Draws tone detail's differences, then blurs them across, then down.
+    detail: [gpu::RenderPipeline; 3],
 }
 
 impl YuvPipelines {
@@ -380,11 +547,10 @@ impl YuvPipelines {
                 multisample_state: gpu::MultisampleState::default(),
             })
         };
-        Self {
-            planes: drawing("yuv", "fs_yuv"),
-            raw: drawing("yuv-raw", "fs_yuv_raw"),
-            develop: gpu.create_render_pipeline(gpu::RenderPipelineDesc {
-                name: "yuv-raw-develop",
+        // A triangle over all of a target of `format`.
+        let covering = |name, fragment, format| {
+            gpu.create_render_pipeline(gpu::RenderPipelineDesc {
+                name,
                 data_layouts: &[&ShaderYuvData::layout()],
                 vertex: shader.at("vs_raw_develop"),
                 vertex_fetches: &[],
@@ -393,14 +559,24 @@ impl YuvPipelines {
                     ..Default::default()
                 },
                 depth_stencil: None,
-                fragment: Some(shader.at("fs_raw_develop")),
+                fragment: Some(shader.at(fragment)),
                 color_targets: &[gpu::ColorTargetState {
-                    format: DEVELOPED_FORMAT,
+                    format,
                     blend: None,
                     write_mask: gpu::ColorWrites::default(),
                 }],
                 multisample_state: gpu::MultisampleState::default(),
-            }),
+            })
+        };
+        Self {
+            planes: drawing("yuv", "fs_yuv"),
+            raw: drawing("yuv-raw", "fs_yuv_raw"),
+            develop: covering("yuv-raw-develop", "fs_raw_develop", DEVELOPED_FORMAT),
+            detail: [
+                covering("yuv-differences", "fs_yuv_differences", DETAIL_FORMAT),
+                covering("yuv-detail-across", "fs_yuv_detail_across", DETAIL_FORMAT),
+                covering("yuv-detail-down", "fs_yuv_detail_down", DETAIL_FORMAT),
+            ],
         }
     }
 
@@ -408,15 +584,76 @@ impl YuvPipelines {
         gpu.destroy_render_pipeline(&mut self.planes);
         gpu.destroy_render_pipeline(&mut self.raw);
         gpu.destroy_render_pipeline(&mut self.develop);
+        for pipeline in &mut self.detail {
+            gpu.destroy_render_pipeline(pipeline);
+        }
     }
 }
 
 impl BladeRenderer {
     /// Upload the frames `scene` draws that aren't yet, before its render
-    /// pass, and develop the ProRes RAW frames among them.
+    /// pass, develop the ProRes RAW frames among them, and ready the tone
+    /// detail of the shots that keep some.
     pub(super) fn upload_frames(&mut self, scene: &Scene) {
         let developing = self.yuv.prepare(&scene.surfaces, &mut self.command_encoder);
         self.develop_mosaics(scene, &developing);
+        self.ready_tone_detail(scene);
+    }
+
+    /// Ready the tone detail of each HDR frame `scene` draws whose shot
+    /// keeps some, once for each frame and shot: its differences drawn at
+    /// its size, then blurred across, then down.
+    fn ready_tone_detail(&mut self, scene: &Scene) {
+        for surface in &scene.surfaces {
+            let frame = &surface.frame;
+            let yuv_params = YuvParams::new(surface);
+            if frame.raw().is_some() || !yuv_params.keeps_tone_detail() {
+                continue;
+            }
+            let Some([y, cb, cr]) = self.yuv.views(frame.id()) else {
+                continue;
+            };
+            let Some([blurred, across]) = (self.yuv).detail_to_ready(
+                frame.id(),
+                yuv_params.shot(),
+                &mut self.command_encoder,
+            ) else {
+                continue;
+            };
+            // What each draw reads, and what it draws into: none of its
+            // own while it draws the differences.
+            for (pipeline, from, to) in
+                [(0, y, blurred), (1, blurred, across), (2, across, blurred)]
+            {
+                if let mut pass = self.command_encoder.render(
+                    "tone detail",
+                    gpu::RenderTargetSet {
+                        colors: &[gpu::RenderTarget {
+                            view: to,
+                            init_op: gpu::InitOp::DontCare,
+                            finish_op: gpu::FinishOp::Store,
+                        }],
+                        depth_stencil: None,
+                    },
+                ) {
+                    let mut encoder = pass.with(&self.pipelines.yuv.detail[pipeline]);
+                    encoder.bind(
+                        0,
+                        &ShaderYuvData {
+                            globals: GlobalParams::zeroed(),
+                            yuv_params,
+                            t_yuv_y: y,
+                            t_yuv_cb: cb,
+                            t_yuv_cr: cr,
+                            s_yuv: self.atlas_sampler,
+                            t_yuv_detail: from,
+                            t_yuv_gamut: y,
+                        },
+                    );
+                    encoder.draw(0, 3, 0, 1);
+                }
+            }
+        }
     }
 
     /// Develop the ProRes RAW frames `developing`, just uploaded, each into
@@ -450,6 +687,8 @@ impl BladeRenderer {
                         t_yuv_cb: mosaic,
                         t_yuv_cr: mosaic,
                         s_yuv: self.atlas_sampler,
+                        t_yuv_detail: mosaic,
+                        t_yuv_gamut: mosaic,
                     },
                 );
                 encoder.draw(0, 3, 0, 1);
@@ -478,15 +717,28 @@ pub(super) fn draw(
         } else {
             &pipelines.planes
         });
+        // Its tone detail, as readied for its shot, or none.
+        let mut yuv_params = YuvParams::new(surface);
+        let detail = textures.detail(surface.frame.id(), yuv_params.shot());
+        if detail.is_none() {
+            yuv_params.without_tone_detail();
+        }
+        // The table of its squeeze into BT.709's gamut, or none.
+        let gamut = gamut_squeeze(surface).and_then(|squeeze| textures.gamut(&squeeze));
+        if gamut.is_none() {
+            yuv_params.without_gamut_squeeze();
+        }
         encoder.bind(
             0,
             &ShaderYuvData {
                 globals,
-                yuv_params: YuvParams::new(surface),
+                yuv_params,
                 t_yuv_y,
                 t_yuv_cb,
                 t_yuv_cr,
                 s_yuv: sampler,
+                t_yuv_detail: detail.unwrap_or(t_yuv_y),
+                t_yuv_gamut: gamut.unwrap_or(t_yuv_y),
             },
         );
         encoder.draw(0, 4, 0, 1);

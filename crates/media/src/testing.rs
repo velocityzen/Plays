@@ -1,7 +1,8 @@
 //! Helpers for tests of the media engine, and with the `testing` feature
 //! for other crates' tests: the files they play (`fixture`, `ignored`,
 //! `sample`), media made for them with the `ffmpeg` tool (`made`), served
-//! over HTTP (`http`), and what holds a subtitle file shut (`held_open`).
+//! over HTTP (`http`) or at `tcp://` (`tcp`), and what holds a subtitle
+//! file shut (`held_open`).
 //! What a test waits for is the test hooks' (`test_hooks::testing`).
 
 use std::path::{Path, PathBuf};
@@ -10,6 +11,7 @@ use std::sync::Arc;
 pub mod episode;
 pub mod http;
 pub mod made;
+pub mod tcp;
 
 pub use stream_server::testing::ffmpeg;
 pub use test_hooks::testing::{
@@ -44,8 +46,8 @@ pub fn sample(name: &str) -> Option<PathBuf> {
     let path = root().join("ignore/subtitles").join(name);
     let there = path.is_file();
     if !there {
-        skipped::skip(
-            skipped::Need::Assets,
+        test_skipped::skip(
+            test_skipped::Need::Assets,
             &format!("{name} isn't in ignore/subtitles"),
         );
     }
@@ -58,7 +60,10 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     let path = root().join("ignore").join(name);
     let there = path.is_file();
     if !there {
-        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+        test_skipped::skip(
+            test_skipped::Need::Assets,
+            &format!("{name} isn't in ignore"),
+        );
     }
     there.then_some(path)
 }

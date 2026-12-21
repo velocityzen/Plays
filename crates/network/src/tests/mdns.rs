@@ -300,6 +300,243 @@ fn news_of_what_was_found_waits_to_be_read_a_few_at_most() {
     assert_eq!(waiting[0], Found::Removed("0".into()));
 }
 
+#[test]
+fn a_txt_entry_of_255_bytes_is_taken_and_one_longer_refused() {
+    let at_most = "v".repeat(255 - "key=".len());
+    let taken = checked(&[("key", &at_most)]).unwrap();
+    assert_eq!(taken, [("key".to_owned(), at_most.clone())], "whole");
+    let longer = format!("{at_most}v");
+    let Err(AdvertError::Txt(why)) = checked(&[("id", "1"), ("key", &longer)]) else {
+        panic!("taken");
+    };
+    assert!(why.contains("256 bytes"), "{why}");
+}
+
+#[test]
+fn a_txt_key_mdns_cant_carry_is_refused() {
+    for key in ["", "a=b", "naïve", "tab\t", "\u{7f}"] {
+        assert!(
+            matches!(checked(&[(key, "1")]), Err(AdvertError::Txt(_))),
+            "{key:?} taken"
+        );
+    }
+    assert!(checked(&[("id", "1"), ("ID", "2")]).is_err(), "given twice");
+    assert!(checked(&[("id", ""), ("pv", "1"), ("a b", "c")]).is_ok());
+}
+
+/// Records of one test service, each a device of its own by its name;
+/// a test tells its own apart by their `id`, as others may run at once on
+/// the network.
+struct Advertised;
+
+impl Protocol for Advertised {
+    type Device = Record;
+    const NAME: &'static str = "advertised";
+    const SERVICES: &'static [&'static str] = &["_plays-test._tcp.local."];
+
+    fn id(_: usize, record: &Record) -> Option<String> {
+        Some(record.instance.clone())
+    }
+
+    fn device(records: &[Option<&Record>]) -> Option<Record> {
+        records
+            .iter()
+            .flatten()
+            .next()
+            .map(|record| (*record).clone())
+    }
+
+    fn claiming(device: Record, _: &str) -> Record {
+        device
+    }
+}
+
+/// Whether this computer can send to mDNS's group on the network: a
+/// computer without an address but its own can't, nor a test macOS keeps
+/// off the local network. Skipped, it says so.
+fn on_a_network() -> bool {
+    let address = if_addrs::get_if_addrs()
+        .unwrap()
+        .into_iter()
+        .find(|interface| !interface.is_loopback() && interface.ip().is_ipv4())
+        .map(|interface| interface.ip());
+    let Some(address) = address else {
+        test_skipped::skip(
+            test_skipped::Need::Network,
+            "no address but this computer's own",
+        );
+        return false;
+    };
+    // An empty DNS message, which those answering mDNS pass over.
+    let sent = std::net::UdpSocket::bind((address, 0))
+        .and_then(|socket| socket.send_to(&[0; 12], "224.0.0.251:5353"));
+    if let Err(err) = sent {
+        test_skipped::skip(
+            test_skipped::Need::Network,
+            &format!("can't send to mDNS from {address}: {err}"),
+        );
+        return false;
+    }
+    true
+}
+
+/// A service of the tests', with `txt`.
+fn advertised(instance: &str, txt: &[(&str, &str)]) -> Service {
+    Service {
+        kind: "_plays-test._tcp.local.".into(),
+        instance: instance.into(),
+        port: 7000,
+        txt: txt
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect(),
+    }
+}
+
+/// A host of its own: another advert's going would withdraw its
+/// addresses too.
+fn host() -> String {
+    format!("plays-test-{}.local.", rand_suffix())
+}
+
+/// An id no other test's advert has.
+fn unique(name: &str) -> String {
+    format!("{name}-{}-{}", std::process::id(), rand_suffix())
+}
+
+fn rand_suffix() -> u64 {
+    use std::hash::{BuildHasher, RandomState};
+    RandomState::new().hash_one(0u8)
+}
+
+/// What's found of `id` that `wanted` picks, those before it let go of.
+fn found(
+    events: &mut crate::events::Receiver<Found<Record>>,
+    id: &str,
+    mut wanted: impl FnMut(&Found<Record>) -> bool,
+) -> Found<Record> {
+    let ours = |found: &Found<Record>| {
+        let (Found::Added(record) | Found::Changed(record) | Found::Removed(record)) = found;
+        record.txt("id") == Some(id)
+    };
+    crate::events::wait_for(events, |found| ours(found) && wanted(found)).expect("browsing goes on")
+}
+
+/// An advert is found with its TXT record, at this computer's addresses
+/// on the network and its port; a new TXT record is told of; and once
+/// it's let go of, it's gone.
+#[test]
+fn an_advert_is_found_told_of_and_gone_once_let_go_of() {
+    if !on_a_network() {
+        return;
+    }
+    let (browser, mut events) = Browser::<Advertised>::start().unwrap();
+    let id = unique("advert");
+    // Named apart from those of tests running elsewhere on the network,
+    // which would be renamed otherwise.
+    let name = format!("Living Room {id}");
+    let mut advert =
+        Advert::start(&host(), advertised(&name, &[("id", &id), ("dec", "h264")])).unwrap();
+
+    let Found::Added(record) = found(&mut events, &id, |found| matches!(found, Found::Added(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!(record.instance, name);
+    assert_eq!(record.port, 7000);
+    assert_eq!(record.txt("dec"), Some("h264"));
+    assert!(
+        record
+            .addresses
+            .iter()
+            .any(|address| !address.is_loopback())
+    );
+
+    advert
+        .set_txt(&[("id", &id), ("dec", "h264,hevc")])
+        .unwrap();
+    let Found::Changed(record) = found(
+        &mut events,
+        &id,
+        |found| matches!(found, Found::Changed(record) if record.txt("dec") == Some("h264,hevc")),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(record.instance, name);
+
+    drop(advert);
+    found(&mut events, &id, |found| matches!(found, Found::Removed(_)));
+    assert!(
+        browser
+            .devices()
+            .iter()
+            .all(|record| record.txt("id") != Some(&*id))
+    );
+}
+
+/// Renamed, an advert is found by its new name, and not by the one
+/// before.
+#[test]
+fn an_advert_renamed_is_found_by_its_new_name() {
+    if !on_a_network() {
+        return;
+    }
+    let (_browser, mut events) = Browser::<Advertised>::start().unwrap();
+    let id = unique("renamed");
+    let mut advert =
+        Advert::start(&host(), advertised(&format!("Study {id}"), &[("id", &id)])).unwrap();
+    found(&mut events, &id, |found| matches!(found, Found::Added(_)));
+    let (study, kitchen) = (format!("Study {id}"), format!("Kitchen {id}"));
+    advert.rename(&kitchen).unwrap();
+    assert_eq!(advert.service().instance, kitchen);
+    // The new name is found, and the one before is gone, in either order.
+    let (mut added, mut removed) = (false, false);
+    found(&mut events, &id, |found| {
+        match found {
+            Found::Added(record) => added |= record.instance == kitchen,
+            Found::Removed(record) => removed |= record.instance == study,
+            Found::Changed(_) => {}
+        }
+        added && removed
+    });
+}
+
+/// A TXT record it can't carry is refused, and the one before stays; the
+/// same one again isn't sent.
+#[test]
+fn a_txt_record_refused_leaves_the_one_before() {
+    let mut advert =
+        Advert::start(&host(), advertised(&unique("refused"), &[("id", "1")])).unwrap();
+    let long = "v".repeat(300);
+    assert!(matches!(
+        advert.set_txt(&[("id", &long)]),
+        Err(AdvertError::Txt(_))
+    ));
+    assert_eq!(advert.service().txt, [("id".to_owned(), "1".to_owned())]);
+    assert!(matches!(
+        Advert::start(&host(), advertised(&unique("hall"), &[("id", &long)])),
+        Err(AdvertError::Txt(_))
+    ));
+}
+
+/// A name not held yet is asked for on the network first; one held, with
+/// another TXT record, isn't, or it would hear its own records from
+/// before and take them for another's.
+#[test]
+fn only_a_name_not_held_yet_is_asked_for_first() {
+    let service = advertised("Den", &[("id", "1")]);
+    assert!(
+        service_info(&host(), &service, Probe::First)
+            .unwrap()
+            .requires_probe()
+    );
+    assert!(
+        !service_info(&host(), &service, Probe::Held)
+            .unwrap()
+            .requires_probe()
+    );
+}
+
 /// The tests' own port for mDNS, which no device on the network hears.
 const TESTS_PORT: u16 = 5454;
 

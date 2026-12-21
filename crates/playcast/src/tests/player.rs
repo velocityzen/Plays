@@ -142,3 +142,29 @@ fn what_plays_is_decoded_onto_its_screen() {
         );
     }
 }
+
+/// What gets to its end is shown at once, though nothing else changed and
+/// it was shown a moment before.
+#[test]
+fn what_gets_to_its_end_is_shown_at_once() {
+    let now = Instant::now();
+    let url = Url::parse("http://192.0.2.1/video.m3u8").unwrap();
+    let set = crate::speed::Set {
+        speed: Speed::Unlimited,
+        cut: false,
+    };
+    let start = loader::Start::Seconds(3.9);
+    let mut playback = Loader::new(Client::default(), url, start, 1.0, None, set, now).playback();
+    playback.duration = Some(4.0);
+    playback.to_end = true;
+    playback.playhead.waiting = false;
+    let shown = (playback.clone(), now);
+    let soon = now + Duration::from_millis(50);
+    assert!(!worth_showing(Some(&shown), &playback, soon));
+    let at_end = now + Duration::from_millis(100);
+    assert!(playback.ended(at_end));
+    assert!(worth_showing(Some(&shown), &playback, at_end));
+    let ended = (playback.clone(), at_end);
+    let later = at_end + Duration::from_millis(100);
+    assert!(!worth_showing(Some(&ended), &playback, later), "shown once");
+}

@@ -10,8 +10,8 @@ use super::*;
 #[test]
 fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
     let Some(frames) = gpu_frames(&crate::testing::clip()) else {
-        skipped::skip(
-            skipped::Need::Gpu,
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
             "no GPU here decoded H.264: there's none, or it refused",
         );
         return;
@@ -47,8 +47,8 @@ fn a_gpu_frame_is_copied_into_the_last_ones_memory_where_it_fits() {
 #[test]
 fn a_frame_holds_room_for_a_gpu_frame_of_its_size_and_format_alone() {
     let Some(frames) = gpu_frames(&crate::testing::clip()) else {
-        skipped::skip(
-            skipped::Need::Gpu,
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
             "no GPU here decoded H.264: there's none, or it refused",
         );
         return;
@@ -90,6 +90,95 @@ fn a_frame_holds_room_for_a_gpu_frame_of_its_size_and_format_alone() {
 
 /// Frames of the H.264 file at `path` decoded on the GPU, as many as it
 /// has; none where nothing here decodes it, as in a container with no GPU.
+#[test]
+fn the_system_says_the_gpu_decodes_what_it_decodes_there() {
+    // FFmpeg decodes MPEG-4 Part 2 with VideoToolbox, but the system is
+    // asked only of the codecs another Plays is told of.
+    assert!(!hardware_decodes(codec::Id::MPEG4), "not asked, not said");
+    assert!(
+        !hardware_decodes(codec::Id::PRORES),
+        "asked of by its kinds"
+    );
+    let says = hardware_decodes(codec::Id::H264);
+    if gpu_frames(&crate::testing::clip()).is_none() {
+        assert!(!says, "nothing it can't");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
+        return;
+    }
+    let input = ffmpeg_safe::input_file(&crate::testing::clip()).unwrap();
+    let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
+    let mut context = codec::context::Context::from_parameters(stream.parameters()).unwrap();
+    let codec = ffmpeg::decoder::find(codec::Id::H264).unwrap();
+    match attach(&mut context, &codec) {
+        Some("VideoToolbox" | "VA-API") => assert!(says),
+        // CUDA and VDPAU say nothing before decoding.
+        _ => test_skipped::skip(test_skipped::Need::Gpu, "no GPU here says what it decodes"),
+    }
+}
+
+/// Each kind of ProRes the system says the GPU decodes is one that a real
+/// file of decodes there, and each it says it doesn't decodes elsewhere.
+#[test]
+fn the_system_says_the_gpu_decodes_each_kind_of_prores_that_decodes_there() {
+    if !hardware_decodes(codec::Id::H264) {
+        test_skipped::skip(test_skipped::Need::Gpu, "no GPU here says what it decodes");
+        return;
+    }
+    for (name, kind) in crate::testing::PRORES {
+        let Some(path) = crate::testing::ignored(name) else {
+            continue;
+        };
+        assert_eq!(
+            prores_hardware_decodes(kind),
+            decodes_on_the_gpu(&path),
+            "{kind:?}"
+        );
+    }
+}
+
+/// Whether the first pictures of the file at `path` decode on the GPU.
+fn decodes_on_the_gpu(path: &std::path::Path) -> bool {
+    let mut input = ffmpeg_safe::input_file(path).unwrap();
+    let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
+    let index = stream.index();
+    let mut context = codec::context::Context::from_parameters(stream.parameters()).unwrap();
+    let Some(codec) = ffmpeg::decoder::find(stream.parameters().id()) else {
+        return false;
+    };
+    if attach(&mut context, &codec).is_none() {
+        return false;
+    }
+    let Ok(mut decoder) = context.decoder().video() else {
+        return false;
+    };
+    let packets = input
+        .packets()
+        .filter(|(stream, _)| stream.index() == index)
+        .take(3);
+    let mut frame = frame::Video::empty();
+    for (_, packet) in packets {
+        if decoder.send_packet(&packet).is_err() {
+            return false;
+        }
+        while decoder.receive_frame(&mut frame).is_ok() {
+            if is_hardware_frame(&frame) {
+                return true;
+            }
+        }
+    }
+    // Those its threads still hold.
+    decoder.send_eof().ok();
+    while decoder.receive_frame(&mut frame).is_ok() {
+        if is_hardware_frame(&frame) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn gpu_frames(path: &std::path::Path) -> Option<Vec<frame::Video>> {
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();

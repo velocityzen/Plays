@@ -6,9 +6,12 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
+use peers::Capabilities;
 use serde::{Deserialize, Serialize};
-use stream_server::{Profile, Segments, SubtitleSource};
+use stream_server::{Pick, Profile, Segments, SubtitleSource};
+use subtitles::captions::Kind;
 
+use super::link::Changes;
 use crate::settings::SubtitleStyle;
 use crate::time::Seconds;
 
@@ -23,6 +26,8 @@ pub enum Protocol {
     Chromecast,
     #[serde(rename = "DLNA")]
     Dlna,
+    /// Other copies of Plays.
+    Plays,
     /// For tests: `fake`'s devices.
     #[cfg(test)]
     Fake,
@@ -35,6 +40,7 @@ impl Protocol {
             Self::AirPlay => "AirPlay",
             Self::Chromecast => "Chromecast",
             Self::Dlna => "DLNA",
+            Self::Plays => "Plays",
             #[cfg(test)]
             Self::Fake => "Fake",
         }
@@ -46,6 +52,7 @@ impl Protocol {
             Self::AirPlay => "Apple TVs and TVs with AirPlay",
             Self::Chromecast => "Chromecasts, Google TVs and Nest speakers",
             Self::Dlna => "TVs and speakers that play from the network",
+            Self::Plays => "Plays on other computers",
             #[cfg(test)]
             Self::Fake => "fake devices",
         }
@@ -117,6 +124,11 @@ pub trait Target: Send + Sync {
     /// Take whatever certificate `device` shows next, as the user said to
     /// once `connect` failed as `Error::Changed`.
     fn trust(&self, _device: &Device) {}
+
+    /// What `device` says it can do, where it says: another Plays does.
+    fn capabilities(&self, _device: &Device) -> Option<Capabilities> {
+        None
+    }
 }
 
 /// What pairing with a device asks for: the PIN it shows, or its password.
@@ -157,6 +169,9 @@ pub enum Error {
     /// it may be something else posing as it: not played on till the user
     /// trusts it (`Target::trust`).
     Changed,
+    /// Another Plays forgot this one as it cast there: it pairs with the
+    /// PIN shown again to cast to it.
+    Forgotten,
     /// It refused, or said something unexpected.
     Failed(String),
 }
@@ -174,6 +189,7 @@ impl fmt::Display for Error {
             Self::Changed => {
                 f.write_str("it shows another certificate than when Plays last played on it")
             }
+            Self::Forgotten => f.write_str("it forgot this Plays"),
             Self::Failed(why) => f.write_str(why),
         }
     }
@@ -209,6 +225,42 @@ pub struct Load {
     /// played, so a device is given it from where it's to start, again to
     /// go elsewhere, and says where it is from there.
     pub starts_at_url: bool,
+    /// For a device that plays the media itself (`Profile::player`): which
+    /// of its tracks to play, with what subtitles, and what's done to it,
+    /// all of which it does there.
+    pub played: Option<Box<Played>>,
+    /// Which block casts it (`Request::cast_id`): the same for each file
+    /// the block plays.
+    pub cast_id: String,
+}
+
+/// How a device that plays the media itself is to play it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Played {
+    pub video: Pick,
+    pub audio: Pick,
+    pub subtitles: Option<PlayedSubtitles>,
+    pub changes: Changes,
+}
+
+/// Subtitles a device that plays the media itself shows.
+#[derive(Clone, PartialEq, Debug)]
+pub enum PlayedSubtitles {
+    /// A subtitle stream of the media, by its index: its forced events
+    /// alone where `forced`.
+    Stream { index: usize, forced: bool },
+    /// The captions of `kind` the packets of the media's video stream
+    /// `video` carry.
+    Captions { video: usize, kind: Kind },
+    /// A stream of a subtitle file served as it is beside the media, at
+    /// `url`: its forced events alone where `forced`, and of a SAMI file,
+    /// the class of the paragraphs to show.
+    File {
+        url: String,
+        stream: usize,
+        forced: bool,
+        class: Option<String>,
+    },
 }
 
 /// Subtitles served beside the media.
@@ -269,8 +321,22 @@ pub trait Session: Send {
     /// Show these subtitles, or none.
     fn set_subtitles(&mut self, subtitles: Option<&Subtitles>) -> Result<(), Error>;
 
+    /// For a device that plays the media itself (`Profile::player`):
+    /// play it as `played` says from now on, its tracks, subtitles and
+    /// changes, as `Load::played` said at first.
+    fn set_played(&mut self, _played: &Played) -> Result<(), Error> {
+        Err(Error::Failed("it plays only what it's served".into()))
+    }
+
     /// Stop playing. The session ends here.
     fn stop(&mut self) -> Result<(), Error>;
+
+    /// End the session, the device left as it is for the block's next
+    /// file, which it plays in the same place: another Plays does. Others
+    /// stop.
+    fn pass_on(&mut self) -> Result<(), Error> {
+        self.stop()
+    }
 
     /// What it is doing now; `Error::Gone` once it's gone.
     fn status(&mut self) -> Result<Status, Error>;

@@ -27,8 +27,10 @@ pub struct VideoFrame {
     pub timestamp: Option<i64>,
     pub serial: u64,
     pub picture: Picture,
-    /// A scrub's keyframe, far before where it goes, shown while the frame
-    /// there decodes where it's nearer that than the frame shown.
+    /// A frame on a scrub's way, shown while the frame where it goes
+    /// decodes only where it's nearer that than the frame shown: the
+    /// keyframe it decodes from, far before it, or a frame of a scrub
+    /// before, carried over or waited for.
     pub lead: bool,
 }
 
@@ -658,16 +660,18 @@ impl Shared {
         std::mem::take(&mut video.frames)
     }
 
-    /// Start the queues again for the scrub `serial`, carrying the frame
-    /// of the scrub before over, the latest not a keyframe on its way
-    /// (`VideoFrame::lead`): it shows till this one's does. Those let go
-    /// of are freed once the queue is.
+    /// Start the queues again for the scrub `serial`, carrying the latest
+    /// frame of the scrub before over, on this one's way
+    /// (`VideoFrame::lead`): it shows till this one's does, where it's
+    /// nearer. Those let go of are freed once the queue is.
     pub(super) fn carry_frames_over(&self, serial: u64) {
         let mut passed = self.restart_frames(serial);
-        if let Some(at) = passed.iter().rposition(|frame| !frame.lead)
-            && let Some(frame) = passed.remove(at)
-        {
-            self.push_frame(VideoFrame { serial, ..frame });
+        if let Some(frame) = passed.pop_back() {
+            self.push_frame(VideoFrame {
+                serial,
+                lead: true,
+                ..frame
+            });
         }
         drop(passed);
         if let Some(audio) = &self.audio {
@@ -675,13 +679,15 @@ impl Shared {
         }
     }
 
-    /// Carry the frames queued over to the seek `serial`: a scrub waiting
-    /// for the one under way takes its serial.
+    /// Carry the frames queued over to the seek `serial`, each on its way
+    /// (`VideoFrame::lead`): a scrub waiting for the one under way takes
+    /// its serial.
     pub(super) fn renumber_frames(&self, serial: u64) {
         let mut video = self.video.lock();
         video.serial = serial;
         for frame in &mut video.frames {
             frame.serial = serial;
+            frame.lead = true;
         }
     }
 

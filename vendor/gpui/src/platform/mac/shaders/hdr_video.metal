@@ -24,6 +24,10 @@ struct HdrSurfaceParams {
   // BT.2390's, then its parameters; 3 for ST 2094-10's, then the rest of a
   // shot's.
   float tone_curve[32];
+  // The screen's SDR white in nits where the shot's colors are squeezed into
+  // the screen's gamut, by the table the fragment's `gamut` texture holds; 0
+  // where they aren't.
+  float gamut_white;
 };
 
 // sRGB's curve, extended past 1 and mirrored below 0 as extended sRGB is.
@@ -35,60 +39,112 @@ float3 srgb_encode_extended(float3 linear) {
 }
 
 // Linear light in the video's primaries, relative to SDR white, fitted under
-// the screen's headroom, with gamma.
-float4 hdr_output(float3 light, constant HdrSurfaceParams *params, float gamma) {
+// the screen's headroom, with gamma, with the shot's tone detail by
+// `detail`, as the prelude's `shot_detail` gives it, and its colors
+// squeezed into the screen's gamut by `gamut`'s table.
+float4 hdr_output(float3 light, constant HdrSurfaceParams *params, float gamma, float2 detail,
+                  texture2d<float> gamut) {
   float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
   // Tone map under the headroom that gamma then bends to the screen's own.
   rgb = tone_mapped(rgb, params->edr_headroom, params->peak_nits / REFERENCE_WHITE_NITS,
-                    params->scene_curve, params->shot_curve, params->tone_curve);
+                    params->scene_curve, params->shot_curve, params->tone_curve, detail);
+  rgb = gamut_squeezed(rgb, params->gamut_white, gamut);
   // Colors outside sRGB stay negative, which extended sRGB shows on wide
   // gamut screens.
   return float4(apply_gamma(srgb_encode_extended(rgb), gamma), 1.0);
+}
+
+// The light of an HDR surface at `position`, relative to SDR white, in its
+// video's primaries.
+float3 hdr_surface_light(texture2d<float> y_texture, texture2d<float> cb_cr_texture,
+                         float2 position, constant HdrSurfaceParams *params) {
+  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
+  float4 ycbcr = float4(
+      y_texture.sample(texture_sampler, position).r,
+      cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
+  float3 signal = saturate((params->ycbcr_to_rgb * ycbcr).rgb);
+  if (params->transfer == 1) {
+    return pq_to_nits(signal) / REFERENCE_WHITE_NITS;
+  } else if (params->transfer == 2) {
+    return hlg_to_nits(signal) / REFERENCE_WHITE_NITS;
+  }
+  return pow(signal, 2.4);
+}
+
+// Plays: Dolby Vision profile 5's light at `position`, relative to SDR
+// white: its pictures are IPT, not YCbCr, and need each frame's reshaping,
+// the prelude's `dovi_light`, by the `DoviParams` Plays' crates/hdr packs.
+float3 dovi_surface_light(texture2d<float> y_texture, texture2d<float> cb_cr_texture,
+                          float2 position, constant DoviParams *dovi) {
+  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
+  // Each sample's code over 2^bit depth: the codes are the samples' top bits.
+  float3 samples = float3(
+      y_texture.sample(texture_sampler, position).r,
+      cb_cr_texture.sample(texture_sampler, position).rg) *
+      (65535.0 / 65536.0);
+  return dovi_light(samples, *dovi) / REFERENCE_WHITE_NITS;
 }
 
 fragment float4 surface_hdr_fragment(
     SurfaceFragmentInput input [[stage_in]],
     texture2d<float> y_texture [[texture(SurfaceInputIndex_YTexture)]],
     texture2d<float> cb_cr_texture [[texture(SurfaceInputIndex_CbCrTexture)]],
+    texture2d<float> detail [[texture(SurfaceInputIndex_DetailTexture)]],
+    texture2d<float> gamut [[texture(SurfaceInputIndex_GamutTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
     constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
-  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
   float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
-  float4 ycbcr = float4(
-      y_texture.sample(texture_sampler, position).r,
-      cb_cr_texture.sample(texture_sampler, position).rg, 1.0);
-  float3 signal = saturate((params->ycbcr_to_rgb * ycbcr).rgb);
-
-  // Linear light, relative to SDR white.
-  float3 light;
-  if (params->transfer == 1) {
-    light = pq_to_nits(signal) / REFERENCE_WHITE_NITS;
-  } else if (params->transfer == 2) {
-    light = hlg_to_nits(signal) / REFERENCE_WHITE_NITS;
-  } else {
-    light = pow(signal, 2.4);
-  }
-  return hdr_output(light, params, gamma);
+  float3 light = hdr_surface_light(y_texture, cb_cr_texture, position, params);
+  return hdr_output(light, params, gamma, shot_detail_at(detail, position), gamut);
 }
 
-// Plays: Dolby Vision profile 5, whose pictures are IPT, not YCbCr, and need
-// each frame's reshaping, the prelude's `dovi_light`, by the `DoviParams`
-// Plays' crates/hdr packs.
 fragment float4 surface_dovi_fragment(
     SurfaceFragmentInput input [[stage_in]],
     texture2d<float> y_texture [[texture(SurfaceInputIndex_YTexture)]],
     texture2d<float> cb_cr_texture [[texture(SurfaceInputIndex_CbCrTexture)]],
+    texture2d<float> detail [[texture(SurfaceInputIndex_DetailTexture)]],
+    texture2d<float> gamut [[texture(SurfaceInputIndex_GamutTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant DoviParams *dovi [[buffer(SurfaceInputIndex_DoviParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
     constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
-  constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
   float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
-  // Each sample's code over 2^bit depth: the codes are the samples' top bits.
-  float3 samples = float3(
-      y_texture.sample(texture_sampler, position).r,
-      cb_cr_texture.sample(texture_sampler, position).rg) *
-      (65535.0 / 65536.0);
-  return hdr_output(dovi_light(samples, *dovi) / REFERENCE_WHITE_NITS, params, gamma);
+  float3 light = dovi_surface_light(y_texture, cb_cr_texture, position, dovi);
+  return hdr_output(light, params, gamma, shot_detail_at(detail, position), gamut);
+}
+
+// Plays: the differences tone detail blurs (the prelude's
+// `shot_detail_difference`) of an HDR surface, at each texel of its luma,
+// into `differences`, of its size, which `shot_detail_blur` then blurs.
+kernel void surface_hdr_differences(
+    texture2d<float> y_texture [[texture(0)]],
+    texture2d<float> cb_cr_texture [[texture(1)]],
+    texture2d<float, access::write> differences [[texture(2)]],
+    constant HdrSurfaceParams *params [[buffer(0)]],
+    uint2 at [[thread_position_in_grid]]) {
+  float2 size = float2(differences.get_width(), differences.get_height());
+  if (at.x >= size.x || at.y >= size.y) {
+    return;
+  }
+  float3 light = hdr_surface_light(y_texture, cb_cr_texture, (float2(at) + 0.5) / size, params);
+  float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
+  differences.write(float4(shot_detail_difference(rgb, params->shot_curve)), at);
+}
+
+// The same for Dolby Vision profile 5's.
+kernel void surface_dovi_differences(
+    texture2d<float> y_texture [[texture(0)]],
+    texture2d<float> cb_cr_texture [[texture(1)]],
+    texture2d<float, access::write> differences [[texture(2)]],
+    constant HdrSurfaceParams *params [[buffer(0)]],
+    constant DoviParams *dovi [[buffer(1)]],
+    uint2 at [[thread_position_in_grid]]) {
+  float2 size = float2(differences.get_width(), differences.get_height());
+  if (at.x >= size.x || at.y >= size.y) {
+    return;
+  }
+  float3 light = dovi_surface_light(y_texture, cb_cr_texture, (float2(at) + 0.5) / size, dovi);
+  float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
+  differences.write(float4(shot_detail_difference(rgb, params->shot_curve)), at);
 }

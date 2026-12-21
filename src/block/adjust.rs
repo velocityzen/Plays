@@ -267,7 +267,7 @@ impl Block {
     /// Filter its frames as `filters` say from now on: the picture on
     /// screen too, where it's paused, and a device's where it's re-encoded
     /// for it.
-    fn refilter(&mut self, filters: filters::Filters, cx: &mut Context<Self>) {
+    pub(super) fn refilter(&mut self, filters: filters::Filters, cx: &mut Context<Self>) {
         if filters == self.filters() {
             return;
         }

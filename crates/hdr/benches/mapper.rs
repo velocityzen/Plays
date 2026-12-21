@@ -1,12 +1,14 @@
 //! A 4K row fitted to an SDR screen, as Plays' threads each do a row of a
-//! picture: RGB48 in PQ and HLG, and Dolby Vision's planes reshaped; and
-//! a tone mapper made, and its gamma set. And a row fitted to an SDR TV, or
-//! reshaped into HDR10, as the stream server does a cast's.
+//! picture: RGB48 in PQ and HLG, by a Dolby Vision shot's curve, its
+//! colors squeezed into BT.709's gamut or not, and Dolby Vision's planes
+//! reshaped; and a tone mapper made, and its gamma set. And a row fitted
+//! to an SDR TV, or reshaped into HDR10, as the stream server does a
+//! cast's.
 
 use divan::counter::ItemsCount;
 use divan::{AllocProfiler, Bencher, black_box};
 use hdr::testing::{reshaping, streamed_reshaping};
-use hdr::{Reshaping, ToneMapper, Transfer, TvMapper};
+use hdr::{Gamut, Reshaping, ShotCurve, ToneMapper, Transfer, Trim, TvMapper};
 
 mod common;
 
@@ -34,7 +36,7 @@ fn row(bencher: Bencher, mapper: &ToneMapper) {
     let mut bgra = vec![0; common::ROW * 4];
     bencher
         .counter(ItemsCount::new(common::ROW))
-        .bench_local(|| mapper.row(black_box(&rgb48), black_box(&mut bgra)));
+        .bench_local(|| mapper.row(0, black_box(&rgb48), black_box(&mut bgra)));
 }
 
 #[divan::bench]
@@ -47,6 +49,41 @@ fn pq_row(bencher: Bencher) {
 #[divan::bench]
 fn pq_row_without_a_peak(bencher: Bencher) {
     row(bencher, &ToneMapper::new(Transfer::Pq));
+}
+
+/// A Dolby Vision shot of a 1,000-nit master, with a trim for 100 nits,
+/// mastered on a display of `mastering`'s gamut, where it's known.
+fn shot(mastering: Option<Gamut>) -> ShotCurve {
+    ShotCurve::new(
+        [0, 1229, 3079],
+        [2048; 3],
+        3079,
+        &[Trim::new(2081, [2048; 5])],
+    )
+    .mastered_in(mastering)
+}
+
+/// `row` by `shot`'s curve.
+fn shot_row(bencher: Bencher, shot: &ShotCurve) {
+    let mut mapper = ToneMapper::new(Transfer::Pq);
+    mapper.set_peak(PEAK);
+    mapper.set_shot_curve(Some(shot));
+    row(bencher, &mapper);
+}
+
+#[divan::bench]
+fn shot_row_in_bt709s_gamut(bencher: Bencher) {
+    shot_row(bencher, &shot(None));
+}
+
+#[divan::bench]
+fn shot_row_squeezed_from_bt2020s(bencher: Bencher) {
+    shot_row(bencher, &shot(Gamut::of_level9(2, [[0; 2]; 3])));
+}
+
+#[divan::bench]
+fn shot_row_squeezed_from_p3s(bencher: Bencher) {
+    shot_row(bencher, &shot(Gamut::of_level9(0, [[0; 2]; 3])));
 }
 
 #[divan::bench]
@@ -63,7 +100,7 @@ fn tv_row(bencher: Bencher, transfer: Transfer, peak: Option<f32>) {
     bencher
         .counter(ItemsCount::new(common::ROW))
         .with_inputs(rgb48)
-        .bench_local_refs(|rgb48| mapper.row(transfer, black_box(rgb48)));
+        .bench_local_refs(|rgb48| mapper.row(transfer, 0, black_box(rgb48)));
 }
 
 #[divan::bench]
@@ -100,7 +137,7 @@ fn reshaped_row(bencher: Bencher, reshaping: &Reshaping) {
     let mut bgra = vec![0; common::ROW * 4];
     bencher
         .counter(ItemsCount::new(common::ROW))
-        .bench_local(|| mapper.reshaped_row(reshaping, black_box(rows), black_box(&mut bgra)));
+        .bench_local(|| mapper.reshaped_row(reshaping, 0, black_box(rows), black_box(&mut bgra)));
 }
 
 #[divan::bench]
@@ -128,7 +165,7 @@ fn tv_reshaped_row(bencher: Bencher, hdr10: bool) {
             if hdr10 {
                 mapper.reshaped_hdr10_row(&reshaping, black_box(rows), black_box(&mut rgb48));
             } else {
-                mapper.reshaped_row(&reshaping, black_box(rows), black_box(&mut rgb48));
+                mapper.reshaped_row(&reshaping, 0, black_box(rows), black_box(&mut rgb48));
             }
         });
 }

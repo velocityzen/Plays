@@ -1,5 +1,6 @@
-//! PlayCast's window, in three columns. On the left, what it acts as, who
-//! it is, the senders paired with it, and the network it fetches through.
+//! PlayCast's window, in three columns. On the left, what it acts as and,
+//! as a Plays, what it says it can do; who it is, the senders paired with
+//! it, and the network it fetches through.
 //! In the center, the video, black till there's a picture, and under it
 //! the log, which slides down out of view and up again. On the right, what
 //! senders do, graphs of the last 2 minutes, the stream and what it
@@ -14,15 +15,17 @@ use std::time::{Duration, Instant};
 use futures::StreamExt;
 use futures::channel::mpsc;
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Corner, Div, Entity, FocusHandle, Focusable,
-    Hsla, IntoElement, KeyBinding, KeyDownEvent, ParentElement, Pixels, Render, ScrollStrategy,
-    SharedString, Styled, Task, TitlebarOptions, UniformListScrollHandle, Window, WindowBounds,
-    WindowOptions, actions, div, point, prelude::*, px, size, uniform_list,
+    App, AppContext, Bounds, ClipboardItem, Context, Corner, Div, ElementId, Entity, FocusHandle,
+    Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, ParentElement, Pixels, Render,
+    ScrollStrategy, SharedString, Styled, Task, TitlebarOptions, UniformListScrollHandle, Window,
+    WindowBounds, WindowOptions, actions, div, point, prelude::*, px, size, uniform_list,
 };
 use log::Level;
+use network::clock::Clock;
+use peers::{Capabilities, Codec, Hdr};
 use ui::components::{
     Badge, Button, ComponentSize, FormGroup, FormRow, Icon, MenuFade, MenuRow, Meter, Panel,
-    Popover, Segmented, Sizable, Slide, Slider,
+    Popover, Segmented, Sizable, Slide, Slider, Switch,
 };
 use ui::fade::{Fade, Fades};
 use ui::focus::{self, KeyFocus};
@@ -38,11 +41,12 @@ use crate::decode::{SoundStream, VideoStream};
 use crate::device::{Device, SignIn};
 use crate::fetch::Fetched;
 use crate::graphs::{self, History, Sample};
-use crate::kept::{self, Folder, Layout, Pane, Settings};
+use crate::kept::{self, Folder, Layout, Pane, PlaysIdentity, Settings};
 use crate::loader::Version;
 use crate::loader::{self, Playback};
 use crate::logged::{Line, Logged};
-use crate::session::{Session, Shared, Shown};
+use crate::plays::Plays;
+use crate::session::{Session, Shared, Shown, Taken};
 use crate::speaker::{self, Speaker};
 use crate::speed::{FASTEST, Late, Network, SLOWEST, Speed, rate};
 use crate::video::Video;
@@ -58,6 +62,11 @@ const LISTED: usize = 12;
 /// can be: room for both side columns and some video between them.
 const WINDOW_SIZE: (f32, f32) = (1440., 820.);
 const WINDOW_MIN_SIZE: (f32, f32) = (1040., 480.);
+
+/// The window's app_id on Wayland and WM_CLASS on X11, by which Linux
+/// finds its desktop file, `resources/linux/playcast.desktop`, and its
+/// icon.
+const APP_ID: &str = "playcast";
 
 /// How wide the left column is, what it acts as and on what network.
 const LEFT_WIDTH: Pixels = px(340.);
@@ -96,6 +105,23 @@ const LOG_TARGET_WIDTH: Pixels = px(160.);
 
 /// What a text field's in, where Return and Escape leave it.
 const FIELD: &str = "PlayCastField";
+
+/// The screens a Plays can say it has, as the Plays group offers them.
+const SCREENS: [(Option<(u32, u32)>, &str); 5] = [
+    (None, "None"),
+    (Some((1280, 720)), "720p"),
+    (Some((1920, 1080)), "1080p"),
+    (Some((3840, 2160)), "4K"),
+    (Some((7680, 4320)), "8K"),
+];
+
+/// The sound a Plays can say it has, by its channels.
+const CHANNELS: [(Option<u16>, &str); 4] = [
+    (None, "None"),
+    (Some(2), "Stereo"),
+    (Some(6), "5.1"),
+    (Some(8), "7.1"),
+];
 
 actions!(playcast, [Leave]);
 
@@ -138,6 +164,21 @@ impl Setup {
     }
 }
 
+/// The device it is on the network.
+enum Running {
+    AirPlay(AirPlay),
+    Plays(Plays),
+}
+
+/// `set` with `item` in it, or out of it.
+fn toggle<T: Ord>(set: &mut std::collections::BTreeSet<T>, item: T, on: bool) {
+    if on {
+        set.insert(item);
+    } else {
+        set.remove(&item);
+    }
+}
+
 /// Open the window.
 pub fn open(setup: Setup, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
@@ -149,7 +190,7 @@ pub fn open(setup: Setup, cx: &mut App) {
                 ..Default::default()
             }),
             window_min_size: Some(size(px(WINDOW_MIN_SIZE.0), px(WINDOW_MIN_SIZE.1))),
-            app_id: Some("playcast".into()),
+            app_id: Some(APP_ID.into()),
             focus: true,
             ..Default::default()
         },
@@ -166,7 +207,10 @@ pub struct PlayCast {
     settings: Settings,
     session: Arc<Shown<Session>>,
     /// The device on the network, or why it isn't.
-    airplay: Result<AirPlay, String>,
+    device: Result<Running, String>,
+    /// Who it was on AirPlay and as a Plays, while it's the other.
+    airplay_identity: Option<airplay::receiver::Identity>,
+    plays_identity: Option<PlaysIdentity>,
     /// Why it isn't announced, when it isn't.
     unannounced: Option<String>,
     /// What Tab goes from, and a field is left for.
@@ -254,7 +298,9 @@ impl PlayCast {
             setup,
             settings,
             history: History::default(),
-            airplay: Err(String::new()),
+            device: Err(String::new()),
+            airplay_identity: None,
+            plays_identity: None,
             unannounced: None,
             focus,
             name,
@@ -282,10 +328,22 @@ impl PlayCast {
         &self.settings
     }
 
-    /// The device on the network.
+    /// The device on the network, if it's AirPlay's.
     #[cfg(test)]
     pub fn airplay(&self) -> Option<&AirPlay> {
-        self.airplay.as_ref().ok()
+        match &self.device {
+            Ok(Running::AirPlay(airplay)) => Some(airplay),
+            _ => None,
+        }
+    }
+
+    /// The device on the network, if it's a Plays.
+    #[cfg(test)]
+    pub fn plays(&self) -> Option<&Plays> {
+        match &self.device {
+            Ok(Running::Plays(plays)) => Some(plays),
+            _ => None,
+        }
     }
 
     /// The network what plays is fetched through.
@@ -329,26 +387,59 @@ impl PlayCast {
     }
 
     /// Go on the network as the settings say, in place of how it was: who
-    /// it is stays.
+    /// it is on AirPlay and as a Plays stays.
     fn start(&mut self) {
-        let identity = match std::mem::replace(&mut self.airplay, Err(String::new())) {
-            Ok(airplay) => airplay.identity(),
-            Err(_) => match &self.setup.folder {
-                Some(folder) => kept::airplay_identity(folder),
-                None => airplay::receiver::Identity::new(),
-            },
-        };
+        match std::mem::replace(&mut self.device, Err(String::new())) {
+            Ok(Running::AirPlay(airplay)) => self.airplay_identity = Some(airplay.identity()),
+            Ok(Running::Plays(plays)) => self.plays_identity = Some(plays.identity()),
+            Err(_) => {}
+        }
         self.session = Shown::new(Session::default(), self.nudge.clone());
-        self.airplay = AirPlay::start(
-            &self.settings,
-            identity,
-            self.setup.at,
-            self.setup.folder.clone(),
-            Arc::clone(&self.session),
-            Arc::clone(&self.network),
-            self.rate,
-        )
-        .map_err(|err| format!("could not listen: {err}"));
+        let folder = self.setup.folder.clone();
+        let session = Arc::clone(&self.session);
+        let network = Arc::clone(&self.network);
+        let started = match self.settings.device.airplay() {
+            Some(_) => {
+                let identity = self.airplay_identity.take().unwrap_or_else(|| {
+                    folder
+                        .as_ref()
+                        .map_or_else(airplay::receiver::Identity::new, kept::airplay_identity)
+                });
+                let at = self.setup.at;
+                AirPlay::start(
+                    &self.settings,
+                    identity,
+                    at,
+                    folder,
+                    session,
+                    network,
+                    self.rate,
+                )
+                .map(Running::AirPlay)
+            }
+            None => {
+                let identity = self.plays_identity.take().unwrap_or_else(|| {
+                    folder
+                        .as_ref()
+                        .map_or_else(PlaysIdentity::new, kept::plays_identity)
+                });
+                let capabilities = self.settings.plays.clone();
+                let at = self.setup.at;
+                let clock = Clock::system();
+                Plays::start(
+                    identity,
+                    capabilities,
+                    at,
+                    folder,
+                    session,
+                    network,
+                    self.rate,
+                    clock,
+                )
+                .map(Running::Plays)
+            }
+        };
+        self.device = started.map_err(|err| format!("could not listen: {err}"));
         self.announce();
     }
 
@@ -358,11 +449,15 @@ impl PlayCast {
         if !self.setup.announces {
             return;
         }
-        if let Ok(airplay) = &mut self.airplay
-            && let Err(err) = airplay.announce(&self.settings.name)
-        {
+        let name = &self.settings.name;
+        let announced = match &mut self.device {
+            Ok(Running::AirPlay(airplay)) => airplay.announce(name).map_err(|err| err.to_string()),
+            Ok(Running::Plays(plays)) => plays.announce(name).map_err(|err| err.to_string()),
+            Err(_) => Ok(()),
+        };
+        if let Err(err) = announced {
             log::warn!("could not announce PlayCast: {err}");
-            self.unannounced = Some(err.to_string());
+            self.unannounced = Some(err);
         }
     }
 
@@ -417,7 +512,7 @@ impl PlayCast {
         }
         password.clone_into(&mut self.settings.password);
         self.keep();
-        if let Ok(airplay) = &self.airplay
+        if let Ok(Running::AirPlay(airplay)) = &self.device
             && self.settings.sign_in == SignIn::Password
         {
             airplay.change_password(password);
@@ -454,10 +549,39 @@ impl PlayCast {
     }
 
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Ok(airplay) = &self.airplay {
-            airplay.forget(id);
+        match &self.device {
+            Ok(Running::AirPlay(airplay)) => airplay.forget(id),
+            Ok(Running::Plays(plays)) => plays.forget(id),
+            Err(_) => {}
         }
         cx.notify();
+    }
+
+    /// Say, as a Plays, it can do what `capabilities` say, from now on;
+    /// and keep that.
+    pub fn set_capabilities(&mut self, capabilities: Capabilities, cx: &mut Context<Self>) {
+        if capabilities == self.settings.plays {
+            return;
+        }
+        if let Ok(Running::Plays(plays)) = &mut self.device
+            && let Err(err) = plays.set_capabilities(capabilities.clone())
+        {
+            log::warn!("could not say what PlayCast can do: {err}");
+        }
+        self.settings.plays = capabilities;
+        self.keep();
+        cx.notify();
+    }
+
+    /// Change what it says it can do as a Plays with `change`.
+    fn change_capabilities(
+        &mut self,
+        change: impl FnOnce(&mut Capabilities),
+        cx: &mut Context<Self>,
+    ) {
+        let mut capabilities = self.settings.plays.clone();
+        change(&mut capabilities);
+        self.set_capabilities(capabilities, cx);
     }
 
     /// `input`, where Return or Escape leaves it, which gives what's typed.
@@ -524,7 +648,16 @@ impl PlayCast {
             .children(rows.collect::<Vec<_>>())
     }
 
+    /// What it acts as, by what name, and how AirPlay senders sign in: a
+    /// Plays always shows a PIN.
     fn device_section(&self, cx: &mut Context<Self>) -> FormGroup {
+        let group = self
+            .group("Device", cx)
+            .child(FormRow::new("Name", self.field(&self.name, cx)).small())
+            .child(FormRow::new("Device", self.device_picker(cx)).small());
+        if self.settings.device.airplay().is_none() {
+            return group;
+        }
         let this = cx.entity().downgrade();
         let sign_ins = SignIn::ALL.map(|sign_in| (sign_in, sign_in.name()));
         let sign_in = Segmented::new("sign-in", &sign_ins, self.settings.sign_in)
@@ -534,11 +667,60 @@ impl PlayCast {
             });
         let password = (self.settings.sign_in == SignIn::Password)
             .then(|| FormRow::new("Password", self.field(&self.password, cx)).small());
-        self.group("Device", cx)
-            .child(FormRow::new("Name", self.field(&self.name, cx)).small())
-            .child(FormRow::new("Device", self.device_picker(cx)).small())
+        group
             .child(FormRow::new("Sign-in", sign_in).small())
             .children(password)
+    }
+
+    /// What it says it can do as a Plays, which senders cast by: the codecs
+    /// it decodes, the HDR its screen shows, its screen and its sound.
+    /// None as any other device.
+    fn plays_section(&self, cx: &mut Context<Self>) -> Option<FormGroup> {
+        self.settings.device.airplay().is_none().then_some(())?;
+        let told = &self.settings.plays;
+        let codecs = Codec::ALL.into_iter().map(|codec| {
+            let on = told.decodes(codec);
+            let id = ElementId::Name(format!("decodes-{}", codec.key()).into());
+            let switch =
+                Switch::new(id, on).on_toggle(cx.listener(move |this, &on: &bool, _, cx| {
+                    this.change_capabilities(|told| toggle(&mut told.decodes, codec, on), cx);
+                }));
+            FormRow::new(codec.name(), switch).small()
+        });
+        let codecs: Vec<FormRow> = codecs.collect();
+        let hdr = Hdr::ALL.into_iter().map(|hdr| {
+            let on = told.hdr.contains(&hdr);
+            let id = ElementId::Name(format!("hdr-{}", hdr.key()).into());
+            let switch =
+                Switch::new(id, on).on_toggle(cx.listener(move |this, &on: &bool, _, cx| {
+                    this.change_capabilities(|told| toggle(&mut told.hdr, hdr, on), cx);
+                }));
+            FormRow::new(hdr.name(), switch).small()
+        });
+        let hdr: Vec<FormRow> = hdr.collect();
+        let this = cx.entity().downgrade();
+        let screen = Segmented::new("screen", &SCREENS, told.screen)
+            .small()
+            .on_select(move |&screen, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.change_capabilities(|told| told.screen = screen, cx);
+                });
+            });
+        let this = cx.entity().downgrade();
+        let channels = Segmented::new("channels", &CHANNELS, told.channels)
+            .small()
+            .on_select(move |&channels, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.change_capabilities(|told| told.channels = channels, cx);
+                });
+            });
+        Some(
+            self.group("Plays", cx)
+                .children(codecs)
+                .children(hdr)
+                .child(FormRow::new("Screen", screen).small())
+                .child(FormRow::new("Sound", channels).small()),
+        )
     }
 
     fn identity_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
@@ -551,15 +733,23 @@ impl PlayCast {
             .group("Identity", cx)
             .child(info(theme, "Name", self.settings.name.clone()))
             .child(info(theme, "Device", device));
-        match &self.airplay {
-            Ok(airplay) => {
-                let at = airplay.address();
+        let on = match &self.device {
+            Ok(Running::AirPlay(airplay)) => Ok((airplay.identity().id, airplay.address().port())),
+            Ok(Running::Plays(plays)) => Ok((plays.id().to_owned(), plays.port())),
+            Err(err) => Err(err.clone()),
+        };
+        match on {
+            Ok((id, port)) => {
                 group = group
-                    .child(info(theme, "Id", airplay.identity().id))
-                    .child(info(theme, "Addresses", addresses(at.ip()).join(", ")))
-                    .child(info(theme, "Port", at.port().to_string()));
+                    .child(info(theme, "Id", id))
+                    .child(info(
+                        theme,
+                        "Addresses",
+                        addresses(self.setup.at).join(", "),
+                    ))
+                    .child(info(theme, "Port", port.to_string()));
             }
-            Err(err) => group = group.child(warning(theme, err.clone())),
+            Err(err) => group = group.child(warning(theme, err)),
         }
         match &self.unannounced {
             Some(err) => group.child(warning(theme, format!("Not announced: {err}"))),
@@ -568,22 +758,31 @@ impl PlayCast {
         }
     }
 
+    /// The senders paired with it, each by its id, or a Plays by the name
+    /// it said, each with a button to forget it.
     fn paired_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
-        let ids = self
-            .airplay
-            .as_ref()
-            .map(|airplay| paired_ids(&airplay.identity()))
-            .unwrap_or_default();
+        let paired: Vec<(String, String)> = match &self.device {
+            Ok(Running::AirPlay(airplay)) => paired_ids(&airplay.identity())
+                .into_iter()
+                .map(|id| (id.clone(), id))
+                .collect(),
+            Ok(Running::Plays(plays)) => plays
+                .identity()
+                .senders
+                .into_iter()
+                .map(|(sender, name)| (sender.id.clone(), name.unwrap_or(sender.id)))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
         let group = self.group("Paired senders", cx);
-        if ids.is_empty() {
+        if paired.is_empty() {
             return group.child(note(theme, "None"));
         }
-        group.children(ids.into_iter().enumerate().map(|(at, id)| {
-            let forgotten = id.clone();
+        group.children(paired.into_iter().enumerate().map(|(at, (id, shown))| {
             let forget = Button::new(("forget", at), "Forget")
                 .small()
-                .on_click(cx.listener(move |this, _, _, cx| this.forget(&forgotten, cx)));
-            FormRow::new(id, forget).small()
+                .on_click(cx.listener(move |this, _, _, cx| this.forget(&id, cx)));
+            FormRow::new(shown, forget).small()
         }))
     }
 
@@ -597,6 +796,9 @@ impl PlayCast {
                 .text_color(theme.accent)
                 .child(pin.clone());
             group = group.child(FormRow::new("PIN", pin).small());
+        }
+        if let Some(pairing) = &session.pairing {
+            group = group.child(info(theme, "Pairing", pairing.clone()));
         }
         let none = || "None".to_owned();
         group = group
@@ -625,7 +827,10 @@ impl PlayCast {
                 format!("{width}×{height}, {}", light.said()),
             )
         });
-        group.children(picture)
+        let taken = session.taken.iter().flat_map(Taken::said);
+        group
+            .children(picture)
+            .children(taken.map(|(what, said)| info(theme, what, said)))
     }
 
     fn network_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
@@ -1382,6 +1587,7 @@ impl Render for PlayCast {
         let left = (self.slid(Pane::Left, now) > 0.).then(|| {
             column("left", LEFT_WIDTH)
                 .child(self.device_section(cx))
+                .children(self.plays_section(cx))
                 .child(self.identity_section(&theme, cx))
                 .child(self.paired_section(&theme, cx))
                 .child(self.network_section(&theme, cx))

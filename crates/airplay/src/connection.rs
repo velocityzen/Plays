@@ -9,11 +9,12 @@ use std::time::Duration;
 use network::clock::Clock;
 use network::http::{Deadline, ReadTimeout, WriteTimeout};
 
-use crate::channel::{Keys, Sealed};
+use crate::channel::{self, Keys, Sealed};
+use crate::credentials::{Credentials, TRANSIENT_PIN};
 use crate::digest::Challenge;
 use crate::error::{Error, Result};
 use crate::message::{Message, Reader};
-use crate::pairing::{Credentials, Paired, Setup, Verify};
+use pairing::{Paired, Setup, Verify};
 
 /// How long each address has to take the connection.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -314,7 +315,7 @@ impl Connection {
 
     /// Transient pairing, then encrypt: for receivers open to everyone.
     pub fn pair_transient(&mut self) -> Result<Vec<u8>> {
-        self.pair_for_a_session(Setup::transient())
+        self.pair_for_a_session(Setup::transient(TRANSIENT_PIN))
     }
 
     /// Transient pairing with the receiver's password as the PIN, then
@@ -328,7 +329,7 @@ impl Connection {
         let m2 = self.pairing("/pair-setup", 4, setup.m1())?;
         let m4 = self.pairing("/pair-setup", 4, setup.m3(&m2)?)?;
         let secret = setup.m4(&m4)?;
-        self.seal(Keys::control(&secret));
+        self.seal(channel::control(&secret));
         Ok(secret)
     }
 
@@ -338,7 +339,7 @@ impl Connection {
         let m2 = self.pairing("/pair-verify", 3, verify.m1())?;
         let m4 = self.pairing("/pair-verify", 3, verify.m3(&m2)?)?;
         let secret = verify.m4(&m4)?.to_vec();
-        self.seal(Keys::control(&secret));
+        self.seal(channel::control(&secret));
         Ok(secret)
     }
 
@@ -356,7 +357,7 @@ impl Connection {
         let m4 = self.pairing("/pair-setup", 3, setup.m3(&m2)?)?;
         setup.m4(&m4)?;
         let m6 = self.pairing("/pair-setup", 3, setup.m5()?)?;
-        Ok(setup.m6(&m6)?.with_code(pin))
+        Ok(Credentials::paired(setup.m6(&m6)?).with_code(pin))
     }
 }
 

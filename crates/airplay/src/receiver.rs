@@ -16,17 +16,18 @@ use std::time::{Duration, Instant};
 use network::clock::Clock;
 use network::lock;
 use network::mdns::{self, Announced, Service};
+use pairing::hex::hex;
+use pairing::{Accessory, Controller, Outcome, Verifying};
 use plist::{Dictionary, Value};
 
-use crate::channel::{Keys, Sealed};
+use crate::channel::{self, Keys, Sealed};
 use crate::codec::Format;
 use crate::connection::Link;
+use crate::credentials::TRANSIENT_PIN;
 use crate::crypto;
 use crate::digest;
 use crate::error::{Error, Result};
-use crate::hex::hex;
 use crate::message::{Message, Reader};
-use crate::pairing::receiver::{Accessory, Outcome};
 use crate::rsa::PrivateKey;
 use crate::rtp::{self, receiver};
 use crate::session::{command_body, command_in, unsigned};
@@ -637,12 +638,20 @@ impl Receiver {
         let paired = identity
             .paired
             .iter()
-            .map(|paired| (paired.id.as_bytes().to_vec(), paired.key))
+            .map(|paired| Controller {
+                id: paired.id.clone(),
+                key: paired.key,
+            })
             .collect();
-        let mut accessory = Accessory::with(&identity.id, identity.key, pin, paired);
-        if kind == Kind::Tv(Access::Password) {
-            accessory.set_password(&secret);
-        }
+        let mut accessory = Accessory::new(
+            pairing::Identity::from_secret(&identity.id, identity.key),
+            paired,
+        );
+        accessory.keep_pin(pin);
+        accessory.take_transient(match kind {
+            Kind::Tv(Access::Password) => &secret,
+            _ => TRANSIENT_PIN,
+        });
         let shared = Arc::new(Shared {
             kind,
             clock: config.clock,
@@ -695,38 +704,38 @@ impl Receiver {
 
     /// Its long-term public key, which senders verify it by.
     pub fn public_key(&self) -> [u8; 32] {
-        lock(&self.shared.accessory).public_key()
+        lock(&self.shared.accessory).identity().public()
     }
 
     /// The senders paired with its PIN.
     pub fn paired(&self) -> Vec<Paired> {
         lock(&self.shared.accessory)
-            .pairings()
-            .into_iter()
-            .map(|(id, key)| Paired {
-                id: String::from_utf8_lossy(&id).into_owned(),
-                key,
+            .paired()
+            .iter()
+            .map(|controller| Paired {
+                id: controller.id.clone(),
+                key: controller.key,
             })
             .collect()
     }
 
     /// Forget the sender `id` paired with, which must pair again.
     pub fn forget(&self, id: &str) {
-        lock(&self.shared.accessory).forget(id.as_bytes());
+        lock(&self.shared.accessory).forget(id);
     }
 
     /// Ask for `code` from now on, as an AirPlay 1 TV showing another does
     /// after a while, and pair with it: the PIN it shows on AirPlay 2.
     pub fn show_code(&self, code: &str) {
         code.clone_into(&mut lock(&self.shared.digest));
-        lock(&self.shared.accessory).set_pin(code);
+        lock(&self.shared.accessory).keep_pin(code);
     }
 
     /// Ask for `password` from now on, as a TV whose password is changed.
     pub fn change_password(&self, password: &str) {
         password.clone_into(&mut lock(&self.shared.digest));
         if self.shared.kind == Kind::Tv(Access::Password) {
-            lock(&self.shared.accessory).set_password(password);
+            lock(&self.shared.accessory).take_transient(password);
         }
     }
 
@@ -802,7 +811,10 @@ impl Receiver {
 
     /// The name its addresses go by: its own, as its id makes it.
     fn host(&self) -> String {
-        let id = lock(&self.shared.accessory).id.replace(':', "");
+        let id = lock(&self.shared.accessory)
+            .identity()
+            .id()
+            .replace(':', "");
         format!("airplay-{}.local.", id.to_lowercase())
     }
 
@@ -812,7 +824,8 @@ impl Receiver {
     pub fn services(&self, name: &str, model: &str, features: &str) -> Vec<Service> {
         let (id, public_key) = {
             let accessory = lock(&self.shared.accessory);
-            (accessory.id.clone(), accessory.public_key())
+            let identity = accessory.identity();
+            (identity.id().to_owned(), identity.public())
         };
         let kind = self.shared.kind;
         let flags = format!("{:#x}", kind.flags());
@@ -967,7 +980,9 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
     let mut secret: Option<Vec<u8>> = None;
     // What a TV that asks by HTTP Digest asks with, and whether it was
     // given what it asks for.
-    let nonce = crate::hex::uuid();
+    let nonce = pairing::hex::uuid();
+    // Pair-verify under way on this connection.
+    let mut verifying = Verifying::default();
     let mut let_in = false;
     while let Ok(Some(request)) = reader.read(&mut link) {
         let (method, uri, version) = request.words();
@@ -985,7 +1000,7 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
                 format!("Digest realm=\"airplay\", nonce=\"{nonce}\""),
             )
         } else {
-            answer(shared, &received, secret.as_deref(), ends)
+            answer(shared, &received, secret.as_deref(), ends, &mut verifying)
         };
         let cut = shared.owner.deliver(&received) == Delivery::Cut;
         let mut headers = vec![("Content-Length".to_owned(), reply.body.len().to_string())];
@@ -1008,7 +1023,7 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
         }
         if let Some(paired) = reply.secret {
             let Link::Plain(stream) = link else { break };
-            link = Link::Sealed(Sealed::new(stream, Keys::control(&paired).swapped()));
+            link = Link::Sealed(Sealed::new(stream, channel::control(&paired).swapped()));
             secret = Some(paired);
         }
     }
@@ -1042,7 +1057,13 @@ fn asks_by_digest(shared: &Shared, request: &Received, nonce: &str, let_in: &mut
     !*let_in
 }
 
-fn answer(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, ends: Ends) -> Reply {
+fn answer(
+    shared: &Arc<Shared>,
+    request: &Received,
+    secret: Option<&[u8]>,
+    ends: Ends,
+    verifying: &mut Verifying,
+) -> Reply {
     let kind = shared.kind;
     let before_pairing = matches!(
         (request.method.as_str(), request.path()),
@@ -1068,7 +1089,9 @@ fn answer(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, ends:
             }
             pair_setup(shared, request)
         }
-        ("POST", "/pair-verify") => pairing(lock(&shared.accessory).verify(&request.body)),
+        ("POST", "/pair-verify") => {
+            pairing(lock(&shared.accessory).verify(verifying, &request.body))
+        }
         ("GET", "/info") => match shared.owner.info() {
             Some(info) => Reply::ok().plist(info),
             None => Reply::status(404),
@@ -1106,11 +1129,11 @@ fn answer(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, ends:
 }
 
 /// The answer to a pairing message, and the secret it leads to.
-fn pairing(result: Result<(Vec<u8>, Outcome)>) -> Reply {
+fn pairing(result: pairing::Result<(Vec<u8>, Outcome)>) -> Reply {
     match result {
         Ok((body, outcome)) => {
             let mut reply = Reply::ok().body("application/octet-stream", body);
-            if let Outcome::Secret(secret) = outcome {
+            if let Outcome::Secret { secret, .. } = outcome {
                 reply.secret = Some(secret);
             }
             reply
@@ -1130,12 +1153,12 @@ fn show_pin(shared: &Shared) {
     let mut accessory = lock(&shared.accessory);
     if shared.new_pins {
         let pin = new_pin();
-        accessory.set_pin(&pin);
+        accessory.keep_pin(&pin);
         if shared.kind.asks_by_digest() {
             pin.clone_into(&mut lock(&shared.digest));
         }
     }
-    let pin = accessory.pin().to_owned();
+    let pin = accessory.pin().unwrap_or_default().to_owned();
     drop(accessory);
     shared.heard(Heard::ShowPin(pin));
 }
@@ -1143,14 +1166,12 @@ fn show_pin(shared: &Shared) {
 /// A pair-setup message answered, and a sender that paired with it told
 /// of, to keep.
 fn pair_setup(shared: &Shared, request: &Received) -> Reply {
-    let mut accessory = lock(&shared.accessory);
-    let before = accessory.pairings().len();
-    let result = accessory.setup(&request.body);
-    let paired = accessory.pairings().get(before..).map(<[_]>::to_vec);
-    drop(accessory);
-    for (id, key) in paired.unwrap_or_default() {
-        let id = String::from_utf8_lossy(&id).into_owned();
-        shared.heard(Heard::Paired(Paired { id, key }));
+    let result = lock(&shared.accessory).setup(&request.body);
+    if let Ok((_, Outcome::Paired(Controller { id, key }))) = &result {
+        shared.heard(Heard::Paired(Paired {
+            id: id.clone(),
+            key: *key,
+        }));
     }
     pairing(result)
 }
@@ -1279,7 +1300,7 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, ends: 
     let mut answer = Dictionary::new();
     // Encrypted once paired; the AirPlay 1 TV's plain, as it doesn't pair.
     let keys = match (secret, shared.kind) {
-        (Some(secret), _) => Some(Some(Keys::events(secret).swapped())),
+        (Some(secret), _) => Some(Some(channel::events(secret).swapped())),
         (None, kind) if kind.old_tv() => Some(None),
         (None, _) => None,
     };
@@ -1553,7 +1574,7 @@ fn opened(
             // The header, the sealed samples, and the nonce's eight bytes.
             let sealed = packet.len().checked_sub(12 + 8)?;
             let (sealed, nonce) = packet[12..].split_at(sealed);
-            crypto::open(key, nonce.try_into().ok()?, &packet[4..12], sealed).ok()?
+            pairing::crypto::open(key, nonce.try_into().ok()?, &packet[4..12], sealed).ok()?
         }
         Encryption::Aes { key, iv } => {
             let mut payload = packet[12..].to_vec();

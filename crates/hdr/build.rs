@@ -16,7 +16,7 @@ mod constants;
 use constants::*;
 
 /// The constants that are numbers, by name.
-const NUMBERS: [(&str, f32); 14] = [
+const NUMBERS: [(&str, f32); 18] = [
     ("REFERENCE_WHITE_NITS", REFERENCE_WHITE_NITS),
     ("HLG_PEAK_NITS", HLG_PEAK_NITS),
     ("HLG_GAMMA", HLG_GAMMA),
@@ -31,6 +31,10 @@ const NUMBERS: [(&str, f32); 14] = [
     ("HLG_A", HLG_A),
     ("HLG_B", HLG_B),
     ("HLG_C", HLG_C),
+    ("DETAIL_EDGES", DETAIL_EDGES),
+    ("SQUEEZE_FROM", SQUEEZE_FROM),
+    ("GAMUT_INTENSITIES", GAMUT_INTENSITIES),
+    ("GAMUT_HUES", GAMUT_HUES),
 ];
 
 /// The constants that are vectors, by name.
@@ -46,8 +50,12 @@ const MATRICES: [(&str, [[f32; 3]; 3]); 6] = [
     ("ICTCP_TO_LMS", ICTCP_TO_LMS),
 ];
 
-/// The constants that are lists of six numbers, by name.
-const SIXES: [(&str, [f32; 6]); 1] = [("SIX_VECTOR_HUES", SIX_VECTOR_HUES)];
+/// The constants that are lists of numbers, by name.
+const LISTS: [(&str, &[f32]); 3] = [
+    ("SIX_VECTOR_HUES", &SIX_VECTOR_HUES),
+    ("DETAIL_ACROSS", &DETAIL_ACROSS),
+    ("DETAIL_DOWN", &DETAIL_DOWN),
+];
 
 /// How a shading language writes a constant.
 struct Language {
@@ -55,16 +63,17 @@ struct Language {
     file: &'static str,
     /// What comes first.
     head: &'static str,
-    /// A number, a vector, a matrix's columns and six numbers, each before
-    /// its name and between its name and its value; a vector, and a
-    /// matrix; six numbers' first and last.
+    /// A number, a vector and a matrix's columns, each before its name
+    /// and between its name and its value; a vector, and a matrix. A
+    /// list's type, its length in place of `N`, and its value's first and
+    /// last, of its length too.
     number: [&'static str; 2],
     vector: [&'static str; 2],
     matrix: [&'static str; 2],
-    six: [&'static str; 2],
     of_vector: &'static str,
     of_matrix: &'static str,
-    of_six: [&'static str; 2],
+    list: [&'static str; 2],
+    of_list: [&'static str; 2],
 }
 
 const METAL: Language = Language {
@@ -73,10 +82,10 @@ const METAL: Language = Language {
     number: ["constant float ", " = "],
     vector: ["constant float3 ", " = "],
     matrix: ["constant float3x3 ", " = "],
-    six: ["constant float ", "[6] = "],
     of_vector: "float3",
     of_matrix: "float3x3",
-    of_six: ["{", "}"],
+    list: ["constant float ", "[N] = "],
+    of_list: ["{", "}"],
 };
 
 const WGSL: Language = Language {
@@ -85,10 +94,10 @@ const WGSL: Language = Language {
     number: ["const ", ": f32 = "],
     vector: ["const ", ": vec3<f32> = "],
     matrix: ["const ", ": mat3x3<f32> = "],
-    six: ["const ", ": array<f32, 6> = "],
     of_vector: "vec3<f32>",
     of_matrix: "mat3x3<f32>",
-    of_six: ["array<f32, 6>(", ")"],
+    list: ["const ", ": array<f32, N> = "],
+    of_list: ["array<f32, N>(", ")"],
 };
 
 fn main() {
@@ -136,10 +145,12 @@ fn constants_in(language: &Language) -> String {
         )
         .ok();
     }
-    for (name, values) in SIXES {
-        let [before, after] = language.six;
-        let [first, last] = language.of_six;
-        let values = values.map(number).join(", ");
+    for (name, values) in LISTS {
+        let length = values.len().to_string();
+        let [before, after] = language.list.map(|part| part.replace('N', &length));
+        let [first, last] = language.of_list.map(|part| part.replace('N', &length));
+        let values: Vec<String> = values.iter().copied().map(number).collect();
+        let values = values.join(", ");
         writeln!(text, "{before}{name}{after}{first}{values}{last};").ok();
     }
     text

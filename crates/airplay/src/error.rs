@@ -41,10 +41,6 @@ impl Error {
         Self::Pairing(what.into())
     }
 
-    pub(crate) fn forgotten(what: impl Into<String>) -> Self {
-        Self::Forgotten(what.into())
-    }
-
     /// The receiver is gone: off, or off the network.
     pub fn is_gone(&self) -> bool {
         matches!(self, Self::Io(_))
@@ -72,6 +68,18 @@ impl std::error::Error for Error {
         match self {
             Self::Io(err) => Some(err),
             _ => None,
+        }
+    }
+}
+
+impl From<pairing::Error> for Error {
+    fn from(err: pairing::Error) -> Self {
+        match err {
+            pairing::Error::WrongPin => Self::pairing(err.to_string()),
+            pairing::Error::NeedsPassword => Self::NeedsPassword,
+            pairing::Error::Pairing(why) => Self::Pairing(why),
+            pairing::Error::Forgotten(why) | pairing::Error::Unproven(why) => Self::Forgotten(why),
+            pairing::Error::Protocol(why) => Self::Protocol(why),
         }
     }
 }

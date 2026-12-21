@@ -192,6 +192,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "cast.devices_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.devices_changed?, string?
 ---@overload fun(event: "cast.started", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.started?, string?
 ---@overload fun(event: "cast.ended", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.ended?, string?
+---@overload fun(event: "cast.receiving.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.receiving.on?, string?
+---@overload fun(event: "cast.receiving.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.cast.receiving.off?, string?
 ---@overload fun(event: "output.devices_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.output.devices_changed?, string?
 ---@overload fun(event: "output.route_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.output.route_changed?, string?
 ---@overload fun(event: "app.settings.changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.app.settings.changed?, string?
@@ -292,6 +294,8 @@ function plays.mark() end
 ---@overload fun(event: "cast.devices_changed", handler: fun(ctx: plays.Context, event: plays.Event.cast.devices_changed))
 ---@overload fun(event: "cast.started", handler: fun(ctx: plays.Context, event: plays.Event.cast.started))
 ---@overload fun(event: "cast.ended", handler: fun(ctx: plays.Context, event: plays.Event.cast.ended))
+---@overload fun(event: "cast.receiving.on", handler: fun(ctx: plays.Context, event: plays.Event.cast.receiving.on))
+---@overload fun(event: "cast.receiving.off", handler: fun(ctx: plays.Context, event: plays.Event.cast.receiving.off))
 ---@overload fun(event: "output.devices_changed", handler: fun(ctx: plays.Context, event: plays.Event.output.devices_changed))
 ---@overload fun(event: "output.route_changed", handler: fun(ctx: plays.Context, event: plays.Event.output.route_changed))
 ---@overload fun(event: "app.settings.changed", handler: fun(ctx: plays.Context, event: plays.Event.app.settings.changed))
@@ -748,6 +752,9 @@ function plays.exec.start(argv, options) end
 ---| "cast.stop" # Play Here
 ---| "cast.pair" # Pair and Play On
 ---| "cast.trust" # Trust and Play On
+---| "cast.receiving.toggle" # Let Other Plays Cast Here/Stop
+---| "cast.receiving.on" # Let Other Plays Cast Here
+---| "cast.receiving.off" # Stop Letting Other Plays Cast Here
 ---| "output.ls" # List Outputs
 ---| "output.set_device" # Output Device
 ---| "output.set_block_device" # Block Output Device
@@ -849,6 +856,8 @@ function plays.exec.start(argv, options) end
 ---| "cast.devices_changed" # TVs or speakers to cast to appeared on the network, or left it.
 ---| "cast.started" # A block started to play on a TV or speaker.
 ---| "cast.ended" # A block stopped playing on a TV or speaker.
+---| "cast.receiving.on" # Other Plays on the network began to be let cast here.
+---| "cast.receiving.off" # Other Plays on the network stopped being let cast here.
 ---| "output.devices_changed" # Outputs were connected or disconnected.
 ---| "output.route_changed" # The sound of the app now goes somewhere else.
 ---| "app.settings.changed" # Settings changed.
@@ -887,7 +896,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
+  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. If Settings say to open in a new window, open a new one unless that window is empty. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
   ---@param args plays.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
   ---@return string? why Why not, if it failed.
@@ -1353,7 +1362,7 @@ do
   ---**List Settings**
   ---
   ---List every setting with its key, its name in Settings, its pane, the kind of value it takes, and its value.
-  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys or languages. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
+  ---@return plays.app.settings.ls.Item[]? result [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys, languages or name. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -1877,7 +1886,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
   ---@param args plays.block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1893,7 +1902,7 @@ do
 
   ---**Move Block to Window**
   ---
-  ---Move the block to the last place in another window, where it continues to play.
+  ---Move the block to the last place in another window, where it continues to play. If the block was the last in its window, that window closes.
   ---@param args plays.block.move_to_window.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1901,7 +1910,7 @@ do
 
   ---**Move Block to New Window**
   ---
-  ---Move the block to a window of its own beside this one, where it continues to play.
+  ---Move the block to a window of its own beside this one, where it continues to play. If the block was the last in its window, that window closes.
   ---@param args? plays.OnBlock
   ---@return plays.block.move_to_new_window.Result? result {window}: the new window's id.
   ---@return string? why Why not, if it failed.
@@ -3121,12 +3130,13 @@ end
 
 do
   ---@class plays.cast
+  ---@field receiving plays.cast.receiving
   local node = {}
 
   ---**List Devices**
   ---
   ---List the TVs and speakers that Plays found on the network to play on, by how Plays reaches them.
-  ---@return plays.cast.ls.Result? result {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A protocol with no devices found is not there.
+  ---@return plays.cast.ls.Result? result {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by each kind, as "ProRes 422 HQ"), the HDR its screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, the last two null where it does not say. A protocol with no devices found is not there.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -3161,6 +3171,32 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.trust(args) end
+end
+
+do
+  ---@class plays.cast.receiving
+  local node = {}
+
+  ---**Let Other Plays Cast Here/Stop**
+  ---
+  ---Let other Plays on the network cast here, or stop. What each casts plays in a window of its own, named after it, a block for each of its blocks. Settings → Plays on Plays does the same.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Let Other Plays Cast Here**
+  ---
+  ---Let other Plays on the network find this one and cast to it. The first cast from each asks for a PIN that this one shows. What each casts plays in a window of its own, named after it, a block for each of its blocks. Settings → Plays on Plays does the same.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Letting Other Plays Cast Here**
+  ---
+  ---Stop other Plays on the network from finding this one and casting to it. What they cast stops being driven by them, and its windows stay open. Settings → Plays on Plays does the same.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do
@@ -3259,7 +3295,7 @@ do
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window. If there is no window, they play in a new one.
+  ---Choose files or folders to play in the window. If there is no window, they play in a new one. If Settings say to open in a new window, they play in a new one unless the window is empty.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5475,7 +5511,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
   ---@param args plays.Block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5491,7 +5527,7 @@ do
 
   ---**Move Block to Window**
   ---
-  ---Move the block to the last place in another window, where it continues to play.
+  ---Move the block to the last place in another window, where it continues to play. If the block was the last in its window, that window closes.
   ---@param args plays.Block.move_to_window.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5499,7 +5535,7 @@ do
 
   ---**Move Block to New Window**
   ---
-  ---Move the block to a window of its own beside this one, where it continues to play.
+  ---Move the block to a window of its own beside this one, where it continues to play. If the block was the last in its window, that window closes.
   ---@return plays.block.move_to_new_window.Result? result {window}: the new window's id.
   ---@return string? why Why not, if it failed.
   function node.move_to_new_window() end
@@ -5582,7 +5618,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
+  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. If Settings say to open in a new window, open a new one unless that window is empty. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
   ---@param args plays.Window.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
   ---@return string? why Why not, if it failed.
@@ -6578,7 +6614,7 @@ do
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window. If there is no window, they play in a new one.
+  ---Choose files or folders to play in the window. If there is no window, they play in a new one. If Settings say to open in a new window, they play in a new one unless the window is empty.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_files() end
@@ -6857,10 +6893,23 @@ end
 ---@field name any
 ---@field shows any
 
+---@class plays.cast.ls.Result.Plays.capabilities
+---@field decodes any
+---@field hdr any
+---@field screen any
+---@field channels any
+
+---@class plays.cast.ls.Result.Plays
+---@field id any
+---@field name any
+---@field shows any
+---@field capabilities? plays.cast.ls.Result.Plays.capabilities
+
 ---@class plays.cast.ls.Result
 ---@field Chromecast? plays.cast.ls.Result.Chromecast[]
 ---@field AirPlay? plays.cast.ls.Result.Chromecast[]
 ---@field DLNA? plays.cast.ls.Result.Chromecast[]
+---@field Plays? plays.cast.ls.Result.Plays[]
 
 ---@class plays.output.ls.Result.outputs
 ---@field id any
@@ -6912,6 +6961,7 @@ end
 ---@field urls string[] Each is the path of a file or folder, a file:// URL, or the URL of a stream. From where the script runs, or from `~`.
 ---@field autoplay? boolean Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
 ---@field several_files? "together"|"playlist"|"windows" How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+---@field new_window? boolean Whether to open in a new window, unless the window it would open in is empty. If it is not given, Settings decide.
 ---@field kind? "video"|"audio" Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
 
 ---@class plays.app.open.Args: plays.Window.app.open.Args, plays.OnWindow
@@ -7787,6 +7837,12 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 ---@field device any The device that the block played on, with its id, kind and name.
+
+---Other Plays on the network began to be let cast here.
+---@class plays.Event.cast.receiving.on
+
+---Other Plays on the network stopped being let cast here.
+---@class plays.Event.cast.receiving.off
 
 ---Outputs were connected or disconnected.
 ---@class plays.Event.output.devices_changed

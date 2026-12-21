@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use gpui::{Bounds, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, EntityId, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::json;
 
 use super::*;
@@ -296,17 +298,139 @@ fn what_opens_comes_in_front_of_the_blocks_there_for_the_keys_to_go_to(cx: &mut 
     assert_eq!(in_front(window, &cx), Some(0));
 }
 
-#[gpui::test]
-fn closing_what_opened_together_goes_back_through_it_newest_first(cx: &mut TestAppContext) {
-    let (window, mut cx) = testing::start(cx);
-    crate::player_window::tests::open(window, &mut cx, &["clip.mp4"], false);
-    open_beside(window, &mut cx, &["clip-ip.mkv", "tone.m4a"], 3);
-    assert_eq!(in_front(window, &cx), Some(1), "the first of those opened");
+/// The window's blocks, in its order.
+fn block_ids(window: PlayerWindowHandle, cx: &TestAppContext) -> Vec<EntityId> {
+    window
+        .read_with(cx, |player_window, _| {
+            (player_window.blocks.iter())
+                .map(Entity::entity_id)
+                .collect()
+        })
+        .unwrap()
+}
 
-    testing::press(&mut cx, "secondary-w");
-    assert_eq!(in_front(window, &cx), Some(1), "the last of those opened");
-    testing::press(&mut cx, "secondary-w");
-    assert_eq!(in_front(window, &cx), Some(0), "the one opened before");
+/// The block in front of `window`.
+fn front(window: PlayerWindowHandle, cx: &TestAppContext) -> Option<EntityId> {
+    window
+        .read_with(cx, |player_window, _| player_window.active)
+        .unwrap()
+}
+
+/// Open `files` in `window` at once, as files dropped together are; their
+/// blocks, in the order they opened.
+fn open_together(
+    window: PlayerWindowHandle,
+    cx: &mut VisualTestContext,
+    files: &[&str],
+) -> Vec<EntityId> {
+    let there = block_ids(window, cx);
+    let paths = files.iter().map(|file| fixture(file)).collect();
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(paths, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let opened: Vec<EntityId> = (block_ids(window, cx).into_iter())
+        .filter(|id| !there.contains(id))
+        .collect();
+    assert_eq!(opened.len(), files.len(), "each in a block of its own");
+    opened
+}
+
+#[gpui::test]
+fn closing_what_opened_together_goes_through_it_in_order_the_newest_first(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.several_files = SeveralFiles::Together
+        });
+    });
+    let files = ["clip.mp4", "clip-ip.mkv", "tone.m4a", "clip.mp4"];
+    let older = open_together(window, &mut cx, &files);
+    let newer = open_together(window, &mut cx, &files);
+    assert_eq!(
+        front(window, &cx),
+        Some(newer[0]),
+        "the first of those opened"
+    );
+
+    let mut fronts = Vec::new();
+    for _ in 0..older.len() + newer.len() {
+        fronts.extend(front(window, &cx));
+        testing::press(&mut cx, "secondary-w");
+    }
+    assert_eq!(fronts, [newer, older].concat(), "not from the other end");
+    assert!(block_ids(window, &cx).is_empty());
+}
+
+/// Choose `files` in the open panel of `window`, as File → Open shows it;
+/// with none, cancel it.
+fn choose(window: PlayerWindowHandle, cx: &mut VisualTestContext, files: &[&str]) {
+    window
+        .update(cx, |player_window, _, cx| player_window.prompt_open(cx))
+        .unwrap();
+    cx.run_until_parked();
+    let paths: Vec<PathBuf> = files.iter().map(|file| fixture(file)).collect();
+    cx.simulate_paths_selection(|_| (!paths.is_empty()).then_some(paths));
+    cx.run_until_parked();
+}
+
+/// The player windows open.
+fn player_windows(cx: &TestAppContext) -> Vec<PlayerWindowHandle> {
+    let windows = cx.windows().into_iter();
+    windows.filter_map(PlayerWindowHandle::of).collect()
+}
+
+/// How many files each of `window`'s blocks plays in turn.
+fn playlists(window: PlayerWindowHandle, cx: &TestAppContext) -> Vec<usize> {
+    window
+        .read_with(cx, |player_window, cx| {
+            (player_window.blocks.iter())
+                .map(|block| block.read(cx).playlist_len())
+                .collect()
+        })
+        .unwrap()
+}
+
+#[gpui::test]
+fn files_chosen_to_open_go_to_a_new_window_where_settings_say_so(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.open_in_new_window = true;
+            s.several_files = SeveralFiles::Playlist;
+        });
+    });
+    choose(window, &mut cx, &["clip.mp4"]);
+    assert_eq!(player_windows(&cx), [window], "the empty one");
+    assert_eq!(playlists(window, &cx), [1]);
+
+    // While that one plays.
+    choose(window, &mut cx, &["clip-ip.mkv", "tone.m4a"]);
+    let new = (player_windows(&cx).into_iter())
+        .find(|other| *other != window)
+        .expect("a new window");
+    assert_eq!(playlists(new, &cx), [2], "in turn in one block");
+    assert_eq!(playlists(window, &cx), [1], "the other as it was");
+    let front = cx.update(|_, cx| cx.active_window());
+    assert!(front == Some(*new), "brought in front");
+
+    // Cancelled, nothing opens.
+    choose(new, &mut cx, &[]);
+    assert_eq!(player_windows(&cx).len(), 2);
+    assert_eq!(playlists(new, &cx), [2]);
+}
+
+#[gpui::test]
+fn files_chosen_to_open_go_to_the_window_where_settings_say_nothing_of_new_ones(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    choose(window, &mut cx, &["clip.mp4"]);
+    choose(window, &mut cx, &["tone.m4a"]);
+    assert_eq!(player_windows(&cx), [window]);
+    assert_eq!(playlists(window, &cx), [1, 1], "beside the other");
 }
 
 #[gpui::test]

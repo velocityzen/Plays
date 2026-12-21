@@ -89,21 +89,24 @@ pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> Result<()> {
 }
 
 /// Convert a `width` x `height` RGB48LE picture, `stride` bytes a row,
-/// into tightly packed BGRA, its rows shared out among the CPU's cores.
+/// into tightly packed BGRA, its rows shared out among the CPU's cores,
+/// with its shot's tone detail worked out first.
 pub fn tone_mapped(
-    mapper: &ToneMapper,
+    mapper: &mut ToneMapper,
     data: &[u8],
     stride: usize,
     width: usize,
     height: usize,
 ) -> Vec<u8> {
-    bgra_rows(width, height, |y, out| {
-        mapper.row(&data[y * stride..][..width * 6], out);
-    })
+    let row = |y: usize| &data[y * stride..][..width * 6];
+    mapper.ready_detail(width, height, row);
+    let mapper = &*mapper;
+    bgra_rows(width, height, |y, out| mapper.row(y, row(y), out))
 }
 
 /// Convert a `width` x `height` RGBA64LE picture, `stride` bytes a row,
-/// into tightly packed BGRA as `tone_mapped` does, its alpha kept.
+/// into tightly packed BGRA as `tone_mapped` does, its alpha kept, with no
+/// tone detail: only Dolby Vision has it, which has no alpha.
 pub fn tone_mapped_with_alpha(
     mapper: &ToneMapper,
     data: &[u8],
@@ -117,7 +120,7 @@ pub fn tone_mapped_with_alpha(
         for pixel in pixels {
             rgb48.extend_from_slice(&pixel[..6]);
         }
-        mapper.row(&rgb48, out);
+        mapper.row(y, &rgb48, out);
         let (out, _) = out.as_chunks_mut::<4>();
         for (out, pixel) in out.iter_mut().zip(pixels) {
             let alpha = u32::from(u16::from_le_bytes([pixel[6], pixel[7]]));

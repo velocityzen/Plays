@@ -7,7 +7,8 @@ use anyhow::Context as _;
 use uuid::Uuid;
 use wayland_backend::client::ObjectId;
 
-use crate::{Bounds, DisplayId, Pixels, PlatformDisplay};
+use super::client::Output;
+use crate::{Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Size};
 
 #[derive(Debug, Clone)]
 pub(crate) struct WaylandDisplay {
@@ -17,6 +18,21 @@ pub(crate) struct WaylandDisplay {
     /// Plays.
     pub description: Option<String>,
     pub bounds: Bounds<Pixels>,
+    /// Plays: its mode in use, in pixels.
+    pub pixels: Size<DevicePixels>,
+}
+
+impl WaylandDisplay {
+    /// Plays: `output`, the global `id`, its bounds at `scale`.
+    pub(crate) fn of(id: ObjectId, output: &Output, scale: f32) -> Self {
+        Self {
+            id,
+            name: output.name.clone(),
+            description: output.description.clone(),
+            bounds: output.bounds.to_pixels(scale),
+            pixels: output.bounds.size,
+        }
+    }
 }
 
 impl Hash for WaylandDisplay {
@@ -42,6 +58,11 @@ impl PlatformDisplay for WaylandDisplay {
         self.bounds
     }
 
+    // Plays.
+    fn pixel_size(&self) -> Option<Size<DevicePixels>> {
+        Some(self.pixels)
+    }
+
     // Plays: as the compositor describes it, with its connector's name,
     // which tells two of the same model apart, unless it says it already.
     fn name(&self) -> Option<String> {
@@ -54,3 +75,8 @@ impl PlatformDisplay for WaylandDisplay {
         }
     }
 }
+
+// Plays
+#[cfg(test)]
+#[path = "tests/display.rs"]
+mod tests;

@@ -316,6 +316,13 @@ pub trait PlatformDisplay: Send + Sync + Debug {
         None
     }
 
+    /// Plays: its size in pixels where its bounds aren't that: a Wayland
+    /// output's mode in use, its bounds being the mode at its scale. `None`
+    /// where the platform says no more than its bounds.
+    fn pixel_size(&self) -> Option<Size<DevicePixels>> {
+        None
+    }
+
     /// Get the default bounds for this display to place a window
     fn default_bounds(&self) -> Bounds<Pixels> {
         let bounds = self.bounds();

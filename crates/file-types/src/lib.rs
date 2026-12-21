@@ -2,12 +2,21 @@
 //! told of them: on macOS the document types Finder offers Plays for and
 //! the type IDs it may not know (`macos`), on Linux the MIME types in the
 //! desktop file (`linux`). `script/file-types` writes those, and an icon
-//! for each format, from `FORMATS`.
+//! for each format, from `FORMATS`. Also the URL schemes of the streams it
+//! opens (`STREAM_SCHEMES`).
 
 #![forbid(unsafe_code)]
 
 pub mod linux;
 pub mod macos;
+
+/// The URL schemes of the network streams Plays opens, those FFmpeg
+/// streams from, in lower case. Another Plays opens a stream at any of
+/// them that it is cast, never a file on its own disk.
+pub const STREAM_SCHEMES: &[&str] = &[
+    "http", "https", "rtmp", "rtmps", "rtmpe", "rtmpt", "rtmpte", "rtmpts", "rtsp", "rtsps", "rtp",
+    "srt", "udp", "tcp", "mms", "mmsh", "mmst", "ftp",
+];
 
 /// The names of the icons `file-types write` draws, each as `<name>.svg`:
 /// the extension of each format Plays is offered for, then video and

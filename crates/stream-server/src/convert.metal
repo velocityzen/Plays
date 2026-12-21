@@ -3,7 +3,10 @@
 // copied into textures), cropped, scaled, turned and mirrored, fitted in
 // with black around it; HDR fitted to SDR, or Dolby Vision's IPT reshaped
 // into HDR10 or SDR; luma bent by gamma; the subtitles' layer blended in;
-// written as NV12 or P010 into the pixel buffer VideoToolbox encodes.
+// written as NV12 or P010 into the pixel buffer VideoToolbox encodes. A
+// shot's tone detail is worked out first, at the picture's size in the
+// frame, as the CPU works it out on the picture it scaled
+// (`differences`, then the prelude's `shot_detail_blur`).
 //
 // HDR's light, curves and reshaping are the prelude of Plays' crates/hdr,
 // which this file is compiled after (`convert+macos.rs`), as vendor/gpui's
@@ -65,6 +68,9 @@ struct Tone {
   float scene_curve[20];
   float shot_curve[32];
   float tone_curve[32];
+  // SDR white in nits where the shot's colors are squeezed into BT.709's
+  // gamut, by the table in the `gamut` texture; 0 where they aren't.
+  float gamut_white;
 };
 
 float3 by_rows(constant float4 *rows, float3 v) {
@@ -73,10 +79,15 @@ float3 by_rows(constant float4 *rows, float3 v) {
 
 // Linear BT.2020 light, relative to SDR white, fitted to SDR as Plays'
 // crates/hdr TvMapper fits it: in BT.709's primaries, under SDR white,
-// coded for a TV.
-float3 fitted_to_sdr(float3 light, constant Convert &c, constant Tone &tone) {
+// with the shot's tone detail by `detail` (the prelude's `shot_detail`),
+// its colors squeezed into BT.709's gamut by `gamut`'s table (the
+// prelude's `gamut_squeezed`), coded for a TV.
+float3 fitted_to_sdr(float3 light, constant Convert &c, constant Tone &tone, float2 detail,
+                     texture2d<float> gamut) {
   float3 rgb = by_rows(c.primaries, light);
-  rgb = tone_mapped(rgb, 1.0, c.out_most.y, tone.scene_curve, tone.shot_curve, tone.tone_curve);
+  rgb = tone_mapped(rgb, 1.0, c.out_most.y, tone.scene_curve, tone.shot_curve, tone.tone_curve,
+                    detail);
+  rgb = gamut_squeezed(rgb, tone.gamut_white, gamut);
   return pow(saturate(rgb), c.out_most.z);
 }
 
@@ -120,33 +131,67 @@ float2 chroma_codes(float2 s, texture2d<float, access::sample> chroma,
   return float2(c.levels.z);
 }
 
+// The source's linear BT.2020 light at `s`, relative to SDR white: HDR's
+// (`kind.x` 1), or IPT's reshaped (2 and 3).
+float3 source_light(float2 s,
+                    texture2d<float, access::sample> luma,
+                    texture2d<float, access::sample> chroma,
+                    texture2d<float, access::sample> chroma2,
+                    constant Convert &c, constant DoviParams *dovi) {
+  float3 codes = float3(luma_code(s, luma, c), chroma_codes(s, chroma, chroma2, c));
+  if (c.kind.x >= 2) {
+    return reshaped(codes / c.codes.z, dovi);
+  }
+  float3 ycbcr = float3((codes.x - c.levels.x) / c.levels.y, (codes.yz - c.levels.z) / c.levels.w);
+  float3 signal = saturate(by_rows(c.matrix, ycbcr));
+  float3 light = c.kind.y == 2 ? hlg_to_nits(signal) : pq_to_nits(signal);
+  return light / REFERENCE_WHITE_NITS;
+}
+
 // The frame's YCbCr signals at its point `at` (luma 0 at black and 1 at
-// white, chroma around 0), converted as `kind.x` says from HDR or IPT:
-// black outside the picture.
+// white, chroma around 0), converted as `kind.x` says from HDR or IPT,
+// with tone detail from `detail`, its blur at the picture's size: black
+// outside the picture.
 float3 converted_at(float2 at,
                     texture2d<float, access::sample> luma,
                     texture2d<float, access::sample> chroma,
                     texture2d<float, access::sample> chroma2,
+                    texture2d<float> detail, texture2d<float> gamut,
                     constant Convert &c, constant Tone &tone,
                     constant DoviParams *dovi) {
   if (!in_picture(at, c)) {
     return float3(0.0);
   }
-  float2 s = source_at(at, c);
-  float3 codes = float3(luma_code(s, luma, c), chroma_codes(s, chroma, chroma2, c));
-  if (c.kind.x >= 2) {
-    float3 light = reshaped(codes / c.codes.z, dovi);
-    if (c.kind.x == 3) {
-      float3 nits = light * REFERENCE_WHITE_NITS;
-      return by_rows(c.out_matrix,
-                     float3(nits_to_pq(nits.r), nits_to_pq(nits.g), nits_to_pq(nits.b)));
-    }
-    return by_rows(c.out_matrix, fitted_to_sdr(light, c, tone));
+  float3 light = source_light(source_at(at, c), luma, chroma, chroma2, c, dovi);
+  if (c.kind.x == 3) {
+    float3 nits = light * REFERENCE_WHITE_NITS;
+    return by_rows(c.out_matrix,
+                   float3(nits_to_pq(nits.r), nits_to_pq(nits.g), nits_to_pq(nits.b)));
   }
-  float3 ycbcr = float3((codes.x - c.levels.x) / c.levels.y, (codes.yz - c.levels.z) / c.levels.w);
-  float3 signal = saturate(by_rows(c.matrix, ycbcr));
-  float3 light = c.kind.y == 2 ? hlg_to_nits(signal) : pq_to_nits(signal);
-  return by_rows(c.out_matrix, fitted_to_sdr(light / REFERENCE_WHITE_NITS, c, tone));
+  float2 position = (at - float2(c.picture.xy)) / float2(c.picture.zw - c.picture.xy);
+  return by_rows(c.out_matrix,
+                 fitted_to_sdr(light, c, tone, shot_detail_at(detail, position), gamut));
+}
+
+// Tone detail's differences (the prelude's `shot_detail_difference`) at
+// each of the picture's pixels in the frame, into `differences`, of its
+// size, which the prelude's `shot_detail_blur` then blurs, across then
+// down.
+kernel void differences(texture2d<float, access::sample> luma [[texture(0)]],
+                        texture2d<float, access::sample> chroma [[texture(1)]],
+                        texture2d<float, access::sample> chroma2 [[texture(2)]],
+                        texture2d<float, access::write> differences [[texture(3)]],
+                        constant Convert &c [[buffer(0)]],
+                        constant Tone &tone [[buffer(1)]],
+                        constant DoviParams *dovi [[buffer(2)]],
+                        uint2 p [[thread_position_in_grid]]) {
+  if (p.x >= differences.get_width() || p.y >= differences.get_height()) {
+    return;
+  }
+  float2 at = float2(c.picture.xy + p) + 0.5;
+  float3 light = source_light(source_at(at, c), luma, chroma, chroma2, c, dovi);
+  float3 rgb = by_rows(c.primaries, light);
+  differences.write(float4(shot_detail_difference(rgb, tone.shot_curve)), p);
 }
 
 // `value`, a code, with `over`, premultiplied by `alpha`, blended over it,
@@ -175,6 +220,8 @@ kernel void convert(texture2d<float, access::sample> luma [[texture(0)]],
                     texture2d<float, access::read> layer [[texture(3)]],
                     texture2d<uint, access::write> luma_out [[texture(4)]],
                     texture2d<uint, access::write> chroma_out [[texture(5)]],
+                    texture2d<float> detail [[texture(6)]],
+                    texture2d<float> gamut [[texture(7)]],
                     constant Convert &c [[buffer(0)]],
                     constant Tone &tone [[buffer(1)]],
                     constant DoviParams *dovi [[buffer(2)]],
@@ -196,7 +243,7 @@ kernel void convert(texture2d<float, access::sample> luma [[texture(0)]],
     float2 middle = float2(at) + 0.5;
     float y = 0.0;
     if (!scaled) {
-      float3 signals = converted_at(middle, luma, chroma, chroma2, c, tone, dovi);
+      float3 signals = converted_at(middle, luma, chroma, chroma2, detail, gamut, c, tone, dovi);
       y = signals.x;
       chroma_sum += signals.yz;
     } else if (in_picture(middle, c)) {

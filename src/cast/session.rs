@@ -135,6 +135,11 @@ impl<R: Remote> Core<R> {
             remote.end();
         }
     }
+
+    /// End the session without stopping what plays.
+    pub(super) fn let_go(&mut self) {
+        self.remote = None;
+    }
 }
 
 /// Where a device is with what it was given, as told and as heard: once it

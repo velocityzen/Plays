@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The tests a run skipped for what the machine lacks, from the file
-# PLAYS_SKIPPED named (crates/skipped): how many, by what each needs, then
+# PLAYS_SKIPPED named (crates/test-skipped): how many, by what each needs, then
 # each reason and how many say it. Nothing where none skipped.
 #
 #     script/skipped FILE

@@ -23,6 +23,16 @@ pub fn is_built_in(_: u32) -> bool {
     false
 }
 
+/// Not known: gpui's bounds are all there is.
+pub fn pixels(_: u32) -> Option<(u32, u32)> {
+    None
+}
+
+/// No: Plays fits HDR to SDR here.
+pub fn shows_hdr(_: u32) -> bool {
+    false
+}
+
 /// Nothing: gpui moves a window going full screen.
 pub fn move_to(_: &Window, _: u32, _: &App) {}
 

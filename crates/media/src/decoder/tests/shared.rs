@@ -330,8 +330,8 @@ fn forced_events_alone_are_picked_in_turn_with_the_subtitles() {
 }
 
 /// A scrub waiting for the one under way takes the frames it queued: they
-/// are handed out for the scrub, each of it, and its own queue after them;
-/// one still of the scrub before doesn't.
+/// are handed out for the scrub, each of it, on its way, and its own queue
+/// after them; one still of the scrub before doesn't.
 #[test]
 fn frames_carried_over_to_a_later_seek_are_handed_out_for_it() {
     let shared = Shared::new(None, 1.0);
@@ -343,42 +343,53 @@ fn frames_carried_over_to_a_later_seek_are_handed_out_for_it() {
 
     shared.renumber_frames(second);
     assert_eq!(handed_out(&shared), Some(vec![1.0]));
-    assert!(shared.frames().unwrap().iter().all(|f| f.serial == second));
+    let frames = shared.frames().unwrap();
+    assert!(frames.iter().all(|f| f.serial == second && f.lead));
+    drop(frames);
     shared.push_frame(frame(first, 1.5));
     shared.push_frame(frame(second, 2.0));
     assert_eq!(handed_out(&shared), Some(vec![1.0, 2.0]));
 }
 
-/// A scrub after one that reached its frame carries that frame over, the
-/// latest queued not a keyframe shown first, handed out for it; the rest
-/// let go of. Nothing queued carries nothing over.
+/// A scrub after another carries the latest frame queued over, handed out
+/// for it on its way, whatever that was: the frame of the one before, its
+/// keyframe, or one carried over to it already; the rest let go of.
+/// Nothing queued carries nothing over.
 #[test]
 fn a_scrub_carries_the_frame_of_the_one_before_over() {
     let shared = Shared::new(None, 1.0);
+    let carried = |shared: &Shared, serial: u64| {
+        let frames = shared.frames().unwrap();
+        let on_its_way = frames.iter().all(|f| f.serial == serial && f.lead);
+        let times = frames.iter().map(|f| f.pts).collect::<Vec<_>>();
+        on_its_way.then_some(times)
+    };
     let first = shared.serial();
     shared.reset_queues(first);
-    shared.push_frame(frame(first, 1.0));
-    shared.push_frame(frame(first, 2.0));
     shared.push_frame(VideoFrame {
         lead: true,
         ..frame(first, 0.0)
     });
+    shared.push_frame(frame(first, 1.0));
+    shared.push_frame(frame(first, 2.0));
     let second = shared.new_serial();
     shared.carry_frames_over(second);
-    assert_eq!(handed_out(&shared), Some(vec![2.0]));
-    assert!(shared.frames().unwrap().iter().all(|f| f.serial == second));
-
-    shared.frames().unwrap().clear();
+    assert_eq!(carried(&shared, second), Some(vec![2.0]));
     let third = shared.new_serial();
     shared.carry_frames_over(third);
+    assert_eq!(carried(&shared, third), Some(vec![2.0]), "carried again");
+
+    shared.frames().unwrap().clear();
+    let fourth = shared.new_serial();
+    shared.carry_frames_over(fourth);
     assert_eq!(handed_out(&shared), Some(vec![]), "nothing to carry");
     shared.push_frame(VideoFrame {
         lead: true,
-        ..frame(third, 0.0)
+        ..frame(fourth, 0.0)
     });
-    let fourth = shared.new_serial();
-    shared.carry_frames_over(fourth);
-    assert_eq!(handed_out(&shared), Some(vec![]), "a keyframe alone");
+    let fifth = shared.new_serial();
+    shared.carry_frames_over(fifth);
+    assert_eq!(carried(&shared, fifth), Some(vec![0.0]), "a keyframe alone");
 }
 
 /// What waking it takes where that's quick.

@@ -1,0 +1,34 @@
+[package]
+name = "peers"
+version = "0.1.0"
+edition = "2024"
+description = "Other copies of Plays on the network: finding those that receive, pairing with the PIN one shows, and having it play what another casts, driven over a channel pairing encrypts"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# A pretend receiving Plays on this computer, for tests here and in the
+# app.
+fake = ["network/testing"]
+
+[dependencies]
+# The URL schemes of the streams a receiver opens.
+file-types = { workspace = true }
+log = { workspace = true }
+network = { workspace = true, features = ["mdns"] }
+pairing = { workspace = true }
+rand = "0.9"
+serde = { workspace = true }
+# Numbers read back as they were written.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+# The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
+# fuzz tests, of what the other side might send, long.
+hegeltest = { workspace = true }
+# Waiting on what the other side does.
+network = { workspace = true, features = ["mdns", "testing"] }

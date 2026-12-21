@@ -54,7 +54,8 @@ pub const COMMANDS: &[Spec] = &[
         "app.open",
         "Open Paths or URLs",
         "Play files, the media files in folders, the files that playlist files list, and streams, \
-         in the named window or the window in front. If no window is open, open a new one. As \
+         in the named window or the window in front. If no window is open, open a new one. If \
+         Settings say to open in a new window, open a new one unless that window is empty. As \
          Settings say, each plays in its own block, all play one after another in one block, or \
          each plays in its own window. The files of a playlist file play one after another in one \
          block. The first one to open in a window is in front there, and keys go to it.",
@@ -78,6 +79,12 @@ pub const COMMANDS: &[Spec] = &[
                 "How to open several files, or the files of a folder: each in its own block \
                  (together), one after another in one block (playlist), or each in its own window \
                  (windows). If it is not given, Settings decide.",
+            ),
+            Arg::optional(
+                "new_window",
+                Kind::Toggle,
+                "Whether to open in a new window, unless the window it would open in is empty. If \
+                 it is not given, Settings decide.",
             ),
             Arg::optional(
                 "kind",
@@ -695,6 +702,7 @@ struct Open {
     urls: Vec<String>,
     autoplay: Option<bool>,
     several_files: Option<SeveralFiles>,
+    new_window: Option<bool>,
     kind: Option<MediaKind>,
 }
 
@@ -724,6 +732,7 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
         urls,
         autoplay,
         several_files,
+        new_window,
         kind,
     } = args.read()?;
     let sources = urls
@@ -736,6 +745,8 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
             .map_err(|err| Error::failed(format!("can't open a window: {err:#}")))?,
         Err(err) => return Err(err),
     };
+    let window = PlayerWindow::to_open_in(window, new_window, cx)
+        .map_err(|err| Error::failed(format!("can't open a window: {err:#}")))?;
     let made = window
         .update(cx, |player_window, window, cx| {
             window.activate_window();

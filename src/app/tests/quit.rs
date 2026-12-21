@@ -24,9 +24,13 @@ use ui::theme::motion::{FADE_IN, FADE_OUT};
 #[gpui::test]
 fn the_app_fades_what_shows_and_hides(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        set_up(cx, Settings::default(), AudioEngine::start_silent, |_| {
-            Vec::new()
-        });
+        set_up(
+            cx,
+            Settings::default(),
+            AudioEngine::start_silent,
+            |_| Vec::new(),
+            crate::receiving::nowhere,
+        );
         assert_eq!(Fades::get(cx), Fades::UI);
         assert_eq!(cx.tooltip_fades(), (FADE_IN, FADE_OUT));
     });

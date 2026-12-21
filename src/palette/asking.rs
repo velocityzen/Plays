@@ -681,7 +681,8 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
         | fields::Kind::Folder
         | fields::Kind::Screens
         | fields::Kind::Keys
-        | fields::Kind::Languages => return None,
+        | fields::Kind::Languages
+        | fields::Kind::Name => return None,
     };
     Some(values)
 }
@@ -812,6 +813,10 @@ fn typed(
                             json!(typed)
                         })
                     }),
+                )),
+                fields::Kind::Name => Some((
+                    "A name; none for this computer's".to_owned(),
+                    Rc::new(|typed| Ok(json!(typed.trim()))),
                 )),
                 fields::Kind::Languages => Some((
                     "Languages, first first, such as English, fr; none for each file's own"

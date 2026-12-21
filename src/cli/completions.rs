@@ -19,7 +19,7 @@ use clap::{Command, CommandFactory};
 use super::args::{Cli, Shell};
 use super::lua;
 use crate::api;
-use crate::cast::{self, Certificates, Known, Pairings, Protocol};
+use crate::cast::{self, Certificates, Known, Pairings, PlaysPairings, Protocol};
 use crate::files::Folder;
 use crate::settings::fields;
 
@@ -90,9 +90,11 @@ fn offer(command: Command, name: &str, values: Vec<PossibleValue>) -> Command {
 /// The kinds of device Plays casts to, each of which has a setting for
 /// whether it looks for them. None is started to say.
 fn protocols() -> Vec<Protocol> {
+    let folder = Folder::default();
     let known = Known {
-        pairings: Arc::new(Pairings::load(&Folder::default(), None)),
-        certificates: Arc::new(Certificates::load(&Folder::default())),
+        pairings: Arc::new(Pairings::load(&folder, None)),
+        certificates: Arc::new(Certificates::load(&folder)),
+        plays: Arc::new(PlaysPairings::load(&folder, None)),
     };
     cast::protocols(known)
         .iter()

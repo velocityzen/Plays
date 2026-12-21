@@ -7,7 +7,7 @@ use super::*;
 #[test]
 fn a_screenshots_subtitles_show_where_the_player_shows_them() {
     if let Err(err) = gpui::OffscreenRenderer::new() {
-        skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+        test_skipped::skip(test_skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
         return;
     }
     // Upright: the bitmap high across the middle, the text at the bottom,

@@ -321,6 +321,7 @@ fn video_name(codec: VideoCodec) -> &'static str {
         VideoCodec::Vp9 => "VP9",
         VideoCodec::Av1 => "AV1",
         VideoCodec::Mpeg2 => "MPEG-2",
+        VideoCodec::ProRes(_) => "ProRes",
         VideoCodec::Other => "video",
     }
 }
@@ -348,6 +349,9 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 /// the video re-encoded for them, and a sound delay has the media sent
 /// other than as it is.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
+    if request.profile.player {
+        return to_a_player(media, request);
+    }
     let draw = bitmaps(media, request.subtitles.as_ref()).is_some()
         || draws_text(media, request)
         || misshapen(media, request);
@@ -509,7 +513,35 @@ fn as_it_is(
         Source::File(_) if profile.files.contains(&media.container) => Delivery::File,
         _ => return None,
     };
-    Some(Plan {
+    Some(sent_as_it_is(media, delivery, video, audio))
+}
+
+/// The plan for a player of its own (`Profile::player`): the file, or the
+/// stream's URL, as it is, whatever is asked, with the streams picked,
+/// which it plays as it picks them itself. It shows the subtitles, sound
+/// delay and picture changes asked for itself, so none is drawn here.
+fn to_a_player(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
+    let video = pick(media, request.video, Track::Video)?;
+    let audio = pick(media, request.audio, Track::Audio)?;
+    let delivery = match request.source {
+        Source::File(_) => Delivery::File,
+        // Its own URL, a user and password in it too: unlike a TV told
+        // over plain HTTP, another Plays is told over the connection that
+        // pairing encrypts, and fetches the stream itself.
+        Source::Stream { .. } => Delivery::Direct,
+    };
+    Ok(sent_as_it_is(media, delivery, video, audio))
+}
+
+/// The plan for `media` sent by `delivery` as it is, its `video` and
+/// `audio` played as they are.
+fn sent_as_it_is(
+    media: &MediaInfo,
+    delivery: Delivery,
+    video: Option<usize>,
+    audio: Option<usize>,
+) -> Plan {
+    Plan {
         delivery,
         subtitles: None,
         video: video.map(|stream| VideoPlan::Copy {
@@ -531,7 +563,7 @@ fn as_it_is(
         adjustments: None,
         tone: ToneMapping::default(),
         filters: Filters::default(),
-    })
+    }
 }
 
 /// How the device is sent `video` and `audio` of `media` where it doesn't

@@ -1701,6 +1701,7 @@ impl PlatformWindow for MacWindow {
                 viewport,
                 this.scale_factor(),
                 this.renderer.edr_headroom(),
+                this.renderer.screen_primaries(),
                 this.renderer.presents_with_transaction(),
                 &this.renderer.device().clone(),
                 display,

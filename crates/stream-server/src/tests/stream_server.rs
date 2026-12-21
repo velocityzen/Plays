@@ -56,7 +56,10 @@ pub(crate) fn ignored(name: &str) -> Option<PathBuf> {
         .join(name);
     let there = path.is_file();
     if !there {
-        skipped::skip(skipped::Need::Assets, &format!("{name} isn't in ignore"));
+        test_skipped::skip(
+            test_skipped::Need::Assets,
+            &format!("{name} isn't in ignore"),
+        );
     }
     there.then_some(path)
 }

@@ -1421,3 +1421,81 @@ fn a_files_length_comes_from_its_decoder() {
     run.go(1.0);
     assert_eq!(run.playback().duration, Some(100.0));
 }
+
+/// Played on, it's where it ends from when it gets there, as the time it
+/// gets there was worked out, however that was rounded.
+#[test]
+fn played_on_it_is_at_its_end_from_when_it_gets_there() {
+    let since = Instant::now();
+    for step in 1..=1_000 {
+        let position = f64::from(step) * 0.0137;
+        let end = position + f64::from(step) * 0.0031;
+        let rate = [1.0, 0.5, 2.0, 1.25, 3.0][step as usize % 5];
+        let playhead = Playhead {
+            position,
+            since,
+            rate,
+            waiting: false,
+        };
+        let reached = playhead.reaches(end).expect("it gets there");
+        assert_eq!(
+            playhead.at(reached, end),
+            end,
+            "{position} to {end} at {rate}"
+        );
+        let before = reached - Duration::from_nanos(1);
+        assert!(
+            playhead.at(before, end) < end,
+            "{position} to {end} at {rate}"
+        );
+    }
+}
+
+/// All of it loaded and playing, it waits only till it gets to its end,
+/// where it ended; then it waits to be told.
+#[test]
+fn all_of_it_loaded_it_waits_till_it_gets_to_its_end() {
+    let served = Served::start();
+    let playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:VOD\n\
+                    #EXTINF:2.000,\n0.ts\n#EXTINF:1.700,\n1.ts\n#EXT-X-ENDLIST\n";
+    served.answer("video.m3u8", Answer::playlist(playlist));
+    served.answer("0.ts", Answer::media(1_000));
+    served.answer("1.ts", Answer::media(1_000));
+    let mut run = Run::new(
+        &served,
+        "video.m3u8",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    run.until(|playback, _| playback.to_end && !playback.playhead.waiting);
+    let playback = run.playback();
+    let end = playback.playhead.reaches(3.7).expect("it gets there");
+    assert!(end > run.now);
+    assert_eq!(run.loader.turn(run.now), Next::At(end));
+    assert!(!playback.ended(end - Duration::from_nanos(1)));
+    assert!(playback.ended(end));
+    assert_eq!(playback.position(end), 3.7);
+    assert_eq!(run.loader.turn(end), Next::Told);
+}
+
+/// Not all of it loaded, or how long it lasts not known, it hasn't ended,
+/// wherever it is.
+#[test]
+fn what_is_not_all_loaded_has_not_ended() {
+    let served = Served::start();
+    let now = Instant::now();
+    let set = Set {
+        speed: Speed::Unlimited,
+        cut: false,
+    };
+    let start = Start::Seconds(4.0);
+    let url = served.url("video.m3u8");
+    let mut playback = Loader::new(Client::default(), url, start, 0.0, None, set, now).playback();
+    playback.to_end = true;
+    assert!(!playback.ended(now), "no duration");
+    playback.duration = Some(4.0);
+    assert!(playback.ended(now));
+    playback.to_end = false;
+    assert!(!playback.ended(now), "not all loaded");
+}

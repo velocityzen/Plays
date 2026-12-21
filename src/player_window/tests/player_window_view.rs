@@ -137,6 +137,25 @@ fn drop_on(window: PlayerWindowHandle, cx: &TestAppContext, paths: Vec<std::path
 }
 
 #[gpui::test]
+fn what_s_dropped_on_a_window_plays_there_where_settings_open_in_new_windows(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.open_in_new_window = true);
+    });
+
+    drop_on(window, &cx, vec![testing::fixture("tone.m4a")]);
+    let count = window
+        .read_with(&cx, |player_window, _| player_window.block_count())
+        .unwrap();
+    assert_eq!(count, 2, "beside the other");
+    let windows = cx.update(|_, cx| cx.windows().len());
+    assert_eq!(windows, 1, "no new window");
+}
+
+#[gpui::test]
 fn what_s_dropped_comes_in_front_its_window_and_plays_too(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
@@ -237,9 +256,7 @@ fn where_plays_runs_on_with_no_window_a_window_closes_with_its_last_file(cx: &mu
 }
 
 #[gpui::test]
-fn a_window_stays_empty_where_plays_quits_with_its_last_or_its_last_block_moves(
-    cx: &mut TestAppContext,
-) {
+fn a_window_stays_empty_where_plays_quits_with_its_last_file_closed(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);
     let other = another_window(&["tone.m4a", "clip-subs.mkv"], &mut cx);
@@ -252,36 +269,58 @@ fn a_window_stays_empty_where_plays_quits_with_its_last_or_its_last_block_moves(
         .unwrap();
     assert!(is_open(other, &mut cx), "empty, all its files closed");
 
-    // Running on with none: its last block moved, not closed.
+    // Running on with none: closing nothing in an empty window leaves it be.
     quitting_with_last_window(false, &mut cx);
-    open(window, &mut cx, &["clip.mp4"], false);
-    let block = window
-        .update(&mut cx, |player_window, _, cx| {
-            let id = player_window.blocks()[0].entity_id();
-            player_window.release_block(id, cx)
-        })
-        .unwrap()
-        .expect("its block");
-    other
-        .update(&mut cx, |player_window, _, cx| {
-            player_window.take_block(block, cx)
-        })
-        .unwrap();
-    assert!(is_open(window, &mut cx), "its block moved to another");
-    assert!(
-        !other
-            .read_with(&cx, |player_window, _| player_window.blocks().is_empty())
-            .unwrap()
-    );
-    other
-        .update(&mut cx, |player_window, _, cx| player_window.close_all(cx))
-        .unwrap();
-    assert!(!is_open(other, &mut cx), "closed with the file moved to it");
-    // Closing nothing in an empty window leaves it be.
     window
         .update(&mut cx, |player_window, _, cx| player_window.close_all(cx))
         .unwrap();
     assert!(is_open(window, &mut cx), "nothing closed in it");
+}
+
+/// Move `window`'s block at `place` to `to`, as Move Block to Window does.
+fn move_block(
+    window: PlayerWindowHandle,
+    place: usize,
+    to: PlayerWindowHandle,
+    cx: &mut TestAppContext,
+) {
+    let block = window
+        .update(cx, |player_window, _, cx| {
+            let id = player_window.blocks()[place].entity_id();
+            player_window.release_block(id, cx)
+        })
+        .unwrap()
+        .expect("its block");
+    to.update(cx, |player_window, _, cx| {
+        player_window.take_block(block, cx)
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+fn a_window_closes_with_its_last_block_moved_to_another_whether_plays_quits_or_not(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
+    let other = another_window(&["tone.m4a"], &mut cx);
+
+    // Quitting with the last window, as Plays starts out.
+    move_block(window, 0, other, &mut cx);
+    assert!(is_open(window, &mut cx), "a block still in it");
+    move_block(window, 0, other, &mut cx);
+    assert!(!is_open(window, &mut cx), "its last block moved out");
+    let moved = other
+        .read_with(&cx, |player_window, _| player_window.blocks().len())
+        .unwrap();
+    assert_eq!(moved, 3, "to the other, still open");
+
+    // Running on with none.
+    quitting_with_last_window(false, &mut cx);
+    let last = another_window(&["clip-subs.mkv"], &mut cx);
+    move_block(last, 0, other, &mut cx);
+    assert!(!is_open(last, &mut cx));
+    assert!(is_open(other, &mut cx));
 }
 
 /// Without a test's hooks, a window's view counts no tick and no move of

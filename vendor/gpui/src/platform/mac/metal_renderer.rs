@@ -1,7 +1,12 @@
 // Plays: HDR video, see `hdr_video.rs`.
 mod hdr_video;
 pub(crate) use hdr_video::is_hdr;
-use hdr_video::{HdrSurfaceParams, dolby_vision_params};
+use hdr_video::{HdrSurfaceParams, dolby_vision_params, gamut_squeeze};
+/// Plays: Dolby Vision's colors squeezed into the screen's gamut, see
+/// `gamut.rs`.
+mod gamut;
+/// Plays: Dolby Vision's tone detail, see `tone_detail.rs`.
+mod tone_detail;
 // Plays: see `Backdrop`.
 mod backdrop;
 // Plays: see `BlurLayer`.
@@ -153,6 +158,12 @@ pub(crate) struct MetalRenderer {
     raw_develop_pipeline_state: metal::ComputePipelineState,
     /// Plays: the ProRes RAW frames last drawn, developed.
     developed: Vec<raw::Developed>,
+    /// Plays: what readies tone detail, and what it readied this frame.
+    tone_detail_pipelines: tone_detail::Pipelines,
+    tone_detail: Vec<tone_detail::Readied>,
+    /// Plays: the textures of Dolby Vision's squeezes into the screen's
+    /// gamut.
+    gamuts: gamut::Gamuts,
     /// Plays: how many mosaics it has developed, for tests.
     mosaics_developed: usize,
     /// Plays: halves what's under backdrops, a level at a time.
@@ -186,6 +197,9 @@ pub(crate) struct MetalRenderer {
     seen: Option<(Size<DevicePixels>, metal::Texture)>,
     /// How bright the screen can go now, relative to SDR white; read each frame.
     edr_headroom: f32,
+    /// Plays: the screen's primaries, which pick a Dolby Vision shot's
+    /// trims; read each frame.
+    screen_primaries: hdr::Primaries,
     /// Frames since one had an HDR surface, while EDR is on.
     frames_without_hdr: Option<u32>,
     unit_vertices: metal::Buffer,
@@ -347,6 +361,8 @@ impl MetalRenderer {
             DRAWABLE_FORMAT,
         );
         let raw_develop_pipeline_state = raw::develop_pipeline_state(&device, &library);
+        let tone_detail_pipelines = tone_detail::Pipelines::new(&device, &library);
+        let gamuts = gamut::Gamuts::new(&device);
 
         let backdrop_pass_pipeline_state = build_backdrop_pass_pipeline_state(&device, &library);
         let backdrops_pipeline_state = build_pipeline_state(
@@ -394,6 +410,9 @@ impl MetalRenderer {
             raw_surfaces_pipeline_state,
             raw_develop_pipeline_state,
             developed: Vec::new(),
+            tone_detail_pipelines,
+            tone_detail: Vec::new(),
+            gamuts,
             mosaics_developed: 0,
             backdrop_pass_pipeline_state,
             backdrops_pipeline_state,
@@ -407,6 +426,7 @@ impl MetalRenderer {
             layered_videos: Vec::new(),
             seen: None,
             edr_headroom: 1.0,
+            screen_primaries: hdr::Primaries::Bt709,
             frames_without_hdr: None,
             unit_vertices,
             instance_buffer_pool,
@@ -501,7 +521,7 @@ impl MetalRenderer {
     /// Draw `scene`, or leave it out, handing back false, as the screen
     /// hasn't let a drawable go for it (Plays).
     pub fn draw(&mut self, scene: &Scene) -> bool {
-        self.edr_headroom = self.read_edr_headroom();
+        self.read_screen();
         let has_hdr = scene.surfaces.iter().any(|s| is_hdr(&s.image_buffer));
         self.update_edr(has_hdr);
         let layer = self.window_layer().clone();
@@ -588,6 +608,7 @@ impl MetalRenderer {
         viewport_size: Size<DevicePixels>,
     ) -> Result<metal::CommandBuffer> {
         self.develop_mosaics(scene);
+        self.ready_tone_detail(scene);
         let command_queue = self.command_queue.clone();
         let command_buffer = command_queue.new_command_buffer();
         let opaque = self.layer.as_ref().is_some_and(|layer| layer.is_opaque());
@@ -1523,8 +1544,19 @@ impl MetalRenderer {
                 } else {
                     &self.hdr_surfaces_pipeline_state
                 });
-                let params =
-                    HdrSurfaceParams::new(&surface.image_buffer, &surface.look, self.edr_headroom);
+                let mut params = HdrSurfaceParams::new(
+                    &surface.image_buffer,
+                    &surface.look,
+                    self.edr_headroom,
+                    self.screen_primaries,
+                );
+                let detail = self.tone_detail_of(&surface.image_buffer, &mut params);
+                command_encoder
+                    .set_fragment_texture(SurfaceInputIndex::DetailTexture as u64, Some(&detail));
+                let squeeze = gamut_squeeze(&surface.look, self.screen_primaries);
+                let gamut = self.gamuts.texture(&self.device, squeeze.as_ref());
+                command_encoder
+                    .set_fragment_texture(SurfaceInputIndex::GamutTexture as u64, Some(&gamut));
                 command_encoder.set_fragment_bytes(
                     SurfaceInputIndex::HdrParams as u64,
                     mem::size_of_val(&params) as u64,
@@ -1923,6 +1955,11 @@ enum SurfaceInputIndex {
     DoviParams = 7,
     Gamma = 8,
     Upscaling = 9,
+    /// Plays: an HDR surface's tone detail, see `tone_detail.rs`.
+    DetailTexture = 10,
+    /// Plays: a Dolby Vision surface's squeeze into the screen's gamut,
+    /// see `gamut.rs`.
+    GamutTexture = 11,
 }
 
 #[repr(C)]

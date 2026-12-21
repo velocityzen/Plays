@@ -137,7 +137,7 @@ fn bash_completes() -> bool {
         Err(err) if err.kind() == io::ErrorKind::NotFound => "no bash to ask what it offers",
         Err(err) => panic!("{err}"),
     };
-    skipped::skip(skipped::Need::Shell, why);
+    test_skipped::skip(test_skipped::Need::Shell, why);
     false
 }
 
@@ -217,7 +217,7 @@ fn bash_completes_subcommands_commands_ids_setting_keys_and_shells() {
     );
     assert_eq!(
         offers(&["plays", "settings", "set", "casting.look_with."]).len(),
-        3
+        4
     );
     assert_eq!(offers(&["plays", "completions", "f"]), ["fish"]);
 }
@@ -233,7 +233,7 @@ fn fish(folder: &Path, args: &[&str]) -> Option<Vec<String>> {
     {
         Ok(output) => Some(printed(&output)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            skipped::skip(skipped::Need::Shell, "no fish to ask what it offers");
+            test_skipped::skip(test_skipped::Need::Shell, "no fish to ask what it offers");
             None
         }
         Err(err) => panic!("{err}"),
@@ -279,7 +279,7 @@ fn fish_completes_commands_ids_setting_keys_and_shells_and_still_files() {
         offers("plays settings set casting.look_with.")
             .unwrap()
             .len(),
-        3
+        4
     );
 
     let mut shells = offers("plays completions ").unwrap();
@@ -359,7 +359,7 @@ fn nu(folder: &Path, args: &[&str]) -> Option<Vec<String>> {
     {
         Ok(output) => Some(printed(&output)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            skipped::skip(skipped::Need::Shell, "no nu to ask what it offers");
+            test_skipped::skip(test_skipped::Need::Shell, "no nu to ask what it offers");
             None
         }
         Err(err) => panic!("{err}"),
@@ -410,7 +410,7 @@ fn nushell_completes_commands_ids_setting_keys_shells_and_files() {
         offers("plays settings set casting.look_with.")
             .unwrap()
             .len(),
-        3
+        4
     );
     assert_eq!(
         offers("plays completions n"),
@@ -442,7 +442,7 @@ fn zsh_reads_its_script_and_it_offers_the_commands_ids_and_files() {
             printed(&output);
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            skipped::skip(skipped::Need::Shell, "no zsh to read it");
+            test_skipped::skip(test_skipped::Need::Shell, "no zsh to read it");
         }
         Err(err) => panic!("{err}"),
     }

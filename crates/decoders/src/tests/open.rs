@@ -50,7 +50,10 @@ fn opens_on_the_gpu_where_asked_and_it_can_its_threads_as_said_for_it() {
     if let Some(hardware) = hardware {
         assert!(!hardware.only, "FFmpeg's own pick decodes H.264 on the GPU");
     } else {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
     }
     assert_eq!(decoded(&mut decoder, &packets), 50);
 
@@ -117,7 +120,10 @@ fn from_a_pool_one_it_keeps_is_taken_where_reused_alone() {
     let (decoder, hardware, base) = open_pooled(pool, &clip, opening, true).unwrap();
     assert!(base.is_none(), "H.264 is of one layer");
     if hardware.is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     assert!(!decoder.reused());

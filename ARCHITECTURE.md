@@ -46,11 +46,12 @@ flowchart TB
         link["Link<br/>a thread per casting block"]
     end
 
-    crates["Protocol crates<br/>crates/chromecast, dlna, airplay"]
+    receiving["Receiving<br/>src/receiving: casts from other Plays"]
+    crates["Protocol crates<br/>crates/chromecast, dlna, airplay, peers"]
     server["Stream server<br/>crates/stream-server"]
     ffmpeg[("FFmpeg, static<br/>build/ffmpeg-9.1")]
     speakers(["Output devices"])
-    devices(["TVs and speakers"])
+    devices(["TVs, speakers and other Plays"])
 
     app --> player_window
     app --> settings
@@ -80,12 +81,17 @@ flowchart TB
     crates -->|"play this URL"| devices
     devices -->|"HTTP"| server
     server --> ffmpeg
+    devices -->|"cast here"| crates
+    crates --> receiving
+    receiving -->|"a window for each cast"| player_window
 ```
 
 Every action, from a key, a menu, a button or the command line, runs an
 API command by name. Each open file or stream is a `Player`, owned by its
 block. A casting block's link thread drives the device through its
 protocol's crate, and the stream server serves the device the file.
+Another Plays casting here is heard by `peers` and played by receiving,
+each cast in a window of its own.
 
 Threads:
 
@@ -98,6 +104,8 @@ Threads:
 - Stream server, while it serves a device: one listening per address
   devices reach it at, one per HTTP connection, one per segment job
 - The socket: one listening, two per client (`src/api/socket`)
+- Receiving, while it is on: one listening, one per sender connected
+  (`crates/peers`)
 - Files: written in the background, on gpui's executor
 
 ## Playback
@@ -163,7 +171,9 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | Crate | What it is |
 | --- | --- |
 | `chromecast`, `dlna`, `airplay` | Finding and driving Google Cast, UPnP and AirPlay devices; an AirPlay receiver, with `airplay`'s `receiver` feature |
-| `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS found and announced |
+| `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS found, announced and advertised |
+| `pairing` | HomeKit's pairing with a PIN, both sides, and the encrypted channel it leads to |
+| `peers` | Finding other Plays, pairing with one, and casting to it or being cast to |
 | `playcast` | PlayCast, a streaming device emulator to cast to while developing; Plays doesn't depend on it |
 | `abr` | Which version of a stream to fetch, and when to drop a slow fetch, as dash.js decides it; its rustdoc says how |
 | `hls` | HLS playlists read, as Plays and PlayCast read every one, and where each reload of one lies |
@@ -179,12 +189,12 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `updater` | Updating the app, and making a release's update files |
 | `keychain` | Secrets kept in macOS's keychain or the Secret Service |
 | `completions` | Shell completion scripts |
-| `skipped` | Tests skipped for what a machine lacks |
+| `test-skipped` | Tests skipped for what a machine lacks |
 | `test-timers` | The timers left in test files, counted so that none is added |
 | `test-hooks` | What code tells tests, and nothing outside them: changes they wait for, counts, gates that hold work, test folders |
 | `media` | The playback engine: decoding, the audio mixer and its outputs, clocks, framing and speeds; `decoder/`: its threads; and media made for tests |
 | `ui` | Generic components, the theme, the fonts installed, the text field, Markdown, the window's frame, the debug gallery, and helpers that drive windows in tests |
-| `screen-bench` | A player timed by what its window shows, macOS |
+| `test-screen-bench` | A player timed by what its window shows, macOS |
 
 `src/`:
 
@@ -197,7 +207,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `audio/` | The audio engine and its outputs: devices, AirPlay speakers, Bluetooth |
 | `player_window/` | A player window: its blocks, toolbar, grid, fitting, placing, sound |
 | `block/` | A block: what it plays and how it's drawn |
-| `cast/` | Casting blocks to TVs and speakers |
+| `cast/` | Casting blocks to TVs, speakers and other Plays |
+| `receiving/` | Letting other Plays cast here: the advert, pairing with a PIN, a window for each cast |
 | `palette/` | The command palette and Go to… |
 | `settings/` | Settings; `window/`: the Settings window |
 | `screens/` | Screens; `blackout/`: covering the others |
@@ -237,6 +248,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
   and the events `.on` and `.off`. Events are named as commands are
   (`block.playback.ended`).
 - Commands, events and their help name only windows and blocks.
+- A crate made for testing starts with `test-` (`test-hooks`,
+  `test-skipped`, `test-timers`, `test-screen-bench`).
 - No crate knows Plays. The protocol crates use neither gpui nor FFmpeg;
   `subtitles` uses gpui only with its `gpui` feature. `stream-server`
   draws text into video through `subtitles::typeset`, and the app gives

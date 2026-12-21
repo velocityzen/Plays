@@ -35,8 +35,8 @@ fn a_secret_is_shown_as_its_label() {
     let account = format!("labelled {}", std::process::id());
     let keychain = Keychain::new(service);
     if let Err(err) = keychain.set(&account, "Plays: a test", "secret") {
-        skipped::skip(
-            skipped::Need::Keychain,
+        test_skipped::skip(
+            test_skipped::Need::Keychain,
             &format!("can't keep a secret: {err}"),
         );
         return;

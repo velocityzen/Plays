@@ -981,3 +981,95 @@ fn a_tests_block_fails_its_tick_as_told() {
     hooks.panic_while_ticking = Some("set to fail");
     hooks.ticking();
 }
+
+/// A block that plays to its end tells so, for another Plays casting here
+/// to be told at once (`crate::receiving`), and then tells nothing more
+/// while nothing changes.
+#[gpui::test]
+fn a_block_played_to_its_end_tells_so_then_nothing_more(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    block.update(&mut cx, |block, _| block.pause());
+    testing::caught_up(&mut cx, testing::STEP);
+    // Whether it had played out, as it told of each change.
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&told);
+    let _subscription = cx.update(|_, cx| {
+        cx.subscribe(&block, move |block, event: &BlockEvent, cx| {
+            if matches!(event, BlockEvent::Changed) {
+                let played_out = block.read(cx).player().has_played_out();
+                heard.borrow_mut().push(played_out);
+            }
+        })
+    });
+
+    let end = block.read_with(&cx, |block, _| block.duration()).unwrap();
+    block.update(&mut cx, |block, _| {
+        block.seek(Seconds(end - 0.2));
+        block.play();
+    });
+    let ended = testing::play_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.player().has_played_out())
+    });
+    assert!(ended);
+    testing::tick(window, &mut cx);
+    cx.run_until_parked();
+    assert_eq!(told.borrow().last(), Some(&true), "{:?}", told.borrow());
+    let after = told.borrow().len();
+    for _ in 0..3 {
+        testing::tick(window, &mut cx);
+        cx.run_until_parked();
+    }
+    assert_eq!(told.borrow().len(), after, "nothing more at its end");
+}
+
+/// A block whose file fails tells so, for another Plays casting here to be
+/// told at once, and then tells nothing more while nothing changes.
+#[gpui::test]
+fn a_block_whose_file_fails_tells_so_then_nothing_more(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (window, mut cx) = testing::start(cx);
+    let at = media::testing::http::serve(fixture("clip.mp4").parent().unwrap().into(), None);
+    let missing = Source::parse_url(&format!("http://{at}/none.mp4")).unwrap();
+    // Whether its file had failed, as it told of each change.
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&told);
+    // Heard from as it's made, before the window is drawn, which ticks it.
+    let _made = cx.update(|_, cx| {
+        cx.observe_new(move |_: &mut Block, _, cx| {
+            let heard = Rc::clone(&heard);
+            cx.subscribe_self(move |block, event: &BlockEvent, _| {
+                if matches!(event, BlockEvent::Changed) {
+                    heard.borrow_mut().push(block.player().error().is_some());
+                }
+            })
+            .detach();
+        })
+    });
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_sources(vec![missing], cx)
+        })
+        .unwrap();
+    let block = opened_or_failed(window, &mut cx);
+    assert!(block.read_with(&cx, |block, _| block.player().error().is_some()));
+    testing::tick(window, &mut cx);
+    cx.run_until_parked();
+    assert_eq!(told.borrow().last(), Some(&true), "{:?}", told.borrow());
+    let after = told.borrow().len();
+    for _ in 0..3 {
+        testing::tick(window, &mut cx);
+        cx.run_until_parked();
+    }
+    assert_eq!(told.borrow().len(), after, "nothing more once failed");
+}

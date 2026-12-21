@@ -32,7 +32,7 @@ metal = { workspace = true }
 
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # Text shaped and rasterized by the system's own text system, headless.
 gpui = { workspace = true, features = ["test-support"] }
 # Benchmarks, with each run's allocations and their bytes counted. Without

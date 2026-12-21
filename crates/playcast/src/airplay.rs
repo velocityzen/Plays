@@ -19,7 +19,7 @@ use network::mdns::Service;
 use plist::{Dictionary, Value};
 use url::Url;
 
-use crate::device::{Device, SignIn};
+use crate::device::{AirPlayDevice, SignIn};
 use crate::fetch::{Client, Error};
 use crate::kept::{self, Folder, Settings};
 use crate::loader::{self, AHEAD, Failed, Loader, Playback};
@@ -38,7 +38,8 @@ impl AirPlay {
     /// Act as `settings` says, taking connections at `at`, as `identity`,
     /// which is kept in `folder` as senders pair. What senders do goes to
     /// `session`, and what it plays is fetched through `network`. Not
-    /// announced till `announce`.
+    /// announced till `announce`. A Plays is no AirPlay device, and isn't
+    /// started as one.
     pub fn start(
         settings: &Settings,
         identity: Identity,
@@ -48,7 +49,12 @@ impl AirPlay {
         network: Arc<Network>,
         rate: u32,
     ) -> io::Result<Self> {
-        let device = settings.device;
+        let device = settings.device.airplay().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a Plays isn't an AirPlay device",
+            )
+        })?;
         let sign_in = settings.sign_in;
         let secret = match sign_in {
             SignIn::Password => settings.password.clone(),
@@ -142,7 +148,7 @@ impl Drop for AirPlay {
 /// The device as the receiver's owner: what it heard goes to the session,
 /// who paired is kept, and what plays is played.
 struct Emulated {
-    device: Device,
+    device: AirPlayDevice,
     folder: Option<Folder>,
     identity: Mutex<Identity>,
     session: Arc<Shown<Session>>,
@@ -306,9 +312,7 @@ fn said(playback: &mut Dictionary, played: &Playback, now: Instant) {
         playback.insert(key.into(), value);
     };
     let position = played.position(now);
-    let ended = played
-        .duration
-        .is_some_and(|duration| played.to_end && position >= duration);
+    let ended = played.ended(now);
     let rate = if ended { 0.0 } else { played.playhead.rate };
     put("rate", rate.into());
     put("position", position.into());

@@ -73,6 +73,21 @@ fn a_file_its_playlist_has_plays_on_from_there_and_one_it_hasnt_ends_it() {
 }
 
 #[test]
+fn a_playlist_ended_is_gone_even_for_a_file_it_has() {
+    let mut around = of(&["a.mkv", "b.mkv"]);
+    around.end_playlist();
+    assert!(!around.has_playlist());
+    assert_eq!(around.state(), (0, None));
+    around.go_to(&file("b.mkv"));
+    assert_eq!(around.sources_or(&file("b.mkv")), [file("b.mkv")]);
+    assert!(!around.has_beside(-1), "no file before it once ended");
+
+    let mut alone = of(&[]);
+    alone.end_playlist();
+    assert!(!alone.has_playlist(), "one it hasn't stays without one");
+}
+
+#[test]
 fn steps_through_its_playlist_rather_than_its_folder() {
     let mut around = of(&["a.mkv", "b.mkv"]);
     listed_folder(&mut around);

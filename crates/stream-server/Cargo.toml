@@ -12,7 +12,7 @@ workspace = true
 [features]
 # `testing`: subtitles drawn into frames and blended, for the benchmarks;
 # whether video can be re-encoded here, for tests that do.
-testing = ["dep:skipped"]
+testing = ["dep:test-skipped"]
 # `vulkan`: the subtitles' layer drawn and blended into a frame's planes on
 # the GPU on Linux (`vulkan`), which no cast hands frames yet; its
 # tests build it either way.
@@ -20,7 +20,7 @@ vulkan = []
 
 [dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { workspace = true, optional = true }
+test-skipped = { workspace = true, optional = true }
 # The same FFmpeg bindings Plays uses, linked to the same static FFmpeg.
 ffmpeg-next = { workspace = true }
 ffmpeg-safe = { workspace = true }
@@ -68,7 +68,7 @@ blade-macros = "0.3"
 ffmpeg-link = { workspace = true }
 
 [dev-dependencies]
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # This computer's address on a network, to be cast to there.
 if-addrs = { workspace = true }
 # A terminal of the tests' own, which `testing::ffmpeg` leaves as it was.

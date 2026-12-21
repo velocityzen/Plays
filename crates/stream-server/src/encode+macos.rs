@@ -246,7 +246,7 @@ fn start(
     let running = gpu.start(
         planes,
         &job.described,
-        (&job.convert, &job.tone, &job.dovi),
+        (&job.convert, &job.tone, &job.dovi, job.gamut.as_ref()),
         &buffer,
         frames.ten_bit(),
         over.as_ref().filter(|_| !apart),

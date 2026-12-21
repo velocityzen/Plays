@@ -1,11 +1,11 @@
 use crate::{
     Action, AnyView, AnyWindowHandle, App, AppCell, AppContext, AsyncApp, AvailableSpace,
-    BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, DisplayId, DrawPhase,
-    Drawable, Element, Empty, EventEmitter, ForegroundExecutor, Global, InputEvent, Keystroke,
-    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Platform, Point, Render, Result, Size, Task, TestDispatcher, TestDisplay, TestPlatform,
-    TestScreenCaptureSource, TestWindow, TextSystem, VisualContext, Window, WindowBounds,
-    WindowHandle, WindowOptions,
+    BackgroundExecutor, BorrowAppContext, Bounds, Capslock, ClipboardItem, DevicePixels, DisplayId,
+    DrawPhase, Drawable, Element, Empty, EventEmitter, ForegroundExecutor, Global, InputEvent,
+    Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Platform, Point, Render, Result, Size, Task, TestDispatcher, TestDisplay,
+    TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem, VisualContext, Window,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 use anyhow::{anyhow, bail};
 use futures::{Stream, StreamExt, channel::oneshot};
@@ -410,11 +410,22 @@ impl TestAppContext {
     /// Plays: connects another display of `size`, after the others, and
     /// returns its id. The app hears it, as from a system.
     pub fn add_display(&self, size: Size<Pixels>) -> DisplayId {
+        self.add_display_of(size, None)
+    }
+
+    /// Plays: as `add_display`, a display of `pixels`, its size in pixels
+    /// where `size` isn't, as a Wayland output's at a scale.
+    pub fn add_display_of(
+        &self,
+        size: Size<Pixels>,
+        pixels: Option<Size<DevicePixels>>,
+    ) -> DisplayId {
         let mut others = self.test_platform.other_displays.borrow_mut();
         let id = DisplayId(others.len() as u32 + 2);
         others.push(Rc::new(TestDisplay::at(
             id,
             Bounds::new(Point::default(), size),
+            pixels,
         )));
         drop(others);
         self.test_platform.simulate_displays_change();

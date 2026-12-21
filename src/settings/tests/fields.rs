@@ -38,8 +38,8 @@ fn every_setting_the_file_keeps_has_a_key() {
     keys.sort();
     assert_eq!(keys, kept);
 
-    let protocols = all(&[Protocol::Chromecast, Protocol::Dlna]);
-    let looking: Vec<(&str, &str, &str)> = protocols[protocols.len() - 2..]
+    let protocols = all(&[Protocol::Chromecast, Protocol::Dlna, Protocol::Plays]);
+    let looking: Vec<(&str, &str, &str)> = protocols[protocols.len() - 3..]
         .iter()
         .map(|field| (field.key.as_ref(), field.title.as_ref(), field.pane))
         .collect();
@@ -48,6 +48,7 @@ fn every_setting_the_file_keeps_has_a_key() {
         [
             ("casting.look_with.Chromecast", "Chromecast", "Casting"),
             ("casting.look_with.DLNA", "DLNA", "Casting"),
+            ("casting.look_with.Plays", "Plays", "Plays on Plays"),
         ]
     );
 }
@@ -83,6 +84,100 @@ fn takes_whether_the_seek_bar_previews_frames() {
             .seek_preview
     );
     assert!(with(&settings, &field, json!("sometimes"), &[]).is_err());
+}
+
+#[test]
+fn takes_whether_other_plays_cast_here_and_the_name_they_see() {
+    let settings = Settings::default();
+    assert!(!settings.casting.receive, "off till it's turned on");
+    assert_eq!(settings.casting.receive_name, "");
+    let receive = find("casting.receive", &[]).unwrap();
+    assert!(
+        with(&settings, &receive, json!(true), &[])
+            .unwrap()
+            .casting
+            .receive
+    );
+    assert!(with(&settings, &receive, json!("yes"), &[]).is_err());
+
+    let name = find("casting.receive_name", &[]).unwrap();
+    let named = |value: Value| with(&settings, &name, value, &[]).map(|s| s.casting.receive_name);
+    assert_eq!(named(json!("  Den  ")).unwrap(), "Den", "trimmed");
+    assert_eq!(named(json!("")).unwrap(), "");
+    let longest = "é".repeat(MOST_IN_A_NAME / 2) + "x";
+    assert_eq!(named(json!(longest)).unwrap(), longest);
+    for refused in [
+        json!("é".repeat(MOST_IN_A_NAME / 2 + 1)),
+        json!("Den\nTwo"),
+        json!("Den\u{0}"),
+        json!("\u{202e}Den"),
+        json!("Den\u{2069}"),
+        json!(7),
+        Value::Null,
+    ] {
+        let why = named(refused.clone()).unwrap_err();
+        assert_eq!(
+            why,
+            "casting.receive_name is a name of 63 bytes at most, with no control characters or \
+             ones that turn text around, or \"\"",
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn a_name_typed_is_fitted_as_settings_take_it() {
+    assert_eq!(fitted_name("  Den  "), "Den");
+    assert_eq!(fitted_name("Den\tTV"), "DenTV", "no control characters");
+    assert_eq!(fitted_name("\u{1f} Den"), "Den", "trimmed of what's left");
+    assert_eq!(
+        fitted_name("\u{202e}Den\u{2066}"),
+        "Den",
+        "nothing that turns text around"
+    );
+    assert_eq!(fitted_name(""), "");
+    assert_eq!(
+        fitted_name(&"a".repeat(64)),
+        "a".repeat(63),
+        "as long as a name is"
+    );
+    let long = "é".repeat(40);
+    let cut = fitted_name(&long);
+    assert_eq!(cut.len(), 62, "at a character's end");
+    assert_eq!(
+        fitted_name(&format!("{} x", "a".repeat(62))),
+        "a".repeat(62),
+        "and trimmed"
+    );
+}
+
+/// A name fitted once is fitted: fitting it again keeps it as it is.
+#[hegel::test(test_cases = 300)]
+fn a_name_fitted_is_fitted_again_as_it_is(tc: hegel::TestCase) {
+    let name = fitted_name(&tc.draw(hegel::generators::text().max_size(120)));
+    assert_eq!(fitted_name(&name), name);
+}
+
+/// Whatever is typed, fitted, other Plays show as it is.
+#[hegel::test(test_cases = 300)]
+fn whatever_is_typed_fitted_is_shown_by_other_plays_as_it_is(tc: hegel::TestCase) {
+    let typed: String = tc.draw(hegel::one_of!(
+        hegel::generators::text().max_size(120),
+        hegel::generators::from_regex("[a \\u202a-\\u202e\\u2066-\\u2069\\t]{0,80}")
+            .fullmatch(true),
+    ));
+    let name = fitted_name(&typed);
+    assert_eq!(network::shown_name(&name), name);
+}
+
+/// Whatever is typed, fitted, Settings take as it is.
+#[hegel::test(test_cases = 300)]
+fn whatever_is_typed_fitted_is_a_name_settings_take_as_it_is(tc: hegel::TestCase) {
+    let typed: String = tc.draw(hegel::generators::text().max_size(120));
+    let name = fitted_name(&typed);
+    let field = find("casting.receive_name", &[]).unwrap();
+    let taken = with(&Settings::default(), &field, json!(name), &[]);
+    assert_eq!(taken.map(|s| s.casting.receive_name), Ok(name));
 }
 
 #[test]

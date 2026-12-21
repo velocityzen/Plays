@@ -16,13 +16,19 @@ Measured with MM-682, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 ## mapper, a 4K row fitted to an SDR screen or TV
 
 Measured with MM-683 to MM-686; a TV's rows with MM-697, which shares
-the rows' blocks with a screen's, which run no slower for it.
+the rows' blocks with a screen's, which run no slower for it. A Dolby
+Vision shot's rows measured with MM-1781, in a run whose `pq_row` took
+19.7 µs. The row's colors are all strongly saturated, so the squeeze works
+out every one of them: a picture of fewer saturated colors takes less.
 
 | | Allocations | Bytes | Time | Per pixel |
 |-|-:|-:|-:|-:|
 | `pq_row`: RGB48, mastered at 1,000 nits | 0 | 0 B | 14.2 µs | 3.69 ns |
 | `pq_row_without_a_peak` | 0 | 0 B | 16.1 µs | 4.20 ns |
 | `hlg_row` | 0 | 0 B | 17.2 µs | 4.47 ns |
+| `shot_row_in_bt709s_gamut`: by a shot's curve and trims, without a level 9 | 0 | 0 B | 50.0 µs | 13.0 ns |
+| `shot_row_squeezed_from_bt2020s`: its colors squeezed from BT.2020's gamut (level 9) | 0 | 0 B | 234 µs | 60.8 ns |
+| `shot_row_squeezed_from_p3s` | 0 | 0 B | 234 µs | 60.8 ns |
 | `reshaped_row_of_polynomials`: Dolby Vision, profile 5's first frame's curves | 0 | 0 B | 22.4 µs | 5.83 ns |
 | `reshaped_row_streamed`: eight pieces of luma, MMR chroma | 0 | 0 B | 27.9 µs | 7.26 ns |
 | `tv_pq_row`: in place, RGB48 coded for a TV (`TvMapper`) | 0 | 0 B | 16.2 µs | 4.21 ns |

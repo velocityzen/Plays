@@ -424,7 +424,7 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
         other => other,
     };
     VideoInfo {
-        codec: video_codec(parameters.id()),
+        codec: video_codec(&parameters),
         width,
         height,
         bit_depth: bit_depth(format),
@@ -507,14 +507,19 @@ fn audio_info(parameters: &ffmpeg::codec::Parameters) -> AudioInfo {
     }
 }
 
-pub(crate) fn video_codec(id: Id) -> VideoCodec {
-    match id {
+/// The codec of the video of `parameters`: ProRes by its kind, as its
+/// FourCC says, or as it's decoded where its container gives none.
+pub(crate) fn video_codec(parameters: &ffmpeg::codec::Parameters) -> VideoCodec {
+    match parameters.id() {
         Id::H264 => VideoCodec::H264,
         Id::HEVC => VideoCodec::Hevc,
         Id::VP8 => VideoCodec::Vp8,
         Id::VP9 => VideoCodec::Vp9,
         Id::AV1 => VideoCodec::Av1,
         Id::MPEG2VIDEO => VideoCodec::Mpeg2,
+        Id::PRORES | Id::PRORES_RAW => {
+            decoders::ProRes::of(parameters).map_or(VideoCodec::Other, VideoCodec::ProRes)
+        }
         _ => VideoCodec::Other,
     }
 }

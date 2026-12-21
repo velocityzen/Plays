@@ -6,13 +6,14 @@ use gpui::App;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::done;
+use super::{Switch, done};
 use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
-use crate::cast::{Casting, Device, Protocol, Shows};
+use crate::cast::{Casting, Device, Protocol, Shows, plays};
+use crate::settings::{Save, Settings};
 
 /// Which device: its id, and how it's reached for an id two share.
 const DEVICE: &[Arg] = &[
@@ -32,9 +33,13 @@ pub const COMMANDS: &[Spec] = &[
         "List the TVs and speakers that Plays found on the network to play on, by how Plays \
          reaches them.",
         Scope::App,
-        "{Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […]}: the devices found for \
-         each protocol, in order of name. The shows field is video for a TV and sound for a speaker. A \
-         protocol with no devices found is not there.",
+        "{Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, \
+         shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each \
+         protocol, in order of name. The shows field is video for a TV and sound for a speaker. \
+         Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by \
+         each kind, as \"ProRes 422 HQ\"), the HDR its screen shows (PQ, HLG), its largest \
+         screen as [width, height] and its sound's channels, the last two null where it does not \
+         say. A protocol with no devices found is not there.",
         |_, _, cx| Ok(found(cx)),
     )
     .keywords(&[
@@ -45,6 +50,7 @@ pub const COMMANDS: &[Spec] = &[
         "chromecast",
         "airplay",
         "dlna",
+        "plays",
         "speaker",
     ]),
     Spec::block_with(
@@ -107,7 +113,56 @@ pub const COMMANDS: &[Spec] = &[
         trust_with,
     )
     .keywords(&["cast", "certificate", "trust", "chromecast", "google tv"]),
+    Spec::app(
+        "cast.receiving.toggle",
+        "Let Other Plays Cast Here/Stop",
+        "Let other Plays on the network cast here, or stop. What each casts plays in a window \
+         of its own, named after it, a block for each of its blocks. Settings → Plays on Plays \
+         does the same.",
+        |cx| switch_receiving(Switch::Toggle, cx),
+    )
+    .tells(RECEIVING_TELLS)
+    .keywords(RECEIVING_KEYWORDS)
+    .state(|_, cx| Ok(json!(cx.global::<Settings>().casting.receive))),
+    Spec::app(
+        "cast.receiving.on",
+        "Let Other Plays Cast Here",
+        "Let other Plays on the network find this one and cast to it. The first cast from each \
+         asks for a PIN that this one shows. What each casts plays in a window of its own, named \
+         after it, a block for each of its blocks. Settings → Plays on Plays does the same.",
+        |cx| switch_receiving(Switch::On, cx),
+    )
+    .tells(&["app.settings.changed", "cast.receiving.on"])
+    .keywords(RECEIVING_KEYWORDS),
+    Spec::app(
+        "cast.receiving.off",
+        "Stop Letting Other Plays Cast Here",
+        "Stop other Plays on the network from finding this one and casting to it. What they cast \
+         stops being driven by them, and its windows stay open. Settings → Plays on Plays does \
+         the same.",
+        |cx| switch_receiving(Switch::Off, cx),
+    )
+    .tells(&["app.settings.changed", "cast.receiving.off"])
+    .keywords(RECEIVING_KEYWORDS),
 ];
+
+const RECEIVING_TELLS: &[&str] = &[
+    "app.settings.changed",
+    "cast.receiving.on",
+    "cast.receiving.off",
+];
+
+const RECEIVING_KEYWORDS: &[&str] = &["plays", "receive", "receiver", "network", "share"];
+
+/// What turns receiving on or off besides its commands.
+const RECEIVING_SET: &str = "a change to letting other Plays cast here in Settings → Plays on \
+                             Plays, importing a settings file, or resetting every setting";
+
+fn switch_receiving(switch: Switch, cx: &mut App) {
+    Settings::update(cx, Save::Now, |settings| {
+        settings.casting.receive = switch.turn(settings.casting.receive);
+    });
+}
 
 /// Casting's events.
 pub const EVENTS: &[EventKind] = &[
@@ -138,6 +193,18 @@ pub const EVENTS: &[EventKind] = &[
         )],
     )
     .causes(&["the device stopping or leaving the network"]),
+    EventKind::app(
+        "cast.receiving.on",
+        "Other Plays on the network began to be let cast here.",
+        &[],
+    )
+    .causes(&[RECEIVING_SET]),
+    EventKind::app(
+        "cast.receiving.off",
+        "Other Plays on the network stopped being let cast here.",
+        &[],
+    )
+    .causes(&[RECEIVING_SET]),
 ];
 
 /// The devices found, by protocol, each protocol's by name.
@@ -157,7 +224,11 @@ pub fn found(cx: &App) -> Value {
                         Shows::Video => "video",
                         Shows::Sound => "sound",
                     };
-                    json!({"id": device.id, "name": device.name, "shows": shows})
+                    let mut listed = json!({"id": device.id, "name": device.name, "shows": shows});
+                    if let Some(capabilities) = Casting::capabilities(cx, device) {
+                        listed["capabilities"] = plays::listed(&capabilities);
+                    }
+                    listed
                 })
                 .collect();
             (kind.name().to_owned(), Value::from(devices))

@@ -1,0 +1,688 @@
+//! The side that's cast to: a listener that takes senders, each
+//! connection on a thread of its own. A sender not paired gets only
+//! pairing. When one asks to pair, a PIN is made for it, which the app
+//! shows, and the sender tries it once. A sender paired verifies, says who
+//! it is, and then what it asks goes to the app, which answers each
+//! (`Asked`); the app tells it what happens as it plays (`Tells`). Each is
+//! written as the app gives it, so the sender hears them in that order.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use network::events::{Events, Receiver as Heard};
+use network::{Accepted, lock};
+use pairing::channel::Sealed;
+use pairing::tlv8::{Tag, Tlv};
+use pairing::{Accessory, Controller, Identity, Outcome, Verifying};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::browser::{disown, own};
+use crate::error::{Error, Result};
+use crate::message::{Command, Event, MOST_NAME, Opening, Said, Status, shown};
+use crate::wire::{self, Kind, Lines, read_frame, write_frame, write_line};
+
+/// The most connections at once: more are let go of as they come.
+const MOST_CONNECTIONS: usize = 16;
+/// How long a sender pairing may take over a step: a while for the step
+/// after the PIN is shown, which it's typed for.
+const PAIRING_STEP: Duration = Duration::from_secs(30);
+const TYPING: Duration = Duration::from_secs(300);
+/// How long a verified sender may say nothing: it asks where the cast is
+/// far more often.
+const IDLE: Duration = Duration::from_secs(300);
+/// How long the other side has to take what's written.
+const WRITE: Duration = Duration::from_secs(5);
+/// How long the app has to answer a request.
+const ANSWER: Duration = Duration::from_secs(10);
+
+/// The wrong PINs in a row after which it pairs no more, till it's made
+/// again: so a guess at a PIN of 4 digits pairs one time in 1,000 at most.
+pub const MOST_WRONG_PINS: u32 = 10;
+
+/// The error codes of pairing messages refusing.
+const AUTHENTICATION: u8 = 2;
+const MAX_TRIES: u8 = 5;
+const BUSY: u8 = 7;
+
+/// What a receiver hears, for the app.
+pub enum Incoming {
+    /// A sender asks to pair: show this PIN till `PinDone`, with the name
+    /// it says it has, if any, which nothing proves.
+    Pin { pin: String, from: Option<String> },
+    /// Show the PIN no more: it was tried, or the sender went.
+    PinDone,
+    /// A sender paired: keep it, for the next `Receiver::start`, with
+    /// the name it said as it asked, if any.
+    Paired {
+        sender: Controller,
+        name: Option<String>,
+    },
+    /// A sender paired with connected.
+    Connected(Connection),
+    /// A sender asked to be forgotten, proven as it, and was: let go of
+    /// what's kept of it. It pairs again with a PIN.
+    Forgot { sender: String },
+}
+
+impl fmt::Debug for Incoming {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Pin { from, .. } => f.debug_struct("Pin").field("from", from).finish(),
+            Self::PinDone => f.write_str("PinDone"),
+            Self::Paired { sender, name } => f
+                .debug_struct("Paired")
+                .field("sender", &sender.id)
+                .field("name", name)
+                .finish(),
+            Self::Connected(connection) => f.debug_tuple("Connected").field(connection).finish(),
+            Self::Forgot { sender } => f.debug_struct("Forgot").field("sender", sender).finish(),
+        }
+    }
+}
+
+/// A sender paired with, connected: what it asks, and how to tell it
+/// what happens. Its requests end as the connection does.
+pub struct Connection {
+    /// Its pairing id, which `Receiver::forget` takes.
+    pub sender: String,
+    /// What it calls itself, as it's shown.
+    pub name: String,
+    /// The version of Plays it is.
+    pub version: String,
+    pub commands: Heard<Asked>,
+    pub tells: Tells,
+}
+
+impl fmt::Debug for Connection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Connection")
+            .field("sender", &self.sender)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+type Writer = Arc<Mutex<Sealed<TcpStream>>>;
+
+/// Tells a sender what happens.
+#[derive(Clone)]
+pub struct Tells(Writer);
+
+impl Tells {
+    /// Tell it `event`: whether it was told. `Event::Gone` isn't: it's
+    /// what the sender makes of the connection ending. Nor is
+    /// `Event::Forgotten`, which forgetting it tells (`Receiver::forget`).
+    pub fn tell(&self, event: &Event) -> bool {
+        let said = match event {
+            Event::Ended => Said::Ended,
+            Event::Stopped => Said::Stopped,
+            Event::Replaced => Said::Replaced,
+            Event::Failed(why) => Said::Failed { why: why.clone() },
+            Event::Gone | Event::Forgotten => return false,
+        };
+        write_line(&mut *lock(&self.0), &said).is_ok()
+    }
+}
+
+/// A request for the app to answer, in time: one it lets go of is
+/// refused. The answer is written to the sender as it's given, so what the
+/// app tells after it (`Tells`) comes after it.
+pub struct Asked {
+    /// Checked (`Command::checked`).
+    pub command: Command,
+    answer: Answer,
+}
+
+impl Asked {
+    pub fn done(self) {
+        let re = self.answer.re;
+        self.answer.give(&Said::Done { re });
+    }
+
+    /// Answer with `status`, as it's sent (`sendable`).
+    pub fn status(self, status: Status) {
+        let re = self.answer.re;
+        self.answer.give(&Said::Status {
+            re,
+            status: sendable(status),
+        });
+    }
+
+    pub fn refuse(self, why: impl Into<String>) {
+        let re = self.answer.re;
+        self.answer.give(&Said::Refused {
+            re,
+            why: why.into(),
+        });
+    }
+}
+
+/// `status` as it's sent: a position that isn't a finite number as 0, and
+/// such a duration as none, as JSON has no such numbers and the sender
+/// would hear none of it.
+fn sendable(status: Status) -> Status {
+    Status {
+        position: Some(status.position)
+            .filter(|position| position.is_finite())
+            .unwrap_or_default(),
+        duration: status.duration.filter(|duration| duration.is_finite()),
+        ..status
+    }
+}
+
+/// Where the answer to a request goes: the sender, by the request's
+/// number.
+struct Answer {
+    re: u64,
+    writer: Writer,
+    /// Whether it was answered: by the app, or as refused, as the app didn't
+    /// answer in time. Held while the answer is written, so it's written
+    /// once.
+    answered: Arc<Mutex<bool>>,
+    /// Tells the connection it was answered, and whether that was written.
+    written: mpsc::Sender<bool>,
+}
+
+impl Answer {
+    /// Write `said` to the sender, where it wasn't answered.
+    fn give(self, said: &Said) {
+        let mut answered = lock(&self.answered);
+        if *answered {
+            return;
+        }
+        *answered = true;
+        let written = write_line(&mut *lock(&self.writer), said).is_ok();
+        drop(answered);
+        let _ = self.written.send(written);
+    }
+}
+
+impl fmt::Debug for Asked {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Asked")
+            .field("command", &self.command)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A connection open now.
+struct Live {
+    stream: TcpStream,
+    /// The sender verified on it, and what tells it what happens, once it
+    /// said who it is.
+    sender: Option<(String, Writer)>,
+}
+
+struct Shared {
+    accessory: Mutex<Accessory>,
+    /// The pair-setup that has the PIN.
+    pairing: Mutex<Option<Asking>>,
+    /// The wrong PINs since a pairing was last done (`MOST_WRONG_PINS`),
+    /// counted with `pairing` held.
+    wrong: AtomicU32,
+    connections: Mutex<HashMap<u64, Live>>,
+    incoming: Events<Incoming>,
+    stop: AtomicBool,
+    next: AtomicU64,
+    /// How long the app has to answer a request: `ANSWER`, but in tests.
+    answer_within: Mutex<Duration>,
+}
+
+/// Takes senders, as long as it's kept.
+pub struct Receiver {
+    shared: Arc<Shared>,
+    id: String,
+    port: u16,
+    /// Where the listener is woken from, to stop.
+    wake: SocketAddr,
+    listener: Option<JoinHandle<()>>,
+}
+
+impl Receiver {
+    /// Listen at `at` as `identity` (`crate::identity`), taking the
+    /// senders it `paired` with before. What it hears comes over the
+    /// channel.
+    pub fn start(
+        identity: Identity,
+        paired: Vec<Controller>,
+        at: SocketAddr,
+    ) -> Result<(Self, Heard<Incoming>)> {
+        let listener = TcpListener::bind(at)?;
+        let address = listener.local_addr()?;
+        let id = identity.id().to_owned();
+        let (incoming, heard) = network::events::events();
+        let shared = Arc::new(Shared {
+            accessory: Mutex::new(Accessory::new(identity, paired)),
+            pairing: Mutex::new(None),
+            wrong: AtomicU32::new(0),
+            connections: Mutex::default(),
+            incoming,
+            stop: AtomicBool::new(false),
+            next: AtomicU64::new(1),
+            answer_within: Mutex::new(ANSWER),
+        });
+        let thread = thread::Builder::new()
+            .name("plays receiver".into())
+            .spawn({
+                let shared = Arc::clone(&shared);
+                move || listen(&listener, &shared)
+            })?;
+        own(&id);
+        let wake = match address.ip() {
+            IpAddr::V4(ip) if ip.is_unspecified() => (Ipv4Addr::LOCALHOST, address.port()).into(),
+            IpAddr::V6(ip) if ip.is_unspecified() => (Ipv6Addr::LOCALHOST, address.port()).into(),
+            _ => address,
+        };
+        let receiver = Self {
+            shared,
+            id,
+            port: address.port(),
+            wake,
+            listener: Some(thread),
+        };
+        Ok((receiver, heard))
+    }
+
+    /// Its id, as its advert gives it.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Give the app `limit` to answer each request, in place of `ANSWER`.
+    #[cfg(test)]
+    pub(crate) fn answer_within(&self, limit: Duration) {
+        *lock(&self.shared.answer_within) = limit;
+    }
+
+    /// The port it listens on.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The senders paired with, oldest first.
+    pub fn paired(&self) -> Vec<Controller> {
+        lock(&self.shared.accessory).paired().to_vec()
+    }
+
+    /// Take the sender paired as `id` no more, and end its connections,
+    /// telling it it's forgotten (`Event::Forgotten`) on each: whether it
+    /// was paired. One not connected hears it as it next connects
+    /// (`pairing::Error::Forgotten`).
+    pub fn forget(&self, id: &str) -> bool {
+        self.shared.forget(id)
+    }
+
+    /// End the pairing that shows a PIN now, as the user turned it down:
+    /// its sender's connection ends, and the PIN is shown no more
+    /// (`Incoming::PinDone`). Whether one did.
+    pub fn refuse_pairing(&self) -> bool {
+        let Some(number) = holder(lock(&self.shared.pairing).as_ref()) else {
+            return false;
+        };
+        if let Some(live) = lock(&self.shared.connections).get(&number) {
+            let _ = live.stream.shutdown(Shutdown::Both);
+        }
+        true
+    }
+}
+
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        // Wakes the listener where it waits for the next.
+        let _ = TcpStream::connect_timeout(&self.wake, WRITE);
+        if let Some(listener) = self.listener.take() {
+            let _ = listener.join();
+        }
+        for live in lock(&self.shared.connections).values() {
+            let _ = live.stream.shutdown(Shutdown::Both);
+        }
+        disown(&self.id);
+    }
+}
+
+/// Take connections till told to stop, each on a thread of its own.
+fn listen(listener: &TcpListener, shared: &Arc<Shared>) {
+    for stream in listener.incoming() {
+        if shared.stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let stream = match stream {
+            Ok(stream) => Accepted::from(stream),
+            Err(err) => {
+                log::warn!("can't take a sender: {err}");
+                // As when out of files: not again at once.
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+        let number = shared.next.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut connections = lock(&shared.connections);
+            let Ok(clone) = stream.try_clone() else {
+                continue;
+            };
+            if connections.len() >= MOST_CONNECTIONS {
+                continue;
+            }
+            connections.insert(
+                number,
+                Live {
+                    stream: clone,
+                    sender: None,
+                },
+            );
+        }
+        let serving = thread::Builder::new()
+            .name("plays receiver connection".into())
+            .spawn({
+                let shared = Arc::clone(shared);
+                move || serve(&shared, &stream, number)
+            });
+        if serving.is_err() {
+            lock(&shared.connections).remove(&number);
+        }
+    }
+}
+
+fn serve(shared: &Shared, stream: &TcpStream, number: u64) {
+    if let Err(err) = converse(shared, stream, number) {
+        log::info!("a sender's connection ended: {err}");
+    }
+    shared.release(number);
+    lock(&shared.connections).remove(&number);
+}
+
+/// Pairing, in plain frames, till pair-verify gives a secret, then what
+/// the sender asks.
+fn converse(shared: &Shared, stream: &TcpStream, number: u64) -> Result<()> {
+    stream.set_read_timeout(Some(PAIRING_STEP))?;
+    stream.set_write_timeout(Some(WRITE))?;
+    let mut plain = stream;
+    let mut verifying = Verifying::default();
+    while let Some((kind, message)) = read_frame(&mut plain)? {
+        match kind {
+            Kind::Setup => {
+                let reply = shared.setup(number, &message)?;
+                write_frame(&mut plain, Kind::Setup, &reply)?;
+                let typing = holder(lock(&shared.pairing).as_ref()) == Some(number);
+                stream.set_read_timeout(Some(if typing { TYPING } else { PAIRING_STEP }))?;
+            }
+            Kind::Verify => {
+                let (reply, outcome) = lock(&shared.accessory).verify(&mut verifying, &message)?;
+                write_frame(&mut plain, Kind::Verify, &reply)?;
+                if let Outcome::Secret {
+                    secret,
+                    controller: Some(sender),
+                } = outcome
+                {
+                    return sealed(shared, stream, number, &secret, sender);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A sender pairing: its connection, by number, and the name it says.
+struct Asking {
+    number: u64,
+    name: Option<String>,
+}
+
+/// The connection of the pairing that has the PIN, if one has.
+fn holder(pairing: Option<&Asking>) -> Option<u64> {
+    pairing.map(|asking| asking.number)
+}
+
+/// The name that pair-setup's M1 `tlv` says, as it's shown; none where
+/// it says none, or one that shows as nothing.
+fn said_name(tlv: &Tlv) -> Option<String> {
+    let said = tlv.get(Tag::Name)?;
+    Some(shown(&String::from_utf8_lossy(said), MOST_NAME)).filter(|name| !name.is_empty())
+}
+
+impl Shared {
+    /// The answer to pair-setup `message` from connection `number`. Its
+    /// M1 has a PIN made and shown, unless another connection's pairing
+    /// has one; only that connection takes the steps after. After
+    /// `MOST_WRONG_PINS` wrong PINs in a row, no PIN is shown.
+    fn setup(&self, number: u64, message: &[u8]) -> Result<Vec<u8>> {
+        let tlv = Tlv::decode(message)?;
+        let step = tlv.state();
+        let mut pairing = lock(&self.pairing);
+        match (step, holder(pairing.as_ref())) {
+            (Some(1), Some(holder)) if holder != number => return Ok(refuse(2, BUSY)),
+            (Some(1), Some(_)) => {}
+            (Some(1), None) if self.wrong.load(Ordering::Relaxed) >= MOST_WRONG_PINS => {
+                return Ok(refuse(2, MAX_TRIES));
+            }
+            (Some(1), None) => {
+                let pin = format!("{:04}", rand::random_range(0..10_000));
+                lock(&self.accessory).offer_pin(&pin);
+                let name = said_name(&tlv);
+                *pairing = Some(Asking {
+                    number,
+                    name: name.clone(),
+                });
+                self.incoming.send(Incoming::Pin { pin, from: name });
+            }
+            (_, holder) if holder != Some(number) => {
+                let next = step.unwrap_or_default().saturating_add(1);
+                return Ok(refuse(next, AUTHENTICATION));
+            }
+            _ => {}
+        }
+        let (reply, outcome) = lock(&self.accessory).setup(message)?;
+        if step == Some(3) {
+            // Tried, right or wrong: the PIN is spent.
+            self.incoming.send(Incoming::PinDone);
+            if Tlv::decode(&reply)?.get(Tag::Error).is_some() {
+                *pairing = None;
+                self.wrong.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let asked = if step == Some(5) {
+            pairing.take()
+        } else {
+            None
+        };
+        if let Outcome::Paired(sender) = outcome {
+            self.wrong.store(0, Ordering::Relaxed);
+            let name = asked.and_then(|asking| asking.name);
+            self.incoming.send(Incoming::Paired { sender, name });
+        }
+        Ok(reply)
+    }
+
+    /// Connection `number` ended: a PIN it had is shown no more.
+    fn release(&self, number: u64) {
+        let mut pairing = lock(&self.pairing);
+        if holder(pairing.as_ref()) == Some(number) {
+            *pairing = None;
+            let mut accessory = lock(&self.accessory);
+            let shown = accessory.has_pin();
+            accessory.withdraw_pin();
+            if shown {
+                self.incoming.send(Incoming::PinDone);
+            }
+        }
+    }
+
+    /// Take the sender paired as `id` no more, and end its connections,
+    /// telling it so on each: whether it was paired.
+    fn forget(&self, id: &str) -> bool {
+        let forgot = lock(&self.accessory).forget(id);
+        for live in lock(&self.connections).values() {
+            if let Some((_, writer)) = live.sender.as_ref().filter(|(sender, _)| sender == id) {
+                // Gone already, it hears nothing.
+                let _ = write_line(&mut *lock(writer), &Said::Forgot);
+                let _ = live.stream.shutdown(Shutdown::Both);
+            }
+        }
+        forgot
+    }
+
+    /// Whether `sender` is paired with.
+    fn knows(&self, sender: &str) -> bool {
+        lock(&self.accessory)
+            .paired()
+            .iter()
+            .any(|controller| controller.id == sender)
+    }
+}
+
+fn refuse(state: u8, code: u8) -> Vec<u8> {
+    Tlv::new()
+        .byte(Tag::State, state)
+        .byte(Tag::Error, code)
+        .encode()
+}
+
+/// A verified sender's connection, sealed with keys from `secret`: who it
+/// is, then each request, answered, till it ends.
+fn sealed(
+    shared: &Shared,
+    stream: &TcpStream,
+    number: u64,
+    secret: &[u8],
+    sender: String,
+) -> Result<()> {
+    let keys = wire::keys(secret).swapped();
+    stream.set_read_timeout(Some(IDLE))?;
+    let mut lines = Lines::new(Sealed::new(stream.try_clone()?, keys));
+    let writer: Writer = Arc::new(Mutex::new(Sealed::new(stream.try_clone()?, keys)));
+    let Some(line) = lines.next()? else {
+        return Ok(());
+    };
+    let (id, opening) = request(&line)?;
+    let opening =
+        opening.map_err(|why| Error::protocol(format!("a sender's first words: {why}")))?;
+    let (name, version) = match opening {
+        Opening::Hello { name, version } => (name, version),
+        // As pair-verify proved it's that sender, it alone asks. Its
+        // other connections end, as it forgot this one.
+        Opening::Forget => {
+            if shared.forget(&sender) {
+                shared.incoming.send(Incoming::Forgot { sender });
+            }
+            write_line(&mut *lock(&writer), &Said::Done { re: id })?;
+            return Ok(());
+        }
+    };
+    // Forgotten as it verified, it's let go of here.
+    if let Some(live) = lock(&shared.connections).get_mut(&number) {
+        live.sender = Some((sender.clone(), Arc::clone(&writer)));
+    }
+    if !shared.knows(&sender) {
+        return Ok(());
+    }
+    write_line(&mut *lock(&writer), &Said::Done { re: id })?;
+    let (asks, commands) = network::events::events();
+    shared.incoming.send(Incoming::Connected(Connection {
+        sender,
+        name: shown(&name, MOST_NAME),
+        version: shown(&version, MOST_NAME),
+        commands,
+        tells: Tells(Arc::clone(&writer)),
+    }));
+    while let Some(line) = lines.next()? {
+        let (id, command) = request::<Command>(&line)?;
+        let stop = matches!(command, Ok(Command::Stop));
+        match command.and_then(Command::checked) {
+            Err(why) => write_line(&mut *lock(&writer), &Said::Refused { re: id, why })?,
+            Ok(command) => {
+                let limit = *lock(&shared.answer_within);
+                answer(&asks, command, id, &writer, limit)?;
+            }
+        }
+        if stop {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// A request's number, and what it asks, or why it can't be read. A line
+/// that isn't JSON, or isn't numbered, is an error.
+pub(crate) fn request<C: for<'de> Deserialize<'de>>(
+    line: &[u8],
+) -> Result<(u64, std::result::Result<C, String>)> {
+    let value: Value =
+        serde_json::from_slice(line).map_err(|err| Error::protocol(err.to_string()))?;
+    let id = value
+        .get("id")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| Error::protocol("a request with no number"))?;
+    let command = C::deserialize(&value).map_err(|err| format!("it isn't known here: {err}"));
+    Ok((id, command))
+}
+
+/// Have the app answer `command`, as numbered `id`, which it writes with
+/// `writer` as it does: refused where the app doesn't take it, or doesn't
+/// answer within `limit`. An error where the answer couldn't be written.
+fn answer(
+    asks: &Events<Asked>,
+    command: Command,
+    id: u64,
+    writer: &Writer,
+    limit: Duration,
+) -> Result<()> {
+    let answered = Arc::new(Mutex::new(false));
+    let (written, heard) = mpsc::channel();
+    let asked = Asked {
+        command,
+        answer: Answer {
+            re: id,
+            writer: Arc::clone(writer),
+            answered: Arc::clone(&answered),
+            written,
+        },
+    };
+    let why = match asks.send(asked) {
+        false => "it isn't playing what's cast",
+        true => match heard.recv_timeout(limit) {
+            Ok(written) => return wrote(written),
+            Err(_) => "it didn't answer",
+        },
+    };
+    let mut refused = lock(&answered);
+    if *refused {
+        // The app answered as its time ran out.
+        drop(refused);
+        return wrote(heard.recv().unwrap_or(false));
+    }
+    *refused = true;
+    let said = Said::Refused {
+        re: id,
+        why: why.into(),
+    };
+    write_line(&mut *lock(writer), &said)?;
+    Ok(())
+}
+
+/// Whether an answer was `written`, as an error where it wasn't: the
+/// connection is over.
+fn wrote(written: bool) -> Result<()> {
+    match written {
+        true => Ok(()),
+        false => Err(Error::Ended),
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/receiver_fuzz.rs"]
+mod fuzz;
+#[cfg(test)]
+#[path = "tests/receiver_properties.rs"]
+mod properties;
+#[cfg(test)]
+#[path = "tests/receiver.rs"]
+mod tests;

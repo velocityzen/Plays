@@ -50,7 +50,7 @@ clippy_status=$?
 # that uses it builds only in debug.
 check cargo clippy --release --workspace --all-targets --all-features "${deny_warnings[@]}"
 # The tests that can't run here, for what this machine lacks, each listed
-# as what it needs, why and which (crates/skipped), then summed up.
+# as what it needs, why and which (crates/test-skipped), then summed up.
 PLAYS_SKIPPED=$(mktemp "${TMPDIR:-/tmp}/plays-skipped.XXXXXX")
 export PLAYS_SKIPPED
 trap 'rm -f "$PLAYS_SKIPPED"' EXIT

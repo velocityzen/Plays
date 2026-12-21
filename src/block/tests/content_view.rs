@@ -145,7 +145,7 @@ fn black_then_white(
     let mut renderer = match gpui::OffscreenRenderer::new() {
         Ok(renderer) => renderer,
         Err(err) => {
-            skipped::skip(skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
+            test_skipped::skip(test_skipped::Need::Gpu, &format!("no GPU here ({err:#})"));
             return None;
         }
     };

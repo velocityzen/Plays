@@ -309,7 +309,7 @@ pub const COMMANDS: &[Spec] = &[
          on, the window keeps this arrangement: a file that opens in the window splits the cell of \
          the last block along its longer side. After a block leaves, the other blocks take its \
          room. Each block has a cell at least as big as every other block's cell, however often \
-         the blocks move.",
+         the blocks move. If the block was the last in its window, that window closes.",
         Scope::Block,
         &[
             Arg::required(
@@ -330,6 +330,8 @@ pub const COMMANDS: &[Spec] = &[
         "window.layout_changed",
         "block.moved",
         "block.active_changed",
+        "window.closed",
+        "window.active_changed",
     ])
     .keywords(&["arrange", "split", "side", "drag", "layout"]),
     Spec::custom_with(
@@ -355,7 +357,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "block.move_to_window",
         "Move Block to Window",
-        "Move the block to the last place in another window, where it continues to play.",
+        "Move the block to the last place in another window, where it continues to play. If the \
+         block was the last in its window, that window closes.",
         Scope::Block,
         &[Arg::required(
             "window",
@@ -368,12 +371,15 @@ pub const COMMANDS: &[Spec] = &[
         "block.moved",
         "window.layout_changed",
         "block.active_changed",
+        "window.closed",
+        "window.active_changed",
     ])
     .keywords(&["send", "other window"]),
     Spec::custom(
         "block.move_to_new_window",
         "Move Block to New Window",
-        "Move the block to a window of its own beside this one, where it continues to play.",
+        "Move the block to a window of its own beside this one, where it continues to play. If \
+         the block was the last in its window, that window closes.",
         Scope::Block,
         move_to_new_window,
     )
@@ -382,6 +388,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.moved",
         "window.layout_changed",
         "block.active_changed",
+        "window.closed",
+        "window.active_changed",
     ])
     .keywords(&["pop out", "detach", "separate", "own window"])
     .returns("{window}: the new window's id."),

@@ -216,6 +216,7 @@ impl Block {
             looping: player.is_looping(),
             picture_here,
             changes: self.cast_changes(info, picture_here, cx),
+            cast_id: self.playback.cast_id.clone(),
         }
     }
 
@@ -234,6 +235,7 @@ impl Block {
             subtitle_speed: player.subtitle_speed().ratio(),
             adjustments: info
                 .and_then(|info| picture_adjustments(&self.adjustments, info, settings)),
+            picture: self.adjustments,
             tone: self.tone_mapping(),
             filters: self.filters(),
         }
@@ -296,6 +298,13 @@ impl Block {
                 let device = cast.link.device().clone();
                 self.end_cast(cx);
                 self.send_run(trust_and_cast(&device), cx);
+                return false;
+            }
+            Phase::Over(Error::Forgotten) => {
+                let id = cast.link.device().id.clone();
+                self.end_cast(cx);
+                crate::cast::plays::forgotten_by(&id, cx);
+                self.note(format!("{name} forgot this Plays"), cx);
                 return false;
             }
             Phase::Over(err) => {

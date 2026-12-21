@@ -150,7 +150,7 @@ fn run(
 }
 
 /// Whether `playback` is worth showing, after what was `shown`: what's
-/// new but the bytes coming, or a while on.
+/// new but the bytes coming, its end reached, or a while on.
 fn worth_showing(shown: Option<&(Playback, Instant)>, playback: &Playback, now: Instant) -> bool {
     let Some((shown, at)) = shown else {
         return true;
@@ -160,6 +160,7 @@ fn worth_showing(shown: Option<&(Playback, Instant)>, playback: &Playback, now: 
         && shown.version == playback.version
         && shown.playhead.waiting == playback.playhead.waiting
         && shown.playhead.rate == playback.playhead.rate
+        && shown.ended(*at) == playback.ended(now)
         && shown.fetching.as_ref().map(|(name, _)| name)
             == playback.fetching.as_ref().map(|(name, _)| name);
     !same_but_bytes || now.saturating_duration_since(*at) >= SHOWN_EVERY

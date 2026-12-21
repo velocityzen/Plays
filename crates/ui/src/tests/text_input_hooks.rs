@@ -1,5 +1,5 @@
-//! A test's reads of a text field: whether it hides its text, and where
-//! its line was last drawn.
+//! A test's reads of a text field: whether it hides its text, what it
+//! shows while nothing's typed, and where its line was last drawn.
 
 use gpui::Pixels;
 
@@ -9,6 +9,11 @@ impl TextInput {
     /// Whether it hides its text.
     pub fn is_masked(&self) -> bool {
         self.masked
+    }
+
+    /// What it shows while nothing's typed.
+    pub fn placeholder(&self) -> &str {
+        &self.placeholder
     }
 
     /// Where its line's baseline was last drawn, as its line puts it, for

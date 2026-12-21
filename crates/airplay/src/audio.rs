@@ -22,10 +22,10 @@ use plist::{Dictionary, Value};
 
 use crate::codec::{Encoder, Encoders, Format, Sound};
 use crate::connection::Request;
+use crate::credentials::Credentials;
 use crate::crypto;
 use crate::device::{Device, Features};
 use crate::error::{Error, Result};
-use crate::pairing::Credentials;
 use crate::ptp::{self, Following, Ptp};
 use crate::rsa::PublicKey;
 use crate::rtp::{self, CHANNELS};

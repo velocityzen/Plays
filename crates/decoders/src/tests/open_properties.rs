@@ -190,7 +190,10 @@ fn from_a_pool_the_last_decoder_on_the_gpu_let_go_of_is_taken_where_reused(tc: T
     drop(probe);
     pool.drain();
     if on.is_none() {
-        skipped::skip(skipped::Need::Gpu, "nothing here decodes H.264 on a GPU");
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
         return;
     }
     let mut held: Vec<(Pooled, usize, usize)> = Vec::new();

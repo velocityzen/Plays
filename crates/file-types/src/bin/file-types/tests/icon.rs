@@ -82,7 +82,10 @@ fn arial() -> Option<PathBuf> {
     if path.exists() {
         Some(path)
     } else {
-        skipped::skip(skipped::Need::Fonts, &format!("no {} here", path.display()));
+        test_skipped::skip(
+            test_skipped::Need::Fonts,
+            &format!("no {} here", path.display()),
+        );
         None
     }
 }

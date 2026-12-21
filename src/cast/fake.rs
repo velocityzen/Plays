@@ -9,7 +9,7 @@ use parking_lot::Mutex;
 use stream_server::Profile;
 
 use super::target::{
-    Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
+    Device, Error, Load, Played, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 use crate::time::Seconds;
 
@@ -22,6 +22,7 @@ pub enum Call {
     Seek(f64),
     Volume(f32, bool),
     Subtitles(Option<Subtitles>),
+    Played(Box<Played>),
     Stop,
 }
 
@@ -182,6 +183,10 @@ impl Session for FakeSession {
 
     fn set_subtitles(&mut self, subtitles: Option<&Subtitles>) -> Result<(), Error> {
         self.told(Call::Subtitles(subtitles.cloned()), |_| {})
+    }
+
+    fn set_played(&mut self, played: &Played) -> Result<(), Error> {
+        self.told(Call::Played(Box::new(played.clone())), |_| {})
     }
 
     fn stop(&mut self) -> Result<(), Error> {

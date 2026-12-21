@@ -116,7 +116,7 @@ pub fn open_pooled(
 /// VideoToolbox decodes it at all, and FFmpeg 4444 at its 12 bits, not
 /// 10: 4444's for 4:4:4 pictures, 422 HQ's for 4:2:2, each decoding the
 /// others of its kind.
-fn prores_tag(parameters: &codec::Parameters) -> Option<u32> {
+pub(crate) fn prores_tag(parameters: &codec::Parameters) -> Option<u32> {
     if parameters.id() != codec::Id::PRORES || ffmpeg_safe::codec_tag(parameters) != 0 {
         return None;
     }

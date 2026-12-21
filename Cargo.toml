@@ -52,11 +52,15 @@ decoders = { path = "crates/decoders" }
 enhancement = { path = "crates/enhancement" }
 ffmpeg-link = { path = "crates/ffmpeg-link" }
 ffmpeg-safe = { path = "crates/ffmpeg-safe" }
+# Without the tool.
+file-types = { path = "crates/file-types", default-features = false }
 filters = { path = "crates/filters" }
 hdr = { path = "crates/hdr" }
 keychain = { path = "crates/keychain" }
 network = { path = "crates/network" }
-skipped = { path = "crates/skipped" }
+pairing = { path = "crates/pairing" }
+peers = { path = "crates/peers" }
+test-skipped = { path = "crates/test-skipped" }
 test-hooks = { path = "crates/test-hooks" }
 subtitles = { path = "crates/subtitles" }
 ui = { path = "crates/ui" }
@@ -83,9 +87,9 @@ dirs = "5"
 env_logger = "0.11"
 futures = "0.3"
 ffmpeg-next = { workspace = true }
-# The formats a folder opens to; script/file-types writes from them what
-# macOS and Linux offer Plays for. Without the tool.
-file-types = { path = "crates/file-types", default-features = false }
+# The formats a folder opens to, and the streams Plays opens; script/
+# file-types writes from them what macOS and Linux offer Plays for.
+file-types = { workspace = true }
 # Sound reads of what ffmpeg-next reads unsoundly.
 ffmpeg-safe = { workspace = true }
 # Video deinterlaced and deblocked on the GPU, shared with the stream
@@ -124,6 +128,11 @@ media = { workspace = true }
 dlna = { path = "crates/dlna" }
 chromecast = { path = "crates/chromecast" }
 airplay = { path = "crates/airplay" }
+# Other Plays, cast to and cast from; what pairing with them leaves,
+# kept; and this one advertised, while it lets them cast here.
+peers = { workspace = true }
+pairing = { workspace = true }
+network = { workspace = true, features = ["mdns"] }
 # Where AirPlay pairings' keys are kept: the system's keychain.
 keychain = { workspace = true }
 # Plays updating itself: the signed feed, deltas, and swapping one in.
@@ -273,7 +282,7 @@ ffmpeg-link = { workspace = true }
 # input and a deterministic executor. Only in test builds.
 [dev-dependencies]
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 # The hooks at work: a change said is heard, and a count counts.
 test-hooks = { workspace = true, features = ["testing"] }
 # Driving windows as someone at the screen would, and the UI's hooks.
@@ -287,6 +296,7 @@ gpui = { workspace = true, features = ["test-support"] }
 dlna = { path = "crates/dlna", features = ["fake"] }
 chromecast = { path = "crates/chromecast", features = ["fake"] }
 airplay = { path = "crates/airplay", features = ["fake"] }
+peers = { workspace = true, features = ["fake"] }
 # What the AirPlay fake was told, which comes as property lists.
 plist = { workspace = true }
 # The property tests.

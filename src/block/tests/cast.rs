@@ -189,3 +189,134 @@ fn the_sound_playing_is_sent_but_a_files_the_media_has_none_of() {
     assert_eq!(pick(Some(&info(None)), TrackKind::Audio), Pick::Best);
     assert_eq!(pick(None, TrackKind::Audio), Pick::Best);
 }
+
+/// A block casting `clip.mp4` to a fake Plays called Den, paired with,
+/// once it's loaded there.
+struct CastToPlays {
+    window: crate::player_window::PlayerWindowHandle,
+    block: gpui::Entity<Block>,
+    fake: peers::fake::Fake,
+    pairings: std::sync::Arc<crate::cast::PlaysPairings>,
+    paired: peers::Paired,
+}
+
+fn cast_to_plays(cx: &mut gpui::TestAppContext) -> (CastToPlays, gpui::VisualTestContext) {
+    use std::sync::Arc;
+
+    use peers::Capabilities;
+    use peers::fake::{Fake, paired_with};
+
+    use crate::cast::plays::PlaysTarget;
+    use crate::cast::{AppPlaysPairings, Casting, PlaysPairings, Target};
+    use crate::files::Folder;
+    use crate::testing::{self, fixture};
+
+    let (window, mut cx) = testing::start(cx);
+    let fake = Fake::start();
+    let pairings = Arc::new(PlaysPairings::load(&Folder::default(), None));
+    let paired = paired_with(&fake);
+    pairings.keep(fake.receiver().id(), "Den", &paired);
+    let target = PlaysTarget::with(
+        vec![fake.peer("Den", Capabilities::default())],
+        Arc::clone(&pairings),
+    );
+    let den = target.devices().remove(0);
+    cx.update(|_, cx| {
+        cx.set_global(Casting::local(vec![Arc::new(target)]));
+        cx.set_global(AppPlaysPairings(Arc::clone(&pairings)));
+    });
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, cx| block.cast_to(Some(den), cx));
+    testing::wait_until(&mut cx, |cx| {
+        testing::tick(window, cx);
+        fake.played().loaded.is_some()
+    });
+    let cast = CastToPlays {
+        window,
+        block,
+        fake,
+        pairings,
+        paired,
+    };
+    (cast, cx)
+}
+
+/// A Plays that forgets this one while cast to ends the cast, saying so,
+/// and what pairing with it left goes, so casting to it asks for its PIN.
+#[gpui::test]
+fn a_plays_that_forgets_this_one_ends_the_cast_and_its_pairing_goes(cx: &mut gpui::TestAppContext) {
+    use std::time::Duration;
+
+    use crate::block::osd::Osd;
+    use crate::testing;
+
+    let (cast, mut cx) = cast_to_plays(cx);
+    assert!(cast.fake.receiver().forget(&cast.paired.id));
+    testing::wait_until(&mut cx, |cx| {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        testing::tick(cast.window, cx);
+        cast.block
+            .read_with(cx, |block, _| block.casting().is_none())
+    });
+    let noted = cast.block.read_with(&cx, |block, _| {
+        block.osd().map(|(osd, _)| match osd {
+            Osd::Text(text) => text.to_string(),
+            Osd::Reel(_) => String::new(),
+        })
+    });
+    assert_eq!(noted.as_deref(), Some("Den forgot this Plays"));
+    assert!(cast.pairings.receivers().is_empty());
+}
+
+/// The next file of a block cast to another Plays is cast there from the
+/// same block, which it plays in the same block there: the device is left
+/// as it is between them, not stopped. Stopped, it's stopped there.
+#[gpui::test]
+fn a_block_cast_to_a_plays_casts_its_next_file_there_as_the_same_block(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::time::Duration;
+
+    use peers::Command;
+
+    use crate::testing::{self, fixture};
+
+    let (cast, mut cx) = cast_to_plays(cx);
+    let first = cast.fake.played().loaded.clone().unwrap();
+    assert!(!first.cast.is_empty());
+    cast.block.update(&mut cx, |block, cx| {
+        block.play_instead(fixture("clip-subs.mkv"), cx)
+    });
+    testing::wait_until(&mut cx, |cx| {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        testing::tick(cast.window, cx);
+        let played = cast.fake.played();
+        played
+            .loaded
+            .as_ref()
+            .is_some_and(|next| next.url != first.url)
+    });
+    let played = cast.fake.played();
+    assert_eq!(played.loaded.as_ref().unwrap().cast, first.cast);
+    assert!(
+        !played.commands.contains(&Command::Stop),
+        "{:?}",
+        played.commands
+    );
+    drop(played);
+
+    cast.block
+        .update(&mut cx, |block, cx| block.cast_to(None, cx));
+    testing::wait_until(&mut cx, |cx| {
+        testing::tick(cast.window, cx);
+        cast.fake.played().commands.contains(&Command::Stop)
+    });
+}

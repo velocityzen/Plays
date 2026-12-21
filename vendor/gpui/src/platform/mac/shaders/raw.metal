@@ -138,10 +138,12 @@ kernel void raw_develop(texture2d<float> mosaic [[texture(0)]],
 fragment float4 surface_raw_fragment(
     SurfaceFragmentInput input [[stage_in]],
     texture2d<float> developed [[texture(SurfaceInputIndex_YTexture)]],
+    texture2d<float> gamut [[texture(SurfaceInputIndex_GamutTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
     constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
   constexpr sampler linear_clamp(filter::linear, address::clamp_to_edge);
   float2 position = upscaled_in(developed, input.texture_position, upscaling);
-  return hdr_output(developed.sample(linear_clamp, position).rgb, params, gamma);
+  float3 light = developed.sample(linear_clamp, position).rgb;
+  return hdr_output(light, params, gamma, float2(0.0), gamut);
 }

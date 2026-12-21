@@ -1,6 +1,7 @@
 //! Casting: the protocols that look for TVs and speakers to cast to, the
 //! devices they have found, with what each shows, the AirPlay TVs paired
-//! with, and how subtitles go.
+//! with, and how subtitles go. Other Plays have a pane of their own
+//! (`plays_on_plays_view`).
 
 use std::sync::Arc;
 
@@ -44,7 +45,10 @@ impl Pane for CastingPane {
         _: &mut Window,
         cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
-        let protocols = Casting::protocols(cx);
+        let protocols: Vec<_> = Casting::protocols(cx)
+            .into_iter()
+            .filter(|(protocol, _)| *protocol != Protocol::Plays)
+            .collect();
         let looking = protocols
             .iter()
             .any(|(_, looking)| *looking != Looking::Off);
@@ -196,11 +200,11 @@ struct Found {
     shows: Shows,
 }
 
-/// What the protocols found, by name: the devices to cast to, and while
-/// AirPlay looks, the AirPlay speakers among the `outputs`, which play as
-/// outputs instead (an Apple TV, cast to as well, listed once). So a
-/// device found by two protocols, as a speaker with AirPlay and DLNA, is
-/// listed with each.
+/// What the protocols found, by name: the devices to cast to but other
+/// Plays, and while AirPlay looks, the AirPlay speakers among the
+/// `outputs`, which play as outputs instead (an Apple TV, cast to as
+/// well, listed once). So a device found by two protocols, as a speaker
+/// with AirPlay and DLNA, is listed with each.
 fn found_devices(devices: &[Device], outputs: &[DeviceInfo], airplay_looks: bool) -> Vec<Found> {
     let cast_to = |id: &str| {
         devices
@@ -220,6 +224,7 @@ fn found_devices(devices: &[Device], outputs: &[DeviceInfo], airplay_looks: bool
         });
     let mut found: Vec<Found> = devices
         .iter()
+        .filter(|device| device.kind != Protocol::Plays)
         .map(|device| Found {
             name: device.name.clone(),
             kind: device.kind,

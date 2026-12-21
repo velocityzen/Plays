@@ -19,6 +19,7 @@ mod languages_view;
 mod music_view;
 mod place;
 mod playback_view;
+mod plays_on_plays_view;
 mod screenshots_view;
 mod search;
 mod settings_view;
@@ -82,7 +83,7 @@ trait Pane {
 }
 
 /// The panes, in the sidebar's order.
-const PANES: [&dyn Pane; 12] = [
+const PANES: [&dyn Pane; 13] = [
     &appearance_view::AppearancePane,
     &playback_view::PlaybackPane,
     &subtitles_view::SubtitlesPane,
@@ -90,6 +91,7 @@ const PANES: [&dyn Pane; 12] = [
     &audio_view::AudioPane,
     &music_view::MusicPane,
     &casting_view::CastingPane,
+    &plays_on_plays_view::PlaysOnPlaysPane,
     &screenshots_view::ScreenshotsPane,
     &hotkeys_view::HotkeysPane,
     &default_player_view::DefaultPlayerPane,

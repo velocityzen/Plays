@@ -163,6 +163,12 @@ impl Around {
         }
     }
 
+    /// Its playlist ends, even where it has the file that plays from now
+    /// on, which plays alone.
+    pub fn end_playlist(&mut self) {
+        self.playlist = None;
+    }
+
     /// Change its playlist by `edit`, a list of `playing`, the one it
     /// plays, where it has none, and keep it only while it says more than
     /// that; what `edit` hands back. Counted, as an edit.

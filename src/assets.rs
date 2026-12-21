@@ -38,6 +38,7 @@ icons!(
     "pause",
     "pip",
     "play",
+    "plays-on-plays",
     "plus",
     "pop-out",
     "previous",

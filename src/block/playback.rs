@@ -79,6 +79,9 @@ pub(in crate::block) struct Playback {
     sought: f64,
     /// The file that plays on after this one, opened ahead.
     next: Option<Next>,
+    /// What its casts go by, the same for each file it plays
+    /// (`Request::cast_id`).
+    pub(in crate::block) cast_id: String,
 }
 
 impl Playback {
@@ -92,6 +95,7 @@ impl Playback {
             seeks: 0,
             sought: 0.0,
             next: None,
+            cast_id: peers::cast_id(),
         }
     }
 
@@ -629,6 +633,15 @@ impl Playback {
         self.cast = Some(cast);
         // Ticked while it casts, as the device changes by itself.
         self.player.nudge();
+    }
+
+    /// Let go of the cast, its device left as it is for the next file,
+    /// which the block casts there once that's known (`Link::pass_on`).
+    pub fn pass_on_cast(&mut self) {
+        if let Some(cast) = &self.cast {
+            cast.link.pass_on();
+        }
+        self.let_go_of_cast();
     }
 
     /// Let go of the device it casts to, if any, without playing here from

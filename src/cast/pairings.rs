@@ -28,7 +28,7 @@ const FILE: &str = "airplay.json";
 const SENDER: &str = "Plays";
 
 /// The keychain's service credentials are kept as.
-const SERVICE: &str = "Plays AirPlay";
+pub const SERVICE: &str = "Plays AirPlay";
 
 /// Where credentials are kept, apart from the file: the system's keychain
 /// (`keychain`), or in tests one of their own.
@@ -55,11 +55,11 @@ impl Keys for Keychain {
     }
 }
 
-/// The system's keychain, Plays' credentials kept there as `Plays
-/// AirPlay`. None in tests and smoke runs, which never touch the user's;
-/// nor in a debug build on macOS, whose keychain asks whether each new
-/// build may read what an earlier one kept.
-pub fn system_keys() -> Option<Arc<dyn Keys>> {
+/// The system's keychain, what's kept there kept as `service`. None in
+/// tests and smoke runs, which never touch the user's; nor in a debug
+/// build on macOS, whose keychain asks whether each new build may read
+/// what an earlier one kept.
+pub fn system_keys(service: &str) -> Option<Arc<dyn Keys>> {
     if cfg!(any(
         test,
         feature = "smoke",
@@ -67,7 +67,7 @@ pub fn system_keys() -> Option<Arc<dyn Keys>> {
     )) {
         return None;
     }
-    Some(Arc::new(Keychain::new(SERVICE)))
+    Some(Arc::new(Keychain::new(service)))
 }
 
 /// A receiver paired with.
@@ -382,4 +382,4 @@ impl Pairings {
 
 #[cfg(test)]
 #[path = "tests/pairings.rs"]
-mod tests;
+pub(crate) mod tests;

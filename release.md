@@ -12,6 +12,8 @@
 - ⌘1 to ⌘9 go to the blocks of the window in front, as they are read
 - The groups of the console window fold to their headings, and stay folded
 - Install with Homebrew on Apple silicon: `brew install --cask velocityzen/tap/plays`
+- Casting to another Plays, which plays the file as it is and says what its GPU decodes, its HDR, screen and speakers
+- Other Plays cast here once turned on in Settings → Plays on Plays, each cast in a window of its own, after a PIN the first time
 
 ## 🔧 Improvements
 
@@ -78,6 +80,10 @@
   - `block.focus.number`
   - `block.playlist.add_urls`, `.reveal` and `.copy`
   - `cast.trust`
+  - `cast.receiving.toggle`, `.on` and `.off`
+- New events: `cast.receiving.on` and `.off`
+- New settings: `casting.receive`, `casting.receive_name` and `casting.look_with.Plays`
+- `cast.ls` lists other Plays, with what each can do
 - `block.playlist.move` takes `from` as a list of places, and `block.playlist.remove` takes `numbers`, a list, in place of `number`
 - `cast.pair` also asks for the password of an AirPlay receiver
 - `block.ls` and `block.inspect` report `read`, a block's place as the blocks are read

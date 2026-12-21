@@ -1519,13 +1519,20 @@ extern "C" fn did_finish_launching(this: &mut Object, _: Sel, _: id) {
             name: name
             object: nil
         ];
-        // Plays: a display connected, disconnected, moved or resized.
-        let name = ns_string("NSApplicationDidChangeScreenParametersNotification");
-        let _: () = msg_send![notification_center, addObserver: this as id
-            selector: sel!(onDisplaysChange:)
-            name: name
-            object: nil
-        ];
+        // Plays: a display connected, disconnected, moved or resized, or
+        // its HDR turned on or off; and its color profile changed, as an
+        // XDR display's preset is picked, which may change its HDR alone.
+        for name in [
+            "NSApplicationDidChangeScreenParametersNotification",
+            "NSScreenColorSpaceDidChangeNotification",
+        ] {
+            let name = ns_string(name);
+            let _: () = msg_send![notification_center, addObserver: this as id
+                selector: sel!(onDisplaysChange:)
+                name: name
+                object: nil
+            ];
+        }
         // Plays: the menu bar opened or closed. Its notifications come from
         // the main menu; a pop-up's from the pop-up's own.
         let name = ns_string("NSMenuDidBeginTrackingNotification");

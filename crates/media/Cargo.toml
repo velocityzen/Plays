@@ -12,7 +12,7 @@ publish = false
 # Picture's frames.
 [features]
 testing = [
-    "dep:skipped",
+    "dep:test-skipped",
     "dep:stream-server",
     "stream-server/testing",
     "enhancement/testing",
@@ -60,7 +60,7 @@ png = "0.18"
 rayon = { workspace = true }
 serde = { workspace = true }
 # Tests that can't run here said, with `testing`.
-skipped = { workspace = true, optional = true }
+test-skipped = { workspace = true, optional = true }
 # Media made for tests with the `ffmpeg` tool, with `testing`.
 stream-server = { path = "../stream-server", optional = true }
 # Subtitles' cues, ASS scripts, layout and drawing.
@@ -113,7 +113,7 @@ network = { workspace = true, features = ["testing"] }
 parking_lot_core = "0.9"
 serde_json = { workspace = true }
 # Tests that can't run here said, listed and, where required, failed.
-skipped = { workspace = true }
+test-skipped = { workspace = true }
 stream-server = { path = "../stream-server", features = ["testing"] }
 # PGS tracks made from bytes.
 subtitles = { workspace = true, features = ["gpui", "testing"] }

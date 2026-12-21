@@ -345,13 +345,17 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
         "block.focus.number" => Plan::twice(plan.with(json!({"number": 2}))),
         "block.move_to_window" => Plan::twice(plan.with(json!({"window": plan.world.back}))),
         // The block keys go to below the second, then the back window's
-        // beside it, from the back window.
+        // beside it, by its label, from the back window brought in front,
+        // which closes.
         "block.place" => {
             let below = json!({"beside": "2", "side": "below"});
-            let beside = json!({"beside": "2", "side": "left"});
+            let beside = json!({"beside": "Second", "side": "left"});
+            let label = json!({"label": "Second"});
+            let named = command("block.rename").with_args(label).on_block("2");
+            let back = command("window.focus").in_window(plan.world.back.clone());
             vec![
                 way(Vec::new(), vec![plan.with(below.clone()), plan.with(below)]),
-                way(Vec::new(), vec![plan.back().with_args(beside)]),
+                way(vec![named, back], vec![plan.back().with_args(beside)]),
             ]
         }
         // The block keys go to with the second, then the back window's

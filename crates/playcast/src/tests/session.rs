@@ -179,3 +179,92 @@ fn a_change_nudges_the_window() {
     shown.change(|session| session.rate = 1.0);
     assert_eq!(shown.get().rate, 1.0, "changed once the window is gone too");
 }
+
+/// What a Plays asked of how it plays is said as the window shows it:
+/// what the media has as such, and each change.
+#[test]
+fn what_a_plays_asked_is_said_as_it_is() {
+    let load = Load::new("http://192.0.2.1/film.mkv");
+    let as_cast = Taken::of(&load);
+    assert_eq!(
+        as_cast.said(),
+        [
+            ("Volume", "100%".into()),
+            ("Tracks", "video default, audio default".into()),
+            ("Subtitles", "None".into()),
+            ("Changes", "None".into()),
+        ]
+    );
+    let changed = Taken {
+        volume: 0.25,
+        muted: true,
+        video: Pick::Stream(0),
+        audio: Pick::Off,
+        subtitles: Some(Subtitles::Captions {
+            video: 0,
+            cea708: true,
+        }),
+        changes: Changes {
+            audio_delay: -0.5,
+            subtitle_delay: 1.5,
+            subtitle_speed: 1.25,
+            turns: 3,
+            mirrored: true,
+            aspect: Some(2.0),
+            crop: Some(2.39),
+            own_curves: false,
+            tone_curve: "bt2390".into(),
+            deinterlace: true,
+            deblock: "strong".into(),
+        },
+    };
+    assert_eq!(
+        changed.said(),
+        [
+            ("Volume", "25%, muted".into()),
+            ("Tracks", "video stream 0, audio off".into()),
+            ("Subtitles", "CEA-708 of video 0".into()),
+            (
+                "Changes",
+                "sound -0.5 s, subtitles +1.5 s, subtitles ×1.25, mirrored, turned 270°, \
+                 aspect 2, cropped to 2.39, not by its own curves, tone curve bt2390, \
+                 deinterlaced, deblocked strong"
+                    .into()
+            ),
+        ]
+    );
+}
+
+/// Subtitles are said by where they come from, and whether only their
+/// forced events show.
+#[test]
+fn subtitles_asked_are_said_by_where_they_come_from() {
+    let said = |subtitles| {
+        let taken = Taken {
+            subtitles: Some(subtitles),
+            ..Taken::of(&Load::new("http://192.0.2.1/film.mkv"))
+        };
+        taken.said()[2].1.clone()
+    };
+    let stream = Subtitles::Stream {
+        index: 2,
+        forced: true,
+    };
+    assert_eq!(said(stream), "stream 2, forced only");
+    let captions = Subtitles::Captions {
+        video: 1,
+        cea708: false,
+    };
+    assert_eq!(said(captions), "CEA-608 of video 1");
+    let file = |stream, class: Option<&str>| Subtitles::File {
+        url: "http://192.0.2.1/film.smi".into(),
+        stream,
+        forced: false,
+        class: class.map(Into::into),
+    };
+    assert_eq!(said(file(0, None)), "http://192.0.2.1/film.smi");
+    assert_eq!(
+        said(file(1, Some("ENCC"))),
+        "http://192.0.2.1/film.smi, stream 1, class ENCC"
+    );
+}

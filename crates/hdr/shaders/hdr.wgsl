@@ -218,24 +218,101 @@ fn shot_six_vectored(rgb: vec3<f32>, shot: array<vec4<f32>, 8>) -> vec3<f32> {
     return min(LMS_TO_BT709 * nits / white, vec3<f32>(param32(shot, 13)));
 }
 
-// Light relative to SDR white by Dolby Vision's curve for the shot and its
-// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
-// through the curve, then the trims between the screen's black and peak,
-// the others scaled with it; then the colors' saturation, then the
-// six-vector trims. Relative to the screen's SDR white, which Dolby grades
-// at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
-fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 8>) -> vec3<f32> {
-    let brightest = max(rgb.r, max(rgb.g, rgb.b));
-    if (brightest <= 0.0) {
-        return rgb;
-    }
-    let x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+// A PQ signal of a pixel's brightest channel through a shot's curve, then
+// its trims between the screen's black and peak, as the hdr crate's
+// ShotFit::signal: a PQ signal of the screen's.
+fn shot_fitted_signal(x: f32, shot: array<vec4<f32>, 8>) -> f32 {
     let black = param32(shot, 6);
     let peak = param32(shot, 7);
     let range = peak - black;
     let y = clamp(shot_curve_at(x, shot), black, peak);
     let trimmed = pow(saturate(param32(shot, 8) * (y - black) / range + param32(shot, 9)), param32(shot, 10));
-    let nits = pq_to_nits(vec3<f32>(black + trimmed * range)).x;
+    return black + trimmed * range;
+}
+
+// --- Tone detail --- //
+
+// What a shot's fitting flattens, added back as far as its tone detail
+// factor says (US 9,961,237, equations 11 to 14; SMPTE ST 2094-10's Annex
+// B.3), as the hdr crate's Detail: how far each pixel's brightest channel
+// is fitted down, in PQ, blurred over the picture at its video's size; a
+// pixel then gets its own, less the blur, as far as the edge mask keeps
+// it. A renderer blurs the differences (`shot_detail_difference`) by
+// `shot_detail_blurred`, across then down, and hands `shot_tone_map` what
+// `shot_detail` gives for each pixel.
+
+// How far a shot's curve and trims take the brightest channel of `rgb`,
+// BT.709 light relative to SDR white, down, in PQ. `shot` is as
+// ShotFit::params.
+fn shot_detail_difference(rgb: vec3<f32>, shot: array<vec4<f32>, 8>) -> f32 {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return 0.0;
+    }
+    let x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+    return x - shot_fitted_signal(x, shot);
+}
+
+// A pixel's blurred difference, `blurred`, and the share of tone detail it
+// keeps by the edge mask, from the blur at the pixels to its left, right,
+// top and bottom (`around`): none where the blur's slopes, central
+// differences, weighed by DETAIL_EDGES, reach 1.
+fn shot_detail(blurred: f32, around: vec4<f32>) -> vec2<f32> {
+    let slopes = (abs(around.y - around.x) + abs(around.w - around.z)) / 2.0;
+    return vec2<f32>(blurred, 1.0 - saturate(slopes * DETAIL_EDGES));
+}
+
+// `shot_detail` for `position`, a point of the video as parts of its size,
+// from `blurred`, its differences blurred at the video's size, read by
+// `linear`, a linear sampler that clamps to its edges.
+fn shot_detail_at(blurred: texture_2d<f32>, linear: sampler, position: vec2<f32>) -> vec2<f32> {
+    let texel = 1.0 / vec2<f32>(textureDimensions(blurred));
+    let around = vec4<f32>(
+        textureSampleLevel(blurred, linear, position - vec2<f32>(texel.x, 0.0), 0.0).r,
+        textureSampleLevel(blurred, linear, position + vec2<f32>(texel.x, 0.0), 0.0).r,
+        textureSampleLevel(blurred, linear, position - vec2<f32>(0.0, texel.y), 0.0).r,
+        textureSampleLevel(blurred, linear, position + vec2<f32>(0.0, texel.y), 0.0).r,
+    );
+    return shot_detail(textureSampleLevel(blurred, linear, position, 0.0).r, around);
+}
+
+// Tone detail's blur at the texel `at` of `differences`, a pass a way:
+// across its row by DETAIL_ACROSS, or down its column by DETAIL_DOWN where
+// `down`, its edges held.
+fn shot_detail_blurred(differences: texture_2d<f32>, at: vec2<i32>, down: bool) -> f32 {
+    let size = vec2<i32>(textureDimensions(differences));
+    let step = select(vec2<i32>(1, 0), vec2<i32>(0, 1), down);
+    let taps = select(5, 2, down);
+    var sum = textureLoad(differences, at, 0).r * select(DETAIL_ACROSS[0], DETAIL_DOWN[0], down);
+    for (var k = 1; k <= taps; k++) {
+        let weight = select(DETAIL_ACROSS[k], DETAIL_DOWN[min(k, 2)], down);
+        let before = clamp(at - step * k, vec2<i32>(0), size - 1);
+        let after = clamp(at + step * k, vec2<i32>(0), size - 1);
+        sum += weight * (textureLoad(differences, before, 0).r + textureLoad(differences, after, 0).r);
+    }
+    return sum;
+}
+
+// Light relative to SDR white by Dolby Vision's curve for the shot and its
+// trims, as the hdr crate's ShotFit: the brightest channel's PQ signal
+// through the curve, then the trims between the screen's black and peak,
+// then tone detail, by `detail` as `shot_detail` gives it (none for 0),
+// the others scaled with it; then the colors' saturation, then the
+// six-vector trims. Relative to the screen's SDR white, which Dolby grades
+// at 100 nits, so up to the headroom. `shot` is as ShotFit::params.
+fn shot_tone_map(rgb: vec3<f32>, shot: array<vec4<f32>, 8>, detail: vec2<f32>) -> vec3<f32> {
+    let brightest = max(rgb.r, max(rgb.g, rgb.b));
+    if (brightest <= 0.0) {
+        return rgb;
+    }
+    let x = nits_to_pq(brightest * REFERENCE_WHITE_NITS);
+    let fitted_signal = shot_fitted_signal(x, shot);
+    let kept = param32(shot, 19) * detail.y;
+    var signal = fitted_signal;
+    if (kept > 0.0) {
+        signal = clamp(fitted_signal + kept * (x - fitted_signal - detail.x), param32(shot, 6), param32(shot, 7));
+    }
+    let nits = pq_to_nits(vec3<f32>(signal)).x;
     let fitted = rgb * (nits / param32(shot, 14) / brightest);
     return shot_six_vectored(shot_saturated(fitted, shot), shot);
 }
@@ -271,10 +348,11 @@ fn bt2390_tone_map(rgb: vec3<f32>, curve: array<vec4<f32>, 8>) -> vec3<f32> {
 }
 
 // Light relative to SDR white fitted under `headroom`: by Dolby Vision's
-// curve for the shot where `shot` is one (its first float over 0), else by
-// HDR10+'s for the scene where `scene` is one, else by Plays' curve `tone`
-// (the hdr crate's ToneCurve::params), Reinhard's to the video's `peak`
-// relative to SDR white, 0 where it isn't known.
+// curve for the shot where `shot` is one (its first float over 0), with
+// tone detail by `detail` (`shot_detail`'s, 0 for none), else by HDR10+'s
+// for the scene where `scene` is one, else by Plays' curve `tone` (the hdr
+// crate's ToneCurve::params), Reinhard's to the video's `peak` relative to
+// SDR white, 0 where it isn't known.
 fn tone_mapped(
     rgb: vec3<f32>,
     headroom: f32,
@@ -282,18 +360,74 @@ fn tone_mapped(
     scene: array<vec4<f32>, 5>,
     shot: array<vec4<f32>, 8>,
     tone: array<vec4<f32>, 8>,
+    detail: vec2<f32>,
 ) -> vec3<f32> {
     if (shot[0].x > 0.0) {
-        return shot_tone_map(rgb, shot);
+        return shot_tone_map(rgb, shot, detail);
     }
     if (scene[0].x > 0.0) {
         return scene_tone_map(rgb, headroom, scene);
     }
     if (tone[0].x == 3.0) {
-        return shot_tone_map(rgb, tone);
+        return shot_tone_map(rgb, tone, vec2<f32>(0.0));
     }
     if (tone[0].x == 2.0) {
         return bt2390_tone_map(rgb, tone);
     }
     return tone_map(rgb, tone[0].y, headroom, peak);
+}
+
+// --- Squeezed into a screen's gamut --- //
+
+// A gamut squeeze's table (the hdr crate's GamutSqueeze::table, a texture
+// GAMUT_HUES across and GAMUT_INTENSITIES down) at `intensity`, a PQ
+// signal, and `hue`, in radians: the screen's edge, as chroma in ICtCp, and
+// how hard it squeezes, read across the two nearest intensities and hues,
+// round past the last hue to the first, as GamutSqueeze::at.
+fn gamut_at(table: texture_2d<f32>, intensity: f32, hue: f32) -> vec2<f32> {
+    let last = GAMUT_INTENSITIES - 1.0;
+    let down = clamp(intensity * last, 0.0, last);
+    let row = min(floor(down), last - 1.0);
+    let below = down - row;
+    let across = in_one_turn(hue) / 6.2831855 * GAMUT_HUES;
+    let column = min(floor(across), GAMUT_HUES - 1.0);
+    let past = across - column;
+    let next = select(0.0, column + 1.0, column + 1.0 < GAMUT_HUES);
+    let first = mix(
+        textureLoad(table, vec2<i32>(i32(column), i32(row)), 0).rg,
+        textureLoad(table, vec2<i32>(i32(next), i32(row)), 0).rg,
+        past,
+    );
+    let second = mix(
+        textureLoad(table, vec2<i32>(i32(column), i32(row) + 1), 0).rg,
+        textureLoad(table, vec2<i32>(i32(next), i32(row) + 1), 0).rg,
+        past,
+    );
+    return mix(first, second, below);
+}
+
+// `rgb`, BT.709 light relative to a screen's SDR white of `white` nits,
+// squeezed from the gamut of the display the video was mastered on into the
+// screen's by `table`, as `gamut_at` reads it, as the hdr crate's
+// GamutSqueeze::squeezed: in ICtCp, chroma past SQUEEZE_FROM of the way to
+// the screen's edge taken toward gray by Reinhard's curve, at its intensity
+// and hue. As it is where `white` is 0.
+fn gamut_squeezed(rgb: vec3<f32>, white: f32, table: texture_2d<f32>) -> vec3<f32> {
+    if (white <= 0.0) {
+        return rgb;
+    }
+    let lms = BT709_TO_LMS * (rgb * white);
+    let ictcp = LMS_TO_ICTCP * vec3<f32>(nits_to_pq(lms.x), nits_to_pq(lms.y), nits_to_pq(lms.z));
+    let at = gamut_at(table, ictcp.x, atan2(ictcp.z, ictcp.y));
+    if (at.y <= 0.0 || at.x <= 0.0) {
+        return rgb;
+    }
+    let toward = length(ictcp.yz) / at.x;
+    if (toward <= SQUEEZE_FROM) {
+        return rgb;
+    }
+    let past = toward - SQUEEZE_FROM;
+    let scale = (SQUEEZE_FROM + past / (1.0 + past * at.y)) / toward;
+    let nits = pq_to_nits(saturate(ICTCP_TO_LMS * vec3<f32>(ictcp.x, ictcp.yz * scale)));
+    return LMS_TO_BT709 * nits / white;
 }

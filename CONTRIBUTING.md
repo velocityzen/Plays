@@ -66,18 +66,24 @@ it first to run your build. Tests and smoke runs take no socket, unless
 
 ### Casting to PlayCast
 
-`cargo run -p playcast` opens PlayCast (`crates/playcast`), a device to cast
-to: an Apple TV or a TV with AirPlay, picked in its window. Plays finds it
-as the real one, on this computer too. It fetches what Plays sends at the
-speed its slider sets, and its Cut button stops the network. It picks the
-version of HLS to fetch as dash.js does, with the `abr` crate, and reads
-its playlists with the `hls` crate, as Plays does. Its Answers
-slider makes each answer to Plays wait a random time, up to 2 s. Its graphs
-show the throughput, what is loaded ahead and the version fetched over the
-last 2 minutes. It shows the video, with its subtitles, and plays the sound
-on this computer's speakers. It keeps who it is in `playcast` in the config
-folder. Plays' build leaves it out. On macOS, allow it to accept incoming
-connections when the firewall asks: till then, Plays can't reach it.
+`cargo run -p playcast` opens PlayCast (`crates/playcast`), a device to
+cast to: an Apple TV or a TV with AirPlay, or another Plays, picked in its
+window. Plays finds it as the real one, on this computer too. As a Plays,
+it pairs by the PIN it shows, and its Plays group sets the codecs, HDR,
+screen and sound it says it plays. It plays only HTTP and HTTPS URLs, and
+shows what a sender asks of volume, tracks, subtitles and changes without
+doing it. It fetches what Plays sends at the speed its slider sets, and its
+Cut button stops the network. It picks the version of HLS to fetch as
+dash.js does, with the `abr` crate, and reads its playlists with the `hls`
+crate, as Plays does. Its Answers slider makes each answer to Plays wait a
+random time, up to 2 s. Its graphs show the throughput, what is loaded
+ahead and the version fetched over the last 2 minutes. It shows the video,
+with its subtitles, and plays the sound on this computer's speakers. It
+keeps who it is in `playcast` in the config folder. Plays' build leaves it
+out. `script/bundle-macos --playcast` makes it an app with its icon,
+`target/release/PlayCast.app`, and `script/install-linux --playcast`
+installs it on Linux. On macOS, allow it to accept incoming connections
+when the firewall asks: till then, Plays can't reach it.
 
 ### Bundling, installing, releasing
 
@@ -246,7 +252,7 @@ cargo test -p stream-server bench_reencoding -- --ignored --nocapture        # r
 
 divan's, in `crates/*/benches/`, and the gpui fork's own, in
 `vendor/gpui/benches/`. `script/screen-bench` plays the clips in
-`ignore/bench/` (`crates/screen-bench/BENCHMARKS.md` says which), and
+`ignore/bench/` (`crates/test-screen-bench/BENCHMARKS.md` says which), and
 needs Accessibility and Screen Recording for the app it runs from. Each one's `BENCHMARKS.md` keeps the numbers: run them before and after a change that moves them, and write the
 new ones down.
 The ignored tests are in a `bench/` folder beside the code they need,
@@ -275,6 +281,9 @@ which `crates/test-timers` does not read.
   is `assets/AppIcon.icon` drawn by hand: change them together. Each icon
   color's gradient (`IconColor::gradient`) is its fill in
   `resources/macos/icon-colors.tsv` as macOS draws it.
+- PlayCast's Linux icon, in `crates/playcast/resources/linux/icons`, is
+  `crates/playcast/assets/AppIcon.icon` drawn by hand in the same way, in
+  Blue.
 - Example Lua scripts in `lua/` start with a comment naming them and saying
   what they do.
 - Debug builds have a Developer menu: look over its Component Gallery after

@@ -50,14 +50,23 @@ fn version(tc: &TestCase) -> CmVersion {
     }
 }
 
-/// Any trim, for a display whose peak is `least` or brighter.
+/// Any trim, for a display whose peak is `least` or brighter, of any
+/// black, its primaries any of those known or unsaid.
 fn trim(tc: &TestCase, least: u16) -> Trim {
     Trim {
         target: tc.draw(gs::integers::<u16>().min_value(least).max_value(4095)),
         codes: std::array::from_fn(|_| code(tc)),
         mid_contrast: code(tc),
         vectors: std::array::from_fn(|_| std::array::from_fn(|_| tc.draw(gs::integers::<u8>()))),
+        tone_detail: code(tc),
+        black: code(tc),
+        primaries: primaries(tc),
     }
+}
+
+/// Any of the primaries known, or none.
+fn primaries(tc: &TestCase) -> Option<Primaries> {
+    Primaries::of_index(tc.draw(gs::integers::<u8>().max_value(3)))
 }
 
 /// A screen's peak, in nits: from none, as dim as one may say, to PQ's
@@ -84,7 +93,7 @@ fn pq_nits(signal: f64) -> f64 {
 
 #[hegel::test]
 fn a_fitted_curve_keeps_light_in_order(tc: TestCase) {
-    let fitted = curve(&tc).fitted(display(&tc));
+    let fitted = curve(&tc).fitted(display(&tc), Primaries::Bt709);
     let mut xs = [unit(&tc), unit(&tc)];
     xs.sort_by(f32::total_cmp);
     let [darker, brighter] = xs.map(|x| fitted.signal(x));
@@ -93,7 +102,7 @@ fn a_fitted_curve_keeps_light_in_order(tc: TestCase) {
 
 #[hegel::test]
 fn a_fitted_curve_stays_between_the_screens_black_and_peak(tc: TestCase) {
-    let fitted = curve(&tc).fitted(display(&tc));
+    let fitted = curve(&tc).fitted(display(&tc), Primaries::Bt709);
     let [black, peak] = fitted.target;
     let y = fitted.signal(unit(&tc));
     assert!(
@@ -145,13 +154,22 @@ fn cm_v4s_anchors_and_slopes_climb_within_the_screen(tc: TestCase) {
         "{fitted:?}"
     );
     // Each slope within three times the rise over the run beside it,
-    // which keeps Hermite's cubic climbing.
+    // which keeps Hermite's cubic climbing: worked out in f64, so within
+    // what rounding the anchors to f32 moves that bound, a rise of two
+    // f32 steps at either end over the run.
     let [s1, s2, s3] = slopes;
+    let step = |a: f32| a.abs().next_up() - a.abs();
+    let rounding = |a: f32, b: f32, run: f32| 3.0 * 2.0 * (step(a) + step(b)) / run;
     let below = 3.0 * (y2 - y1) / (x2 - x1);
     let above = 3.0 * (y3 - y2) / (x3 - x2);
-    let within = |s: f32, most: f32| (0.0..=most * (1.0 + 1e-5) + 1e-6).contains(&s);
+    let below_slack = rounding(y1, y2, x2 - x1) + below * rounding(x1, x2, x2 - x1) / 3.0;
+    let above_slack = rounding(y2, y3, x3 - x2) + above * rounding(x2, x3, x3 - x2) / 3.0;
+    let within =
+        |s: f32, most: f32, slack: f32| (0.0..=most * (1.0 + 1e-5) + 1e-6 + slack).contains(&s);
     assert!(
-        within(s1, below) && within(s2, below.min(above)) && within(s3, above),
+        within(s1, below, below_slack)
+            && within(s2, below.min(above), below_slack.max(above_slack))
+            && within(s3, above, above_slack),
         "{fitted:?}"
     );
 }
@@ -184,9 +202,10 @@ fn on_a_trims_own_display_the_trims_are_its_own(tc: TestCase) {
         .find(|&code| crate::pq_to_nits(f32::from(code) / 4095.0) >= 1.0)
         .unwrap();
     let curve = curve_after(&tc, &[trim(&tc, lit)]);
-    let lit: Vec<&Trim> = curve
-        .trims()
-        .iter()
+    // Of trims for displays of one peak, the screen's primaries pick one.
+    let lit: Vec<Trim> = curve
+        .trims_for(Primaries::Bt709)
+        .into_iter()
         .filter(|trim| trim.target >= lit)
         .collect();
     let index = tc.draw(
@@ -199,7 +218,7 @@ fn on_a_trims_own_display_the_trims_are_its_own(tc: TestCase) {
     // f64: only their rounding to f32 moves the signal, by about 1e-8,
     // which leaves the trims their own well within 1e-4.
     let nits = pq_nits(f64::from(values[0])) as f32;
-    let fitted = curve.fitted(nits);
+    let fitted = curve.fitted(nits, Primaries::Bt709);
     for (got, want) in fitted.trims.iter().zip(&values[1..]) {
         assert!(
             (got - want).abs() <= 1e-4,

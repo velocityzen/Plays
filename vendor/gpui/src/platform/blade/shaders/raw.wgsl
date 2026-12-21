@@ -141,7 +141,7 @@ fn fs_yuv_raw(input: YuvVarying) -> @location(0) vec4<f32> {
     let position = upscaled_position(input.texture_position,
         vec2<f32>(textureDimensions(t_yuv_cb, 0)), moved, yuv_params.upscaling);
     let light = textureSampleLevel(t_yuv_cb, s_yuv, position, 0.0).rgb;
-    let encoded = yuv_hdr_encoded(light);
+    let encoded = yuv_hdr_encoded(light, vec2<f32>(0.0));
     return blend_color(vec4<f32>(yuv_apply_gamma(encoded, yuv_params.gamma), 1.0),
         window_shown(input.position.xy));
 }

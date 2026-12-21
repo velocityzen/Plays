@@ -22,15 +22,15 @@ use network::lock;
 use network::sync::Stop;
 use plist::{Dictionary, Value};
 
-use crate::channel::{Keys, Sealed};
+use crate::channel::{self, Sealed};
 use crate::connection::{Connection, REPLY_TIMEOUT, Request};
+use crate::credentials::Credentials;
 use crate::device::{Device, Pairing};
 use crate::error::{Error, Result};
-use crate::hex::uuid;
 use crate::message::{Message, Reader};
-use crate::pairing::Credentials;
 use crate::property_list;
 use crate::rtp;
+use pairing::hex::uuid;
 
 /// How long after one feedback the next goes.
 pub(crate) const FEEDBACK: Duration = Duration::from_secs(2);
@@ -311,7 +311,7 @@ impl Control {
                 Err(err) => return Err(err.into()),
             }
         };
-        let keys = self.secret.as_deref().map(Keys::events);
+        let keys = self.secret.as_deref().map(channel::events);
         self.event_stream = Some(stream.try_clone()?);
         let (stop, gone) = (Arc::clone(&self.stop), Arc::clone(&self.gone));
         let events = self.events.clone();

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- PlayCast's app icon on Linux: crates/playcast/assets/AppIcon.icon as
+       macOS draws it, without the glass. -->
+  <defs>
+    <linearGradient id="fill" x1="0" y1="25" x2="0" y2="231" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#00a6ff"/>
+      <stop offset="0.67" stop-color="#007cff"/>
+    </linearGradient>
+  </defs>
+  <rect x="25.5" y="25.5" width="205" height="205" rx="46" fill="url(#fill)"/>
+  <path d="M69.25 100.95A104.98 104.98 0 0 1 186.28 100.63M67.9 116.35A93.48 93.48 0 0 1 168.63 103.76M84.62 118.39A81.98 81.98 0 0 1 160.97 112.89M187.69 116.83L135.51 179.02M186.28 100.63L135.51 161.13M168.63 103.76L128 152.19M120.49 179.02L67.9 116.35M135.51 179.02L84.62 118.39M135.51 161.13L95.03 112.89M67.9 116.35L69.25 100.95M186.28 100.63L187.69 116.83M135.51 179.02L120.49 179.02" fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

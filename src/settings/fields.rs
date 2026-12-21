@@ -215,6 +215,28 @@ pub enum Kind {
     Keys,
     /// Languages, first first, each by its name or code: kept by its code.
     Languages,
+    /// A name to be shown by, of `MOST_IN_A_NAME` bytes at most, with no
+    /// control characters; empty for what's shown otherwise.
+    Name,
+}
+
+/// The most bytes in a name (`Kind::Name`): as many as a label in a
+/// network name takes.
+pub const MOST_IN_A_NAME: usize = 63;
+
+/// `text` as a name: without what other Plays don't show of one
+/// (`network::shown_name`), control characters, those that turn text
+/// around and space around it, and cut to `MOST_IN_A_NAME` bytes at a
+/// character's end.
+pub fn fitted_name(text: &str) -> String {
+    let mut name = String::new();
+    for c in network::shown_name(text).chars() {
+        if name.len() + c.len_utf8() > MOST_IN_A_NAME {
+            break;
+        }
+        name.push(c);
+    }
+    name.trim_end().to_owned()
 }
 
 impl Kind {
@@ -230,6 +252,7 @@ impl Kind {
             Self::Screens => "screens",
             Self::Keys => "keys",
             Self::Languages => "languages",
+            Self::Name => "name",
         }
     }
 }
@@ -302,6 +325,12 @@ settings! {
         "Play several files",
         "Playback",
         Kind::Choice(|| choices(&super::SEVERAL_FILES)),
+    ),
+    OPEN_IN_NEW_WINDOW = (
+        "open_in_new_window",
+        "Open in a new window",
+        "Playback",
+        Kind::Toggle,
     ),
     PLAY_NEXT_EPISODE = ("play_next_episode", "Play the next episode", "Playback", Kind::Toggle),
     NEXT_EPISODE_COUNTDOWN = (
@@ -584,6 +613,18 @@ settings! {
         "Casting",
         Kind::Toggle,
     ),
+    CASTING_RECEIVE = (
+        "casting.receive",
+        "Let other Plays cast here",
+        "Plays on Plays",
+        Kind::Toggle,
+    ),
+    CASTING_RECEIVE_NAME = (
+        "casting.receive_name",
+        "Name",
+        "Plays on Plays",
+        Kind::Name,
+    ),
     COMMAND_LINE_CONTROL = (
         "command_line_control",
         "Allow control from the command line",
@@ -611,7 +652,10 @@ pub fn looking_with(protocol: Protocol) -> Field {
     Field {
         key: look_with(protocol).into(),
         title: protocol.name().into(),
-        pane: "Casting",
+        pane: match protocol {
+            Protocol::Plays => "Plays on Plays",
+            _ => "Casting",
+        },
         kind: Kind::Toggle,
     }
 }
@@ -734,6 +778,19 @@ pub fn with(
             Some(codes) => value = Value::from(codes),
             None => {
                 return takes("a list of languages by name or code, like [\"English\", \"fr\"]");
+            }
+        },
+        Kind::Name => match value.as_str() {
+            Some(name)
+                if name.len() <= MOST_IN_A_NAME && network::shown_name(name) == name.trim() =>
+            {
+                value = Value::from(name.trim());
+            }
+            _ => {
+                return takes(&format!(
+                    "a name of {MOST_IN_A_NAME} bytes at most, with no control characters or \
+                     ones that turn text around, or \"\""
+                ));
             }
         },
         Kind::Toggle | Kind::Output | Kind::Screens | Kind::Keys => {}

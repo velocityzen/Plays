@@ -75,9 +75,10 @@ GPU-accelerated UI framework of Zed.
 - HDR10, HDR10+, HLG and Dolby Vision: brighter than SDR white on macOS,
   and tone mapped on other systems
 - Auto tone mapping: HDR10+ and Dolby Vision use their own curves for each
-  scene, and Dolby Vision uses its trims too. Other HDR video uses BT.2390. Or
-  pick one of the curves of Plays for each block, with B and Shift+B:
-  BT.2390, Dolby static or Reinhard
+  scene, and Dolby Vision uses its trims too. Dolby Vision's colors are
+  squeezed into the screen's gamut from its mastering display's. Other HDR
+  video uses BT.2390. Or pick one of the curves of Plays for each block,
+  with B and Shift+B: BT.2390, Dolby static or Reinhard
 - Rotate, flip, aspect ratio and crop
 - Gamma for SDR and for HDR
 - Fit or fill
@@ -116,6 +117,13 @@ GPU-accelerated UI framework of Zed.
 ### Casting
 
 - Chromecast, Google TV, Nest, DLNA, Apple TV and TVs with AirPlay
+- Another Plays on the network, sent each file as it is. Plays shows what
+  the other Plays decodes on its GPU, ProRes by each kind, the HDR it
+  shows, its screen and its speakers, and says what it plays in software
+- Other Plays cast to this one once you turn it on in Settings → Plays on
+  Plays. What each Plays casts plays in a window of its own, named after
+  it, a block for each of its blocks. The first cast from each Plays asks
+  for the PIN that this one shows
 - Plays sends files as they are, repackaged or re-encoded, as the device
   needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for
@@ -274,8 +282,6 @@ supports, see [docs/airplay.md](docs/airplay.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR
   screen there yet.
-- The tone mapping of Dolby Vision leaves out its tone detail, and the clip
-  trim of level 8.
 - On Linux, Plays copies frames decoded on the GPU back from the GPU to draw
   them. If you play many large videos, lower Settings → Video → Resolution
   limit.
@@ -289,6 +295,8 @@ supports, see [docs/airplay.md](docs/airplay.md).
 - Plays cannot play through several AirPlay speakers as a group.
 - Plays knows a Chromecast by the certificate that it shows the first time.
   It does not check that certificate against Google's.
+- Another Plays gets a stream's URL as it is, with any user name and
+  password in it, over the connection that pairing encrypts.
 
 ### Casting hardware checklist
 
@@ -309,6 +317,7 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | Nest speaker or display                                         | ⬜    | ⬜    |
 | DLNA speaker                                                    | ✅    | ⬜    |
 | DLNA TV                                                         | ✅    | ⬜    |
+| Another Plays, cast to and casting here                         | ⬜    | ⬜    |
 | A TV's speakers, for a window sent to it                        | ⬜    | —     |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅    | —     |
 | A monitor's HDMI output with no speakers, set to Never          | ✅    | —     |

@@ -77,3 +77,27 @@ pub const ICTCP_TO_LMS: [[f32; 3]; 3] = [
 pub const SIX_VECTOR_HUES: [f32; 6] = [
     1.947_971, 2.990_98, -2.964_056, -1.644_523, -0.527_129, 0.462_999,
 ];
+/// Tone detail's blur of how a picture's fitting flattened it (US
+/// 9,961,237): a Gaussian's weights of σ 2 pixels, from a pixel out, across
+/// a row to 5 pixels either side, and down a column to 2, each summing to 1.
+pub const DETAIL_ACROSS: [f32; 6] = [
+    0.200_565_41,
+    0.176_998_36,
+    0.121_649_07,
+    0.065_114_06,
+    0.027_143_577,
+    0.008_812_229,
+];
+pub const DETAIL_DOWN: [f32; 3] = [0.251_379_13, 0.221_841_29, 0.152_469_14];
+/// Tone detail's edge mask: its weight of the blur's slopes, past which a
+/// pixel is an edge and keeps none of it (the patent's WMSE).
+pub const DETAIL_EDGES: f32 = 4.0;
+
+/// How far a color goes toward the edge of a screen's gamut, as a share of
+/// the edge's chroma in ICtCp at its intensity and hue, before it's
+/// squeezed in from a mastering display's wider gamut (`gamut`).
+pub const SQUEEZE_FROM: f32 = 0.8;
+/// The intensities and hues in a gamut squeeze's table (`gamut`), which
+/// the shaders read as a texture that many texels down and across.
+pub const GAMUT_INTENSITIES: f32 = 32.0;
+pub const GAMUT_HUES: f32 = 128.0;

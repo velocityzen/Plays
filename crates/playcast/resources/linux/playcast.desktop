@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=PlayCast
+GenericName=Streaming Device Emulator
+Comment=A TV to cast to from Plays while developing it
+Icon=playcast
+Exec=playcast
+Terminal=false
+Categories=Development;
+StartupWMClass=playcast

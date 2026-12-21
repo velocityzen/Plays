@@ -121,6 +121,9 @@ fn mirrors_ffmpegs_dolby_vision_extension_blocks() {
     assert_eq!(offset_of!(sys::DmLevel8, saturation_vector_field), 18);
     assert_eq!(offset_of!(sys::DmLevel8, hue_vector_field), 24);
     assert_eq!(size_of::<sys::DmLevel8>(), 30);
+    assert_eq!(offset_of!(sys::DmData<sys::DmLevel9>, value), 4);
+    assert_eq!(offset_of!(sys::DmLevel9, source_display_primaries), 4);
+    assert_eq!(size_of::<sys::DmLevel9>(), 68);
     assert_eq!(offset_of!(sys::DmLevel10, target_max_pq), 2);
     assert_eq!(offset_of!(sys::DmLevel10, target_min_pq), 4);
     assert_eq!(offset_of!(sys::DmLevel10, target_primary_index), 6);
@@ -342,6 +345,24 @@ fn an_rpus_level_1_is_its_first_block_of_level_1_where_ffmpeg_finds_it() {
     assert_eq!(rpu(&rpu_frame(&none)).expect("an RPU").level1, None);
 }
 
+/// A level 9 of primaries of its own: D65's white, then P3's red, green
+/// and blue.
+fn p3_mastering() -> sys::DmLevel9 {
+    sys::DmLevel9 {
+        source_primary_index: 255,
+        source_display_primaries: [
+            [10246, 32767],
+            [10780, 32767],
+            [22282, 32767],
+            [10485, 32767],
+            [8683, 32767],
+            [22609, 32767],
+            [4915, 32767],
+            [1966, 32767],
+        ],
+    }
+}
+
 #[test]
 fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
     let trims = |target_max_pq, trim_slope| sys::DmLevel2 {
@@ -381,6 +402,7 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
         dm_mode: 0,
         dm_version_index: 2,
     };
+    let mastering = p3_mastering();
     let mut size = 0;
     // SAFETY: as in `rpu_with_blocks`; each block is written within its
     // place, which FFmpeg makes as big as its union.
@@ -409,9 +431,12 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
         block(5)
             .cast::<sys::DmData<_>>()
             .write(sys::DmData::new(version));
-        (*metadata).num_ext_blocks = 6;
+        block(6)
+            .cast::<sys::DmData<_>>()
+            .write(sys::DmData::new(mastering));
+        (*metadata).num_ext_blocks = 7;
         let at = |level| av_dovi_find_level(metadata, level) as usize - metadata as usize;
-        let found = [at(2), at(3), at(8), at(10), at(254)];
+        let found = [at(2), at(3), at(8), at(9), at(10), at(254)];
         let bytes = std::slice::from_raw_parts(metadata.cast::<u8>(), size).to_vec();
         ffi::av_free(metadata.cast());
         (bytes, found)
@@ -423,6 +448,7 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
     assert_eq!(levels2, [trims(2081, 2602), trims(2851, 2256)]);
     assert_eq!(read.block::<sys::DmLevel3>(), Some(&offsets));
     assert_eq!(read.block::<sys::DmLevel8>(), Some(&display));
+    assert_eq!(read.block::<sys::DmLevel9>(), Some(&mastering));
     assert_eq!(read.block::<sys::DmLevel10>(), Some(&target));
     assert_eq!(read.block::<sys::DmLevel254>(), Some(&version));
     // Each read where FFmpeg finds the first block of its level, after the
@@ -432,6 +458,7 @@ fn an_rpus_blocks_of_each_level_are_read_in_order_where_ffmpeg_finds_them() {
         block(ptr::from_ref(read.block::<sys::DmLevel2>().unwrap()).cast()),
         block(ptr::from_ref(read.block::<sys::DmLevel3>().unwrap()).cast()),
         block(ptr::from_ref(read.block::<sys::DmLevel8>().unwrap()).cast()),
+        block(ptr::from_ref(read.block::<sys::DmLevel9>().unwrap()).cast()),
         block(ptr::from_ref(read.block::<sys::DmLevel10>().unwrap()).cast()),
         block(ptr::from_ref(read.block::<sys::DmLevel254>().unwrap()).cast()),
     ];

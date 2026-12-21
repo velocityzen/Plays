@@ -23,7 +23,7 @@ pub(super) struct Job {
     pub(super) pts: f64,
     pub(super) timestamp: Option<i64>,
     pub(super) serial: u64,
-    /// A scrub's keyframe, shown first (`VideoFrame::lead`).
+    /// On a scrub's way (`VideoFrame::lead`).
     pub(super) lead: bool,
     /// How it's converted: as its decoder thread had it then.
     pub(super) look: Look,

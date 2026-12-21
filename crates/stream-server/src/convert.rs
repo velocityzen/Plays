@@ -5,10 +5,12 @@
 //! the subtitles' layer blended in. What the pass is told (`Convert`,
 //! `Tone`) is worked out here; the pass is Metal's (`os`).
 
+use std::sync::Arc;
+
 use ::hdr::{
-    GRADED_WHITE_NITS, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS, SHOT_PARAMS, SceneCurve,
-    ShaderParams, ShotCurve, TONE_PARAMS, TV_GAMMA, ToneMapping, Transfer, bt2020_to_bt709,
-    peak_nits,
+    GRADED_WHITE_NITS, GamutSqueeze, Primaries, REFERENCE_WHITE_NITS, Reshaping, SCENE_PARAMS,
+    SHOT_DETAIL_PARAM, SHOT_PARAMS, SceneCurve, ShaderParams, ShotCurve, TONE_PARAMS, TV_GAMMA,
+    ToneMapping, Transfer, bt2020_to_bt709, peak_nits,
 };
 use ffmpeg::util::{chroma, color};
 use ffmpeg::{ffi, frame};
@@ -306,6 +308,20 @@ impl Convert {
         }
     }
 
+    /// Whether it fits HDR, or IPT reshaped, to SDR.
+    pub fn fits(&self) -> bool {
+        matches!(self.kind[0], 1 | 2)
+    }
+
+    /// The picture's width and height in the frame.
+    pub fn picture_size(&self) -> (u64, u64) {
+        let [left, top, right, bottom] = self.picture;
+        (
+            u64::from(right.saturating_sub(left)),
+            u64::from(bottom.saturating_sub(top)),
+        )
+    }
+
     /// Blend in a layer whose top left is `at` in the frame, in which
     /// what's drawn is in `drawn`: its left, top, right and bottom.
     pub fn blending(&mut self, at: (u32, u32), drawn: [u32; 4]) {
@@ -447,6 +463,9 @@ pub(crate) struct Tone {
     scene: [f32; SCENE_PARAMS],
     shot: [f32; SHOT_PARAMS],
     curve: [f32; TONE_PARAMS],
+    /// SDR white in nits where the shot's colors are squeezed into BT.709's
+    /// gamut, by the table of `Tone::squeeze`; 0 where they aren't.
+    gamut_white: f32,
 }
 
 const _: () = assert!(SCENE_PARAMS == 20 && SHOT_PARAMS == 32 && TONE_PARAMS == 32);
@@ -465,18 +484,56 @@ impl Tone {
             .map_or([0.0; SCENE_PARAMS], |curve| {
                 curve.params(REFERENCE_WHITE_NITS)
             });
-        let shot = own
-            .then(|| ShotCurve::of(decoded))
-            .flatten()
-            .map_or([0.0; SHOT_PARAMS], |curve| {
-                curve.fitted(GRADED_WHITE_NITS).params()
-            });
+        let shot = own_shot(decoded, mode, tone);
+        let fit = shot.map(|curve| curve.fitted(GRADED_WHITE_NITS, Primaries::Bt709));
+        let gamut_white = match (fit, shot) {
+            (Some(fit), Some(shot)) if shot.squeeze(Primaries::Bt709).is_some() => fit.white,
+            _ => 0.0,
+        };
         Self {
             scene,
-            shot,
+            shot: fit.map_or([0.0; SHOT_PARAMS], |fit| fit.params()),
             curve: tone.curve.params(1.0, peak),
+            gamut_white,
         }
     }
+
+    /// How `decoded`'s shot squeezes its colors from the gamut of the
+    /// display it was mastered on into BT.709's, where `mode` fits it, by
+    /// its own curves as `tone` says, and the shot's gamut is wider.
+    pub fn squeeze(
+        decoded: &frame::Video,
+        mode: Mode,
+        tone: ToneMapping,
+    ) -> Option<Arc<GamutSqueeze>> {
+        own_shot(decoded, mode, tone)?.squeeze(Primaries::Bt709)
+    }
+
+    /// Whether the shot's colors are squeezed into BT.709's gamut.
+    pub fn squeezes(&self) -> bool {
+        self.gamut_white > 0.0
+    }
+
+    /// Squeeze none of the shot's colors, where their table isn't bound.
+    pub fn without_gamut_squeeze(&mut self) {
+        self.gamut_white = 0.0;
+    }
+
+    /// Whether the shot keeps tone detail.
+    pub fn keeps_tone_detail(&self) -> bool {
+        self.shot[SHOT_DETAIL_PARAM] > 0.0
+    }
+
+    /// Keep none of the shot's tone detail, where it isn't worked out.
+    pub fn without_tone_detail(&mut self) {
+        self.shot[SHOT_DETAIL_PARAM] = 0.0;
+    }
+}
+
+/// The curve of `decoded`'s Dolby Vision shot, where `mode` fits it and
+/// `tone` says to by its own curves.
+fn own_shot(decoded: &frame::Video, mode: Mode, tone: ToneMapping) -> Option<ShotCurve> {
+    (mode.fits() && tone.own).then(|| ShotCurve::of(decoded))?
 }
 
 /// Dolby Vision's reshaping as the pass takes it, else as many zeros.
