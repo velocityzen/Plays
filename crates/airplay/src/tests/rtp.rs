@@ -4,7 +4,8 @@ use super::*;
 fn ntp_counts_from_1900_in_fixed_point() {
     let half = UNIX_EPOCH + Duration::from_millis(500);
     assert_eq!(ntp(half), (2_208_988_800u64 << 32) | (1 << 31));
-    assert_eq!(ntp_after(0, u64::from(SAMPLE_RATE)), 1 << 32);
+    assert_eq!(ntp_after(0, 44_100, 44_100), 1 << 32);
+    assert_eq!(ntp_after(0, 24_000, 48_000), 1 << 31);
 }
 
 #[test]
@@ -36,7 +37,7 @@ fn a_sync_packet_says_where_playing_is_behind_sending() {
 fn a_resent_packet_is_the_original_wrapped() {
     let header = audio_header(false, 513, 9, 1);
     let mut packet = header.to_vec();
-    packet.extend(payload(&[1, -2]));
+    packet.extend([0, 1, 0xff, 0xfe]);
     assert_eq!(
         resend_request(&receiver::resend_request(513, 2)),
         Some((513, 2))
@@ -44,5 +45,25 @@ fn a_resent_packet_is_the_original_wrapped() {
     let reply = resend(&packet);
     assert_eq!(receiver::resent(&reply), Some(packet.as_slice()));
     assert_eq!(receiver::audio(&packet), Some((513, 9)));
-    assert_eq!(receiver::samples(&packet[12..]), [1, -2]);
+}
+
+/// A buffered packet's sequence number is in the 24 bits after its first
+/// byte, from 103 in the top one; it wraps around past them.
+#[test]
+fn a_buffered_header_has_a_24_bit_sequence_number() {
+    let header = buffered_header(FIRST_BUFFERED | 0x1234, 0xA0B0_C0D0, 7);
+    assert_eq!(header[..4], [0x80, 103, 0x12, 0x34]);
+    assert_eq!(
+        receiver::buffered(&header),
+        Some((FIRST_BUFFERED | 0x1234, 0xA0B0_C0D0, 7))
+    );
+    assert_eq!(header[8..], 7u32.to_be_bytes());
+    let last = buffered_header(BUFFERED_SEQ, 0, 0);
+    assert_eq!(receiver::buffered(&last), Some((BUFFERED_SEQ, 0, 0)));
+    assert_eq!(
+        buffered_header(BUFFERED_SEQ + 1, 0, 0)[..4],
+        [0x80, 0, 0, 0]
+    );
+    assert_eq!(receiver::buffered(&header[..11]), None);
+    assert_eq!(receiver::buffered(&audio_header(false, 1, 0, 0)[1..]), None);
 }

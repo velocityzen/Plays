@@ -21,6 +21,7 @@ use pairing::{Accessory, Controller, Outcome, Verifying};
 use plist::{Dictionary, Value};
 
 use crate::channel::{self, Keys, Sealed};
+use crate::codec::Format;
 use crate::connection::Link;
 use crate::credentials::TRANSIENT_PIN;
 use crate::crypto;
@@ -212,7 +213,11 @@ impl Received {
 #[derive(Clone, Debug)]
 pub struct Packet {
     pub seq: u16,
-    pub samples: Vec<i16>,
+    /// Its sound's format; the sound as it was coded, decrypted; and
+    /// decoded, interleaved, from -1 to 1.
+    pub format: Format,
+    pub frame: Vec<u8>,
+    pub samples: Vec<f32>,
     /// When it came, on the receiver's clock.
     pub at: Instant,
 }
@@ -296,6 +301,8 @@ pub enum Heard {
     },
     Sync((u32, u64, u32)),
     Resent(u16),
+    /// A buffered packet dropped, as its SSRC names no format: the SSRC.
+    Unnamed(u32),
 }
 
 /// How an answer goes.
@@ -548,8 +555,8 @@ struct Shared {
     sender_clock: Mutex<Option<SocketAddr>>,
     /// Where the sender takes resend requests, and the socket to ask from.
     resends: Mutex<Option<(SocketAddr, Arc<UdpSocket>)>>,
-    /// How AirPlay 1's ANNOUNCE said sound comes.
-    announced: Mutex<Encryption>,
+    /// How AirPlay 1's ANNOUNCE said sound comes, and how it's coded.
+    announced: Mutex<(Encryption, Format)>,
 }
 
 impl Shared {
@@ -661,7 +668,7 @@ impl Receiver {
             waiting_changed: Condvar::new(),
             sender_clock: Mutex::default(),
             resends: Mutex::default(),
-            announced: Mutex::new(Encryption::None),
+            announced: Mutex::new((Encryption::None, Format::PCM)),
         });
         let accepting = Arc::clone(&shared);
         let waits = Waits::Listener(address);
@@ -1114,6 +1121,7 @@ fn answer(
         }
         ("POST", "/command") => command(shared, request),
         ("RECORD" | "FLUSH" | "TEARDOWN" | "OPTIONS", _)
+        | ("SETRATEANCHORTIME" | "FLUSHBUFFERED" | "SETPEERS" | "SETPEERSX", _)
         | ("PUT", "/setProperty")
         | ("POST", "/feedback") => Reply::ok(),
         _ => Reply::status(404),
@@ -1168,9 +1176,10 @@ fn pair_setup(shared: &Shared, request: &Received) -> Reply {
     pairing(result)
 }
 
-/// AirPlay 1's ANNOUNCE: the stream, and the key its sound is encrypted
-/// with if it is, wrapped with the fakes' key. One that takes sound only
-/// encrypted refuses a stream without the key.
+/// AirPlay 1's ANNOUNCE: the stream, coded as its `rtpmap` and `fmtp`
+/// say, and the key its sound is encrypted with if it is, wrapped with the
+/// fakes' key. A codec it doesn't know is refused, and so, by one that
+/// takes sound only encrypted, a stream without the key.
 fn announce(shared: &Shared, request: &Received) -> Reply {
     let sdp = String::from_utf8_lossy(&request.body);
     let attribute = |name: &str| {
@@ -1178,6 +1187,9 @@ fn announce(shared: &Shared, request: &Received) -> Reply {
             let value = line.strip_prefix("a=")?.strip_prefix(name)?;
             Some(value.strip_prefix(':')?.trim().to_owned())
         })
+    };
+    let Some(format) = Format::from_sdp(&sdp) else {
+        return Reply::status(415);
     };
     let block = |bytes: Vec<u8>| <[u8; crypto::BLOCK]>::try_from(bytes).ok();
     let key = attribute("rsaaeskey")
@@ -1192,7 +1204,7 @@ fn announce(shared: &Shared, request: &Received) -> Reply {
         _ if shared.kind == Kind::EncryptedSpeaker => return Reply::status(400),
         _ => Encryption::None,
     };
-    *lock(&shared.announced) = announced;
+    *lock(&shared.announced) = (announced, format);
     Reply::ok()
 }
 
@@ -1205,8 +1217,8 @@ fn setup_v1(shared: &Arc<Shared>, request: &Received, ends: Ends) -> Reply {
         .filter_map(|part| part.split_once('='))
         .find(|(name, _)| *name == "control_port")
         .and_then(|(_, port)| port.parse::<u16>().ok());
-    let announced = *lock(&shared.announced);
-    let Ok((data, control)) = take_sound(shared, announced, resends, ends) else {
+    let (encryption, format) = *lock(&shared.announced);
+    let Ok((data, control)) = take_sound(shared, encryption, format, resends, ends) else {
         return Reply::status(500);
     };
     let latency = shared.owner.audio_latency();
@@ -1220,6 +1232,11 @@ fn setup_v1(shared: &Arc<Shared>, request: &Received, ends: Ends) -> Reply {
         .header("Session", "1")
         .header("Audio-Latency", latency)
 }
+
+/// Buffered sound's stream type, and the bytes of it said to be held, as a
+/// HomePod says.
+const BUFFERED: u64 = 103;
+const BUFFER_SIZE: u64 = 8 * 1024 * 1024;
 
 /// AirPlay 2's SETUP: first the session's, which has it ask the sender's
 /// clock and gives an event connection; then the stream's: the queue's, or
@@ -1246,8 +1263,29 @@ fn setup(shared: &Arc<Shared>, request: &Received, secret: Option<&[u8]>, ends: 
             .and_then(Value::as_data)
             .and_then(|key| <[u8; 32]>::try_from(key).ok());
         let encryption = key.map_or(Encryption::None, Encryption::Sealed);
-        let Ok((data, control)) = take_sound(shared, encryption, port(stream, "controlPort"), ends)
-        else {
+        // Its `audioFormat`, of the codec of its `ct`; or, without it, its
+        // `ct` at 44.1 kHz: PCM without either.
+        let ct = unsigned(stream.get("ct"));
+        let format = match unsigned(stream.get("audioFormat")) {
+            Some(bit) => Format::from_audio_format(bit)
+                .filter(|format| ct.is_none_or(|ct| format.compression_type() == ct)),
+            None => ct.map_or(Some(Format::PCM), Format::from_compression_type),
+        };
+        let Some(format) = format else {
+            return Reply::status(415);
+        };
+        if unsigned(stream.get("type")) == Some(BUFFERED) {
+            let Ok(data) = take_buffered(shared, encryption, ends) else {
+                return Reply::status(500);
+            };
+            let mut answer = Dictionary::new();
+            answer.insert("type".into(), int(BUFFERED));
+            answer.insert("dataPort".into(), int(data.into()));
+            answer.insert("audioBufferSize".into(), int(BUFFER_SIZE));
+            return streams(answer);
+        }
+        let resends = port(stream, "controlPort");
+        let Ok((data, control)) = take_sound(shared, encryption, format, resends, ends) else {
             return Reply::status(500);
         };
         let mut answer = Dictionary::new();
@@ -1501,9 +1539,36 @@ enum EventLink {
     Ended,
 }
 
-/// An audio packet's sequence number, RTP time and samples.
-fn open(packet: &[u8], encryption: &Encryption) -> Option<(u16, u32, Vec<i16>)> {
+/// An opened packet: its sequence number, RTP time, frame and samples.
+type Opened = (u16, u32, Vec<u8>, Vec<f32>);
+
+/// An audio packet's sequence number, RTP time and sound, decrypted: as
+/// coded, and decoded as `format`.
+fn open(packet: &[u8], encryption: &Encryption, format: Format) -> Option<Opened> {
     let (seq, timestamp) = receiver::audio(packet)?;
+    opened(packet, seq, timestamp, encryption, format)
+}
+
+/// A buffered packet's format and sound, as `open` gives a realtime
+/// one's: its sequence number's low 16 bits. It's decoded in the format
+/// its SSRC names, as Shairport Sync decodes it, whatever the SETUP said;
+/// none where its SSRC names none.
+fn open_buffered(packet: &[u8], encryption: &Encryption) -> Option<(Format, Opened)> {
+    let (seq, timestamp, ssrc) = receiver::buffered(packet)?;
+    let format = Format::from_buffered_ssrc(ssrc)?;
+    Some((
+        format,
+        opened(packet, seq as u16, timestamp, encryption, format)?,
+    ))
+}
+
+fn opened(
+    packet: &[u8],
+    seq: u16,
+    timestamp: u32,
+    encryption: &Encryption,
+    format: Format,
+) -> Option<Opened> {
     let payload = match encryption {
         Encryption::Sealed(key) => {
             // The header, the sealed samples, and the nonce's eight bytes.
@@ -1518,14 +1583,17 @@ fn open(packet: &[u8], encryption: &Encryption) -> Option<(u16, u32, Vec<i16>)> 
         }
         Encryption::None => packet[12..].to_vec(),
     };
-    Some((seq, timestamp, receiver::samples(&payload)))
+    let samples = format.decode(&payload)?;
+    Some((seq, timestamp, payload, samples))
 }
 
-/// Take sound on a data port and a control port, which it gives; `resends`
-/// is the port where the sender takes requests to send packets again.
+/// Take sound, in `format`, on a data port and a control port, which
+/// it gives; `resends` is the port where the sender takes requests to send
+/// packets again.
 fn take_sound(
     shared: &Arc<Shared>,
     encryption: Encryption,
+    format: Format,
     resends: Option<u16>,
     ends: Ends,
 ) -> io::Result<(u16, u16)> {
@@ -1539,14 +1607,22 @@ fn take_sound(
     let waits = Waits::Socket(data_at);
     shared.wait_on(waits);
     thread::spawn(move || {
-        let mut buffer = [0; 2048];
+        // Room for a packet of 24-bit stereo, which is past a usual MTU.
+        let mut buffer = [0; 4096];
         while let Ok(n) = data.recv(&mut buffer) {
             if on_data.gone() {
                 break;
             }
-            if let Some((seq, timestamp, samples)) = open(&buffer[..n], &encryption) {
+            if let Some((seq, timestamp, frame, samples)) = open(&buffer[..n], &encryption, format)
+            {
                 let at = on_data.clock.now();
-                let packet = Packet { seq, samples, at };
+                let packet = Packet {
+                    seq,
+                    format,
+                    frame,
+                    samples,
+                    at,
+                };
                 on_data.heard(Heard::Sound { timestamp, packet });
             }
         }
@@ -1556,7 +1632,8 @@ fn take_sound(
     let waits = Waits::Socket(control_at);
     shared.wait_on(waits);
     thread::spawn(move || {
-        let mut buffer = [0; 2048];
+        // Room for a packet of 24-bit stereo, which is past a usual MTU.
+        let mut buffer = [0; 4096];
         while let Ok(n) = control.recv(&mut buffer) {
             if on_control.gone() {
                 break;
@@ -1565,7 +1642,7 @@ fn take_sound(
             if let Some(sync) = receiver::sync(packet) {
                 on_control.heard(Heard::Sync(sync));
             } else if let Some(original) = receiver::resent(packet)
-                && let Some((seq, _, _)) = open(original, &encryption)
+                && let Some((seq, ..)) = open(original, &encryption, format)
             {
                 on_control.heard(Heard::Resent(seq));
             }
@@ -1573,6 +1650,61 @@ fn take_sound(
         on_control.done_waiting(waits);
     });
     Ok((data_at.port(), control_at.port()))
+}
+
+/// Take buffered sound on a TCP port, which it gives: one connection,
+/// each packet after its length, in the format its SSRC names.
+fn take_buffered(shared: &Arc<Shared>, encryption: Encryption, ends: Ends) -> io::Result<u16> {
+    let listener = TcpListener::bind((ends.here, 0))?;
+    let at = listener.local_addr()?;
+    let on_data = Arc::clone(shared);
+    let waits = Waits::Listener(at);
+    shared.wait_on(waits);
+    thread::spawn(move || {
+        let accepted = listener.accept();
+        on_data.done_waiting(waits);
+        let Ok((mut stream, _)) = accepted else {
+            return;
+        };
+        let number = on_data.keep(&stream);
+        while let Some(packet) = framed(&mut stream) {
+            if on_data.gone() {
+                break;
+            }
+            if let Some((_, _, ssrc)) = receiver::buffered(&packet)
+                && Format::from_buffered_ssrc(ssrc).is_none()
+            {
+                on_data.heard(Heard::Unnamed(ssrc));
+                continue;
+            }
+            if let Some((format, (seq, timestamp, frame, samples))) =
+                open_buffered(&packet, &encryption)
+            {
+                let at = on_data.clock.now();
+                let packet = Packet {
+                    seq,
+                    format,
+                    frame,
+                    samples,
+                    at,
+                };
+                on_data.heard(Heard::Sound { timestamp, packet });
+            }
+        }
+        on_data.let_go(number);
+    });
+    Ok(at.port())
+}
+
+/// The next of buffered sound's packets: after its length in two bytes,
+/// which count themselves.
+fn framed(stream: &mut impl Read) -> Option<Vec<u8>> {
+    let mut length = [0; 2];
+    stream.read_exact(&mut length).ok()?;
+    let length = usize::from(u16::from_be_bytes(length)).checked_sub(length.len())?;
+    let mut packet = vec![0; length];
+    stream.read_exact(&mut packet).ok()?;
+    Some(packet)
 }
 
 #[cfg(test)]

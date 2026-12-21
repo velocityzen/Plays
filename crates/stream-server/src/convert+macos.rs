@@ -5,7 +5,8 @@
 //! on too, so the pass reads the layer as it is. A pass blending the
 //! layer in runs on the layer's queue, so the layer's next draw waits for
 //! it. A shot's tone detail is worked out in the same pass, first, at the
-//! picture's size.
+//! picture's size. Its colors are squeezed into BT.709's gamut by a table,
+//! uploaded once for each squeeze.
 
 use core_foundation::base::TCFType;
 use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture};
@@ -13,6 +14,9 @@ use core_video::pixel_buffer::CVPixelBuffer;
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
 use filters::{Layout, Plane};
+use std::sync::Arc;
+
+use ::hdr::{GamutSqueeze, HUES, INTENSITIES};
 use metal::foreign_types::ForeignTypeRef;
 use metal::{
     CommandBuffer, CommandQueue, CompileOptions, ComputeCommandEncoderRef, ComputePipelineState,
@@ -47,6 +51,10 @@ pub(crate) struct Gpu {
     detail: Option<((u64, u64), [Texture; 2])>,
     /// Bound where a shot keeps no tone detail.
     no_detail: Texture,
+    /// The table of the squeeze the last frame's shot was squeezed into
+    /// BT.709's gamut by, and what's bound where none is.
+    gamut: Option<(Arc<GamutSqueeze>, Texture)>,
+    no_gamut: Texture,
     textures: Textures,
     /// A frame in memory's planes, copied: kept for the next, of the same
     /// layout.
@@ -116,6 +124,8 @@ impl Gpu {
             blur,
             detail: None,
             no_detail: blank(MTLPixelFormat::R16Float),
+            gamut: None,
+            no_gamut: blank(MTLPixelFormat::RG32Float),
             device,
             #[cfg(test)]
             fails: None,
@@ -129,14 +139,14 @@ impl Gpu {
 
     /// Start converting `planes`, `source`'s, into `out`, a pixel buffer of
     /// P010 if `ten_bit`, else NV12, as `convert` and `tone` say, with
-    /// Dolby Vision's reshaping, `dovi`; `layer` blended in, if it shows
-    /// and the pass reads it. A frame in memory must not be converted
-    /// while the last is.
+    /// Dolby Vision's reshaping, `dovi`, and its shot's colors squeezed by
+    /// `gamut`; `layer` blended in, if it shows and the pass reads it. A
+    /// frame in memory must not be converted while the last is.
     pub fn start(
         &mut self,
         planes: Planes,
         source: &Source,
-        (convert, tone, dovi): (&Convert, &Tone, &[u8]),
+        (convert, tone, dovi, gamut): (&Convert, &Tone, &[u8], Option<&Arc<GamutSqueeze>>),
         out: &CVPixelBuffer,
         ten_bit: bool,
         layer: Option<&Over>,
@@ -177,9 +187,11 @@ impl Gpu {
         let encoder = commands.new_compute_command_encoder();
         let mut tone = *tone;
         let detail = self.tone_detail(encoder, &inputs, (&convert, &mut tone, dovi));
+        let gamut = self.gamut_texture(gamut, &mut tone);
         encoder.set_compute_pipeline_state(&self.pipeline);
         set_inputs(encoder, &inputs, &self.none);
         encoder.set_texture(6, Some(&detail));
+        encoder.set_texture(7, Some(&gamut));
         let layer_texture = layer.map_or(&*self.no_layer, |layer| layer.texture);
         encoder.set_texture(3, Some(layer_texture));
         let first_output = held.len() - 2;
@@ -232,6 +244,33 @@ impl Gpu {
             encoder.dispatch_threads(grid, MTLSize::new(GROUP, GROUP, 1));
         }
         blurred
+    }
+
+    /// The texture of `squeeze`'s table, where `tone` squeezes the shot's
+    /// colors: the last frame's, where it's squeezed alike. Else a blank
+    /// texture, `tone` squeezing none.
+    fn gamut_texture(&mut self, squeeze: Option<&Arc<GamutSqueeze>>, tone: &mut Tone) -> Texture {
+        let Some(squeeze) = squeeze.filter(|_| tone.squeezes()) else {
+            tone.without_gamut_squeeze();
+            return self.no_gamut.clone();
+        };
+        if let Some((kept, texture)) = &self.gamut
+            && Arc::ptr_eq(kept, squeeze)
+        {
+            return texture.clone();
+        }
+        let descriptor = TextureDescriptor::new();
+        descriptor.set_pixel_format(MTLPixelFormat::RG32Float);
+        descriptor.set_width(HUES as u64);
+        descriptor.set_height(INTENSITIES as u64);
+        descriptor.set_storage_mode(MTLStorageMode::Shared);
+        descriptor.set_usage(MTLTextureUsage::ShaderRead);
+        let texture = self.device.new_texture(&descriptor);
+        let region = MTLRegion::new_2d(0, 0, HUES as u64, INTENSITIES as u64);
+        let row = (HUES * size_of::<[f32; 2]>()) as u64;
+        texture.replace_region(region, 0, squeeze.table().as_ptr().cast(), row);
+        self.gamut = Some((Arc::clone(squeeze), texture.clone()));
+        texture
     }
 
     /// `buffer`'s `plane`, as a texture of `format`.

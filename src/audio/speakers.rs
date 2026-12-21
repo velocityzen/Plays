@@ -6,7 +6,8 @@
 //! time, as a TV cast to is: what that leaves is kept in the same
 //! `Pairings`, until Settings forget it. One a block is cast to is held
 //! (`hold_receiver`): a receiver plays one thing at a time, and opening its
-//! output again would take it back from the cast.
+//! output again would take it back from the cast. Each is sent the best
+//! format it lists, from where it played before (`SpeakerFormats`).
 
 use std::sync::Arc;
 use std::thread;
@@ -18,6 +19,7 @@ use gpui::App;
 use parking_lot::Mutex;
 
 use super::AudioEngine;
+use super::speaker_formats::{self, SpeakerFormats};
 use crate::cast::airplay::{AirPlayPairing, turned_away};
 use crate::cast::target::{Error, Pairing};
 use crate::cast::{AppPairings, Pairings, Protocol};
@@ -87,6 +89,8 @@ pub struct Speakers {
     /// What the browser finds, until watched.
     found: Mutex<Option<Receiver<Found>>>,
     pairings: Arc<Pairings>,
+    /// The format each played in, kept.
+    formats: Arc<SpeakerFormats>,
     /// The receivers held for casts, once for each (`hold_receiver`).
     held: Mutex<Vec<String>>,
     /// What a test has it find: nothing outside tests.
@@ -95,13 +99,15 @@ pub struct Speakers {
 
 impl Speakers {
     /// Look for them on every network this computer is on, connecting as
-    /// `pairings` say; `None` if it can't look.
-    pub fn start(pairings: Arc<Pairings>) -> Option<Self> {
+    /// `pairings` say, in the formats `formats` keep; `None` if it can't
+    /// look.
+    pub fn start(pairings: Arc<Pairings>, formats: Arc<SpeakerFormats>) -> Option<Self> {
         match Browser::start() {
             Ok((browser, found)) => Some(Self {
                 browser: Some(browser),
                 found: Mutex::new(Some(found)),
                 pairings,
+                formats,
                 held: Mutex::default(),
                 hooks: Hooked::default(),
             }),
@@ -175,9 +181,10 @@ impl Speakers {
     }
 
     /// Play `output` through speaker `id`, connected with what pairing
-    /// with it left, if it was. Its own volume is set once, to where it
-    /// says it is, as senders tell it as they start; the master volume and
-    /// each player's set the level from then on. Waits on the network.
+    /// with it left, if it was, in the best format it takes from where it
+    /// played before. Its own volume is set once, to where it says it is,
+    /// as senders tell it as they start; the master volume and each
+    /// player's set the level from then on. Waits on the network.
     pub fn open(
         &self,
         output: &mut AudioOutput,
@@ -187,23 +194,29 @@ impl Speakers {
         let receiver = self.receiver(id).ok_or(OpenError::Missing)?;
         let credentials = self.pairings.credentials_for(&receiver);
         let sender = self.pairings.sender();
-        let (mut stream, events) =
-            match AudioStream::connect(&receiver, credentials.as_ref(), &sender) {
-                Ok(connected) => connected,
-                Err(airplay::Error::NeedsPin) => return Err(OpenError::NeedsPin),
-                Err(airplay::Error::NeedsPassword) => return Err(OpenError::NeedsPassword),
-                // It no longer knows us, as after it's reset: paired again,
-                // which replaces what's kept. Kept till then: a receiver
-                // turning its pairing down isn't to be taken at its word.
-                Err(airplay::Error::Forgotten(why)) => {
-                    log::info!("airplay: {} turned down its pairing: {why}", receiver.name);
-                    return Err(OpenError::NeedsPin);
-                }
-                Err(airplay::Error::Refused) => {
-                    return Err(OpenError::Failed(anyhow::anyhow!(turned_away(&receiver))));
-                }
-                Err(err) => return Err(OpenError::Failed(anyhow::Error::new(err))),
-            };
+        let start = self.formats.start_for(&receiver.id);
+        let (mut stream, events) = match AudioStream::connect_from(
+            &receiver,
+            credentials.as_ref(),
+            &sender,
+            start,
+            &media::speaker_encoders::encoder,
+        ) {
+            Ok(connected) => connected,
+            Err(airplay::Error::NeedsPin) => return Err(OpenError::NeedsPin),
+            Err(airplay::Error::NeedsPassword) => return Err(OpenError::NeedsPassword),
+            // It no longer knows us, as after it's reset: paired again,
+            // which replaces what's kept. Kept till then: a receiver
+            // turning its pairing down isn't to be taken at its word.
+            Err(airplay::Error::Forgotten(why)) => {
+                log::info!("airplay: {} turned down its pairing: {why}", receiver.name);
+                return Err(OpenError::NeedsPin);
+            }
+            Err(airplay::Error::Refused) => {
+                return Err(OpenError::Failed(anyhow::anyhow!(turned_away(&receiver))));
+            }
+            Err(err) => return Err(OpenError::Failed(anyhow::Error::new(err))),
+        };
         match stream.volume() {
             Ok(volume) => {
                 if let Err(err) = stream.set_volume(volume, false) {
@@ -215,6 +228,8 @@ impl Speakers {
             }
             Err(err) => log::info!("airplay: {} didn't say its volume: {err}", receiver.name),
         }
+        let on_event =
+            speaker_formats::keeping(self.formats.clone(), receiver.id, stream.sound(), on_event);
         output
             .play_to_speaker(stream, events, id.to_owned(), receiver.name, on_event)
             .cloned()

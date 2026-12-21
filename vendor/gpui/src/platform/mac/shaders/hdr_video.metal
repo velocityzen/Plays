@@ -24,6 +24,10 @@ struct HdrSurfaceParams {
   // BT.2390's, then its parameters; 3 for ST 2094-10's, then the rest of a
   // shot's.
   float tone_curve[32];
+  // The screen's SDR white in nits where the shot's colors are squeezed into
+  // the screen's gamut, by the table the fragment's `gamut` texture holds; 0
+  // where they aren't.
+  float gamut_white;
 };
 
 // sRGB's curve, extended past 1 and mirrored below 0 as extended sRGB is.
@@ -35,13 +39,16 @@ float3 srgb_encode_extended(float3 linear) {
 }
 
 // Linear light in the video's primaries, relative to SDR white, fitted under
-// the screen's headroom, with gamma, and with the shot's tone detail by
-// `detail`, as the prelude's `shot_detail` gives it.
-float4 hdr_output(float3 light, constant HdrSurfaceParams *params, float gamma, float2 detail) {
+// the screen's headroom, with gamma, with the shot's tone detail by
+// `detail`, as the prelude's `shot_detail` gives it, and its colors
+// squeezed into the screen's gamut by `gamut`'s table.
+float4 hdr_output(float3 light, constant HdrSurfaceParams *params, float gamma, float2 detail,
+                  texture2d<float> gamut) {
   float3 rgb = (params->to_srgb_primaries * float4(light, 0.0)).rgb;
   // Tone map under the headroom that gamma then bends to the screen's own.
   rgb = tone_mapped(rgb, params->edr_headroom, params->peak_nits / REFERENCE_WHITE_NITS,
                     params->scene_curve, params->shot_curve, params->tone_curve, detail);
+  rgb = gamut_squeezed(rgb, params->gamut_white, gamut);
   // Colors outside sRGB stay negative, which extended sRGB shows on wide
   // gamut screens.
   return float4(apply_gamma(srgb_encode_extended(rgb), gamma), 1.0);
@@ -83,12 +90,13 @@ fragment float4 surface_hdr_fragment(
     texture2d<float> y_texture [[texture(SurfaceInputIndex_YTexture)]],
     texture2d<float> cb_cr_texture [[texture(SurfaceInputIndex_CbCrTexture)]],
     texture2d<float> detail [[texture(SurfaceInputIndex_DetailTexture)]],
+    texture2d<float> gamut [[texture(SurfaceInputIndex_GamutTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
     constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
   float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
   float3 light = hdr_surface_light(y_texture, cb_cr_texture, position, params);
-  return hdr_output(light, params, gamma, shot_detail_at(detail, position));
+  return hdr_output(light, params, gamma, shot_detail_at(detail, position), gamut);
 }
 
 fragment float4 surface_dovi_fragment(
@@ -96,13 +104,14 @@ fragment float4 surface_dovi_fragment(
     texture2d<float> y_texture [[texture(SurfaceInputIndex_YTexture)]],
     texture2d<float> cb_cr_texture [[texture(SurfaceInputIndex_CbCrTexture)]],
     texture2d<float> detail [[texture(SurfaceInputIndex_DetailTexture)]],
+    texture2d<float> gamut [[texture(SurfaceInputIndex_GamutTexture)]],
     constant HdrSurfaceParams *params [[buffer(SurfaceInputIndex_HdrParams)]],
     constant DoviParams *dovi [[buffer(SurfaceInputIndex_DoviParams)]],
     constant float &gamma [[buffer(SurfaceInputIndex_Gamma)]],
     constant uint &upscaling [[buffer(SurfaceInputIndex_Upscaling)]]) {
   float2 position = upscaled_in(y_texture, input.texture_position, upscaling);
   float3 light = dovi_surface_light(y_texture, cb_cr_texture, position, dovi);
-  return hdr_output(light, params, gamma, shot_detail_at(detail, position));
+  return hdr_output(light, params, gamma, shot_detail_at(detail, position), gamut);
 }
 
 // Plays: the differences tone detail blurs (the prelude's

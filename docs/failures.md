@@ -23,6 +23,13 @@ Plays does not do yet but that are possible, see
   stereo AAC, with their HDR fitted to SDR. This is because their AirPlay
   player sometimes shows no HEVC. The player of a VisionMaster projector
   shows none.
+- On Linux, Plays sends no AAC-ELD to AirPlay speakers. No AAC-ELD
+  encoder is free to ship under the LGPL. A speaker that takes AAC-ELD
+  alone gets no sound.
+- Plays sends buffered sound only if it can open ports 319 and 320 for
+  PTP. On Linux, these ports need root or `CAP_NET_BIND_SERVICE`. On
+  macOS, the AirPlay Receiver can hold them. Without them, speakers get
+  realtime sound.
 - If no keychain takes the pairing of a TV, Plays keeps it in its own
   folder, which belongs only to its owner. This happens on Linux without a
   Secret Service (GNOME Keyring, KWallet), or with the Secret Service
@@ -59,6 +66,11 @@ out:
 Dolby has not published the black and the primaries of the displays that
 level 8 names by a preset number. Plays takes their black as 0.005 nits and
 does not pick their trims by primaries.
+
+Dolby has not published how a player fits colors from the gamut of level 9's
+mastering display into a screen's. Plays squeezes them toward gray in ICtCp,
+at the same intensity and hue. Colors up to 80% of the way to the screen's
+edge stay as they are.
 
 ## Prompts
 

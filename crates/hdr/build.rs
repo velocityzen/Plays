@@ -16,7 +16,7 @@ mod constants;
 use constants::*;
 
 /// The constants that are numbers, by name.
-const NUMBERS: [(&str, f32); 15] = [
+const NUMBERS: [(&str, f32); 18] = [
     ("REFERENCE_WHITE_NITS", REFERENCE_WHITE_NITS),
     ("HLG_PEAK_NITS", HLG_PEAK_NITS),
     ("HLG_GAMMA", HLG_GAMMA),
@@ -32,6 +32,9 @@ const NUMBERS: [(&str, f32); 15] = [
     ("HLG_B", HLG_B),
     ("HLG_C", HLG_C),
     ("DETAIL_EDGES", DETAIL_EDGES),
+    ("SQUEEZE_FROM", SQUEEZE_FROM),
+    ("GAMUT_INTENSITIES", GAMUT_INTENSITIES),
+    ("GAMUT_HUES", GAMUT_HUES),
 ];
 
 /// The constants that are vectors, by name.

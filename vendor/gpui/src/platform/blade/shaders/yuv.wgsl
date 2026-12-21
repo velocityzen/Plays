@@ -25,6 +25,9 @@ struct YuvParams {
     peak_nits: f32,
     // How it's scaled up, as `upscaled_position` numbers it.
     upscaling: u32,
+    // SDR white in nits where the shot's colors are squeezed into BT.709's
+    // gamut, by the table `t_yuv_gamut` holds; 0 where they aren't.
+    gamut_white: f32,
     // HDR10+'s curve for the scene fitted under SDR white, as hdr's
     // SceneCurve::params: its degree, 0 without one; the scene's
     // peak relative to SDR white; its knee's x and y; then its control
@@ -60,6 +63,9 @@ var s_yuv: sampler;
 // the differences or their blur across it while those are blurred; none,
 // and none kept, where the shot keeps none.
 var t_yuv_detail: texture_2d<f32>;
+// Plays: the table a Dolby Vision shot's colors are squeezed into BT.709's
+// gamut by (the prelude's `gamut_squeezed`), where `gamut_white` isn't 0.
+var t_yuv_gamut: texture_2d<f32>;
 
 struct YuvVarying {
     @builtin(position) position: vec4<f32>,
@@ -187,12 +193,14 @@ fn yuv_hdr_light(signal: vec3<f32>) -> vec3<f32> {
 
 // HDR's light, relative to SDR white in the video's primaries, in sRGB's
 // fitted under SDR white by the video's curves or Plays', with the shot's
-// tone detail by `detail` (the prelude's `shot_detail`), and encoded.
+// tone detail by `detail` (the prelude's `shot_detail`), its colors
+// squeezed into sRGB's gamut, and encoded.
 fn yuv_hdr_encoded(light: vec3<f32>, detail: vec2<f32>) -> vec3<f32> {
     let rgb = (yuv_params.to_srgb_primaries * vec4<f32>(light, 0.0)).rgb;
     let fitted = tone_mapped(rgb, 1.0, yuv_params.peak_nits / REFERENCE_WHITE_NITS,
         yuv_params.scene_curve, yuv_params.shot_curve, yuv_params.tone_curve, detail);
-    return yuv_srgb_encode(saturate(fitted));
+    let squeezed = gamut_squeezed(fitted, yuv_params.gamut_white, t_yuv_gamut);
+    return yuv_srgb_encode(saturate(squeezed));
 }
 
 // Plays: the differences tone detail blurs (the prelude's

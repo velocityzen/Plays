@@ -389,10 +389,15 @@ fn a_frame_gives_back_the_curve_put_on_it() {
             contrasted(2851, NONE, 0),
         ],
     );
+    let p3 = Gamut::of_level9(0, [[0; 2]; 3]);
+    // P3's own primaries, as codes.
+    let own = Gamut::of_level9(255, [[22282, 10485], [8683, 22609], [4915, 1966]]);
+    assert!(own.is_some());
     for curve in [
         sample(),
         sample().for_version(CmVersion::V4_0),
-        contrasted.for_version(CmVersion::V4_0),
+        contrasted.for_version(CmVersion::V4_0).mastered_in(p3),
+        sample().for_version(CmVersion::V4_0).mastered_in(own),
     ] {
         let mut frame = frame_of(TransferCharacteristic::SMPTE2084);
         assert!(curve.attach(&mut frame));
@@ -534,6 +539,76 @@ fn a_level_10s_primaries_of_no_known_number_are_unsaid_and_its_black_read() {
     // Two for one peak, kept apart by nothing: the first.
     assert_eq!(read, [(2547, 30, None)]);
     assert_eq!(curve.trims()[0].codes, NONE);
+}
+
+/// A frame of a shot's level 1 and this level 9.
+fn level9_frame(source_primary_index: u8, primaries: [[i32; 2]; 8]) -> frame::Video {
+    rpu_frame(
+        TransferCharacteristic::SMPTE2084,
+        &[
+            Block::L1(sys::DmLevel1 {
+                min_pq: 12,
+                max_pq: 3026,
+                avg_pq: 1716,
+            }),
+            Block::L9(sys::DmLevel9 {
+                source_primary_index,
+                source_display_primaries: primaries,
+            }),
+        ],
+    )
+}
+
+#[test]
+fn a_level_9_gives_the_gamut_of_the_display_it_was_mastered_on() {
+    let mastering = |frame: &frame::Video| ShotCurve::of(frame).expect("a curve").mastering;
+    // BT.2020's, as Dolby's tools number them.
+    let bt2020 = mastering(&level9_frame(2, [[0; 2]; 8]));
+    assert_eq!(bt2020, Gamut::of_level9(2, [[0; 2]; 3]));
+    // Its own: P3's, after D65's white, in any denominator.
+    let rational = |x: f64| [(x * 50000.0).round() as i32, 50000];
+    let own = [D65, [0.68, 0.32], [0.265, 0.69], [0.15, 0.06]]
+        .into_iter()
+        .flatten()
+        .map(rational);
+    let mut primaries = [[0; 2]; 8];
+    for (rational, read) in primaries.iter_mut().zip(own) {
+        *rational = read;
+    }
+    let p3 = mastering(&level9_frame(255, primaries)).expect("P3's own");
+    assert_eq!(
+        p3.own(),
+        Some([[22282, 10485], [8683, 22609], [4915, 1966]])
+    );
+    assert!(GamutSqueeze::of(p3, Primaries::Bt709).is_some());
+    assert!(GamutSqueeze::of(p3, Primaries::DisplayP3).is_none());
+}
+
+#[test]
+fn a_level_9_of_no_known_number_or_no_gamut_is_unsaid() {
+    let mastering = |frame: &frame::Video| ShotCurve::of(frame).expect("a curve").mastering;
+    assert_eq!(mastering(&level9_frame(9, [[0; 2]; 8])), None);
+    // Of its own, too short to have them, FFmpeg's left 0.
+    assert_eq!(mastering(&level9_frame(255, [[0; 2]; 8])), None);
+    // Of its own, a denominator of 0.
+    assert_eq!(mastering(&level9_frame(255, [[1, 0]; 8])), None);
+    // None at all.
+    assert_eq!(mastering(&shot_frame([12, 1716, 3026])), None);
+}
+
+#[test]
+fn a_curve_of_no_mastering_gamut_or_one_inside_the_screens_squeezes_nothing() {
+    let p3 = Gamut::of_level9(0, [[0; 2]; 3]);
+    assert!(sample().squeeze(Primaries::Bt709).is_none());
+    assert!(
+        sample()
+            .mastered_in(p3)
+            .squeeze(Primaries::DisplayP3)
+            .is_none()
+    );
+    let squeeze = sample().mastered_in(p3).squeeze(Primaries::Bt709);
+    assert_eq!(squeeze, GamutSqueeze::of(p3.unwrap(), Primaries::Bt709));
+    assert!(squeeze.is_some());
 }
 
 #[test]
@@ -801,6 +876,30 @@ fn saturation_scales_each_channel_by_its_share_of_the_luminance() {
     assert_eq!(saturated([0.9, 0.0, 0.0], 0.0, 1.0, 1.0)[0], 1.0);
     assert_eq!(saturated([0.5, -0.1, 0.2], 0.0, 0.5, 1.0)[1], -0.1);
     assert_eq!(saturated([0.0; 3], 0.0, 0.5, 1.0), [0.0; 3]);
+}
+
+#[test]
+fn a_curves_table_squeezes_colors_of_its_mastering_gamut_into_bt709s() {
+    let p3 = Gamut::of_level9(0, [[0; 2]; 3]).unwrap();
+    let curve = ShotCurve::new([12, 1716, 3026], [2048; 3], 3079, &[]);
+    let plain = ShotTable::new(&curve);
+    let mastered = ShotTable::new(&curve.mastered_in(Some(p3)));
+    let squeeze = GamutSqueeze::of(p3, Primaries::Bt709).unwrap();
+    // P3's green, out of BT.709's gamut, and a gray and a skin tone in it.
+    let green = crate::bt2020_to_bt709([0.1, 0.5, 0.1]);
+    for rgb in [green, [0.4; 3], [0.5, 0.35, 0.25]] {
+        let toned = plain.tone(rgb, [0.0; 2]);
+        let squeezed = mastered.tone(rgb, [0.0; 2]);
+        let exact = squeeze.squeezed(toned, GRADED_WHITE_NITS);
+        for (squeezed, exact) in squeezed.iter().zip(exact) {
+            assert!(close(*squeezed, exact, 2e-3), "{rgb:?}: {squeezed} {exact}");
+        }
+    }
+    let [_, g, _] = mastered.tone(green, [0.0; 2]);
+    let [_, plain_g, _] = plain.tone(green, [0.0; 2]);
+    assert!(g < plain_g, "{g} {plain_g}");
+    let gray = plain.tone([0.4; 3], [0.0; 2]);
+    assert_eq!(mastered.tone([0.4; 3], [0.0; 2]), gray);
 }
 
 #[test]

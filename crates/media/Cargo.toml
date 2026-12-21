@@ -77,6 +77,17 @@ encoding_rs = { workspace = true }
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { workspace = true }
 core-video = { workspace = true }
+# AAC-ELD for AirPlay speakers, by macOS's own converter: the bindings
+# cpal uses.
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = [
+    "std",
+    "AudioConverter",
+    "objc2-core-audio-types",
+] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = [
+    "std",
+    "CoreAudioBaseTypes",
+] }
 
 # What alsa-lib says while the audio outputs are listed, caught rather than
 # printed; the version cpal uses.
@@ -96,6 +107,8 @@ gpui = { workspace = true, features = ["test-support"] }
 hegeltest = { workspace = true }
 # Profile 5's RPU and HDR10's metadata on frames.
 hdr = { workspace = true, features = ["testing"] }
+# A clock a test steps, for an AirPlay speaker's stream.
+network = { workspace = true, features = ["testing"] }
 # Whether a thread waits on a lock a test holds.
 parking_lot_core = "0.9"
 serde_json = { workspace = true }

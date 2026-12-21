@@ -202,9 +202,10 @@ fn on_a_trims_own_display_the_trims_are_its_own(tc: TestCase) {
         .find(|&code| crate::pq_to_nits(f32::from(code) / 4095.0) >= 1.0)
         .unwrap();
     let curve = curve_after(&tc, &[trim(&tc, lit)]);
-    let lit: Vec<&Trim> = curve
-        .trims()
-        .iter()
+    // Of trims for displays of one peak, the screen's primaries pick one.
+    let lit: Vec<Trim> = curve
+        .trims_for(Primaries::Bt709)
+        .into_iter()
         .filter(|trim| trim.target >= lit)
         .collect();
     let index = tc.draw(

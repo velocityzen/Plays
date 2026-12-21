@@ -71,12 +71,28 @@ asks for the password again.
 | Redundant packets        | Bit 11. RFC 2198, bit 61                                                                                                                               | ✓   | ✓        | ✓        | ⬜     |
 | Timed by NTP             | Timing requests 82, replies 83. Bit 45 (2). Plays answers only the receiver                                                                            | ✓   | ✓        |          | ✅     |
 | The receiver's latency   | `Audio-Latency` (1). `latencyMin`, `latencyMax` (2)                                                                                                    | ✓   | ✓        | ✓        | ✅     |
-| Buffered                 | Bit 40. Stream type 103 over TCP, sent ahead                                                                                                           |     |          | ✓        | ⬜     |
-| Timed by PTP             | Bit 41. `timingPeerInfo`, `SETPEERS`, `SETPEERSX` (bit 52)                                                                                             |     |          | ✓        | ⬜     |
-| Playing from a time      | `SETRATEANCHORTIME`, on the PTP clock                                                                                                                  |     |          | ✓        | ⬜     |
-| Flushing a range         | `FLUSHBUFFERED`                                                                                                                                        |     |          | ✓        | ⬜     |
+| Buffered                 | Bit 40. Stream type 103 over TCP, sent ahead                                                                                                           |     |          | ✓        | ✅     |
+| Timed by PTP             | Bit 41. `timingPeerInfo`, `SETPEERS`, `SETPEERSX` (bit 52)                                                                                             |     |          | ✓        | ✅     |
+| Playing from a time      | `SETRATEANCHORTIME`, on the PTP clock                                                                                                                  |     |          | ✓        | ✅     |
+| Flushing a range         | `FLUSHBUFFERED`                                                                                                                                        |     |          | ✓        | ✅     |
 | Several speakers in step | Buffered and PTP, with the `groupUUID` of a group                                                                                                      |     |          | ✓        | ⬜     |
 | From Apple's servers     | Bit 34, flag 6: the receiver fetches it                                                                                                                |     | ✓        | ✓        | ⬜     |
+
+A speaker that sets bits 40 and 41 gets the formats that it lists in
+`bufferStream` buffered. Plays sends each such format buffered first, and
+then in realtime. The SSRC of a buffered packet names its format, as
+Apple's senders write it, and Shairport Sync drops a packet whose SSRC
+names no format. So only these formats go buffered: ALAC at 44.1 kHz and
+16-bit (`0x12000000`), ALAC at 48 kHz and 24-bit (`0x15000000`), and
+AAC-LC at 44.1 kHz (`0x16000000`) and 48 kHz (`0x17000000`). Plays
+follows the speaker's PTP clock and keeps no clock of its own, as
+Shairport Sync's nqptp does. Plays listens on ports 319 and 320, tells the
+speaker its peers, and takes the time from each Follow_Up. The first
+packet plays 1.5 s after it goes, on that clock. Plays sends the format
+in realtime in these cases: Plays reaches the speaker over IPv6, another
+program holds the ports, the speaker's clock says nothing for 3 s, or the
+speaker refuses the stream. Plays sends buffered packets as they are due,
+as in realtime.
 
 ### Encryption
 
@@ -92,17 +108,42 @@ asks for the password again.
 ### Formats
 
 AirPlay 1 names a format by `cn`. AirPlay 2 names it by a bit of
-`audioFormat` and by `ct`.
+`audioFormat` and by `ct`. An AirPlay 2 speaker lists its formats in
+`GET /info`. Plays tries the best format that a speaker lists first:
+lossless stereo at 48 kHz and 24-bit, then lower rates and sizes, ALAC
+before PCM of each. At each rate, stereo goes before mono, and lossless
+before AAC-LC, then AAC-ELD. If the speaker refuses the format, or lists
+no formats, Plays tries the next one. A speaker that plays a format for
+10 seconds without an error starts in that format next time. A speaker
+lost before then starts one step lower: from buffered to realtime, and
+from realtime to the next format. Plays keeps these formats in
+`airplay-sound.json`, beside `airplay.json`. Plays sends no sound to a
+speaker that lists no format that Plays sends.
+
+Plays codes ALAC itself. Of 24-bit sound, it sends the low byte of each
+sample as it is, and codes the 16 bits above it, as Apple's encoder
+does.
+
+On macOS, AudioToolbox codes AAC-LC in packets of 1024 frames, and
+AAC-ELD in packets of 480 frames, without SBR. On Linux, FFmpeg's own
+encoder codes AAC-LC, and macOS uses it too if AudioToolbox fails.
+Receivers are not told the AudioSpecificConfig, so Plays sends AAC only
+if its config is the one receivers assume. Linux has no AAC-ELD encoder
+under the LGPL, so Plays on Linux sends no AAC-ELD.
+
+Plays sends no Opus. Opus is mono only, so it ranks below every other
+format, and every AirPlay 2 speaker takes lossless stereo. Also, no
+reference gives the frames in an Opus packet.
 
 | Feature                                        | How                                   | 1   | 2 legacy | 2 modern | Plays |
 | ---------------------------------------------- | ------------------------------------- | --- | -------- | -------- | ----- |
 | PCM, 16-bit stereo, 44.1 kHz                   | `cn` 0. Bit 11, `ct` 1                | ✓   | ✓        | ✓        | ✅     |
-| PCM, 8 to 48 kHz, 16 or 24-bit, mono or stereo | Bits 2 to 17                          |     | ✓        | ✓        | ⬜     |
-| ALAC, 16-bit stereo, 44.1 kHz                  | `cn` 1. Bit 18, `ct` 2                | ✓   | ✓        | ✓        | ⬜     |
-| ALAC, 48 kHz or 24-bit                         | Bits 19 to 21                         |     |          | ✓        | ⬜     |
-| AAC-LC, stereo, 44.1 or 48 kHz                 | `cn` 2. Bits 22, 23, `ct` 4           | ✓   |          | ✓        | ⬜     |
+| PCM, 8 to 48 kHz, 16 or 24-bit, mono or stereo | Bits 2 to 17                          |     | ✓        | ✓        | ✅     |
+| ALAC, 16-bit stereo, 44.1 kHz                  | `cn` 1. Bit 18, `ct` 2                | ✓   | ✓        | ✓        | ✅     |
+| ALAC, 48 kHz or 24-bit                         | Bits 19 to 21                         |     |          | ✓        | ✅     |
+| AAC-LC, stereo, 44.1 or 48 kHz                 | `cn` 2. Bits 22, 23, `ct` 4           | ✓   |          | ✓        | ✅     |
 | AAC, 5.1 and 7.1                               | Buffered                              |     |          | ✓        | ⬜     |
-| AAC-ELD, as in mirroring                       | `cn` 3. Bits 24 to 27, 31, 32, `ct` 8 | ✓   | ✓        | ✓        | ⬜     |
+| AAC-ELD, as in mirroring                       | `cn` 3. Bits 24 to 27, 31, 32, `ct` 8 | ✓   | ✓        | ✓        | ✅     |
 | Opus, mono                                     | `cn` 4. Bits 28 to 30                 |     | ✓        | ✓        | ⬜     |
 
 ### Volume, metadata and remote control

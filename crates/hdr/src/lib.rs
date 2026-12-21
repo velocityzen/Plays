@@ -6,6 +6,8 @@
 //!   its scene's (`tone`), by HDR10+'s curve for the scene (`curve`), by
 //!   Dolby Vision's for the shot and its trims (`shot`), or by one of
 //!   its own curves (`profile`)
+//! - colors squeezed from the gamut of the display Dolby Vision was
+//!   mastered on into a screen's (`gamut`)
 //! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
 //! - pictures fitted to an SDR screen, a row of BGRA at a time, or to an
 //!   SDR TV, or Dolby Vision's reshaped into HDR10, a row of RGB48 at a time
@@ -28,6 +30,7 @@ mod curve;
 mod detail;
 #[cfg(feature = "frames")]
 mod dovi;
+mod gamut;
 mod light;
 #[cfg(feature = "frames")]
 mod mapper;
@@ -55,6 +58,7 @@ pub use constants::*;
 pub use curve::{Fitted, MOST_ANCHORS, SCENE_PARAMS, SceneCurve};
 #[cfg(feature = "frames")]
 pub use dovi::{Reshaping, ShaderParams, mastered_peak, rpu_peak};
+pub use gamut::{D65, Gamut, GamutSqueeze, HUES, INTENSITIES, primaries_code};
 pub use light::{
     bt709_to_bt2020, bt2020_to_bt709, encode, hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene,
     nits_to_pq, pq_to_nits, scene_to_hlg, sdr_to_hdr, srgb_decode, srgb_encode,

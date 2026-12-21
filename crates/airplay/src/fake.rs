@@ -6,18 +6,24 @@
 //! sent back into samples, each packet with when it came on a clock it's
 //! given. The TV queues what it's told to play on a remote-control stream,
 //! as tvOS does, or, refusing the stream, is told with `/play`, as the
-//! AirPlay 1 TV always is.
+//! AirPlay 1 TV always is. The AirPlay 2 speaker keeps a PTP clock, which
+//! it says, once told its peers, to the port a test names.
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use network::clock::Clock;
 use network::lock;
 use network::sync::{Changing, Watched};
 use plist::{Dictionary, Value};
 
+use crate::codec::Format;
 use crate::device::{Device, Record};
+use crate::property_list;
+use crate::ptp::{self, ClockId};
 use crate::receiver::{
     self, Config, Delivery, Heard, Identity, Owner, Receiver, Start, Told, queue_info, ready,
 };
@@ -149,6 +155,8 @@ pub struct State {
     pub packets: BTreeMap<u32, Packet>,
     /// The sequence numbers of packets sent again.
     pub resent: Vec<u16>,
+    /// The SSRCs of buffered packets dropped, as they name no format.
+    pub unnamed: Vec<u32>,
     /// Sync packets: RTP time less latency, NTP time, RTP time.
     pub syncs: Vec<(u32, u64, u32)>,
     /// The time it asked the sender's clock at, and the answer.
@@ -162,6 +170,9 @@ pub struct State {
     pub refuse_feedback: bool,
     /// Whether it refuses RECORD, as one busy with another sender does.
     pub refuse_record: bool,
+    /// The formats it turns down a stream in (`415`), though it may list
+    /// them: in its ANNOUNCE (AirPlay 1) or its SETUP (AirPlay 2).
+    pub refuse_formats: Vec<Format>,
     /// Whether it turns pairing away, as a Mac does that lets only its own
     /// user's devices play to it.
     pub refuse_pairing: bool,
@@ -181,17 +192,49 @@ pub struct State {
     pub events_held: bool,
     /// Its queue: each item's id, and where it starts. The first plays.
     queue: Vec<(String, f64)>,
+    /// Where those it's told are its PTP peers follow its clock, here:
+    /// none, and it says its time to nobody.
+    pub ptp_port: Option<u16>,
+    /// Whether its PTP clock says nothing, though it's told its peers.
+    pub ptp_silent: bool,
+    /// The peers SETPEERS or SETPEERSX named, by address, in order.
+    pub peers: Vec<IpAddr>,
+    /// The priorities of the Announces its clock heard, as a follower
+    /// wakes it with.
+    pub woken: Vec<u8>,
     /// Whether it went off the network, which lets go of answers held.
     gone: bool,
 }
 
 impl State {
-    /// The samples it was sent, in order.
-    pub fn samples(&self) -> Vec<i16> {
+    /// The samples it was sent, in order, interleaved, from -1 to 1.
+    pub fn samples(&self) -> Vec<f32> {
         self.packets
             .values()
             .flat_map(|packet| packet.samples.iter().copied())
             .collect()
+    }
+
+    /// List the formats of `audioFormat` bits `formats` for realtime sound
+    /// in `GET /info`, as Shairport Sync does.
+    pub fn list_formats(&mut self, formats: u64) {
+        self.list("audioStream", formats);
+    }
+
+    /// List them for buffered sound, as a HomePod does.
+    pub fn list_buffered(&mut self, formats: u64) {
+        self.list("bufferStream", formats);
+    }
+
+    fn list(&mut self, stream: &str, formats: u64) {
+        let mut info = self.info.take().unwrap_or_default();
+        let mut supported = info
+            .remove("supportedFormats")
+            .and_then(Value::into_dictionary)
+            .unwrap_or_default();
+        supported.insert(stream.into(), Value::Integer(formats.into()));
+        info.insert("supportedFormats".into(), Value::Dictionary(supported));
+        self.info = Some(info);
     }
 
     /// The requests with this method and path, query aside.
@@ -208,11 +251,78 @@ impl State {
 struct Fake {
     kind: Kind,
     state: Watched<State>,
+    master: Master,
+}
+
+/// The clock the fake keeps as PTP's master: its identity, and its time.
+pub const MASTER: ClockId = 0x0200_00FF_FE00_0002;
+/// The master's time when the fake starts.
+const MASTER_START: Duration = Duration::from_secs(1_000);
+
+/// The fake's PTP clock: where it says its time from, and since when it
+/// has kept it, on the fake's clock.
+struct Master {
+    socket: UdpSocket,
+    clock: Clock,
+    since: Instant,
+}
+
+impl Master {
+    /// Its time at `at`, on the fake's clock, in nanoseconds.
+    fn time_at(&self, at: Instant) -> u128 {
+        (MASTER_START + at.saturating_duration_since(self.since)).as_nanos()
+    }
+
+    /// Say it's the master, and its time now, to `peers` at `port`.
+    fn lead(&self, peers: &[IpAddr], port: u16) {
+        let now = self.master_now();
+        for peer in peers {
+            let to = SocketAddr::new(*peer, port);
+            let _ = self.socket.send_to(&ptp::announce(MASTER, 248, 1), to);
+            let _ = self.socket.send_to(&ptp::follow_up(MASTER, now, 1), to);
+        }
+    }
+
+    fn master_now(&self) -> u128 {
+        self.time_at(self.clock.now())
+    }
+}
+
+/// The peers a SETPEERS or SETPEERSX names, by address.
+fn peers_in(request: &Received) -> Vec<IpAddr> {
+    let Some(Value::Array(peers)) = property_list::read(&request.body) else {
+        return Vec::new();
+    };
+    peers
+        .iter()
+        .filter_map(|peer| match peer {
+            Value::String(address) => Some(address.as_str()),
+            Value::Dictionary(peer) => peer.get("ID").and_then(Value::as_string),
+            _ => None,
+        })
+        .filter_map(|address| address.parse().ok())
+        .collect()
 }
 
 impl Fake {
     fn state(&self) -> Changing<'_, State> {
         self.state.lock()
+    }
+
+    /// Told its PTP peers: its clock says its time to them, unless it's
+    /// silent or there's nowhere to.
+    fn told_peers(&self, request: &Received) {
+        let peers = peers_in(request);
+        let port = {
+            let mut state = self.state();
+            state.peers.clone_from(&peers);
+            state.ptp_port.filter(|_| !state.ptp_silent)
+        };
+        let mut peers = peers;
+        peers.dedup();
+        if let Some(port) = port {
+            self.master.lead(&peers, port);
+        }
     }
 
     /// What it was told with `/play`, `/rate`, `/scrub` and `/stop`.
@@ -259,7 +369,14 @@ impl Owner for Fake {
                 match heard {
                     Heard::Connected => state.connections += 1,
                     Heard::Closed => state.closed += 1,
-                    Heard::Request(request) => state.requests.push(request),
+                    Heard::Request(request) => {
+                        let peers = matches!(request.method.as_str(), "SETPEERS" | "SETPEERSX");
+                        state.requests.push(request.clone());
+                        if peers {
+                            drop(state);
+                            self.told_peers(&request);
+                        }
+                    }
                     Heard::Volume(db) => state.volume_db = db,
                     Heard::Clock { answer, .. } => {
                         if let Some(answer) = answer {
@@ -278,6 +395,7 @@ impl Owner for Fake {
                     }
                     Heard::Sync(sync) => state.syncs.push(sync),
                     Heard::Resent(seq) => state.resent.push(seq),
+                    Heard::Unnamed(ssrc) => state.unnamed.push(ssrc),
                     Heard::Told(_) | Heard::ShowPin(_) | Heard::Paired(_) => {}
                 }
             }
@@ -365,6 +483,12 @@ impl Owner for Fake {
             }
             ("POST", "/feedback") if state.refuse_feedback => Some(500),
             ("RECORD", _) if state.refuse_record => Some(453),
+            ("ANNOUNCE" | "SETUP", _)
+                if asked_format(request)
+                    .is_some_and(|format| state.refuse_formats.contains(&format)) =>
+            {
+                Some(415)
+            }
             _ => None,
         }
     }
@@ -396,6 +520,23 @@ impl Owner for Fake {
     }
 }
 
+/// The format a stream is asked for in: by its ANNOUNCE's `rtpmap`, or
+/// its SETUP's `audioFormat`.
+fn asked_format(request: &Received) -> Option<Format> {
+    if request.method == "ANNOUNCE" {
+        return Format::from_sdp(&String::from_utf8_lossy(&request.body));
+    }
+    let stream = request
+        .dictionary()
+        .get("streams")?
+        .as_array()?
+        .first()?
+        .as_dictionary()?
+        .get("audioFormat")?
+        .as_unsigned_integer()?;
+    Format::from_audio_format(stream)
+}
+
 pub struct FakeReceiver {
     address: SocketAddr,
     kind: Kind,
@@ -411,7 +552,13 @@ impl FakeReceiver {
     /// As `start`, when each packet comes read off `clock`: a test's, as
     /// it steps it.
     pub fn start_by(kind: Kind, clock: Clock) -> Self {
+        let master = Master {
+            socket: UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for its clock"),
+            since: clock.now(),
+            clock: clock.clone(),
+        };
         let fake = Arc::new(Fake {
+            master,
             kind,
             state: Watched::new(State {
                 requests: Vec::new(),
@@ -434,12 +581,14 @@ impl FakeReceiver {
                 audio_latency: 0,
                 packets: BTreeMap::new(),
                 resent: Vec::new(),
+                unnamed: Vec::new(),
                 syncs: Vec::new(),
                 timing: None,
                 event_reply: None,
                 said: 0,
                 refuse_feedback: false,
                 refuse_record: false,
+                refuse_formats: Vec::new(),
                 refuse_pairing: false,
                 held: None,
                 cut: None,
@@ -448,8 +597,25 @@ impl FakeReceiver {
                 events_closed: false,
                 events_held: false,
                 queue: Vec::new(),
+                ptp_port: None,
+                ptp_silent: false,
+                peers: Vec::new(),
+                woken: Vec::new(),
                 gone: false,
             }),
+        });
+        let hearing = Arc::clone(&fake);
+        thread::spawn(move || {
+            let mut buffer = [0; 128];
+            while let Ok(n) = hearing.master.socket.recv(&mut buffer) {
+                let mut state = hearing.state();
+                if state.gone {
+                    break;
+                }
+                if let Some((priority1, _)) = ptp::announced(&buffer[..n]) {
+                    state.woken.push(priority1);
+                }
+            }
         });
         let (receiving, secret) = kind.receiver();
         let config = Config {
@@ -547,7 +713,7 @@ impl FakeReceiver {
                         "deviceid={id} features=0x445F8A00,0x1C340 flags=0x4 model=Speaker1,1"
                     ),
                 )),
-                None,
+                Some(&record(raop_name("Fake Speaker"), "cn=0,1,2,3 et=0,3,5")),
             ),
             Kind::OldSpeaker => Device::from_records(
                 None,
@@ -591,6 +757,26 @@ impl FakeReceiver {
         self.receiver.stop();
         // Answers held are let go of, to a connection closed.
         self.state().gone = true;
+        // Its clock's thread wakes to see it.
+        let master = &self.fake.master.socket;
+        if let Ok(at) = master.local_addr() {
+            let _ = master.send_to(&[], at);
+        }
+    }
+
+    /// Where its PTP clock says its time from: where a follower's
+    /// Announces go.
+    pub fn ptp_port(&self) -> u16 {
+        self.fake
+            .master
+            .socket
+            .local_addr()
+            .map_or(0, |at| at.port())
+    }
+
+    /// The time on its PTP clock at `at`, on its own, in nanoseconds.
+    pub fn master_time_at(&self, at: Instant) -> u128 {
+        self.fake.master.time_at(at)
     }
 
     /// Show another code, as the TV asking for it does after a while: the

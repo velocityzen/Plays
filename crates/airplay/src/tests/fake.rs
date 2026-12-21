@@ -78,16 +78,18 @@ fn each_packet_comes_with_when_it_came_on_its_clock() {
         &fake.device(),
         None,
         &Sender::new("Plays test"),
+        None,
+        &|_| None,
         sent.clone(),
     )
     .unwrap();
-    let packet = vec![0; FRAMES_PER_PACKET * CHANNELS];
+    let packet = vec![0.0; FRAMES_PER_PACKET * CHANNELS];
     stream.write(&packet).unwrap();
     assert!(fake.wait_for(|state| state.packets.len() == 1));
     let later = Duration::from_secs(5);
     heard.step(later);
     // Due, so it goes at once.
-    sent.step(frames(FRAMES_PER_PACKET as u64));
+    sent.step(frames(FRAMES_PER_PACKET as u64, 44_100));
     stream.write(&packet).unwrap();
     assert!(fake.wait_for(|state| state.packets.len() == 2));
     let came: Vec<Instant> = fake

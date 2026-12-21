@@ -5,9 +5,11 @@
 
 #![forbid(unsafe_code)]
 
+mod alac;
 mod audio;
 mod browser;
 mod channel;
+mod codec;
 mod connection;
 mod credentials;
 mod crypto;
@@ -18,6 +20,7 @@ mod error;
 pub mod fake;
 mod message;
 mod property_list;
+mod ptp;
 #[cfg(any(test, feature = "receiver"))]
 pub mod receiver;
 mod rsa;
@@ -31,10 +34,12 @@ mod video;
 
 pub use audio::AudioStream;
 pub use browser::{Browser, Found};
+pub use codec::{Codec, Encoder, Encoders, Format, Sound};
 pub use credentials::Credentials;
 pub use device::{Device, Features, Pairing, Record};
 pub use error::{Error, Result};
 pub use network::clock::Clock;
+pub use ptp::Ptp;
 pub use screen::{Hdr, Screen};
 pub use session::{Event, Sender};
 pub use video::{PasswordPairing, PinPairing, PlaybackInfo, PlaybackState, VideoSession};

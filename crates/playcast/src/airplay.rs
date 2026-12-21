@@ -427,6 +427,7 @@ fn is_shown(heard: &Heard) -> bool {
     match heard {
         Heard::Request(Received { method, .. }) => method == "SETUP",
         Heard::Sound { .. } | Heard::Sync(_) | Heard::Resent(_) | Heard::Clock { .. } => false,
+        Heard::Unnamed(_) => false,
         Heard::EventAnswer { .. } | Heard::Volume(_) => false,
         _ => true,
     }

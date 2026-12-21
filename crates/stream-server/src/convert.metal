@@ -68,6 +68,9 @@ struct Tone {
   float scene_curve[20];
   float shot_curve[32];
   float tone_curve[32];
+  // SDR white in nits where the shot's colors are squeezed into BT.709's
+  // gamut, by the table in the `gamut` texture; 0 where they aren't.
+  float gamut_white;
 };
 
 float3 by_rows(constant float4 *rows, float3 v) {
@@ -77,11 +80,14 @@ float3 by_rows(constant float4 *rows, float3 v) {
 // Linear BT.2020 light, relative to SDR white, fitted to SDR as Plays'
 // crates/hdr TvMapper fits it: in BT.709's primaries, under SDR white,
 // with the shot's tone detail by `detail` (the prelude's `shot_detail`),
-// coded for a TV.
-float3 fitted_to_sdr(float3 light, constant Convert &c, constant Tone &tone, float2 detail) {
+// its colors squeezed into BT.709's gamut by `gamut`'s table (the
+// prelude's `gamut_squeezed`), coded for a TV.
+float3 fitted_to_sdr(float3 light, constant Convert &c, constant Tone &tone, float2 detail,
+                     texture2d<float> gamut) {
   float3 rgb = by_rows(c.primaries, light);
   rgb = tone_mapped(rgb, 1.0, c.out_most.y, tone.scene_curve, tone.shot_curve, tone.tone_curve,
                     detail);
+  rgb = gamut_squeezed(rgb, tone.gamut_white, gamut);
   return pow(saturate(rgb), c.out_most.z);
 }
 
@@ -150,7 +156,7 @@ float3 converted_at(float2 at,
                     texture2d<float, access::sample> luma,
                     texture2d<float, access::sample> chroma,
                     texture2d<float, access::sample> chroma2,
-                    texture2d<float> detail,
+                    texture2d<float> detail, texture2d<float> gamut,
                     constant Convert &c, constant Tone &tone,
                     constant DoviParams *dovi) {
   if (!in_picture(at, c)) {
@@ -164,7 +170,7 @@ float3 converted_at(float2 at,
   }
   float2 position = (at - float2(c.picture.xy)) / float2(c.picture.zw - c.picture.xy);
   return by_rows(c.out_matrix,
-                 fitted_to_sdr(light, c, tone, shot_detail_at(detail, position)));
+                 fitted_to_sdr(light, c, tone, shot_detail_at(detail, position), gamut));
 }
 
 // Tone detail's differences (the prelude's `shot_detail_difference`) at
@@ -215,6 +221,7 @@ kernel void convert(texture2d<float, access::sample> luma [[texture(0)]],
                     texture2d<uint, access::write> luma_out [[texture(4)]],
                     texture2d<uint, access::write> chroma_out [[texture(5)]],
                     texture2d<float> detail [[texture(6)]],
+                    texture2d<float> gamut [[texture(7)]],
                     constant Convert &c [[buffer(0)]],
                     constant Tone &tone [[buffer(1)]],
                     constant DoviParams *dovi [[buffer(2)]],
@@ -236,7 +243,7 @@ kernel void convert(texture2d<float, access::sample> luma [[texture(0)]],
     float2 middle = float2(at) + 0.5;
     float y = 0.0;
     if (!scaled) {
-      float3 signals = converted_at(middle, luma, chroma, chroma2, detail, c, tone, dovi);
+      float3 signals = converted_at(middle, luma, chroma, chroma2, detail, gamut, c, tone, dovi);
       y = signals.x;
       chroma_sum += signals.yz;
     } else if (in_picture(middle, c)) {

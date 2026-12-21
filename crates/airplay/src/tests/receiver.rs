@@ -486,7 +486,7 @@ fn an_airplay_1_speaker_is_announced_as_it_takes_sound() {
     let (receiver, kept) = start(Kind::OldSpeaker, "");
     let device = device(&receiver, ("AirPort10,115", "0x200"));
     let (mut stream, _events) = AudioStream::connect(&device, None, &sender()).unwrap();
-    let packet = vec![7; crate::rtp::FRAMES_PER_PACKET * crate::rtp::CHANNELS];
+    let packet = vec![7.0 / 32_768.0; crate::rtp::FRAMES_PER_PACKET * crate::rtp::CHANNELS];
     stream.write(&packet).unwrap();
     let sound = |heard: &Heard| match heard {
         Heard::Sound { packet, .. } => Some(packet.samples.clone()),
@@ -496,4 +496,44 @@ fn an_airplay_1_speaker_is_announced_as_it_takes_sound() {
         .wait_until(|heard| heard.iter().any(|heard| sound(heard).is_some()));
     assert_eq!(kept.0.lock().iter().find_map(sound), Some(packet));
     stream.stop();
+}
+
+/// Buffered sound's packets come each after its length, which counts its
+/// own two bytes: one too short for that, or cut off, ends them.
+#[test]
+fn buffered_packets_come_after_their_length() {
+    let mut stream: &[u8] = &[0, 5, 1, 2, 3, 0, 2, 0, 6, 9];
+    assert_eq!(framed(&mut stream), Some(vec![1, 2, 3]));
+    assert_eq!(framed(&mut stream), Some(vec![]));
+    assert_eq!(framed(&mut stream), None, "cut off");
+    let mut short: &[u8] = &[0, 1, 7];
+    assert_eq!(framed(&mut short), None);
+    let mut nothing: &[u8] = &[];
+    assert_eq!(framed(&mut nothing), None);
+}
+
+/// A buffered packet is decoded in the format its SSRC names, whatever the
+/// SETUP said; one whose SSRC names none is dropped.
+#[test]
+fn a_buffered_packet_is_decoded_in_the_format_its_ssrc_names() {
+    let sound: Vec<f32> = (0..crate::rtp::FRAMES_PER_PACKET * 2)
+        .map(|at| (at as f32 * 0.01).sin() / 2.0)
+        .collect();
+    let deep = Format::named("ALAC/48000/24/2").unwrap();
+    let packet = |format: Format, ssrc: u32| {
+        let first = crate::rtp::FIRST_BUFFERED | 5;
+        let mut packet = crate::rtp::buffered_header(first, 352, ssrc).to_vec();
+        packet.extend(format.encode(&sound));
+        packet
+    };
+    for format in [Format::ALAC, deep] {
+        let ssrc = format.buffered_ssrc().unwrap();
+        let (named, (seq, timestamp, _, samples)) =
+            open_buffered(&packet(format, ssrc), &Encryption::None).expect("decoded");
+        assert_eq!((named, seq, timestamp), (format, 5, 352));
+        assert_eq!(format.decode(&format.encode(&sound)), Some(samples));
+    }
+    assert!(open_buffered(&packet(Format::ALAC, 7), &Encryption::None).is_none());
+    let pcm_named_alac = packet(Format::PCM, Format::ALAC.buffered_ssrc().unwrap());
+    assert!(open_buffered(&pcm_named_alac, &Encryption::None).is_none());
 }

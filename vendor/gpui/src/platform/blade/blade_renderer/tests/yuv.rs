@@ -367,3 +367,138 @@ fn a_frames_tone_detail_is_readied_once_for_each_shot_and_given_back_with_its_fr
             .all(|view| yuv.spare.iter().any(|t| t.view == *view))
     );
 }
+
+/// A PQ frame of `DETAILED`'s size, 8 bits, its every pixel BT.2020's
+/// light as near `nits` in red, green and blue as 8 bits come, its planes
+/// holding R', G' and B' as they are: the frame, and its light, relative
+/// to SDR white, in BT.709's primaries.
+fn pq_color(nits: [f32; 3]) -> (YuvFrame, [f32; 3]) {
+    let (width, height) = (DETAILED.width.0 as usize, DETAILED.height.0 as usize);
+    let codes = nits.map(|nits| (hdr::nits_to_pq(nits) * 255.).round() as u8);
+    let [r, g, b] = codes;
+    let planes = vec![
+        vec![r; width * height],
+        vec![g; width * height / 4],
+        vec![b; width * height / 4],
+    ];
+    // Columns of BT.2020's light to BT.709's.
+    let rows = hdr::BT2020_TO_BT709;
+    let column = |c: usize| [rows[0][c], rows[1][c], rows[2][c], 0.];
+    let color = YuvColor {
+        ycbcr_to_rgb: IDENTITY,
+        to_srgb_primaries: [column(0), column(1), column(2), [0., 0., 0., 1.]],
+        ..PQ_GREY
+    };
+    let frame = YuvFrame::new(
+        width as u32,
+        height as u32,
+        YuvLayout::Planar,
+        false,
+        planes,
+        color,
+    );
+    let light = codes.map(|code| hdr::pq_to_nits(code as f32 / 255.) / REFERENCE_WHITE_NITS);
+    (frame.unwrap(), hdr::bt2020_to_bt709(light))
+}
+
+/// `frame` drawn by `shot` over all of `DETAILED`: its middle pixel's red,
+/// green and blue, as drawn, encoded.
+fn color_drawn_by(
+    offscreen: &mut BladeOffscreen,
+    frame: &YuvFrame,
+    shot: hdr::ShotCurve,
+) -> [f32; 3] {
+    let (width, height) = (DETAILED.width.0 as f32, DETAILED.height.0 as f32);
+    let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(height)));
+    let mut scene = Scene::default();
+    scene.insert_primitive(PaintSurface {
+        order: 0,
+        bounds: bounds.scale(1.),
+        content_mask: ContentMask { bounds }.scale(1.),
+        frame: frame.clone(),
+        gamma: 1.,
+        scene_curve: None,
+        shot_curve: Some(shot),
+        tone_curve: hdr::ToneCurve::default(),
+        content: ContentTransform::IDENTITY,
+        upscaling: Upscaling::Smooth,
+    });
+    scene.finish();
+    offscreen.render(&scene, DETAILED).unwrap();
+    let mut halves = Vec::new();
+    offscreen.read(&mut halves);
+    let middle = (DETAILED.width.0 as usize * (DETAILED.height.0 as usize / 2) + 16) * 4;
+    [0, 1, 2].map(|channel| half_to_f32(halves[middle + channel]))
+}
+
+/// `light`, relative to SDR white in BT.709's primaries, as `shot` fits it
+/// to SDR white and its level 9 squeezes it into BT.709's gamut, if it
+/// does, then as the swapchain keeps it: under none and over SDR white
+/// clipped, and encoded.
+fn shown_by(shot: hdr::ShotCurve, light: [f32; 3]) -> [f32; 3] {
+    let fit = shot.fitted(GRADED_WHITE_NITS, Primaries::Bt709);
+    let brightest = light[0].max(light[1]).max(light[2]);
+    let fitted = light.map(|c| c * fit.light(brightest) / brightest);
+    let squeezed = (shot.squeeze(Primaries::Bt709))
+        .map_or(fitted, |squeeze| squeeze.squeezed(fitted, fit.white));
+    squeezed.map(|c| hdr::srgb_encode(c.clamp(0., 1.)))
+}
+
+/// A shot mastered on a BT.2020 display, by its level 9, squeezes BT.2020's
+/// green into BT.709's gamut as the hdr crate squeezes it, where without a
+/// level 9 its colors are clipped: its red, none clipped, comes just inside
+/// the edge, by more than the drawing is off by.
+#[test]
+fn a_shot_mastered_in_a_wider_gamut_is_squeezed_into_bt709s() {
+    let Some(mut offscreen) = offscreen() else {
+        return;
+    };
+    let plain = shot(0);
+    let mastered = plain.mastered_in(hdr::Gamut::of_level9(2, [[0; 2]; 3]));
+    let (green, light) = pq_color([5., 40., 1.]);
+    assert!(light[0] < 0., "out of BT.709's gamut: {light:?}");
+    for shot in [plain, mastered] {
+        let drawn = color_drawn_by(&mut offscreen, &green, shot);
+        let shown = shown_by(shot, light);
+        for (drawn, shown) in drawn.iter().zip(shown) {
+            assert!((drawn - shown).abs() < 4e-3, "{drawn:?}, not {shown:?}");
+        }
+    }
+    let [plain_red, ..] = color_drawn_by(&mut offscreen, &green, plain);
+    let [squeezed_red, ..] = color_drawn_by(&mut offscreen, &green, mastered);
+    assert_eq!(plain_red, 0.);
+    assert!(squeezed_red > 4e-3, "{squeezed_red}");
+}
+
+/// A squeeze's table is uploaded once, while the frames squeezed by it are
+/// drawn, in a texture of two floats for each of its intensities and hues,
+/// then given back; a shot without a level 9 uploads none.
+#[test]
+fn a_squeezes_table_is_uploaded_once_and_given_back_once_no_frame_is_squeezed_by_it() {
+    let Some(mut offscreen) = offscreen() else {
+        return;
+    };
+    let plain = shot(0);
+    let mastered = plain.mastered_in(hdr::Gamut::of_level9(2, [[0; 2]; 3]));
+    let (green, _) = pq_color([5., 40., 1.]);
+    color_drawn_by(&mut offscreen, &green, plain);
+    assert!(offscreen.renderer.yuv.gamuts.is_empty());
+
+    color_drawn_by(&mut offscreen, &green, mastered);
+    let gamuts = &offscreen.renderer.yuv.gamuts;
+    assert_eq!(gamuts.len(), 1);
+    let texture = &gamuts[0].texture;
+    assert_eq!(
+        (texture.format, texture.size),
+        (GAMUT_FORMAT, (HUES as u32, INTENSITIES as u32))
+    );
+    let view = texture.view;
+    color_drawn_by(&mut offscreen, &green, mastered);
+    let gamuts = &offscreen.renderer.yuv.gamuts;
+    assert_eq!((gamuts.len(), gamuts[0].texture.view), (1, view));
+
+    color_drawn_by(&mut offscreen, &green, plain);
+    let yuv = &offscreen.renderer.yuv;
+    assert!(yuv.gamuts.is_empty());
+    assert!(yuv.spare.iter().any(|texture| texture.view == view));
+}
