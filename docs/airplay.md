@@ -96,12 +96,12 @@ AirPlay 1 names a format by `cn`. AirPlay 2 names it by a bit of
 `GET /info`. Plays tries the best format that a speaker lists first:
 PCM at 48 kHz and 24-bit, then lower rates and sizes, ALAC before PCM at
 44.1 kHz and 16-bit. At each rate, stereo goes before mono, and lossless
-before AAC-LC, then AAC-ELD. If the speaker refuses the format, or lists no formats,
-Plays tries the next one. A speaker that plays a format
-for 10 seconds without an error starts in that format next time. A
-speaker lost before then starts one format lower. Plays keeps these
-formats in `airplay-sound.json`, beside `airplay.json`. Plays sends no
-sound to a speaker that lists no format that Plays sends.
+before AAC-LC, then AAC-ELD. If the speaker refuses the format, or lists
+no formats, Plays tries the next one. A speaker that plays a format for
+10 seconds without an error starts in that format next time. A speaker
+lost before then starts one format lower. Plays keeps these formats in
+`airplay-sound.json`, beside `airplay.json`. Plays sends no sound to a
+speaker that lists no format that Plays sends.
 
 On macOS, AudioToolbox codes AAC-LC in packets of 1024 frames, and
 AAC-ELD in packets of 480 frames, without SBR. On Linux, FFmpeg's own
@@ -109,6 +109,10 @@ encoder codes AAC-LC, and macOS uses it too if AudioToolbox fails.
 Receivers are not told the AudioSpecificConfig, so Plays sends AAC only
 if its config is the one receivers assume. Linux has no AAC-ELD encoder
 under the LGPL, so Plays on Linux sends no AAC-ELD.
+
+Plays sends no Opus. Opus is mono only, so it ranks below every other
+format, and every AirPlay 2 speaker takes lossless stereo. Also, no
+reference gives the frames in an Opus packet.
 
 | Feature                                        | How                                   | 1   | 2 legacy | 2 modern | Plays |
 | ---------------------------------------------- | ------------------------------------- | --- | -------- | -------- | ----- |
