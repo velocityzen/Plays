@@ -1877,7 +1877,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
   ---@param args plays.block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1893,7 +1893,7 @@ do
 
   ---**Move Block to Window**
   ---
-  ---Move the block to the last place in another window, where it continues to play.
+  ---Move the block to the last place in another window, where it continues to play. If the block was the last in its window, that window closes.
   ---@param args plays.block.move_to_window.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1901,7 +1901,7 @@ do
 
   ---**Move Block to New Window**
   ---
-  ---Move the block to a window of its own beside this one, where it continues to play.
+  ---Move the block to a window of its own beside this one, where it continues to play. If the block was the last in its window, that window closes.
   ---@param args? plays.OnBlock
   ---@return plays.block.move_to_new_window.Result? result {window}: the new window's id.
   ---@return string? why Why not, if it failed.
@@ -5475,7 +5475,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
   ---@param args plays.Block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5491,7 +5491,7 @@ do
 
   ---**Move Block to Window**
   ---
-  ---Move the block to the last place in another window, where it continues to play.
+  ---Move the block to the last place in another window, where it continues to play. If the block was the last in its window, that window closes.
   ---@param args plays.Block.move_to_window.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5499,7 +5499,7 @@ do
 
   ---**Move Block to New Window**
   ---
-  ---Move the block to a window of its own beside this one, where it continues to play.
+  ---Move the block to a window of its own beside this one, where it continues to play. If the block was the last in its window, that window closes.
   ---@return plays.block.move_to_new_window.Result? result {window}: the new window's id.
   ---@return string? why Why not, if it failed.
   function node.move_to_new_window() end

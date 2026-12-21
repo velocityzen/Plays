@@ -50,6 +50,11 @@ fn name(window: PlayerWindowHandle, cx: &VisualTestContext) -> String {
         .unwrap()
 }
 
+/// Whether `window` is still open.
+fn is_open(window: PlayerWindowHandle, cx: &VisualTestContext) -> bool {
+    cx.windows().contains(&window.into())
+}
+
 /// The player window the API names `name`.
 fn named(name: &str, cx: &VisualTestContext) -> PlayerWindowHandle {
     cx.windows()
@@ -445,11 +450,15 @@ fn a_block_moves_to_another_window_or_one_of_its_own_and_plays_on(cx: &mut TestA
 
     let to = json!({"window": name(second, &cx)});
     run_on(&mut cx, a, "block.move_to_window", to.clone()).unwrap();
-    assert_eq!(blocks(first, &cx), slice::from_ref(b));
+    assert_eq!(
+        blocks(first, &cx),
+        slice::from_ref(b),
+        "open with the other"
+    );
     assert_eq!(blocks(second, &cx), [c.clone(), a.clone()], "last there");
     assert!(playing(a, &cx), "it plays on");
     assert_eq!(in_front(&cx), Some(a.clone()), "keys go to it there");
-    run_on(&mut cx, &c, "block.move_to_window", to).unwrap();
+    run_on(&mut cx, &c, "block.move_to_window", to.clone()).unwrap();
     assert_eq!(
         blocks(second, &cx),
         [c.clone(), a.clone()],
@@ -471,7 +480,16 @@ fn a_block_moves_to_another_window_or_one_of_its_own_and_plays_on(cx: &mut TestA
     assert_ne!(own, first);
     assert_ne!(own, second);
     assert_eq!(blocks(own, &cx), slice::from_ref(b));
-    assert!(blocks(first, &cx).is_empty());
+    assert!(
+        !is_open(first, &cx),
+        "the window its last block left closes"
+    );
+    assert!(playing(b, &cx), "it plays on");
+
+    // Its last block moved to a window there already.
+    run_on(&mut cx, b, "block.move_to_window", to).unwrap();
+    assert_eq!(blocks(second, &cx), [c.clone(), a.clone(), b.clone()]);
+    assert!(!is_open(own, &cx), "that one closes too");
     assert!(playing(b, &cx), "it plays on");
 }
 
@@ -548,14 +566,15 @@ fn a_block_goes_beside_another_or_swaps_places_with_it_in_its_window_or_another(
         arranged(first, &mut cx),
         json!({"column": [{"row": [a_id, c_id]}, b_id]})
     );
-    assert!(blocks(second, &cx).is_empty());
+    assert!(!is_open(second, &cx), "the window it was alone in closes");
     assert!(playing(&c, &cx), "it plays on");
-    let back = json!({"window": name(second, &cx)});
-    run_on(&mut cx, &c, "block.move_to_window", back).unwrap();
+    let back = run_on(&mut cx, &c, "block.move_to_new_window", Value::Null).unwrap();
+    let back = named(back["window"].as_str().expect("its window"), &cx);
     assert_eq!(arranged(first, &mut cx), json!({"column": [a_id, b_id]}));
     run_on(&mut cx, &c, "block.swap", json!({"with": b_id})).unwrap();
     assert_eq!(arranged(first, &mut cx), json!({"column": [a_id, c_id]}));
-    assert_eq!(blocks(second, &cx), slice::from_ref(b), "in its place");
+    assert_eq!(blocks(back, &cx), slice::from_ref(b), "in its place");
+    assert!(is_open(back, &cx), "a window swapped out of stays open");
     assert!(playing(b, &cx) && playing(&c, &cx), "both play on");
 }
 

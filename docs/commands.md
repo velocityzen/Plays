@@ -3544,14 +3544,14 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Put Block Beside
 
-`block.place`: Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move.
+`block.place`: Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
 
 - Acts on a block.
 - Arguments:
   - `beside` (text): The block, by its id or label in any window, or by its place from 1 in the window in front.
   - `side` (one of left, right, above, below): The side of that block.
 - Returns: nothing.
-- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
+- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Swap Block With
 
@@ -3565,22 +3565,22 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move Block to Window
 
-`block.move_to_window`: Move the block to the last place in another window, where it continues to play.
+`block.move_to_window`: Move the block to the last place in another window, where it continues to play. If the block was the last in its window, that window closes.
 
 - Acts on a block.
 - Arguments:
   - `window` (text): The id or label of the window, or its number from 1.
 - Returns: nothing.
-- Events: [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed).
+- Events: [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Move Block to New Window
 
-`block.move_to_new_window`: Move the block to a window of its own beside this one, where it continues to play.
+`block.move_to_new_window`: Move the block to a window of its own beside this one, where it continues to play. If the block was the last in its window, that window closes.
 
 - Acts on a block.
 - Arguments: none.
 - Returns: {window}: the new window's id.
-- Events: [`window.created`](#windowcreated), [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed).
+- Events: [`window.created`](#windowcreated), [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Copy File Path
 
@@ -4189,7 +4189,7 @@ A player window closed. Plays tells this after it tells that each of its blocks 
 - Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`: the values for its window.
-- Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), or Plays quitting.
+- Caused by: [`app.quit`](#quit-plays), [`window.close`](#close-window), [`window.close_others`](#close-other-windows), [`block.place`](#put-block-beside), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or Plays quitting.
 
 #### window.label_changed
 
@@ -4208,7 +4208,7 @@ Another player window came to the front, or no window is in front. If no window 
 - Heard by listeners to the events of the app, and listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`: the values for its window.
-- Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#quit-plays), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), or a click on another window.
+- Caused by: [`app.open`](#open-paths-or-urls), [`app.quit`](#quit-plays), [`window.new`](#new-window), [`window.close`](#close-window), [`window.focus`](#go-to-window), [`window.next`](#next-window), [`window.previous`](#previous-window), [`window.back`](#go-back-one-window), [`window.recent`](#go-to-recent-window), [`block.focus`](#go-to-block), [`block.place`](#put-block-beside), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on another window.
 
 #### window.video_only.on
 
