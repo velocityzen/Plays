@@ -1,9 +1,9 @@
-//! Live sound to a speaker: 16-bit stereo PCM at 44.1 kHz, sent as it is
-//! due on the stream's clock, so the writer keeps time with the speaker.
-//! AirPlay 2 speakers take it as realtime audio, each packet sealed with a
-//! key sent in SETUP; AirPlay 1 ones as RAOP: plain, or, to a speaker that
-//! takes it only encrypted, in AES under a key the ANNOUNCE gives wrapped
-//! for it.
+//! Live sound to a speaker: 16-bit stereo at 44.1 kHz, in ALAC where it
+//! takes that, else in PCM, sent as it is due on the stream's clock, so
+//! the writer keeps time with the speaker. AirPlay 2 speakers take it as
+//! realtime audio, each packet sealed with a key sent in SETUP; AirPlay 1
+//! ones as RAOP: plain, or, to a speaker that takes it only encrypted, in
+//! AES under a key the ANNOUNCE gives wrapped for it.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -15,6 +15,7 @@ use network::events::Receiver;
 use network::lock;
 use plist::{Dictionary, Value};
 
+use crate::codec::Codec;
 use crate::connection::Request;
 use crate::crypto;
 use crate::device::Device;
@@ -29,8 +30,6 @@ use crate::session::{Control, Event, Sender, unsigned};
 pub const LATENCY: u32 = 22_050 + SAMPLE_RATE;
 /// The packets kept to send again.
 const BACKLOG: usize = 1000;
-/// AirPlay 2's code for 16-bit stereo PCM at 44.1 kHz.
-const PCM_44100_16_2: u64 = 0x800;
 /// The lowest volume in dB, and silence.
 const MIN_DB: f32 = -30.0;
 const MUTED_DB: f32 = -144.0;
@@ -79,6 +78,7 @@ pub struct AudioStream {
     control_socket: Arc<UdpSocket>,
     receiver_control: SocketAddr,
     encryption: Encryption,
+    codec: Codec,
     ssrc: u32,
     seq: u16,
     /// RTP time of the next frame.
@@ -128,6 +128,12 @@ impl AudioStream {
         if !device.plays_audio() {
             return Err(Error::protocol("it doesn't play sound"));
         }
+        let codec = Codec::for_speaker(&device.codecs).ok_or_else(|| {
+            Error::protocol(format!(
+                "it takes sound only in codecs {:?}, neither PCM nor ALAC",
+                device.codecs
+            ))
+        })?;
         // AirPlay 1's encryptions (`et`): 0 none, 1 RSA; the rest are
         // FairPlay's and MFi's, which this doesn't do.
         let encryption = if device.airplay2() {
@@ -151,10 +157,10 @@ impl AudioStream {
         let (data_port, receiver_control_port, output_latency) = match &encryption {
             Encryption::Sealed(key) => {
                 control.setup(sender)?;
-                setup_stream(&control, control_port, *key)?
+                setup_stream(&control, control_port, *key, codec)?
             }
             _ => {
-                let ports = announce_and_setup(&mut control, control_port, &encryption)?;
+                let ports = announce_and_setup(&mut control, control_port, &encryption, codec)?;
                 control.keep_alive(|| Request::rtsp("OPTIONS", "*"))?;
                 ports
             }
@@ -188,6 +194,7 @@ impl AudioStream {
             control_socket,
             receiver_control: SocketAddr::new(remote, receiver_control_port),
             encryption,
+            codec,
             ssrc: rand::random(),
             seq,
             timestamp: LATENCY,
@@ -216,6 +223,11 @@ impl AudioStream {
                 .header("RTP-Info", self.rtp_info()),
         )?;
         Ok(())
+    }
+
+    /// How its sound is coded.
+    pub fn codec(&self) -> Codec {
+        self.codec
     }
 
     /// The clock the stream goes by.
@@ -272,7 +284,7 @@ impl AudioStream {
             self.since_sync = 0;
         }
         let header = rtp::audio_header(first, self.seq, self.timestamp, self.ssrc);
-        let mut payload = rtp::payload(samples);
+        let mut payload = self.codec.encode(samples);
         let mut packet = header.to_vec();
         match &self.encryption {
             Encryption::Sealed(key) => {
@@ -385,15 +397,21 @@ pub(crate) fn frames(n: u64) -> Duration {
     Duration::from_nanos(n * 1_000_000_000 / u64::from(SAMPLE_RATE))
 }
 
-/// AirPlay 2's second SETUP: the stream, with the key its packets are
-/// sealed with. Gives the receiver's data and control ports.
-fn setup_stream(control: &Control, control_port: u16, key: [u8; 32]) -> Result<(u16, u16, u32)> {
+/// AirPlay 2's second SETUP: the stream, coded by `codec`, with the key
+/// its packets are sealed with. Gives the receiver's data and control
+/// ports.
+fn setup_stream(
+    control: &Control,
+    control_port: u16,
+    key: [u8; 32],
+    codec: Codec,
+) -> Result<(u16, u16, u32)> {
     let int = |n: u64| Value::Integer(n.into());
     let mut stream = Dictionary::new();
-    stream.insert("audioFormat".into(), int(PCM_44100_16_2));
+    stream.insert("audioFormat".into(), int(codec.audio_format()));
     stream.insert("audioMode".into(), "default".into());
     stream.insert("controlPort".into(), int(control_port.into()));
-    stream.insert("ct".into(), int(1));
+    stream.insert("ct".into(), int(codec.compression_type()));
     stream.insert("isMedia".into(), true.into());
     stream.insert("latencyMax".into(), int(88_200));
     stream.insert("latencyMin".into(), int(11_025));
@@ -441,13 +459,14 @@ fn speaker_key(address: SocketAddr) -> PublicKey {
     PublicKey::airport()
 }
 
-/// AirPlay 1: ANNOUNCE the stream as PCM, with the key it's encrypted with
-/// if it is, then SETUP with our ports. Gives the receiver's data and
-/// control ports, and its own latency.
+/// AirPlay 1: ANNOUNCE the stream, coded by `codec`, with the key it's
+/// encrypted with if it is, then SETUP with our ports. Gives the
+/// receiver's data and control ports, and its own latency.
 fn announce_and_setup(
     control: &mut Control,
     control_port: u16,
     encryption: &Encryption,
+    codec: Codec,
 ) -> Result<(u16, u16, u32)> {
     let (local, remote, session) = {
         let connection = control.connection();
@@ -456,8 +475,9 @@ fn announce_and_setup(
     let family = if local.is_ipv4() { "IP4" } else { "IP6" };
     let mut sdp = format!(
         "v=0\r\no=iTunes {session} 0 IN {family} {local}\r\ns=iTunes\r\nc=IN {family} {remote}\r\n\
-         t=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 L16/44100/2\r\n\
-         a=fmtp:96 {FRAMES_PER_PACKET} 0 16 40 10 14 2 255 0 0 44100\r\n"
+         t=0 0\r\nm=audio 0 RTP/AVP 96\r\na=rtpmap:96 {}\r\n\
+         a=fmtp:96 {FRAMES_PER_PACKET} 0 16 40 10 14 2 255 0 0 44100\r\n",
+        codec.rtpmap()
     );
     if let Encryption::Aes { key, iv } = encryption {
         let wrapped = speaker_key(control.remote).encrypt(key);

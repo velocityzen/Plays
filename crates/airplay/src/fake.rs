@@ -547,7 +547,7 @@ impl FakeReceiver {
                         "deviceid={id} features=0x445F8A00,0x1C340 flags=0x4 model=Speaker1,1"
                     ),
                 )),
-                None,
+                Some(&record(raop_name("Fake Speaker"), "cn=0,1,2,3 et=0,3,5")),
             ),
             Kind::OldSpeaker => Device::from_records(
                 None,

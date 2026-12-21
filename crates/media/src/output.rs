@@ -310,10 +310,11 @@ impl AudioOutput {
         if let Sink::Silent(silent) = &mut self.sink {
             silent.stop();
         }
+        let codec = stream.codec();
         match Speaker::start(self.mixer.clone(), stream, events, playing, on_event) {
             Ok(speaker) => {
                 log::info!(
-                    "audio output: AirPlay speaker {} @ {SPEAKER_RATE} Hz",
+                    "audio output: AirPlay speaker {} @ {SPEAKER_RATE} Hz in {codec:?}",
                     speaker.playing.name
                 );
                 self.sink = Sink::Speaker(speaker);

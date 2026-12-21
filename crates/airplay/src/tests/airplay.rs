@@ -1275,8 +1275,10 @@ fn an_airplay_1_tv_with_a_password_plays_sound_once_given_it() {
     assert_eq!(given, 1);
 }
 
+/// An AirPlay 1 speaker that takes ALAC, as an AirPort Express does,
+/// gets it.
 #[test]
-fn an_airplay_1_speaker_gets_plain_sound_and_says_its_delay() {
+fn an_airplay_1_speaker_gets_plain_sound_in_alac_and_says_its_delay() {
     let fake = FakeReceiver::start(Kind::OldSpeaker);
     fake.state().audio_latency = 11_025;
     let device = fake.device();
@@ -1286,22 +1288,117 @@ fn an_airplay_1_speaker_gets_plain_sound_and_says_its_delay() {
     let (mut stream, _events) =
         AudioStream::connect_by(&device, None, &sender(), clock.clone()).unwrap();
     assert_eq!(stream.latency(), Duration::from_millis(1750));
+    assert_eq!(stream.codec(), Codec::Alac);
 
     let sound = sound(3 * FRAMES_PER_PACKET);
     write_due(&mut stream, &clock, &sound);
     assert!(fake.wait_for(|state| state.packets.len() == 3 && !state.syncs.is_empty()));
     let state = fake.state();
     assert_eq!(state.samples(), sound);
+    assert!(
+        state
+            .packets
+            .values()
+            .all(|packet| packet.codec == Codec::Alac)
+    );
     assert!(state.requests.iter().all(|request| !request.sealed));
     let announce = &state.requests[0];
     assert_eq!(announce.method, "ANNOUNCE");
-    assert!(String::from_utf8_lossy(&announce.body).contains("L16/44100/2"));
+    assert!(String::from_utf8_lossy(&announce.body).contains("a=rtpmap:96 AppleLossless\r\n"));
     let record = state
         .requests
         .iter()
         .find(|request| request.method == "RECORD")
         .expect("a RECORD");
     assert_eq!(record.header("Session"), Some("1"));
+}
+
+/// One that takes PCM alone gets the samples as they are.
+#[test]
+fn an_airplay_1_speaker_that_takes_pcm_alone_gets_it() {
+    let fake = FakeReceiver::start(Kind::OldSpeaker);
+    let mut device = fake.device();
+    device.codecs = vec![0];
+    let clock = stepped();
+    let (mut stream, _events) =
+        AudioStream::connect_by(&device, None, &sender(), clock.clone()).unwrap();
+    assert_eq!(stream.codec(), Codec::Pcm);
+
+    let sound = sound(2 * FRAMES_PER_PACKET);
+    write_due(&mut stream, &clock, &sound);
+    assert!(fake.wait_for(|state| state.packets.len() == 2));
+    let state = fake.state();
+    assert_eq!(state.samples(), sound);
+    let frames: Vec<usize> = state
+        .packets
+        .values()
+        .map(|packet| packet.frame.len())
+        .collect();
+    assert_eq!(frames, [FRAMES_PER_PACKET * CHANNELS * 2; 2]);
+    let announce = String::from_utf8_lossy(&state.requests[0].body).into_owned();
+    assert!(announce.contains("a=rtpmap:96 L16/44100/2\r\n"));
+}
+
+/// An AirPlay 2 speaker that takes ALAC, as a HomePod does, gets it, its
+/// SETUP saying so; one that takes PCM alone gets that.
+#[test]
+fn an_airplay_2_speaker_gets_alac_or_the_pcm_it_takes() {
+    for (codecs, codec, ct, format) in [
+        (None, Codec::Alac, 2, 0x40000),
+        (Some(vec![0]), Codec::Pcm, 1, 0x800),
+    ] {
+        let fake = FakeReceiver::start(Kind::Speaker);
+        let mut device = fake.device();
+        if let Some(codecs) = codecs {
+            device.codecs = codecs;
+        }
+        let clock = stepped();
+        let (mut stream, _events) =
+            AudioStream::connect_by(&device, None, &sender(), clock.clone()).unwrap();
+        assert_eq!(stream.codec(), codec);
+        let sound = sound(2 * FRAMES_PER_PACKET);
+        write_due(&mut stream, &clock, &sound);
+        assert!(fake.wait_for(|state| state.packets.len() == 2));
+        assert_eq!(fake.state().samples(), sound, "{codec:?}");
+        assert!(
+            fake.state()
+                .packets
+                .values()
+                .all(|packet| packet.codec == codec)
+        );
+        let setup = setups(&fake).pop().expect("the stream's SETUP");
+        let stream_setup = setup
+            .get("streams")
+            .and_then(plist::Value::as_array)
+            .and_then(|streams| streams.first())
+            .and_then(plist::Value::as_dictionary)
+            .cloned()
+            .expect("a stream");
+        let number = |key: &str| {
+            stream_setup
+                .get(key)
+                .and_then(plist::Value::as_unsigned_integer)
+        };
+        assert_eq!(number("ct"), Some(ct), "{codec:?}");
+        assert_eq!(number("audioFormat"), Some(format), "{codec:?}");
+        assert_eq!(number("spf"), Some(FRAMES_PER_PACKET as u64));
+        stream.stop();
+    }
+}
+
+/// A speaker that takes neither PCM nor ALAC is told nothing.
+#[test]
+fn a_speaker_that_takes_neither_pcm_nor_alac_is_refused() {
+    for kind in [Kind::OldSpeaker, Kind::Speaker] {
+        let fake = FakeReceiver::start(kind);
+        let mut device = fake.device();
+        device.codecs = vec![9];
+        assert!(matches!(
+            AudioStream::connect(&device, None, &sender()),
+            Err(Error::Protocol(_))
+        ));
+        assert!(fake.state().requests.is_empty(), "without a word to it");
+    }
 }
 
 #[test]

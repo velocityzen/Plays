@@ -5,9 +5,11 @@
 
 #![forbid(unsafe_code)]
 
+mod alac;
 mod audio;
 mod browser;
 mod channel;
+mod codec;
 mod connection;
 mod crypto;
 mod device;
@@ -34,6 +36,7 @@ mod video;
 
 pub use audio::AudioStream;
 pub use browser::{Browser, Found};
+pub use codec::Codec;
 pub use device::{Device, Features, Pairing, Record};
 pub use error::{Error, Result};
 pub use network::clock::Clock;

@@ -22,6 +22,12 @@ mod linux;
 /// A player in `mixer` playing two seconds of `level` from `pts`, at
 /// 48 kHz.
 fn playing_in(mixer: &Mixer, level: f32, pts: f64) -> Arc<AudioSource> {
+    playing(mixer, vec![level; 96_000 * SOURCE_CHANNELS], pts)
+}
+
+/// A player in `mixer` playing interleaved stereo `samples` from `pts`,
+/// at 48 kHz.
+fn playing(mixer: &Mixer, samples: Vec<f32>, pts: f64) -> Arc<AudioSource> {
     let clock = Arc::new(Clock::new());
     clock.set(pts);
     clock.start();
@@ -33,13 +39,76 @@ fn playing_in(mixer: &Mixer, level: f32, pts: f64) -> Arc<AudioSource> {
     ));
     source.push(AudioChunk {
         pts,
-        samples: vec![level; 96_000 * SOURCE_CHANNELS],
+        samples,
         pos: 0,
         rate: 48_000,
     });
     source.playing.store(true, Ordering::Relaxed);
     mixer.add_source(source.clone());
     source
+}
+
+/// A player in `mixer` playing two seconds of a tone from `pts`, at
+/// 48 kHz: a fifth apart in the two channels, rising from silence.
+fn tone_in(mixer: &Mixer, pts: f64) -> Arc<AudioSource> {
+    let samples = (0..96_000)
+        .flat_map(|i| {
+            let t = f64::from(i) / 48_000.0;
+            let level = (t * 4.0).min(0.5);
+            let left = (t * 440.0 * std::f64::consts::TAU).sin() * level;
+            let right = (t * 660.0 * std::f64::consts::TAU).sin() * level * 0.7;
+            [left as f32, right as f32]
+        })
+        .collect();
+    playing(mixer, samples, pts)
+}
+
+/// ALAC frames as FFmpeg's own decoder takes them back, as a receiver
+/// that isn't the fake's does: AirPlay's parameters in the cookie it's
+/// given, as Shairport Sync gives them.
+fn decoded_by_ffmpeg(frames: &[Vec<u8>]) -> Vec<i16> {
+    use ffmpeg_next::format::{Sample, sample};
+    use ffmpeg_next::{Packet, codec, decoder, frame};
+    ffmpeg_next::init().unwrap();
+    let alac = decoder::find(codec::Id::ALAC).expect("FFmpeg's ALAC decoder");
+    let parameters = codec::Parameters::from(codec::Context::new_with_codec(alac).decoder());
+    // Its size, its kind and version, then the `fmtp`'s: frames, version,
+    // bits, the history's multiplier, start and limit, channels, the
+    // longest run, the most bytes and the bit rate unsaid, and the rate.
+    let mut cookie = vec![0, 0, 0, 36];
+    cookie.extend(b"alac");
+    cookie.extend([0; 4]);
+    cookie.extend(352u32.to_be_bytes());
+    cookie.extend([0, 16, 40, 10, 14, 2]);
+    cookie.extend(255u16.to_be_bytes());
+    cookie.extend([0; 8]);
+    cookie.extend(44_100u32.to_be_bytes());
+    let parameters = ffmpeg_safe::with_extradata(&parameters, &cookie).unwrap();
+    let mut decoder = codec::Context::from_parameters(parameters)
+        .unwrap()
+        .decoder()
+        .audio()
+        .unwrap();
+    let mut samples = Vec::new();
+    let mut decoded = frame::Audio::empty();
+    for bytes in frames {
+        decoder.send_packet(&Packet::copy(bytes)).unwrap();
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            assert_eq!(decoded.format(), Sample::I16(sample::Type::Planar));
+            let length = decoded.samples() * 2;
+            let channel = |index: usize| -> Vec<i16> {
+                decoded.data(index)[..length]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|bytes| i16::from_ne_bytes(*bytes))
+                    .collect()
+            };
+            let (left, right) = (channel(0), channel(1));
+            samples.extend(left.into_iter().zip(right).flat_map(|(l, r)| [l, r]));
+        }
+    }
+    samples
 }
 
 /// `speaker`, connected to for sound.
@@ -91,6 +160,44 @@ fn a_speaker_plays_the_mix_and_what_it_says_it_adds_holds_the_clock_back() {
             .any(|request| request.method == "TEARDOWN"),
         "it's told the session ends"
     );
+}
+
+/// A speaker that takes ALAC gets the mix in it, frames that FFmpeg's
+/// own decoder takes back to what was mixed, compressed for all but the
+/// first.
+#[test]
+fn a_speaker_gets_the_mix_in_alac_that_ffmpeg_decodes() {
+    let speaker = FakeReceiver::start(Kind::OldSpeaker);
+    let (stream, events) = connect(&speaker);
+    assert_eq!(stream.codec(), airplay::Codec::Alac);
+    let mixer = Mixer::new(48_000, 1.0);
+    tone_in(&mixer, 10.0);
+    let mut output = AudioOutput::with_mixer(mixer.clone());
+    output
+        .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
+        .expect("playing through it");
+    assert!(speaker.wait_for(|state| state.packets.len() >= 40));
+    drop(output);
+
+    let state = speaker.state();
+    let frames: Vec<Vec<u8>> = state
+        .packets
+        .values()
+        .map(|packet| packet.frame.clone())
+        .collect();
+    let mixed = state.samples();
+    assert!(
+        mixed.iter().any(|&sample| sample > 8000),
+        "the tone, loud: {:?}",
+        &mixed[mixed.len() - 8..]
+    );
+    let compressed = frames.iter().filter(|frame| frame.len() < 1000).count();
+    assert!(
+        compressed >= frames.len() - 1,
+        "{compressed} of {}",
+        frames.len()
+    );
+    assert_eq!(decoded_by_ffmpeg(&frames), mixed);
 }
 
 #[test]
