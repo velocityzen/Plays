@@ -887,7 +887,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
+  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. If Settings say to open in a new window, open a new one unless that window is empty. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
   ---@param args plays.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
   ---@return string? why Why not, if it failed.
@@ -3259,7 +3259,7 @@ do
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window. If there is no window, they play in a new one.
+  ---Choose files or folders to play in the window. If there is no window, they play in a new one. If Settings say to open in a new window, they play in a new one unless the window is empty.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5582,7 +5582,7 @@ do
 
   ---**Open Paths or URLs**
   ---
-  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
+  ---Play files, the media files in folders, the files that playlist files list, and streams, in the named window or the window in front. If no window is open, open a new one. If Settings say to open in a new window, open a new one unless that window is empty. As Settings say, each plays in its own block, all play one after another in one block, or each plays in its own window. The files of a playlist file play one after another in one block. The first one to open in a window is in front there, and keys go to it.
   ---@param args plays.Window.app.open.Args
   ---@return plays.app.open.Result? result {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.
   ---@return string? why Why not, if it failed.
@@ -6578,7 +6578,7 @@ do
 
   ---**Open…**
   ---
-  ---Choose files or folders to play in the window. If there is no window, they play in a new one.
+  ---Choose files or folders to play in the window. If there is no window, they play in a new one. If Settings say to open in a new window, they play in a new one unless the window is empty.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_files() end
@@ -6912,6 +6912,7 @@ end
 ---@field urls string[] Each is the path of a file or folder, a file:// URL, or the URL of a stream. From where the script runs, or from `~`.
 ---@field autoplay? boolean Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
 ---@field several_files? "together"|"playlist"|"windows" How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+---@field new_window? boolean Whether to open in a new window, unless the window it would open in is empty. If it is not given, Settings decide.
 ---@field kind? "video"|"audio" Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
 
 ---@class plays.app.open.Args: plays.Window.app.open.Args, plays.OnWindow

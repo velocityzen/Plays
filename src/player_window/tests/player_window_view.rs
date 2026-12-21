@@ -137,6 +137,25 @@ fn drop_on(window: PlayerWindowHandle, cx: &TestAppContext, paths: Vec<std::path
 }
 
 #[gpui::test]
+fn what_s_dropped_on_a_window_plays_there_where_settings_open_in_new_windows(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| s.open_in_new_window = true);
+    });
+
+    drop_on(window, &cx, vec![testing::fixture("tone.m4a")]);
+    let count = window
+        .read_with(&cx, |player_window, _| player_window.block_count())
+        .unwrap();
+    assert_eq!(count, 2, "beside the other");
+    let windows = cx.update(|_, cx| cx.windows().len());
+    assert_eq!(windows, 1, "no new window");
+}
+
+#[gpui::test]
 fn what_s_dropped_comes_in_front_its_window_and_plays_too(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4"], false);

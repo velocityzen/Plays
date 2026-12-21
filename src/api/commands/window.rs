@@ -64,10 +64,11 @@ pub const COMMANDS: &[Spec] = &[
         "window.open_files",
         "Open…",
         "Choose files or folders to play in the window. If there is no window, they play in a new \
-         one.",
+         one. If Settings say to open in a new window, they play in a new one unless the window is \
+         empty.",
         |player_window, window, cx| {
             window.activate_window();
-            player_window.prompt_open(window, cx);
+            player_window.prompt_open(cx);
         },
     )
     .opens_window()

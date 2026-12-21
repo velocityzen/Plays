@@ -57,6 +57,16 @@ impl Pane for PlaybackPane {
                             .on_select(|&v, _, cx| set(&setting::SEVERAL_FILES, v, cx)),
                     ),
                     row_for(
+                        &setting::OPEN_IN_NEW_WINDOW,
+                        Some(
+                            "Each time, unless the window in front is empty. Files dropped on \
+                             a window play in that window"
+                                .into(),
+                        ),
+                        Switch::new("open-in-new-window", s.open_in_new_window)
+                            .on_toggle(|&on, _, cx| set(&setting::OPEN_IN_NEW_WINDOW, on, cx)),
+                    ),
+                    row_for(
                         &setting::PLAY_NEXT_EPISODE,
                         Some(
                             "A video's, once it ends: the file in its folder numbered one more"

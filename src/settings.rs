@@ -67,6 +67,9 @@ pub struct Settings {
     pub autoplay: bool,
     /// Several files opened at once play together or one after another.
     pub several_files: SeveralFiles,
+    /// What's opened goes to a new window, unless the window it would go
+    /// to is empty; what's dropped on a window plays there.
+    pub open_in_new_window: bool,
     /// A video played to its end, not in a playlist, goes on to its next
     /// episode in its folder (`Neighbors::next_episode`), where there's one.
     pub play_next_episode: bool,
@@ -179,6 +182,7 @@ impl Default for Settings {
             default_volume: 0.8,
             autoplay: true,
             several_files: SeveralFiles::Together,
+            open_in_new_window: false,
             play_next_episode: true,
             next_episode_countdown: true,
             gapless: true,

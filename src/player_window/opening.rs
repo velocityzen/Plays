@@ -2,13 +2,15 @@
 //! and streams, from the open panel, a drop or the "Open URL" form: several
 //! at once in a block each, in one playing them in turn, or in a window
 //! each, as Settings → Playback say; what a playlist file lists, in one
-//! playing them in turn.
+//! playing them in turn. What's opened, not dropped, goes to a new window
+//! where Settings say so.
 
 use std::path::PathBuf;
 
+use anyhow::Result;
 use futures::channel::oneshot;
 use gpui::prelude::*;
-use gpui::{AnyWindowHandle, App, Context, Entity, PathPromptOptions, Window};
+use gpui::{AnyWindowHandle, App, Context, Entity, PathPromptOptions};
 
 use crate::block::Block;
 use crate::id::Id;
@@ -19,6 +21,7 @@ use crate::settings::{Settings, SeveralFiles};
 use media::Source;
 use media::playlist_file;
 use media::source::{kind_of, media_in};
+use ui::theme::layout::WINDOW_SIZE;
 
 /// How what's opened plays, where not as Settings say.
 #[derive(Clone, Copy, Debug, Default)]
@@ -151,19 +154,41 @@ impl PlayerWindow {
         ids
     }
 
-    pub fn prompt_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Ask for files and folders to open: here, or in a new window where
+    /// Settings say so (`to_open_in`).
+    pub fn prompt_open(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: cx.can_select_mixed_files_and_dirs(),
             multiple: true,
             prompt: Some("Open".into()),
         });
-        cx.spawn_in(window, async move |this, cx| {
+        let here = self.window;
+        cx.spawn(async move |_, cx| {
             if let Ok(Ok(Some(paths))) = paths.await {
-                this.update(cx, |this, cx| this.open_paths(paths, cx)).ok();
+                cx.update(|cx| open_chosen(here, paths, cx)).ok();
             }
         })
         .detach();
+    }
+
+    /// The window to open in, given `window`, where it would open: a new
+    /// one beside it where `new_window` says so, or else Settings
+    /// (`open_in_new_window`), unless `window` is empty.
+    pub fn to_open_in(
+        window: PlayerWindowHandle,
+        new_window: Option<bool>,
+        cx: &mut App,
+    ) -> Result<PlayerWindowHandle> {
+        let new = new_window.unwrap_or(cx.global::<Settings>().open_in_new_window);
+        let empty = (window.read(cx)).is_ok_and(|player_window| player_window.blocks.is_empty());
+        if !new || empty {
+            return Ok(window);
+        }
+        cx.update_window(*window, |_, window, cx| {
+            Self::open_window_beside(window, WINDOW_SIZE, cx)
+        })
+        .unwrap_or_else(|_| Self::open_window(WINDOW_SIZE, cx))
     }
 
     /// Show the "Open URL" form: in place of the empty window's buttons, or
@@ -171,6 +196,26 @@ impl PlayerWindow {
     pub fn show_open_url(&mut self, cx: &mut Context<Self>) {
         cx.emit(PlayerWindowEvent::Ask(Ask::OpenUrl));
     }
+}
+
+/// Open `paths`, chosen in the open panel of the window `here`: there, or
+/// in a new window, brought in front, where Settings say so.
+fn open_chosen(here: AnyWindowHandle, paths: Vec<PathBuf>, cx: &mut App) {
+    let Some(here) = PlayerWindowHandle::of(here) else {
+        return;
+    };
+    let there = PlayerWindow::to_open_in(here, None, cx).unwrap_or_else(|err| {
+        log::warn!("can't open a window: {err:#}");
+        here
+    });
+    there
+        .update(cx, |player_window, window, cx| {
+            if there != here {
+                window.activate_window();
+            }
+            player_window.open_paths(paths, cx);
+        })
+        .ok();
 }
 
 /// Each of `blocks` in a window of its own, the first beside `here` and

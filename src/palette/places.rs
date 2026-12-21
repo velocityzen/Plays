@@ -197,11 +197,12 @@ fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
 }
 
 /// Opening the file `address` names in `window`, in a block of its own
-/// beside those there, whatever Settings say opening several does.
+/// beside those there, whatever Settings say opening several does and of
+/// opening in a new window.
 fn adding(address: &str, window: &Target) -> Invocation {
     invocation(
         "app.open",
-        json!({"urls": [address], "several_files": "together"}),
+        json!({"urls": [address], "several_files": "together", "new_window": false}),
         window.clone(),
     )
 }
