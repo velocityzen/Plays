@@ -674,3 +674,18 @@ fn where_the_app_draws_the_decorations_its_title_bar_moves_the_window(cx: &mut T
         "{transport:?} before {minimize:?}"
     );
 }
+
+/// Its first group starts where its title bar ends, so the transport has
+/// as much room under it as over it.
+#[gpui::test]
+fn its_first_group_starts_where_its_title_bar_ends(cx: &mut TestAppContext) {
+    let (_, _, mut console) = console_of(cx, "clip-languages.mkv");
+    let bar = testing::find(&mut console, "drag-start");
+    let transport = testing::find(&mut console, "transport");
+    let heading = testing::find(&mut console, "fold-File");
+    assert_eq!(heading.top(), bar.bottom(), "{heading:?} under {bar:?}");
+    assert_eq!(
+        heading.top() - transport.bottom(),
+        transport.top() - bar.top()
+    );
+}

@@ -173,7 +173,9 @@ impl Render for ConsoleWindowView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_3()
+                    // Its title bar has room enough over the first group.
+                    .px_3()
+                    .pb_3()
                     .flex()
                     .flex_col()
                     .gap_4()
