@@ -32,6 +32,8 @@ struct Paced {
     brought: Arc<AtomicUsize>,
     /// It sends a range on to the end of its file, as some servers do.
     past_ranges: AtomicBool,
+    /// How many bytes it says each has, where that isn't what it has.
+    says: Mutex<Option<u64>>,
 }
 
 impl Network for Paced {
@@ -46,13 +48,16 @@ impl Network for Paced {
         self.asked.lock().push((url.to_owned(), range));
         let file = url.strip_prefix("crypto+").unwrap_or(url);
         let bytes = self.files.get(file).ok_or(io::ErrorKind::NotFound)?;
-        let (from, to) = range.map_or((0, bytes.len()), |(from, to)| (from as usize, to as usize));
+        let (from, to) = range.map_or((0, bytes.len()), |(from, to)| {
+            (from as usize, bytes.len().min(to as usize))
+        });
         let to = if self.past_ranges.load(Ordering::Relaxed) {
             bytes.len()
         } else {
             to
         };
         Ok(Box::new(Coming {
+            says: self.says.lock().unwrap_or((to - from) as u64),
             bytes: bytes[from..to].to_vec(),
             at: 0,
             time: self.time.clone(),
@@ -65,6 +70,7 @@ impl Network for Paced {
 
 /// What a connection of `Paced` brings.
 struct Coming {
+    says: u64,
     bytes: Vec<u8>,
     at: usize,
     time: Time,
@@ -89,7 +95,7 @@ impl Link for Coming {
     }
 
     fn size(&self) -> Option<u64> {
-        Some(self.bytes.len() as u64)
+        Some(self.says)
     }
 }
 
@@ -151,6 +157,7 @@ impl Rig {
             asked: Mutex::new(Vec::new()),
             brought: Arc::new(AtomicUsize::new(0)),
             past_ranges: AtomicBool::new(false),
+            says: Mutex::new(None),
         });
         let ahead = Arc::new(Mutex::new(8.0));
         let stopped = Arc::new(AtomicBool::new(false));
@@ -437,6 +444,32 @@ fn it_reads_a_segment_no_further_than_its_range() {
     let mut read = Vec::new();
     segment.read_to_end(&mut read).unwrap();
     assert_eq!(read, bytes(1, 5000));
+}
+
+/// How long a segment is said to be, by its server or by its playlist, is
+/// not how much memory it's given: that may be more than there is.
+#[test]
+fn a_segment_said_to_be_as_long_as_can_be_is_read_as_it_is() {
+    for says in [u64::MAX, 1 << 62, 1 << 40] {
+        let rig = Rig::new([10_000, 5000], 1);
+        *rig.net.says.lock() = Some(says);
+        let reading = rig.reading(1, 0, None, false);
+        assert_eq!(rig.read(&reading, "v1/0.ts").unwrap(), bytes(0, 5000));
+
+        let rig = Rig::new([10_000, 5000], 1);
+        let text = ranges("r.mp4", 5000).replace(
+            "#EXT-X-BYTERANGE:5000@15000",
+            &format!("#EXT-X-BYTERANGE:{says}@15000"),
+        );
+        let lists = vec![listed("r.m3u8", &text, 0)];
+        let reading = Arc::new(Mutex::new(Reading::new(1, lists, false)));
+        let mut last = Vec::new();
+        rig.open(&reading, "r.mp4", &[("offset", "15000".to_owned())])
+            .expect("served")
+            .read_to_end(&mut last)
+            .unwrap();
+        assert_eq!(last, bytes(3, 5000), "said to be {says} bytes");
+    }
 }
 
 #[test]

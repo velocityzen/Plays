@@ -33,6 +33,10 @@ pub(super) type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
 /// crate times a fetch.
 pub(super) const PIECE: usize = 64 * 1024;
 
+/// The most memory set aside for a segment as it's asked for: about a
+/// minute of a 4K stream. How long it is said to be may be anything.
+const HELD: usize = 64 << 20;
+
 /// How often a wait for a live stream's server to list more looks whether
 /// it is still wanted, as FFmpeg's does.
 pub(super) const WAIT_STEP: Duration = Duration::from_millis(100);
@@ -727,8 +731,8 @@ impl Run {
         mut fetch: Fetch,
         before: Buffer,
     ) -> io::Result<Coming> {
-        let size = fetch.size().and_then(|size| usize::try_from(size).ok());
-        let mut body = Vec::with_capacity(size.unwrap_or(0));
+        let size = fetch.size().unwrap_or(0);
+        let mut body = Vec::with_capacity(usize::try_from(size).unwrap_or(HELD).min(HELD));
         let mut piece = vec![0; PIECE];
         loop {
             let read = link.read(&mut piece)?;

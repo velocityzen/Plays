@@ -56,6 +56,7 @@
 - Open Recent and Go to… show a stream without the user name, password and query of its URL
 - A WebVTT subtitle style with thousands of selectors inside each other no longer ends Plays
 - A short HLS playlist can no longer fill the memory through its variables or a long key
+- An HLS playlist or its server can no longer end Plays with a segment said to be of a huge size
 
 ## Changes to know about
 
