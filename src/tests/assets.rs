@@ -26,3 +26,20 @@ fn the_logo_is_built_in() {
     let logo = Assets.load(LOGO).unwrap().expect("the logo");
     assert!(logo.starts_with(b"<svg"), "assets/icon.svg");
 }
+
+/// Some versions of macOS cut an icon's layer at the bounds of its paths,
+/// which leave out a stroke's width: a line there loses half of it.
+#[test]
+fn the_app_icon_has_no_strokes_for_macos_to_cut() {
+    let icon = Assets
+        .load("icons/app-glyph.svg")
+        .unwrap()
+        .expect("the icon");
+    let icon = std::str::from_utf8(&icon).unwrap();
+    assert!(
+        !icon.contains("stroke="),
+        "assets/AppIcon.icon has a stroke"
+    );
+    // What script/bundle-macos gives each icon color's glyph its color by.
+    assert_eq!(icon.matches("fill=\"#FFFFFF\"").count(), 1);
+}

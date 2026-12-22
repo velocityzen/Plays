@@ -280,6 +280,8 @@ which `crates/test-timers` does not read.
 - After changing the formats in `crates/file-types`: `script/file-types`
   (needs a Fira font).
 - After FFmpeg, dav1d, gpui or Lua changes: `script/attributions`.
+- `AppIcon.icon` glyphs are filled outlines, not strokes: some versions of
+  macOS cut a stroke at its path's bounds.
 - The Linux app icon, `resources/linux/icons/hicolor/scalable/apps/plays.svg`,
   is `assets/AppIcon.icon` drawn by hand: change them together. Each icon
   color's gradient (`IconColor::gradient`) is its fill in

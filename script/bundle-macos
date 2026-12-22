@@ -107,8 +107,12 @@ if [ -d "$icon" ]; then
         cp -R "$release_icon" "$alternate"
         sed -E "s/(\"automatic-gradient\": *\")[^\"]*/\1$fill/" "$release_icon/icon.json" \
             >"$alternate/icon.json"
-        sed "s/stroke=\"#FFFFFF\"/stroke=\"$glyph\"/g" "$release_icon/Assets/icon.svg" \
+        sed "s/fill=\"#FFFFFF\"/fill=\"$glyph\"/g" "$release_icon/Assets/icon.svg" \
             >"$alternate/Assets/icon.svg"
+        if ! grep -qF "fill=\"$glyph\"" "$alternate/Assets/icon.svg"; then
+            echo "$release_icon's glyph has no white fill to change" >&2
+            exit 1
+        fi
         alternates+=("$alternate" --alternate-app-icon "AppIcon$name")
         names+=("AppIcon$name")
     done <"$colors"
