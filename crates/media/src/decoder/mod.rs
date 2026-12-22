@@ -687,6 +687,7 @@ fn decode_until_stopped(
         progressed |= decode_audio(session, decoders, demuxer);
         progressed |= decode_subtitles(session, decoders, demuxer);
         if let Some(c) = cover
+            && !wants_sound(session, decoders)
             && let Some(packet) = demuxer.take_cover()
         {
             let coded = Arc::from(packet.data().unwrap_or_default());
@@ -705,6 +706,15 @@ fn decode_until_stopped(
         let picks_by = looking.as_ref().and_then(Looking::pick_by);
         sleep = (!progressed).then(|| sleep_for(busy, done, decoders, &rest, picks_by, shared));
     }
+}
+
+/// Whether there's sound to queue yet, before a cover, a big one of which
+/// takes longer to decode than the first of the sound plays: a file plays
+/// as soon as some is queued.
+fn wants_sound(session: &Session, decoders: &Decoders) -> bool {
+    !session.scrub
+        && !session.shared.audio_ended()
+        && (decoders.audio.as_ref()).is_some_and(|audio| !audio.finished && audio.has_room())
 }
 
 /// How long the decode thread sleeps, having done nothing, unless rung:
@@ -727,7 +737,7 @@ fn sleep_for(
     // Paused with nothing to do, what it waits for rings it, but its rest
     // and the subtitles it picks once it's waited long enough for the files
     // beside it. Following another, that one's frames don't.
-    let idle = !busy && !shared.clock().is_running() && decoders.following().is_none();
+    let idle = !busy && !shared.plays() && decoders.following().is_none();
     match sound_room {
         _ if idle => [rest.due(shared), picks_by]
             .into_iter()
@@ -758,8 +768,8 @@ impl Rest {
     /// decodes again from then on.
     fn note(&mut self, busy: bool, decoders: &mut Decoders, demuxer: &Demuxer, shared: &Shared) {
         let clock = shared.clock();
-        let idle = !busy && !clock.is_running();
-        let busy = busy || !decoders.may_rest() || clock.is_running();
+        let idle = !busy && !shared.plays();
+        let busy = busy || !decoders.may_rest() || shared.plays();
         // Waking it decodes on to the frame queued last, those queued
         // playing meanwhile: however long, decoded to the end.
         let shown = clock.now();
@@ -992,6 +1002,7 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
     }
     let shared = session.shared;
     let mut progressed = false;
+    let mut waits = false;
     // The frames of runs decoded on two decoders, in turn, as they come.
     if session.settled
         && let Some(v) = &mut decoders.video
@@ -1049,9 +1060,10 @@ fn decode_video(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxe
                     shared.set_video_ended(session.serial);
                 }
             }
-            Next::Wait => {}
+            Next::Wait => waits = true,
         }
     }
+    shared.set_picture_waits(waits);
     progressed
 }
 

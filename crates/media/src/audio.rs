@@ -16,14 +16,19 @@
 //! moment its file's sound runs out, partway through a mix, the other's
 //! is heard from there on, with no gap, and plays from then on.
 //!
+//! Whatever starts a player's sound rings its decoder (`Rung`), which
+//! sleeps with no end while it waits, all it may queue queued. And a
+//! player's clock runs no further than the sound it has queued, so where
+//! it says it is is never past what there is to hear.
+//!
 //! The mixer runs on the output's real-time thread, so it neither allocates
 //! nor frees, and waits for no other thread: what other threads do holding
 //! the locks it takes is short, and a lock held longer than that it goes
 //! on without, that player silent for the moment.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
@@ -139,6 +144,8 @@ pub struct AudioQueue {
     /// Sound before this goes unheard as it's queued, as a frame step
     /// moved the clock past it with no seek.
     passed_to: Option<f64>,
+    /// Media time what was queued last ends at.
+    until: Option<f64>,
 }
 
 impl AudioQueue {
@@ -152,6 +159,7 @@ impl AudioQueue {
             ended: false,
             finished: false,
             passed_to: None,
+            until: None,
         }
     }
 
@@ -164,6 +172,7 @@ impl AudioQueue {
         self.ended = false;
         self.finished = false;
         self.passed_to = None;
+        self.until = None;
         std::mem::replace(&mut self.chunks, fresh)
     }
 
@@ -192,6 +201,7 @@ impl AudioQueue {
             chunk.pos = chunk.pos.max(before.min(chunk.frames()));
         }
         self.buffered_frames += chunk.frames() - chunk.pos;
+        self.until = Some(chunk.pts + chunk.frames() as f64 / f64::from(self.rate));
         self.chunks.push_back(chunk);
     }
 
@@ -341,6 +351,15 @@ struct Published {
     rate: AtomicU32,
 }
 
+/// A decode thread that's rung to look again at what it has to do.
+pub trait Rung: Send + Sync {
+    fn ring(&self);
+
+    /// As `ring`, for the mixer, which waits for no other thread: whether
+    /// it could.
+    fn try_ring(&self) -> bool;
+}
+
 /// One player's connection to the mixer.
 pub struct AudioSource {
     /// What the decoder has resampled, at the mixer's rate (which its
@@ -353,6 +372,10 @@ pub struct AudioSource {
     /// The seek generation the player currently wants to hear.
     pub serial: Arc<AtomicU64>,
     pub clock: Arc<Clock>,
+    /// Its decoder, rung as its sound starts to play.
+    decoder: OnceLock<Arc<dyn Rung>>,
+    /// The mixer started it and is yet to ring its decoder.
+    unrung: AtomicBool,
     pub playing: AtomicBool,
     pub volume: AtomicF32,
     pub muted: AtomicBool,
@@ -393,6 +416,8 @@ impl AudioSource {
             hooks: SourceHooked::default(),
             serial,
             clock,
+            decoder: OnceLock::new(),
+            unrung: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             volume: AtomicF32::new(volume),
             muted: AtomicBool::new(false),
@@ -404,6 +429,40 @@ impl AudioSource {
             run_into: AtomicBool::new(false),
             run_into_from: AtomicU64::new(0),
             run_into_now: AtomicBool::new(false),
+        }
+    }
+
+    /// Ring `decoder`, its own, as its sound starts to play.
+    pub fn ringing(self, decoder: Arc<dyn Rung>) -> Self {
+        Self {
+            decoder: OnceLock::from(decoder),
+            ..self
+        }
+    }
+
+    /// Play its sound or not, `playing`: its decoder, which sleeps till
+    /// it's rung while nothing plays, decodes on as it plays.
+    pub fn set_playing(&self, playing: bool) {
+        self.playing.store(playing, Ordering::Relaxed);
+        if playing && let Some(decoder) = self.decoder.get() {
+            decoder.ring();
+        }
+    }
+
+    /// As `set_playing`, for the mixer to start it: its decoder is rung
+    /// now, or at a mix after if another thread has its bell.
+    fn start(&self) {
+        self.playing.store(true, Ordering::Relaxed);
+        self.unrung.store(true, Ordering::Relaxed);
+        self.ring_if_due();
+    }
+
+    /// Ring its decoder, if the mixer started it and is yet to.
+    fn ring_if_due(&self) {
+        if self.unrung.load(Ordering::Relaxed)
+            && self.decoder.get().is_none_or(|decoder| decoder.try_ring())
+        {
+            self.unrung.store(false, Ordering::Relaxed);
         }
     }
 
@@ -435,7 +494,30 @@ impl AudioSource {
     /// mixer: a test waiting for it is woken.
     fn changed(&self, queue: &AudioQueue) {
         self.publish(queue);
+        self.bound_clock(queue);
         changed();
+    }
+
+    /// Have the clock run no further than the sound `queue`, its own, has,
+    /// while more is to come and it's heard here. Past its sound's end, the
+    /// picture may play on.
+    fn bound_clock(&self, queue: &AudioQueue) {
+        let bound = !queue.ended && !self.elsewhere.load(Ordering::Relaxed);
+        let until = queue.until.filter(|_| bound);
+        let delay = f64::from(self.delay.load());
+        self.clock.run_until(until.map(|until| until + delay));
+    }
+
+    /// Hear it `delay` seconds after the picture (negative: before it).
+    pub fn set_delay(&self, delay: f32) {
+        self.delay.store(delay);
+        self.bound_clock(&self.queue.lock());
+    }
+
+    /// Hear it elsewhere, on a device that keeps the clock, or here.
+    pub fn set_elsewhere(&self, elsewhere: bool) {
+        self.elsewhere.store(elsewhere, Ordering::Relaxed);
+        self.bound_clock(&self.queue.lock());
     }
 
     /// Pass over the sound that goes with the picture before `time`,
@@ -566,7 +648,7 @@ impl Mixer {
     /// Have `source`, its own, play or not, `playing`, waking an output
     /// with nothing to hear it, which sleeps while nothing plays.
     pub fn set_playing(&self, source: &AudioSource, playing: bool) {
-        source.playing.store(playing, Ordering::Relaxed);
+        source.set_playing(playing);
         if playing {
             self.ring();
         }
@@ -699,6 +781,7 @@ impl Mixer {
                 source.peak.store(0.0);
                 continue;
             }
+            source.ring_if_due();
             let Some(mut queue) = within_reach(&source.queue, self.reach()) else {
                 source.peak.store(0.0);
                 continue;
@@ -799,7 +882,7 @@ fn run_on(
     next.run_into_from.store(serial, Ordering::Relaxed);
     next.run_into.store(true, Ordering::Release);
     next.run_into_now.store(true, Ordering::Relaxed);
-    next.playing.store(true, Ordering::Relaxed);
+    next.start();
     play(next, queue, rest, master);
 }
 

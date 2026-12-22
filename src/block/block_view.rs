@@ -461,12 +461,11 @@ impl BlockView {
         let layout = self.layout;
         let mouse_in_window = layout.mouse_in_window && (!layout.mouse_idle || self.over_bars());
         let hide_pointer = self.hides_pointer(pinned);
-        // A stream that has started and then stalls, as it plays; opening
-        // has its own message. Paused, stepping a frame say, nothing waits.
+        // One that has started and then stalls, as it plays; opening has
+        // its own message. Paused, stepping a frame say, nothing waits.
         let stalled = !casting
             && player.is_playing()
-            && player.is_buffering()
-            && player.is_network()
+            && player.is_stalled()
             && (has_video || info.as_ref().is_some_and(|i| !i.has_video));
         let (reveal, overlays) = self.fade(pinned, mouse_in_window, window, cx);
 
@@ -805,7 +804,7 @@ fn render_focus_ring(color: Hsla) -> Div {
         .border_color(color)
 }
 
-/// Says a stream is buffering, in the middle of the block.
+/// Says it waits for data, in the middle of the block.
 fn render_buffering() -> Div {
     div()
         .absolute()

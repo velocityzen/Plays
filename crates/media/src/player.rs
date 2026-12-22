@@ -174,6 +174,8 @@ enum Phase {
         /// It had played out, as a live stream can before it's sent live:
         /// it's played out still once it has what it waits for.
         ended: bool,
+        /// It ran dry as it played (`Player::ran_dry`).
+        dry: bool,
     },
     /// It has what it plays from.
     Ready,
@@ -401,6 +403,7 @@ impl Player {
             phase: Phase::Waiting {
                 since: opened,
                 ended: false,
+                dry: false,
             },
             moving: Moving::default(),
             live: Live::AtEdge {
@@ -560,6 +563,14 @@ impl Player {
     /// Waiting for data before (re)starting playback.
     pub fn is_buffering(&self) -> bool {
         self.phase.is_waiting() && self.error().is_none()
+    }
+
+    /// Waiting for data where that's worth telling: a stream, or a file
+    /// whose disk is too slow to play it on. A file opened or sought has
+    /// what it plays from at once.
+    pub fn is_stalled(&self) -> bool {
+        self.is_buffering()
+            && (self.network || matches!(self.phase, Phase::Waiting { dry: true, .. }))
     }
 
     /// Whether a seek is on its way to its frame: it waits, the frame on
@@ -890,7 +901,7 @@ impl Player {
         if scrub {
             self.apply_running();
         } else {
-            self.start_buffering();
+            self.start_buffering(false);
         }
         let from = self.shared.clock().now();
         self.shared.subtitles().seeked(from, time);
@@ -1055,7 +1066,7 @@ impl Player {
             paused: false,
         };
         let serial = self.shared.new_serial();
-        self.start_buffering();
+        self.start_buffering(false);
         self.shared.subtitles().clear();
         let time = self.position();
         self.send(Command::Seek {
@@ -1245,7 +1256,7 @@ impl Player {
     pub fn set_audio_delay(&mut self, Seconds(delay): Seconds) {
         if let Some(audio) = self.shared.audio() {
             let delay = delay.clamp(-MAX_AUDIO_DELAY, MAX_AUDIO_DELAY);
-            audio.delay.store(delay as f32);
+            audio.set_delay(delay as f32);
         }
     }
 
@@ -1253,7 +1264,7 @@ impl Player {
     /// again. While it's elsewhere, the picture follows it (`follow`).
     pub fn set_sound_elsewhere(&mut self, elsewhere: bool) {
         if let Some(audio) = self.shared.audio() {
-            audio.elsewhere.store(elsewhere, Ordering::Relaxed);
+            audio.set_elsewhere(elsewhere);
         }
     }
 
@@ -1327,19 +1338,21 @@ impl Player {
         }
     }
 
-    /// Hold the clock until enough data is ready again.
-    fn start_buffering(&mut self) {
+    /// Hold the clock until enough data is ready again, as it ran `dry` or
+    /// goes elsewhere.
+    fn start_buffering(&mut self, dry: bool) {
         self.phase = Phase::Waiting {
             since: self.shared.time().now(),
             ended: self.phase.has_ended(),
+            dry,
         };
         self.apply_running();
     }
 
-    /// Start or hold the clock and the audio to match `playing` and whether
-    /// it waits for data.
+    /// Start or hold the clock and the audio to match `playing`, whether it
+    /// waits for data and whether it failed.
     fn apply_running(&self) {
-        let running = self.is_set_to_play() && !self.phase.is_waiting();
+        let running = self.is_playing() && !self.phase.is_waiting();
         if running {
             self.shared.clock().start();
         } else {
@@ -1348,7 +1361,7 @@ impl Player {
         if let Some(audio) = self.shared.audio() {
             match &self.mixer {
                 Some(mixer) => mixer.set_playing(audio, running),
-                None => audio.playing.store(running, Ordering::Relaxed),
+                None => audio.set_playing(running),
             }
         }
     }
@@ -1385,8 +1398,12 @@ impl Player {
             tick.animate = self.error().is_none();
             return tick;
         };
-        // The decoder stopped on an error: nothing more comes.
+        // The decoder stopped on an error: nothing more comes, and it stays
+        // where it is.
         if self.error().is_some() {
+            if self.shared.clock().is_running() {
+                self.apply_running();
+            }
             return tick;
         }
         let serial = self.shared.serial();
@@ -1412,7 +1429,7 @@ impl Player {
             .filter(|f| f.serial == serial)
             .map(|f| f.pts);
 
-        if let Phase::Waiting { since, ended } = self.phase {
+        if let Phase::Waiting { since, ended, .. } = self.phase {
             // Skips waiting go on from here, waiting again.
             if !self.moving.skips_wait()
                 && self.done_waiting(&info, has_audio, ends, since, current_pts, queued_frames)
@@ -1432,13 +1449,9 @@ impl Player {
                 self.run = Run::Paused;
                 self.apply_running();
             }
-        } else if running
-            && self.network
-            && !eof
-            && self.ran_dry(&info, has_audio, video_drained, current_pts)
-        {
-            log::debug!("{}: stream ran dry, buffering", self.stats.name);
-            self.start_buffering();
+        } else if running && !eof && self.ran_dry(&info, has_audio, video_drained, current_pts) {
+            log::debug!("{}: ran dry, buffering", self.stats.name);
+            self.start_buffering(true);
         }
         if let Some(time) = self.moving.stepping_to()
             && self.stepped_to(time, ends.video)
@@ -1507,7 +1520,8 @@ impl Player {
         let video_ready = !info.has_video
             || ends.all
             || ends.video
-            || (current_pts.is_some() && (!self.network || queued_frames > Some(0)));
+            || (current_pts.is_some()
+                && (queued_frames > Some(0) || !(self.network || self.shared.picture_waits())));
         let audio_ready = !has_audio
             || ends.all
             || self.shared.audio_ended()
@@ -1523,10 +1537,12 @@ impl Player {
         video_ready && audio_ready && read_ahead_ready
     }
 
-    /// Whether a network stream ran dry, to hold the clock until data
-    /// arrives again instead of playing on in silence with a frozen
-    /// picture: its sound's queue empty, or once the sound has ended, its
-    /// picture's, the frame shown `current_pts` long overdue.
+    /// Whether it ran dry, to hold the clock until data arrives again
+    /// instead of playing on in silence with a frozen picture: its sound's
+    /// queue empty, or once the sound has ended, its picture's, the frame
+    /// shown `current_pts` long overdue. A file's frames come late as
+    /// they're slow to decode, too, where it plays on, dropping some: only
+    /// one that waits to be read runs dry.
     fn ran_dry(
         &self,
         info: &MediaInfo,
@@ -1539,6 +1555,7 @@ impl Player {
         } else {
             let frame_time = info.frame_rate.map_or(0.04, |fps| 1.0 / fps);
             video_drained
+                && (self.network || self.shared.picture_waits())
                 && current_pts.is_some_and(|pts| {
                     self.shared.clock().now() - pts > (2.0 * frame_time).max(0.5)
                 })

@@ -165,6 +165,12 @@ impl Player {
         crate::testing::until(|| looked() || self.error().is_some());
     }
 
+    /// Hold the `nth` read of its file after its next seek, counted from
+    /// 1, at `gate`, as a slow disk holds it.
+    pub fn hold_reading(&self, nth: usize, gate: Arc<crate::testing::Gate>) {
+        self.shared.hold_reading(nth, gate);
+    }
+
     /// Have picking the subtitles it opens with take `by` at least, once
     /// it's found they aren't chosen.
     #[cfg(test)]

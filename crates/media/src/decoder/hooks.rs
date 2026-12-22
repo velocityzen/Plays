@@ -71,6 +71,10 @@ pub(super) trait Hooks {
     /// most, or till it rings.
     fn waiting(&self, _most: Option<Duration>) {}
 
+    /// The decode thread's wait, not over yet, sleeps: as it starts, and
+    /// again each time its time moves on.
+    fn sleeping(&self) {}
+
     /// The decode thread's wait ends.
     fn waited(&self) {}
 

@@ -2086,6 +2086,188 @@ fn a_players_sound_runs_straight_into_the_next_players_with_no_gap() {
     assert_eq!(next.run_into_from(), None);
 }
 
+/// Play `player`, which `mixer` mixes, on to its end, a `STEP` at a time
+/// once it has what's due, nothing but itself waking its decoder: how many
+/// frames of its sound are heard, and that it says it's no further on than
+/// what there was to hear.
+fn heard_to_its_end(player: &mut Player, mixer: &Mixer) -> usize {
+    let time = time_of(player);
+    let mut buffer = vec![0.0f32; 480 * 2];
+    let mut heard = 0;
+    while !player.has_played_out() {
+        caught_up(player, STEP);
+        let until = sound_until(player).unwrap_or(f64::INFINITY);
+        assert!(player.position() <= until, "{} s", player.position());
+        mixer.mix(&mut buffer, 0.0, time.now());
+        heard += heard_in(buffer.as_chunks::<2>().0);
+        time.step(STEP);
+        player.tick();
+    }
+    heard
+}
+
+/// Where the sound `player` has queued ends.
+fn sound_until(player: &Player) -> Option<f64> {
+    let queue = player.shared.audio()?.queue.lock();
+    let chunk = queue.chunks.back()?;
+    Some(chunk.pts + chunk.samples.len() as f64 / 2.0 / f64::from(chunk.rate))
+}
+
+/// A decoder that has queued as much as it may sleeps while its player
+/// waits, as a sound file opened ahead does. Played, or played on after a
+/// pause, it's woken: all of the sound is heard, not only what was queued.
+#[test]
+fn a_player_that_waited_is_heard_to_its_end_not_only_what_it_had_queued() {
+    let mixer = Mixer::patient(48_000);
+    let fixture = crate::testing::fixture("tone.m4a");
+    let source = Source::File(fixture);
+    let mut player = Player::open(source, Some(mixer.clone()), stepped(false, false));
+    ticked_till(&mut player, |player| player.is_cued());
+    looked_again(&mut player);
+    let queued = player.shared.queued_audio();
+    assert!(!player.shared.audio_ended(), "{queued} s of its second");
+    player.play();
+    for _ in 0..10 {
+        let time = time_of(&player);
+        step_heard(&mut player, &time, &mixer, STEP);
+    }
+    player.pause();
+    looked_again(&mut player);
+    let before = player.position();
+    player.play();
+    let heard = heard_to_its_end(&mut player, &mixer);
+    let rest = ((1.0 - before) * 48_000.0) as usize;
+    assert!(heard > rest * 98 / 100, "{heard} of {rest} frames");
+}
+
+/// As above, run into by the player before it, which only the mixer sees:
+/// that wakes its decoder too.
+#[test]
+fn a_player_run_into_is_heard_to_its_end_not_only_what_it_had_queued() {
+    let (mixer, time) = (Mixer::patient(48_000), time_of_its_own());
+    let mut first = queued_whole("tune.flac", &mixer, &time);
+    let options = PlayerOptions {
+        time: time.clone(),
+        ..stepped(false, false)
+    };
+    let fixture = crate::testing::fixture("tone.m4a");
+    let mut next = Player::open(Source::File(fixture), Some(mixer.clone()), options);
+    ticked_till(&mut next, |player| player.is_cued());
+    looked_again(&mut next);
+    assert!(!next.shared.audio_ended(), "more of it to come");
+    first.run_into(Some(&next));
+    first.play();
+    mixed(&mixer, &time, 14_400 + 512);
+    assert_eq!(next.run_into_from(), Some(first.serial()));
+    // All of it's queued, though it isn't told to play yet.
+    let mut buffer = vec![0.0f32; 480 * 2];
+    let mut heard = 0;
+    while !(next.shared.audio_ended() && next.shared.queued_audio() == 0.0) {
+        until(|| next.shared.audio_ended() || next.shared.queued_audio() > 0.1);
+        mixer.mix(&mut buffer, 0.0, time.now());
+        heard += heard_in(buffer.as_chunks::<2>().0);
+        time.step(STEP);
+    }
+    assert!(heard > 46_000, "{heard} of 48,000 frames");
+}
+
+/// A file whose disk is too slow to play it on waits where its sound, or
+/// its picture, runs out, however long that takes, and says so: where it
+/// says it is doesn't run on with nothing to hear or see. Read on, it plays
+/// on from there to its end.
+#[test]
+fn a_file_read_too_slowly_waits_where_it_ran_dry_and_then_plays_on() {
+    for (name, seconds) in [("clip.mp4", 2.0), ("clip-one-key.mp4", 6.0)] {
+        let mixer = Mixer::patient(48_000);
+        let source = Source::File(crate::testing::fixture(name));
+        let mut player = Player::open(source, Some(mixer.clone()), stepped(false, false));
+        assert_eq!(shown_till_landed(&mut player), [0]);
+        assert!(!player.is_stalled());
+        let read = Arc::new(Gate::default());
+        player.hold_reading(40, Arc::clone(&read));
+        player.seek(Seconds(0.0));
+        player.play();
+        assert!(player.is_buffering() && !player.is_stalled(), "it seeks");
+        read.wait_reached(1);
+        let time = time_of(&player);
+        let mut buffer = vec![0.0f32; 480 * 2];
+        // All that was read is decoded before each step.
+        let mut until = 0.0f64;
+        loop {
+            player.decoder_looked_again();
+            player.tick();
+            if player.is_stalled() {
+                break;
+            }
+            let shown = player.queued().last().map(|pts| pts + 0.5 + 0.04);
+            until = until.max(sound_until(&player).or(shown).unwrap_or(0.0));
+            assert!(player.position() <= until, "{} s", player.position());
+            mixer.mix(&mut buffer, 0.0, time.now());
+            time.step(STEP);
+        }
+        let at = player.position();
+        assert!(at > 0.2 && at < seconds - 0.2, "{name}: ran dry at {at}");
+        time.step(Duration::from_secs(20));
+        player.tick();
+        assert_eq!(player.position(), at, "{name}: it waits there");
+        assert!(player.is_stalled() && player.is_playing());
+        read.open();
+        let mut from = None;
+        let played_out = play_on(&mut player, Some(&mixer), STEP, |player, _| {
+            if !player.is_buffering() {
+                from.get_or_insert(player.position());
+            }
+            player.has_played_out()
+        });
+        assert!(played_out && !player.is_stalled(), "{name}");
+        let from = from.expect("it played on");
+        assert!((from - at).abs() < 0.05, "{name}: from {from}, not {at}");
+        let end = player.duration().unwrap();
+        assert!(end - player.position() < 0.05, "{name}: to its end");
+    }
+}
+
+/// A file that fails as it plays has nothing more to play: it stays where
+/// it failed.
+#[test]
+fn a_file_that_fails_as_it_plays_stays_where_it_failed() {
+    for name in ["clip.mp4", "clip-one-key.mp4"] {
+        let mixer = Mixer::patient(48_000);
+        let source = Source::File(crate::testing::fixture(name));
+        let mut player = Player::open(source, Some(mixer.clone()), stepped(true, false));
+        played_steps(&mut player, Some(&mixer), STEP, 20);
+        player.fail("read no further".into());
+        player.tick();
+        let at = player.position();
+        assert!(at > 0.1, "{name}: failed at {at}");
+        time_of(&player).step(Duration::from_secs(1));
+        player.tick();
+        assert_eq!(player.position(), at, "{name}");
+        assert!(!player.is_stalled(), "it waits for nothing");
+    }
+}
+
+/// A sound file's own cover, which can take longer to decode than the
+/// first of its sound plays, is decoded once its sound is queued, so that
+/// starts without a gap.
+#[test]
+fn a_sound_files_cover_waits_for_its_sound_to_be_queued() {
+    let cover = crate::tests::picture_in("cover-after-sound", "art.png", "320x240");
+    let tone = tone(48_000);
+    let mut args = vec!["-f", "lavfi", "-i", &tone, "-i", cover.to_str().unwrap()];
+    args.extend("-map 0 -map 1 -c:a flac -c:v copy -disposition:v attached_pic".split(' '));
+    let path = made::media("cover-after-sound/tone.flac", &args);
+    let mixer = Mixer::patient(48_000);
+    // Played twice as fast, all of its second is decoded ahead.
+    let hold = Shared::hold_sound_queued;
+    let (mut player, held) = held_where(&path, Some(&mixer), 2.0, hold);
+    let (queued, known) = (player.shared.queued_audio(), player.cover_known());
+    held.open();
+    assert!(queued > 0.9, "{queued} s queued");
+    assert!(!known, "its cover was decoded first");
+    assert_eq!(crate::tests::cover_size(&mut player), Some((320, 240)));
+}
+
 /// A paused picture decoded again, as it's filtered differently, is the
 /// frame on screen; while a seek is on its way, the frame it goes to, or
 /// the step waiting for it, the one on screen being from before it.

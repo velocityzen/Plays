@@ -301,7 +301,7 @@ impl Playback {
     }
 
     /// Whether it waits here for data before it plays on: just opened or
-    /// sought, or a stream run dry. Never while it casts.
+    /// sought, or run dry. Never while it casts.
     pub fn is_buffering(&self) -> bool {
         self.cast.is_none() && self.player.is_buffering()
     }

@@ -730,3 +730,167 @@ fn whats_queued_is_said_without_the_queues_lock() {
     source.push(ramp(4410, 0.0, 44_100));
     assert!((said() - 0.1).abs() < 1e-9);
 }
+
+/// A decoder that counts its rings, its bell taken by another thread as a
+/// test says.
+#[derive(Default)]
+struct Bell {
+    rings: AtomicU64,
+    taken: AtomicBool,
+}
+
+impl Bell {
+    fn rings(&self) -> u64 {
+        self.rings.load(Ordering::Relaxed)
+    }
+}
+
+impl Rung for Bell {
+    fn ring(&self) {
+        self.rings.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn try_ring(&self) -> bool {
+        if self.taken.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.ring();
+        true
+    }
+}
+
+/// A player in `mixer` that waits, 2,400 frames queued, and its decoder.
+fn belled_in(mixer: &Mixer) -> (Arc<AudioSource>, Arc<Bell>) {
+    let bell = Arc::new(Bell::default());
+    let source = AudioSource::new(
+        Arc::new(Clock::new()),
+        Arc::new(AtomicU64::new(0)),
+        mixer.sample_rate(),
+        1.0,
+    );
+    let source = Arc::new(source.ringing(bell.clone()));
+    mixer.add_source(source.clone());
+    source.push(ramp(2400, 0.0, 48_000));
+    (source, bell)
+}
+
+/// A decoder with all it may queue queued sleeps till it's rung: it's rung
+/// as its sound starts to play, to queue more as that's heard.
+#[test]
+fn set_to_play_it_rings_its_decoder_and_paused_it_does_not() {
+    let mixer = Mixer::detached(48_000);
+    let (source, bell) = belled_in(&mixer);
+    assert_eq!(bell.rings(), 0, "it waits");
+    mixer.set_playing(&source, true);
+    assert_eq!(bell.rings(), 1);
+    mixer.set_playing(&source, false);
+    assert_eq!(bell.rings(), 1, "paused");
+    mixer.set_playing(&source, true);
+    assert_eq!(bell.rings(), 2, "played on");
+}
+
+#[test]
+fn run_into_it_rings_its_decoder_or_at_a_mix_after_while_its_bell_is_taken() {
+    let mut mix = vec![0.0; 1500 * SOURCE_CHANNELS];
+    for taken in [false, true] {
+        let mixer = Mixer::detached(48_000);
+        let first = queued_in(&mixer, 1000, true);
+        let (next, bell) = belled_in(&mixer);
+        bell.taken.store(taken, Ordering::Relaxed);
+        first.finish(0);
+        *first.then.lock() = Some(next.clone());
+        let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+        assert_eq!(seen, 0, "the mixer allocated or freed");
+        assert_eq!(heard(&mix, 1499), 499.0, "heard all the same");
+        assert_eq!(bell.rings(), u64::from(!taken));
+        // Its bell let go of, it's rung at the next mix, and once.
+        bell.taken.store(false, Ordering::Relaxed);
+        for _ in 0..2 {
+            mixer.mix(&mut mix, 0.0, Instant::now());
+            assert_eq!(bell.rings(), 1);
+        }
+    }
+}
+
+/// A player's sound, none queued, at 48 kHz, its clock running on the
+/// time given with it, which the test steps.
+fn on_a_time() -> (AudioSource, Time) {
+    let time = Time::stepped(Instant::now());
+    let clock = Arc::new(Clock::on(time.clone()));
+    clock.start();
+    let source = AudioSource::new(clock, Arc::new(AtomicU64::new(0)), 48_000, 1.0);
+    (source, time)
+}
+
+/// Where the clock of `source` is, to the millisecond.
+fn at(source: &AudioSource) -> f64 {
+    (source.clock.now() * 1000.0).round() / 1000.0
+}
+
+/// With no more sound to hear, the clock, which says where its player is,
+/// holds at the end of what there was: it doesn't run on in silence. Once
+/// more comes, it goes on from there.
+#[test]
+fn its_clock_runs_no_further_than_the_sound_queued_and_on_as_more_comes() {
+    let (source, time) = on_a_time();
+    source.push(ramp(4800, 0.0, 48_000));
+    time.step(Duration::from_millis(50));
+    assert_eq!(at(&source), 0.05);
+    time.step(Duration::from_secs(1));
+    assert_eq!(at(&source), 0.1, "no more to hear");
+    source.push(ramp(4800, 0.1, 48_000));
+    assert_eq!(at(&source), 0.1, "from there");
+    time.step(Duration::from_millis(50));
+    assert_eq!(at(&source), 0.15);
+    // The sound over, its picture plays on.
+    source.end(0);
+    time.step(Duration::from_secs(1));
+    assert_eq!(at(&source), 1.15);
+}
+
+/// Heard later than its picture, or before it, the clock, which the
+/// picture goes by, runs as much further than the sound, or less far.
+#[test]
+fn its_clock_runs_as_far_as_its_sound_is_heard_late_or_early() {
+    for (delay, until) in [(0.25, 0.35), (-0.05, 0.05)] {
+        let (source, time) = on_a_time();
+        source.push(ramp(4800, 0.0, 48_000));
+        source.set_delay(delay);
+        time.step(Duration::from_secs(1));
+        assert_eq!(at(&source), until, "{delay} s late");
+    }
+}
+
+/// Heard on a device, which its clock follows, it isn't held by what is
+/// queued here; heard here again, it is.
+#[test]
+fn its_clock_is_not_held_by_the_sound_here_while_it_is_heard_elsewhere() {
+    let (source, time) = on_a_time();
+    source.push(ramp(4800, 0.0, 48_000));
+    source.set_elsewhere(true);
+    time.step(Duration::from_secs(1));
+    assert_eq!(at(&source), 1.0);
+    source.set_elsewhere(false);
+    time.step(Duration::from_secs(1));
+    assert_eq!(at(&source), 1.0, "held where it is");
+}
+
+/// What's queued for the seek before doesn't hold the clock of the seek
+/// after it; what's queued for that one does.
+#[test]
+fn its_clock_is_held_by_the_sound_of_its_latest_seek_alone() {
+    let (source, time) = on_a_time();
+    source.push(ramp(4800, 0.0, 48_000));
+    source.serial.store(1, Ordering::Relaxed);
+    source.clear(1);
+    source.clock.set(5.0);
+    source.push(ramp(4800, 5.0, 48_000));
+    source.serial.store(2, Ordering::Relaxed);
+    // Late, from a decoder yet to see the seek.
+    source.push(ramp(4800, 5.1, 48_000));
+    source.clock.set(3.0);
+    source.clear(2);
+    source.push(ramp(4800, 3.0, 48_000));
+    time.step(Duration::from_secs(4));
+    assert_eq!(at(&source), 3.1);
+}

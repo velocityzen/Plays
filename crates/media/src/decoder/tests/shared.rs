@@ -769,6 +769,49 @@ fn rung_to_look_again_while_looking_its_decode_thread_looks_once_more_after() {
     });
 }
 
+/// A test's time moving on ends a wait only as the system's clock would,
+/// once it reads what the wait was to last: one till it's rung goes on. A
+/// decoder that nothing rings as it's to decode on is then seen to sleep.
+#[test]
+fn its_time_moving_on_ends_only_a_wait_that_is_to_last_till_then() {
+    let hour = Duration::from_secs(3600);
+    let time = Time::stepped(Instant::now());
+    let shared = Shared::on(None, 1.0, time.clone());
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            shared.wait(None);
+            shared.wait(Some(hour));
+            shared.wait(None);
+        });
+        // Asleep in the first, it sleeps on each time its time moves on.
+        for sleeps in 1..=3 {
+            crate::testing::until(|| shared.sleeps() == sleeps);
+            assert_eq!(shared.waits(), 1);
+            time.step(hour);
+        }
+        crate::testing::until(|| shared.sleeps() == 4);
+        shared.ring();
+        // In the second, short of its hour; then that's over.
+        for sleeps in 5..=6 {
+            crate::testing::until(|| shared.sleeps() == sleeps);
+            assert_eq!(shared.waits(), 2);
+            time.step(hour / 2);
+        }
+        crate::testing::until(|| shared.waits() == 3);
+        shared.ring();
+    });
+}
+
+/// An output can take the sound queued while a test's time stands still, as
+/// a speaker that plays it does: a wait to last a while is over by the
+/// system's clock too, to queue more.
+#[test]
+fn a_wait_to_last_a_while_is_over_though_its_time_stands_still() {
+    let shared = Shared::on(None, 1.0, Time::stepped(Instant::now()));
+    shared.wait(Some(Duration::from_millis(1)));
+    assert_eq!(shared.waits(), 1);
+}
+
 /// How long a refresh lasts is worked out as each is noted, not each time
 /// it's read, as each frame decoded reads it: and not for one passed over.
 #[test]

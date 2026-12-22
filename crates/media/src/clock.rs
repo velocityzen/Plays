@@ -173,7 +173,8 @@ impl Wake for Alarm {
 /// It runs on its time (`Time`) between updates, at the player's speed,
 /// and the audio mixer nudges it toward the position of the samples that
 /// are actually being heard. That makes audio the master when a file has
-/// sound and keeps video-only files on wall time.
+/// sound and keeps video-only files on wall time. It reads no further than
+/// the sound there is to hear (`run_until`): with none coming, it holds.
 pub struct Clock {
     inner: Mutex<Inner>,
     time: Time,
@@ -186,6 +187,8 @@ struct Inner {
     anchor: Option<Instant>,
     /// Media seconds a second: 1 at the media's own speed.
     rate: f64,
+    /// As far as it runs on by itself, if there's such a time.
+    until: Option<f64>,
 }
 
 impl Inner {
@@ -198,9 +201,14 @@ impl Inner {
         }
     }
 
-    /// Media time at `at`, running from `anchor`.
+    /// Media time at `at`, running from `anchor`, as far as it runs.
     fn at(&self, anchor: Instant, at: Instant) -> f64 {
-        self.base + at.saturating_duration_since(anchor).as_secs_f64() * self.rate
+        let on = self.base + at.saturating_duration_since(anchor).as_secs_f64() * self.rate;
+        match self.until {
+            // Set past it, it holds where it was set.
+            Some(until) => on.min(until.max(self.base)),
+            None => on,
+        }
     }
 }
 
@@ -229,6 +237,7 @@ impl Clock {
                 base: 0.0,
                 anchor: None,
                 rate: 1.0,
+                until: None,
             }),
             time,
         }
@@ -294,6 +303,24 @@ impl Clock {
         self.inner.lock().rate
     }
 
+    /// Run on by itself as far as `until` from now on, and hold there; or
+    /// for as long as it runs. Held till now, it goes on from where it
+    /// held; told a time it's past, it holds where it is.
+    pub fn run_until(&self, until: Option<f64>) {
+        let at = self.time.now();
+        let mut inner = self.inner.lock();
+        if let Some(anchor) = inner.anchor {
+            let now = inner.at(anchor, at);
+            let past = |until: Option<f64>| until.is_some_and(|until| now >= until);
+            if past(inner.until) || past(until) {
+                inner.base = now;
+                // Nudged by the mixer meanwhile, it runs from then.
+                inner.anchor = Some(at.max(anchor));
+            }
+        }
+        inner.until = until;
+    }
+
     /// Run at `rate` media seconds a second from now on.
     pub fn set_rate(&self, rate: f64) {
         let at = self.time.now();
@@ -348,6 +375,9 @@ impl Clock {
     }
 }
 
+#[cfg(test)]
+#[path = "tests/clock_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/clock.rs"]
 mod tests;

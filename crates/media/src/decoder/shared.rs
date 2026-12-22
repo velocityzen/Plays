@@ -14,7 +14,7 @@ use subtitles::CueQueue;
 
 use super::MediaInfo;
 use super::hooks::{Hooked, Hooks, changed};
-use crate::audio::AudioSource;
+use crate::audio::{AudioSource, Rung};
 use crate::clock::{Clock, Time, Wake};
 use crate::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
 use crate::nudge::Nudge;
@@ -79,30 +79,57 @@ struct Doorbell {
 }
 
 impl Wake for Doorbell {
+    /// Its time moved on, which doesn't ring it: a wait looks whether it's
+    /// over by it, as it is by the system's clock.
     fn wake(&self) {
-        self.ring();
+        // Between a wait's look at the time and its sleep, it would miss it.
+        drop(self.rung.lock());
+        self.bell.notify_one();
     }
 }
 
-impl Doorbell {
+impl Rung for Doorbell {
     fn ring(&self) {
         self.hooks.ringing();
         *self.rung.lock() = true;
         self.bell.notify_one();
     }
 
-    /// Until it rings, or `most` passes, if it's said. A ring while
-    /// nobody waited ends the next wait at once.
-    fn wait(&self, most: Option<Duration>) {
+    fn try_ring(&self) -> bool {
+        self.hooks.ringing();
+        let Some(mut rung) = self.rung.try_lock() else {
+            return false;
+        };
+        *rung = true;
+        drop(rung);
+        self.bell.notify_one();
+        true
+    }
+}
+
+impl Doorbell {
+    /// Until it rings, or `most` of `time` passes, if it's said. A ring
+    /// while nobody waited ends the next wait at once.
+    fn wait(&self, most: Option<Duration>, time: &Time) {
+        let until = most.and_then(|most| time.now().checked_add(most));
         self.hooks.waiting(most);
         let mut rung = self.rung.lock();
-        if !*rung {
-            match most {
-                Some(most) => drop(self.bell.wait_for(&mut rung, most)),
+        while !*rung {
+            let left = until.map(|until| until.saturating_duration_since(time.now()));
+            if left.is_some_and(|left| left.is_zero()) {
+                break;
+            }
+            self.hooks.sleeping();
+            match left {
+                // Over by the system's clock too, though a test's time
+                // stands still: an output can take the sound meanwhile.
+                Some(left) if self.bell.wait_for(&mut rung, left).timed_out() => break,
+                Some(_) => {}
                 None => self.bell.wait(&mut rung),
             }
         }
         *rung = false;
+        drop(rung);
         self.hooks.waited();
     }
 }
@@ -206,6 +233,8 @@ pub struct Shared {
     /// Set while a seek waits for the demux thread: a read waiting on the
     /// network, as a live stream's does for its next segment, gives up.
     seek_waits: AtomicBool,
+    /// The decode thread waits for the picture's next packet to be read.
+    picture_waits: AtomicBool,
     /// Where a skip landed (serial, time) when that isn't where it was
     /// asked to, for the clock.
     landed: Mutex<Option<(u64, f64)>>,
@@ -320,12 +349,8 @@ impl Shared {
         // The mixer checks what it plays against the serial itself, so the
         // sound has this same one.
         let audio = sample_rate.map(|rate| {
-            Arc::new(AudioSource::new(
-                clock.clone(),
-                serial.clone(),
-                rate,
-                volume,
-            ))
+            let source = AudioSource::new(clock.clone(), serial.clone(), rate, volume);
+            Arc::new(source.ringing(wake.clone()))
         });
         Self {
             clock,
@@ -345,6 +370,7 @@ impl Shared {
             read_ahead: AtomicU64::new(0.0f64.to_bits()),
             stop: AtomicBool::new(false),
             seek_waits: AtomicBool::new(false),
+            picture_waits: AtomicBool::new(false),
             landed: Mutex::new(None),
             wake,
             picks: Default::default(),
@@ -1008,6 +1034,25 @@ impl Shared {
         self.wake.ring();
     }
 
+    /// Whether it plays: its clock runs, or its sound does, run into by the
+    /// player before it, its own yet to be played.
+    pub(super) fn plays(&self) -> bool {
+        self.clock.is_running()
+            || (self.audio.as_ref()).is_some_and(|audio| audio.playing.load(Ordering::Relaxed))
+    }
+
+    /// Say whether the decode thread waits for its picture's next packet
+    /// to be read, its queue of them empty.
+    pub(super) fn set_picture_waits(&self, waits: bool) {
+        self.picture_waits.store(waits, Ordering::Relaxed);
+    }
+
+    /// Whether the picture's next packet is yet to be read: a slow disk's,
+    /// not a slow decoder's.
+    pub fn picture_waits(&self) -> bool {
+        self.picture_waits.load(Ordering::Relaxed)
+    }
+
     /// What wakes its decode thread as the player it follows decodes on,
     /// plays or not, or goes.
     pub(super) fn bell(self: &Arc<Self>) -> Weak<dyn frame_cache::Bell> {
@@ -1019,7 +1064,7 @@ impl Shared {
     /// it's said. A ring while it wasn't waiting ends the next wait at
     /// once.
     pub(super) fn wait(&self, most: Option<Duration>) {
-        self.wake.wait(most);
+        self.wake.wait(most, self.time());
     }
 
     /// What a test steers and counts in its decoding: nothing, but in a

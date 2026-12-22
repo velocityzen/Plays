@@ -67,6 +67,23 @@ fn playing(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
     (window, cx)
 }
 
+/// The block that opens `file`, a fixture, once it has its first picture.
+fn open_in(
+    window: PlayerWindowHandle,
+    file: &str,
+    cx: &mut VisualTestContext,
+) -> Entity<crate::block::Block> {
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture(file)], cx)
+        })
+        .unwrap();
+    testing::caught_up(cx, testing::STEP);
+    window
+        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap()
+}
+
 /// Pause the window's first block, as its keys do, the mouse where it is.
 fn pause(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
     let block = window
@@ -751,6 +768,46 @@ fn a_block_draws_its_picture_whole_or_filling_it(cx: &mut TestAppContext) {
             && close(filled.origin.y, bounds.origin.y),
         "all of {bounds:?}: {filled:?}"
     );
+}
+
+#[gpui::test]
+fn a_file_read_too_slowly_says_it_waits_where_it_is_till_it_plays_on(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
+    let block = open_in(window, "clip.mp4", &mut cx);
+    let says = |cx: &mut VisualTestContext| {
+        testing::tick(window, cx);
+        shows(cx, "buffering")
+    };
+    // A read of its first second is held, as a slow disk holds it.
+    let read = Arc::new(media::testing::Gate::default());
+    block.update(&mut cx, |block, _| {
+        block.player().hold_reading(40, read.clone());
+        block.seek(Seconds(0.));
+        block.play();
+    });
+    assert!(!says(&mut cx), "sought, it plays at once");
+    read.wait_reached(1);
+    // All that was read is decoded before each step.
+    let ran_dry = |cx: &mut VisualTestContext| {
+        block.read_with(cx, |block, _| block.player().decoder_looked_again());
+        says(cx)
+    };
+    while !ran_dry(&mut cx) {
+        cx.executor().advance_clock(testing::STEP);
+        cx.update(|_, cx| crate::audio::AudioEngine::mix_for(testing::STEP, cx));
+    }
+    let at = block.read_with(&cx, |block, _| block.bar_position());
+    assert!(at < 1.5, "it waits at {at}");
+    cx.executor().advance_clock(Duration::from_secs(5));
+    assert!(says(&mut cx));
+    let still = block.read_with(&cx, |block, _| (block.bar_position(), block.is_playing()));
+    assert_eq!(still, (at, true), "it stays there");
+    read.open();
+    let on = testing::play_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.bar_position() > at + 0.2)
+    });
+    assert!(on && !says(&mut cx), "it plays on");
 }
 
 #[gpui::test]

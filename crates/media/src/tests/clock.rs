@@ -139,6 +139,56 @@ fn stepped_back_it_reads_where_it_started_not_before() {
 }
 
 #[test]
+fn told_how_far_to_run_it_holds_there_and_goes_on_from_there_once_told_further() {
+    let time = Time::stepped(Instant::now());
+    let clock = Clock::on(time.clone());
+    clock.set(1.0);
+    clock.start();
+    clock.run_until(Some(1.5));
+    time.step(Duration::from_millis(250));
+    assert_eq!(clock.now(), 1.25);
+    time.step(Duration::from_secs(2));
+    assert_eq!(clock.now(), 1.5, "it holds");
+    assert!(clock.is_running(), "till told further");
+    clock.run_until(Some(3.0));
+    assert_eq!(clock.now(), 1.5, "from where it held");
+    time.step(Duration::from_millis(500));
+    assert_eq!(clock.now(), 2.0);
+    // Told further on its way, it runs on as it did.
+    clock.run_until(Some(2.25));
+    time.step(Duration::from_millis(125));
+    assert_eq!(clock.now(), 2.125);
+    // As far as it runs.
+    clock.run_until(None);
+    time.step(Duration::from_secs(4));
+    assert_eq!(clock.now(), 6.125);
+}
+
+#[test]
+fn told_to_run_to_a_time_it_is_past_it_holds_where_it_is_and_a_seek_moves_it() {
+    let time = Time::stepped(Instant::now());
+    let clock = Clock::on(time.clone());
+    clock.set(2.0);
+    clock.start();
+    time.step(Duration::from_millis(500));
+    clock.run_until(Some(1.0));
+    assert_eq!(clock.now(), 2.5, "not back");
+    time.step(Duration::from_secs(1));
+    assert_eq!(clock.now(), 2.5);
+    // Paused as it holds, it's there still.
+    clock.pause();
+    clock.run_until(None);
+    assert_eq!(clock.now(), 2.5);
+    clock.start();
+    time.step(Duration::from_millis(250));
+    assert_eq!(clock.now(), 2.75);
+    clock.run_until(Some(8.0));
+    clock.set(7.5);
+    time.step(Duration::from_secs(1));
+    assert_eq!(clock.now(), 8.0);
+}
+
+#[test]
 #[should_panic(expected = "only a stepped time steps")]
 fn the_systems_time_isnt_stepped() {
     Time::System.step(Duration::from_millis(1));

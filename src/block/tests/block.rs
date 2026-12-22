@@ -773,6 +773,20 @@ fn a_sound_file_runs_straight_into_the_next_in_its_playlist(cx: &mut TestAppCont
     close_front(&mut cx);
 }
 
+/// The next file, longer than what was queued of it as it was opened ahead,
+/// plays to its end.
+#[gpui::test]
+fn a_sound_file_run_into_plays_to_its_end(cx: &mut TestAppContext) {
+    let (window, mut cx) = in_playlists(cx);
+    let block = open_in(window, &["tune.flac", "tone.m4a"], &mut cx);
+    cued(&block, &mut cx);
+    assert!(played_on_to(&block, "tone.m4a", &mut cx), "no gap");
+    let out = testing::play_until(&mut cx, |cx| {
+        block.read_with(cx, |view, _| view.player().has_played_out())
+    });
+    assert!(out, "it played out");
+}
+
 #[gpui::test]
 fn what_a_sound_file_runs_into_is_let_go_of_as_it_moves_away(cx: &mut TestAppContext) {
     let (window, mut cx) = in_playlists(cx);

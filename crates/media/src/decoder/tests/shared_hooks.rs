@@ -42,6 +42,8 @@ pub(in crate::decoder) struct Hooked {
     /// demux threads: waits for something to do, not for a seek to land
     /// or packets to be read.
     idle_waits: AtomicU64,
+    /// How many times it slept in its waits, or slept on.
+    sleeps: AtomicU64,
     /// How long its last wait was to last at most, or none, till rung.
     most: Mutex<Option<Option<Duration>>>,
     /// What a test opens the next time the decode thread's doorbell rings.
@@ -181,6 +183,11 @@ impl Hooks for Hooked {
         if !self.works_on(Demuxer::has_work) {
             self.idle_waits.fetch_add(1, Ordering::Relaxed);
         }
+        crate::testing::changed();
+    }
+
+    fn sleeping(&self) {
+        self.sleeps.fetch_add(1, Ordering::Relaxed);
         crate::testing::changed();
     }
 
@@ -510,6 +517,13 @@ impl Shared {
     /// no work under way in its demux threads.
     pub fn idle_waits(&self) -> u64 {
         self.hooks().idle_waits.load(Ordering::Relaxed)
+    }
+
+    /// How many times the decode thread slept in its waits, or slept on as
+    /// its time moved on short of a wait's end.
+    #[cfg(test)]
+    pub fn sleeps(&self) -> u64 {
+        self.hooks().sleeps.load(Ordering::Relaxed)
     }
 
     /// How long the decode thread's last wait was to last at most, or
