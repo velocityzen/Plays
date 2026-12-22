@@ -154,6 +154,7 @@ fn item(tag: [u8; 4], value: &[u8]) -> Vec<u8> {
 
 /// The items of DMAP `bytes`, each its tag and its value, as far as they
 /// go whole.
+#[cfg(any(test, feature = "receiver"))]
 pub(crate) fn items(mut bytes: &[u8]) -> Vec<([u8; 4], &[u8])> {
     let mut items = Vec::new();
     while let Some((tag, rest)) = bytes.split_first_chunk::<4>()

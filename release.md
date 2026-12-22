@@ -1,91 +1,75 @@
-# What is new in Plays since 0.8.0
+# What is new in Plays since 0.9.0
 
 ## ✨ New features
 
-- HLS streams, live or not, play the version that the network keeps up with, within the resolution limit
-- HLS playlists that use `EXT-X-DEFINE` variables, over the network or saved on disk
-- Casting to AirPlay TVs and speakers that ask for a password, such as an Apple TV 3 or an Apple TV 4K
-- Lighter versions of the video in each HLS cast, for a TV that cannot play the full one, such as a Roku Express
-- Add URL… in the playlist window adds several streams at once, and ⌘V there adds the URLs copied
-- Several files picked in the playlist window move and go together, and a right click has a menu for them
-- The keys 1 to 9 seek to 10% to 90% of the file
-- ⌘1 to ⌘9 go to the blocks of the window in front, as they are read
-- The groups of the console window fold to their headings, and stay folded
-- Install with Homebrew on Apple silicon: `brew install --cask velocityzen/tap/plays`
 - Casting to another Plays, which plays the file as it is and says what its GPU decodes, its HDR, screen and speakers
-- Other Plays cast here once turned on in Settings → Plays on Plays, each cast in a window of its own, after a PIN the first time
+- Other Plays cast here once you turn it on in Settings → Plays on Plays, after a PIN the first time. What each one casts plays in one window, named after it
+- A cast to another Plays follows the speed, frame steps, tracks, subtitles and picture changes of the block
+- Two fingers on a trackpad change the volume, up and down, and seek, left and right. A mouse wheel does the same
+- AirPlay speakers that can show it get the title, artist, album, cover and progress of what plays
+- The buttons of an AirPlay speaker, touch and Siri on a HomePod, and the remote of an Apple TV control what plays through them
+- DLNA and Google Cast devices and other Plays show the cover of what you cast, and the artist and album of a song
+- A playlist cast to a DLNA or Google Cast device goes to its next file by itself, without the TV's own screen in between
+- Bars cut, a crop (C) that removes the black bars that a Dolby Vision video names for each shot
+- Open URL takes several URLs at once, a space or a line break apart
+- Open in a new window, in Settings → Playback, gives what you open a window of its own
 
 ## 🔧 Improvements
 
-- Blocks that show the same file share its decoded frames, and seek bar previews come from those frames first
-- All blocks keep their decoded frames within one budget, a quarter of the computer's memory, and less under memory pressure
-- An idle Plays uses less CPU: windows, paused videos and menus no longer wake up on a timer while nothing changes
-- Video decoders start again sooner, as Plays keeps them for reuse and closes them in the background
-- A file whose sound ends before its picture no longer reads up to 64 MB ahead, so blocks of such files use less memory
-- Opening a file on a network share that dropped, or on a disk that spun down, no longer freezes every window
-- A very large subtitle file beside a video no longer slows its opening
-- Casts that are re-encoded decode on the GPU, and on macOS each frame stays on the GPU from the decoder to the encoder
-- If a cast device moves to another version of the video, Plays makes the old one for 5 more segments. A device that comes back does not wait
-- A cast of Dolby Vision profile 7 FEL shows the picture that the player shows
-- A Dolby Vision cast with only an HDR gamma keeps its Dolby Vision on a device that shows it. The gamma stays on this computer
-- AirPlay receivers that run on this computer show in the list of devices, but for the Mac's own AirPlay Receiver
-- The log tells why an AirPlay cast does not start, and the README says how to record it
+- A cast of a network stream starts after two of its segments, where it waited for 60 seconds of video. It downloads each part of the stream once
+- An AirPlay TV that plays files gets an MP4 or MOV that it can play as it is, while no subtitles show
+- AirPlay speakers get the best sound format that they list, up to lossless 48 kHz and 24-bit. If a speaker refuses a format, Plays tries the next one
+- AirPlay 2 speakers that can hold sound ahead of time get it 1.5 seconds ahead, over a connection that loses none of it
+- Sound that goes to an AirPlay speaker in real time goes more than once if the speaker accepts that, so fewer lost packets are heard as gaps
+- Dolby Vision follows more of each shot's metadata: the CM v4.0 tone curve, mid-contrast, color trims, tone detail, and the display that each trim is for
+- If a Dolby Vision video names the display that it was mastered on, its colors are fitted to the screen, where the strongest were clipped
+- A cast that Plays re-encodes as HDR10 keeps the brightness and color limits of its source (Linux)
+- File → Open Recent and Go to… list the streams that you open, not only files
+- The console window has the playback buttons in its title bar, and its rows no longer break when the window is small
+- When ⌘W closes one of several files that you opened together, the next one that opened comes in front
 
 ## 🐛 Fixes
 
-- If the server of an HLS stream goes away, Plays no longer crashes
-- Two sound files in a gapless playlist no longer click between them where Plays resamples their sound
-- A paused seek to the end, or a step onto the last frame, always shows the last frame
-- A window that opens on a screen with speakers plays through them, as a window dragged there does
-- A change of gamma or tone mapping while video plays no longer risks a crash (macOS)
-- Plays waits for your answer to the Bluetooth permission question before it uses Bluetooth again (macOS)
-- A double click on the picture goes to full screen and back with the pointer showing
-- Dragging a button in a block header moves the window, and the button does not light up or run its action
-- The window buttons stay in place as the controls fade, and sit level with the buttons of the block header (macOS)
-- If an Apple TV 3 is open to everyone or shows a code on screen, casting to it works
-- A cast to an Apple TV 3 starts where the player is, not at the beginning
-- An Apple TV 3 or older gets AAC sound, as it refuses AC-3 and E-AC-3
-- A cast from a paused player to an Apple TV 4K starts, paused
-- Casts re-encoded to 10-bit HLG no longer fail at their first frame (macOS)
-- While casting, the seek bar no longer jumps back and forth on a device that is slow to answer
-- A paused block whose cast never starts no longer comes back playing
-- Text subtitles drawn into a cast's video show from the first frame of each cue
-- TTML subtitles that follow one another no longer overlap for a moment
-- Blinking MP4 timed text no longer flashes at its end
-- ASS subtitles draw correctly with negative letter spacing, very large scales, spacing or positions, and nearly upright drawing edges
-- In Music Mode, a cover of one color blurs to a background of one color
-- Files that give their colors or field order as numbers with no name are read safely
-- A screen turned to portrait has the right size on Wayland (Linux)
-- On X11, a window off every monitor goes to the first monitor, not the farthest one (Linux)
+- Some HLS streams, such as those from the servers of YouTube, no longer buffer without end
+- Sound no longer stops after less than a second while the seek bar moves on, as the next track did with gapless playback on
+- A sound file with a big cover no longer starts with a gap
+- A file on a slow disk shows "Buffering…" and waits for its sound, and the seek bar waits with it
+- A cast of a network stream no longer stalls about 11 seconds in, as on a Roku
+- Some older MPEG-TS streams that played nothing on a TV can be cast
+- A film cast to a DLNA TV is no longer taken as over while the TV plays it, as when you pick other subtitles
+- A block cast to a DLNA TV shows at once that you paused it or played it on
+- If an AirPlay speaker leaves its volume to Plays, the volume that you set on the speaker works
+- A drag on the seek bar that holds still no longer jumps between frames
+- ASS subtitles are laid out more as libass does it: empty rows, lines one above another, boxes, underlines and negative letter spacing
+- Each part of an ASS line has its own outline width and shadow distance
+- ASS lines in Hebrew and Arabic wrap, and have their punctuation on the correct side
+- Karaoke in ASS subtitles fills each syllable as libass does it
+- The app icon is no longer cut off at its sides on some versions of macOS
+- The interface uses a font that is installed (Linux)
 
 ## 🔒 Security
 
-- Plays knows each Chromecast by the certificate that it shows the first time, and asks you before it casts to one that shows another
-- A saved AirPlay password goes only to the receiver that it was saved for
-- The password in a stream URL never goes to a cast device, as Plays casts such a stream through its own server
-- A playlist from the internet cannot open streams on this computer or the local network, or raw TCP, UDP or RTP streams
-- An HLS playlist on disk reaches only files, and one over the network never reaches files
-- Plays answers AirPlay clock requests only from the receiver that it casts to
+- Other Plays cannot find this one or cast to it until you turn that on. The commands between two paired Plays are encrypted
+- After 10 wrong PINs in a row, Plays pairs with no other Plays until you turn casting here off and on
+- A stream cast to another Plays goes as its own URL, with any user name and password in it, over that encrypted connection. Other cast devices never get the password
+- Open Recent and Go to… show a stream without the user name, password and query of its URL
 
 ## Changes to know about
 
-- ⌥⌘1 to ⌥⌘9 bring the windows to the front, where ⌘1 to ⌘9 did
-- In the playlist window, a double click plays a row, where a single click did
-- Plays reads every HLS playlist itself. A playlist that it cannot read fails with an error that says why, where FFmpeg tried it before
+- A paused block starts to play on the device that you cast it to, where it stayed paused
+- A window closes when its last block moves to another window, where it stayed open and empty
+- If you take the file that plays out of the playlist, it leaves the playlist window at once. After it ends, the playlist goes on from its first file
 
 ## For scripts
 
-- New commands:
-  - `block.playback.seek_to_percent`, `window.playback.seek_to_percent` and `app.playback.seek_to_percent`
-  - `block.focus.number`
-  - `block.playlist.add_urls`, `.reveal` and `.copy`
-  - `cast.trust`
-  - `cast.receiving.toggle`, `.on` and `.off`
+- New commands: `cast.receiving.toggle`, `.on` and `.off`
 - New events: `cast.receiving.on` and `.off`
-- New settings: `casting.receive`, `casting.receive_name` and `casting.look_with.Plays`
+- New settings: `casting.receive`, `casting.receive_name`, `casting.look_with.Plays` and `open_in_new_window`
 - `cast.ls` lists other Plays, with what each can do
-- `block.playlist.move` takes `from` as a list of places, and `block.playlist.remove` takes `numbers`, a list, in place of `number`
-- `cast.pair` also asks for the password of an AirPlay receiver
-- `block.ls` and `block.inspect` report `read`, a block's place as the blocks are read
-- docs/commands.md and `lua/plays.lua` now list `speed` and `behind_live` in `block.inspect`, and `choices`, `min` and `max` in `app.settings.ls`. A field that can be missing ends in `?`
-- Watching for events cost less CPU
+- `app.open` takes `new_window`, which overrides the setting
+- `block.video.set_crop`, `window.video.set_crop` and `app.video.set_crop` take `Bars cut`
+- `cast.to` tells `block.playback.playing`, and `cast.stop` tells `block.playback.paused`
+- `block.place`, `block.move_to_window` and `block.move_to_new_window` tell `window.closed` and `window.active_changed`
+- The `source` of `app.command_run` can be `speaker`, for a command from an AirPlay speaker
+- `app.settings.ls` has a new kind, `name`
+- `app.clear_recent_files` forgets streams too
