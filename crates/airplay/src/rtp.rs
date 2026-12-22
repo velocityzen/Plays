@@ -2,7 +2,8 @@
 //! RTP time to the clock, timing replies to the receiver's clock requests,
 //! and resending what it missed.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::LazyLock;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Frames in each audio packet.
 pub const FRAMES_PER_PACKET: usize = 352;
@@ -25,16 +26,28 @@ pub fn ntp(time: SystemTime) -> u64 {
     (since.as_secs() << 32) | ((u64::from(since.subsec_nanos()) << 32) / 1_000_000_000)
 }
 
+/// The time now, for a receiver to follow: the system's as it was first
+/// asked for, gone on evenly since. A sound's sync packets tell times
+/// counted from its start, so a system clock set anew since would part them
+/// from the answers to the receiver's clock requests.
 pub fn ntp_now() -> u64 {
-    ntp(SystemTime::now())
+    static FIRST: LazyLock<(Instant, SystemTime)> =
+        LazyLock::new(|| (Instant::now(), SystemTime::now()));
+    let (first, time) = *FIRST;
+    ntp(time + first.elapsed())
 }
 
 /// From 1900 to 1970.
 const NTP_TO_UNIX: Duration = Duration::from_secs(2_208_988_800);
 
-/// NTP time `frames` after `start`, at `rate` frames a second.
+/// NTP time `frames` after `start`, at `rate` frames a second. Whole
+/// seconds are counted apart: 2^32 frames, a day of sound, leave no room in
+/// 64 bits for a time's fraction.
 pub fn ntp_after(start: u64, frames: u64, rate: u32) -> u64 {
-    start + (frames << 32) / u64::from(rate)
+    let (seconds, rest) = (frames / u64::from(rate), frames % u64::from(rate));
+    start
+        .wrapping_add(seconds << 32)
+        .wrapping_add((rest << 32) / u64::from(rate))
 }
 
 pub fn audio_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12] {

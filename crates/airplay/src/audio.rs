@@ -1098,9 +1098,12 @@ fn buffered(
     })
 }
 
-/// How long `n` frames play for, at `rate` frames a second.
+/// How long `n` frames play for, at `rate` frames a second. Whole seconds
+/// are counted apart: the frames of five days, times the nanoseconds of a
+/// second, are more than 64 bits hold.
 pub(crate) fn frames(n: u64, rate: u32) -> Duration {
-    Duration::from_nanos(n * 1_000_000_000 / u64::from(rate))
+    let (seconds, rest) = (n / u64::from(rate), n % u64::from(rate));
+    Duration::from_secs(seconds) + Duration::from_nanos(rest * 1_000_000_000 / u64::from(rate))
 }
 
 /// AirPlay 2's second SETUP: the stream, in `format`, with the key its

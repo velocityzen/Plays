@@ -40,6 +40,7 @@
 - A film cast to a DLNA TV is no longer taken as over while the TV plays it, as when you pick other subtitles
 - A block cast to a DLNA TV shows at once that you paused it or played it on
 - If an AirPlay speaker leaves its volume to Plays, the volume that you set on the speaker works
+- Sound to an AirPlay speaker no longer jumps after about a day without a pause
 - A drag on the seek bar that holds still no longer jumps between frames
 - ASS subtitles are laid out more as libass does it: empty rows, lines one above another, boxes, underlines and negative letter spacing
 - Each part of an ASS line has its own outline width and shadow distance

@@ -14,6 +14,22 @@ fn volume_goes_from_minus_30_db_to_0_and_silence_is_minus_144() {
     assert_eq!(volume_from_db(-144.0), 0.0);
 }
 
+#[test]
+fn frames_are_timed_past_days_of_sound() {
+    for rate in [44_100, 48_000] {
+        assert_eq!(frames(0, rate), Duration::ZERO);
+        assert_eq!(frames(1, rate).as_nanos(), 1_000_000_000 / u128::from(rate));
+        for hours in [1, 25, 5 * 24, 365 * 24] {
+            let played = frames(hours * 3600 * u64::from(rate), rate);
+            assert_eq!(played, Duration::from_secs(hours * 3600), "{hours} hours");
+        }
+        for n in [(1 << 32) + 1, 19_000_000_001, 1 << 50] {
+            let nanos = u128::from(n) * 1_000_000_000 / u128::from(rate);
+            assert_eq!(frames(n, rate).as_nanos(), nanos, "{n} at {rate} Hz");
+        }
+    }
+}
+
 /// Samples are scaled as a speaker set to that volume plays, and to none at
 /// all where it's silent: -144 dB would still be heard as noise in 24 bits.
 #[test]

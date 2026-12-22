@@ -8,6 +8,38 @@ fn ntp_counts_from_1900_in_fixed_point() {
     assert_eq!(ntp_after(0, 24_000, 48_000), 1 << 31);
 }
 
+/// 2^32 frames are 24.9 hours at 48 kHz.
+#[test]
+fn ntp_goes_on_past_a_day_of_sound() {
+    let start = 2_208_988_800u64 << 32;
+    for rate in [44_100, 48_000] {
+        let hour = u64::from(rate) * 3600;
+        for hours in [0, 1, 24, 25, 5 * 24, 365 * 24] {
+            assert_eq!(
+                ntp_after(start, hours * hour, rate),
+                start + ((hours * 3600) << 32),
+                "{hours} hours at {rate} Hz"
+            );
+        }
+        for frames in [(1 << 32) - 1, 1 << 32, (1 << 32) + 1] {
+            let after = ((u128::from(frames) << 32) / u128::from(rate)) as u64;
+            assert_eq!(ntp_after(start, frames, rate), start + after);
+        }
+    }
+    // Its seconds start over in 2036, as NTP's do.
+    assert_eq!(ntp_after(u64::MAX, 48_000, 48_000), u64::from(u32::MAX));
+}
+
+/// A receiver follows the answers to its clock requests, and plays by the
+/// times sync packets tell: both are of one clock.
+#[test]
+fn the_time_told_never_goes_back() {
+    let times: Vec<u64> = (0..100).map(|_| ntp_now()).collect();
+    assert!(times.is_sorted(), "{times:?}");
+    let now = ntp(SystemTime::now());
+    assert!(now.abs_diff(times[0]) < 60 << 32, "{now} {}", times[0]);
+}
+
 #[test]
 fn a_timing_reply_echoes_the_requests_send_time() {
     let request = receiver::timing_request(3, 0x1122_3344_5566_7788);
