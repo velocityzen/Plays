@@ -379,5 +379,6 @@ fn a_server_told_to_stop_stops_at_once() {
     waker.wake().unwrap();
     serving.join().unwrap();
     assert!(nothing_listens_at(address), "nothing listens after");
-    assert_eq!(connections.len(), 0);
+    // The one answered goes on its own thread, or this waits on.
+    connections.wait_for(0);
 }

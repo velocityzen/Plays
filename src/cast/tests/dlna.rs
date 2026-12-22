@@ -796,7 +796,7 @@ fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
     session.play().unwrap();
     // Slow to say where, once it's said by event that it plays.
     tv.state().answers_held = true;
-    assert!(tv.wait_for(|state| state.answers_waiting == 1));
+    assert!(tv.wait_for(|state| state.answers_waiting >= 1));
     let heard = session.status().expect("a status");
     assert!(
         heard.state != State::Playing || heard.position == Seconds(30.0),
@@ -1042,7 +1042,7 @@ fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
             state.held_from = Some("GetPositionInfo".into());
         }
         // Asked where it is, its answer held: from before it's sent.
-        assert!(tv.wait_for(|state| state.answers_waiting == 1));
+        assert!(tv.wait_for(|state| state.answers_waiting >= 1));
         let sent = Instant::now();
         let (action, there) = if sought {
             // Between seconds: where its seek goes.

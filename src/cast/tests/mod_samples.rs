@@ -1,11 +1,33 @@
 //! Casting Apple's HLS stream in `ignore/`.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 
 use stream_server::{Cast, CastRequest, Profile, Segments, Server, Source, VideoPlan};
 
 use super::super::Casting;
 use super::get;
+
+/// The packets of a stream, in turn: when each shows and is decoded, in the
+/// stream's time base, and its bytes.
+type Packets = Vec<(Option<i64>, Option<i64>, Vec<u8>)>;
+
+/// The packets in an MPEG-TS `segment`, by stream. A job that made what's
+/// before it counts its packets on from there, and mixes its streams as they
+/// came, so the same segment isn't the same bytes from another job.
+fn packets(segment: &[u8]) -> BTreeMap<usize, Packets> {
+    let folder = media::testing::test_folder("cast packets");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("segment.ts");
+    std::fs::write(&path, segment).unwrap();
+    let mut packets = BTreeMap::<_, Packets>::new();
+    for (stream, packet) in ffmpeg_safe::input_file(&path).unwrap().packets() {
+        let bytes = packet.data().unwrap_or_default().to_vec();
+        let of_stream = packets.entry(stream.index()).or_default();
+        of_stream.push((packet.pts(), packet.dts(), bytes));
+    }
+    packets
+}
 
 /// Apple's stream on disk, with a master playlist of the test's own that
 /// names its lighter version by a variable, which FFmpeg's reader can't:
@@ -124,10 +146,14 @@ fn a_stream_is_cast_from_what_its_playlist_lists_and_downloaded_once() {
     // Neither the third, nor all before it to find where it is.
     let video = times(&asked, "v4/main.mp4");
     assert!((4..=5).contains(&video), "{video}: {asked:?}");
-    for segment in [0, 4, 1, 2] {
+    // The last too before it goes back: a job told to stop while it reads a
+    // segment breaks off its download, and the next asks for the rest.
+    for segment in [4, 0, 4, 1, 2] {
         assert!(!of(segment).is_empty(), "{segment}");
     }
-    assert!(of(3) == fourth, "made again as before");
+    let (before, again) = (packets(&fourth), packets(&of(3)));
+    assert_eq!(before.len(), 2, "its picture and its sound");
+    assert!(before == again, "made again as before");
     assert_eq!(times(&asked, "v4/main.mp4"), 1 + 5, "{asked:?}");
     assert_eq!(times(&asked, "a1/main.mp4"), 1 + 5, "{asked:?}");
     assert_eq!(times(&asked, "v2/main.mp4"), 0, "its best version alone");

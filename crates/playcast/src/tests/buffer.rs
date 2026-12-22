@@ -63,6 +63,25 @@ fn bytes_put_in_any_order_read_back_as_they_are() {
 
 /// Where nothing came, a read gets nothing, and its end comes only once
 /// it's said.
+/// Copied for each piece, a stream of 50 MB takes minutes on a busy
+/// machine.
+#[test]
+fn pieces_that_follow_each_other_are_kept_without_copying_those_before() {
+    let buffer = Buffer::new();
+    let mut moved = 0;
+    let mut last = std::ptr::null();
+    for piece in 0..4096_u64 {
+        buffer.put_bytes(piece * 4, &[piece as u8; 4]);
+        let at = buffer.kept().bytes[&0].as_ptr();
+        moved += usize::from(at != last);
+        last = at;
+    }
+    assert!(moved <= 16, "moved {moved} times, more than to grow");
+    let (read, bytes) = read_all(&buffer, 4000, 8).unwrap();
+    assert_eq!(read, Read::Bytes(8));
+    assert_eq!(bytes, [232, 232, 232, 232, 233, 233, 233, 233]);
+}
+
 #[test]
 fn where_nothing_came_a_read_gets_nothing() {
     let buffer = Buffer::new();

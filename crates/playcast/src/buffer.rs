@@ -169,22 +169,18 @@ impl Buffer {
             return;
         }
         self.change(|kept| {
-            let mut start = from;
-            let mut run = piece.to_vec();
-            // A run it overlaps or touches before it.
-            if let Some((&at, before)) = kept.bytes.range(..=from).next_back()
-                && at + before.len() as u64 >= from
-            {
-                let mut joined = before.clone();
-                let keep = usize::try_from(from - at).unwrap_or(usize::MAX);
-                joined.truncate(keep);
-                joined.extend_from_slice(&run);
-                if joined.len() < before.len() {
-                    joined.extend_from_slice(&before[joined.len()..]);
-                }
-                start = at;
-                run = joined;
-            }
+            // Written on the end of a run it overlaps or touches before it,
+            // where that is: a stream comes in thousands of pieces, too many
+            // to copy what's kept for each.
+            let before = (kept.bytes.range(..=from).next_back())
+                .filter(|(at, run)| *at + run.len() as u64 >= from)
+                .map(|(&at, _)| at);
+            let start = before.unwrap_or(from);
+            let mut run = kept.bytes.remove(&start).unwrap_or_default();
+            let over = usize::try_from(from - start).unwrap_or(usize::MAX);
+            let both = (run.len() - over).min(piece.len());
+            run[over..over + both].copy_from_slice(&piece[..both]);
+            run.extend_from_slice(&piece[both..]);
             // Runs it overlaps or touches after.
             let end = start + run.len() as u64;
             let after: Vec<u64> = kept

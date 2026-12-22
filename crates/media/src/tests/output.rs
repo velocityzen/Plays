@@ -6,6 +6,7 @@ use std::sync::mpsc;
 
 use airplay::Sender;
 use airplay::fake::{FakeReceiver, Kind};
+use futures::StreamExt as _;
 
 use super::*;
 use crate::audio::{AudioChunk, AudioSource};
@@ -128,7 +129,16 @@ fn speaking_by(
     clock: &network::clock::Clock,
     told: mpsc::Sender<DeviceEvent>,
 ) -> AudioOutput {
-    let (stream, events) = AudioStream::connect_by(
+    let (stream, events) = connect_by(speaker, clock);
+    play_by(speaker, stream, events, told)
+}
+
+/// `speaker`, connected to for sound on `clock`.
+fn connect_by(
+    speaker: &FakeReceiver,
+    clock: &network::clock::Clock,
+) -> (AudioStream, Receiver<ReceiverEvent>) {
+    AudioStream::connect_by(
         &speaker.device(),
         None,
         &Sender::new("Plays"),
@@ -136,7 +146,17 @@ fn speaking_by(
         &|_| None,
         clock.clone(),
     )
-    .expect("connected to the fake");
+    .expect("connected to the fake")
+}
+
+/// Play into `stream`, `speaker`'s, which says its `events`, telling `told`
+/// what becomes of it, its first packet sent.
+fn play_by(
+    speaker: &FakeReceiver,
+    stream: AudioStream,
+    events: Receiver<ReceiverEvent>,
+    told: mpsc::Sender<DeviceEvent>,
+) -> AudioOutput {
     let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
     output
         .play_to_speaker(
@@ -443,11 +463,17 @@ fn a_speaker_lost_before_ten_seconds_never_settles() {
     let speaker = FakeReceiver::start(Kind::Speaker);
     let clock = network::clock::Clock::stepped(Instant::now());
     let (told, heard) = mpsc::channel();
-    let output = speaking_by(&speaker, &clock, told);
+    let (stream, mut said) = connect_by(&speaker, &clock);
+    let (mut says, events) = futures::channel::mpsc::channel(8);
+    let output = play_by(&speaker, stream, events, told);
     let mut played = Duration::ZERO;
     speak_for(&speaker, &clock, &mut played, Duration::from_secs(5));
     speaker.end_session();
-    // It sees so as the next packet's due.
+    // Its thread is told before the clock moves on, and sees so as the next
+    // packet's due: moved on first, it'd wait for the one after.
+    let gone = futures::executor::block_on(said.next());
+    assert!(matches!(gone, Some(ReceiverEvent::Gone)), "{gone:?}");
+    says.try_send(ReceiverEvent::Gone).unwrap();
     clock.step(Duration::from_millis(100));
     assert_eq!(heard.recv(), Ok(DeviceEvent::Lost));
     let_go(output, &clock);
