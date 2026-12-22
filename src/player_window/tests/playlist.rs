@@ -196,6 +196,26 @@ fn several_files_play_in_turn_in_a_block_as_settings_say(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn one_taken_out_played_to_its_end_the_first_in_its_playlist_plays(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    in_turn(&mut cx);
+    let files = ["clip-subs.mkv", "clip.mp4", "tone.m4a"];
+    let block = open_in_turn(window, &mut cx, files.map(fixture).to_vec());
+    step(&block, &mut cx, 1);
+    plays(&block, &mut cx);
+    assert_eq!(at(&block, &cx), playing("clip.mp4", Some("2 of 3")));
+    assert!(block.update(&mut cx, |view, cx| view.remove_from_playlist(&[2], cx)));
+    assert_eq!(at(&block, &cx), playing("clip.mp4", Some("before 1 of 2")));
+
+    near_the_end(&block, &mut cx);
+    let first = testing::play_until(&mut cx, |cx| {
+        at(&block, cx).0 == "clip-subs.mkv" && block.read_with(cx, |view, _| view.is_playing())
+    });
+    assert!(first, "the first didn't play: {:?}", at(&block, &cx));
+    assert_eq!(at(&block, &cx), playing("clip-subs.mkv", Some("1 of 2")));
+}
+
+#[gpui::test]
 fn a_file_moved_to_its_end_while_paused_stays(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     in_turn(&mut cx);

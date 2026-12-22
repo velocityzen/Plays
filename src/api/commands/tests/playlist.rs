@@ -100,8 +100,11 @@ fn lists_its_files_the_one_playing_and_the_next(cx: &mut TestAppContext) {
         })
     );
 
-    // The one playing taken out of it: none in it plays.
-    run(&mut cx, "block.playlist.remove", json!({"numbers": [1]})).unwrap();
+    // The one playing taken out from among them: none in it plays, and
+    // its first is next.
+    let second = json!({"from": [1], "to": 2});
+    run(&mut cx, "block.playlist.move", second).unwrap();
+    run(&mut cx, "block.playlist.remove", json!({"numbers": [2]})).unwrap();
     let (listed, playing, next) = listed(&mut cx);
     assert_eq!(listed.len(), 3);
     assert_eq!((playing, next), (Value::Null, json!(1)));

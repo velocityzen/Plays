@@ -3711,7 +3711,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Take Out of Playlist
 
-`block.playlist.remove`: Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
+`block.playlist.remove`: Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from its first file.
 
 - Acts on a block.
 - Arguments:

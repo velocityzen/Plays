@@ -242,16 +242,42 @@ fn a_click_picks_a_row_a_double_click_plays_it_and_its_cross_takes_it_out(cx: &m
     testing::hover(&mut playlist, "playlist-row-1");
     click(&mut playlist, "playlist-remove-1");
     assert_eq!(plays(&block, &mut playlist), "clip-subs.mkv", "it plays on");
-    assert_eq!(
-        rows(&mut playlist),
-        ["1 clip.mp4", "clip-subs.mkv not in playlist", "2 tone.m4a"]
-    );
+    assert_eq!(rows(&mut playlist), ["1 clip.mp4", "2 tone.m4a"]);
     assert_eq!(text_in(&mut playlist, "playlist-count"), "2 files");
-    // Out of it, it's neither played nor taken out again.
-    assert!(!testing::shows(&mut playlist, "playlist-remove-1"));
+    assert_eq!(marked(&mut playlist), None, "none of them plays");
     testing::double_click(&mut playlist, "playlist-row-1");
-    assert_eq!(plays(&block, &mut playlist), "clip-subs.mkv");
-    assert_eq!(rows(&mut playlist).len(), 3);
+    assert_eq!(plays(&block, &mut playlist), "tone.m4a");
+    assert_eq!(marked(&mut playlist), Some(1));
+}
+
+/// The row with the play mark.
+fn marked(playlist: &mut VisualTestContext) -> Option<usize> {
+    let icons = ui::testing::icons(playlist);
+    let rows: Vec<_> = (ROWS.into_iter())
+        .take_while(|row| testing::shows(playlist, row))
+        .collect();
+    let plays = |row: &&'static str, playlist: &mut VisualTestContext| {
+        let row = testing::find(playlist, row);
+        (icons.iter()).any(|(icon, at, _)| icon == "icons/play.svg" && row.contains(&at.center()))
+    };
+    rows.iter().position(|row| plays(row, playlist))
+}
+
+#[gpui::test]
+fn one_taken_out_as_it_plays_isnt_marked_where_its_file_is_listed_again(cx: &mut TestAppContext) {
+    let files = ["tone.m4a", "clip.mp4", "tone.m4a"];
+    let (_cx, block, mut playlist) = playlist_of(cx, &files);
+    assert_eq!(marked(&mut playlist), Some(0));
+    testing::hover(&mut playlist, ROWS[0]);
+    click(&mut playlist, CROSSES[0]);
+    assert_eq!(plays(&block, &mut playlist), "tone.m4a", "it plays on");
+    assert_eq!(rows(&mut playlist), ["1 clip.mp4", "2 tone.m4a"]);
+    assert_eq!(marked(&mut playlist), None);
+
+    // The next is the first, not the one after the other.
+    block.update(&mut playlist, |block, cx| block.open_neighbor(1, cx));
+    assert_eq!(plays(&block, &mut playlist), "clip.mp4");
+    assert_eq!(marked(&mut playlist), Some(0));
 }
 
 #[gpui::test]
@@ -496,13 +522,6 @@ fn each_row_runs_from_edge_to_edge_with_its_cross_at_its_end(cx: &mut TestAppCon
         assert!(name.right() <= cross.left(), "the cross after its name");
         assert_eq!(row.right() - cross.right(), padding, "the cross at the end");
     }
-
-    // The one playing, taken out, runs as wide, with no cross.
-    testing::hover(&mut playlist, ROWS[0]);
-    click(&mut playlist, CROSSES[0]);
-    let row = testing::find(&mut playlist, ROWS[0]);
-    assert_eq!((row.left(), row.right()), (list.left(), list.right()));
-    assert!(!testing::shows(&mut playlist, CROSSES[0]));
 }
 
 #[gpui::test]
@@ -584,69 +603,6 @@ fn a_name_too_long_for_its_row_is_cut_short_before_its_cross(cx: &mut TestAppCon
     assert!(text_in(&mut playlist, ROWS[0]).ends_with('…'), "cut short");
 }
 
-/// Where each line of text drawn in the element tagged `selector` is, by
-/// what it says.
-fn lines_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<(String, Bounds<Pixels>)> {
-    let bounds = testing::find(cx, selector);
-    (testing::painted(cx).into_iter())
-        .map(|(text, at)| (text.trim().to_string(), at))
-        .filter(|(text, at)| !text.is_empty() && bounds.contains(&at.center()))
-        .collect()
-}
-
-/// The first row, its file playing, taken out, its name and its note as
-/// they're drawn, in a window as wide as `width`.
-fn taken_out_as_it_plays(
-    paths: Vec<std::path::PathBuf>,
-    width: Pixels,
-) -> [(String, Bounds<Pixels>); 2] {
-    let (_cx, _block, mut playlist) =
-        playlist_of_paths(&mut TestAppContext::with_native_text(), paths);
-    playlist.simulate_resize(size(width, WINDOW_SIZE.height));
-    playlist.run_until_parked();
-    testing::hover(&mut playlist, ROWS[0]);
-    click(&mut playlist, CROSSES[0]);
-
-    let row = testing::find(&mut playlist, ROWS[0]);
-    let lines = lines_in(&mut playlist, ROWS[0]);
-    for (text, at) in &lines {
-        assert!(
-            at.top() >= row.top() && at.bottom() <= row.bottom(),
-            "{text:?} at {at:?} is cut off by its row, {row:?}"
-        );
-        assert!(
-            (at.center().y - row.center().y).abs() <= px(1.),
-            "{text:?} at {at:?} is in the middle of its row, {row:?}"
-        );
-        assert!(at.right() <= row.right() - px(12.), "room after {text:?}");
-    }
-    <[_; 2]>::try_from(lines).expect("its name and its note")
-}
-
-#[test]
-fn the_one_playing_taken_out_says_so_beside_its_name_on_one_line() {
-    let paths = vec![fixture("clip.mp4"), fixture("tone.m4a")];
-    let [(name, name_at), (note, note_at)] = taken_out_as_it_plays(paths, WINDOW_SIZE.width);
-    assert_eq!((name.as_str(), note.as_str()), ("clip.mp4", NOT_LISTED));
-    assert!(name_at.right() < note_at.left(), "{name_at:?}, {note_at:?}");
-}
-
-#[test]
-fn a_long_name_taken_out_is_cut_short_not_its_note() {
-    let folder = test_folder("playlist-long-name-taken-out");
-    fs::create_dir_all(&folder).unwrap();
-    let long = folder.join(format!("{}.mp4", "A name too long for its row ".repeat(4)));
-    fs::copy(fixture("clip.mp4"), &long).unwrap();
-    for width in [WINDOW_MIN_SIZE.width, WINDOW_SIZE.width] {
-        let paths = vec![long.clone(), fixture("tone.m4a")];
-        let [(name, name_at), (note, note_at)] = taken_out_as_it_plays(paths, width);
-        assert!(name.starts_with("A name too long"), "{name:?}");
-        assert!(name.ends_with('…'), "{name:?} cut short");
-        assert_eq!(note, NOT_LISTED, "in full, {width:?} wide");
-        assert!(name_at.right() < note_at.left(), "{name_at:?}, {note_at:?}");
-    }
-}
-
 #[test]
 fn its_names_are_as_big_as_the_count_below_them_and_its_numbers_three_quarters_of_that() {
     let (_cx, _block, mut playlist) = playlist_of(
@@ -669,20 +625,15 @@ fn its_names_are_as_big_as_the_count_below_them_and_its_numbers_three_quarters_o
 }
 
 #[test]
-fn rows_dropped_go_before_a_row_above_them_after_one_below_and_where_one_out_of_it_is() {
-    // Onto a row, in its place.
-    assert_eq!(moved_to(&[1], Some(3), 4), 3);
-    assert_eq!(moved_to(&[3], Some(1), 2), 1);
-    // Onto the one playing taken out before the second: from before it,
-    // the first; from after it, the second.
-    assert_eq!(moved_to(&[1], None, 2), 1);
-    assert_eq!(moved_to(&[3], None, 2), 2);
+fn rows_dropped_go_before_a_row_above_them_and_after_one_below() {
+    // One, in its place.
+    assert_eq!(moved_to(&[1], 3), 3);
+    assert_eq!(moved_to(&[3], 1), 1);
     // Several, in five: above them all, before it; else after it, as it
     // is without them.
-    assert_eq!(moved_to(&[3, 5], Some(2), 6), 2);
-    assert_eq!(moved_to(&[1, 2], Some(4), 6), 3);
-    assert_eq!(moved_to(&[1, 4], Some(2), 6), 2, "between them");
-    assert_eq!(moved_to(&[2, 5], None, 4), 3);
+    assert_eq!(moved_to(&[3, 5], 2), 2);
+    assert_eq!(moved_to(&[1, 2], 4), 3);
+    assert_eq!(moved_to(&[1, 4], 2), 2, "between them");
 }
 
 #[test]
@@ -847,12 +798,10 @@ fn the_keys_move_through_its_rows_pick_play_and_take_out_not_the_blocks_volume(
     testing::press(&mut playlist, "up enter");
     assert_eq!(picked(&mut playlist), [2], "the last, from none");
     assert_eq!(plays(&block, &mut playlist), "tone.m4a");
-    // The one playing taken out stays, out of it; the one before is next.
+    // The one playing taken out goes; the one before is picked.
     testing::press(&mut playlist, "delete");
-    assert_eq!(
-        rows(&mut playlist),
-        ["1 clip.mp4", "2 clip-subs.mkv", "tone.m4a not in playlist"]
-    );
+    assert_eq!(rows(&mut playlist), ["1 clip.mp4", "2 clip-subs.mkv"]);
+    assert_eq!(plays(&block, &mut playlist), "tone.m4a", "it plays on");
     assert_eq!(picked(&mut playlist), [1]);
 }
 
@@ -1122,7 +1071,7 @@ fn its_menu_offers_what_suits_the_rows_picked() {
         [Play, Reveal, Copy],
         "no playlist"
     );
-    assert!(items(false, 0, 0, 3, true).is_empty(), "the one out of it");
+    assert!(items(false, 0, 0, 3, true).is_empty(), "none left");
     assert_eq!(Copy.label(1, 0), "Copy Path");
     assert_eq!(Copy.label(0, 1), "Copy URL");
     assert_eq!(Copy.label(3, 0), "Copy Paths");

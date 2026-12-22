@@ -29,7 +29,7 @@ fn playing(cx: &mut TestAppContext, files: &[&str]) -> (VisualTestContext, Entit
 
 /// What `block`'s playlist window lists: each row's place, its file's
 /// name, and whether it's the one it plays.
-fn rows(block: &Entity<Block>, cx: &VisualTestContext) -> Vec<(Option<usize>, String, bool)> {
+fn rows(block: &Entity<Block>, cx: &VisualTestContext) -> Vec<(usize, String, bool)> {
     block.read_with(cx, |block, _| {
         (block.playlist_rows().into_iter())
             .map(|row| (row.number, row.source.name(), row.current))
@@ -37,7 +37,7 @@ fn rows(block: &Entity<Block>, cx: &VisualTestContext) -> Vec<(Option<usize>, St
     })
 }
 
-fn row(number: Option<usize>, name: &str, current: bool) -> (Option<usize>, String, bool) {
+fn row(number: usize, name: &str, current: bool) -> (usize, String, bool) {
     (number, name.to_owned(), current)
 }
 
@@ -71,16 +71,13 @@ fn add(block: &Entity<Block>, files: &[&str], at: Option<usize>, cx: &mut Visual
 #[gpui::test]
 fn a_file_alone_is_listed_alone_and_files_added_to_it_make_a_playlist(cx: &mut TestAppContext) {
     let (mut cx, block) = playing(cx, &["clip.mp4"]);
-    assert_eq!(rows(&block, &cx), [row(Some(1), "clip.mp4", true)]);
+    assert_eq!(rows(&block, &cx), [row(1, "clip.mp4", true)]);
     assert!(!block.read_with(&cx, |block, _| block.has_playlist()));
 
     add(&block, &["tone.m4a"], None, &mut cx);
     assert_eq!(
         rows(&block, &cx),
-        [
-            row(Some(1), "clip.mp4", true),
-            row(Some(2), "tone.m4a", false)
-        ]
+        [row(1, "clip.mp4", true), row(2, "tone.m4a", false)]
     );
     assert_eq!(
         block.read_with(&cx, |block, _| block.playlist_counter()),
@@ -105,10 +102,10 @@ fn a_file_alone_is_listed_alone_and_files_added_to_it_make_a_playlist(cx: &mut T
     assert_eq!(
         rows(&block, &cx),
         [
-            row(Some(1), "clip-subs.mkv", false),
-            row(Some(2), "tune.flac", false),
-            row(Some(3), "clip.mp4", true),
-            row(Some(4), "tone.m4a", false)
+            row(1, "clip-subs.mkv", false),
+            row(2, "tune.flac", false),
+            row(3, "clip.mp4", true),
+            row(4, "tone.m4a", false)
         ]
     );
 }
@@ -123,7 +120,7 @@ fn nothing_to_add_is_said_so_and_adds_nothing(cx: &mut TestAppContext) {
         block.add_to_playlist(sources, None, cx).detach()
     });
     cx.run_until_parked();
-    assert_eq!(rows(&block, &cx), [row(Some(1), "clip.mp4", true)]);
+    assert_eq!(rows(&block, &cx), [row(1, "clip.mp4", true)]);
     assert_eq!(
         block.read_with(&cx, |block, _| block.noted()),
         Some("Nothing to add to its playlist".into())
@@ -156,9 +153,9 @@ fn plays_and_moves_files_in_it_and_no_others(cx: &mut TestAppContext) {
     assert_eq!(
         rows(&block, &cx),
         [
-            row(Some(1), "clip.mp4", false),
-            row(Some(2), "tone.m4a", false),
-            row(Some(3), "clip-subs.mkv", true)
+            row(1, "clip.mp4", false),
+            row(2, "tone.m4a", false),
+            row(3, "clip-subs.mkv", true)
         ]
     );
 
@@ -172,7 +169,7 @@ fn plays_and_moves_files_in_it_and_no_others(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_file_playing_taken_out_plays_on_and_the_playlist_goes_on_from_there(
+fn the_file_playing_taken_out_plays_on_unlisted_and_the_playlist_goes_on_from_its_first(
     cx: &mut TestAppContext,
 ) {
     let (mut cx, block) = playing(cx, &["clip.mp4", "clip-subs.mkv", "tone.m4a"]);
@@ -181,15 +178,15 @@ fn the_file_playing_taken_out_plays_on_and_the_playlist_goes_on_from_there(
     assert_eq!(plays(&block, &cx), "clip-subs.mkv", "it plays on");
     assert_eq!(
         rows(&block, &cx),
-        [
-            row(Some(1), "clip.mp4", false),
-            row(None, "clip-subs.mkv", true),
-            row(Some(2), "tone.m4a", false)
-        ]
+        [row(1, "clip.mp4", false), row(2, "tone.m4a", false)]
     );
     assert_eq!(
         block.read_with(&cx, |block, _| block.playlist_counter()),
-        Some("after 1 of 2".into())
+        Some("before 1 of 2".into())
+    );
+    assert!(
+        block.read_with(&cx, |block, _| !block.has_beside(-1) && block.has_beside(1)),
+        "none before it, the first after"
     );
 
     block.update(&mut cx, |block, cx| block.open_neighbor(1, cx));
@@ -198,10 +195,7 @@ fn the_file_playing_taken_out_plays_on_and_the_playlist_goes_on_from_there(
     });
     assert_eq!(
         rows(&block, &cx),
-        [
-            row(Some(1), "clip.mp4", false),
-            row(Some(2), "tone.m4a", true)
-        ]
+        [row(1, "clip.mp4", true), row(2, "tone.m4a", false)]
     );
 }
 
@@ -214,7 +208,7 @@ fn all_but_the_one_playing_taken_out_it_plays_alone_as_if_opened_alone(cx: &mut 
         block.read_with(&cx, |block, _| block.playlist_counter()),
         None
     );
-    assert_eq!(rows(&block, &cx), [row(Some(1), "clip.mp4", true)]);
+    assert_eq!(rows(&block, &cx), [row(1, "clip.mp4", true)]);
 
     // Taken out of the list of it alone, it plays on alone.
     assert!(block.update(&mut cx, |block, cx| block.remove_from_playlist(&[1], cx)));

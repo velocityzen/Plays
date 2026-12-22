@@ -1,15 +1,15 @@
 //! A block's playlist in a window of its own (`playlist_window`): a row a
-//! file, by its place and name, the one playing marked; one taken out of
-//! it as it played shows where it was, unnumbered. A click picks a row,
-//! with ⌘ another, with ⇧ a run of them (`Selection`), and ↑ and ↓ move
-//! through them; a double click or Return plays a row's file. Rows picked
-//! move together, dragged, and Delete or the cross shown over a row takes
-//! them out; right-clicked, they have a menu. Files dropped on it from
-//! elsewhere are added there; below, Add Files…, Add URL… and Save…. Add
-//! URL… asks for streams' URLs in a sheet over it (`AddUrlsSheet`), and ⌘V
-//! adds the URLs on the clipboard, or shows them there where one won't
-//! do; what's added goes after the rows picked. Its block's keys work
-//! here too. What's done here is done by the `block.playlist` commands.
+//! file, by its place and name, the one playing marked, unless it's taken
+//! out of it as it plays. A click picks a row, with ⌘ another, with ⇧ a
+//! run of them (`Selection`), and ↑ and ↓ move through them; a double
+//! click or Return plays a row's file. Rows picked move together, dragged,
+//! and Delete or the cross shown over a row takes them out; right-clicked,
+//! they have a menu. Files dropped on it from elsewhere are added there;
+//! below, Add Files…, Add URL… and Save…. Add URL… asks for streams' URLs
+//! in a sheet over it (`AddUrlsSheet`), and ⌘V adds the URLs on the
+//! clipboard, or shows them there where one won't do; what's added goes
+//! after the rows picked. Its block's keys work here too. What's done here
+//! is done by the `block.playlist` commands.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -69,9 +69,6 @@ const CONTEXT: &str = "PlaylistWindow";
 const ROWS_CONTEXT: &str = "PlaylistRows";
 /// Each row's, showing its cross while hovered.
 const ROW_GROUP: &str = "playlist-row";
-/// Said beside the name of the one playing once it's taken out of the
-/// playlist: its play mark says that it plays.
-const NOT_LISTED: &str = "not in playlist";
 
 /// Its rows' keys: ↑ and ↓ move through them, with ⇧ picking the run, ⌘A
 /// picks all, Escape none, Return plays the row the keys are at, Delete
@@ -327,21 +324,20 @@ impl PlaylistWindowView {
     fn adding(&self, mut args: Value) -> Value {
         let picked = self.selection.places(&self.keys);
         if let Some(&last) = picked.last() {
-            let after = self.rows[last + 1..].iter().find_map(|row| row.number);
-            args["at"] = after.unwrap_or(self.count() + 1).into();
+            args["at"] = (self.rows[last].number + 1).into();
         }
         args
     }
 
     /// How many files its block's playlist has.
     fn count(&self) -> usize {
-        self.rows.iter().filter(|row| row.number.is_some()).count()
+        self.rows.len()
     }
 
-    /// The places, from 1, of the rows picked in the playlist, in order.
+    /// The places, from 1, of the rows picked, in order.
     fn picked_numbers(&self) -> Vec<usize> {
         (self.selection.places(&self.keys).into_iter())
-            .filter_map(|at| self.rows[at].number)
+            .map(|at| self.rows[at].number)
             .collect()
     }
 
@@ -377,10 +373,10 @@ impl PlaylistWindowView {
         cx.notify();
     }
 
-    /// Play the file of the row at `at`, if it's in the playlist.
+    /// Play the file of the row at `at`.
     fn play(&self, at: usize, cx: &mut App) {
-        if let Some(number) = self.rows.get(at).and_then(|row| row.number) {
-            self.send("block.playlist.play", json!({"number": number}), cx);
+        if let Some(row) = self.rows.get(at) {
+            self.send("block.playlist.play", json!({"number": row.number}), cx);
         }
     }
 
@@ -440,16 +436,11 @@ impl PlaylistWindowView {
     /// Take the rows picked out of the playlist, and pick the row after
     /// them.
     fn take_out_picked(&mut self, cx: &mut Context<Self>) {
-        let taken: Vec<usize> = (self.selection.places(&self.keys).into_iter())
-            .filter(|&at| self.rows[at].number.is_some())
-            .collect();
+        let taken = self.selection.places(&self.keys);
         if !self.listed || taken.is_empty() {
             return;
         }
-        let numbers: Vec<usize> = taken
-            .iter()
-            .filter_map(|&at| self.rows[at].number)
-            .collect();
+        let numbers = self.picked_numbers();
         match next_after(self.rows.len(), &taken) {
             Some(next) => self.selection.pick(&self.keys, next),
             None => self.selection.clear(),
@@ -468,10 +459,8 @@ impl PlaylistWindowView {
             self.selection.pick(&self.keys, at);
         }
         self.menu_row = Some(key);
-        if !self.menu_items().is_empty() {
-            self.menu_at = position;
-            self.menu.set_open(true, cx);
-        }
+        self.menu_at = position;
+        self.menu.set_open(true, cx);
         cx.notify();
     }
 
@@ -481,23 +470,19 @@ impl PlaylistWindowView {
         self.keys.iter().position(|listed| listed == key)
     }
 
-    /// How many of the rows picked in the playlist are files, and how many
-    /// streams.
+    /// How many of the rows picked are files, and how many streams.
     fn picked_kinds(&self) -> (usize, usize) {
-        let picked = self.selection.places(&self.keys).into_iter();
-        let sources = picked.filter(|&at| self.rows[at].number.is_some());
-        let files = sources
-            .filter(|&at| !self.rows[at].source.is_network())
+        let picked = self.selection.places(&self.keys);
+        let files = (picked.iter())
+            .filter(|&&at| !self.rows[at].source.is_network())
             .count();
-        (files, self.picked_numbers().len() - files)
+        (files, picked.len() - files)
     }
 
     /// What its menu offers, for the rows picked.
     fn menu_items(&self) -> Vec<Item> {
-        let clicked_in = self
-            .menu_row()
-            .is_some_and(|at| self.rows[at].number.is_some());
         let (files, streams) = self.picked_kinds();
+        let clicked_in = self.menu_row().is_some();
         items(clicked_in, files, streams, self.count(), self.listed)
     }
 
@@ -715,9 +700,8 @@ impl PlaylistWindowView {
     }
 
     /// What the row at `at` shows, left to right: the play mark where it's
-    /// the one playing, its place and its name, with a note beside it where
-    /// it's out of the playlist; `lit`, in white, as it's picked in the
-    /// window in front.
+    /// the one playing, its place and its name; `lit`, in white, as it's
+    /// picked in the window in front.
     fn cells(&self, at: usize, lit: bool, theme: &Theme) -> [Div; 3] {
         let row = &self.rows[at];
         let (accent, muted) = if lit {
@@ -742,34 +726,14 @@ impl PlaylistWindowView {
             .text_size(NUMBER_SIZE)
             .text_figures_even()
             .text_color(muted)
-            .child(
-                row.number
-                    .map_or_else(String::new, |number| number.to_string()),
-            );
-        // Short of room, the name is cut short, not what's said beside it.
+            .child(row.number.to_string());
         let title = div()
             .debug_selector(move || format!("playlist-name-{at}"))
             .flex_1()
             .min_w_0()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .when(row.current, |this| this.text_color(accent))
-                    .child(SharedString::from(row.source.name())),
-            )
-            .when(row.number.is_none(), |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .text_size(NUMBER_SIZE)
-                        .text_color(muted)
-                        .child(NOT_LISTED),
-                )
-            });
+            .truncate()
+            .when(row.current, |this| this.text_color(accent))
+            .child(SharedString::from(row.source.name()));
         [marker, label, title]
     }
 
@@ -787,15 +751,8 @@ impl PlaylistWindowView {
         let block = self.id;
         let number = row.number;
         let picked = self.selection.is_picked(&self.keys[at]);
-        // Where what's dropped here goes: in its place, or after the one
-        // playing taken out of it, next.
-        let next = self.rows[at..]
-            .iter()
-            .find_map(|row| row.number)
-            .unwrap_or(self.count() + 1);
-        let place = number.unwrap_or(next);
         let elsewhere = move |dragged: &DraggedPlaylistRow| {
-            dragged.block == block && number.is_none_or(|number| !dragged.from.contains(&number))
+            dragged.block == block && !dragged.from.contains(&number)
         };
         let highlight = theme.drop_highlight;
         let element = div()
@@ -833,19 +790,17 @@ impl PlaylistWindowView {
             .on_drop(
                 cx.listener(move |this, dragged: &DraggedPlaylistRow, _, cx| {
                     if elsewhere(dragged) {
-                        let to = moved_to(&dragged.from, number, next);
+                        let to = moved_to(&dragged.from, number);
                         let args = json!({"from": dragged.from, "to": to});
                         this.send("block.playlist.move", args, cx);
                     }
                 }),
             )
-            // Taken here, the list's own drop doesn't see it.
+            // Added in its place; taken here, the list's own drop doesn't
+            // see it.
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                this.add(paths, Some(place), cx);
+                this.add(paths, Some(number), cx);
             }));
-        let Some(number) = number else {
-            return element.into_any_element();
-        };
         // Picked, those picked go with it; else it alone.
         let from = if picked {
             self.picked_numbers()
@@ -920,17 +875,15 @@ impl PlaylistWindowView {
 }
 
 /// Where the first of the rows at `from`, from 1, in order, goes, they
-/// dropped on the row of the one at `onto`, or on the one playing taken
-/// out of the playlist (none), before the one at `next`: above them all,
-/// in its place; else after it; on the one taken out, where it is.
-fn moved_to(from: &[usize], onto: Option<usize>, next: usize) -> usize {
-    // Those before a place fewer once they're out from among them.
-    let before = |place: usize| from.iter().filter(|&&at| at < place).count();
-    match onto {
-        Some(onto) if from.first().is_some_and(|&first| onto < first) => onto,
-        Some(onto) => onto - before(onto) + 1,
-        None => next - before(next),
+/// dropped on the row of the one at `onto`: above them all, in its place;
+/// else after it.
+fn moved_to(from: &[usize], onto: usize) -> usize {
+    if from.first().is_some_and(|&first| onto < first) {
+        return onto;
     }
+    // Those before it fewer once they're out from among them.
+    let before = from.iter().filter(|&&at| at < onto).count();
+    onto - before + 1
 }
 
 /// What the menu of the rows picked offers.
@@ -997,7 +950,7 @@ impl Item {
 }
 
 /// What the menu offers, in order, for `files` and `streams` picked in a
-/// playlist of `count`: playing the row right-clicked, where it's in the
+/// playlist of `count`: playing the row right-clicked, while it's in the
 /// playlist (`clicked_in`); showing the files; copying where they are;
 /// and, where there's a playlist (`listed`), moving them, unless they're
 /// all of it, and taking them out.

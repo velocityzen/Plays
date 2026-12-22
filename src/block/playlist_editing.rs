@@ -18,9 +18,8 @@ use media::{Source, playlist_file};
 /// A row of a block's playlist, as its window lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaylistRow {
-    /// Its place in the playlist, from 1; none for the one playing once
-    /// it's taken out of it.
-    pub number: Option<usize>,
+    /// Its place in the playlist, from 1.
+    pub number: usize,
     pub source: Source,
     /// It's the one the block plays.
     pub current: bool,
@@ -28,34 +27,25 @@ pub struct PlaylistRow {
 
 impl Block {
     /// What its playlist window lists, in order: each file in its playlist
-    /// by its place, and the one playing, taken out of it, where it was;
+    /// by its place, and not the one playing once it's taken out of it;
     /// without a playlist, the one it plays.
     pub fn playlist_rows(&self) -> Vec<PlaylistRow> {
         let current = self.playback.local().source();
         let Some(playlist) = self.around.playlist() else {
             return vec![PlaylistRow {
-                number: Some(1),
+                number: 1,
                 source: current.clone(),
                 current: true,
             }];
         };
         let place = playlist.place();
-        let mut rows: Vec<PlaylistRow> = (playlist.sources().iter().enumerate())
+        (playlist.sources().iter().enumerate())
             .map(|(at, source)| PlaylistRow {
-                number: Some(at + 1),
+                number: at + 1,
                 source: source.clone(),
                 current: place == Place::In(at),
             })
-            .collect();
-        if let Place::After(before) = place {
-            let row = PlaylistRow {
-                number: None,
-                source: current.clone(),
-                current: true,
-            };
-            rows.insert(before, row);
-        }
-        rows
+            .collect()
     }
 
     /// How many files its playlist has: 1, the one it plays, without one.
@@ -143,8 +133,8 @@ impl Block {
     }
 
     /// Take the ones at `numbers`, from 1, out of its playlist: the one
-    /// playing plays on, out of it, and the playlist goes on from where it
-    /// was once it ends. Whether there are some, all in it.
+    /// playing plays on, out of it, and the playlist goes on from its first
+    /// once it ends. Whether there are some, all in it.
     pub fn remove_from_playlist(&mut self, numbers: &[usize], cx: &mut Context<Self>) -> bool {
         let Some(at) = places(numbers) else {
             return false;

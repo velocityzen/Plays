@@ -2599,7 +2599,7 @@ do
 
   ---**Take Out of Playlist**
   ---
-  ---Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
+  ---Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from its first file.
   ---@param args plays.block.playlist.remove.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4902,7 +4902,7 @@ do
 
   ---**Take Out of Playlist**
   ---
-  ---Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from where that file was.
+  ---Take files out of the block's playlist. If one is the file that plays, it plays on outside the playlist. Once it ends, the playlist goes on from its first file.
   ---@param args plays.Block.playlist.remove.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.

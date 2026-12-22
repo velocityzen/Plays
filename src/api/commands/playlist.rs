@@ -174,7 +174,7 @@ pub const COMMANDS: &[Spec] = &[
         "block.playlist.remove",
         "Take Out of Playlist",
         "Take files out of the block's playlist. If one is the file that plays, it plays on \
-         outside the playlist. Once it ends, the playlist goes on from where that file was.",
+         outside the playlist. Once it ends, the playlist goes on from its first file.",
         NUMBERS,
         |args, block, _, cx| {
             let Numbers { numbers } = args.read()?;
@@ -386,27 +386,26 @@ fn turn_window(switch: Switch, target: &Target, cx: &mut App) -> Outcome {
 /// `block`'s playlist as `block.playlist.ls` lists it (`LISTED`).
 pub fn listed(block: &Block) -> Value {
     let rows = block.playlist_rows();
-    let items: Vec<Value> = rows.iter().filter_map(item).collect();
-    let current = rows.iter().position(|row| row.current);
-    let playing = current.and_then(|at| rows[at].number);
-    let next = current.and_then(|at| rows[at + 1..].iter().find_map(|row| row.number));
+    let items: Vec<Value> = rows.iter().map(item).collect();
+    let playing = rows.iter().find(|row| row.current).map(|row| row.number);
+    // After one taken out of it, its first.
+    let next = playing.map_or(1, |number| number + 1);
+    let next = (next <= rows.len()).then_some(next);
     json!({"items": items, "playing": playing, "next": next})
 }
 
-/// A file in a playlist, as `LISTED` says it; none for the one playing
-/// taken out of it.
-fn item(row: &PlaylistRow) -> Option<Value> {
-    let number = row.number?;
+/// A file in a playlist, as `LISTED` says it.
+fn item(row: &PlaylistRow) -> Value {
     let (file, url) = match &row.source {
         media::Source::File(path) => (Some(path.display().to_string()), None),
         media::Source::Url(_) => (None, Some(row.source.to_string())),
     };
-    Some(json!({
-        "number": number,
+    json!({
+        "number": row.number,
         "title": row.source.name(),
         "file": file,
         "url": url,
-    }))
+    })
 }
 
 #[cfg(test)]

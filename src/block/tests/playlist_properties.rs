@@ -12,76 +12,67 @@ fn file(name: &str) -> Source {
     Source::File(PathBuf::from("/media").join(name))
 }
 
-/// A row of a playlist as its window lists it: a file in it, or the one
-/// playing once it's taken out, where it was.
-#[derive(Clone, Debug, PartialEq)]
-enum Row {
-    In(Source),
-    TakenOut,
-}
-
 /// A playlist as it's looked through, stepped through, gone about in and
-/// changed, and the rows it should have: the one playing at `playing`.
+/// changed, and what it should have in it, in order, each with whether
+/// it's the one playing: none is once that's taken out.
 struct Played {
     list: Playlist,
-    rows: Vec<Row>,
-    playing: usize,
+    files: Vec<(Source, bool)>,
 }
 
 impl Played {
     /// What should be in it, in order.
     fn sources(&self) -> Vec<Source> {
-        (self.rows.iter())
-            .filter_map(|row| match row {
-                Row::In(source) => Some(source.clone()),
-                Row::TakenOut => None,
-            })
+        self.files
+            .iter()
+            .map(|(source, _)| source.clone())
             .collect()
     }
 
-    /// How many of those in it are before `row`.
-    fn in_before(&self, row: usize) -> usize {
-        (self.rows[..row].iter())
-            .filter(|row| matches!(row, Row::In(_)))
-            .count()
-    }
-
-    /// The row of the one at `at` in it, or past the last row.
-    fn row_of(&self, at: usize) -> usize {
-        (0..self.rows.len())
-            .filter(|&row| matches!(self.rows[row], Row::In(_)))
-            .nth(at)
-            .unwrap_or(self.rows.len())
+    /// Where the one playing should be in it.
+    fn playing(&self) -> Option<usize> {
+        self.files.iter().position(|(_, playing)| *playing)
     }
 
     /// Where the one before (`-1`) or after (`1`) the one playing is in
     /// it, if there is.
     fn beside(&self, direction: i32) -> Option<usize> {
-        let rows = self.rows.iter().enumerate();
-        let row = if direction < 0 {
-            rows.take(self.playing)
-                .rfind(|(_, row)| matches!(row, Row::In(_)))
-        } else {
-            rows.skip(self.playing + 1)
-                .find(|(_, row)| matches!(row, Row::In(_)))
-        }?;
-        Some(self.in_before(row.0))
+        let beside = match self.playing() {
+            Some(at) => at as i32 + direction,
+            // Its first is after one out of it, and none before.
+            None => direction.min(0),
+        };
+        (0..self.files.len()).find(|&at| at as i32 == beside)
     }
 
-    /// Play the one at `at` in it: one taken out goes.
+    /// Play the one at `at` in it.
     fn play(&mut self, at: usize) {
-        let row = self.row_of(at);
-        if self.rows[self.playing] == Row::TakenOut {
-            self.rows.remove(self.playing);
-            self.playing = if row > self.playing { row - 1 } else { row };
-        } else {
-            self.playing = row;
+        for (place, (_, playing)) in self.files.iter_mut().enumerate() {
+            *playing = place == at;
         }
     }
 
     /// Some place in it, or one past its last.
     fn draw_at(&self, tc: &TestCase, past: usize) -> usize {
-        tc.draw(gs::integers::<usize>().max_value(self.sources().len() + past))
+        tc.draw(gs::integers::<usize>().max_value(self.files.len() + past))
+    }
+
+    /// `places` in order, each once, where there are some, all in it.
+    fn all_in_it(&self, places: &[usize]) -> Option<Vec<usize>> {
+        let mut places = places.to_vec();
+        places.sort_unstable();
+        places.dedup();
+        let all = !places.is_empty() && places.iter().all(|&at| at < self.files.len());
+        all.then_some(places)
+    }
+
+    /// Take the ones at `places`, in order, each once, out of it.
+    fn take(&mut self, places: &[usize]) -> Vec<(Source, bool)> {
+        let mut taken: Vec<_> = (places.iter().rev())
+            .map(|&at| self.files.remove(at))
+            .collect();
+        taken.reverse();
+        taken
     }
 }
 
@@ -128,36 +119,16 @@ impl Played {
 
     #[rule]
     fn move_some(&mut self, tc: TestCase) {
-        let count = self.sources().len();
+        let count = self.files.len();
         let places = gs::integers::<usize>().max_value(count);
         let from = tc.draw(gs::vecs(places).max_size(4));
         let to = self.draw_at(&tc, 1);
-        let mut moved = from.clone();
-        moved.sort_unstable();
-        moved.dedup();
-        let fits = !moved.is_empty() && moved.iter().all(|&at| at < count);
-        let fits = fits && to + moved.len() <= count;
+        let moved = (self.all_in_it(&from)).filter(|moved| to + moved.len() <= count);
+        let fits = moved.is_some();
         assert_eq!(self.list.move_to(&from, to), fits, "{from:?} to {to}");
-        if !fits {
-            return;
-        }
-        // Out of their rows, then in together, in their order, before the
-        // row of the one at `to`, as they are without them: past one
-        // taken out right before that.
-        let rows: Vec<usize> = moved.iter().map(|&at| self.row_of(at)).collect();
-        let playing_among = rows.iter().position(|&row| row == self.playing);
-        let mut taken = Vec::new();
-        for &row in rows.iter().rev() {
-            taken.push(self.rows.remove(row));
-            self.playing -= usize::from(row < self.playing);
-        }
-        taken.reverse();
-        let place = self.row_of(to);
-        let count = taken.len();
-        self.rows.splice(place..place, taken);
-        match playing_among {
-            Some(among) => self.playing = place + among,
-            None => self.playing += count * usize::from(place <= self.playing),
+        if let Some(moved) = moved {
+            let taken = self.take(&moved);
+            self.files.splice(to..to, taken);
         }
     }
 
@@ -167,36 +138,19 @@ impl Played {
         let names = tc.draw(gs::vecs(gs::sampled_from(NAMES.to_vec())).max_size(3));
         let sources: Vec<Source> = names.into_iter().map(file).collect();
         self.list.insert(at, sources.clone());
-        let place = self.row_of(at.min(self.sources().len()));
-        let added = sources.len();
-        self.rows
-            .splice(place..place, sources.into_iter().map(Row::In));
-        if place <= self.playing {
-            self.playing += added;
-        }
+        let at = at.min(self.files.len());
+        let added = sources.into_iter().map(|source| (source, false));
+        self.files.splice(at..at, added);
     }
 
     #[rule]
     fn remove(&mut self, tc: TestCase) {
-        let count = self.sources().len();
-        let places = gs::integers::<usize>().max_value(count);
+        let places = gs::integers::<usize>().max_value(self.files.len());
         let at = tc.draw(gs::vecs(places).max_size(4));
-        let mut removed = at.clone();
-        removed.sort_unstable();
-        removed.dedup();
-        let all_in = !removed.is_empty() && removed.iter().all(|&at| at < count);
-        assert_eq!(self.list.remove(&at), all_in, "{at:?}");
-        if !all_in {
-            return;
-        }
-        for &at in removed.iter().rev() {
-            let row = self.row_of(at);
-            if row == self.playing {
-                self.rows[row] = Row::TakenOut;
-            } else {
-                self.rows.remove(row);
-                self.playing -= usize::from(row < self.playing);
-            }
+        let removed = self.all_in_it(&at);
+        assert_eq!(self.list.remove(&at), removed.is_some(), "{at:?}");
+        if let Some(removed) = removed {
+            self.take(&removed);
         }
     }
 
@@ -207,23 +161,18 @@ impl Played {
 
     #[invariant]
     fn has_the_one_playing_where_it_should(&self, _: TestCase) {
-        let before = self.in_before(self.playing);
-        let place = match self.rows[self.playing] {
-            Row::In(_) => Place::In(before),
-            Row::TakenOut => Place::After(before),
+        let count = self.files.len();
+        let (place, counter) = match self.playing() {
+            Some(at) => (Place::In(at), format!("{} of {count}", at + 1)),
+            None => (Place::Out, format!("before 1 of {count}")),
         };
         assert_eq!(self.list.place(), place);
-        let counter = match place {
-            Place::In(at) => format!("{} of {}", at + 1, self.sources().len()),
-            Place::After(0) => format!("before 1 of {}", self.sources().len()),
-            Place::After(before) => format!("after {before} of {}", self.sources().len()),
-        };
         assert_eq!(self.list.counter(), counter);
     }
 
     #[invariant]
     fn says_nothing_with_the_one_playing_alone_or_none(&self, _: TestCase) {
-        let alone = matches!(self.rows.as_slice(), [] | [Row::TakenOut] | [Row::In(_)]);
+        let alone = matches!(self.files.as_slice(), [] | [(_, true)]);
         assert_eq!(self.list.says_nothing(), alone);
     }
 }
@@ -246,10 +195,8 @@ fn edits_and_steps_in_any_order_keep_its_files_and_the_one_playing(tc: TestCase)
         return;
     };
     assert!(sources.len() >= 2, "a list of {sources:?}");
-    hegel::stateful::machine(Played {
-        list,
-        rows: sources.into_iter().map(Row::In).collect(),
-        playing: 0,
-    })
-    .run(tc);
+    let files = (sources.into_iter().enumerate())
+        .map(|(at, source)| (source, at == 0))
+        .collect();
+    hegel::stateful::machine(Played { list, files }).run(tc);
 }
