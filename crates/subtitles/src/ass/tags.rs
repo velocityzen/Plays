@@ -957,8 +957,6 @@ impl Tagged {
                 font: first.font,
                 size: first.size * scale,
                 scale,
-                outline: first.look.outline_width,
-                shadow: first.look.shadow_offset,
                 borders: base.borders,
                 blurs: base.blurs,
                 kerning: base.kerning,

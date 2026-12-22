@@ -174,11 +174,20 @@ fn a_line_reads_as_the_same_words_at_any_moment(tc: TestCase) {
     assert_eq!(text.placement, start.placement);
 }
 
+/// Its outlines are as wide as nothing at least, and its shadows somewhere.
+fn assert_drawn_somewhere(text: &Text) {
+    for look in text.spans.iter().filter_map(|span| span.look) {
+        assert!(look.outline_width.iter().all(|&width| width >= 0.0));
+        assert!(look.shadow_offset.iter().all(|offset| offset.is_finite()));
+    }
+}
+
 #[hegel::test]
 fn a_line_at_any_moment_can_be_drawn(tc: TestCase) {
     let Some((_, text, style_size)) = timed_line(&tc) else {
         return;
     };
+    assert_drawn_somewhere(&text);
     let styled = text.styled.unwrap();
     // A size of 0 or less is the style's, and a style's is as its script
     // writes it.
@@ -188,8 +197,6 @@ fn a_line_at_any_moment_can_be_drawn(tc: TestCase) {
         "{} in {style_size}",
         styled.size
     );
-    assert!(styled.outline.iter().all(|&width| width >= 0.0));
-    assert!(styled.shadow.iter().all(|offset| offset.is_finite()));
     assert!(
         styled
             .position
@@ -230,12 +237,11 @@ fn any_header_gives_a_canvas_and_styles_lines_can_be_drawn_in(tc: TestCase) {
     let line = Dialogue::parse(&source);
     let text = tc.draw(ass());
     if let Some(text) = parse(&format!("x{text}"), Some((&script, &line))) {
+        assert_drawn_somewhere(&text);
         let styled = text.styled.unwrap();
         assert!((1..=9).contains(&styled.alignment));
         // Sizes and margins as the script writes them.
         assert!(styled.size.is_finite());
-        assert!(styled.outline.iter().all(|&width| width >= 0.0));
-        assert!(styled.shadow.iter().all(|offset| offset.is_finite()));
         assert!(styled.margins.iter().all(|margin| margin.is_finite()));
     }
 }

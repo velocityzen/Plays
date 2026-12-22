@@ -31,6 +31,10 @@ pub(super) struct Piece<'a> {
     row: [f32; 3],
     /// How far below where gpui puts its rows' baseline they're drawn.
     lowered: f32,
+    /// How wide its outline is, and how far off its shadow, across and
+    /// down, in pixels.
+    pub(super) outline: [f32; 2],
+    pub(super) shadow: [f32; 2],
 }
 
 /// The rows of a piece of a line: in their fill colors, and in their
@@ -110,32 +114,38 @@ impl Piece<'_> {
         }
     }
 
+    fn is_shadowed(&self) -> bool {
+        self.shadow != [0.0; 2]
+    }
+
     /// How far from where it's drawn its shadow is drawn, `around` that:
-    /// `line`'s shadow off, unless that's drawn through its projection.
-    pub(super) fn shadowed(&self, line: &Line, (dx, dy): (f32, f32)) -> (f32, f32) {
+    /// as far off as its shadow is, unless that's drawn through its
+    /// projection.
+    pub(super) fn shadowed(&self, (dx, dy): (f32, f32)) -> (f32, f32) {
         match self.turning {
             Turning::Through(_) => (dx, dy),
-            Turning::Flat | Turning::Behind => (dx + line.shadow[0], dy + line.shadow[1]),
+            Turning::Flat | Turning::Behind => (dx + self.shadow[0], dy + self.shadow[1]),
         }
     }
 }
 
 /// The marks `of` makes for each of `pieces` added to `marks`: as they are
 /// for one drawn flat, through its projection for a turned one, and moved
-/// `shadow` pixels off after it, if it's a shadow; none for one behind.
+/// as far off after it as its shadow is, if they're its `shadow`; none for
+/// one behind, nor a shadow that isn't off it.
 pub(super) fn layer(
     pieces: &[Piece],
-    shadow: Option<[f32; 2]>,
+    shadow: bool,
     marks: &mut Vec<TextMark>,
     mut of: impl FnMut(&Piece, &mut Vec<TextMark>),
 ) {
-    for piece in pieces {
+    for piece in pieces.iter().filter(|piece| !shadow || piece.is_shadowed()) {
         match piece.turning {
             Turning::Flat => of(piece, marks),
             Turning::Through(_) => {
                 let mut turned = Vec::new();
                 of(piece, &mut turned);
-                turned_as(piece.turning, shadow, turned, marks);
+                turned_as(piece.turning, shadow.then_some(piece.shadow), turned, marks);
             }
             Turning::Behind => {}
         }
@@ -149,13 +159,15 @@ pub(super) fn layer(
 pub(super) fn drawings_layer(
     line: &Line,
     (pieces, placed): (&[Piece], &[Placed]),
-    shadow: Option<[f32; 2]>,
+    shadow: bool,
     marks: &mut Vec<TextMark>,
     mut of: impl FnMut(&Piece, &Placed) -> Vec<TextMark>,
 ) {
-    for piece in pieces {
+    for piece in pieces.iter().filter(|piece| !shadow || piece.is_shadowed()) {
         for drawn in piece.placed(placed) {
-            turned_as(piece.drawn(line, drawn), shadow, of(piece, drawn), marks);
+            let turning = piece.drawn(line, drawn);
+            let shadow = shadow.then_some(piece.shadow);
+            turned_as(turning, shadow, of(piece, drawn), marks);
         }
     }
 }
@@ -193,16 +205,21 @@ pub(super) fn moved(mut projection: Projection, [dx, dy]: [f32; 2]) -> Projectio
 
 /// The pieces `line`, laid out in `parts`, is drawn in: each part, or if
 /// any of its glyphs are turned, slanted, stretched, blurred, or in another
-/// font or size, or its runs aren't in the order they're in its text, as
-/// gpui colors them in, each run of each, through its projection if it's
-/// turned, at its own size if it's sized.
+/// font or size, or its runs' outlines aren't all as wide or their shadows
+/// as far off, or the runs aren't in the order they're in its text, as gpui
+/// colors them in, each run of each, through its projection if it's turned,
+/// at its own size if it's sized.
 pub(super) fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
     let sized = line.is_sized();
+    let borders = |run: &Run| (line.outline(&run.look), line.shadow(&run.look));
+    let mut runs = parts.iter().flat_map(|part| &part.runs);
+    let first = runs.clone().next().map(borders);
     let apart = sized
-        || parts
-            .iter()
-            .flat_map(|part| &part.runs)
-            .any(|run| run.look.turn != Turn::NONE || blur_of(line, &run.look).is_some())
+        || runs.any(|run| {
+            run.look.turn != Turn::NONE
+                || blur_of(line, &run.look).is_some()
+                || Some(borders(run)) != first
+        })
         || parts
             .iter()
             .any(|part| !part.runs.is_sorted_by_key(|run| run.at));
@@ -223,6 +240,7 @@ pub(super) fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
     };
     let alignment = align(line.styled.alignment);
     if !apart {
+        let (outline, shadow) = first.unwrap_or_default();
         return parts
             .iter()
             .enumerate()
@@ -236,6 +254,8 @@ pub(super) fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
                     pivot: (0.0, 0.0),
                     row: [0.0; 3],
                     lowered: line.lowered,
+                    outline,
+                    shadow,
                 })
             })
             .collect();
@@ -265,6 +285,7 @@ pub(super) fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
             } else {
                 projection(line, row, run, pivot).map_or(Turning::Behind, Turning::Through)
             };
+            let (outline, shadow) = borders(run);
             // As wide as nothing where it ends before it starts, its
             // letters set back further than they're wide, as its rules are.
             pieces.push(Piece {
@@ -280,6 +301,8 @@ pub(super) fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
                 pivot,
                 row,
                 lowered,
+                outline,
+                shadow,
             });
         }
     }
@@ -382,9 +405,10 @@ fn projection(
         f64::from(across) * f64::from(stretch),
         f64::from(down) / f64::from(stretch),
     );
+    let shadow = line.shadow(&run.look);
     let (px, py) = (
-        f64::from(pivot.0 - line.shadow[0]),
-        f64::from(pivot.1 - line.shadow[1]),
+        f64::from(pivot.0 - shadow[0]),
+        f64::from(pivot.1 - shadow[1]),
     );
     let (x0, top) = (f64::from(left + run.start), f64::from(top));
     // Across and down from the pivot, slanted, as rows of a matrix of

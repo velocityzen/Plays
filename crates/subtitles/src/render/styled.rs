@@ -219,10 +219,6 @@ struct Line<'a> {
     /// How far its outlines go beside, above and below its text, in pixels,
     /// as lines are kept apart by.
     around: [f32; 3],
-    /// How wide its outline is, and how far its shadow is, across and
-    /// down, in pixels.
-    outline: [f32; 2],
-    shadow: [f32; 2],
     /// How many pixels a unit of its outlines and shadows is, across and
     /// down.
     borders: (f32, f32),
@@ -383,6 +379,19 @@ fn row(line: &Line) -> u8 {
 }
 
 impl Line<'_> {
+    /// How wide the outline of what looks as `look` does is, across and
+    /// down, in pixels.
+    fn outline(&self, look: &Look) -> [f32; 2] {
+        let [across, down] = look.outline_width;
+        [across * self.borders.0, down * self.borders.1]
+    }
+
+    /// How far off its shadow is.
+    fn shadow(&self, look: &Look) -> [f32; 2] {
+        let [across, down] = look.shadow_offset;
+        [across * self.borders.0, down * self.borders.1]
+    }
+
     /// Whether any of its spans is sized other than as it is.
     fn is_sized(&self) -> bool {
         self.sizings.iter().any(|&sizing| sizing != Sizing::LINE)
@@ -501,17 +510,23 @@ fn marks(line: &Line, as_shapes: bool) -> Vec<TextMark> {
                 }]
             })
         };
-        layer(pieces, None, &mut fills, |piece, marks| {
+        layer(pieces, false, &mut fills, |piece, marks| {
             marks.extend(unsung(
                 piece,
                 vec![piece.row(line, &piece.rows.fill, (0.0, 0.0))],
             ));
         });
-        drawings_layer(line, (pieces, &placed), None, &mut fills, |piece, drawn| {
-            let color = fill_of(&drawn.look, drawn.first);
-            unsung(piece, vec![drawn_mark(line, drawn, (0.0, 0.0), color)])
-        });
-        layer(pieces, None, &mut fills, |piece, marks| {
+        drawings_layer(
+            line,
+            (pieces, &placed),
+            false,
+            &mut fills,
+            |piece, drawn| {
+                let color = fill_of(&drawn.look, drawn.first);
+                unsung(piece, vec![drawn_mark(line, drawn, (0.0, 0.0), color)])
+            },
+        );
+        layer(pieces, false, &mut fills, |piece, marks| {
             let rules: Vec<TextMark> = piece
                 .ruled(&ruled)
                 .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first)))

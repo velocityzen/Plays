@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::ass::testing::{FORMAT_LINE, line, script};
+use crate::ass::testing::{self, FORMAT_LINE, borders, line, script};
 use crate::cue::{Align, Clip, ScrollDirection, Span, Wrap};
 
 /// Each span's text and how it looks.
@@ -168,11 +168,9 @@ fn a_line_is_sized_by_its_first_letter() {
         [0; 3],
         r"{\fs10} {\fs30\bord4\shad0\fnHelvetica}Big{\fs5\bord1}small{\fs+2}",
     );
+    assert_eq!(borders(&text), ([4.0; 2], [0.0; 2]));
     let styled = text.styled.unwrap();
-    assert_eq!(
-        (&*styled.font, styled.size, styled.outline, styled.shadow),
-        ("Helvetica", 30.0, [4.0; 2], [0.0; 2])
-    );
+    assert_eq!((&*styled.font, styled.size), ("Helvetica", 30.0));
     // Back to the style's with no value.
     let text = line(
         &script,
@@ -180,11 +178,9 @@ fn a_line_is_sized_by_its_first_letter() {
         [0; 3],
         r"{\fs30\fs\bord5\bord\shad5\shad\fnTimes\fn}x",
     );
+    assert_eq!(borders(&text), ([2.0; 2], [1.5; 2]));
     let styled = text.styled.unwrap();
-    assert_eq!(
-        (&*styled.font, styled.size, styled.outline, styled.shadow),
-        ("Arial", 20.0, [2.0; 2], [1.5; 2])
-    );
+    assert_eq!((&*styled.font, styled.size), ("Arial", 20.0));
     // `\fs+n` and `\fs-n` by `n` tenths more or less; `\fsc` is the
     // scales'.
     for (tags, size) in [
@@ -199,11 +195,8 @@ fn a_line_is_sized_by_its_first_letter() {
     }
     // No size is the style's, and outlines and shadows below none none.
     let text = line(&script, "Default", [0; 3], r"{\fs0\bord-3\shad-2}x");
-    let styled = text.styled.unwrap();
-    assert_eq!(
-        (styled.size, styled.outline, styled.shadow),
-        (20.0, [0.0; 2], [0.0; 2])
-    );
+    assert_eq!(borders(&text), ([0.0; 2], [0.0; 2]));
+    assert_eq!(text.styled.unwrap().size, 20.0);
 }
 
 #[test]
@@ -548,8 +541,7 @@ fn outlines_and_shadows_are_set_across_and_down_on_their_own() {
     // The Default style's are 2 wide and 1.5 out.
     let borders = |tags: &str| {
         let text = line(&script, "Default", [0; 3], &format!("{{{tags}}}x"));
-        let styled = text.styled.unwrap();
-        (styled.outline, styled.shadow)
+        borders(&text)
     };
     assert_eq!(borders(r"\xbord3"), ([3.0, 2.0], [1.5; 2]));
     assert_eq!(borders(r"\ybord4"), ([2.0, 4.0], [1.5; 2]));
@@ -569,8 +561,7 @@ fn outlines_and_shadows_are_set_across_and_down_on_their_own() {
     // none once there.
     let at = |tags: &str| {
         let text = line_at(&script, &format!("{{{tags}}}x"), 50, 1000);
-        let styled = text.styled.unwrap();
-        (styled.outline, styled.shadow)
+        testing::borders(&text)
     };
     assert_eq!(
         at(r"\t(0,100,\xbord6\yshad-4.5)"),
@@ -646,9 +637,6 @@ fn each_run_has_its_own_outline_and_shadow() {
             ([5.0, 1.0], [-2.0, 1.5])
         ]
     );
-    // The line's are its first letter's.
-    let styled = text.styled.unwrap();
-    assert_eq!((styled.outline, styled.shadow), ([2.0; 2], [1.5; 2]));
 }
 
 #[test]
@@ -663,8 +651,8 @@ fn tags_with_parentheses_and_those_not_read_are_passed_over() {
     assert_eq!(text.text, "xy");
     let x = text.spans[0];
     assert!(!x.bold && x.look.unwrap().fill == 0xffff_ffff);
+    assert_eq!(borders(&text).0, [2.0; 2], "\\be isn't \\bord");
     let styled = text.styled.as_ref().unwrap();
-    assert_eq!(styled.outline, [2.0; 2], "\\be isn't \\bord");
     assert_eq!(styled.clip, None, "a clip to a drawing isn't a rectangle");
     assert_eq!(text.timed, None, "nor a fade of three");
     assert!(text.spans[1].bold);
@@ -907,9 +895,9 @@ fn transitions_change_colors_sizes_and_outlines_as_the_line_shows() {
     let changing = r"{\t(100,300,\c&H0000FF&\fs40\bord6\shad3.5)}x";
     let at = |since| {
         let text = line_at(&script, changing, since, 1000);
-        let styled = text.styled.unwrap();
+        let (outline, shadow) = borders(&text);
         let fill = text.spans[0].look.unwrap().fill;
-        (fill, styled.size, styled.outline, styled.shadow)
+        (fill, text.styled.unwrap().size, outline, shadow)
     };
     assert_eq!(at(0), (0xffff_ffff, 20.0, [2.0; 2], [1.5; 2]));
     assert_eq!(at(200), (0xff7f_7fff, 30.0, [4.0; 2], [2.5; 2]));
@@ -1239,7 +1227,7 @@ fn a_tags_arguments_are_read_as_libass_reads_them() {
         (r"\bord(,6)", 6.0),
         (r"\bord(7", 7.0),
     ] {
-        assert_eq!(styled(tags).styled.unwrap().outline, [outline; 2], "{tags}");
+        assert_eq!(borders(&styled(tags)).0, [outline; 2], "{tags}");
     }
     for tags in [r"\b1x", r"\b1.9", r"\ b1", r"\b(1)"] {
         assert!(styled(tags).spans[0].bold, "{tags}");
@@ -1269,10 +1257,7 @@ fn a_tags_arguments_are_read_as_libass_reads_them() {
     assert_eq!(styled(r"\fade(255,0,255,0,0,0,0,9)").timed, None);
     // Nor any but the first 8: a `\t`'s tags aren't its ninth.
     assert_eq!(
-        styled(r"\t(1,2,3,4,5,6,7,8,\bord9)")
-            .styled
-            .unwrap()
-            .outline,
+        borders(&styled(r"\t(1,2,3,4,5,6,7,8,\bord9)")).0,
         [Style::default().outline; 2]
     );
     // However big, a size is a number.
@@ -1856,9 +1841,9 @@ fn a_drawing_first_in_a_line_is_its_first_letter() {
         &script,
         "Default",
         [0; 3],
-        r"{\bord5\p1}m 0 0 l 8 0 8 8{\p0\bord1}x",
+        r"{\fs30\p1}m 0 0 l 8 0 8 8{\p0\fs10}x",
     );
-    assert_eq!(text.styled.unwrap().outline, [5.0; 2]);
+    assert_eq!(text.styled.unwrap().size, 30.0);
 }
 
 #[test]
@@ -1934,8 +1919,7 @@ fn outlines_and_shadows_reach_no_further_than_the_canvas() {
     let script = script();
     let borders = |tags: &str| {
         let text = line(&script, "Default", [0; 3], &format!("{{{tags}}}x"));
-        let styled = text.styled.unwrap();
-        (styled.outline, styled.shadow)
+        borders(&text)
     };
     assert_eq!(borders(r"\bord3e38\shad1e30"), ([640.0; 2], [640.0; 2]));
     assert_eq!(borders(r"\xshad-1e9\yshad1e9"), ([2.0; 2], [-640.0, 640.0]));
@@ -1945,15 +1929,15 @@ fn outlines_and_shadows_reach_no_further_than_the_canvas() {
     );
     // Nor as a transition goes there.
     let text = line_at(&script, r"{\t(\bord1e30\xshad-1e30)}x", 500, 1000);
-    let styled = text.styled.unwrap();
-    assert_eq!((styled.outline, styled.shadow[0]), ([640.0; 2], -640.0));
+    let (outline, [across, _]) = testing::borders(&text);
+    assert_eq!((outline, across), ([640.0; 2], -640.0));
     // A style's own, on the canvas a script says nothing of: 384 × 288.
     let script = Script::parse(&format!(
         "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n{FORMAT_LINE}\n\
          Style: Wide,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,1e9,1e9,2,10,12,14,1\n"
     ));
-    let styled = line(&script, "Wide", [0; 3], "x").styled.unwrap();
-    assert_eq!((styled.outline, styled.shadow), ([384.0; 2], [384.0; 2]));
+    let text = line(&script, "Wide", [0; 3], "x");
+    assert_eq!(testing::borders(&text), ([384.0; 2], [384.0; 2]));
 }
 
 #[test]

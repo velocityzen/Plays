@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Hsla, Projection, ShapedGlyph, TestAppContext, point, rgba, size};
+use gpui::{Hsla, Point, Projection, ShapedGlyph, TestAppContext, point, rgba, size};
 
 use super::boxes::grow;
 use super::shape::FEATURES;
@@ -575,6 +575,180 @@ fn an_outline_is_one_shape_cut_out_under_a_see_through_fill() {
     // Under opaque white, it's whole.
     let solid = draw(r"{\bord6}HHHH");
     assert_eq!(at(&solid, left + 2.0), [65535; 3]);
+}
+
+#[test]
+fn each_run_has_its_own_outline_and_shadow_drawn_as_shapes() {
+    let style = SubtitleStyle::default();
+    let draw = |text: &str| drawn(texts(FONT, &[("Default", text)]), &style);
+    // Two letters apart, an H's stems at each end of them.
+    let [left, top, right, bottom] = ink(&draw("H      H")).unwrap();
+    let middle = (top + bottom) / 2.0;
+    let dark = |canvas: &Canvas, x: f32, y: f32| {
+        canvas.pixels[y as usize * canvas.width + x as usize][0] < 11000
+    };
+    let outlined = |text: &str| {
+        let canvas = draw(text);
+        [3.0, 7.0].map(|off| {
+            (
+                dark(&canvas, left - off, middle),
+                dark(&canvas, right + off, middle),
+            )
+        })
+    };
+    assert_eq!(
+        outlined(r"{\bord0}H      {\bord5}H"),
+        [(false, true), (false, false)]
+    );
+    assert_eq!(
+        outlined(r"{\bord5}H      {\bord0}H"),
+        [(true, false), (false, false)]
+    );
+    assert_eq!(
+        outlined(r"{\bord9}H      {\bord5}H"),
+        [(true, true), (true, false)]
+    );
+    // An opaque shadow down and right of the first's left stem, and of the
+    // last's right one.
+    let shadowed = |text: &str| {
+        let canvas = draw(&text.replace('|', r"\4a&H00&"));
+        let down = bottom + 3.0;
+        (
+            dark(&canvas, left + 7.0, down),
+            dark(&canvas, right + 4.0, down),
+        )
+    };
+    assert_eq!(shadowed(r"{\shad0|}H      {\shad6}H"), (false, true));
+    assert_eq!(shadowed(r"{\shad6|}H      {\shad0}H"), (true, false));
+    assert_eq!(shadowed(r"{\shad6|}H      {\shad6}H"), (true, true));
+}
+
+#[test]
+fn runs_whose_outlines_are_as_wide_are_outlined_as_one_shape() {
+    // Those in a row; and no shape is made of a shadow that none has.
+    let shapes = |text: &str| -> Vec<[f32; 2]> {
+        let marks = marks_of(&[("Default", text)], true);
+        let grown = marks.iter().filter_map(|mark| match mark {
+            TextMark::Shape { grown, .. } => Some(*grown),
+            _ => None,
+        });
+        grown.collect()
+    };
+    let (thin, thick) = ([1.0; 2], [3.0; 2]);
+    let runs = r"{\bord3\shad2}A{\shad0}B{\bord1}C";
+    assert_eq!(shapes(runs), [thick, thick, thin]);
+    let runs = r"{\bord3}A{\bord0}B{\bord3}C";
+    assert_eq!(shapes(runs), [thick, thick]);
+}
+
+#[test]
+fn each_run_has_its_own_outline_and_shadow_drawn_as_copies() {
+    // How far each copy of one of the text's three runs is from its fill,
+    // which are the last three.
+    let copies = |text: &str| -> Vec<[f32; 2]> {
+        let lines: Vec<(String, Point<Pixels>)> = marks_of(&[("Default", text)], false)
+            .into_iter()
+            .filter_map(|mark| match mark {
+                TextMark::Line { line, area, .. } => {
+                    let runs = &line.unwrapped_layout.runs;
+                    let glyphs = runs.iter().flat_map(|run| &run.glyphs);
+                    let at: Vec<usize> = glyphs.map(|glyph| glyph.index).collect();
+                    Some((format!("{at:?}"), area.origin))
+                }
+                _ => None,
+            })
+            .collect();
+        let (copies, fills) = lines.split_at(lines.len() - 3);
+        let copies = copies.iter().map(|(glyphs, at)| {
+            let (_, own) = fills.iter().find(|(own, _)| own == glyphs).unwrap();
+            [f32::from(at.x - own.x), f32::from(at.y - own.y)]
+        });
+        copies.collect()
+    };
+    // A shadow with no outline is drawn once: none of the second's.
+    let shadows = copies(r"{\bord0\shad4}A{\shad0}B{\xshad-3}C");
+    assert_eq!(shadows.len(), 2, "{shadows:?}");
+    near_all(shadows[0], [4.0, 4.0]);
+    near_all(shadows[1], [-3.0, 0.0]);
+    // Its outline in rings around it: none around the first, the widest
+    // as far out as the run's is.
+    let rings = copies(r"{\bord0}A{\bord1}B{\xbord5\ybord2}C");
+    let once = copies(r"{\bord0}A{\bord1}B{\bord0}C").len();
+    let widest = |copies: &[[f32; 2]]| {
+        let far = |of: [f32; 2]| of.map(f32::abs);
+        let copies = copies.iter().copied().map(far);
+        copies.fold([0.0_f32; 2], |[x, y], [across, down]| {
+            [x.max(across), y.max(down)]
+        })
+    };
+    assert!(0 < once && once < rings.len());
+    // An opaque shadow is in rings too, and a see-through one drawn once,
+    // so that it's no darker where they'd overlap.
+    let shadow = |tags: &str| {
+        copies(&format!(
+            r"{{\bord1\shad4{tags}}}A{{\bord0\shad0}}B{{\1c&H0000FF&}}C"
+        ))
+    };
+    assert_eq!(shadow("").len(), 2 * once + 1);
+    assert_eq!(shadow(r"\4a&H80&").len(), once + 1);
+    near_all(widest(&rings[..once]), [1.0, 1.0]);
+    near_all(widest(&rings[once..]), [5.0, 2.0]);
+}
+
+#[test]
+fn a_runs_rules_and_drawings_have_its_own_outline_and_shadow() {
+    // The rules or the drawings of two runs: what's behind their fills, and
+    // the fills.
+    let drawn = |text: &str| -> (Vec<[f32; 4]>, [[f32; 4]; 2]) {
+        let mut drawn: Vec<[f32; 4]> = backgrounds(texts(FONT, &[("Default", text)]))
+            .0
+            .into_iter()
+            .map(|(bounds, _)| edges_of(bounds))
+            .collect();
+        let fills = drawn.split_off(drawn.len() - 2);
+        (drawn, fills.try_into().unwrap())
+    };
+    let (none, [one, two]) = drawn(r"{\bord0\shad0\u1}HH{\1c&H0000FF&}HH");
+    assert!(none.is_empty(), "{none:?}");
+    let grown = |[left, top, right, bottom]: [f32; 4], by: f32| {
+        [left - by, top - by, right + by, bottom + by]
+    };
+    let off = |edges: [f32; 4], by: f32| edges.map(|edge| edge + by);
+    for (text, expected) in [
+        (r"{\bord0\u1}HH{\bord3}HH", vec![grown(two, 3.0)]),
+        (r"{\bord2\u1}HH{\bord0}HH", vec![grown(one, 2.0)]),
+        (
+            r"{\bord2\u1}HH{\bord3}HH",
+            vec![grown(one, 2.0), grown(two, 3.0)],
+        ),
+        (r"{\shad0\u1}HH{\shad3}HH", vec![off(two, 3.0)]),
+        (
+            r"{\shad2\u1}HH{\shad3}HH",
+            vec![off(one, 2.0), off(two, 3.0)],
+        ),
+    ] {
+        let (behind, _) = drawn(text);
+        assert_eq!(behind.len(), expected.len(), "{text}: {behind:?}");
+        for (behind, expected) in behind.into_iter().zip(expected) {
+            near_all(behind, expected);
+        }
+    }
+
+    let square = "m 0 0 l 9 0 9 9 0 9";
+    let (behind, [one, two]) = drawn(&format!(r"{{\shad2\p1}}{square}{{\shad3}}{square}"));
+    assert_eq!(behind.len(), 2, "{behind:?}");
+    near_all(behind[0], off(one, 2.0));
+    near_all(behind[1], off(two, 3.0));
+    let (behind, _) = drawn(&format!(r"{{\shad0\p1}}{square}{{\shad3}}{square}"));
+    assert_eq!(behind.len(), 1, "{behind:?}");
+    near_all(behind[0], off(two, 3.0));
+    // In rings, all around the second only.
+    let (behind, [_, two]) = drawn(&format!(r"{{\bord0\p1}}{square}{{\bord2}}{square}"));
+    assert!(behind.len() >= 8);
+    for edges in behind {
+        let [x, y] = [edges[0] - two[0], edges[1] - two[1]];
+        assert!(x.hypot(y) < 2.01, "{edges:?} around {two:?}");
+    }
 }
 
 #[test]
@@ -1571,7 +1745,10 @@ fn see_through_boxes_are_no_darker_where_they_overlap() {
 
 /// Where the box of the second row of `line`, one of the Box style, goes.
 fn second_row_box(line: &str) -> [f32; 4] {
-    let bounds = backgrounds(texts(FONT, &[("Box", line)])).0[1].0;
+    edges_of(backgrounds(texts(FONT, &[("Box", line)])).0[1].0)
+}
+
+fn edges_of(bounds: Bounds<Pixels>) -> [f32; 4] {
     [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
 }
 
@@ -1815,9 +1992,9 @@ fn what_of_a_syllable_a_row_starts_is_sung_as_it_ends() {
         r"{\2c&H0000FF&\ko100}HHHH HHHH HHHH HHHH HHHH HHHH HHHH HHHH",
     )];
     let boxed = sung_at(&boxed, 0.5);
-    let [_, second_top, _, _] = extent(&boxed, red).unwrap();
+    let [_, _, _, bottom] = extent(&boxed, red).unwrap();
     let [_, _, _, box_bottom] = shade(&boxed).unwrap();
-    assert!(box_bottom < second_top, "{box_bottom} over {second_top}");
+    assert!(box_bottom < bottom, "{box_bottom} over {bottom}");
 }
 
 /// Where the sweeps part way through of `text`, a line of the Default
@@ -2661,7 +2838,7 @@ fn lines_are_kept_apart_with_their_outlines() {
     let rows = spans(&[r"{\bord0}One\N{\bord6}Two", "Three"]);
     assert_eq!(rows[2][1], 320.0 - 72.0, "{rows:?}");
     let rows = spans(&[r"O{\bord6}n{\bord0}e", "Two"]);
-    assert_eq!(rows[1], up(6.0), "{rows:?}");
+    assert_eq!(rows.last(), Some(&up(6.0)), "{rows:?}");
     // Across too, by the widest of any row.
     let beside = |outline: &str| spans(&[&format!(r"{{\an1\ybord0{outline}}}L"), "Mid"])[1];
     assert_eq!(beside(r"\xbord200"), first);
@@ -4113,6 +4290,21 @@ fn a_turned_lines_shadow_is_its_shadow_off_where_it_shows() {
         .collect();
     assert_eq!(areas.len(), 2);
     assert_eq!(areas[0], areas[1]);
+    // A drawing's too.
+    let square = r"{\an7\pos(100,100)\org(100,100)\frz90\shad4\p1}m 0 0 l 9 0 9 9 0 9";
+    let marks = marks_of(&[("Default", square)], false);
+    // Not the space in its row that it's as wide as.
+    let mut drawn = transformed(&marks);
+    drawn.retain(|(_, within)| !matches!(within[0], TextMark::Line { .. }));
+    let [(shadow, _), (drawing, _)] = drawn[..] else {
+        panic!("a drawing and its shadow, not {}", drawn.len());
+    };
+    let [x, y] = drawing.apply([96.0, 96.0]);
+    near_all(shadow.apply([96.0, 96.0]), [x + 4.0, y + 4.0]);
+    // The shadow is that run's, not the line's first's.
+    let second = r"{\an7\pos(100,100)\org(100,100)\shad9}A{\frz90\shad4}HH";
+    let marks = marks_of(&[("Default", second)], false);
+    near_all(transformed(&marks)[0].0.apply([96.0, 96.0]), [100.0, 100.0]);
     // As shapes, one shape of it, cut out under its see-through fill.
     let marks = marks_of(
         &[(

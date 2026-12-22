@@ -20,7 +20,7 @@ pub(super) fn sweeps(
     (ruled, placed): (&[(Bounds<Pixels>, Run)], &[Placed]),
 ) -> Vec<TextMark> {
     let mut marks = Vec::new();
-    layer(pieces, None, &mut marks, |piece, marks| {
+    layer(pieces, false, &mut marks, |piece, marks| {
         let Some(sung) = &piece.rows.sung else {
             return;
         };

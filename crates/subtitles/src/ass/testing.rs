@@ -28,3 +28,10 @@ pub(crate) fn line(script: &Script, style: &str, margins: [u32; 3], text: &str) 
     let dialogue = Dialogue::parse(&source);
     parse(dialogue.text, Some((script, &dialogue))).unwrap()
 }
+
+/// How wide the outline of `text`'s first letter is, and how far off its
+/// shadow is, across and down.
+pub(crate) fn borders(text: &Text) -> ([f32; 2], [f32; 2]) {
+    let look = text.spans[0].look.unwrap();
+    (look.outline_width, look.shadow_offset)
+}

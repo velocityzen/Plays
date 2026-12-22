@@ -1,5 +1,5 @@
 use super::*;
-use crate::ass::testing::{FORMAT_LINE, line, script};
+use crate::ass::testing::{FORMAT_LINE, borders, line, script};
 use crate::cue::{BorderStyle, Look, Placement, Text, Turn};
 
 fn look(text: &Text, at: usize) -> Look {
@@ -26,11 +26,10 @@ fn a_scripts_header_sets_its_canvas_and_styles() {
         (
             &*styled.font,
             styled.size,
-            styled.outline,
-            styled.shadow,
+            borders(&text),
             styled.border_style
         ),
-        ("Arial", 20.0, [2.0; 2], [1.5; 2], BorderStyle::Outline)
+        ("Arial", 20.0, ([2.0; 2], [1.5; 2]), BorderStyle::Outline)
     );
     assert_eq!(
         look(&text, 0),
@@ -113,10 +112,9 @@ fn a_header_without_sizes_or_styles_is_taken_as_libass_takes_it() {
             styled.size,
             styled.alignment,
             styled.margins,
-            styled.outline,
-            styled.shadow
+            borders(&text)
         ),
-        ("Arial", 18.0, 2, [20.0; 3], [2.0; 2], [3.0; 2])
+        ("Arial", 18.0, 2, [20.0; 3], ([2.0; 2], [3.0; 2]))
     );
     assert_eq!(look(&text, 0).secondary, 0x00ff_ffff);
 }
@@ -205,8 +203,7 @@ fn a_style_line_without_a_format_is_read_in_its_formats_fields() {
             &*styled.font,
             styled.size,
             styled.border_style,
-            styled.outline,
-            styled.shadow,
+            borders(&text),
             styled.alignment,
             styled.margins
         ),
@@ -214,8 +211,7 @@ fn a_style_line_without_a_format_is_read_in_its_formats_fields() {
             "Tahoma",
             24.0,
             BorderStyle::Outline,
-            [3.0; 2],
-            [1.5; 2],
+            ([3.0; 2], [1.5; 2]),
             8,
             [10.0, 20.0, 30.0]
         )

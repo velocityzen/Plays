@@ -3,6 +3,7 @@
 //! whole of a line of BorderStyle 4.
 
 use std::f32::consts::TAU;
+use std::iter;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -36,9 +37,9 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
 
 /// `line`'s shadow and outline, apart, as copies of its text, rules and
 /// drawings (`placed`), as gpui draws them, piece by piece: its outline in rings
-/// around them, its shadow `line.shadow` off, around them too where it's
-/// opaque, once where it's see-through so it doesn't darken where copies
-/// would overlap.
+/// around them, its shadow off them, around them too where it's opaque,
+/// once where it's see-through so it doesn't darken where copies would
+/// overlap: each piece's as wide and as far off as its own are.
 pub(super) fn copies(
     line: &Line,
     pieces: &[Piece],
@@ -47,75 +48,88 @@ pub(super) fn copies(
 ) -> [Vec<TextMark>; 2] {
     let fill = |bounds, color| background(line, bounds, color);
     let (mut shadows, mut outlines) = (Vec::new(), Vec::new());
-    let shadow = Some(line.shadow);
     let opaque = line
         .text
         .spans
         .iter()
         .all(|span| span.look.unwrap_or(PLAIN).shadow & 0xff == 0xff);
-    let outlined = line.outline.iter().any(|&width| width > 0.0);
-    let ring = ring(line.outline);
-    let mut around = vec![(0.0, 0.0)];
-    if opaque {
-        around.extend(&ring);
-    }
-    layer(pieces, shadow, &mut shadows, |piece, marks| {
+    // Where a piece's shadow is drawn.
+    let around = |piece: &Piece| {
+        let rings = if opaque {
+            ring(piece.outline)
+        } else {
+            Vec::new()
+        };
+        let around = iter::once((0.0, 0.0)).chain(rings);
+        around
+            .map(|offset| piece.shadowed(offset))
+            .collect::<Vec<_>>()
+    };
+    layer(pieces, true, &mut shadows, |piece, marks| {
         if let Some(shadow) = &piece.rows.shadow {
-            for &offset in &around {
-                marks.push(piece.row(line, shadow, piece.shadowed(line, offset)));
-            }
+            let around = around(piece).into_iter();
+            marks.extend(around.map(|offset| piece.row(line, shadow, offset)));
         }
     });
     if !line.shadows.is_empty() {
         drawings_layer(
             line,
             (pieces, placed),
-            shadow,
+            true,
             &mut shadows,
             |piece, drawn| {
+                let around = around(piece).into_iter();
                 around
-                    .iter()
-                    .map(|&offset| {
-                        drawn_mark(line, drawn, piece.shadowed(line, offset), drawn.look.shadow)
-                    })
+                    .map(|offset| drawn_mark(line, drawn, offset, drawn.look.shadow))
                     .collect()
             },
         );
-        let grown = if opaque { line.outline } else { [0.0; 2] };
-        layer(pieces, shadow, &mut shadows, |piece, marks| {
-            let (dx, dy) = piece.shadowed(line, (0.0, 0.0));
+        layer(pieces, true, &mut shadows, |piece, marks| {
+            let grown = if opaque { piece.outline } else { [0.0; 2] };
+            let (dx, dy) = piece.shadowed((0.0, 0.0));
             marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
                 fill(grow(bounds, grown) + point(px(dx), px(dy)), run.look.shadow)
             }));
         });
     }
-    layer(pieces, None, &mut outlines, |piece, marks| {
+    layer(pieces, false, &mut outlines, |piece, marks| {
         if let Some(outline) = &piece.rows.outline {
-            marks.extend(ring.iter().map(|&offset| piece.row(line, outline, offset)));
+            let ring = ring(piece.outline).into_iter();
+            marks.extend(ring.map(|offset| piece.row(line, outline, offset)));
         }
     });
     if !line.outlines.is_empty() {
-        drawings_layer(line, (pieces, placed), None, &mut outlines, |_, drawn| {
-            let color = outline_of(&drawn.look, drawn.first);
-            ring.iter()
-                .map(|&offset| drawn_mark(line, drawn, offset, color))
-                .collect()
-        });
-    }
-    if outlined {
-        layer(pieces, None, &mut outlines, |piece, marks| {
-            marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
-                fill(grow(bounds, line.outline), outline_of(&run.look, run.first))
-            }));
+        drawings_layer(
+            line,
+            (pieces, placed),
+            false,
+            &mut outlines,
+            |piece, drawn| {
+                let color = outline_of(&drawn.look, drawn.first);
+                let ring = ring(piece.outline).into_iter();
+                ring.map(|offset| drawn_mark(line, drawn, offset, color))
+                    .collect()
+            },
+        );
+        layer(pieces, false, &mut outlines, |piece, marks| {
+            if piece.outline != [0.0; 2] {
+                marks.extend(piece.ruled(ruled).map(|&(bounds, run)| {
+                    fill(
+                        grow(bounds, piece.outline),
+                        outline_of(&run.look, run.first),
+                    )
+                }));
+            }
         });
     }
     [shadows, outlines]
 }
 
-/// `line`'s shadow and outline, each one shape: its shadow, of its
-/// outlined letters, rules and drawings (`placed`), `line.shadow` off; its
-/// outline, around them, cut out under them where they're filled with a
-/// color that isn't opaque (`cut_of`); each piece by piece.
+/// `line`'s shadow and outline, each one shape, or one for each of its
+/// pieces in a row whose outlines are as wide: its shadow, of its outlined
+/// letters, rules and drawings (`placed`), as far off as each piece's is;
+/// its outline, around them, cut out under them where they're filled with
+/// a color that isn't opaque (`cut_of`); each piece by piece.
 pub(super) fn shapes(
     line: &Line,
     pieces: &[Piece],
@@ -124,13 +138,14 @@ pub(super) fn shapes(
 ) -> [Vec<TextMark>; 2] {
     type Rowed = fn(&Rows) -> Option<&Rc<WrappedLine>>;
     let all =
-        |shadow: Option<[f32; 2]>,
+        |pieces: &[Piece],
+         shadow: bool,
          rows: Rowed,
          rule: &dyn Fn(Run) -> u32,
          drawing: &dyn Fn(&Placed) -> u32| {
             let off = |piece: &Piece| match shadow {
-                Some(_) => piece.shadowed(line, (0.0, 0.0)),
-                None => (0.0, 0.0),
+                true => piece.shadowed((0.0, 0.0)),
+                false => (0.0, 0.0),
             };
             let mut marks = Vec::new();
             layer(pieces, shadow, &mut marks, |piece, marks| {
@@ -152,38 +167,47 @@ pub(super) fn shapes(
             marks
         };
     let (mut shadows, mut outlines) = (Vec::new(), Vec::new());
-    if !line.shadows.is_empty() {
-        shadows.push(TextMark::Shape {
-            marks: all(
-                Some(line.shadow),
+    for pieces in pieces.chunk_by(|one, next| one.outline == next.outline) {
+        let grown = pieces[0].outline;
+        if !line.shadows.is_empty() {
+            let marks = all(
+                pieces,
+                true,
                 |rows| rows.shadow.as_ref(),
                 &|run| run.look.shadow,
                 &|drawn| drawn.look.shadow,
-            ),
-            grown: line.outline,
-            cut: Vec::new(),
-        });
-    }
-    if line.outline.iter().any(|&width| width > 0.0) {
-        outlines.push(TextMark::Shape {
-            marks: all(
-                None,
-                |rows| rows.outline.as_ref(),
-                &|run| outline_of(&run.look, run.first),
-                &|drawn| outline_of(&drawn.look, drawn.first),
-            ),
-            grown: line.outline,
-            cut: if line.cuts.is_empty() {
-                Vec::new()
-            } else {
-                all(
-                    None,
-                    |rows| rows.cut.as_ref(),
-                    &|run| cut_of(&run.look, run.first),
-                    &|drawn| cut_of(&drawn.look, drawn.first),
-                )
-            },
-        });
+            );
+            if !marks.is_empty() {
+                shadows.push(TextMark::Shape {
+                    marks,
+                    grown,
+                    cut: Vec::new(),
+                });
+            }
+        }
+        if grown != [0.0; 2] {
+            outlines.push(TextMark::Shape {
+                marks: all(
+                    pieces,
+                    false,
+                    |rows| rows.outline.as_ref(),
+                    &|run| outline_of(&run.look, run.first),
+                    &|drawn| outline_of(&drawn.look, drawn.first),
+                ),
+                grown,
+                cut: if line.cuts.is_empty() {
+                    Vec::new()
+                } else {
+                    all(
+                        pieces,
+                        false,
+                        |rows| rows.cut.as_ref(),
+                        &|run| cut_of(&run.look, run.first),
+                        &|drawn| cut_of(&drawn.look, drawn.first),
+                    )
+                },
+            });
+        }
     }
     [shadows, outlines]
 }

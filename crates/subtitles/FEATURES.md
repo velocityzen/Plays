@@ -102,8 +102,8 @@ Drawn:
   row, a pixel out at least, scaled twice as VSFilter scales it;
   BorderStyle 4: one box behind the line and its outlines, as far out as
   its shadow
-- outlines and shadows across and down on their own, in the canvas, the
-  LayoutRes or the video's pixels
+- each run's own outline and shadow, across and down on their own, in the
+  canvas, the LayoutRes or the video's pixels
 - blurred as libass blurs them: each run's outline and shadow, its fill
   too without an outline or under BorderStyle 3, drawn apart, a Gaussian
   of `\blur` cut at three deviations, then `\be`'s passes of [1 2 1], in
@@ -161,8 +161,6 @@ To do:
 - MM-664 outlines and shadows as one shape, and blurs, on screen on
   Windows
 - MM-603 `@` fonts, Language
-- MM-1831 outline widths and shadow distances of each run, not the line's
-  first
 
 ## SubRip (SRT)
 

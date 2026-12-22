@@ -19,7 +19,7 @@ use super::{
     swept,
 };
 use crate::ass::Edge;
-use crate::cue::{Blank, BorderStyle, Fonts, Span, Styled, Text};
+use crate::cue::{Blank, BorderStyle, Fonts, Look, Span, Styled, Text};
 use crate::render::layout::TextPlace;
 use crate::ycbcr::YCbCr;
 
@@ -237,9 +237,7 @@ pub(super) fn shape<'a>(
     let (drawings, widths) = drawings_of(styled, &stretches, scale);
     let wrap_width = wrap_width(styled, place, across);
     let ycbcr = ycbcr_of(styled, place);
-    let borders @ (x, y) = border_scale(styled, place);
-    let outline = [styled.outline[0] * x, styled.outline[1] * y];
-    let shadow = [styled.shadow[0] * x, styled.shadow[1] * y];
+    let borders = border_scale(styled, place);
     let sized = (&faces[..], &sizings[..], line_height);
     let ([fills, outlines, shadows, sung, cuts], starts, glyph_widths) = colored_rows(
         text,
@@ -247,7 +245,6 @@ pub(super) fn shape<'a>(
         sized,
         (font_size, across * size, ycbcr),
         (&widths, wrap_width),
-        (outline, shadow),
         text_system,
     );
     let inks = if sweeping(text) {
@@ -283,8 +280,6 @@ pub(super) fn shape<'a>(
         wrap_width,
         height,
         around,
-        outline,
-        shadow,
         borders,
         blurs: blur_scale(styled, place),
         extent,
@@ -316,7 +311,6 @@ fn colored_rows(
     (faces, sizings, line_height): (&[Face], &[Sizing], f32),
     (font_size, per_unit, ycbcr): (f32, f32, Option<(YCbCr, YCbCr)>),
     (widths, wrap_width): (&[(usize, f32)], f32),
-    (outline, shadow): ([f32; 2], [f32; 2]),
     text_system: &WindowTextSystem,
 ) -> (Colored, Vec<usize>, Vec<Vec<f32>>) {
     let advances = advances(text, (faces, sizings), (line_height, font_size));
@@ -366,9 +360,15 @@ fn colored_rows(
             Vec::new()
         }
     };
-    let outlined = outline.iter().any(|&width| width > 0.0) && border_style != BorderStyle::Box;
+    // For any of it that has one.
+    let any = |has: fn(&Look) -> bool| {
+        let mut looks = text.spans.iter().map(|span| span.look.unwrap_or(PLAIN));
+        looks.any(|look| has(&look))
+    };
+    let outlined = any(|look| look.outline_width != [0.0; 2]) && border_style != BorderStyle::Box;
     let outlines = shaped_if(outlined, outline_of, text_system);
-    let shadowed = shadow != [0.0; 2] && border_style == BorderStyle::Outline;
+    let shadowed =
+        any(|look| look.shadow_offset != [0.0; 2]) && border_style == BorderStyle::Outline;
     let shadows = shaped_if(shadowed, |look, _| look.shadow, text_system);
     let sung = shaped_if(sweeping(text), |look, _| look.fill, text_system);
     let cutting = outlined && place.as_shapes && cuts_out(text);
