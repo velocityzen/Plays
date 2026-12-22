@@ -196,6 +196,52 @@ fn an_airplay_1_speaker_that_doesnt_say_its_features_plays_sound() {
 }
 
 #[test]
+fn an_apple_tv_is_told_what_plays_as_media_remote_and_a_speaker_by_what_it_lists() {
+    let (airplay, raop) = apple_tv();
+    let tv = Device::from_records(Some(&airplay), Some(&raop)).unwrap();
+    assert!(tv.shows().media_remote);
+    let (airplay, raop) = speaker();
+    let speaker = Device::from_records(Some(&airplay), Some(&raop)).unwrap();
+    assert_eq!(
+        speaker.shows(),
+        Shows {
+            listing: true,
+            artwork: true,
+            progress: true,
+            media_remote: false,
+        }
+    );
+    // An AirPlay 1 receiver with the bit isn't told by MediaRemote, which
+    // is AirPlay 2's.
+    let raop = record(
+        "0A0B0C0D0E0F@Study",
+        5000,
+        "cn=0,1 et=0,1 ft=0x0,0x40000 md=2 sf=0x0 am=AirPort10,115 tp=UDP",
+    );
+    let old = Device::from_records(None, Some(&raop)).unwrap();
+    assert_eq!(
+        old.shows(),
+        Shows {
+            progress: true,
+            ..Shows::default()
+        }
+    );
+}
+
+#[test]
+fn a_speaker_that_lists_nothing_it_shows_is_told_nothing() {
+    for txt in [
+        "txtvers=1 ch=2 cn=0,1 et=1 sr=44100 ss=16 tp=UDP am=AirPort4,107",
+        "cn=0,1 et=0 md= tp=UDP",
+        "cn=0,1 et=0 md=x,7 tp=UDP",
+    ] {
+        let raop = record("0A0B0C0D0E10@Hall", 5000, txt);
+        let old = Device::from_records(None, Some(&raop)).unwrap();
+        assert_eq!(old.shows(), Shows::default(), "{txt}");
+    }
+}
+
+#[test]
 fn a_receiver_is_at_any_of_its_addresses() {
     let (airplay, raop) = apple_tv();
     let tv = Device::from_records(Some(&airplay), Some(&raop)).unwrap();

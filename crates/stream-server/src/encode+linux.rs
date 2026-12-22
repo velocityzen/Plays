@@ -2,7 +2,8 @@
 //! them in the GPU's memory: a pool of them, each uploaded from the scaled
 //! frame before it is encoded, with its HDR10 values. NVENC writes HDR10's
 //! values only where it has some as it opens, before any frame's are
-//! known, so it opens with unknown ones, which each frame's replace.
+//! known, so an encoding in PQ opens with unknown ones, which each frame's
+//! replace. VA-API writes a frame's own only, with each keyframe.
 
 use std::ptr;
 
@@ -34,11 +35,7 @@ impl Upload {
         format: Pixel,
         context: &mut ffmpeg::encoder::video::Video,
     ) -> Result<Self, Error> {
-        if settings.encoder.ends_with("_nvenc")
-            && settings.reshapes
-            && settings.colors.is_some()
-            && !unknown_hdr10(context)
-        {
+        if opens_with_hdr10(settings) && !unknown_hdr10(context) {
             return Err(Error::Encode("no memory for HDR10's values".into()));
         }
         if !settings.encoder.ends_with("_vaapi") {
@@ -72,6 +69,12 @@ impl Upload {
     pub fn flush(&mut self, _: &mut ffmpeg::encoder::Video) -> Result<(), Error> {
         Ok(())
     }
+}
+
+/// Whether the encoder opens with HDR10's values, all unknown, so that it
+/// writes its frames': NVENC, encoding in PQ.
+fn opens_with_hdr10(settings: &VideoSettings) -> bool {
+    settings.encoder.ends_with("_nvenc") && settings.colors.is_some_and(|colors| colors.is_pq())
 }
 
 /// Give an encoder not yet open HDR10's values, all unknown: a mastering

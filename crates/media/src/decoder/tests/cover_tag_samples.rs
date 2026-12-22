@@ -27,10 +27,12 @@ fn an_m4as_cover_that_ffmpeg_passes_over_is_read_and_decoded() {
         (size.width.0, size.height.0)
     };
     let cover = open(&path, None).unwrap().unwrap();
-    assert_eq!(size(cover), (500, 500));
+    assert_eq!(size(cover.image), (500, 500));
+    // Kept as the tag holds it, for a speaker.
+    assert_eq!(&cover.coded[..], &picture[..]);
     // Scaled down as video is.
     let cover = open(&path, Some(100)).unwrap().unwrap();
-    assert_eq!(size(cover), (100, 100));
+    assert_eq!(size(cover.image), (100, 100));
 }
 
 /// An M4A whose JPEG cover, 500 by 500, is tagged as of type 0.

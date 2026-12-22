@@ -168,6 +168,11 @@ pub enum Error {
     Unplayable,
     /// It didn't start playing the media in time, saying nothing of why.
     NotStarted,
+    /// It couldn't play a file as it is (`Load::file`), or didn't start it
+    /// in time, and goes on: it's to be given the media as
+    /// `Session::profile` now says, from `from` seconds, played as
+    /// `playing` says.
+    FileRefused { from: f64, playing: bool },
     /// It needs to be paired with the PIN it shows first (`Target::pair`).
     NeedsPin,
     /// It asks for its password first (`Target::pair`).
@@ -191,6 +196,7 @@ impl fmt::Display for Error {
             Self::Stopped => f.write_str("it was stopped there"),
             Self::Unplayable => f.write_str("it can't play this"),
             Self::NotStarted => f.write_str("it didn't start playing"),
+            Self::FileRefused { .. } => f.write_str("it can't play the file as it is"),
             Self::NeedsPin => f.write_str("it needs to be paired with the PIN it shows"),
             Self::NeedsPassword => f.write_str("it asks for its password"),
             Self::Changed => {
@@ -216,6 +222,9 @@ pub struct Load {
     pub live: bool,
     /// For HLS this computer makes, what its segments are.
     pub segments: Option<Segments>,
+    /// A file as it is: served unchanged, or fetched by its own URL, but
+    /// not HLS.
+    pub file: bool,
     /// Where to start, in seconds.
     pub start: f64,
     pub autoplay: bool,

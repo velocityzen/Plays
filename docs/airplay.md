@@ -148,15 +148,22 @@ reference gives the frames in an Opus packet.
 
 ### Volume, metadata and remote control
 
+A speaker shows what plays in the block that keys go to in the window in
+front, if that block plays through the speaker. A speaker with bit 50 gets
+it as MediaRemote does, in property lists. Another speaker gets by
+`SET_PARAMETER` only the kinds that it lists in `md`. Plays does not send
+again a kind that the speaker refuses. A cover that is not a JPEG or a PNG,
+or is larger than 512 KB, goes as a JPEG of 600 pixels a side.
+
 | Feature                          | How                                                                        | 1   | 2 legacy | 2 modern | Plays |
 | -------------------------------- | -------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
 | Volume                           | `SET_PARAMETER` `volume:`, dB from -30 to 0, -144 for silent               | ✓   | ✓        | ✓        | ✅     |
 | Asking for the volume            | `GET_PARAMETER` `volume`                                                   | ✓   | ✓        | ✓        | ✅     |
 | Volume by the sender             | `sv`, `sm`: the sender scales the samples                                  | ✓   |          |          | ⬜     |
-| Track, artist, album             | `SET_PARAMETER`, DMAP. `md` 0, bit 17                                      | ✓   | ✓        | ✓        | ⬜     |
-| Artwork                          | `SET_PARAMETER`, an image. `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ⬜     |
-| Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time. `md` 2, bit 16 | ✓   | ✓        | ✓        | ⬜     |
-| Now playing                      | A property list. Bit 50                                                    |     |          | ✓        | ⬜     |
+| Track, artist, album             | `SET_PARAMETER`, DMAP. `md` 0, bit 17                                      | ✓   | ✓        | ✓        | ✅     |
+| Artwork                          | `SET_PARAMETER`, an image. `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ✅     |
+| Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time. `md` 2, bit 16 | ✓   | ✓        | ✓        | ✅     |
+| Now playing                      | `POST /command`: `updateMRNowPlayingInfo`, `updateMRPlaybackState`. Bit 50 |     |          | ✓        | ✅     |
 | Driven from the speaker          | DACP: `DACP-ID`, `Active-Remote`, `_dacp._tcp`, `/ctrl-int/1/…`            | ✓   | ✓        | ✓        | ⬜     |
 | Driven and asked by Media Remote | MRP on a remote-control stream (type 130). Relay, flag 11                  |     |          | ✓        | ⬜     |
 
@@ -165,6 +172,14 @@ reference gives the frames in an Opus packet.
 A URL that the receiver plays itself. If the URL of a stream has a user
 name or a password, the stream server of Plays fetches the stream and
 serves it. The receiver never gets the password.
+
+A TV with bit 0 gets an MP4 or MOV file as it is, if it plays its codecs.
+It gets HLS while subtitles show, because subtitles go only in the HLS
+playlist. It also gets HLS for video tagged `hev1` or `dvhe`, because
+Apple's players show no picture for it. A TV that says it cannot play the
+file, or does not start it in 30 seconds, gets HLS from where it was. Plays
+keeps that TV in `airplay-hls-only.json`, beside `airplay.json`, and sends
+it HLS from then on.
 
 | Feature                           | How                                                                                                                                                                           | 1   | 2 legacy | 2 modern | Plays |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
@@ -177,7 +192,7 @@ serves it. The receiver never gets the password.
 | What it loaded                    | `loadedTimeRanges`, `seekableTimeRanges`                                                                                                                                      | ✓   | ✓        |          | ⬜     |
 | Its logs                          | `/getProperty` `playbackAccessLog`, `playbackErrorLog`                                                                                                                        | ✓   | ✓        |          | ⬜     |
 | Told what it is doing             | Reverse HTTP, `/reverse`: `POST /event` loading, playing, paused, stopped                                                                                                     | ✓   |          |          | ⬜     |
-| A file, unchanged                 | MP4, downloaded as it plays. Bit 0                                                                                                                                            | ✓   | ✓        | ✓        | ⬜     |
+| A file, unchanged                 | MP4 or MOV, downloaded as it plays. Bit 0                                                                                                                                     | ✓   | ✓        | ✓        | ✅     |
 | HLS                               | Bit 4                                                                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
 | Lighter versions                  | The master playlist lists lighter versions, but not for a live stream. The receiver picks one that it can play. Plays makes a version only when the receiver asks for it      | ✓   | ✓        | ✓        | ✅     |
 | Subtitles                         | WebVTT in the HLS playlist                                                                                                                                                    | ✓   | ✓        | ✓        | ✅     |

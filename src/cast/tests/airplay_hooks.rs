@@ -46,11 +46,19 @@ impl AirPlayTarget {
         Self {
             browser: None,
             pairings,
+            hls_only: Arc::default(),
             hooks: Hooked {
                 clock: Clock::system(),
                 fakes,
             },
         }
+    }
+
+    /// It gives HLS alone to the TVs `hls_only` has, and keeps there those
+    /// that can't play a file as it is.
+    pub fn hls_only(mut self, hls_only: Arc<HlsOnly>) -> Self {
+        self.hls_only = hls_only;
+        self
     }
 
     /// Its sessions keep time by `clock`, which the test steps.

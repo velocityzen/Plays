@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use network::clock::Clock;
 use network::events::Receiver;
@@ -24,8 +24,9 @@ use crate::codec::{Encoder, Encoders, Format, Sound};
 use crate::connection::Request;
 use crate::credentials::Credentials;
 use crate::crypto;
-use crate::device::{Device, Features};
+use crate::device::{Device, Features, Shows};
 use crate::error::{Error, Result};
+use crate::now_playing::{self, NowPlaying};
 use crate::ptp::{self, Following, Ptp};
 use crate::rsa::PublicKey;
 use crate::rtp::{self, CHANNELS};
@@ -108,6 +109,14 @@ pub struct AudioStream {
     sent: u64,
     /// The speaker's own delay, when it says.
     output_latency: u32,
+    /// What it shows of what plays, and how it's told; less what it
+    /// turned down.
+    shows: Shows,
+    /// What it was told plays, as MediaRemote's item, if it was, and in
+    /// which playback state.
+    shown: Option<NowPlaying>,
+    item: Option<String>,
+    state: Option<u64>,
 }
 
 /// How the packets go.
@@ -397,7 +406,10 @@ impl AudioStream {
             };
             let timing = timing.as_ref().filter(|_| sound.buffered);
             match Self::open(control, encryption.clone(), sender, sound, encoder, timing) {
-                Ok(stream) => return Ok((stream, events)),
+                Ok(mut stream) => {
+                    stream.shows = device.shows();
+                    return Ok((stream, events));
+                }
                 Err(Attempt::Refused(err)) => {
                     log::info!("airplay: {} turned down {sound}: {err}", device.name);
                     refused = Some(err);
@@ -452,6 +464,10 @@ impl AudioStream {
             started: None,
             sent: 0,
             output_latency,
+            shows: Shows::default(),
+            shown: None,
+            item: None,
+            state: None,
         };
         stream.record().map_err(turned_down)?;
         Ok(stream)
@@ -680,9 +696,165 @@ impl AudioStream {
             .ok_or_else(|| Error::protocol(format!("a volume of {text:?}")))
     }
 
+    /// Tell the speaker what plays through it, `now`, or that nothing
+    /// does: what changed since it was told, as it shows it
+    /// (`Device::shows`). What it turns down it isn't told again: turning
+    /// MediaRemote down, it's told by SET_PARAMETER what it lists. Told
+    /// that nothing plays, a speaker told by SET_PARAMETER keeps what it
+    /// shows, as it has no way to be told otherwise.
+    pub fn show(&mut self, now: Option<&NowPlaying>) -> Result<()> {
+        if self.shows.media_remote {
+            match self.show_by_media_remote(now) {
+                Err(Error::Status { request, status }) => {
+                    log::info!(
+                        "airplay: MediaRemote's now playing turned down ({request}: {status}), \
+                         so told by SET_PARAMETER"
+                    );
+                    self.shows.media_remote = false;
+                    self.shown = None;
+                }
+                shown => {
+                    self.shown = now.cloned();
+                    return shown;
+                }
+            }
+        }
+        let shown = self.show_by_parameters(now);
+        self.shown = now.cloned();
+        shown
+    }
+
+    /// As MediaRemote tells it: a new item, all of it, as the title,
+    /// artist, album or cover changes; else where it is, as that changes;
+    /// and whether it plays, as that changes.
+    fn show_by_media_remote(&mut self, now: Option<&NowPlaying>) -> Result<()> {
+        let at = self.control.clock().now();
+        let Some(now) = now else {
+            if self.item.take().is_some() {
+                let info = now_playing::now_playing_info(Dictionary::new(), true);
+                self.post_command(info)?;
+            }
+            return self.tell_state(now_playing::STOPPED);
+        };
+        let before = self.shown.as_ref();
+        let item = match &self.item {
+            Some(item) if !now.listing_differs(before) && !now.artwork_differs(before) => {
+                now.progress_differs(before).then(|| item.clone())
+            }
+            _ => {
+                let item = pairing::hex::uuid();
+                self.item = Some(item.clone());
+                let info = now_playing::info(now, &item, true, at, SystemTime::now());
+                self.post_command(now_playing::now_playing_info(info, true))?;
+                None
+            }
+        };
+        if let Some(item) = item {
+            let info = now_playing::info(now, &item, false, at, SystemTime::now());
+            self.post_command(now_playing::now_playing_info(info, false))?;
+        }
+        let state = match now.playing {
+            true => now_playing::PLAYING,
+            false => now_playing::PAUSED,
+        };
+        self.tell_state(state)
+    }
+
+    /// Tell MediaRemote's playback state, unless it's been told it.
+    fn tell_state(&mut self, state: u64) -> Result<()> {
+        if self.state != Some(state) {
+            self.post_command(now_playing::playback_state(state))?;
+            self.state = Some(state);
+        }
+        Ok(())
+    }
+
+    fn post_command(&self, message: Value) -> Result<()> {
+        self.control
+            .exchange(Request::rtsp("POST", "/command").plist(message))?;
+        Ok(())
+    }
+
+    /// By SET_PARAMETER, each kind the speaker lists, as it changes: the
+    /// title, artist and album, the cover, and the progress, which goes
+    /// with each new title too. Each holds from the RTP time heard now.
+    fn show_by_parameters(&mut self, now: Option<&NowPlaying>) -> Result<()> {
+        let Some(now) = now else {
+            return Ok(());
+        };
+        let before = self.shown.as_ref();
+        let (rtptime, at) = self.heard_now();
+        let new_title = now.listing_differs(before);
+        if self.shows.listing && new_title {
+            let listing = now_playing::listing(now);
+            let sent = self.set_parameter("application/x-dmap-tagged", listing, rtptime);
+            self.shows.listing = taken(sent)?;
+        }
+        if self.shows.artwork
+            && now.artwork_differs(before)
+            && let Some(artwork) = &now.artwork
+        {
+            let sent = self.set_parameter(artwork.kind, artwork.bytes.to_vec(), rtptime);
+            self.shows.artwork = taken(sent)?;
+        }
+        if self.shows.progress
+            && (new_title || now.progress_differs(before))
+            && let Some(progress) = &now.progress
+        {
+            let rate = self.format().rate();
+            let text = now_playing::progress_text(progress.in_rtp(rtptime, at, rate));
+            let sent = self.set_parameter("text/parameters", text.into_bytes(), rtptime);
+            self.shows.progress = taken(sent)?;
+        }
+        Ok(())
+    }
+
+    fn set_parameter(&self, kind: &str, body: Vec<u8>, rtptime: u32) -> Result<()> {
+        let uri = self.control.uri();
+        self.control.exchange(
+            Request::rtsp("SET_PARAMETER", uri)
+                .header("RTP-Info", format!("rtptime={rtptime}"))
+                .body(kind, body),
+        )?;
+        Ok(())
+    }
+
+    /// The RTP time of the frame heard now, and when it's heard: the first
+    /// frame since it started, as it's heard, till then; the last sent, if
+    /// all that's sent is heard.
+    fn heard_now(&self) -> (u32, Instant) {
+        let now = self.control.clock().now();
+        let Some((started, _)) = self.started else {
+            return (self.timestamp, now + self.latency());
+        };
+        let rate = self.format().rate();
+        let first = self.timestamp.wrapping_sub(self.sent as u32);
+        let heard_from = started + self.latency();
+        let heard = now.checked_duration_since(heard_from).map_or(0, |since| {
+            ((since.as_secs_f64() * f64::from(rate)) as u64).min(self.sent)
+        });
+        (
+            first.wrapping_add(heard as u32),
+            heard_from + frames(heard, rate),
+        )
+    }
+
     /// End the stream.
     pub fn stop(self) {
         self.control.stop();
+    }
+}
+
+/// Whether what was `sent` was taken: what the speaker turned down it
+/// isn't told again, but anything else that went wrong is an error.
+fn taken(sent: Result<()>) -> Result<bool> {
+    match sent {
+        Ok(()) => Ok(true),
+        Err(Error::Status { request, status }) => {
+            log::info!("airplay: {request} turned down ({status}), so not sent again");
+            Ok(false)
+        }
+        Err(err) => Err(err),
     }
 }
 

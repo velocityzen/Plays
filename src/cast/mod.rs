@@ -13,6 +13,7 @@ pub mod computer;
 pub mod dlna;
 #[cfg(test)]
 pub mod fake;
+pub mod hls_only;
 mod link;
 pub mod pairing;
 pub mod pairing_view;
@@ -32,6 +33,7 @@ use peers::Capabilities;
 use stream_server::{Opener, Server};
 
 pub use certificates::Certificates;
+pub use hls_only::HlsOnly;
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
 pub use plays_pairings::{AppPlaysPairings, PlaysPairings};
@@ -103,6 +105,8 @@ pub struct Known {
     pub pairings: Arc<Pairings>,
     pub certificates: Arc<Certificates>,
     pub plays: Arc<PlaysPairings>,
+    /// The AirPlay TVs given HLS alone.
+    pub hls_only: Arc<HlsOnly>,
 }
 
 /// The protocols Plays casts with, connecting as what's `known` says.
@@ -111,6 +115,7 @@ pub fn protocols(known: Known) -> Vec<Looker> {
         pairings,
         certificates,
         plays,
+        hls_only,
     } = known;
     vec![
         Looker::new(Protocol::Chromecast, move || {
@@ -124,8 +129,9 @@ pub fn protocols(known: Known) -> Vec<Looker> {
             Ok(Arc::new(target))
         }),
         Looker::new(Protocol::AirPlay, move || {
-            let target = airplay::AirPlayTarget::start(Arc::clone(&pairings))
-                .map_err(|err| format!("can't look for AirPlay receivers: {err}"))?;
+            let target =
+                airplay::AirPlayTarget::start(Arc::clone(&pairings), Arc::clone(&hls_only))
+                    .map_err(|err| format!("can't look for AirPlay receivers: {err}"))?;
             Ok(Arc::new(target))
         }),
         Looker::new(Protocol::Plays, move || {

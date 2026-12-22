@@ -237,6 +237,10 @@ pub struct VideoInfo {
     /// Its frames are interlaced, as its stream says: each two fields,
     /// taken a field's time apart.
     pub interlaced: bool,
+    /// Its parameter sets may come in its pictures, not only in its file's
+    /// header, as its tag in an MP4 or MOV says: `avc3` or `avc4` for
+    /// H.264, `hev1` for HEVC, `dvhe` or `dvav` for Dolby Vision.
+    pub in_band: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -444,7 +448,17 @@ fn video_info(stream: &ffmpeg::format::stream::Stream) -> VideoInfo {
         container_aspect: container_shape
             .is_some_and(|shape| (shape - coded_shape.unwrap_or(1.0)).abs() > 1e-9),
         interlaced: is_interlaced(fields),
+        in_band: in_band(ffmpeg_safe::codec_tag(&parameters)),
     }
+}
+
+/// Whether a stream tagged `tag` may carry its parameter sets in its
+/// pictures: `avc3`, `avc4`, `hev1`, `dvhe` or `dvav`, whose sample entry
+/// need not hold them, as `avc1`, `hvc1` and `dvh1`'s does.
+pub(crate) fn in_band(tag: u32) -> bool {
+    [b"avc3", b"avc4", b"hev1", b"dvhe", b"dvav"]
+        .iter()
+        .any(|named| u32::from_le_bytes(**named) == tag)
 }
 
 /// Whether frames of a stream with this field order are interlaced: only

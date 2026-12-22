@@ -107,6 +107,52 @@ impl Doorbell {
     }
 }
 
+/// A cover found: as it shows, and as its file holds it.
+pub(super) struct Found {
+    pub image: Arc<RenderImage>,
+    pub coded: Arc<[u8]>,
+}
+
+/// The most of a cover a speaker is sent as its file holds it, in bytes:
+/// sending one holds the sound up, and Apple's senders send a JPEG of 600
+/// pixels a side, of about 200 kB.
+const SPEAKER_MOST: usize = 512 * 1024;
+
+/// The longest side of a cover made smaller for a speaker, in pixels.
+const SPEAKER_SIDE: u32 = 600;
+
+/// A cover for a speaker: `coded`, as its file holds it, if that's a JPEG
+/// or a PNG of at most `SPEAKER_MOST` bytes; else `image`, as it shows, as
+/// a JPEG of at most `SPEAKER_SIDE` pixels a side.
+fn for_speakers(image: &RenderImage, coded: Arc<[u8]>) -> Option<Arc<[u8]>> {
+    let shown = coded.starts_with(&[0xff, 0xd8, 0xff]) || coded.starts_with(b"\x89PNG\r\n\x1a\n");
+    if shown && coded.len() <= SPEAKER_MOST {
+        return Some(coded);
+    }
+    let size = image.size(0);
+    let width = u32::try_from(size.width.0).ok()?;
+    let height = u32::try_from(size.height.0).ok()?;
+    // gpui's images are BGRA.
+    let rgb = (image.as_bytes(0)?.as_chunks::<4>().0.iter())
+        .flat_map(|[blue, green, red, _]| [*red, *green, *blue])
+        .collect();
+    let rgb = image::RgbImage::from_raw(width, height, rgb)?;
+    let scale = (f64::from(SPEAKER_SIDE) / f64::from(width.max(height))).min(1.0);
+    let side = |pixels: u32| ((f64::from(pixels) * scale).round() as u32).max(1);
+    let small = image::imageops::thumbnail(&rgb, side(width), side(height));
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode(
+            &small,
+            small.width(),
+            small.height(),
+            image::ExtendedColorType::Rgb8,
+        )
+        .inspect_err(|err| log::warn!("cover art for a speaker: {err}"))
+        .ok()?;
+    Some(jpeg.into())
+}
+
 /// Everything the UI thread and the decoder threads share for one player.
 pub struct Shared {
     clock: Arc<Clock>,
@@ -121,6 +167,8 @@ pub struct Shared {
     audio: Option<Arc<AudioSource>>,
     /// Embedded cover art (for example in an MP3 or M4A).
     cover: Mutex<Option<Arc<RenderImage>>>,
+    /// That cover, for a speaker to show (`speaker_cover`).
+    speaker_cover: Mutex<Option<Arc<[u8]>>>,
     /// It has looked for its cover art, found or not.
     cover_known: AtomicBool,
     /// Subtitle cues decoded ahead of the playhead.
@@ -269,6 +317,7 @@ impl Shared {
             video: Mutex::new(VideoQueue::default()),
             audio,
             cover: Mutex::new(None),
+            speaker_cover: Mutex::new(None),
             cover_known: AtomicBool::new(false),
             subtitles: Mutex::new(CueQueue::default()),
             eof_serial: AtomicU64::new(0),
@@ -752,11 +801,24 @@ impl Shared {
         self.cover_known.load(Ordering::Acquire)
     }
 
+    /// Its cover art, for a speaker to show: a JPEG or a PNG
+    /// (`for_speakers`).
+    pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
+        self.speaker_cover.lock().clone()
+    }
+
     /// Done looking for its cover art: show `cover`, the one found, if
     /// any, unless some shows already.
-    pub(super) fn found_cover(&self, cover: Option<Arc<RenderImage>>) {
-        if let Some(cover) = cover {
-            self.cover.lock().get_or_insert(cover);
+    pub(super) fn found_cover(&self, cover: Option<Found>) {
+        if let Some(found) = cover
+            && self.cover.lock().is_none()
+        {
+            let speaker_cover = for_speakers(&found.image, found.coded);
+            let mut shown = self.cover.lock();
+            if shown.is_none() {
+                *shown = Some(found.image);
+                *self.speaker_cover.lock() = speaker_cover;
+            }
         }
         self.cover_known.store(true, Ordering::Release);
         changed();

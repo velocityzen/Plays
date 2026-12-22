@@ -63,6 +63,7 @@ pub(super) fn with_pictures(codec: VideoCodec) -> MediaInfo {
         own: Adjustments::default(),
         container_aspect: false,
         interlaced: false,
+        in_band: false,
     };
     let audio = crate::media::AudioInfo {
         codec: AudioCodec::Aac,
@@ -523,4 +524,99 @@ fn a_device_that_is_no_player_isnt_sent_what_it_cant_play() {
     ));
     assert!(!Profile::default().player);
     assert!(Profile::player().player);
+}
+
+/// A file of `codec` in MP4, its parameter sets in its pictures where
+/// `in_band`, with text subtitles beside its AAC stereo.
+fn in_mp4(codec: VideoCodec, in_band: bool) -> MediaInfo {
+    let mut media = with_pictures(codec);
+    media.container = Container::Mp4;
+    for stream in &mut media.streams {
+        match &mut stream.kind {
+            StreamKind::Video(video) => video.in_band = in_band,
+            StreamKind::Subtitle { text, .. } => *text = true,
+            _ => {}
+        }
+    }
+    media
+}
+
+/// A device that doesn't play video whose parameter sets come in its
+/// pictures, as Apple's players don't, gets a file of it repackaged, as
+/// HLS. Tagged as its header holds them, the file goes as it is, and to
+/// any other device whatever its tag.
+#[test]
+fn a_file_tagged_with_its_parameter_sets_in_its_pictures_goes_as_it_is_where_the_device_plays_it() {
+    let apple = Profile {
+        in_band: false,
+        ..Profile::default()
+    };
+    let file = |media: &MediaInfo, profile: &Profile| {
+        let request = CastRequest::new(Source::File("film.mp4".into()), profile.clone());
+        plan(media, &request).unwrap()
+    };
+    assert_eq!(
+        file(&in_mp4(VideoCodec::H264, false), &apple).delivery,
+        Delivery::File
+    );
+    let repackaged = file(&in_mp4(VideoCodec::H264, true), &apple);
+    assert_eq!(repackaged.delivery, Delivery::Hls(Segments::Ts));
+    assert!(
+        matches!(repackaged.video, Some(VideoPlan::Copy { .. })),
+        "repackaged, not re-encoded: {:?}",
+        repackaged.video
+    );
+    assert_eq!(
+        file(&in_mp4(VideoCodec::H264, true), &Profile::default()).delivery,
+        Delivery::File
+    );
+
+    // The same of a stream it would fetch itself.
+    let stream = CastRequest::new(
+        Source::Stream {
+            url: "https://example.com/film.mp4".into(),
+            live: false,
+        },
+        apple,
+    );
+    assert_eq!(
+        plan(&in_mp4(VideoCodec::H264, false), &stream)
+            .unwrap()
+            .delivery,
+        Delivery::Direct
+    );
+    assert_ne!(
+        plan(&in_mp4(VideoCodec::H264, true), &stream)
+            .unwrap()
+            .delivery,
+        Delivery::Direct
+    );
+}
+
+/// Text subtitles go beside a file to a device that shows them there. One
+/// that takes them from the HLS playlist alone gets HLS while it's to show
+/// them, and the file again once they're off.
+#[test]
+fn subtitles_go_beside_a_file_or_in_hls_to_a_device_that_takes_them_only_there() {
+    let media = in_mp4(VideoCodec::H264, false);
+    let request = |subtitles: Option<SubtitleSource>, profile: Profile| CastRequest {
+        subtitles,
+        ..CastRequest::new(Source::File("film.mp4".into()), profile)
+    };
+    let picked = Some(SubtitleSource::Track(2));
+    let beside = plan(&media, &request(picked.clone(), Profile::default())).unwrap();
+    assert_eq!(beside.delivery, Delivery::File);
+    assert_eq!(beside.subtitles, None);
+
+    let playlist_only = Profile {
+        subtitles_beside: false,
+        ..Profile::default()
+    };
+    let in_hls = plan(&media, &request(picked, playlist_only.clone())).unwrap();
+    assert_eq!(in_hls.delivery, Delivery::Hls(Segments::Ts));
+    assert_eq!(in_hls.subtitles, None, "in the playlist, not drawn");
+    assert!(matches!(in_hls.video, Some(VideoPlan::Copy { .. })));
+
+    let off = plan(&media, &request(None, playlist_only)).unwrap();
+    assert_eq!(off.delivery, Delivery::File);
 }

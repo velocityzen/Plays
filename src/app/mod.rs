@@ -10,6 +10,7 @@ mod history;
 mod icon;
 mod keymap;
 mod menus;
+mod now_playing;
 #[cfg(feature = "smoke")]
 pub mod smoke;
 pub mod updates;
@@ -36,7 +37,7 @@ pub(crate) use windows::{
 use crate::api::{self, Invocation, Target};
 use crate::audio::{self, AudioEngine};
 use crate::cast::{
-    self, AppPairings, AppPlaysPairings, Casting, Certificates, Known, Looker, Pairings,
+    self, AppPairings, AppPlaysPairings, Casting, Certificates, HlsOnly, Known, Looker, Pairings,
     PlaysPairings,
 };
 use crate::files::{self, Folder};
@@ -172,6 +173,7 @@ fn set_up(
         pairings,
         certificates: Arc::new(certificates),
         plays,
+        hls_only: Arc::new(HlsOnly::load(&folder)),
     };
     cx.set_global(Casting::new(protocols(known)));
     Casting::watch(cx);

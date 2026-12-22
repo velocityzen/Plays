@@ -2544,11 +2544,19 @@ fn sound_with_no_cover_of_its_own_shows_the_one_beside_it() {
         let path = sound_in(dir, None);
         picture_in(dir, name, "64x48");
         let mut player = Player::open(
-            Source::File(path),
+            Source::File(path.clone()),
             Some(Mixer::detached(48_000)),
             options(false, false),
         );
         assert_eq!(cover_size(&mut player), Some((64, 48)), "{name}");
+        // For a speaker: a JPEG or a PNG as the file holds it, a TIFF as
+        // a JPEG.
+        let file = std::fs::read(path.with_file_name(name)).unwrap();
+        let cover = player.speaker_cover().expect("a cover for a speaker");
+        match dir {
+            "cover-tiff" => assert!(cover.starts_with(&[0xff, 0xd8, 0xff])),
+            _ => assert_eq!(&cover[..], &file[..], "{name}"),
+        }
     }
 
     // Scaled down as video is.
@@ -2574,6 +2582,10 @@ fn sound_with_a_cover_of_its_own_shows_that_one() {
     );
     assert_eq!(cover_size(&mut player), Some((2400, 1600)));
     assert!(player.cover_known());
+    // For a speaker, as the file holds it: the PNG it was coded as, which
+    // a picture of one color keeps small.
+    let cover = player.speaker_cover().expect("its own cover");
+    assert!(cover.starts_with(b"\x89PNG\r\n\x1a\n"));
 }
 
 /// Once `player` has looked for its cover, found or not, the cover it
@@ -2612,6 +2624,7 @@ fn a_player_knows_its_cover_once_it_has_looked_found_or_not() {
             options(false, false),
         );
         assert_eq!(cover_once_known(&mut player), cover, "{}", path.display());
+        assert_eq!(player.speaker_cover().is_some(), cover.is_some());
     }
 }
 

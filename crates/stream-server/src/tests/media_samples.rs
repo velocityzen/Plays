@@ -50,3 +50,27 @@ fn a_playlists_subtitles_are_not_styled() {
     );
     assert!(!is_styled_file(&list, 10));
 }
+
+/// A video's parameter sets are taken as in its pictures as its tag says:
+/// `hev1` and `dvhe` may have them there, `avc1`, `hvc1` and `dvh1` hold
+/// them in the file's header.
+#[test]
+fn reads_whether_a_videos_parameter_sets_may_come_in_its_pictures() {
+    let (input, index) = opened("clip.mp4");
+    assert!(!video_info(&input.stream(index).unwrap()).in_band, "avc1");
+    for (name, in_band) in [
+        ("DV FEL Test DT DL P7 CMV4.0 4000nits v3.mp4", true),
+        ("DV8_TEST.mp4", true),
+        ("4K60p.mov", false),
+        ("DVprofile20.mp4", false),
+    ] {
+        let Some(path) = crate::tests::ignored(name) else {
+            continue;
+        };
+        let input = Opener::default()
+            .open(&Source::File(path), Arc::default())
+            .unwrap();
+        let stream = input.streams().best(Type::Video).unwrap();
+        assert_eq!(video_info(&stream).in_band, in_band, "{name}");
+    }
+}

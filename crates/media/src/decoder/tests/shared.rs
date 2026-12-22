@@ -622,14 +622,92 @@ fn its_threads_taking_the_time_a_test_slowed_them_by_are_counted_till_they_wake(
 fn a_cover_found_or_none_found_wakes_a_test_waiting_for_it() {
     let pixel = image::RgbaImage::new(1, 1);
     let cover = Arc::new(RenderImage::new(vec![image::Frame::new(pixel)]));
-    for found in [Some(cover), None] {
+    for found in [true, false] {
         let shared = Shared::new(None, 1.0);
         let seen = crate::testing::changes();
-        shared.found_cover(found.clone());
+        shared.found_cover(found.then(|| Found {
+            image: cover.clone(),
+            coded: Arc::from(&b"coded"[..]),
+        }));
         assert!(crate::testing::changes() > seen, "no change");
         assert!(shared.cover_known());
-        assert_eq!(shared.cover().is_some(), found.is_some());
+        assert_eq!(shared.cover().is_some(), found);
+        assert_eq!(shared.speaker_cover().is_some(), found);
     }
+}
+
+/// A picture `width` by `height`, all of one color, as gpui has it.
+fn picture(width: u32, height: u32) -> Arc<RenderImage> {
+    let pixels = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 200, 255]));
+    Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+}
+
+/// The size of the JPEG `bytes`, and its first pixel, as red, green and
+/// blue.
+fn jpeg(bytes: &[u8]) -> ((u32, u32), [u8; 3]) {
+    let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Jpeg)
+        .expect("a JPEG")
+        .to_rgb8();
+    (decoded.dimensions(), decoded.get_pixel(0, 0).0)
+}
+
+#[test]
+fn a_small_jpeg_or_png_cover_goes_to_a_speaker_as_the_file_holds_it() {
+    for coded in [&b"\xff\xd8\xff\xe0small"[..], b"\x89PNG\r\n\x1a\nsmall"] {
+        let shared = Shared::new(None, 1.0);
+        shared.found_cover(Some(Found {
+            image: picture(2, 2),
+            coded: Arc::from(coded),
+        }));
+        assert_eq!(shared.speaker_cover().as_deref(), Some(coded));
+    }
+}
+
+#[test]
+fn a_large_cover_or_another_kind_goes_to_a_speaker_as_a_jpeg_600_pixels_a_side() {
+    let mut large = vec![0; SPEAKER_MOST + 1];
+    large[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
+    for (coded, (width, height), made) in [
+        (large, (1200, 300), (600, 150)),
+        (b"BMbitmap".to_vec(), (300, 1200), (150, 600)),
+        (b"II*\0tiff".to_vec(), (40, 30), (40, 30)),
+    ] {
+        let shared = Shared::new(None, 1.0);
+        shared.found_cover(Some(Found {
+            image: picture(width, height),
+            coded: coded.into(),
+        }));
+        let cover = shared.speaker_cover().expect("made a JPEG");
+        let (size, pixel) = jpeg(&cover);
+        assert_eq!(size, made);
+        // gpui's BGRA, as red, green and blue, near enough as a JPEG keeps
+        // it.
+        let near = |a: u8, b: u8| a.abs_diff(b) <= 8;
+        assert!(
+            near(pixel[0], 200) && near(pixel[1], 20) && near(pixel[2], 10),
+            "{pixel:?}"
+        );
+    }
+}
+
+#[test]
+fn a_cover_found_after_one_shows_changes_neither_it_nor_its_bytes() {
+    let image = |width| {
+        let pixels = image::RgbaImage::new(width, 1);
+        Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+    };
+    let shared = Shared::new(None, 1.0);
+    let first = &b"\x89PNG\r\n\x1a\nfirst"[..];
+    shared.found_cover(Some(Found {
+        image: image(1),
+        coded: Arc::from(first),
+    }));
+    shared.found_cover(Some(Found {
+        image: image(2),
+        coded: Arc::from(&b"\x89PNG\r\n\x1a\nsecond"[..]),
+    }));
+    assert_eq!(shared.cover().unwrap().size(0).width.0, 1);
+    assert_eq!(shared.speaker_cover().as_deref(), Some(first));
 }
 
 /// A decode thread for `shared`, as far as its waits go: it waits till

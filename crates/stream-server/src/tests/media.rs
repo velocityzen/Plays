@@ -581,3 +581,18 @@ fn reads_not_told_to_stop_are_not_counted() {
     assert_eq!(told::times(&unset), 0);
     assert_eq!(told::times(&set), 1);
 }
+
+/// The tags whose sample entry need not hold the parameter sets say
+/// they may come in the pictures; those whose entry holds them, and a
+/// stream of no tag, as in Matroska, don't.
+#[test]
+fn only_tags_of_parameter_sets_in_the_pictures_say_so() {
+    let tag = |name: &[u8; 4]| u32::from_le_bytes(*name);
+    for name in [b"avc3", b"avc4", b"hev1", b"dvhe", b"dvav"] {
+        assert!(in_band(tag(name)), "{}", String::from_utf8_lossy(name));
+    }
+    for name in [b"avc1", b"hvc1", b"dvh1", b"dva1", b"av01", b"HEV1"] {
+        assert!(!in_band(tag(name)), "{}", String::from_utf8_lossy(name));
+    }
+    assert!(!in_band(0));
+}

@@ -475,8 +475,8 @@ fn names_a_user(url: &str) -> bool {
 }
 
 /// The plan for the device to play the file, or fetch the stream, itself,
-/// where it takes `video` and `audio` as they are, and they're the streams
-/// it would play of it.
+/// where it takes `video` and `audio` as they are, they're the streams it
+/// would play of it, and it shows the subtitles picked beside it.
 fn as_it_is(
     media: &MediaInfo,
     request: &CastRequest,
@@ -496,7 +496,10 @@ fn as_it_is(
     });
     // A device playing the file itself plays its default streams.
     let as_picked = video == media.first(Track::Video) && audio == media.first(Track::Audio);
-    if !(video_fits && audio_fits && as_picked) {
+    // Subtitles go beside the file, or in the playlist of HLS to a device
+    // that takes them there alone.
+    let subtitles_shown = request.subtitles.is_none() || profile.subtitles_beside;
+    if !(video_fits && audio_fits && as_picked && subtitles_shown) {
         return None;
     }
     let delivery = match &request.source {
@@ -823,15 +826,19 @@ enum Copied {
     BaseLayer,
 }
 
-/// Whether the device plays `video` as it is, `copied`: in its file or
-/// with its Dolby Vision, Dolby Vision of a profile it shows.
+/// Whether the device plays `video` as it is, `copied`: in its file, as
+/// it's tagged there, or with its Dolby Vision, Dolby Vision of a profile
+/// it shows.
 fn fits(video: &VideoInfo, profile: &Profile, copied: Copied) -> bool {
     let hdr = if copied == Copied::BaseLayer {
         !video.ipt && !video.enhanced && video.base_hdr.is_none_or(|hdr| profile.hdr.contains(&hdr))
     } else {
         video.hdr.is_none_or(|hdr| profile.hdr.contains(&hdr)) && shows_profile(video, profile)
     };
-    profile.video.contains(&video.codec)
+    // Repackaged, it's tagged as every player takes it.
+    let tagged = copied != Copied::InItsFile || profile.in_band || !video.in_band;
+    tagged
+        && profile.video.contains(&video.codec)
         && video.bit_depth <= profile.max_bit_depth
         && profile
             .max_size
