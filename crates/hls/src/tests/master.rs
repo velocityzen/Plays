@@ -262,6 +262,15 @@ fn a_playlist_that_is_not_a_master_one_says_why() {
     for (text, error) in cases {
         assert_eq!(Master::parse(text, &base()), Err(error), "{text:?}");
     }
+    let long = format!(
+        "#EXTM3U\n#EXT-X-DEFINE:NAME=\"v\",VALUE=\"{}\"\n{}",
+        "x".repeat(16 << 10),
+        "#EXT-X-STREAM-INF:BANDWIDTH=1\n{$v}\n".repeat(1025)
+    );
+    assert_eq!(
+        Master::parse(&long, &base()),
+        Err(Error::TooLong("v".into()))
+    );
     assert!(!is_master("#EXTM3U\n#EXTINF:6,\na.ts\n"));
 }
 

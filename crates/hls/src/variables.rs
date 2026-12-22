@@ -2,21 +2,33 @@
 //! 4.4.2.3), and their references, `{$name}`, replaced in the lines after.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use url::Url;
 
 use crate::{Attributes, Error};
 
-/// The variables a playlist defines, in the order it defines them.
+/// How many bytes variables may put into one line: far more than an
+/// address or a tag takes.
+const LINE_MOST: usize = 64 << 10;
+
+/// How many bytes variables may put into a playlist: as many as the
+/// longest playlist Plays reads has. Without an end, a playlist of a few
+/// thousand references to one long value would fill the memory.
+const PLAYLIST_MOST: usize = 16 << 20;
+
+/// The variables a playlist defines, by name.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Variables(Vec<(String, String)>);
+pub struct Variables(BTreeMap<String, String>);
+
+/// How many bytes variables put into a playlist's lines so far.
+#[derive(Debug, Default)]
+pub(crate) struct Replaced(usize);
 
 impl Variables {
     /// The value of the variable `name`.
     pub fn get(&self, name: &str) -> Option<&str> {
-        (self.0.iter())
-            .find(|(defined, _)| defined == name)
-            .map(|(_, value)| value.as_str())
+        self.0.get(name).map(String::as_str)
     }
 
     /// Define the variable that `list`, an `EXT-X-DEFINE` tag's attributes,
@@ -47,32 +59,45 @@ impl Variables {
         if !is_name(name) || self.get(name).is_some() {
             return Err(bad());
         }
-        self.0.push((name.to_owned(), value));
+        self.0.insert(name.to_owned(), value);
         Ok(())
     }
 
     /// `line` with each reference to a variable, `{$name}`, replaced by its
-    /// value: an error if one is not defined.
-    pub(crate) fn replace<'a>(&self, line: &'a str) -> Result<Cow<'a, str>, Error> {
+    /// value: an error if one is not defined, or if they put more into the
+    /// line, or with what's `so_far` into the playlist, than they may.
+    pub(crate) fn replace<'a>(
+        &self,
+        line: &'a str,
+        so_far: &mut Replaced,
+    ) -> Result<Cow<'a, str>, Error> {
         if !line.contains("{$") {
             return Ok(Cow::Borrowed(line));
         }
         let mut replaced = String::with_capacity(line.len());
         let mut rest = line;
+        let mut put = 0;
         while let Some(at) = rest.find("{$") {
             replaced.push_str(&rest[..at]);
             let after = &rest[at + 2..];
-            let name = after.find('}').map(|close| &after[..close]);
-            match name.filter(|name| is_name(name)) {
-                Some(name) => {
-                    replaced.push_str(
-                        self.get(name)
-                            .ok_or_else(|| Error::Undefined(name.to_owned()))?,
-                    );
-                    rest = &after[name.len() + 1..];
+            // Looked for only as far as a name goes: a line can have any
+            // number of references left open.
+            let end = after.bytes().position(|byte| !in_name(byte));
+            match end.map(|end| after.split_at(end)) {
+                Some((name, rest_after)) if is_name(name) && rest_after.starts_with('}') => {
+                    let value = self
+                        .get(name)
+                        .ok_or_else(|| Error::Undefined(name.to_owned()))?;
+                    put += value.len();
+                    so_far.0 += value.len();
+                    if put > LINE_MOST || so_far.0 > PLAYLIST_MOST {
+                        return Err(Error::TooLong(name.to_owned()));
+                    }
+                    replaced.push_str(value);
+                    rest = &rest_after[1..];
                 }
                 // Not a reference: kept as written.
-                None => {
+                _ => {
                     replaced.push_str("{$");
                     rest = after;
                 }
@@ -85,8 +110,11 @@ impl Variables {
 
 /// Whether `name` is a variable's name: letters, digits, `-` and `_`.
 fn is_name(name: &str) -> bool {
-    !name.is_empty()
-        && (name.bytes()).all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    !name.is_empty() && name.bytes().all(in_name)
+}
+
+fn in_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
 
 #[cfg(test)]

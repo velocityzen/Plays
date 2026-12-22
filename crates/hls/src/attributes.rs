@@ -5,7 +5,7 @@ use std::fmt;
 
 /// A tag's attributes, in order, each value as written: a quoted one with
 /// its quotes.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attributes(Vec<(String, String)>);
 
 impl Attributes {

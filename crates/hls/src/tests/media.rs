@@ -106,7 +106,7 @@ d.ts
 fn each_segment_has_the_key_it_is_encrypted_with_its_address_made_whole() {
     let list = parse(KEYS).unwrap();
     let keys: Vec<Option<String>> = (list.segments.iter())
-        .map(|segment| segment.key.as_ref().map(Key::tag))
+        .map(|segment| segment.key.as_deref().map(Key::tag))
         .collect();
     let first = "#EXT-X-KEY:METHOD=AES-128,URI=\"http://example.com/v2/keys/1\",IV=0x01";
     let other =
@@ -123,7 +123,7 @@ fn each_segment_has_the_key_it_is_encrypted_with_its_address_made_whole() {
     let methods: Vec<&str> = list
         .segments
         .iter()
-        .filter_map(|s| s.key.as_ref())
+        .filter_map(|s| s.key.as_deref())
         .map(Key::method)
         .collect();
     assert_eq!(methods, ["AES-128", "AES-128", "SAMPLE-AES"]);
@@ -243,6 +243,50 @@ fn its_variables_are_replaced_those_it_imports_from_its_master() {
         Err(Error::Undefined("host".into())),
         "with nothing to import"
     );
+}
+
+/// Were the values copied into each line, 32 KB would come to 67 MB.
+#[test]
+fn a_short_playlist_of_many_long_variables_is_refused() {
+    let define = format!(
+        "#EXT-X-DEFINE:NAME=\"v\",VALUE=\"{}\"\n",
+        "x".repeat(16 << 10)
+    );
+    let segment = |references: usize| format!("#EXTINF:1,\n{}\n", "{$v}".repeat(references));
+    let of = |segments: usize| parse(&format!("#EXTM3U\n{define}{}", segment(1).repeat(segments)));
+    assert_eq!(of(1024).unwrap().segments.len(), 1024);
+    assert_eq!(of(1025), Err(Error::TooLong("v".into())));
+    let line = parse(&format!("#EXTM3U\n{define}{}", segment(4096)));
+    assert_eq!(line, Err(Error::TooLong("v".into())));
+}
+
+/// A copy of a long tag for each segment would be more than there's memory
+/// for.
+#[test]
+fn segments_share_the_key_and_the_map_that_a_tag_names() {
+    let long = "x".repeat(1 << 20);
+    let text = format!(
+        "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"k\",KEYFORMAT=\"{long}\"\n\
+         #EXT-X-MAP:URI=\"i.mp4\",X-NOTE=\"{long}\"\n{}\
+         #EXT-X-KEY:METHOD=AES-128,URI=\"k2\"\n#EXT-X-MAP:URI=\"i2.mp4\"\n#EXTINF:1,\na.ts\n",
+        "#EXTINF:1,\na.ts\n".repeat(3)
+    );
+    let segments = parse(&text).unwrap().segments;
+    let [first, .., last, other] = &segments[..] else {
+        panic!("{} segments", segments.len());
+    };
+    let same = |a: &Segment, b: &Segment| {
+        let (keys, maps) = (
+            a.key.as_ref().zip(b.key.as_ref()),
+            a.map.as_ref().zip(b.map.as_ref()),
+        );
+        (
+            keys.is_some_and(|(a, b)| Arc::ptr_eq(a, b)),
+            maps.is_some_and(|(a, b)| Arc::ptr_eq(a, b)),
+        )
+    };
+    assert_eq!(same(first, last), (true, true));
+    assert_eq!(same(last, other), (false, false));
 }
 
 #[test]

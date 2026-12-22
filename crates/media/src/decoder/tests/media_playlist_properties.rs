@@ -66,8 +66,8 @@ fn read(segment: &Segment) -> Read<'_> {
         segment.sequence,
         segment.range,
         segment.duration,
-        segment.key.as_ref().map(hls::Key::tag),
-        segment.map.as_ref().map(hls::Map::tag),
+        segment.key.as_deref().map(hls::Key::tag),
+        segment.map.as_deref().map(hls::Map::tag),
     )
 }
 

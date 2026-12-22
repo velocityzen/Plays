@@ -1,7 +1,7 @@
 //! An HLS media playlist as Plays serves it to FFmpeg: cut to start at one
 //! of its segments, and to end.
 
-use hls::{Key, Map, MediaPlaylist};
+use hls::MediaPlaylist;
 
 /// `playlist` as FFmpeg reads it, from segment `first` on, as a list that
 /// ends: each segment keeps its sequence number, its key and its map. Of a
@@ -24,22 +24,23 @@ pub(super) fn cut(playlist: &MediaPlaylist, first: usize) -> String {
     if discontinuity > 0 {
         line(&format!("#EXT-X-DISCONTINUITY-SEQUENCE:{discontinuity}"));
     }
+    // Compared as they're listed, not as written: segments share them, and
+    // a tag can be long.
     let (mut key, mut map) = (None, None);
     for (at, segment) in playlist.segments.iter().enumerate().skip(first) {
-        let segment_key = segment.key.as_ref().map(Key::tag);
-        if segment_key != key {
-            // A clear first segment needs no key of none.
-            if segment_key.is_some() || at > first {
-                line(segment_key.as_deref().unwrap_or("#EXT-X-KEY:METHOD=NONE"));
+        if segment.key.as_ref() != key {
+            key = segment.key.as_ref();
+            match key {
+                Some(key) => line(&key.tag()),
+                // A clear first segment needs no key of none.
+                None => line("#EXT-X-KEY:METHOD=NONE"),
             }
-            key = segment_key;
         }
-        let segment_map = segment.map.as_ref().map(Map::tag);
-        if segment_map != map {
-            if let Some(tag) = &segment_map {
-                line(tag);
+        if segment.map.as_ref() != map {
+            map = segment.map.as_ref();
+            if let Some(map) = map {
+                line(&map.tag());
             }
-            map = segment_map;
         }
         for tag in &segment.tags {
             // Counted in the discontinuity sequence above.

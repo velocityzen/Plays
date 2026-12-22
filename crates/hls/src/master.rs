@@ -3,6 +3,7 @@
 
 use url::Url;
 
+use crate::variables::Replaced;
 use crate::{Attributes, Error, Start, Variables, join, lines};
 
 /// How a variant's `CODECS` names each sound codec, before the first dot.
@@ -174,12 +175,13 @@ impl Master {
         };
         // A variant's tag, till the line naming its playlist.
         let mut variant: Option<(String, Attributes)> = None;
+        let mut replaced = Replaced::default();
         for line in lines {
             if let Some(list) = line.strip_prefix("#EXT-X-DEFINE:") {
                 master.variables.define(list, url, None)?;
                 continue;
             }
-            let line = master.variables.replace(line)?;
+            let line = master.variables.replace(line, &mut replaced)?;
             if let Some(list) = line.strip_prefix("#EXT-X-STREAM-INF:") {
                 if let Some((tag, _)) = variant {
                     return Err(Error::BadTag(tag));

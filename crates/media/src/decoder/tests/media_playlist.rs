@@ -59,6 +59,15 @@ fn cut_at_its_first_segment_it_lists_them_all() {
     assert_eq!(parse(&cut(&list, 0)), list);
 }
 
+/// A tag can be long, and there can be many segments.
+#[test]
+fn cut_it_writes_a_key_and_a_map_once_for_the_segments_that_share_them() {
+    let text = cut(&parse(KEYS), 0);
+    assert_eq!(text.matches("keys/1").count(), 1, "{text}");
+    let text = cut(&parse(BYTE_RANGES), 0);
+    assert_eq!(text.matches("#EXT-X-MAP").count(), 1, "{text}");
+}
+
 /// Segments encrypted, then clear, then encrypted with another key.
 const KEYS: &str = "#EXTM3U
 #EXT-X-TARGETDURATION:10

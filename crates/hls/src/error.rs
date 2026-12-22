@@ -22,6 +22,9 @@ pub enum Error {
     /// A variable used, imported or taken from the address, that is not
     /// there.
     Undefined(String),
+    /// Variables whose values make a line or the playlist too long: the
+    /// one that does.
+    TooLong(String),
 }
 
 impl fmt::Display for Error {
@@ -35,6 +38,7 @@ impl fmt::Display for Error {
             Self::BadUri(uri) => write!(f, "an address that is not one: {uri}"),
             Self::BadDefine(list) => write!(f, "a variable defined wrongly: {list}"),
             Self::Undefined(name) => write!(f, "a variable that is not defined: {name}"),
+            Self::TooLong(name) => write!(f, "a variable that makes it too long: {name}"),
         }
     }
 }

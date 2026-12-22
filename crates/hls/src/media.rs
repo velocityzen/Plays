@@ -2,8 +2,11 @@
 //! rendition of a stream, each with its address, its bytes and how long it
 //! plays.
 
+use std::sync::Arc;
+
 use url::Url;
 
+use crate::variables::Replaced;
 use crate::{Attributes, Error, Master, Variables, join, lines};
 
 /// The tags that say what the whole playlist is, rather than what one
@@ -80,10 +83,12 @@ pub struct Segment {
     /// Its tags but its key, its map and its bytes, as written:
     /// `#EXTINF` among them.
     pub tags: Vec<String>,
-    /// The key it is encrypted with, if it is.
-    pub key: Option<Key>,
-    /// The segment it follows on from, its media initialization section.
-    pub map: Option<Map>,
+    /// The key it is encrypted with, if it is: one for all that a tag
+    /// names it for.
+    pub key: Option<Arc<Key>>,
+    /// The segment it follows on from, its media initialization section:
+    /// one for all that a tag names it for.
+    pub map: Option<Arc<Map>>,
     /// How many discontinuities come before it, its own with them.
     pub discontinuities: u64,
 }
@@ -109,7 +114,7 @@ impl Segment {
 }
 
 /// The key segments are encrypted with, as `EXT-X-KEY` says.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Key {
     /// Its tag's attributes, its address made whole.
     pub attributes: Attributes,
@@ -129,7 +134,7 @@ impl Key {
 
 /// The media initialization section segments follow on from, as
 /// `EXT-X-MAP` says.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Map {
     /// Its address, made whole.
     pub url: Url,
@@ -176,6 +181,7 @@ impl MediaPlaylist {
             start: None,
         };
         let mut variables = Variables::default();
+        let mut replaced = Replaced::default();
         let mut next = Next::default();
         let (mut key, mut map) = (None, None);
         let mut discontinuities = 0;
@@ -188,7 +194,7 @@ impl MediaPlaylist {
                 variables.define(list, url, imported)?;
                 continue;
             }
-            let line = variables.replace(line)?;
+            let line = variables.replace(line, &mut replaced)?;
             let bad = || Error::BadTag(line.to_string());
             if let Some(tag) = line.strip_prefix('#') {
                 if tag.starts_with("EXT-X-STREAM-INF:") {
@@ -288,7 +294,7 @@ fn range(value: &str) -> Option<(u64, Option<u64>)> {
 /// The key `attributes` names, its address, if it has one, made whole
 /// against `url`: none if it says segments are not encrypted. `None` if
 /// it names no method, or its address is not one.
-fn keyed(mut attributes: Attributes, url: &Url) -> Option<Option<Key>> {
+fn keyed(mut attributes: Attributes, url: &Url) -> Option<Option<Arc<Key>>> {
     if attributes.get("METHOD")? == "NONE" {
         return Some(None);
     }
@@ -296,11 +302,11 @@ fn keyed(mut attributes: Attributes, url: &Url) -> Option<Option<Key>> {
         let whole = url.join(uri).ok()?;
         attributes.set_quoted("URI", whole.as_str());
     }
-    Some(Some(Key { attributes }))
+    Some(Some(Arc::new(Key { attributes })))
 }
 
 /// The map `attributes` names, its address made whole against `url`.
-fn mapped(mut attributes: Attributes, url: &Url) -> Option<Map> {
+fn mapped(mut attributes: Attributes, url: &Url) -> Option<Arc<Map>> {
     let whole = url.join(attributes.get("URI")?).ok()?;
     let range = match attributes.get("BYTERANGE") {
         None => None,
@@ -310,11 +316,11 @@ fn mapped(mut attributes: Attributes, url: &Url) -> Option<Map> {
         },
     };
     attributes.set_quoted("URI", whole.as_str());
-    Some(Map {
+    Some(Arc::new(Map {
         url: whole,
         range,
         attributes,
-    })
+    }))
 }
 
 #[cfg(test)]
