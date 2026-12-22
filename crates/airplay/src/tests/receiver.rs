@@ -528,12 +528,69 @@ fn a_buffered_packet_is_decoded_in_the_format_its_ssrc_names() {
     };
     for format in [Format::ALAC, deep] {
         let ssrc = format.buffered_ssrc().unwrap();
-        let (named, (seq, timestamp, _, samples)) =
-            open_buffered(&packet(format, ssrc), &Encryption::None).expect("decoded");
-        assert_eq!((named, seq, timestamp), (format, 5, 352));
-        assert_eq!(format.decode(&format.encode(&sound)), Some(samples));
+        let at = Instant::now();
+        let (timestamp, opened) =
+            open_buffered(&packet(format, ssrc), &Encryption::None, at).expect("decoded");
+        assert_eq!(
+            (opened.format, opened.seq, timestamp, opened.at),
+            (format, 5, 352, at)
+        );
+        assert_eq!(format.decode(&format.encode(&sound)), Some(opened.samples));
     }
-    assert!(open_buffered(&packet(Format::ALAC, 7), &Encryption::None).is_none());
+    let now = Instant::now();
+    assert!(open_buffered(&packet(Format::ALAC, 7), &Encryption::None, now).is_none());
     let pcm_named_alac = packet(Format::PCM, Format::ALAC.buffered_ssrc().unwrap());
-    assert!(open_buffered(&pcm_named_alac, &Encryption::None).is_none());
+    assert!(open_buffered(&pcm_named_alac, &Encryption::None, now).is_none());
+}
+
+/// A packet that carries earlier frames is opened to its own and to them;
+/// one that says that it carries more than it does, or whose headers don't
+/// end, is dropped, as is one too short for its seal.
+#[test]
+fn a_packet_that_carries_earlier_frames_is_opened_to_each() {
+    let frame = |level: f32| Format::PCM.encode(&[level; 4]);
+    let [first, second, third] = [0.1, 0.2, 0.3].map(frame);
+    let earlier = [(1_352, &second[..]), (1_000, &first[..])];
+    let (clear, blocks) = crate::rtp::redundant(&third, 1_704, earlier, 1_000);
+    let header = crate::rtp::redundant_header(false, 9, 1_704, 7);
+    let key = [3; 32];
+    let nonce = [5; 8];
+    let sealed = [
+        &header[..],
+        &clear,
+        &crypto::seal(&key, nonce, &header[4..12], &blocks),
+        &nonce,
+    ]
+    .concat();
+    let plain = [&header[..], &clear, &blocks].concat();
+    let now = Instant::now();
+    let opened = |packet: &[u8], encryption| open(packet, &encryption, Format::PCM, now);
+    for (packet, encryption) in [
+        (&plain, Encryption::None),
+        (&sealed, Encryption::Sealed(key)),
+    ] {
+        let (timestamp, packet) = opened(packet, encryption).expect("opened");
+        assert_eq!((packet.seq, timestamp), (9, 1_704));
+        assert_eq!(packet.frame, third);
+        assert_eq!(Some(packet.samples), Format::PCM.decode(&third));
+        assert_eq!(
+            packet.earlier,
+            [(1_352, second.clone()), (1_000, first.clone())]
+        );
+    }
+    let blocks_from = header.len() + clear.len();
+    // Cut off in the header, the headers after it, or the earlier frames.
+    for length in 0..blocks_from + first.len() + second.len() {
+        assert!(
+            opened(&plain[..length], Encryption::None).is_none(),
+            "{length}"
+        );
+    }
+    for length in 0..sealed.len() {
+        let packet = &sealed[..length];
+        assert!(
+            opened(packet, Encryption::Sealed(key)).is_none(),
+            "{length}"
+        );
+    }
 }

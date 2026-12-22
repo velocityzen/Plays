@@ -220,6 +220,9 @@ pub struct Packet {
     pub format: Format,
     pub frame: Vec<u8>,
     pub samples: Vec<f32>,
+    /// The frames of earlier packets that came in it, coded, each with its
+    /// RTP time.
+    pub earlier: Vec<(u32, Vec<u8>)>,
     /// When it came, on the receiver's clock.
     pub at: Instant,
 }
@@ -1661,52 +1664,74 @@ enum EventLink {
     Ended,
 }
 
-/// An opened packet: its sequence number, RTP time, frame and samples.
-type Opened = (u16, u32, Vec<u8>, Vec<f32>);
-
-/// An audio packet's sequence number, RTP time and sound, decrypted: as
-/// coded, and decoded as `format`.
-fn open(packet: &[u8], encryption: &Encryption, format: Format) -> Option<Opened> {
-    let (seq, timestamp) = receiver::audio(packet)?;
-    opened(packet, seq, timestamp, encryption, format)
-}
-
-/// A buffered packet's format and sound, as `open` gives a realtime
-/// one's: its sequence number's low 16 bits. It's decoded in the format
-/// its SSRC names, as Shairport Sync decodes it, whatever the SETUP said;
-/// none where its SSRC names none.
-fn open_buffered(packet: &[u8], encryption: &Encryption) -> Option<(Format, Opened)> {
-    let (seq, timestamp, ssrc) = receiver::buffered(packet)?;
-    let format = Format::from_buffered_ssrc(ssrc)?;
-    Some((
-        format,
-        opened(packet, seq as u16, timestamp, encryption, format)?,
-    ))
-}
-
-fn opened(
+/// An audio packet that came `at` this time, its RTP time first: its sound
+/// decrypted, as coded, and decoded as `format`; and the earlier frames
+/// that came in it.
+fn open(
     packet: &[u8],
-    seq: u16,
-    timestamp: u32,
     encryption: &Encryption,
     format: Format,
-) -> Option<Opened> {
-    let payload = match encryption {
+    at: Instant,
+) -> Option<(u32, Packet)> {
+    let (seq, timestamp) = receiver::audio(packet)?;
+    let (clear, blocks) = receiver::redundant(packet)?;
+    let payload = opened(packet, clear, encryption)?;
+    let mut frame = &payload[..];
+    let mut earlier = Vec::new();
+    for (back, length) in blocks {
+        let (block, after) = frame.split_at_checked(length)?;
+        earlier.push((timestamp.wrapping_sub(back), block.to_vec()));
+        frame = after;
+    }
+    let samples = format.decode(frame)?;
+    let packet = Packet {
+        seq,
+        format,
+        frame: frame.to_vec(),
+        samples,
+        earlier,
+        at,
+    };
+    Some((timestamp, packet))
+}
+
+/// A buffered packet, as `open` gives a realtime one: with its sequence
+/// number's low 16 bits. It's decoded in the format its SSRC names, as
+/// Shairport Sync decodes it, whatever the SETUP said; none where its SSRC
+/// names none.
+fn open_buffered(packet: &[u8], encryption: &Encryption, at: Instant) -> Option<(u32, Packet)> {
+    let (seq, timestamp, ssrc) = receiver::buffered(packet)?;
+    let format = Format::from_buffered_ssrc(ssrc)?;
+    let frame = opened(packet, 0, encryption)?;
+    let samples = format.decode(&frame)?;
+    let packet = Packet {
+        seq: seq as u16,
+        format,
+        frame,
+        samples,
+        earlier: Vec::new(),
+        at,
+    };
+    Some((timestamp, packet))
+}
+
+/// What a packet carries after its header and `clear` bytes in the clear,
+/// decrypted.
+fn opened(packet: &[u8], clear: usize, encryption: &Encryption) -> Option<Vec<u8>> {
+    let payload = packet.get(12 + clear..)?;
+    Some(match encryption {
         Encryption::Sealed(key) => {
-            // The header, the sealed samples, and the nonce's eight bytes.
-            let sealed = packet.len().checked_sub(12 + 8)?;
-            let (sealed, nonce) = packet[12..].split_at(sealed);
-            pairing::crypto::open(key, nonce.try_into().ok()?, &packet[4..12], sealed).ok()?
+            // What's sealed, and the nonce's eight bytes.
+            let (sealed, nonce) = payload.split_last_chunk::<8>()?;
+            pairing::crypto::open(key, *nonce, &packet[4..12], sealed).ok()?
         }
         Encryption::Aes { key, iv } => {
-            let mut payload = packet[12..].to_vec();
+            let mut payload = payload.to_vec();
             crypto::cbc_decrypt(key, iv, &mut payload);
             payload
         }
-        Encryption::None => packet[12..].to_vec(),
-    };
-    let samples = format.decode(&payload)?;
-    Some((seq, timestamp, payload, samples))
+        Encryption::None => payload.to_vec(),
+    })
 }
 
 /// Take sound, in `format`, on a data port and a control port, which
@@ -1735,16 +1760,8 @@ fn take_sound(
             if on_data.gone() {
                 break;
             }
-            if let Some((seq, timestamp, frame, samples)) = open(&buffer[..n], &encryption, format)
-            {
-                let at = on_data.clock.now();
-                let packet = Packet {
-                    seq,
-                    format,
-                    frame,
-                    samples,
-                    at,
-                };
+            let at = on_data.clock.now();
+            if let Some((timestamp, packet)) = open(&buffer[..n], &encryption, format, at) {
                 on_data.heard(Heard::Sound { timestamp, packet });
             }
         }
@@ -1764,9 +1781,10 @@ fn take_sound(
             if let Some(sync) = receiver::sync(packet) {
                 on_control.heard(Heard::Sync(sync));
             } else if let Some(original) = receiver::resent(packet)
-                && let Some((seq, ..)) = open(original, &encryption, format)
+                && let at = on_control.clock.now()
+                && let Some((_, packet)) = open(original, &encryption, format, at)
             {
-                on_control.heard(Heard::Resent(seq));
+                on_control.heard(Heard::Resent(packet.seq));
             }
         }
         on_control.done_waiting(waits);
@@ -1799,17 +1817,8 @@ fn take_buffered(shared: &Arc<Shared>, encryption: Encryption, ends: Ends) -> io
                 on_data.heard(Heard::Unnamed(ssrc));
                 continue;
             }
-            if let Some((format, (seq, timestamp, frame, samples))) =
-                open_buffered(&packet, &encryption)
-            {
-                let at = on_data.clock.now();
-                let packet = Packet {
-                    seq,
-                    format,
-                    frame,
-                    samples,
-                    at,
-                };
+            let at = on_data.clock.now();
+            if let Some((timestamp, packet)) = open_buffered(&packet, &encryption, at) {
                 on_data.heard(Heard::Sound { timestamp, packet });
             }
         }

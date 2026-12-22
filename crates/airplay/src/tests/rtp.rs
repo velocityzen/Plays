@@ -47,6 +47,84 @@ fn a_resent_packet_is_the_original_wrapped() {
     assert_eq!(receiver::audio(&packet), Some((513, 9)));
 }
 
+/// A packet carries earlier frames as RFC 2198 has it: of each, that more
+/// follow, realtime sound's payload type, how far back it is, in 14 bits,
+/// and its length, in 10; then its own payload type alone, and the frames,
+/// its own last.
+#[test]
+fn a_packet_carries_earlier_frames_as_rfc_2198_has_it() {
+    let header = redundant_header(true, 513, 9, 7);
+    assert_eq!(header[..4], [0x80, 0xE1, 2, 1]);
+    assert_eq!(header[4..], audio_header(true, 513, 9, 7)[4..]);
+    assert_eq!(redundant_header(false, 513, 9, 7)[1], 0x61);
+    assert_eq!(receiver::audio(&header), Some((513, 9)));
+
+    // RTP time wraps around.
+    let earlier = [(u32::MAX - 100, &[1, 1, 1][..]), (u32::MAX - 452, &[2])];
+    let (clear, blocks) = redundant(&[3, 3], 251, earlier, 1_000);
+    let (one, two) = (352u32 << 10 | 3, 704u32 << 10 | 1);
+    let expected = [
+        &(0xE0 << 24 | one).to_be_bytes()[..],
+        &(0xE0 << 24 | two).to_be_bytes(),
+        &[0x60],
+    ]
+    .concat();
+    assert_eq!(clear, expected);
+    assert_eq!(blocks, [1, 1, 1, 2, 3, 3]);
+    let packet = [&header[..], &clear, &blocks].concat();
+    assert_eq!(
+        receiver::redundant(&packet),
+        Some((9, vec![(352, 3), (704, 1)]))
+    );
+}
+
+/// The earlier frames a packet carries are the last ones, seven at most, as
+/// long as they and what says where they are fit in the room there is, and
+/// how long and how far back each is fits in its header.
+#[test]
+fn a_packet_carries_only_the_earlier_frames_that_fit() {
+    let carried = |frame: usize, earlier: &[(u32, usize)], room: usize| {
+        let blocks: Vec<_> = earlier
+            .iter()
+            .map(|&(back, length)| (back, vec![0; length]))
+            .collect();
+        let earlier = (blocks.iter()).map(|(back, block)| (20_000 - back, &block[..]));
+        let (clear, blocks) = redundant(&vec![0; frame], 20_000, earlier, room);
+        let carried = (clear.len() - 1) / 4;
+        if carried > 0 {
+            assert!(clear.len() + blocks.len() <= room);
+        }
+        carried
+    };
+    let of = |length: usize| -> Vec<(u32, usize)> { (1..=9).map(|n| (n * 352, length)).collect() };
+    assert_eq!(carried(10, &[], 1_000), 0);
+    assert_eq!(carried(10, &of(10), 1_000), 7, "seven at most");
+    // Its own payload type and frame take 11, and each of the others 14.
+    assert_eq!(carried(10, &of(10), 11 + 2 * 14), 2);
+    assert_eq!(carried(10, &of(10), 11 + 2 * 14 - 1), 1);
+    assert_eq!(carried(10, &of(10), 11 + 13), 0);
+    assert_eq!(carried(2_000, &of(10), 1_000), 0, "itself past the room");
+    // None past one that doesn't fit, though they would.
+    assert_eq!(carried(10, &[(352, 500), (704, 10)], 100), 0);
+    assert_eq!(carried(10, &of(1_023), 1_500), 1);
+    assert_eq!(carried(10, &of(1_024), 1_500), 0, "too long to say");
+    assert_eq!(carried(10, &[(16_383, 10)], 1_000), 1);
+    assert_eq!(carried(10, &[(16_384, 10)], 1_000), 0, "too far to say");
+}
+
+/// Headers that don't end are no packet's; a realtime packet of no earlier
+/// frames has none.
+#[test]
+fn headers_of_earlier_frames_that_do_not_end_are_none() {
+    let packet = |payload: &[u8]| [&redundant_header(false, 1, 2, 3)[..], payload].concat();
+    assert_eq!(receiver::redundant(&packet(&[])), None);
+    assert_eq!(receiver::redundant(&packet(&[0xE0, 1, 2, 3])), None);
+    assert_eq!(receiver::redundant(&packet(&[0xE0, 1, 2])), None);
+    assert_eq!(receiver::redundant(&packet(&[0x60])), Some((1, Vec::new())));
+    let plain = [&audio_header(true, 1, 2, 3)[..], &[0xE0, 1]].concat();
+    assert_eq!(receiver::redundant(&plain), Some((0, Vec::new())));
+}
+
 /// A buffered packet's sequence number is in the 24 bits after its first
 /// byte, from 103 in the top one; it wraps around past them.
 #[test]

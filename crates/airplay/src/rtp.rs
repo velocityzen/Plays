@@ -9,6 +9,8 @@ pub const FRAMES_PER_PACKET: usize = 352;
 pub const CHANNELS: usize = 2;
 
 const AUDIO: u8 = 0x60;
+/// Sound with earlier frames beside it, as RFC 2198 packs them.
+const REDUNDANT: u8 = 0x61;
 const SYNC: u8 = 0x54;
 const TIMING_REQUEST: u8 = 0x52;
 const TIMING_REPLY: u8 = 0x53;
@@ -44,6 +46,51 @@ pub fn audio_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12
     header[8..12].copy_from_slice(&ssrc.to_be_bytes());
     header
 }
+
+/// An audio packet's header where its payload is `redundant`'s.
+pub fn redundant_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12] {
+    let mut header = audio_header(first, seq, timestamp, ssrc);
+    header[1] = header[1] & MARKER | REDUNDANT;
+    header
+}
+
+/// The most earlier frames a packet carries, as Apple's senders send them.
+pub const EARLIER: usize = 7;
+
+/// `frame`, of RTP time `timestamp`, with the frames `earlier`, each with
+/// its own RTP time, the last one first, as RFC 2198 packs them: what says
+/// where each is, which goes in the clear, and all of them, `frame` last.
+/// As many go as fit in `room` with it, each no longer than its length can
+/// say.
+pub fn redundant<'a>(
+    frame: &[u8],
+    timestamp: u32,
+    earlier: impl IntoIterator<Item = (u32, &'a [u8])>,
+    room: usize,
+) -> (Vec<u8>, Vec<u8>) {
+    let (mut headers, mut blocks) = (Vec::new(), Vec::new());
+    let mut room = room.saturating_sub(1 + frame.len());
+    for (time, block) in earlier.into_iter().take(EARLIER) {
+        let back = timestamp.wrapping_sub(time);
+        let takes = 4 + block.len();
+        if takes > room || block.len() >= 1 << LENGTH_BITS || back >= 1 << BACK_BITS {
+            break;
+        }
+        room -= takes;
+        let header = u32::from(MORE | AUDIO) << 24 | back << LENGTH_BITS | block.len() as u32;
+        headers.extend_from_slice(&header.to_be_bytes());
+        blocks.extend_from_slice(block);
+    }
+    headers.push(AUDIO);
+    blocks.extend_from_slice(frame);
+    (headers, blocks)
+}
+
+/// In RFC 2198's headers: the bit that says that another follows, and how
+/// many say how far back a block is, in frames, and its length.
+const MORE: u8 = 0x80;
+const BACK_BITS: u32 = 14;
+const LENGTH_BITS: u32 = 10;
 
 /// Buffered sound's sequence numbers, in 24 bits, from where the payload
 /// type is in realtime's header; the first packet's is 103 in its top byte
@@ -133,12 +180,32 @@ pub mod receiver {
 
     /// An audio packet's sequence number and RTP time.
     pub fn audio(packet: &[u8]) -> Option<(u16, u32)> {
-        (packet.len() >= 12 && packet[1] & !MARKER == AUDIO).then(|| {
+        (packet.len() >= 12 && matches!(packet[1] & !MARKER, AUDIO | REDUNDANT)).then(|| {
             (
                 u16::from_be_bytes([packet[2], packet[3]]),
                 u32::from_be_bytes(packet[4..8].try_into().unwrap()),
             )
         })
+    }
+
+    /// Where the earlier frames are in an audio packet's payload, if it
+    /// may carry any: how long the headers before it are, and of each, how
+    /// many frames back it is and how long it is, in order. None for one
+    /// whose headers don't end.
+    pub fn redundant(packet: &[u8]) -> Option<(usize, Vec<(u32, usize)>)> {
+        if packet[1] & !MARKER != REDUNDANT {
+            return Some((0, Vec::new()));
+        }
+        let mut earlier = Vec::new();
+        let mut rest = &packet[12..];
+        while rest.first()? & MORE != 0 {
+            let (header, after) = rest.split_first_chunk::<4>()?;
+            let header = u32::from_be_bytes(*header);
+            let bits = |from: u32, count: u32| header >> from & ((1 << count) - 1);
+            earlier.push((bits(LENGTH_BITS, BACK_BITS), bits(0, LENGTH_BITS) as usize));
+            rest = after;
+        }
+        Some((earlier.len() * 4 + 1, earlier))
     }
 
     /// A buffered packet's sequence number, in 24 bits, RTP time and
@@ -170,6 +237,9 @@ pub mod receiver {
     }
 }
 
+#[cfg(test)]
+#[path = "tests/rtp_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/rtp.rs"]
 mod tests;

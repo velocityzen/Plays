@@ -177,6 +177,32 @@ fn a_receiver_with_only_its_raop_record_is_found_too() {
     assert_eq!(old.pairing(), Pairing::None);
 }
 
+/// Sound is sent more than once as a receiver lists that it takes it:
+/// AirPlay 2's way before AirPlay 1's, and to one that lists neither, not.
+#[test]
+fn sound_goes_more_than_once_as_a_receiver_lists() {
+    let (airplay, raop) = apple_tv();
+    let tv = Device::from_records(Some(&airplay), Some(&raop)).unwrap();
+    assert!(tv.features.has(Features::AUDIO_REDUNDANT));
+    assert_eq!(tv.redundancy(), Redundancy::Carried);
+    let listing = |features: u64| Device {
+        features: Features(features),
+        ..tv.clone()
+    };
+    let airplay2 = 1 << Features::UNIFIED_MEDIA_CONTROL;
+    let (whole, carried) = (1 << 11, 1 << 61);
+    assert_eq!(
+        listing(airplay2 | carried).redundancy(),
+        Redundancy::Carried
+    );
+    assert_eq!(listing(airplay2 | whole).redundancy(), Redundancy::Repeated);
+    assert_eq!(listing(airplay2).redundancy(), Redundancy::None);
+    assert_eq!(listing(whole).redundancy(), Redundancy::Repeated);
+    // AirPlay 1 has no such packets.
+    assert_eq!(listing(whole | carried).redundancy(), Redundancy::Repeated);
+    assert_eq!(listing(carried).redundancy(), Redundancy::None);
+}
+
 #[test]
 fn an_airplay_1_speaker_that_doesnt_say_its_features_plays_sound() {
     let raop = record(

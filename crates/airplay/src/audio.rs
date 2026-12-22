@@ -24,7 +24,7 @@ use crate::codec::{Encoder, Encoders, Format, Sound};
 use crate::connection::Request;
 use crate::credentials::Credentials;
 use crate::crypto;
-use crate::device::{Device, Features, Shows};
+use crate::device::{Device, Features, Redundancy, Shows};
 use crate::error::{Error, Result};
 use crate::now_playing::{self, NowPlaying};
 use crate::ptp::{self, Following, Ptp};
@@ -40,6 +40,10 @@ pub(crate) fn latency(rate: u32) -> u32 {
 
 /// The packets kept to send again.
 const BACKLOG: usize = 1000;
+/// The room for sound in a realtime packet that carries earlier frames: a
+/// usual MTU, less the headers of IPv6 and UDP, the packet's own, and the
+/// seal's tag and nonce.
+const ROOM: usize = 1500 - 40 - 8 - 12 - 16 - 8;
 /// How long a speaker's PTP clock has to say its time, once it's told we
 /// follow it, before its sound goes in realtime instead.
 const MASTER_WAIT: Duration = Duration::from_secs(3);
@@ -101,6 +105,11 @@ pub struct AudioStream {
     timestamp: u32,
     /// Packets sealed, for their nonces.
     sealed: u64,
+    /// How the speaker takes realtime sound again, and, where packets carry
+    /// earlier ones' frames, those of the last few, each with its RTP time,
+    /// the last one first.
+    redundancy: Redundancy,
+    earlier: VecDeque<(u32, Vec<u8>)>,
     /// Samples short of a packet.
     pending: Vec<f32>,
     /// When the stream started, on its clock and on NTP's, and the frames
@@ -419,6 +428,7 @@ impl AudioStream {
             match Self::open(control, encryption.clone(), sender, sound, encoder, timing) {
                 Ok(mut stream) => {
                     stream.shows = device.shows();
+                    stream.redundancy = device.redundancy();
                     return Ok((stream, events));
                 }
                 Err(Attempt::Refused(err)) => {
@@ -471,6 +481,8 @@ impl AudioStream {
             seq,
             timestamp: latency(format.rate()),
             sealed: 0,
+            redundancy: Redundancy::None,
+            earlier: VecDeque::new(),
             pending: Vec::new(),
             started: None,
             sent: 0,
@@ -575,33 +587,7 @@ impl AudioStream {
         self.control
             .clock()
             .sleep_until(started + frames(self.sent, rate));
-        let header = match &self.transport {
-            Transport::Realtime { .. } => {
-                rtp::audio_header(first, self.seq as u16, self.timestamp, self.ssrc)
-            }
-            Transport::Buffered { .. } => rtp::buffered_header(self.seq, self.timestamp, self.ssrc),
-        };
-        let channelled = format.channelled(samples);
-        let mut payload = match &mut self.encoder {
-            Some(encoder) => encoder
-                .encode(&channelled)
-                .map_err(|why| Error::protocol(format!("coding {format}: {why}")))?,
-            None => format.encode(&channelled),
-        };
-        let mut packet = header.to_vec();
-        match &self.encryption {
-            Encryption::Sealed(key) => {
-                let nonce = self.sealed.to_le_bytes();
-                self.sealed += 1;
-                packet.extend(crypto::seal(key, nonce, &header[4..12], &payload));
-                packet.extend_from_slice(&nonce);
-            }
-            Encryption::Aes { key, iv } => {
-                crypto::cbc_encrypt(key, iv, &mut payload);
-                packet.extend(payload);
-            }
-            Encryption::None => packet.extend(payload),
-        }
+        let packet = self.packet(samples, first)?;
         let n = (samples.len() / CHANNELS) as u64;
         match &mut self.transport {
             Transport::Realtime {
@@ -620,6 +606,12 @@ impl AudioStream {
                     );
                     control_socket.send_to(&sync, *receiver_control)?;
                     *since_sync = 0;
+                }
+                // Before this one, so a speaker that lost it has it as this
+                // one comes; not one from before a flush.
+                if self.redundancy == Redundancy::Repeated && !first {
+                    let before = lock(backlog).back().map(|(_, packet)| packet.clone());
+                    before.map(|before| data.send(&before)).transpose()?;
                 }
                 data.send(&packet)?;
                 let mut backlog = lock(backlog);
@@ -642,6 +634,57 @@ impl AudioStream {
         self.timestamp = self.timestamp.wrapping_add(n as u32);
         self.sent += n;
         Ok(())
+    }
+
+    /// The next packet, of `samples`, coded and encrypted, the `first`
+    /// since the stream started or was flushed.
+    fn packet(&mut self, samples: &[f32], first: bool) -> Result<Vec<u8>> {
+        let format = self.format();
+        let channelled = format.channelled(samples);
+        let frame = match &mut self.encoder {
+            Some(encoder) => encoder
+                .encode(&channelled)
+                .map_err(|why| Error::protocol(format!("coding {format}: {why}")))?,
+            None => format.encode(&channelled),
+        };
+        let (seq, timestamp, ssrc) = (self.seq, self.timestamp, self.ssrc);
+        // Before the frame, what goes in the clear.
+        let (header, clear, mut payload) = match &self.transport {
+            Transport::Realtime { .. } if self.redundancy == Redundancy::Carried => {
+                if first {
+                    self.earlier.clear();
+                }
+                let earlier = (self.earlier.iter()).map(|(time, frame)| (*time, frame.as_slice()));
+                let (clear, payload) = rtp::redundant(&frame, timestamp, earlier, ROOM);
+                self.earlier.truncate(rtp::EARLIER - 1);
+                self.earlier.push_front((timestamp, frame));
+                let header = rtp::redundant_header(first, seq as u16, timestamp, ssrc);
+                (header, clear, payload)
+            }
+            Transport::Realtime { .. } => {
+                let header = rtp::audio_header(first, seq as u16, timestamp, ssrc);
+                (header, Vec::new(), frame)
+            }
+            Transport::Buffered { .. } => {
+                let header = rtp::buffered_header(seq, timestamp, ssrc);
+                (header, Vec::new(), frame)
+            }
+        };
+        let mut packet = [&header[..], &clear].concat();
+        match &self.encryption {
+            Encryption::Sealed(key) => {
+                let nonce = self.sealed.to_le_bytes();
+                self.sealed += 1;
+                packet.extend(crypto::seal(key, nonce, &header[4..12], &payload));
+                packet.extend_from_slice(&nonce);
+            }
+            Encryption::Aes { key, iv } => {
+                crypto::cbc_encrypt(key, iv, &mut payload);
+                packet.extend(payload);
+            }
+            Encryption::None => packet.extend(payload),
+        }
+        Ok(packet)
     }
 
     /// Tell the speaker when to play buffered sound from, and how fast:

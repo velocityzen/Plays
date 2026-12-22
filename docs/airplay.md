@@ -68,7 +68,7 @@ asks for the password again.
 | The receiver's events    | The event connection, to `eventPort`. Plain where it doesn't pair                                                                                      | ✓   | ✓        | ✓        | ✅     |
 | Realtime                 | RTP over UDP: audio 96, sync 84. Stream type 96                                                                                                        | ✓   | ✓        | ✓        | ✅     |
 | Lost packets sent again  | Resend requests 85, replies 86                                                                                                                         | ✓   | ✓        | ✓        | ✅     |
-| Redundant packets        | Bit 11. RFC 2198, bit 61                                                                                                                               | ✓   | ✓        | ✓        | ⬜     |
+| Redundant packets        | Bit 11: each packet again before the next. Bit 61 (2): RFC 2198, payload type 97                                                                       | ✓   | ✓        | ✓        | ✅     |
 | Timed by NTP             | Timing requests 82, replies 83. Bit 45 (2). Plays answers only the receiver                                                                            | ✓   | ✓        |          | ✅     |
 | The receiver's latency   | `Audio-Latency` (1). `latencyMin`, `latencyMax` (2)                                                                                                    | ✓   | ✓        | ✓        | ✅     |
 | Buffered                 | Bit 40. Stream type 103 over TCP, sent ahead                                                                                                           |     |          | ✓        | ✅     |
@@ -93,6 +93,15 @@ in realtime in these cases: Plays reaches the speaker over IPv6, another
 program holds the ports, the speaker's clock says nothing for 3 s, or the
 speaker refuses the stream. Plays sends buffered packets as they are due,
 as in realtime.
+
+To an AirPlay 2 receiver that sets bit 61, each realtime packet carries
+the frames of the packets before it, the last one first, up to seven, as
+Apple's senders do. They go only if the packet still fits in the MTU, and
+if each is shorter than 1024 bytes. So loud ALAC goes once, and quiet ALAC
+and AAC several times. The RFC 2198 headers go in the clear, and all the
+frames are sealed as one. A receiver that sets only bit 11 gets each
+packet again, as it was, right before the next one: receivers drop a
+sequence number that they have.
 
 ### Encryption
 

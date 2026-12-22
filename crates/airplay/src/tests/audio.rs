@@ -1,5 +1,5 @@
 use super::*;
-use crate::fake::{FakeReceiver, Kind, Received, Shown};
+use crate::fake::{FakeReceiver, Kind, Packet, Received, Shown};
 use crate::now_playing::Artwork;
 use crate::ptp::NetworkTime;
 use crate::rtp::FRAMES_PER_PACKET;
@@ -505,6 +505,154 @@ fn speaking_to(kind: Kind, device: impl FnOnce(&mut Device)) -> (FakeReceiver, A
     )
     .unwrap();
     (fake, stream, clock)
+}
+
+/// Noise of samples of `bits` bits, which no codec makes shorter: as loud
+/// as can be with 16.
+fn noise(packets: usize, bits: u32) -> Vec<f32> {
+    let mut last = 1u32;
+    (0..packets * FRAMES_PER_PACKET * CHANNELS)
+        .map(|_| {
+            last = last.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            f32::from((last >> 16) as u16 as i16 >> (16 - bits)) / 32_768.0
+        })
+        .collect()
+}
+
+/// The packets that came to `fake`, in order, each with its RTP time.
+fn came(fake: &FakeReceiver) -> Vec<(u32, Packet)> {
+    let state = fake.state();
+    (state.packets.iter())
+        .map(|(timestamp, packet)| (*timestamp, packet.clone()))
+        .collect()
+}
+
+/// How many earlier frames came in each of `packets`, checked to be those
+/// of the packets right before it.
+fn carried(packets: &[(u32, Packet)]) -> Vec<usize> {
+    let count = |(at, (_, packet)): (usize, &(u32, Packet))| {
+        for (back, (time, frame)) in packet.earlier.iter().enumerate() {
+            let (sent_at, sent) = &packets[at - 1 - back];
+            assert_eq!((time, frame), (sent_at, &sent.frame), "{back} before {at}");
+        }
+        packet.earlier.len()
+    };
+    packets.iter().enumerate().map(count).collect()
+}
+
+/// A HomePod, which lists RFC 2198's packets, gets the frames of up to
+/// seven packets before in each, as they fit: none from before a flush. It
+/// has them of one that's sent again as well.
+#[test]
+fn a_homepod_gets_the_frames_before_in_each_packet() {
+    let (fake, mut stream, clock) = speaking_to(Kind::HomePod, |_| {});
+    write_as_due(&mut stream, &clock, &tone(10));
+    assert!(fake.wait_for(|state| state.packets.len() == 10));
+    let packets = came(&fake);
+    assert_eq!(carried(&packets), [0, 1, 2, 3, 4, 5, 6, 7, 7, 7]);
+    assert_eq!(stream.earlier.len(), rtp::EARLIER, "no more are kept");
+    let heard: Vec<f32> = (packets.iter())
+        .flat_map(|(_, packet)| packet.samples.clone())
+        .collect();
+    assert_eq!(heard, tone(10));
+    let second = packets[1].1.seq;
+    fake.ask_again(second, 2);
+    let again = [second, second.wrapping_add(1)];
+    assert!(fake.wait_for(|state| state.resent == again));
+
+    stream.flush().unwrap();
+    write_as_due(&mut stream, &clock, &tone(2));
+    assert!(fake.wait_for(|state| state.packets.len() == 12));
+    assert_eq!(carried(&came(&fake))[10..], [0, 1]);
+    assert!(fake.state().repeated.is_empty(), "each came once");
+    stream.stop();
+}
+
+/// Sound that fills a packet is sent with none beside it, and what fits
+/// goes again once there's room: no packet is longer than the network's.
+#[test]
+fn a_packet_carries_no_more_than_the_network_takes() {
+    let (fake, mut stream, clock) = speaking_to(Kind::HomePod, |_| {});
+    let sound = [noise(2, 16), tone(3), noise(3, 10), noise(3, 4)].concat();
+    write_as_due(&mut stream, &clock, &sound);
+    assert!(fake.wait_for(|state| state.packets.len() == 11));
+    let packets = came(&fake);
+    // Noise is too long to go again: none past it either. Quieter, one
+    // fills more than half a packet, then less.
+    let lengths: Vec<usize> = (packets.iter())
+        .map(|(_, packet)| packet.frame.len())
+        .collect();
+    assert_eq!(
+        carried(&packets),
+        [0, 0, 0, 1, 2, 3, 0, 0, 0, 1, 1],
+        "frames of {lengths:?} bytes"
+    );
+    for (_, packet) in &packets {
+        let beside: usize = packet
+            .earlier
+            .iter()
+            .map(|(_, frame)| 4 + frame.len())
+            .sum();
+        // IPv6's headers and UDP's, its own, the last header, and the seal.
+        let long = 40 + 8 + 12 + beside + 1 + packet.frame.len() + 16 + 8;
+        assert!(beside == 0 || long <= 1_500, "{long}");
+    }
+    let heard: Vec<f32> = (packets.iter())
+        .flat_map(|(_, packet)| packet.samples.clone())
+        .collect();
+    assert_eq!(heard, sound);
+    stream.stop();
+}
+
+/// A speaker that lists only AirPlay 1's way gets each packet again, whole,
+/// right before the next, but none from before a flush; one that lists none
+/// gets each once.
+#[test]
+fn a_speaker_gets_each_packet_again_before_the_next_if_it_lists_that() {
+    let lists = |device: &mut Device| device.features.0 |= 1 << Features::AUDIO_REDUNDANT;
+    let lists_not = |device: &mut Device| device.features.0 &= !(1 << Features::AUDIO_REDUNDANT);
+    for kind in [Kind::Speaker, Kind::OldSpeaker, Kind::EncryptedSpeaker] {
+        let (fake, mut stream, clock) = speaking_to(kind, lists);
+        write_as_due(&mut stream, &clock, &tone(3));
+        stream.flush().unwrap();
+        write_as_due(&mut stream, &clock, &tone(2));
+        assert!(fake.wait_for(|state| state.packets.len() == 5));
+        let packets = came(&fake);
+        let seqs: Vec<u16> = packets.iter().map(|(_, packet)| packet.seq).collect();
+        assert_eq!(
+            fake.state().repeated,
+            [seqs[0], seqs[1], seqs[3]],
+            "{kind:?}"
+        );
+        assert_eq!(carried(&packets), [0; 5], "{kind:?}");
+        stream.stop();
+
+        let (fake, mut stream, clock) = speaking_to(kind, lists_not);
+        write_as_due(&mut stream, &clock, &tone(3));
+        assert!(fake.wait_for(|state| state.packets.len() == 3));
+        assert!(fake.state().repeated.is_empty(), "{kind:?}");
+        assert_eq!(carried(&came(&fake)), [0; 3], "{kind:?}");
+        stream.stop();
+    }
+}
+
+/// Buffered sound, of which nothing is lost, goes once.
+#[test]
+fn buffered_sound_goes_once() {
+    let alac = Format::ALAC.audio_format();
+    for bit in [Features::AUDIO_REDUNDANT, Features::RFC2198_REDUNDANT] {
+        let (fake, clock, ptp) = buffering(alac, alac);
+        let mut device = fake.device();
+        device.features.0 &= !(1 << Features::AUDIO_REDUNDANT);
+        device.features.0 |= 1 << bit;
+        let (mut stream, _events) = connect(&device, &clock, &ptp);
+        assert!(stream.sound().buffered);
+        write_as_due(&mut stream, &clock, &tone(3));
+        wait_for_named(&fake, 3);
+        assert_eq!(carried(&came(&fake)), [0; 3]);
+        assert!(fake.state().repeated.is_empty());
+        stream.stop();
+    }
 }
 
 fn cover() -> Artwork {

@@ -14,6 +14,8 @@ pub struct Features(pub u64);
 impl Features {
     pub const VIDEO: u32 = 0;
     pub const AUDIO: u32 = 9;
+    /// Each packet of sound taken more than once.
+    pub const AUDIO_REDUNDANT: u32 = 11;
     pub const UNIFIED_MEDIA_CONTROL: u32 = 38;
     pub const BUFFERED_AUDIO: u32 = 40;
     pub const PTP: u32 = 41;
@@ -25,6 +27,8 @@ impl Features {
     pub const NOW_PLAYING_PLIST: u32 = 50;
     /// SETPEERSX, which names each PTP peer in a dictionary.
     pub const PEERS_EXTENDED: u32 = 52;
+    /// Earlier frames taken beside a packet's own, as RFC 2198 packs them.
+    pub const RFC2198_REDUNDANT: u32 = 61;
 
     /// From `0xLOW` or `0xLOW,0xHIGH`.
     pub fn parse(text: &str) -> Option<Self> {
@@ -80,6 +84,19 @@ pub struct Shows {
     pub artwork: bool,
     pub progress: bool,
     pub media_remote: bool,
+}
+
+/// How a receiver takes realtime sound again, so that a packet lost on the
+/// way is not missed.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Redundancy {
+    /// Only as it asks.
+    #[default]
+    None,
+    /// Each packet again, whole, before the next.
+    Repeated,
+    /// Earlier packets' frames in each, as RFC 2198 packs them.
+    Carried,
 }
 
 /// A receiver found on the network.
@@ -214,6 +231,18 @@ impl Device {
             artwork: self.metadata.contains(&1),
             progress: self.metadata.contains(&2),
             media_remote: self.airplay2() && self.features.has(Features::NOW_PLAYING_PLIST),
+        }
+    }
+
+    /// How it takes realtime sound again: as AirPlay 2 has it, where it
+    /// lists that.
+    pub fn redundancy(&self) -> Redundancy {
+        if self.airplay2() && self.features.has(Features::RFC2198_REDUNDANT) {
+            Redundancy::Carried
+        } else if self.features.has(Features::AUDIO_REDUNDANT) {
+            Redundancy::Repeated
+        } else {
+            Redundancy::None
         }
     }
 

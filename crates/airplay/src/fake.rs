@@ -154,8 +154,10 @@ pub struct State {
     pub volume_db: f32,
     /// The delay it says it adds, in frames (AirPlay 1).
     pub audio_latency: u32,
-    /// Audio packets by RTP time.
+    /// Audio packets by RTP time, each as it first came.
     pub packets: BTreeMap<u32, Packet>,
+    /// The sequence numbers of packets that came again unasked, whole.
+    pub repeated: Vec<u16>,
     /// The sequence numbers of packets sent again.
     pub resent: Vec<u16>,
     /// The SSRCs of buffered packets dropped, as they name no format.
@@ -400,7 +402,15 @@ impl Owner for Fake {
                     }
                     Heard::EventsClosed => state.events_closed = true,
                     Heard::Sound { timestamp, packet } => {
-                        state.packets.insert(timestamp, packet);
+                        let seq = packet.seq;
+                        let mut again = true;
+                        state.packets.entry(timestamp).or_insert_with(|| {
+                            again = false;
+                            packet
+                        });
+                        if again {
+                            state.repeated.push(seq);
+                        }
                     }
                     Heard::Sync(sync) => state.syncs.push(sync),
                     Heard::Resent(seq) => state.resent.push(seq),
@@ -598,6 +608,7 @@ impl FakeReceiver {
                 volume_db: -15.0,
                 audio_latency: 0,
                 packets: BTreeMap::new(),
+                repeated: Vec::new(),
                 resent: Vec::new(),
                 unnamed: Vec::new(),
                 shown: Vec::new(),
