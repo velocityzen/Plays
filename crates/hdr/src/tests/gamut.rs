@@ -322,6 +322,117 @@ fn a_cameras_blues_past_where_its_gamut_first_ends_come_into_the_screens() {
 }
 
 #[test]
+fn a_cameras_deepest_real_colors_come_into_the_screens() {
+    // Sony's and ACES's, and ARRI's third wide gamut, by primaries of its own.
+    let arris = [[0.684, 0.313], [0.221, 0.848], [0.0861, -0.102]];
+    let arris = Gamut::of_level9(255, arris.map(|xy| xy.map(primaries_code))).unwrap();
+    for from in [numbered(6), numbered(7), numbered(8), arris] {
+        // The colors where one of BT.2100's LMS is 0, past which none is
+        // real, go across the gamut between two of its sides, each a mix of
+        // two of its primaries.
+        let lms = [0, 1, 2]
+            .map(|i| in_bt709(from, [0, 1, 2].map(|j| f32::from(i == j))))
+            .map(|primary| by_rows(BT709_TO_LMS, primary));
+        let mut deepest = Vec::new();
+        for signal in 0..3 {
+            let sides: Vec<[f32; 3]> = [(0, 1), (1, 2), (2, 0)]
+                .into_iter()
+                .filter(|&(a, b)| lms[a][signal] * lms[b][signal] < 0.0)
+                .map(|(a, b)| {
+                    let mut light = [0.0; 3];
+                    light[a] = lms[b][signal].abs();
+                    light[b] = lms[a][signal].abs();
+                    light.map(|c| c / (light[a] + light[b]))
+                })
+                .collect();
+            if let [one, other] = sides[..] {
+                deepest.extend((0..=20).map(|step| {
+                    let toward = step as f32 / 20.0;
+                    [0, 1, 2].map(|c| one[c] + (other[c] - one[c]) * toward)
+                }));
+            }
+        }
+        assert!(!deepest.is_empty(), "{from:?}");
+        for screen in [Primaries::Bt709, Primaries::DisplayP3, Primaries::Bt2020] {
+            let squeeze = GamutSqueeze::new(from, screen).unwrap();
+            for (light, paler, level) in deepest.iter().flat_map(|&light| {
+                (0..=12).flat_map(move |paler| (0..=60).map(move |level| (light, paler, level)))
+            }) {
+                // From next to none of white in it to a tenth, and from 30
+                // to 4,000 nits of its brightest channel.
+                let white = 10.0f32.powf(-1.0 - paler as f32 / 2.0);
+                let light = light.map(|c| c + white);
+                let brightest = light[0].max(light[1]).max(light[2]);
+                let nits = 30.0 * (4000.0f32 / 30.0).powf(level as f32 / 60.0);
+                let light = light.map(|c| c / brightest * nits / GRADED_WHITE_NITS);
+                let rgb = in_bt709(from, light);
+                if by_rows(BT709_TO_LMS, rgb).iter().any(|&c| c < 0.0) {
+                    continue;
+                }
+                let squeezed = squeeze.squeezed(rgb, GRADED_WHITE_NITS);
+                let dimmest = dimmest_share(by_rows(squeeze.to_screen, squeezed));
+                assert!(
+                    dimmest > -0.01,
+                    "{light:?} of {from:?} into {screen:?}: {dimmest}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn steps_beside_one_where_a_gamut_goes_on_squeeze_as_hard() {
+    let last = INTENSITIES - 1;
+    let step = |row: usize, column: usize| row * HUES + column;
+    let table: Vec<[f32; 2]> = (0..INTENSITIES * HUES)
+        .map(|at| [at as f32, if at == step(10, 21) { 3.0 } else { 1.0 }])
+        .collect();
+    // Where none goes on, as it is.
+    let none = vec![false; table.len()];
+    assert_eq!(hardened(&table, &none)[..], table[..]);
+    for (row, column, rows, columns) in [
+        (10, 20, 9..=11, [19, 20, 21]),
+        // Round past the first and the last hue, and at the table's ends.
+        (0, 0, 0..=1, [HUES - 1, 0, 1]),
+        (last, HUES - 1, last - 1..=last, [HUES - 2, HUES - 1, 0]),
+    ] {
+        let mut table = table.clone();
+        table[step(row, column)][1] = 2.0;
+        let mut goes_on = none.clone();
+        goes_on[step(row, column)] = true;
+        for (at, (now, was)) in hardened(&table, &goes_on).iter().zip(&table).enumerate() {
+            let beside = rows.contains(&(at / HUES)) && columns.contains(&(at % HUES));
+            // A step that squeezes harder stays, and is no other's reason to.
+            let hard = if beside { was[1].max(2.0) } else { was[1] };
+            assert_eq!(*now, [was[0], hard], "{row}, {column} at {at}");
+        }
+    }
+}
+
+#[test]
+fn a_displays_gamut_is_squeezed_by_its_own_most_chroma_alone() {
+    for from in [0, 2, 3, 4, 5] {
+        let theirs = gamut_of(numbered(from));
+        let into = gamut_of(Gamut::of_screen(Primaries::Bt709));
+        let squeeze = GamutSqueeze::new(numbered(from), Primaries::Bt709).unwrap();
+        for (at, intensity, turn) in table_steps() {
+            let [screens, hard] = squeeze.table()[at];
+            let first = edge(&theirs, intensity, turn);
+            let most = most_chroma(&theirs, intensity, turn, first);
+            let their_own = 1.0 / (1.0 - SQUEEZE_FROM) - 1.0 / (most / screens - SQUEEZE_FROM);
+            let fits = first <= FITS_WITHIN * screens
+                && most <= FITS_WITHIN * most_chroma(&into, intensity, turn, screens);
+            let expected = if screens > 0.0 && !fits {
+                their_own
+            } else {
+                0.0
+            };
+            assert_eq!(hard, expected, "{from} at {at}");
+        }
+    }
+}
+
+#[test]
 fn a_displays_gamut_has_its_most_chroma_where_it_ends() {
     // P3, BT.2020, BT.601's for PAL and DCI-P3. BT.709 and BT.601's for NTSC
     // end for a stretch just before their pure blue, too little to see.

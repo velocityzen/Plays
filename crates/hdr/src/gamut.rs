@@ -10,8 +10,10 @@
 //! farther out, as ICtCp bends them. The edges are worked out
 //! once for each mastering display and screen, into a table of intensities
 //! and hues (`GamutSqueeze`), which the CPU reads, and the shaders' prelude
-//! as a texture (`gamut_squeezed`). Where the mastering display's gamut
-//! fits in the screen's, nothing is squeezed.
+//! as a texture (`gamut_squeezed`). Beside where a gamut goes on, the table
+//! squeezes as hard as there (`hardened`), for the colors between its
+//! steps. Where the mastering display's gamut fits in the screen's, nothing
+//! is squeezed.
 
 use std::sync::{Arc, Mutex};
 
@@ -187,7 +189,8 @@ pub fn primaries_code(value: f64) -> i16 {
 /// screen's edge, as chroma in ICtCp, and how hard chroma past
 /// `SQUEEZE_FROM` of it is squeezed. That is Reinhard's curve's `1 / s`,
 /// which takes the most chroma of the mastering display's gamut to the
-/// screen's edge, 0 where that gamut is inside the screen's.
+/// screen's edge, 0 where that gamut is inside the screen's, and no less
+/// than beside it where that gamut goes on past its first end.
 #[derive(Debug, PartialEq)]
 pub struct GamutSqueeze {
     table: Box<[[f32; 2]]>,
@@ -217,6 +220,7 @@ impl GamutSqueeze {
         let into = from_lms(to_screen);
         let out_of = from_lms(from_bt709(from.chromaticities())?);
         let mut table = vec![[0.0; 2]; INTENSITIES * HUES].into_boxed_slice();
+        let mut goes_on = vec![false; INTENSITIES * HUES];
         let mut protected = [0.0f32; INTENSITIES];
         for (row, protected) in protected.iter_mut().enumerate() {
             let intensity = row as f32 / (INTENSITIES - 1) as f32;
@@ -234,6 +238,7 @@ impl GamutSqueeze {
                     0.0
                 };
                 table[row * HUES + column] = [edge, squeeze];
+                goes_on[row * HUES + column] = most > FITS_WITHIN * theirs;
                 let at = PROTECTED_MARGIN * SQUEEZE_FROM * edge;
                 let rgb = by_rows(into, lms_at(intensity, turn, at));
                 let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
@@ -242,6 +247,7 @@ impl GamutSqueeze {
                 }
             }
         }
+        let table = hardened(&table, &goes_on);
         let mut most = 0.0f32;
         for protected in &mut protected {
             most = most.max(*protected);
@@ -400,6 +406,29 @@ fn hue_of(ct: f32, cp: f32) -> f32 {
     let turn = if up > across { FRAC_PI_2 - turn } else { turn };
     let turn = if ct < 0.0 { PI - turn } else { turn };
     if cp < 0.0 { -turn } else { turn }
+}
+
+/// `table`, each step squeezing no less than those beside it, in intensity
+/// and hue, where the mastering display's gamut `goes_on` past its first
+/// end. A color between two steps can be as far out as at one of them, and
+/// halfway to one that hardly squeezes, it would stay far outside the
+/// screen's gamut.
+fn hardened(table: &[[f32; 2]], goes_on: &[bool]) -> Box<[[f32; 2]]> {
+    let beside = |at: usize| {
+        let (row, column) = (at / HUES, at % HUES);
+        let rows = row.saturating_sub(1)..=(row + 1).min(INTENSITIES - 1);
+        rows.flat_map(move |row| {
+            [column + HUES - 1, column, column + 1].map(|column| row * HUES + column % HUES)
+        })
+    };
+    (table.iter().enumerate())
+        .map(|(at, &[edge, squeeze])| {
+            let hardest = beside(at)
+                .filter(|&beside| goes_on[beside])
+                .fold(squeeze, |hardest, beside| hardest.max(table[beside][1]));
+            [edge, hardest]
+        })
+        .collect()
 }
 
 /// The chroma in ICtCp of the edge of the gamut whose RGB `to_gamut`
