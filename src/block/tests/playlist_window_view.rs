@@ -244,11 +244,7 @@ fn a_click_picks_a_row_a_double_click_plays_it_and_its_cross_takes_it_out(cx: &m
     assert_eq!(plays(&block, &mut playlist), "clip-subs.mkv", "it plays on");
     assert_eq!(
         rows(&mut playlist),
-        [
-            "1 clip.mp4",
-            "clip-subs.mkv — playing, not in the playlist",
-            "2 tone.m4a"
-        ]
+        ["1 clip.mp4", "clip-subs.mkv not in playlist", "2 tone.m4a"]
     );
     assert_eq!(text_in(&mut playlist, "playlist-count"), "2 files");
     // Out of it, it's neither played nor taken out again.
@@ -588,6 +584,69 @@ fn a_name_too_long_for_its_row_is_cut_short_before_its_cross(cx: &mut TestAppCon
     assert!(text_in(&mut playlist, ROWS[0]).ends_with('…'), "cut short");
 }
 
+/// Where each line of text drawn in the element tagged `selector` is, by
+/// what it says.
+fn lines_in(cx: &mut VisualTestContext, selector: &'static str) -> Vec<(String, Bounds<Pixels>)> {
+    let bounds = testing::find(cx, selector);
+    (testing::painted(cx).into_iter())
+        .map(|(text, at)| (text.trim().to_string(), at))
+        .filter(|(text, at)| !text.is_empty() && bounds.contains(&at.center()))
+        .collect()
+}
+
+/// The first row, its file playing, taken out, its name and its note as
+/// they're drawn, in a window as wide as `width`.
+fn taken_out_as_it_plays(
+    paths: Vec<std::path::PathBuf>,
+    width: Pixels,
+) -> [(String, Bounds<Pixels>); 2] {
+    let (_cx, _block, mut playlist) =
+        playlist_of_paths(&mut TestAppContext::with_native_text(), paths);
+    playlist.simulate_resize(size(width, WINDOW_SIZE.height));
+    playlist.run_until_parked();
+    testing::hover(&mut playlist, ROWS[0]);
+    click(&mut playlist, CROSSES[0]);
+
+    let row = testing::find(&mut playlist, ROWS[0]);
+    let lines = lines_in(&mut playlist, ROWS[0]);
+    for (text, at) in &lines {
+        assert!(
+            at.top() >= row.top() && at.bottom() <= row.bottom(),
+            "{text:?} at {at:?} is cut off by its row, {row:?}"
+        );
+        assert!(
+            (at.center().y - row.center().y).abs() <= px(1.),
+            "{text:?} at {at:?} is in the middle of its row, {row:?}"
+        );
+        assert!(at.right() <= row.right() - px(12.), "room after {text:?}");
+    }
+    <[_; 2]>::try_from(lines).expect("its name and its note")
+}
+
+#[test]
+fn the_one_playing_taken_out_says_so_beside_its_name_on_one_line() {
+    let paths = vec![fixture("clip.mp4"), fixture("tone.m4a")];
+    let [(name, name_at), (note, note_at)] = taken_out_as_it_plays(paths, WINDOW_SIZE.width);
+    assert_eq!((name.as_str(), note.as_str()), ("clip.mp4", NOT_LISTED));
+    assert!(name_at.right() < note_at.left(), "{name_at:?}, {note_at:?}");
+}
+
+#[test]
+fn a_long_name_taken_out_is_cut_short_not_its_note() {
+    let folder = test_folder("playlist-long-name-taken-out");
+    fs::create_dir_all(&folder).unwrap();
+    let long = folder.join(format!("{}.mp4", "A name too long for its row ".repeat(4)));
+    fs::copy(fixture("clip.mp4"), &long).unwrap();
+    for width in [WINDOW_MIN_SIZE.width, WINDOW_SIZE.width] {
+        let paths = vec![long.clone(), fixture("tone.m4a")];
+        let [(name, name_at), (note, note_at)] = taken_out_as_it_plays(paths, width);
+        assert!(name.starts_with("A name too long"), "{name:?}");
+        assert!(name.ends_with('…'), "{name:?} cut short");
+        assert_eq!(note, NOT_LISTED, "in full, {width:?} wide");
+        assert!(name_at.right() < note_at.left(), "{name_at:?}, {note_at:?}");
+    }
+}
+
 #[test]
 fn its_names_are_as_big_as_the_count_below_them_and_its_numbers_three_quarters_of_that() {
     let (_cx, _block, mut playlist) = playlist_of(
@@ -792,11 +851,7 @@ fn the_keys_move_through_its_rows_pick_play_and_take_out_not_the_blocks_volume(
     testing::press(&mut playlist, "delete");
     assert_eq!(
         rows(&mut playlist),
-        [
-            "1 clip.mp4",
-            "2 clip-subs.mkv",
-            "tone.m4a — playing, not in the playlist"
-        ]
+        ["1 clip.mp4", "2 clip-subs.mkv", "tone.m4a not in playlist"]
     );
     assert_eq!(picked(&mut playlist), [1]);
 }

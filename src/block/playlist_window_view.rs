@@ -69,6 +69,9 @@ const CONTEXT: &str = "PlaylistWindow";
 const ROWS_CONTEXT: &str = "PlaylistRows";
 /// Each row's, showing its cross while hovered.
 const ROW_GROUP: &str = "playlist-row";
+/// Said beside the name of the one playing once it's taken out of the
+/// playlist: its play mark says that it plays.
+const NOT_LISTED: &str = "not in playlist";
 
 /// Its rows' keys: ↑ and ↓ move through them, with ⇧ picking the run, ⌘A
 /// picks all, Escape none, Return plays the row the keys are at, Delete
@@ -712,8 +715,9 @@ impl PlaylistWindowView {
     }
 
     /// What the row at `at` shows, left to right: the play mark where it's
-    /// the one playing, its place and its name; `lit`, in white, as it's
-    /// picked in the window in front.
+    /// the one playing, its place and its name, with a note beside it where
+    /// it's out of the playlist; `lit`, in white, as it's picked in the
+    /// window in front.
     fn cells(&self, at: usize, lit: bool, theme: &Theme) -> [Div; 3] {
         let row = &self.rows[at];
         let (accent, muted) = if lit {
@@ -742,18 +746,28 @@ impl PlaylistWindowView {
                 row.number
                     .map_or_else(String::new, |number| number.to_string()),
             );
+        // Short of room, the name is cut short, not what's said beside it.
         let title = div()
             .debug_selector(move || format!("playlist-name-{at}"))
             .flex_1()
             .min_w_0()
-            .truncate()
-            .when(row.current, |this| this.text_color(accent))
-            .child(SharedString::from(row.source.name()))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(row.current, |this| this.text_color(accent))
+                    .child(SharedString::from(row.source.name())),
+            )
             .when(row.number.is_none(), |this| {
                 this.child(
                     div()
+                        .flex_none()
+                        .text_size(NUMBER_SIZE)
                         .text_color(muted)
-                        .child(" — playing, not in the playlist"),
+                        .child(NOT_LISTED),
                 )
             });
         [marker, label, title]
