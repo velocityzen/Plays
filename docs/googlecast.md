@@ -113,7 +113,7 @@ does not show two.
 | Volume of the device           | `SET_VOLUME` in the receiver namespace: `level` 0 to 1, `muted`                                 | ⬜     |
 | Volume turned on the device    | `RECEIVER_STATUS`, sent to every sender                                                         | ⬜     |
 | Title                          | `metadata.title`                                                                                | ✅     |
-| Artist, album                  | `metadataType` 3: `artist`, `albumName`, `albumArtist`, `trackNumber`                           | ⬜     |
+| Artist, album                  | `metadataType` 3: `artist`, `albumName`, `albumArtist`                                          | ✅     |
 | Movie, TV show                 | `metadataType` 1: `studio`, `releaseDate`. `metadataType` 2: `seriesTitle`, `season`, `episode` | ⬜     |
 | Artwork                        | `metadata.images`: `url`, `width`, `height`                                                     | ⬜     |
 | Progress                       | The device gives it: `MEDIA_STATUS`                                                             | ✅     |

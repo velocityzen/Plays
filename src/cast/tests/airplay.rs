@@ -1,4 +1,5 @@
 use super::*;
+use crate::tags::Tags;
 
 #[test]
 fn a_receiver_that_turns_this_computer_away_says_what_lets_it_in() {
@@ -117,7 +118,8 @@ fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
             url: "http://192.0.2.1:8080/stream/master.m3u8".into(),
             mime: "application/vnd.apple.mpegurl".into(),
             protocol_info: String::new(),
-            title: "Clip".into(),
+            tags: Tags::titled("Clip"),
+            sound: false,
             duration: Some(60.0),
             live: false,
             segments: Some(Segments::Ts),
@@ -155,7 +157,8 @@ fn an_older_apple_tv_plays_from_where_the_block_is() {
         url: "http://192.0.2.1:8080/stream/master.m3u8".into(),
         mime: "application/vnd.apple.mpegurl".into(),
         protocol_info: String::new(),
-        title: "Episode".into(),
+        tags: Tags::titled("Episode"),
+        sound: false,
         duration,
         live: duration.is_none(),
         segments: Some(Segments::Ts),
@@ -579,7 +582,8 @@ fn given(url: &str, file: bool, start: f64) -> Load {
         }
         .into(),
         protocol_info: String::new(),
-        title: "Clip".into(),
+        tags: Tags::titled("Clip"),
+        sound: false,
         duration: Some(60.0),
         live: false,
         segments: (!file).then_some(Segments::Ts),

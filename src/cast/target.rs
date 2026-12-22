@@ -13,6 +13,7 @@ use subtitles::captions::Kind;
 
 use super::link::Changes;
 use crate::settings::SubtitleStyle;
+use crate::tags::Tags;
 use crate::time::Seconds;
 
 /// How often a device is asked where it is while a picture here follows
@@ -215,7 +216,10 @@ pub struct Load {
     pub mime: String,
     /// UPnP's `protocolInfo` for it.
     pub protocol_info: String,
-    pub title: String,
+    /// What the device shows of it.
+    pub tags: Tags,
+    /// Sound with no picture: a song, or what a picture here is heard as.
+    pub sound: bool,
     /// In seconds, when it has an end.
     pub duration: Option<f64>,
     /// A stream with no end, which can't seek.

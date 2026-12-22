@@ -36,6 +36,7 @@ pub(crate) fn film() -> Media {
         content_type: "application/x-mpegURL".into(),
         stream_type: StreamType::Buffered,
         title: Some("A Film".into()),
+        song: None,
         duration: Some(5400.0),
         text_tracks: vec![TextTrack {
             id: 1,
@@ -394,6 +395,7 @@ fn a_speaker_takes_a_cast_too() {
         content_type: "audio/flac".into(),
         stream_type: StreamType::Buffered,
         title: None,
+        song: None,
         duration: None,
         text_tracks: Vec::new(),
         hls_segments: None,

@@ -126,7 +126,7 @@ fn a_sender_pairs_loads_plays_pauses_seeks_and_stops() {
     assert_eq!(
         played.commands,
         [
-            Command::Load(load),
+            Command::Load(Box::new(load)),
             Command::Pause,
             Command::Seek { time: 42.0 },
             Command::Speed { speed: 2.0 },

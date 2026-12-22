@@ -124,6 +124,42 @@ fn subtitles_look_as_settings_say() {
     assert_eq!(none.edge, Edge::None);
 }
 
+/// A song says whose it is, by its album's artist where it has none of its
+/// own. A video, a film's sound or a radio is no song.
+#[test]
+fn only_sound_with_an_artist_or_an_album_is_a_song() {
+    let named = |text: &str| Some(text.to_owned());
+    let tags = Tags {
+        title: named("America"),
+        artist: named("Simon & Garfunkel"),
+        album: named("Bookends"),
+        album_artist: named("Various Artists"),
+    };
+    assert_eq!(
+        song(true, &tags),
+        Some(Song {
+            artist: named("Simon & Garfunkel"),
+            album: named("Bookends"),
+            album_artist: named("Various Artists"),
+        })
+    );
+    let by_many = Tags {
+        artist: None,
+        album: None,
+        ..tags.clone()
+    };
+    assert_eq!(
+        song(true, &by_many),
+        Some(Song {
+            artist: named("Various Artists"),
+            album: None,
+            album_artist: named("Various Artists"),
+        })
+    );
+    assert_eq!(song(false, &tags), None);
+    assert_eq!(song(true, &Tags::titled("News at Ten")), None);
+}
+
 /// Without a test's hooks, Chromecast casting finds no device but those it
 /// looks for.
 #[test]

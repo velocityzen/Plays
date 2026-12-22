@@ -12,12 +12,22 @@ pub struct Media {
     pub content_type: String,
     pub stream_type: StreamType,
     pub title: Option<String>,
+    /// What else a song says of itself, shown as a song.
+    pub song: Option<Song>,
     /// Seconds, when known.
     pub duration: Option<f64>,
     pub text_tracks: Vec<TextTrack>,
     /// For HLS, what its segments are, as the receiver takes MPEG-TS
     /// unless told.
     pub hls_segments: Option<HlsSegments>,
+}
+
+/// Who made a song, the album it's on, and whose that is.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Song {
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
 }
 
 /// The segments an HLS playlist points at.
@@ -169,9 +179,19 @@ impl Media {
             StreamType::Live => "LIVE",
         };
         media.insert("streamType".into(), stream_type.into());
-        let mut metadata = json!({"metadataType": 0});
-        if let Some(title) = &self.title {
-            metadata["title"] = title.as_str().into();
+        // GENERIC, or MUSIC_TRACK.
+        let kind = if self.song.is_some() { 3 } else { 0 };
+        let mut metadata = json!({"metadataType": kind});
+        let song = self.song.clone().unwrap_or_default();
+        for (name, text) in [
+            ("title", &self.title),
+            ("artist", &song.artist),
+            ("albumName", &song.album),
+            ("albumArtist", &song.album_artist),
+        ] {
+            if let Some(text) = text {
+                metadata[name] = text.as_str().into();
+            }
         }
         media.insert("metadata".into(), metadata);
         if let Some(duration) = self.duration {

@@ -105,7 +105,7 @@ pub(super) fn now_playing(block: &Block) -> Option<NowPlaying> {
         let stem = block.header_stem().map(String::from);
         stem.unwrap_or_else(|| block.header_title().to_string())
     };
-    let given = |text: &Option<String>| text.clone().filter(|text| !text.trim().is_empty());
+    let tags = block.tags(&info);
     let playing = block.has_started();
     let progress = block
         .duration()
@@ -117,9 +117,9 @@ pub(super) fn now_playing(block: &Block) -> Option<NowPlaying> {
             duration,
         });
     Some(NowPlaying {
-        title: given(&info.title).unwrap_or_else(named),
-        artist: given(&info.artist).or_else(|| given(&info.album_artist)),
-        album: given(&info.album),
+        artist: tags.by().map(str::to_owned),
+        title: tags.title.unwrap_or_else(named),
+        album: tags.album,
         artwork: player.speaker_cover().and_then(Artwork::of),
         playing,
         progress,

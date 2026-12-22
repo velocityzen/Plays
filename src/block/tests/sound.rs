@@ -25,10 +25,15 @@ fn song() -> MediaInfo {
     }
 }
 
+/// The lines of a file whose tags are all that's said of it.
+fn lines_of(info: &MediaInfo, name: &SharedString) -> SoundLines {
+    SoundLines::of(info, Tags::of(info), name)
+}
+
 #[test]
 fn a_song_shows_its_title_artist_album_and_quality() {
     assert_eq!(
-        SoundLines::of(&song(), &"01 Рэп больше не кал.m4a".into()),
+        lines_of(&song(), &"01 Рэп больше не кал.m4a".into()),
         SoundLines {
             title: "Рэп больше не кал".into(),
             artist: Some("2h Company".to_owned()),
@@ -46,7 +51,7 @@ fn a_file_with_no_tags_is_titled_by_its_name() {
         album: None,
         ..song()
     };
-    let lines = SoundLines::of(&info, &"tone.m4a".into());
+    let lines = lines_of(&info, &"tone.m4a".into());
     assert_eq!(lines.title, "tone.m4a");
     assert_eq!((lines.artist, lines.album), (None, None));
 }
@@ -58,20 +63,20 @@ fn the_album_artist_shows_by_the_album_only_when_not_the_artist() {
         album_artist: Some(album_artist.to_owned()),
         ..song()
     };
-    let other = SoundLines::of(&by("Various Artists"), &name);
+    let other = lines_of(&by("Various Artists"), &name);
     assert_eq!(other.artist.as_deref(), Some("2h Company"));
     assert_eq!(
         other.album.as_deref(),
         Some("Искусство ухода за АК-47 — Various Artists")
     );
-    let same = SoundLines::of(&by("2H COMPANY"), &name);
+    let same = lines_of(&by("2H COMPANY"), &name);
     assert_eq!(same.album.as_deref(), Some("Искусство ухода за АК-47"));
     // With no artist, the album artist is the artist.
     let no_artist = MediaInfo {
         artist: None,
         ..by("Various Artists")
     };
-    let lines = SoundLines::of(&no_artist, &name);
+    let lines = lines_of(&no_artist, &name);
     assert_eq!(lines.artist.as_deref(), Some("Various Artists"));
     assert_eq!(lines.album.as_deref(), Some("Искусство ухода за АК-47"));
     // With no album, it stands alone.
@@ -79,7 +84,7 @@ fn the_album_artist_shows_by_the_album_only_when_not_the_artist() {
         album: None,
         ..by("Various Artists")
     };
-    let lines = SoundLines::of(&no_album, &name);
+    let lines = lines_of(&no_album, &name);
     assert_eq!(lines.album.as_deref(), Some("Various Artists"));
 }
 
@@ -102,7 +107,7 @@ fn lossless_sound_says_its_bits_and_the_files_bit_rate() {
         }),
         ..song()
     };
-    let lines = SoundLines::of(&info, &"song.flac".into());
+    let lines = lines_of(&info, &"song.flac".into());
     assert_eq!(
         lines.quality.as_deref(),
         Some("FLAC · 24-bit · 96 kHz · Mono · 2.3 Mb/s")
@@ -123,7 +128,7 @@ fn sound_with_no_layout_or_bit_rate_says_what_it_knows() {
         }),
         ..song()
     };
-    let lines = SoundLines::of(&info, &"song.wav".into());
+    let lines = lines_of(&info, &"song.wav".into());
     assert_eq!(
         lines.quality.as_deref(),
         Some("PCM · 16-bit · 48 kHz · 6 channels")
@@ -136,16 +141,14 @@ fn sound_with_no_layout_or_bit_rate_says_what_it_knows() {
         ..info
     };
     assert_eq!(
-        SoundLines::of(&no_rate, &"song.wav".into())
-            .quality
-            .as_deref(),
+        lines_of(&no_rate, &"song.wav".into()).quality.as_deref(),
         Some("PCM · 16-bit · 6 channels")
     );
     let no_sound = MediaInfo {
         audio_details: None,
         ..song()
     };
-    assert_eq!(SoundLines::of(&no_sound, &"song.wav".into()).quality, None);
+    assert_eq!(lines_of(&no_sound, &"song.wav".into()).quality, None);
 }
 
 #[test]

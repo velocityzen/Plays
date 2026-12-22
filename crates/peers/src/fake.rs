@@ -227,7 +227,7 @@ fn play(mut commands: Heard<Asked>, played: &Watched<Played>) {
                 continue;
             }
             Command::Load(load) => {
-                now.loaded = Some(load.clone());
+                now.loaded = Some(load.as_ref().clone());
                 now.status = Status {
                     state: if load.autoplay {
                         State::Playing

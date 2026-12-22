@@ -16,12 +16,12 @@ use crate::time::Seconds;
 /// What a fake device was told.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Call {
-    Load(Load),
+    Load(Box<Load>),
     Play,
     Pause,
     Seek(f64),
     Volume(f32, bool),
-    Subtitles(Option<Subtitles>),
+    Subtitles(Option<Box<Subtitles>>),
     Played(Box<Played>),
     Step(bool),
     Stop,
@@ -153,7 +153,7 @@ impl Session for FakeSession {
     }
 
     fn load(&mut self, load: &Load) -> Result<(), Error> {
-        self.told(Call::Load(load.clone()), |status| {
+        self.told(Call::Load(Box::new(load.clone())), |status| {
             *status = Status {
                 state: if load.autoplay {
                     State::Playing
@@ -185,7 +185,7 @@ impl Session for FakeSession {
     }
 
     fn set_subtitles(&mut self, subtitles: Option<&Subtitles>) -> Result<(), Error> {
-        self.told(Call::Subtitles(subtitles.cloned()), |_| {})
+        self.told(Call::Subtitles(subtitles.cloned().map(Box::new)), |_| {})
     }
 
     fn set_played(&mut self, played: &Played) -> Result<(), Error> {

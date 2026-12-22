@@ -10,6 +10,7 @@ use crate::cast::link::{Link, Phase, Request, STATUS_POLL};
 use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
 use crate::files::Folder;
+use crate::tags::Tags;
 use crate::testing::{fixture, wait_until};
 use media::Orientation;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS};
@@ -327,7 +328,12 @@ fn what_another_plays_can_do_is_its_profile_and_is_shown() {
 fn request(source: Source) -> Request {
     Request {
         source,
-        title: "Clip".into(),
+        tags: Tags {
+            artist: Some("Someone".into()),
+            album: Some("Clips".into()),
+            album_artist: Some("Many".into()),
+            ..Tags::titled("Clip")
+        },
         video: Pick::Best,
         audio: Pick::Stream(1),
         subtitles: None,
@@ -389,6 +395,10 @@ fn a_file_goes_to_another_plays_as_it_is_with_how_to_play_it(cx: &mut TestAppCon
     assert_eq!(
         (loaded.title.as_str(), loaded.start, loaded.volume),
         ("Clip", 0.5, 0.5)
+    );
+    assert_eq!(
+        [&loaded.artist, &loaded.album, &loaded.album_artist].map(Option::as_deref),
+        [Some("Someone"), Some("Clips"), Some("Many")]
     );
     assert_eq!(
         (loaded.video, loaded.audio),

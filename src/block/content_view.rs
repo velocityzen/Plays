@@ -133,7 +133,7 @@ impl BlockView {
             artist,
             album,
             quality,
-        } = SoundLines::of(info, title);
+        } = SoundLines::of(info, block.tags(info), title);
         let line = |selector: &'static str, text: String| {
             div()
                 .debug_selector(move || selector.into())

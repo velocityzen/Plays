@@ -195,7 +195,7 @@ fn any_url(tc: &TestCase) -> String {
 #[hegel::test(test_cases = 500)]
 fn a_url_a_sender_can_load_is_read_as_a_streams(tc: TestCase) {
     let url = any_url(&tc);
-    if peers::Command::Load(Load::new(url.clone()))
+    if peers::Command::Load(Box::new(Load::new(url.clone())))
         .checked()
         .is_ok()
     {

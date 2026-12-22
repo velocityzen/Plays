@@ -20,6 +20,7 @@ mod receiving;
 mod recents;
 mod screens;
 mod settings;
+mod tags;
 #[cfg(debug_assertions)]
 mod telemetry;
 #[cfg(test)]

@@ -156,6 +156,10 @@ pub struct Media {
     pub features: Option<String>,
     pub kind: Kind,
     pub title: Option<String>,
+    /// Of a song: who made it, the album it's on, and whose that is.
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
     /// Seconds, when known.
     pub duration: Option<f64>,
     /// Bytes, when known.
@@ -174,8 +178,9 @@ impl Media {
     }
 
     /// The DIDL-Lite that goes with it in SetAVTransportURI: its title and
-    /// class, the media as `res`, and subtitles, when there are any, both
-    /// as a second `res` and as Samsung's `sec:CaptionInfoEx`.
+    /// class, a song's artist and album, the media as `res`, and subtitles,
+    /// when there are any, both as a second `res` and as Samsung's
+    /// `sec:CaptionInfoEx`.
     pub fn didl(&self) -> String {
         let title = self.title.clone().unwrap_or_else(|| {
             let path = self.url.split(['?', '#']).next().unwrap_or_default();
@@ -189,11 +194,20 @@ impl Media {
             res.push_str(&format!(" size=\"{size}\""));
         }
         let mut item = format!(
-            "<dc:title>{}</dc:title><upnp:class>{}</upnp:class><res{res}>{}</res>",
+            "<dc:title>{}</dc:title><upnp:class>{}</upnp:class>",
             escape(&title),
             self.kind.class(),
-            escape(&self.url)
         );
+        for (name, text) in [
+            ("upnp:artist", &self.artist),
+            ("upnp:album", &self.album),
+            ("upnp:albumArtist", &self.album_artist),
+        ] {
+            if let Some(text) = text {
+                item.push_str(&format!("<{name}>{}</{name}>", escape(text)));
+            }
+        }
+        item.push_str(&format!("<res{res}>{}</res>", escape(&self.url)));
         if let Some(subtitles) = &self.subtitles {
             let url = escape(&subtitles.url);
             let format = escape(subtitles.format());

@@ -42,6 +42,7 @@ use super::target::{
     Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 use crate::hooks::{Count, Counting as _, changed};
+use crate::tags::Tags;
 use crate::time::Seconds;
 
 /// What subtitles go as.
@@ -745,6 +746,11 @@ impl Session for DlnaSession {
 
     fn load(&mut self, load: &Load) -> Result<(), Error> {
         let mime = named_as(&load.mime, self.capabilities.as_deref());
+        let song = if load.sound {
+            load.tags.clone()
+        } else {
+            Tags::default()
+        };
         let media = Media {
             url: load.url.clone(),
             kind: kind_of(&mime),
@@ -756,7 +762,10 @@ impl Session for DlnaSession {
                 .nth(3)
                 .filter(|features| !features.is_empty() && *features != "*")
                 .map(str::to_owned),
-            title: Some(load.title.clone()).filter(|title| !title.is_empty()),
+            title: load.tags.title.clone(),
+            artist: song.by().map(str::to_owned),
+            album: song.album,
+            album_artist: song.album_artist,
             duration: load.duration,
             size: None,
             subtitles: load.subtitles.as_ref().map(srt),

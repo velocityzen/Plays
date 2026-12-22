@@ -110,6 +110,31 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
     assert_eq!(calls[1..], [Call::Seek(1.0), Call::Play, Call::Stop]);
 }
 
+/// Served again, as when its picture is turned off, the media is still
+/// what it was said to be.
+#[test]
+fn media_served_again_keeps_its_tags() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut worker, _) = worker(&fake, &device);
+    let reload = Command::Reload {
+        video: Pick::Off,
+        audio: Pick::Best,
+        start: 1.0,
+        autoplay: true,
+    };
+    worker.apply(reload).unwrap();
+    let tags: Vec<Tags> = calls(&fake, &device)
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::Load(load) => Some(load.tags),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tags, [Tags::titled("clip.mp4"), Tags::titled("clip.mp4")]);
+    worker.stop();
+}
+
 /// A device saying it's at a time no media is, or plays media longer than
 /// any is, is taken to be at its start, saying nothing of how long it is.
 #[test]
@@ -194,7 +219,7 @@ fn a_link_let_go_of_as_its_cast_is_made_has_the_device_play_nothing() {
 pub(super) fn request() -> Request {
     Request {
         source: Source::File(fixture("clip.mp4")),
-        title: "clip.mp4".into(),
+        tags: Tags::titled("clip.mp4"),
         video: Pick::Best,
         audio: Pick::Best,
         subtitles: None,

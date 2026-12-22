@@ -68,7 +68,7 @@ fn loads(fake: &FakeTarget, device: &Device) -> Vec<Load> {
     calls(fake, device)
         .into_iter()
         .filter_map(|call| match call {
-            Call::Load(load) => Some(load),
+            Call::Load(load) => Some(*load),
             _ => None,
         })
         .collect()

@@ -28,6 +28,7 @@ use crate::id::Id;
 use crate::progress::{self, Kept, Note};
 use crate::recents;
 use crate::settings::{AudioDevice, OverVideo, Settings, Upscaling, VideoFit};
+use crate::tags::Tags;
 use crate::time::Seconds;
 use media::added::Added;
 use media::chapters;
@@ -162,6 +163,9 @@ pub struct Block {
     held_sound: Option<(Arc<MediaInfo>, SharedString)>,
     /// …and its cover, till this file's is (`Player::cover_known`).
     held_cover: Option<Arc<RenderImage>>,
+    /// What another Plays casting here says of what it plays, where its
+    /// tags say nothing (`tags`).
+    sent_tags: Tags,
     title: SharedString,
     /// Its title without its extension, where it has one.
     stem: Option<SharedString>,
@@ -377,6 +381,7 @@ impl Block {
             playback,
             held_sound: None,
             held_cover: None,
+            sent_tags: Tags::default(),
             title,
             stem,
             around,
@@ -502,6 +507,23 @@ impl Block {
         }
     }
 
+    /// What `info`, what it shows of its file (`shown_info`), says in its
+    /// tags; and of this file, not the one before, what they don't say as
+    /// the Plays casting it here says it.
+    pub fn tags(&self, info: &MediaInfo) -> Tags {
+        let own = Tags::of(info);
+        if self.playback.local().info().is_none() {
+            return own;
+        }
+        own.or(&self.sent_tags)
+    }
+
+    /// Show `tags` where its file's say nothing, till it plays another.
+    pub fn set_sent_tags(&mut self, tags: Tags, cx: &mut Context<Self>) {
+        self.sent_tags = tags;
+        cx.notify();
+    }
+
     /// The cover art it shows for sound: its file's, else, while that's
     /// looked for, the one it held from the file before (`held_cover`).
     pub fn cover(&self) -> Option<Arc<RenderImage>> {
@@ -611,6 +633,7 @@ impl Block {
             None => self.held_sound.take(),
         };
         (self.title, self.stem) = names(&source);
+        self.sent_tags = Tags::default();
         // The device is left as it is for the new file, which it plays in
         // the same place if it can.
         if casting.is_some() {

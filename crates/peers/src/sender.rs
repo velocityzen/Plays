@@ -181,7 +181,7 @@ impl Sender {
 
     /// Play `load` in place of what it played.
     pub fn load(&self, load: &Load) -> Result<()> {
-        self.tell(Command::Load(load.clone()))
+        self.tell(Command::Load(Box::new(load.clone())))
     }
 
     pub fn play(&self) -> Result<()> {

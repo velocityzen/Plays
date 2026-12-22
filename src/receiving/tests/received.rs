@@ -217,6 +217,56 @@ fn a_sender_blocks_next_file_plays_in_its_block_here_and_no_window_opens(cx: &mu
     assert!(block.read_with(&cx, |block, _| block.is_playing()));
 }
 
+/// What's cast here is shown as the sender says where its own tags say
+/// nothing, and as its tags do where they do; and the next file played in
+/// its block as its own do alone.
+#[gpui::test]
+fn a_cast_song_is_shown_by_its_tags_or_else_as_its_sender_says(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let shown = |cx: &mut VisualTestContext, name: &str| {
+        let load = Load {
+            title: "America".into(),
+            artist: Some("Simon & Garfunkel".into()),
+            album: Some("Bookends".into()),
+            album_artist: Some("Everyone".into()),
+            cast: "a block".into(),
+            ..load_of(name)
+        };
+        let source = source_of(&load.url);
+        ask(cx, &sender, move |sender| sender.load(&load)).expect("loaded");
+        let (_, block) = playing(cx, &source);
+        (tags_of(cx, &block), block)
+    };
+    let (untagged, _) = shown(&mut cx, "tone.m4a");
+    let sent = Tags {
+        artist: Some("Simon & Garfunkel".into()),
+        album: Some("Bookends".into()),
+        album_artist: Some("Everyone".into()),
+        ..Tags::titled("America")
+    };
+    assert_eq!(untagged, sent);
+    let (tagged, block) = shown(&mut cx, "tune.flac");
+    let own = Tags {
+        artist: Some("Plays".into()),
+        album: Some("Fixtures".into()),
+        album_artist: Some("Various Artists".into()),
+        ..Tags::titled("Tone")
+    };
+    assert_eq!(tagged, own);
+
+    let next = testing::fixture("tone.m4a");
+    block.update(&mut cx, |block, cx| block.play_instead(next.clone(), cx));
+    playing(&mut cx, &Source::File(next));
+    assert_eq!(tags_of(&mut cx, &block), Tags::default());
+}
+
+/// What `block` shows of what it plays.
+fn tags_of(cx: &mut VisualTestContext, block: &Entity<Block>) -> Tags {
+    block.read_with(cx, |block, _| block.tags(&block.player().info().unwrap()))
+}
+
 #[gpui::test]
 fn a_block_another_connection_of_its_sender_plays_in_is_no_longer_the_firsts(
     cx: &mut TestAppContext,

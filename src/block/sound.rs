@@ -4,6 +4,7 @@
 use gpui::SharedString;
 
 use super::console::{bit_rate, joined, sample_rate, with_profile};
+use crate::tags::Tags;
 use media::decoder::MediaInfo;
 use ui::sentence::capitalized;
 
@@ -19,23 +20,20 @@ pub(super) struct SoundLines {
 }
 
 impl SoundLines {
-    /// The file's lines, titled `name` if its tags have no title.
-    pub(super) fn of(info: &MediaInfo, name: &SharedString) -> Self {
-        let other_album_artist = info.album_artist.clone().filter(|album_artist| {
-            info.artist
-                .as_deref()
-                .is_some_and(|artist| !same(artist, album_artist))
+    /// The lines of a file whose tags say `tags`, titled `name` if they
+    /// have no title.
+    pub(super) fn of(info: &MediaInfo, tags: Tags, name: &SharedString) -> Self {
+        let artist = tags.by().map(str::to_owned);
+        let other_album_artist = tags.album_artist.filter(|album_artist| {
+            (tags.artist.as_deref()).is_some_and(|artist| !same(artist, album_artist))
         });
-        let album = match (info.album.clone(), other_album_artist) {
+        let album = match (tags.album, other_album_artist) {
             (Some(album), Some(by)) => Some(format!("{album} — {by}")),
             (album, by) => album.or(by),
         };
         Self {
-            title: info
-                .title
-                .clone()
-                .map_or_else(|| name.clone(), SharedString::from),
-            artist: info.artist.clone().or_else(|| info.album_artist.clone()),
+            title: (tags.title).map_or_else(|| name.clone(), SharedString::from),
+            artist,
             album,
             quality: quality(info),
         }

@@ -14,6 +14,9 @@ fn media_starts_at_its_url_from_where_it_is_to_start() {
         mime: "audio/aac".into(),
         features: None,
         title: None,
+        artist: None,
+        album: None,
+        album_artist: None,
         duration: Some(10.0),
         size: None,
         subtitles: None,
@@ -669,7 +672,8 @@ fn clip(start: f64, autoplay: bool) -> Load {
         url: "http://192.0.2.1:8080/cast/clip.mp4".into(),
         mime: "video/mp4".into(),
         protocol_info: "http-get:*:video/mp4:*".into(),
-        title: "Clip".into(),
+        tags: Tags::titled("Clip"),
+        sound: false,
         duration: Some(60.0),
         live: false,
         segments: None,
@@ -683,6 +687,46 @@ fn clip(start: f64, autoplay: bool) -> Load {
         starts_at_url: false,
         played: None,
         cast_id: String::new(),
+    }
+}
+
+/// A song is shown with whose it is and its album, by the album's artist
+/// where it has none of its own; a video by its title alone.
+#[test]
+fn a_song_is_loaded_with_whose_it_is_and_a_video_by_its_title() {
+    let renderer = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&renderer);
+    let mut shown = |sound: bool, artist: Option<&str>| {
+        let load = Load {
+            mime: if sound { "audio/flac" } else { "video/mp4" }.into(),
+            tags: Tags {
+                title: Some("America".into()),
+                artist: artist.map(str::to_owned),
+                album: Some("Bookends".into()),
+                album_artist: Some("Various Artists".into()),
+            },
+            sound,
+            ..clip(0.0, false)
+        };
+        session.load(&load).unwrap();
+        renderer.state().metadata.clone()
+    };
+    let song = shown(true, Some("Simon & Garfunkel"));
+    for said in [
+        "<dc:title>America</dc:title>",
+        "<upnp:class>object.item.audioItem.musicTrack</upnp:class>",
+        "<upnp:artist>Simon &amp; Garfunkel</upnp:artist>",
+        "<upnp:album>Bookends</upnp:album>",
+        "<upnp:albumArtist>Various Artists</upnp:albumArtist>",
+    ] {
+        assert!(song.contains(said), "{said} in {song}");
+    }
+    let by_many = shown(true, None);
+    assert!(by_many.contains("<upnp:artist>Various Artists</upnp:artist>"));
+    let video = shown(false, Some("Simon & Garfunkel"));
+    assert!(video.contains("<dc:title>America</dc:title>"));
+    for unsaid in ["upnp:artist", "upnp:album", "upnp:albumArtist"] {
+        assert!(!video.contains(&format!("<{unsaid}>")), "{video}");
     }
 }
 

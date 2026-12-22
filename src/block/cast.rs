@@ -25,6 +25,7 @@ use crate::cast::{
     Casting, Changes, Device, Error, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
 };
 use crate::settings::{Deblocking, Settings};
+use crate::tags::Tags;
 use media::Source;
 use media::decoder::MediaInfo;
 use media::details::VideoDetails;
@@ -189,6 +190,7 @@ impl Block {
         cx: &App,
     ) -> Request {
         let player = self.playback.local();
+        let tags = info.map(|info| self.tags(info)).unwrap_or_default();
         let source = match player.source() {
             Source::File(path) => stream_server::Source::File(path.clone()),
             Source::Url(url) => stream_server::Source::Stream {
@@ -198,9 +200,10 @@ impl Block {
         };
         Request {
             source,
-            title: info
-                .and_then(|info| info.title.clone())
-                .unwrap_or_else(|| self.title.to_string()),
+            tags: Tags {
+                title: tags.title.or_else(|| Some(self.title.to_string())),
+                ..tags
+            },
             video: if picture_here {
                 Pick::Off
             } else {

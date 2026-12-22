@@ -119,6 +119,11 @@ fn title(tc: &TestCase) -> String {
     ))
 }
 
+/// Whose a song is, or its album, as a title is, or none.
+fn tag(tc: &TestCase) -> Option<String> {
+    tc.draw(gs::booleans()).then(|| title(tc))
+}
+
 /// A URL a receiver fetches: http or https, of any case, and a host.
 fn web_url(tc: &TestCase) -> String {
     let scheme = tc.draw(gs::sampled_from(vec!["http", "https"]));
@@ -194,9 +199,12 @@ fn taken(tc: &TestCase) -> Command {
         ..changes(tc, false)
     };
     match tc.draw(gs::integers::<u8>().max_value(5)) {
-        0 | 1 => Command::Load(Load {
+        0 | 1 => Command::Load(Box::new(Load {
             url: stream_url(tc),
             title: title(tc),
+            artist: tag(tc),
+            album: tag(tc),
+            album_artist: tag(tc),
             start: number(tc, 0.0, 1e6, false),
             autoplay: tc.draw(gs::booleans()),
             volume: number(tc, 0.0, 1.0, false) as f32,
@@ -207,7 +215,7 @@ fn taken(tc: &TestCase) -> Command {
             subtitles: subtitles(tc),
             changes: changes(tc),
             cast: cast(tc, false),
-        }),
+        })),
         2 => Command::Subtitles {
             subtitles: subtitles(tc),
         },
@@ -263,9 +271,12 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
     let volume = |tc: &TestCase| number(tc, 0.0, 1.0, any) as f32;
     let speed = |tc: &TestCase| number(tc, 0.25, 4.0, any);
     match tc.draw(gs::integers::<u8>().max_value(11)) {
-        0 => Command::Load(Load {
+        0 => Command::Load(Box::new(Load {
             url: url(tc),
             title: title(tc),
+            artist: tag(tc),
+            album: tag(tc),
+            album_artist: tag(tc),
             start: number(tc, 0.0, 1e6, any),
             autoplay: tc.draw(gs::booleans()),
             volume: volume(tc),
@@ -276,7 +287,7 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
             subtitles: subtitles(tc),
             changes: changes(tc, any),
             cast: cast(tc, any),
-        }),
+        })),
         1 => Command::Play,
         2 => Command::Pause,
         3 => Command::Seek {

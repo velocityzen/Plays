@@ -148,6 +148,9 @@ pub(super) fn load_of(name: &str) -> Load {
     Load {
         url: format!("http://{at}/{name}"),
         title: "Holiday".into(),
+        artist: None,
+        album: None,
+        album_artist: None,
         start: 0.0,
         autoplay: false,
         volume: 1.0,

@@ -87,6 +87,9 @@ fn play(name: &str, url: &str, mime: &str, subtitles: Option<&str>) -> Result<()
         features: None,
         kind,
         title: Some("Plays".into()),
+        artist: None,
+        album: None,
+        album_artist: None,
         duration: None,
         size: None,
         subtitles: subtitles.map(|url| Subtitles {

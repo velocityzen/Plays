@@ -11,7 +11,7 @@ fn a_load_left_short_plays_from_the_start_as_the_media_has_it() {
     let load = command(json!({"id": 1, "do": "load", "url": "http://10.0.0.2:7000/a/film.mkv"}));
     assert_eq!(
         load,
-        Command::Load(Load::new("http://10.0.0.2:7000/a/film.mkv"))
+        Command::Load(Box::new(Load::new("http://10.0.0.2:7000/a/film.mkv")))
     );
     let Command::Load(load) = load else {
         unreachable!()
@@ -127,7 +127,10 @@ fn network_streams_are_played_and_subtitles_fetched_only_from_the_web() {
         "HTTPS://example.com/live.m3u8?token=1",
         "http://[fe80::1%25en0]:7000/a",
     ] {
-        assert!(Command::Load(Load::new(url)).checked().is_ok(), "{url}");
+        assert!(
+            Command::Load(Box::new(Load::new(url))).checked().is_ok(),
+            "{url}"
+        );
         assert!(subtitles_at(url).checked().is_ok(), "{url}");
     }
     for url in [
@@ -140,7 +143,10 @@ fn network_streams_are_played_and_subtitles_fetched_only_from_the_web() {
         "tcp://10.0.0.2:9000",
         "ftp://example.com/film.mkv",
     ] {
-        assert!(Command::Load(Load::new(url)).checked().is_ok(), "{url}");
+        assert!(
+            Command::Load(Box::new(Load::new(url))).checked().is_ok(),
+            "{url}"
+        );
         let Err(why) = subtitles_at(url).checked() else {
             panic!("{url} taken for subtitles");
         };
@@ -166,7 +172,7 @@ fn files_and_schemes_plays_does_not_play_are_refused() {
         "http://example.com/\nfilm.mkv",
         "",
     ] {
-        let Err(why) = Command::Load(Load::new(url)).checked() else {
+        let Err(why) = Command::Load(Box::new(Load::new(url))).checked() else {
             panic!("{url} taken");
         };
         assert!(why.contains("only network streams"), "{why}");
@@ -180,11 +186,11 @@ fn files_and_schemes_plays_does_not_play_are_refused() {
 #[test]
 fn the_picture_or_the_sound_turned_off_is_refused_saying_so() {
     let load = |video, audio| {
-        Command::Load(Load {
+        Command::Load(Box::new(Load {
             video,
             audio,
             ..Load::new("http://h/a.mkv")
-        })
+        }))
     };
     let tracks = |video, audio| Command::Tracks { video, audio };
     for command in [load, tracks] {
@@ -213,20 +219,20 @@ fn a_load_says_which_block_casts_it_in_a_word_of_its_own() {
         cast: "7f0c".into(),
         ..Load::new("http://h/a.mkv")
     };
-    let said = serde_json::to_value(Command::Load(load.clone())).unwrap();
+    let said = serde_json::to_value(Command::Load(Box::new(load.clone()))).unwrap();
     assert_eq!(said["cast"], json!("7f0c"));
-    assert_eq!(command(said), Command::Load(load));
+    assert_eq!(command(said), Command::Load(Box::new(load)));
     let unsaid = command(json!({"do": "load", "url": "http://h/a.mkv"}));
-    assert_eq!(unsaid, Command::Load(Load::new("http://h/a.mkv")));
+    assert_eq!(unsaid, Command::Load(Box::new(Load::new("http://h/a.mkv"))));
 }
 
 #[test]
 fn a_cast_id_of_more_than_its_most_bytes_is_refused() {
     let load = |cast: String| {
-        Command::Load(Load {
+        Command::Load(Box::new(Load {
             cast,
             ..Load::new("http://h/a.mkv")
-        })
+        }))
     };
     assert!(load("c".repeat(MOST_CAST)).checked().is_ok());
     assert!(load("é".repeat(MOST_CAST / 2)).checked().is_ok());
@@ -243,10 +249,10 @@ fn each_new_cast_id_is_another_and_taken() {
     for id in &ids {
         assert_eq!(id.len(), 32, "{id}");
         assert!(id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
-        let load = Command::Load(Load {
+        let load = Command::Load(Box::new(Load {
             cast: id.clone(),
             ..Load::new("http://h/a.mkv")
-        });
+        }));
         assert!(load.checked().is_ok());
     }
     let mut unique = ids.clone();
@@ -260,7 +266,7 @@ fn numbers_out_of_their_range_are_refused() {
     let load = |change: fn(&mut Load)| {
         let mut load = Load::new("http://h/f.mkv");
         change(&mut load);
-        Command::Load(load).checked()
+        Command::Load(Box::new(load)).checked()
     };
     assert!(load(|load| load.start = f64::NAN).is_err());
     assert!(load(|load| load.start = -1.0).is_err());
@@ -309,11 +315,39 @@ fn numbers_out_of_their_range_are_refused() {
 fn a_title_is_shown_without_what_cant_be_shown_and_cut_short() {
     let mut load = Load::new("http://h/f.mkv");
     load.title = format!("\u{202e}Film\u{0}{}", "x".repeat(300));
-    let Ok(Command::Load(load)) = Command::Load(load).checked() else {
+    let Ok(Command::Load(load)) = Command::Load(Box::new(load)).checked() else {
         panic!("refused");
     };
     assert!(load.title.starts_with("Filmxxx"), "{}", load.title);
     assert_eq!(load.title.chars().count(), 256);
+}
+
+#[test]
+fn a_load_says_whose_a_song_is_shown_and_cut_as_its_title() {
+    let load = Load {
+        artist: Some(format!("\u{202e}Simon\u{0}{}", "x".repeat(300))),
+        album: Some("Bookends".into()),
+        album_artist: Some(" \u{202e} ".into()),
+        ..Load::new("http://h/a.flac")
+    };
+    let said = serde_json::to_value(Command::Load(Box::new(load.clone()))).unwrap();
+    assert_eq!(said["album"], json!("Bookends"));
+    assert_eq!(command(said), Command::Load(Box::new(load.clone())));
+    let Ok(Command::Load(load)) = Command::Load(Box::new(load)).checked() else {
+        panic!("refused");
+    };
+    let artist = load.artist.unwrap();
+    assert!(artist.starts_with("Simonxxx"), "{artist}");
+    assert_eq!(artist.chars().count(), 256);
+    assert_eq!(load.album.as_deref(), Some("Bookends"));
+    // One with nothing to show is none.
+    assert_eq!(load.album_artist, None);
+    // A sender that says nothing of them.
+    let unsaid = command(json!({"do": "load", "url": "http://h/a.flac"}));
+    assert_eq!(
+        unsaid,
+        Command::Load(Box::new(Load::new("http://h/a.flac")))
+    );
 }
 
 /// A title cut where a space is ends before the space.
@@ -321,7 +355,7 @@ fn a_title_is_shown_without_what_cant_be_shown_and_cut_short() {
 fn a_title_cut_at_a_space_ends_before_it() {
     let mut load = Load::new("http://h/f.mkv");
     load.title = format!("{} b", "a".repeat(255));
-    let Ok(Command::Load(load)) = Command::Load(load).checked() else {
+    let Ok(Command::Load(load)) = Command::Load(Box::new(load)).checked() else {
         panic!("refused");
     };
     assert_eq!(load.title, "a".repeat(255));
@@ -393,7 +427,7 @@ fn a_speed_past_four_times_either_way_is_refused() {
         load.speed = speed;
         [
             Command::Speed { speed }.checked().is_ok(),
-            Command::Load(load).checked().is_ok(),
+            Command::Load(Box::new(load)).checked().is_ok(),
         ]
     };
     for speed in [0.25, 1.0, 1.5, 4.0] {

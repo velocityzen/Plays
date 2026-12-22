@@ -369,7 +369,10 @@ impl Session for PlaysSession {
         });
         let sent = peers::Load {
             url: load.url.clone(),
-            title: load.title.clone(),
+            title: load.tags.title.clone().unwrap_or_default(),
+            artist: load.tags.artist.clone(),
+            album: load.tags.album.clone(),
+            album_artist: load.tags.album_artist.clone(),
             start: load.start,
             autoplay: load.autoplay,
             volume: load.volume,

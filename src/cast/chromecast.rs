@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use ::chromecast::{
     Browser, Color, Edge, Ended, Event, FontFamily, HlsSegments, IdleReason, Media, MediaStatus,
-    PlayerState, StreamType, TextTrack, TextTrackStyle,
+    PlayerState, Song, StreamType, TextTrack, TextTrackStyle,
 };
 use stream_server::{
     AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, SubtitleSource, UHD, VideoCodec,
@@ -27,6 +27,7 @@ use super::target::{
 };
 use crate::hooks::Unhooked;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
+use crate::tags::Tags;
 use crate::time::Seconds;
 use media::tracks::language_tag;
 
@@ -249,6 +250,18 @@ fn style(style: &SubtitleStyle) -> TextTrackStyle {
     }
 }
 
+/// What a song says of itself besides its title, as `tags` do; none of a
+/// video, or of sound that says nothing of an artist or an album, as a
+/// film's or a radio's.
+fn song(sound: bool, tags: &Tags) -> Option<Song> {
+    let song = Song {
+        artist: tags.by().map(str::to_owned),
+        album: tags.album.clone(),
+        album_artist: tags.album_artist.clone(),
+    };
+    (sound && song != Song::default()).then_some(song)
+}
+
 /// The subtitles as a track, given anew the `given`th time at a URL of
 /// their own, as the device keeps what it fetched.
 fn track(subtitles: &Subtitles, given: u32) -> TextTrack {
@@ -427,7 +440,8 @@ impl Session for ChromecastSession {
             } else {
                 StreamType::Buffered
             },
-            title: Some(load.title.clone()).filter(|title| !title.is_empty()),
+            title: load.tags.title.clone(),
+            song: song(load.sound, &load.tags),
             duration: load.duration,
             text_tracks: load
                 .subtitles

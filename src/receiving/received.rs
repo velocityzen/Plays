@@ -22,6 +22,7 @@ use crate::block::{Block, BlockEvent, Direction, PlayedAs};
 use crate::player_window::{Opening, PlayerWindowHandle};
 use crate::receiving::Receiving;
 use crate::settings::{Deblocking, SeveralFiles};
+use crate::tags::Tags;
 use crate::time::Seconds;
 use media::decoder;
 use media::fitting::{Speed, speeds};
@@ -154,7 +155,7 @@ impl ReceivedCast {
     fn asked(&mut self, asked: Asked, cx: &mut Context<Self>) {
         let answer = match asked.command.clone() {
             Command::Status => return asked.status(self.status(cx)),
-            Command::Load(load) => self.load(load, cx),
+            Command::Load(load) => self.load(*load, cx),
             Command::Stop => {
                 self.stop(cx);
                 Ok(())
@@ -300,8 +301,15 @@ impl ReceivedCast {
         cx: &mut Context<Self>,
     ) {
         let label = (!load.title.trim().is_empty()).then(|| load.title.clone());
+        let tags = Tags {
+            title: label.clone(),
+            artist: load.artist,
+            album: load.album,
+            album_artist: load.album_artist,
+        };
         block.update(cx, |block, cx| {
             block.set_label(label, cx);
+            block.set_sent_tags(tags, cx);
             block.set_looping(false);
             block.set_volume(load.volume);
             block.set_muted(load.muted);

@@ -7,6 +7,7 @@ fn media_with_subtitles_as_load_takes_it() {
         content_type: "application/x-mpegURL".into(),
         stream_type: StreamType::Buffered,
         title: Some("A Film".into()),
+        song: None,
         duration: Some(5400.0),
         text_tracks: vec![TextTrack {
             id: 1,
@@ -25,7 +26,10 @@ fn media_with_subtitles_as_load_takes_it() {
     let json = media.json(Some(&style));
     assert_eq!(json["contentId"], media.url);
     assert_eq!(json["streamType"], "BUFFERED");
-    assert_eq!(json["metadata"]["title"], "A Film");
+    assert_eq!(
+        json["metadata"],
+        json!({"metadataType": 0, "title": "A Film"})
+    );
     assert_eq!(json["duration"], 5400.0);
     assert_eq!(json["hlsSegmentFormat"], "fmp4");
     assert_eq!(json["hlsVideoSegmentFormat"], "fmp4");
@@ -41,6 +45,47 @@ fn media_with_subtitles_as_load_takes_it() {
     assert_eq!(style["fontScale"], 1.25);
     assert_eq!(style["fontStyle"], "ITALIC");
     assert!(style.get("fontFamily").is_none());
+}
+
+#[test]
+fn a_song_is_shown_with_what_it_says_of_itself() {
+    let shown = |title: Option<&str>, song: Song| {
+        let media = Media {
+            url: "http://192.0.2.1:8080/a/song.flac".into(),
+            content_type: "audio/flac".into(),
+            stream_type: StreamType::Buffered,
+            title: title.map(str::to_owned),
+            song: Some(song),
+            duration: None,
+            text_tracks: Vec::new(),
+            hls_segments: None,
+        };
+        media.json(None)["metadata"].clone()
+    };
+    let song = Song {
+        artist: Some("Simon & Garfunkel".into()),
+        album: Some("Bookends".into()),
+        album_artist: Some("Various Artists".into()),
+    };
+    assert_eq!(
+        shown(Some("America"), song),
+        json!({
+            "metadataType": 3,
+            "title": "America",
+            "artist": "Simon & Garfunkel",
+            "albumName": "Bookends",
+            "albumArtist": "Various Artists",
+        })
+    );
+    // Only what it says.
+    let song = Song {
+        artist: Some("Simon & Garfunkel".into()),
+        ..Song::default()
+    };
+    assert_eq!(
+        shown(None, song),
+        json!({"metadataType": 3, "artist": "Simon & Garfunkel"})
+    );
 }
 
 #[test]

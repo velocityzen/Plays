@@ -143,6 +143,14 @@ pub struct Load {
     pub url: String,
     #[serde(default)]
     pub title: String,
+    /// Who made it, the album it's on, and whose that is, as the sender
+    /// shows them.
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub album_artist: Option<String>,
     /// Where to start, in seconds.
     #[serde(default)]
     pub start: f64,
@@ -196,6 +204,9 @@ impl Load {
         Self {
             url: url.into(),
             title: String::new(),
+            artist: None,
+            album: None,
+            album_artist: None,
             start: 0.0,
             autoplay: true,
             volume: 1.0,
@@ -215,7 +226,7 @@ impl Load {
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Command {
     /// Play this in place of what it played.
-    Load(Load),
+    Load(Box<Load>),
     Play,
     Pause,
     /// Go to this many seconds in.
@@ -259,7 +270,7 @@ impl Command {
     /// and titles and names cut short.
     pub fn checked(self) -> Result<Self, String> {
         match self {
-            Self::Load(load) => checked_load(load).map(Self::Load),
+            Self::Load(load) => Ok(Self::Load(Box::new(checked_load(*load)?))),
             Self::Seek { time } => {
                 at_or_past_start(time, "a time")?;
                 Ok(Self::Seek { time })
@@ -297,6 +308,10 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
     subtitles_checked(load.subtitles.as_ref())?;
     played_checked(load.video, load.audio)?;
     load.title = shown(&load.title, MOST_TITLE);
+    for tag in [&mut load.artist, &mut load.album, &mut load.album_artist] {
+        let text = tag.take().map(|text| shown(&text, MOST_TITLE));
+        *tag = text.filter(|text| !text.is_empty());
+    }
     load.changes = checked_changes(load.changes)?;
     if load.cast.len() > MOST_CAST {
         return Err(format!("a cast id of {} bytes", load.cast.len()));

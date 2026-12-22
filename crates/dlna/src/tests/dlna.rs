@@ -45,6 +45,9 @@ fn film() -> Media {
         ),
         kind: Kind::Video,
         title: Some("A Film".into()),
+        artist: None,
+        album: None,
+        album_artist: None,
         duration: Some(5400.0),
         size: None,
         subtitles: Some(Subtitles {

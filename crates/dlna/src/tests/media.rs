@@ -83,6 +83,9 @@ fn film() -> Media {
         features: Some("DLNA.ORG_OP=10;DLNA.ORG_CI=1".into()),
         kind: Kind::Video,
         title: Some("Tom & Jerry".into()),
+        artist: None,
+        album: None,
+        album_artist: None,
         duration: Some(5400.25),
         size: None,
         subtitles: Some(Subtitles {
@@ -126,6 +129,9 @@ fn didl_lite_without_subtitles_or_title() {
         features: None,
         kind: Kind::Audio,
         title: None,
+        artist: None,
+        album: None,
+        album_artist: None,
         duration: None,
         size: Some(123),
         subtitles: None,
@@ -142,6 +148,31 @@ fn didl_lite_without_subtitles_or_title() {
     );
     assert_eq!(res.attribute("size"), Some("123"));
     assert_eq!(res.attribute("duration"), None);
+    for tag in ["artist", "album", "albumArtist"] {
+        assert!(item.child(tag).is_none(), "{tag}");
+    }
+}
+
+#[test]
+fn didl_lite_of_a_song_says_whose_it_is() {
+    let song = Media {
+        kind: Kind::Audio,
+        title: Some("One <Two>".into()),
+        artist: Some("Simon & Garfunkel".into()),
+        album: Some("\"Best\" of".into()),
+        album_artist: Some("Various Artists".into()),
+        subtitles: None,
+        ..film()
+    };
+    let didl = Element::parse(&song.didl()).unwrap();
+    let item = didl.child("item").unwrap();
+    let said = |tag| item.child_text(tag);
+    assert_eq!(said("class"), Some("object.item.audioItem.musicTrack"));
+    assert_eq!(said("title"), Some("One <Two>"));
+    assert_eq!(said("artist"), Some("Simon & Garfunkel"));
+    assert_eq!(said("album"), Some("\"Best\" of"));
+    assert_eq!(said("albumArtist"), Some("Various Artists"));
+    assert_eq!(item.child("res").unwrap().text(), song.url);
 }
 
 #[test]

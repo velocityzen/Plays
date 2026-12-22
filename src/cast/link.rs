@@ -30,6 +30,7 @@ use super::target::{
 };
 use crate::hooks::{Unhooked, changed};
 use crate::settings::SubtitleStyle;
+use crate::tags::Tags;
 use crate::time::Seconds;
 use media::decoder::pool;
 use media::framing;
@@ -53,7 +54,9 @@ const LONGEST: f64 = 100.0 * 365.25 * 24.0 * 60.0 * 60.0;
 #[derive(Clone, Debug)]
 pub struct Request {
     pub source: Source,
-    pub title: String,
+    /// What a device shows of it: titled by its file's name where its tags
+    /// give it no title.
+    pub tags: Tags,
     pub video: Pick,
     pub audio: Pick,
     pub subtitles: Option<SubtitleChoice>,
@@ -716,7 +719,7 @@ impl Worker {
             .add_unless(cast_request.clone(), device.address, &cancel)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let load = Load {
-            title: request.title,
+            tags: request.tags,
             start: request.start,
             autoplay: request.autoplay,
             volume: request.volume,
@@ -1071,7 +1074,7 @@ impl Worker {
         self.request = request;
         self.subtitles = subtitles;
         self.load = Load {
-            title: std::mem::take(&mut self.load.title),
+            tags: std::mem::take(&mut self.load.tags),
             start,
             autoplay,
             volume: self.load.volume,
@@ -1227,7 +1230,8 @@ fn load_for(cast: &Cast) -> Load {
         url: cast.url(),
         mime: cast.mime().to_owned(),
         protocol_info: cast.protocol_info(),
-        title: String::new(),
+        tags: Tags::default(),
+        sound: cast.plan().video.is_none(),
         duration: cast.duration(),
         live: cast.duration().is_none(),
         segments: match cast.plan().delivery {

@@ -403,3 +403,63 @@ fn a_block_cast_to_a_plays_has_it_play_at_its_speed_and_step_frames(cx: &mut gpu
     let speed = cast.block.read_with(&cx, |block, _| block.speed());
     assert_eq!(speed, faster, "and at it here");
 }
+
+/// What a TV is told to load as the fixture `name` is cast to it.
+fn loaded_on_a_tv(cx: &mut gpui::TestAppContext, name: &str) -> crate::cast::target::Load {
+    use std::sync::Arc;
+
+    use crate::cast::fake::{Call, FakeTarget};
+    use crate::cast::{Casting, Shows};
+    use crate::testing::{self, fixture};
+
+    let (window, mut cx) = testing::start(cx);
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    gpui::TestAppContext::update(&cx, |cx| {
+        cx.set_global(Casting::local(vec![Arc::new(fake.clone())]))
+    });
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture(name)], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
+    let mut loaded = None;
+    testing::wait_until(&mut cx, |_| {
+        let screen = fake.screen(&tv);
+        loaded = screen.lock().calls.iter().find_map(|call| match call {
+            Call::Load(load) => Some(load.as_ref().clone()),
+            _ => None,
+        });
+        loaded.is_some()
+    });
+    loaded.unwrap()
+}
+
+/// A song is cast as the song its tags say it is.
+#[gpui::test]
+fn a_song_is_cast_with_its_tags(cx: &mut gpui::TestAppContext) {
+    let load = loaded_on_a_tv(cx, "tune.flac");
+    assert!(load.sound);
+    assert_eq!(
+        load.tags,
+        Tags {
+            artist: Some("Plays".into()),
+            album: Some("Fixtures".into()),
+            album_artist: Some("Various Artists".into()),
+            ..Tags::titled("Tone")
+        }
+    );
+}
+
+/// A video with no tags is cast by its file's name alone, and isn't sound.
+#[gpui::test]
+fn a_video_with_no_tags_is_cast_by_its_name(cx: &mut gpui::TestAppContext) {
+    let load = loaded_on_a_tv(cx, "clip.mp4");
+    assert!(!load.sound);
+    assert_eq!(load.tags, Tags::titled("clip.mp4"));
+}
