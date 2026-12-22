@@ -51,15 +51,11 @@ fn tokens_differ() {
     assert_ne!(token(), token());
 }
 
-/// The events listener stops once the session closes, with nothing
-/// connecting to it: when the Mac changes network, the address it
-/// listens at goes, and nothing can.
-#[test]
-fn the_events_listener_stops_without_being_woken() {
-    let fake = FakeRenderer::start(Renderer::Tv);
-    let (events, mut heard) = network::events::events();
-    let token = token();
-    let inner = Arc::new(Inner {
+/// A session with `fake`, its events to come under `token`, that nothing
+/// listens to nor polls.
+fn unpolled(fake: &FakeRenderer, token: &str) -> (Arc<Inner>, Receiver<Event>) {
+    let (events, heard) = network::events::events();
+    let inner = Inner {
         device: fake.device(),
         state: Mutex::default(),
         events,
@@ -68,7 +64,50 @@ fn the_events_listener_stops_without_being_woken() {
         poll_every: AtomicU64::new(POLL.as_millis() as u64),
         polling: Mutex::default(),
         clock: Clock::system(),
-    });
+    };
+    (Arc::new(inner), heard)
+}
+
+/// What an event said, that's to be asked about, is still to be once the
+/// renderer didn't answer.
+#[test]
+fn an_event_is_asked_about_till_that_is_answered() {
+    let mut fake = FakeRenderer::start(Renderer::Tv);
+    let (inner, _events) = unpolled(&fake, &token());
+    let stopped = Some(TransportState::Stopped);
+    {
+        let mut state = inner.state();
+        state.asked = true;
+        state.doubted.clone_from(&stopped);
+    }
+    fake.go_away();
+    assert!(inner.poll(0).is_err());
+    assert_eq!(inner.state().doubted, stopped);
+}
+
+/// An answer isn't taken where an event came since it was asked, as that
+/// may be newer: what it does is asked again, at once.
+#[test]
+fn an_answer_an_event_came_before_is_asked_again_at_once() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let (inner, _events) = unpolled(&fake, &token());
+    let (polling, wake) = clock::channel(&Clock::system());
+    *lock(&inner.polling) = Some(polling);
+    let told = inner.state().told;
+    assert!(!inner.doubts(&TransportState::Stopped));
+    assert_eq!(inner.answered(TransportState::Playing, None, told), None);
+    assert!(inner.state().doubted.is_some());
+    assert_eq!(wake.try_recv(), Ok(()));
+}
+
+/// The events listener stops once the session closes, with nothing
+/// connecting to it: when the Mac changes network, the address it
+/// listens at goes, and nothing can.
+#[test]
+fn the_events_listener_stops_without_being_woken() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let token = token();
+    let (inner, mut heard) = unpolled(&fake, &token);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     // An event heard: it's listening.
     let body = fake.state().last_change(RENDERING_CONTROL);

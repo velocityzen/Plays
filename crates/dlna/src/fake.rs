@@ -19,7 +19,7 @@ use crate::soap;
 use crate::ssdp::{self, Advert, MEDIA_RENDERER};
 use crate::xml::{Element, escape};
 
-const AV_TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:1";
+pub(crate) const AV_TRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:1";
 pub(crate) const RENDERING_CONTROL: &str = "urn:schemas-upnp-org:service:RenderingControl:1";
 const CONNECTION_MANAGER: &str = "urn:schemas-upnp-org:service:ConnectionManager:1";
 /// What it says it plays something else when told to.
@@ -390,6 +390,16 @@ impl FakeRenderer {
             let mut state = self.state();
             state.transport = "STOPPED".into();
             state.position = state.duration;
+        }
+        notify(&self.state, AV_TRANSPORT, None);
+    }
+
+    /// Play what it was given again from the start, as from its remote.
+    pub fn play_again(&self) {
+        {
+            let mut state = self.state();
+            state.transport = "PLAYING".into();
+            state.position = 0.0;
         }
         notify(&self.state, AV_TRANSPORT, None);
     }

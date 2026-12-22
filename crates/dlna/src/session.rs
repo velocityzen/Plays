@@ -111,6 +111,15 @@ struct State {
     /// An event said it plays something not given it here; it's asked on
     /// the next poll.
     suspect: bool,
+    /// What it does was last heard by asking, and no event has said the
+    /// same since: those that come may be from before it was asked.
+    asked: bool,
+    /// What an event said it does, that isn't what it said when asked;
+    /// it's asked again on the next poll.
+    doubted: Option<TransportState>,
+    /// How many events of what it does have come, so one that comes as
+    /// it's asked is known of.
+    told: u64,
     subscriptions: Vec<Subscription>,
     /// The services an event has come from. One subscribed to is asked
     /// still until one does: its events may never reach us, as when a
@@ -358,13 +367,24 @@ impl Inner {
     fn poll(&self, polls: u32) -> Result<Option<Ended>> {
         let mark = self.mark();
         let often = self.poll_every.load(Ordering::Relaxed) < POLL.as_millis() as u64;
-        let state = if self.evented(Evented::AvTransport)
-            || (often && !polls.is_multiple_of(STATE_EVERY))
+        let (doubted, told) = {
+            let mut state = self.state();
+            (state.doubted.take(), state.told)
+        };
+        let state = if doubted.is_none()
+            && (self.evented(Evented::AvTransport) || (often && !polls.is_multiple_of(STATE_EVERY)))
         {
             None
         } else {
-            let state = self.transport_state(POLL_ANSWER)?;
-            Some((state, self.now()))
+            match self.transport_state(POLL_ANSWER) {
+                Ok(state) => self.answered(state, doubted.as_ref(), told),
+                Err(err) => {
+                    // Still to be asked about.
+                    let mut state = self.state();
+                    state.doubted = state.doubted.take().or(doubted);
+                    return Err(err);
+                }
+            }
         };
         let (position, heard) = self.position_heard(POLL_ANSWER)?;
         let since_sent = mark.is_some() && self.mark() == mark;
@@ -399,6 +419,46 @@ impl Inner {
         Ok(None)
     }
 
+    /// What it does and when that was heard, by its `answer`: asked
+    /// as `told` events had come, for what one said, `doubted`, if one was.
+    /// `None` where another came since, which may be newer than the answer:
+    /// it's asked again.
+    fn answered(
+        &self,
+        answer: TransportState,
+        doubted: Option<&TransportState>,
+        told: u64,
+    ) -> Option<(TransportState, Instant)> {
+        {
+            let mut state = self.state();
+            if state.told == told {
+                // As the event said: its events have caught up.
+                state.asked = doubted != Some(&answer);
+                return Some((answer, self.now()));
+            }
+            state.asked = true;
+            if state.doubted.is_none() {
+                state.doubted = Some(state.status.state.clone());
+            }
+        }
+        self.wake();
+        None
+    }
+
+    /// An event said it's doing `event`: whether that's to be asked about,
+    /// as it said something else when asked, which may be newer.
+    fn doubts(&self, event: &TransportState) -> bool {
+        let mut state = self.state();
+        state.told += 1;
+        let doubted = state.asked && *event != state.status.state;
+        if doubted {
+            state.doubted = Some(event.clone());
+        } else {
+            state.asked = false;
+        }
+        doubted
+    }
+
     /// An event's LastChange, from `of`.
     fn changed(&self, of: Evented, last_change: &Element) {
         let instance = last_change
@@ -427,6 +487,9 @@ impl Inner {
                     self.state().suspect = true;
                 }
                 let state = value("TransportState").map(TransportState::parse);
+                if state.as_ref().is_some_and(|state| self.doubts(state)) {
+                    return self.wake();
+                }
                 let duration = value("CurrentTrackDuration")
                     .or(value("CurrentMediaDuration"))
                     .and_then(media::seconds)

@@ -808,6 +808,21 @@ fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
     assert_eq!(playing.position, Seconds(30.0));
 }
 
+/// A TV that plays again once it came to the end, as from its remote,
+/// plays: it isn't left at the end.
+#[test]
+fn a_tv_that_plays_again_after_the_end_plays() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    status_until(&mut *session, |status| status.state == State::Playing);
+    tv.finish();
+    status_until(&mut *session, |status| status.state == State::Ended);
+    tv.play_again();
+    let playing = status_until(&mut *session, |status| status.state == State::Playing);
+    assert_eq!(playing.position, Seconds(0.0));
+}
+
 /// A TV that won't seek till it plays is sent there once it does: till
 /// it's heard since, it's where it was sent, not where it was. Sent
 /// between seconds, it's at the whole second its seek goes to, as it's

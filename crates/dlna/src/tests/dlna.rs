@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use network::events::{Receiver, wait, wait_for};
 
-use crate::fake::{FakeRenderer, Kind as Renderer, RENDERING_CONTROL, SOMETHING_ELSE};
+use crate::fake::{
+    AV_TRANSPORT, FakeRenderer, Kind as Renderer, RENDERING_CONTROL, SOMETHING_ELSE,
+};
 use crate::http::Url;
 use crate::session::{GONE_AFTER, POLL};
 use crate::xml::Element;
@@ -587,6 +589,117 @@ fn a_tv_whose_events_never_come_is_asked() {
             .status(|status| status.state == TransportState::Stopped)
             .is_some()
     );
+}
+
+/// Where `fake`'s events of what it does go, and one that says it does
+/// `transport`.
+fn event_of(fake: &FakeRenderer, transport: &str) -> (String, String, String) {
+    let mut state = fake.state();
+    let subscriber = state
+        .subscribers
+        .iter()
+        .find(|subscriber| subscriber.service == AV_TRANSPORT)
+        .cloned()
+        .expect("subscribed to what it does");
+    let does = std::mem::replace(&mut state.transport, transport.to_owned());
+    let body = state.last_change(AV_TRANSPORT);
+    state.transport = does;
+    (subscriber.callback, subscriber.sid, body)
+}
+
+/// Have `fake` say, late or not, that it does `transport`.
+fn says(fake: &FakeRenderer, transport: &str) {
+    let (callback, sid, body) = event_of(fake, transport);
+    notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
+}
+
+/// A TV whose events come late, playing the film, and asked so: the
+/// events of it are yet to come.
+fn asked_and_playing() -> (FakeRenderer, Clock, Session, Receiver<Event>) {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    fake.state().silent = true;
+    let (clock, session, mut events) = connected(&fake);
+    session.load(&film()).unwrap();
+    session.play().unwrap();
+    let playing = Asked::new(&fake, &clock, &mut events)
+        .status(|status| status.state == TransportState::Playing);
+    assert!(playing.is_some());
+    (fake, clock, session, events)
+}
+
+/// Events that come once it was asked, but say what it did before, aren't
+/// taken for what it does now: it's asked again. Once they've caught up,
+/// each is taken as it comes.
+#[test]
+fn events_from_before_it_was_asked_are_not_news() {
+    let (fake, clock, session, mut events) = asked_and_playing();
+    for before in ["NO_MEDIA_PRESENT", "STOPPED"] {
+        let times = asked(&fake, "GetTransportInfo");
+        says(&fake, before);
+        assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() > times));
+        clock.until_waiting(1);
+        assert_eq!(session.status().state, TransportState::Playing, "{before}");
+    }
+    says(&fake, "PLAYING");
+    // Asked no more: it's still said to play then.
+    let times = asked(&fake, "GetTransportInfo");
+    says(&fake, "PAUSED_PLAYBACK");
+    let mut heard = Vec::new();
+    let paused = wait_for(&mut events, |event| {
+        if let Event::Status(status) = event {
+            heard.push(status.state.clone());
+        }
+        heard.last() == Some(&TransportState::Paused)
+    });
+    assert!(paused.is_some());
+    assert!(!heard.contains(&TransportState::Stopped), "{heard:?}");
+    assert!(!heard.contains(&TransportState::NoMedia), "{heard:?}");
+    assert_eq!(asked(&fake, "GetTransportInfo"), times);
+}
+
+/// An event that says something else than it did when asked, as it does
+/// now, is heard once it's asked again, and those after it as they come.
+#[test]
+fn an_event_that_is_news_is_heard_once_it_is_asked() {
+    let (fake, _clock, _session, mut events) = asked_and_playing();
+    // The event that it plays never came.
+    fake.state().transport = "PAUSED_PLAYBACK".into();
+    let times = asked(&fake, "GetTransportInfo");
+    says(&fake, "PAUSED_PLAYBACK");
+    assert!(status(&mut events, |it| it.state == TransportState::Paused).is_some());
+    assert_eq!(asked(&fake, "GetTransportInfo"), times + 1);
+    says(&fake, "STOPPED");
+    assert!(status(&mut events, |it| it.state == TransportState::Stopped).is_some());
+    assert_eq!(asked(&fake, "GetTransportInfo"), times + 1, "not asked");
+}
+
+/// An event that comes as it's asked is newer than the answer, which was on
+/// its way: it's asked again, not taken to do what it did before.
+#[test]
+fn an_event_as_it_is_asked_is_newer_than_the_answer() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    fake.state().silent = true;
+    let (clock, session, mut events) = connected(&fake);
+    session.load(&film()).unwrap();
+    session.play().unwrap();
+    fake.state().answers_held = true;
+    clock.until_waiting(1);
+    clock.step(POLL);
+    assert!(fake.wait_for(|state| state.answers_waiting == 1));
+    let held = fake.state().calls.last().map(|call| call.action.clone());
+    assert_eq!(held.as_deref(), Some("GetTransportInfo"));
+    fake.state().transport = "PAUSED_PLAYBACK".into();
+    says(&fake, "PAUSED_PLAYBACK");
+    assert!(status(&mut events, |it| it.state == TransportState::Paused).is_some());
+    fake.state().answers_held = false;
+    assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() == 2));
+    clock.until_waiting(1);
+    assert_eq!(session.status().state, TransportState::Paused);
+    while let Ok(event) = events.try_recv() {
+        let playing =
+            matches!(&event, Event::Status(status) if status.state == TransportState::Playing);
+        assert!(!playing, "{event:?}");
+    }
 }
 
 /// A session with a fake `renderer`, on a clock the test steps: it's

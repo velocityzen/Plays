@@ -659,7 +659,11 @@ impl DlnaSession {
         while let Some(event) = self.core.heard() {
             match event {
                 Event::Status(status) => match status.state {
-                    TransportState::Playing => self.played = true,
+                    // Again after its end too, as from its remote.
+                    TransportState::Playing => {
+                        self.played = true;
+                        self.finished = false;
+                    }
                     TransportState::Stopped | TransportState::NoMedia if self.played => {
                         self.finished = true;
                     }
