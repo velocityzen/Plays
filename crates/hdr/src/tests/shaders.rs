@@ -682,10 +682,11 @@ impl Function {
     /// matrices whose weights cancel more again: Dolby Vision's, and those
     /// a shot's six-vector trims take light back to RGB by. Most of all a
     /// squeeze into a screen's gamut, which takes its colors to the edge,
-    /// where the most saturated are.
+    /// where the most saturated are, and whose edge falls steeply with hue
+    /// beside pure blue.
     fn tolerance(self, case: &Case) -> f32 {
         match self {
-            GamutSqueezed => 2e-3,
+            GamutSqueezed => 5e-3,
             DoviLight => 1e-3,
             _ if self.cancels(case) => 1e-3,
             ToneMap | SceneToneMap | ShotToneMap | Bt2390ToneMap | ToneMapped

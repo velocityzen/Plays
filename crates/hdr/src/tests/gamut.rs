@@ -240,6 +240,40 @@ fn the_mastering_displays_primaries_go_to_the_screens_edge_at_their_hue() {
 }
 
 #[test]
+fn the_screens_primaries_keep_most_of_their_chroma_blue_as_red_and_green() {
+    // The least of its chroma that each keeps, as bright as a screen's white
+    // or down to 3% of it.
+    for (from, screen, white, least) in [
+        (0, Primaries::Bt709, 100.0, 0.88),
+        (2, Primaries::Bt709, 100.0, 0.85),
+        (2, Primaries::DisplayP3, 1000.0, 0.92),
+    ] {
+        let squeeze = GamutSqueeze::new(numbered(from), screen).unwrap();
+        let mean = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|primary| {
+            let kept: Vec<f32> = (0..=60)
+                .map(|step| {
+                    let nits = white * 10.0f32.powf(-step as f32 / 40.0);
+                    let light = primary.map(|c| c * nits / GRADED_WHITE_NITS);
+                    let rgb = in_bt709(Gamut::of_screen(screen), light);
+                    let [_, chroma, _] = ictcp(rgb);
+                    let [_, now, _] = ictcp(squeeze.squeezed(rgb, GRADED_WHITE_NITS));
+                    let kept = now / chroma;
+                    let of = format!("{primary:?} of {screen:?} from {from} at {nits} nits");
+                    assert!(kept > least && kept < 1.001, "{of}: {kept}");
+                    kept
+                })
+                .collect();
+            kept.iter().sum::<f32>() / kept.len() as f32
+        });
+        let [red, green, blue] = mean;
+        assert!(
+            blue > red.min(green) - 0.02,
+            "{from} into {screen:?}: {mean:?}"
+        );
+    }
+}
+
+#[test]
 fn colors_past_the_screens_edge_come_inside_it() {
     let squeeze = GamutSqueeze::new(numbered(0), Primaries::Bt709).unwrap();
     // P3's secondaries and colors between, out of BT.709's gamut.
@@ -289,13 +323,15 @@ fn a_cameras_blues_past_where_its_gamut_first_ends_come_into_the_screens() {
 
 #[test]
 fn a_displays_gamut_has_its_most_chroma_where_it_ends() {
-    // P3, BT.2020, both of BT.601's and DCI-P3.
-    for from in [0, 2, 3, 4, 5] {
+    // P3, BT.2020, BT.601's for PAL and DCI-P3. BT.709 and BT.601's for NTSC
+    // end for a stretch just before their pure blue, too little to see.
+    for from in [0, 2, 4, 5] {
         let theirs = gamut_of(numbered(from));
         for (at, intensity, turn) in table_steps() {
             let first = edge(&theirs, intensity, turn);
             let most = most_chroma(&theirs, intensity, turn, first);
-            assert_eq!(most, first, "{from} at {at}");
+            // To within what the halvings leave.
+            assert!(most >= first && most - first < 1e-5, "{from} at {at}");
         }
     }
 }

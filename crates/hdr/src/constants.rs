@@ -98,6 +98,8 @@ pub const DETAIL_EDGES: f32 = 4.0;
 /// squeezed in from a mastering display's wider gamut (`gamut`).
 pub const SQUEEZE_FROM: f32 = 0.8;
 /// The intensities and hues in a gamut squeeze's table (`gamut`), which
-/// the shaders read as a texture that many texels down and across.
+/// the shaders read as a texture that many texels down and across. The
+/// screen's edge has a steep peak at its pure blue, which half as many hues
+/// cut off, and took more of that blue's color than of red's or green's.
 pub const GAMUT_INTENSITIES: f32 = 32.0;
-pub const GAMUT_HUES: f32 = 128.0;
+pub const GAMUT_HUES: f32 = 256.0;

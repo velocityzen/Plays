@@ -75,8 +75,9 @@ const EDGE_STEP: f32 = 1.0 / 32.0;
 /// The most chroma a gamut is taken to end at on the way out from gray.
 const MOST_CHROMA: f32 = 1.0;
 
-/// How many times the step a gamut's edge is found in is halved.
-const EDGE_HALVINGS: u32 = 20;
+/// How many times the step a gamut's edge is found in is halved: to within
+/// 1e-5 of chroma.
+const EDGE_HALVINGS: u32 = 12;
 
 /// How far toward the edge a color is, as a share of where a squeeze
 /// starts, that its channels are measured at for `GamutSqueeze::protected`:
