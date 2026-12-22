@@ -112,8 +112,25 @@ fn words(part: &str, layout: &gpui::LineLayout) -> Vec<Word> {
         .flat_map(|run| &run.glyphs)
         .map(|glyph| (glyph.index, f32::from(glyph.position.x)))
         .collect();
-    edges.sort_by_key(|(index, _)| *index);
     let width = f32::from(layout.width);
+    // Letters from right to left are as far across as those before them in
+    // the text are wide, as rows are filled in that order.
+    if !edges.is_sorted_by_key(|(index, _)| *index) {
+        let ends: Vec<f32> = edges
+            .iter()
+            .skip(1)
+            .map(|(_, x)| *x)
+            .chain([width])
+            .collect();
+        for ((_, x), end) in edges.iter_mut().zip(ends) {
+            *x = end - *x;
+        }
+        edges.sort_by_key(|(index, _)| *index);
+        let mut across = 0.0;
+        for (_, x) in &mut edges {
+            across += std::mem::replace(x, across);
+        }
+    }
     // Where the first glyph from `at` on starts, or the part ends.
     let x = |at: usize| {
         let next = edges.partition_point(|(index, _)| *index < at);

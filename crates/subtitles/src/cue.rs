@@ -454,6 +454,12 @@ pub struct Styled {
     pub shape_clip: Option<ShapeClip>,
     /// The drawings in its text, in order.
     pub drawings: Vec<Drawn>,
+    /// How what's in its rows without letters is sized, row by row.
+    pub blanks: Vec<Blank>,
+    /// It's laid out as one paragraph, going the way its first letter does,
+    /// as Encoding or `\fe` −1 has it; else each run of a look is one of its
+    /// own, going from left to right, as VSFilter lays them out.
+    pub one_paragraph: bool,
     pub wrap: Wrap,
     /// Drawn over lines on lower layers, and kept out of the way of only
     /// those on its own.
@@ -796,6 +802,20 @@ pub struct Drawn {
     pub drawing: Arc<Drawing>,
     /// How far below the baseline its bottom is.
     pub lowered: f32,
+}
+
+/// A space or the line break of a row of a line that has nothing else in
+/// it, which its text has only the break of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Blank {
+    /// Which of the line's parts between line breaks the row is, from 0.
+    pub part: usize,
+    /// A space: a row without any is half as tall as its line break.
+    pub space: bool,
+    /// Its font, size and outline, as a `Span` and its `Look` have them.
+    pub font: u8,
+    pub size: f32,
+    pub outline_width: [f32; 2],
 }
 
 /// The space a drawing has in its line's text.

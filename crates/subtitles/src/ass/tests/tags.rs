@@ -314,8 +314,8 @@ fn letters_are_turned_slanted_and_stretched_as_libass_turns_them() {
         ]
     );
     // A style's Angle turns it about z, as `\r` turns it back; its scales
-    // stretch it, as `\fscx` over `\fscy` does, but not where either is
-    // none, and a thousand times at most.
+    // stretch it, as `\fscx` over `\fscy` does, or alone where that's none,
+    // and a thousand times at most.
     let angled = Script::parse(&format!(
         "[V4+ Styles]\n{FORMAT_LINE}\n\
          Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,200,100,0,15,1,2,2,2,10,10,10,1\n"
@@ -324,7 +324,7 @@ fn letters_are_turned_slanted_and_stretched_as_libass_turns_them() {
         &angled,
         "Default",
         [0; 3],
-        r"a{\frz5\fscx50}b{\r}c{\fscy0}d{\fscy0.01\fscx100}e{\fscy100\fscx0.01}f",
+        r"a{\frz5\fscx50}b{\r}c{\fscy0}d{\fscy0.01\fscx100}e{\fscy100\fscx0.01}f{\fscx0}g",
     );
     let z = |angle| [0.0, 0.0, angle];
     assert_eq!(
@@ -333,8 +333,9 @@ fn letters_are_turned_slanted_and_stretched_as_libass_turns_them() {
             turn(z(15.0), [0.0; 2], 2.0),
             turn(z(5.0), [0.0; 2], 0.5),
             turn(z(15.0), [0.0; 2], 2.0),
-            turn(z(15.0), [0.0; 2], 1.0),
+            turn(z(15.0), [0.0; 2], 2.0),
             turn(z(15.0), [0.0; 2], 1000.0),
+            turn(z(15.0), [0.0; 2], 0.001),
             turn(z(15.0), [0.0; 2], 0.001),
         ]
     );
@@ -1953,4 +1954,29 @@ fn outlines_and_shadows_reach_no_further_than_the_canvas() {
     ));
     let styled = line(&script, "Wide", [0; 3], "x").styled.unwrap();
     assert_eq!((styled.outline, styled.shadow), ([384.0; 2], [384.0; 2]));
+}
+
+#[test]
+fn a_row_without_letters_has_its_spaces_and_its_break() {
+    let script = script();
+    // Of each blank, which row it's in, whether it's a space, and whether
+    // it's 9 high.
+    let blanks = |text: &str| -> Vec<(usize, bool, bool)> {
+        let styled = line(&script, "Default", [0; 3], text).styled.unwrap();
+        let blanks = styled.blanks.iter();
+        blanks
+            .map(|blank| (blank.part, blank.space, blank.size == 9.))
+            .collect()
+    };
+    assert_eq!(
+        blanks(r"a\N  {\fs9} \N\Nb"),
+        [
+            (1, true, false),
+            (1, true, true),
+            (1, false, true),
+            (2, false, true),
+        ]
+    );
+    // One with letters, or a drawing, has none, before them or after.
+    assert_eq!(blanks(r" a \N b \N{\p1}m 0 0 l 9 9{\p0} \N c"), []);
 }

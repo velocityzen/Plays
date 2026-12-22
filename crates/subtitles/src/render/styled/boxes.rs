@@ -226,39 +226,74 @@ pub(super) fn background(line: &Line, bounds: Bounds<Pixels>, color: u32) -> Tex
 
 /// The shadows and boxes of a line of BorderStyle 3, apart, laid out in
 /// `parts`, piece by piece: through a turned piece's
-/// projection, each shadow its own shadow off after it.
-pub(super) fn box_marks(line: &Line, parts: &[Part], pieces: &[Piece]) -> [Vec<TextMark>; 2] {
+/// projection, each shadow its own shadow off after it. See-through ones of
+/// a color are one shape `as_shapes`, so they're no darker where they
+/// overlap.
+pub(super) fn box_marks(
+    line: &Line,
+    parts: &[Part],
+    pieces: &[Piece],
+    as_shapes: bool,
+) -> [Vec<TextMark>; 2] {
     let boxes = boxes(line, parts);
     let (across, down) = line.borders;
-    let ours = |piece: &Piece, run: &Run| piece.has(run.part, run.glyphs[0]);
     let (mut shadows, mut outlines) = (Vec::new(), Vec::new());
     for piece in pieces {
-        for &(bounds, run) in boxes.iter().filter(|(_, run)| ours(piece, run)) {
+        let ours = |run: &Run| piece.has(run.part, run.glyphs[0]);
+        for &(bounds, run) in boxes.iter().filter(|(_, run)| ours(run)) {
+            let marked = |marks: &mut Vec<(u32, TextMark)>, color, [dx, dy]: [f32; 2]| {
+                let marked = |bounds| background(line, bounds, color);
+                let mark = match piece.turning {
+                    Turning::Flat => marked(bounds + point(px(dx), px(dy))),
+                    Turning::Through(projection) => TextMark::Transformed {
+                        projection: moved(projection, [dx, dy]),
+                        marks: vec![marked(bounds)],
+                    },
+                    Turning::Behind => return,
+                };
+                marks.push((color, mark));
+            };
             let [dx, dy] = run.look.shadow_offset;
-            if [dx, dy] == [0.0; 2] {
-                continue;
+            if [dx, dy] != [0.0; 2] {
+                marked(&mut shadows, run.look.shadow, [dx * across, dy * down]);
             }
-            let (dx, dy) = (dx * across, dy * down);
-            let shadow = |bounds| background(line, bounds, run.look.shadow);
-            match piece.turning {
-                Turning::Flat => shadows.push(shadow(bounds + point(px(dx), px(dy)))),
-                Turning::Through(projection) => shadows.push(TextMark::Transformed {
-                    projection: moved(projection, [dx, dy]),
-                    marks: vec![shadow(bounds)],
-                }),
-                Turning::Behind => {}
-            }
+            marked(&mut outlines, outline_of(&run.look, run.first), [0.0; 2]);
         }
     }
-    layer(pieces, None, &mut outlines, |piece, marks| {
-        marks.extend(
-            boxes
-                .iter()
-                .filter(|(_, run)| ours(piece, run))
-                .map(|&(bounds, run)| background(line, bounds, outline_of(&run.look, run.first))),
-        );
-    });
-    [shadows, outlines]
+    [shadows, outlines].map(|marks| {
+        if as_shapes {
+            once(marks)
+        } else {
+            marks.into_iter().map(|(_, mark)| mark).collect()
+        }
+    })
+}
+
+/// `marks`, each with its color, those of each see-through color as one
+/// shape, where the first of them is.
+fn once(marks: Vec<(u32, TextMark)>) -> Vec<TextMark> {
+    let mut colors: Vec<(u32, Vec<TextMark>)> = Vec::with_capacity(marks.len());
+    for (color, mark) in marks {
+        let see_through = (1..0xff).contains(&(color & 0xff));
+        match colors
+            .iter_mut()
+            .find(|(of, _)| see_through && *of == color)
+        {
+            Some((_, marks)) => marks.push(mark),
+            None => colors.push((color, vec![mark])),
+        }
+    }
+    colors
+        .into_iter()
+        .flat_map(|(_, marks)| match marks.len() {
+            1 => marks,
+            _ => vec![TextMark::Shape {
+                marks,
+                grown: [0.0; 2],
+                cut: Vec::new(),
+            }],
+        })
+        .collect()
 }
 
 /// `bounds` grown by `across` and `down` on each side.
@@ -271,8 +306,7 @@ pub(super) fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<P
 
 /// A box behind each run of `line`'s glyphs that have outlines or shadows, as
 /// far out as its outline is wide across and down, a pixel at least, and how it
-/// looks; only those of the first and last of its rows with glyphs reach out
-/// above and below, however wide they are. Each glyph's box is as tall as its
+/// looks. Each glyph's box is as tall as its
 /// letters are big, from its face's win ascent above the baseline, and, as in
 /// VSFilter, it and how far out it reaches are as much bigger again as its
 /// line's letters are scaled, and as much wider again as they're stretched,
@@ -280,13 +314,6 @@ pub(super) fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<P
 fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let (across, down) = line.borders;
     let scale = line.styled.scale;
-    let lettered = || {
-        parts
-            .iter()
-            .enumerate()
-            .flat_map(|(at, part)| part.runs.iter().map(move |run| (at, run.row)))
-    };
-    let (first, last) = (lettered().next(), lettered().next_back());
     let mut boxes: Vec<(Bounds<Pixels>, Run)> = Vec::new();
     let pieces = line.fills.iter().zip(&line.starts).zip(parts).enumerate();
     for (at, ((fill, &start), part)) in pieces {
@@ -305,16 +332,6 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
                 (beside * across * scale * stretch).max(1.0),
                 (pad * down * scale).max(1.0),
             );
-            let above = if first == Some((at, glyph.row)) {
-                pad
-            } else {
-                0.0
-            };
-            let below = if last == Some((at, glyph.row)) {
-                pad
-            } else {
-                0.0
-            };
             let top = part.top + glyph.row as f32 * line.line_height;
             let x = left + glyph.start;
             // A drawing's as wide and tall as it is, as libass boxes it.
@@ -348,26 +365,21 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
             // start, as VSFilter and libass fill it.
             let (start, end) = (x - beside, right + beside);
             let bounds = Bounds::from_corners(
-                point(px(start.min(end)), px(top - above)),
-                point(px(start.max(end)), px(bottom + below)),
+                point(px(start.min(end)), px(top - pad)),
+                point(px(start.max(end)), px(bottom + pad)),
             );
             let ours = boxes.len() > begun;
             match boxes.last_mut() {
                 Some((united, run))
                     if ours
                         && (run.look, run.first) == (look, glyph.first)
+                        && (bounds.top(), bounds.bottom()) == (united.top(), united.bottom())
                         && bounds.left() <= united.right()
                         && united.left() <= bounds.right() =>
                 {
                     *united = Bounds::from_corners(
-                        point(
-                            united.left().min(bounds.left()),
-                            united.top().min(bounds.top()),
-                        ),
-                        point(
-                            united.right().max(bounds.right()),
-                            united.bottom().max(bounds.bottom()),
-                        ),
+                        point(united.left().min(bounds.left()), united.top()),
+                        point(united.right().max(bounds.right()), united.bottom()),
                     );
                 }
                 _ => boxes.push((bounds, glyph)),
@@ -377,8 +389,8 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     boxes
 }
 
-/// The box behind the whole of a line of BorderStyle 4: around its text,
-/// as far out as its last look's shadow is across and down
+/// The box behind the whole of a line of BorderStyle 4: around its text
+/// with its outlines, as far out as its last look's shadow is across and down
 /// where that's past 0, in its shadow's color; none if that's no wider
 /// than nothing, its letters set back further than they're wide.
 pub(super) fn back(line: &Line) -> Option<(Bounds<Pixels>, u32)> {
@@ -389,7 +401,7 @@ pub(super) fn back(line: &Line) -> Option<(Bounds<Pixels>, u32)> {
         .rev()
         .find_map(|span| span.look)
         .unwrap_or(PLAIN);
-    let area = line.area();
+    let area = line.outlined_area();
     let (across, down) = line.borders;
     let [x, y] = look.shadow_offset;
     let bounds = Bounds::from_corners(

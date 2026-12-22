@@ -24,6 +24,93 @@ fn sized_run(tc: &TestCase) -> String {
     format!(r"{{\fn{font}\fs{size}\fscy{down}}}{letters}")
 }
 
+/// A run of a few letters of a script that goes from left to right, or from
+/// right to left, set apart by a few pixels or none.
+#[hegel::composite]
+fn run_either_way(tc: &TestCase) -> (String, u8) {
+    let letters = tc.draw(gs::sampled_from(vec![
+        "[A-Za-z]{1,5}",
+        "[\u{5d0}-\u{5ea}]{1,5}",
+        "[\u{628}-\u{63a}]{1,5}",
+        "[\u{5d0}-\u{5ea}]{1,2}[0-9!.]{1,2}",
+    ]));
+    let spacing = tc.draw(gs::sampled_from(vec![0, 0, 3, 12]));
+    (tc.draw(gs::from_regex(letters).fullmatch(true)), spacing)
+}
+
+/// Where each glyph among `marks` starts across its line, and where it is in
+/// its text's bytes.
+fn glyphs_of(marks: &[TextMark], glyphs: &mut Vec<(usize, f32)>) {
+    for mark in marks {
+        match mark {
+            TextMark::Line { line, .. } => {
+                let runs = &line.unwrapped_layout.runs;
+                let ours = runs.iter().flat_map(|run| &run.glyphs);
+                glyphs.extend(ours.map(|glyph| (glyph.index, f32::from(glyph.position.x))));
+            }
+            TextMark::Transformed { marks, .. } => glyphs_of(marks, glyphs),
+            _ => {}
+        }
+    }
+}
+
+#[hegel::test(test_cases = 40)]
+fn runs_go_from_left_to_right_whatever_letters_they_are_of(tc: TestCase) {
+    let script = Script::parse(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment\n\
+         Style: Default,Arial,20,0,0,1\n",
+    );
+    let runs = tc.draw(gs::vecs(run_either_way()).min_size(1).max_size(5));
+    let words: String = (0..)
+        .zip(&runs)
+        .map(|(at, (letters, spacing))| format!(r"{{\1c&H{at}&\fsp{spacing}}}{letters}"))
+        .collect();
+    let source = format!(r"0,0,Default,,0,0,0,,{{\q2}}{words}");
+    let line = Dialogue::parse(&source);
+    let text = parse(line.text, Some((&script, &line))).unwrap();
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(640.), px(360.)),
+    };
+    let place = TextPlace {
+        picture,
+        framing: None,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+        as_shapes: false,
+    };
+    let mut cx = TestAppContext::with_native_text();
+    let marks = cx.add_empty_window().update(|window, _| {
+        styled_marks(
+            &[&text],
+            1.0,
+            &SharedString::from("Arial"),
+            &place,
+            &mut Places::default(),
+            window.text_system(),
+        )
+    });
+    cx.quit();
+    let mut glyphs = Vec::new();
+    glyphs_of(&marks, &mut glyphs);
+    // Each run's from as far as the one before it went.
+    let (mut from, mut furthest) = (0, 0.0_f32);
+    for (letters, _) in &runs {
+        let to = from + letters.len();
+        let ours = || glyphs.iter().filter(|(at, _)| (from..to).contains(at));
+        let first = ours().map(|&(_, x)| x).fold(f32::INFINITY, f32::min);
+        assert!(first.is_finite(), "no glyphs of {letters:?}");
+        assert!(
+            first >= furthest - 0.01,
+            "{letters:?} at {first}, not {furthest}"
+        );
+        furthest = ours().map(|&(_, x)| x).fold(furthest, f32::max);
+        from = to;
+    }
+}
+
 /// Where gpui puts the baseline of each row of letters among `marks`.
 fn baselines(marks: &[TextMark], baselines: &mut Vec<f32>) {
     for mark in marks {
@@ -417,13 +504,23 @@ fn a_syllable_sung_part_way_is_swept_as_far_as_its_last_letter_ends_from_its_fir
         match &marks[..] {
             [TextMark::Line { line, .. }] => (line.clone(), None),
             [
-                TextMark::Line { line, .. },
+                TextMark::Clipped {
+                    bounds: sung,
+                    inverse: true,
+                    marks: rest,
+                },
                 TextMark::Clipped {
                     bounds,
                     inverse: false,
                     ..
                 },
-            ] => (line.clone(), Some(f32::from(bounds.right()))),
+            ] => {
+                assert_eq!(sung, bounds, "the rest is outside what's sung");
+                let [TextMark::Line { line, .. }] = &rest[..] else {
+                    panic!("{} marks still to sing", rest.len());
+                };
+                (line.clone(), Some(f32::from(bounds.right())))
+            }
             _ => panic!("{} marks", marks.len()),
         }
     };

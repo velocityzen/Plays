@@ -119,6 +119,9 @@ pub(super) struct Style {
     /// As a numeric keypad lays it out.
     pub(super) alignment: u8,
     pub(super) margins: [f32; 3],
+    /// A font's character set, or −1 for a line that goes the way its first
+    /// letter does.
+    pub(super) encoding: i32,
 }
 
 impl Default for Style {
@@ -144,6 +147,7 @@ impl Default for Style {
             angle: 0.0,
             alignment: 2,
             margins: [20.0; 3],
+            encoding: 1,
         }
     }
 }
@@ -493,6 +497,7 @@ fn style(format: &[String], values: &str, legacy: bool) -> Style {
             "marginl" => style.margins[0] = integer(value) as f32,
             "marginr" => style.margins[1] = integer(value) as f32,
             "marginv" => style.margins[2] = integer(value) as f32,
+            "encoding" => style.encoding = integer(value),
             "alphalevel" => alpha_level = Some(integer(value).clamp(0, 255) as u8),
             _ => {}
         }

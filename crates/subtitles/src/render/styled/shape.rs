@@ -19,7 +19,7 @@ use super::{
     swept,
 };
 use crate::ass::Edge;
-use crate::cue::{BorderStyle, Fonts, Span, Styled, Text};
+use crate::cue::{Blank, BorderStyle, Fonts, Span, Styled, Text};
 use crate::render::layout::TextPlace;
 use crate::ycbcr::YCbCr;
 
@@ -167,18 +167,25 @@ fn faces(
 fn sizings(text: &Text, styled: &Styled, fonts: &[usize], tallest: f32) -> Vec<Sizing> {
     text.spans
         .iter()
-        .map(|span| Sizing {
-            face: fonts.get(usize::from(span.font)).copied().unwrap_or(0),
-            scale: span.look.map_or(1.0, |look| {
-                let scale = look.size / styled.size;
-                if scale.is_nan() {
-                    1.0
-                } else {
-                    scale.clamp(1e-3, tallest.max(1.0))
-                }
-            }),
+        .map(|span| {
+            let size = span.look.map_or(styled.size, |look| look.size);
+            sizing((span.font, size), styled, fonts, tallest)
         })
         .collect()
+}
+
+/// How what's in the `font`th of a line's fonts and `size` tall in the
+/// script of `styled`, the line, is sized, as `sizings` size its spans.
+fn sizing((font, size): (u8, f32), styled: &Styled, fonts: &[usize], tallest: f32) -> Sizing {
+    let scale = size / styled.size;
+    Sizing {
+        face: fonts.get(usize::from(font)).copied().unwrap_or(0),
+        scale: if scale.is_nan() {
+            1.0
+        } else {
+            scale.clamp(1e-3, tallest.max(1.0))
+        },
+    }
 }
 
 /// Hands the fonts `styled`'s track brings to the text system, if they
@@ -218,6 +225,14 @@ pub(super) fn shape<'a>(
     let (ascent, lowered) = (font_size * faces[0].metrics[2], faces[0].lowered(font_size));
     // Each span in its own font and size.
     let sizings = sizings(text, styled, &fonts, tallest / line_height);
+    let blanks: Vec<(Blank, Sizing)> = styled
+        .blanks
+        .iter()
+        .map(|&blank| {
+            let of = (blank.font, blank.size);
+            (blank, sizing(of, styled, &fonts, tallest / line_height))
+        })
+        .collect();
     let stretches = stretches(text, []);
     let (drawings, widths) = drawings_of(styled, &stretches, scale);
     let wrap_width = wrap_width(styled, place, across);
@@ -241,8 +256,9 @@ pub(super) fn shape<'a>(
         Vec::new()
     };
     let extent = extent(&fills, wrap_width, align(styled.alignment));
-    let heights = row_heights(text, (&fills, &starts), &drawings, sized);
+    let heights = row_heights(text, (&fills, &starts), (&drawings, &blanks), sized);
     let height = heights.iter().map(|(_, tall)| tall).sum();
+    let around = around(text, (&fills, &starts), &styled.blanks, borders);
     Some(Line {
         text,
         styled,
@@ -266,6 +282,7 @@ pub(super) fn shape<'a>(
         ycbcr,
         wrap_width,
         height,
+        around,
         outline,
         shadow,
         borders,
@@ -306,6 +323,7 @@ fn colored_rows(
     let spacings = spacings(text, per_unit);
     // Its spans', by their indices, as `sizings` are.
     let font_of = |span: usize| &sized(faces, sizings[span], line_height).0.font;
+    let ordered = !styled.one_paragraph && text.text.contains(right_to_left);
     // Each part between line breaks, in a row of its own unless it's to
     // wrap, in which case each row is shaped on its own.
     let shape_range = |range: Range<usize>, color: Color, text_system: &WindowTextSystem| {
@@ -313,7 +331,7 @@ fn colored_rows(
         shape_rows(
             text,
             range,
-            (px(font_size), &runs),
+            (px(font_size), &runs, ordered),
             (&advances, &spacings),
             widths,
             text_system,
@@ -388,11 +406,13 @@ fn drawings_of<'a>(
 /// its drawings and letters, and below it as the lowest, its letters sized
 /// in `faces` as `sizings` say, its line's `line_height` pixels tall; for
 /// a row of letters as big as its line's alone, a `line_height`, its
-/// letters at its top.
+/// letters at its top. One without letters is as tall as the `blanks` it
+/// has make it, half that if it has no spaces: none if it has nothing, as
+/// after a line's last break.
 fn row_heights(
     text: &Text,
     (fills, starts): (&[Rc<WrappedLine>], &[usize]),
-    drawings: &[Sized],
+    (drawings, blanks): (&[Sized], &[(Blank, Sizing)]),
     (faces, sizings, line_height): (&[Face], &[Sizing], f32),
 ) -> Vec<(f32, f32)> {
     let (face, font_size) = sized(faces, Sizing::LINE, line_height);
@@ -403,6 +423,12 @@ fn row_heights(
         .zip(starts)
         .map(|(fill, &start)| {
             let row = start..start + fill.text.len();
+            if row.is_empty() {
+                return (
+                    0.0,
+                    blank_height(part_at(text, start), blanks, (faces, line_height)),
+                );
+            }
             let within = || {
                 drawings
                     .iter()
@@ -419,6 +445,71 @@ fn row_heights(
             (above - ascent, above + below)
         })
         .collect()
+}
+
+/// Which of `text`'s parts between line breaks what's at `at` is in, from
+/// 0.
+fn part_at(text: &Text, at: usize) -> usize {
+    text.text[..at].matches('\n').count()
+}
+
+/// How tall the row without letters that's the `part`th between its line's
+/// breaks is, as libass has it: as its tallest font of `blanks` in `faces`,
+/// its line's letters `line_height` pixels tall, or half that if all it has
+/// is its line break; nothing without that either.
+fn blank_height(
+    part: usize,
+    blanks: &[(Blank, Sizing)],
+    (faces, line_height): (&[Face], f32),
+) -> f32 {
+    let (mut above, mut below, mut spaced) = (0.0_f32, 0.0_f32, false);
+    for (blank, sizing) in blanks.iter().filter(|(blank, _)| blank.part == part) {
+        let (face, font_size) = sized(faces, *sizing, line_height);
+        let [.., win_ascent, win_descent] = face.metrics;
+        above = above.max(font_size * win_ascent);
+        below = below.max(font_size * win_descent);
+        spaced |= blank.space;
+    }
+    (above + below) * if spaced { 1.0 } else { 0.5 }
+}
+
+/// How far around `text` its outlines go, `borders` pixels a unit of them
+/// across and down, as libass keeps lines apart by: on each side as wide as
+/// its widest, above it as its first row's, and below it as its last's, its
+/// rows shaped as `fills`, from `starts` in its bytes; those of `blanks` in
+/// its rows without letters.
+fn around(
+    text: &Text,
+    (fills, starts): (&[Rc<WrappedLine>], &[usize]),
+    blanks: &[Blank],
+    borders: (f32, f32),
+) -> [f32; 3] {
+    let widest = |[x, y]: [f32; 2], [across, down]: [f32; 2]| [x.max(across), y.max(down)];
+    let rows = fills.iter().zip(starts).filter_map(|(fill, &start)| {
+        let row = start..start + fill.text.len();
+        if row.is_empty() {
+            let part = part_at(text, start);
+            let blanks = blanks.iter().filter(|blank| blank.part == part);
+            return blanks.map(|blank| blank.outline_width).reduce(widest);
+        }
+        let mut end = 0;
+        text.spans
+            .iter()
+            .filter(|span| {
+                let from = end;
+                end += span.len;
+                from < row.end && row.start < end
+            })
+            .map(|span| span.look.unwrap_or(PLAIN).outline_width)
+            .reduce(widest)
+    });
+    let mut around = None;
+    for [across, down] in rows {
+        let [beside, above, _] = around.unwrap_or([0.0_f32, down, down]);
+        around = Some([beside.max(across), above, down]);
+    }
+    let [beside, above, below] = around.unwrap_or_default();
+    [beside * borders.0, above * borders.1, below * borders.1]
 }
 
 /// How far above and below the baseline the letters of `text` within
@@ -459,20 +550,23 @@ fn letters(
     went
 }
 
-/// The rows of `text` within `range`, between its line breaks, shaped
-/// at `font_size` in `runs`, their letters as much wider as `stretches`
-/// say, for how they're stretched and how big they are, then set apart as `spacings` say, and the spaces of its drawings as
-/// wide as `widths` say; and, where they're set apart, how wide each of
-/// their glyphs is on its own.
+/// The rows of `text` within `range`, between its line breaks, shaped at
+/// `font_size` in `runs`, those with letters from right to left in the order
+/// of their runs if they're `ordered`; their letters as much wider as
+/// `stretches` say, for how they're stretched and how big they are, then set
+/// apart as `spacings` say, and the spaces of its drawings as wide as
+/// `widths` say; and, where they're set apart, how wide each of their glyphs
+/// is on its own.
 fn shape_rows(
     text: &Text,
     range: Range<usize>,
-    (font_size, runs): (Pixels, &[TextRun]),
+    (font_size, runs, ordered): (Pixels, &[TextRun], bool),
     (stretches, spacings): (&Stretches, &[(usize, f32)]),
     widths: &[(usize, f32)],
     text_system: &WindowTextSystem,
 ) -> Vec<(Rc<WrappedLine>, Vec<f32>)> {
     let mut from = range.start;
+    let whole = range.start;
     let shaped = text_system.shape_text(
         text.text[range].to_owned().into(),
         font_size,
@@ -486,6 +580,17 @@ fn shape_rows(
                 .map(|row| {
                     let at = from;
                     from += row.text.len() + 1;
+                    let row = if ordered && row.text.contains(right_to_left) {
+                        let runs = runs_of(runs, at - whole, &row.text, |index| {
+                            let index = at + index;
+                            // A letter set apart, or a drawing, is a run.
+                            spacing_at(spacings, index) != 0.0
+                                || widths.iter().any(|&(drawn, _)| drawn == index)
+                        });
+                        in_order(row, font_size, &runs, text_system)
+                    } else {
+                        row
+                    };
                     let row = stretched(row, at, stretches);
                     let (row, own) = if spacings.is_empty() {
                         (row, Vec::new())
@@ -499,6 +604,128 @@ fn shape_rows(
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Those of `runs` in `row`, which starts `from` bytes into their text, and
+/// where each starts in it, those `apart` at a letter, by where it is in the
+/// row, cut into ones of a letter each, with the marks on it.
+fn runs_of(
+    runs: &[TextRun],
+    from: usize,
+    row: &str,
+    apart: impl Fn(usize) -> bool,
+) -> Vec<(usize, TextRun)> {
+    let mut within = Vec::with_capacity(runs.len());
+    let mut end = 0;
+    for run in runs {
+        let start = end;
+        end += run.len;
+        let (mut at, end) = (
+            start.max(from) - from,
+            end.min(from + row.len()).saturating_sub(from),
+        );
+        while at < end {
+            // As far as the next letter, if it's apart or this one is.
+            let to = row[at..end]
+                .char_indices()
+                .skip(1)
+                .find(|&(next, c)| !combining(c) && (apart(at) || apart(at + next)))
+                .map_or(end, |(next, _)| at + next);
+            within.push((
+                at,
+                TextRun {
+                    len: to - at,
+                    ..run.clone()
+                },
+            ));
+            at = to;
+        }
+    }
+    within
+}
+
+/// Goes before a run for it to be laid out from left to right, whatever it
+/// starts with: a left-to-right mark, as wide as nothing.
+const LEFT_TO_RIGHT: &str = "\u{200e}";
+
+/// `row` with its `runs`, each from where it is in its text, one after the
+/// other from left to right, the letters in each going the way they do
+/// after each other, as VSFilter and libass lay them out. Left as it is
+/// where one can't be shaped.
+fn in_order(
+    mut row: WrappedLine,
+    font_size: Pixels,
+    runs: &[(usize, TextRun)],
+    text_system: &WindowTextSystem,
+) -> WrappedLine {
+    let mark = LEFT_TO_RIGHT.len();
+    let (mut shaped, mut width) = (Vec::new(), px(0.0));
+    let (mut ascent, mut descent) = (row.unwrapped_layout.ascent, row.unwrapped_layout.descent);
+    for (at, run) in runs {
+        let text = format!("{LEFT_TO_RIGHT}{}", &row.text[*at..at + run.len]);
+        let run = TextRun {
+            len: text.len(),
+            ..run.clone()
+        };
+        let Some(line) = text_system
+            .shape_text(text.into(), font_size, &[run], None, None)
+            .ok()
+            .and_then(|mut lines| lines.pop())
+        else {
+            return row;
+        };
+        let layout = &line.unwrapped_layout;
+        shaped.extend(layout.runs.iter().filter_map(|run| {
+            let glyphs: Vec<ShapedGlyph> = run
+                .glyphs
+                .iter()
+                .filter(|glyph| glyph.index >= mark)
+                .map(|glyph| ShapedGlyph {
+                    index: at + glyph.index - mark,
+                    position: glyph.position + point(width, px(0.0)),
+                    ..glyph.clone()
+                })
+                .collect();
+            (!glyphs.is_empty()).then_some(ShapedRun {
+                font_id: run.font_id,
+                glyphs,
+            })
+        }));
+        width += layout.width;
+        (ascent, descent) = (ascent.max(layout.ascent), descent.max(layout.descent));
+    }
+    let unwrapped = LineLayout {
+        font_size,
+        width,
+        ascent,
+        descent,
+        runs: shaped,
+        len: row.unwrapped_layout.len,
+    };
+    let layout: &mut Arc<WrappedLineLayout> = &mut row;
+    *layout = Arc::new(WrappedLineLayout {
+        unwrapped_layout: Arc::new(unwrapped),
+        wrap_boundaries: Default::default(),
+        wrap_width: None,
+    });
+    row
+}
+
+/// `c` is of a script that goes from right to left, or makes what's after it
+/// go that way.
+fn right_to_left(c: char) -> bool {
+    matches!(
+        u32::from(c),
+        0x590..=0x8ff
+            | 0x200f
+            | 0x202b
+            | 0x202e
+            | 0x2067
+            | 0xfb1d..=0xfdff
+            | 0xfe70..=0xfeff
+            | 0x10800..=0x10fff
+            | 0x1e800..=0x1efff
+    )
 }
 
 /// How wide each of `layout`'s glyphs is on its own, in order: from where
@@ -666,6 +893,12 @@ fn spacings(text: &Text, per_unit: f32) -> Vec<(usize, f32)> {
         .collect()
 }
 
+/// How far apart `spacings` set what's at `at` from what's after it.
+fn spacing_at(spacings: &[(usize, f32)], at: usize) -> f32 {
+    let span = spacings.partition_point(|&(end, _)| end <= at);
+    spacings.get(span).map_or(0.0, |&(_, spacing)| spacing)
+}
+
 /// `line` with its letters spaced apart as libass spaces them: each of its
 /// glyphs' clusters as much further on as those before it are spaced from
 /// what follows, and the line as much wider as all of them are, the last
@@ -673,10 +906,6 @@ fn spacings(text: &Text, per_unit: f32) -> Vec<(usize, f32)> {
 /// wide. Its text starts `from` bytes into its line's, which `spacings`
 /// are of.
 fn spaced_apart(mut line: WrappedLine, from: usize, spacings: &[(usize, f32)]) -> WrappedLine {
-    let spacing = |at: usize| {
-        let span = spacings.partition_point(|&(end, _)| end <= at);
-        spacings.get(span).map_or(0.0, |&(_, spacing)| spacing)
-    };
     let layout = &line.unwrapped_layout;
     let (mut shift, mut after) = (0.0, 0.0);
     let mut cluster = None;
@@ -686,7 +915,7 @@ fn spaced_apart(mut line: WrappedLine, from: usize, spacings: &[(usize, f32)]) -
         for glyph in &run.glyphs {
             if starts_cluster(&line.text, glyph.index, cluster) {
                 shift += after;
-                after = spacing(from + glyph.index);
+                after = spacing_at(spacings, from + glyph.index);
             }
             cluster = Some(glyph.index);
             glyphs.push(ShapedGlyph {
@@ -774,15 +1003,44 @@ fn widened(mut line: WrappedLine, from: usize, widths: &[(usize, f32)]) -> Wrapp
 /// cluster, after the one of what's at `before`: it's of another letter,
 /// and no mark on that one.
 pub(super) fn starts_cluster(text: &str, index: usize, before: Option<usize>) -> bool {
-    let mark = || text[index..].chars().next().is_some_and(combining);
-    before.is_none_or(|before| before != index && !mark())
+    // The letter each is, or is a mark on: from right to left, a letter's
+    // marks go before it.
+    let letter = |index: usize| {
+        let is_letter = |&(_, c): &(usize, char)| !combining(c);
+        let own = text[index..].char_indices().next().filter(is_letter);
+        own.map(|_| index).or_else(|| {
+            text[..index]
+                .char_indices()
+                .rev()
+                .find(is_letter)
+                .map(|(at, _)| at)
+        })
+    };
+    before.is_none_or(|before| before != index && letter(before) != letter(index))
 }
 
-/// `c` goes on the letter before it, in the same cluster.
+/// `c` goes on the letter before it, in the same cluster: a mark of any
+/// script, or a point of Hebrew's or Arabic's.
 fn combining(c: char) -> bool {
     matches!(
         u32::from(c),
-        0x300..=0x36f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff | 0x20d0..=0x20ff | 0xfe20..=0xfe2f
+        0x300..=0x36f
+            | 0x591..=0x5bd
+            | 0x5bf
+            | 0x5c1..=0x5c2
+            | 0x5c4..=0x5c5
+            | 0x5c7
+            | 0x610..=0x61a
+            | 0x64b..=0x65f
+            | 0x670
+            | 0x6d6..=0x6dc
+            | 0x6df..=0x6e4
+            | 0x6e7..=0x6e8
+            | 0x6ea..=0x6ed
+            | 0x1ab0..=0x1aff
+            | 0x1dc0..=0x1dff
+            | 0x20d0..=0x20ff
+            | 0xfe20..=0xfe2f
     )
 }
 

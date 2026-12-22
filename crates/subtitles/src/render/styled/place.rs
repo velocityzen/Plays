@@ -159,35 +159,44 @@ fn still(line: &Line, place: &TextPlace) -> (f32, f32) {
 /// libass moves them: those `kept` from before (by ReadOrder, with their
 /// heights) where they were, unless they've grown or shrunk or would
 /// overlap one there already, then each of the rest past those it would
-/// overlap, up from the bottom and down from the top and middle; where
-/// each went, in `used` and added to `placed`.
+/// overlap, up from the bottom and down from the top and middle, each with
+/// its outlines; where each went, in `used` and added to `placed`. One as
+/// wide or as tall as nothing isn't in the way of any.
 fn collide(
     lines: &mut [Line],
     kept: &[(i32, f32, Area)],
     used: &mut Vec<Area>,
     placed: &mut Vec<(i32, f32, Area)>,
 ) {
+    // Rounded to whole pixels as libass rounds them.
+    let any =
+        |Area {
+             top,
+             bottom,
+             left,
+             right,
+         }: Area| { (right - left + 0.5).trunc() != 0.0 && (bottom - top).trunc() != 0.0 };
+    let height = |line: &Line| line.height + line.around[1] + line.around[2];
     for line in lines.iter_mut() {
         line.kept = line
             .styled
             .read_order
             .and_then(|order| kept.iter().find(|(kept, ..)| *kept == order))
-            .filter(|(_, height, _)| *height == line.height)
+            .filter(|(_, was, _)| *was == height(line) && any(line.outlined_area()))
             .map(|&(.., was)| was)
             .filter(|was| !used.iter().any(|used| was.overlaps(*used)));
         used.extend(line.kept);
     }
     used.sort_by(|a, b| a.top.total_cmp(&b.top));
     for line in lines.iter_mut() {
-        if !line.styled.collides {
+        let area = line.outlined_area();
+        if !line.styled.collides || !any(area) {
             continue;
         }
-        let area = line
-            .kept
-            .unwrap_or_else(|| fit(line.area(), used, row(line) == 0));
-        line.origin.1 = area.top;
+        let area = line.kept.unwrap_or_else(|| fit(area, used, row(line) == 0));
+        line.origin.1 = area.top + line.around[1];
         if let Some(order) = line.styled.read_order {
-            placed.push((order, line.height, area));
+            placed.push((order, height(line), area));
         }
     }
 }
@@ -398,7 +407,7 @@ pub(super) fn glyphs(
         .iter()
         .copied()
         .chain(iter::repeat(Sizing::LINE));
-    let mut spans = line
+    let spans: Vec<_> = line
         .text
         .spans
         .iter()
@@ -406,9 +415,9 @@ pub(super) fn glyphs(
         .scan(0, |end, (span, sizing)| {
             let first = *end >= start;
             *end += span.len;
-            Some((*end, span.look.unwrap_or(PLAIN), sizing, first))
-        });
-    let mut span = spans.next();
+            Some((*end, (span.look.unwrap_or(PLAIN), sizing, first)))
+        })
+        .collect();
     let own_widths = line.glyph_widths.get(index).map_or(&[][..], Vec::as_slice);
     let inks = line.inks.get(index).map_or(&[][..], Vec::as_slice);
     for (run_ix, run) in layout.runs.iter().enumerate() {
@@ -420,13 +429,12 @@ pub(super) fn glyphs(
                 row += 1;
                 row_start = f32::from(glyph.position.x);
             }
-            while span.is_some_and(|(end, ..)| end <= start + glyph.index) {
-                span = spans.next();
-            }
-            let (look, sizing, first) = span
-                .map_or((PLAIN, Sizing::LINE, true), |(_, look, sizing, first)| {
-                    (look, sizing, first)
-                });
+            // Not always one after the last glyph's: letters from right to
+            // left are in order from the last.
+            let at = start + glyph.index;
+            let span = spans.get(spans.partition_point(|&(end, _)| end <= at));
+            let (look, sizing, first) =
+                span.map_or((PLAIN, Sizing::LINE, true), |&(_, looks)| looks);
             let x = f32::from(glyph.position.x) - row_start;
             let order = glyphs.len();
             let end = rows.get(row).map_or(x, |&(_, width)| width);
@@ -461,15 +469,26 @@ pub(super) fn glyphs(
     glyphs
 }
 
-/// Where the underlines and strikethroughs of a part of `line` go: across
-/// the runs of its glyphs that have them, centred on their font's
-/// underline and halfway up its x-height at their size, as thick as its
-/// underline; and how each run looks.
+/// Where the underlines and strikethroughs of a part of `line`, the
+/// `index`th, go: across each of its glyphs that have them, as wide as it
+/// is on its own, as libass draws them, those of a run that touch as one;
+/// centred on their font's underline and halfway up its x-height at their
+/// size, as thick as its underline; and the runs they're of. Drawings have
+/// none.
 pub(super) fn rule_bounds(
-    wrapped: &WrappedLine,
+    (index, wrapped): (usize, &WrappedLine),
     part: &Part,
     line: &Line,
 ) -> Vec<(Bounds<Pixels>, Run)> {
+    let rules = |run: &Run| run.look.underline || run.look.strikeout;
+    let Some(&start) = line
+        .starts
+        .get(index)
+        .filter(|_| part.runs.iter().any(rules))
+    else {
+        return Vec::new();
+    };
+    let glyphs = glyphs((index, wrapped), (line, start), &part.rows);
     // Where gpui puts its baseline, or, its runs each drawn on it at their
     // own size, its line's.
     let baseline = if line.is_sized() {
@@ -480,10 +499,14 @@ pub(super) fn rule_bounds(
         (line.line_height - ascent - descent) / 2.0 + ascent + line.lowered
     };
     let mut bounds = Vec::new();
-    for run in &part.runs {
+    for run in part.runs.iter().filter(|run| rules(run)) {
         let Some(&(left, _)) = part.rows.get(run.row) else {
             continue;
         };
+        let across = under(&glyphs[run.glyphs[0]..run.glyphs[1]], |glyph| {
+            let at = start + glyph.at;
+            line.drawings.iter().any(|sized| sized.drawn.at == at)
+        });
         let (face, font_size) = line.sized(run.sizing);
         let Rules {
             underline,
@@ -496,14 +519,41 @@ pub(super) fn rule_bounds(
             (run.look.strikeout, baseline - strikeout),
         ];
         for (_, middle) in lines.into_iter().filter(|(on, _)| *on) {
-            let rule = Bounds {
-                origin: point(px(left + run.start), px(top + middle - thickness / 2.0)),
-                size: size(px((run.end - run.start).max(0.0)), px(thickness)),
-            };
-            bounds.push((rule, *run));
+            bounds.extend(across.iter().map(|&[from, to]| {
+                let rule = Bounds {
+                    origin: point(px(left + from), px(top + middle - thickness / 2.0)),
+                    size: size(px(to - from), px(thickness)),
+                };
+                (rule, *run)
+            }));
         }
     }
     bounds
+}
+
+/// How far apart, in pixels, two rules at most are that touch: how far off
+/// where a glyph starts is from where the one before ends as they're added
+/// up.
+const TOUCHING: f32 = 1.0 / 64.0;
+
+/// From where to where across the rules of `glyphs` go, those that are
+/// `drawn` as drawings left out: each from its start to its own end, if
+/// that's past it, those that touch joined.
+fn under(glyphs: &[Run], drawn: impl Fn(&Run) -> bool) -> Vec<[f32; 2]> {
+    let mut across: Vec<[f32; 2]> = glyphs
+        .iter()
+        .filter(|glyph| glyph.own_end > glyph.start && !drawn(glyph))
+        .map(|glyph| [glyph.start, glyph.own_end])
+        .collect();
+    across.sort_by(|[a, _], [b, _]| a.total_cmp(b));
+    across.dedup_by(|[from, to], [_, end]| {
+        let touching = *from <= *end + TOUCHING;
+        if touching {
+            *end = end.max(*to);
+        }
+        touching
+    });
+    across
 }
 
 #[cfg(test)]

@@ -193,15 +193,19 @@ pub(super) fn moved(mut projection: Projection, [dx, dy]: [f32; 2]) -> Projectio
 
 /// The pieces `line`, laid out in `parts`, is drawn in: each part, or if
 /// any of its glyphs are turned, slanted, stretched, blurred, or in another
-/// font or size, each run of each, through its projection if it's turned,
-/// at its own size if it's sized.
+/// font or size, or its runs aren't in the order they're in its text, as
+/// gpui colors them in, each run of each, through its projection if it's
+/// turned, at its own size if it's sized.
 pub(super) fn pieces<'a>(line: &Line, parts: &'a [Part]) -> Vec<Piece<'a>> {
     let sized = line.is_sized();
     let apart = sized
         || parts
             .iter()
             .flat_map(|part| &part.runs)
-            .any(|run| run.look.turn != Turn::NONE || blur_of(line, &run.look).is_some());
+            .any(|run| run.look.turn != Turn::NONE || blur_of(line, &run.look).is_some())
+        || parts
+            .iter()
+            .any(|part| !part.runs.is_sorted_by_key(|run| run.at));
     let rows = |at: usize, glyphs: Option<([usize; 2], Option<[Pixels; 3]>)>| {
         let row = |rows: &[Rc<WrappedLine>]| {
             rows.get(at).map(|row| match glyphs {

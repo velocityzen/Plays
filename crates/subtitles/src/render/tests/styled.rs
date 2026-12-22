@@ -878,6 +878,67 @@ fn underlines_and_strikethroughs_go_where_their_font_says() {
 }
 
 #[test]
+fn a_rule_is_as_wide_as_each_letter_not_what_sets_them_apart() {
+    // Where the rules of `HAM` with `tags` go across, and where its letters
+    // start and its row ends.
+    let rules = |tags: &str, text: &str| -> Vec<[f32; 2]> {
+        let text = format!("{{{tags}}}{text}");
+        backgrounds(texts(FONT, &[("Default", &text)]))
+            .0
+            .into_iter()
+            // Not a drawing's fill.
+            .filter(|(bounds, _)| bounds.size.height < px(10.0))
+            .map(|(bounds, _)| [f32::from(bounds.left()), f32::from(bounds.right())])
+            .collect()
+    };
+    for tag in [r"\u1", r"\s1"] {
+        let (starts, end) = glyphs_across(r"{\fsp10}HAM");
+        let apart = rules(&format!(r"{tag}\fsp10"), "HAM");
+        let expected = [
+            [starts[0], starts[1] - 10.0],
+            [starts[1], starts[2] - 10.0],
+            [starts[2], end - 10.0],
+        ];
+        assert_eq!(apart.len(), 3, "{tag}: {apart:?}");
+        for (rule, expected) in apart.into_iter().zip(expected) {
+            near_all(rule, expected);
+        }
+        // Those that touch are one, spaces between them too.
+        let (starts, end) = glyphs_across("HA M");
+        let [whole] = rules(tag, "HA M")[..] else {
+            panic!("{tag}: {:?}", rules(tag, "HA M"));
+        };
+        near_all(whole, [starts[0], end]);
+        // So are those over each other, to where the last one goes.
+        let (starts, end) = glyphs_across(r"{\fsp-5}HAM");
+        let [whole] = rules(&format!(r"{tag}\fsp-5"), "HAM")[..] else {
+            panic!("{tag}: {:?}", rules(&format!(r"{tag}\fsp-5"), "HAM"));
+        };
+        near_all(whole, [starts[0], end + 5.0]);
+    }
+    // Letters set back past those before them have theirs too, each where
+    // it is.
+    let (starts, _) = glyphs_across(r"{\fsp-60}HAM");
+    let mut lefts: Vec<f32> = rules(r"\u1\fsp-60", "HAM")
+        .iter()
+        .map(|rule| rule[0])
+        .collect();
+    lefts.sort_by(f32::total_cmp);
+    assert!(starts[2] < starts[1] && starts[1] < starts[0], "{starts:?}");
+    near_all(
+        <[f32; 3]>::try_from(lefts).unwrap(),
+        [starts[2], starts[1], starts[0]],
+    );
+    // A drawing has none; the letters on either side of it do.
+    let drawing = r"A{\p1}m 0 0 l 50 0 50 20 0 20{\p0}B";
+    let ruled = rules(r"\u1", drawing);
+    let [first, second] = ruled[..] else {
+        panic!("{ruled:?}");
+    };
+    near(second[0] - first[1], 50.0, 0.1);
+}
+
+#[test]
 fn underlines_and_strikethroughs_are_outlined_and_shadowed_with_their_text() {
     let black = color(0x0000_00ff);
     let rules = |text: &str| backgrounds(texts(FONT, &[("Default", text)])).0;
@@ -930,14 +991,25 @@ fn boxes_go_behind_each_run_in_its_own_colors_and_widths() {
     };
     assert_eq!(green, color(0x00ff_00ff));
     assert_eq!(shadow, second + point(px(4.0), px(4.0)));
-    // A row reaches out above and below only as the first and last do.
-    let rows = boxes(r"One\N{\bord2}Two");
-    let [(one, _), (two, _)] = rows[..] else {
+    // Each row's reach out above and below as its own say.
+    let rows = boxes(r"One\N{\bord2}Two\NThree");
+    let [(one, _), (two, _), (three, _)] = rows[..] else {
         panic!("{rows:?}");
     };
-    near(f32::from(one.size.height), 36.0 + 6.0, 0.01);
-    near(f32::from(two.size.height), 36.0 + 2.0, 0.01);
-    // Of those with something in them.
+    near(f32::from(one.size.height), 36.0 + 12.0, 0.01);
+    near(f32::from(two.size.height), 36.0 + 4.0, 0.01);
+    near(f32::from(three.size.height), 36.0 + 4.0, 0.01);
+    near(f32::from(two.top()), f32::from(one.bottom()) - 8.0, 0.01);
+    // Runs of a look but of other sizes are each as tall as they are.
+    let sizes = boxes(r"One{\fs18}Two");
+    let heights = sizes
+        .iter()
+        .map(|(bounds, _)| f32::from(bounds.size.height));
+    near_all(
+        <[f32; 2]>::try_from(heights.collect::<Vec<_>>()).unwrap(),
+        [48.0, 30.0],
+    );
+    // An empty row has none.
     let after = boxes(r"\NOne");
     near(f32::from(after[0].0.size.height), 36.0 + 12.0, 0.01);
     // In their own units across and down: here twice as many pixels across.
@@ -1370,8 +1442,12 @@ fn boxes_are_where_letters_have_outlines_or_shadows_and_take_in_their_spacing() 
     let [(above, _), (below, _)] = apart[..] else {
         panic!("{apart:?}");
     };
-    assert!(above.bottom() <= below.bottom(), "{apart:?}");
-    near(f32::from(below.top()), f32::from(above.top()) + 42.0, 0.01);
+    near(f32::from(below.top()), f32::from(above.top()) + 36.0, 0.01);
+    near(
+        f32::from(above.bottom()),
+        f32::from(below.top()) + 12.0,
+        0.01,
+    );
 }
 
 #[test]
@@ -1457,6 +1533,54 @@ fn boxes_reach_out_above_and_below_rows_however_narrow() {
 }
 
 #[test]
+fn see_through_boxes_are_no_darker_where_they_overlap() {
+    // Rows 36 tall, their boxes 6 out: they overlap in 12 of them, around
+    // where the rows meet.
+    let line = r"{\3a&H80&}HHHHHHHH\NHHHH";
+    let canvas = drawn(texts(FONT, &[("Box", line)]), &SubtitleStyle::default());
+    let [.., bottom] = shade_of(&canvas, GREY - 4000).unwrap();
+    near(bottom, 325.0, 1.0);
+    let at = |x: usize, y: usize| canvas.pixels[y * canvas.width + x][1];
+    // Left of the second row's letters, in its box alone and in both.
+    let (_, [second, ..]) = (0, second_row_box(line));
+    let x = second as usize + 2;
+    let alone = at(x, 305);
+    assert!(alone < GREY - 4000 && alone > 4000, "{alone}");
+    for y in 280..289 {
+        assert_eq!(at(x, y), alone, "{y}");
+    }
+    // Opaque ones, and those of other colors, are each their own.
+    let marks = |text: &str| {
+        let kinds = marks_of(&[("Box", text)], true);
+        let shapes = kinds
+            .iter()
+            .filter(|mark| matches!(mark, TextMark::Shape { .. }))
+            .count();
+        let boxes = kinds
+            .iter()
+            .filter(|mark| matches!(mark, TextMark::Background { .. }))
+            .count();
+        (shapes, boxes)
+    };
+    assert_eq!(marks(r"HHH\NH"), (0, 2));
+    assert_eq!(marks(r"{\3a&H80&}HHH\NH"), (1, 0));
+    assert_eq!(marks(r"{\3a&H80&}HHH\N{\3a&H40&}H"), (0, 2));
+    assert_eq!(marks(r"{\3a&H80&\4a&H80&\shad4}HHH\NH"), (2, 0));
+    assert_eq!(marks(r"{\3a&HFF&}HHH\NH"), (0, 2));
+}
+
+/// Where the box of the second row of `line`, one of the Box style, goes.
+fn second_row_box(line: &str) -> [f32; 4] {
+    let bounds = backgrounds(texts(FONT, &[("Box", line)])).0[1].0;
+    [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from)
+}
+
+/// Where `canvas` is darker than `most`.
+fn shade_of(canvas: &Canvas, most: u16) -> Option<[f32; 4]> {
+    extent(canvas, |pixel| pixel.iter().all(|c| *c < most))
+}
+
+#[test]
 fn borderstyle_4_is_one_box_behind_the_whole_line_and_no_shadow() {
     let back = |text: &str| backgrounds(texts(FONT, &[("Back", text)])).0;
     let widest = |text: &str| {
@@ -1489,6 +1613,18 @@ fn borderstyle_4_is_one_box_behind_the_whole_line_and_no_shadow() {
     assert_eq!(green, color(0x00ff_00ff));
     near(f32::from(bounds.size.width), widest(r"Two\Nrows"), 0.01);
     near(f32::from(bounds.size.height), 2.0 * 36.0 + 12.0, 0.01);
+    // Around its outlines too, those of its first and last rows above and
+    // below it.
+    let outlined = back(r"{\bord3}Two\N{\bord5}rows");
+    let [(around, _)] = outlined[..] else {
+        panic!("{outlined:?}");
+    };
+    near(f32::from(around.size.height), 2.0 * 36.0 + 8.0 + 12.0, 0.01);
+    near(
+        f32::from(around.size.width),
+        widest(r"Two\Nrows") + 10.0 + 12.0,
+        0.01,
+    );
     // As far as its letters go, set back too; none where they're set back
     // further than its shadow makes up for.
     let wide = |text: &str| {
@@ -1601,6 +1737,44 @@ fn a_sweep_fills_its_syllable_from_the_left_as_it_goes() {
     // see-through.
     let faint = [("Default", r"{\1a&H80&\k100}HHHH")];
     assert!(sung_at(&faint, 0.5).pixels == sung_at(&faint, 1.0).pixels);
+}
+
+#[test]
+fn whats_sung_isnt_drawn_over_whats_still_to_be() {
+    // Over a grey picture, white on it is no less green than it is red, and
+    // red on it no greener than the picture, however little of a pixel each
+    // covers.
+    let of_white = |[r, g, b]: [u16; 3]| r == g && g == b && g > GREY;
+    let of_red = |[r, g, b]: [u16; 3]| r > GREY && g < GREY && b < GREY;
+    for text in [
+        "OSOS",
+        r"{\u1\s1}OSOS",
+        r"{\1a&H80&}OSOS",
+        r"{\2a&H80&}OSOS",
+        r"{\blur2}OSOS",
+        r"{\fscx150}OSOS",
+        r"{\p1}m 0 0 l 80 10 60 40 0 30",
+    ] {
+        let text = format!(r"{{\2c&H0000FF&\kf100}}{text}");
+        let part = sung_at(&[("Default", &text)], 0.5);
+        let grey = |pixel: &[u16; 3]| *pixel == [GREY; 3];
+        let [sung, ..] = extent(&part, of_white).unwrap();
+        let [rest, _, right, _] = extent(&part, of_red).unwrap();
+        assert!(sung + 20.0 < rest && rest + 20.0 < right, "{text}");
+        // But where the sweep's edge is, in one pixel's column.
+        for (at, pixel) in part.pixels.iter().enumerate() {
+            let x = (at % part.width) as f32;
+            let one = if x < rest { of_white } else { of_red };
+            assert!(
+                grey(pixel) || (x - rest).abs() <= 1.0 || one(*pixel),
+                "{text}: {pixel:?} at {x}, {sung} to {rest} to {right}"
+            );
+        }
+    }
+    // Not sung yet, and all sung, there's one of them alone.
+    let line = [("Default", r"{\2c&H0000FF&\kf100}OSOS")];
+    assert_eq!(extent(&sung_at(&line, 0.0), of_white), None);
+    assert_eq!(extent(&sung_at(&line, 1.0), of_red), None);
 }
 
 #[test]
@@ -1854,6 +2028,192 @@ fn right_to_left_letters_are_swept_from_the_left() {
     let half = sung_at(&[("Default", text)], 0.5);
     let ([.., sung, _], [rest, ..]) = (ink(&half).unwrap(), extent(&half, red).unwrap());
     assert!(sung <= rest, "{sung} {rest}");
+}
+
+/// Where each glyph of `text`, all on one row, is in its bytes, in order
+/// across from the left.
+fn in_row(text: Text) -> Vec<usize> {
+    let lines = lines_in(
+        vec![text],
+        &SubtitleStyle::default(),
+        &place(640.0, 360.0, false),
+    );
+    // Each run is on its own where they're drawn apart.
+    let mut glyphs: Vec<(f32, usize)> = lines
+        .iter()
+        .flat_map(|(line, _, _)| &line.unwrapped_layout.runs)
+        .flat_map(|run| &run.glyphs)
+        .map(|glyph| (f32::from(glyph.position.x), glyph.index))
+        .collect();
+    glyphs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    glyphs.into_iter().map(|(_, index)| index).collect()
+}
+
+/// `in_row` of `text`, a line of the Default style in Arial with `tags`.
+fn from_the_left(tags: &str, text: &str) -> Vec<usize> {
+    let text = format!(r"{{\fnArial{tags}}}{text}");
+    in_row(texts(FONT, &[("Default", &text)]).remove(0))
+}
+
+#[test]
+fn runs_of_right_to_left_letters_go_from_left_to_right() {
+    if !macs_fonts_here() {
+        return;
+    }
+    // Two bytes a letter: the letters of each run from right to left, the
+    // second to the right of the first.
+    let two = "\u{5d0}\u{5d1}\u{5d2}{\\1c&H0000FF&}\u{5d3}\u{5d4}";
+    assert_eq!(from_the_left("", two), [4, 2, 0, 8, 6]);
+    // One run is as it was.
+    let one = "\u{5d0}\u{5d1}\u{5d2}\u{5d3}\u{5d4}";
+    assert_eq!(from_the_left("", one), [8, 6, 4, 2, 0]);
+    // A tag that changes nothing makes no run.
+    let same = "\u{5d0}\u{5d1}\u{5d2}{\\1c&HFFFFFF&}\u{5d3}\u{5d4}";
+    assert_eq!(from_the_left("", same), [8, 6, 4, 2, 0]);
+    // Each syllable is one, sung from the left.
+    let sung = "\u{5d0}\u{5d1}{\\kf50}\u{5d2}\u{5d3}";
+    assert_eq!(from_the_left(r"\kf50", sung), [2, 0, 6, 4]);
+    // As is one of other letters among them.
+    let mixed = "\u{5d0}\u{5d1}{\\i1}AB{\\i0}\u{5d2}\u{5d3}";
+    assert_eq!(from_the_left("", mixed), [2, 0, 4, 5, 8, 6]);
+}
+
+#[test]
+fn a_whole_line_is_one_run_where_its_encoding_says() {
+    if !macs_fonts_here() {
+        return;
+    }
+    let two = "\u{5d0}\u{5d1}\u{5d2}{\\1c&H0000FF&}\u{5d3}\u{5d4}";
+    assert_eq!(from_the_left(r"\fe-1", two), [8, 6, 4, 2, 0]);
+    // Any other is as none; the last one says, wherever it is.
+    assert_eq!(from_the_left(r"\fe177", two), [4, 2, 0, 8, 6]);
+    assert_eq!(from_the_left(r"\fe-1\fe1", two), [4, 2, 0, 8, 6]);
+    let after = format!("{two}{{\\fe-1}}");
+    assert_eq!(from_the_left("", &after), [8, 6, 4, 2, 0]);
+    // A style's.
+    let script = Script::parse(
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Encoding\n\
+         Style: Default,Arial,36,-1\nStyle: Other,Arial,36,177\n",
+    );
+    let first = |style: &str, tags: &str| {
+        let source = format!("0,0,{style},,0,0,0,,{tags}{two}");
+        let line = Dialogue::parse(&source);
+        in_row(script::parse(line.text, Some((&script, &line))).unwrap())[0]
+    };
+    assert_eq!(first("Default", ""), 8);
+    assert_eq!(first("Other", ""), 4);
+    assert_eq!(first("Default", r"{\rOther}"), 4);
+    assert_eq!(first("Other", r"{\rDefault}"), 8);
+    assert_eq!(first("Default", r"{\fe0}"), 4);
+    // Each run is drawn in its own color where it is.
+    let text = format!(r"{{\fnArial\fe-1}}{two}");
+    let picture = drawn(
+        texts(FONT, &[("Default", &text)]),
+        &SubtitleStyle::default(),
+    );
+    let [.., red_right, _] = extent(&picture, red).unwrap();
+    let [white_left, ..] = ink(&picture).unwrap();
+    assert!(red_right < white_left, "{red_right} {white_left}");
+}
+
+#[test]
+fn marks_after_right_to_left_letters_are_on_their_right() {
+    if !macs_fonts_here() {
+        return;
+    }
+    // As the line goes from left to right, unless it's a paragraph.
+    let shout = "\u{5d0}\u{5d1}!";
+    assert_eq!(from_the_left("", shout), [2, 0, 4]);
+    assert_eq!(from_the_left(r"\fe-1", shout), [4, 2, 0]);
+    // Letters from left to right are the same either way.
+    assert_eq!(from_the_left("", "AB!"), [0, 1, 2]);
+    assert_eq!(from_the_left(r"\fe-1", "AB!"), [0, 1, 2]);
+}
+
+#[test]
+fn right_to_left_letters_set_apart_go_from_left_to_right() {
+    if !macs_fonts_here() {
+        return;
+    }
+    // As each is a run of its own, unlike in a paragraph.
+    let letters = "\u{5d0}\u{5d1}\u{5d2}";
+    assert_eq!(from_the_left(r"\fsp10", letters), [0, 2, 4]);
+    assert_eq!(from_the_left(r"\fsp10\fe-1", letters), [4, 2, 0]);
+    // Only those that are.
+    let some = "\u{5d0}\u{5d1}{\\fsp10}\u{5d2}\u{5d3}";
+    assert_eq!(from_the_left("", some), [2, 0, 4, 6]);
+    // With the points on them: beth, its vowel, and gimel.
+    let pointed = "\u{5d1}\u{5b8}\u{5d2}";
+    let glyphs = from_the_left(r"\fsp10", pointed);
+    assert_eq!(glyphs.last(), Some(&4), "{glyphs:?}");
+    // Each where it is on its letter, as in a line not set apart.
+    let point_on = |tags: &str| {
+        let lines = texts(
+            FONT,
+            &[("Default", &format!(r"{{\fnArial{tags}}}{pointed}"))],
+        );
+        let place = place(640.0, 360.0, false);
+        let line = lines_in(lines, &SubtitleStyle::default(), &place)[0]
+            .0
+            .clone();
+        let glyphs: Vec<(usize, f32)> = (line.unwrapped_layout.runs.iter())
+            .flat_map(|run| &run.glyphs)
+            .map(|glyph| (glyph.index, f32::from(glyph.position.x)))
+            .collect();
+        let at = |index: usize| glyphs.iter().find(|(at, _)| *at == index).map(|(_, x)| *x);
+        at(2).zip(at(0)).map(|(point, letter)| point - letter)
+    };
+    let (apart, together) = (point_on(r"\fsp10"), point_on(""));
+    assert_eq!(apart.is_some(), together.is_some());
+    near(apart.unwrap_or(0.0), together.unwrap_or(0.0), 0.1);
+    // They're as far apart as others are.
+    let wide = |tags: &str, text: &str| {
+        let lines = texts(FONT, &[("Default", &format!(r"{{\fnArial{tags}}}{text}"))]);
+        let place = place(640.0, 360.0, false);
+        let lines = lines_in(lines, &SubtitleStyle::default(), &place);
+        f32::from(lines[0].0.unwrapped_layout.width)
+    };
+    near(wide(r"\fsp10", letters), wide("", letters) + 30.0, 0.1);
+    near(wide(r"\fsp10", pointed), wide("", pointed) + 20.0, 0.1);
+}
+
+#[test]
+fn a_drawing_among_right_to_left_letters_is_a_run() {
+    if !macs_fonts_here() {
+        return;
+    }
+    // Alef, a drawing 50 wide in a space of two bytes, and beth.
+    let text = "\u{5d0}{\\p1}m 0 0 l 50 0 50 20 0 20{\\p0}\u{5d1}";
+    assert_eq!(from_the_left("", text), [0, 2, 4]);
+    let picture = drawn(
+        texts(FONT, &[("Default", &format!(r"{{\fnArial}}{text}"))]),
+        &SubtitleStyle::default(),
+    );
+    let [left, _, right, _] = ink(&picture).unwrap();
+    assert!(right - left > 50.0 + 20.0, "{left} to {right}");
+}
+
+#[test]
+fn a_long_right_to_left_line_wraps() {
+    if !macs_fonts_here() {
+        return;
+    }
+    let words = "\u{5e9}\u{5dc}\u{5d5}\u{5dd} ".repeat(24);
+    for tags in ["", r"\fe-1", r"\fsp3"] {
+        let text = format!(r"{{\fnArial{tags}}}{}", words.trim_end());
+        let rows = lines_in(
+            texts(FONT, &[("Default", &text)]),
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        );
+        assert!(rows.len() > 1, "{tags}: {} rows", rows.len());
+        let all: String = rows.iter().map(|(line, _, _)| line.text.as_ref()).collect();
+        assert_eq!(all.replace(' ', ""), words.replace(' ', ""), "{tags}");
+        for (line, _, _) in &rows {
+            let width = f32::from(line.unwrapped_layout.width);
+            assert!(width > 100.0 && width <= 590.5, "{tags}: {width}");
+        }
+    }
 }
 
 #[test]
@@ -2128,9 +2488,67 @@ fn an_empty_line_is_a_row_and_a_hard_space_keeps_its_width() {
         .collect();
     assert_eq!(texts, ["A", "", "B", "A\u{a0}\u{a0}"]);
     near(tops[1] - tops[0], 36.0, 0.01);
-    near(tops[2] - tops[0], 72.0, 0.01);
+    // Half as tall as one with letters.
+    near(tops[2] - tops[1], 18.0, 0.01);
     let width = |line: &WrappedLine| f32::from(line.unwrapped_layout.width);
     assert!(width(&lines[3].0) > width(&lines[0].0) * 1.2);
+}
+
+#[test]
+fn a_row_without_letters_is_half_as_tall_as_its_break_or_as_tall_as_its_spaces() {
+    // The top of each row of letters of a line along the top, its margin
+    // 40.
+    let tops = |text: &str| -> Vec<f32> {
+        let text = format!(r"{{\an8}}{text}");
+        lines_in(
+            texts(FONT, &[("Default", &text)]),
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        )
+        .iter()
+        .filter(|(line, _, _)| line.text.contains(char::is_alphabetic))
+        .map(|(_, area, _)| f32::from(area.top()) - 40.0)
+        .collect()
+    };
+    for (text, expected) in [
+        (r"A\NB", [0.0, 36.0]),
+        (r"A\N\NB", [0.0, 54.0]),
+        (r"A\N\N\NB", [0.0, 72.0]),
+        // As its own break is big, not the row's before it or after it.
+        (r"A{\fs72}\N\N{\fs36}B", [0.0, 72.0]),
+        (r"A\N{\fs72}\N{\fs36}B", [0.0, 72.0]),
+        (r"A\N\N{\fs36}B", [0.0, 54.0]),
+        (r"A\N{\fs18}\N{\fs36}B", [0.0, 45.0]),
+        // Of spaces, as tall as one with letters.
+        (r"A\N  \NB", [0.0, 72.0]),
+        (r"A\N{\fs72}  \N{\fs36}B", [0.0, 108.0]),
+        (r"A\N{\fs72} {\fs36}\NB", [0.0, 108.0]),
+        // Spaces beside letters make a row no taller.
+        (r"A{\fs72} {\fs36}\NB", [0.0, 36.0]),
+        (r"A   \NB", [0.0, 36.0]),
+    ] {
+        near_all(<[f32; 2]>::try_from(tops(text)).unwrap(), expected);
+    }
+    near_all(<[f32; 1]>::try_from(tops(r"\NA")).unwrap(), [18.0]);
+    near_all(<[f32; 1]>::try_from(tops(r"\N\NA")).unwrap(), [36.0]);
+}
+
+#[test]
+fn no_row_comes_after_a_lines_last_break() {
+    let bottom = |text: &str| {
+        let lines = lines_in(
+            texts(FONT, &[("Default", text)]),
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        );
+        f32::from(lines[0].1.bottom())
+    };
+    near(bottom("A"), 320.0, 0.01);
+    near(bottom(r"A\N"), 320.0, 0.01);
+    // The first of two makes no row, the second one half as tall.
+    near(bottom(r"A\N\N"), 320.0 - 18.0, 0.01);
+    near(bottom(r"A\N{\fs72}\N"), 320.0 - 36.0, 0.01);
+    near(bottom(r"A\N "), 320.0 - 36.0, 0.01);
 }
 
 #[test]
@@ -2201,6 +2619,84 @@ fn lines_collide_only_on_their_layer_and_where_they_overlap_across() {
             ("Over", 284.0),
         ])
     );
+}
+
+/// How far down the picture the text of each of `lines` is, its top and
+/// bottom, as `placed` places them.
+fn spans_down(lines: &[(i32, i32, &str)], places: &mut Places) -> Vec<[f32; 2]> {
+    let place = TextPlace {
+        as_shapes: true,
+        ..place(640.0, 360.0, false)
+    };
+    placed(events(lines), &place, places)
+        .into_iter()
+        .map(|(_, top, bottom)| [top, bottom])
+        .collect()
+}
+
+#[test]
+fn lines_are_kept_apart_with_their_outlines() {
+    let spans = |lines: &[&str]| {
+        let lines: Vec<(i32, i32, &str)> =
+            (1..).zip(lines).map(|(at, line)| (at, 0, *line)).collect();
+        spans_down(&lines, &mut Places::default())
+    };
+    // The first stays where it is without an outline, 36 tall on a margin
+    // of 40.
+    let first = [284.0, 320.0];
+    let up = |by: f32| first.map(|edge| edge - 36.0 - by);
+    assert_eq!(spans(&["One", "Two"]), [first, up(0.0)]);
+    assert_eq!(spans(&[r"{\bord6}One", r"{\bord6}Two"]), [first, up(12.0)]);
+    assert_eq!(spans(&[r"{\bord6}One", "Two"]), [first, up(6.0)]);
+    assert_eq!(spans(&["One", r"{\bord4}Two"]), [first, up(4.0)]);
+    // Down from the top.
+    assert_eq!(
+        spans(&[r"{\an8\bord6}One", r"{\an8\bord4}Two"]),
+        [[40.0, 76.0], [86.0, 122.0]]
+    );
+    // Only as wide as the row beside the other line has it, but its widest
+    // in that row.
+    let rows = spans(&[r"{\bord6}One\N{\bord0}Two", "Three"]);
+    assert_eq!(rows[2][1], 320.0 - 72.0 - 6.0, "{rows:?}");
+    let rows = spans(&[r"{\bord0}One\N{\bord6}Two", "Three"]);
+    assert_eq!(rows[2][1], 320.0 - 72.0, "{rows:?}");
+    let rows = spans(&[r"O{\bord6}n{\bord0}e", "Two"]);
+    assert_eq!(rows[1], up(6.0), "{rows:?}");
+    // Across too, by the widest of any row.
+    let beside = |outline: &str| spans(&[&format!(r"{{\an1\ybord0{outline}}}L"), "Mid"])[1];
+    assert_eq!(beside(r"\xbord200"), first);
+    assert_eq!(beside(r"\xbord300"), up(0.0));
+    for line in [r"{\xbord300}L\N{\xbord0}L", r"L\N{\xbord300}L"] {
+        let rows = spans(&[&format!(r"{{\an1\bord0}}{line}"), "Mid"]);
+        assert_eq!(rows[2][1], 320.0 - 72.0, "{line}: {rows:?}");
+    }
+    // Of its spaces too, in a row without letters.
+    let rows = spans(&[r"{\an8}One", r"{\an8\bord8} \N{\bord0}Two"]);
+    let two = 40.0 + 36.0 + 8.0 + 36.0;
+    assert_eq!(rows.last(), Some(&[two, two + 36.0]), "{rows:?}");
+}
+
+#[test]
+fn a_line_of_nothing_is_in_the_way_of_none() {
+    let spans = |line: &str| spans_down(&[(1, 0, line), (2, 0, "Two")], &mut Places::default());
+    let set_back = format!(r"{{\fsp-{}}}A", across_of("A"));
+    for nothing in [r"{\fscx0}A", r"{\fscx0.01}A", &set_back] {
+        let spans = spans(nothing);
+        assert_eq!(spans.last(), Some(&[284.0, 320.0]), "{nothing}");
+    }
+}
+
+#[test]
+fn a_line_keeps_its_place_with_its_outline() {
+    let mut places = Places::default();
+    let both = [(1, 0, r"{\bord6}One"), (2, 0, r"{\bord6}Two")];
+    let up = [236.0, 272.0];
+    assert_eq!(spans_down(&both, &mut places), [[284.0, 320.0], up]);
+    assert_eq!(spans_down(&both[1..], &mut places), [up]);
+    assert_eq!(spans_down(&both, &mut places), [[284.0, 320.0], up]);
+    // Not once it's of another width.
+    let thin = [(2, 0, r"{\bord4}Two")];
+    assert_eq!(spans_down(&thin, &mut places), [[284.0, 320.0]]);
 }
 
 #[test]
@@ -3347,20 +3843,21 @@ fn a_drawing_is_boxed_as_wide_and_tall_as_it_is() {
         panic!("{:?}", boxes(rect));
     };
     near_all(drawn, [-6.0, -6.0, 106.0, 56.0]);
-    // With letters, from the higher top to the lower bottom.
+    // Beside letters, each as tall as it is.
     let tall = r"{\an7\pos(0,0)\p1}m 0 0 l 10 0 10 100 0 100{\p0}H";
-    let [both] = boxes(tall)[..] else {
+    let [drawn, letter] = boxes(tall)[..] else {
         panic!("{:?}", boxes(tall));
     };
-    let [letters] = boxes(r"{\an7\pos(0,0)}H")[..] else {
+    near_all(drawn, [-6.0, -6.0, 16.0, 106.0]);
+    let [alone] = boxes(r"{\an7\pos(0,0)}H")[..] else {
         panic!("a box");
     };
-    near(both[2] - both[0], letters[2] - letters[0] + 10.0, 0.01);
-    // From the drawing's top to below the letters' baseline, as far as
-    // they go below it.
-    near(both[1], -6.0, 0.01);
-    let below = both[3] - 6.0 - 100.0;
-    assert!(below > 0.0 && below < 18.0, "{both:?}");
+    let [left, top, right, bottom] = letter;
+    near(left, 10.0 - 6.0, 0.01);
+    near_all([right - left, bottom - top], [alone[2] + 6.0, 36.0 + 12.0]);
+    // Below the baseline, where the drawing's bottom is, as far as the
+    // letter goes below it.
+    assert!(bottom > 106.0 && bottom < 106.0 + 18.0, "{letter:?}");
 }
 
 #[test]
@@ -3730,6 +4227,30 @@ fn stretched_letters_are_wider_and_drawn_wider_about_their_origins() {
 }
 
 #[test]
+fn letters_of_no_scale_take_up_as_much_as_their_other_scale_says() {
+    // How far a letter goes from where a line along the left starts, after
+    // `AB` with `tags`.
+    let after = |tags: &str| {
+        let text = format!(r"{{\an1{tags}}}AB{{\fscx100\fscy100\fsp0}}HH");
+        let picture = drawn(
+            texts(FONT, &[("Default", &text)]),
+            &SubtitleStyle::default(),
+        );
+        ink(&picture).unwrap()[0]
+    };
+    let alone = {
+        let line = [("Default", r"{\an1}HH")];
+        ink(&drawn(texts(FONT, &line), &SubtitleStyle::default())).unwrap()[0]
+    };
+    let across = across_of("AB");
+    near(after(r"\fscx0"), alone, 1.0);
+    near(after(r"\fscx0\fscy0"), alone, 1.0);
+    near(after(r"\fscx0\fsp10"), alone, 1.0);
+    near(after(r"\fscy0"), alone + across, 1.0);
+    near(after(r"\fscy0\fscx200"), alone + 2.0 * across, 1.0);
+}
+
+#[test]
 fn a_turned_lines_runs_are_drawn_each_through_its_own_projection() {
     let marks = marks_of(
         &[("Default", r"{\an7\pos(100,100)}a{\frz30}b{\frz60}c")],
@@ -3872,11 +4393,15 @@ fn what_a_turned_run_draws_with_its_letters_is_turned_with_them() {
         &SubtitleStyle::default(),
         &place(640.0, 360.0, false),
     );
-    let kinds: Vec<bool> = transformed(&marks)
+    // What's still to sing outside of what's sung, which is inside it.
+    let outside: Vec<Option<bool>> = transformed(&marks)
         .iter()
-        .map(|(_, marks)| matches!(marks, [TextMark::Clipped { .. }]))
+        .map(|(_, marks)| match marks {
+            [TextMark::Clipped { inverse, .. }] => Some(*inverse),
+            _ => None,
+        })
         .collect();
-    assert_eq!(kinds, [false, true]);
+    assert_eq!(outside, [Some(true), Some(false)]);
 }
 
 #[test]

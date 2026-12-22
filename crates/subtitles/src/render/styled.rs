@@ -35,7 +35,7 @@ use gpui::{
 };
 
 use self::boxes::{back, background, box_marks, copies, drawn_mark, shapes};
-use self::karaoke::sweeps;
+use self::karaoke::{sweeps, swept_in};
 use self::place::{Run, parts, place_lines, placed, rule_bounds};
 use self::project::{Piece, drawings_layer, layer, pieces};
 use self::shape::shape;
@@ -216,6 +216,9 @@ struct Line<'a> {
     ycbcr: Option<(YCbCr, YCbCr)>,
     wrap_width: f32,
     height: f32,
+    /// How far its outlines go beside, above and below its text, in pixels,
+    /// as lines are kept apart by.
+    around: [f32; 3],
     /// How wide its outline is, and how far its shadow is, across and
     /// down, in pixels.
     outline: [f32; 2],
@@ -279,7 +282,7 @@ pub struct Places {
     before: Vec<(i32, f32, Area)>,
 }
 
-/// Where a line's text is, its edges.
+/// Where a line is, its edges.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Area {
     top: f32,
@@ -412,6 +415,7 @@ impl Line<'_> {
         }
     }
 
+    /// Where its text is.
     fn area(&self) -> Area {
         let (x, y) = self.origin;
         Area {
@@ -419,6 +423,24 @@ impl Line<'_> {
             bottom: y + self.height,
             left: x + self.extent.0,
             right: x + self.extent.1,
+        }
+    }
+
+    /// Where its text is with the outlines around it, as libass keeps lines
+    /// apart.
+    fn outlined_area(&self) -> Area {
+        let Area {
+            top,
+            bottom,
+            left,
+            right,
+        } = self.area();
+        let [beside, above, below] = self.around;
+        Area {
+            top: top - above,
+            bottom: bottom + below,
+            left: left - beside,
+            right: right + beside,
         }
     }
 }
@@ -450,8 +472,9 @@ fn marks(line: &Line, as_shapes: bool) -> Vec<TextMark> {
     let ruled: Vec<(Bounds<Pixels>, Run)> = line
         .fills
         .iter()
+        .enumerate()
         .zip(&parts)
-        .flat_map(|(wrapped, part)| rule_bounds(wrapped, part, line))
+        .flat_map(|((index, wrapped), part)| rule_bounds((index, wrapped), part, line))
         .collect();
     let mut marks = Vec::new();
     if line.styled.border_style == BorderStyle::Back {
@@ -460,26 +483,42 @@ fn marks(line: &Line, as_shapes: bool) -> Vec<TextMark> {
     // Its shadow, outline, fill and sweeps, of each of `pieces`.
     let layers = |pieces: &[Piece]| -> [Vec<TextMark>; 4] {
         let [shadows, outlines] = if line.styled.border_style == BorderStyle::Box {
-            box_marks(line, &parts, pieces)
+            box_marks(line, &parts, pieces, as_shapes)
         } else if as_shapes {
             shapes(line, pieces, &ruled, &placed)
         } else {
             copies(line, pieces, &ruled, &placed)
         };
         let mut fills = Vec::new();
+        // Where none of it is swept: that's drawn in its place.
+        let unsung = |piece: &Piece, marks| {
+            let swept = swept_in(line, &parts, piece, (&ruled, &placed));
+            swept.into_iter().fold(marks, |marks, (_, bounds)| {
+                vec![TextMark::Clipped {
+                    bounds,
+                    inverse: true,
+                    marks,
+                }]
+            })
+        };
         layer(pieces, None, &mut fills, |piece, marks| {
-            marks.push(piece.row(line, &piece.rows.fill, (0.0, 0.0)));
+            marks.extend(unsung(
+                piece,
+                vec![piece.row(line, &piece.rows.fill, (0.0, 0.0))],
+            ));
         });
-        drawings_layer(line, (pieces, &placed), None, &mut fills, |_, drawn| {
+        drawings_layer(line, (pieces, &placed), None, &mut fills, |piece, drawn| {
             let color = fill_of(&drawn.look, drawn.first);
-            vec![drawn_mark(line, drawn, (0.0, 0.0), color)]
+            unsung(piece, vec![drawn_mark(line, drawn, (0.0, 0.0), color)])
         });
         layer(pieces, None, &mut fills, |piece, marks| {
-            marks.extend(
-                piece
-                    .ruled(&ruled)
-                    .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first))),
-            );
+            let rules: Vec<TextMark> = piece
+                .ruled(&ruled)
+                .map(|&(bounds, run)| fill(bounds, fill_of(&run.look, run.first)))
+                .collect();
+            if !rules.is_empty() {
+                marks.extend(unsung(piece, rules));
+            }
         });
         let sweeps = sweeps(line, &parts, pieces, (&ruled, &placed));
         [shadows, outlines, fills, sweeps]
@@ -517,6 +556,12 @@ fn marks(line: &Line, as_shapes: bool) -> Vec<TextMark> {
             }
         }
     }
+    clipped(line, marks)
+}
+
+/// `marks`, those of `line`, within its clip and its shape's, if it has
+/// them.
+fn clipped(line: &Line, marks: Vec<TextMark>) -> Vec<TextMark> {
     let marks = match line.clip {
         Some((bounds, inverse)) => vec![TextMark::Clipped {
             bounds,

@@ -13,8 +13,8 @@ use super::dialogue::Dialogue;
 use super::drawing::Drawing;
 use super::script::{CANVAS, Script, Style, from_legacy, scale};
 use crate::cue::{
-    Align, BorderStyle, Clip, DRAWN, Drawn, Fonts, Karaoke, KaraokeEffect, Look, Placement, Scroll,
-    ShapeClip, Span, Styled, Syllable, Text, TextBuilder, Turn, Wrap, merge_spans,
+    Align, Blank, BorderStyle, Clip, DRAWN, Drawn, Fonts, Karaoke, KaraokeEffect, Look, Placement,
+    Scroll, ShapeClip, Span, Styled, Syllable, Text, TextBuilder, Turn, Wrap, merge_spans,
 };
 use crate::ycbcr::YCbCr;
 
@@ -190,14 +190,11 @@ impl State {
     /// How a letter looks in it, in a karaoke `syllable` if it's in one:
     /// set apart by its spacing times `\fscx`, turned and slanted, stretched
     /// by its scales, a thousand times at most either way, and, as libass
-    /// skips it, not drawn if either scale is none.
+    /// skips it, not drawn if either scale is none: as wide as nothing then
+    /// if it's `\fscx`, and as that makes it if it's `\fscy`.
     fn letter(&self, syllable: Option<Syllable>) -> Look {
-        let [across, down] = self.scale;
-        let stretch = if across > 0.0 && down > 0.0 {
-            (across / down).clamp(1e-3, 1e3)
-        } else {
-            1.0
-        };
+        let [across, _] = self.scale;
+        let stretch = (across / line_scale(self)).clamp(1e-3, 1e3);
         let mut look = Look {
             karaoke: syllable.map(Karaoke::Due),
             spacing: self.spacing * across,
@@ -502,7 +499,7 @@ impl Fade {
 /// a no-break space for each of its drawings, which are left out without
 /// a script, what its tags do as it goes, the first of its `\an` or `\a`,
 /// of its `\pos` or `\move`, and of its fades, which are the whole line's,
-/// and how it wraps, as its last `\q` says.
+/// and how it wraps and which way it goes, as its last `\q` and `\fe` say.
 #[derive(Debug, PartialEq)]
 struct Tagged {
     words: String,
@@ -514,6 +511,8 @@ struct Tagged {
     fade: Option<Fade>,
     /// A WrapStyle, as its script's is or its `\q` sets it so far.
     wrap: i32,
+    /// An Encoding, as its style's is or its `\fe` or `\r` sets it so far.
+    encoding: i32,
     /// A `\t` or `\org` keeps it where it is from others on its layer.
     fixed: bool,
     /// Where its first `\org` turns it around.
@@ -718,6 +717,7 @@ impl Tagged {
             } else {
                 script.map_or(0, |script| script.wrap)
             },
+            encoding: style.encoding,
             fixed: false,
             origin: None,
             shape_clip: None,
@@ -814,9 +814,13 @@ impl Tagged {
                 let named = args
                     .first()
                     .and_then(|name| script.and_then(|script| script.named(name)));
+                self.encoding = named
+                    .as_ref()
+                    .map_or(style.encoding, |named| named.encoding);
                 let state = named.map(|named| Box::new(State::of(&named)));
                 self.ops.push(Op::Reset(state));
             }
+            "fe" => self.encoding = args.first().and_then(int).unwrap_or(style.encoding),
             "an" | "a" if self.alignment.is_none() => {
                 self.alignment = Some(aligned(style, name, args.first()));
             }
@@ -908,6 +912,7 @@ impl Tagged {
             clip,
             builder,
             drawings,
+            blanks,
             ..
         } = read;
         let alignment = self.alignment.unwrap_or(base.alignment);
@@ -918,7 +923,7 @@ impl Tagged {
         );
         let first = first.unwrap_or(state);
         let size = sized(&first, base);
-        let styled = self.styled(base, moment, alignment, first, clip, drawings);
+        let styled = self.styled(base, moment, alignment, first, clip, (drawings, blanks));
         let mut text = builder.finish(placement, styled)?;
         text.size = size;
         if let Some(fade) = self.fade {
@@ -929,7 +934,8 @@ impl Tagged {
 
     /// How its script draws the line, against `base`, as it shows at
     /// `moment`: lined up as `alignment` says, as its first letter looks
-    /// (`first`), within `clip`, with `drawings`; none without a script.
+    /// (`first`), within `clip`, with `drawings` and `blanks`; none without
+    /// a script.
     fn styled(
         &self,
         base: &Base,
@@ -937,7 +943,7 @@ impl Tagged {
         alignment: u8,
         first: State,
         clip: Option<Clip>,
-        drawings: Vec<Drawn>,
+        (drawings, blanks): (Vec<Drawn>, Vec<Blank>),
     ) -> Option<Styled> {
         let position = self.position.map(|position| position.at(moment));
         base.margins.map(|margins| {
@@ -967,6 +973,8 @@ impl Tagged {
                 clip: scrolled(clip.map(Clip::ordered), base),
                 shape_clip: self.shape_clip.clone(),
                 drawings,
+                blanks,
+                one_paragraph: self.encoding == -1,
                 scroll: base.scroll.map(|scroll| {
                     Box::new(Scroll {
                         since: moment.since,
@@ -991,6 +999,11 @@ struct Reading<'a> {
     builder: TextBuilder,
     /// Its drawings, each where its space is in the text built.
     drawings: Vec<Drawn>,
+    /// What's in its rows without letters, as far as they're read, which
+    /// row this one is, and whether it has any.
+    blanks: Vec<Blank>,
+    part: usize,
+    lettered: bool,
     /// The line's drawings not yet read.
     next: Peekable<slice::Iter<'a, Drawn>>,
     /// The last read of the line is a drawing.
@@ -1010,6 +1023,9 @@ impl<'a> Reading<'a> {
             clip: None,
             builder: TextBuilder::with_capacity(line.words.len()),
             drawings: Vec::with_capacity(line.drawings.len()),
+            blanks: Vec::new(),
+            part: 0,
+            lettered: false,
             next: line.drawings.iter().peekable(),
             drew: false,
             start: 0,
@@ -1055,8 +1071,9 @@ impl<'a> Reading<'a> {
             // A drawing's sung apart from what's before and after it.
             restyled |= std::mem::replace(&mut self.drew, drawn.is_some()) || drawn.is_some();
             let karaoke = self.singer.glyph(c, std::mem::take(&mut restyled));
-            self.builder
-                .push(c, char_style(&self.state, base, karaoke, font));
+            let style = char_style(&self.state, base, karaoke, font);
+            self.blank(c, &style);
+            self.builder.push(c, style);
             if let Some(drawn) = drawn {
                 self.drawings.push(Drawn {
                     at: self.builder.end() - c.len_utf8(),
@@ -1066,6 +1083,36 @@ impl<'a> Reading<'a> {
         }
         self.last = Some(self.state.clone());
         self.start = end;
+    }
+
+    /// `c`, next in the line, styled as `style` says, kept while its row has
+    /// nothing but spaces: what they and its line break are sized by, as
+    /// libass has it.
+    fn blank(&mut self, c: char, style: &Span) {
+        if !matches!(c, ' ' | '\n') {
+            if !self.lettered {
+                self.lettered = true;
+                let row = self.part;
+                self.blanks.retain(|blank| blank.part != row);
+            }
+            return;
+        }
+        if let Some(look) = style.look.as_ref().filter(|_| !self.lettered) {
+            let blank = Blank {
+                part: self.part,
+                space: c == ' ',
+                font: style.font,
+                size: look.size,
+                outline_width: look.outline_width,
+            };
+            if self.blanks.last() != Some(&blank) {
+                self.blanks.push(blank);
+            }
+        }
+        if c == '\n' {
+            self.part += 1;
+            self.lettered = false;
+        }
     }
 }
 

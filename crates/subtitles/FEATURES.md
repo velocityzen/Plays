@@ -58,15 +58,21 @@ Drawn:
 - a line as tall as its font's OS/2 win ascent and descent, its baseline
   the win ascent down, or its ascent and descent where those add up to
   none
+- a row without letters half as tall as its line break's font, one of
+  spaces as tall as theirs; no row after a line's last break
 - placed by alignment and margins, or `\pos` and `\move`
 - wrapped at spaces: rows evened, wider above (WrapStyle 0) or below (3),
   as full as they go (1), or not at all (2)
 - by Layer, then ReadOrder
-- on a layer, lines that overlap across moved up from the bottom, down
-  from the top and middle, and kept in place while they show; not those
-  `\pos`, `\move`, `\t` or `\org` place or change
+- on a layer, lines that overlap across, with their outlines, moved up
+  from the bottom, down from the top and middle, and kept in place while
+  they show; not those `\pos`, `\move`, `\t` or `\org` place or change
+- runs from left to right, whatever letters they're of, in a left-to-right
+  paragraph each; letters from right to left set apart a run each; the
+  whole line one paragraph where its style's Encoding or `\fe` is -1
 - shadow, outline, fill; underline and strikeout at their font's
-  underline at their size, outlined and shadowed with the text
+  underline at their size, as wide as each letter without its spacing, not
+  under drawings, outlined and shadowed with the text
 - letters set apart by their spacing times `\fscx`, the last too, without
   ligatures
 - a row set back further than its letters are wide lined up, placed and
@@ -84,7 +90,7 @@ Drawn:
   none, each font as tall as its win ascent and descent, on its row's
   baseline, the picture's height at most; letters stretched by `\fscx`
   over `\fscy` about their origins, a thousand times at most either way;
-  a scale of none not drawn
+  a scale of none not drawn, as wide as nothing where it's `\fscx`
 - turned and slanted as libass turns them, about `\org` or the
   alignment's point, each run of a look through its own projection, a
   drawing slanted from its own top; shadows off where their line shows;
@@ -92,9 +98,10 @@ Drawn:
   in Picture and in casts on macOS through the gpui fork's projections,
   in casts on Linux drawn apart and warped
 - BorderStyle 3: a box behind each run with an outline or shadow, as
-  tall as its letters, in its own colours and widths, a pixel out at
-  least, scaled twice as VSFilter scales it; BorderStyle 4: one box
-  behind the line, as far out as its shadow
+  tall as its letters, in its own colours and widths on every side of each
+  row, a pixel out at least, scaled twice as VSFilter scales it;
+  BorderStyle 4: one box behind the line and its outlines, as far out as
+  its shadow
 - outlines and shadows across and down on their own, in the canvas, the
   LayoutRes or the video's pixels
 - blurred as libass blurs them: each run's outline and shadow, its fill
@@ -114,7 +121,7 @@ Drawn:
 - `\kf` and `\K` swept as libass 0.17 sweeps them: from the leftmost ink,
   by how far the last letter's end is from the first's start; what of a
   syllable a row, a change of style or a drawing starts, or follows one,
-  sung as it ends
+  sung as it ends; what's still to sing only outside of what's sung
 - banners across, scrolls up or down shown only between their heights, a
   unit each delay in whole pixels of the LayoutRes or the video's; never
   moved out of other lines' way
@@ -144,12 +151,18 @@ Different on purpose:
 - positioned text isn't clipped to the video
 - a `\kf` sweep's edge turned and slanted with its letters; upright in
   libass, however they're turned
+- see-through boxes of a colour no darker where a line's rows overlap,
+  but on screen on Windows
+- vowel points and accents on their letters where `\fsp` sets those apart;
+  set apart too in libass
 
 To do:
 
 - MM-664 outlines and shadows as one shape, and blurs, on screen on
   Windows
-- MM-603 `@` fonts, Language, base direction
+- MM-603 `@` fonts, Language
+- MM-1831 outline widths and shadow distances of each run, not the line's
+  first
 
 ## SubRip (SRT)
 
