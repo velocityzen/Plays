@@ -1080,10 +1080,11 @@ impl Session for DlnaSession {
         if let Some(over) = self.core.over() {
             return Err(over);
         }
+        let status = self.does()?;
+        // Whether that was heard before it was asked, or along with it.
         if std::mem::take(&mut self.strayed) {
             self.pause()?;
         }
-        let status = self.does()?;
         if !self.strays(&status) {
             self.go_on_with(&status);
         }

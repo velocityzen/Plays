@@ -124,7 +124,9 @@ fn output(cx: &mut VisualTestContext, receiver: &FakeReceiver) -> AudioDevice {
 fn a_speaker_found_is_an_output_and_plays_the_sound_once_picked(cx: &mut TestAppContext) {
     let speaker = FakeReceiver::start(Kind::Speaker);
     let (_, mut cx, _) = start(cx, &[&speaker], true);
-    assert!(plays_through(&mut cx, HERE));
+    wait(&mut cx, "the tone to be played here", |cx| {
+        plays_through(cx, HERE)
+    });
     let device = output(&mut cx, &speaker);
     assert!(device.id.starts_with("airplay:"), "{}", device.id);
     assert!(speaker.state().packets.is_empty(), "not till it's picked");

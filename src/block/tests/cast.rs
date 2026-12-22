@@ -658,7 +658,7 @@ impl Playlist {
 /// again: its name, its length, where it is, and the file after it.
 #[gpui::test]
 fn a_playlist_goes_on_with_a_tv_that_goes_on_by_itself(cx: &mut gpui::TestAppContext) {
-    let files = ["clip.mp4", "clip-subs.mkv", "clip-hdr10.mkv"].map(fixture);
+    let files = ["clip.mp4", "clip-subs.mkv", "clip-chapters.mkv"].map(fixture);
     let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
     cast.at(&mut cx, 60.0);
     cast.settled(&mut cx);
@@ -681,9 +681,9 @@ fn a_playlist_goes_on_with_a_tv_that_goes_on_by_itself(cx: &mut gpui::TestAppCon
     // Its length there is what the TV was told, 2 s: the last is next.
     cast.settled(&mut cx);
     let given = cast.given().pop().unwrap().unwrap();
-    assert_eq!(given.tags.title.as_deref(), Some("clip-hdr10.mkv"));
+    assert_eq!(given.tags.title.as_deref(), Some("clip-chapters.mkv"));
     cast.goes_on(&mut cx);
-    assert_eq!(cast.playing(&mut cx).0, "clip-hdr10.mkv");
+    assert_eq!(cast.playing(&mut cx).0, "clip-chapters.mkv");
     cast.settled(&mut cx);
     assert_eq!(cast.given().len(), 2, "nothing after the last");
     assert_eq!(cast.loaded().len(), 1);
@@ -882,9 +882,9 @@ fn a_tv_is_given_what_is_next_now(cx: &mut gpui::TestAppContext) {
 /// what is next now; and where nothing is, the one before again, waiting.
 #[gpui::test]
 fn a_tv_that_went_on_to_what_isnt_next_now_is_given_what_is(cx: &mut gpui::TestAppContext) {
-    let files = ["clip.mp4", "clip-subs.mkv", "clip-hdr10.mkv"].map(fixture);
+    let files = ["clip.mp4", "clip-subs.mkv", "clip-chapters.mkv"].map(fixture);
     for (files, plays, autoplay) in [
-        (&files[..], "clip-hdr10.mkv", true),
+        (&files[..], "clip-chapters.mkv", true),
         (&files[..2], "clip.mp4", false),
     ] {
         let mut app = cx.clone();
