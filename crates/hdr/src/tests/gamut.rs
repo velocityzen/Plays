@@ -137,14 +137,57 @@ fn a_gamut_that_fits_in_the_screens_squeezes_nothing() {
 
 #[test]
 fn a_squeeze_is_made_once_for_each_pair() {
-    let first = GamutSqueeze::of(numbered(0), Primaries::Bt709).expect("a squeeze");
-    let again = GamutSqueeze::of(numbered(0), Primaries::Bt709).expect("a squeeze");
+    // A list of its own: other tests' pairs go through the process's.
+    let mut kept = KeptSqueezes(Vec::new());
+    let first = kept.squeeze(numbered(0), Primaries::Bt709).unwrap();
+    let again = kept.squeeze(numbered(0), Primaries::Bt709).unwrap();
     assert!(Arc::ptr_eq(&first, &again));
     assert_eq!(
-        *first,
-        GamutSqueeze::new(numbered(0), Primaries::Bt709).unwrap()
+        Some(&*first),
+        GamutSqueeze::new(numbered(0), Primaries::Bt709).as_ref()
     );
-    assert!(GamutSqueeze::of(numbered(1), Primaries::Bt709).is_none());
+    // That a gamut fits is kept too.
+    for _ in 0..2 {
+        assert_eq!(kept.squeeze(numbered(1), Primaries::Bt709), None);
+        assert_eq!(kept.0.len(), 2);
+    }
+    // Another gamut into the same screen, and the same into another.
+    let wider = kept.squeeze(numbered(2), Primaries::Bt709).unwrap();
+    assert_ne!(wider, first);
+    assert_eq!(kept.squeeze(numbered(0), Primaries::DisplayP3), None);
+    assert_eq!(kept.0.len(), 4);
+}
+
+#[test]
+fn a_pair_past_the_most_kept_takes_the_oldests_place() {
+    let mut pairs = (0..=8).flat_map(|index| {
+        [Primaries::Bt709, Primaries::DisplayP3].map(|screen| (numbered(index), screen))
+    });
+    let mut kept = KeptSqueezes(Vec::new());
+    let made: Vec<_> = (pairs.by_ref().take(KEPT_SQUEEZES))
+        .map(|(from, screen)| ((from, screen), kept.squeeze(from, screen)))
+        .collect();
+    assert_eq!(kept.0, made);
+    let (from, screen) = pairs.next().unwrap();
+    let past = kept.squeeze(from, screen);
+    assert_eq!(kept.0.len(), KEPT_SQUEEZES);
+    assert_eq!(kept.0[..KEPT_SQUEEZES - 1], made[1..]);
+    assert_eq!(kept.0[KEPT_SQUEEZES - 1], ((from, screen), past));
+    // The oldest is made anew when it's asked for again, and is the same.
+    let ((from, screen), oldest) = &made[0];
+    let anew = kept.squeeze(*from, *screen);
+    assert_eq!(anew, *oldest);
+    assert!(!Arc::ptr_eq(&anew.unwrap(), oldest.as_ref().unwrap()));
+}
+
+#[test]
+fn a_squeeze_kept_for_the_process_is_as_one_made_anew() {
+    for (from, screen) in [(0, Primaries::Bt709), (1, Primaries::Bt709)] {
+        assert_eq!(
+            GamutSqueeze::of(numbered(from), screen).as_deref(),
+            GamutSqueeze::new(numbered(from), screen).as_ref()
+        );
+    }
 }
 
 #[test]

@@ -202,18 +202,9 @@ impl GamutSqueeze {
     /// The squeeze from `from` into a screen of `screen`'s primaries, made
     /// once for each pair; none where `from` fits in the screen's gamut.
     pub fn of(from: Gamut, screen: Primaries) -> Option<Arc<Self>> {
-        type Kept = Vec<((Gamut, Primaries), Option<Arc<GamutSqueeze>>)>;
-        static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
+        static KEPT: Mutex<KeptSqueezes> = Mutex::new(KeptSqueezes(Vec::new()));
         let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((_, squeeze)) = kept.iter().find(|(pair, _)| *pair == (from, screen)) {
-            return squeeze.clone();
-        }
-        let squeeze = Self::new(from, screen).map(Arc::new);
-        if kept.len() == KEPT_SQUEEZES {
-            kept.remove(0);
-        }
-        kept.push(((from, screen), squeeze.clone()));
-        squeeze
+        kept.squeeze(from, screen)
     }
 
     /// The squeeze from `from` into a screen of `screen`'s primaries, made
@@ -359,6 +350,31 @@ impl GamutSqueeze {
         let scale = (SQUEEZE_FROM + past / (1.0 + past * squeeze)) / toward;
         let nits = by_rows(ICTCP_TO_LMS, [intensity, ct * scale, cp * scale]).map(to_nits);
         by_rows(LMS_TO_BT709, nits).map(|c| c / white)
+    }
+}
+
+/// A mastering display's gamut and the primaries of a screen.
+type Pair = (Gamut, Primaries);
+
+/// The squeezes made last, each with its pair, the oldest first:
+/// `KEPT_SQUEEZES` of them at the most.
+struct KeptSqueezes(Vec<(Pair, Option<Arc<GamutSqueeze>>)>);
+
+impl KeptSqueezes {
+    /// The squeeze from `from` into a screen of `screen`'s primaries, as
+    /// kept, or made and kept in the oldest's place where there's no room;
+    /// none where `from` fits in the screen's gamut.
+    fn squeeze(&mut self, from: Gamut, screen: Primaries) -> Option<Arc<GamutSqueeze>> {
+        let Self(kept) = self;
+        if let Some((_, squeeze)) = kept.iter().find(|(pair, _)| *pair == (from, screen)) {
+            return squeeze.clone();
+        }
+        let squeeze = GamutSqueeze::new(from, screen).map(Arc::new);
+        if kept.len() == KEPT_SQUEEZES {
+            kept.remove(0);
+        }
+        kept.push(((from, screen), squeeze.clone()));
+        squeeze
     }
 }
 
