@@ -14,9 +14,9 @@ use std::thread;
 use anyhow::{Context as _, Result, anyhow};
 use ffmpeg::{Packet, media};
 use ffmpeg_next as ffmpeg;
-use gpui::RenderImage;
 
 use super::cover_tag;
+use super::shared::Found;
 use super::video::VideoDecoder;
 use super::{Shared, Source, StreamInfo, open_input};
 use crate::source::is_file;
@@ -95,8 +95,8 @@ pub(super) fn find(file: &Path) -> Option<PathBuf> {
 }
 
 /// The picture in the file at `path`, decoded as cover art in a file's
-/// tags is.
-fn open(path: &Path, max_short_side: Option<u32>) -> Result<Arc<RenderImage>> {
+/// tags is, and as the file holds it.
+fn open(path: &Path, max_short_side: Option<u32>) -> Result<Found> {
     let mut input = open_input(&Source::File(path.to_owned()), None, || false)?;
     let info = input
         .streams()
@@ -108,9 +108,14 @@ fn open(path: &Path, max_short_side: Option<u32>) -> Result<Arc<RenderImage>> {
     loop {
         packet.read(&mut input).context("reading it")?;
         if packet.stream() == info.index {
-            return decoder
+            let image = decoder
                 .decode_still(&packet)
-                .ok_or_else(|| anyhow!("its picture can't be decoded"));
+                .ok_or_else(|| anyhow!("its picture can't be decoded"))?;
+            let coded = fs::read(path).context("reading it")?;
+            return Ok(Found {
+                image,
+                coded: coded.into(),
+            });
         }
     }
 }

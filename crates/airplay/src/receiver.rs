@@ -28,6 +28,8 @@ use crate::crypto;
 use crate::digest;
 use crate::error::{Error, Result};
 use crate::message::{Message, Reader};
+use crate::now_playing;
+use crate::property_list;
 use crate::rsa::PrivateKey;
 use crate::rtp::{self, receiver};
 use crate::session::{command_body, command_in, unsigned};
@@ -303,6 +305,120 @@ pub enum Heard {
     Resent(u16),
     /// A buffered packet dropped, as its SSRC names no format: the SSRC.
     Unnamed(u32),
+    /// What plays, as a sender told it.
+    Shown(Shown),
+}
+
+/// What plays, as a sender told it: by SET_PARAMETER, its title, artist
+/// and album, a DMAP listing's items by tag, and its cover, each with the
+/// RTP time it holds from, and how far through it is in RTP time; or by
+/// POST /command, a MediaRemote message.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Shown {
+    Listing {
+        items: Vec<([u8; 4], String)>,
+        rtptime: Option<u32>,
+    },
+    Artwork {
+        kind: String,
+        bytes: Vec<u8>,
+        rtptime: Option<u32>,
+    },
+    Progress {
+        start: u32,
+        current: u32,
+        end: u32,
+    },
+    MediaRemote(Dictionary),
+}
+
+impl Shown {
+    /// A listing's item `tag`, as text.
+    pub fn item(&self, tag: &[u8; 4]) -> Option<&str> {
+        let Self::Listing { items, .. } = self else {
+            return None;
+        };
+        let (_, text) = items.iter().find(|(found, _)| found == tag)?;
+        Some(text)
+    }
+
+    /// A MediaRemote message's type.
+    pub fn message_type(&self) -> Option<&str> {
+        let Self::MediaRemote(message) = self else {
+            return None;
+        };
+        message.get("type")?.as_string()
+    }
+
+    /// A MediaRemote message's now playing info, and whether it takes the
+    /// place of what was shown.
+    pub fn now_playing_info(&self) -> Option<(&Dictionary, bool)> {
+        let Self::MediaRemote(message) = self else {
+            return None;
+        };
+        let params = message.get("params")?.as_dictionary()?;
+        let replace = params.get("mergePolicy")?.as_string()? == "replace";
+        Some((params.get("params")?.as_dictionary()?, replace))
+    }
+
+    /// A MediaRemote now playing info's field `name`.
+    pub fn info(&self, name: &str) -> Option<&Value> {
+        self.now_playing_info()?.0.get(&now_playing::key(name))
+    }
+
+    /// A MediaRemote message's playback state.
+    pub fn playback_state(&self) -> Option<u64> {
+        let Self::MediaRemote(message) = self else {
+            return None;
+        };
+        let params = message.get("params")?.as_dictionary()?;
+        unsigned(params.get("mrPlaybackState"))
+    }
+}
+
+/// What plays, as SET_PARAMETER `request` tells it, if it does.
+fn shown_by_parameter(request: &Received) -> Option<Shown> {
+    let rtptime = request.header("RTP-Info").and_then(|info| {
+        let (_, time) = info.split_once("rtptime=")?;
+        time.split(';').next()?.trim().parse().ok()
+    });
+    match request.header("Content-Type")? {
+        "application/x-dmap-tagged" => {
+            let (_, listing) = *now_playing::items(&request.body).first()?;
+            let items = now_playing::items(listing)
+                .into_iter()
+                .map(|(tag, value)| (tag, String::from_utf8_lossy(value).into_owned()))
+                .collect();
+            Some(Shown::Listing { items, rtptime })
+        }
+        kind if kind.starts_with("image/") => Some(Shown::Artwork {
+            kind: kind.to_owned(),
+            bytes: request.body.clone(),
+            rtptime,
+        }),
+        _ => {
+            let text = String::from_utf8_lossy(&request.body);
+            let times = text.strip_prefix("progress:")?.trim();
+            let mut times = times.split('/').map(|time| time.parse().ok());
+            let (Some(start), Some(current), Some(end), None) =
+                (times.next()?, times.next()?, times.next()?, times.next())
+            else {
+                return None;
+            };
+            Some(Shown::Progress {
+                start,
+                current,
+                end,
+            })
+        }
+    }
+}
+
+/// The MediaRemote message in `body`, if it holds one.
+fn media_remote_in(body: &[u8]) -> Option<Dictionary> {
+    let message = property_list::read(body)?.into_dictionary()?;
+    let kind = message.get("type")?.as_string()?;
+    kind.starts_with("updateMR").then_some(message)
 }
 
 /// How an answer goes.
@@ -1106,7 +1222,13 @@ fn answer(
                 .and_then(|db| db.trim().parse().ok())
             {
                 shared.heard(Heard::Volume(db));
+            } else if let Some(shown) = shown_by_parameter(request) {
+                shared.heard(Heard::Shown(shown));
             }
+            Reply::ok()
+        }
+        ("POST", "/command") if let Some(message) = media_remote_in(&request.body) => {
+            shared.heard(Heard::Shown(Shown::MediaRemote(message)));
             Reply::ok()
         }
         ("GET_PARAMETER", _) => {

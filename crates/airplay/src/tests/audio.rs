@@ -1,5 +1,6 @@
 use super::*;
-use crate::fake::{FakeReceiver, Kind};
+use crate::fake::{FakeReceiver, Kind, Received, Shown};
+use crate::now_playing::Artwork;
 use crate::ptp::NetworkTime;
 use crate::rtp::FRAMES_PER_PACKET;
 
@@ -483,6 +484,327 @@ fn a_speaker_that_takes_setpeersx_is_told_its_peers_in_it() {
     assert_eq!(
         fake.state().peers,
         ["127.0.0.1".parse::<IpAddr>().unwrap(); 2]
+    );
+    stream.stop();
+}
+
+/// A stream to a fake of `kind`, told `device` is it, on a clock stepped
+/// from now.
+fn speaking_to(kind: Kind, device: impl FnOnce(&mut Device)) -> (FakeReceiver, AudioStream, Clock) {
+    let clock = Clock::stepped(Instant::now());
+    let fake = FakeReceiver::start_by(kind, clock.clone());
+    let mut found = fake.device();
+    device(&mut found);
+    let (stream, _events) = AudioStream::connect_by(
+        &found,
+        None,
+        &Sender::new("Plays test"),
+        None,
+        &|_| None,
+        clock.clone(),
+    )
+    .unwrap();
+    (fake, stream, clock)
+}
+
+fn cover() -> Artwork {
+    Artwork::of(Arc::from(&b"\xff\xd8\xff\xe0a JPEG"[..])).unwrap()
+}
+
+/// A song of 100 seconds, `position` seconds in at `at`, playing.
+fn song(title: &str, artwork: Option<Artwork>, position: f64, at: Instant) -> NowPlaying {
+    NowPlaying {
+        title: title.into(),
+        artist: Some("Artist".into()),
+        album: Some("Album".into()),
+        artwork,
+        playing: true,
+        progress: Some(now_playing::Progress {
+            position,
+            at,
+            speed: 1.0,
+            duration: 100.0,
+        }),
+    }
+}
+
+/// What the fake was told plays since it was last asked.
+fn told(fake: &FakeReceiver) -> Vec<Shown> {
+    std::mem::take(&mut fake.state().shown)
+}
+
+/// An AirPlay 1 speaker is told the title, artist and album, the cover
+/// and the progress, each from the RTP time heard now: past the first
+/// frame by the second heard since the speaker's latency.
+#[test]
+fn a_speaker_is_told_what_plays_from_the_rtp_time_heard_now() {
+    let (fake, mut stream, clock) = speaking_to(Kind::OldSpeaker, |_| {});
+    let start = clock.now();
+    write_as_due(&mut stream, &clock, &silence(300));
+    clock.step(start + stream.latency() + Duration::from_secs(1) - clock.now());
+    let heard = 66_150 + 44_100;
+    stream
+        .show(Some(&song("Song", Some(cover()), 1.0, clock.now())))
+        .unwrap();
+    let told = told(&fake);
+    assert_eq!(told.len(), 3, "{told:?}");
+    let Shown::Listing { items, rtptime } = &told[0] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(*rtptime, Some(heard));
+    assert_eq!(items.len(), 3);
+    assert_eq!(told[0].item(b"minm"), Some("Song"));
+    assert_eq!(told[0].item(b"asar"), Some("Artist"));
+    assert_eq!(told[0].item(b"asal"), Some("Album"));
+    let artwork = Shown::Artwork {
+        kind: "image/jpeg".into(),
+        bytes: cover().bytes.to_vec(),
+        rtptime: Some(heard),
+    };
+    assert_eq!(told[1], artwork);
+    // A second in: it started a second before what's heard now.
+    let progress = Shown::Progress {
+        start: heard - 44_100,
+        current: heard,
+        end: heard - 44_100 + 100 * 44_100,
+    };
+    assert_eq!(told[2], progress);
+    stream.stop();
+}
+
+/// Before anything is heard, what plays holds from the first frame, and
+/// is where it will be once that's heard.
+#[test]
+fn a_speaker_told_what_plays_before_it_hears_anything_has_it_from_the_first_frame() {
+    let (fake, mut stream, clock) = speaking_to(Kind::OldSpeaker, |_| {});
+    let latency = stream.latency().as_secs_f64();
+    stream
+        .show(Some(&song("Song", None, 1.0, clock.now())))
+        .unwrap();
+    let told = told(&fake);
+    assert_eq!(told.len(), 2, "no cover to tell: {told:?}");
+    let first = 66_150;
+    let Shown::Progress { start, current, .. } = told[1] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(current, first);
+    // Two and a half seconds in once heard: before RTP time 0.
+    let ahead = ((1.0 + latency) * 44_100.0).round() as u32;
+    assert_eq!(start, first.wrapping_sub(ahead));
+    stream.stop();
+}
+
+/// What's told once isn't told again as it plays on; a seek is, alone; a
+/// new song with the album's cover is told without the cover.
+#[test]
+fn a_speaker_is_told_only_what_changed() {
+    let (fake, mut stream, clock) = speaking_to(Kind::OldSpeaker, |_| {});
+    let artwork = cover();
+    let at = clock.now();
+    stream
+        .show(Some(&song("Song", Some(artwork.clone()), 1.0, at)))
+        .unwrap();
+    assert_eq!(told(&fake).len(), 3);
+    clock.step(Duration::from_secs(3));
+    let later = clock.now();
+    stream
+        .show(Some(&song("Song", Some(artwork.clone()), 4.1, later)))
+        .unwrap();
+    assert_eq!(told(&fake), []);
+    // Paused, or sought.
+    let mut paused = song("Song", Some(artwork.clone()), 4.0, later);
+    paused.playing = false;
+    paused.progress.as_mut().unwrap().speed = 0.0;
+    stream.show(Some(&paused)).unwrap();
+    stream
+        .show(Some(&song("Song", Some(artwork.clone()), 40.0, later)))
+        .unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 2, "{told_now:?}");
+    assert!(
+        told_now
+            .iter()
+            .all(|shown| matches!(shown, Shown::Progress { .. }))
+    );
+    // The next song, with the album's cover.
+    stream
+        .show(Some(&song("Next", Some(artwork), 0.0, later)))
+        .unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 2, "{told_now:?}");
+    assert_eq!(told_now[0].item(b"minm"), Some("Next"));
+    assert!(matches!(told_now[1], Shown::Progress { .. }));
+    // Nothing plays: what it shows stays, as nothing tells it otherwise.
+    stream.show(None).unwrap();
+    assert_eq!(told(&fake), []);
+    stream.stop();
+}
+
+/// A speaker is told only what it lists it shows; one that lists none of
+/// it, as the first AirPort Express, nothing.
+#[test]
+fn a_speaker_is_told_only_what_it_lists() {
+    let (fake, mut stream, clock) =
+        speaking_to(Kind::OldSpeaker, |device| device.metadata = vec![2]);
+    stream
+        .show(Some(&song("Song", Some(cover()), 1.0, clock.now())))
+        .unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 1);
+    assert!(matches!(told_now[0], Shown::Progress { .. }));
+    stream.stop();
+
+    let (fake, mut stream, clock) = speaking_to(Kind::EncryptedSpeaker, |_| {});
+    stream
+        .show(Some(&song("Song", Some(cover()), 1.0, clock.now())))
+        .unwrap();
+    assert_eq!(told(&fake), []);
+    let set = |request: &&Received| request.method == "SET_PARAMETER";
+    assert!(
+        fake.state()
+            .requests
+            .iter()
+            .filter(set)
+            .all(|request| { String::from_utf8_lossy(&request.body).starts_with("volume:") })
+    );
+    stream.stop();
+}
+
+/// A kind of what plays that the speaker turns down, as some answer 500
+/// to a DMAP listing, isn't sent again; the stream and the rest go on.
+#[test]
+fn what_a_speaker_turns_down_is_not_sent_again() {
+    let (fake, mut stream, clock) = speaking_to(Kind::OldSpeaker, |_| {});
+    fake.state().refuse_shown = vec!["application/x-dmap-tagged"];
+    let at = clock.now();
+    stream
+        .show(Some(&song("Song", Some(cover()), 1.0, at)))
+        .unwrap();
+    stream
+        .show(Some(&song("Next", Some(cover()), 0.0, at)))
+        .unwrap();
+    let listings = fake
+        .state()
+        .requests
+        .iter()
+        .filter(|request| request.header("Content-Type") == Some("application/x-dmap-tagged"))
+        .count();
+    assert_eq!(listings, 1);
+    let told_now = told(&fake);
+    assert!(
+        told_now
+            .iter()
+            .all(|shown| !matches!(shown, Shown::Listing { .. }))
+    );
+    assert_eq!(
+        told_now.len(),
+        4,
+        "a cover and progress for each: {told_now:?}"
+    );
+    stream.write(&silence(1)).unwrap();
+    assert!(fake.wait_for(|state| !state.packets.is_empty()));
+    stream.stop();
+}
+
+/// A speaker that takes MediaRemote's now playing (features bit 50), as
+/// a HomePod, is told by it alone: each song whole, cover and all, then
+/// where it is, and whether it plays; and once nothing plays, nothing,
+/// stopped.
+#[test]
+fn a_homepod_is_told_what_plays_as_media_remote_does() {
+    let (fake, mut stream, clock) = speaking_to(Kind::HomePod, |_| {});
+    let artwork = cover();
+    let at = clock.now();
+    stream
+        .show(Some(&song("Song", Some(artwork.clone()), 1.0, at)))
+        .unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 2, "{told_now:?}");
+    let (_, replace) = told_now[0].now_playing_info().unwrap();
+    assert!(replace);
+    let text = |shown: &Shown, name| {
+        shown
+            .info(name)
+            .and_then(Value::as_string)
+            .map(str::to_owned)
+    };
+    let real = |shown: &Shown, name| shown.info(name).and_then(Value::as_real);
+    assert_eq!(text(&told_now[0], "Title").as_deref(), Some("Song"));
+    assert_eq!(text(&told_now[0], "Artist").as_deref(), Some("Artist"));
+    assert_eq!(text(&told_now[0], "Album").as_deref(), Some("Album"));
+    assert_eq!(real(&told_now[0], "Duration"), Some(100.0));
+    assert_eq!(real(&told_now[0], "ElapsedTime"), Some(1.0));
+    assert_eq!(real(&told_now[0], "PlaybackRate"), Some(1.0));
+    let data = told_now[0].info("ArtworkData").and_then(Value::as_data);
+    assert_eq!(data, Some(&artwork.bytes[..]));
+    let item = text(&told_now[0], "ContentItemIdentifier").unwrap();
+    assert_eq!(told_now[1].playback_state(), Some(now_playing::PLAYING));
+    let dmap =
+        |request: &&Received| request.header("Content-Type") == Some("application/x-dmap-tagged");
+    assert_eq!(fake.state().requests.iter().filter(dmap).count(), 0);
+
+    // Paused, two seconds on: where it is, the same item, and paused.
+    clock.step(Duration::from_secs(2));
+    let mut paused = song("Song", Some(artwork.clone()), 3.0, clock.now());
+    paused.playing = false;
+    paused.progress.as_mut().unwrap().speed = 0.0;
+    stream.show(Some(&paused)).unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 2, "{told_now:?}");
+    let (update, replace) = told_now[0].now_playing_info().unwrap();
+    assert!(!replace);
+    assert!(!update.contains_key(&now_playing::key("ArtworkData")));
+    assert_eq!(
+        text(&told_now[0], "ContentItemIdentifier"),
+        Some(item.clone())
+    );
+    assert_eq!(real(&told_now[0], "ElapsedTime"), Some(3.0));
+    assert_eq!(real(&told_now[0], "PlaybackRate"), Some(0.0));
+    assert_eq!(told_now[1].playback_state(), Some(now_playing::PAUSED));
+
+    // The next song is a new item.
+    stream
+        .show(Some(&song("Next", Some(artwork), 0.0, clock.now())))
+        .unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 2, "{told_now:?}");
+    assert!(told_now[0].now_playing_info().unwrap().1);
+    assert_ne!(text(&told_now[0], "ContentItemIdentifier"), Some(item));
+
+    // Nothing plays.
+    stream.show(None).unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 2, "{told_now:?}");
+    let (info, replace) = told_now[0].now_playing_info().unwrap();
+    assert!(replace && info.is_empty());
+    assert_eq!(told_now[1].playback_state(), Some(now_playing::STOPPED));
+    stream.show(None).unwrap();
+    assert_eq!(told(&fake), []);
+    stream.stop();
+}
+
+/// A speaker that turns MediaRemote down is told what it lists by
+/// SET_PARAMETER from then on.
+#[test]
+fn a_speaker_that_turns_media_remote_down_is_told_by_set_parameter() {
+    let (fake, mut stream, clock) = speaking_to(Kind::HomePod, |_| {});
+    fake.state().refuse_shown = vec!["application/x-apple-binary-plist"];
+    let at = clock.now();
+    stream
+        .show(Some(&song("Song", Some(cover()), 1.0, at)))
+        .unwrap();
+    let told_now = told(&fake);
+    assert_eq!(told_now.len(), 3, "{told_now:?}");
+    assert_eq!(told_now[0].item(b"minm"), Some("Song"));
+    fake.state().refuse_shown.clear();
+    stream
+        .show(Some(&song("Next", Some(cover()), 0.0, at)))
+        .unwrap();
+    let told_now = told(&fake);
+    assert!(
+        told_now
+            .iter()
+            .all(|shown| !matches!(shown, Shown::MediaRemote(_)))
     );
     stream.stop();
 }

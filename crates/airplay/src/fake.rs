@@ -27,7 +27,7 @@ use crate::ptp::{self, ClockId};
 use crate::receiver::{
     self, Config, Delivery, Heard, Identity, Owner, Receiver, Start, Told, queue_info, ready,
 };
-pub use crate::receiver::{Packet, Received};
+pub use crate::receiver::{Packet, Received, Shown};
 
 /// What the fake is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,6 +55,9 @@ pub enum Kind {
     LockedTv { password: &'static str },
     /// An AirPlay 2 speaker, open to everyone: transient pairing.
     Speaker,
+    /// An AirPlay 2 speaker told what plays as MediaRemote does (features
+    /// bit 50), as a HomePod: otherwise as `Speaker`.
+    HomePod,
     /// An AirPlay 1 speaker: no pairing, unencrypted sound.
     OldSpeaker,
     /// An AirPlay 1 speaker that takes sound only encrypted, and doesn't say
@@ -82,7 +85,7 @@ impl Kind {
             Self::OldTv => (receiver::Kind::OldTv(Access::Open), ""),
             Self::CodeTv { code } => (receiver::Kind::OldTv(Access::Pin), code),
             Self::PasswordTv { password } => (receiver::Kind::OldTv(Access::Password), password),
-            Self::Speaker => (receiver::Kind::Speaker, ""),
+            Self::Speaker | Self::HomePod => (receiver::Kind::Speaker, ""),
             Self::OldSpeaker => (receiver::Kind::OldSpeaker, ""),
             Self::EncryptedSpeaker => (receiver::Kind::EncryptedSpeaker, ""),
         }
@@ -157,6 +160,12 @@ pub struct State {
     pub resent: Vec<u16>,
     /// The SSRCs of buffered packets dropped, as they name no format.
     pub unnamed: Vec<u32>,
+    /// What it was told plays, in order.
+    pub shown: Vec<Shown>,
+    /// The content types it turns what plays down in, with 500, as some
+    /// speakers do: told by SET_PARAMETER, or as MediaRemote does, in a
+    /// property list.
+    pub refuse_shown: Vec<&'static str>,
     /// Sync packets: RTP time less latency, NTP time, RTP time.
     pub syncs: Vec<(u32, u64, u32)>,
     /// The time it asked the sender's clock at, and the answer.
@@ -396,6 +405,7 @@ impl Owner for Fake {
                     Heard::Sync(sync) => state.syncs.push(sync),
                     Heard::Resent(seq) => state.resent.push(seq),
                     Heard::Unnamed(ssrc) => state.unnamed.push(ssrc),
+                    Heard::Shown(shown) => state.shown.push(shown),
                     Heard::Told(_) | Heard::ShowPin(_) | Heard::Paired(_) => {}
                 }
             }
@@ -483,6 +493,14 @@ impl Owner for Fake {
             }
             ("POST", "/feedback") if state.refuse_feedback => Some(500),
             ("RECORD", _) if state.refuse_record => Some(453),
+            ("SET_PARAMETER", _) | ("POST", "/command")
+                if request
+                    .header("Content-Type")
+                    .is_some_and(|kind| state.refuse_shown.contains(&kind))
+                    && !String::from_utf8_lossy(&request.body).starts_with("volume:") =>
+            {
+                Some(500)
+            }
             ("ANNOUNCE" | "SETUP", _)
                 if asked_format(request)
                     .is_some_and(|format| state.refuse_formats.contains(&format)) =>
@@ -582,6 +600,8 @@ impl FakeReceiver {
                 packets: BTreeMap::new(),
                 resent: Vec::new(),
                 unnamed: Vec::new(),
+                shown: Vec::new(),
+                refuse_shown: Vec::new(),
                 syncs: Vec::new(),
                 timing: None,
                 event_reply: None,
@@ -655,82 +675,10 @@ impl FakeReceiver {
                 .collect::<HashMap<_, _>>(),
         };
         let id = id(kind);
-        let raop_name = |name: &str| format!("{}@{name}", id.replace(':', ""));
-        let device = match kind {
-            Kind::Tv { .. } => Device::from_records(
-                Some(&record(
-                    "Fake TV".into(),
-                    &format!(
-                        "deviceid={id} features=0x4A7FDFD5,0x3C177FDE flags=0x644 model=AppleTV11,1"
-                    ),
-                )),
-                Some(&record(raop_name("Fake TV"), "cn=0,1,2,3 et=0,3,5")),
-            ),
-            Kind::LockedTv { .. } => Device::from_records(
-                Some(&record(
-                    "Fake Locked TV".into(),
-                    &format!(
-                        "deviceid={id} features=0x4A7FDFD5,0x3C177FDE flags=0x4c4 model=AppleTV11,1"
-                    ),
-                )),
-                Some(&record(raop_name("Fake Locked TV"), "cn=0,1,2,3 et=0,3,5")),
-            ),
-            Kind::OldTv => Device::from_records(
-                Some(&record(
-                    "Fake Old TV".into(),
-                    &format!("deviceid={id} features=0x5A7FFFF7,0xE flags=0x44 model=AppleTV3,1"),
-                )),
-                Some(&record(raop_name("Fake Old TV"), "cn=0,1,2,3 et=0,3,5")),
-            ),
-            Kind::CodeTv { .. } => Device::from_records(
-                Some(&record(
-                    "Fake Coded TV".into(),
-                    &format!(
-                        "deviceid={id} features=0x5A7FFFF7,0xE flags=0x4c model=AppleTV3,1 pin=1"
-                    ),
-                )),
-                Some(&record(
-                    raop_name("Fake Coded TV"),
-                    "cn=0,1,2,3 et=0,3,5 sf=0x4c",
-                )),
-            ),
-            Kind::PasswordTv { .. } => Device::from_records(
-                Some(&record(
-                    "Fake Password TV".into(),
-                    &format!(
-                        "deviceid={id} features=0x5A7FFFF7,0xE flags=0xc4 model=AppleTV3,1 pw=1"
-                    ),
-                )),
-                Some(&record(
-                    raop_name("Fake Password TV"),
-                    "cn=0,1,2,3 et=0,3,5 pw=true sf=0xc4",
-                )),
-            ),
-            Kind::Speaker => Device::from_records(
-                Some(&record(
-                    "Fake Speaker".into(),
-                    &format!(
-                        "deviceid={id} features=0x445F8A00,0x1C340 flags=0x4 model=Speaker1,1"
-                    ),
-                )),
-                Some(&record(raop_name("Fake Speaker"), "cn=0,1,2,3 et=0,3,5")),
-            ),
-            Kind::OldSpeaker => Device::from_records(
-                None,
-                Some(&record(
-                    raop_name("Fake Old Speaker"),
-                    "ft=0x200 sf=0x0 am=AirPort10,115 cn=0,1 et=0,4",
-                )),
-            ),
-            Kind::EncryptedSpeaker => Device::from_records(
-                None,
-                Some(&record(
-                    raop_name("Fake AirPort"),
-                    "txtvers=1 ch=2 cn=0,1 et=1 sr=44100 ss=16 tp=UDP am=AirPort4,107",
-                )),
-            ),
-        };
-        device.expect("the fake is a receiver")
+        let (name, airplay, raop) = records(kind);
+        let airplay = airplay.map(|txt| record(name.into(), &format!("deviceid={id} {txt}")));
+        let raop = record(format!("{}@{name}", id.replace(':', "")), raop);
+        Device::from_records(airplay.as_ref(), Some(&raop)).expect("the fake is a receiver")
     }
 
     /// Its state, to look at or change: changed, those waiting for it
@@ -822,6 +770,59 @@ impl Drop for FakeReceiver {
 }
 
 /// Made up, and not anyone's.
+/// What a receiver of `kind` is called, and what it says of itself: in its
+/// `_airplay._tcp` record past its id, if it has one, and in its
+/// `_raop._tcp` record.
+fn records(kind: Kind) -> (&'static str, Option<&'static str>, &'static str) {
+    match kind {
+        Kind::Tv { .. } => (
+            "Fake TV",
+            Some("features=0x4A7FDFD5,0x3C177FDE flags=0x644 model=AppleTV11,1"),
+            "cn=0,1,2,3 et=0,3,5",
+        ),
+        Kind::LockedTv { .. } => (
+            "Fake Locked TV",
+            Some("features=0x4A7FDFD5,0x3C177FDE flags=0x4c4 model=AppleTV11,1"),
+            "cn=0,1,2,3 et=0,3,5",
+        ),
+        Kind::OldTv => (
+            "Fake Old TV",
+            Some("features=0x5A7FFFF7,0xE flags=0x44 model=AppleTV3,1"),
+            "cn=0,1,2,3 et=0,3,5",
+        ),
+        Kind::CodeTv { .. } => (
+            "Fake Coded TV",
+            Some("features=0x5A7FFFF7,0xE flags=0x4c model=AppleTV3,1 pin=1"),
+            "cn=0,1,2,3 et=0,3,5 sf=0x4c",
+        ),
+        Kind::PasswordTv { .. } => (
+            "Fake Password TV",
+            Some("features=0x5A7FFFF7,0xE flags=0xc4 model=AppleTV3,1 pw=1"),
+            "cn=0,1,2,3 et=0,3,5 pw=true sf=0xc4",
+        ),
+        Kind::Speaker => (
+            "Fake Speaker",
+            Some("features=0x445F8A00,0x1C340 flags=0x4 model=Speaker1,1"),
+            "cn=0,1,2,3 et=0,3,5 md=0,1,2",
+        ),
+        Kind::HomePod => (
+            "Fake HomePod",
+            Some("features=0x4A7FCA00,0xBC354BD0 flags=0x4 model=AudioAccessory5,1"),
+            "cn=0,1,2,3 et=0,3,5 md=0,1,2",
+        ),
+        Kind::OldSpeaker => (
+            "Fake Old Speaker",
+            None,
+            "ft=0x200 sf=0x0 am=AirPort10,115 cn=0,1 et=0,4 md=0,1,2",
+        ),
+        Kind::EncryptedSpeaker => (
+            "Fake AirPort",
+            None,
+            "txtvers=1 ch=2 cn=0,1 et=1 sr=44100 ss=16 tp=UDP am=AirPort4,107",
+        ),
+    }
+}
+
 fn id(kind: Kind) -> &'static str {
     match kind {
         Kind::Tv { .. } => "02:00:00:00:00:01",
@@ -832,6 +833,7 @@ fn id(kind: Kind) -> &'static str {
         Kind::CodeTv { .. } => "02:00:00:00:00:06",
         Kind::PasswordTv { .. } => "02:00:00:00:00:07",
         Kind::LockedTv { .. } => "02:00:00:00:00:08",
+        Kind::HomePod => "02:00:00:00:00:09",
     }
 }
 

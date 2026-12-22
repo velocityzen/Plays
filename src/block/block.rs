@@ -126,8 +126,9 @@ struct Shown {
     title: SharedString,
     /// Counts the files opened in it.
     opening: u64,
-    /// It knows what its file holds.
+    /// It knows what its file holds, and whether it has a cover.
     known: bool,
+    cover_known: bool,
     failed: Option<String>,
     /// It plays, and has moved since it was set to.
     playing: bool,
@@ -821,6 +822,7 @@ impl Block {
             title: self.title.clone(),
             opening: self.playback.openings(),
             known: player.is_known(),
+            cover_known: player.cover_known(),
             failed: player.error(),
             playing: self.has_started(),
             ended: self.has_ended(),

@@ -148,15 +148,22 @@ reference gives the frames in an Opus packet.
 
 ### Volume, metadata and remote control
 
+A speaker shows what plays in the block that keys go to in the window in
+front, if that block plays through the speaker. A speaker with bit 50 gets
+it as MediaRemote does, in property lists. Another speaker gets by
+`SET_PARAMETER` only the kinds that it lists in `md`. Plays does not send
+again a kind that the speaker refuses. A cover that is not a JPEG or a PNG,
+or is larger than 512 KB, goes as a JPEG of 600 pixels a side.
+
 | Feature                          | How                                                                        | 1   | 2 legacy | 2 modern | Plays |
 | -------------------------------- | -------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
 | Volume                           | `SET_PARAMETER` `volume:`, dB from -30 to 0, -144 for silent               | ✓   | ✓        | ✓        | ✅     |
 | Asking for the volume            | `GET_PARAMETER` `volume`                                                   | ✓   | ✓        | ✓        | ✅     |
 | Volume by the sender             | `sv`, `sm`: the sender scales the samples                                  | ✓   |          |          | ⬜     |
-| Track, artist, album             | `SET_PARAMETER`, DMAP. `md` 0, bit 17                                      | ✓   | ✓        | ✓        | ⬜     |
-| Artwork                          | `SET_PARAMETER`, an image. `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ⬜     |
-| Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time. `md` 2, bit 16 | ✓   | ✓        | ✓        | ⬜     |
-| Now playing                      | A property list. Bit 50                                                    |     |          | ✓        | ⬜     |
+| Track, artist, album             | `SET_PARAMETER`, DMAP. `md` 0, bit 17                                      | ✓   | ✓        | ✓        | ✅     |
+| Artwork                          | `SET_PARAMETER`, an image. `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ✅     |
+| Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time. `md` 2, bit 16 | ✓   | ✓        | ✓        | ✅     |
+| Now playing                      | `POST /command`: `updateMRNowPlayingInfo`, `updateMRPlaybackState`. Bit 50 |     |          | ✓        | ✅     |
 | Driven from the speaker          | DACP: `DACP-ID`, `Active-Remote`, `_dacp._tcp`, `/ctrl-int/1/…`            | ✓   | ✓        | ✓        | ⬜     |
 | Driven and asked by Media Remote | MRP on a remote-control stream (type 130). Relay, flag 11                  |     |          | ✓        | ⬜     |
 

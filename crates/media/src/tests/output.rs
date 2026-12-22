@@ -752,3 +752,63 @@ fn a_device_changed_or_lost_is_told_each_time() {
         ]
     );
 }
+
+/// A speaker played through is told what plays through its output: what
+/// that was as it opened, at once, then each change, once.
+#[test]
+fn a_speaker_is_told_what_plays_through_its_output() {
+    let speaker = FakeReceiver::start(Kind::OldSpeaker);
+    let (stream, events) = connect(&speaker);
+    let song = |title: &str| airplay::NowPlaying {
+        title: title.into(),
+        playing: true,
+        ..airplay::NowPlaying::default()
+    };
+    let showing = Arc::new(Showing::default());
+    showing.set(Some(song("First")));
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).showing(showing.clone());
+    output
+        .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
+        .expect("playing through it");
+    let titles = |state: &airplay::fake::State| -> Vec<String> {
+        let titles = state.shown.iter().filter_map(|shown| shown.item(b"minm"));
+        titles.map(str::to_owned).collect()
+    };
+    assert!(speaker.wait_for(|state| titles(state) == ["First"]));
+    showing.set(Some(song("Second")));
+    assert!(speaker.wait_for(|state| titles(state) == ["First", "Second"]));
+    // Told the same, it's told nothing, as packets go on.
+    showing.set(Some(song("Second")));
+    let sent = speaker.state().packets.len();
+    assert!(speaker.wait_for(|state| state.packets.len() > sent + 5));
+    assert_eq!(titles(&speaker.state()), ["First", "Second"]);
+    drop(output);
+}
+
+/// Told what plays by a speaker that turns it down, an output plays on.
+#[test]
+fn a_speaker_that_turns_what_plays_down_plays_on() {
+    let speaker = FakeReceiver::start(Kind::OldSpeaker);
+    speaker.state().refuse_shown = vec!["application/x-dmap-tagged", "text/parameters"];
+    let (stream, events) = connect(&speaker);
+    let showing = Arc::new(Showing::default());
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).showing(showing.clone());
+    output
+        .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
+        .expect("playing through it");
+    showing.set(Some(airplay::NowPlaying {
+        title: "Song".into(),
+        ..airplay::NowPlaying::default()
+    }));
+    let listed = |state: &airplay::fake::State| {
+        let dmap = |request: &&airplay::fake::Received| {
+            request.header("Content-Type") == Some("application/x-dmap-tagged")
+        };
+        state.requests.iter().filter(dmap).count()
+    };
+    assert!(speaker.wait_for(|state| listed(state) == 1));
+    let sent = speaker.state().packets.len();
+    assert!(speaker.wait_for(|state| state.packets.len() > sent + 5));
+    assert!(speaker.state().shown.is_empty());
+    drop(output);
+}

@@ -527,6 +527,12 @@ impl Player {
         self.shared.cover()
     }
 
+    /// Its cover art, for a speaker to show: as its file holds it, if
+    /// that's a small JPEG or PNG; else as a JPEG of 600 pixels a side.
+    pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
+        self.shared.speaker_cover()
+    }
+
     /// Whether it has looked for its cover art, found or not: till then,
     /// one may come.
     pub fn cover_known(&self) -> bool {

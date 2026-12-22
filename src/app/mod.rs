@@ -10,6 +10,7 @@ mod history;
 mod icon;
 mod keymap;
 mod menus;
+mod now_playing;
 #[cfg(feature = "smoke")]
 pub mod smoke;
 pub mod updates;

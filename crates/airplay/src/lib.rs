@@ -19,6 +19,7 @@ mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
 mod message;
+mod now_playing;
 mod property_list;
 mod ptp;
 #[cfg(any(test, feature = "receiver"))]
@@ -36,9 +37,10 @@ pub use audio::AudioStream;
 pub use browser::{Browser, Found};
 pub use codec::{Codec, Encoder, Encoders, Format, Sound};
 pub use credentials::Credentials;
-pub use device::{Device, Features, Pairing, Record};
+pub use device::{Device, Features, Pairing, Record, Shows};
 pub use error::{Error, Result};
 pub use network::clock::Clock;
+pub use now_playing::{Artwork, NowPlaying, Progress};
 pub use ptp::Ptp;
 pub use screen::{Hdr, Screen};
 pub use session::{Event, Sender};

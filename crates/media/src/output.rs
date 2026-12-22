@@ -4,17 +4,18 @@
 //! playing, silently, and pick up where they are once a device is back.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use airplay::{AudioStream, Event as ReceiverEvent};
+use airplay::{AudioStream, Event as ReceiverEvent, NowPlaying};
 use anyhow::{Context as _, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
     DeviceDescription, DeviceId, ErrorKind, FromSample, InterfaceType, SampleFormat, SizedSample,
 };
 use futures::channel::mpsc::Receiver;
+use parking_lot::Mutex;
 
 use super::audio::{Mixer, SOURCE_CHANNELS};
 use super::clock::Time;
@@ -211,12 +212,52 @@ impl std::fmt::Display for OpenError {
     }
 }
 
+/// What plays through an output, for the speaker it plays through to
+/// show: set by whoever knows, from any thread, and read by the speaker's
+/// as it sends, which tells the speaker each change, once, and a speaker
+/// played through later what it is then.
+#[derive(Default)]
+pub struct Showing {
+    now: Mutex<Option<NowPlaying>>,
+    /// Counts the changes.
+    changes: AtomicU64,
+}
+
+impl Showing {
+    /// What plays is `now`, or nothing.
+    pub fn set(&self, now: Option<NowPlaying>) {
+        let mut shown = self.now.lock();
+        if *shown != now {
+            *shown = now;
+            self.changes.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    /// What plays.
+    pub fn now(&self) -> Option<NowPlaying> {
+        self.now.lock().clone()
+    }
+
+    /// What plays, if it changed since change `seen`, which it moves on.
+    fn changed(&self, seen: &mut u64) -> Option<Option<NowPlaying>> {
+        let changes = self.changes.load(Ordering::Acquire);
+        if changes == *seen {
+            return None;
+        }
+        let now = self.now.lock();
+        *seen = self.changes.load(Ordering::Acquire);
+        Some(now.clone())
+    }
+}
+
 /// The mixer and where its sound goes. Not `Send` (a cpal stream isn't
 /// everywhere), so it stays on the thread that made it, which waits while
 /// it opens a device: the app gives each a thread of its own.
 pub struct AudioOutput {
     mixer: Arc<Mixer>,
     sink: Sink,
+    /// What plays through it, for a speaker to show.
+    showing: Arc<Showing>,
 }
 
 enum Sink {
@@ -237,7 +278,17 @@ impl AudioOutput {
     /// where.
     pub fn with_mixer(mixer: Arc<Mixer>) -> Self {
         let sink = Sink::Silent(Silent::start(mixer.clone()));
-        Self { mixer, sink }
+        Self {
+            mixer,
+            sink,
+            showing: Arc::default(),
+        }
+    }
+
+    /// As it is, a speaker it plays through showing what `showing` says
+    /// plays.
+    pub fn showing(self, showing: Arc<Showing>) -> Self {
+        Self { showing, ..self }
     }
 
     /// The device it plays through, if any.
@@ -315,7 +366,15 @@ impl AudioOutput {
         if let Sink::Silent(silent) = &mut self.sink {
             silent.stop();
         }
-        match Speaker::start(self.mixer.clone(), stream, events, playing, on_event) {
+        let showing = self.showing.clone();
+        match Speaker::start(
+            self.mixer.clone(),
+            stream,
+            events,
+            showing,
+            playing,
+            on_event,
+        ) {
             Ok(speaker) => {
                 log::info!(
                     "audio output: AirPlay speaker {} in {format}",
@@ -532,6 +591,7 @@ impl Speaker {
         mixer: Arc<Mixer>,
         mut stream: AudioStream,
         mut events: Receiver<ReceiverEvent>,
+        showing: Arc<Showing>,
         playing: Playing,
         on_event: impl Fn(DeviceEvent) + Send + 'static,
     ) -> std::io::Result<Self> {
@@ -543,7 +603,13 @@ impl Speaker {
                 let stop = stop.clone();
                 move || {
                     let settled = || on_event(DeviceEvent::Settled);
-                    if let Err(why) = speak(&mixer, &mut stream, &mut events, &stop, settled) {
+                    let speaking = Speaking {
+                        mixer: &mixer,
+                        showing: &showing,
+                        stop: &stop,
+                        name: &name,
+                    };
+                    if let Err(why) = speak(speaking, &mut stream, &mut events, settled) {
                         log::warn!("audio output lost: AirPlay speaker {name}: {why}");
                         on_event(DeviceEvent::Lost);
                     }
@@ -567,22 +633,44 @@ impl Drop for Speaker {
     }
 }
 
+/// What a speaker's thread goes by: the mixer it mixes, what it shows,
+/// till when, and the speaker's name, for the log.
+struct Speaking<'a> {
+    mixer: &'a Mixer,
+    showing: &'a Showing,
+    stop: &'a AtomicBool,
+    name: &'a str,
+}
+
 /// Mix into `stream` until `stop`: each packet as it's due, which `write`
-/// waits for, so the mixer keeps the speaker's time. `settled` is called
-/// once it's played `SETTLED_AFTER` seconds. Why it went, if it did.
+/// waits for, so the mixer keeps the speaker's time. Before each, tell the
+/// speaker what plays, if that changed: the packets it holds up, sent late,
+/// are sent at once after, well ahead of when they're heard. `settled` is
+/// called once it's played `SETTLED_AFTER` seconds. Why it went, if it did.
 fn speak(
-    mixer: &Mixer,
+    speaking: Speaking<'_>,
     stream: &mut AudioStream,
     events: &mut Receiver<ReceiverEvent>,
-    stop: &AtomicBool,
     settled: impl Fn(),
 ) -> Result<(), String> {
+    let Speaking {
+        mixer,
+        showing,
+        stop,
+        name,
+    } = speaking;
     let mut mix = vec![0.0f32; SPEAKER_FRAMES * SOURCE_CHANNELS];
     // Frames still to play till it's settled, none once it has.
     let mut unsettled = Some(u64::from(stream.format().rate() * SETTLED_AFTER));
+    let mut shown = 0;
     while !stop.load(Ordering::Relaxed) {
         if let Ok(ReceiverEvent::Gone) = events.try_recv() {
             return Err("it went away".into());
+        }
+        if let Some(now) = showing.changed(&mut shown)
+            && let Err(err) = stream.show(now.as_ref())
+        {
+            log::info!("AirPlay speaker {name} wasn't told what plays: {err}");
         }
         let now = Instant::now();
         // Mixed now, it's heard as the next frame written is: the

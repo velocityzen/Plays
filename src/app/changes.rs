@@ -4,12 +4,13 @@
 //! block's change record (`BlockViewEvent::Changed`), the audio engine's
 //! outputs, the devices found to cast to, Settings, the screens, and the
 //! files played lately. Each has the menus
-//! (`menus::look_again`) and the events (`api::events::look`) look again,
-//! once however many tell in one go, never by looking from time to time.
+//! (`menus::look_again`), the events (`api::events::look`) and the AirPlay
+//! speakers that show what plays (`now_playing::look`) look again, once
+//! however many tell in one go, never by looking from time to time.
 
 use gpui::{App, Context, Global, Window};
 
-use super::menus;
+use super::{menus, now_playing};
 use crate::api;
 use crate::audio::AudioEngine;
 use crate::block::{BlockView, BlockViewEvent};
@@ -84,6 +85,7 @@ pub(super) fn changed(cx: &mut App) {
         cx.global_mut::<Looking>().0 = false;
         menus::look_again(cx);
         api::events::look(cx);
+        now_playing::look(cx);
     });
 }
 

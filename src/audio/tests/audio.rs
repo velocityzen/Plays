@@ -209,6 +209,37 @@ fn the_master_volume_is_every_outputs(cx: &mut TestAppContext) {
     });
 }
 
+/// What plays goes to the output it plays through alone: the app's, or a
+/// device's; and no longer, once something else plays, or nothing.
+#[gpui::test]
+fn what_plays_goes_to_the_output_it_plays_through_alone(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(Settings::default());
+        let song = |title: &str| NowPlaying {
+            title: title.into(),
+            ..NowPlaying::default()
+        };
+        AudioEngine::show(None, Some(song("Unheard")), cx);
+        assert_eq!(AudioEngine::shown(None, cx), None, "no engine");
+        AudioEngine::start_silent(cx);
+        let tv = AudioDevice {
+            id: "tv".into(),
+            name: "TV".into(),
+        };
+        let lease = AudioEngine::lease(&tv, cx).unwrap();
+        AudioEngine::show(None, Some(song("Here")), cx);
+        assert_eq!(AudioEngine::shown(None, cx), Some(song("Here")));
+        assert_eq!(AudioEngine::shown(Some(&tv), cx), None);
+        AudioEngine::show(Some(&tv), Some(song("There")), cx);
+        assert_eq!(AudioEngine::shown(None, cx), None);
+        assert_eq!(AudioEngine::shown(Some(&tv), cx), Some(song("There")));
+        AudioEngine::show(None, None, cx);
+        assert_eq!(AudioEngine::shown(None, cx), None);
+        assert_eq!(AudioEngine::shown(Some(&tv), cx), None);
+        drop(lease);
+    });
+}
+
 /// Opens no device: none is connected.
 fn none_there(_: &mut AudioOutput, _: Option<&str>, _: OnEvent) -> Result<Playing, OpenError> {
     Err(OpenError::Missing)

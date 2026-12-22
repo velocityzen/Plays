@@ -35,8 +35,9 @@ use crate::cast::target::{Asks, Error as PairingError, Pairing};
 use crate::files::Folder;
 use crate::hooks::Unhooked;
 use crate::settings::{AudioDevice, AudioOutputSettings, Save, Settings};
+use airplay::NowPlaying;
 use media::clock::Time;
-use media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing};
+use media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing, Showing};
 use media::{AudioOutput, Mixer};
 
 /// How often a device that isn't connected is looked for.
@@ -112,6 +113,9 @@ struct WatchFor {
 struct Output {
     /// What its players play into.
     mixer: Arc<Mixer>,
+    /// What plays through it, for an AirPlay speaker it plays through to
+    /// show.
+    showing: Arc<Showing>,
     /// Asks the thread that holds its `AudioOutput`, and opens its devices,
     /// to route it.
     device: Sender<Request>,
@@ -129,8 +133,13 @@ struct Output {
 /// made it, and opens its devices as asked: that can take longer than the
 /// UI thread can wait. Says through `events` where it routed it, and ends,
 /// the output with it, once nothing can ask it anything.
-fn device_thread(mixer: Arc<Mixer>, requests: Receiver<Request>, events: UnboundedSender<Event>) {
-    let mut output = AudioOutput::with_mixer(mixer);
+fn device_thread(
+    mixer: Arc<Mixer>,
+    showing: Arc<Showing>,
+    requests: Receiver<Request>,
+    events: UnboundedSender<Event>,
+) {
+    let mut output = AudioOutput::with_mixer(mixer).showing(showing);
     while let Ok(first) = requests.recv() {
         let mut asked: Vec<Request> = std::iter::once(first).chain(requests.try_iter()).collect();
         // A routing asked for since makes what was asked before it moot.
@@ -787,6 +796,35 @@ impl AudioEngine {
         }
     }
 
+    /// What plays, for the AirPlay speakers to show: `now` through the
+    /// output of `device`, or the app's with `None`; nothing through the
+    /// others.
+    pub fn show(device: Option<&AudioDevice>, now: Option<NowPlaying>, cx: &App) {
+        let Some(engine) = cx.try_global::<Self>() else {
+            return;
+        };
+        let main = device.is_none();
+        engine.main.showing.set(now.clone().filter(|_| main));
+        for other in engine.others() {
+            let here = device.is_some_and(|device| device.id == other.device.id);
+            let showing = other.output.lock().showing.clone();
+            showing.set(now.clone().filter(|_| here));
+        }
+    }
+
+    /// What plays through the output of `device`, or the app's with
+    /// `None`, for its speaker to show.
+    #[cfg(test)]
+    pub fn shown(device: Option<&AudioDevice>, cx: &App) -> Option<NowPlaying> {
+        let engine = cx.try_global::<Self>()?;
+        let Some(device) = device else {
+            return engine.main.showing.now();
+        };
+        let other = engine.others().find(|other| other.device.id == device.id)?;
+        let showing = other.output.lock().showing.clone();
+        showing.now()
+    }
+
     /// List the output devices again, in the background, for Settings,
     /// the Audio menu and the cast menu.
     pub fn list_devices(cx: &mut App) {
@@ -918,19 +956,22 @@ impl Output {
         time: Time,
     ) -> Self {
         let mixer = output::mixer(settings.master_volume(), time);
+        let showing = Arc::new(Showing::default());
         let (device, requests) = mpsc::channel();
         // Without it, routing it says so.
         std::thread::Builder::new()
             .name("audio device".into())
             .spawn({
                 let mixer = mixer.clone();
+                let showing = showing.clone();
                 let events = events.clone();
-                move || device_thread(mixer, requests, events)
+                move || device_thread(mixer, showing, requests, events)
             })
             .inspect_err(|err| log::error!("can't start an audio output: {err}"))
             .ok();
         Self {
             mixer,
+            showing,
             device,
             route: Route::Unavailable(why.into()),
             wanted,

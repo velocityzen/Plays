@@ -20,6 +20,7 @@ use gpui::RenderImage;
 use subtitles::mp4::{each_box, read_span};
 
 use super::convert::convert;
+use super::shared::Found;
 
 /// The most of a picture read; a cover is a few megabytes at most.
 pub(super) const MOST: u64 = 32 * 1024 * 1024;
@@ -30,10 +31,15 @@ pub(super) fn is_mp4(name: &str) -> bool {
 }
 
 /// The cover in the tags of the MP4 file at `path`, scaled down to
-/// `max_short_side`; none if it holds none `read` finds.
-pub(super) fn open(path: &Path, max_short_side: Option<u32>) -> Option<Result<Arc<RenderImage>>> {
+/// `max_short_side`, and as the tag holds it; none if it holds none
+/// `read` finds.
+pub(super) fn open(path: &Path, max_short_side: Option<u32>) -> Option<Result<Found>> {
     let (codec, picture) = read(&mut File::open(path).ok()?)?;
-    Some(decode(codec, &picture, max_short_side))
+    let image = decode(codec, &picture, max_short_side);
+    Some(image.map(|image| Found {
+        image,
+        coded: picture.into(),
+    }))
 }
 
 /// The picture in the MP4 file `file`'s tags: the first in a `covr` tag

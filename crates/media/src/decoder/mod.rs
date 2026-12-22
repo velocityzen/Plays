@@ -69,6 +69,7 @@ pub use open::open_input;
 pub(super) use open::{best_video, chapters};
 pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};
+use shared::Found;
 #[cfg(any(test, feature = "testing"))]
 pub use shared::hooks::HELD_KNOWN;
 pub use shared::{Shared, VideoFrame};
@@ -688,7 +689,8 @@ fn decode_until_stopped(
         if let Some(c) = cover
             && let Some(packet) = demuxer.take_cover()
         {
-            shared.found_cover(c.decode_still(&packet));
+            let coded = Arc::from(packet.data().unwrap_or_default());
+            shared.found_cover(c.decode_still(&packet).map(|image| Found { image, coded }));
         }
 
         let done = !decoders.rests()

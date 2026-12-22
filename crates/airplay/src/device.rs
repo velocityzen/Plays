@@ -20,6 +20,9 @@ impl Features {
     pub const HOMEKIT_PAIRING: u32 = 46;
     pub const COREUTILS_PAIRING: u32 = 48;
     pub const VIDEO_V2: u32 = 49;
+    /// What plays told as MediaRemote does, in a property list by POST
+    /// /command.
+    pub const NOW_PLAYING_PLIST: u32 = 50;
     /// SETPEERSX, which names each PTP peer in a dictionary.
     pub const PEERS_EXTENDED: u32 = 52;
 
@@ -68,6 +71,17 @@ pub enum Pairing {
     Password,
 }
 
+/// What a speaker shows of what plays through it, and how it's told: as
+/// MediaRemote does, all in one; else each kind by SET_PARAMETER, those it
+/// lists alone, as one told what it doesn't list can drop the stream.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Shows {
+    pub listing: bool,
+    pub artwork: bool,
+    pub progress: bool,
+    pub media_remote: bool,
+}
+
 /// A receiver found on the network.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
@@ -86,6 +100,9 @@ pub struct Device {
     pub codecs: Vec<u8>,
     /// The audio encryptions it takes (`et`): 0 none, 1 RSA, others.
     pub encryptions: Vec<u8>,
+    /// What it shows of what plays, told by SET_PARAMETER (`md`): 0 the
+    /// title, artist and album, 1 the cover, 2 the progress.
+    pub metadata: Vec<u8>,
     /// The long-term public key it says it has (`pk`), as anyone on the
     /// network could say it: nothing goes by it. Pairing keeps the key it
     /// proves it has, in its credentials, and verifying goes by that.
@@ -154,6 +171,7 @@ impl Device {
             flags: flags(get("flags", "sf")),
             codecs: numbers(raop.and_then(|record| record.txt("cn"))),
             encryptions: numbers(raop.and_then(|record| record.txt("et"))),
+            metadata: numbers(raop.and_then(|record| record.txt("md"))),
             public_key: public_key(get("pk", "pk")),
         })
     }
@@ -187,6 +205,16 @@ impl Device {
     pub fn airplay2(&self) -> bool {
         self.features.has(Features::UNIFIED_MEDIA_CONTROL)
             || self.features.has(Features::COREUTILS_PAIRING)
+    }
+
+    /// What it shows of what plays, and how it's told.
+    pub fn shows(&self) -> Shows {
+        Shows {
+            listing: self.metadata.contains(&0),
+            artwork: self.metadata.contains(&1),
+            progress: self.metadata.contains(&2),
+            media_remote: self.airplay2() && self.features.has(Features::NOW_PLAYING_PLIST),
+        }
     }
 
     pub fn pairing(&self) -> Pairing {
