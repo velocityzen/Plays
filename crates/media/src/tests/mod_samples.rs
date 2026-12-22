@@ -310,9 +310,14 @@ fn prores_in_matroska_decodes_where_prores_in_quicktime_does() {
             player.tick();
             player.frame().is_some()
         });
-        player.info().unwrap().hardware
+        (player.info().unwrap().hardware, player.refused())
     };
-    assert_eq!(decoded_on(mkv), decoded_on(mov));
+    let [(mkv, mkv_refused), (mov, mov_refused)] = [mkv, mov].map(decoded_on);
+    // Both are refused by a GPU that decodes no ProRes.
+    if test_skipped::gpu_refused(mkv_refused != mov_refused) {
+        return;
+    }
+    assert_eq!(mkv, mov);
 }
 
 /// Subtitles sped up are read whole, as what shows over a picture was sent

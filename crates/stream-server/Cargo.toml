@@ -69,6 +69,8 @@ ffmpeg-link = { workspace = true }
 
 [dev-dependencies]
 test-skipped = { workspace = true }
+# Whether the GPU refused a stream.
+decoders = { workspace = true, features = ["testing"] }
 # This computer's address on a network, to be cast to there.
 if-addrs = { workspace = true }
 # A terminal of the tests' own, which `testing::ffmpeg` leaves as it was.

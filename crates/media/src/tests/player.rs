@@ -1015,6 +1015,35 @@ fn a_file_has_what_is_due_to_hear_all_its_sound_once_its_decoder_says_all_of_it_
     assert!(player.has_what_is_due(all), "said to be all");
 }
 
+/// Buffering, a stream plays on by a third of a second of sound, or once
+/// its sound is said to be over: with less, not said to be all, it hasn't
+/// what's due, though it's more than a step hears. Its time moved on
+/// meanwhile, it would buffer for as long as its decoder takes.
+#[test]
+fn a_stream_buffering_has_what_is_due_once_it_has_what_it_plays_on_by() {
+    let path = sound_as("fifth.wav", 48_000, "-t 0.2 -c:a pcm_f32le");
+    let folder = path.parent().unwrap().to_path_buf();
+    let (addr, served) = http::serve_stalling(folder);
+    let source = Source::parse_url(&format!("http://{addr}/fifth.wav")).unwrap();
+    let mixer = Mixer::patient(48_000);
+    let mut player = Player::open(source, Some(mixer), stepped(true, false));
+    let held = Arc::new(Gate::default());
+    player.shared.hold_sound_queued(held.clone());
+    served.open();
+    held.wait_reached(1);
+    player.tick();
+    let (queued, buffering) = (player.shared.queued_audio(), player.is_buffering());
+    let due = player.has_what_is_due(STEP);
+    held.open();
+    assert_eq!(queued, 0.2);
+    assert!(buffering, "it may have more to come");
+    assert!(!due, "it buffers till its sound is said to be over");
+    until(|| player.shared.eof());
+    assert!(player.has_what_is_due(STEP));
+    player.tick();
+    assert!(!player.is_buffering(), "it plays on by all it has");
+}
+
 /// Sought, a player has what's due once frames of the seek are queued,
 /// not those of the one before it: with no sound to wait for, its time
 /// would run on before the seek is under way.

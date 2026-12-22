@@ -108,7 +108,7 @@ pub struct Decoder {
     id: u64,
     /// The GPU declined it or failed on it since it opened, for tests: a
     /// VM's VideoToolbox refuses a session now and then, as either.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     refused: bool,
 }
 
@@ -141,7 +141,7 @@ impl Decoder {
             discard: Discard::Default,
             on_gpu: frame::Video::empty(),
             id: pool::new_id(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             refused: false,
         })
     }
@@ -160,8 +160,8 @@ impl Decoder {
     }
 
     /// Whether the GPU declined it or failed on it since it opened.
-    #[cfg(test)]
-    pub(crate) fn refused(&self) -> bool {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn refused(&self) -> bool {
         self.refused
     }
 
@@ -336,7 +336,7 @@ impl Decoder {
         if let Some(Hardware { api, .. }) = self.hardware {
             log::info!("{api} declined this video; decoding in software");
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         {
             self.refused = true;
         }
@@ -360,7 +360,7 @@ impl Decoder {
         if self.hardware.is_none() {
             return false;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         {
             self.refused = true;
         }
@@ -464,7 +464,7 @@ impl Decoder {
         let Some(Hardware { api, only }) = self.hardware else {
             return false;
         };
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         {
             self.refused = true;
         }

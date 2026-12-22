@@ -957,6 +957,7 @@ impl VideoDecoder {
                 return false;
             }
             if !self.decoder.receive(&mut self.decoded) {
+                session.shared.hooks().own_decoded(&self.decoder);
                 return true;
             }
             // Its run's frames wait for the twin's before them.

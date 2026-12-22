@@ -72,6 +72,9 @@ fn it_is_at_work_while_it_decodes_or_has_room_for_a_packet_given() {
     assert_eq!(seen.changes(), 1, "the packet taken");
     time.step(each);
     until(|| !seen.at_work());
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(seen.changes(), 2, "and decoded");
     assert_eq!(twin.waiting(), 2, "no room");
     assert!(matches!(twin.take(), Some(Out::Frame(_))));

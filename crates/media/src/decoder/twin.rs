@@ -134,6 +134,10 @@ impl Told for Player {
     fn frame(&self) {
         self.shared.hooks().twin_decoded();
     }
+
+    fn declined(&self) {
+        self.shared.hooks().twin_declined();
+    }
 }
 
 #[cfg(test)]

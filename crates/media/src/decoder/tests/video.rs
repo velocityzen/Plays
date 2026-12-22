@@ -367,7 +367,13 @@ fn av1_decodes_on_the_gpu_where_it_can() {
     );
     // Said wrongly, it decodes in software from its first error, every
     // frame shown all the same.
-    assert_eq!(shown(&mut decoder, &packets), (tenths(10), api));
+    let shown = shown(&mut decoder, &packets);
+    // One of the two refused, and not the other.
+    let refused = decoder.decoder.refused();
+    if test_skipped::gpu_refused(said && refused == api.is_some()) {
+        return;
+    }
+    assert_eq!(shown, (tenths(10), api));
     assert_eq!(
         decoder.reported,
         Some(api.is_some()),
@@ -480,6 +486,14 @@ fn open_gop_keyframe() -> (StreamInfo, Vec<Packet>, usize) {
     (stream, packets, key)
 }
 
+/// Whether the GPU, which `decoder` was opened on where `gpu` says,
+/// refused its stream, so that it decodes in software now, from the next
+/// keyframe where that was in the middle of a GOP. One the GPU only failed
+/// on, as on frames whose keyframe wasn't given, still decodes there.
+fn left_gpu(decoder: &VideoDecoder, gpu: Option<Hardware>) -> bool {
+    decoder.decoder.refused() && decoder.decoder.hardware() != gpu
+}
+
 /// A seek onto an open GOP's keyframe decodes from it alone, whatever was
 /// decoded before, or nothing: each frame after it as a decoder opened at
 /// it shows it in software, none lost, on the GPU still where it decodes
@@ -489,6 +503,7 @@ fn open_gop_keyframe() -> (StreamInfo, Vec<Packet>, usize) {
 fn a_seek_onto_an_open_gops_keyframe_decodes_from_it_alone() {
     let (stream, packets, key) = open_gop_keyframe();
     let keyframe = packet_time(&packets[key], f64::from(stream.time_base)).unwrap();
+    let mut refused = false;
     for target in [keyframe, keyframe + 0.5] {
         let mut software = VideoDecoder::new(&stream, None, false).unwrap();
         let made = shown_after(&mut software, &packets[key..], Some(target));
@@ -507,6 +522,10 @@ fn a_seek_onto_an_open_gops_keyframe_decodes_from_it_alone() {
                 decoder.reset();
             }
             let shown = shown_after(&mut decoder, &packets[from..], Some(target));
+            if left_gpu(&decoder, gpu) {
+                refused = true;
+                continue;
+            }
             let at = format!("to {target:.2}s from {from} after {before} packets");
             assert_eq!(times(&shown), times(&made), "{at}");
             for ((time, shown), (_, made)) in shown.iter().zip(&made) {
@@ -520,6 +539,7 @@ fn a_seek_onto_an_open_gops_keyframe_decodes_from_it_alone() {
             assert_eq!(decoder.decoder.hardware(), gpu, "{at}: where it decodes");
         }
     }
+    test_skipped::gpu_refused(refused);
 }
 
 /// Past a keyframe's leading pictures, packets whose times go back, as a
@@ -569,14 +589,14 @@ fn every_step_takes_each_step_once() {
 /// decoded on for `span` packets: each shows its frames as software decodes
 /// them from that keyframe alone, nothing from before the seek, and the
 /// decoder stays on the GPU. Says, for each seek, whether the decoder was
-/// kept.
+/// kept; `None`, said so, where the GPU refused it.
 pub(super) fn seeks_show_their_own_frames(
     stream: &StreamInfo,
     packets: &[Packet],
     keys: &[usize],
     walk: &[usize],
     span: usize,
-) -> Vec<bool> {
+) -> Option<Vec<bool>> {
     let key_time =
         |at: usize| packet_time(&packets[keys[at]], f64::from(stream.time_base)).unwrap();
     let packets_of = |at: usize| &packets[keys[at]..(keys[at] + span).min(packets.len())];
@@ -601,6 +621,9 @@ pub(super) fn seeks_show_their_own_frames(
         let shown = shown_after(&mut decoder, packets_of(at), Some(target(at, step)));
         // SAFETY: as above.
         kept.push(unsafe { decoder.decoder.as_ptr() } == before);
+        if test_skipped::gpu_refused(left_gpu(&decoder, gpu)) {
+            return None;
+        }
         let to = format!("seek {step} to {:.3}s", target(at, step));
         assert!(!made.is_empty(), "{to}: nothing to show");
         assert_eq!(times(&shown), times(made), "{to}");
@@ -614,7 +637,7 @@ pub(super) fn seeks_show_their_own_frames(
         }
         assert_eq!(decoder.decoder.hardware(), gpu, "{to}: where it decodes");
     }
-    kept
+    Some(kept)
 }
 
 /// Seeks back and forth across an IDR and open GOPs' keyframes, from each

@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use decoders::Decoder;
 use decoders::decoding::Decoding;
 
 pub(super) use test_hooks::{Count, Counting, Unhooked, changed};
@@ -117,6 +118,13 @@ pub(super) trait Hooks {
 
     /// A second video decoder started, `twin`, given nothing yet.
     fn twin_starts(&self, _twin: &Decoding) {}
+
+    /// The picture's own decoder, `decoder`, gave the frames it had.
+    fn own_decoded(&self, _decoder: &Decoder) {}
+
+    /// The GPU declined the second decoder's stream, or kept failing on
+    /// it: it stops.
+    fn twin_declined(&self) {}
 
     /// The second decoder is to decode a packet, on `time`.
     fn twin_decoding(&self, _time: &Time) {}

@@ -20,7 +20,11 @@ fn seeks_back_and_forth_across_hevcs_idr_and_cras_keep_the_decoder_and_show_noth
         .take(3)
         .collect();
     assert_eq!(keys.len(), 3);
-    let kept = seeks_show_their_own_frames(&stream, &packets, &keys, &every_step(keys.len()), 10);
+    let Some(kept) =
+        seeks_show_their_own_frames(&stream, &packets, &keys, &every_step(keys.len()), 10)
+    else {
+        return;
+    };
     if cfg!(target_os = "macos") {
         assert!(kept.iter().all(|&kept| kept), "{kept:?}");
     }

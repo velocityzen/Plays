@@ -109,6 +109,23 @@ fn skip_as(need: Need, why: &str, required: &str, list: Option<&Path>, test: &st
     }
 }
 
+/// Whether the GPU `refused` a stream it decodes at other times: said, the
+/// test going unchecked. A VM's VideoToolbox, as GitHub's macOS runner has
+/// it, refuses a session now and then.
+///
+/// # Panics
+///
+/// As `skip`, for a GPU.
+pub fn gpu_refused(refused: bool) -> bool {
+    if refused {
+        skip(
+            Need::Gpu,
+            "the GPU here refused a stream it decodes at other times",
+        );
+    }
+    refused
+}
+
 /// Whether `required`, names split by commas, names `need`; `all` names
 /// each.
 fn requires(required: &str, need: Need) -> bool {

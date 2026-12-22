@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use ffmpeg::{Rational, codec};
@@ -200,6 +201,16 @@ fn let_go_of_with_its_frames_waiting_to_be_taken_it_stops() {
     drop(decoding);
 }
 
+/// Whether it was told that its decoder went on in software.
+#[derive(Default)]
+struct Declined(AtomicBool);
+
+impl Watch for Declined {
+    fn declined(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 #[test]
 fn one_that_decodes_on_the_gpu_alone_stops_once_its_decoder_goes_on_in_software() {
     let (parameters, time_base, packets) = packets(&av1_clip());
@@ -209,7 +220,8 @@ fn one_that_decodes_on_the_gpu_alone_stops_once_its_decoder_goes_on_in_software(
             gpu_only,
             ..options(packets.len())
         };
-        let decoding = Decoding::spawn("test", || Some(decoder), options, Arc::new(Quiet)).unwrap();
+        let watch = Arc::new(Declined::default());
+        let decoding = Decoding::spawn("test", || Some(decoder), options, watch.clone()).unwrap();
         give(&decoding, &packets);
         assert!(decoding.give(Job::End));
         let mut frames = 0;
@@ -227,6 +239,7 @@ fn one_that_decodes_on_the_gpu_alone_stops_once_its_decoder_goes_on_in_software(
             assert!(ended, "it goes on");
             assert_eq!(frames, packets.len(), "in software from its first");
         }
+        assert_eq!(watch.0.load(Ordering::Relaxed), gpu_only, "told it stops");
     }
 }
 

@@ -44,6 +44,11 @@ fn a_test_skipped_for_what_is_required_fails() {
 }
 
 #[test]
+fn a_gpu_that_refuses_nothing_leaves_a_test_checked() {
+    assert!(!gpu_refused(false));
+}
+
+#[test]
 fn what_is_required_is_named_by_commas_or_all() {
     for need in Need::ALL {
         assert!(requires(need.name(), need));

@@ -40,10 +40,11 @@ fn hevc_of_two_layers_decodes_its_base_layer_on_the_gpu() {
         gpu,
         "packets go as they are to the CPU"
     );
-    assert_eq!(
-        shown(&mut decoder, &packets),
-        (tenths(10), gpu.then_some("VideoToolbox"))
-    );
+    let on_gpu = shown(&mut decoder, &packets);
+    if test_skipped::gpu_refused(decoder.decoder.refused()) {
+        return;
+    }
+    assert_eq!(on_gpu, (tenths(10), gpu.then_some("VideoToolbox")));
     let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
     assert!(!decoder.decoder.base_layer_only());
     assert_eq!(shown(&mut decoder, &packets), (tenths(10), None));
@@ -209,30 +210,37 @@ fn a_seek_onto_an_idr_keeps_the_decoder_and_onto_an_open_gops_keyframe_opens_ano
         decoder.reset();
         assert_eq!(context(&decoder), opened, "not at the seek");
         shown_after(&mut decoder, gop(0), Some(0.0));
-        assert_eq!(context(&decoder), opened, "onto an IDR");
+        let onto_idr = context(&decoder);
 
         decoder.reset();
         let target = packet_time(&packets[keys[2]], f64::from(stream.time_base));
         shown_after(&mut decoder, &packets[keys[2] - 3..keys[3]], target);
-        assert_eq!(
-            context(&decoder) == opened,
-            !hardware,
-            "onto an open GOP's keyframe, from packets before it"
-        );
-        let opened = context(&decoder);
+        let onto_open_gop = context(&decoder);
 
         decoder.reset();
         shown_after(&mut decoder, gop(0), Some(0.0));
-        assert_eq!(context(&decoder), opened, "onto an IDR, opened again");
+        let onto_idr_again = context(&decoder);
 
         // A seek that reads on from elsewhere, as one that failed does.
         decoder.reset();
         let elsewhere = &packets[keys[1] + 1..keys[1] + 4];
         let after: Vec<Packet> = elsewhere.iter().chain(gop(0)).cloned().collect();
         shown_after(&mut decoder, &after, Some(0.0));
+        let from_elsewhere = context(&decoder);
+
+        // Refused, it's opened again in software.
+        if test_skipped::gpu_refused(hardware && decoder.decoder.hardware().is_none()) {
+            continue;
+        }
+        assert_eq!(onto_idr, opened, "onto an IDR");
         assert_eq!(
-            context(&decoder),
-            opened,
+            onto_open_gop == opened,
+            !hardware,
+            "onto an open GOP's keyframe, from packets before it"
+        );
+        assert_eq!(onto_idr_again, onto_open_gop, "onto an IDR, opened again");
+        assert_eq!(
+            from_elsewhere, onto_open_gop,
             "onto an IDR, from packets before it"
         );
     }
@@ -330,6 +338,9 @@ fn frames_decoded_on_the_gpu_come_out_as_often_as_the_slower_of_decoding_and_con
         decoder.decode(packet, &session);
     }
     decoder.converted();
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     let each = Duration::from_millis(40);
     shared.slow_decoding(each);
     shared.slow_converting(each);
@@ -365,6 +376,9 @@ fn its_thread_gone_its_frames_are_made_here_and_none_waits() {
         decoder.decode(packet, &session);
     }
     decoder.converted();
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert!(shared.error().is_some(), "said why");
     // The first given before it went, the rest here.
     let queued = shared.frames().unwrap().len();
@@ -374,7 +388,8 @@ fn its_thread_gone_its_frames_are_made_here_and_none_waits() {
 /// The frames of `clip` a decoder on the GPU queues, by number, with how
 /// many came out of its second decoder, its clock running at `speed` from
 /// `at` s; given packets as the decode thread gives them, and each frame
-/// taken off the queue as it comes. `None` where there's no GPU.
+/// taken off the queue as it comes. `None` where there's no GPU, or, said
+/// so, it refused either.
 fn twinned(clip: &str, speed: f64, at: f64, shared: &Arc<Shared>) -> Option<(Vec<i64>, usize)> {
     let (stream, packets) = video(&crate::testing::fixture(clip));
     twinned_from(&stream, &packets, speed, at, shared, &Giving::default())
@@ -395,7 +410,7 @@ fn twinned_from(
     let mut queued = Vec::new();
     giving.give(&mut decoder, &session, packets, &mut queued);
     giving.finish(&mut decoder, &session, &mut queued);
-    Some((queued, shared.decoded_twinned()))
+    (!test_skipped::gpu_refused(shared.refused())).then(|| (queued, shared.decoded_twinned()))
 }
 
 /// Its clock running at `speed` from `at` s.
@@ -574,6 +589,60 @@ fn a_second_decoder_is_at_work_from_its_first_packet() {
     assert_eq!(at_work, Some(2), "the decode thread and the second");
 }
 
+/// H.264 wider than VideoToolbox decodes, as it declines a stream at its
+/// first frame: whether that's in its own decoder or the second, a test
+/// sees that it was refused; and not where none is.
+#[test]
+fn a_stream_the_gpu_declines_is_seen_refused_in_its_own_decoder_and_in_its_second() {
+    let wide = media(
+        "wide-h264.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=8192x128:rate=25:duration=0.2",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+    );
+    let (stream, packets) = video(&wide);
+    // At real time its own decoder decodes them all; faster, the second
+    // decodes its one run.
+    for speed in [1.0, 4.0] {
+        let shared = Arc::new(Shared::new(None, 1.0));
+        let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();
+        running(&shared, speed, -10.0);
+        let session = session(&shared);
+        assert!(!shared.refused(), "nothing decoded");
+        let mut queued = Vec::new();
+        let giving = Giving::default();
+        giving.give(&mut decoder, &session, &packets, &mut queued);
+        giving.finish(&mut decoder, &session, &mut queued);
+        let on_gpu = shared.info().unwrap().hardware.is_some();
+        if on_gpu {
+            test_skipped::skip(
+                test_skipped::Need::Fallback,
+                "this GPU decodes H.264 8192 pixels wide, declining none of it",
+            );
+            return;
+        }
+        assert!(shared.refused(), "at {speed}x");
+        assert_eq!(decoder.decoder.refused(), speed == 1.0, "at {speed}x");
+    }
+    let shared = Arc::new(Shared::new(None, 1.0));
+    let (stream, packets) = video(&crate::testing::fixture("clip.mp4"));
+    let mut decoder = VideoDecoder::new(&stream, None, false).unwrap();
+    let session = session(&shared);
+    for packet in &packets {
+        decoder.decode(packet, &session);
+    }
+    assert!(!shared.refused(), "in software, as asked");
+}
+
 #[test]
 fn at_real_time_it_decodes_every_run_alone() {
     let shared = Arc::new(Shared::new(None, 1.0));
@@ -597,7 +666,10 @@ fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
     let mut queued = Vec::new();
     let giving = Giving::default();
     giving.give(&mut decoder, &session, &packets[..25], &mut queued);
-    assert!(matches!(decoder.twin, Some(Ok(_))), "its first run");
+    assert!(
+        matches!(decoder.twin, Some(Ok(_))) || shared.refused(),
+        "its first run"
+    );
     shared.clock().set_rate(1.0);
     // The next keyframe ends the second's run and starts its own; the
     // second's all out before the rest is given, its own decodes alone,
@@ -606,6 +678,9 @@ fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
     giving.until_twins_out(&mut decoder, &session, &mut queued);
     giving.give(&mut decoder, &session, &packets[26..], &mut queued);
     giving.finish(&mut decoder, &session, &mut queued);
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
     assert!(decoder.runs.is_empty());
     assert!(decoder.twin.is_none());
@@ -626,6 +701,9 @@ fn played_faster_than_real_time_still_its_second_decoder_is_kept_between_its_run
     let giving = Giving::default();
     giving.give(&mut decoder, &session, &packets, &mut queued);
     giving.finish(&mut decoder, &session, &mut queued);
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert!(decoder.runs.is_empty());
     assert!(matches!(decoder.twin, Some(Ok(_))));
 }
@@ -644,6 +722,9 @@ fn a_seek_lets_go_of_the_runs_given_out() {
     for packet in &packets[..12] {
         decoder.decode(packet, &before);
     }
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(decoder.runs.len(), 1);
     // Taken up by the second decoder.
     let twin = decoder.twin_watch().unwrap();
@@ -656,6 +737,9 @@ fn a_seek_lets_go_of_the_runs_given_out() {
     let giving = Giving::default();
     giving.give(&mut decoder, &after, &packets[25..], &mut queued);
     giving.finish(&mut decoder, &after, &mut queued);
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(queued, (25..50).collect::<Vec<_>>());
 }
 
@@ -706,6 +790,9 @@ fn what_showing_a_frame_again_takes_isnt_known_of_the_second_decoders_runs() {
     let giving = Giving::default();
     giving.give(&mut decoder, &session, &packets, &mut queued);
     giving.finish(&mut decoder, &session, &mut queued);
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(shared.decoded_twinned(), 25);
     assert_eq!(decoder.wake_cost(0.4), None, "the second's");
     assert!(decoder.wake_cost(1.4).is_some(), "its own");

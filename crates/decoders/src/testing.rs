@@ -128,17 +128,9 @@ pub fn decoded(decoder: &mut Decoder, packets: &[Packet], end: bool) -> Vec<fram
 }
 
 /// Whether the GPU declined `decoder` or failed on it, a stream it decodes
-/// at other times: said, the test going unchecked. A VM's VideoToolbox,
-/// as GitHub's macOS runner has it, refuses a session now and then.
+/// at other times: said, the test going unchecked.
 pub fn refused(decoder: &Decoder) -> bool {
-    let refused = decoder.refused();
-    if refused {
-        test_skipped::skip(
-            test_skipped::Need::Gpu,
-            "the GPU here refused a stream it decodes at other times",
-        );
-    }
-    refused
+    test_skipped::gpu_refused(decoder.refused())
 }
 
 /// A packet in `packet`'s place that no decoder can read.

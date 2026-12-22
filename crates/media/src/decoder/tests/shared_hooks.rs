@@ -3,10 +3,11 @@
 //! with.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
+use decoders::Decoder;
 #[cfg(target_os = "macos")]
 use decoders::decoding::{Decoding, Seen};
 use parking_lot::Mutex;
@@ -60,6 +61,9 @@ pub(in crate::decoder) struct Hooked {
     converting: Mutex<Converting>,
     /// How decoding on a second decoder goes.
     twinning: Mutex<Twinning>,
+    /// Whether the GPU declined its picture or failed on it, in its own
+    /// decoder or the second.
+    refused: AtomicBool,
     /// How long picking the subtitles it opens with takes at least, once
     /// it's found they aren't chosen.
     picking: Mutex<Duration>,
@@ -264,6 +268,16 @@ impl Hooks for Hooked {
         self.converting.lock().made += 1;
     }
 
+    fn own_decoded(&self, decoder: &Decoder) {
+        if decoder.refused() {
+            self.refused.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn twin_declined(&self) {
+        self.refused.store(true, Ordering::Relaxed);
+    }
+
     fn twin_decoding(&self, time: &Time) {
         self.take(time, self.decoding_takes());
         let panics = self.twinning.lock().panics;
@@ -423,6 +437,13 @@ impl Shared {
     #[cfg(target_os = "macos")]
     pub fn panic_twin(&self) {
         self.hooks().twinning.lock().panics = true;
+    }
+
+    /// Whether the GPU declined its picture or failed on it since it
+    /// opened, in its own decoder or the second: a VM's VideoToolbox
+    /// refuses a stream now and then (`test_skipped::gpu_refused`).
+    pub fn refused(&self) -> bool {
+        self.hooks().refused.load(Ordering::Relaxed)
     }
 
     /// How many frames came out of its second decoder.

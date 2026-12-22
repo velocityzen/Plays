@@ -44,6 +44,9 @@ pub trait Watch: Send + Sync {
     fn packet(&self) {}
     /// A frame came out.
     fn frame(&self) {}
+    /// Its decoder went on in software, where it's to decode on the GPU
+    /// alone: it stops once what came out is to be taken.
+    fn declined(&self) {}
 }
 
 /// How the thread decodes.
@@ -385,9 +388,13 @@ fn run(
             decoder.reset();
             out.push(Out::Ended);
         }
+        let declined = options.gpu_only && decoder.hardware().is_none();
+        if declined {
+            watch.declined();
+        }
         control.done(generation, out);
         watch.ring();
-        if options.gpu_only && decoder.hardware().is_none() {
+        if declined {
             log::warn!("{name}: its video decoder keeps failing on the GPU; it stops");
             return;
         }

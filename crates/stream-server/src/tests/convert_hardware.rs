@@ -22,8 +22,8 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 /// The first `count` pictures of the fixture `name`, decoded on the GPU if
-/// `gpu`, else in software.
-fn pictures(name: &str, gpu: bool, count: usize) -> Vec<frame::Video> {
+/// `gpu`, else in software; `None`, said so, where the GPU refused it.
+fn pictures(name: &str, gpu: bool, count: usize) -> Option<Vec<frame::Video>> {
     let mut input = ffmpeg_safe::input_file(&fixture(name)).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
     let (index, parameters, time_base) = (
@@ -56,15 +56,19 @@ fn pictures(name: &str, gpu: bool, count: usize) -> Vec<frame::Video> {
     }
     decoder.send_eof();
     take(&mut decoder, &mut pictures);
+    if test_skipped::gpu_refused(decoder.refused()) {
+        return None;
+    }
     assert_eq!(pictures.len(), count, "{name}'s pictures");
     let on_gpu = pictures.iter().all(decoders::is_hardware_frame);
     assert_eq!(on_gpu, gpu, "{name} decoded on the GPU");
-    pictures
+    Some(pictures)
 }
 
-/// The first picture of the fixture `name`, decoded on the GPU if `gpu`.
-fn picture(name: &str, gpu: bool) -> frame::Video {
-    pictures(name, gpu, 1).remove(0)
+/// The first picture of the fixture `name`, decoded on the GPU if `gpu`;
+/// `None`, said so, where that refused it.
+fn picture(name: &str, gpu: bool) -> Option<frame::Video> {
+    Some(pictures(name, gpu, 1)?.remove(0))
 }
 
 /// Another reference to `frame`'s picture.
@@ -226,7 +230,9 @@ fn near(made: &frame::Video, expected: &frame::Video, mean: f64, most: u16) -> R
 #[test]
 fn scales_sdr_as_the_cpu_does() {
     for gpu in [true, false] {
-        let decoded = picture("clip.mp4", gpu);
+        let Some(decoded) = picture("clip.mp4", gpu) else {
+            continue;
+        };
         for (size, mean, most) in [((160, 120), 0.0, 0), ((320, 180), 0.1, 2)] {
             let mut encoder = encoder(size, false, None, false);
             let cpu = encoder.on_cpu(another(&decoded), None, None).unwrap();
@@ -242,7 +248,7 @@ fn scales_sdr_as_the_cpu_does() {
 /// depth.
 #[test]
 fn fits_hdr10_to_sdr_as_the_cpu_does() {
-    let decoded = picture("clip-hdr10.mkv", false);
+    let decoded = picture("clip-hdr10.mkv", false).unwrap();
     for ten_bit in [false, true] {
         let mut encoder = encoder((160, 120), ten_bit, None, false);
         let cpu = encoder.on_cpu(another(&decoded), None, None).unwrap();
@@ -259,7 +265,9 @@ fn fits_hdr10_to_sdr_as_the_cpu_does() {
 /// the CPU's on average.
 #[test]
 fn reshapes_dolby_vision_as_the_cpu_does() {
-    let decoded = picture("clip-dv-ipt.mp4", true);
+    let Some(decoded) = picture("clip-dv-ipt.mp4", true) else {
+        return;
+    };
     for (ten_bit, colors) in [(false, None), (true, None), (true, Some(hdr10()))] {
         let mut encoder = encoder((320, 180), ten_bit, colors, true);
         let cpu = encoder.on_cpu(another(&decoded), None, None).unwrap();
@@ -275,7 +283,9 @@ fn reshapes_dolby_vision_as_the_cpu_does() {
 /// the picture's scaled.
 #[test]
 fn adjusts_and_fits_a_picture_as_the_cpu_does() {
-    let decoded = picture("clip.mp4", true);
+    let Some(decoded) = picture("clip.mp4", true) else {
+        return;
+    };
     let cases = [
         (1, true, None, 1.0, Some([70, 0, 180, 180])),
         (0, false, Some(1.0), 1.4, Some([70, 0, 180, 180])),
@@ -311,7 +321,9 @@ fn adjusts_and_fits_a_picture_as_the_cpu_does() {
 /// the picture in the same pass as the CPU's frame has it blended in.
 #[test]
 fn blends_the_subtitles_in_as_the_cpu_does() {
-    let decoded = picture("clip.mp4", true);
+    let Some(decoded) = picture("clip.mp4", true) else {
+        return;
+    };
     let size = (160, 120);
     let mut encoder = encoder(size, false, None, false);
     let image = Image {
@@ -349,7 +361,9 @@ fn a_frame_the_pass_cant_read_is_made_on_the_cpu() {
     let cpu = encoder.on_cpu(rgb, None, None).unwrap();
     assert_eq!(apart(&made, &cpu), (0.0, 0));
     // The GPU's still had for the frames it reads.
-    let decoded = picture("clip.mp4", true);
+    let Some(decoded) = picture("clip.mp4", true) else {
+        return;
+    };
     assert!(matches!(
         encoder.prepare(decoded, None, None).unwrap(),
         Prepared::OnGpu(_)
@@ -382,9 +396,12 @@ fn last_packets(encoder: &mut VideoEncoder) -> usize {
 /// Every frame converted on the GPU is encoded, in turn.
 #[test]
 fn encodes_every_frame_converted_on_the_gpu() {
+    let Some(pictures) = pictures("clip.mp4", true, 10) else {
+        return;
+    };
     let mut encoder = encoder((160, 120), false, None, false);
     let mut packets = 0;
-    for (pts, decoded) in pictures("clip.mp4", true, 10).into_iter().enumerate() {
+    for (pts, decoded) in pictures.into_iter().enumerate() {
         let prepared = encoder.prepare(decoded, None, None).unwrap();
         assert!(matches!(prepared, Prepared::OnGpu(_)));
         packets += encode(&mut encoder, prepared, pts as i64, pts == 0);
@@ -397,8 +414,11 @@ fn encodes_every_frame_converted_on_the_gpu() {
 #[test]
 fn a_pass_that_fails_leaves_its_frame_and_the_rest_to_the_cpu() {
     for failing in [Failing::Start, Failing::Done] {
+        let Some(pictures) = pictures("clip.mp4", true, 3) else {
+            continue;
+        };
         let mut encoder = encoder((160, 120), false, None, false);
-        let mut decoded = pictures("clip.mp4", true, 3).into_iter();
+        let mut decoded = pictures.into_iter();
         let first = encoder
             .prepare(decoded.next().unwrap(), None, None)
             .unwrap();

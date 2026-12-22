@@ -44,6 +44,12 @@ impl Player {
         TOOK_FRAMES.set(Some(Box::new(move || then(&shared))));
     }
 
+    /// Whether the GPU declined its picture or failed on it since it
+    /// opened (`test_skipped::gpu_refused`).
+    pub fn refused(&self) -> bool {
+        self.shared.refused()
+    }
+
     /// Rest after `after` paused, the frames kept going after resting
     /// `pictures`.
     pub fn rest_after(&self, after: Duration, pictures: Duration) {
@@ -140,7 +146,15 @@ impl Player {
         // all of it, its end not said, it would play out straight after,
         // or a step later, as soon as its decoder said so.
         let heard = (next.as_secs_f64() * shared.clock().rate().max(1.0)).min(0.5);
-        let audio = sound_ended || shared.queued_audio() > heard;
+        // A stream buffering plays on by more than that (`done_waiting`).
+        // Its time moved on meanwhile, it would buffer for as long as its
+        // decoder takes.
+        let plays_on = match self.network && self.phase.is_waiting() {
+            true => STREAM_START_AUDIO_SECONDS,
+            false => 0.0,
+        };
+        let queued = shared.queued_audio();
+        let audio = sound_ended || (queued > heard && queued >= plays_on);
         video && audio
     }
 

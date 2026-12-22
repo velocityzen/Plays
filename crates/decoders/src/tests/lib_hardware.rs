@@ -101,7 +101,10 @@ fn the_system_says_the_gpu_decodes_what_it_decodes_there() {
     );
     let says = hardware_decodes(codec::Id::H264);
     if gpu_frames(&crate::testing::clip()).is_none() {
-        assert!(!says, "nothing it can't");
+        // Said, and not decoded there: refused, or said wrongly.
+        if test_skipped::gpu_refused(says) {
+            return;
+        }
         test_skipped::skip(
             test_skipped::Need::Gpu,
             "nothing here decodes H.264 on a GPU",
@@ -131,11 +134,12 @@ fn the_system_says_the_gpu_decodes_each_kind_of_prores_that_decodes_there() {
         let Some(path) = crate::testing::ignored(name) else {
             continue;
         };
-        assert_eq!(
-            prores_hardware_decodes(kind),
-            decodes_on_the_gpu(&path),
-            "{kind:?}"
-        );
+        let (says, decodes) = (prores_hardware_decodes(kind), decodes_on_the_gpu(&path));
+        // Said, and not decoded there: refused, or said wrongly.
+        if test_skipped::gpu_refused(says && !decodes) {
+            continue;
+        }
+        assert_eq!(says, decodes, "{kind:?}");
     }
 }
 

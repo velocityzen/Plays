@@ -27,7 +27,9 @@ fn two_decoders_queue_frames_about_twice_as_often_as_one() {
     let Some((alone, none)) = steps(1.0) else {
         return;
     };
-    let (two, twinned) = steps(4.0).unwrap();
+    let Some((two, twinned)) = steps(4.0) else {
+        return;
+    };
     assert_eq!((none, twinned), (0, 48));
     assert_eq!((alone, two), (96, 48), "steps on one, then on two");
 }

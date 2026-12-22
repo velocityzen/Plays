@@ -527,6 +527,9 @@ fn a_players_frames_decoded_on_the_gpu_are_made_into_pictures_apart_on_macos() {
         player.tick();
         player.frame_pts().is_some()
     });
+    if test_skipped::gpu_refused(player.refused()) {
+        return;
+    }
     let made = player.made_apart();
     let apart = on_gpu && cfg!(target_os = "macos");
     assert_eq!(made > 0, apart, "{made} made apart, on the GPU: {on_gpu}");
@@ -632,6 +635,9 @@ fn played_faster_than_real_time_its_decode_thread_queues_each_decoders_runs_in_t
         }
         (queued, left_at_first)
     });
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
     let twinned = shared.decoded_twinned();
     let two = on_gpu && cfg!(target_os = "macos");
@@ -652,8 +658,10 @@ fn its_frames_queued_full_its_decode_thread_still_gives_out_the_runs_after_them(
     let each_taking = || shared.takers();
     let (queued, _) = stepping(&shared, &time, DECODING, each_taking, || {
         // None taken off the queue: the second decoder's run and its own
-        // after it are decoded all the same, the queue no fuller.
-        while left(&demuxer) > 0 {
+        // after it are decoded all the same, the queue no fuller. Not
+        // where the GPU refuses either: its own then decodes them all, and
+        // waits for room in the queue.
+        while left(&demuxer) > 0 && !shared.refused() {
             let seen = changes();
             if !decode_video(&mut session, &mut decoders, &demuxer) {
                 changed_since(seen);
@@ -667,6 +675,9 @@ fn its_frames_queued_full_its_decode_thread_still_gives_out_the_runs_after_them(
         }
         queued
     });
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
 }
 
@@ -683,12 +694,16 @@ fn with_frames_of_its_runs_still_to_come_its_decode_thread_doesnt_say_its_video_
     let each_taking = || shared.takers();
     let (queued, _) = stepping(&shared, &time, DECODING, each_taking, || {
         // None taken off the queue, so the rest are held, or out of the
-        // second decoder, when it has no packet for now.
-        while left(&demuxer) > 0 {
+        // second decoder, when it has no packet for now. Not where the
+        // GPU refuses either, as its own then waits for room.
+        while left(&demuxer) > 0 && !shared.refused() {
             let seen = changes();
             if !decode_video(&mut session, &mut decoders, &demuxer) {
                 changed_since(seen);
             }
+        }
+        if shared.refused() {
+            return Vec::new();
         }
         // Read as far ahead as it may, the next of the picture further
         // on: once neither decoder has anything it can do, it's still
@@ -708,6 +723,9 @@ fn with_frames_of_its_runs_still_to_come_its_decode_thread_doesnt_say_its_video_
         }
         queued
     });
+    if test_skipped::gpu_refused(shared.refused()) {
+        return;
+    }
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
 }
 

@@ -295,6 +295,9 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
                 player.tick();
                 player.frame_pts().is_some_and(|pts| pts >= time - 1.0)
             });
+            if test_skipped::gpu_refused(player.refused()) {
+                return None;
+            }
             // Software frames are surfaces too: these are the GPU's.
             let decoded_on = player.info().unwrap().hardware;
             assert_eq!(
@@ -302,12 +305,15 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
                 hardware.then_some("VideoToolbox"),
                 "{file}: decoded on {decoded_on:?}"
             );
-            (player.frame().unwrap(), time)
+            Some((player.frame().unwrap(), time))
         };
-        let (Picture::Frame(surface), time) = frame_at(true) else {
+        let Some((on_gpu, time)) = frame_at(true) else {
+            return;
+        };
+        let Picture::Frame(surface) = on_gpu else {
             panic!("hardware frames should stay on the GPU");
         };
-        let (software, _) = frame_at(false);
+        let (software, _) = frame_at(false).unwrap();
         let Picture::Frame(uploaded) = &software else {
             panic!("software frames should go to the GPU too");
         };

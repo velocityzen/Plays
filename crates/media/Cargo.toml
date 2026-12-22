@@ -14,6 +14,7 @@ publish = false
 testing = [
     "dep:test-skipped",
     "dep:stream-server",
+    "decoders/testing",
     "stream-server/testing",
     "enhancement/testing",
     "gpui/test-support",
@@ -100,6 +101,8 @@ ffmpeg-link = { workspace = true }
 [dev-dependencies]
 # The fake AirPlay receiver, for sound sent to it headless.
 airplay = { path = "../airplay", features = ["fake"] }
+# Whether the GPU refused a stream.
+decoders = { workspace = true, features = ["testing"] }
 # A written RPU, and profile 7 files.
 enhancement = { workspace = true, features = ["testing"] }
 gpui = { workspace = true, features = ["test-support"] }
