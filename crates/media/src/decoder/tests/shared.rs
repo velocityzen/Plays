@@ -795,3 +795,86 @@ fn how_long_a_refresh_lasts_is_worked_out_as_each_is_noted_not_as_its_read() {
     );
     assert!((shared.refresh().unwrap() - 0.008_333).abs() < 1e-6);
 }
+
+/// A cover a pixel wide and `height` high.
+fn cover(height: u32) -> Found {
+    let image = RenderImage::new(vec![image::Frame::new(image::RgbaImage::new(1, height))]);
+    Found {
+        image: Arc::new(image),
+        coded: Arc::from(&b"\x89PNG\r\n\x1a\n"[..]),
+    }
+}
+
+/// Whether `shared` knows its cover, and how high the one it shows is.
+fn cover_of(shared: &Shared) -> (bool, Option<i32>) {
+    let height = shared.cover().map(|cover| cover.size(0).height.0);
+    assert_eq!(shared.speaker_cover().is_some(), height.is_some());
+    (shared.cover_known(), height)
+}
+
+/// A cover sent shows where the file has none, whichever is known first,
+/// and which that is isn't known before both are.
+#[test]
+fn a_cover_sent_shows_where_the_file_has_none() {
+    // Here before the file is looked through.
+    let shared = Shared::new(None, 1.0);
+    shared.expect_sent_cover();
+    shared.sent_cover_came(Some(cover(2)));
+    assert_eq!(cover_of(&shared), (false, None));
+    shared.found_cover(None);
+    assert_eq!(cover_of(&shared), (true, Some(2)));
+
+    // Here after it.
+    let shared = Shared::new(None, 1.0);
+    shared.expect_sent_cover();
+    shared.found_cover(None);
+    assert_eq!(cover_of(&shared), (false, None));
+    shared.sent_cover_came(Some(cover(2)));
+    assert_eq!(cover_of(&shared), (true, Some(2)));
+
+    // Sent once the file is known to have none.
+    let shared = Shared::new(None, 1.0);
+    shared.found_cover(None);
+    assert_eq!(cover_of(&shared), (true, None));
+    shared.expect_sent_cover();
+    assert_eq!(cover_of(&shared), (false, None));
+    shared.sent_cover_came(Some(cover(2)));
+    assert_eq!(cover_of(&shared), (true, Some(2)));
+}
+
+#[test]
+fn the_files_own_cover_shows_whatever_is_sent() {
+    let sent = |shared: &Shared| shared.sent_cover_came(Some(cover(2)));
+    let own = |shared: &Shared| shared.found_cover(Some(cover(3)));
+    let expect = |shared: &Shared| shared.expect_sent_cover();
+    type Step<'a> = &'a dyn Fn(&Shared);
+    let orders: [[Step<'_>; 3]; 3] = [
+        [&expect, &sent, &own],
+        [&expect, &own, &sent],
+        [&own, &expect, &sent],
+    ];
+    for (i, order) in orders.iter().enumerate() {
+        let shared = Shared::new(None, 1.0);
+        for step in order {
+            step(&shared);
+        }
+        assert_eq!(cover_of(&shared), (true, Some(3)), "order {i}");
+    }
+}
+
+/// One that can't be had is as none sent.
+#[test]
+fn a_cover_sent_that_never_comes_leaves_none_known() {
+    let shared = Shared::new(None, 1.0);
+    shared.expect_sent_cover();
+    shared.sent_cover_came(None);
+    assert_eq!(cover_of(&shared), (false, None));
+    shared.found_cover(None);
+    assert_eq!(cover_of(&shared), (true, None));
+
+    let shared = Shared::new(None, 1.0);
+    shared.expect_sent_cover();
+    shared.found_cover(None);
+    shared.sent_cover_came(None);
+    assert_eq!(cover_of(&shared), (true, None));
+}

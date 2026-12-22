@@ -1,4 +1,7 @@
+use std::path::PathBuf;
+
 use super::*;
+use crate::testing::fixture;
 use hdr::ActiveArea;
 use media::Orientation;
 use media::details::VideoDetails;
@@ -404,13 +407,14 @@ fn a_block_cast_to_a_plays_has_it_play_at_its_speed_and_step_frames(cx: &mut gpu
     assert_eq!(speed, faster, "and at it here");
 }
 
-/// What a TV is told to load as the fixture `name` is cast to it.
-fn loaded_on_a_tv(cx: &mut gpui::TestAppContext, name: &str) -> crate::cast::target::Load {
+/// What a TV is told to load as `file` is cast to it, once the block knows
+/// its cover art.
+fn loaded_on_a_tv(cx: &mut gpui::TestAppContext, file: PathBuf) -> crate::cast::target::Load {
     use std::sync::Arc;
 
     use crate::cast::fake::{Call, FakeTarget};
     use crate::cast::{Casting, Shows};
-    use crate::testing::{self, fixture};
+    use crate::testing;
 
     let (window, mut cx) = testing::start(cx);
     let fake = FakeTarget::default();
@@ -420,13 +424,16 @@ fn loaded_on_a_tv(cx: &mut gpui::TestAppContext, name: &str) -> crate::cast::tar
     });
     window
         .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![fixture(name)], cx)
+            player_window.open_paths(vec![file], cx)
         })
         .unwrap();
     testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
     let block = window
         .read_with(&cx, |player_window, _| player_window.players()[0].clone())
         .unwrap();
+    testing::wait_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.player().cover_known())
+    });
     block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
     let mut loaded = None;
     testing::wait_until(&mut cx, |_| {
@@ -443,7 +450,7 @@ fn loaded_on_a_tv(cx: &mut gpui::TestAppContext, name: &str) -> crate::cast::tar
 /// A song is cast as the song its tags say it is.
 #[gpui::test]
 fn a_song_is_cast_with_its_tags(cx: &mut gpui::TestAppContext) {
-    let load = loaded_on_a_tv(cx, "tune.flac");
+    let load = loaded_on_a_tv(cx, fixture("tune.flac"));
     assert!(load.sound);
     assert_eq!(
         load.tags,
@@ -454,12 +461,29 @@ fn a_song_is_cast_with_its_tags(cx: &mut gpui::TestAppContext) {
             ..Tags::titled("Tone")
         }
     );
+    assert_eq!(load.cover, None, "it has none");
+}
+
+/// A song is cast with the cover beside it, made what a device shows.
+#[gpui::test]
+fn a_song_is_cast_with_its_cover(cx: &mut gpui::TestAppContext) {
+    let tiff = std::fs::read(media::testing::root().join("resources/macos/dmg-background.tiff"));
+    let covered = media::testing::made::in_own_folder(
+        &fixture("tone.m4a"),
+        "cast-with-its-cover",
+        &[("cover.tiff", tiff.unwrap())],
+    );
+    let cover = loaded_on_a_tv(cx, covered)
+        .cover
+        .expect("the one beside it");
+    assert!(!cover.png);
+    assert_eq!(cover.size, Some((600, 375)), "640 x 400, made smaller");
 }
 
 /// A video with no tags is cast by its file's name alone, and isn't sound.
 #[gpui::test]
 fn a_video_with_no_tags_is_cast_by_its_name(cx: &mut gpui::TestAppContext) {
-    let load = loaded_on_a_tv(cx, "clip.mp4");
+    let load = loaded_on_a_tv(cx, fixture("clip.mp4"));
     assert!(!load.sound);
     assert_eq!(load.tags, Tags::titled("clip.mp4"));
 }

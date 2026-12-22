@@ -151,6 +151,11 @@ pub struct Load {
     pub album: Option<String>,
     #[serde(default)]
     pub album_artist: Option<String>,
+    /// Where the media's cover art is, a JPEG or a PNG the receiver fetches
+    /// at an `http` or `https` URL, shown where the media served holds
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     /// Where to start, in seconds.
     #[serde(default)]
     pub start: f64,
@@ -207,6 +212,7 @@ impl Load {
             artist: None,
             album: None,
             album_artist: None,
+            cover: None,
             start: 0.0,
             autoplay: true,
             volume: 1.0,
@@ -306,6 +312,7 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
     volume_checked(load.volume)?;
     played_speed_checked(load.speed)?;
     subtitles_checked(load.subtitles.as_ref())?;
+    load.cover.as_deref().map_or(Ok(()), web_url)?;
     played_checked(load.video, load.audio)?;
     load.title = shown(&load.title, MOST_TITLE);
     for tag in [&mut load.artist, &mut load.album, &mut load.album_artist] {
@@ -387,8 +394,8 @@ fn stream_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `url` is one a receiver fetches subtitles from: `http` or
-/// `https`.
+/// Whether `url` is one a receiver fetches subtitles or a cover from:
+/// `http` or `https`.
 fn web_url(url: &str) -> Result<(), String> {
     if !of_a_host(url, &["http", "https"]) {
         return Err(format!("only http and https URLs are fetched, not {url:?}"));

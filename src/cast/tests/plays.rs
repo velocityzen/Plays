@@ -9,6 +9,7 @@ use super::*;
 use crate::cast::link::{Link, Phase, Request, STATUS_POLL};
 use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
+use crate::cast::tests::get;
 use crate::files::Folder;
 use crate::tags::Tags;
 use crate::testing::{fixture, wait_until};
@@ -334,6 +335,7 @@ fn request(source: Source) -> Request {
             album_artist: Some("Many".into()),
             ..Tags::titled("Clip")
         },
+        cover: Some(Arc::from(&b"\x89PNG\r\n\x1a\n and so on"[..])),
         video: Pick::Best,
         audio: Pick::Stream(1),
         subtitles: None,
@@ -400,6 +402,9 @@ fn a_file_goes_to_another_plays_as_it_is_with_how_to_play_it(cx: &mut TestAppCon
         [&loaded.artist, &loaded.album, &loaded.album_artist].map(Option::as_deref),
         [Some("Someone"), Some("Clips"), Some("Many")]
     );
+    let cover = loaded.cover.expect("the cover it shows");
+    assert!(cover.ends_with("/beside1.png"), "{cover}");
+    assert!(get(&cover).1.ends_with(b"and so on"));
     assert_eq!(
         (loaded.video, loaded.audio),
         (peers::Pick::Default, peers::Pick::Stream(1))

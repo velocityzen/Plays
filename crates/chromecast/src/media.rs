@@ -14,6 +14,8 @@ pub struct Media {
     pub title: Option<String>,
     /// What else a song says of itself, shown as a song.
     pub song: Option<Song>,
+    /// Shown with its title, such as a song's cover art.
+    pub cover: Option<Image>,
     /// Seconds, when known.
     pub duration: Option<f64>,
     pub text_tracks: Vec<TextTrack>,
@@ -28,6 +30,25 @@ pub struct Song {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub album_artist: Option<String>,
+}
+
+/// A JPEG or a PNG, as a file the device fetches.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Image {
+    pub url: String,
+    /// Its width and height in pixels, when known.
+    pub size: Option<(u32, u32)>,
+}
+
+impl Image {
+    fn json(&self) -> Value {
+        let mut image = json!({"url": self.url});
+        if let Some((width, height)) = self.size {
+            image["width"] = width.into();
+            image["height"] = height.into();
+        }
+        image
+    }
 }
 
 /// The segments an HLS playlist points at.
@@ -192,6 +213,9 @@ impl Media {
             if let Some(text) = text {
                 metadata[name] = text.as_str().into();
             }
+        }
+        if let Some(cover) = &self.cover {
+            metadata["images"] = json!([cover.json()]);
         }
         media.insert("metadata".into(), metadata);
         if let Some(duration) = self.duration {

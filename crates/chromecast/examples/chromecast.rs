@@ -75,6 +75,7 @@ fn play(name: &str, url: &str, content_type: &str) -> Result<()> {
         stream_type: StreamType::Buffered,
         title: Some("Plays".into()),
         song: None,
+        cover: None,
         duration: None,
         text_tracks: Vec::new(),
         hls_segments: None,

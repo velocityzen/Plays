@@ -151,6 +151,7 @@ pub(super) fn load_of(name: &str) -> Load {
         artist: None,
         album: None,
         album_artist: None,
+        cover: None,
         start: 0.0,
         autoplay: false,
         volume: 1.0,

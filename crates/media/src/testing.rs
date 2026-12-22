@@ -157,6 +157,14 @@ pub fn held_open(path: PathBuf) -> Arc<Gate> {
     gate
 }
 
+/// Have the cover file at `path` wait to open till the gate given is
+/// opened, as `held_open` has a subtitle file wait.
+pub fn held_cover(path: PathBuf) -> Arc<Gate> {
+    let gate = Arc::new(Gate::default());
+    (crate::decoder::HELD_COVERS.lock().unwrap()).push((path, gate.clone()));
+    gate
+}
+
 /// How `stream_media` makes its video.
 const STREAM: &[&str] = &[
     "-f",

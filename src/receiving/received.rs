@@ -310,6 +310,9 @@ impl ReceivedCast {
         block.update(cx, |block, cx| {
             block.set_label(label, cx);
             block.set_sent_tags(tags, cx);
+            if let Some(cover) = load.cover {
+                block.show_sent_cover(cover);
+            }
             block.set_looping(false);
             block.set_volume(load.volume);
             block.set_muted(load.muted);

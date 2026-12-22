@@ -38,6 +38,8 @@ pub struct Screen {
     pub gone: bool,
     /// What it plays, as the stream server is to serve it.
     pub profile: Profile,
+    /// Whether it shows cover art.
+    pub shows_cover: bool,
     /// How many times it was asked what it's doing.
     pub asked: u32,
 }
@@ -72,6 +74,7 @@ impl FakeTarget {
             },
             gone: false,
             profile: Profile::default(),
+            shows_cover: true,
             asked: 0,
         };
         devices.push((device.clone(), Arc::new(Mutex::new(screen))));
@@ -150,6 +153,10 @@ impl FakeSession {
 impl Session for FakeSession {
     fn profile(&self) -> Profile {
         self.screen.lock().profile.clone()
+    }
+
+    fn shows_cover(&self) -> bool {
+        self.screen.lock().shows_cover
     }
 
     fn load(&mut self, load: &Load) -> Result<(), Error> {

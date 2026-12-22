@@ -24,7 +24,7 @@ pub use browser::{Browser, Found};
 pub use device::{Device, Icon, Service};
 pub use error::{Error, Result};
 pub use media::{
-    Capability, Kind, Media, Position, Status, Subtitles, TransportState, Volume, sought,
+    Capability, Kind, Media, Picture, Position, Status, Subtitles, TransportState, Volume, sought,
 };
 /// What a session or a browser is timed by: the system's, or one a test
 /// steps.

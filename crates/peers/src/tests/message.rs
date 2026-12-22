@@ -214,6 +214,36 @@ fn the_picture_or_the_sound_turned_off_is_refused_saying_so() {
 }
 
 #[test]
+fn a_cover_is_fetched_over_http_alone() {
+    let load = |cover: &str| Load {
+        cover: Some(cover.into()),
+        ..Load::new("http://h/a.flac")
+    };
+    let taken = load("https://h/beside1.png");
+    let said = serde_json::to_value(Command::Load(Box::new(taken.clone()))).unwrap();
+    assert_eq!(said["cover"], json!("https://h/beside1.png"));
+    let heard = command(said);
+    assert_eq!(heard, Command::Load(Box::new(taken)));
+    assert_eq!(heard.clone().checked(), Ok(heard));
+    let without = serde_json::to_value(Command::Load(Box::new(Load::new("http://h/a")))).unwrap();
+    assert_eq!(without.get("cover"), None);
+
+    for url in [
+        "/etc/passwd",
+        "file:///home/me/cover.jpg",
+        "rtsp://h/cover.jpg",
+        "http://",
+        "http://h/a cover.jpg",
+        "",
+    ] {
+        let Err(why) = Command::Load(Box::new(load(url))).checked() else {
+            panic!("{url} taken for a cover");
+        };
+        assert!(why.contains("only http and https URLs"), "{why}");
+    }
+}
+
+#[test]
 fn a_load_says_which_block_casts_it_in_a_word_of_its_own() {
     let load = Load {
         cast: "7f0c".into(),

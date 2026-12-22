@@ -4,7 +4,8 @@
 //! shows for a file with no picture of its own: neither cover art in its
 //! tags, FFmpeg's or one it passes over in an MP4's (`cover_tag`), nor
 //! video. Those are looked for, and decoded, on a thread of their own, as
-//! a picture can be large and the folder on a share far away.
+//! a picture can be large and the folder on a share far away. So is a
+//! picture sent to show where it finds none of those (`show_sent`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use ffmpeg::{Packet, media};
 use ffmpeg_next as ffmpeg;
 
 use super::cover_tag;
+use super::hooks::Hooks as _;
 use super::shared::Found;
 use super::video::VideoDecoder;
 use super::{Shared, Source, StreamInfo, open_input};
@@ -57,7 +59,8 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
                 });
             let cover = tagged.or_else(|| {
                 let path = find(&beside)?;
-                open(&path, max_short_side)
+                looking.hooks().opening_cover(&path);
+                open(&Source::File(path.clone()), max_short_side, || false)
                     .inspect_err(|err| {
                         log::warn!("{}: not showing it as the cover: {err:#}", path.display())
                     })
@@ -68,6 +71,32 @@ pub(super) fn show(source: &Source, shared: &Arc<Shared>, max_short_side: Option
     if let Err(err) = spawned {
         log::warn!("{}: not looking for a cover: {err}", file.display());
         shared.found_cover(None);
+    }
+}
+
+/// Show the picture at `url` as `shared`'s cover, scaled down to
+/// `max_short_side`, where its file turns out to have none of its own nor
+/// one beside it. Given up on once nothing plays it any more.
+pub(crate) fn show_sent(url: String, shared: &Arc<Shared>, max_short_side: Option<u32>) {
+    shared.expect_sent_cover();
+    let playing = Arc::downgrade(shared);
+    let spawned = thread::Builder::new()
+        .name("cover sent".into())
+        .spawn(move || {
+            let gone = {
+                let playing = playing.clone();
+                move || playing.strong_count() == 0
+            };
+            let cover = open(&Source::Url(url.clone()), max_short_side, gone)
+                .inspect_err(|err| log::warn!("{url}: not showing it as the cover: {err:#}"))
+                .ok();
+            if let Some(shared) = playing.upgrade() {
+                shared.sent_cover_came(cover);
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("not fetching the cover sent: {err}");
+        shared.sent_cover_came(None);
     }
 }
 
@@ -94,10 +123,14 @@ pub(super) fn find(file: &Path) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
-/// The picture in the file at `path`, decoded as cover art in a file's
-/// tags is, and as the file holds it.
-fn open(path: &Path, max_short_side: Option<u32>) -> Result<Found> {
-    let mut input = open_input(&Source::File(path.to_owned()), None, || false)?;
+/// The picture in the file `source` is, decoded as cover art in a file's
+/// tags is, and as the file holds it; given up on once `stop` says so.
+fn open(
+    source: &Source,
+    max_short_side: Option<u32>,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
+) -> Result<Found> {
+    let mut input = open_input(source, None, stop)?;
     let info = input
         .streams()
         .best(media::Type::Video)
@@ -111,11 +144,11 @@ fn open(path: &Path, max_short_side: Option<u32>) -> Result<Found> {
             let image = decoder
                 .decode_still(&packet)
                 .ok_or_else(|| anyhow!("its picture can't be decoded"))?;
-            let coded = fs::read(path).context("reading it")?;
-            return Ok(Found {
-                image,
-                coded: coded.into(),
-            });
+            let coded = match source {
+                Source::File(path) => fs::read(path).context("reading it")?.into(),
+                Source::Url(_) => packet.data().unwrap_or_default().into(),
+            };
+            return Ok(Found { image, coded });
         }
     }
 }

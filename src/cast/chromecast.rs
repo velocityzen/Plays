@@ -13,8 +13,8 @@
 use std::sync::Arc;
 
 use ::chromecast::{
-    Browser, Color, Edge, Ended, Event, FontFamily, HlsSegments, IdleReason, Media, MediaStatus,
-    PlayerState, Song, StreamType, TextTrack, TextTrackStyle,
+    Browser, Color, Edge, Ended, Event, FontFamily, HlsSegments, IdleReason, Image, Media,
+    MediaStatus, PlayerState, Song, StreamType, TextTrack, TextTrackStyle,
 };
 use stream_server::{
     AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, SubtitleSource, UHD, VideoCodec,
@@ -250,6 +250,35 @@ fn style(style: &SubtitleStyle) -> TextTrackStyle {
     }
 }
 
+/// What the receiver is given to load, as `load` says.
+fn media_of(load: &Load) -> Media {
+    Media {
+        url: load.url.clone(),
+        content_type: load.mime.clone(),
+        stream_type: if load.live {
+            StreamType::Live
+        } else {
+            StreamType::Buffered
+        },
+        title: load.tags.title.clone(),
+        song: song(load.sound, &load.tags),
+        cover: load.cover.clone().map(|cover| Image {
+            url: cover.url,
+            size: cover.size,
+        }),
+        duration: load.duration,
+        text_tracks: load
+            .subtitles
+            .iter()
+            .map(|subtitles| track(subtitles, 0))
+            .collect(),
+        hls_segments: load.segments.map(|segments| match segments {
+            Segments::Ts => HlsSegments::Ts,
+            Segments::Fmp4 => HlsSegments::Fmp4,
+        }),
+    }
+}
+
 /// What a song says of itself besides its title, as `tags` do; none of a
 /// video, or of sound that says nothing of an artist or an album, as a
 /// film's or a radio's.
@@ -421,6 +450,10 @@ impl Session for ChromecastSession {
         self.profile.clone()
     }
 
+    fn shows_cover(&self) -> bool {
+        true
+    }
+
     fn load(&mut self, load: &Load) -> Result<(), Error> {
         self.volume = load.volume;
         self.muted = load.muted;
@@ -432,28 +465,7 @@ impl Session for ChromecastSession {
             .subtitles
             .as_ref()
             .map(|subtitles| style(&subtitles.style));
-        let media = Media {
-            url: load.url.clone(),
-            content_type: load.mime.clone(),
-            stream_type: if load.live {
-                StreamType::Live
-            } else {
-                StreamType::Buffered
-            },
-            title: load.tags.title.clone(),
-            song: song(load.sound, &load.tags),
-            duration: load.duration,
-            text_tracks: load
-                .subtitles
-                .iter()
-                .map(|subtitles| track(subtitles, 0))
-                .collect(),
-            hls_segments: load.segments.map(|segments| match segments {
-                Segments::Ts => HlsSegments::Ts,
-                Segments::Fmp4 => HlsSegments::Fmp4,
-            }),
-        };
-        self.give(media, load.autoplay, load.start)
+        self.give(media_of(load), load.autoplay, load.start)
     }
 
     fn play(&mut self) -> Result<(), Error> {

@@ -9,6 +9,7 @@ use super::*;
 
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::Shows;
+use crate::cast::tests::get;
 use crate::testing::fixture;
 use media::hdr::{ToneCurve, ToneMapping};
 
@@ -108,6 +109,75 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
     let calls = fake.screen(&device).lock().calls.clone();
     assert!(matches!(calls[0], Call::Load(_)), "{calls:?}");
     assert_eq!(calls[1..], [Call::Seek(1.0), Call::Play, Call::Stop]);
+}
+
+/// A picture `width` by `height`, coded as `format`.
+fn picture(format: image::ImageFormat, width: u32, height: u32) -> Arc<[u8]> {
+    let mut coded = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(width, height)
+        .write_to(&mut coded, format)
+        .unwrap();
+    coded.into_inner().into()
+}
+
+/// The cover goes with the media to a device that shows it, served beside
+/// it, and again as the media's served again; none goes to another, nor
+/// what isn't a picture.
+#[test]
+fn a_device_that_shows_covers_is_given_the_medias() {
+    let fake = FakeTarget::default();
+    let loads = |device: &Device| -> Vec<Load> {
+        let screen = fake.screen(device);
+        let calls = screen.lock().calls.clone();
+        calls
+            .into_iter()
+            .filter_map(|call| match call {
+                Call::Load(load) => Some(*load),
+                _ => None,
+            })
+            .collect()
+    };
+    let with = |cover: &Arc<[u8]>| Request {
+        cover: Some(Arc::clone(cover)),
+        ..request()
+    };
+    for (format, png) in [
+        (image::ImageFormat::Jpeg, false),
+        (image::ImageFormat::Png, true),
+    ] {
+        let coded = picture(format, 6, 4);
+        let device = fake.add("TV", Shows::Video);
+        let (mut worker, _) = worker_for(&fake, &device, with(&coded));
+        let given = |load: &Load| {
+            let cover = load.cover.clone().expect("a cover");
+            assert_eq!((cover.png, cover.size), (png, Some((6, 4))));
+            assert_eq!(get(&cover.url), (200, coded.to_vec()));
+            cover.url
+        };
+        let first = given(&loads(&device)[0]);
+        worker
+            .apply(Command::Reload {
+                video: Pick::Off,
+                audio: Pick::Best,
+                start: 1.0,
+                autoplay: true,
+            })
+            .unwrap();
+        assert_ne!(given(&loads(&device)[1]), first, "beside the new cast");
+        worker.stop();
+    }
+
+    let coded = picture(image::ImageFormat::Png, 6, 4);
+    let speaker = fake.add("Speaker", Shows::Sound);
+    fake.screen(&speaker).lock().shows_cover = false;
+    let (worker, _) = worker_for(&fake, &speaker, with(&coded));
+    assert_eq!(loads(&speaker)[0].cover, None, "it shows none");
+    worker.stop();
+    let device = fake.add("Another TV", Shows::Video);
+    let words = Arc::from(&b"not a picture"[..]);
+    let (worker, _) = worker_for(&fake, &device, with(&words));
+    assert_eq!(loads(&device)[0].cover, None, "not a picture");
+    worker.stop();
 }
 
 /// Served again, as when its picture is turned off, the media is still
@@ -220,6 +290,7 @@ pub(super) fn request() -> Request {
     Request {
         source: Source::File(fixture("clip.mp4")),
         tags: Tags::titled("clip.mp4"),
+        cover: None,
         video: Pick::Best,
         audio: Pick::Best,
         subtitles: None,

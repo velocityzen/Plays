@@ -3,6 +3,7 @@
 //! these traits.
 
 use std::fmt;
+use std::io::Cursor;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
@@ -218,6 +219,8 @@ pub struct Load {
     pub protocol_info: String,
     /// What the device shows of it.
     pub tags: Tags,
+    /// Its cover art, where the device shows it (`Session::shows_cover`).
+    pub cover: Option<Cover>,
     /// Sound with no picture: a song, or what a picture here is heard as.
     pub sound: bool,
     /// In seconds, when it has an end.
@@ -252,6 +255,32 @@ pub struct Load {
     /// Which block casts it (`Request::cast_id`): the same for each file
     /// the block plays.
     pub cast_id: String,
+}
+
+/// Cover art served beside the media.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Cover {
+    pub url: String,
+    /// A PNG, else a JPEG.
+    pub png: bool,
+    /// Its width and height in pixels, where they can be read.
+    pub size: Option<(u32, u32)>,
+}
+
+impl Cover {
+    /// `picture`, a JPEG or a PNG, served at `url`.
+    pub fn served(picture: &[u8], url: String) -> Self {
+        let format = image::guess_format(picture).ok();
+        Self {
+            url,
+            png: format == Some(image::ImageFormat::Png),
+            size: format.and_then(|format| {
+                image::ImageReader::with_format(Cursor::new(picture), format)
+                    .into_dimensions()
+                    .ok()
+            }),
+        }
+    }
 }
 
 /// How a device that plays the media itself is to play it.
@@ -330,6 +359,12 @@ pub enum State {
 pub trait Session: Send {
     /// What the device plays, for the stream server to serve it that way.
     fn profile(&self) -> Profile;
+
+    /// Whether it shows the cover art of what it's given to play
+    /// (`Load::cover`), which is served only then.
+    fn shows_cover(&self) -> bool {
+        false
+    }
 
     fn load(&mut self, load: &Load) -> Result<(), Error>;
 

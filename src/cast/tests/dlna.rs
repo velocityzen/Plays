@@ -4,6 +4,7 @@ use futures::executor::LocalPool;
 use futures::task::LocalSpawnExt as _;
 
 use super::*;
+use crate::cast::target::Cover;
 use crate::testing;
 
 #[test]
@@ -17,6 +18,7 @@ fn media_starts_at_its_url_from_where_it_is_to_start() {
         artist: None,
         album: None,
         album_artist: None,
+        cover: None,
         duration: Some(10.0),
         size: None,
         subtitles: None,
@@ -673,6 +675,7 @@ fn clip(start: f64, autoplay: bool) -> Load {
         mime: "video/mp4".into(),
         protocol_info: "http-get:*:video/mp4:*".into(),
         tags: Tags::titled("Clip"),
+        cover: None,
         sound: false,
         duration: Some(60.0),
         live: false,
@@ -687,6 +690,33 @@ fn clip(start: f64, autoplay: bool) -> Load {
         starts_at_url: false,
         played: None,
         cast_id: String::new(),
+    }
+}
+
+/// The cover goes along where there is one, a video's as a song's.
+#[test]
+fn a_cover_is_loaded_with_what_it_is_the_cover_of() {
+    let renderer = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&renderer);
+    assert!(session.shows_cover());
+    for (sound, mime) in [(true, "audio/flac"), (false, "video/mp4")] {
+        let mut load = Load {
+            mime: mime.into(),
+            sound,
+            ..clip(0.0, false)
+        };
+        session.load(&load).unwrap();
+        assert!(!renderer.state().metadata.contains("albumArtURI"));
+        load.cover = Some(Cover {
+            url: "http://192.0.2.1:1/t/beside1.png".into(),
+            png: true,
+            size: Some((600, 600)),
+        });
+        session.load(&load).unwrap();
+        let metadata = renderer.state().metadata.clone();
+        let said = "<upnp:albumArtURI dlna:profileID=\"PNG_LRG\">\
+                    http://192.0.2.1:1/t/beside1.png</upnp:albumArtURI>";
+        assert!(metadata.contains(said), "{metadata}");
     }
 }
 

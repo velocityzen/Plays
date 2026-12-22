@@ -527,10 +527,17 @@ impl Player {
         self.shared.cover()
     }
 
-    /// Its cover art, for a speaker to show: as its file holds it, if
-    /// that's a small JPEG or PNG; else as a JPEG of 600 pixels a side.
+    /// Its cover art, for a speaker, or a device it's cast to, to show: as
+    /// its file holds it, if that's a small JPEG or PNG; else as a JPEG of
+    /// 600 pixels a side.
     pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
         self.shared.speaker_cover()
+    }
+
+    /// Show the picture at `url`, which came with what it plays, as its
+    /// cover, where that has no cover art of its own.
+    pub fn show_sent_cover(&self, url: String) {
+        decoder::cover_file::show_sent(url, &self.shared, self.decoding.max_short_side);
     }
 
     /// Whether it has looked for its cover art, found or not: till then,

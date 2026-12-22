@@ -25,8 +25,8 @@ use crate::settings::{Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, click, find, hover, painted, press, shows};
 use crate::time::Seconds;
-use media::testing::held_open;
 use media::testing::made::in_own_folder;
+use media::testing::{Gate, held_cover, held_open};
 use media::tracks::TrackKind;
 
 #[cfg(target_os = "macos")]
@@ -884,6 +884,75 @@ fn the_next_file_goes_to_the_device_once_the_subtitles_beside_it_are_found(
     });
     let next = loads(&fake, &tv).remove(1);
     assert!(next.subtitles.is_some(), "clip.srt didn't go along");
+}
+
+/// The app casting a song to a TV, about to go on with the next in its
+/// folder, whose cover is on a share slow to answer: held at the gate, all
+/// else of it known. What the TV was told to load, and the block.
+fn next_with_its_cover_held(
+    cx: &mut TestAppContext,
+    test: &str,
+) -> (
+    VisualTestContext,
+    impl Fn() -> Vec<Load> + use<>,
+    Entity<Block>,
+    Arc<Gate>,
+) {
+    let tiff = std::fs::read(media::testing::root().join("resources/macos/dmg-background.tiff"));
+    let next = in_own_folder(
+        &testing::fixture("tone.m4a"),
+        test,
+        &[("cover.tiff", tiff.unwrap())],
+    );
+    let first = next.with_file_name("a.m4a");
+    std::fs::copy(&next, &first).unwrap();
+    let (window, mut cx, fake, tv) = start(cx, first.to_str().unwrap(), false);
+    let view = block(window, &cx);
+    let known = |cx: &mut VisualTestContext, all: bool| {
+        testing::wait_until(cx, |cx| {
+            view.read_with(cx, |view, _| {
+                let player = view.player();
+                let known = player.is_known() && player.subtitles_settled();
+                known && player.cover_known() == all
+            })
+        });
+    };
+    known(&mut cx, true);
+    assert!(cast(window, &mut cx, &fake, &tv).cover.is_some());
+    let held = held_cover(next.with_file_name("cover.tiff"));
+    open_neighbor(&view, &mut cx, 1);
+    cx.run_until_parked();
+    held.wait_reached(1);
+    known(&mut cx, false);
+    testing::step_clock(&mut cx, Duration::from_millis(500));
+    assert_eq!(loads(&fake, &tv).len(), 1, "it waits for the cover");
+    (cx, move || loads(&fake, &tv), view, held)
+}
+
+#[gpui::test]
+fn the_next_file_goes_to_the_device_once_its_cover_is_found(cx: &mut TestAppContext) {
+    let (mut cx, loads, view, held) = next_with_its_cover_held(cx, "cast-slow-cover");
+    held.open();
+    // The share answers, no time passing.
+    testing::wait_until(&mut cx, |cx| {
+        view.read_with(cx, |view, _| view.player().cover_known())
+    });
+    wait(&mut cx, "the next file to load there", |_| {
+        loads().len() == 2
+    });
+    let cover = loads().remove(1).cover.expect("its cover");
+    assert_eq!(get(&cover.url).0, 200);
+}
+
+#[gpui::test]
+fn the_next_file_goes_without_a_cover_that_takes_too_long(cx: &mut TestAppContext) {
+    let (mut cx, loads, _, held) = next_with_its_cover_held(cx, "cast-no-cover");
+    testing::step_clock(&mut cx, Duration::from_secs(2));
+    wait(&mut cx, "the next file to load there", |_| {
+        loads().len() == 2
+    });
+    assert_eq!(loads().remove(1).cover, None);
+    held.open();
 }
 
 #[gpui::test]

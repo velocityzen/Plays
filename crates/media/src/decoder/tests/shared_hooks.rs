@@ -2,7 +2,7 @@
 //! it, and what it counts. And the helpers tests set its shared state up
 //! with.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -22,6 +22,10 @@ use crate::testing::{Gate, Work};
 /// Files whose decode thread a test holds at a gate once their media is
 /// known, before it reads a packet.
 pub static HELD_KNOWN: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Cover files a test holds shut at a gate (`testing::held_cover`).
+pub static HELD_COVERS: std::sync::Mutex<Vec<(PathBuf, Arc<Gate>)>> =
     std::sync::Mutex::new(Vec::new());
 
 /// What a test slows, holds or fails in a player's decoding, and what
@@ -153,6 +157,10 @@ impl Hooks for Hooked {
         if let Source::File(path) = source {
             crate::external::hooks::held(&HELD_KNOWN, path);
         }
+    }
+
+    fn opening_cover(&self, path: &Path) {
+        crate::external::hooks::held(&HELD_COVERS, path);
     }
 
     fn ringing(&self) {

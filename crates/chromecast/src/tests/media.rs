@@ -8,6 +8,7 @@ fn media_with_subtitles_as_load_takes_it() {
         stream_type: StreamType::Buffered,
         title: Some("A Film".into()),
         song: None,
+        cover: None,
         duration: Some(5400.0),
         text_tracks: vec![TextTrack {
             id: 1,
@@ -48,6 +49,39 @@ fn media_with_subtitles_as_load_takes_it() {
 }
 
 #[test]
+fn a_cover_is_shown_with_the_title_of_a_song_or_of_anything_else() {
+    let shown = |song: Option<Song>, size| {
+        let media = Media {
+            url: "http://192.0.2.1:8080/a/song.flac".into(),
+            content_type: "audio/flac".into(),
+            stream_type: StreamType::Buffered,
+            title: Some("America".into()),
+            song,
+            cover: Some(Image {
+                url: "http://192.0.2.1:8080/a/beside1.jpg".into(),
+                size,
+            }),
+            duration: None,
+            text_tracks: Vec::new(),
+            hls_segments: None,
+        };
+        media.json(None)["metadata"].clone()
+    };
+    let url = "http://192.0.2.1:8080/a/beside1.jpg";
+    assert_eq!(
+        shown(None, Some((600, 400))),
+        json!({
+            "metadataType": 0,
+            "title": "America",
+            "images": [{"url": url, "width": 600, "height": 400}],
+        })
+    );
+    let song = shown(Some(Song::default()), None);
+    assert_eq!(song["metadataType"], 3);
+    assert_eq!(song["images"], json!([{"url": url}]), "of a size not known");
+}
+
+#[test]
 fn a_song_is_shown_with_what_it_says_of_itself() {
     let shown = |title: Option<&str>, song: Song| {
         let media = Media {
@@ -56,6 +90,7 @@ fn a_song_is_shown_with_what_it_says_of_itself() {
             stream_type: StreamType::Buffered,
             title: title.map(str::to_owned),
             song: Some(song),
+            cover: None,
             duration: None,
             text_tracks: Vec::new(),
             hls_segments: None,

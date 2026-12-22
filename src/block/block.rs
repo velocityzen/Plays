@@ -524,6 +524,12 @@ impl Block {
         cx.notify();
     }
 
+    /// Show the picture at `url`, which another copy of Plays sent with this
+    /// file, as its cover, where the file has none.
+    pub fn show_sent_cover(&self, url: String) {
+        self.playback.local().show_sent_cover(url);
+    }
+
     /// The cover art it shows for sound: its file's, else, while that's
     /// looked for, the one it held from the file before (`held_cover`).
     pub fn cover(&self) -> Option<Arc<RenderImage>> {

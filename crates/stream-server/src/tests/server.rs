@@ -1575,6 +1575,46 @@ fn a_file_beside_is_served_to_its_casts_device_alone() {
     assert!(server.add_beside(&other, &missing).is_err(), "no file");
 }
 
+/// A picture beside media the device fetches itself is served as a file
+/// beside it is: to its device, under its token, till the cast is gone.
+#[test]
+fn a_picture_beside_is_served_to_its_casts_device() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let stream = Source::Stream {
+        url: crate::tests::streamed("clip.mp4"),
+        live: false,
+    };
+    let cast = server
+        .add(CastRequest::new(stream, Profile::player()), here)
+        .unwrap();
+    assert_eq!(port_of(&server), None, "nothing to serve yet");
+
+    let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 5000]].concat();
+    let png = [&b"\x89PNG\r\n\x1a\n"[..], &[9; 300]].concat();
+    let url = server.add_picture(&cast, &jpeg).unwrap();
+    assert!(port_of(&server).is_some(), "listening for it");
+    assert_eq!(url, format!("{}beside1.jpg", cast.state.base()));
+    assert_eq!(server.add_picture(&cast, &jpeg).unwrap(), url, "once");
+    let other = server.add_picture(&cast, &png).unwrap();
+    assert_eq!(other, format!("{}beside2.png", cast.state.base()));
+    for (url, picture, mime) in [(&url, &jpeg, "image/jpeg"), (&other, &png, "image/png")] {
+        let reply = crate::tests::get(url);
+        assert_eq!(reply.status, 200);
+        assert_eq!(&reply.body, picture);
+        assert_eq!(reply.header("Content-Type"), Some(mime));
+        let mode = reply.header("transferMode.dlna.org");
+        assert_eq!(mode, Some("Interactive"));
+    }
+
+    for neither in [&b"GIF89a"[..], b"<svg/>", b""] {
+        assert!(server.add_picture(&cast, neither).is_err(), "{neither:?}");
+    }
+    server.remove(&cast);
+    assert_eq!(port_of(&server), None, "gone with its cast");
+    assert!(server.add_picture(&cast, &png).is_err(), "not served");
+}
+
 /// Nothing but the files given is reached beside a cast: no other name,
 /// nor a path out of its token.
 #[test]

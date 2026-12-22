@@ -38,6 +38,10 @@ pub(crate) const CAST_POLL: Duration = Duration::from_millis(250);
 /// How often a cast going on with the next file looks whether it's known
 /// yet what that file holds.
 const NEXT_CAST_POLL: Duration = Duration::from_millis(50);
+/// How many times it looks, the rest known, for the file's cover art to be
+/// known too, for the device to show: 2 seconds, as the folder that's in
+/// may never answer.
+const COVER_POLLS: u32 = 40;
 
 /// A block's cast.
 pub(in crate::block) struct Cast {
@@ -65,8 +69,8 @@ pub(in crate::block) struct NextCast {
 
 impl Block {
     /// Go on casting to `device` once the file just opened is known, with
-    /// the subtitles it opens with picked, as they go along; or has failed
-    /// to open; from where it is then.
+    /// the subtitles it opens with picked and its cover art found, as they
+    /// go along; or has failed to open; from where it is then.
     pub(in crate::block) fn cast_once_known(
         &mut self,
         device: Device,
@@ -74,11 +78,16 @@ impl Block {
         cx: &mut Context<Self>,
     ) {
         let wait = cx.spawn(async move |this, cx| {
+            let mut covers_looked_for = 0;
             loop {
                 let known = this.update(cx, |this, cx| {
                     let player = this.playback.local();
                     let known = player.is_known() && player.subtitles_settled();
-                    if !known && player.error().is_none() {
+                    if known && !player.cover_known() {
+                        covers_looked_for += 1;
+                    }
+                    let covered = player.cover_known() || covers_looked_for > COVER_POLLS;
+                    if !(known && covered) && player.error().is_none() {
                         return false;
                     }
                     if let Some(next) = this.playback.next_cast.take() {
@@ -204,6 +213,7 @@ impl Block {
                 title: tags.title.or_else(|| Some(self.title.to_string())),
                 ..tags
             },
+            cover: player.speaker_cover(),
             video: if picture_here {
                 Pick::Off
             } else {

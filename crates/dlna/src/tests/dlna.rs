@@ -48,6 +48,7 @@ fn film() -> Media {
         artist: None,
         album: None,
         album_artist: None,
+        cover: None,
         duration: Some(5400.0),
         size: None,
         subtitles: Some(Subtitles {

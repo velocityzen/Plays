@@ -14,6 +14,8 @@ use crate::receiving::tests::{
 };
 use crate::settings::{Save, Settings};
 use crate::testing::{self, wait_until};
+use media::testing::http;
+use media::testing::made::in_own_folder;
 
 /// Connected to the receiver as `paired`, called `name`.
 pub(super) fn connect(
@@ -260,6 +262,46 @@ fn a_cast_song_is_shown_by_its_tags_or_else_as_its_sender_says(cx: &mut TestAppC
     block.update(&mut cx, |block, cx| block.play_instead(next.clone(), cx));
     playing(&mut cx, &Source::File(next));
     assert_eq!(tags_of(&mut cx, &block), Tags::default());
+}
+
+/// What's cast here with a cover shows it, and the next file played in its
+/// block shows none of it.
+#[gpui::test]
+fn a_cast_song_shows_the_cover_its_sender_sends(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let picture = testing::fixture("tone.m4a");
+    let tiff = std::fs::read(media::testing::root().join("resources/macos/dmg-background.tiff"));
+    let picture = in_own_folder(&picture, "cast-cover-sent", &[("sent.tiff", tiff.unwrap())]);
+    let at = http::serve(picture.parent().unwrap().to_owned(), None);
+    let load = Load {
+        cover: Some(format!("http://{at}/sent.tiff")),
+        cast: "a block".into(),
+        ..load_of("tone.m4a")
+    };
+    let source = source_of(&load.url);
+    ask(&mut cx, &sender, move |sender| sender.load(&load)).expect("loaded");
+    let (_, block) = playing(&mut cx, &source);
+    let cover = |cx: &mut VisualTestContext| {
+        wait_until(cx, |cx| {
+            block.read_with(cx, |block, _| block.player().cover_known())
+        });
+        block.read_with(cx, |block, _| {
+            block.cover().map(|cover| cover.size(0).width.0)
+        })
+    };
+    assert_eq!(cover(&mut cx), Some(640));
+
+    let bare = load_of("tone.m4a");
+    let next = Load {
+        cast: "a block".into(),
+        ..bare
+    };
+    let source = source_of(&next.url);
+    ask(&mut cx, &sender, move |sender| sender.load(&next)).expect("loaded");
+    playing(&mut cx, &source);
+    assert_eq!(cover(&mut cx), None);
 }
 
 /// What `block` shows of what it plays.

@@ -92,7 +92,7 @@ renderer, it draws text subtitles into the video.
 | Volume turned on the renderer  | `LastChange` of RenderingControl. Without events, `GetVolume` every 5 s                   | ✅     |
 | Title                          | DIDL-Lite `dc:title`                                                                      | ✅     |
 | Artist, album                  | `upnp:artist`, `upnp:album`, `upnp:albumArtist`, class `object.item.audioItem.musicTrack` | ✅     |
-| Artwork                        | `upnp:albumArtURI`, a URL that the renderer fetches                                       | ⬜     |
+| Artwork                        | `upnp:albumArtURI`, a URL that the renderer fetches                                       | ✅     |
 | Progress                       | The renderer gives it: `GetPositionInfo`                                                  | ✅     |
 | Now playing, for other senders | `GetMediaInfo`: `CurrentURIMetaData`, the DIDL-Lite that the renderer got                 | ✅     |
 | Driven from the renderer       | Its own remote. AVTransport events, or `GetTransportInfo`, tell the sender                | ✅     |

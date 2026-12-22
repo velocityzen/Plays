@@ -103,7 +103,8 @@ hdr = { workspace = true }
 decoders = { workspace = true }
 gpui = { workspace = true }
 # JPEG for screenshots; PNG goes straight through `png`, which can tag HDR.
-image = { workspace = true, features = ["jpeg"] }
+# Both for how large cover art is.
+image = { workspace = true, features = ["jpeg", "png"] }
 # This user's id, and opening without following a link, for the socket's
 # folder and lock.
 libc = { workspace = true }

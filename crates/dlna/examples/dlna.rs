@@ -90,6 +90,7 @@ fn play(name: &str, url: &str, mime: &str, subtitles: Option<&str>) -> Result<()
         artist: None,
         album: None,
         album_artist: None,
+        cover: None,
         duration: None,
         size: None,
         subtitles: subtitles.map(|url| Subtitles {

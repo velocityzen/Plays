@@ -30,7 +30,7 @@ use std::time::Instant;
 
 use ::airplay::Screen;
 use ::dlna::{
-    Browser, Capability, Ended, Event, Fault, Found, Kind, Media, TransportState, Volume,
+    Browser, Capability, Ended, Event, Fault, Found, Kind, Media, Picture, TransportState, Volume,
 };
 use futures::StreamExt as _;
 use futures::channel::mpsc::Receiver;
@@ -744,6 +744,10 @@ impl Session for DlnaSession {
         profile(self.capabilities.as_deref(), self.screen.as_ref())
     }
 
+    fn shows_cover(&self) -> bool {
+        true
+    }
+
     fn load(&mut self, load: &Load) -> Result<(), Error> {
         let mime = named_as(&load.mime, self.capabilities.as_deref());
         let song = if load.sound {
@@ -766,6 +770,11 @@ impl Session for DlnaSession {
             artist: song.by().map(str::to_owned),
             album: song.album,
             album_artist: song.album_artist,
+            cover: load.cover.clone().map(|cover| Picture {
+                url: cover.url,
+                png: cover.png,
+                size: cover.size,
+            }),
             duration: load.duration,
             size: None,
             subtitles: load.subtitles.as_ref().map(srt),

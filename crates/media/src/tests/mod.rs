@@ -2628,6 +2628,58 @@ fn a_player_knows_its_cover_once_it_has_looked_found_or_not() {
     }
 }
 
+/// A cover sent with what's played, as another copy of Plays sends one,
+/// shows where the file has none, scaled down as its own would be; not
+/// where the file has one, nor where nothing is at its URL.
+#[test]
+fn a_cover_sent_shows_for_a_file_with_none_of_its_own() {
+    let folder = picture_in("cover-sent", "sent.png", "64x48");
+    let folder = folder.parent().unwrap().to_owned();
+    std::fs::write(folder.join("words.txt"), "not a picture").unwrap();
+    let (addr, hold) = crate::testing::http::serve_holding(folder);
+    let url = |name: &str| format!("http://{addr}/{name}");
+    let opened = |path: PathBuf, max_short_side| {
+        let options = PlayerOptions {
+            max_short_side,
+            ..options(false, false)
+        };
+        Player::open(Source::File(path), Some(Mixer::detached(48_000)), options)
+    };
+
+    let bare = || crate::testing::fixture("tone.m4a");
+    let mut player = opened(bare(), None);
+    player.show_sent_cover(url("sent.png"));
+    assert_eq!(cover_once_known(&mut player), Some((64, 48)));
+    let held = player.speaker_cover().expect("to send on");
+    assert!(held.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let mut player = opened(bare(), Some(24));
+    player.show_sent_cover(url("sent.png"));
+    assert_eq!(cover_once_known(&mut player), Some((32, 24)));
+
+    let own = sound_in("cover-sent-own", Some("96x72"));
+    let mut player = opened(own, None);
+    player.show_sent_cover(url("sent.png"));
+    assert_eq!(cover_once_known(&mut player), Some((96, 72)));
+
+    for name in ["missing.png", "words.txt"] {
+        let mut player = opened(bare(), None);
+        player.show_sent_cover(url(name));
+        assert_eq!(cover_once_known(&mut player), None, "{name}");
+    }
+
+    // One that never comes is waited for, and let go of with the player.
+    hold.next("/sent.png");
+    let mut player = opened(bare(), None);
+    player.show_sent_cover(url("sent.png"));
+    until(|| hold.held(Duration::ZERO));
+    until(|| {
+        player.tick();
+        player.is_known()
+    });
+    assert!(!player.cover_known());
+}
+
 #[test]
 fn video_shows_no_cover_beside_it() {
     let path = media(

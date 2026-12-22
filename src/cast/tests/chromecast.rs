@@ -1,4 +1,5 @@
 use super::*;
+use crate::cast::target::Cover;
 
 fn video(profile: &Profile) -> Vec<VideoCodec> {
     profile.video.clone()
@@ -122,6 +123,50 @@ fn subtitles_look_as_settings_say() {
         ..SubtitleStyle::default()
     });
     assert_eq!(none.edge, Edge::None);
+}
+
+/// The receiver shows the cover with the title, a video's as a song's, and
+/// is told of none where there is none.
+#[test]
+fn a_cover_is_loaded_with_what_it_is_the_cover_of() {
+    let load = |sound: bool, cover: Option<Cover>| Load {
+        url: "http://192.0.2.1:1/t/media".into(),
+        mime: if sound { "audio/flac" } else { "video/mp4" }.into(),
+        protocol_info: String::new(),
+        tags: Tags::titled("America"),
+        cover,
+        sound,
+        duration: Some(60.0),
+        live: false,
+        segments: None,
+        file: true,
+        start: 0.0,
+        autoplay: true,
+        volume: 1.0,
+        muted: false,
+        subtitles: None,
+        picture_here: false,
+        starts_at_url: false,
+        played: None,
+        cast_id: String::new(),
+    };
+    let cover = Cover {
+        url: "http://192.0.2.1:1/t/beside1.jpg".into(),
+        png: false,
+        size: Some((600, 375)),
+    };
+    for sound in [true, false] {
+        let media = media_of(&load(sound, Some(cover.clone())));
+        assert_eq!(media.title.as_deref(), Some("America"));
+        assert_eq!(
+            media.cover,
+            Some(Image {
+                url: cover.url.clone(),
+                size: Some((600, 375)),
+            })
+        );
+        assert_eq!(media_of(&load(sound, None)).cover, None);
+    }
 }
 
 /// A song says whose it is, by its album's artist where it has none of its

@@ -407,6 +407,22 @@ impl Server {
     /// its `.sub` with it, under the same name, as a player looks for one
     /// beside the other. Served already, it has the URL it had.
     pub fn add_beside(&self, cast: &Cast, path: &Path) -> Result<String, Error> {
+        if !path.is_file() {
+            return Err(Error::Source(format!("{} isn't a file", path.display())));
+        }
+        self.serve_beside(cast, Beside::File(path.to_owned()))
+    }
+
+    /// Serve `picture`, a JPEG or a PNG such as the media's cover art, as
+    /// `add_beside` serves a file.
+    pub fn add_picture(&self, cast: &Cast, picture: &[u8]) -> Result<String, Error> {
+        if picture_extension(picture).is_none() {
+            return Err(Error::Source("the picture isn't a JPEG or a PNG".into()));
+        }
+        self.serve_beside(cast, Beside::Picture(Arc::new(picture.to_vec())))
+    }
+
+    fn serve_beside(&self, cast: &Cast, asked: Beside) -> Result<String, Error> {
         let state = &cast.state;
         let ours = lock(&self.shared.casts)
             .get(&state.token)
@@ -414,18 +430,15 @@ impl Server {
         if !ours {
             return Err(Error::Source("the cast isn't served".into()));
         }
-        if !path.is_file() {
-            return Err(Error::Source(format!("{} isn't a file", path.display())));
-        }
         let mut places = lock(&self.places);
         let name = {
             let mut beside = lock(&state.beside);
-            match beside.iter().find(|(_, served)| served == path) {
+            match beside.iter().find(|(_, served)| *served == asked) {
                 Some((name, _)) => name.clone(),
                 None => {
                     let given: HashSet<&str> =
                         beside.iter().map(|(name, _)| name_stem(name)).collect();
-                    let named = beside_names(path, given.len());
+                    let named = beside_names(asked, given.len());
                     let name = named[0].0.clone();
                     beside.extend(named);
                     name
@@ -442,12 +455,38 @@ impl Server {
     }
 }
 
-/// The names `path` is served by, the `served`th file beside a cast's
-/// media, and what each serves: `beside1.srt`, its extension kept, as a
-/// player may go by it; a VobSub `.idx`'s `.sub` as `beside1.sub`, where
-/// it's there.
-fn beside_names(path: &Path, served: usize) -> Vec<(String, PathBuf)> {
+/// What is served as it is beside a cast's media.
+#[derive(Clone, PartialEq)]
+enum Beside {
+    File(PathBuf),
+    /// A JPEG or a PNG.
+    Picture(Arc<Vec<u8>>),
+}
+
+/// The extension of `picture`, a JPEG or a PNG; none if it's neither.
+fn picture_extension(picture: &[u8]) -> Option<&'static str> {
+    if picture.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("jpg")
+    } else if picture.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else {
+        None
+    }
+}
+
+/// The names `asked` is served by, with `served` files beside a cast's
+/// media already, and what each serves: `beside1.srt`, its extension kept,
+/// as a player may go by it; a VobSub `.idx`'s `.sub` as `beside1.sub`,
+/// where it's there.
+fn beside_names(asked: Beside, served: usize) -> Vec<(String, Beside)> {
     let stem = format!("beside{}", served + 1);
+    let path = match &asked {
+        Beside::File(path) => path.clone(),
+        Beside::Picture(picture) => {
+            let extension = picture_extension(picture).unwrap_or("jpg");
+            return vec![(format!("{stem}.{extension}"), asked)];
+        }
+    };
     let extension = path
         .extension()
         .map(|extension| extension.to_string_lossy().to_lowercase())
@@ -456,16 +495,16 @@ fn beside_names(path: &Path, served: usize) -> Vec<(String, PathBuf)> {
                 && extension.chars().all(|c| c.is_ascii_alphanumeric())
         });
     let Some(extension) = extension else {
-        return vec![(stem, path.to_owned())];
+        return vec![(stem, asked)];
     };
-    let mut names = vec![(format!("{stem}.{extension}"), path.to_owned())];
+    let mut names = vec![(format!("{stem}.{extension}"), asked)];
     if extension == "idx"
         && let Some(sub) = ["sub", "SUB", "Sub"]
             .into_iter()
             .map(|sub| path.with_extension(sub))
             .find(|sub| sub.is_file())
     {
-        names.push((format!("{stem}.sub"), sub));
+        names.push((format!("{stem}.sub"), Beside::File(sub)));
     }
     names
 }
@@ -481,6 +520,8 @@ fn beside_mime(name: &str) -> &'static str {
         Some("srt") => "application/x-subrip; charset=utf-8",
         Some("vtt") => "text/vtt; charset=utf-8",
         Some("ass" | "ssa") => "text/x-ssa; charset=utf-8",
+        Some("jpg") => "image/jpeg",
+        Some("png") => "image/png",
         _ => "application/octet-stream",
     }
 }
@@ -655,9 +696,9 @@ struct CastState {
     /// Each MPEG-TS stream made, oldest first, to stop.
     streams: Mutex<Vec<Arc<job::Stream>>>,
     subtitles: Mutex<Option<Arc<Subtitles>>>,
-    /// Files beside the media served as they are, by the names they're
-    /// served by (`Server::add_beside`).
-    beside: Mutex<Vec<(String, PathBuf)>>,
+    /// Files and pictures beside the media served as they are, by the
+    /// names they're served by (`Server::add_beside`, `add_picture`).
+    beside: Mutex<Vec<(String, Beside)>>,
     /// How many streams were asked for, each counted before it waits for
     /// `streams`, for the tests to see.
     #[cfg(test)]
@@ -829,10 +870,20 @@ impl CastState {
         let beside = lock(&self.beside)
             .iter()
             .find(|(served, _)| served == name)
-            .map(|(_, path)| path.clone());
-        if let Some(path) = beside {
-            return file_response(&path, beside_mime(name))
-                .unwrap_or_else(|| Response::status(404));
+            .map(|(_, beside)| beside.clone());
+        match beside {
+            Some(Beside::File(path)) => {
+                return file_response(&path, beside_mime(name))
+                    .unwrap_or_else(|| Response::status(404));
+            }
+            // A picture isn't streamed: DLNA has it fetched in the
+            // foreground, or as the TV asks.
+            Some(Beside::Picture(picture)) => {
+                let mode = request.header("transferMode.dlna.org");
+                return Response::bytes(beside_mime(name), picture)
+                    .with("transferMode.dlna.org", mode.unwrap_or("Interactive"));
+            }
+            None => {}
         }
         match &self.output {
             Output::File(path) if name == self.file_name => {

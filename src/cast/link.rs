@@ -25,8 +25,8 @@ use stream_server::{
 };
 
 use super::target::{
-    Device, Error, FOLLOW_POLL, Load, Played, PlayedSubtitles, Session, State, Status, Subtitles,
-    Target,
+    Cover, Device, Error, FOLLOW_POLL, Load, Played, PlayedSubtitles, Session, State, Status,
+    Subtitles, Target,
 };
 use crate::hooks::{Unhooked, changed};
 use crate::settings::SubtitleStyle;
@@ -57,6 +57,8 @@ pub struct Request {
     /// What a device shows of it: titled by its file's name where its tags
     /// give it no title.
     pub tags: Tags,
+    /// Its cover art, a JPEG or a PNG, for a device to show.
+    pub cover: Option<Arc<[u8]>>,
     pub video: Pick,
     pub audio: Pick,
     pub subtitles: Option<SubtitleChoice>,
@@ -663,6 +665,8 @@ struct Worker {
     address: SocketAddr,
     request: CastRequest,
     cast: Cast,
+    /// Its cover art, served beside each cast of it.
+    cover: Option<Arc<[u8]>>,
     subtitles: Option<SubtitleChoice>,
     load: Load,
     looping: bool,
@@ -726,6 +730,7 @@ impl Worker {
             muted: request.muted,
             picture_here: request.picture_here,
             cast_id: request.cast_id,
+            cover: cover(&*session, &server, &cast, request.cover.as_deref()),
             ..load_for(&cast)
         };
         let mut worker = Self {
@@ -736,6 +741,7 @@ impl Worker {
             address: device.address,
             request: cast_request,
             cast,
+            cover: request.cover,
             subtitles,
             load,
             looping: request.looping,
@@ -1081,6 +1087,12 @@ impl Worker {
             muted: self.load.muted,
             picture_here: self.load.picture_here,
             cast_id: std::mem::take(&mut self.load.cast_id),
+            cover: cover(
+                &*self.session,
+                &self.server,
+                &self.cast,
+                self.cover.as_deref(),
+            ),
             ..load_for(&self.cast)
         };
         self.load.subtitles = self.served_subtitles();
@@ -1231,6 +1243,7 @@ fn load_for(cast: &Cast) -> Load {
         mime: cast.mime().to_owned(),
         protocol_info: cast.protocol_info(),
         tags: Tags::default(),
+        cover: None,
         sound: cast.plan().video.is_none(),
         duration: cast.duration(),
         live: cast.duration().is_none(),
@@ -1253,6 +1266,23 @@ fn load_for(cast: &Cast) -> Load {
         played: None,
         cast_id: String::new(),
     }
+}
+
+/// `picture`, the cover art of what `cast` serves, served beside it for a
+/// device that shows it; none where it can't be, as the media plays
+/// without.
+fn cover(
+    session: &dyn Session,
+    server: &Server,
+    cast: &Cast,
+    picture: Option<&[u8]>,
+) -> Option<Cover> {
+    let picture = picture.filter(|_| session.shows_cover())?;
+    server
+        .add_picture(cast, picture)
+        .inspect_err(|err| log::warn!("casting: can't serve the cover: {err}"))
+        .ok()
+        .map(|url| Cover::served(picture, url))
 }
 
 /// A subtitle file's encoding, read from it.

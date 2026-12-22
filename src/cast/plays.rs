@@ -359,6 +359,10 @@ impl Session for PlaysSession {
         self.profile.clone()
     }
 
+    fn shows_cover(&self) -> bool {
+        true
+    }
+
     fn load(&mut self, load: &Load) -> Result<(), Error> {
         let played = load.played.as_deref().cloned().unwrap_or_else(|| Played {
             video: Pick::Best,
@@ -373,6 +377,7 @@ impl Session for PlaysSession {
             artist: load.tags.artist.clone(),
             album: load.tags.album.clone(),
             album_artist: load.tags.album_artist.clone(),
+            cover: load.cover.as_ref().map(|cover| cover.url.clone()),
             start: load.start,
             autoplay: load.autoplay,
             volume: load.volume,

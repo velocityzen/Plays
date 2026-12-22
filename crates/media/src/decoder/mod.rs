@@ -25,7 +25,7 @@
 mod audio;
 mod captions;
 mod convert;
-mod cover_file;
+pub(crate) mod cover_file;
 mod cover_tag;
 mod decoders;
 mod demux;
@@ -71,7 +71,7 @@ pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};
 use shared::Found;
 #[cfg(any(test, feature = "testing"))]
-pub use shared::hooks::HELD_KNOWN;
+pub use shared::hooks::{HELD_COVERS, HELD_KNOWN};
 pub use shared::{Shared, VideoFrame};
 pub(super) use video::{Threading, open_video, thread_count};
 

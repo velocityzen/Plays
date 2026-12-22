@@ -115,7 +115,7 @@ does not show two.
 | Title                          | `metadata.title`                                                                                | ✅     |
 | Artist, album                  | `metadataType` 3: `artist`, `albumName`, `albumArtist`                                          | ✅     |
 | Movie, TV show                 | `metadataType` 1: `studio`, `releaseDate`. `metadataType` 2: `seriesTitle`, `season`, `episode` | ⬜     |
-| Artwork                        | `metadata.images`: `url`, `width`, `height`                                                     | ⬜     |
+| Artwork                        | `metadata.images`: `url`, `width`, `height`                                                     | ✅     |
 | Progress                       | The device gives it: `MEDIA_STATUS`                                                             | ✅     |
 | Now playing, for other senders | `MEDIA_STATUS`, sent to every sender: Google Home, the media notification of Android            | ✅     |
 | Driven from the device         | Its remote, Google Home or a phone. `MEDIA_STATUS` tells the sender                             | ✅     |

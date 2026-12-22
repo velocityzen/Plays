@@ -145,6 +145,39 @@ impl Subtitles {
     }
 }
 
+/// A picture that shows what is played, such as a song's cover art, as a
+/// file the renderer fetches.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Picture {
+    pub url: String,
+    /// A PNG, else a JPEG.
+    pub png: bool,
+    /// Its width and height in pixels, when known.
+    pub size: Option<(u32, u32)>,
+}
+
+impl Picture {
+    /// DLNA's name for the profile it's of, which goes by its size: none
+    /// where that isn't known, or is larger than any allows.
+    fn profile(&self) -> Option<&'static str> {
+        let (width, height) = self.size?;
+        let profiles: &[_] = if self.png {
+            &[("PNG_TN", 160, 160), ("PNG_LRG", 4096, 4096)]
+        } else {
+            &[
+                ("JPEG_TN", 160, 160),
+                ("JPEG_SM", 640, 480),
+                ("JPEG_MED", 1024, 768),
+                ("JPEG_LRG", 4096, 4096),
+            ]
+        };
+        profiles
+            .iter()
+            .find(|(_, most_wide, most_high)| width <= *most_wide && height <= *most_high)
+            .map(|(name, ..)| *name)
+    }
+}
+
 /// What to play.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Media {
@@ -160,6 +193,7 @@ pub struct Media {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub album_artist: Option<String>,
+    pub cover: Option<Picture>,
     /// Seconds, when known.
     pub duration: Option<f64>,
     /// Bytes, when known.
@@ -178,9 +212,9 @@ impl Media {
     }
 
     /// The DIDL-Lite that goes with it in SetAVTransportURI: its title and
-    /// class, a song's artist and album, the media as `res`, and subtitles,
-    /// when there are any, both as a second `res` and as Samsung's
-    /// `sec:CaptionInfoEx`.
+    /// class, a song's artist and album, its cover art, the media as `res`,
+    /// and subtitles, when there are any, both as a second `res` and as
+    /// Samsung's `sec:CaptionInfoEx`.
     pub fn didl(&self) -> String {
         let title = self.title.clone().unwrap_or_else(|| {
             let path = self.url.split(['?', '#']).next().unwrap_or_default();
@@ -206,6 +240,15 @@ impl Media {
             if let Some(text) = text {
                 item.push_str(&format!("<{name}>{}</{name}>", escape(text)));
             }
+        }
+        if let Some(cover) = &self.cover {
+            let profile = (cover.profile())
+                .map(|profile| format!(" dlna:profileID=\"{profile}\""))
+                .unwrap_or_default();
+            item.push_str(&format!(
+                "<upnp:albumArtURI{profile}>{}</upnp:albumArtURI>",
+                escape(&cover.url)
+            ));
         }
         item.push_str(&format!("<res{res}>{}</res>", escape(&self.url)));
         if let Some(subtitles) = &self.subtitles {

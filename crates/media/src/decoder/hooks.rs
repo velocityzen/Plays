@@ -4,6 +4,7 @@
 //! a test's fields, and its hooks compile to nothing. A test's are in
 //! `tests/<file>_hooks.rs` beside the file that calls them.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,6 +59,9 @@ pub(super) trait Hooks {
     /// The decode thread knows what's in `source`, and has read none of
     /// its packets yet.
     fn known(&self, _source: &Source) {}
+
+    /// The cover file at `path` is to be opened.
+    fn opening_cover(&self, _path: &Path) {}
 
     /// The decode thread's doorbell rings.
     fn ringing(&self) {}

@@ -86,6 +86,7 @@ fn film() -> Media {
         artist: None,
         album: None,
         album_artist: None,
+        cover: None,
         duration: Some(5400.25),
         size: None,
         subtitles: Some(Subtitles {
@@ -132,6 +133,7 @@ fn didl_lite_without_subtitles_or_title() {
         artist: None,
         album: None,
         album_artist: None,
+        cover: None,
         duration: None,
         size: Some(123),
         subtitles: None,
@@ -148,9 +150,49 @@ fn didl_lite_without_subtitles_or_title() {
     );
     assert_eq!(res.attribute("size"), Some("123"));
     assert_eq!(res.attribute("duration"), None);
-    for tag in ["artist", "album", "albumArtist"] {
+    for tag in ["artist", "album", "albumArtist", "albumArtURI"] {
         assert!(item.child(tag).is_none(), "{tag}");
     }
+}
+
+#[test]
+fn didl_lite_says_where_the_cover_is_and_of_which_profile() {
+    let url = "http://192.0.2.1:8080/cast/beside1.jpg?a=1&b=2";
+    let said = |png, size| {
+        let song = Media {
+            cover: Some(Picture {
+                url: url.into(),
+                png,
+                size,
+            }),
+            ..film()
+        };
+        let didl = Element::parse(&song.didl()).unwrap();
+        let cover = didl.child("item").unwrap().child("albumArtURI").unwrap();
+        assert_eq!(cover.text(), url);
+        cover.attribute("profileID").map(str::to_owned)
+    };
+    for (png, width, height, profile) in [
+        (false, 160, 160, Some("JPEG_TN")),
+        (false, 161, 160, Some("JPEG_SM")),
+        (false, 160, 161, Some("JPEG_SM")),
+        (false, 640, 480, Some("JPEG_SM")),
+        (false, 600, 600, Some("JPEG_MED")),
+        (false, 1024, 768, Some("JPEG_MED")),
+        (false, 1000, 1000, Some("JPEG_LRG")),
+        (false, 4096, 4096, Some("JPEG_LRG")),
+        (false, 4097, 10, None),
+        (true, 160, 160, Some("PNG_TN")),
+        (true, 600, 600, Some("PNG_LRG")),
+        (true, 10, 4097, None),
+    ] {
+        assert_eq!(
+            said(png, Some((width, height))).as_deref(),
+            profile,
+            "{width} x {height}, a PNG: {png}"
+        );
+    }
+    assert_eq!(said(false, None), None, "of a size not known");
 }
 
 #[test]

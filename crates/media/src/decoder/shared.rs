@@ -113,6 +113,21 @@ pub(super) struct Found {
     pub coded: Arc<[u8]>,
 }
 
+/// Where the picture is that was sent to show as the cover of a file with
+/// none of its own (`cover_file::show_sent`).
+#[derive(Default)]
+enum Sent {
+    /// None was sent, or it's no longer of use.
+    #[default]
+    None,
+    /// On its way, its file still looked through.
+    Coming,
+    /// On its way, and to show once it's here: its file has none.
+    WaitedFor,
+    /// Here before its file was looked through.
+    Came(Found),
+}
+
 /// The most of a cover a speaker is sent as its file holds it, in bytes:
 /// sending one holds the sound up, and Apple's senders send a JPEG of 600
 /// pixels a side, of about 200 kB.
@@ -169,6 +184,9 @@ pub struct Shared {
     cover: Mutex<Option<Arc<RenderImage>>>,
     /// That cover, for a speaker to show (`speaker_cover`).
     speaker_cover: Mutex<Option<Arc<[u8]>>>,
+    /// The one sent for where it has none, locked while what its cover is
+    /// gets known.
+    sent_cover: Mutex<Sent>,
     /// It has looked for its cover art, found or not.
     cover_known: AtomicBool,
     /// Subtitle cues decoded ahead of the playhead.
@@ -318,6 +336,7 @@ impl Shared {
             audio,
             cover: Mutex::new(None),
             speaker_cover: Mutex::new(None),
+            sent_cover: Mutex::default(),
             cover_known: AtomicBool::new(false),
             subtitles: Mutex::new(CueQueue::default()),
             eof_serial: AtomicU64::new(0),
@@ -801,15 +820,57 @@ impl Shared {
         self.cover_known.load(Ordering::Acquire)
     }
 
-    /// Its cover art, for a speaker to show: a JPEG or a PNG
-    /// (`for_speakers`).
+    /// Its cover art, for a speaker, or a device it's cast to, to show: a
+    /// JPEG or a PNG (`for_speakers`).
     pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
         self.speaker_cover.lock().clone()
     }
 
     /// Done looking for its cover art: show `cover`, the one found, if
-    /// any, unless some shows already.
+    /// any, unless some shows already; else the one sent for it, once
+    /// that's here.
     pub(super) fn found_cover(&self, cover: Option<Found>) {
+        let mut sent = self.sent_cover.lock();
+        let cover = match (cover, std::mem::take(&mut *sent)) {
+            (Some(own), _) => Some(own),
+            (None, Sent::None) => None,
+            (None, Sent::Coming | Sent::WaitedFor) => {
+                *sent = Sent::WaitedFor;
+                return;
+            }
+            (None, Sent::Came(cover)) => Some(cover),
+        };
+        self.know_cover(cover);
+    }
+
+    /// One is sent for where it has no cover art: whether that shows isn't
+    /// known before it's here.
+    pub(super) fn expect_sent_cover(&self) {
+        let mut sent = self.sent_cover.lock();
+        *sent = if !self.cover_known() {
+            Sent::Coming
+        } else if self.cover.lock().is_none() {
+            self.cover_known.store(false, Ordering::Release);
+            Sent::WaitedFor
+        } else {
+            Sent::None
+        };
+    }
+
+    /// The one sent is here, or can't be had: it shows if it's waited for,
+    /// else is kept till its file has been looked through.
+    pub(super) fn sent_cover_came(&self, cover: Option<Found>) {
+        let mut sent = self.sent_cover.lock();
+        match std::mem::take(&mut *sent) {
+            Sent::Coming => *sent = cover.map_or(Sent::None, Sent::Came),
+            Sent::WaitedFor => self.know_cover(cover),
+            Sent::None | Sent::Came(_) => {}
+        }
+    }
+
+    /// Show `cover`, if any, unless some shows already, and know there's no
+    /// other to come.
+    fn know_cover(&self, cover: Option<Found>) {
         if let Some(found) = cover
             && self.cover.lock().is_none()
         {
