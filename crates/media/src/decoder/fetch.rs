@@ -39,10 +39,17 @@ unsafe extern "C" fn stopped<S: Fn() -> bool>(opaque: *mut c_void) -> c_int {
     c_int::from(stop())
 }
 
-/// An FFmpeg connection, closed when dropped, whose reads give up once
-/// the closure it keeps says so.
+/// An FFmpeg connection to a file that ends, closed when dropped, whose
+/// reads give up once the closure it keeps says so.
+///
+/// Where its server said how long the file is, FFmpeg connects again if it
+/// breaks off, as `ffmpeg_safe::network_options` has it. Where it said no
+/// length, FFmpeg takes any end for a break and reads the file again from
+/// its start, for ever, so there the file ends where its server ends it.
 pub struct Connection<S> {
     context: *mut ffi::AVIOContext,
+    /// Whether its server said how long it is.
+    sized: bool,
     /// What its reads give up by: boxed, so that it stays where FFmpeg
     /// points to it.
     _stop: Box<S>,
@@ -55,7 +62,12 @@ unsafe impl<S: Send> Send for Connection<S> {}
 impl<S: Fn() -> bool> Connection<S> {
     /// A connection to `url`, opened with `options`; its reads give up
     /// once `stop` says so.
-    pub fn open(url: &str, options: Dictionary, stop: S) -> Result<Self, ffmpeg::Error> {
+    pub fn open(url: &str, mut options: Dictionary, stop: S) -> Result<Self, ffmpeg::Error> {
+        if url.starts_with("crypto") {
+            // What it decrypts goes on from what it read, not from the
+            // start, and can't be told once it's open.
+            options.set("reconnect_streamed", "0");
+        }
         let stop = Box::new(stop);
         let interrupt = ffi::AVIOInterruptCB {
             callback: Some(stopped::<S>),
@@ -82,10 +94,16 @@ impl<S: Fn() -> bool> Connection<S> {
         if opened < 0 {
             return Err(ffmpeg::Error::from(opened));
         }
-        Ok(Self {
+        let mut connection = Self {
             context,
+            sized: true,
             _stop: stop,
-        })
+        };
+        if connection.size().is_none() {
+            connection.sized = false;
+            connection.set_option(c"reconnect", c"0");
+        }
+        Ok(connection)
     }
 }
 
@@ -100,6 +118,8 @@ impl<S> Connection<S> {
             Ok(read) => Ok(read),
             Err(_) => match ffmpeg::Error::from(read) {
                 ffmpeg::Error::Eof => Ok(0),
+                // How FFmpeg says that one of no length ended.
+                ffmpeg::Error::Other { errno: libc::EIO } if !self.sized => Ok(0),
                 err => Err(err),
             },
         }
@@ -140,6 +160,20 @@ impl<S> Connection<S> {
         self.option(c"mime_type")
     }
 
+    /// Set the protocol's option `name` to `value`, if it has it.
+    fn set_option(&mut self, name: &CStr, value: &CStr) {
+        // SAFETY: the connection is open; FFmpeg copies the value, and only
+        // says so where no protocol has the option.
+        unsafe {
+            ffi::av_opt_set(
+                self.context.cast(),
+                name.as_ptr(),
+                value.as_ptr(),
+                ffi::AV_OPT_SEARCH_CHILDREN,
+            );
+        }
+    }
+
     /// The value of the protocol's option `name`, when it has one.
     fn option(&self, name: &CStr) -> Option<String> {
         let mut value: *mut u8 = ptr::null_mut();
@@ -174,3 +208,7 @@ impl<S> Drop for Connection<S> {
         unsafe { ffi::avio_closep(&raw mut self.context) };
     }
 }
+
+#[cfg(test)]
+#[path = "tests/fetch.rs"]
+mod tests;

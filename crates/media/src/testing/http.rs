@@ -84,6 +84,75 @@ fn serve_all(
     (addr, asked, hold)
 }
 
+/// How a server that says no length ends a response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsized {
+    /// In chunks, the last one empty.
+    Chunked,
+    /// By closing the connection.
+    Closed,
+    /// In chunks, broken off halfway through, before the last.
+    BrokenOff,
+}
+
+/// As `serve_noting`, each response whole and saying no length, ended as
+/// `ends` says, whatever range is asked for: offering ranges all the same
+/// if `ranges`, as some servers do.
+pub fn serve_unsized(dir: PathBuf, ends: Unsized, ranges: bool) -> (SocketAddr, Asked) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Asked::default();
+    let noting = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (dir, noting) = (dir.clone(), noting.clone());
+            // Its client may go before it's all sent.
+            std::thread::spawn(move || respond_unsized(stream, &dir, ends, ranges, &noting).ok());
+        }
+    });
+    (addr, asked)
+}
+
+fn respond_unsized(
+    mut stream: TcpStream,
+    dir: &Path,
+    ends: Unsized,
+    ranges: bool,
+    asked: &Asked,
+) -> std::io::Result<()> {
+    let mut lines = BufReader::new(stream.try_clone()?).lines();
+    let request = lines.next().transpose()?.unwrap_or_default();
+    while lines.next().transpose()?.is_some_and(|l| !l.is_empty()) {}
+    let path = request.split_whitespace().nth(1).unwrap_or("/");
+    asked.lock().unwrap().push(path.to_owned());
+    let body = std::fs::read(dir.join(path.trim_start_matches('/')))?;
+    let offered = if ranges {
+        "Accept-Ranges: bytes\r\n"
+    } else {
+        ""
+    };
+    if ends == Unsized::Closed {
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\n{offered}Connection: close\r\n\r\n"
+        )?;
+        return stream.write_all(&body);
+    }
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\n{offered}Transfer-Encoding: chunked\r\n\r\n"
+    )?;
+    let (first, rest) = body.split_at(body.len() / 2);
+    write!(stream, "{:x}\r\n", first.len())?;
+    stream.write_all(first)?;
+    if ends == Unsized::BrokenOff {
+        return write!(stream, "\r\n");
+    }
+    write!(stream, "\r\n{:x}\r\n", rest.len())?;
+    stream.write_all(rest)?;
+    write!(stream, "\r\n0\r\n\r\n")
+}
+
 /// A request to hold unanswered till its client goes, as a server
 /// that's stopped answering does: the next for a path, once told.
 #[derive(Default)]
