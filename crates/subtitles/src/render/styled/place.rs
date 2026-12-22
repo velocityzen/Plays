@@ -337,10 +337,10 @@ pub(super) struct Part {
 /// Glyphs in a row of a part that look the same: the part and row, which
 /// of the part's glyphs they are, in order, from the first to past the
 /// last, where the first is in the part's text, in bytes, where they start
-/// and end from its left, how far they reach from it, how they look and
-/// are sized, and whether their span starts in the part. They end where
-/// the next run starts, but reach from the leftmost's start to as far as
-/// any goes on its own or ends, wherever they're set back.
+/// and end from its left, where the last ends on its own, where the
+/// leftmost of their ink is, if any has any, how they look and are sized,
+/// and whether their span starts in the part. They end where the next run
+/// starts, as far as the last is set apart from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Run {
     pub(super) part: usize,
@@ -349,7 +349,8 @@ pub(super) struct Run {
     pub(super) at: usize,
     pub(super) start: f32,
     pub(super) end: f32,
-    pub(super) reach: [f32; 2],
+    pub(super) own_end: f32,
+    pub(super) ink: Option<f32>,
     pub(super) look: Look,
     pub(super) sizing: Sizing,
     pub(super) first: bool,
@@ -369,10 +370,8 @@ fn glyph_runs(
             == (glyph.row, glyph.look, glyph.sizing, glyph.first);
         if alike {
             run.end = glyph.end;
-            run.reach = [
-                run.reach[0].min(glyph.reach[0]),
-                run.reach[1].max(glyph.reach[1]),
-            ];
+            run.own_end = glyph.own_end;
+            run.ink = run.ink.into_iter().chain(glyph.ink).reduce(f32::min);
             run.glyphs[1] = glyph.glyphs[1];
         }
         alike
@@ -381,9 +380,9 @@ fn glyph_runs(
 }
 
 /// Each glyph of a part of `line`, the `index`th, from `start` in its
-/// text, as a run of its own: its row, where it starts and ends in it, how
-/// far it reaches, how its span looks and is sized, and whether that
-/// starts in the part.
+/// text, as a run of its own: its row, where it starts and ends in it, and
+/// ends on its own, where its ink is, how its span looks and is sized, and
+/// whether that starts in the part.
 pub(super) fn glyphs(
     (index, part): (usize, &WrappedLine),
     (line, start): (&Line, usize),
@@ -411,6 +410,7 @@ pub(super) fn glyphs(
         });
     let mut span = spans.next();
     let own_widths = line.glyph_widths.get(index).map_or(&[][..], Vec::as_slice);
+    let inks = line.inks.get(index).map_or(&[][..], Vec::as_slice);
     for (run_ix, run) in layout.runs.iter().enumerate() {
         for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
             if boundaries
@@ -429,15 +429,16 @@ pub(super) fn glyphs(
                 });
             let x = f32::from(glyph.position.x) - row_start;
             let order = glyphs.len();
-            let own = own_widths.get(order).map_or(x, |width| x + width);
+            let end = rows.get(row).map_or(x, |&(_, width)| width);
             glyphs.push(Run {
                 part: index,
                 row,
                 glyphs: [order, order + 1],
                 at: glyph.index,
                 start: x,
-                end: rows.get(row).map_or(x, |&(_, width)| width),
-                reach: [x, own],
+                end,
+                own_end: end,
+                ink: inks.get(order).copied().flatten().map(|ink| x + ink),
                 look,
                 sizing,
                 first,
@@ -450,12 +451,12 @@ pub(super) fn glyphs(
         let glyph = &mut glyphs[at - 1];
         if glyph.row == next.row {
             glyph.end = next.start;
+            glyph.own_end = next.start;
         }
     }
-    // And reaches as far as it ends, where that's further than it goes on
-    // its own.
-    for glyph in &mut glyphs {
-        glyph.reach[1] = glyph.reach[1].max(glyph.end);
+    // On its own, one set apart ends as far on as it's wide.
+    for (glyph, width) in glyphs.iter_mut().zip(own_widths) {
+        glyph.own_end = glyph.start + width;
     }
     glyphs
 }

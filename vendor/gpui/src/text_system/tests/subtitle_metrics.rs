@@ -12,7 +12,7 @@ use super::*;
 use crate::{
     Bounds, DevicePixels, Font, FontMetrics, FontRun, GlyphId, LineLayout, RenderGlyphParams, Size,
     platform::{NoopTextSystem, PlatformTextSystem},
-    px,
+    point, px, size,
 };
 
 /// An OS/2 table `len` long, its win ascent and descent where they go.
@@ -157,6 +157,95 @@ fn the_underline_is_where_the_fonts_metrics_put_it_at_its_size() {
         text_system.underline_thickness(FontId(1), px(40.)),
         2.4
     ));
+}
+
+/// The test platform's text system, where a glyph's ink is `ink`, in its
+/// font's units, 1000 an em.
+struct Inked(Bounds<f32>);
+
+impl PlatformTextSystem for Inked {
+    fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> anyhow::Result<()> {
+        NoopTextSystem.add_fonts(fonts)
+    }
+    fn all_font_names(&self) -> Vec<String> {
+        NoopTextSystem.all_font_names()
+    }
+    fn font_id(&self, descriptor: &Font) -> anyhow::Result<FontId> {
+        NoopTextSystem.font_id(descriptor)
+    }
+    fn font_metrics(&self, font_id: FontId) -> FontMetrics {
+        NoopTextSystem.font_metrics(font_id)
+    }
+    fn typographic_bounds(&self, _: FontId, glyph_id: GlyphId) -> anyhow::Result<Bounds<f32>> {
+        anyhow::ensure!(glyph_id == GlyphId(1), "no such glyph");
+        Ok(self.0)
+    }
+    fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> anyhow::Result<Size<f32>> {
+        NoopTextSystem.advance(font_id, glyph_id)
+    }
+    fn glyph_for_char(&self, font_id: FontId, ch: char) -> Option<GlyphId> {
+        NoopTextSystem.glyph_for_char(font_id, ch)
+    }
+    fn glyph_raster_bounds(
+        &self,
+        params: &RenderGlyphParams,
+    ) -> anyhow::Result<Bounds<DevicePixels>> {
+        NoopTextSystem.glyph_raster_bounds(params)
+    }
+    fn rasterize_glyph(
+        &self,
+        params: &RenderGlyphParams,
+        raster_bounds: Bounds<DevicePixels>,
+    ) -> anyhow::Result<(Size<DevicePixels>, Vec<u8>)> {
+        NoopTextSystem.rasterize_glyph(params, raster_bounds)
+    }
+    fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
+        NoopTextSystem.layout_line(text, font_size, runs)
+    }
+}
+
+/// A glyph's ink is where its font has it, at the size it's drawn at, left
+/// of its origin too; one with no ink, or that the font hasn't, has none.
+#[test]
+fn a_glyphs_ink_is_where_its_font_has_it_at_its_size() {
+    let bounds = |ink: [f32; 4], glyph| {
+        let [x, y, width, height] = ink;
+        let ink = Bounds::new(point(x, y), size(width, height));
+        TextSystem::new(Arc::new(Inked(ink))).glyph_bounds(FontId(1), px(20.), GlyphId(glyph))
+    };
+    let near = |ink, [x, y, width, height]: [f32; 4]| {
+        let seen = bounds(ink, 1).unwrap();
+        let seen = [seen.left(), seen.top(), seen.size.width, seen.size.height];
+        seen.into_iter()
+            .zip([x, y, width, height])
+            .all(|(seen, expected)| (f32::from(seen) - expected).abs() < 1e-4)
+    };
+    assert!(near([50., -100., 400., 700.], [1., -2., 8., 14.]));
+    assert!(near([-50., 0., 400., 700.], [-1., 0., 8., 14.]));
+    assert_eq!(bounds([0., 0., 0., 0.], 1), None);
+    assert_eq!(bounds([50., 0., 400., 700.], 2), None);
+}
+
+/// A platform's fonts say where their glyphs' ink is: an H's within its
+/// advance and on the baseline, and a space has none.
+#[test]
+fn a_platforms_fonts_say_where_their_glyphs_ink_is() {
+    let cx = crate::TestAppContext::with_native_text();
+    let text_system = cx.text_system();
+    let font_id = text_system.resolve_font(&crate::font("Helvetica"));
+    let of = |ch| {
+        let glyph = text_system
+            .platform_text_system
+            .glyph_for_char(font_id, ch)
+            .unwrap();
+        text_system.glyph_bounds(font_id, px(100.), glyph)
+    };
+    let h = of('H').expect("an H's ink");
+    let advance = text_system.advance(font_id, px(100.), 'H').unwrap().width;
+    assert!(h.left() > px(1.) && h.right() < advance - px(1.), "{h:?}");
+    assert!(h.top().abs() < px(1.), "{h:?}");
+    assert!(h.size.height > px(50.), "{h:?}");
+    assert_eq!(of(' '), None);
 }
 
 /// On macOS, a font's win metrics are read from its own OS/2 table, in

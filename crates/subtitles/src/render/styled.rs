@@ -189,6 +189,9 @@ struct Line<'a> {
     /// are set apart (none where they aren't): from where it starts to
     /// where the next would but for its spacing.
     glyph_widths: Vec<Vec<f32>>,
+    /// How far on from where it starts each glyph of each row's ink is,
+    /// where a karaoke sweep is part way through (none where none is).
+    inks: Vec<Vec<Option<f32>>>,
     /// How far below each row's top its text's is, and how tall it is: as
     /// its letters' sizes and its drawings need, else a line.
     heights: Vec<(f32, f32)>,

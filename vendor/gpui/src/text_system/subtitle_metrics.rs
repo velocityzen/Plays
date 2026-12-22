@@ -1,12 +1,13 @@
 //! Plays: the metrics subtitles draw text by that gpui's own don't give:
-//! where a font's underline goes and how thick it is, and its OS/2 win
-//! ascent and descent, which libass sizes subtitles by.
+//! where a font's underline goes and how thick it is, its OS/2 win ascent
+//! and descent, which libass sizes subtitles by, and where a glyph's ink
+//! is.
 
 use collections::FxHashMap;
 use parking_lot::RwLock;
 
 use super::TextSystem;
-use crate::{FontId, Pixels};
+use crate::{Bounds, FontId, GlyphId, Pixels, px};
 
 /// Each font's win ascent and descent, once read.
 #[derive(Default)]
@@ -37,6 +38,23 @@ impl TextSystem {
             .write()
             .entry(font_id)
             .or_insert_with(|| self.platform_text_system.win_metrics(font_id))
+    }
+
+    /// Where the glyph's ink is from its origin, y up as in its font, as
+    /// karaoke is swept from there; none if it has none, as a space.
+    pub fn glyph_bounds(
+        &self,
+        font_id: FontId,
+        font_size: Pixels,
+        glyph_id: GlyphId,
+    ) -> Option<Bounds<Pixels>> {
+        let bounds = self
+            .platform_text_system
+            .typographic_bounds(font_id, glyph_id)
+            .ok()?;
+        let per_unit = f32::from(font_size) / self.units_per_em(font_id) as f32;
+        (bounds.size.width > 0. && bounds.size.height > 0.)
+            .then(|| bounds.map(|units| px(units * per_unit)))
     }
 }
 

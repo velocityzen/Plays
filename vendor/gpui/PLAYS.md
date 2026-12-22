@@ -564,6 +564,10 @@ read a font's underline from its metrics, where subtitles draw theirs.
 descent once for each font, as subtitles are sized by them:
 `PlatformTextSystem::win_metrics` (`src/platform.rs`) on macOS, read with
 `win_metrics_from_os2`, none elsewhere.
+`TextSystem::glyph_bounds`, there too, is where a glyph's ink is, as
+karaoke is swept from it: `PlatformTextSystem::typographic_bounds`, which
+on Linux (`src/platform/linux/text_system.rs`) is around the glyph's
+outline, where upstream's has its advances.
 
 `src/platform/mac/text_system.rs`: a font whose features turn `kern` off
 is laid out with a kern of 0 (`kCTKernAttributeName`), as CoreText kerns

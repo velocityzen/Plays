@@ -111,8 +111,10 @@ Drawn:
   drawings and letters go; at the script's scale, not the size setting's;
   filled, outlined, shadowed, boxed, sung and clipped as their letters;
   within a vector clip, both
-- `\kf` and `\K` swept from the left; what of a syllable a row or a change
-  of style starts, sung as it ends
+- `\kf` and `\K` swept as libass 0.17 sweeps them: from the leftmost ink,
+  by how far the last letter's end is from the first's start; what of a
+  syllable a row, a change of style or a drawing starts, or follows one,
+  sung as it ends
 - banners across, scrolls up or down shown only between their heights, a
   unit each delay in whole pixels of the LayoutRes or the video's; never
   moved out of other lines' way
@@ -140,6 +142,8 @@ Different on purpose:
   flattened too, those placed by `\pos` in the third of the picture it
   puts them in
 - positioned text isn't clipped to the video
+- a `\kf` sweep's edge turned and slanted with its letters; upright in
+  libass, however they're turned
 
 To do:
 

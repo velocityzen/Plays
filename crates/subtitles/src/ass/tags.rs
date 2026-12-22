@@ -993,6 +993,8 @@ struct Reading<'a> {
     drawings: Vec<Drawn>,
     /// The line's drawings not yet read.
     next: Peekable<slice::Iter<'a, Drawn>>,
+    /// The last read of the line is a drawing.
+    drew: bool,
     /// Where the line's words not yet read start, in bytes.
     start: usize,
 }
@@ -1009,6 +1011,7 @@ impl<'a> Reading<'a> {
             builder: TextBuilder::with_capacity(line.words.len()),
             drawings: Vec::with_capacity(line.drawings.len()),
             next: line.drawings.iter().peekable(),
+            drew: false,
             start: 0,
         }
     }
@@ -1049,6 +1052,8 @@ impl<'a> Reading<'a> {
             if (drawn.is_some() || !c.is_whitespace()) && self.first.is_none() {
                 self.first = Some(self.state.clone());
             }
+            // A drawing's sung apart from what's before and after it.
+            restyled |= std::mem::replace(&mut self.drew, drawn.is_some()) || drawn.is_some();
             let karaoke = self.singer.glyph(c, std::mem::take(&mut restyled));
             self.builder
                 .push(c, char_style(&self.state, base, karaoke, font));
@@ -1526,8 +1531,8 @@ impl Set {
 }
 
 /// A line's karaoke timed as libass times it, a glyph at a time, in runs
-/// that karaoke tags, changes of style and the first letter of each line
-/// start.
+/// that karaoke tags, changes of style, drawings, what follows them and the
+/// first letter of each line start.
 struct Singer {
     /// What the tags since the last glyph say: an effect, a length, the
     /// lengths of those before it, and that `\kt` set the time.

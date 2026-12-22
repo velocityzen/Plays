@@ -352,19 +352,19 @@ fn placed_lines_move_up_with_the_bottom_lines_or_stay(tc: TestCase) {
     }
 }
 
-/// A karaoke syllable sung over a sweep: a word less than a second long,
-/// its letters set apart any way, back past each other too, and how long
-/// it is, in hundredths of a second.
+/// A karaoke syllable sung over a sweep: a word, how far its letters are
+/// set apart, back past each other too, and how long it is, less than a
+/// second, in hundredths of one.
 #[hegel::composite]
-fn swept_syllable(tc: &TestCase) -> (String, u32) {
+fn swept_syllable(tc: &TestCase) -> (String, i16, u32) {
+    let letters = tc.draw(gs::from_regex(r"[A-Za-z]{1,6}").fullmatch(true));
     let spacing = tc.draw(gs::integers::<i16>().min_value(-200).max_value(200));
     let length = tc.draw(gs::integers::<u32>().min_value(1).max_value(99));
-    let letters = tc.draw(gs::from_regex(r"[A-Za-z]{1,6}").fullmatch(true));
-    (format!(r"{{\fsp{spacing}\kf{length}}}{letters}"), length)
+    (letters, spacing, length)
 }
 
 #[hegel::test(test_cases = 30)]
-fn a_syllable_sung_part_way_is_swept_forwards_as_far_as_it_is_sung(tc: TestCase) {
+fn a_syllable_sung_part_way_is_swept_as_far_as_its_last_letter_ends_from_its_first(tc: TestCase) {
     let script = Script::parse(
         "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
          Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment\n\
@@ -372,9 +372,13 @@ fn a_syllable_sung_part_way_is_swept_forwards_as_far_as_it_is_sung(tc: TestCase)
     );
     let syllables = tc.draw(gs::vecs(swept_syllable()).min_size(1).max_size(4));
     let which = tc.draw(gs::integers::<usize>().max_value(syllables.len() - 1));
-    let start: u32 = syllables[..which].iter().map(|(_, length)| length).sum();
-    let length = syllables[which].1;
-    let words: String = syllables.iter().map(|(word, _)| word.as_str()).collect();
+    let start: u32 = syllables[..which].iter().map(|(.., length)| length).sum();
+    let from: usize = syllables[..which].iter().map(|(word, ..)| word.len()).sum();
+    let (word, spacing, length) = &syllables[which];
+    let words: String = syllables
+        .iter()
+        .map(|(word, spacing, length)| format!(r"{{\fsp{spacing}\kf{length}}}{word}"))
+        .collect();
     let source = format!("0,0,Default,,0,0,0,,{words}");
     let line = Dialogue::parse(&source);
     let text = parse(line.text, Some((&script, &line))).unwrap();
@@ -392,13 +396,14 @@ fn a_syllable_sung_part_way_is_swept_forwards_as_far_as_it_is_sung(tc: TestCase)
     };
     let mut cx = TestAppContext::with_native_text();
     let family = SharedString::from("Helvetica");
-    // Where it's swept to, `part` of the way through it.
+    // The row, and where it's swept to, `part` of the way through it, if
+    // any of it is.
     let mut swept = |part: f64| {
         let mut sung = CueContent {
             texts: vec![text.clone()],
             bitmaps: Vec::new(),
         };
-        sung.sing((f64::from(start) + f64::from(length) * part) / 100.0);
+        sung.sing((f64::from(start) + f64::from(*length) * part) / 100.0);
         let marks = cx.add_empty_window().update(|window, _| {
             styled_marks(
                 &[&sung.texts[0]],
@@ -409,36 +414,42 @@ fn a_syllable_sung_part_way_is_swept_forwards_as_far_as_it_is_sung(tc: TestCase)
                 window.text_system(),
             )
         });
-        let sweeps: Vec<Bounds<Pixels>> = marks
-            .into_iter()
-            .filter_map(|mark| match mark {
+        match &marks[..] {
+            [TextMark::Line { line, .. }] => (line.clone(), None),
+            [
+                TextMark::Line { line, .. },
                 TextMark::Clipped {
                     bounds,
                     inverse: false,
                     ..
-                } => Some(bounds),
-                _ => None,
-            })
-            .collect();
-        let [sweep] = sweeps[..] else {
-            panic!("{sweeps:?}");
-        };
-        sweep
+                },
+            ] => (line.clone(), Some(f32::from(bounds.right()))),
+            _ => panic!("{} marks", marks.len()),
+        }
     };
-    let (quarter, three) = (swept(0.25), swept(0.75));
+    let (row, quarter) = swept(0.25);
+    let (half, three) = (swept(0.5).1, swept(0.75).1);
     cx.quit();
-    // Forwards, some of its letters sung, and three times as far three
-    // quarters through, from where it starts: to a few ulps of how far
-    // across it is, as f32 rounds its edges.
-    assert!(quarter.size.width > px(0.0), "{quarter:?}");
-    let far = [three.left(), three.right()].map(|x| f32::from(x).abs());
-    let slack = px(16.0 * f32::EPSILON * far[0].max(far[1]).max(1.0));
-    assert!(
-        (three.left() - quarter.left()).abs() <= slack,
-        "{quarter:?} {three:?}"
-    );
-    assert!(
-        (three.size.width - quarter.size.width * 3.0).abs() <= slack,
-        "{quarter:?} {three:?}"
-    );
+    // From its first letter's start to its last's end, but for what that's
+    // set apart by.
+    let layout = &row.unwrapped_layout;
+    let starts = |at: usize| {
+        layout
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .find(|glyph| glyph.index >= at)
+            .map_or(layout.width, |glyph| glyph.position.x)
+    };
+    let across = f32::from(starts(from + word.len()) - starts(from)) - f32::from(*spacing);
+    let slack = 64.0 * f32::EPSILON * f32::from(layout.width).abs().max(640.0);
+    match (quarter, half, three) {
+        (None, None, None) => assert!(across <= slack, "{across}"),
+        (Some(quarter), Some(half), Some(three)) => {
+            assert!(across >= -slack, "{across}");
+            assert!((half - quarter - across / 4.0).abs() <= slack, "{across}");
+            assert!((three - quarter - across / 2.0).abs() <= slack, "{across}");
+        }
+        _ => panic!("{across}: {quarter:?} {half:?} {three:?}"),
+    }
 }

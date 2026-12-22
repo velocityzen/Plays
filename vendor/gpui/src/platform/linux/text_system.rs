@@ -146,18 +146,17 @@ impl PlatformTextSystem for CosmicTextSystem {
     }
 
     fn typographic_bounds(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Bounds<f32>> {
+        // Plays: around its outline, nothing if it has none; upstream has
+        // its advances from its origin.
         let lock = self.0.read();
-        let glyph_metrics = lock.loaded_font(font_id).font.as_swash().glyph_metrics(&[]);
-        let glyph_id = glyph_id.0 as u16;
-        // todo(linux): Compute this correctly
-        // see https://github.com/servo/font-kit/blob/master/src/loaders/freetype.rs#L614-L620
-        Ok(Bounds {
-            origin: point(0.0, 0.0),
-            size: size(
-                glyph_metrics.advance_width(glyph_id),
-                glyph_metrics.advance_height(glyph_id),
-            ),
-        })
+        let face = lock.loaded_font(font_id).font.rustybuzz();
+        let glyph_id = cosmic_text::ttf_parser::GlyphId(glyph_id.0 as u16);
+        Ok(face
+            .glyph_bounding_box(glyph_id)
+            .map_or_else(Bounds::default, |around| Bounds {
+                origin: point(around.x_min.into(), around.y_min.into()),
+                size: size(around.width().into(), around.height().into()),
+            }))
     }
 
     fn advance(&self, font_id: FontId, glyph_id: GlyphId) -> Result<Size<f32>> {

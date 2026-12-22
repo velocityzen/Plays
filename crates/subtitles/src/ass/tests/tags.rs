@@ -367,25 +367,57 @@ fn look_of(text: &Text, at: usize) -> Look {
 /// When a part of a line is sung, for how long and how.
 type Timed = Option<(i32, i32, KaraokeEffect)>;
 
+/// Each span of `text`, a line of the script's, and when it's sung.
+fn sung(text: &str) -> Vec<(String, Timed)> {
+    let text = line(&script(), "Default", [0; 3], text);
+    looks(&text)
+        .iter()
+        .map(|(part, span)| {
+            let karaoke = span.look.unwrap().syllable();
+            let timed = karaoke.map(|karaoke| (karaoke.at, karaoke.length, karaoke.effect));
+            ((*part).to_owned(), timed)
+        })
+        .collect()
+}
+
+/// `runs` as `sung` has them.
+fn named(runs: &[(&str, Timed)]) -> Vec<(String, Timed)> {
+    runs.iter()
+        .map(|(part, timed)| ((*part).to_owned(), *timed))
+        .collect()
+}
+
+#[test]
+fn a_drawing_and_what_follows_it_are_sung_as_their_syllable_ends() {
+    let sweep = KaraokeEffect::Sweep;
+    let drawn = |after: &str| format!("{DRAWN}{after}");
+    // Last, it is; first, the letters after it are.
+    assert_eq!(
+        sung(r"{\kf100}ab{\p1}m 0 0 l 9 9{\p0}c{\kf50}d"),
+        named(&[
+            ("ab", Some((0, 1000, sweep))),
+            (&drawn("c"), Some((1000, 0, sweep))),
+            ("d", Some((1000, 500, sweep))),
+        ])
+    );
+    assert_eq!(
+        sung(r"{\kf100\p1}m 0 0 l 9 9{\p0}ab{\kf50}c"),
+        named(&[
+            (&drawn(""), Some((0, 1000, sweep))),
+            ("ab", Some((1000, 0, sweep))),
+            ("c", Some((1000, 500, sweep))),
+        ])
+    );
+    // Before any syllable, neither is sung at all.
+    assert_eq!(
+        sung(r"{\p1}m 0 0 l 9 9{\p0}a{\kf100}b"),
+        named(&[(&drawn("a"), None), ("b", Some((0, 1000, sweep)))])
+    );
+}
+
 #[test]
 fn karaoke_syllables_are_sung_in_turn() {
     let script = script();
-    let sung = |text: &str| -> Vec<(String, Timed)> {
-        let text = line(&script, "Default", [0; 3], text);
-        looks(&text)
-            .iter()
-            .map(|(part, span)| {
-                let karaoke = span.look.unwrap().syllable();
-                let timed = karaoke.map(|karaoke| (karaoke.at, karaoke.length, karaoke.effect));
-                ((*part).to_owned(), timed)
-            })
-            .collect()
-    };
-    let named = |runs: &[(&str, Timed)]| -> Vec<_> {
-        runs.iter()
-            .map(|(part, timed)| ((*part).to_owned(), *timed))
-            .collect()
-    };
     let (switch, sweep, outline) = (
         KaraokeEffect::Switch,
         KaraokeEffect::Sweep,

@@ -1655,14 +1655,19 @@ fn sweeps_at(text: &str, since: f64) -> Vec<Bounds<Pixels>> {
     };
     content.sing(since);
     let place = place(640.0, 360.0, false);
-    marks_in(content.texts, &SubtitleStyle::default(), &place)
-        .into_iter()
+    let marks = marks_in(content.texts, &SubtitleStyle::default(), &place);
+    // Stretched, as they're laid out.
+    let laid_out = marks.iter().flat_map(|mark| match mark {
+        TextMark::Transformed { marks, .. } => &marks[..],
+        mark => std::slice::from_ref(mark),
+    });
+    laid_out
         .filter_map(|mark| match mark {
             TextMark::Clipped {
                 bounds,
                 inverse: false,
                 ..
-            } => Some(bounds),
+            } => Some(*bounds),
             _ => None,
         })
         .collect()
@@ -1693,60 +1698,182 @@ fn glyphs_across(text: &str) -> (Vec<f32>, f32) {
     (starts, left + width)
 }
 
+/// Where the sweep of the first syllable of `text`, a line as `sweeps_at`
+/// has it, a second long, starts, and how far across it goes; none if none
+/// of it is sung before it's over.
+fn sweep_of(text: &str) -> Option<(f32, f32)> {
+    sweep_from(text, 0.0)
+}
+
+/// `sweep_of` the syllable that starts `from` seconds in, by how far it's
+/// sung a quarter and three quarters through.
+fn sweep_from(text: &str, from: f64) -> Option<(f32, f32)> {
+    let [quarter, three] = [0.25, 0.75].map(|part| match sweeps_at(text, from + part)[..] {
+        [] => None,
+        [sweep] => Some(f32::from(sweep.right())),
+        ref sweeps => panic!("{sweeps:?}"),
+    });
+    match (quarter, three) {
+        (Some(quarter), Some(three)) => {
+            let across = (three - quarter) * 2.0;
+            Some((quarter - across / 4.0, across))
+        }
+        (None, None) => None,
+        _ => panic!("{text}: {quarter:?} {three:?}"),
+    }
+}
+
+/// How far across `text`'s row goes, as `glyphs_across` has it, from its
+/// first letter to its end.
+fn across_of(text: &str) -> f32 {
+    let (starts, end) = glyphs_across(text);
+    end - starts[0]
+}
+
 #[test]
-fn a_sweep_runs_from_its_leftmost_letter_to_its_rightmost_however_far_back_they_are_set() {
-    // Its second letter set back past its first's start, and reaching
-    // further: swept from that one's start across its own width, as
-    // libass sweeps it.
+fn a_sweep_goes_from_its_leftmost_ink_by_how_far_its_letters_go() {
+    let left_ink = |text: &str| ink(&sung_at(&[("Default", text)], 1.0)).unwrap()[0];
+    let pen = |text: &str| glyphs_across(text).0[0];
+    // An H's ink is right of where it starts, and a j's left of it.
+    let plain = r"{\kf100}HHHH";
+    let (start, across) = sweep_of(plain).unwrap();
+    near(start, left_ink(plain), 1.0);
+    near(across, across_of("HHHH"), 0.01);
+    let beside = start - pen(plain);
+    assert!(beside > 1.0, "{beside}");
+    let hung = r"{\kf100}jjj";
+    let (start, across) = sweep_of(hung).unwrap();
+    near(start, left_ink(hung), 1.0);
+    assert!(start < pen(hung), "{start}");
+    near(across, across_of("jjj"), 0.01);
+    // As much further on as its letters are stretched or bigger.
+    for bigger in [r"{\fscx200\kf100}HHHH", r"{\fs72\kf100}HHHH"] {
+        let (start, across) = sweep_of(bigger).unwrap();
+        near(start - pen(bigger), beside * 2.0, 0.01);
+        near(across, across_of("HHHH") * 2.0, 0.01);
+    }
+    // One after another size, by its own.
+    let after = r"{\kf100}HH{\fs72\kf100}HHHH";
+    let (start, across) = sweep_from(after, 1.0).unwrap();
+    near(start - pen(after) - across_of("HH"), beside * 2.0, 0.01);
+    near(across, across_of("HHHH") * 2.0, 0.01);
+    // An underline starts where its first letter does.
+    let ruled = r"{\u1\kf100}HHHH";
+    let (start, across) = sweep_of(ruled).unwrap();
+    near(start, pen(ruled), 0.01);
+    near(across, across_of("HHHH"), 0.01);
+}
+
+#[test]
+fn a_sweep_goes_by_its_letters_spacing_but_for_the_last_ones() {
+    let a = across_of("AB") - across_of("B");
+    // How far right of its start a letter's ink is.
+    let beside = |letter: &str| {
+        let alone = format!(r"{{\kf100}}{letter}");
+        sweep_of(&alone).unwrap().0 - glyphs_across(&alone).0[0]
+    };
+    // What A is set apart from B by isn't its own.
+    let (_, across) = sweep_of(r"{\fsp10\kf100}A{\kf100}B").unwrap();
+    near(across, a, 0.01);
+    let (_, across) = sweep_of(r"{\fsp10\kf100}HHHH").unwrap();
+    near(across, across_of("HHHH") + 30.0, 0.01);
+    // Its second letter set back past its first's start: from that one's
+    // ink, by how far that one's end is from the first's start.
     let back = r"{\fsp-20\kf100}iW";
     let (starts, _) = glyphs_across(back);
     let [i, w] = starts[..] else {
         panic!("{starts:?}");
     };
-    let (plain, end) = glyphs_across("iW");
-    let [plain_i, plain_w] = plain[..] else {
-        panic!("{plain:?}");
-    };
-    let (i_wide, w_wide) = (plain_w - plain_i, end - plain_w);
-    assert!(w < i && i + i_wide < w + w_wide, "{starts:?} {plain:?}");
-    let sweeps = sweeps_at(back, 0.5);
-    let [half] = sweeps[..] else {
-        panic!("{sweeps:?}");
-    };
-    near(f32::from(half.left()), w, 0.01);
-    near(f32::from(half.size.width), w_wide / 2.0, 0.01);
-    // One whose next syllable starts before it does: swept forwards
-    // across its own letter.
+    assert!(w < i, "{starts:?}");
+    let (start, across) = sweep_of(back).unwrap();
+    near(start, w + beside("W"), 0.01);
+    near(across, w + across_of("W") - i, 0.01);
+    // One whose next syllable starts before it does: its own letter.
     let ahead = r"{\fsp-100\kf100}A{\kf100}B";
     let (starts, _) = glyphs_across(ahead);
-    let [a, b] = starts[..] else {
-        panic!("{starts:?}");
-    };
-    let (plain, _) = glyphs_across("AB");
-    assert!(b < a, "{starts:?}");
-    let sweeps = sweeps_at(ahead, 0.5);
-    let [first] = sweeps[..] else {
+    assert!(starts[1] < starts[0], "{starts:?}");
+    let (start, across) = sweep_of(ahead).unwrap();
+    near(start, starts[0] + beside("A"), 0.01);
+    near(across, a, 0.01);
+}
+
+#[test]
+fn a_syllable_set_back_to_end_before_it_starts_is_sung_once_its_over() {
+    let back = r"{\2c&H0000FF&\fsp-100\kf100}AB";
+    for since in [0.01, 0.5, 0.99] {
+        assert_eq!(sweeps_at(back, since), []);
+        let part = sung_at(&[("Default", back)], since);
+        assert_eq!(ink(&part), None, "{since}");
+    }
+    let over = sung_at(&[("Default", back)], 1.0);
+    assert!(ink(&over).is_some());
+    assert_eq!(extent(&over, red), None);
+}
+
+#[test]
+fn a_drawing_is_swept_from_its_own_left_and_apart_from_the_letters_beside_it() {
+    // 80 pixels wide, centered on 315, its points starting 20 on.
+    let (start, across) = sweep_of(r"{\kf100\p1}m 20 0 l 100 0 100 30 20 30").unwrap();
+    near(start, 295.0, 0.01);
+    near(across, 80.0, 0.01);
+    // Set apart, it's as wide.
+    let (_, across) = sweep_of(r"{\fsp10\kf100\p1}m 0 0 l 80 0 80 30 0 30").unwrap();
+    near(across, 80.0, 0.01);
+    // First in its syllable, it's swept, and the letters sung at its end.
+    let before = r"{\2c&H0000FF&\kf100\p1}m 0 0 l 80 0 80 30 0 30{\p0}HH";
+    let (_, across) = sweep_of(before).unwrap();
+    near(across, 80.0, 0.01);
+    // Last, the letters are, and it's sung at theirs.
+    let after = r"{\2c&H0000FF&\kf100}HH{\p1}m 0 0 l 80 0 80 30 0 30";
+    let (_, across) = sweep_of(after).unwrap();
+    near(across, across_of("HH"), 0.01);
+    for (text, past) in [(before, 80.0), (after, across_of("HH"))] {
+        let text = [("Default", text)];
+        let [left, ..] = ink(&sung_at(&text, 1.0)).unwrap();
+        let part = sung_at(&text, 0.75);
+        let [.., sung, _] = ink(&part).unwrap();
+        assert!(sung <= left + past, "{sung} past {left} + {past}");
+        assert!(extent(&part, red).unwrap()[2] > left + past);
+        assert_eq!(extent(&sung_at(&text, 1.0), red), None);
+    }
+}
+
+#[test]
+fn right_to_left_letters_are_swept_from_the_left() {
+    if !macs_fonts_here() {
+        return;
+    }
+    let text = r"{\fnArial\2c&H0000FF&\kf100}שלום עולם";
+    let (start, across) = sweep_of(text).unwrap();
+    near(
+        start,
+        ink(&sung_at(&[("Default", text)], 1.0)).unwrap()[0],
+        1.0,
+    );
+    near(across, across_of(text), 0.01);
+    let half = sung_at(&[("Default", text)], 0.5);
+    let ([.., sung, _], [rest, ..]) = (ink(&half).unwrap(), extent(&half, red).unwrap());
+    assert!(sung <= rest, "{sung} {rest}");
+}
+
+#[test]
+fn a_sweep_sings_what_its_blurred_into_but_no_other_syllable() {
+    // Blurred, its letters go further left than their ink, by three of
+    // their Gaussian's deviations: sung there too.
+    let sweeps = sweeps_at(r"{\blur6\kf100}HHHH", 0.5);
+    let [sweep] = sweeps[..] else {
         panic!("{sweeps:?}");
     };
-    near(f32::from(first.left()), a, 0.01);
-    near(
-        f32::from(first.size.width),
-        (plain[1] - plain[0]) / 2.0,
-        0.01,
-    );
-    // Set apart, it's swept as far as the next starts, its spacing too.
-    let apart = r"{\fsp10\kf100}A{\kf100}B";
-    let (starts, _) = glyphs_across(apart);
-    let sweeps = sweeps_at(apart, 0.5);
-    let [first] = sweeps[..] else {
+    let pen = glyphs_across("HHHH").0[0];
+    assert!(f32::from(sweep.left()) < pen - 18.0, "{sweep:?} {pen}");
+    // One drawn with the syllable before it is sung from where it starts.
+    let second = r"{\kf50}HH{\kf50}HH";
+    let (starts, _) = glyphs_across(second);
+    let sweeps = sweeps_at(second, 0.75);
+    let [sweep] = sweeps[..] else {
         panic!("{sweeps:?}");
     };
-    near(f32::from(first.left()), starts[0], 0.01);
-    near(
-        f32::from(first.size.width),
-        (starts[1] - starts[0]) / 2.0,
-        0.01,
-    );
+    near(f32::from(sweep.left()), starts[2], 0.01);
 }
 
 #[test]

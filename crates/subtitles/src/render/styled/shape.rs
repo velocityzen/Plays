@@ -235,6 +235,11 @@ pub(super) fn shape<'a>(
         (outline, shadow),
         text_system,
     );
+    let inks = if sweeping(text) {
+        inks(text, (&fills, &starts), sized, text_system)
+    } else {
+        Vec::new()
+    };
     let extent = extent(&fills, wrap_width, align(styled.alignment));
     let heights = row_heights(text, (&fills, &starts), &drawings, sized);
     let height = heights.iter().map(|(_, tall)| tall).sum();
@@ -248,6 +253,7 @@ pub(super) fn shape<'a>(
         cuts,
         starts,
         glyph_widths,
+        inks,
         heights,
         drawings,
         faces,
@@ -484,7 +490,8 @@ fn shape_rows(
                     let (row, own) = if spacings.is_empty() {
                         (row, Vec::new())
                     } else {
-                        let own = own_widths(&row.unwrapped_layout);
+                        let drawn = widened(row.clone(), at, widths);
+                        let own = own_widths(&drawn.unwrapped_layout);
                         (spaced_apart(row, at, spacings), own)
                     };
                     (Rc::new(widened(row, at, widths)), own)
@@ -504,6 +511,45 @@ fn own_widths(layout: &LineLayout) -> Vec<f32> {
         .map(|glyph| f32::from(glyph.position.x));
     let ends = starts.clone().skip(1).chain([f32::from(layout.width)]);
     starts.zip(ends).map(|(start, end)| end - start).collect()
+}
+
+/// How far on from where it starts the ink of each glyph of `text`'s rows
+/// is, back if it's less than 0, as wide as it's stretched; none if it has
+/// none: the rows are shaped as `fills`, from `starts` in its bytes, its
+/// spans in `faces` as `sizings` size them, its line's letters
+/// `line_height` pixels tall.
+fn inks(
+    text: &Text,
+    (fills, starts): (&[Rc<WrappedLine>], &[usize]),
+    (faces, sizings, line_height): (&[Face], &[Sizing], f32),
+    text_system: &WindowTextSystem,
+) -> Vec<Vec<Option<f32>>> {
+    let mut end = 0;
+    let spans: Vec<(usize, f32, f32)> = text
+        .spans
+        .iter()
+        .zip(sizings.iter().copied().chain(iter::repeat(Sizing::LINE)))
+        .map(|(span, sizing)| {
+            end += span.len;
+            let stretch = span.look.map_or(1.0, |look| look.turn.stretch);
+            (end, sized(faces, sizing, line_height).1, stretch)
+        })
+        .collect();
+    let ink = |font_id, at: usize, id| {
+        let &(_, font_size, stretch) = spans.get(spans.partition_point(|&(end, ..)| end <= at))?;
+        let bounds = text_system.glyph_bounds(font_id, px(font_size), id)?;
+        Some(f32::from(bounds.left()) * stretch)
+    };
+    fills
+        .iter()
+        .zip(starts)
+        .map(|(fill, start)| {
+            let runs = fill.unwrapped_layout.runs.iter();
+            runs.flat_map(|run| run.glyphs.iter().map(|glyph| (run.font_id, glyph)))
+                .map(|(font_id, glyph)| ink(font_id, start + glyph.index, glyph.id))
+                .collect()
+        })
+        .collect()
 }
 
 /// Where a line's text's letters are stretched, in bytes, and how many
