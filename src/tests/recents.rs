@@ -28,7 +28,7 @@ fn it_keeps_the_latest_few_once_each(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_file_is_noted_by_its_full_path(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        note_file(Path::new("clip.mp4"), cx);
+        note_source(&Source::File("clip.mp4".into()), cx);
         let full = std::env::current_dir().unwrap().join("clip.mp4");
         assert_eq!(FILES.list(cx), [full.to_string_lossy()]);
     });
@@ -41,19 +41,53 @@ fn a_file_is_noted_by_its_full_path(cx: &mut TestAppContext) {
 fn a_file_whose_name_isnt_utf8_is_noted_whole(cx: &mut TestAppContext) {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
-    let one = Path::new(OsStr::from_bytes(b"/media/a\xff.mkv"));
-    let other = Path::new(OsStr::from_bytes(b"/media/a\xfe.mkv"));
+    let one = Source::File(OsStr::from_bytes(b"/media/a\xff.mkv").into());
+    let other = Source::File(OsStr::from_bytes(b"/media/a\xfe.mkv").into());
     cx.update(|cx| {
-        note_file(one, cx);
-        note_file(other, cx);
+        note_source(&one, cx);
+        note_source(&other, cx);
         let noted = FILES.list(cx);
         assert_eq!(noted, ["file:///media/a%FE.mkv", "file:///media/a%FF.mkv"]);
-        let opened: Vec<_> = noted
-            .iter()
-            .map(|file| media::source::addressed(file))
-            .collect();
+        let opened: Vec<_> = noted.iter().map(|file| Source::addressed(file)).collect();
         assert_eq!(opened, [other, one]);
     });
+}
+
+/// A stream is noted by its URL whole, as it opens again only so, once
+/// however often it's played, and two that differ in their query apart.
+#[gpui::test]
+fn a_stream_is_noted_by_its_url_whole_and_once(cx: &mut TestAppContext) {
+    let [one, other] =
+        ["1", "2"].map(|id| format!("https://user:pass@cdn.example/live/a.m3u8?id={id}"));
+    cx.update(|cx| {
+        for url in [&one, &other, &one] {
+            note_source(&Source::Url(url.clone()), cx);
+        }
+        assert_eq!(FILES.list(cx), [one, other]);
+    });
+}
+
+/// A file is shown by its name and folder, and a stream by its host, the
+/// end of its path, and its URL, but nothing in it that may be secret.
+#[test]
+fn a_stream_is_shown_without_its_user_password_or_query() {
+    let shown = |address: &str| {
+        let (name, place) = shown(address);
+        (name, place.unwrap_or_default())
+    };
+    let of = |name: &str, place: &str| (name.to_owned(), place.to_owned());
+    assert_eq!(shown("/media/a.mkv"), of("a.mkv", "/media"));
+    assert_eq!(
+        shown("https://user:secret@cdn.example:8443/live/a.m3u8?token=secret#secret"),
+        of(
+            "cdn.example:8443/a.m3u8",
+            "https://cdn.example:8443/live/a.m3u8"
+        )
+    );
+    assert_eq!(
+        shown("rtsp://user:secret@camera"),
+        of("camera", "rtsp://camera")
+    );
 }
 
 #[gpui::test]

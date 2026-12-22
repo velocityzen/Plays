@@ -211,6 +211,27 @@ fn what_opens_a_source_again_names_it_whole() {
     );
 }
 
+/// A file and a stream are had again from their addresses; what is
+/// neither a file's URL nor a stream's is a path.
+#[cfg(unix)]
+#[test]
+fn an_address_names_its_file_or_stream_again() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let sources = [
+        Source::File("/media/a b é%20.mkv".into()),
+        Source::File(OsStr::from_bytes(b"/media/a\xff.mkv").into()),
+        Source::Url("https://user:pass@example.com/live.m3u8?k=1#t".into()),
+        Source::Url("rtsp://camera".into()),
+    ];
+    for source in sources {
+        assert_eq!(Source::addressed(&source.address()), source);
+    }
+    for path in ["", "gopher://example.com/a.mkv", "https://", "/m/http://a"] {
+        assert_eq!(Source::addressed(path), Source::File(path.into()));
+    }
+}
+
 /// A path is named by itself; its name not UTF-8, by its `file://` URL,
 /// which names it again whole, so two names alike but for such bytes are
 /// named apart. Relative and not UTF-8, it's named as near as text comes,

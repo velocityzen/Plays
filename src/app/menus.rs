@@ -20,7 +20,6 @@ use crate::audio::output_kind;
 use crate::audio::outputs::{self, Output, SYSTEM_DEFAULT};
 use crate::block::cast_to;
 use crate::cast::{Casting, Device, Protocol, Shows};
-use crate::files;
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
@@ -176,7 +175,7 @@ fn help_menu(state: &MenuState) -> Menu {
     }
 }
 
-/// Opening and closing files and windows, and the files played lately.
+/// Opening and closing files and windows, and what played lately.
 fn file_menu(state: &MenuState) -> Menu {
     let mut items = items(&["window.open_files", "window.open_url"], state);
     items.extend(recent_menu(state).map(MenuItem::submenu));
@@ -199,31 +198,22 @@ fn file_menu(state: &MenuState) -> Menu {
     }
 }
 
-/// The files played lately, the latest first, to open in the window in
-/// front (`OpenRecent`), each by its name, with its folder where two share
-/// one; and Clear Recent Files. None without any.
+/// The files and streams played lately, the latest first, to open in the
+/// window in front (`OpenRecent`), each by its name, with where it is
+/// (`recents::shown`) where two share one; and Clear Recent Files. None
+/// without any.
 fn recent_menu(state: &MenuState) -> Option<Menu> {
     let files = &state.recent_files;
-    let named: Vec<(String, String)> = files
-        .iter()
-        .map(|file| {
-            let path = media::source::addressed(file);
-            let path = path.as_path();
-            (
-                files::name(path),
-                path.parent().map(files::shown).unwrap_or_default(),
-            )
-        })
-        .collect();
+    let named: Vec<(String, Option<String>)> =
+        files.iter().map(|file| recents::shown(file)).collect();
     let shared = |name: &str| named.iter().filter(|(other, _)| other == name).count() > 1;
     let mut items: Vec<MenuItem> = files
         .iter()
         .zip(&named)
-        .map(|(file, (name, folder))| {
-            let title = if shared(name) {
-                format!("{name} — {folder}")
-            } else {
-                name.clone()
+        .map(|(file, (name, place))| {
+            let title = match place {
+                Some(place) if shared(name) => format!("{name} — {place}"),
+                _ => name.clone(),
             };
             MenuItem::action(title, OpenRecent(file.clone()))
         })
@@ -602,9 +592,10 @@ fn other_window_menu(state: &MenuState) -> Option<Menu> {
     })
 }
 
-/// File → Open Recent's item for a file: it opens as `app.open` opens it
-/// or, with ⌘ held as it's clicked, is added to the window in front,
-/// whatever Settings say opening several does, as ⌘ adds one in Go to….
+/// File → Open Recent's item for a file or stream, by its address: it
+/// opens as `app.open` opens it or, with ⌘ held as it's clicked, is added
+/// to the window in front, whatever Settings say opening several does, as
+/// ⌘ adds one in Go to….
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = plays, no_json)]
 pub struct OpenRecent(pub String);
@@ -693,7 +684,8 @@ pub(super) struct MenuState {
     /// The state of each command that has one, as it is for the window
     /// and block in front.
     states: BTreeMap<&'static str, Value>,
-    /// The full paths of the files played lately, the latest first.
+    /// The addresses of the files and streams played lately, the latest
+    /// first.
     recent_files: Vec<String>,
 }
 

@@ -166,6 +166,8 @@ pub struct Block {
     /// What another Plays casting here says of what it plays, where its
     /// tags say nothing (`tags`).
     sent_tags: Tags,
+    /// What another Plays last cast here (`set_received`).
+    received: Option<Source>,
     title: SharedString,
     /// Its title without its extension, where it has one.
     stem: Option<SharedString>,
@@ -397,6 +399,7 @@ impl Block {
             held_sound: None,
             held_cover: None,
             sent_tags: Tags::default(),
+            received: None,
             title,
             stem,
             around,
@@ -611,6 +614,7 @@ impl Block {
     /// here, which says how it plays (`crate::receiving`).
     pub fn open_in_place(&mut self, source: Source, cx: &mut Context<Self>) {
         self.around.end_playlist();
+        self.received = Some(source.clone());
         self.reopen_as(source, Opening::Paused, self.progress(), cx);
     }
 
@@ -623,8 +627,8 @@ impl Block {
         progress: Option<Note>,
         cx: &mut Context<Self>,
     ) {
-        if let Source::File(path) = &source {
-            recents::note_file(path, cx);
+        if self.received.as_ref() != Some(&source) {
+            recents::note_source(&source, cx);
         }
         log::info!("opening {source}");
         let there = opening == Opening::There;

@@ -27,6 +27,13 @@ pub struct PlayedAs {
 }
 
 impl Block {
+    /// Another Plays casts here what it plays: that stays out of the files
+    /// and streams played lately, played again from its playlist too, as
+    /// its URL opens nothing once the cast ends.
+    pub fn set_received(&mut self) {
+        self.received = Some(self.playback.local().source().clone());
+    }
+
     /// Play as `played` says, from now on.
     pub fn play_as(&mut self, played: PlayedAs, cx: &mut Context<Self>) {
         self.adjustments = played.picture;

@@ -249,6 +249,7 @@ impl ReceivedCast {
         let opening = Opening {
             autoplay: Some(false),
             several_files: Some(SeveralFiles::Together),
+            received: true,
             ..Opening::default()
         };
         let block = window

@@ -361,6 +361,50 @@ fn a_block_another_connection_casts_the_same_file_to_again_is_no_longer_the_firs
     assert!(block.read_with(&cx, |block, _| block.is_playing()));
 }
 
+/// What another Plays casts here, in a new block or in place of what it
+/// cast before, is not among the files played lately, nor once played
+/// again from its block's playlist: its URL opens nothing once the cast
+/// ends. A file that plays there in its place is.
+#[gpui::test]
+fn what_is_cast_here_is_not_among_the_files_played_lately(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let noted = |cx: &mut VisualTestContext| cx.update(|_, cx| crate::recents::FILES.list(cx));
+    let none: [String; 0] = [];
+
+    let first = load(&mut cx, &sender, "clip.mp4", "One", "a block");
+    let (_, block) = playing(&mut cx, &first);
+    assert_eq!(noted(&mut cx), none);
+    // The one a new block opened with, played again.
+    let own = testing::fixture("tone.m4a");
+    let there_and_back = |cx: &mut VisualTestContext, cast: &Source| {
+        let added = vec![Source::File(own.clone())];
+        let adding = block.update(cx, |block, cx| block.add_to_playlist(added, None, cx));
+        adding.detach();
+        wait_until(cx, |cx| {
+            block.read_with(cx, |block, _| block.has_playlist())
+        });
+        for (direction, plays) in [(1, &Source::File(own.clone())), (-1, cast)] {
+            block.update(cx, |block, cx| block.open_neighbor(direction, cx));
+            let source = block.read_with(cx, |block, _| block.player().source().clone());
+            assert_eq!(&source, plays);
+        }
+    };
+    there_and_back(&mut cx, &first);
+    assert_eq!(noted(&mut cx), [own.to_string_lossy()]);
+
+    // And one played in its place, by a connection of its own, as the
+    // first's ended with what it cast.
+    cx.update(|_, cx| crate::recents::FILES.clear(cx));
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let next = load(&mut cx, &sender, "clip-subs.mkv", "Two", "a block");
+    assert_eq!(playing(&mut cx, &next).1, block, "in its place");
+    assert_eq!(noted(&mut cx), none);
+    there_and_back(&mut cx, &next);
+    assert_eq!(noted(&mut cx), [own.to_string_lossy()]);
+}
+
 #[gpui::test]
 fn what_is_loaded_before_the_block_of_the_last_load_opens_plays_in_that_block(
     cx: &mut TestAppContext,

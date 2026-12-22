@@ -35,6 +35,8 @@ pub struct Opening {
     /// Only a folder's video files, or only its sound files: all its
     /// media files if `None`.
     pub kind: Option<file_types::Kind>,
+    /// Whether another Plays casts it here (`Block::set_received`).
+    pub received: bool,
 }
 
 impl PlayerWindow {
@@ -120,15 +122,15 @@ impl PlayerWindow {
         } in blocks
         {
             log::info!("opening {source}");
-            if let Some(path) = from.as_ref().or(match &source {
-                Source::File(path) => Some(path),
-                Source::Url(_) => None,
-            }) {
-                recents::note_file(path, cx);
+            if !opening.received {
+                recents::note_source(from.as_ref().unwrap_or(&source), cx);
             }
             let mixer = mixer.clone();
             let block = cx.new(|cx| {
                 let mut block = Block::new(source, playlist, autoplay, mixer, cx);
+                if opening.received {
+                    block.set_received();
+                }
                 block.set_over_video(shown, cx);
                 block.resume(cx);
                 block.find_neighbors(cx);
@@ -293,9 +295,9 @@ enum Listed {
     One(Source),
     /// What a playlist file lists, which plays in one block.
     List {
-        /// The playlist file, noted among the recent files for it; none for
-        /// one from the network.
-        from: Option<PathBuf>,
+        /// The playlist file, or its URL, noted among the recent files for
+        /// what it lists.
+        from: Source,
         sources: Vec<Source>,
     },
 }
@@ -317,7 +319,7 @@ fn expand(sources: Vec<Source>, kind: Option<file_types::Kind>) -> Vec<Listed> {
             Source::File(path) if playlist_file::is_playlist_file(&path) => {
                 listed.push(match playlist_file::read(&path) {
                     Some(sources) if !sources.is_empty() => Listed::List {
-                        from: Some(path),
+                        from: Source::File(path),
                         sources,
                     },
                     _ => Listed::One(Source::File(path)),
@@ -326,7 +328,7 @@ fn expand(sources: Vec<Source>, kind: Option<file_types::Kind>) -> Vec<Listed> {
             Source::Url(url) if playlist_file::is_playlist_url(&url) => {
                 listed.push(match playlist_file::fetch(&url) {
                     Some(sources) if !sources.is_empty() => Listed::List {
-                        from: None,
+                        from: Source::Url(url),
                         sources,
                     },
                     _ => Listed::One(Source::Url(url)),
@@ -352,7 +354,7 @@ pub fn expanded(sources: Vec<Source>) -> Vec<Source> {
 struct ToOpen {
     source: Source,
     playlist: Vec<Source>,
-    from: Option<PathBuf>,
+    from: Option<Source>,
 }
 
 /// The one block `listed` opens in, playing them all in turn, what a
@@ -360,7 +362,7 @@ struct ToOpen {
 /// A playlist file alone is noted as the one opened.
 fn to_blocks_as_playlist(listed: Vec<Listed>) -> Option<ToOpen> {
     let from = match listed.as_slice() {
-        [Listed::List { from, .. }] => from.clone(),
+        [Listed::List { from, .. }] => Some(from.clone()),
         _ => None,
     };
 
@@ -393,7 +395,7 @@ fn to_blocks(listed: Vec<Listed>) -> Vec<ToOpen> {
             Listed::List { from, sources } => sources.first().cloned().map(|source| ToOpen {
                 source,
                 playlist: sources,
-                from,
+                from: Some(from),
             }),
         })
         .collect()

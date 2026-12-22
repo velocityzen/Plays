@@ -4626,7 +4626,7 @@ The keys that run commands changed.
 
 #### Clear Recent Files
 
-`app.clear_recent_files`: Forget the recently played files that File → Open Recent and Go to… list.
+`app.clear_recent_files`: Forget the recently played files and streams that File → Open Recent and Go to… list.
 
 - Acts on the app.
 - Arguments: none.

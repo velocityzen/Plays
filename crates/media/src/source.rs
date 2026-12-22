@@ -186,6 +186,11 @@ impl Source {
         }
     }
 
+    /// The file or stream `address` names, as `Self::address` has it.
+    pub fn addressed(address: &str) -> Self {
+        Self::from_open_url(address).unwrap_or_else(|| Self::File(address.into()))
+    }
+
     pub fn is_network(&self) -> bool {
         matches!(self, Self::Url(_))
     }

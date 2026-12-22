@@ -112,7 +112,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.clear_recent_files",
         "Clear Recent Files",
-        "Forget the recently played files that File → Open Recent and Go to… list.",
+        "Forget the recently played files and streams that File → Open Recent and Go to… list.",
         |cx| recents::FILES.clear(cx),
     )
     .keywords(&["recent", "history", "forget", "open recent"]),
@@ -755,6 +755,7 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
                 autoplay,
                 several_files,
                 kind: kind.map(Into::into),
+                ..Opening::default()
             };
             player_window.open_as(sources, opening, cx)
         })

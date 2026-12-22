@@ -412,7 +412,7 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
                 let opening = Opening {
                     autoplay: Some(false),
                     several_files: Some(*several),
-                    kind: None,
+                    ..Opening::default()
                 };
                 window
                     .update(cx, |player_window, _, cx| {

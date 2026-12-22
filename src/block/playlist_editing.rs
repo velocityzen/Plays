@@ -209,7 +209,7 @@ impl Block {
             let saved = saved.await;
             this.update(cx, |block, cx| match saved {
                 Ok(()) => {
-                    recents::note_file(&path, cx);
+                    recents::note_source(&Source::File(path), cx);
                     block.note("Saved its playlist", cx);
                 }
                 Err(err) => {

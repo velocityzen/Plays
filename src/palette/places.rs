@@ -1,8 +1,9 @@
 //! Go to…: the places the palette goes to, one list of the windows, the
 //! blocks in them, the media files in the front block's folder and the files
-//! played lately. Each runs a command: Go to Window or Go to Block, Play
-//! File Instead in the front block, or Open Paths or URLs in the window; a
-//! file, with ⌘, Open Paths or URLs adding it to the window.
+//! and streams played lately. Each runs a command: Go to Window or Go to
+//! Block, Play File Instead in the front block, or Open Paths or URLs in the
+//! window; a file or stream, with ⌘, Open Paths or URLs adding it to the
+//! window.
 
 use serde_json::{Value, json};
 
@@ -11,7 +12,7 @@ use super::lookup::Lookup;
 use super::palette::Row;
 use super::search::{self, Haystack};
 use crate::api::{Invocation, Target};
-use crate::files;
+use crate::{files, recents};
 
 /// What a place is, which its row says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +21,7 @@ pub enum Kind {
     Block,
     /// A media file in the front block's folder.
     InFolder,
-    /// A file played lately.
+    /// A file or stream played lately.
     Recent,
 }
 
@@ -50,7 +51,8 @@ impl Kind {
 pub struct Place {
     pub kind: Kind,
     pub label: String,
-    /// Where it is: a block's window, a recent file's folder.
+    /// Where it is: a block's window, a recent file's folder, a recent
+    /// stream's URL.
     pub detail: Option<String>,
     pub run: Invocation,
     /// Where it is already: this window, its block in front, the file it
@@ -92,8 +94,8 @@ impl Place {
 
 /// Everywhere to go from `window` (a target naming one): the windows, in
 /// their order, the blocks in each, the media files in its front block's
-/// folder, once it has been looked through, and the files played lately,
-/// the latest first.
+/// folder, once it has been looked through, and the files and streams
+/// played lately, the latest first.
 pub fn places(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
     let windows = lookup.query("window.ls", &Target::default());
     let windows = windows.as_array().map_or(&[][..], Vec::as_slice);
@@ -174,24 +176,18 @@ fn in_folder(window: &Target, lookup: &dyn Lookup) -> Vec<Place> {
         .collect()
 }
 
-/// The files played lately, the latest first, each with its folder, to
-/// open in `window`, or, with ⌘, to add to it.
+/// The files and streams played lately, the latest first, each with where
+/// it is (`recents::shown`), to open in `window`, or, with ⌘, to add to it.
 fn recent(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
     let open = |args| invocation("app.open", args, window.clone());
     lookup
         .recent_files()
         .into_iter()
         .map(|file| {
-            let path = media::source::addressed(&file);
-            let path = path.as_path();
-            let folder = path.parent().map(files::shown);
-            Place::new(
-                Kind::Recent,
-                files::name(path),
-                open(json!({"urls": [file]})),
-            )
-            .detail(folder)
-            .added(adding(&file, window))
+            let (name, place) = recents::shown(&file);
+            Place::new(Kind::Recent, name, open(json!({"urls": [file]})))
+                .detail(place)
+                .added(adding(&file, window))
         })
         .collect()
 }

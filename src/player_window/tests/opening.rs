@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::slice;
 
 use gpui::{
     Bounds, EntityId, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
@@ -27,7 +28,7 @@ fn one(name: &str) -> Listed {
 
 fn list(from: &str, names: &[&str]) -> Listed {
     Listed::List {
-        from: Some(PathBuf::from(from)),
+        from: file(from),
         sources: names.iter().map(|name| file(name)).collect(),
     }
 }
@@ -36,7 +37,7 @@ fn block(first: &str, playlist: &[&str], from: Option<&str>) -> ToOpen {
     ToOpen {
         source: file(first),
         playlist: playlist.iter().map(|name| file(name)).collect(),
-        from: from.map(PathBuf::from),
+        from: from.map(file),
     }
 }
 
@@ -100,7 +101,7 @@ fn playlist_files_are_read_folders_listed_and_the_rest_left_alone() {
         [
             Listed::One(Source::File(album.join("1.mp3"))),
             Listed::List {
-                from: Some(playlist),
+                from: Source::File(playlist),
                 sources: vec![
                     Source::File(album.join("2.mp4")),
                     Source::File(album.join("1.mp3")),
@@ -133,6 +134,81 @@ fn a_playlist_file_plays_what_it_lists_in_turn_in_a_block_of_its_own(cx: &mut Te
         noted.contains(&list.display().to_string()),
         "the playlist is noted as opened: {noted:?}"
     );
+}
+
+/// What's played lately once `source` has opened in a new block of
+/// `window`, and that block.
+fn noted_once_opened(
+    window: PlayerWindowHandle,
+    cx: &mut VisualTestContext,
+    source: Source,
+) -> (Vec<String>, Entity<Block>) {
+    let players = |cx: &TestAppContext| {
+        window
+            .read_with(cx, |player_window, _| player_window.players())
+            .unwrap()
+    };
+    let before = players(cx).len();
+    window
+        .update(cx, |player_window, _, cx| {
+            player_window.open_sources(vec![source], cx)
+        })
+        .unwrap();
+    testing::wait_until(cx, |cx| {
+        let opened = |block: &Entity<Block>| {
+            block.read_with(cx, |block, _| {
+                let player = block.player();
+                player.is_known() || player.error().is_some()
+            })
+        };
+        players(cx).len() > before && players(cx).iter().all(opened)
+    });
+    let noted = cx.update(|_, cx| recents::FILES.list(cx));
+    (noted, players(cx).pop().unwrap())
+}
+
+/// A stream opened is noted by its URL, one that can't be played too, as
+/// a file is, to try again.
+#[gpui::test]
+fn a_stream_opened_is_noted_by_its_url_playing_or_not(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let folder = fixture("clip.mp4").parent().unwrap().to_owned();
+    let at = media::testing::http::serve(folder, None);
+    let [plays, fails] = ["clip.mp4", "none.mp4"].map(|name| format!("http://{at}/{name}"));
+
+    let (noted, block) = noted_once_opened(window, &mut cx, Source::Url(plays.clone()));
+    assert!(block.read_with(&cx, |block, _| block.player().is_known()));
+    assert_eq!(noted, slice::from_ref(&plays));
+
+    let (noted, block) = noted_once_opened(window, &mut cx, Source::Url(fails.clone()));
+    assert!(block.read_with(&cx, |block, _| block.player().error().is_some()));
+    assert_eq!(noted, [fails, plays]);
+}
+
+/// A playlist opened by its URL is noted by that, as a playlist file is by
+/// its path, and not by the first it lists; and then each stream it goes
+/// on to.
+#[gpui::test]
+fn a_playlist_from_the_network_is_noted_by_its_url(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let folder = fixture("clip.mp4").parent().unwrap().to_owned();
+    let list = "#EXTM3U\nclip-subs.mkv\ntone.m4a\n";
+    let at = media::testing::http::serve_made(folder, move |path| {
+        path.ends_with("list.m3u").then(|| list.as_bytes().to_vec())
+    });
+    let [playlist, first, second] =
+        ["list.m3u", "clip-subs.mkv", "tone.m4a"].map(|name| format!("http://{at}/{name}"));
+
+    let (noted, block) = noted_once_opened(window, &mut cx, Source::Url(playlist.clone()));
+    let source =
+        |cx: &VisualTestContext| block.read_with(cx, |block, _| block.player().source().clone());
+    assert_eq!(source(&cx), Source::Url(first));
+    assert_eq!(noted, slice::from_ref(&playlist));
+
+    step(&block, &mut cx, 1);
+    assert_eq!(source(&cx), Source::Url(second.clone()));
+    let noted = cx.update(|_, cx| recents::FILES.list(cx));
+    assert_eq!(noted, [second, playlist]);
 }
 
 /// Each player window open, where it is, and the files its blocks play,

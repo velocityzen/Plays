@@ -904,7 +904,7 @@ do
 
   ---**Clear Recent Files**
   ---
-  ---Forget the recently played files that File → Open Recent and Go to… list.
+  ---Forget the recently played files and streams that File → Open Recent and Go to… list.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.clear_recent_files() end

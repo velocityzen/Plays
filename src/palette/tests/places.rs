@@ -799,3 +799,30 @@ fn a_file_in_the_folder_whose_name_isnt_utf8_is_listed_by_name_and_played_whole(
         in_w1("block.playback.play_file", json!({"path": itself}))
     );
 }
+
+/// A stream played lately is listed by its host and the end of its path,
+/// with its URL, but not its user, password or query, which may be
+/// secret and aren't searched either; and is opened by its URL whole.
+#[test]
+fn a_recent_stream_is_listed_without_its_secrets_and_opened_whole() {
+    let url = "https://user:secret@cdn.example/live/index.m3u8?token=secret";
+    let mut told = Told::default();
+    told.recent = vec![url.to_owned()];
+    let places = super::places(&window("w1"), &mut told);
+    let [stream] = places.as_slice() else {
+        panic!("{places:?}");
+    };
+    assert_eq!(stream.kind, Kind::Recent);
+    assert_eq!(stream.label, "cdn.example/index.m3u8");
+    assert_eq!(
+        stream.detail.as_deref(),
+        Some("https://cdn.example/live/index.m3u8")
+    );
+    assert_eq!(super::order("live", &places).len(), 1);
+    assert!(super::order("secret", &places).is_empty());
+    let opened = Invocation::new("app.open").in_window("w1");
+    let opened = opened.from(Source::Palette);
+    assert_eq!(stream.run, opened.clone().with_args(json!({"urls": [url]})));
+    let args = json!({"urls": [url], "several_files": "together", "new_window": false});
+    assert_eq!(stream.added, Some(opened.with_args(args)));
+}

@@ -1,15 +1,15 @@
 //! What was used lately, the latest first, each once: the commands run
-//! from the palette, which it lists first, and the files played, which
-//! File → Open Recent and Go to… offer. Each list is kept in a file of its
-//! own in the app's folder, for the next launch.
+//! from the palette, which it lists first, and the files and streams
+//! played, which File → Open Recent and Go to… offer. Each list is kept in
+//! a file of its own in the app's folder, for the next launch.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::path::Path;
 
 use gpui::{App, Global};
 
 use crate::files::{self, Folder};
+use media::Source;
 
 /// A list of what was used lately, and the file it's kept in.
 pub struct Recents {
@@ -24,7 +24,7 @@ pub const COMMANDS: Recents = Recents {
     kept: 8,
 };
 
-/// The full paths of the files played.
+/// The files and streams played, each by its address (`note_source`).
 pub const FILES: Recents = Recents {
     file: "recent-files.json",
     kept: 20,
@@ -110,11 +110,30 @@ impl Recents {
     }
 }
 
-/// Note `file` among the files played lately, by its full path, as
-/// `media::source::address` has it, which opens it again.
-pub fn note_file(file: &Path, cx: &mut App) {
-    let path = std::path::absolute(file).unwrap_or_else(|_| file.to_owned());
-    FILES.note(&media::source::address(&path), cx);
+/// Note `source` among the files and streams played lately, by its address
+/// (`Source::address`), which opens it again: a file's full path, or a
+/// stream's URL, whole, with any user and password in it.
+pub fn note_source(source: &Source, cx: &mut App) {
+    let address = match source {
+        Source::File(file) => {
+            let path = std::path::absolute(file).unwrap_or_else(|_| file.clone());
+            media::source::address(&path)
+        }
+        Source::Url(_) => source.address(),
+    };
+    FILES.note(&address, cx);
+}
+
+/// What the file or stream `address` names is shown as: its name, and
+/// where it is, a file's folder, or a stream's URL without its user,
+/// password and query, which may be secret.
+pub fn shown(address: &str) -> (String, Option<String>) {
+    let source = Source::addressed(address);
+    let place = match &source {
+        Source::File(path) => path.parent().map(files::shown),
+        Source::Url(_) => Some(source.to_string()),
+    };
+    (source.name(), place)
 }
 
 /// Call `changed` whenever a list changes.

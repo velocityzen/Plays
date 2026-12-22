@@ -797,6 +797,70 @@ fn open_recent_lists_a_file_whose_name_isnt_utf8_by_its_name() {
     );
 }
 
+/// A stream played lately is listed by its host and the end of its path,
+/// with its URL where another shares them, but not its user, password or
+/// query, which may be secret; and is opened by its URL whole.
+#[test]
+fn open_recent_lists_a_stream_without_its_secrets_and_opens_it_whole() {
+    let urls = [
+        "https://user:secret@cdn.example/one/index.m3u8?token=secret",
+        "https://cdn.example/two/index.m3u8",
+        "rtsp://user:secret@camera/door",
+    ];
+    let state = MenuState {
+        recent_files: urls.map(str::to_owned).into(),
+        ..MenuState::default()
+    };
+    let menu = recent_menu(&state).expect("Open Recent");
+    let items: Vec<(String, Option<OpenRecent>)> = menu.items[..urls.len()]
+        .iter()
+        .map(|item| match item {
+            MenuItem::Action { name, action, .. } => (
+                name.to_string(),
+                action.as_any().downcast_ref::<OpenRecent>().cloned(),
+            ),
+            _ => (String::new(), None),
+        })
+        .collect();
+    let names = [
+        "cdn.example/index.m3u8 — https://cdn.example/one/index.m3u8",
+        "cdn.example/index.m3u8 — https://cdn.example/two/index.m3u8",
+        "camera/door",
+    ];
+    let expected = names
+        .iter()
+        .zip(urls)
+        .map(|(name, url)| ((*name).to_owned(), Some(OpenRecent(url.into()))));
+    assert_eq!(items, expected.collect::<Vec<_>>());
+}
+
+/// A stream opened by its URL is listed in the menu bar, and its item
+/// opens it again.
+#[gpui::test]
+fn a_stream_opened_is_in_open_recent_which_opens_it_again(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let clip = testing::fixture("clip.mp4");
+    let at = media::testing::http::serve(clip.parent().unwrap().to_owned(), None);
+    let url = format!("http://{at}/clip.mp4");
+    let open = Invocation::new("app.open").with_args(json!({"urls": [url]}));
+    TestAppContext::update(&cx, |cx| api::run(open, cx)).unwrap();
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    cx.run_until_parked();
+    assert_eq!(open_recent_in_the_menu_bar(&cx), [format!("{at}/clip.mp4")]);
+
+    cx.dispatch_action(OpenRecent(url.clone()));
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    let played = window
+        .read_with(&cx, |player_window, cx| {
+            let blocks = player_window.players().into_iter();
+            let sources = blocks.map(|block| block.read(cx).player().source().clone());
+            sources.collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(played, vec![media::Source::Url(url); 2]);
+    assert_eq!(open_recent_in_the_menu_bar(&cx).len(), 1, "listed once");
+}
+
 #[gpui::test]
 fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_say(
     cx: &mut TestAppContext,
