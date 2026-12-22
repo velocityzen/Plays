@@ -137,7 +137,7 @@ impl Target {
     /// or in others.
     fn parse(selector: &str) -> Option<(Self, Specificity)> {
         let (origin, selector) = selector.split_at(selector.find("::cue")?);
-        let (true, origin) = originating(origin)? else {
+        let (true, origin) = originating(origin, 0)? else {
             return None;
         };
         let target = Self::parse_cue(selector)?;
@@ -234,12 +234,20 @@ impl Target {
     }
 }
 
+/// How many `:not()`s in each other are read. Each takes the stack a call
+/// takes, and a file can have any number.
+const NESTED: usize = 16;
+
 /// Whether a compound selector, `selector`, matches a cue's originating
 /// element, which the spec has be one of no name, namespace, attributes,
 /// classes or IDs, with neither a parent nor siblings: `*`, `*|*`, `|*`
 /// or none, and `:not()` of selectors that don't, do; and its
-/// specificity. None if it can't be read.
-fn originating(selector: &str) -> Option<(bool, Specificity)> {
+/// specificity. None if it can't be read, or is in more than `NESTED`
+/// `:not()`s in each other: `depth` is how many it's in.
+fn originating(selector: &str, depth: usize) -> Option<(bool, Specificity)> {
+    if depth > NESTED {
+        return None;
+    }
     let (mut matches, mut specificity) = (true, (0, 0, 0));
     let mut rest = selector;
     // Its namespace, `ns|`, `*|` or `|`: the element's in none.
@@ -301,7 +309,7 @@ fn originating(selector: &str) -> Option<(bool, Specificity)> {
                         // As the most specific selector it has counts.
                         let (mut any, mut most) = (false, (0, 0, 0));
                         for selector in argument.split(',') {
-                            let (one, of) = originating(selector.trim())?;
+                            let (one, of) = originating(selector.trim(), depth + 1)?;
                             any |= one;
                             most = most.max(of);
                         }

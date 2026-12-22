@@ -466,6 +466,36 @@ fn a_selector_before_cue_matches_the_cues_originating_element_as_the_spec_has_it
 }
 
 #[test]
+fn nots_in_each_other_are_read_to_a_depth_and_past_it_drop_only_their_rule() {
+    let (red, blue) = (Some(0xFF_00_00), Some(0x00_00_FF));
+    let nested = |depth: usize, inner: &str| {
+        let (open, close) = (":not(".repeat(depth), ")".repeat(depth));
+        color(&format!(
+            "::cue(c) {{ color: blue }} {open}{inner}{close}::cue(c) {{ color: red }}"
+        ))
+    };
+    for depth in 0..40 {
+        // `*` matches the element, and `video` doesn't: each `:not()` around
+        // it turns that round.
+        let read = depth <= 16;
+        let even = depth % 2 == 0;
+        assert_eq!(
+            nested(depth, "*"),
+            if read && even { red } else { blue },
+            "{depth}"
+        );
+        assert_eq!(
+            nested(depth, "video"),
+            if read && !even { red } else { blue },
+            "{depth}"
+        );
+    }
+    // Far more than a stack has room for.
+    assert_eq!(nested(100_000, "*"), blue);
+    assert_eq!(nested(100_001, "video"), blue);
+}
+
+#[test]
 fn an_originating_elements_selector_counts_toward_a_rules_specificity() {
     let (red, blue) = (Some(0xFF_00_00), Some(0x00_00_FF));
     assert_eq!(

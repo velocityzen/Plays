@@ -54,6 +54,7 @@
 - After 10 wrong PINs in a row, Plays pairs with no other Plays until you turn casting here off and on
 - A stream cast to another Plays goes as its own URL, with any user name and password in it, over that encrypted connection. Other cast devices never get the password
 - Open Recent and Go to… show a stream without the user name, password and query of its URL
+- A WebVTT subtitle style with thousands of selectors inside each other no longer ends Plays
 
 ## Changes to know about
 
