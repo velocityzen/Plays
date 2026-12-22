@@ -70,6 +70,11 @@ fn start_of(timeline: &Timeline, from: usize) -> Start {
             key: keys[from],
             time: timeline.start(from),
         },
+        (Some((keys, Domain::Listed)), _) => Start::Segment {
+            key: keys[from],
+            time: timeline.start(from),
+            at: timeline.start(from) - timeline.start(0),
+        },
         (Some((keys, _)), _) => Start::Key {
             key: keys[from],
             time: timeline.start(from),
@@ -929,7 +934,10 @@ impl Vod {
                         }
                         Some(_) => break,
                         None if segment < state.wanted + AHEAD => break,
-                        None => state = sync::wait(&self.changed, state),
+                        None => {
+                            let _rests = self.cuts.resting();
+                            state = sync::wait(&self.changed, state);
+                        }
                     }
                 }
             }

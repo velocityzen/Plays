@@ -121,6 +121,14 @@ enum Start {
         key: i64,
         time: f64,
     },
+    /// At a keyframe of copied video that starts a segment of the source's
+    /// own, `at` seconds from its first as its playlist lists it; as `Key`
+    /// otherwise.
+    Segment {
+        key: i64,
+        time: f64,
+        at: f64,
+    },
     /// At a frame of copied video that isn't a keyframe, where a segment
     /// starts as keyframes are too far apart; as `Key` otherwise.
     Cut {

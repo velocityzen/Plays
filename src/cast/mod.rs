@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{App, BorrowAppContext, Global, Task};
+use media::decoder::{Downloads, OpenedAgain, open_again};
 use peers::Capabilities;
 use stream_server::{Opener, Server};
 
@@ -204,7 +205,7 @@ impl Casting {
         let mut casting = Self {
             protocols,
             devices: Vec::new(),
-            server: Arc::new(Server::on(address).opening(opener())),
+            server: Arc::new(Server::on(address).opening(opener)),
             spawner: Spawner::Threads,
         };
         casting.devices = casting.found();
@@ -395,18 +396,36 @@ fn told_apart(devices: &mut [Device]) {
     }
 }
 
-/// What opens what the stream server casts, as Plays opens what it plays:
-/// an HLS stream's playlists read by Plays, in its best version, never by
-/// FFmpeg.
+/// What opens what a cast of the stream server's plays, as Plays opens what
+/// it plays: an HLS stream's playlists read by Plays, in its best version,
+/// never by FFmpeg. What's downloaded of one is kept for a while, for the
+/// cast's other reads of it.
 fn opener() -> Opener {
-    Opener::new(|source, stopped| {
+    let downloads = Arc::new(Downloads::default());
+    Opener::new(move |source, place, stopped| {
         let source = match source {
             stream_server::Source::File(path) => media::source::Source::File(path.clone()),
             stream_server::Source::Stream { url, .. } => media::source::Source::Url(url.clone()),
         };
-        media::decoder::open_input(&source, None, move || stopped())
-            .map_err(|err| format!("{err:#}"))
+        let place = place.map(|place| media::decoder::Place {
+            picture: place.picture,
+            sound: place.sound,
+        });
+        let opened = open_again(&source, place, &downloads, move || stopped());
+        opened.map(cast_from).map_err(|err| format!("{err:#}"))
     })
+}
+
+/// What the media crate `opened`, as the stream server has it.
+fn cast_from(opened: OpenedAgain) -> stream_server::Opened {
+    stream_server::Opened {
+        input: opened.input,
+        listed: opened.listed.map(|listed| stream_server::Listed {
+            starts: listed.starts,
+            independent: listed.independent,
+        }),
+        placed: opened.placed,
+    }
 }
 
 #[cfg(test)]

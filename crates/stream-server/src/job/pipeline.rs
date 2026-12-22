@@ -6,7 +6,7 @@
 mod composed;
 mod work;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::Mutex;
@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use decoders::decoding::{Decoding, Job, Out as Decoded};
 use ffmpeg::format::context::Input;
+use ffmpeg::media::Type;
 use ffmpeg::{Packet, ffi, frame};
 use ffmpeg_next as ffmpeg;
 use filters::Filtered;
@@ -25,9 +26,9 @@ use network::lock;
 use super::{Broken, EPSILON, Keys, Mark, Media, Out, Start};
 use crate::Error;
 use crate::encode::{AudioEncoder, VideoEncoder};
-use crate::media::StreamKind;
+use crate::media::{MediaInfo, Place, StreamKind};
 use crate::mux::Muxer;
-use crate::segments::{Domain, set_discard_all_but};
+use crate::segments::{Domain, NEAR, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
 use work::{Decode, PACKETS_AHEAD, Stopped, VideoWork, Work, audio_work, video_work};
 
@@ -81,6 +82,8 @@ impl Version {
 /// once for every version that re-encodes it.
 pub(super) struct Pipeline {
     input: Input,
+    /// Its first packets, read to see where it starts.
+    ahead: VecDeque<Packet>,
     /// The video decoded, where a version re-encodes it.
     decode: Option<Decode>,
     /// Each version made, in the order they were added; `None` once
@@ -155,8 +158,8 @@ impl Lengths {
 }
 
 impl Pipeline {
-    /// Open the source, seek to `start`, and add the version `media` is
-    /// of, from there, as `add` does.
+    /// Open the source at `start`, or seek there, and add the version
+    /// `media` is of, from there, as `add` does.
     pub(super) fn open(
         media: &Media,
         start: Start,
@@ -164,7 +167,6 @@ impl Pipeline {
         domain: Domain,
         stop: Arc<AtomicBool>,
     ) -> Result<Self, Error> {
-        let mut input = media.opener.open(&media.source, stop)?;
         let video = media.plan.video_stream();
         // Dolby Vision's enhancement layer, where it's composed and has a
         // track of its own.
@@ -190,11 +192,10 @@ impl Pipeline {
                     .and_then(SubtitleSource::track),
             )
             .collect();
-        set_discard_all_but(&mut input, &keep, false);
-        // Sound sent later is read from earlier on.
-        seek(&mut input, &start, video, media.plan.audio_delay.max(0.0))?;
+        let (input, ahead) = open_at(media, &start, (video, &keep), &stop)?;
         let mut pipeline = Self {
             input,
+            ahead,
             decode: None,
             versions: Vec::new(),
             subtitles: (media.subtitle_delay, media.subtitle_speed),
@@ -255,7 +256,9 @@ impl Pipeline {
     ) -> Result<Version, Error> {
         let (from_key, from_time) = match start {
             Start::Beginning => (None, f64::NEG_INFINITY),
-            Start::Key { key, time } => (Some(Mark::Key(key)), time),
+            Start::Key { key, time } | Start::Segment { key, time, .. } => {
+                (Some(Mark::Key(key)), time)
+            }
             Start::Cut { key, time } => (Some(Mark::Cut(key)), time),
             Start::Time(time) => (None, time),
         };
@@ -345,7 +348,13 @@ impl Pipeline {
     /// end of the source, or where reading it fails if `broken` says so.
     pub(super) fn step(&mut self, outs: &mut Vec<Out>, broken: Broken) -> Result<bool, Error> {
         let mut packet = Packet::empty();
-        let read = packet.read(&mut self.input);
+        let read = match self.ahead.pop_front() {
+            Some(first) => {
+                packet = first;
+                Ok(())
+            }
+            None => packet.read(&mut self.input),
+        };
         #[cfg(test)]
         let read = match &mut self.reads_left {
             Some(0) => Err(ffmpeg::Error::Other {
@@ -776,7 +785,7 @@ fn copy_video(
     let packet = packet?;
     let in_domain = match domain {
         Domain::Dts => packet.dts().or(packet.pts()),
-        Domain::Pts => packet.pts().or(packet.dts()),
+        Domain::Pts | Domain::Listed => packet.pts().or(packet.dts()),
     };
     if !*started {
         let reached = |from: i64| in_domain.is_some_and(|ts| ts >= from);
@@ -872,6 +881,108 @@ fn drain_audio(encoder: &mut AudioEncoder, made: &mut Vec<Made>) {
     }
 }
 
+/// How long before where a job starts what it reads may start, in seconds:
+/// MPEG-TS's times start over every 26 hours, and one opened past where they
+/// do has other times than one read from its start.
+const BEFORE: f64 = 3600.0;
+
+/// `media`'s source, opened for a job from `start`, its streams in `keep`
+/// alone read, its `video` first, and the packets read of it already. It's
+/// opened there where it can be, reading none before; or, where that isn't
+/// where its playlist lists it, or it can't, at its start, and sought. Sound
+/// sent later is read from earlier on.
+fn open_at(
+    media: &Media,
+    start: &Start,
+    (video, keep): (Option<usize>, &[usize]),
+    stop: &Arc<AtomicBool>,
+) -> Result<(Input, VecDeque<Packet>), Error> {
+    let early = media.plan.audio_delay.max(0.0);
+    if let Some(place) = place(start, media.info.start, early) {
+        let opened = (media.opener).open_at(&media.source, Some(place), Arc::clone(stop))?;
+        let mut input = opened.input;
+        set_discard_all_but(&mut input, keep, false);
+        if !opened.placed {
+            seek(&mut input, start, video, early)?;
+            return Ok((input, VecDeque::new()));
+        }
+        if laid_out(&input, &media.info, keep)
+            && let Some(leader) = video.or(media.plan.audio_stream())
+            && let Some(ahead) = read_by(&mut input, start, leader, early)
+        {
+            return Ok((input, ahead));
+        }
+    }
+    let mut input = media.opener.open(&media.source, Arc::clone(stop))?;
+    set_discard_all_but(&mut input, keep, false);
+    seek(&mut input, start, video, early)?;
+    Ok((input, VecDeque::new()))
+}
+
+/// Where a job from `start` opens its source, which starts at `from`, its
+/// sound read `early` seconds before; none for one from its beginning.
+fn place(start: &Start, from: f64, early: f64) -> Option<Place> {
+    let (picture, time) = match *start {
+        Start::Beginning => return None,
+        Start::Segment { time, at, .. } => (at + EPSILON, time - from),
+        Start::Key { time, .. } | Start::Cut { time, .. } | Start::Time(time) => {
+            (time - from, time - from)
+        }
+    };
+    Some(Place {
+        picture: picture - early,
+        // A little before, as sound may be listed a little off the picture.
+        sound: time - early - NEAR,
+    })
+}
+
+/// Whether `input`'s streams in `keep` are of the kinds that `info` has them
+/// as: opened elsewhere, it could find them in another order.
+fn laid_out(input: &Input, info: &MediaInfo, keep: &[usize]) -> bool {
+    keep.iter().all(|&index| {
+        let medium = input.stream(index).map(|found| found.parameters().medium());
+        match info.stream(index).map(|stream| &stream.kind) {
+            Some(StreamKind::Video(_)) => medium == Some(Type::Video),
+            Some(StreamKind::Audio(_)) => medium == Some(Type::Audio),
+            Some(StreamKind::Subtitle { .. }) => medium == Some(Type::Subtitle),
+            Some(StreamKind::Other) | None => false,
+        }
+    })
+}
+
+/// What's read of `input`, opened where a job is to start, to the first
+/// keyframe of its `leader` stream, its picture or its sound with none; none
+/// where that's past `early` seconds before `start`, as a playlist's times
+/// can be off, or none comes soon.
+fn read_by(
+    input: &mut Input,
+    start: &Start,
+    leader: usize,
+    early: f64,
+) -> Option<VecDeque<Packet>> {
+    let time_base = f64::from(input.stream(leader)?.time_base());
+    let latest = match *start {
+        Start::Beginning => return None,
+        Start::Segment { time, .. } => time + NEAR,
+        Start::Key { key, .. } | Start::Cut { key, .. } => key as f64 * time_base + EPSILON,
+        Start::Time(time) => time + EPSILON,
+    } - early;
+    let mut ahead = VecDeque::new();
+    while ahead.len() < PEEK_PACKETS {
+        let mut packet = Packet::empty();
+        packet.read(input).ok()?;
+        let first = (packet.stream() == leader && packet.is_key())
+            .then(|| packet.pts().or(packet.dts()))
+            .flatten();
+        ahead.push_back(packet);
+        if let Some(first) = first {
+            let first = first as f64 * time_base;
+            return (latest - BEFORE..=latest).contains(&first).then_some(ahead);
+        }
+    }
+    None
+}
+
 /// How far before its target a seek goes again, at first, where the
 /// picture's keyframe after where it landed is past the target, in
 /// seconds: twice as far each time after.
@@ -888,8 +999,12 @@ fn seek(input: &mut Input, start: &Start, video: Option<usize>, early: f64) -> R
     let (stream, ts) = match *start {
         Start::Beginning => return Ok(()),
         // Before the keyframe, which copied video waits for.
-        Start::Key { time, .. } | Start::Cut { time, .. } if early > 0.0 => (-1, at(time - early)),
-        Start::Key { key, .. } | Start::Cut { key, .. } => {
+        Start::Key { time, .. } | Start::Segment { time, .. } | Start::Cut { time, .. }
+            if early > 0.0 =>
+        {
+            (-1, at(time - early))
+        }
+        Start::Key { key, .. } | Start::Segment { key, .. } | Start::Cut { key, .. } => {
             (video.map_or(-1, |video| video as i32), key)
         }
         Start::Time(time) => {
@@ -1031,7 +1146,7 @@ pub(super) fn read_through(
 
 #[cfg(test)]
 #[path = "tests/pipeline.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "tests/pipeline_samples.rs"]

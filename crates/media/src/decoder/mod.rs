@@ -29,6 +29,7 @@ pub(crate) mod cover_file;
 mod cover_tag;
 mod decoders;
 mod demux;
+mod downloads;
 pub(super) mod fetch;
 pub mod hooks;
 mod ladder;
@@ -64,8 +65,9 @@ pub(super) use convert::{convert_pixels, set_aspect, set_colors, set_colorspace}
 pub(crate) use demux::EXACT_SKIP;
 #[cfg(any(test, feature = "testing"))]
 pub use demux::hooks::PANICS_IN_DEMUX;
+pub use downloads::Downloads;
 pub(crate) use open::open_file;
-pub use open::open_input;
+pub use open::{Listed, OpenedAgain, Place, open_again, open_input};
 pub(super) use open::{best_video, chapters};
 pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};

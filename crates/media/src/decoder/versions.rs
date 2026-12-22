@@ -32,7 +32,9 @@ use parking_lot::Mutex;
 use url::Url;
 
 use super::demux::{Feed, Landing, ends_before, next_packet, read_to, seek_before};
+use super::downloads::Downloads;
 use super::ladder::{Ladder, Reach};
+use super::open::{Listed as ListedSegments, Place};
 use super::segments::{Control, Ending, Fetching, Listed, Reading, serve, wait_until};
 use super::splice::{Splice, Stream};
 use super::{AV_TIME_BASE, Shared};
@@ -140,17 +142,22 @@ impl Switching {
             stop: Arc::new(move || stop.interrupted()),
             wait: Arc::new(move |until| wait_until(&time, until, &|| waits.interrupted())),
             control: Mutex::new(control),
+            downloads: None,
             name: source.name(),
         });
-        Self::open_with(fetching, ladder)
+        Self::open_with(fetching, ladder, None)
     }
 
     /// The version of `ladder` to start at, opened for `source` alone, as
     /// read but not played: what is read ahead is not known, and network
-    /// reads give up once `stop` says so.
+    /// reads give up once `stop` says so. What's downloaded is kept in
+    /// `downloads`, if any, and it's read from `from`, if anywhere, where
+    /// it ends.
     pub fn open_alone(
         source: &Source,
         ladder: Ladder,
+        downloads: Option<Arc<Downloads>>,
+        from: Option<Place>,
         stop: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<(Input, Self)> {
         let bitrates = ladder.versions.iter().map(|v| v.bandwidth.max(1)).collect();
@@ -164,13 +171,19 @@ impl Switching {
             stop,
             wait: Arc::new(move |until| wait_until(&Time::System, until, &|| waits())),
             control: Mutex::new(control),
+            downloads: downloads.filter(|_| ladder.reach == Reach::Network),
             name: source.name(),
         });
-        Self::open_with(fetching, ladder)
+        Self::open_with(fetching, ladder, from)
     }
 
-    /// The version of `ladder` to start at, opened as `fetching` fetches.
-    pub fn open_with(fetching: Arc<Fetching>, ladder: Ladder) -> Result<(Input, Self)> {
+    /// The version of `ladder` to start at, opened as `fetching` fetches,
+    /// from `from` if it's said and the stream ends.
+    pub fn open_with(
+        fetching: Arc<Fetching>,
+        ladder: Ladder,
+        from: Option<Place>,
+    ) -> Result<(Input, Self)> {
         let mut playlists = Playlists {
             variables: ladder.variables.clone(),
             reach: ladder.reach,
@@ -179,12 +192,13 @@ impl Switching {
         let version = ladder.start;
         let chosen = ladder.versions.get(version).context("no such version")?;
         let list = playlists.get(&fetching, &chosen.playlist, None)?;
-        let at = list.sequence_of(list.start());
+        let from = from.filter(|_| list.ended);
+        let at = list.sequence_of(from.map_or(list.start(), |from| list.at(from.picture)));
         let mut renditions = Vec::new();
         for url in &ladder.renditions {
             let rendition = playlists.get(&fetching, url, None)?;
             renditions.push(if list.ended {
-                rendition.sequence_of(0)
+                rendition.sequence_of(from.map_or(0, |from| rendition.at(from.sound)))
             } else {
                 at
             });
@@ -207,6 +221,35 @@ impl Switching {
         };
         Ok((input, switching))
     }
+
+    /// Whether the stream ends, not live.
+    pub fn ends(&self) -> bool {
+        (self.reading.lock().lists.first()).is_some_and(|list| list.playlist.ended)
+    }
+
+    /// Where the segments of the version it reads start, where the stream
+    /// ends and its times run on through all of it. They start with
+    /// keyframes if its playlist says so, or if `independent`, as its
+    /// master playlist does.
+    pub fn listed(&self, independent: bool) -> Option<ListedSegments> {
+        let reading = self.reading.lock();
+        let list = &reading.lists.first()?.playlist;
+        let runs_on = |segment: &hls::Segment| {
+            segment.discontinuities == 0 && !segment.tags.iter().any(|tag| tag == GAP)
+        };
+        (list.ended && list.segments.iter().all(runs_on)).then(|| ListedSegments {
+            starts: list.segments.iter().map(|segment| segment.start).collect(),
+            independent: independent || says_independent(&list.tags),
+        })
+    }
+}
+
+/// The tag of a segment its server doesn't have.
+const GAP: &str = "#EXT-X-GAP";
+
+/// Whether a playlist of `tags` says each segment starts with a keyframe.
+pub(super) fn says_independent(tags: &[String]) -> bool {
+    tags.iter().any(|tag| tag == "#EXT-X-INDEPENDENT-SEGMENTS")
 }
 
 /// An input opening, and what it reads.

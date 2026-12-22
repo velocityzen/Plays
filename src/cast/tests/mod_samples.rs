@@ -2,9 +2,10 @@
 
 use std::net::SocketAddr;
 
-use stream_server::{CastRequest, Profile, Segments, Server, Source};
+use stream_server::{Cast, CastRequest, Profile, Segments, Server, Source, VideoPlan};
 
 use super::super::Casting;
+use super::get;
 
 /// Apple's stream on disk, with a master playlist of the test's own that
 /// names its lighter version by a variable, which FFmpeg's reader can't:
@@ -63,5 +64,100 @@ fn the_stream_server_casts_hls_that_ffmpeg_alone_cannot_read() {
         .add(CastRequest::new(source, profile), here)
         .unwrap();
     assert_eq!(cast.media().container, stream_server::Container::Hls);
+    casting.server.remove(&cast);
+}
+
+/// What's at `url` of the server's.
+fn fetched(url: &str) -> Vec<u8> {
+    let (status, body) = get(url);
+    assert_eq!(status, 200, "{url}: {}", String::from_utf8_lossy(&body));
+    body
+}
+
+/// Apple's `stream` in `ignore/`, served over HTTP and cast to a TV that
+/// plays HLS of MPEG-TS: the server, the cast, the address its segments are
+/// at, and each path asked for. None where it isn't there.
+fn cast_apple(stream: &str) -> Option<(Casting, Cast, String, media::testing::http::Asked)> {
+    let master = media::testing::ignored(&format!("hls/{stream}/master.m3u8"))?;
+    let folder = master.parent().unwrap().to_path_buf();
+    let (at, asked) = media::testing::http::serve_noting(folder, None);
+    let url = format!("http://{at}/master.m3u8");
+    let profile = Profile {
+        files: Vec::new(),
+        hls: Some(Segments::Ts),
+        // It's served the stream, not told where it is.
+        fetches_urls: false,
+        ..Profile::default()
+    };
+    let request = CastRequest::new(Source::Stream { url, live: false }, profile);
+    let casting = Casting::local(Vec::new());
+    let here = SocketAddr::from(([127, 0, 0, 1], 0));
+    let cast = casting.server.add(request, here).unwrap();
+    let copied = matches!(cast.plan().video, Some(VideoPlan::Copy { .. }));
+    assert!(copied, "{:?}", cast.plan());
+    let base = cast.url().rsplit_once('/').unwrap().0.to_owned();
+    Some((casting, cast, base, asked))
+}
+
+/// How many times `asked` has a path ending with `path`.
+fn times(asked: &media::testing::http::Asked, path: &str) -> usize {
+    let asked = asked.lock().unwrap();
+    asked.iter().filter(|asked| asked.ends_with(path)).count()
+}
+
+/// A stream whose playlist says that its segments start with keyframes is
+/// cast once two of them came, to see that they do: the TV is told of all of
+/// it at once. Whichever segment the TV asks for, and however it goes back,
+/// none of the stream is downloaded twice.
+#[test]
+fn a_stream_is_cast_from_what_its_playlist_lists_and_downloaded_once() {
+    let Some((casting, cast, base, asked)) = cast_apple("apple-bipbop-fmp4") else {
+        return;
+    };
+    // What says how to read each, and the first two segments of the picture.
+    assert_eq!(times(&asked, "v4/main.mp4"), 3, "{asked:?}");
+    let playlist = String::from_utf8(fetched(&format!("{base}/video.m3u8"))).unwrap();
+    assert_eq!(playlist.matches("#EXTINF:6.0").count(), 5, "{playlist}");
+    assert!(playlist.ends_with("#EXT-X-ENDLIST\n"), "{playlist}");
+    let of = |segment: usize| fetched(&format!("{base}/{segment}.ts"));
+    let fourth = of(3);
+    // Neither the third, nor all before it to find where it is.
+    let video = times(&asked, "v4/main.mp4");
+    assert!((4..=5).contains(&video), "{video}: {asked:?}");
+    for segment in [0, 4, 1, 2] {
+        assert!(!of(segment).is_empty(), "{segment}");
+    }
+    assert!(of(3) == fourth, "made again as before");
+    assert_eq!(times(&asked, "v4/main.mp4"), 1 + 5, "{asked:?}");
+    assert_eq!(times(&asked, "a1/main.mp4"), 1 + 5, "{asked:?}");
+    assert_eq!(times(&asked, "v2/main.mp4"), 0, "its best version alone");
+    casting.server.remove(&cast);
+}
+
+/// A stream whose segments don't start with keyframes is cut where reading
+/// it finds them, each part downloaded once for that and for the TV.
+#[test]
+fn a_stream_read_for_its_keyframes_is_downloaded_once() {
+    let Some((casting, cast, base, asked)) = cast_apple("apple-bipbop-ts") else {
+        return;
+    };
+    let mut segment = 0;
+    let listed = loop {
+        let playlist = String::from_utf8(fetched(&format!("{base}/video.m3u8"))).unwrap();
+        let count = playlist.matches("#EXTINF").count();
+        if playlist.contains("#EXT-X-ENDLIST") && segment == count {
+            break count;
+        }
+        // Those listed so far: a segment is made only once it's found.
+        while segment < count {
+            assert!(!fetched(&format!("{base}/{segment}.ts")).is_empty());
+            segment += 1;
+        }
+    };
+    assert_eq!(listed, 5);
+    for segment in ["0.ts", "1.ts", "2.ts"] {
+        let path = format!("gear2/fileSequence{segment}");
+        assert_eq!(times(&asked, &path), 1, "{path}: {asked:?}");
+    }
     casting.server.remove(&cast);
 }

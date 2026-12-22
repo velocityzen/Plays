@@ -162,6 +162,7 @@ impl Rig {
             stop: Arc::new(move || stops.load(Ordering::Relaxed)),
             wait: Arc::new(|_| {}),
             control: Mutex::new(Control::new(BITRATES.to_vec(), start).unwrap()),
+            downloads: None,
             name: "test".to_owned(),
         });
         Self {

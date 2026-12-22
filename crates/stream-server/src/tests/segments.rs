@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::*;
-use crate::media::Source;
+use crate::media::{Listed, Opened, Opener, Source};
 use crate::plan::Delivery;
 use crate::profile::{Segments, VideoCodec};
 
@@ -522,18 +522,304 @@ fn the_longest_at_first_is_known_once_a_scan_has_read_far_enough_of_a_file_still
     let (_, info) = unindexed();
     let (host, source) = hung();
     // Segments half a second long, cut at its keyframes, a second
-    // apart: ten of them five seconds in, and the first 24,000 bytes
-    // seven seconds of it.
+    // apart: the first 9,000 bytes hold two of them and the third's first
+    // frames, all it waits for over a network.
     let cuts = Cuts::scan((&source, &Default::default()), &info, 0, 0.5);
-    let mut held = send_part(&host, "clip-no-duration.mkv", 24_000);
+    let mut held = send_part(&host, "clip-no-duration.mkv", 9_000);
     // Never called off: waiting for the rest, it waits on.
     let longest = cuts.longest_at_first(&AtomicBool::new(false));
     assert_eq!(longest, 1.0);
     let read = lock(&cuts.found).read;
-    assert!((5.0..=7.2).contains(&read), "read to {read}");
-    assert!(cuts.listed() >= 5, "{} listed", cuts.listed());
+    assert!((2.0..=3.0).contains(&read), "read to {read}");
+    assert_eq!(cuts.listed(), 2);
     assert!(!lock(&cuts.found).done, "the rest is still to come");
     cuts.close();
     crate::media::told::until(&cuts.stop);
     until_let_go(&mut held);
+}
+
+/// clip-no-duration.mkv, taken to last 12 s, with a keyframe each second,
+/// as opened of a stream whose playlist lists segments that start at
+/// `starts`, and says that each starts with a keyframe if `independent`:
+/// where it's cut into segments `target` long.
+fn listed_as(starts: &[f64], independent: bool, target: f64) -> Option<Timeline> {
+    let (mut input, info) = unindexed();
+    let said = Listed {
+        starts: starts.to_vec(),
+        independent,
+    };
+    let cuts = listed(&mut input, &said, &info, &copied(0), target)?;
+    let extent = cuts.read(|_, extent| extent);
+    assert_eq!(extent, Extent::Whole, "known at once");
+    Some(whole(&cuts))
+}
+
+/// Segments of an HLS stream's copied video start where its playlist lists
+/// its own, those shorter than a segment is to be put together: half a frame
+/// before, each known by the first keyframe from a quarter of a second
+/// before.
+#[test]
+fn a_streams_video_is_cut_where_its_playlist_lists_segments() {
+    let starts = [0.0, 2.02, 4.01, 6.0, 7.99, 10.0];
+    let cut = listed_as(&starts, false, 3.0).expect("trusted");
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    let expected = [0.0, 4.01, 7.99].map(|start| start - 0.02);
+    assert_eq!(cut.len(), 3);
+    assert!((cut.starts.iter().zip(expected)).all(|(a, b)| near(*a, b)));
+    assert_eq!(cut.end, 12.0);
+    assert!(cut.forced.is_empty());
+    // In milliseconds, its time base.
+    let keys = vec![-250, 3760, 7740];
+    assert_eq!(cut.keyframes, Some((keys, Domain::Listed)));
+    // One segment is all there is to check.
+    assert_eq!(listed_as(&[0.0], false, 12.0).unwrap().len(), 1);
+}
+
+/// The second segment is looked at for where its keyframe is, unless the
+/// playlist says that there is one; and also where it lists whole seconds,
+/// as they may be rounded.
+#[test]
+fn a_playlist_is_trusted_where_it_says_so_or_its_second_segment_starts_with_a_keyframe() {
+    let off = [0.0, 2.5, 5.0, 7.5];
+    assert!(listed_as(&off, false, 2.0).is_none(), "no keyframe there");
+    assert!(listed_as(&off, true, 2.0).is_some(), "it says there is");
+    // As far off as a tenth of a second.
+    assert!(listed_as(&[0.0, 2.09, 4.0], false, 2.0).is_some());
+    assert!(listed_as(&[0.0, 2.11, 4.0], false, 2.0).is_none());
+    assert!(listed_as(&[0.0, 1.91, 4.0], false, 2.0).is_some());
+    assert!(listed_as(&[0.0, 1.89, 4.0], false, 2.0).is_none());
+    let whole = [0.0, 3.0, 6.0, 9.0];
+    for independent in [true, false] {
+        assert!(listed_as(&whole, independent, 3.0).is_some());
+        // Past the last of its keyframes.
+        assert!(listed_as(&[0.0, 12.0], independent, 3.0).is_none());
+    }
+}
+
+/// Where the second segment has no keyframe at its start, no more of the
+/// stream is read to find one.
+#[test]
+fn a_streams_start_is_read_no_further_than_its_second_segment() {
+    let (mut input, _) = unindexed();
+    let said = Listed {
+        starts: vec![0.0, 2.5, 5.0],
+        independent: false,
+    };
+    assert_eq!(origin(&mut input, (0, 1e-3), &said, 0.0), None);
+    // Of 300 frames, 25 a second.
+    let left = input.packets().count();
+    assert!((230..=235).contains(&left), "{left} left");
+}
+
+/// Only the picture is read to see how a stream starts; its sound is read
+/// as before, whether it's cut as its playlist lists it or not.
+#[test]
+fn a_streams_sound_is_read_past_the_look_at_its_start() {
+    for (next, trusted) in [(1.0, true), (0.7, false)] {
+        let (mut input, info) = opened("clip-chapters.mkv");
+        let said = Listed {
+            starts: vec![0.0, next],
+            independent: false,
+        };
+        let cut = listed(&mut input, &said, &info, &copied(0), 1.0);
+        assert_eq!(cut.is_some(), trusted);
+        assert!((input.packets()).any(|(stream, _)| stream.index() != 0));
+    }
+}
+
+/// Whole seconds are rounded, and drift from where segments start, where
+/// the second isn't exactly where it's listed: its keyframe, two seconds in,
+/// is a frame late here.
+#[test]
+fn whole_seconds_that_are_rounded_are_not_trusted() {
+    let (mut input, info) = unindexed();
+    // 2.0 s and a frame, as a time base in which a tick is longer has it.
+    let said = Listed {
+        starts: vec![0.0, 2.0],
+        independent: true,
+    };
+    let from = |input: &mut Input, time_base: f64| origin(input, (0, time_base), &said, 0.0);
+    assert_eq!(from(&mut input, 1e-3), Some(0.0));
+    let (mut input, _) = opened("clip-no-duration.mkv");
+    assert_eq!(info.start, 0.0);
+    assert_eq!(from(&mut input, 1.001e-3), None);
+    let (mut input, _) = opened("clip-no-duration.mkv");
+    let said = Listed {
+        starts: vec![0.0, 2.0, 4.5],
+        independent: true,
+    };
+    let trusted = origin(&mut input, (0, 1.001e-3), &said, 0.0);
+    assert_eq!(trusted, Some(0.0), "not all are whole");
+}
+
+/// Not where the first frame isn't a keyframe at the start of the media, as
+/// of a stream read on already; nor for video whose keyframes are closer
+/// than its playlist can tell apart.
+#[test]
+fn a_playlist_is_not_trusted_where_its_start_is_not_known() {
+    let said = Listed {
+        starts: vec![0.0, 2.02, 4.0],
+        independent: true,
+    };
+    let trusted = |input: &mut Input, start: f64, time_base: f64| {
+        origin(input, (0, time_base), &said, start).is_some()
+    };
+    let (mut input, _) = unindexed();
+    ffmpeg::Packet::empty().read(&mut input).unwrap();
+    assert!(!trusted(&mut input, 0.0, 1e-3), "from its second frame");
+    for (start, is) in [(-0.6, false), (-0.4, true), (0.4, true), (0.6, false)] {
+        let (mut input, _) = unindexed();
+        assert_eq!(trusted(&mut input, start, 1e-3), is, "{start}");
+    }
+    // Keyframes 0.4 s apart, played faster, and 0.6 s.
+    for (time_base, is) in [(0.4e-3, false), (0.6e-3, true)] {
+        let (mut input, _) = unindexed();
+        assert_eq!(trusted(&mut input, 0.0, time_base), is, "{time_base}");
+    }
+}
+
+/// Segments longer than copied video's may be are left to a scan, which
+/// can cut within them; so is anything but copied video.
+#[test]
+fn long_segments_and_other_video_are_not_cut_as_a_playlist_lists_them() {
+    assert!(listed_as(&[0.0, 5.0, 10.0], false, 1.0).is_some());
+    assert!(listed_as(&[0.0, 6.0], false, 1.0).is_none());
+    assert!(listed_as(&[0.0, 5.0, 11.0], true, 1.0).is_none());
+    let (mut input, info) = unindexed();
+    let said = Listed {
+        starts: vec![0.0, 2.0, 4.0],
+        independent: true,
+    };
+    assert!(listed(&mut input, &said, &info, &sound(), 2.0).is_none());
+    assert!(listed(&mut input, &said, &info, &copied(9), 2.0).is_none());
+    // Nor is the first read to see how it starts.
+    let long = Listed {
+        starts: vec![0.0, 6.0],
+        ..said
+    };
+    assert!(listed(&mut input, &long, &info, &copied(0), 1.0).is_none());
+    // Its frames are all still there to read.
+    assert_eq!(input.packets().count(), 300);
+}
+
+/// One listed so soon after the one before that their keyframes couldn't be
+/// told apart isn't cut at.
+#[test]
+fn a_segment_listed_too_soon_after_another_is_not_cut_at() {
+    let lists = [0.0, 1.4, 2.9, 3.3, 4.3, 5.2, 6.6, 8.0, 9.4, 10.8];
+    let cut = listed_as(&lists, true, 0.3).expect("trusted");
+    let starts: Vec<f64> = cut.starts.iter().map(|start| start + 0.02).collect();
+    let expected = [0.0, 1.4, 2.9, 4.3, 5.2, 6.6, 8.0, 9.4, 10.8];
+    assert_eq!(starts.len(), expected.len(), "{starts:?}");
+    assert!((starts.iter().zip(expected)).all(|(a, b)| (a - b).abs() < 1e-9));
+}
+
+/// What opens a stream as clip-no-duration.mkv.
+fn as_a_stream() -> (Source, Opener) {
+    crate::init();
+    let opener = Opener::new(|_, _, stopped| {
+        let Source::File(path) = source("clip-no-duration.mkv") else {
+            unreachable!()
+        };
+        let options = ffmpeg::Dictionary::new();
+        ffmpeg_safe::input_file_with(&path, move || stopped(), options)
+            .map(Opened::from)
+            .map_err(|err| err.to_string())
+    });
+    let url = "http://example.test/recording.ts".to_owned();
+    (Source::Stream { url, live: false }, opener)
+}
+
+/// Segments of two seconds, none found yet by a scan over a network.
+fn far() -> Arc<Cuts> {
+    let timeline = Timeline {
+        starts: Vec::new(),
+        end: 0.0,
+        keyframes: Some((Vec::new(), Domain::Pts)),
+        forced: Vec::new(),
+    };
+    let mut cuts = Cuts::new(timeline, false, true, 0.0, 2.0);
+    cuts.far = true;
+    Arc::new(cuts)
+}
+
+/// Once the scan has waited for the jobs `times` times, however long that
+/// takes: how far it's read then, and whether it's done.
+fn yielded(cuts: &Cuts, times: usize) -> (f64, bool) {
+    let mut found = lock(&cuts.found);
+    while found.yielded < times {
+        found = crate::sync::wait(&cuts.changed, found);
+    }
+    (found.read, found.done)
+}
+
+/// Over a network a scan reads nothing while a job does. It reads on while
+/// the job waits for what it finds, or for what it made to be asked for,
+/// and once the job has ended.
+#[test]
+fn a_scan_over_a_network_leaves_it_to_the_jobs() {
+    let (_, info) = unindexed();
+    let (stream, opener) = as_a_stream();
+    let started = |held: &mut dyn FnMut(&Arc<Cuts>)| {
+        let cuts = far();
+        thread::scope(|scope| {
+            // A job reads before the scan does.
+            let known = cuts.known();
+            let scanning = scope.spawn(|| {
+                let weak = Arc::downgrade(&cuts);
+                let read = scan(&weak, (&stream, &opener), 0, 2.0, &cuts.stop);
+                cuts.finish(12.0);
+                read
+            });
+            assert_eq!(yielded(&cuts, 1), (0.0, false), "after its first frame");
+            held(&cuts);
+            drop(known);
+            scanning.join().unwrap().unwrap();
+        });
+        assert_eq!(lock(&cuts.found).reading, 0);
+    };
+    // The job ends.
+    started(&mut |_| {});
+    // It waits for all of them.
+    started(&mut |cuts| {
+        let mut waits = cuts.known();
+        // Two read; the first to wait leaves the other reading.
+        assert_eq!(lock(&cuts.found).reading, 2);
+        let first = cuts.resting();
+        assert_eq!(lock(&cuts.found).reading, 1);
+        assert!(waits.all(&AtomicBool::new(false)));
+        assert_eq!(waits.timeline.starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
+        assert_eq!(lock(&cuts.found).reading, 1);
+        drop(first);
+        assert_eq!(lock(&cuts.found).reading, 2);
+    });
+    assert_eq!(info.duration, Some(12.0));
+}
+
+/// A scan waiting for a job to end is closed all the same.
+#[test]
+fn a_scan_waiting_for_a_job_ends_once_closed() {
+    let (_, info) = unindexed();
+    let (stream, opener) = as_a_stream();
+    assert!(Cuts::scan((&stream, &opener), &info, 0, 2.0).far);
+    let cuts = far();
+    thread::scope(|scope| {
+        let _reads = cuts.known();
+        let scanning = scope.spawn(|| {
+            let weak = Arc::downgrade(&cuts);
+            scan(&weak, (&stream, &opener), 0, 2.0, &cuts.stop)
+        });
+        assert_eq!(yielded(&cuts, 1), (0.0, false));
+        cuts.close();
+        // The job still reads.
+        assert!(scanning.join().unwrap().is_ok());
+        assert_eq!(lock(&cuts.found).reading, 1);
+    });
+    // A file is read on, whatever the jobs do.
+    let (file, opener) = (source("clip-no-duration.mkv"), Opener::default());
+    let cuts = Cuts::scan((&file, &opener), &info, 0, 2.0);
+    assert!(!cuts.far);
+    let _reads = [cuts.known(), cuts.known()];
+    assert_eq!(whole(&cuts).len(), 6);
+    assert_eq!(lock(&cuts.found).yielded, 0);
 }

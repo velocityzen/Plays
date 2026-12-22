@@ -238,6 +238,7 @@ impl Rig {
                 }
             }),
             control: Mutex::new(Control::new(bitrates, start).unwrap()),
+            downloads: None,
             name: "test".to_owned(),
         });
         Self {
@@ -256,7 +257,8 @@ impl Rig {
 
     /// `ladder`, opened as it fetches.
     fn open(&self, ladder: Ladder) -> Versions {
-        let (input, switching) = Switching::open_with(Arc::clone(&self.fetching), ladder).unwrap();
+        let (input, switching) =
+            Switching::open_with(Arc::clone(&self.fetching), ladder, None).unwrap();
         Versions::new(input, switching)
     }
 

@@ -96,7 +96,7 @@ pub(super) type Noted = Arc<std::sync::Mutex<Vec<(String, bool)>>>;
 pub(super) fn noting(refusal: Option<&'static str>) -> (crate::Opener, Noted) {
     let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
     let noted = Arc::clone(&opened);
-    let opener = crate::Opener::new(move |source: &Source, stopped: crate::Stopped| {
+    let opener = crate::Opener::new(move |source: &Source, _, stopped: crate::Stopped| {
         network::lock(&noted).push((source.location(), stopped()));
         if let Some(refusal) = refusal {
             return Err(refusal.to_owned());
@@ -106,6 +106,7 @@ pub(super) fn noting(refusal: Option<&'static str>) -> (crate::Opener, Noted) {
         };
         let options = ffmpeg_next::Dictionary::new();
         ffmpeg_safe::input_file_with(path, move || stopped(), options)
+            .map(crate::Opened::from)
             .map_err(|err| err.to_string())
     });
     (opener, opened)

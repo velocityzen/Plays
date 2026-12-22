@@ -142,7 +142,8 @@ fn closed_at_once(mut open: TcpStream) -> bool {
 #[test]
 fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
     let (opener, opened) = crate::tests::noting(None);
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(opener);
+    let server =
+        Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(move || opener.clone());
     let clip = crate::tests::fixture("clip.mp4");
     let profile = crate::tests::hls(Segments::Fmp4);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -167,7 +168,8 @@ fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
 #[test]
 fn a_source_its_opener_cannot_open_is_not_cast() {
     let (opener, opened) = crate::tests::noting(Some("refused"));
-    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(opener);
+    let server =
+        Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(move || opener.clone());
     let clip = crate::tests::fixture("clip.mp4");
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let request = || CastRequest::new(Source::File(clip.clone()), Profile::default());

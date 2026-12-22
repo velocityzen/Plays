@@ -45,37 +45,90 @@ impl Source {
 /// Whether what opens a source is to stop reading it.
 pub type Stopped = Arc<dyn Fn() -> bool + Send + Sync>;
 
+/// Where a stream is read from, in seconds from its start, as its
+/// playlists list it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// Its picture, and what comes in the same segments.
+    pub picture: f64,
+    /// Sound and subtitles in segments of their own.
+    pub sound: f64,
+}
+
+/// Where the segments of an HLS stream start, as its playlist lists them,
+/// in seconds from its start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub starts: Vec<f64>,
+    /// Whether it says that each starts with a keyframe.
+    pub independent: bool,
+}
+
+/// A source opened.
+pub struct Opened {
+    pub input: Input,
+    /// Where its segments start, for an HLS stream that ends, whose times
+    /// run on through all of it.
+    pub listed: Option<Listed>,
+    /// Whether it's read from the place asked for, not from its start.
+    pub placed: bool,
+}
+
+impl From<Input> for Opened {
+    /// Read from its start.
+    fn from(input: Input) -> Self {
+        Self {
+            input,
+            listed: None,
+            placed: false,
+        }
+    }
+}
+
 /// What opens a cast's source, each time the server reads it: FFmpeg,
 /// unless the app gives the server its own (`Server::opening`), which
 /// reads an HLS stream's playlists as Plays reads them.
 #[derive(Clone, Default)]
 pub struct Opener(Option<Arc<Open>>);
 
-/// Opens a source, reading it till it's `Stopped`, or says why it can't.
-type Open = dyn Fn(&Source, Stopped) -> Result<Input, String> + Send + Sync;
+/// Opens a source, reading it till it's `Stopped`, or says why it can't;
+/// from a place in it where that's said and it can, else from its start.
+type Open = dyn Fn(&Source, Option<Place>, Stopped) -> Result<Opened, String> + Send + Sync;
 
 impl Opener {
     pub fn new(
-        open: impl Fn(&Source, Stopped) -> Result<Input, String> + Send + Sync + 'static,
+        open: impl Fn(&Source, Option<Place>, Stopped) -> Result<Opened, String> + Send + Sync + 'static,
     ) -> Self {
         Self(Some(Arc::new(open)))
     }
 
-    /// Open the source; network reads give up once `stop` is set
-    /// (`stopping`). With FFmpeg, a file reaches only files
+    /// Open the source, from its start; network reads give up once `stop`
+    /// is set (`stopping`). With FFmpeg, a file reaches only files
     /// (`ffmpeg_safe::input_file_with`), a stream waits on the network as
     /// Plays does (`ffmpeg_safe::input_stream`).
     pub(crate) fn open(&self, source: &Source, stop: Arc<AtomicBool>) -> Result<Input, Error> {
+        Ok(self.open_at(source, None, stop)?.input)
+    }
+
+    /// As `open`, from `place` if it's said and the source can be opened
+    /// there.
+    pub(crate) fn open_at(
+        &self,
+        source: &Source,
+        place: Option<Place>,
+        stop: Arc<AtomicBool>,
+    ) -> Result<Opened, Error> {
         let stopped = move || stopping(&stop);
         let opened = match (&self.0, source) {
-            (Some(open), _) => open(source, Arc::new(stopped)),
+            (Some(open), _) => open(source, place, Arc::new(stopped)),
             (None, Source::File(path)) => {
                 ffmpeg_safe::input_file_with(path, stopped, ffmpeg::Dictionary::new())
+                    .map(Opened::from)
                     .map_err(|err| err.to_string())
             }
-            (None, Source::Stream { url, .. }) => {
-                ffmpeg_safe::input_stream(url, stopped).map_err(|err| err.to_string())
-            }
+            (None, Source::Stream { url, .. }) => ffmpeg_safe::input_stream(url, stopped)
+                .map(Opened::from)
+                .map_err(|err| err.to_string()),
         };
         opened.map_err(|err| Error::Source(format!("can't open {}: {err}", source.location())))
     }

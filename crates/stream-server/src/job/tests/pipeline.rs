@@ -1,4 +1,5 @@
 use super::*;
+use crate::media::{Opened, Opener};
 
 fn packet(output: usize, dts: i64, duration: i64) -> Out {
     let mut packet = Packet::empty();
@@ -113,6 +114,283 @@ fn from_a_time_a_file_sought_to_keyframes_is_read_from_the_one_before() {
         },
     );
     assert!((read - 4.0).abs() < 0.01, "{read}");
+}
+
+/// Each place a stream was opened at, none for its start.
+pub(in crate::job) type Places = Arc<Mutex<Vec<Option<Place>>>>;
+
+/// What opens the file `name` as an HLS stream with segments two seconds
+/// long, at the start of the one `off` after the one that plays at the place
+/// it's given, noting each place.
+pub(in crate::job) fn streaming(name: &'static str, off: f64) -> (Opener, Places) {
+    let places = Places::default();
+    let noted = Arc::clone(&places);
+    let opener = Opener::new(move |_, place, stopped| {
+        lock(&noted).push(place);
+        let options = ffmpeg::Dictionary::new();
+        let mut input = ffmpeg_safe::input_file_with(&fixture(name), move || stopped(), options)
+            .map_err(|err| err.to_string())?;
+        if let Some(place) = place {
+            // As its playlist lists them, a little early or late.
+            let starts = (((place.picture + 0.06) / 2.0).floor() + off).max(0.0) * 2.0;
+            let ts = (starts * f64::from(ffi::AV_TIME_BASE)) as i64;
+            seek_to(&mut input, -1, ts).map_err(|err| err.to_string())?;
+        }
+        Ok(Opened {
+            input,
+            listed: None,
+            placed: place.is_some(),
+        })
+    });
+    (opener, places)
+}
+
+/// When the packets of `media` read by a job from `start` show, in
+/// milliseconds: its picture's, or its sound's where it has none.
+fn read_from(media: &Media, start: &Start) -> Vec<i64> {
+    let video = media.plan.video_stream();
+    let leader = video.or(media.plan.audio_stream()).unwrap();
+    let (mut input, ahead) = open_at(media, start, (video, &[leader]), &Arc::default()).unwrap();
+    let time_base = f64::from(input.stream(leader).unwrap().time_base());
+    let rest: Vec<Packet> = input.packets().map(|(_, packet)| packet).collect();
+    (ahead.iter().chain(&rest))
+        .map(|packet| (packet.pts().unwrap() as f64 * time_base * 1000.0).round() as i64)
+        .collect()
+}
+
+/// clip-no-duration.mkv's video, copied, opened as `streaming` does.
+fn streamed(off: f64) -> (Media, Places) {
+    let (opener, places) = streaming("clip-no-duration.mkv", off);
+    let mut media = crate::job::tests::copied_in("clip-no-duration.mkv", 2.0);
+    media.opener = opener;
+    (media, places)
+}
+
+/// Where a job opens its source: at a segment of its own, or where the job
+/// starts, as far before as its sound is sent later, and its sound a little
+/// before.
+#[test]
+fn a_job_opens_its_source_where_it_starts() {
+    let near = |place: Option<Place>, picture: f64, sound: f64| {
+        let place = place.unwrap();
+        (place.picture - picture).abs() <= EPSILON + 1e-9 && (place.sound - sound).abs() < 1e-9
+    };
+    assert_eq!(place(&Start::Beginning, 10.0, 0.5), None);
+    let segment = Start::Segment {
+        key: 0,
+        time: 16.01,
+        at: 6.0,
+    };
+    let opened = place(&segment, 10.0, 0.0);
+    assert!(near(opened, 6.0, 5.76) && opened.unwrap().picture > 6.0);
+    assert!(near(place(&segment, 10.0, 0.5), 5.5, 5.26));
+    for start in [
+        Start::Key { key: 0, time: 16.0 },
+        Start::Cut { key: 0, time: 16.0 },
+        Start::Time(16.0),
+    ] {
+        assert!(near(place(&start, 10.0, 0.0), 6.0, 5.75));
+        assert!(near(place(&start, 10.0, 0.5), 5.5, 5.25));
+    }
+}
+
+/// Opened at the segment it starts in, a stream is read from there, each
+/// packet once, and not opened at its start.
+#[test]
+fn a_stream_is_read_from_the_segment_a_job_starts_in() {
+    let (media, places) = streamed(0.0);
+    let all = read_from(&media, &Start::Beginning);
+    assert_eq!((all.len(), all[0]), (300, 0));
+    assert_eq!(*lock(&places), [None]);
+    let starts = [
+        // A little before its keyframe, as a playlist lists it.
+        Start::Segment {
+            key: 5750,
+            time: 5.98,
+            at: 6.0,
+        },
+        Start::Key {
+            key: 7000,
+            time: 7.0,
+        },
+        Start::Cut {
+            key: 7520,
+            time: 7.52,
+        },
+        Start::Time(6.0),
+        Start::Time(7.9),
+    ];
+    for start in starts {
+        lock(&places).clear();
+        let read = read_from(&media, &start);
+        assert_eq!(read[0], 6000);
+        assert!(read == all[150..], "each packet from there, once");
+        let places = lock(&places).clone();
+        assert!(matches!(places[..], [Some(_)]), "{places:?}");
+    }
+}
+
+/// Opened past where the job starts, as its playlist's times are off, or
+/// where its times are not those that it has read from its start, a stream
+/// is opened again at its start, and sought.
+#[test]
+fn a_stream_opened_past_where_a_job_starts_is_sought_instead() {
+    let key = |key: i64| Start::Key {
+        key,
+        time: key as f64 / 1000.0,
+    };
+    let segment = |time: f64| Start::Segment {
+        key: ((time - NEAR) * 1000.0) as i64,
+        time,
+        at: 6.0,
+    };
+    let (past, places) = streamed(1.0);
+    for start in [key(6000), Start::Time(6.0), segment(6.0)] {
+        lock(&places).clear();
+        let read = read_from(&past, &start);
+        assert!((5000..=6000).contains(&read[0]), "{}", read[0]);
+        let places = lock(&places).clone();
+        assert!(matches!(places[..], [Some(_), None]), "{places:?}");
+    }
+    // At its times' start over: hours before.
+    let (media, places) = streamed(0.0);
+    read_from(&media, &segment(6.0 + BEFORE + 1.0));
+    assert!(matches!(lock(&places)[..], [Some(_), None]));
+    lock(&places).clear();
+    read_from(&media, &segment(6.0 + BEFORE - 1.0));
+    assert!(matches!(lock(&places)[..], [Some(_)]));
+    // Past its last keyframe there's none to read.
+    lock(&places).clear();
+    let (one, places) = streaming("clip-one-key.mp4", 1.0);
+    let mut media = crate::job::tests::copied_in("clip-one-key.mp4", 2.0);
+    media.opener = one;
+    assert_eq!(read_from(&media, &Start::Time(1.0))[0], 0);
+    assert_eq!(lock(&places).len(), 1, "sought to its only one");
+}
+
+/// Opened between two keyframes, a stream isn't read from there, though the
+/// sound beside its picture could be.
+#[test]
+fn a_stream_opened_between_keyframes_is_sought_instead() {
+    let places = Places::default();
+    let noted = Arc::clone(&places);
+    let mut media = crate::job::tests::copied_in("clip-chapters.mkv", 2.0);
+    media.opener = Opener::new(move |_, place, stopped| {
+        lock(&noted).push(place);
+        let options = ffmpeg::Dictionary::new();
+        let path = fixture("clip-chapters.mkv");
+        let mut input = ffmpeg_safe::input_file_with(&path, move || stopped(), options)
+            .map_err(|err| err.to_string())?;
+        if place.is_some() {
+            // Its frame at half a second is read already.
+            input.packets().find(|(stream, packet)| {
+                let time_base = f64::from(stream.time_base());
+                stream.index() == 0 && packet.pts().unwrap() as f64 * time_base > 0.49
+            });
+        }
+        Ok(Opened {
+            input,
+            listed: None,
+            placed: place.is_some(),
+        })
+    });
+    let sound = 1;
+    let read = |time: f64| {
+        lock(&places).clear();
+        let streams = (Some(0), &[0, sound][..]);
+        let start = Start::Time(time);
+        let (mut input, ahead) = open_at(&media, &start, streams, &Arc::default()).unwrap();
+        let rest: Vec<Packet> = input.packets().map(|(_, packet)| packet).collect();
+        let packets: Vec<Packet> = ahead.into_iter().chain(rest).collect();
+        assert!(packets.iter().any(|packet| packet.stream() == sound));
+        let key = (packets.iter()).find(|packet| packet.stream() == 0 && packet.is_key());
+        (key.unwrap().pts(), lock(&places).len())
+    };
+    assert_eq!(read(0.7), (Some(0), 2), "its next is past there");
+    assert_eq!(read(1.2), (Some(1000), 1));
+}
+
+/// Where its sound is sent later, a stream is read from as much earlier, by
+/// opening it there or by seeking.
+#[test]
+fn a_stream_whose_sound_is_sent_later_is_read_from_earlier() {
+    let segment = Start::Segment {
+        key: 5750,
+        time: 6.0,
+        at: 6.0,
+    };
+    let starts = [
+        (segment, 1.5),
+        (
+            Start::Key {
+                key: 6000,
+                time: 6.0,
+            },
+            1.5,
+        ),
+        (Start::Time(6.2), 0.5),
+    ];
+    for (start, delay) in starts {
+        let earlier = ((6.0 - delay) * 1000.0) as i64;
+        for (off, opens) in [(0.0, 1), (1.0, 2)] {
+            let (mut media, places) = streamed(off);
+            media.plan.audio_delay = delay;
+            let read = read_from(&media, &start);
+            assert!(read[0] <= earlier + 200, "{} by {earlier}", read[0]);
+            assert_eq!(lock(&places).len(), opens, "{off} off");
+        }
+    }
+}
+
+/// A stream whose tracks are others where it's opened, as they may be found
+/// in another order there, is opened at its start.
+#[test]
+fn a_stream_opened_with_other_tracks_is_sought_instead() {
+    let (as_video, places) = streamed(0.0);
+    let (sound, _) = streaming("tone.m4a", 0.0);
+    let (video, _) = streaming("clip-no-duration.mkv", 0.0);
+    let mut media = as_video;
+    media.opener = Opener::new(move |source, place, stopped| {
+        lock(&places).push(place);
+        let opener = if place.is_some() { &sound } else { &video };
+        let stop = Arc::new(AtomicBool::new(stopped()));
+        opener
+            .open_at(source, place, stop)
+            .map_err(|err| err.to_string())
+    });
+    let start = Start::Key {
+        key: 1000,
+        time: 1.0,
+    };
+    assert_eq!(read_from(&media, &start)[0], 1000);
+}
+
+/// What can't be opened at a place, as a file, is sought in as it is.
+#[test]
+fn what_isnt_opened_where_a_job_starts_is_sought() {
+    let media = crate::job::tests::copied_in("clip-no-duration.mkv", 2.0);
+    let start = Start::Key {
+        key: 6000,
+        time: 6.0,
+    };
+    let read = read_from(&media, &start);
+    assert!((5000..=6000).contains(&read[0]), "{}", read[0]);
+}
+
+/// Sound alone is read from the segment that a job starts in too.
+#[test]
+fn a_streams_sound_alone_is_read_from_the_segment_a_job_starts_in() {
+    let (mut media, _) = crate::job::tests::tone_in(None);
+    let (opener, places) = streaming("tone.m4a", 0.0);
+    media.opener = opener;
+    let read = read_from(&media, &Start::Time(0.5));
+    assert_eq!(read[0], 0);
+    assert!(matches!(lock(&places)[..], [Some(_)]));
+    let (opener, places) = streaming("tone.m4a", 0.25);
+    media.opener = opener;
+    let read = read_from(&media, &Start::Time(0.4));
+    assert!((300..=400).contains(&read[0]), "{}", read[0]);
+    assert!(matches!(lock(&places)[..], [Some(_), None]));
 }
 
 /// Decoding the picture of the fixture `name` in software, as the job

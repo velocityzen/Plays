@@ -151,6 +151,79 @@ fn a_packet_of_a_stream_it_hasnt_isnt_written() {
     assert!(err.to_string().contains("no stream 1"), "{err}");
 }
 
+/// When the packets of MPEG-TS `segment` show and are decoded, in ticks of
+/// 90 kHz less the muxer's offset.
+fn times_in(segment: &[u8], name: &str) -> Vec<(i64, i64)> {
+    let path = std::env::temp_dir().join(format!("mux-{name}-{}.ts", std::process::id()));
+    std::fs::write(&path, segment).unwrap();
+    let mut input = ffmpeg_safe::input_file(&path).unwrap();
+    let offset = (OFFSET * 90_000.0).round() as i64;
+    let times = (input.packets())
+        .map(|(_, packet)| {
+            let pts = packet.pts().unwrap();
+            (pts - offset, packet.dts().unwrap_or(pts) - offset)
+        })
+        .collect();
+    std::fs::remove_file(&path).ok();
+    times
+}
+
+/// A muxer of clip-ip.mkv's video in MPEG-TS, given each packet's times in
+/// ticks of 90 kHz, and the segment it makes of them.
+fn written(times: &[(i64, i64)]) -> Result<Vec<u8>, Error> {
+    crate::init();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip-ip.mkv");
+    let mut input = ffmpeg_safe::input_file(&path).expect("the fixture");
+    let stream = input.streams().best(Type::Video).expect("video");
+    let (index, parameters) = (stream.index(), stream.parameters().clone());
+    let mut muxer = Muxer::new(
+        Format::Ts,
+        &[OutStream {
+            parameters,
+            time_base: Rational::new(1, 90_000),
+            dolby_vision: false,
+        }],
+    )?;
+    muxer.write_header()?;
+    let packets = (input.packets()).filter(|(stream, _)| stream.index() == index);
+    for ((_, mut packet), (pts, dts)) in packets.zip(times) {
+        packet.set_pts(Some(*pts));
+        packet.set_dts(Some(*dts));
+        muxer.write(packet, 0)?;
+    }
+    muxer.cut()
+}
+
+/// Frames said to show before they're decoded, as every other one of some
+/// old streams is, are written, each after the one before; the others' times
+/// are left as they are.
+#[test]
+fn frames_said_to_show_before_theyre_decoded_are_written() {
+    let times = [
+        (0, -3000),
+        (6000, 3000),
+        (3000, 6000),
+        (12_000, 9000),
+        (9000, 12_000),
+        // Far off, and with no room before the next one.
+        (12_001, 15_000),
+        (18_000, 15_001),
+        (15_000, 15_002),
+    ];
+    let segment = written(&times).expect("each written");
+    let expected = [
+        (0, -3000),
+        (6000, 3000),
+        (3001, 3001),
+        (12_000, 9000),
+        (9001, 9001),
+        (12_001, 12_001),
+        (18_000, 15_001),
+        (15_002, 15_002),
+    ];
+    assert_eq!(times_in(&segment, "before"), expected);
+}
+
 /// Fragmented MP4 keeps Dolby Vision's configuration where asked, profile
 /// 20's in a `dvwC` box, its sample entry `dvh1` as its base layer shows
 /// nothing alone; else it's plain HEVC, `hvc1`, with none.

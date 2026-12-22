@@ -70,6 +70,9 @@ pub(crate) struct Muxer {
     kind: Format,
     /// Each stream's packets' time base, to rescale from.
     input_time_bases: Vec<Rational>,
+    /// When each stream's last packet written is decoded, in its output
+    /// time base.
+    decoded: Vec<Option<i64>>,
     /// Where the context's `pb` writes, from `Box::into_raw`.
     sink: *mut Sink,
     /// Whether MP4's init segment is yet to be written. It is written with
@@ -232,6 +235,7 @@ impl Muxer {
                 context,
                 kind,
                 input_time_bases: streams.iter().map(|stream| stream.time_base).collect(),
+                decoded: vec![None; streams.len()],
                 sink: Box::into_raw(Box::default()),
                 init_unwritten: kind == Format::Fmp4,
                 init: None,
@@ -324,7 +328,10 @@ impl Muxer {
     }
 
     /// Write a packet of stream `index`, its timestamps in that stream's
-    /// input time base.
+    /// input time base. One said to show before it's decoded, as some old
+    /// streams have every other frame, which FFmpeg doesn't write, does both
+    /// when it shows, if that's after the last one's decoded, as FFmpeg's
+    /// own tool has it.
     pub fn write(&mut self, mut packet: Packet, index: usize) -> Result<(), Error> {
         let (Some(output), Some(&input)) =
             (self.time_base(index), self.input_time_bases.get(index))
@@ -336,6 +343,15 @@ impl Muxer {
             .round() as i64;
         packet.set_pts(packet.pts().map(|pts| pts + offset));
         packet.set_dts(packet.dts().map(|dts| dts + offset));
+        if let (Some(pts), Some(dts)) = (packet.pts(), packet.dts())
+            && pts < dts
+        {
+            let next = self.decoded[index].map_or(pts, |last| last + 1);
+            let at = next.clamp(pts, dts);
+            packet.set_pts(Some(at));
+            packet.set_dts(Some(at));
+        }
+        self.decoded[index] = packet.dts().or(self.decoded[index]);
         packet.set_stream(index);
         packet.set_position(-1);
         // SAFETY: the muxer takes the packet's reference and leaves it empty.

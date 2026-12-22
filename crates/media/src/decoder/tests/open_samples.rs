@@ -1,12 +1,15 @@
 //! HLS streams opened on Apple's stream in `ignore/`, over HTTP and on
 //! disk.
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::media::Type;
 
-use super::{open_file, open_input};
+use super::{Place, open_again, open_file, open_input};
+use crate::decoder::Downloads;
 use crate::source::Source;
 use crate::testing::{self, http};
 
@@ -128,4 +131,213 @@ fn a_file_opened_whole_is_read_as_plays_reads_it() {
     std::fs::remove_file(defined.with_file_name("main.mp4")).unwrap();
     let missing = open_file(&defined, ffmpeg::Dictionary::new()).map(|_| ());
     assert!(missing.is_err(), "its sound is gone");
+}
+
+/// Apple's MPEG-TS stream, `hls/apple-bipbop-ts` in `ignore`: 30 s, as
+/// `gear1` and `gear2`, each of three segments in files of their own.
+fn apple_ts() -> Option<PathBuf> {
+    let master = testing::ignored("hls/apple-bipbop-ts/master.m3u8")?;
+    ffmpeg::init().unwrap();
+    Some(master.parent()?.to_path_buf())
+}
+
+/// The packets of `input`: each one's stream, and when it's decoded and
+/// shows.
+fn packets(mut input: ffmpeg::format::context::Input) -> Vec<(usize, Option<i64>, Option<i64>)> {
+    (input.packets())
+        .map(|(stream, packet)| (stream.index(), packet.dts(), packet.pts()))
+        .collect()
+}
+
+/// How many times `asked` has a path ending with each of `paths`.
+fn times<const N: usize>(asked: &http::Asked, paths: [&str; N]) -> [usize; N] {
+    let asked = asked.lock().unwrap();
+    paths.map(|path| asked.iter().filter(|asked| asked.ends_with(path)).count())
+}
+
+fn from(picture: f64, sound: f64) -> Option<Place> {
+    Some(Place { picture, sound })
+}
+
+#[test]
+fn a_stream_opened_again_downloads_none_of_its_segments_again() {
+    let Some(apple) = apple_ts() else { return };
+    let (server, asked) = http::serve_noting(apple, None);
+    let source = Source::Url(format!("http://{server}/master.m3u8"));
+    let downloads = Arc::new(Downloads::default());
+    let segments = [
+        "2/fileSequence0.ts",
+        "2/fileSequence1.ts",
+        "2/fileSequence2.ts",
+    ];
+    let whole = packets(open_input(&source, None, || false).unwrap());
+    assert_eq!(times(&asked, segments), [1; 3], "as Plays opens it");
+    for _ in 0..2 {
+        let again = open_again(&source, None, &downloads, || false).unwrap();
+        assert!(!again.placed);
+        assert!(packets(again.input) == whole);
+        assert_eq!(times(&asked, segments), [2; 3], "once more for all of them");
+    }
+    // Its playlists are read each time, as its addresses can change.
+    assert_eq!(times(&asked, ["2/prog_index.m3u8"]), [3]);
+    // Another's downloads are its own.
+    let other = Arc::new(Downloads::default());
+    drop(packets(
+        open_again(&source, None, &other, || false).unwrap().input,
+    ));
+    assert_eq!(times(&asked, segments), [3; 3]);
+}
+
+#[test]
+fn a_stream_opened_at_a_segment_downloads_none_before_it() {
+    let Some(apple) = apple_ts() else { return };
+    let (server, asked) = http::serve_noting(apple, None);
+    let source = Source::Url(format!("http://{server}/master.m3u8"));
+    let downloads = Arc::new(Downloads::default());
+    let segments = [
+        "2/fileSequence0.ts",
+        "2/fileSequence1.ts",
+        "2/fileSequence2.ts",
+    ];
+    for (at, first, expected) in [(25.0, 29.8, [0, 0, 1]), (12.0, 19.8, [0, 1, 1])] {
+        let opened = open_again(&source, from(at, at), &downloads, || false).unwrap();
+        assert!(opened.placed);
+        let time_base = f64::from(opened.input.stream(0).unwrap().time_base());
+        let packets = packets(opened.input);
+        let starts = packets[0].1.unwrap() as f64 * time_base;
+        assert!((starts - first).abs() < 0.3, "from {at}: at {starts}");
+        assert_eq!(times(&asked, segments), expected, "from {at}");
+    }
+    // Past its end it's read from its last, and before its start from it.
+    for (at, expected) in [(99.0, [0, 1, 1]), (-1.0, [1, 1, 1])] {
+        let opened = open_again(&source, from(at, at), &downloads, || false).unwrap();
+        assert!(opened.placed);
+        assert!(!packets(opened.input).is_empty());
+        assert_eq!(times(&asked, segments), expected, "from {at}");
+    }
+}
+
+/// Sound in segments of its own is read from where that's said, the picture
+/// from its own place.
+#[test]
+fn a_streams_sound_is_opened_at_its_own_place() {
+    let Some(apple) = apple() else { return };
+    let source = Source::Url(format!("http://{}/master.m3u8", http::serve(apple, None)));
+    let downloads = Arc::new(Downloads::default());
+    let opened = open_again(&source, from(18.0, 11.0), &downloads, || false).unwrap();
+    assert!(opened.placed);
+    let first = |medium: Type| {
+        let stream = opened.input.streams().best(medium).unwrap();
+        (stream.index(), f64::from(stream.time_base()))
+    };
+    let (video, sound) = (first(Type::Video), first(Type::Audio));
+    let packets = packets(opened.input);
+    let starts = |(index, time_base): (usize, f64)| {
+        let first = packets.iter().find(|(stream, ..)| *stream == index);
+        first.unwrap().2.unwrap() as f64 * time_base
+    };
+    assert!((starts(video) - 28.033).abs() < 0.01, "{}", starts(video));
+    assert!((starts(sound) - 16.0).abs() < 0.1, "{}", starts(sound));
+}
+
+/// `folder` served, its playlists as `made` makes them of what they hold,
+/// and a stream there.
+fn altered(folder: PathBuf, made: fn(&str) -> String) -> Source {
+    let files = folder.clone();
+    let server: SocketAddr = http::serve_made(folder, move |path| {
+        let playlist = path.ends_with("prog_index.m3u8");
+        let text = std::fs::read_to_string(files.join(path.trim_start_matches('/')));
+        text.ok()
+            .filter(|_| playlist)
+            .map(|text| made(&text).into_bytes())
+    });
+    Source::Url(format!("http://{server}/master.m3u8"))
+}
+
+/// Where a stream's segments start is said as its playlist lists them, and
+/// whether they start with keyframes as that or its master playlist does.
+#[test]
+fn a_stream_opened_says_where_its_segments_start() {
+    let (Some(ts), Some(fmp4)) = (apple_ts(), apple()) else {
+        return;
+    };
+    let listed = |source: &Source| {
+        let opened = open_again(source, None, &Arc::default(), || false).unwrap();
+        opened.listed
+    };
+    let starts = [0.0, 9.97667, 2.0 * 9.97667];
+    let found = listed(&altered(ts.clone(), str::to_owned)).unwrap();
+    assert_eq!(found.starts, starts);
+    assert!(!found.independent, "it doesn't say so");
+    let said = listed(&altered(ts.clone(), |text| {
+        text.replace("#EXTM3U", "#EXTM3U\n#EXT-X-INDEPENDENT-SEGMENTS")
+    }));
+    assert!(said.unwrap().independent, "as its playlist says");
+    let said = listed(&altered(fmp4, |text| {
+        text.replace("#EXT-X-INDEPENDENT-SEGMENTS\n", "")
+    }));
+    let said = said.unwrap();
+    assert_eq!(said.starts, [0.0, 6.0, 12.0, 18.0, 24.0]);
+    assert!(said.independent, "as its master playlist says");
+
+    // Its times may not run on.
+    for tag in ["#EXT-X-DISCONTINUITY", "#EXT-X-GAP"] {
+        let broken: fn(&str) -> String = if tag.ends_with("GAP") {
+            |text| text.replacen("fileSequence1.ts", "#EXT-X-GAP\nfileSequence1.ts", 1)
+        } else {
+            |text| {
+                let on = "#EXT-X-DISCONTINUITY\nfileSequence1.ts";
+                text.replacen("fileSequence1.ts", on, 1)
+            }
+        };
+        assert_eq!(listed(&altered(ts.clone(), broken)), None, "{tag}");
+    }
+}
+
+/// A live stream is opened where it is now, whatever place is asked for,
+/// and none of it is kept; nor is what isn't an HLS stream.
+#[test]
+fn what_does_not_end_or_is_no_stream_of_segments_is_opened_as_it_is() {
+    let Some(apple) = apple_ts() else { return };
+    let downloads = Arc::new(Downloads::default());
+    let live = altered(apple, |text| text.replace("#EXT-X-ENDLIST", ""));
+    let starts = [None, from(1.0, 1.0), from(12.0, 12.0), from(25.0, 25.0)].map(|from| {
+        let mut live = open_again(&live, from, &downloads, || false).unwrap();
+        assert!(!live.placed);
+        assert_eq!(live.listed, None);
+        live.input.packets().next().unwrap().1.dts()
+    });
+    assert_eq!(starts, [starts[0]; 4]);
+
+    let fixtures = testing::root().join("tests/fixtures");
+    let server = http::serve(fixtures.clone(), None);
+    let url = Source::Url(format!("http://{server}/clip.mp4"));
+    for source in [url, Source::File(fixtures.join("clip.mp4"))] {
+        let opened = open_again(&source, from(1.0, 1.0), &downloads, || false).unwrap();
+        assert!(!opened.placed);
+        assert_eq!(opened.listed, None);
+        assert!(!packets(opened.input).is_empty());
+    }
+    assert!(downloads.is_empty());
+}
+
+/// One on disk is opened at a segment too, and none of it kept in memory.
+#[test]
+fn a_stream_on_disk_is_opened_at_a_segment_and_not_kept() {
+    let Some(apple) = apple_ts() else { return };
+    let source = Source::File(apple.join("master.m3u8"));
+    let downloads = Arc::new(Downloads::default());
+    let opened = open_again(&source, from(25.0, 25.0), &downloads, || false).unwrap();
+    assert!(opened.placed);
+    let time_base = f64::from(opened.input.stream(0).unwrap().time_base());
+    let starts = packets(opened.input)[0].1.unwrap() as f64 * time_base;
+    assert!((starts - 29.8).abs() < 0.3, "{starts}");
+    assert!(downloads.is_empty());
+}
+
+#[test]
+fn a_stream_told_to_stop_is_not_opened_again() {
+    let Some(apple) = apple_ts() else { return };
+    let source = altered(apple, str::to_owned);
+    assert!(open_again(&source, None, &Arc::default(), || true).is_err());
 }

@@ -6,6 +6,9 @@
 //! till all of it came, so that one coming too slowly is dropped before
 //! FFmpeg reads any of it, as dash.js drops one. Where FFmpeg asks for a
 //! run of segments of one file at once, each is still fetched on its own.
+//! A stream opened again and again, as a cast's is, is read in one version,
+//! each segment handed on as it comes, and what's fetched of it is kept a
+//! while for its other opens (`downloads`).
 
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek as _, SeekFrom};
@@ -18,6 +21,7 @@ use ffmpeg_next as ffmpeg;
 use hls::MediaPlaylist;
 use parking_lot::Mutex;
 
+use super::downloads::{Connect, Downloads};
 use super::fetch::{Connection, Fetched, fetch};
 use super::media_playlist::cut;
 use crate::clock::Time;
@@ -27,11 +31,11 @@ pub(super) type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// How much of a segment is read at once, at most: a piece, as the abr
 /// crate times a fetch.
-const PIECE: usize = 64 * 1024;
+pub(super) const PIECE: usize = 64 * 1024;
 
 /// How often a wait for a live stream's server to list more looks whether
 /// it is still wanted, as FFmpeg's does.
-const WAIT_STEP: Duration = Duration::from_millis(100);
+pub(super) const WAIT_STEP: Duration = Duration::from_millis(100);
 
 /// The network segments are fetched over.
 pub(super) trait Network: Send + Sync {
@@ -199,6 +203,11 @@ fn io_error(err: ffmpeg::Error) -> io::Error {
     }
 }
 
+/// The error of a read told to stop.
+pub(super) fn stopped() -> io::Error {
+    io_error(ffmpeg::Error::Exit)
+}
+
 /// Which version to fetch, kept from one input of the stream to the next.
 pub(super) struct Control {
     abr: Abr,
@@ -301,6 +310,9 @@ pub(super) struct Fetching {
     /// to list more.
     pub wait: Arc<dyn Fn(Instant) + Send + Sync>,
     pub control: Mutex<Control>,
+    /// Where what's fetched is kept for the stream's other opens, where it
+    /// has some.
+    pub downloads: Option<Arc<Downloads>>,
     /// What it plays, for the log.
     pub name: String,
 }
@@ -312,6 +324,42 @@ impl Fetching {
             ended: false,
         }
     }
+
+    /// `url`, opened with `options` and read no further than `length` bytes
+    /// where it's said: over the network, or from `downloads` where it's
+    /// kept there. Its reads give up as `stop` says.
+    fn connect(
+        &self,
+        url: String,
+        options: Vec<(String, String)>,
+        length: Option<u64>,
+        downloads: Option<&Arc<Downloads>>,
+    ) -> io::Result<Box<dyn Link>> {
+        let network = Arc::clone(&self.network);
+        let Some(downloads) = downloads else {
+            return capped(&*network, &url, &options, length, Arc::clone(&self.stop));
+        };
+        let key = (url.clone(), options.clone());
+        let connect: Connect =
+            Box::new(move |stop| capped(&*network, &url, &options, length, stop));
+        Ok(downloads.link(&key.0, &key.1, connect, Arc::clone(&self.stop)))
+    }
+}
+
+/// A connection over `network` to `url`, opened with `options`, read no
+/// further than `length` bytes where it's said.
+fn capped(
+    network: &dyn Network,
+    url: &str,
+    options: &[(String, String)],
+    length: Option<u64>,
+    stop: Stop,
+) -> io::Result<Box<dyn Link>> {
+    let link = network.connect(url, options, stop)?;
+    Ok(match length {
+        Some(left) => Box::new(Capped { link, left }),
+        None => link,
+    })
 }
 
 /// Wait on `time` till `until`, or till `stop` says to.
@@ -337,6 +385,9 @@ pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ff
         };
         let number = |name: &str| option(options, name).and_then(|value| value.parse().ok());
         let state = reading.lock();
+        // A live stream's opens go on from one another, reading none twice.
+        let ends = state.lists.first().is_some_and(|list| list.playlist.ended);
+        let downloads = fetching.downloads.clone().filter(|_| ends);
         if !crypto && let Some(list) = state.lists.iter().find(|list| list.url == url) {
             let text = cut(&list.playlist, list.first);
             let reader = Box::new(Cursor::new(text.into_bytes())) as ffmpeg_safe::Reader;
@@ -359,6 +410,7 @@ pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ff
                 fetching: Arc::clone(&fetching),
                 url: url.to_owned(),
                 options: options.to_vec(),
+                downloads,
                 link: None,
             }) as ffmpeg_safe::Reader;
             return named.then_some(ffmpeg_safe::Served { reader, at });
@@ -377,6 +429,7 @@ pub(super) fn serve(fetching: Arc<Fetching>, reading: Arc<Mutex<Reading>>) -> ff
                 .filter(|(key, _)| key != "offset" && key != "end_offset")
                 .cloned()
                 .collect(),
+            downloads,
             coming: Coming::Next,
         }) as ffmpeg_safe::Reader;
         Some(ffmpeg_safe::Served { reader, at })
@@ -403,6 +456,8 @@ struct Named {
     url: String,
     /// What FFmpeg opens it with, its bytes too.
     options: Vec<(String, String)>,
+    /// Where it's kept, if it is.
+    downloads: Option<Arc<Downloads>>,
     link: Option<Box<dyn Link>>,
 }
 
@@ -411,18 +466,17 @@ impl Read for Named {
         let link = match &mut self.link {
             Some(link) => link,
             None => {
-                let stop = Arc::clone(&self.fetching.stop);
-                let link = (self.fetching.network).connect(&self.url, &self.options, stop)?;
                 let number = |name: &str| {
                     option(&self.options, name).and_then(|value| value.parse::<u64>().ok())
                 };
-                let link = match (number("offset"), number("end_offset")) {
-                    (Some(offset), Some(end)) => Box::new(Capped {
-                        link,
-                        left: end.saturating_sub(offset),
-                    }),
-                    _ => link,
-                };
+                let length = (number("offset").zip(number("end_offset")))
+                    .map(|(offset, end)| end.saturating_sub(offset));
+                let link = self.fetching.connect(
+                    self.url.clone(),
+                    self.options.clone(),
+                    length,
+                    self.downloads.as_ref(),
+                )?;
                 self.link.insert(link)
             }
         };
@@ -474,6 +528,8 @@ struct Run {
     crypto: bool,
     /// What FFmpeg opens them with, but their bytes.
     options: Vec<(String, String)>,
+    /// Where they're kept, if they are.
+    downloads: Option<Arc<Downloads>>,
     coming: Coming,
 }
 
@@ -541,7 +597,7 @@ impl Run {
             return Ok(Coming::Ended);
         }
         if (self.fetching.stop)() {
-            return Err(io_error(ffmpeg::Error::Exit));
+            return Err(stopped());
         }
         let number = self.next;
         let plan = self.plan(number);
@@ -581,10 +637,13 @@ impl Run {
             if reading.ending.is_some() {
                 return Plan::End;
             }
-            if self.list != 0 || std::mem::take(&mut reading.streams_first) {
+            // Kept for other opens, it's read in one version, so none is
+            // dropped.
+            let kept = self.downloads.is_some();
+            if self.list != 0 || std::mem::take(&mut reading.streams_first) || kept {
                 reading.reached[self.list] = number + 1;
                 return Plan::Stream {
-                    timed: self.list == 0,
+                    timed: self.list == 0 && !kept,
                 };
             }
             let duration = reading.lists[0].playlist.segments[number].duration;
@@ -654,12 +713,8 @@ impl Run {
                 offset.saturating_add(length).to_string(),
             ));
         }
-        let stop = Arc::clone(&self.fetching.stop);
-        let link = self.fetching.network.connect(&url, &options, stop)?;
-        Ok(match range {
-            Some((_, length)) => Box::new(Capped { link, left: length }),
-            None => link,
-        })
+        let length = range.map(|(_, length)| length);
+        (self.fetching).connect(url, options, length, self.downloads.as_ref())
     }
 
     /// All of `segment` of the version, read from `link` as `fetch` times

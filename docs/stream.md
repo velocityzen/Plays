@@ -156,6 +156,9 @@ in code. If a sample is missing, the tests skip it.
     those of an open GOP that show before its keyframe, so a device
     that moves between versions at a segment gets each frame once
   - Video above 60 frames a second re-encoded at half its rate
+- An HLS stream that ends, on MPEG-TS and fragmented MP4: cut where its
+  playlist lists its segments, if these start with keyframes, else where
+  reading it finds keyframes. Each segment is downloaded once for a cast
 - MPEG-TS from a start time (DLNA), with SubRip
 - HDR10 re-encoded as HDR10 keeps the mastering display and MaxCLL of
   each frame, on Linux

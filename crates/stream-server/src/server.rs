@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, Weak};
 use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
 use decoders::pool::{self, Pool};
-use ffmpeg_next::format::context::Input;
 use filters::Filters;
 use network::lock;
 #[cfg(test)]
@@ -24,7 +23,7 @@ use crate::adjust::Adjustments;
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
 use crate::listening::{Kept, Listening, Places, local_address};
-use crate::media::{MediaInfo, Opener, Source, StreamKind};
+use crate::media::{MediaInfo, Opened, Opener, Source, StreamKind};
 use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
@@ -117,7 +116,7 @@ pub struct Server {
     /// media it sends, or subtitles beside media the device fetches itself.
     places: Mutex<Places>,
     /// What opens each cast's source.
-    opener: Opener,
+    openers: Box<dyn Fn() -> Opener + Send + Sync>,
 }
 
 /// How much a server serves now.
@@ -145,11 +144,12 @@ impl Server {
         Self::segmented(address, SEGMENT)
     }
 
-    /// Opening each cast's source with `opener`, not FFmpeg: the app's,
+    /// Opening each cast's source with what `openers` gives for it, one a
+    /// cast, not FFmpeg: the app's,
     /// which reads an HLS stream's playlists as Plays reads them.
     #[must_use]
-    pub fn opening(mut self, opener: Opener) -> Self {
-        self.opener = opener;
+    pub fn opening(mut self, openers: impl Fn() -> Opener + Send + Sync + 'static) -> Self {
+        self.openers = Box::new(openers);
         self
     }
 
@@ -162,7 +162,7 @@ impl Server {
             }),
             address,
             places: Mutex::default(),
-            opener: Opener::default(),
+            openers: Box::new(Opener::default),
         }
     }
 
@@ -232,34 +232,34 @@ impl Server {
     ) -> Result<Cast, Error> {
         crate::init();
         let stop = Arc::new(AtomicBool::new(false));
-        let mut input = self.opener.open(&request.source, Arc::clone(cancel))?;
-        let mut info = MediaInfo::read(&input, &request.source.location());
-        info.find_enhancements(&mut input);
+        let opener = (self.openers)();
+        let (mut opened, info) = open(&opener, &request.source, cancel)?;
         let mut plan = plan::plan(&info, &request)?;
         let live = request.source.is_live() || info.duration.is_none();
         let segment = self.shared.segment;
         let hls = matches!(plan.delivery, Delivery::Hls(_)) && !live;
-        let opened = (&request, &self.opener);
-        let cuts = hls.then(|| cut(&mut input, &info, &mut plan, opened, segment, cancel));
+        let read = (&request, &opener);
+        let cuts = hls.then(|| cut(&mut opened, &info, &mut plan, read, segment, cancel));
+        let input = &mut opened.input;
         let versions = versions(&info, &request, &plan, cuts.is_some());
         let variants = std::iter::once(&plan)
             .chain(&versions)
-            .map(|plan| playlist::variant(&input, &info, plan))
+            .map(|plan| playlist::variant(input, &info, plan))
             .collect();
-        let hvcc = hvcc::of_copied(&mut input, &plan);
-        drop(input);
+        let hvcc = hvcc::of_copied(input, &plan);
+        drop(opened);
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Source(format!(
                 "casting {} was called off",
                 request.source.location()
             )));
         }
-        let text = drawn_text(&info, &plan, &request, &self.opener, &stop);
+        let text = drawn_text(&info, &plan, &request, &opener, &stop);
         let subtitle_style = subtitle_style(&request);
         let media_of = |info: MediaInfo, plan: Plan, hvcc: Option<Vec<u8>>| {
             Arc::new(Media {
                 source: request.source.clone(),
-                opener: self.opener.clone(),
+                opener: opener.clone(),
                 kind: plan.segments(),
                 info,
                 plan,
@@ -1286,11 +1286,24 @@ fn file_name(source: &Source) -> String {
     }
 }
 
+/// `source`, opened with `opener` from its start, and what's in it. It's given
+/// up on once `cancel` is set.
+fn open(
+    opener: &Opener,
+    source: &Source,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(Opened, MediaInfo), Error> {
+    let mut opened = opener.open_at(source, None, Arc::clone(cancel))?;
+    let mut info = MediaInfo::read(&opened.input, &source.location());
+    info.find_enhancements(&mut opened.input);
+    Ok((opened, info))
+}
+
 /// Where a file sent in HLS is cut into segments `segment` long: at its
 /// video's keyframes where it's copied, unless they're too far apart,
 /// where `plan` re-encodes it instead, if it can.
 fn cut(
-    input: &mut Input,
+    opened: &mut Opened,
     info: &MediaInfo,
     plan: &mut Plan,
     (request, opener): (&CastRequest, &Opener),
@@ -1298,6 +1311,12 @@ fn cut(
     cancel: &AtomicBool,
 ) -> Arc<segments::Cuts> {
     let source = &request.source;
+    let input = &mut opened.input;
+    if let Some(listed) = &opened.listed
+        && let Some(cuts) = segments::listed(input, listed, info, plan, segment)
+    {
+        return cuts;
+    }
     let cuts = segments::cuts(input, info, plan, segment, (source, opener));
     let copied = matches!(plan.video, Some(VideoPlan::Copy { .. }));
     let longest = cuts.longest_at_first(cancel);

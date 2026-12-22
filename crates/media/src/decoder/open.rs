@@ -23,9 +23,10 @@ use super::decoders::Decoders;
 use super::demux::{
     Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
 };
+use super::downloads::Downloads;
 use super::hooks::Hooks as _;
 use super::ladder::{self, Ladder};
-use super::versions::{Switching, Versions};
+use super::versions::{Switching, Versions, says_independent};
 use super::video::VideoDecoder;
 use super::{AV_TIME_BASE, DecodeOptions, MediaInfo, Session, Shared, guarded, timeshift};
 use crate::added::{Added, AddedKind};
@@ -48,8 +49,7 @@ const PICK_WAIT: Duration = Duration::from_secs(5);
 /// Open the file or stream; network reads give up once `stop` says so. An
 /// HLS stream (`ladder`) opens in its variant to play within
 /// `max_short_side`, or else in the next that opens, the lightest last, as
-/// Plays serves it, and stays in it. The stream server opens what Plays
-/// casts with it too.
+/// Plays serves it, and stays in it.
 pub fn open_input(
     source: &Source,
     max_short_side: Option<u32>,
@@ -78,9 +78,70 @@ fn opened(
         return open(source.location(), source, stop, options);
     };
     let ladders = ladder::ladders(&master, reach, max_short_side, false);
-    let opens = |ladder| Switching::open_alone(source, ladder, stop.clone());
+    let opens = |ladder| Switching::open_alone(source, ladder, None, None, stop.clone());
     let (input, _) = open_ladders(source, ladders, &stop, opens)?;
     Ok(input)
+}
+
+/// Where a stream is read from, in seconds from its start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// Its picture, and what comes in the same segments.
+    pub picture: f64,
+    /// Sound and subtitles in segments of their own.
+    pub sound: f64,
+}
+
+/// Where the segments of an HLS stream start, as its playlist lists them,
+/// in seconds from its start.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub starts: Vec<f64>,
+    /// Whether it says that each starts with a keyframe.
+    pub independent: bool,
+}
+
+/// A source opened to be cast.
+pub struct OpenedAgain {
+    pub input: ffmpeg::format::context::Input,
+    /// Where its segments start, for an HLS stream that ends, whose times
+    /// run on through all of it.
+    pub listed: Option<Listed>,
+    /// Whether it's read from where it was to be, not from its start.
+    pub placed: bool,
+}
+
+/// Open the file or stream as `open_input` does, in its best version, for
+/// one that's opened again and again, as the stream server opens what Plays
+/// casts. What's downloaded of an HLS stream is kept in `downloads`, for its
+/// other opens to read. One that ends is read from the segment that plays
+/// at `from`, if it's said, having read none before it. Anything else is
+/// read from its start.
+pub fn open_again(
+    source: &Source,
+    from: Option<Place>,
+    downloads: &Arc<Downloads>,
+    stop: impl Fn() -> bool + Clone + Send + Sync + 'static,
+) -> Result<OpenedAgain> {
+    let Some((master, reach)) = ladder::read(source, stop.clone())? else {
+        let options = ffmpeg::Dictionary::new();
+        return Ok(OpenedAgain {
+            input: open(source.location(), source, stop, options)?,
+            listed: None,
+            placed: false,
+        });
+    };
+    let ladders = ladder::ladders(&master, reach, None, false);
+    let opens = |ladder| {
+        let downloads = Some(Arc::clone(downloads));
+        Switching::open_alone(source, ladder, downloads, from, stop.clone())
+    };
+    let (input, switching) = open_ladders(source, ladders, &stop, opens)?;
+    Ok(OpenedAgain {
+        input,
+        listed: switching.listed(says_independent(&master.tags)),
+        placed: from.is_some() && switching.ends(),
+    })
 }
 
 /// Open the file or stream to play, as `open_input` does: an HLS stream

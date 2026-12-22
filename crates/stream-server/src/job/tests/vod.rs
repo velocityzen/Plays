@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use ::subtitles::SubtitleStyle;
 
 use super::*;
+use crate::job::pipeline::tests::streaming;
 use crate::job::tests::{copied_in, tone_in, video_in};
 use crate::media::{MediaInfo, Source};
 use crate::plan::{Plan, VideoPlan};
@@ -249,6 +250,70 @@ fn a_job_cuts_copied_video_where_a_scan_found_it_cut() {
             );
         }
     }
+}
+
+/// A stream cut where its playlist lists its segments, or where a scan found
+/// its keyframes: each segment is the same made by a job that starts there,
+/// having opened the stream there, once, as by one from the start.
+#[test]
+fn a_job_makes_a_streams_segments_alike_wherever_it_starts() {
+    let (media, scanned) = unindexed();
+    let mut input = (media.opener.open(&media.source, Arc::default())).unwrap();
+    let said = crate::media::Listed {
+        starts: vec![0.0, 2.03, 3.98, 6.0, 8.05, 9.96],
+        independent: true,
+    };
+    let listed = crate::segments::listed(&mut input, &said, &media.info, &media.plan, 1.9);
+    for cuts in [listed.unwrap(), Cuts::whole(scanned)] {
+        let all = Mutex::default();
+        made_from(&media, &cuts, 0, &all);
+        let all = all.into_inner().unwrap();
+        assert_eq!(all.len(), 6);
+        for (n, bytes) in &all {
+            let (first, key, _) = video_in(bytes)[0];
+            assert!(
+                key && (first - 2.0 * *n as f64).abs() < 1e-3,
+                "{n}: {first}"
+            );
+        }
+        // Opened a segment later than asked, it's sought.
+        for (off, opens) in [(0.0, 1), (1.0, 2)] {
+            for from in 1..6 {
+                let (mut media, _) = unindexed();
+                let (opener, places) = streaming("clip-no-duration.mkv", off);
+                media.opener = opener;
+                let made = Mutex::default();
+                made_from(&media, &cuts, from, &made);
+                let made = made.into_inner().unwrap();
+                assert_eq!(made.len(), 6 - from);
+                for ((n, bytes), (same, theirs)) in made.iter().zip(&all[from..]) {
+                    assert_eq!(n, same);
+                    assert_eq!(video_in(bytes), video_in(theirs), "{n} from {from}");
+                }
+                assert_eq!(lock(&places).len(), opens, "from {from}, {off} off");
+            }
+        }
+    }
+}
+
+/// A job as far ahead of the device as it goes reads nothing, so a scan
+/// over a network goes on.
+#[test]
+fn a_job_that_waits_for_its_device_leaves_the_network_to_the_scan() {
+    let (mut media, _) = unindexed();
+    let (opener, _) = streaming("clip-no-duration.mkv", 0.0);
+    let url = "http://example.test/recording.ts".to_owned();
+    media.source = Source::Stream { url, live: false };
+    media.opener = opener;
+    let scanned = (&media.source, &media.opener);
+    // Segments of a second, so that it waits long before the end.
+    let cuts = Cuts::scan(scanned, &media.info, 0, 1.0);
+    let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
+    vod.segment(0).unwrap();
+    assert!(cuts.known().all(&AtomicBool::new(false)));
+    let (kept, from) = settled(&vod);
+    assert_eq!((kept, from), ((0..=AHEAD).collect(), Some(0)));
+    vod.close();
 }
 
 /// A job waiting for where its segment ends, or for where the one it's
