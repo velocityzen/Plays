@@ -813,6 +813,42 @@ fn what_a_speaker_asks_for_is_told() {
     drop(output);
 }
 
+/// The volume a speaker is set to on the speaker itself is told where the
+/// speaker leaves it to us, and not where the speaker does it itself.
+#[test]
+fn the_volume_a_speaker_leaves_to_us_is_told() {
+    for (leaves, told_first) in [
+        (true, DeviceEvent::Volume(0.5)),
+        (false, DeviceEvent::Asked(airplay::Command::Pause)),
+    ] {
+        let speaker = FakeReceiver::start(Kind::Speaker);
+        let remote = Arc::new(airplay::Remote::start_at(Ipv4Addr::LOCALHOST).unwrap());
+        let sender = Sender::new("Plays").answering_at(Arc::clone(&remote));
+        let mut device = speaker.device();
+        device.leaves.volume = leaves;
+        let (stream, events) = AudioStream::connect(&device, None, &sender).unwrap();
+        let (told, heard) = mpsc::channel();
+        let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
+        output
+            .play_to_speaker(
+                stream,
+                events,
+                "airplay:speaker".into(),
+                "Speaker".into(),
+                move |event| {
+                    let _ = told.send(event);
+                },
+            )
+            .expect("playing through it");
+        let volume = "setproperty?dmcp.device-volume=-15.0000";
+        assert_eq!(speaker.press(remote.port(), volume).unwrap(), 204);
+        assert_eq!(speaker.press(remote.port(), "pause").unwrap(), 204);
+        let first = heard.iter().find(|event| *event != DeviceEvent::Settled);
+        assert_eq!(first, Some(told_first));
+        drop(output);
+    }
+}
+
 /// Told what plays by a speaker that turns it down, an output plays on.
 #[test]
 fn a_speaker_that_turns_what_plays_down_plays_on() {

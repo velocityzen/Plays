@@ -93,11 +93,14 @@ fn new_id() -> String {
 }
 
 /// What a session says as it goes, over its channel.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Event {
     /// The receiver asks for this, by its own buttons, its touch or its
     /// remote.
     Command(Command),
+    /// The receiver was set to this volume, 0 to 1, by its own buttons, its
+    /// touch or its remote.
+    Volume(f32),
     /// The receiver went away, or ended the session.
     Gone,
 }
@@ -614,10 +617,11 @@ fn answer_events(mut stream: impl Read + Write, listening: &Listening<'_>) {
     }
 }
 
-/// The receiver asks for `command`, as MediaRemote does: told as the
-/// session's event, but a pause it makes by itself as it wakes.
+/// The receiver asks for `command`, or tells its volume, as MediaRemote
+/// does: told as the session's event, but a pause it makes by itself as it
+/// wakes.
 fn asked(command: &Dictionary, listening: &Listening<'_>) {
-    let Some(asked) = Command::of_media_remote(command) else {
+    let Some(asked) = Event::of_media_remote(command) else {
         log::debug!("airplay: the receiver asks for {command:?}, which is let be");
         return;
     };
@@ -626,12 +630,12 @@ fn asked(command: &Dictionary, listening: &Listening<'_>) {
         .now()
         .saturating_duration_since(listening.attached)
         < WAKING;
-    if asked == Command::Pause && waking && !command.contains_key("params") {
+    if asked == Event::Command(Command::Pause) && waking && !command.contains_key("params") {
         log::info!("airplay: the receiver paused as it woke, which is let be");
         return;
     }
-    log::debug!("airplay: the receiver asks to {asked:?}");
-    listening.events.send(Event::Command(asked));
+    log::debug!("airplay: the receiver asks: {asked:?}");
+    listening.events.send(asked);
 }
 
 #[cfg(test)]

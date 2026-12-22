@@ -9,6 +9,7 @@
 //! output again would take it back from the cast. Each is sent the best
 //! format it lists, from where it played before (`SpeakerFormats`).
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::thread;
 
@@ -92,6 +93,10 @@ pub struct Speakers {
     pairings: Arc<Pairings>,
     /// The format each played in, kept.
     formats: Arc<SpeakerFormats>,
+    /// The volume each speaker that leaves it to us was last set to on the
+    /// speaker itself, by its id, while the app runs: one opened again
+    /// plays as loud as it did, not at full.
+    volumes: Arc<Mutex<HashMap<String, f32>>>,
     /// The receivers held for casts, once for each (`hold_receiver`).
     held: Mutex<Vec<String>>,
     /// What a test has it find: nothing outside tests.
@@ -126,6 +131,7 @@ impl Speakers {
                     found: Mutex::new(Some(found)),
                     pairings,
                     formats,
+                    volumes: Arc::default(),
                     held: Mutex::default(),
                     hooks: Hooked::default(),
                     remote,
@@ -205,7 +211,9 @@ impl Speakers {
     /// with it left, if it was, in the best format it takes from where it
     /// played before. Its own volume is set once, to where it says it is,
     /// as senders tell it as they start; the master volume and each
-    /// player's set the level from then on. Waits on the network.
+    /// player's set the level from then on. One that leaves its volume to
+    /// us (`sv`) is told none: it starts where it was last set on the
+    /// speaker itself, or at full. Waits on the network.
     pub fn open(
         &self,
         output: &mut AudioOutput,
@@ -241,6 +249,9 @@ impl Speakers {
             }
             Err(err) => return Err(OpenError::Failed(anyhow::Error::new(err))),
         };
+        if let Some(&volume) = self.volumes.lock().get(&receiver.id) {
+            stream.set_by_speaker(volume);
+        }
         match stream.volume() {
             Ok(volume) => {
                 if let Err(err) = stream.set_volume(volume, false) {
@@ -252,6 +263,13 @@ impl Speakers {
             }
             Err(err) => log::info!("airplay: {} didn't say its volume: {err}", receiver.name),
         }
+        let (volumes, speaker) = (Arc::clone(&self.volumes), receiver.id.clone());
+        let on_event = move |event| match event {
+            DeviceEvent::Volume(volume) => {
+                volumes.lock().insert(speaker.clone(), volume);
+            }
+            event => on_event(event),
+        };
         let on_event =
             speaker_formats::keeping(self.formats.clone(), receiver.id, stream.sound(), on_event);
         output

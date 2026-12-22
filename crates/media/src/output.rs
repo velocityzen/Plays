@@ -175,7 +175,7 @@ pub struct Playing {
 
 /// Something that happened to the device an output plays through, for the
 /// app to act on. Reported from an audio thread.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum DeviceEvent {
     /// It was disconnected or its stream broke: play through another, or
     /// open it again.
@@ -188,6 +188,10 @@ pub enum DeviceEvent {
     /// An AirPlay speaker asks for this, by its own buttons, its touch or
     /// its remote.
     Asked(Command),
+    /// An AirPlay speaker that leaves its volume to us was set to this, 0
+    /// to 1, on the speaker itself. Its sound is scaled to it from now on;
+    /// a stream opened to it later isn't, unless it's told.
+    Volume(f32),
 }
 
 /// Why an output can't play through a device.
@@ -648,8 +652,9 @@ struct Speaking<'a> {
 /// waits for, so the mixer keeps the speaker's time. Before each, tell the
 /// speaker what plays, if that changed: the packets it holds up, sent late,
 /// are sent at once after, well ahead of when they're heard. `on_event` is
-/// told once it's played `SETTLED_AFTER` seconds, and what the speaker asks
-/// for as it asks. Why it went, if it did.
+/// told once it's played `SETTLED_AFTER` seconds, what the speaker asks for
+/// as it asks, and the volume it's set to on the speaker itself, if it
+/// leaves that to us. Why it went, if it did.
 fn speak(
     speaking: Speaking<'_>,
     stream: &mut AudioStream,
@@ -670,6 +675,11 @@ fn speak(
         while let Ok(event) = events.try_recv() {
             match event {
                 ReceiverEvent::Command(command) => on_event(DeviceEvent::Asked(command)),
+                ReceiverEvent::Volume(volume) => {
+                    if stream.set_by_speaker(volume) {
+                        on_event(DeviceEvent::Volume(volume));
+                    }
+                }
                 ReceiverEvent::Gone => return Err("it went away".into()),
             }
         }

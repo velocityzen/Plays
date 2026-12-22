@@ -25,6 +25,7 @@ use network::lock;
 use network::mdns::Service;
 use plist::{Dictionary, Value};
 
+use crate::audio::volume_from_db;
 use crate::session::Event;
 
 /// What a speaker asks for.
@@ -60,8 +61,7 @@ const MOST_SECONDS: f64 = 1e7;
 impl Command {
     /// What a MediaRemote command asks, of its `value`, as `paus`, else of
     /// its number, `modernMediaRemoteCommand`; a seek or a skip by what its
-    /// `params` say. None for what's no command it takes, or one it only
-    /// tells, as `dvlc`, the volume a speaker set itself.
+    /// `params` say. None for what's no command it takes.
     pub fn of_media_remote(command: &Dictionary) -> Option<Self> {
         let params = command.get("params").and_then(Value::as_dictionary);
         let seconds = |key: &str| {
@@ -99,8 +99,7 @@ impl Command {
     }
 
     /// What a DACP request for `path` asks: as `/ctrl-int/1/playpause`.
-    /// None for what's no command, or one of those it only tells, as
-    /// `setproperty?dmcp.device-volume=`, the volume a speaker set itself.
+    /// None for what's no command.
     pub fn of_dacp(path: &str) -> Option<Self> {
         let asked = path.strip_prefix("/ctrl-int/1/")?;
         let (name, query) = asked.split_once('?').unwrap_or((asked, ""));
@@ -124,6 +123,41 @@ impl Command {
                 Self::Seek(Duration::from_millis(millis.parse().ok()?))
             }
             _ => return None,
+        })
+    }
+}
+
+impl Event {
+    /// What a MediaRemote command tells the session: what it asks for, or,
+    /// of `dvlc`, the volume the receiver was set to.
+    pub(crate) fn of_media_remote(command: &Dictionary) -> Option<Self> {
+        if command.get("value").and_then(Value::as_string) != Some("dvlc") {
+            return Command::of_media_remote(command).map(Self::Command);
+        }
+        let params = command.get("params").and_then(Value::as_dictionary);
+        let volume = command
+            .get("volume")
+            .or_else(|| params?.get("volume"))
+            .and_then(number)?;
+        ((0.0..=1.0).contains(&volume)).then_some(Self::Volume(volume as f32))
+    }
+
+    /// What a DACP request for `path` tells the stream: what it asks for,
+    /// or the volume the speaker was set to, in dB (`dmcp.device-volume`)
+    /// or of 100 (`dmcp.volume`).
+    pub(crate) fn of_dacp(path: &str) -> Option<Self> {
+        if let Some(command) = Command::of_dacp(path) {
+            return Some(Self::Command(command));
+        }
+        let query = path.strip_prefix("/ctrl-int/1/setproperty?")?;
+        query.split('&').find_map(|pair| {
+            let (property, value) = pair.split_once('=')?;
+            let value = value.parse().ok().filter(|value: &f32| value.is_finite())?;
+            match property {
+                "dmcp.device-volume" => Some(Self::Volume(volume_from_db(value))),
+                "dmcp.volume" => Some(Self::Volume((value / 100.0).clamp(0.0, 1.0))),
+                _ => None,
+            }
         })
     }
 }
@@ -303,10 +337,10 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
         let status = match (events, path) {
             (None, _) => "403 Forbidden",
             (Some(events), Some(path)) => {
-                match Command::of_dacp(&path) {
-                    Some(command) => {
-                        log::debug!("airplay: a speaker asks to {command:?}");
-                        events.send(Event::Command(command));
+                match Event::of_dacp(&path) {
+                    Some(asked) => {
+                        log::debug!("airplay: a speaker asks: {asked:?}");
+                        events.send(asked);
                     }
                     None => log::debug!("airplay: a speaker asks for {path}, which is let be"),
                 }

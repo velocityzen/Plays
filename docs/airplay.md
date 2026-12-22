@@ -170,11 +170,20 @@ file, seek, skip, and change the volume of that block. An Apple TV that
 wakes pauses by itself in its first 30 seconds, without parameters. Plays
 ignores that pause.
 
+The volume of a block and the master volume scale the samples for every
+speaker. Most speakers also have a volume of their own, and Plays leaves it
+where it is. A speaker with `sv=true` leaves its volume to the sender, and
+one with `sm=true` leaves only its mute. If such a speaker reports a volume
+that someone set on it, by DACP (`dmcp.device-volume`, `dmcp.volume`) or as
+`dvlc`, Plays scales or silences its samples. Plays keeps the volume of an
+`sv` speaker until Plays quits. Before a report, that speaker plays at full
+volume.
+
 | Feature                          | How                                                                        | 1   | 2 legacy | 2 modern | Plays |
 | -------------------------------- | -------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
 | Volume                           | `SET_PARAMETER` `volume:`, dB from -30 to 0, -144 for silent               | ✓   | ✓        | ✓        | ✅     |
 | Asking for the volume            | `GET_PARAMETER` `volume`                                                   | ✓   | ✓        | ✓        | ✅     |
-| Volume by the sender             | `sv`, `sm`: the sender scales the samples                                  | ✓   |          |          | ⬜     |
+| Volume by the sender             | `sv`, `sm`: the sender scales the samples                                  | ✓   |          |          | ✅     |
 | Track, artist, album             | `SET_PARAMETER`, DMAP. `md` 0, bit 17                                      | ✓   | ✓        | ✓        | ✅     |
 | Artwork                          | `SET_PARAMETER`, an image. `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ✅     |
 | Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time. `md` 2, bit 16 | ✓   | ✓        | ✓        | ✅     |

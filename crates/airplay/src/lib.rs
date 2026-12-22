@@ -38,7 +38,7 @@ pub use audio::AudioStream;
 pub use browser::{Browser, Found};
 pub use codec::{Codec, Encoder, Encoders, Format, Sound};
 pub use credentials::Credentials;
-pub use device::{Device, Features, Pairing, Record, Shows};
+pub use device::{Device, Features, Leaves, Pairing, Record, Shows};
 pub use error::{Error, Result};
 pub use network::clock::Clock;
 pub use now_playing::{Artwork, NowPlaying, Progress};

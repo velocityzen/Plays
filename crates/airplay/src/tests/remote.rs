@@ -191,6 +191,65 @@ fn a_media_remote_command_it_doesnt_take_asks_for_nothing() {
     }
 }
 
+/// The volume a speaker was set to on the speaker itself comes in dB or of
+/// 100 by DACP, and from 0 to 1 as MediaRemote has it, in its `params` or
+/// beside them.
+#[test]
+fn a_speaker_tells_the_volume_it_was_set_to() {
+    for (query, volume) in [
+        ("dmcp.device-volume=-15.0000", 0.5),
+        ("dmcp.device-volume=0.0000", 1.0),
+        ("dmcp.device-volume=6", 1.0),
+        ("dmcp.device-volume=-144.0000", 0.0),
+        ("dmcp.volume=25.0000", 0.25),
+        ("dmcp.volume=250", 1.0),
+        ("dmcp.volume=-3", 0.0),
+    ] {
+        let path = format!("/ctrl-int/1/setproperty?{query}");
+        assert_eq!(Event::of_dacp(&path), Some(Event::Volume(volume)), "{path}");
+    }
+    let real = Value::Real(0.5);
+    let in_params = media_remote(Some("dvlc"), None, &[("volume", real.clone())]);
+    let mut beside = media_remote(Some("dvlc"), None, &[]);
+    beside.insert("volume".into(), real);
+    for told in [in_params, beside] {
+        assert_eq!(Event::of_media_remote(&told), Some(Event::Volume(0.5)));
+    }
+    let full = media_remote(Some("dvlc"), None, &[("volume", Value::Integer(1.into()))]);
+    assert_eq!(Event::of_media_remote(&full), Some(Event::Volume(1.0)));
+}
+
+/// A volume that's no number, or past what there is, tells nothing: it's
+/// never taken as full.
+#[test]
+fn a_volume_that_is_none_tells_nothing() {
+    for query in [
+        "dmcp.device-volume=loud",
+        "dmcp.device-volume=NaN",
+        "dmcp.device-volume=inf",
+        "dmcp.device-volume=",
+        "dmcp.device-volume",
+        "dmcp.volume=NaN",
+        "dmcp.device-prevent-playback=1",
+    ] {
+        let path = format!("/ctrl-int/1/setproperty?{query}");
+        assert_eq!(Event::of_dacp(&path), None, "{path}");
+    }
+    for volume in [
+        Value::Real(f64::NAN),
+        Value::Real(1.5),
+        Value::Real(-0.1),
+        "loud".into(),
+    ] {
+        let told = media_remote(Some("dvlc"), None, &[("volume", volume)]);
+        assert_eq!(Event::of_media_remote(&told), None, "{told:?}");
+    }
+    assert_eq!(
+        Event::of_media_remote(&media_remote(Some("dvlc"), None, &[])),
+        None
+    );
+}
+
 /// Receivers find it by its id: `iTunes_Ctrl_` and the id, which each
 /// request names, at the port it takes requests at.
 #[test]
@@ -238,9 +297,21 @@ fn a_speaker_asking_for_what_is_no_command_is_answered_and_nothing_is_done() {
     let (events, mut heard) = events::events();
     let listening = remote.listen(events);
     let token = listening.token.to_string();
-    let path = "/ctrl-int/1/setproperty?dmcp.device-volume=-15.000000";
+    let path = "/ctrl-int/1/setproperty?dmcp.device-prevent-playback=1";
     assert_eq!(ask(&remote, path, &token), 204);
     assert!(heard.try_recv().is_err());
+}
+
+/// The volume a speaker was set to goes to its stream too.
+#[test]
+fn a_speaker_telling_its_volume_reaches_its_stream() {
+    let remote = remote();
+    let (events, mut heard) = events::events();
+    let listening = remote.listen(events);
+    let token = listening.token.to_string();
+    let path = "/ctrl-int/1/setproperty?dmcp.device-volume=-15.000000";
+    assert_eq!(ask(&remote, path, &token), 204);
+    assert_eq!(heard.try_recv(), Ok(Event::Volume(0.5)));
 }
 
 /// One asking with no stream's token, a token that's no number, or none,

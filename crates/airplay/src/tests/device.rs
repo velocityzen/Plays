@@ -177,6 +177,26 @@ fn a_receiver_with_only_its_raop_record_is_found_too() {
     assert_eq!(old.pairing(), Pairing::None);
 }
 
+/// A speaker leaves its volume, or muting, to the sender where its record
+/// says so (`sv`, `sm`); one that says it doesn't, or nothing, does it
+/// itself.
+#[test]
+fn a_speaker_leaves_its_volume_to_the_sender_as_its_record_says() {
+    for (txt, volume, mute) in [
+        ("sv=true sm=true", true, true),
+        ("sv=True sm=false", true, false),
+        ("sv=false sm=true", false, true),
+        ("sv=false sm=false", false, false),
+        ("sv= sm=1", false, false),
+        ("", false, false),
+    ] {
+        let txt = format!("cn=0,1 et=0,1 ft=0x200 sf=0x0 am=AirPort10,115 tp=UDP {txt}");
+        let raop = record("0A0B0C0D0E0F@Study", 5000, &txt);
+        let old = Device::from_records(None, Some(&raop)).unwrap();
+        assert_eq!(old.leaves, Leaves { volume, mute }, "{txt}");
+    }
+}
+
 /// Sound is sent more than once as a receiver lists that it takes it:
 /// AirPlay 2's way before AirPlay 1's, and to one that lists neither, not.
 #[test]

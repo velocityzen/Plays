@@ -31,6 +31,7 @@ impl Speakers {
             found: Mutex::default(),
             pairings,
             formats: Arc::new(SpeakerFormats::load(&Folder::default())),
+            volumes: Arc::default(),
             held: Mutex::default(),
             hooks: Hooked {
                 fakes: Mutex::new(fakes),

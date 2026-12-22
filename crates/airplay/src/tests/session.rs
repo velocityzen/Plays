@@ -208,8 +208,8 @@ fn media_remote(code: &str, with_params: bool) -> Dictionary {
 }
 
 /// What the receiver asks for on the event connection, as MediaRemote
-/// does, is told as the session's events, in turn; what it asks for that
-/// isn't taken, as the volume it set itself, isn't.
+/// does, is told as the session's events, in turn, and so is the volume it
+/// was set to; what it asks for that isn't taken, as to shuffle, isn't.
 #[test]
 fn what_a_receiver_asks_for_is_told_as_the_sessions_events() {
     let fake = FakeReceiver::start(Kind::Speaker);
@@ -217,13 +217,17 @@ fn what_a_receiver_asks_for_is_told_as_the_sessions_events() {
     let (mut control, mut events) = Control::connect(&fake.device(), None, clock).unwrap();
     control.setup(&Sender::new("Plays test")).unwrap();
     fake.say(media_remote("nitm", true));
-    fake.say(media_remote("dvlc", true));
+    fake.say(media_remote("shtg", true));
+    let mut turned_down = media_remote("dvlc", true);
+    turned_down.insert("volume".into(), Value::Real(0.25));
+    fake.say(turned_down);
     fake.say(media_remote("paus", true));
-    for asked in [Command::Next, Command::Pause] {
-        assert_eq!(
-            network::events::wait(&mut events),
-            Some(Event::Command(asked))
-        );
+    for told in [
+        Event::Command(Command::Next),
+        Event::Volume(0.25),
+        Event::Command(Command::Pause),
+    ] {
+        assert_eq!(network::events::wait(&mut events), Some(told));
     }
     control.stop();
 }

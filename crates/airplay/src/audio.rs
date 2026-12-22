@@ -24,7 +24,7 @@ use crate::codec::{Encoder, Encoders, Format, Sound};
 use crate::connection::Request;
 use crate::credentials::Credentials;
 use crate::crypto;
-use crate::device::{Device, Features, Redundancy, Shows};
+use crate::device::{Device, Features, Leaves, Redundancy, Shows};
 use crate::error::{Error, Result};
 use crate::now_playing::{self, NowPlaying};
 use crate::ptp::{self, Following, Ptp};
@@ -81,6 +81,17 @@ pub fn volume_db(volume: f32, muted: bool) -> f32 {
     }
 }
 
+/// What samples are scaled by to play at `volume`, 0 to 1, as a speaker
+/// set to it does.
+fn gain(volume: f32) -> f32 {
+    let db = volume_db(volume, false);
+    if db < MIN_DB {
+        0.0
+    } else {
+        10f32.powf(db / 20.0)
+    }
+}
+
 /// The volume, 0 to 1, from dB.
 pub fn volume_from_db(db: f32) -> f32 {
     if db < MIN_DB {
@@ -118,6 +129,10 @@ pub struct AudioStream {
     sent: u64,
     /// The speaker's own delay, when it says.
     output_latency: u32,
+    /// What the speaker leaves to us of how loud it plays, and the volume
+    /// its samples are scaled to, 0 to 1: full where it leaves nothing.
+    leaves: Leaves,
+    level: f32,
     /// What it shows of what plays, and how it's told; less what it
     /// turned down.
     shows: Shows,
@@ -429,6 +444,7 @@ impl AudioStream {
                 Ok(mut stream) => {
                     stream.shows = device.shows();
                     stream.redundancy = device.redundancy();
+                    stream.leaves = device.leaves;
                     return Ok((stream, events));
                 }
                 Err(Attempt::Refused(err)) => {
@@ -487,6 +503,8 @@ impl AudioStream {
             started: None,
             sent: 0,
             output_latency,
+            leaves: Leaves::default(),
+            level: 1.0,
             shows: Shows::default(),
             shown: None,
             item: None,
@@ -549,11 +567,14 @@ impl AudioStream {
     }
 
     /// Send interleaved stereo samples, from -1 to 1, at the format's rate;
-    /// louder ones go at full. Waits until each packet is due on the
+    /// louder ones go at full, scaled to the speaker's volume where it
+    /// leaves that to us. Waits until each packet is due on the
     /// stream's clock, so the caller keeps time with the speaker: the first
     /// at once, each after it a packet's time later.
     pub fn write(&mut self, samples: &[f32]) -> Result<()> {
-        self.pending.extend_from_slice(samples);
+        let gain = gain(self.level);
+        self.pending
+            .extend(samples.iter().map(|sample| sample * gain));
         let packet = self.format().frames() * CHANNELS;
         while self.pending.len() >= packet {
             let samples: Vec<f32> = self.pending.drain(..packet).collect();
@@ -728,18 +749,42 @@ impl AudioStream {
         Ok(())
     }
 
-    /// The speaker's volume, 0 to 1, or silent.
+    /// The speaker's volume, 0 to 1, or silent. One that leaves it to us
+    /// isn't told: its samples are scaled from the next written on. One
+    /// that leaves muting to us is sent silence, and told no volume below
+    /// its lowest.
     pub fn set_volume(&mut self, volume: f32, muted: bool) -> Result<()> {
+        let volume = if muted { 0.0 } else { volume };
+        self.set_by_speaker(volume);
+        if self.leaves.volume {
+            return Ok(());
+        }
+        let mut db = volume_db(volume, false);
+        if self.leaves.mute {
+            db = db.max(MIN_DB);
+        }
         let uri = self.control.uri();
         self.control.exchange(
-            Request::rtsp("SET_PARAMETER", uri)
-                .parameters(format!("volume: {:.6}\r\n", volume_db(volume, muted))),
+            Request::rtsp("SET_PARAMETER", uri).parameters(format!("volume: {db:.6}\r\n")),
         )?;
         Ok(())
     }
 
-    /// The speaker's volume, 0 to 1, as it says.
+    /// Someone set the speaker to `volume`, 0 to 1, on the speaker itself
+    /// (`Event::Volume`): what it leaves to us of that is done to the
+    /// samples from the next written on. Whether it leaves any.
+    pub fn set_by_speaker(&mut self, volume: f32) -> bool {
+        let level = self.leaves.level(volume);
+        self.level = level.unwrap_or(1.0);
+        level.is_some()
+    }
+
+    /// The speaker's volume, 0 to 1, as it says, or as set where it leaves
+    /// it to us.
     pub fn volume(&mut self) -> Result<f32> {
+        if self.leaves.volume {
+            return Ok(self.level);
+        }
         let uri = self.control.uri();
         let answer = self
             .control

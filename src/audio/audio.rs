@@ -608,9 +608,9 @@ impl AudioEngine {
                 Self::speaker_asks(generation, command, cx);
                 return;
             }
-            // Kept by the speaker's own (`speaker_formats::keeping`), never
-            // sent on.
-            Event::Device(_, DeviceEvent::Settled) | Event::Devices => {}
+            // Kept by the speaker's own (`speaker_formats::keeping`,
+            // `Speakers::open`), never sent on.
+            Event::Device(_, DeviceEvent::Settled | DeviceEvent::Volume(_)) | Event::Devices => {}
         }
         Self::list_devices(cx);
     }

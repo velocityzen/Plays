@@ -99,6 +99,28 @@ pub enum Redundancy {
     Carried,
 }
 
+/// What a speaker leaves to the sender of how loud it plays: done to the
+/// samples, before they're sent.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Leaves {
+    /// Its volume (`sv`), and muting with it.
+    pub volume: bool,
+    /// Muting alone (`sm`).
+    pub mute: bool,
+}
+
+impl Leaves {
+    /// The level the sender plays at for a speaker set to `volume`, 0 to 1;
+    /// none for a speaker that does it all itself.
+    pub(crate) fn level(self, volume: f32) -> Option<f32> {
+        if self.volume {
+            Some(volume.clamp(0.0, 1.0))
+        } else {
+            self.mute.then_some(if volume > 0.0 { 1.0 } else { 0.0 })
+        }
+    }
+}
+
 /// A receiver found on the network.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
@@ -120,6 +142,8 @@ pub struct Device {
     /// What it shows of what plays, told by SET_PARAMETER (`md`): 0 the
     /// title, artist and album, 1 the cover, 2 the progress.
     pub metadata: Vec<u8>,
+    /// What it leaves to the sender of how loud it plays (`sv`, `sm`).
+    pub leaves: Leaves,
     /// The long-term public key it says it has (`pk`), as anyone on the
     /// network could say it: nothing goes by it. Pairing keeps the key it
     /// proves it has, in its credentials, and verifying goes by that.
@@ -139,6 +163,10 @@ fn numbers(list: Option<&str>) -> Vec<u8> {
         .flat_map(|list| list.split(','))
         .filter_map(|n| n.trim().parse().ok())
         .collect()
+}
+
+fn is_true(text: Option<&str>) -> bool {
+    text.is_some_and(|text| text.trim().eq_ignore_ascii_case("true"))
 }
 
 fn public_key(hex: Option<&str>) -> Option<[u8; 32]> {
@@ -189,6 +217,10 @@ impl Device {
             codecs: numbers(raop.and_then(|record| record.txt("cn"))),
             encryptions: numbers(raop.and_then(|record| record.txt("et"))),
             metadata: numbers(raop.and_then(|record| record.txt("md"))),
+            leaves: Leaves {
+                volume: is_true(raop.and_then(|record| record.txt("sv"))),
+                mute: is_true(raop.and_then(|record| record.txt("sm"))),
+            },
             public_key: public_key(get("pk", "pk")),
         })
     }

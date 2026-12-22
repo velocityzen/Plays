@@ -352,7 +352,7 @@ impl Remote for VideoSession {
     fn ended(event: &Event) -> Option<Error> {
         match event {
             // The TV plays the cast itself, and says what it does.
-            Event::Command(_) => None,
+            Event::Command(_) | Event::Volume(_) => None,
             Event::Gone => Some(Error::Gone),
         }
     }

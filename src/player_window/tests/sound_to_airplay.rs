@@ -143,6 +143,75 @@ fn a_speaker_found_is_an_output_and_plays_the_sound_once_picked(cx: &mut TestApp
     assert!(speaker.wait_for(|state| state.closed > 0), "it's let go of");
 }
 
+/// How loud `receiver` was sent sound at its loudest, once it was sent ten
+/// packets and any was louder than silence; what it was sent let go of, so
+/// the next look is at what comes after.
+fn loudness(receiver: &FakeReceiver) -> Option<f32> {
+    let mut state = receiver.state();
+    if state.packets.len() < 10 {
+        return None;
+    }
+    let loudest = state
+        .samples()
+        .iter()
+        .fold(0.0, |loudest: f32, sample| loudest.max(sample.abs()));
+    state.packets.clear();
+    Some(loudest).filter(|loudest| *loudest > 0.0)
+}
+
+/// A speaker that leaves its volume to Plays (`sv`) is told none. Turned
+/// down on the speaker itself, its sound is, and played through again
+/// later, it starts there, not at full. The block's volume turns it down
+/// as well.
+#[gpui::test]
+fn a_speaker_that_leaves_its_volume_to_plays_is_as_loud_as_it_was_set(cx: &mut TestAppContext) {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    let (_, mut cx, speakers) = start(cx, &[&speaker], true);
+    let mut leaving = speaker.device();
+    leaving.leaves.volume = true;
+    speakers.set_fakes(vec![leaving]);
+    let device = output(&mut cx, &speaker);
+    cx.dispatch_action(output::set_device(Some(&device)));
+    let mut full = 0.0;
+    wait(&mut cx, "the tone to be heard through it", |_| {
+        full = loudness(&speaker).unwrap_or_default();
+        full > 0.0
+    });
+
+    // 20 dB down is a tenth as loud.
+    let turned_down = "setproperty?dmcp.device-volume=-20.0000";
+    let asked = speaker.press(speakers.remote_port(), turned_down);
+    assert_eq!(asked.unwrap(), 204);
+    let quiet = |loudest: f32| (full * 0.05..full * 0.2).contains(&loudest);
+    wait(&mut cx, "the tone to be turned down", |_| {
+        loudness(&speaker).is_some_and(quiet)
+    });
+
+    cx.dispatch_action(output::set_device(None));
+    wait(&mut cx, "the sound to come back here", |cx| {
+        plays_through(cx, HERE)
+    });
+    assert!(speaker.wait_for(|state| state.closed > 0), "it's let go of");
+    speaker.state().packets.clear();
+    cx.dispatch_action(output::set_device(Some(&device)));
+    let mut again = None;
+    wait(&mut cx, "the tone to be heard through it again", |_| {
+        again = loudness(&speaker);
+        again.is_some()
+    });
+    assert!(again.is_some_and(quiet), "{again:?} of {full}");
+
+    let halved = Invocation::new("block.audio.set_volume").with_args(json!({"volume": 50}));
+    TestAppContext::update(&cx, |cx| api::run(halved, cx)).unwrap();
+    wait(&mut cx, "the block to turn it down further", |_| {
+        loudness(&speaker).is_some_and(|loudest| loudest < full * 0.08)
+    });
+    let state = speaker.state();
+    let mut bodies = state.requests.iter().map(|request| &request.body);
+    let of_volume = bodies.any(|body| body.starts_with(b"volume"));
+    assert!(!of_volume, "it was asked or told its volume");
+}
+
 #[gpui::test]
 fn a_speaker_going_away_falls_back_as_settings_say_and_is_played_through_once_back(
     cx: &mut TestAppContext,

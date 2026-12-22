@@ -14,6 +14,15 @@ fn volume_goes_from_minus_30_db_to_0_and_silence_is_minus_144() {
     assert_eq!(volume_from_db(-144.0), 0.0);
 }
 
+/// Samples are scaled as a speaker set to that volume plays, and to none at
+/// all where it's silent: -144 dB would still be heard as noise in 24 bits.
+#[test]
+fn samples_are_scaled_by_the_volumes_db() {
+    assert_eq!(gain(1.0), 1.0);
+    assert!((gain(1.0 / 3.0) - 0.1).abs() < 1e-6, "20 dB down");
+    assert_eq!(gain(0.0), 0.0);
+}
+
 /// Packets kept to send again, from `first` on, each its header alone.
 fn backlog(first: u16, count: u16) -> VecDeque<(u16, Vec<u8>)> {
     (0..count)
@@ -505,6 +514,98 @@ fn speaking_to(kind: Kind, device: impl FnOnce(&mut Device)) -> (FakeReceiver, A
     )
     .unwrap();
     (fake, stream, clock)
+}
+
+/// What `fake` was asked or told of its volume.
+fn volume_requests(fake: &FakeReceiver) -> usize {
+    let state = fake.state();
+    (state.requests.iter())
+        .filter(|request| request.body.starts_with(b"volume"))
+        .count()
+}
+
+/// What `fake` hears of `sent`, a packet, written to `stream` once it's
+/// past due.
+fn heard_of(
+    fake: &FakeReceiver,
+    stream: &mut AudioStream,
+    clock: &Clock,
+    sent: &[f32],
+) -> Vec<f32> {
+    clock.step(frames(2 * FRAMES_PER_PACKET as u64, 44_100));
+    fake.state().packets.clear();
+    stream.write(sent).unwrap();
+    assert!(fake.wait_for(|state| state.packets.len() == 1));
+    fake.state().samples()
+}
+
+/// Whether `heard` is `sent` scaled by `gain`, to a 16-bit sample.
+fn scaled(heard: &[f32], sent: &[f32], gain: f32) -> bool {
+    let near = |(heard, sent): (&f32, &f32)| (heard - sent * gain).abs() <= 1.0 / 32_768.0;
+    heard.len() == sent.len() && heard.iter().zip(sent).all(near)
+}
+
+/// A speaker that leaves its volume to us is told none, and not asked: its
+/// samples are scaled to it, as loud as one that does it itself plays, from
+/// the next written on, whether we set it or someone did on the speaker.
+/// It starts at full, and muted, it's sent silence.
+#[test]
+fn a_speaker_that_leaves_its_volume_to_us_gets_its_sound_scaled() {
+    let (fake, mut stream, clock) =
+        speaking_to(Kind::OldSpeaker, |device| device.leaves.volume = true);
+    let sent = tone(1);
+    let write = |stream: &mut AudioStream| heard_of(&fake, stream, &clock, &sent);
+    assert_eq!(stream.volume().unwrap(), 1.0);
+    assert!(scaled(&write(&mut stream), &sent, 1.0));
+    stream.set_volume(1.0 / 3.0, false).unwrap();
+    assert!(scaled(&write(&mut stream), &sent, 0.1), "20 dB down");
+    assert!((stream.volume().unwrap() - 1.0 / 3.0).abs() < 1e-6);
+    stream.set_volume(1.0 / 3.0, true).unwrap();
+    assert!(scaled(&write(&mut stream), &sent, 0.0));
+    assert!(stream.set_by_speaker(1.0 / 3.0));
+    assert!(scaled(&write(&mut stream), &sent, 0.1));
+    assert!(stream.set_by_speaker(0.0));
+    assert!(scaled(&write(&mut stream), &sent, 0.0));
+    assert!(stream.set_by_speaker(7.0));
+    assert_eq!(stream.volume().unwrap(), 1.0);
+    assert!(
+        scaled(&write(&mut stream), &sent, 1.0),
+        "no louder than full"
+    );
+    assert_eq!(volume_requests(&fake), 0);
+}
+
+/// A speaker that leaves only muting to us does its volume itself: muted,
+/// here or on the speaker, it's sent silence, and never told to be silent.
+#[test]
+fn a_speaker_that_leaves_muting_to_us_is_sent_silence() {
+    let (fake, mut stream, clock) =
+        speaking_to(Kind::OldSpeaker, |device| device.leaves.mute = true);
+    let sent = tone(1);
+    let write = |stream: &mut AudioStream| heard_of(&fake, stream, &clock, &sent);
+    stream.set_volume(0.5, false).unwrap();
+    assert_eq!(fake.state().volume_db, -15.0);
+    assert!(scaled(&write(&mut stream), &sent, 1.0));
+    stream.set_volume(0.5, true).unwrap();
+    assert_eq!(fake.state().volume_db, -30.0);
+    assert!(scaled(&write(&mut stream), &sent, 0.0));
+    assert!(stream.set_by_speaker(0.2));
+    assert!(scaled(&write(&mut stream), &sent, 1.0));
+    assert!(stream.set_by_speaker(0.0));
+    assert!(scaled(&write(&mut stream), &sent, 0.0));
+}
+
+/// A speaker that does its volume itself plays what it's sent as it is,
+/// however it's set, so it's never turned down twice.
+#[test]
+fn a_speaker_that_does_its_volume_itself_gets_its_sound_as_it_is() {
+    let (fake, mut stream, clock) = speaking_to(Kind::OldSpeaker, |_| {});
+    let sent = tone(1);
+    stream.set_volume(0.5, false).unwrap();
+    assert!(!stream.set_by_speaker(0.2));
+    let heard = heard_of(&fake, &mut stream, &clock, &sent);
+    assert!(scaled(&heard, &sent, 1.0));
+    assert_eq!(fake.state().volume_db, -15.0);
 }
 
 /// Noise of samples of `bits` bits, which no codec makes shorter: as loud
