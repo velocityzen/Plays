@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::thread;
 
-use airplay::{AudioStream, Browser, Found};
+use airplay::{AudioStream, Browser, Found, Remote};
 use futures::StreamExt as _;
 use futures::channel::mpsc::Receiver;
 use gpui::App;
@@ -26,6 +26,7 @@ use crate::cast::{AppPairings, Pairings, Protocol};
 use crate::hooks::Unhooked;
 use media::AudioOutput;
 use media::output::{DeviceEvent, DeviceInfo, OpenError, Playing};
+use network::mdns::Advert;
 
 /// What a speaker's id starts with among the outputs, after which comes
 /// its id among AirPlay receivers.
@@ -95,6 +96,10 @@ pub struct Speakers {
     held: Mutex<Vec<String>>,
     /// What a test has it find: nothing outside tests.
     hooks: Hooked,
+    /// Where the speakers played through ask for play, pause and so on.
+    remote: Option<Arc<Remote>>,
+    /// The remote control, advertised for speakers to find, while it looks.
+    _advert: Option<Advert>,
 }
 
 impl Speakers {
@@ -103,14 +108,30 @@ impl Speakers {
     /// look.
     pub fn start(pairings: Arc<Pairings>, formats: Arc<SpeakerFormats>) -> Option<Self> {
         match Browser::start() {
-            Ok((browser, found)) => Some(Self {
-                browser: Some(browser),
-                found: Mutex::new(Some(found)),
-                pairings,
-                formats,
-                held: Mutex::default(),
-                hooks: Hooked::default(),
-            }),
+            Ok((browser, found)) => {
+                let remote = Remote::start()
+                    .inspect_err(|err| log::warn!("can't take what AirPlay speakers ask: {err}"))
+                    .ok()
+                    .map(Arc::new);
+                let advert = remote.as_ref().and_then(|remote| {
+                    let host = format!("plays-{}.local.", remote.id()[..8].to_lowercase());
+                    Advert::start(&host, remote.service())
+                        .inspect_err(|err| {
+                            log::warn!("AirPlay speakers can't find where to ask: {err}");
+                        })
+                        .ok()
+                });
+                Some(Self {
+                    browser: Some(browser),
+                    found: Mutex::new(Some(found)),
+                    pairings,
+                    formats,
+                    held: Mutex::default(),
+                    hooks: Hooked::default(),
+                    remote,
+                    _advert: advert,
+                })
+            }
             Err(err) => {
                 log::warn!("can't look for AirPlay speakers: {err}");
                 None
@@ -193,7 +214,10 @@ impl Speakers {
     ) -> Result<Playing, OpenError> {
         let receiver = self.receiver(id).ok_or(OpenError::Missing)?;
         let credentials = self.pairings.credentials_for(&receiver);
-        let sender = self.pairings.sender();
+        let sender = match &self.remote {
+            Some(remote) => self.pairings.sender().answering_at(Arc::clone(remote)),
+            None => self.pairings.sender(),
+        };
         let start = self.formats.start_for(&receiver.id);
         let (mut stream, events) = match AudioStream::connect_from(
             &receiver,

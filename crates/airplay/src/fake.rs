@@ -754,6 +754,40 @@ impl FakeReceiver {
         self.receiver.tells_the_time()
     }
 
+    /// Ask the sender for `command`, as `pause`, as a speaker's own
+    /// buttons do, by DACP: at its remote control at `port` here, as the
+    /// sender's last SETUP named it, with the token that SETUP gave. What
+    /// it answers.
+    pub fn press(&self, port: u16, command: &str) -> std::io::Result<u16> {
+        let (id, token) = {
+            let state = self.state();
+            let setup = state
+                .requests
+                .iter()
+                .rev()
+                .find(|request| request.method == "SETUP");
+            let named = |header| {
+                setup
+                    .and_then(|setup| setup.header(header))
+                    .map(str::to_owned)
+            };
+            (named("DACP-ID"), named("Active-Remote"))
+        };
+        let (Some(id), Some(token)) = (id, token) else {
+            return Err(std::io::Error::other("no SETUP named a remote control"));
+        };
+        let mut stream = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+        let request = format!(
+            "GET /ctrl-int/1/{command} HTTP/1.1\r\nHost: iTunes_Ctrl_{id}\r\nActive-Remote: {token}\r\n\r\n"
+        );
+        std::io::Write::write_all(&mut stream, request.as_bytes())?;
+        let answer = network::http::Message::read(&mut stream, false)?;
+        answer
+            .head
+            .status()
+            .ok_or_else(|| std::io::Error::other("an answer with no status"))
+    }
+
     /// Wait for `done` to be true of its state, however long that takes:
     /// true once it is.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {

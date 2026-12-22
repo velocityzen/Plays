@@ -35,7 +35,7 @@ use crate::cast::target::{Asks, Error as PairingError, Pairing};
 use crate::files::Folder;
 use crate::hooks::Unhooked;
 use crate::settings::{AudioDevice, AudioOutputSettings, Save, Settings};
-use airplay::NowPlaying;
+use airplay::{Command, NowPlaying};
 use media::clock::Time;
 use media::output::{self, DeviceEvent, DeviceInfo, OpenError, Playing, Showing};
 use media::{AudioOutput, Mixer};
@@ -453,6 +453,7 @@ impl Global for AudioEngine {}
 pub struct Windows {
     pub ask_for_pin: AskForPin,
     pub unpick: Unpick,
+    pub speaker_asks: SpeakerAsks,
 }
 
 /// Ask for the PIN or password (`Asks`) that output `AudioDevice` wants,
@@ -462,6 +463,11 @@ pub type AskForPin = Rc<dyn Fn(AudioDevice, Asks, StartPairing, &mut App)>;
 /// Output `&str` is picked no longer: the blocks and windows playing
 /// through it play through the app's output.
 pub type Unpick = Rc<dyn Fn(&str, &mut App)>;
+
+/// The speaker of the output that plays through `AudioDevice`, or the
+/// app's with `None`, asks for `Command`: by its own buttons, its touch,
+/// Siri, or a remote.
+pub type SpeakerAsks = Rc<dyn Fn(Option<AudioDevice>, Command, &mut App)>;
 
 impl Global for Windows {}
 
@@ -598,11 +604,36 @@ impl AudioEngine {
                     return;
                 }
             }
+            Event::Device(generation, DeviceEvent::Asked(command)) => {
+                Self::speaker_asks(generation, command, cx);
+                return;
+            }
             // Kept by the speaker's own (`speaker_formats::keeping`), never
             // sent on.
             Event::Device(_, DeviceEvent::Settled) | Event::Devices => {}
         }
         Self::list_devices(cx);
+    }
+
+    /// The speaker of the output routed as `generation` asks for `command`:
+    /// the windows do it, if that output's still routed so.
+    fn speaker_asks(generation: u64, command: Command, cx: &mut App) {
+        let engine = cx.global::<Self>();
+        let device = if engine.main.generation == generation {
+            None
+        } else {
+            let other = engine
+                .others()
+                .find(|other| other.output.lock().generation == generation);
+            // About an output since routed again, or closed.
+            let Some(other) = other else {
+                return;
+            };
+            Some(other.device.clone())
+        };
+        if let Some(windows) = cx.try_global::<Windows>().cloned() {
+            (windows.speaker_asks)(device, command, cx);
+        }
     }
 
     /// Output device `device`, among `devices`, wants the PIN it shows, or

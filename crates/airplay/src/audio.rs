@@ -117,6 +117,9 @@ pub struct AudioStream {
     shown: Option<NowPlaying>,
     item: Option<String>,
     state: Option<u64>,
+    /// Whether a speaker told as MediaRemote does was told the commands it
+    /// may ask for.
+    offered: bool,
 }
 
 /// How the packets go.
@@ -363,7 +366,15 @@ impl AudioStream {
                 "it takes AirPlay 1 sound only in FairPlay or MFi encryption, which isn't supported",
             ));
         };
-        let mut connected = Some(Control::connect(device, credentials, clock.clone())?);
+        // Each connection names where the speaker asks, if anywhere.
+        let connect = || {
+            let (mut control, events) = Control::connect(device, credentials, clock.clone())?;
+            if let Some(remote) = &sender.remote {
+                control.answer_to(remote);
+            }
+            Ok::<_, Error>((control, events))
+        };
+        let mut connected = Some(connect()?);
         let (realtime, buffered) = match &connected {
             Some((control, _)) if device.airplay2() => {
                 let info = info_of(control);
@@ -402,7 +413,7 @@ impl AudioStream {
         for (sound, encoder) in starting_at(listed, start) {
             let (control, events) = match connected.take() {
                 Some(connected) => connected,
-                None => Control::connect(device, credentials, clock.clone())?,
+                None => connect()?,
             };
             let timing = timing.as_ref().filter(|_| sound.buffered);
             match Self::open(control, encryption.clone(), sender, sound, encoder, timing) {
@@ -468,6 +479,7 @@ impl AudioStream {
             shown: None,
             item: None,
             state: None,
+            offered: false,
         };
         stream.record().map_err(turned_down)?;
         Ok(stream)
@@ -742,6 +754,10 @@ impl AudioStream {
                 now.progress_differs(before).then(|| item.clone())
             }
             _ => {
+                if !self.offered {
+                    self.post_command(now_playing::supported_commands())?;
+                    self.offered = true;
+                }
                 let item = pairing::hex::uuid();
                 self.item = Some(item.clone());
                 let info = now_playing::info(now, &item, true, at, SystemTime::now());

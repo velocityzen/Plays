@@ -193,6 +193,65 @@ fn an_airplay_1_tv_closing_its_event_connection_ends_the_session() {
     control.stop();
 }
 
+/// A MediaRemote command, `code`, as a receiver asks for it on the event
+/// connection, `with_params` or with none.
+fn media_remote(code: &str, with_params: bool) -> Dictionary {
+    let mut command = Dictionary::new();
+    command.insert("type".into(), "sendMediaRemoteCommand".into());
+    command.insert("value".into(), code.into());
+    if with_params {
+        let mut params = Dictionary::new();
+        params.insert("kMRMediaRemoteOptionSenderID".into(), "Home".into());
+        command.insert("params".into(), Value::Dictionary(params));
+    }
+    command
+}
+
+/// What the receiver asks for on the event connection, as MediaRemote
+/// does, is told as the session's events, in turn; what it asks for that
+/// isn't taken, as the volume it set itself, isn't.
+#[test]
+fn what_a_receiver_asks_for_is_told_as_the_sessions_events() {
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let clock = Clock::stepped(Instant::now());
+    let (mut control, mut events) = Control::connect(&fake.device(), None, clock).unwrap();
+    control.setup(&Sender::new("Plays test")).unwrap();
+    fake.say(media_remote("nitm", true));
+    fake.say(media_remote("dvlc", true));
+    fake.say(media_remote("paus", true));
+    for asked in [Command::Next, Command::Pause] {
+        assert_eq!(
+            network::events::wait(&mut events),
+            Some(Event::Command(asked))
+        );
+    }
+    control.stop();
+}
+
+/// A pause with no `params` soon after the event connection is made is the
+/// receiver's own, as an Apple TV pauses as its TV turns on, and isn't
+/// told; one later is.
+#[test]
+fn a_pause_the_receiver_makes_as_it_wakes_is_let_be() {
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let clock = Clock::stepped(Instant::now());
+    let (mut control, mut events) = Control::connect(&fake.device(), None, clock.clone()).unwrap();
+    control.setup(&Sender::new("Plays test")).unwrap();
+    fake.say(media_remote("paus", false));
+    fake.say(media_remote("play", false));
+    assert_eq!(
+        network::events::wait(&mut events),
+        Some(Event::Command(Command::Play))
+    );
+    clock.step(WAKING);
+    fake.say(media_remote("paus", false));
+    assert_eq!(
+        network::events::wait(&mut events),
+        Some(Event::Command(Command::Pause))
+    );
+    control.stop();
+}
+
 const RECEIVER: [u8; 4] = [192, 168, 1, 20];
 
 /// The receiver's clock request is answered with the time it was sent,

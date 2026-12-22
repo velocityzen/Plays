@@ -155,6 +155,12 @@ it as MediaRemote does, in property lists. Another speaker gets by
 again a kind that the speaker refuses. A cover that is not a JPEG or a PNG,
 or is larger than 512 KB, goes as a JPEG of 600 pixels a side.
 
+The buttons of a speaker, its touch, Siri on it, and a remote act on the
+block that the speaker shows. They play, pause, go to the next or previous
+file, seek, skip, and change the volume of that block. An Apple TV that
+wakes pauses by itself in its first 30 seconds, without parameters. Plays
+ignores that pause.
+
 | Feature                          | How                                                                        | 1   | 2 legacy | 2 modern | Plays |
 | -------------------------------- | -------------------------------------------------------------------------- | --- | -------- | -------- | ----- |
 | Volume                           | `SET_PARAMETER` `volume:`, dB from -30 to 0, -144 for silent               | ✓   | ✓        | ✓        | ✅     |
@@ -164,8 +170,10 @@ or is larger than 512 KB, goes as a JPEG of 600 pixels a side.
 | Artwork                          | `SET_PARAMETER`, an image. `md` 1, bit 15                                  | ✓   | ✓        | ✓        | ✅     |
 | Progress                         | `SET_PARAMETER` `progress:` start, now and end in RTP time. `md` 2, bit 16 | ✓   | ✓        | ✓        | ✅     |
 | Now playing                      | `POST /command`: `updateMRNowPlayingInfo`, `updateMRPlaybackState`. Bit 50 |     |          | ✓        | ✅     |
-| Driven from the speaker          | DACP: `DACP-ID`, `Active-Remote`, `_dacp._tcp`, `/ctrl-int/1/…`            | ✓   | ✓        | ✓        | ⬜     |
-| Driven and asked by Media Remote | MRP on a remote-control stream (type 130). Relay, flag 11                  |     |          | ✓        | ⬜     |
+| Driven from the speaker          | DACP: `DACP-ID`, `Active-Remote`, `_dacp._tcp`, `/ctrl-int/1/…`            | ✓   | ✓        | ✓        | ✅     |
+| Driven as Media Remote asks      | `POST /command` on the event connection: `sendMediaRemoteCommand`          |     |          | ✓        | ✅     |
+| Commands offered                 | `POST /command`: `updateMRSupportedCommands`                               |     |          | ✓        | ✅     |
+| Media Remote relay               | MRP on a remote-control stream (type 130). Relay, flag 11                  |     |          | ✓        | ⬜     |
 
 ## Video
 

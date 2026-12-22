@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock};
 use network::events::Events;
@@ -29,6 +29,7 @@ use crate::device::{Device, Pairing};
 use crate::error::{Error, Result};
 use crate::message::{Message, Reader};
 use crate::property_list;
+use crate::remote::{Asking, Command, Remote};
 use crate::rtp;
 use pairing::hex::uuid;
 
@@ -49,6 +50,8 @@ pub struct Sender {
     /// What receivers know it by, in a MAC address's form. `new` makes one
     /// up; kept and given back, receivers know it again.
     pub id: String,
+    /// Where its speakers ask it to play, pause and so on, if anywhere.
+    pub remote: Option<Arc<Remote>>,
 }
 
 impl Sender {
@@ -57,6 +60,15 @@ impl Sender {
         Self {
             name: name.into(),
             id: new_id(),
+            remote: None,
+        }
+    }
+
+    /// As it is, its speakers asking at `remote`.
+    pub fn answering_at(self, remote: Arc<Remote>) -> Self {
+        Self {
+            remote: Some(remote),
+            ..self
         }
     }
 }
@@ -83,6 +95,9 @@ fn new_id() -> String {
 /// What a session says as it goes, over its channel.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Event {
+    /// The receiver asks for this, by its own buttons, its touch or its
+    /// remote.
+    Command(Command),
     /// The receiver went away, or ended the session.
     Gone,
 }
@@ -111,6 +126,8 @@ pub(crate) struct Control {
     /// To unblock the event thread.
     event_stream: Option<TcpStream>,
     pub events: Events<Event>,
+    /// Its place at the sender's remote control, while it has one.
+    asking: Option<Asking>,
     /// Who the session is to the receiver: SETUP's `sessionUUID`, which
     /// each command says too.
     pub session_uuid: String,
@@ -174,11 +191,20 @@ impl Control {
             gone: Arc::default(),
             event_stream: None,
             events,
+            asking: None,
             session_uuid: uuid(),
             answers,
             answer_to: Some(answer_to),
         };
         Ok((control, receiver))
+    }
+
+    /// Have the receiver ask at `remote` from the next request on: what it
+    /// asks comes as the session's events, till the session ends.
+    pub fn answer_to(&mut self, remote: &Remote) {
+        let asking = remote.listen(self.events.clone());
+        self.connection().answer_to(remote.id(), asking.token);
+        self.asking = Some(asking);
     }
 
     pub fn connection(&self) -> MutexGuard<'_, Connection> {
@@ -316,12 +342,16 @@ impl Control {
         let (stop, gone) = (Arc::clone(&self.stop), Arc::clone(&self.gone));
         let events = self.events.clone();
         let answers = self.answer_to.take();
+        let clock = self.clock.clone();
+        let attached = clock.now();
         self.threads.push(spawn("airplay events", move || {
             let listening = Listening {
                 stop: &stop,
                 gone: &gone,
                 events: &events,
                 answers: answers.as_ref(),
+                clock: &clock,
+                attached,
             };
             match keys {
                 Some(keys) => answer_events(Sealed::new(stream, keys), &listening),
@@ -523,7 +553,16 @@ struct Listening<'a> {
     gone: &'a AtomicBool,
     events: &'a Events<Event>,
     answers: Option<&'a clock::SyncSender<Dictionary>>,
+    /// What the session goes by, and when the event connection was made:
+    /// what's asked soon after may be the receiver's own doing.
+    clock: &'a Clock,
+    attached: Instant,
 }
+
+/// How long after the event connection is made an Apple TV, woken by the
+/// session, may pause it by itself as its TV turns on, with a pause that
+/// carries no `params`, which one asked for by someone does.
+const WAKING: Duration = Duration::from_secs(30);
 
 /// Answer what the receiver sends on the event connection, until it
 /// closes it or we stop: commands that say what it does, and answers to
@@ -547,6 +586,12 @@ fn answer_events(mut stream: impl Read + Write, listening: &Listening<'_>) {
                     state.unwrap_or("in another state")
                 );
             }
+            Some(command)
+                if command.get("type").and_then(Value::as_string)
+                    == Some("sendMediaRemoteCommand") =>
+            {
+                asked(&command, listening);
+            }
             Some(command) => log::trace!("airplay: the receiver says {command:?}"),
             None => log::debug!("airplay: the receiver says {}", request.start),
         }
@@ -567,6 +612,26 @@ fn answer_events(mut stream: impl Read + Write, listening: &Listening<'_>) {
         log::info!("airplay: the receiver closed the event connection");
         went(listening.gone, listening.events);
     }
+}
+
+/// The receiver asks for `command`, as MediaRemote does: told as the
+/// session's event, but a pause it makes by itself as it wakes.
+fn asked(command: &Dictionary, listening: &Listening<'_>) {
+    let Some(asked) = Command::of_media_remote(command) else {
+        log::debug!("airplay: the receiver asks for {command:?}, which is let be");
+        return;
+    };
+    let waking = listening
+        .clock
+        .now()
+        .saturating_duration_since(listening.attached)
+        < WAKING;
+    if asked == Command::Pause && waking && !command.contains_key("params") {
+        log::info!("airplay: the receiver paused as it woke, which is let be");
+        return;
+    }
+    log::debug!("airplay: the receiver asks to {asked:?}");
+    listening.events.send(Event::Command(asked));
 }
 
 #[cfg(test)]

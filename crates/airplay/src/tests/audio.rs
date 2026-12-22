@@ -718,7 +718,13 @@ fn a_homepod_is_told_what_plays_as_media_remote_does() {
     stream
         .show(Some(&song("Song", Some(artwork.clone()), 1.0, at)))
         .unwrap();
-    let told_now = told(&fake);
+    let mut told_now = told(&fake);
+    // First, once, the commands it may ask for, seeking by its time bar too.
+    let commands = offered(&told_now.remove(0));
+    let numbers: Vec<u64> = commands.iter().map(|(number, _)| *number).collect();
+    assert_eq!(numbers, [0, 1, 2, 4, 5, 24]);
+    assert_eq!(commands.iter().filter(|(_, scrubbed)| *scrubbed).count(), 1);
+    assert_eq!(commands[5], (24, true));
     assert_eq!(told_now.len(), 2, "{told_now:?}");
     let (_, replace) = told_now[0].now_playing_info().unwrap();
     assert!(replace);
@@ -781,6 +787,43 @@ fn a_homepod_is_told_what_plays_as_media_remote_does() {
     stream.show(None).unwrap();
     assert_eq!(told(&fake), []);
     stream.stop();
+}
+
+/// The commands a speaker told as MediaRemote does was told it may ask
+/// for: each by its number, and whether a time bar's drag asks for it.
+fn offered(shown: &Shown) -> Vec<(u64, bool)> {
+    assert_eq!(shown.message_type(), Some("updateMRSupportedCommands"));
+    let Shown::MediaRemote(message) = shown else {
+        panic!("{shown:?}");
+    };
+    let params = message.get("params").and_then(Value::as_dictionary);
+    let commands = params
+        .and_then(|params| params.get("mrSupportedCommandsFromSender"))
+        .and_then(Value::as_array)
+        .expect("the commands");
+    commands
+        .iter()
+        .map(|command| {
+            let info: Dictionary = plist::from_bytes(command.as_data().unwrap()).unwrap();
+            assert_eq!(
+                info.get("kCommandInfoEnabledKey"),
+                Some(&Value::Boolean(true))
+            );
+            let number = info.get("kCommandInfoCommandKey");
+            let options = info
+                .get("kCommandInfoOptionsKey")
+                .and_then(Value::as_dictionary);
+            let scrubbed = options
+                .and_then(|options| {
+                    options.get("kMRMediaRemoteCommandInfoCanBeControlledByScrubbingKey")
+                })
+                .and_then(Value::as_boolean);
+            (
+                number.and_then(Value::as_unsigned_integer).unwrap(),
+                scrubbed == Some(true),
+            )
+        })
+        .collect()
 }
 
 /// A speaker that turns MediaRemote down is told what it lists by

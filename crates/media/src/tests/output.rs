@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::net::Ipv4Addr;
 use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::mpsc;
@@ -782,6 +783,33 @@ fn a_speaker_is_told_what_plays_through_its_output() {
     let sent = speaker.state().packets.len();
     assert!(speaker.wait_for(|state| state.packets.len() > sent + 5));
     assert_eq!(titles(&speaker.state()), ["First", "Second"]);
+    drop(output);
+}
+
+/// What a speaker asks for by its own buttons is told as it asks, while
+/// the output plays through it.
+#[test]
+fn what_a_speaker_asks_for_is_told() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    let remote = Arc::new(airplay::Remote::start_at(Ipv4Addr::LOCALHOST).unwrap());
+    let sender = Sender::new("Plays").answering_at(Arc::clone(&remote));
+    let (stream, events) = AudioStream::connect(&speaker.device(), None, &sender).unwrap();
+    let (told, heard) = mpsc::channel();
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
+    output
+        .play_to_speaker(
+            stream,
+            events,
+            "airplay:speaker".into(),
+            "Speaker".into(),
+            move |event| {
+                let _ = told.send(event);
+            },
+        )
+        .expect("playing through it");
+    assert_eq!(speaker.press(remote.port(), "pause").unwrap(), 204);
+    let asked = heard.iter().find(|event| *event != DeviceEvent::Settled);
+    assert_eq!(asked, Some(DeviceEvent::Asked(airplay::Command::Pause)));
     drop(output);
 }
 

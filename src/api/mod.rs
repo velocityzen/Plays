@@ -96,6 +96,9 @@ pub enum Source {
     Ui,
     Palette,
     Cli,
+    /// An AirPlay speaker: its own buttons, its touch, Siri on it, or a
+    /// remote that controls it.
+    Speaker,
 }
 
 impl Invocation {

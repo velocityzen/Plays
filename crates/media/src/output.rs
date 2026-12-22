@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use airplay::{AudioStream, Event as ReceiverEvent, NowPlaying};
+use airplay::{AudioStream, Command, Event as ReceiverEvent, NowPlaying};
 use anyhow::{Context as _, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -185,6 +185,9 @@ pub enum DeviceEvent {
     /// An AirPlay speaker played ten seconds without an error: the format
     /// it plays in works there. Said once.
     Settled,
+    /// An AirPlay speaker asks for this, by its own buttons, its touch or
+    /// its remote.
+    Asked(Command),
 }
 
 /// Why an output can't play through a device.
@@ -602,14 +605,13 @@ impl Speaker {
             .spawn({
                 let stop = stop.clone();
                 move || {
-                    let settled = || on_event(DeviceEvent::Settled);
                     let speaking = Speaking {
                         mixer: &mixer,
                         showing: &showing,
                         stop: &stop,
                         name: &name,
                     };
-                    if let Err(why) = speak(speaking, &mut stream, &mut events, settled) {
+                    if let Err(why) = speak(speaking, &mut stream, &mut events, &on_event) {
                         log::warn!("audio output lost: AirPlay speaker {name}: {why}");
                         on_event(DeviceEvent::Lost);
                     }
@@ -645,13 +647,14 @@ struct Speaking<'a> {
 /// Mix into `stream` until `stop`: each packet as it's due, which `write`
 /// waits for, so the mixer keeps the speaker's time. Before each, tell the
 /// speaker what plays, if that changed: the packets it holds up, sent late,
-/// are sent at once after, well ahead of when they're heard. `settled` is
-/// called once it's played `SETTLED_AFTER` seconds. Why it went, if it did.
+/// are sent at once after, well ahead of when they're heard. `on_event` is
+/// told once it's played `SETTLED_AFTER` seconds, and what the speaker asks
+/// for as it asks. Why it went, if it did.
 fn speak(
     speaking: Speaking<'_>,
     stream: &mut AudioStream,
     events: &mut Receiver<ReceiverEvent>,
-    settled: impl Fn(),
+    on_event: &dyn Fn(DeviceEvent),
 ) -> Result<(), String> {
     let Speaking {
         mixer,
@@ -664,8 +667,11 @@ fn speak(
     let mut unsettled = Some(u64::from(stream.format().rate() * SETTLED_AFTER));
     let mut shown = 0;
     while !stop.load(Ordering::Relaxed) {
-        if let Ok(ReceiverEvent::Gone) = events.try_recv() {
-            return Err("it went away".into());
+        while let Ok(event) = events.try_recv() {
+            match event {
+                ReceiverEvent::Command(command) => on_event(DeviceEvent::Asked(command)),
+                ReceiverEvent::Gone => return Err("it went away".into()),
+            }
         }
         if let Some(now) = showing.changed(&mut shown)
             && let Err(err) = stream.show(now.as_ref())
@@ -689,7 +695,7 @@ fn speak(
                 .checked_sub(SPEAKER_FRAMES as u64)
                 .filter(|left| *left > 0);
             if unsettled.is_none() {
-                settled();
+                on_event(DeviceEvent::Settled);
             }
         }
     }

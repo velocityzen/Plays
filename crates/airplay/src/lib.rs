@@ -24,6 +24,7 @@ mod property_list;
 mod ptp;
 #[cfg(any(test, feature = "receiver"))]
 pub mod receiver;
+mod remote;
 mod rsa;
 mod rtp;
 mod screen;
@@ -42,6 +43,7 @@ pub use error::{Error, Result};
 pub use network::clock::Clock;
 pub use now_playing::{Artwork, NowPlaying, Progress};
 pub use ptp::Ptp;
+pub use remote::{Command, Remote};
 pub use screen::{Hdr, Screen};
 pub use session::{Event, Sender};
 pub use video::{PasswordPairing, PinPairing, PlaybackInfo, PlaybackState, VideoSession};

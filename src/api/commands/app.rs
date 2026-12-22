@@ -520,7 +520,8 @@ pub const EVENTS: &[EventKind] = &[
             EventField::new(
                 "source",
                 "Where the command was run from: action (a key, a menu item, or a control that \
-                 sends an action), ui (a control that runs the command itself), palette, or cli.",
+                 sends an action), ui (a control that runs the command itself), palette, cli, or \
+                 speaker (an AirPlay speaker, by its buttons, its touch, Siri, or a remote).",
             ),
             EventField::optional(
                 "args",

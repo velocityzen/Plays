@@ -205,6 +205,13 @@ impl Connection {
         })
     }
 
+    /// Name the sender's remote control `dacp_id`, and this stream's place
+    /// at it `active_remote`, in each request from now on.
+    pub fn answer_to(&mut self, dacp_id: String, active_remote: u32) {
+        self.dacp_id = dacp_id;
+        self.active_remote = active_remote;
+    }
+
     pub fn tcp(&self) -> Option<&TcpStream> {
         self.link.as_ref().map(Link::tcp)
     }

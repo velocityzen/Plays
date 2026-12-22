@@ -296,22 +296,28 @@ fn device_outputs_go_by_whether_to_wait_for_their_devices(cx: &mut TestAppContex
     });
 }
 
-/// What the windows were asked: each output picked no longer, and each
-/// PIN wanted, by its device's name and what it asks for.
+/// What the windows were asked: each output picked no longer, each PIN
+/// wanted, by its device's name and what it asks for, and what each
+/// speaker asked for, by its device's name, or none for the app's.
 #[derive(Default)]
 struct Asked {
     unpicked: Vec<String>,
     pins: Vec<(String, Asks)>,
+    commands: Vec<(Option<String>, Command)>,
 }
 
 /// `Windows` that note in `asked` what they're asked.
 fn noting(asked: &Rc<RefCell<Asked>>) -> Windows {
-    let (unpicked, pins) = (Rc::clone(asked), Rc::clone(asked));
+    let (unpicked, pins, commands) = (Rc::clone(asked), Rc::clone(asked), Rc::clone(asked));
     Windows {
         ask_for_pin: Rc::new(move |device, asks, _, _| {
             pins.borrow_mut().pins.push((device.name, asks));
         }),
         unpick: Rc::new(move |id, _| unpicked.borrow_mut().unpicked.push(id.into())),
+        speaker_asks: Rc::new(move |device, command, _| {
+            let named = device.map(|device| device.name);
+            commands.borrow_mut().commands.push((named, command));
+        }),
     }
 }
 

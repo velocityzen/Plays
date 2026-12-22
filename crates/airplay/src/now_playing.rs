@@ -192,6 +192,52 @@ pub(crate) fn playback_state(state: u64) -> Value {
     message("updateMRPlaybackState", params)
 }
 
+/// The commands a speaker may ask for, by MediaRemote's numbers: play,
+/// pause, either, the next item, the one before, and going to a time, by
+/// dragging a time bar too, which is asked for only if it's said so.
+pub(crate) fn supported_commands() -> Value {
+    let command = |number: u64, options: Option<Dictionary>| {
+        let mut info = Dictionary::new();
+        info.insert("kCommandInfoCommandKey".into(), number.into());
+        info.insert("kCommandInfoEnabledKey".into(), true.into());
+        if let Some(options) = options {
+            info.insert("kCommandInfoOptionsKey".into(), Value::Dictionary(options));
+        }
+        let mut serialized = Vec::new();
+        plist::to_writer_binary(&mut serialized, &Value::Dictionary(info))
+            .expect("a property list writes");
+        Value::Data(serialized)
+    };
+    let mut seeking = Dictionary::new();
+    seeking.insert(
+        "kMRMediaRemoteCommandInfoCanBeControlledByScrubbingKey".into(),
+        true.into(),
+    );
+    seeking.insert(
+        "kMRMediaRemoteCommandInfoSupportsReferencePosition".into(),
+        false.into(),
+    );
+    let mut commands: Vec<Value> = [PLAY, PAUSE, PLAY_PAUSE, NEXT, PREVIOUS]
+        .into_iter()
+        .map(|number| command(number, None))
+        .collect();
+    commands.push(command(SEEK, Some(seeking)));
+    let mut params = Dictionary::new();
+    params.insert(
+        "mrSupportedCommandsFromSender".into(),
+        Value::Array(commands),
+    );
+    message("updateMRSupportedCommands", params)
+}
+
+/// MediaRemote's numbers for the commands a speaker may ask for.
+const PLAY: u64 = 0;
+const PAUSE: u64 = 1;
+const PLAY_PAUSE: u64 = 2;
+const NEXT: u64 = 4;
+const PREVIOUS: u64 = 5;
+const SEEK: u64 = 24;
+
 /// MediaRemote's now playing info: `info`, which takes the place of what
 /// was shown (`replace`), or goes into it.
 pub(crate) fn now_playing_info(info: Dictionary, replace: bool) -> Value {

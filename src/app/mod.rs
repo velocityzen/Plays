@@ -211,6 +211,7 @@ fn serve_audio(cx: &mut App) {
                 let _ = window.update(cx, |player_window, _, cx| player_window.unpick(id, cx));
             }
         }),
+        speaker_asks: Rc::new(now_playing::asked),
     });
 }
 

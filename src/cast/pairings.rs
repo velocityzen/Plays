@@ -192,6 +192,7 @@ impl Pairings {
             return Sender {
                 name: SENDER.into(),
                 id: id.clone(),
+                remote: None,
             };
         }
         let sender = Sender::new(SENDER);

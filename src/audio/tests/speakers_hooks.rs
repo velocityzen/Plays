@@ -1,5 +1,6 @@
 //! A test's hooks into the speakers: fake receivers, as if found.
 
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -34,7 +35,17 @@ impl Speakers {
             hooks: Hooked {
                 fakes: Mutex::new(fakes),
             },
+            remote: airplay::Remote::start_at(Ipv4Addr::LOCALHOST)
+                .ok()
+                .map(Arc::new),
+            _advert: None,
         }
+    }
+
+    /// The port its speakers ask at, on this computer's loopback: as a
+    /// speaker finds it advertised.
+    pub fn remote_port(&self) -> u16 {
+        self.remote.as_ref().map_or(0, |remote| remote.port())
     }
 
     /// These, keeping the formats they play in in `formats`.

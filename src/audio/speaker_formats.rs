@@ -111,7 +111,7 @@ pub fn keeping(
             }
             on_event(event);
         }
-        DeviceEvent::Followed => on_event(event),
+        DeviceEvent::Followed | DeviceEvent::Asked(_) => on_event(event),
     }
 }
 
