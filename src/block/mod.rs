@@ -31,6 +31,7 @@ mod seek_picture;
 mod side;
 mod skip_view;
 mod sound;
+mod swipe_view;
 mod time_view;
 mod tracks;
 mod tracks_view;

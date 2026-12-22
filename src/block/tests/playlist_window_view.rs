@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use gpui::{
     Decorations, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta,
-    ScrollWheelEvent, TestAppContext, Tiling, TouchPhase, VisualTestContext, point, px, size,
+    ScrollWheelEvent, TestAppContext, Tiling, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
@@ -393,7 +393,7 @@ fn wheel(cx: &mut VisualTestContext, at: Point, by: Pixels) {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), -by)),
         modifiers: Modifiers::none(),
-        touch_phase: TouchPhase::Moved,
+        ..ScrollWheelEvent::default()
     });
     cx.run_until_parked();
 }

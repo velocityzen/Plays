@@ -1361,7 +1361,7 @@ fn scroll_log(cx: &mut VisualTestContext, by: f32) {
         position: at,
         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
         modifiers: Modifiers::none(),
-        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
     });
     draw(cx);
 }

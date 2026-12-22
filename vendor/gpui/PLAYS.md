@@ -1058,6 +1058,16 @@ and its title. `X11Client::connect` takes the display to connect to and
 gives it to the clipboard. So a test can run a client of an Xvfb of its
 own (`x11/tests/client.rs`).
 
+`src/interactive.rs`, `src/platform/mac/events.rs` and
+`src/platform/linux/wayland/fingers.rs`, hooked into `wayland/client.rs`:
+a `ScrollWheelEvent` says whether the fingers or the wheel went the other
+way than it scrolls (`inverted`), as natural scrolling has it, and whether
+it scrolls on by itself after the fingers lifted (`coasting`). macOS says
+both, and a touch that the system takes for itself ends too. On Wayland, a
+touchpad's scroll starts and ends (`TouchPhase`), where each event of it
+was a move, and `wl_seat` 9 says which way the fingers go. X11 and Windows
+say neither.
+
 The tone mapping and the Dolby Vision reshaping are Plays' `crates/hdr`'s,
 without FFmpeg: its curves, fitted to the screen, and its shaders' prelude,
 whose tests check it against the CPU, which Plays uses for software

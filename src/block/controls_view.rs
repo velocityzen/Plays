@@ -577,17 +577,22 @@ impl BlockView {
             return;
         };
         let time = Seconds(f64::from(event.value) * duration);
-        // The bar shows where the slider is until it plays from there,
-        // wherever it plays: dragged, it follows here; let go, it seeks.
-        let slide = event.slide;
-        self.block.update(cx, |block, cx| match slide {
-            Slide::Start => block.scrub(time, true, cx),
-            Slide::Move => block.scrub(time, false, cx),
-            Slide::End => block.let_go_of_bar(time, cx),
-        });
-        if slide == Slide::End {
-            self.send("block.playback.seek", json!({"time": time.0}), cx);
-        }
+        // Dragged, it follows here; let go, it seeks.
+        let starts = match event.slide {
+            Slide::Start => true,
+            Slide::Move => false,
+            Slide::End => return self.let_go_of_bar(time, cx),
+        };
+        self.block
+            .update(cx, |block, cx| block.scrub(time, starts, cx));
+    }
+
+    /// The seek bar is let go at `time`, and the block seeks there: the
+    /// bar shows there until it plays from there, wherever it plays.
+    pub(super) fn let_go_of_bar(&self, time: Seconds, cx: &mut Context<Self>) {
+        self.block
+            .update(cx, |block, cx| block.let_go_of_bar(time, cx));
+        self.send("block.playback.seek", json!({"time": time.0}), cx);
     }
 
     /// Dragged, the volume follows; let go, it's set.

@@ -32,6 +32,7 @@ GPU-accelerated UI framework of Zed.
 - Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream and seek back in it
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - The keys 1 to 9 seek to 10% to 90% of the file
+- Two fingers on a trackpad: up and down change the volume, left and right seek. A mouse wheel does the same
 - Frame-accurate scrubbing and frame stepping
 - Hardware decoding: VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on Linux
 - Chapters, and Skip Intro, Skip Credits and Next Episode, Binge Mode

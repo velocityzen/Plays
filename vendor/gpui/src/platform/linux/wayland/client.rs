@@ -68,6 +68,7 @@ use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
 
 use super::{
     display::WaylandDisplay,
+    fingers::Fingers,
     window::{ImeInput, WaylandWindowStatePtr},
 };
 
@@ -238,6 +239,8 @@ pub(crate) struct WaylandClientState {
     pub modifiers: Modifiers,
     pub capslock: Capslock,
     axis_source: AxisSource,
+    // Plays.
+    fingers: Fingers,
     pub mouse_location: Option<Point<Pixels>>,
     continuous_scroll_delta: Option<Point<Pixels>>,
     discrete_scroll_delta: Option<Point<f32>>,
@@ -648,6 +651,7 @@ impl WaylandClient {
             capslock: Capslock { on: false },
             scroll_event_received: false,
             axis_source: AxisSource::Wheel,
+            fingers: Fingers::default(),
             mouse_location: None,
             continuous_scroll_delta: None,
             discrete_scroll_delta: None,
@@ -1669,6 +1673,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.mouse_focused_window = None;
                     state.mouse_location = None;
                     state.button_pressed = None;
+                    // Plays: how they go on is told another window.
+                    state.fingers = Fingers::default();
 
                     drop(state);
                     focused_window.handle_input(input);
@@ -1792,6 +1798,14 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
             } => {
                 state.axis_source = axis_source;
             }
+            // Plays: what the fingers did, for the frame to say.
+            wl_pointer::Event::AxisStop { .. } => state.fingers.lifted = true,
+            wl_pointer::Event::AxisRelativeDirection {
+                direction: WEnum::Value(direction),
+                ..
+            } => {
+                state.fingers.inverted = direction == wl_pointer::AxisRelativeDirection::Inverted;
+            }
             wl_pointer::Event::Axis {
                 axis: WEnum::Value(axis),
                 value,
@@ -1881,6 +1895,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
             }
             wl_pointer::Event::Frame => {
+                // Plays: how the fingers go on, and once they lift, that
+                // they did, with no more to scroll.
+                let source = state.axis_source;
+                let continuous = state.continuous_scroll_delta;
+                let (touch_phase, inverted) = state.fingers.frame(source, continuous.is_some());
+                if touch_phase == TouchPhase::Ended {
+                    state.scroll_event_received = true;
+                    state.continuous_scroll_delta = Some(Point::default());
+                }
                 if state.scroll_event_received {
                     state.scroll_event_received = false;
                     let continuous = state.continuous_scroll_delta.take();
@@ -1891,7 +1914,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                                 position: state.mouse_location.unwrap(),
                                 delta: ScrollDelta::Pixels(continuous),
                                 modifiers: state.modifiers,
-                                touch_phase: TouchPhase::Moved,
+                                touch_phase,
+                                inverted,
+                                coasting: false,
                             });
                             drop(state);
                             window.handle_input(input);
@@ -1903,7 +1928,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             position: state.mouse_location.unwrap(),
                             delta: ScrollDelta::Lines(discrete),
                             modifiers: state.modifiers,
-                            touch_phase: TouchPhase::Moved,
+                            touch_phase,
+                            inverted,
+                            coasting: false,
                         });
                         drop(state);
                         window.handle_input(input);

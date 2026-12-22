@@ -14,7 +14,7 @@ use cocoa::{
 };
 use core_foundation::data::{CFDataGetBytePtr, CFDataRef};
 use core_graphics::event::CGKeyCode;
-use objc::{msg_send, sel, sel_impl};
+use objc::{msg_send, runtime::BOOL, sel, sel_impl};
 use std::{borrow::Cow, ffi::c_void};
 
 // Plays: see `us_key`.
@@ -223,8 +223,13 @@ impl PlatformInput {
                             TouchPhase::Started
                         }
                         NSEventPhase::NSEventPhaseEnded => TouchPhase::Ended,
+                        // Plays: the system takes the touch for itself.
+                        NSEventPhase::NSEventPhaseCancelled => TouchPhase::Ended,
                         _ => TouchPhase::Moved,
                     };
+                    // Plays.
+                    let inverted: BOOL = msg_send![native_event, isDirectionInvertedFromDevice];
+                    let coasting = native_event.momentumPhase() != NSEventPhase::NSEventPhaseNone;
 
                     let raw_data = point(
                         native_event.scrollingDeltaX() as f32,
@@ -245,6 +250,8 @@ impl PlatformInput {
                         delta,
                         touch_phase: phase,
                         modifiers: read_modifiers(native_event),
+                        inverted: inverted == YES,
+                        coasting,
                     })
                 }),
                 NSEventType::NSLeftMouseDragged
@@ -561,3 +568,8 @@ fn chars_for_modified_key(code: CGKeyCode, modifiers: u32) -> String {
     }
     String::from_utf16(&buffer[..buffer_size]).unwrap_or_default()
 }
+
+// Plays.
+#[cfg(test)]
+#[path = "tests/events.rs"]
+mod tests;

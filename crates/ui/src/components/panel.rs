@@ -153,6 +153,8 @@ impl RenderOnce for Panel {
                 .id(self.id)
                 .overflow_y_scroll()
                 .overflow_clip_content_box()
+                // What's under it doesn't scroll too.
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .into_any_element()
         } else {
             panel.into_any_element()

@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
+    Bounds, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent, TestAppContext,
     VisualTestContext, point, px,
 };
 
@@ -183,7 +183,7 @@ fn the_mouse_a_key_or_the_wheel_brings_it_back_and_it_sets_off_again(cx: &mut Te
                 position,
                 delta: ScrollDelta::Pixels(point(px(0.), px(-10.))),
                 modifiers: Modifiers::none(),
-                touch_phase: TouchPhase::Moved,
+                ..ScrollWheelEvent::default()
             });
         }),
     ];

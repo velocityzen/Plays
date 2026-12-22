@@ -77,7 +77,8 @@ impl Deref for ModifiersChangedEvent {
 
 /// The phase of a touch motion event.
 /// Based on the winit enum of the same name.
-#[derive(Clone, Copy, Debug, Default)]
+// Plays: which can be told apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TouchPhase {
     /// The touch started.
     Started,
@@ -372,6 +373,15 @@ pub struct ScrollWheelEvent {
 
     /// The phase of the touch event.
     pub touch_phase: TouchPhase,
+
+    /// Plays: the fingers, or the wheel, went the other way than it
+    /// scrolls, as natural scrolling has it: up, say, where it scrolls
+    /// down. Only macOS and Wayland say so.
+    pub inverted: bool,
+
+    /// Plays: the fingers have lifted, and it scrolls on by itself, as on
+    /// macOS.
+    pub coasting: bool,
 }
 
 impl Sealed for ScrollWheelEvent {}

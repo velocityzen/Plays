@@ -646,7 +646,7 @@ fn its_lines_scroll_to_the_cursor_and_by_the_wheel(cx: &mut TestAppContext) {
             position: field.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), -by)),
             modifiers: gpui::Modifiers::none(),
-            touch_phase: gpui::TouchPhase::Moved,
+            ..ScrollWheelEvent::default()
         });
         draw(cx);
     };

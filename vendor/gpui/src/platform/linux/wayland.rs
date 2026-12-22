@@ -2,6 +2,8 @@ mod client;
 mod clipboard;
 mod cursor;
 mod display;
+// Plays.
+mod fingers;
 mod serial;
 mod window;
 

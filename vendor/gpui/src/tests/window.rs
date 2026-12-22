@@ -1,7 +1,5 @@
 use super::*;
-use crate::{
-    ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext, div, point, px,
-};
+use crate::{ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, div, point, px};
 
 /// How long a 120 Hz display's refresh lasts.
 const REFRESH: Duration = Duration::from_micros(8_333);
@@ -55,7 +53,7 @@ fn wheel(cx: &mut VisualTestContext) {
         position: point(px(10.), px(10.)),
         delta: ScrollDelta::Pixels(point(px(0.), px(-3.))),
         modifiers: Default::default(),
-        touch_phase: TouchPhase::Moved,
+        ..ScrollWheelEvent::default()
     });
 }
 

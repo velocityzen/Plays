@@ -22,6 +22,7 @@ use super::cover_background::CoverBackground;
 use super::graveyard::Graveyard;
 use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
+use super::swipe_view::{Swipe, watch_swipes};
 use crate::api::Run;
 use crate::hooks::Unhooked;
 use crate::settings::{
@@ -127,6 +128,8 @@ pub struct BlockView {
     /// Where the picture or the header was pressed, while that may yet move
     /// the window.
     pub(super) window_press: Option<Point<Pixels>>,
+    /// What swipes over it, while it does.
+    pub(super) swipe: Option<Swipe>,
     /// The last press brought the block, or its window, in front: it
     /// wasn't the one shortcuts went to, or the window wasn't active.
     pressed_to_front: bool,
@@ -192,6 +195,7 @@ impl BlockView {
             bars: Fade::default(),
             overlays: Fade::new(true),
             window_press: None,
+            swipe: None,
             pressed_to_front: false,
             drawing_failed: None,
             see_through: false,
@@ -220,6 +224,7 @@ impl BlockView {
                 // What it drew of the file it played goes, and with it what
                 // was open over it.
                 self.close_picture_in_picture(cx);
+                self.swipe = None;
                 for picture in pictures {
                     self.graveyard.bury(picture.clone());
                 }
@@ -507,6 +512,7 @@ impl BlockView {
                 }
             }))
             .child(watch_hover(self.hovered, cx))
+            .child(watch_swipes(cx))
             // Black around a picture, but nothing at all around one that
             // shows what's behind the window, so that all of it does.
             .when(!self.see_through, |this| {

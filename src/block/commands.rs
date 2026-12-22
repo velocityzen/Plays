@@ -60,6 +60,13 @@ impl Block {
         cx.notify();
     }
 
+    /// Show the seek bar at `time` as a swipe takes it there, as `scrub`
+    /// does, noting where it is.
+    pub fn swipe_to(&mut self, time: Seconds, starts: bool, cx: &mut Context<Self>) {
+        self.scrub(time, starts, cx);
+        self.note_change(time.to_string(), cx);
+    }
+
     /// The seek bar was let go at `time`: it shows there until it plays
     /// from there, as `seek_to` has it.
     pub fn let_go_of_bar(&mut self, Seconds(time): Seconds, cx: &mut Context<Self>) {
@@ -167,8 +174,14 @@ impl Block {
 
     pub fn change_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
         let volume = (self.playback.local().volume() + delta).clamp(0.0, 1.0);
+        self.turn_volume(volume, delta > 0.0, cx);
+    }
+
+    /// Turn the volume to `volume`, from 0 to 1, noting it; turned `up`,
+    /// it's no longer muted.
+    pub fn turn_volume(&mut self, volume: f32, up: bool, cx: &mut Context<Self>) {
         self.set_volume(volume);
-        if delta > 0.0 && self.playback.local().is_muted() {
+        if up && self.playback.local().is_muted() {
             self.set_muted(false);
         }
         self.note_change(format!("Volume {}%", (volume * 100.0).round()), cx);
