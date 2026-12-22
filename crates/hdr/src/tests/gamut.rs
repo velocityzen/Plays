@@ -26,6 +26,21 @@ pub(super) fn in_bt709(from: Gamut, rgb: [f32; 3]) -> [f32; 3] {
     by_rows64(to, rgb.map(f64::from)).map(|c| c as f32)
 }
 
+/// From BT.2100's LMS to the RGB of `gamut`'s primaries, by rows.
+fn gamut_of(gamut: Gamut) -> [[f32; 3]; 3] {
+    from_lms(from_bt709(gamut.chromaticities()).unwrap())
+}
+
+/// Each of a squeeze's table's steps: where it is in the table, its
+/// intensity, and its hue's cosine and sine.
+fn table_steps() -> impl Iterator<Item = (usize, f32, [f32; 2])> {
+    (0..INTENSITIES * HUES).map(|at| {
+        let intensity = (at / HUES) as f32 / (INTENSITIES - 1) as f32;
+        let hue = (at % HUES) as f32 / HUES as f32 * std::f32::consts::TAU;
+        (at, intensity, [hue.cos(), hue.sin()])
+    })
+}
+
 /// The dimmest channel of `rgb` over its brightest.
 fn dimmest_share(rgb: [f32; 3]) -> f32 {
     rgb[0].min(rgb[1]).min(rgb[2]) / rgb[0].max(rgb[1]).max(rgb[2])
@@ -239,6 +254,108 @@ fn colors_past_the_screens_edge_come_inside_it() {
         assert!(dimmest_share(rgb) < 0.0, "{p3:?} is out");
         let squeezed = squeeze.squeezed(rgb, GRADED_WHITE_NITS);
         assert!(dimmest_share(squeezed) > -0.02, "{p3:?}: {squeezed:?}");
+    }
+}
+
+#[test]
+fn a_cameras_blues_past_where_its_gamut_first_ends_come_into_the_screens() {
+    // S-Gamut's and S-Gamut3.Cine's.
+    for (from, screen, blue) in [
+        (7, Primaries::Bt2020, [0.0, 0.25, 3.0]),
+        (7, Primaries::Bt2020, [0.01, 0.25, 4.0]),
+        (8, Primaries::Bt2020, [0.0, 0.125, 1.0]),
+        (8, Primaries::Bt2020, [0.01, 0.16, 1.44]),
+        (8, Primaries::DisplayP3, [0.0, 0.21875, 2.0]),
+        (8, Primaries::DisplayP3, [0.0, 0.4225, 4.0]),
+    ] {
+        let rgb = in_bt709(numbered(from), blue);
+        let [intensity, chroma, hue] = ictcp(rgb);
+        let turn = [hue.cos(), hue.sin()];
+        let theirs = gamut_of(numbered(from));
+        // Its gamut ends well before it, and goes on again to it or past.
+        let first = edge(&theirs, intensity, turn);
+        assert!(first < chroma / 2.0, "{from} {blue:?}: {first}");
+        let most = most_chroma(&theirs, intensity, turn, first);
+        assert!(most > chroma - 1e-3, "{from} {blue:?}: {most}");
+        let squeeze = GamutSqueeze::new(numbered(from), screen).unwrap();
+        let squeezed = squeeze.squeezed(rgb, GRADED_WHITE_NITS);
+        let dimmest = dimmest_share(by_rows(squeeze.to_screen, squeezed));
+        assert!(
+            dimmest > -0.01,
+            "{from} {blue:?} into {screen:?}: {dimmest}"
+        );
+    }
+}
+
+#[test]
+fn a_displays_gamut_has_its_most_chroma_where_it_ends() {
+    // P3, BT.2020, both of BT.601's and DCI-P3.
+    for from in [0, 2, 3, 4, 5] {
+        let theirs = gamut_of(numbered(from));
+        for (at, intensity, turn) in table_steps() {
+            let first = edge(&theirs, intensity, turn);
+            let most = most_chroma(&theirs, intensity, turn, first);
+            assert_eq!(most, first, "{from} at {at}");
+        }
+    }
+}
+
+#[test]
+fn a_cameras_gamut_that_goes_on_ends_at_its_most_chroma() {
+    for from in 6..=8 {
+        let theirs = gamut_of(numbered(from));
+        let mut farther = 0;
+        for (at, intensity, turn) in table_steps() {
+            let first = edge(&theirs, intensity, turn);
+            let most = most_chroma(&theirs, intensity, turn, first);
+            assert!(most >= first, "{from} at {at}: {most} under {first}");
+            if most == first {
+                continue;
+            }
+            farther += 1;
+            let signals = |chroma: f32| {
+                by_rows(
+                    ICTCP_TO_LMS,
+                    [intensity, chroma * turn[0], chroma * turn[1]],
+                )
+            };
+            let real = |chroma, by: f32| {
+                (signals(chroma).iter()).all(|signal| (-by..=1.0 + by).contains(signal))
+            };
+            let inside = |chroma| {
+                by_rows(theirs, lms_at(intensity, turn, chroma))
+                    .iter()
+                    .all(|&c| c >= 0.0)
+            };
+            assert!(real(most, 1e-5) && inside(most), "{from} at {at}: {most}");
+            let past = most + 1e-3;
+            assert!(!real(past, 0.0) || !inside(past), "{from} at {at}: {most}");
+        }
+        assert!(farther > 100, "{from}: {farther}");
+    }
+}
+
+#[test]
+fn a_gamuts_most_chroma_is_squeezed_to_the_screens_edge() {
+    for (from, screen) in [
+        (0, Primaries::Bt709),
+        (2, Primaries::DisplayP3),
+        (7, Primaries::DisplayP3),
+        (8, Primaries::Bt2020),
+    ] {
+        let theirs = gamut_of(numbered(from));
+        let squeeze = GamutSqueeze::new(numbered(from), screen).unwrap();
+        for (at, intensity, turn) in table_steps() {
+            let [screens, hard] = squeeze.table()[at];
+            if screens <= 0.0 {
+                continue;
+            }
+            let first = edge(&theirs, intensity, turn);
+            let most = most_chroma(&theirs, intensity, turn, first);
+            let past = (most / screens - SQUEEZE_FROM).max(0.0);
+            let to = SQUEEZE_FROM + past / (1.0 + past * hard);
+            assert!(to < 1.002, "{from} into {screen:?} at {at}: {to}");
+        }
     }
 }
 

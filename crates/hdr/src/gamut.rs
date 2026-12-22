@@ -2,10 +2,12 @@
 //! into a screen's, as Dolby Vision's level 9 gives that display's
 //! primaries (`Gamut`): in ICtCp (BT.2100), a color's chroma toward the
 //! gray of its intensity, at its hue. A color up to `SQUEEZE_FROM` of the
-//! way to the screen's edge, the most chroma its gamut has at that
-//! intensity and hue, stays as it is. Past that, chroma out to the
-//! mastering display's edge goes into the rest of the way, by Reinhard's
-//! curve, as ACES's gamut compression squeezes it. The edges are worked out
+//! way to the screen's edge, where its gamut ends on the way out from gray
+//! at that intensity and hue, stays as it is. Past that, chroma out to the
+//! most the mastering display's gamut has there goes into the rest of the
+//! way, by Reinhard's curve, as ACES's gamut compression squeezes it. The
+//! two are apart for blues of cameras' gamuts, which end and go on again
+//! farther out, as ICtCp bends them. The edges are worked out
 //! once for each mastering display and screen, into a table of intensities
 //! and hues (`GamutSqueeze`), which the CPU reads, and the shaders' prelude
 //! as a texture (`gamut_squeezed`). Where the mastering display's gamut
@@ -70,8 +72,7 @@ const NUMBERED: [[[f64; 2]; 3]; 9] = [
 /// before it's halved down to it.
 const EDGE_STEP: f32 = 1.0 / 32.0;
 
-/// The most chroma a gamut's edge is taken to be at: past any real
-/// color's.
+/// The most chroma a gamut is taken to end at on the way out from gray.
 const MOST_CHROMA: f32 = 1.0;
 
 /// How many times the step a gamut's edge is found in is halved.
@@ -82,9 +83,9 @@ const EDGE_HALVINGS: u32 = 20;
 /// under 1, for the hues and intensities between the table's.
 const PROTECTED_MARGIN: f32 = 0.9;
 
-/// How far, as a share of the screen's edge, a mastering display's edge
-/// may be past it and still be taken to fit: primaries in level 9's codes
-/// are a screen's only to within a code.
+/// How far, as a share of the screen's, a mastering display's edge and
+/// most chroma may be past them and still be taken to fit: primaries in
+/// level 9's codes are a screen's only to within a code.
 const FITS_WITHIN: f32 = 1.001;
 
 /// The most pairs of gamuts whose squeezes are kept.
@@ -184,8 +185,8 @@ pub fn primaries_code(value: f64) -> i16 {
 /// screen's: for each of a table's intensities, then each of its hues, the
 /// screen's edge, as chroma in ICtCp, and how hard chroma past
 /// `SQUEEZE_FROM` of it is squeezed. That is Reinhard's curve's `1 / s`,
-/// which takes the mastering display's edge to the screen's, 0 where the
-/// mastering display's edge is inside the screen's.
+/// which takes the most chroma of the mastering display's gamut to the
+/// screen's edge, 0 where that gamut is inside the screen's.
 #[derive(Debug, PartialEq)]
 pub struct GamutSqueeze {
     table: Box<[[f32; 2]]>,
@@ -222,10 +223,12 @@ impl GamutSqueeze {
                 let hue = column as f32 / HUES as f32 * std::f32::consts::TAU;
                 let turn = [hue.cos(), hue.sin()];
                 let theirs = edge(&out_of, intensity, turn);
+                let most = most_chroma(&out_of, intensity, turn, theirs);
                 let edge = edge(&into, intensity, turn);
-                let ratio = theirs / edge;
-                let squeeze = if edge > 0.0 && ratio > FITS_WITHIN {
-                    1.0 / (1.0 - SQUEEZE_FROM) - 1.0 / (ratio - SQUEEZE_FROM)
+                let fits = theirs <= FITS_WITHIN * edge
+                    && most <= FITS_WITHIN * most_chroma(&into, intensity, turn, edge);
+                let squeeze = if edge > 0.0 && !fits {
+                    1.0 / (1.0 - SQUEEZE_FROM) - 1.0 / (most / edge - SQUEEZE_FROM)
                 } else {
                     0.0
                 };
@@ -425,6 +428,47 @@ fn edge(to_gamut: &[[f32; 3]; 3], intensity: f32, turn: [f32; 2]) -> f32 {
         }
     }
     within
+}
+
+/// The most chroma in ICtCp of the gamut whose RGB `to_gamut` makes of
+/// BT.2100's LMS, at `intensity`, a PQ signal, and a hue's cosine and sine
+/// `turn`: its `edge` there, but where it goes on again farther out, as
+/// cameras' gamuts do in blue, the end of that, up to where a real color
+/// ends, with an LMS signal under 0 or over 1.
+fn most_chroma(to_gamut: &[[f32; 3]; 3], intensity: f32, turn: [f32; 2], edge: f32) -> f32 {
+    let real = by_rows(ICTCP_TO_LMS, [0.0, turn[0], turn[1]])
+        .map(|out| {
+            if out < 0.0 {
+                -intensity / out
+            } else {
+                (1.0 - intensity) / out
+            }
+        })
+        .into_iter()
+        .fold(f32::INFINITY, f32::min);
+    let inside = |chroma| {
+        by_rows(*to_gamut, lms_at(intensity, turn, chroma))
+            .iter()
+            .all(|&c| c >= 0.0)
+    };
+    let mut past = real;
+    let mut within = past;
+    while !inside(within) {
+        past = within;
+        within -= EDGE_STEP;
+        if within <= edge {
+            return edge;
+        }
+    }
+    for _ in 0..EDGE_HALVINGS {
+        let middle = (within + past) / 2.0;
+        if inside(middle) {
+            within = middle;
+        } else {
+            past = middle;
+        }
+    }
+    within.max(edge)
 }
 
 /// BT.2100's LMS, in nits, of the color at `intensity`, a PQ signal, with
