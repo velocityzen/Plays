@@ -139,6 +139,11 @@ struct Rig {
 
 impl Rig {
     fn new(sizes: [usize; 2], start: usize) -> Self {
+        Self::holding(HELD, sizes, start)
+    }
+
+    /// One that holds `held` bytes of a segment at most.
+    fn holding(held: usize, sizes: [usize; 2], start: usize) -> Self {
         let mut files = HashMap::new();
         for (folder, size) in [("v0", sizes[0]), ("v1", sizes[1]), ("a", 10_000)] {
             for number in 0..SEGMENTS {
@@ -169,6 +174,7 @@ impl Rig {
             stop: Arc::new(move || stops.load(Ordering::Relaxed)),
             wait: Arc::new(|_| {}),
             control: Mutex::new(Control::new(BITRATES.to_vec(), start).unwrap()),
+            held,
             downloads: None,
             name: "test".to_owned(),
         });
@@ -343,6 +349,47 @@ fn it_hands_on_the_first_segment_as_it_comes_and_holds_the_next_till_it_came() {
         (reading.reached.as_slice(), reading.ending),
         (&[2][..], None)
     );
+}
+
+/// A film can be one segment. One as long as is held at most, or shorter,
+/// is held whole, and of one longer, that much.
+#[test]
+fn of_a_segment_longer_than_it_holds_the_rest_comes_as_its_read() {
+    let size = 200_000;
+    for held in [size + 1, size, size - 1, 100_000, 1000] {
+        let rig = Rig::holding(held, [10_000, size], 1);
+        let reading = rig.reading(1, 0, None, false);
+        let mut segment = rig.open(&reading, "v1/0.ts", &[]).expect("served");
+        let mut read = vec![0; 500];
+        segment.read_exact(&mut read).unwrap();
+        assert_eq!(rig.brought(), held.min(size), "of {size}, {held} held");
+        segment.read_to_end(&mut read).unwrap();
+        assert!(read == bytes(0, size), "{held} held");
+        let throughput = rig.fetching.control.lock().throughput.average();
+        assert!(throughput.is_some(), "timed all the same, {held} held");
+        assert_eq!(rig.read(&reading, "v1/1.ts").unwrap(), bytes(1, size));
+        assert_eq!(reading.lock().reached, [2]);
+        assert_eq!(reading.lock().ending, None);
+    }
+}
+
+/// FFmpeg read some of it by then.
+#[test]
+fn a_slow_segment_is_dropped_only_while_all_that_came_is_held() {
+    for (held, dropped) in [(3_000_000, true), (20_000, false)] {
+        let rig = Rig::holding(held, [10_000, 3_000_000], 1);
+        *rig.net.rate.lock() = 1e6;
+        *rig.ahead.lock() = 10.0;
+        let reading = rig.reading(1, 0, None, false);
+        let read = rig.read(&reading, "v1/0.ts").unwrap();
+        let whole = if dropped {
+            Vec::new()
+        } else {
+            bytes(0, 3_000_000)
+        };
+        assert!(read == whole, "{} read, {held} held", read.len());
+        assert_eq!(reading.lock().ending.is_some(), dropped, "{held} held");
+    }
 }
 
 #[test]

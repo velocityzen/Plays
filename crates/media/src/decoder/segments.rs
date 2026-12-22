@@ -4,7 +4,8 @@
 //! each segment of the version, the abr crate picks the version to fetch
 //! it in. A segment of the version is timed for the abr crate, and held
 //! till all of it came, so that one coming too slowly is dropped before
-//! FFmpeg reads any of it, as dash.js drops one. Where FFmpeg asks for a
+//! FFmpeg reads any of it, as dash.js drops one. One of more than `HELD`
+//! is handed on from there as it comes. Where FFmpeg asks for a
 //! run of segments of one file at once, each is still fetched on its own.
 //! A stream opened again and again, as a cast's is, is read in one version,
 //! each segment handed on as it comes, and what's fetched of it is kept a
@@ -33,9 +34,10 @@ pub(super) type Stop = Arc<dyn Fn() -> bool + Send + Sync>;
 /// crate times a fetch.
 pub(super) const PIECE: usize = 64 * 1024;
 
-/// The most memory set aside for a segment as it's asked for: about a
-/// minute of a 4K stream. How long it is said to be may be anything.
-const HELD: usize = 64 << 20;
+/// The most of a segment held till more came: about a minute of a 4K
+/// stream. A whole film can be one segment, and how long one is said to be
+/// may be anything.
+pub(super) const HELD: usize = 64 << 20;
 
 /// How often a wait for a live stream's server to list more looks whether
 /// it is still wanted, as FFmpeg's does.
@@ -314,6 +316,8 @@ pub(super) struct Fetching {
     /// to list more.
     pub wait: Arc<dyn Fn(Instant) + Send + Sync>,
     pub control: Mutex<Control>,
+    /// The most bytes of a segment held: `HELD`, but in tests.
+    pub held: usize,
     /// Where what's fetched is kept for the stream's other opens, where it
     /// has some.
     pub downloads: Option<Arc<Downloads>>,
@@ -551,6 +555,8 @@ enum Coming {
 
 /// A segment handed on as it comes; timed if it is of the version.
 struct Streaming {
+    /// What was held of it before, not yet read.
+    held: Cursor<Vec<u8>>,
     link: Box<dyn Link>,
     timed: Option<(abr::Segment, Fetch, Buffer)>,
 }
@@ -574,6 +580,12 @@ impl Read for Run {
                     0 => self.coming = Coming::Next,
                     read => return Ok(read),
                 },
+                Coming::Streaming(streaming) if !streaming.held.get_ref().is_empty() => {
+                    match streaming.held.read(buffer)? {
+                        0 => streaming.held = Cursor::default(),
+                        read => return Ok(read),
+                    }
+                }
                 Coming::Streaming(streaming) => match streaming.link.read(buffer)? {
                     0 => {
                         if let Some((segment, fetch, before)) = &streaming.timed {
@@ -627,6 +639,7 @@ impl Run {
         Ok(match plan {
             Plan::Hold => self.hold(link, segment, fetch, before)?,
             Plan::Stream { timed } => Coming::Streaming(Streaming {
+                held: Cursor::default(),
                 link,
                 timed: timed.then_some((segment, fetch, before)),
             }),
@@ -722,8 +735,9 @@ impl Run {
     }
 
     /// All of `segment` of the version, read from `link` as `fetch` times
-    /// it, `before` ahead as it was asked for; or none, if it comes too
-    /// slowly, and the input ends where it was to start.
+    /// it, `before` ahead as it was asked for; or as much as is held, the
+    /// rest to come as it's read; or none, if it comes too slowly, and the
+    /// input ends where it was to start.
     fn hold(
         &mut self,
         mut link: Box<dyn Link>,
@@ -731,11 +745,20 @@ impl Run {
         mut fetch: Fetch,
         before: Buffer,
     ) -> io::Result<Coming> {
+        let most = self.fetching.held;
         let size = fetch.size().unwrap_or(0);
-        let mut body = Vec::with_capacity(usize::try_from(size).unwrap_or(HELD).min(HELD));
+        let mut body = Vec::with_capacity(usize::try_from(size).unwrap_or(most).min(most));
         let mut piece = vec![0; PIECE];
         loop {
-            let read = link.read(&mut piece)?;
+            if body.len() >= most {
+                return Ok(Coming::Streaming(Streaming {
+                    held: Cursor::new(body),
+                    link,
+                    timed: Some((segment, fetch, before)),
+                }));
+            }
+            let left = piece.len().min(most - body.len());
+            let read = link.read(&mut piece[..left])?;
             if read == 0 {
                 break;
             }

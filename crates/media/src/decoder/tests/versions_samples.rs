@@ -238,6 +238,7 @@ impl Rig {
                 }
             }),
             control: Mutex::new(Control::new(bitrates, start).unwrap()),
+            held: HELD,
             downloads: None,
             name: "test".to_owned(),
         });

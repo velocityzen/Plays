@@ -15,6 +15,7 @@ fn fetching() -> Fetching {
         stop: Arc::new(|| false),
         wait: Arc::new(|_| {}),
         control: Mutex::new(Control::new(vec![500_000], 0).unwrap()),
+        held: HELD,
         downloads: None,
         name: "test".to_owned(),
     }

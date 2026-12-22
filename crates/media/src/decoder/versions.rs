@@ -35,7 +35,7 @@ use super::demux::{Feed, Landing, ends_before, next_packet, read_to, seek_before
 use super::downloads::Downloads;
 use super::ladder::{Ladder, Reach};
 use super::open::{Listed as ListedSegments, Place};
-use super::segments::{Control, Ending, Fetching, Listed, Reading, serve, wait_until};
+use super::segments::{Control, Ending, Fetching, HELD, Listed, Reading, serve, wait_until};
 use super::splice::{Splice, Stream};
 use super::{AV_TIME_BASE, Shared};
 use crate::clock::Time;
@@ -142,6 +142,7 @@ impl Switching {
             stop: Arc::new(move || stop.interrupted()),
             wait: Arc::new(move |until| wait_until(&time, until, &|| waits.interrupted())),
             control: Mutex::new(control),
+            held: HELD,
             downloads: None,
             name: source.name(),
         });
@@ -171,6 +172,7 @@ impl Switching {
             stop,
             wait: Arc::new(move |until| wait_until(&Time::System, until, &|| waits())),
             control: Mutex::new(control),
+            held: HELD,
             downloads: downloads.filter(|_| ladder.reach == Reach::Network),
             name: source.name(),
         });

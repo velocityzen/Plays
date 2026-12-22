@@ -57,6 +57,7 @@
 - A WebVTT subtitle style with thousands of selectors inside each other no longer ends Plays
 - A short HLS playlist can no longer fill the memory through its variables or a long key
 - An HLS playlist or its server can no longer end Plays with a segment said to be of a huge size
+- An HLS stream whose segment is a whole film no longer puts all of the film in memory
 
 ## Changes to know about
 
