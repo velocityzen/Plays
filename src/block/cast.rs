@@ -1,9 +1,9 @@
 //! Casting a block: playing its file on a TV or a speaker instead, from
-//! where it is, with its tracks. While it casts, the block's controls and
-//! shortcuts drive the device and its bar follows the device; its own
-//! playback waits, paused, and goes on from where the device was once the
-//! cast ends. A video cast to a speaker sends only its sound, and the
-//! picture plays on here, following the speaker.
+//! where it is, paused or not, with its tracks. While it casts, the
+//! block's controls and shortcuts drive the device and its bar follows the
+//! device; its own playback waits, paused, and goes on from where the
+//! device was once the cast ends. A video cast to a speaker sends only its
+//! sound, and the picture plays on here, following the speaker.
 //!
 //! The cast button's menu, which says where the block plays, is its
 //! view's (`cast_view`).
@@ -57,6 +57,10 @@ pub(in crate::block) struct Cast {
     /// It has played there, so its ending is the device going away rather
     /// than it not starting.
     on: bool,
+    /// The block waited, paused, as it was cast, and it hasn't been seen
+    /// moving there yet, nor told to play: it waits again if the cast ends,
+    /// as only the cast was to play it.
+    pub(in crate::block) waited: bool,
     /// Only the sound goes; the picture plays here, following the device.
     pub(in crate::block) picture_here: bool,
     /// The AirPlay receiver it's cast to, which no output plays through
@@ -64,6 +68,13 @@ pub(in crate::block) struct Cast {
     _held: Option<Held>,
     /// Keeps the block up to date with the device.
     _follow: Task<()>,
+}
+
+impl Cast {
+    /// Whether the block plays on here once the cast ends.
+    pub(in crate::block) fn plays_on_here(&self) -> bool {
+        !self.waited && self.link.is_playing()
+    }
 }
 
 /// A file to cast: the one the block plays, or the one opened ahead.
@@ -111,7 +122,7 @@ impl Block {
                     }
                     if let Some(next) = this.playback.next_cast.take() {
                         let start = this.playback.local().position();
-                        this.start_cast(next.device, start, next.autoplay, cx);
+                        this.start_cast(next.device, start, next.autoplay, false, cx);
                     }
                     true
                 });
@@ -128,8 +139,9 @@ impl Block {
         });
     }
 
-    /// Cast to `device` from where the block is, playing if it plays; or
-    /// with none, play here again from where the device was.
+    /// Cast to `device`, which plays from where the block is, paused or not,
+    /// or from the start where it ended; or with none, play here again from
+    /// where the device was.
     pub fn cast_to(&mut self, device: Option<Device>, cx: &mut Context<Self>) {
         cx.emit(BlockEvent::CastTo);
         match device {
@@ -138,8 +150,13 @@ impl Block {
             }
             Some(device) if self.casting().is_some_and(|cast| cast.is(&device)) => {}
             Some(device) => {
-                let (start, autoplay) = (self.position(), self.is_playing());
-                self.start_cast(device, start, autoplay, cx);
+                let start = if self.has_ended() {
+                    0.0
+                } else {
+                    self.position()
+                };
+                let waited = self.playback.waits();
+                self.start_cast(device, start, true, waited, cx);
             }
         }
         cx.notify();
@@ -150,6 +167,7 @@ impl Block {
         device: Device,
         start: f64,
         autoplay: bool,
+        waited: bool,
         cx: &mut Context<Self>,
     ) {
         // Another device picked meanwhile is the one it casts to.
@@ -200,6 +218,7 @@ impl Block {
                     link,
                     gave_next: false,
                     on: false,
+                    waited,
                     picture_here,
                     _held: held,
                     _follow: follow,
@@ -356,8 +375,9 @@ impl Block {
         self.playback.set_cast_changes(changes);
     }
 
-    /// Play here again, from where the device was, playing if it was.
-    /// Whether the block was casting.
+    /// Play here again, from where the device was, playing if it was; or
+    /// wait as it did, where the device never played it. Whether the block
+    /// was casting.
     pub fn end_cast(&mut self, cx: &mut Context<Self>) -> bool {
         let ended = self.playback.end_cast();
         if ended {
@@ -387,6 +407,9 @@ impl Block {
         let Some(cast) = &mut self.playback.cast else {
             return false;
         };
+        if cast.link.is_moving() {
+            cast.waited = false;
+        }
         match cast.link.phase() {
             Phase::Connecting => {}
             Phase::On { .. } if !cast.on => {
@@ -434,6 +457,12 @@ impl Block {
         }
         cx.notify();
         true
+    }
+
+    /// Whether it waits again, paused, if its cast ends now.
+    #[cfg(test)]
+    pub fn would_wait(&self) -> bool {
+        (self.playback.cast.as_ref()).is_some_and(|cast| cast.waited)
     }
 
     /// What of the block the device doesn't get, while it casts.

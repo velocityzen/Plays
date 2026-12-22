@@ -170,7 +170,7 @@ fn a_speaker_is_offered_for_anything_with_sound_and_gets_a_file_of_it(cx: &mut T
     cast(&mut cx, &speaker);
     let load = last(&speaker, "LOAD");
     assert_eq!(load["media"]["contentType"], "audio/mp4");
-    assert_eq!(load["autoplay"], false, "a paused block stays paused there");
+    assert_eq!(load["autoplay"], true, "it plays there, paused here or not");
     assert!(load["media"].get("hlsSegmentFormat").is_none());
     let (status, body) = get(load["media"]["contentId"].as_str().unwrap());
     assert_eq!(status, 200);
@@ -217,6 +217,8 @@ fn the_blocks_controls_reach_it_and_its_status_moves_the_bar(cx: &mut TestAppCon
     });
 
     press(&mut cx, "space");
+    wait(&mut cx, "it to pause", |_| !sent(&tv, "PAUSE").is_empty());
+    press(&mut cx, "space");
     wait(&mut cx, "it to play", |_| !sent(&tv, "PLAY").is_empty());
     press(&mut cx, "right");
     wait(&mut cx, "it to seek", |_| !sent(&tv, "SEEK").is_empty());
@@ -241,7 +243,7 @@ fn the_blocks_controls_reach_it_and_its_status_moves_the_bar(cx: &mut TestAppCon
         assert!(state.received(RECEIVER, "SET_VOLUME").is_empty());
     }
     press(&mut cx, "space");
-    wait(&mut cx, "it to pause", |_| !sent(&tv, "PAUSE").is_empty());
+    wait(&mut cx, "it to pause", |_| sent(&tv, "PAUSE").len() == 2);
     assert!(
         !view.read_with(&cx, |view, _| view.player().is_playing()),
         "the shortcuts drive it, not the block's own playback"

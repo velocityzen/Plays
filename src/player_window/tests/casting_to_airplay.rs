@@ -254,6 +254,10 @@ fn a_tv_asks_for_the_pin_it_shows_once_and_a_wrong_one_has_it_show_another(
     assert!(plays(&tv).is_empty(), "not till it's paired");
     let view = block(window, &cx);
     assert!(view.read_with(&cx, |view, _| view.casting().is_none()));
+    assert!(
+        !view.read_with(&cx, |view, _| view.is_playing()),
+        "it waits here, paused, for the PIN"
+    );
 
     tv.state().pin_shown = false;
     cx.simulate_input("0000");
@@ -276,6 +280,7 @@ fn a_tv_asks_for_the_pin_it_shows_once_and_a_wrong_one_has_it_show_another(
         [on_block("cast.to")],
         "paired, it's cast there again"
     );
+    assert_eq!(last_play(&tv).rate, 1.0, "and plays");
     assert!(!shows(&mut cx, "pairing"), "the sheet goes");
     assert_eq!(
         view.read_with(&cx, |view, _| view
@@ -427,7 +432,7 @@ fn a_tv_that_turns_this_computer_away_says_what_lets_it_in(cx: &mut TestAppConte
 }
 
 #[gpui::test]
-fn cancelling_the_sheet_leaves_the_block_playing_here(cx: &mut TestAppContext) {
+fn cancelling_the_sheet_leaves_the_block_here(cx: &mut TestAppContext) {
     let tv = tv();
     let (window, mut cx) = start(cx, &tv, "clip.mp4", false);
     pick(&mut cx);
@@ -446,6 +451,10 @@ fn cancelling_the_sheet_leaves_the_block_playing_here(cx: &mut TestAppContext) {
     );
     let view = block(window, &cx);
     assert!(view.read_with(&cx, |view, _| view.casting().is_none()));
+    assert!(
+        !view.read_with(&cx, |view, _| view.is_playing()),
+        "paused, as it was"
+    );
     assert!(pairings(&mut cx).paired().is_empty());
     assert!(plays(&tv).is_empty());
 }
@@ -625,11 +634,13 @@ fn the_blocks_controls_reach_it_and_its_status_moves_the_bar(cx: &mut TestAppCon
     paired_before(&mut cx, &tv);
     let view = block(window, &cx);
     cast(&mut cx, &tv);
-    assert_eq!(last_play(&tv).rate, 0.0, "paused, as the block was");
+    assert_eq!(last_play(&tv).rate, 1.0, "it plays, paused here or not");
     wait(&mut cx, "the block to say where it plays", |cx| {
         shows(cx, "play-here")
     });
 
+    press(&mut cx, "space");
+    wait(&mut cx, "it to pause", |_| rates(&tv).last() == Some(&0.0));
     press(&mut cx, "space");
     wait(&mut cx, "it to play", |_| rates(&tv).last() == Some(&1.0));
     // Back, as forward goes past the end of so short a clip.
@@ -804,8 +815,8 @@ fn a_tv_that_cant_play_it_ends_the_cast_saying_so(cx: &mut TestAppContext) {
 
 /// A TV that never gets what it was given says nothing of why, and shows
 /// a spinner: the cast ends once it's had long enough, saying so, and it's
-/// stopped, which takes it back to where it was. The block plays on from
-/// where it was sent.
+/// stopped, which takes it back to where it was. The block waits here,
+/// paused as it was, where it was sent.
 #[gpui::test]
 fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
     cx: &mut TestAppContext,
@@ -872,23 +883,27 @@ fn a_tv_that_never_starts_playing_it_is_stopped_and_the_cast_ends_saying_so(
     );
 }
 
-/// A TV given a paused block before it's ready to play it, as an Apple TV
-/// 4K, holds it as loading till it's paused again: paused again, it's
+/// A TV paused before it's ready to play what it was given, as an Apple
+/// TV 4K, holds it as loading till it's paused again: paused again, it's
 /// cast to paused, past the time it has to start in, and plays when told.
 #[gpui::test]
-fn a_tv_given_a_paused_block_before_its_ready_stays_cast_to_paused(cx: &mut TestAppContext) {
+fn a_tv_paused_before_its_ready_stays_cast_to_paused(cx: &mut TestAppContext) {
     let tv = tv();
-    tv.state().ready_after = 2;
+    tv.state().ready_after = usize::MAX;
     let clock = Clock::stepped(Instant::now());
     let (window, mut cx) = start_timed_by(cx, &tv, "clip.mp4", false, clock.clone());
     paired_before(&mut cx, &tv);
     let view = block(window, &cx);
     cast(&mut cx, &tv);
-    assert_eq!(last_play(&tv).rate, 0.0, "paused, as the block was");
-    wait(&mut cx, "it to be asked till it's ready, and after", |_| {
-        tv.state().asked >= 3
+    press(&mut cx, "space");
+    wait(&mut cx, "it to be paused", |_| rates(&tv) == [1.0, 0.0]);
+    {
+        let mut state = tv.state();
+        state.ready_after = state.asked;
+    }
+    wait(&mut cx, "it to be paused again, ready now", |_| {
+        rates(&tv) == [1.0, 0.0, 0.0]
     });
-    assert_eq!(rates(&tv), [0.0, 0.0], "paused again once it was ready");
 
     clock.step(START_LIMIT + Duration::from_secs(1));
     let asked = tv.state().asked;
@@ -898,7 +913,7 @@ fn a_tv_given_a_paused_block_before_its_ready_stays_cast_to_paused(cx: &mut Test
     assert!(view.read_with(&cx, |view, _| view.casting().is_some()));
     assert!(tv.state().requests("POST", "/stop").is_empty());
     assert!(!view.read_with(&cx, |view, _| view.is_playing()));
-    assert_eq!(rates(&tv), [0.0, 0.0], "once");
+    assert_eq!(rates(&tv), [1.0, 0.0, 0.0], "once");
 
     press(&mut cx, "space");
     wait(&mut cx, "it to play", |_| rates(&tv).last() == Some(&1.0));

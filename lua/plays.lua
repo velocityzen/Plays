@@ -3142,7 +3142,7 @@ do
 
   ---**Play On**
   ---
-  ---Play the block on a TV or speaker that Plays found on the network, from its current position.
+  ---Play the block on a TV or speaker that Plays found on the network, from its current position. A paused block starts to play there, and one that ended plays from its start.
   ---@param args plays.cast.to.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3150,7 +3150,7 @@ do
 
   ---**Play Here**
   ---
-  ---Stop casting the block, and play it here from the position that the device reached.
+  ---Stop casting the block, and play it here from the position that the device reached. A block that was paused before the cast stays paused if the device did not play it yet.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4462,7 +4462,7 @@ do
 
   ---**Play On**
   ---
-  ---Play the block on a TV or speaker that Plays found on the network, from its current position.
+  ---Play the block on a TV or speaker that Plays found on the network, from its current position. A paused block starts to play there, and one that ended plays from its start.
   ---@param args plays.Block.cast.to.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4470,7 +4470,7 @@ do
 
   ---**Play Here**
   ---
-  ---Stop casting the block, and play it here from the position that the device reached.
+  ---Stop casting the block, and play it here from the position that the device reached. A block that was paused before the cast stays paused if the device did not play it yet.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.stop() end

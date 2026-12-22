@@ -120,6 +120,31 @@ fn cast(
     loads(fake, device).remove(0)
 }
 
+/// Whether the block plays, here or on the device it's cast to.
+fn plays(view: &Entity<Block>, cx: &VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.is_playing())
+}
+
+/// Have the device play on at `position`, and wait for the block, which
+/// waited as it was cast, to have seen that.
+fn moves(
+    fake: &FakeTarget,
+    device: &Device,
+    position: f64,
+    view: &Entity<Block>,
+    cx: &mut VisualTestContext,
+) {
+    assert!(view.read_with(cx, |view, _| view.would_wait()), "not yet");
+    let asked = fake.screen(device).lock().asked;
+    wait(cx, "the device to be asked where it starts", |_| {
+        fake.screen(device).lock().asked > asked
+    });
+    say(fake, device, State::Playing, position);
+    wait(cx, "the block to see it play there", |cx| {
+        !view.read_with(cx, |view, _| view.would_wait())
+    });
+}
+
 /// Whether anything listens where `url` is.
 fn listening(url: &str) -> bool {
     let rest = url.strip_prefix("http://").expect("an http:// URL");
@@ -335,9 +360,169 @@ fn picking_a_device_plays_the_file_there_from_where_it_is_and_pauses_the_block(
     });
 }
 
+/// Picking a device is asking for the file to play there: a block that
+/// waits, paused, plays there from where it is.
+#[gpui::test]
+fn a_paused_block_plays_on_the_device_from_where_it_is(cx: &mut TestAppContext) {
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+    let view = block(window, &cx);
+    view.update(&mut cx, |view, _| view.seek(Seconds(1.0)));
+    assert!(!plays(&view, &cx));
+    let load = cast(window, &mut cx, &fake, &tv);
+    assert_eq!((load.start, load.autoplay), (1.0, true));
+    assert!(plays(&view, &cx), "there");
+    assert!(
+        !view.read_with(&cx, |view, _| view.player().is_playing()),
+        "not here"
+    );
+    // It played there, so it plays on here.
+    moves(&fake, &tv, 1.25, &view, &mut cx);
+    view.update(&mut cx, |view, cx| view.cast_to(None, cx));
+    assert!(plays(&view, &cx));
+}
+
+/// A file at its end has nothing left to play: it plays from its start.
+#[gpui::test]
+fn a_block_that_ended_plays_on_the_device_from_the_start(cx: &mut TestAppContext) {
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+    let bedroom = fake.add("Bedroom", Shows::Video);
+    let view = block(window, &cx);
+    view.update(&mut cx, |view, _| view.seek(Seconds(2.0)));
+    let load = cast(window, &mut cx, &fake, &tv);
+    assert_eq!((load.start, load.autoplay), (0.0, true));
+    // Ended there, it does on another device.
+    moves(&fake, &tv, 0.25, &view, &mut cx);
+    say(&fake, &tv, State::Ended, 2.0);
+    wait(&mut cx, "it to end there", |cx| !plays(&view, cx));
+    let load = cast(window, &mut cx, &fake, &bedroom);
+    assert_eq!((load.start, load.autoplay), (0.0, true));
+}
+
+/// Paused on one device, it plays on another picked then, and waits here,
+/// paused, where that one can't be reached.
+#[gpui::test]
+fn a_block_paused_on_a_device_plays_on_another(cx: &mut TestAppContext) {
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", true);
+    let view = block(window, &cx);
+    cast(window, &mut cx, &fake, &tv);
+    say(&fake, &tv, State::Paused, 1.25);
+    wait(&mut cx, "it to be paused there", |cx| !plays(&view, cx));
+    // Picked again, the one it's cast to is left as it is.
+    view.update(&mut cx, |view, cx| view.cast_to(Some(tv.clone()), cx));
+    cx.run_until_parked();
+    assert!(!plays(&view, &cx));
+    assert!(!calls(&fake, &tv).contains(&Call::Play));
+
+    let kitchen = speaker(&fake, "Kitchen");
+    let load = cast(window, &mut cx, &fake, &kitchen);
+    assert_eq!((load.start, load.autoplay), (1.25, true));
+    assert!(plays(&view, &cx));
+
+    // Paused there too, and the next one picked can't be reached.
+    say(&fake, &kitchen, State::Paused, 1.5);
+    wait(&mut cx, "it to be paused there", |cx| !plays(&view, cx));
+    let bedroom = fake.add("Bedroom", Shows::Video);
+    fake.screen(&bedroom).lock().gone = true;
+    view.update(&mut cx, |view, cx| view.cast_to(Some(bedroom), cx));
+    wait(&mut cx, "the cast to end", |cx| {
+        view.read_with(cx, |view, _| view.casting().is_none())
+    });
+    assert_eq!(view.read_with(&cx, |view, _| view.position()), 1.5);
+    assert!(!plays(&view, &cx));
+}
+
+/// A device that can't be reached plays nothing, and then nor does a block
+/// that waited, paused: it waits where it was, or where it was sought to
+/// meanwhile. One that played plays on.
+#[gpui::test]
+fn a_block_waits_on_where_no_device_played_it(cx: &mut TestAppContext) {
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+    let bedroom = fake.add("Bedroom", Shows::Video);
+    let kitchen = speaker(&fake, "Kitchen");
+    for device in [&tv, &bedroom, &kitchen] {
+        fake.screen(device).lock().gone = true;
+    }
+    let view = block(window, &cx);
+    // Where it is once the cast to `device` is over, and whether it plays.
+    let after = |cx: &mut VisualTestContext, device: &Device| {
+        wait(cx, "the cast to end", |cx| {
+            view.read_with(cx, |view, _| view.casting().is_none())
+        });
+        let noted = view.read_with(cx, |view, _| view.noted()).expect("why");
+        let cant = format!("Can't play on {}: ", device.name);
+        assert!(noted.starts_with(&cant), "{noted}");
+        (
+            view.read_with(cx, |view, _| view.position()),
+            plays(&view, cx),
+        )
+    };
+    let to = |cx: &mut VisualTestContext, device: &Device| {
+        view.update(cx, |view, cx| view.cast_to(Some(device.clone()), cx));
+        assert!(plays(&view, cx), "about to, there");
+    };
+    let seek = |cx: &mut VisualTestContext, time| {
+        view.update(cx, |view, _| view.seek(Seconds(time)));
+    };
+
+    seek(&mut cx, 1.0);
+    for device in [&tv, &kitchen] {
+        to(&mut cx, device);
+        assert_eq!(after(&mut cx, device), (1.0, false), "{}", device.name);
+    }
+    // At its end, it was to play from the start, and waits there.
+    seek(&mut cx, 2.0);
+    to(&mut cx, &tv);
+    assert_eq!(after(&mut cx, &tv), (0.0, false));
+    // Sought while it's connected to.
+    to(&mut cx, &tv);
+    seek(&mut cx, 0.5);
+    assert_eq!(after(&mut cx, &tv), (0.5, false));
+    // Another picked while it's connected to.
+    to(&mut cx, &tv);
+    to(&mut cx, &bedroom);
+    assert_eq!(after(&mut cx, &bedroom), (0.5, false));
+    // Played here again, before it's there.
+    to(&mut cx, &tv);
+    view.update(&mut cx, |view, cx| view.cast_to(None, cx));
+    assert!(!plays(&view, &cx));
+    // Told to play while it's connected to, it plays, here then.
+    to(&mut cx, &tv);
+    view.update(&mut cx, |view, _| view.play());
+    assert!(after(&mut cx, &tv).1);
+    // Playing here, it plays on.
+    to(&mut cx, &tv);
+    assert!(after(&mut cx, &tv).1);
+}
+
+/// Another device picked as the file just opened is about to be cast to
+/// the one before: where it was to play, it does here if the new one can't.
+#[gpui::test]
+fn a_file_about_to_play_on_a_device_plays_here_where_another_cant(cx: &mut TestAppContext) {
+    for plays_on in [true, false] {
+        let (window, mut cx, fake, tv) = start(cx, "clip-subs.mkv", true);
+        let bedroom = fake.add("Bedroom", Shows::Video);
+        fake.screen(&bedroom).lock().gone = true;
+        let view = block(window, &cx);
+        cast(window, &mut cx, &fake, &tv);
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
+        if !plays_on {
+            say(&fake, &tv, State::Paused, 0.5);
+            wait(&mut cx, "it to be paused there", |cx| !plays(&view, cx));
+        }
+        open_neighbor(&view, &mut cx, 1);
+        view.update(&mut cx, |view, cx| {
+            assert_eq!(view.casting(), Some(&tv), "about to go there");
+            view.cast_to(Some(bedroom), cx);
+        });
+        wait(&mut cx, "the cast to end", |cx| {
+            view.read_with(cx, |view, _| view.casting().is_none())
+        });
+        assert_eq!(plays(&view, &cx), plays_on);
+    }
+}
+
 /// Paused here, a block's window doesn't tick. A cast starting wakes it,
-/// and cast, paused there too, it ticks now and then, to follow the
-/// device.
+/// and cast, paused there, it ticks now and then, to follow the device.
 #[gpui::test]
 fn a_block_casting_keeps_its_window_ticking_now_and_then(cx: &mut TestAppContext) {
     let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
@@ -360,9 +545,11 @@ fn a_block_casting_keeps_its_window_ticking_now_and_then(cx: &mut TestAppContext
     cx.executor().advance_clock(Duration::from_secs(60));
     cx.run_until_parked();
     let paused = ticks(&cx);
-    let load = cast(window, &mut cx, &fake, &tv);
-    assert!(!load.autoplay, "paused there");
+    cast(window, &mut cx, &fake, &tv);
     assert!(ticks(&cx) > paused, "a cast starting wakes it");
+    say(&fake, &tv, State::Paused, 0.5);
+    let view = block(window, &cx);
+    wait(&mut cx, "it to be paused there", |cx| !plays(&view, cx));
     assert_eq!(ticking(&mut cx), Ticking::NowAndThen);
 }
 
@@ -370,12 +557,11 @@ fn a_block_casting_keeps_its_window_ticking_now_and_then(cx: &mut TestAppContext
 fn the_blocks_controls_reach_the_device_and_its_status_moves_the_bar(cx: &mut TestAppContext) {
     let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
     let view = block(window, &cx);
-    let load = cast(window, &mut cx, &fake, &tv);
-    assert!(!load.autoplay, "a paused block stays paused there");
+    cast(window, &mut cx, &fake, &tv);
 
     press(&mut cx, "space");
-    wait(&mut cx, "the device to play", |_| {
-        calls(&fake, &tv).contains(&Call::Play)
+    wait(&mut cx, "the device to pause", |_| {
+        calls(&fake, &tv).contains(&Call::Pause)
     });
     press(&mut cx, "right");
     wait(&mut cx, "the device to seek", |_| {
@@ -390,8 +576,8 @@ fn the_blocks_controls_reach_the_device_and_its_status_moves_the_bar(cx: &mut Te
             .any(|call| matches!(call, Call::Volume(_, true)))
     });
     press(&mut cx, "space");
-    wait(&mut cx, "the device to pause", |_| {
-        calls(&fake, &tv).contains(&Call::Pause)
+    wait(&mut cx, "the device to play", |_| {
+        calls(&fake, &tv).contains(&Call::Play)
     });
     assert!(
         !view.read_with(&cx, |view, _| view.player().is_playing()),
@@ -715,8 +901,8 @@ fn turning_its_protocol_off_leaves_a_cast_going(cx: &mut TestAppContext) {
         "nothing more is found"
     );
     press(&mut cx, "space");
-    wait(&mut cx, "the device to play", |_| {
-        calls(&fake, &tv).contains(&Call::Play)
+    wait(&mut cx, "the device to pause", |_| {
+        calls(&fake, &tv).contains(&Call::Pause)
     });
     assert_eq!(
         view.read_with(&cx, |view, _| view.casting().cloned()),
@@ -855,6 +1041,36 @@ fn the_next_file_goes_to_the_device_with_the_subtitles_beside_it(cx: &mut TestAp
         view.read_with(&cx, |view, _| view.casting().cloned()),
         Some(tv)
     );
+}
+
+/// The next file plays on the device where the one before did, and waits
+/// there where that waited and files open paused; so it does here, if the
+/// device goes away before it's seen to play it.
+#[gpui::test]
+fn the_next_file_plays_on_the_device_or_waits_as_it_would_here(cx: &mut TestAppContext) {
+    for plays_on in [true, false] {
+        let (window, mut cx, fake, tv) = start(cx, "clip-subs.mkv", true);
+        let view = block(window, &cx);
+        cast(window, &mut cx, &fake, &tv);
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
+        if !plays_on {
+            say(&fake, &tv, State::Paused, 0.5);
+            wait(&mut cx, "it to be paused there", |cx| !plays(&view, cx));
+        }
+        open_neighbor(&view, &mut cx, 1);
+        wait(&mut cx, "the next file to load there", |_| {
+            loads(&fake, &tv).len() == 2
+        });
+        assert_eq!(loads(&fake, &tv).remove(1).autoplay, plays_on);
+        assert_eq!(plays(&view, &cx), plays_on);
+        assert!(!view.read_with(&cx, |view, _| view.would_wait()));
+
+        fake.remove(&tv);
+        wait(&mut cx, "the cast to end", |cx| {
+            view.read_with(cx, |view, _| view.casting().is_none())
+        });
+        assert_eq!(plays(&view, &cx), plays_on);
+    }
 }
 
 #[gpui::test]
@@ -1085,7 +1301,7 @@ fn a_videos_sound_goes_to_a_speaker_and_the_picture_here_follows_it(cx: &mut Tes
     let view = block(window, &cx);
     let load = cast(window, &mut cx, &fake, &speaker);
     assert!(load.picture_here);
-    assert!(!load.autoplay, "a paused block stays paused there");
+    assert!(load.autoplay, "it plays there, paused here or not");
     assert_eq!(load.mime, "audio/aac");
     assert_eq!(load.subtitles, None);
     let (status, body) = get(&load.url);
@@ -1096,11 +1312,16 @@ fn a_videos_sound_goes_to_a_speaker_and_the_picture_here_follows_it(cx: &mut Tes
     );
     assert!(view.read_with(&cx, |view, _| view.player().is_sound_elsewhere()));
 
-    // Playing, but not yet heard moving: the picture waits, where it is.
-    say(&fake, &speaker, State::Playing, 0.5);
+    // Paused there, then playing, but not yet heard moving: the picture
+    // waits, where it is.
+    say(&fake, &speaker, State::Paused, 0.5);
     wait(&mut cx, "the picture to be where the sound is", |cx| {
-        view.read_with(cx, |view, _| (view.player().position() - 0.5).abs() < 1e-9)
+        view.read_with(cx, |view, _| {
+            !view.is_playing() && (view.player().position() - 0.5).abs() < 1e-9
+        })
     });
+    say(&fake, &speaker, State::Playing, 0.5);
+    wait(&mut cx, "it to be heard playing", |cx| plays(&view, cx));
     assert!(!view.read_with(&cx, |view, _| view.player().is_playing()));
     assert!(
         !shows(&mut cx, "play-here"),

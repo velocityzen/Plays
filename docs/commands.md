@@ -813,7 +813,7 @@ A file began to play. This event comes once the file moves. It does not come whi
   - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
   - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
-- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.play`](#play), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.play`](#play-in-window), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.play`](#play-in-every-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), a file that opens while Autoplay is on, or a playlist going on to its next file, or a folder going on to its next episode, after a file plays to its end.
+- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.play`](#play), [`block.playback.skip`](#skip-intro-or-credits), [`block.playback.previous_file`](#previous-file), [`block.playback.next_file`](#next-file), [`block.playback.play_file`](#play-file-instead), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.play`](#play-in-window), [`window.playback.previous_file`](#previous-file-in-window), [`window.playback.next_file`](#next-file-in-window), [`window.playback.play_file`](#play-file-instead-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.play`](#play-in-every-window), [`app.playback.previous_file`](#previous-file-in-every-window), [`app.playback.next_file`](#next-file-in-every-window), [`app.playback.play_file`](#play-file-instead-in-every-window), [`cast.to`](#play-on), a file that opens while Autoplay is on, or a playlist going on to its next file, or a folder going on to its next episode, after a file plays to its end.
 
 #### block.playback.paused
 
@@ -825,7 +825,7 @@ A file paused.
   - `position`: How far through the file it is, from 0 to 1. It is none while the duration is not known, as for a live stream.
   - `time`: Where it is, in seconds.
   - `frame`: The number of the frame that shows at that time, from 0, or none for sound alone.
-- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.pause`](#pause), [`block.playback.next_frame`](#next-frame), [`block.playback.previous_frame`](#previous-frame), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.pause`](#pause-in-window), [`window.playback.next_frame`](#next-frame-in-window), [`window.playback.previous_frame`](#previous-frame-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.pause`](#pause-in-every-window), [`app.playback.next_frame`](#next-frame-in-every-window), or [`app.playback.previous_frame`](#previous-frame-in-every-window).
+- Caused by: [`block.playback.play_pause`](#playpause), [`block.playback.pause`](#pause), [`block.playback.next_frame`](#next-frame), [`block.playback.previous_frame`](#previous-frame), [`block.playback.sync_all`](#sync-all-to-this-block), [`window.playback.play_pause`](#playpause-in-window), [`window.playback.pause`](#pause-in-window), [`window.playback.next_frame`](#next-frame-in-window), [`window.playback.previous_frame`](#previous-frame-in-window), [`app.playback.play_pause`](#playpause-in-every-window), [`app.playback.pause`](#pause-in-every-window), [`app.playback.next_frame`](#next-frame-in-every-window), [`app.playback.previous_frame`](#previous-frame-in-every-window), or [`cast.stop`](#play-here).
 
 #### block.playback.seeked
 
@@ -4305,23 +4305,23 @@ Blocks came into a window, left it, changed places or moved beside each other. O
 
 #### Play On
 
-`cast.to`: Play the block on a TV or speaker that Plays found on the network, from its current position.
+`cast.to`: Play the block on a TV or speaker that Plays found on the network, from its current position. A paused block starts to play there, and one that ended plays from its start.
 
 - Acts on a block.
 - Arguments:
   - `device` (text): The id of the device.
   - `kind` (text, optional): How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
 - Returns: nothing.
-- Events: [`cast.started`](#caststarted).
+- Events: [`cast.started`](#caststarted), [`block.playback.playing`](#blockplaybackplaying).
 
 #### Play Here
 
-`cast.stop`: Stop casting the block, and play it here from the position that the device reached.
+`cast.stop`: Stop casting the block, and play it here from the position that the device reached. A block that was paused before the cast stays paused if the device did not play it yet.
 
 - Acts on a block.
 - Arguments: none.
 - Returns: nothing.
-- Events: [`cast.ended`](#castended).
+- Events: [`cast.ended`](#castended), [`block.playback.paused`](#blockplaybackpaused).
 
 #### Pair and Play On
 

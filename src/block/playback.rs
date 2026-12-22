@@ -291,6 +291,17 @@ impl Playback {
         }
     }
 
+    /// Whether it waits, paused, but for a cast that is to play it and
+    /// hasn't yet (`Cast::waited`).
+    pub fn waits(&self) -> bool {
+        match (&self.cast, &self.next_cast) {
+            (Some(cast), _) => cast.waited || !cast.link.is_playing(),
+            // The file just opened, about to be cast.
+            (None, Some(next)) => !next.autoplay,
+            (None, None) => !self.player.is_playing(),
+        }
+    }
+
     /// Whether it plays and has moved since it was set to, here or on the
     /// device it casts to, which says only whether it plays.
     pub fn has_started(&self) -> bool {
@@ -342,7 +353,10 @@ impl Playback {
 
     pub fn play(&mut self) {
         match &mut self.cast {
-            Some(cast) => cast.link.play(),
+            Some(cast) => {
+                cast.waited = false;
+                cast.link.play();
+            }
             None => self.player.play(),
         }
     }
@@ -752,9 +766,9 @@ impl Playback {
         self.player.follow(Seconds(time));
     }
 
-    /// Play here again, from where the device was, playing if it was; or,
-    /// with the file just opened not yet gone there, as it would have
-    /// played there. Whether the block was casting.
+    /// Play here again, from where the device was, playing if it was
+    /// (`Cast::plays_on_here`); or, with the file just opened not yet gone
+    /// there, as it would have played there. Whether the block was casting.
     pub fn end_cast(&mut self) -> bool {
         if let Some(next) = self.next_cast.take() {
             // The file just opened hadn't gone there yet; it plays here as
@@ -769,7 +783,7 @@ impl Playback {
         };
         self.player.stay_awake(false);
         let picture_here = cast.picture_here;
-        let (position, playing) = (cast.link.position(), cast.link.is_playing());
+        let (position, playing) = (cast.link.position(), cast.plays_on_here());
         // The device stops, and its URL goes, on the link's thread.
         drop(cast);
         if picture_here {

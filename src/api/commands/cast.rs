@@ -57,7 +57,7 @@ pub const COMMANDS: &[Spec] = &[
         "cast.to",
         "Play On",
         "Play the block on a TV or speaker that Plays found on the network, from its current \
-         position.",
+         position. A paused block starts to play there, and one that ended plays from its start.",
         DEVICE,
         |args, block, _, cx| {
             let device = find(args, block.casting(), cx)?;
@@ -65,7 +65,7 @@ pub const COMMANDS: &[Spec] = &[
             done()
         },
     )
-    .tells(&["cast.started"])
+    .tells(&["cast.started", "block.playback.playing"])
     .keywords(&[
         "cast",
         "tv",
@@ -88,10 +88,11 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "cast.stop",
         "Play Here",
-        "Stop casting the block, and play it here from the position that the device reached.",
+        "Stop casting the block, and play it here from the position that the device reached. A \
+         block that was paused before the cast stays paused if the device did not play it yet.",
         |block, _, cx| block.cast_to(None, cx),
     )
-    .tells(&["cast.ended"])
+    .tells(&["cast.ended", "block.playback.paused"])
     .keywords(&["cast", "stop casting", "disconnect", "this computer"]),
     Spec::custom_with(
         "cast.pair",

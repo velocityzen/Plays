@@ -233,11 +233,9 @@ fn a_speaker_is_offered_for_anything_with_sound_and_gets_a_file_of_it(cx: &mut T
     let (status, body) = get(&uri);
     assert_eq!(status, 200);
     assert_eq!(body, std::fs::read(testing::fixture("tone.m4a")).unwrap());
-    assert_eq!(
-        asked(&speaker, "Play"),
-        0,
-        "a paused block stays paused there"
-    );
+    wait(&mut cx, "it to play it, paused here or not", |_| {
+        asked(&speaker, "Play") == 1
+    });
 }
 
 #[gpui::test]
@@ -287,9 +285,13 @@ fn a_videos_sound_goes_to_a_speaker_as_a_stream_asked_where_it_is_often(cx: &mut
     // it's heard where it is first, then playing there, and then it moves.
     let view = block(window, &cx);
     let at_half = |view: &Block| (view.position() - 0.5).abs() < 1e-9;
-    speaker.state().position = 0.5;
+    {
+        let mut state = speaker.state();
+        state.transport = "PAUSED_PLAYBACK".into();
+        state.position = 0.5;
+    }
     wait(&mut cx, "the bar to be where it is", |cx| {
-        view.read_with(cx, |view, _| at_half(view))
+        view.read_with(cx, |view, _| !view.is_playing() && at_half(view))
     });
     speaker.state().transport = "PLAYING".into();
     wait(&mut cx, "it to be heard playing there", |cx| {
@@ -333,12 +335,12 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
     assert_eq!(status, 200);
     assert!(body.starts_with(b"fLaC"));
 
-    // Played, it says where it is from where it started, and how long it
-    // is as how much it has played.
-    press(&mut cx, "space");
+    // It plays, and says where it is from where it started, and how long
+    // it is as how much it has played.
     wait(&mut cx, "it to play", |_| asked(&speaker, "Play") == 1);
     {
         let mut state = speaker.state();
+        state.transport = "PAUSED_PLAYBACK".into();
         state.position = 0.25;
         state.duration = 0.25;
     }
@@ -351,6 +353,10 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
         "the file's"
     );
 
+    speaker.state().transport = "PLAYING".into();
+    wait(&mut cx, "it to be heard playing", |cx| {
+        view.read_with(cx, |view, _| view.is_playing())
+    });
     // Sought, it's given it again from there, playing as it was. Slow to
     // answer, it says where it was in what it played before, asked before
     // it was given it again, which isn't taken to be from where it starts
@@ -400,7 +406,6 @@ fn the_blocks_controls_reach_the_tv_and_its_status_moves_the_bar(cx: &mut TestAp
         shows(cx, "play-here")
     });
 
-    press(&mut cx, "space");
     wait(&mut cx, "the TV to play", |_| asked(&tv, "Play") > 0);
     let seeks = asked(&tv, "Seek");
     press(&mut cx, "right");
