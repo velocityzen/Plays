@@ -14,6 +14,7 @@ use crate::buffer::Buffer;
 use crate::decoder;
 use crate::loader::{Loader, Next, Playback};
 use crate::screen::Screen;
+use crate::session::{Session, Shared, Shown};
 use crate::speed::{Network, Set};
 
 /// How often it shows what it does while nothing else changes: as a
@@ -70,6 +71,28 @@ impl Player {
             buffer,
             screen,
         }
+    }
+
+    /// As `start`, shown in `session` as its `players`th player, while it's
+    /// the last started: `told` each time what it does is shown.
+    pub fn start_in(
+        session: &Arc<Shown<Session>>,
+        players: u64,
+        loader: Loader,
+        network: &Network,
+        clock: Clock,
+        rate: u32,
+        told: impl FnMut() + Send + 'static,
+    ) -> Self {
+        let show = shows(Arc::clone(session), players, told);
+        let player = Self::start(loader, network, clock, rate, show);
+        let screen = Shared(player.screen());
+        session.change(|session| {
+            if session.players == players {
+                session.screen = Some(screen);
+            }
+        });
+        player
     }
 
     /// What it shows and plays.
@@ -146,6 +169,32 @@ fn run(
             shown = None;
             command = commands.try_recv().ok();
         }
+    }
+}
+
+/// What player `players` shows of what it plays in `session`, while it's
+/// the last player started: `told` once it's shown.
+fn shows(
+    session: Arc<Shown<Session>>,
+    players: u64,
+    mut told: impl FnMut() + Send + 'static,
+) -> impl FnMut(Playback) -> bool + Send + 'static {
+    move |playback| {
+        let failed = playback.failed.as_ref().map(ToString::to_string);
+        let still = session.change(|session| {
+            let still = session.players == players;
+            if still {
+                session.playback = Some(playback);
+            }
+            still
+        });
+        if still {
+            if let Some(why) = failed {
+                log::info!("could not play it: {why}");
+            }
+            told();
+        }
+        still
     }
 }
 

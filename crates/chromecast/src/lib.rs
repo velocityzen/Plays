@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 mod browser;
+#[cfg(any(test, feature = "receiver"))]
+mod certificate;
 mod channel;
 mod device;
 mod error;
@@ -13,6 +15,8 @@ mod error;
 pub mod fake;
 mod media;
 mod proto;
+#[cfg(any(test, feature = "receiver"))]
+pub mod receiver;
 mod session;
 #[cfg(test)]
 #[path = "tests/chromecast.rs"]

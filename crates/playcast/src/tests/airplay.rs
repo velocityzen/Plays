@@ -375,25 +375,6 @@ fn on_a_cut_network_it_waits_till_it_is_connected_again() {
     session.stop();
 }
 
-/// A player shows what it does while it's the last started: one that's
-/// replaced, or stopped, shows nothing more, and is told so.
-#[test]
-fn a_player_no_longer_the_last_shows_nothing() {
-    let (nudge, _) = futures::channel::mpsc::unbounded();
-    let session = Shown::new(Session::default(), nudge);
-    session.change(|session| session.players = 1);
-    let mut show = shows(Arc::clone(&session), 1);
-    let shown = playback(10.0, 0.0, 1.0, (0.0, 10.0), Instant::now());
-    assert!(show(shown.clone()));
-    assert_eq!(session.get().playback, Some(shown.clone()));
-    session.change(|session| {
-        session.players = 2;
-        session.playback = None;
-    });
-    assert!(!show(shown));
-    assert_eq!(session.get().playback, None);
-}
-
 /// What it says of what plays is what an Apple TV says: where it is, how
 /// long it lasts, what's loaded and what may be sought, whether it waits
 /// for more, and, at the end, paused there.

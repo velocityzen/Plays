@@ -68,9 +68,11 @@ it first to run your build. Tests and smoke runs take no socket, unless
 
 `cargo run -p playcast` opens PlayCast (`crates/playcast`), a device to
 cast to: an Apple TV or a TV with AirPlay, a TV or a set-top box with DLNA,
-or another Plays, picked in its window. Plays finds it as the real one, on
-this computer too. As a Plays, it pairs by the PIN it shows, and its Plays
-group sets the codecs, HDR, screen and sound it says it plays. It plays
+a Chromecast or a Google TV Streamer, or another Plays, picked in its
+window. Plays finds it as the real one, on this computer too. As a Plays,
+it pairs by the PIN it shows, and its Plays group sets the codecs, HDR,
+screen and sound it says it plays. As a Google Cast device, its Change
+button makes a new certificate, which Plays then asks about. It plays
 only HTTP and HTTPS URLs, and shows what a sender asks of volume, tracks,
 subtitles and changes without doing it. It fetches what Plays sends at the
 speed its slider sets, and its Cut button stops the network. It picks the

@@ -7,6 +7,11 @@ and plays it itself. Plays uses Google's Default Media Receiver. The
 sender sends JSON messages to the device over TLS, each in a namespace.
 The `chromecast` crate does the protocol.
 
+The `chromecast` crate can also be a Cast device. PlayCast
+(`crates/playcast`) uses it to act as a Google TV Streamer, a Chromecast
+with Google TV (HD), or a Chromecast. You cast to PlayCast while you work
+on Plays. See [CONTRIBUTING.md](../CONTRIBUTING.md#casting-to-playcast).
+
 - Chromecast: the first three generations, 1080p.
 - Chromecast Ultra, and Chromecast with Google TV: HEVC, VP9 and HDR, in
   HLS of fragmented MP4.

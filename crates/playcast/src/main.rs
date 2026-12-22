@@ -1,11 +1,12 @@
 //! PlayCast: a streaming device emulator to cast to while developing. It
-//! acts as an Apple TV, a TV, a set-top box or another Plays, which Plays
-//! finds, pairs with and casts to as it does to the real one, and shows
-//! what senders do and what it plays.
+//! acts as an Apple TV, a TV, a set-top box, a Chromecast or another Plays,
+//! which Plays finds, pairs with and casts to as it does to the real one,
+//! and shows what senders do and what it plays.
 
 mod airplay;
 mod assets;
 mod buffer;
+mod chromecast;
 mod decode;
 mod decoder;
 mod device;
@@ -39,7 +40,7 @@ const NAME: &str = "PlayCast";
 /// the crates it takes senders with.
 const LOG: &str = concat!(
     env!("CARGO_CRATE_NAME"),
-    "=info,airplay=info,dlna=info,peers=info"
+    "=info,airplay=info,chromecast=info,dlna=info,peers=info"
 );
 
 fn main() {

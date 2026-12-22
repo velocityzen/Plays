@@ -1,4 +1,5 @@
 use std::fs;
+use std::net::TcpStream;
 use std::path::Path;
 
 use gpui::{
@@ -12,8 +13,13 @@ use crate::testing::Scratch;
 
 /// The window, keeping its files in `scratch`, at loopback, unannounced.
 fn open(scratch: &Scratch, cx: &mut TestAppContext) -> WindowHandle<PlayCast> {
+    open_keeping(Some(scratch.folder()), cx)
+}
+
+/// As `open`, what it keeps kept in `folder`, or nowhere.
+fn open_keeping(folder: Option<Folder>, cx: &mut TestAppContext) -> WindowHandle<PlayCast> {
     let setup = Setup {
-        folder: Some(scratch.folder()),
+        folder,
         at: Ipv4Addr::LOCALHOST.into(),
         announces: false,
         sound: false,
@@ -1553,7 +1559,7 @@ fn a_plays_picked_starts_in_place_of_the_airplay_device(cx: &mut TestAppContext)
     assert!(shows(cx, "sign-in"));
     assert!(!shows(cx, "decodes-hevc"), "no Plays group");
     click_on(cx, "device");
-    click_on(cx, "device-6");
+    click_on(cx, "device-9");
     assert_eq!(Settings::read(&scratch.folder()).device, Device::Plays);
     let started = |cx: &mut VisualTestContext| {
         window
@@ -1618,6 +1624,110 @@ fn a_renderer_picked_starts_in_place_of_the_airplay_device(cx: &mut TestAppConte
     }
     assert_eq!(pick(Device::Plays, cx), None);
     assert_eq!(pick(Device::DlnaTv, cx), Some(udn));
+}
+
+/// Picked, a Google Cast device starts in place of the AirPlay device:
+/// anyone casts to it, so no sign-in is offered and none is paired. Its id
+/// and its certificate stay as it's another, till its button makes a new
+/// certificate, which is kept, its id the same.
+#[gpui::test]
+fn a_cast_device_picked_keeps_its_certificate_till_its_changed(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    assert!(!shows(cx, "change-certificate"));
+    let first = CastIdentity::read(&scratch.folder()).unwrap();
+    click_on(cx, "device");
+    click_on(cx, "device-6");
+    let kept = Settings::read(&scratch.folder()).device;
+    assert_eq!(kept, Device::GoogleTvStreamer);
+    let started = |cx: &mut VisualTestContext| {
+        let started = window
+            .update(cx, |view, _, _| {
+                let chromecast = view.chromecast()?;
+                assert!(TcpStream::connect(chromecast.address()).is_ok());
+                Some(chromecast.identity().clone())
+            })
+            .unwrap();
+        cx.run_until_parked();
+        draw(cx);
+        started
+    };
+    let pick = |device, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, cx| view.pick_device(device, cx))
+            .unwrap();
+        started(cx)
+    };
+    for device in [
+        Device::GoogleTvStreamer,
+        Device::ChromecastHd,
+        Device::Chromecast,
+    ] {
+        assert_eq!(pick(device, cx).as_ref(), Some(&first), "{device:?}");
+        assert!(!shows(cx, "sign-in") && !shows(cx, "decodes-hevc"));
+        assert!(!painted_text(cx, "Paired senders"));
+        assert!(painted_text(cx, &first.id), "its id");
+    }
+    assert_eq!(pick(Device::Plays, cx), None);
+    assert_eq!(pick(Device::Chromecast, cx), Some(first.clone()));
+
+    click_on(cx, "change-certificate");
+    let second = started(cx).expect("on the network again");
+    assert_eq!(second.id, first.id);
+    assert_ne!(second.certificate, first.certificate);
+    let kept = CastIdentity::read(&scratch.folder()).unwrap();
+    assert_eq!(kept, second, "kept");
+    assert_eq!(pick(Device::Plays, cx), None);
+    assert_eq!(pick(Device::Chromecast, cx), Some(second));
+}
+
+/// With nowhere to keep it, a Cast device is still who it was as it's
+/// another and back, for as long as the window is open.
+#[gpui::test]
+fn a_cast_device_kept_nowhere_is_who_it_was(cx: &mut TestAppContext) {
+    let window = open_keeping(None, cx);
+    let mut picked = |device| {
+        window
+            .update(cx, |view, _, cx| {
+                view.pick_device(device, cx);
+                view.chromecast()
+                    .map(|chromecast| chromecast.identity().clone())
+            })
+            .unwrap()
+    };
+    let first = picked(Device::Chromecast).expect("on the network");
+    assert_eq!(picked(Device::Plays), None);
+    assert_eq!(picked(Device::GoogleTvStreamer), Some(first));
+}
+
+/// Each device's name and model fit the menu, and its name the button that
+/// opens it, in the font it's drawn in: none is cut short.
+#[test]
+fn each_device_is_named_whole() {
+    let scratch = Scratch::new();
+    let mut cx = TestAppContext::with_native_text();
+    let window = open(&scratch, &mut cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), &cx);
+    cx.run_until_parked();
+    for device in Device::ALL {
+        window
+            .update(cx, |view, _, cx| view.pick_device(device, cx))
+            .unwrap();
+        cx.run_until_parked();
+        let button = find(cx, "device");
+        let named = |(text, at): &(gpui::SharedString, _)| {
+            text.as_ref() == device.name() && button.contains(&Bounds::center(at))
+        };
+        assert!(painted(cx).iter().any(named), "{device:?} on the button");
+    }
+    click_on(cx, "device");
+    for device in Device::ALL {
+        for said in [device.name(), device.model()] {
+            assert!(painted_text(cx, said), "{said:?} in the menu");
+        }
+    }
 }
 
 /// What a Plays says it can do is set in the window: each codec and kind

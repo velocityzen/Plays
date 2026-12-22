@@ -22,9 +22,9 @@ use url::Url;
 use crate::device::{DlnaDevice, Kind};
 use crate::fetch::Client;
 use crate::kept::Settings;
-use crate::loader::{self, Loader, Playback};
+use crate::loader::{self, Loader};
 use crate::player::Player;
-use crate::session::{Given, Item, Session, Shared, Shown};
+use crate::session::{Given, Item, Session, Shown};
 use crate::speed::Network;
 
 /// Who makes it, as it says.
@@ -231,6 +231,7 @@ impl Emulated {
             session.rate = 1.0;
             session.rated = true;
             session.given = Some(Given {
+                kind: None,
                 title: given.described.title,
                 artist: given.described.artist,
                 album: given.described.album,
@@ -238,6 +239,7 @@ impl Emulated {
                 subtitles: given.described.subtitles,
                 volume: cast.volume,
                 muted: cast.muted,
+                stream: None,
             });
             session.players
         });
@@ -250,15 +252,21 @@ impl Emulated {
             self.network.get(),
             self.clock.now(),
         );
-        let show = shows(Arc::downgrade(self), players);
-        let player = Player::start(loader, &self.network, self.clock.clone(), self.rate, show);
-        let screen = Shared(player.screen());
-        self.session.change(|session| {
-            if session.players == players {
-                session.screen = Some(screen);
+        let owner = Arc::downgrade(self);
+        let told = move || {
+            if let Some(owner) = owner.upgrade() {
+                owner.changed();
             }
-        });
-        cast.player = Some(player);
+        };
+        cast.player = Some(Player::start_in(
+            &self.session,
+            players,
+            loader,
+            &self.network,
+            self.clock.clone(),
+            self.rate,
+            told,
+        ));
         Ok(())
     }
 
@@ -437,31 +445,6 @@ fn state(session: &Session, now: Instant) -> TransportState {
         _ if session.rate == 0.0 => TransportState::Paused,
         Some(playback) if !playback.playhead.waiting => TransportState::Playing,
         _ => TransportState::Transitioning,
-    }
-}
-
-/// What player `players` shows of what it plays in `owner`'s session,
-/// while it's the last player started, then told to those subscribed.
-fn shows(owner: Weak<Emulated>, players: u64) -> impl FnMut(Playback) -> bool + Send + 'static {
-    move |playback| {
-        let Some(owner) = owner.upgrade() else {
-            return false;
-        };
-        let failed = playback.failed.as_ref().map(ToString::to_string);
-        let still = owner.session.change(|session| {
-            let still = session.players == players;
-            if still {
-                session.playback = Some(playback);
-            }
-            still
-        });
-        if still {
-            if let Some(why) = failed {
-                log::info!("could not play it: {why}");
-            }
-            owner.changed();
-        }
-        still
     }
 }
 

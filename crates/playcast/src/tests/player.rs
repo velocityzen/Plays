@@ -8,7 +8,7 @@ use crate::fetch::Client;
 use crate::loader::{self, Playback};
 use crate::speaker::RATE;
 use crate::speed::Speed;
-use crate::testing::{Answer, Cast, Served, ignored};
+use crate::testing::{Answer, Cast, Served, ignored, playback};
 
 /// A stream of 5 segments of 2 s, at `video.m3u8`.
 fn stream() -> Served {
@@ -167,4 +167,30 @@ fn what_gets_to_its_end_is_shown_at_once() {
     let ended = (playback.clone(), at_end);
     let later = at_end + Duration::from_millis(100);
     assert!(!worth_showing(Some(&ended), &playback, later), "shown once");
+}
+
+/// A player shows what it does while it's the last started, and says so
+/// each time: one that's replaced, or stopped, shows nothing more, and is
+/// told so.
+#[test]
+fn a_player_no_longer_the_last_shows_nothing() {
+    let (nudge, _) = futures::channel::mpsc::unbounded();
+    let session = Shown::new(Session::default(), nudge);
+    session.change(|session| session.players = 1);
+    let (told, tells) = mpsc::channel();
+    let seen = Arc::clone(&session);
+    let mut show = shows(Arc::clone(&session), 1, move || {
+        told.send(seen.get().playback).unwrap();
+    });
+    let shown = playback(10.0, 0.0, 1.0, Instant::now());
+    assert!(show(shown.clone()));
+    assert_eq!(session.get().playback, Some(shown.clone()));
+    assert_eq!(tells.try_recv(), Ok(Some(shown.clone())), "once it's shown");
+    session.change(|session| {
+        session.players = 2;
+        session.playback = None;
+    });
+    assert!(!show(shown));
+    assert_eq!(session.get().playback, None);
+    assert!(tells.try_recv().is_err());
 }

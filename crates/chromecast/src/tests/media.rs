@@ -149,3 +149,17 @@ fn reads_what_the_device_says_it_is_doing() {
     );
     assert_eq!(MediaStatus::read(&json!({"playerState": "PLAYING"})), None);
 }
+
+/// Of the tracks a sender gives, those that aren't text, or don't say
+/// where they are, are left out.
+#[test]
+fn only_text_tracks_that_say_where_they_are_are_read() {
+    let track = |id: u32, kind: &str| json!({"trackId": id, "type": kind, "trackContentId": format!("http://192.0.2.1/{id}")});
+    let media = json!({
+        "contentId": "http://192.0.2.1/film.m3u8",
+        "tracks": [track(1, "AUDIO"), track(2, "TEXT"), {"trackId": 3, "type": "TEXT"}],
+    });
+    let read = Media::read(&media).unwrap().text_tracks;
+    let read: Vec<(u32, &str)> = read.iter().map(|it| (it.id, it.url.as_str())).collect();
+    assert_eq!(read, [(2, "http://192.0.2.1/2")]);
+}

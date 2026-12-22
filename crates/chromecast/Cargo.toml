@@ -12,7 +12,9 @@ workspace = true
 [features]
 # A pretend Cast device on this computer, for tests here and in what uses
 # the crate, and sessions timed by a clock the test steps.
-fake = ["dep:rcgen", "network/testing"]
+fake = ["receiver", "network/testing"]
+# A Cast device of this computer's, for senders to cast to.
+receiver = ["dep:rcgen"]
 
 [dependencies]
 log = { workspace = true }

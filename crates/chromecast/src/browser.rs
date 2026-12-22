@@ -10,6 +10,9 @@ use crate::error::{Error, Result};
 /// it's showing changed, or gone.
 pub type Found = network::Found<Device>;
 
+/// What a device is advertised as.
+pub(crate) const SERVICE: &str = "_googlecast._tcp.local.";
+
 /// Devices, as their records make them.
 struct Cast;
 
@@ -17,7 +20,7 @@ impl Protocol for Cast {
     type Device = Device;
 
     const NAME: &'static str = "chromecast";
-    const SERVICES: &'static [&'static str] = &["_googlecast._tcp.local."];
+    const SERVICES: &'static [&'static str] = &[SERVICE];
 
     fn id(_: usize, record: &Record) -> Option<String> {
         record.txt("id").map(str::to_owned)

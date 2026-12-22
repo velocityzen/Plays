@@ -383,6 +383,7 @@ fn what_its_sender_says_of_the_media_is_shown() {
     sender.load(&media).unwrap();
     sender.play().unwrap();
     let mut given = Given {
+        kind: None,
         title: Some("Film".into()),
         artist: Some("Band".into()),
         album: Some("Album".into()),
@@ -390,6 +391,7 @@ fn what_its_sender_says_of_the_media_is_shown() {
         subtitles: Some(subtitles),
         volume: 25,
         muted: false,
+        stream: None,
     };
     assert_eq!(rendering.shown.get().given, Some(given.clone()));
     sender.set_volume(0.75).unwrap();

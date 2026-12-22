@@ -433,12 +433,17 @@ impl Channel {
     /// Send a message; if the device won't take it in time, the
     /// connection is closed, which ends the reading half.
     pub fn send(&self, message: &CastMessage) -> io::Result<()> {
+        self.send_frame(&message.frame())
+    }
+
+    /// Send a message as it's framed.
+    pub(crate) fn send_frame(&self, frame: &[u8]) -> io::Result<()> {
         // Taken first, so the message is sealed and sent in its place, and
         // what's sent is said to have gone or not.
         let _writing = lock(&self.writing);
         let records = {
             let mut tls = lock(&self.tls);
-            tls.writer().write_all(&message.frame())?;
+            tls.writer().write_all(frame)?;
             sealed(&mut tls)?
         };
         #[cfg(any(test, feature = "fake"))]

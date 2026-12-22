@@ -1,6 +1,7 @@
 //! The fake device itself: waiting on its state, counting the
 //! connections that end, and going away.
 
+use std::net::TcpStream;
 use std::sync::mpsc;
 use std::thread;
 
@@ -52,7 +53,7 @@ fn going_away_closes_its_listener_and_its_connections() {
     let (session, mut events) = Session::connect(&fake.device(), None).unwrap();
     fake.go_away();
     assert!(
-        TcpStream::connect(fake.address).is_err(),
+        TcpStream::connect(fake.receiver.address()).is_err(),
         "its listener closed"
     );
     assert_eq!(ended(&mut events), Some(Ended::Gone));

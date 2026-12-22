@@ -188,6 +188,76 @@ impl TextTrackStyle {
     }
 }
 
+/// A field of `of` that's text, unless it's empty.
+#[cfg(any(test, feature = "receiver"))]
+fn text(of: &Value, field: &str) -> Option<String> {
+    let text = of[field].as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+#[cfg(any(test, feature = "receiver"))]
+impl TextTrack {
+    /// A track of LOAD's, if it's text, and says where it is.
+    fn read(track: &Value) -> Option<Self> {
+        if track["type"] != "TEXT" {
+            return None;
+        }
+        Some(Self {
+            id: u32::try_from(track["trackId"].as_u64()?).ok()?,
+            url: text(track, "trackContentId")?,
+            content_type: text(track, "trackContentType").unwrap_or_default(),
+            name: text(track, "name").unwrap_or_default(),
+            language: text(track, "language"),
+        })
+    }
+}
+
+#[cfg(any(test, feature = "receiver"))]
+impl Media {
+    /// LOAD's `media`, if it says where it is.
+    pub(crate) fn read(media: &Value) -> Option<Self> {
+        let metadata = &media["metadata"];
+        let image = &metadata["images"][0];
+        let pixels = |side: &str| u32::try_from(image[side].as_u64()?).ok();
+        Some(Self {
+            url: text(media, "contentUrl").or_else(|| text(media, "contentId"))?,
+            content_type: text(media, "contentType").unwrap_or_default(),
+            stream_type: match media["streamType"].as_str() {
+                Some("LIVE") => StreamType::Live,
+                _ => StreamType::Buffered,
+            },
+            title: text(metadata, "title"),
+            // MUSIC_TRACK.
+            song: (metadata["metadataType"] == 3).then(|| Song {
+                artist: text(metadata, "artist"),
+                album: text(metadata, "albumName"),
+                album_artist: text(metadata, "albumArtist"),
+            }),
+            cover: text(image, "url").map(|url| Image {
+                url,
+                size: pixels("width").zip(pixels("height")),
+            }),
+            duration: media["duration"]
+                .as_f64()
+                .filter(|duration| *duration > 0.0),
+            text_tracks: media["tracks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(TextTrack::read)
+                .collect(),
+            hls_segments: match media["hlsVideoSegmentFormat"]
+                .as_str()
+                .or(media["hlsSegmentFormat"].as_str())
+            {
+                Some("fmp4") => Some(HlsSegments::Fmp4),
+                Some("mpeg2_ts" | "ts") => Some(HlsSegments::Ts),
+                _ => None,
+            },
+        })
+    }
+}
+
 impl Media {
     /// As LOAD takes it, with how its subtitles look.
     pub(crate) fn json(&self, style: Option<&TextTrackStyle>) -> Value {
@@ -293,22 +363,51 @@ pub enum IdleReason {
     Error,
 }
 
-impl MediaStatus {
-    /// One entry of MEDIA_STATUS's `status`.
-    pub(crate) fn read(status: &Value) -> Option<Self> {
-        let media_session = status["mediaSessionId"].as_u64()?;
-        let state = match status["playerState"].as_str()? {
-            "PLAYING" => PlayerState::Playing,
-            "PAUSED" => PlayerState::Paused,
-            "BUFFERING" | "LOADING" => PlayerState::Buffering,
-            _ => PlayerState::Idle(match status["idleReason"].as_str() {
+impl PlayerState {
+    /// What MEDIA_STATUS calls `state`, idle for `reason`.
+    pub(crate) fn named(state: &str, reason: Option<&str>) -> Self {
+        match state {
+            "PLAYING" => Self::Playing,
+            "PAUSED" => Self::Paused,
+            "BUFFERING" | "LOADING" => Self::Buffering,
+            _ => Self::Idle(match reason {
                 Some("FINISHED") => Some(IdleReason::Finished),
                 Some("CANCELLED") => Some(IdleReason::Cancelled),
                 Some("INTERRUPTED") => Some(IdleReason::Interrupted),
                 Some("ERROR") => Some(IdleReason::Error),
                 _ => None,
             }),
-        };
+        }
+    }
+
+    /// What MEDIA_STATUS calls it, and why it's idle.
+    #[cfg(any(test, feature = "receiver"))]
+    pub(crate) fn names(self) -> (&'static str, Option<&'static str>) {
+        match self {
+            Self::Playing => ("PLAYING", None),
+            Self::Paused => ("PAUSED", None),
+            Self::Buffering => ("BUFFERING", None),
+            Self::Idle(why) => (
+                "IDLE",
+                why.map(|why| match why {
+                    IdleReason::Finished => "FINISHED",
+                    IdleReason::Cancelled => "CANCELLED",
+                    IdleReason::Interrupted => "INTERRUPTED",
+                    IdleReason::Error => "ERROR",
+                }),
+            ),
+        }
+    }
+}
+
+impl MediaStatus {
+    /// One entry of MEDIA_STATUS's `status`.
+    pub(crate) fn read(status: &Value) -> Option<Self> {
+        let media_session = status["mediaSessionId"].as_u64()?;
+        let state = PlayerState::named(
+            status["playerState"].as_str()?,
+            status["idleReason"].as_str(),
+        );
         Some(Self {
             state,
             position: status["currentTime"].as_f64().unwrap_or(0.0),
@@ -344,6 +443,9 @@ impl Volume {
     }
 }
 
+#[cfg(test)]
+#[path = "tests/media_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/media.rs"]
 mod tests;

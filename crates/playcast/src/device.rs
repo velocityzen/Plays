@@ -1,9 +1,9 @@
 //! The devices PlayCast acts as, which its device menu lists, and how
 //! senders sign in to them. Each says of itself what the real device
 //! says, so Plays sends it what it sends that device. The first are
-//! AirPlay's (`AirPlayDevice`), then DLNA's (`DlnaDevice`), which anyone
-//! casts to; the last is another Plays, which senders pair with by a PIN
-//! alone.
+//! AirPlay's (`AirPlayDevice`), then DLNA's (`DlnaDevice`) and Google
+//! Cast's, which anyone casts to; the last is another Plays, which senders
+//! pair with by a PIN alone.
 
 use airplay::receiver::{Access, Kind as Receiving};
 use plist::{Dictionary, Value};
@@ -32,6 +32,16 @@ pub enum Device {
     /// Plays sends it what they all play: H.264 and AAC in MPEG-TS.
     #[serde(rename = "dlna-box")]
     DlnaBox,
+    /// H.264, HEVC, VP9 and AV1 up to 4K, with HDR, in fMP4.
+    #[serde(rename = "google-tv-streamer")]
+    GoogleTvStreamer,
+    /// A Chromecast with Google TV (HD): H.264, HEVC and VP9 up to 1080p,
+    /// with HDR, in fMP4.
+    #[serde(rename = "chromecast-hd")]
+    ChromecastHd,
+    /// One of the first three: H.264 and VP8 up to 1080p, in MPEG-TS.
+    #[serde(rename = "chromecast")]
+    Chromecast,
     /// Another Plays, sent the file or stream as it is.
     #[serde(rename = "plays")]
     Plays,
@@ -48,13 +58,16 @@ impl Device {
     ];
 
     /// Every one, in the menu's order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 10] = [
         Self::AppleTv4k,
         Self::AppleTvHd,
         Self::AppleTv3,
         Self::AirPlayTv,
         Self::DlnaTv,
         Self::DlnaBox,
+        Self::GoogleTvStreamer,
+        Self::ChromecastHd,
+        Self::Chromecast,
         Self::Plays,
     ];
 
@@ -67,6 +80,9 @@ impl Device {
             Self::AirPlayTv => "LG TV, AirPlay 2 built in",
             Self::DlnaTv => "TV, DLNA",
             Self::DlnaBox => "Set-top box, DLNA",
+            Self::GoogleTvStreamer => "Google TV Streamer",
+            Self::ChromecastHd => "Chromecast HD",
+            Self::Chromecast => "Chromecast",
             Self::Plays => "Plays",
         }
     }
@@ -80,6 +96,9 @@ impl Device {
             Self::AirPlayTv => "OLED65C3PUA",
             Self::DlnaTv => "PlayCast TV",
             Self::DlnaBox => "PlayCast Box",
+            Self::GoogleTvStreamer => "Google TV Streamer",
+            Self::ChromecastHd => "Chromecast HD",
+            Self::Chromecast => "Chromecast",
             Self::Plays => "_plays._tcp",
         }
     }
@@ -92,6 +111,7 @@ impl Device {
             }
             Self::DlnaTv => Kind::Dlna(DlnaDevice::Tv),
             Self::DlnaBox => Kind::Dlna(DlnaDevice::Box),
+            Self::GoogleTvStreamer | Self::ChromecastHd | Self::Chromecast => Kind::Chromecast,
             Self::Plays => Kind::Plays,
         }
     }
@@ -100,7 +120,7 @@ impl Device {
     pub fn airplay(self) -> Option<AirPlayDevice> {
         match self.kind() {
             Kind::AirPlay(device) => Some(device),
-            Kind::Dlna(_) | Kind::Plays => None,
+            Kind::Dlna(_) | Kind::Chromecast | Kind::Plays => None,
         }
     }
 }
@@ -110,6 +130,9 @@ impl Device {
 pub enum Kind {
     AirPlay(AirPlayDevice),
     Dlna(DlnaDevice),
+    /// A Google Cast device, which senders know what it plays of by its
+    /// model.
+    Chromecast,
     Plays,
 }
 

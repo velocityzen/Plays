@@ -5165,6 +5165,7 @@ version = "0.1.0"
 dependencies = [
  "abr",
  "airplay",
+ "chromecast",
  "cpal",
  "decoders",
  "dirs 5.0.1",

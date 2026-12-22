@@ -281,10 +281,11 @@ fn subtitles_asked_are_said_by_where_they_come_from() {
 }
 
 /// What a sender said of what it cast is said with what it's of, and its
-/// volume, muted or not; what it didn't say isn't.
+/// volumes, muted or not; what it didn't say isn't.
 #[test]
 fn what_a_sender_said_of_the_media_is_said() {
     let mut given = Given {
+        kind: Some("audio/flac".into()),
         title: Some("Song".into()),
         artist: Some("Band".into()),
         album: Some("Album".into()),
@@ -292,19 +293,24 @@ fn what_a_sender_said_of_the_media_is_said() {
         subtitles: Some("http://192.0.2.1/film.srt".into()),
         volume: 40,
         muted: false,
+        stream: Some((100, true)),
     };
     let said = |what: &'static str, said: &str| (what, said.to_owned());
     assert_eq!(
         given.said(),
         [
+            said("Type", "audio/flac"),
             said("Title", "Song"),
             said("Artist", "Band"),
             said("Album", "Album"),
             said("Cover", "http://192.0.2.1/cover.jpg"),
             said("Subtitles", "http://192.0.2.1/film.srt"),
             said("Volume", "40%"),
+            said("Stream volume", "100%, muted"),
         ]
     );
+    given.kind = None;
+    given.stream = None;
     given.artist = None;
     given.album = None;
     given.cover = None;
@@ -325,6 +331,7 @@ fn stopped_nothing_plays_and_who_is_connected_stays() {
         rate: 1.0,
         rated: true,
         given: Some(Given {
+            kind: None,
             title: None,
             artist: None,
             album: None,
@@ -332,6 +339,7 @@ fn stopped_nothing_plays_and_who_is_connected_stays() {
             subtitles: None,
             volume: 40,
             muted: false,
+            stream: None,
         }),
         ..Session::default()
     };

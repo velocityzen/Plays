@@ -26,7 +26,7 @@ pub struct Session {
     /// The name the Plays pairing says it has, while it pairs.
     pub pairing: Option<String>,
     /// The sender in a session, as it says: its name and id; or its
-    /// address, on DLNA, where it says neither.
+    /// address, on DLNA and Google Cast, where it says neither.
     pub sender: Option<String>,
     /// What it was told to play, the first queued playing.
     pub queue: Vec<Item>,
@@ -51,21 +51,28 @@ pub struct Session {
 /// shown, though PlayCast plays the sound as the media has it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Given {
+    /// Its media type, and how it's cut up.
+    pub kind: Option<String>,
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
-    /// The URLs of its cover and its subtitles.
+    /// The URL of its cover, and where its subtitles are.
     pub cover: Option<String>,
     pub subtitles: Option<String>,
     /// 0 to 100.
     pub volume: u32,
     pub muted: bool,
+    /// The volume of what it plays, where that has one of its own, and
+    /// whether it's muted.
+    pub stream: Option<(u32, bool)>,
 }
 
 impl Given {
     /// What was said, as the window says it, by what it is.
     pub fn said(&self) -> Vec<(&'static str, String)> {
+        let stream = (self.stream).map(|(volume, muted)| loudness(volume, muted));
         [
+            ("Type", &self.kind),
             ("Title", &self.title),
             ("Artist", &self.artist),
             ("Album", &self.album),
@@ -75,6 +82,7 @@ impl Given {
         .into_iter()
         .filter_map(|(what, said)| Some((what, said.clone()?)))
         .chain([("Volume", loudness(self.volume, self.muted))])
+        .chain(stream.map(|stream| ("Stream volume", stream)))
         .collect()
     }
 }

@@ -24,7 +24,7 @@ use crate::fetch::{Client, Error};
 use crate::kept::{self, Folder, Settings};
 use crate::loader::{self, AHEAD, Failed, Loader, Playback};
 use crate::player::Player;
-use crate::session::{Session, Shared, Shown};
+use crate::session::{Session, Shown};
 use crate::speed::Network;
 
 /// An AirPlay device, on the network till it's dropped.
@@ -246,14 +246,15 @@ impl Emulated {
             set,
             now,
         );
-        let show = shows(Arc::clone(&self.session), players);
-        let started = Player::start(loader, &self.network, self.clock.clone(), self.rate, show);
-        let screen = Shared(started.screen());
-        self.session.change(|session| {
-            if session.players == players {
-                session.screen = Some(screen);
-            }
-        });
+        let started = Player::start_in(
+            &self.session,
+            players,
+            loader,
+            &self.network,
+            self.clock.clone(),
+            self.rate,
+            || {},
+        );
         *player = Some((item.uuid.clone(), item.url.clone(), started));
     }
 
@@ -287,20 +288,6 @@ impl Emulated {
             }
         }
         playback
-    }
-}
-
-/// What player `players` shows of what it plays, in `session`: what it
-/// does, while it's the last player started.
-fn shows(session: Arc<Shown<Session>>, players: u64) -> impl FnMut(Playback) -> bool {
-    move |playback| {
-        session.change(|session| {
-            let still = session.players == players;
-            if still {
-                session.playback = Some(playback);
-            }
-            still
-        })
     }
 }
 

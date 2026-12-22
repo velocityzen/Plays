@@ -37,12 +37,13 @@ use ui::theme::{
 };
 
 use crate::airplay::{AirPlay, paired_ids};
+use crate::chromecast::Chromecast;
 use crate::decode::{SoundStream, VideoStream};
 use crate::device::{Device, Kind, SignIn};
 use crate::dlna::Dlna;
 use crate::fetch::Fetched;
 use crate::graphs::{self, History, Sample};
-use crate::kept::{self, Folder, Layout, Pane, PlaysIdentity, Settings};
+use crate::kept::{self, CastIdentity, Folder, Layout, Pane, PlaysIdentity, Settings};
 use crate::loader::Version;
 use crate::loader::{self, Playback};
 use crate::logged::{Line, Logged};
@@ -169,6 +170,7 @@ impl Setup {
 enum Running {
     AirPlay(AirPlay),
     Dlna(Dlna),
+    Chromecast(Chromecast),
     Plays(Plays),
 }
 
@@ -210,9 +212,11 @@ pub struct PlayCast {
     session: Arc<Shown<Session>>,
     /// The device on the network, or why it isn't.
     device: Result<Running, String>,
-    /// Who it was on AirPlay, on DLNA and as a Plays, while it's another.
+    /// Who it was on AirPlay, on DLNA, on Google Cast and as a Plays, while
+    /// it's another.
     airplay_identity: Option<airplay::receiver::Identity>,
     udn: Option<String>,
+    cast_identity: Option<CastIdentity>,
     plays_identity: Option<PlaysIdentity>,
     /// Why it isn't announced, when it isn't.
     unannounced: Option<String>,
@@ -304,6 +308,7 @@ impl PlayCast {
             device: Err(String::new()),
             airplay_identity: None,
             udn: None,
+            cast_identity: None,
             plays_identity: None,
             unannounced: None,
             focus,
@@ -346,6 +351,15 @@ impl PlayCast {
     pub fn dlna(&self) -> Option<&Dlna> {
         match &self.device {
             Ok(Running::Dlna(dlna)) => Some(dlna),
+            _ => None,
+        }
+    }
+
+    /// The device on the network, if it's a Google Cast one.
+    #[cfg(test)]
+    pub fn chromecast(&self) -> Option<&Chromecast> {
+        match &self.device {
+            Ok(Running::Chromecast(chromecast)) => Some(chromecast),
             _ => None,
         }
     }
@@ -400,11 +414,14 @@ impl PlayCast {
     }
 
     /// Go on the network as the settings say, in place of how it was: who
-    /// it is on AirPlay, on DLNA and as a Plays stays.
+    /// it is on AirPlay, on DLNA, on Google Cast and as a Plays stays.
     fn start(&mut self) {
         match std::mem::replace(&mut self.device, Err(String::new())) {
             Ok(Running::AirPlay(airplay)) => self.airplay_identity = Some(airplay.identity()),
             Ok(Running::Dlna(dlna)) => self.udn = Some(dlna.udn().to_owned()),
+            Ok(Running::Chromecast(chromecast)) => {
+                self.cast_identity = Some(chromecast.identity().clone());
+            }
             Ok(Running::Plays(plays)) => self.plays_identity = Some(plays.identity()),
             Err(_) => {}
         }
@@ -440,6 +457,28 @@ impl PlayCast {
                 let clock = Clock::system();
                 Dlna::start(&self.settings, udn, at, session, network, self.rate, clock)
                     .map(Running::Dlna)
+            }
+            Kind::Chromecast => {
+                let identity = match (self.cast_identity.take(), &folder) {
+                    (Some(identity), _) => Ok(identity),
+                    (None, Some(folder)) => CastIdentity::read(folder),
+                    (None, None) => CastIdentity::new(),
+                };
+                let at = self.setup.at;
+                let clock = Clock::system();
+                identity
+                    .and_then(|identity| {
+                        Chromecast::start(
+                            &self.settings,
+                            identity,
+                            at,
+                            session,
+                            network,
+                            self.rate,
+                            clock,
+                        )
+                    })
+                    .map(Running::Chromecast)
             }
             Kind::Plays => {
                 let identity = self.plays_identity.take().unwrap_or_else(|| {
@@ -477,6 +516,9 @@ impl PlayCast {
         let announced = match &mut self.device {
             Ok(Running::AirPlay(airplay)) => airplay.announce(name).map_err(|err| err.to_string()),
             Ok(Running::Dlna(dlna)) => dlna.announce(name).map_err(|err| err.to_string()),
+            Ok(Running::Chromecast(chromecast)) => {
+                chromecast.announce(name).map_err(|err| err.to_string())
+            }
             Ok(Running::Plays(plays)) => plays.announce(name).map_err(|err| err.to_string()),
             Err(_) => Ok(()),
         };
@@ -577,8 +619,34 @@ impl PlayCast {
         match &self.device {
             Ok(Running::AirPlay(airplay)) => airplay.forget(id),
             Ok(Running::Plays(plays)) => plays.forget(id),
-            // None pairs with a DLNA renderer.
-            Ok(Running::Dlna(_)) | Err(_) => {}
+            // None pairs with a DLNA renderer or a Google Cast device.
+            Ok(Running::Dlna(_) | Running::Chromecast(_)) | Err(_) => {}
+        }
+        cx.notify();
+    }
+
+    /// Show another certificate as a Google Cast device from now on, as one
+    /// reset does, or another posing as it: senders know it by the one
+    /// before.
+    pub fn change_certificate(&mut self, cx: &mut Context<Self>) {
+        let Ok(Running::Chromecast(chromecast)) = &self.device else {
+            return;
+        };
+        match CastIdentity::new() {
+            Ok(new) => {
+                let identity = CastIdentity {
+                    id: chromecast.id().to_owned(),
+                    ..new
+                };
+                if let Some(folder) = &self.setup.folder {
+                    identity.keep(folder);
+                }
+                // Let go of here, so it isn't who it's again.
+                self.device = Err(String::new());
+                self.cast_identity = Some(identity);
+                self.start();
+            }
+            Err(err) => log::warn!("could not make a certificate: {err}"),
         }
         cx.notify();
     }
@@ -675,7 +743,7 @@ impl PlayCast {
     }
 
     /// What it acts as, by what name, and how AirPlay senders sign in: a
-    /// Plays always shows a PIN, and a DLNA renderer takes anyone.
+    /// Plays always shows a PIN, and the others take anyone.
     fn device_section(&self, cx: &mut Context<Self>) -> FormGroup {
         let group = self
             .group("Device", cx)
@@ -762,6 +830,9 @@ impl PlayCast {
         let on = match &self.device {
             Ok(Running::AirPlay(airplay)) => Ok((airplay.identity().id, airplay.address().port())),
             Ok(Running::Dlna(dlna)) => Ok((dlna.udn().to_owned(), dlna.address().port())),
+            Ok(Running::Chromecast(chromecast)) => {
+                Ok((chromecast.id().to_owned(), chromecast.address().port()))
+            }
             Ok(Running::Plays(plays)) => Ok((plays.id().to_owned(), plays.port())),
             Err(err) => Err(err.clone()),
         };
@@ -778,6 +849,18 @@ impl PlayCast {
             }
             Err(err) => group = group.child(warning(theme, err)),
         }
+        if let Ok(Running::Chromecast(chromecast)) = &self.device {
+            let change = Button::new("change-certificate", "Change")
+                .small()
+                .on_click(cx.listener(|this, _, _, cx| this.change_certificate(cx)));
+            group = group
+                .child(info(
+                    theme,
+                    "Certificate",
+                    chromecast.fingerprint().to_string(),
+                ))
+                .child(FormRow::new("New certificate", change).small());
+        }
         match &self.unannounced {
             Some(err) => group.child(warning(theme, format!("Not announced: {err}"))),
             None if !self.setup.announces => group.child(warning(theme, "Not announced".into())),
@@ -786,8 +869,8 @@ impl PlayCast {
     }
 
     /// The senders paired with it, each by its id, or a Plays by the name
-    /// it said, each with a button to forget it. None as a DLNA renderer,
-    /// which none pairs with.
+    /// it said, each with a button to forget it. None as a DLNA renderer or
+    /// a Google Cast device, which none pairs with.
     fn paired_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<FormGroup> {
         let paired: Vec<(String, String)> = match &self.device {
             Ok(Running::AirPlay(airplay)) => paired_ids(&airplay.identity())
@@ -800,7 +883,7 @@ impl PlayCast {
                 .into_iter()
                 .map(|(sender, name)| (sender.id.clone(), name.unwrap_or(sender.id)))
                 .collect(),
-            Ok(Running::Dlna(_)) => return None,
+            Ok(Running::Dlna(_) | Running::Chromecast(_)) => return None,
             Err(_) => Vec::new(),
         };
         let group = self.group("Paired senders", cx);

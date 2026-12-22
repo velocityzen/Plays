@@ -1,7 +1,8 @@
 //! What PlayCast keeps between runs, in `playcast` in the user's config
 //! folder: what it acts as, who it is to the senders that paired with it,
 //! on AirPlay and as a Plays, so a restart does not ask them to pair
-//! again, what DLNA senders know it by, and how its window is laid out.
+//! again, what DLNA and Google Cast senders know it by, and how its window
+//! is laid out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use airplay::receiver::{Identity, Paired};
+use chromecast::receiver::Certificate;
 use peers::{Capabilities, Codec, Controller, Hdr};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -103,6 +105,7 @@ const SETTINGS: &str = "settings.json";
 const AIRPLAY: &str = "airplay.json";
 const PLAYS: &str = "plays.json";
 const DLNA: &str = "dlna.json";
+const CHROMECAST: &str = "chromecast.json";
 const LAYOUT: &str = "layout.json";
 
 impl Settings {
@@ -377,21 +380,88 @@ pub fn udn(folder: &Folder) -> String {
     udn
 }
 
+/// What Google Cast senders know it by: its id, 32 hex digits, and the
+/// certificate it shows.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct CastIdentity {
+    pub id: String,
+    pub certificate: Certificate,
+}
+
+impl CastIdentity {
+    /// A new one, both made at random.
+    pub fn new() -> io::Result<Self> {
+        Ok(Self {
+            id: format!("{:032x}", fastrand::u128(..)),
+            certificate: Certificate::new()?,
+        })
+    }
+
+    /// As kept in `folder`; a new one where none is, or it can't be read,
+    /// which is kept from then on.
+    pub fn read(folder: &Folder) -> io::Result<Self> {
+        let kept = read::<KeptCast>(folder, CHROMECAST).and_then(KeptCast::identity);
+        if let Some(kept) = kept {
+            return Ok(kept);
+        }
+        let identity = Self::new()?;
+        identity.keep(folder);
+        Ok(identity)
+    }
+
+    /// Keep it in `folder`, for the next run.
+    pub fn keep(&self, folder: &Folder) {
+        let kept = KeptCast {
+            id: self.id.clone(),
+            certificate: hex(self.certificate.der()),
+            key: hex(self.certificate.key()),
+        };
+        if let Err(err) = write(folder, CHROMECAST, &kept) {
+            log::warn!("could not keep who PlayCast is on Google Cast: {err}");
+        }
+    }
+}
+
+/// What Google Cast senders know it by as kept: its certificate and key in
+/// hex.
+#[derive(Serialize, Deserialize)]
+struct KeptCast {
+    id: String,
+    certificate: String,
+    key: String,
+}
+
+impl KeptCast {
+    /// The identity, if its id is one, and its certificate and key are a
+    /// pair.
+    fn identity(self) -> Option<CastIdentity> {
+        let is_id = self.id.len() == 32 && self.id.bytes().all(|byte| byte.is_ascii_hexdigit());
+        let certificate = Certificate::of(bytes(&self.certificate)?, bytes(&self.key)?).ok()?;
+        is_id.then_some(CastIdentity {
+            id: self.id,
+            certificate,
+        })
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 32 bytes, from 64 hex digits.
-fn unhex(text: &str) -> Option<[u8; 32]> {
-    if text.len() != 64 || !text.is_ascii() {
+/// The bytes `text` says in hex, two digits each.
+fn bytes(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|digit| digit.is_ascii_hexdigit()) {
         return None;
     }
-    let mut bytes = [0; 32];
-    for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks(2)) {
-        let pair = std::str::from_utf8(pair).ok()?;
-        *byte = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(bytes)
+    text.as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
+/// 32 bytes, from 64 hex digits.
+fn unhex(text: &str) -> Option<[u8; 32]> {
+    bytes(text)?.try_into().ok()
 }
 
 /// The file `name` in `folder`, read as JSON; `None` where there's none,

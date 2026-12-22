@@ -186,6 +186,70 @@ fn a_udn_is_made_once_and_kept() {
     assert!("89ab".contains(version[5 + 19]), "{other}");
 }
 
+/// Who it is on Google Cast is made at random, kept and read back.
+#[test]
+fn a_cast_identity_is_made_once_and_kept() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let first = CastIdentity::read(&folder).unwrap();
+    assert_eq!(first.id.len(), 32, "{}", first.id);
+    assert_eq!(CastIdentity::read(&folder).unwrap(), first, "kept");
+    let other = CastIdentity::new().unwrap();
+    assert!(other.id != first.id && other.certificate != first.certificate);
+    other.keep(&folder);
+    assert_eq!(CastIdentity::read(&folder).unwrap(), other);
+}
+
+/// A file that isn't as it's kept, or whose certificate and key aren't a
+/// pair, gives a new one, kept in its place.
+/// With a digit lost, what's kept in hex says nothing, rather than another
+/// number.
+#[test]
+fn hex_with_a_digit_lost_says_nothing() {
+    let key = [0xA7; 32];
+    assert_eq!(unhex(&hex(&key)), Some(key));
+    assert_eq!(unhex(&hex(&key)[1..]), None);
+    assert_eq!(bytes("a70"), None);
+}
+
+#[test]
+fn a_broken_cast_identity_gives_a_new_one_kept_in_its_place() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let old = CastIdentity::read(&folder).unwrap();
+    let whole = |id: &str, certificate: &str, key: &str| {
+        format!(r#"{{"id": "{id}", "certificate": "{certificate}", "key": "{key}"}}"#)
+    };
+    let id = old.id.as_str();
+    let certificate = hex(old.certificate.der());
+    let key = hex(old.certificate.key());
+    let another = hex(CastIdentity::new().unwrap().certificate.key());
+    let broken = [
+        "not json".to_owned(),
+        r#"{"id": 5}"#.to_owned(),
+        whole(&id[1..], &certificate, &key),
+        whole(&format!("{}g", &id[1..]), &certificate, &key),
+        whole(id, &certificate[1..], &key),
+        whole(id, &certificate, &another),
+        whole(id, &certificate, &format!("+{}", &key[1..])),
+        whole(id, &certificate, "é"),
+        whole(id, "", ""),
+    ];
+    for broken in broken {
+        fs::write(scratch.file(CHROMECAST), &broken).unwrap();
+        let new = CastIdentity::read(&folder).unwrap();
+        assert!(new.id.len() == 32 && new != old, "{broken}");
+        let kept = CastIdentity::read(&folder).unwrap();
+        assert_eq!(kept, new, "kept in place of {broken}");
+    }
+    fs::write(scratch.file(CHROMECAST), whole(id, &certificate, &key)).unwrap();
+    assert_eq!(
+        CastIdentity::read(&folder).unwrap(),
+        old,
+        "whole, it's read"
+    );
+}
+
 /// A file that isn't as it's kept, or whose UDN isn't one, gives a new
 /// one, kept in its place.
 #[test]

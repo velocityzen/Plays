@@ -20,6 +20,8 @@ path = "src/main.rs"
 abr = { path = "../abr" }
 # The AirPlay receiver it acts as, which tells it what senders do.
 airplay = { path = "../airplay", features = ["receiver"] }
+# The Google Cast device it acts as.
+chromecast = { path = "../chromecast", features = ["receiver"] }
 # Its sound, played through the default output.
 cpal = "0.18"
 # Video decoded on the GPU where it can, as Plays decodes it.
@@ -30,7 +32,7 @@ dlna = { path = "../dlna", features = ["receiver"] }
 dirs = "5"
 env_logger = "0.11"
 # How late each answer to a sender comes, when it's set to answer late; and
-# what DLNA senders know it by, made once.
+# what DLNA and Google Cast senders know it by, made once.
 fastrand = "2"
 # What it fetches, demuxed and decoded, with the workspace's FFmpeg.
 ffmpeg-next = { workspace = true }

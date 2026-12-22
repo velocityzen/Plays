@@ -55,6 +55,9 @@ fn devices_and_sign_ins_are_kept_by_name() {
             "\"airplay-tv\"",
             "\"dlna-tv\"",
             "\"dlna-box\"",
+            "\"google-tv-streamer\"",
+            "\"chromecast-hd\"",
+            "\"chromecast\"",
             "\"plays\""
         ]
     );
@@ -65,15 +68,16 @@ fn devices_and_sign_ins_are_kept_by_name() {
 }
 
 /// Each AirPlay device is one, and says the features it has: an Apple TV
-/// 4K and HD the same, the others their own. A DLNA renderer and a Plays
-/// are none.
+/// 4K and HD the same, the others their own. A DLNA renderer, a Google
+/// Cast device and a Plays are none.
 #[test]
 fn an_airplay_device_is_one_and_no_other_is() {
     for device in Device::AIRPLAY {
         assert_eq!(airplay(device).model(), device.model(), "{device:?}");
     }
-    for device in [Device::DlnaTv, Device::DlnaBox, Device::Plays] {
-        assert_eq!(device.airplay(), None, "{device:?}");
+    for device in Device::ALL {
+        let is_airplay = Device::AIRPLAY.contains(&device);
+        assert_eq!(device.airplay().is_some(), is_airplay, "{device:?}");
     }
     assert_eq!(
         airplay(Device::AppleTv4k).features(),
@@ -114,4 +118,16 @@ fn a_renderer_lists_what_it_plays() {
         (anything[0].mime.as_str(), &anything[0].profile),
         ("*", &None)
     );
+}
+
+/// A Cast device is one of the models senders know what each plays of.
+#[test]
+fn a_cast_device_says_the_model_senders_know() {
+    let models: Vec<&str> = Device::ALL
+        .into_iter()
+        .filter(|device| device.kind() == Kind::Chromecast)
+        .map(Device::model)
+        .collect();
+    let known = ["Google TV Streamer", "Chromecast HD", "Chromecast"];
+    assert_eq!(models, known);
 }

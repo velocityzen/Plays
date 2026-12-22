@@ -72,7 +72,8 @@ pub fn kind(payload: &Value) -> &str {
     payload["type"].as_str().unwrap_or_default()
 }
 
-/// The first whole message in `buffer`, taken out of it.
+/// The first whole message in `buffer`, taken out of it: `InvalidData`
+/// where it's none, and what comes after it can still be taken.
 pub fn take(buffer: &mut Vec<u8>) -> std::io::Result<Option<CastMessage>> {
     let Some(length) = buffer.first_chunk::<4>() else {
         return Ok(None);
@@ -86,7 +87,8 @@ pub fn take(buffer: &mut Vec<u8>) -> std::io::Result<Option<CastMessage>> {
     if buffer.len() < 4 + length {
         return Ok(None);
     }
-    let message = CastMessage::decode(&buffer[4..4 + length]).map_err(std::io::Error::other);
+    let message = CastMessage::decode(&buffer[4..4 + length])
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err));
     buffer.drain(..4 + length);
     message.map(Some)
 }
