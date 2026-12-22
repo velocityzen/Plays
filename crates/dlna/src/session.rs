@@ -111,14 +111,16 @@ struct State {
     /// An event said it plays something not given it here; it's asked on
     /// the next poll.
     suspect: bool,
-    /// What it does was last heard by asking, and no event has said the
-    /// same since: those that come may be from before it was asked.
+    /// What it does was last heard by asking, or as it took what it was
+    /// told, and no event has said the same since: those that come may be
+    /// from before.
     asked: bool,
     /// What an event said it does, that isn't what it said when asked;
     /// it's asked again on the next poll.
     doubted: Option<TransportState>,
-    /// How many events of what it does have come, so one that comes as
-    /// it's asked is known of.
+    /// How many times what it does was heard other than by asking, by an
+    /// event or as it took what it was told, so that one that comes as it's
+    /// asked is known of.
     told: u64,
     subscriptions: Vec<Subscription>,
     /// The services an event has come from. One subscribed to is asked
@@ -272,12 +274,34 @@ impl Inner {
 
     /// Change what it's doing, telling of it if that's news.
     fn update(&self, change: impl FnOnce(&mut Status)) {
-        let mut state = self.state();
+        self.update_in(&mut self.state(), change);
+    }
+
+    /// As `update`, in its `state`.
+    fn update_in(&self, state: &mut State, change: impl FnOnce(&mut Status)) {
         let before = state.status.clone();
         change(&mut state.status);
         if state.status != before {
             self.events.send(Event::Status(state.status.clone()));
         }
+    }
+
+    /// It took what it was told, so it does `now`, where that `changes`
+    /// what it was heard doing. Its events of what it did till then may
+    /// still come, and some take it and don't do it, so it's asked on the
+    /// next poll.
+    fn took(&self, now: TransportState, changes: impl FnOnce(&TransportState) -> bool) {
+        let mut state = self.state();
+        if !changes(&state.status.state) {
+            return;
+        }
+        state.told += 1;
+        state.asked = true;
+        state.doubted = Some(state.status.state.clone());
+        let at = self.now();
+        self.update_in(&mut state, |status| {
+            status.doing(now, at);
+        });
     }
 
     /// Change its volume, telling of it if that's news.
@@ -932,12 +956,22 @@ impl Session {
             .map(drop)
     }
 
+    /// Play it: paused before, it gets going till it's heard to play.
     pub fn play(&self) -> Result<()> {
-        self.inner.transport("Play", &[("Speed", "1")]).map(drop)
+        self.inner.transport("Play", &[("Speed", "1")])?;
+        self.inner.took(TransportState::Transitioning, |was| {
+            *was == TransportState::Paused
+        });
+        Ok(())
     }
 
+    /// Pause it: it's paused once it has taken that, though it may be yet
+    /// to be heard that it played.
     pub fn pause(&self) -> Result<()> {
-        self.inner.transport("Pause", &[]).map(drop)
+        self.inner.transport("Pause", &[])?;
+        self.inner
+            .took(TransportState::Paused, |was| *was != TransportState::Paused);
+        Ok(())
     }
 
     /// Go to `position` seconds in.

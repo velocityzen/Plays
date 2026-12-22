@@ -8,6 +8,7 @@ use hdr::ActiveArea;
 use media::Orientation;
 use media::details::VideoDetails;
 use media::framing::{ASPECT_RATIOS, BARS_CUT, CROPS};
+use media::picking::Wanted;
 use media::tracks::{FileStream, Track};
 
 /// A video the file says to turn a quarter clockwise, sent with
@@ -744,21 +745,20 @@ fn a_block_ticked_as_a_tv_goes_on_goes_on_first(cx: &mut gpui::TestAppContext) {
 fn a_tv_isnt_to_go_on_to_a_file_that_failed(cx: &mut gpui::TestAppContext) {
     let files = ["clip.mp4", "clip-subs.mkv"].map(fixture);
     let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
-    cast.at(&mut cx, 60.0);
-    cast.fake.screen(&cast.tv).lock().status.position = Seconds(80.0);
-    // Failed as soon as it's opened, before the block is ticked again.
-    crate::testing::wait_until(&mut cx, |cx| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-        cx.run_until_parked();
-        crate::testing::tick(cast.window, cx);
-        cast.block.update(cx, |block, _| {
-            let Some(player) = block.playback.next_player() else {
-                return false;
-            };
-            player.fail("the drive went".into());
-            true
-        })
+    // Near its end, nothing is opened ahead while it loops. Then the next
+    // file fails as it's opened: a tick between would give it to the TV,
+    // where it's known by then.
+    cast.block
+        .update(&mut cx, |block, _| block.set_looping(true));
+    cast.at(&mut cx, 80.0);
+    cast.block.update(&mut cx, |block, cx| {
+        assert!(block.opened_ahead().is_none(), "it loops");
+        block.set_looping(false);
+        let options = block.options(Wanted::default(), false, cx);
+        let next = Source::File(files[1].clone());
+        block.playback.open_next(&next, options);
+        let player = block.playback.next_player().expect("just opened");
+        player.fail("the drive went".into());
     });
     crate::testing::wait_until(&mut cx, |cx| {
         cast.block.read_with(cx, |block, _| {

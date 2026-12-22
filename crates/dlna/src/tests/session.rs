@@ -101,6 +101,43 @@ fn an_answer_an_event_came_before_is_asked_again_at_once() {
     assert_eq!(wake.try_recv(), Ok(()));
 }
 
+/// Nor where it was told to pause since, and took that: the answer is from
+/// before it did, or may be.
+#[test]
+fn an_answer_from_before_it_was_told_to_pause_is_not_taken() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let (inner, _events) = unpolled(&fake, &token());
+    let (polling, wake) = clock::channel(&Clock::system());
+    *lock(&inner.polling) = Some(polling);
+    inner.update(|status| {
+        status.doing(TransportState::Playing, inner.now());
+    });
+    let told = inner.state().told;
+    inner.took(TransportState::Paused, |_| true);
+    assert_eq!(inner.answered(TransportState::Playing, None, told), None);
+    assert_eq!(inner.state().status.state, TransportState::Paused);
+    assert!(inner.state().doubted.is_some(), "asked again");
+    assert_eq!(wake.try_recv(), Ok(()), "at once");
+}
+
+/// What it was heard doing stays, and isn't doubted, where what it was told
+/// changes nothing of that.
+#[test]
+fn what_it_took_that_changes_nothing_is_no_news() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let (inner, _events) = unpolled(&fake, &token());
+    inner.update(|status| {
+        status.doing(TransportState::Stopped, inner.now());
+    });
+    inner.took(TransportState::Transitioning, |was| {
+        assert_eq!(*was, TransportState::Stopped);
+        false
+    });
+    let state = inner.state();
+    assert_eq!(state.status.state, TransportState::Stopped);
+    assert_eq!((state.told, state.asked, &state.doubted), (0, false, &None));
+}
+
 /// The events listener stops once the session closes, with nothing
 /// connecting to it: when the Mac changes network, the address it
 /// listens at goes, and nothing can.

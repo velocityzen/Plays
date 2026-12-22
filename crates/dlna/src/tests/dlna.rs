@@ -336,7 +336,12 @@ fn a_renderer_goes_on_to_what_it_was_given_next() {
         let wanted = wanted.to_owned();
         move |status: &Status| status.url.as_ref() == Some(&wanted)
     };
-    let first = status(&mut events, plays(&film().url)).unwrap();
+    // Heard to play it: asked where it is before that, it might say it's
+    // in what's next with the event that it plays yet to come.
+    let first = status(&mut events, |status| {
+        plays(&film().url)(status) && status.state == TransportState::Playing
+    })
+    .unwrap();
     assert_eq!(first.duration, film().duration);
     session.set_next(Some(&next_film())).unwrap();
     assert_eq!(
@@ -824,6 +829,105 @@ fn an_event_as_it_is_asked_is_newer_than_the_answer() {
             matches!(&event, Event::Status(status) if status.state == TransportState::Playing);
         assert!(!playing, "{event:?}");
     }
+}
+
+/// A TV playing the film, heard to by an event, and none of its events
+/// come from then on: only as it's asked does it say more.
+fn heard_playing() -> (FakeRenderer, Clock, Session, Receiver<Event>) {
+    let (fake, clock, session, mut events) = playing(Renderer::Tv);
+    assert!(status(&mut events, |it| it.state == TransportState::Playing).is_some());
+    fake.state().silent = true;
+    (fake, clock, session, events)
+}
+
+/// Once it took that it's to pause, it's paused, and said to be at once,
+/// not only as its event comes; and told to play on, it gets going, till
+/// it's heard to play.
+#[test]
+fn what_it_took_it_does_before_it_says_so() {
+    let (fake, clock, session, mut events) = heard_playing();
+    session.pause().unwrap();
+    assert_eq!(session.status().state, TransportState::Paused);
+    assert!(status(&mut events, |it| it.state == TransportState::Paused).is_some());
+    session.play().unwrap();
+    assert_eq!(session.status().state, TransportState::Transitioning);
+    polled(&fake, &clock, POLL);
+    assert_eq!(session.status().state, TransportState::Playing);
+}
+
+/// An event from before it was told, come late, isn't taken for what it
+/// does since.
+#[test]
+fn an_event_from_before_it_was_told_is_not_news() {
+    for (before, now) in [
+        ("PLAYING", TransportState::Paused),
+        ("PAUSED_PLAYBACK", TransportState::Playing),
+    ] {
+        let (fake, clock, session, _events) = heard_playing();
+        session.pause().unwrap();
+        if now == TransportState::Playing {
+            session.play().unwrap();
+        }
+        let times = asked(&fake, "GetTransportInfo");
+        says(&fake, before);
+        assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() > times));
+        clock.until_waiting(1);
+        assert_eq!(session.status().state, now, "{before}");
+    }
+}
+
+/// Paused before it was ever heard to play, as its events come late, it's
+/// paused: the event that it plays, come after, isn't taken for that.
+#[test]
+fn one_paused_before_it_is_heard_to_play_is_paused() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    fake.state().silent = true;
+    let (clock, session, mut events) = connected(&fake);
+    session.load(&film()).unwrap();
+    session.play().unwrap();
+    assert_ne!(session.status().state, TransportState::Playing);
+    session.pause().unwrap();
+    assert_eq!(session.status().state, TransportState::Paused);
+    let times = asked(&fake, "GetTransportInfo");
+    says(&fake, "PLAYING");
+    assert!(fake.wait_for(|state| state.received("GetTransportInfo").len() > times));
+    clock.until_waiting(1);
+    assert_eq!(session.status().state, TransportState::Paused);
+    while let Ok(event) = events.try_recv() {
+        let playing =
+            matches!(&event, Event::Status(status) if status.state == TransportState::Playing);
+        assert!(!playing, "{event:?}");
+    }
+}
+
+/// One that plays, told to play, plays on: it isn't getting going again.
+#[test]
+fn one_that_plays_told_to_play_plays_on() {
+    let (_fake, _clock, session, _events) = heard_playing();
+    session.play().unwrap();
+    assert_eq!(session.status().state, TransportState::Playing);
+}
+
+/// One that takes that it's to pause, and plays on all the same, is asked
+/// what it does, and said to play.
+#[test]
+fn one_that_plays_on_though_told_to_pause_is_heard_to() {
+    let (fake, clock, session, _events) = heard_playing();
+    fake.state().plays_after = Some(("Pause".into(), 7.0));
+    session.pause().unwrap();
+    polled(&fake, &clock, POLL);
+    let status = session.status();
+    assert_eq!(status.state, TransportState::Playing);
+    assert_eq!(status.position, Some(7.0));
+}
+
+/// One that refuses to pause does what it did.
+#[test]
+fn one_that_refuses_to_pause_plays_on() {
+    let (fake, _clock, session, _events) = heard_playing();
+    fake.state().refuse.push(("Pause".into(), 701));
+    assert!(session.pause().is_err());
+    assert_eq!(session.status().state, TransportState::Playing);
 }
 
 /// A session with a fake `renderer`, on a clock the test steps: it's

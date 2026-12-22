@@ -71,6 +71,9 @@ pub struct State {
     /// Whether it holds its answers to actions, once it's taken and done
     /// them, till this is let go of. It takes what's asked meanwhile.
     pub answers_held: bool,
+    /// The action it holds its answers from on, once it's asked that:
+    /// what it's asked before is answered.
+    pub held_from: Option<String>,
     /// How many answers it holds now.
     pub answers_waiting: usize,
     /// Whether it holds its answers to renewals, once it's counted them,
@@ -231,6 +234,13 @@ impl Owner for Pretend {
                     state.transport = "PLAYING".into();
                     state.position = position;
                 }
+                if state
+                    .held_from
+                    .take_if(|from| *from == call.action)
+                    .is_some()
+                {
+                    state.answers_held = true;
+                }
                 if !state.answers_held {
                     return;
                 }
@@ -316,6 +326,7 @@ impl FakeRenderer {
             locked_while_playing: false,
             plays_after: None,
             answers_held: false,
+            held_from: None,
             answers_waiting: 0,
             renewals_held: false,
             silent: false,
@@ -455,6 +466,7 @@ impl FakeRenderer {
             let mut state = self.state();
             state.renewals_held = false;
             state.answers_held = false;
+            state.held_from = None;
         }
         self.announced = None;
         self.receiver.stop();

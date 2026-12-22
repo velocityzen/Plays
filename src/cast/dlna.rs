@@ -281,6 +281,13 @@ impl Target for DlnaTarget {
     }
 
     fn connect(&self, device: &Device) -> Result<Box<dyn Session>, Error> {
+        Ok(Box::new(self.session_with(device)?))
+    }
+}
+
+impl DlnaTarget {
+    /// A session with `device`, which it has found.
+    fn session_with(&self, device: &Device) -> Result<DlnaSession, Error> {
         let renderer = self
             .browser
             .devices()
@@ -295,7 +302,7 @@ impl Target for DlnaTarget {
             .and_then(|(port, at)| Screen::at(&[SocketAddr::new(at.ip(), port)]));
         let (session, events) =
             ::dlna::Session::connect(&renderer).map_err(|err| Error::Failed(err.to_string()))?;
-        Ok(Box::new(DlnaSession {
+        Ok(DlnaSession {
             core: Core::new(session, events),
             capabilities,
             screen,
@@ -313,7 +320,7 @@ impl Target for DlnaTarget {
             strayed: false,
             takes_next: true,
             went_on: false,
-        }))
+        })
     }
 }
 
@@ -678,9 +685,24 @@ struct DlnaSession {
 }
 
 impl DlnaSession {
-    /// Take in what it said since last asked.
-    fn hear(&mut self) {
+    /// What it does now, with all it said till then taken in: its end is
+    /// heard of along with that it's stopped.
+    fn does(&mut self) -> Result<::dlna::Status, Error> {
+        loop {
+            let status = self.core.remote()?.status();
+            // Said as it changes, so there's more to it than was heard only
+            // where something was said.
+            if !self.hear() {
+                return Ok(status);
+            }
+        }
+    }
+
+    /// Take in what it said since last asked, if anything.
+    fn hear(&mut self) -> bool {
+        let mut heard = false;
         while let Some(event) = self.core.heard() {
+            heard = true;
             match event {
                 Event::Status(status) if self.strays(&status) => {
                     self.finished = true;
@@ -708,6 +730,7 @@ impl DlnaSession {
                 Event::Ended(_) => {}
             }
         }
+        heard
     }
 
     /// Whether `status` is of what it was to play next till that was called
@@ -916,15 +939,23 @@ impl Session for DlnaSession {
     }
 
     fn pause(&mut self) -> Result<(), Error> {
-        self.playing = false;
+        let playing = std::mem::take(&mut self.playing);
         let paused = self.core.remote()?.pause();
         match paused {
+            // It takes that only as it plays, though it may be paused
+            // before it's heard to. What it said till then, as that it's
+            // stopped, is from before it played.
+            Ok(()) => {
+                self.hear();
+                self.played |= playing;
+                Ok(())
+            }
             // Stopped, or not started: as good as paused.
             Err(::dlna::Error::Upnp {
                 fault: Fault::TransitionNotAvailable,
                 ..
             }) => Ok(()),
-            paused => paused.map_err(|err| self.core.failed(err)),
+            Err(err) => Err(self.core.failed(err)),
         }
     }
 
@@ -938,11 +969,11 @@ impl Session for DlnaSession {
         }
         // Where it's heard after, not between seconds.
         let time = ::dlna::sought(time);
-        self.hear();
+        let does = self.does()?;
         let waiting = !self.played
             || self.finished
             || matches!(
-                self.core.remote()?.status().state,
+                does.state,
                 TransportState::Stopped | TransportState::NoMedia | TransportState::Transitioning
             );
         self.finished = false;
@@ -999,9 +1030,8 @@ impl Session for DlnaSession {
         }
         // Even at the same URL, they may be another track's now.
         media.subtitles = subtitles;
-        self.hear();
-        let status = self.core.remote()?.status();
-        let position = self.pending_seek.unwrap_or(self.place(&status).0);
+        let does = self.does()?;
+        let position = self.pending_seek.unwrap_or(self.place(&does).0);
         let playing = self.playing && !self.finished;
         self.give(media, playing, position)
     }
@@ -1053,8 +1083,7 @@ impl Session for DlnaSession {
         if std::mem::take(&mut self.strayed) {
             self.pause()?;
         }
-        let status = self.core.remote()?.status();
-        // It may say more by now than was heard.
+        let status = self.does()?;
         if !self.strays(&status) {
             self.go_on_with(&status);
         }

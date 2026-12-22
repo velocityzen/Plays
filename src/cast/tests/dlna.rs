@@ -822,6 +822,105 @@ fn a_tv_that_plays_again_after_the_end_plays() {
     assert_eq!(playing.position, Seconds(0.0));
 }
 
+/// A TV that took that it's to pause, or to play on, isn't said to do what
+/// it did before, however late its event comes.
+#[test]
+fn a_tv_told_to_pause_or_play_on_is_never_heard_doing_what_it_did() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    status_until(&mut *session, |status| status.state == State::Playing);
+    tv.state().silent = true;
+    for _ in 0..2 {
+        session.pause().unwrap();
+        assert_eq!(session.status().expect("a status").state, State::Paused);
+        session.play().unwrap();
+        status_until(&mut *session, |status| {
+            assert_ne!(status.state, State::Paused, "{status:?}");
+            status.state == State::Playing
+        });
+    }
+}
+
+/// A TV that stops as its status is read is heard to be at its end along
+/// with that: it's never said to be paused there.
+#[test]
+fn a_tv_is_heard_at_its_end_along_with_that_it_stopped() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let target = DlnaTarget::start_at(tv.search_at());
+    let mut session = target.session_with(&found(&target)).expect("a session");
+    session.load(&clip(0.0, true)).unwrap();
+    status_until(&mut session, |status| status.state == State::Playing);
+    tv.finish();
+    testing::until(|| {
+        let remote = session.core.remote().expect("still there");
+        remote.status().state == TransportState::Stopped
+    });
+    assert!(!session.finished, "yet to be heard");
+    let does = session.does().expect("still there");
+    assert_eq!(does.state, TransportState::Stopped);
+    assert!(session.finished, "heard with it");
+    let status = session.status().expect("a status");
+    assert_eq!(status.state, State::Ended);
+    assert_eq!(status.position, Seconds(60.0));
+}
+
+/// One that said it's stopped before it played, and is paused before that's
+/// heard, is paused: it isn't at its end.
+#[test]
+fn a_tv_stopped_till_it_played_is_not_at_its_end_once_paused() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    tv.state().silent = true;
+    let target = DlnaTarget::start_at(tv.search_at());
+    let mut session = target.session_with(&found(&target)).expect("a session");
+    session.load(&clip(0.0, false)).unwrap();
+    tv.state().silent = false;
+    tv.finish();
+    tv.state().silent = true;
+    testing::until(|| {
+        let remote = session.core.remote().expect("still there");
+        remote.status().state == TransportState::Stopped
+    });
+    session.play().unwrap();
+    session.pause().unwrap();
+    assert_eq!(session.status().expect("a status").state, State::Paused);
+}
+
+/// One that takes a pause though it was never told to play, as some do
+/// while stopped, isn't at its end as it says it's stopped.
+#[test]
+fn a_tv_paused_though_never_told_to_play_is_not_at_its_end() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let target = DlnaTarget::start_at(tv.search_at());
+    let mut session = target.session_with(&found(&target)).expect("a session");
+    let stopped = |session: &mut DlnaSession| {
+        testing::until(|| session.does().expect("still there").state == TransportState::Stopped);
+    };
+    session.load(&clip(0.0, false)).unwrap();
+    stopped(&mut session);
+    // As the fake takes a pause: it says nothing of this.
+    tv.state().transport = "PLAYING".into();
+    session.pause().unwrap();
+    tv.finish();
+    stopped(&mut session);
+    assert_eq!(session.status().expect("a status").state, State::Paused);
+}
+
+/// One paused before it was heard to play did play: once it stops, it's at
+/// the end.
+#[test]
+fn a_tv_paused_before_it_is_heard_to_play_ends_as_it_stops() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    tv.state().silent = true;
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    session.pause().unwrap();
+    assert_eq!(session.status().expect("a status").state, State::Paused);
+    tv.state().silent = false;
+    tv.finish();
+    status_until(&mut *session, |status| status.state == State::Ended);
+}
+
 /// A TV that won't seek till it plays is sent there once it does: till
 /// it's heard since, it's where it was sent, not where it was. Sent
 /// between seconds, it's at the whole second its seek goes to, as it's
@@ -859,13 +958,10 @@ fn a_tv_sent_somewhere_as_its_asked_where_it_is_is_where_it_was_sent() {
         {
             let mut state = tv.state();
             state.position = 5.0;
-            state.answers_held = true;
+            state.held_from = Some("GetPositionInfo".into());
         }
         // Asked where it is, its answer held: from before it's sent.
-        assert!(tv.wait_for(|state| {
-            state.answers_waiting == 1
-                && (state.calls.last()).is_some_and(|call| call.action == "GetPositionInfo")
-        }));
+        assert!(tv.wait_for(|state| state.answers_waiting == 1));
         let sent = Instant::now();
         let (action, there) = if sought {
             // Between seconds: where its seek goes.
@@ -949,6 +1045,20 @@ fn playing(session: &mut dyn Session) -> Status {
     status_until(session, |status| status.state == State::Playing)
 }
 
+/// What `session` says once it heard that the TV went on to what's next,
+/// playing all along: the TV's event is taken in after it's answered.
+fn goes_on(session: &mut dyn Session) -> Status {
+    loop {
+        let seen = testing::changes();
+        let status = session.status().expect("a status");
+        assert_eq!(status.state, State::Playing);
+        if session.went_on() {
+            return status;
+        }
+        testing::changed_since(seen);
+    }
+}
+
 /// A TV is given what's next once it plays, once, and goes on to it by
 /// itself, which the session says once: that plays from its start, as long
 /// as it is, and is what other subtitles are for.
@@ -972,9 +1082,8 @@ fn a_tv_goes_on_to_what_its_given_next() {
     tv.state().position = 59.0;
     status_until(&mut *session, |status| status.position == Seconds(59.0));
     tv.go_on();
-    let there = playing(&mut *session);
+    let there = goes_on(&mut *session);
     assert_eq!(there.position, Seconds(0.0), "{there:?}");
-    assert!(session.went_on());
     assert!(!session.went_on(), "once");
     let subtitles = Subtitles {
         source: stream_server::SubtitleSource::Track(0),
@@ -1003,8 +1112,7 @@ fn a_tv_given_the_media_again_is_given_whats_next_again() {
     playing(&mut *session);
     assert_eq!(given_next(&tv), [after().url, after().url]);
     tv.go_on();
-    playing(&mut *session);
-    assert!(session.went_on());
+    goes_on(&mut *session);
 }
 
 /// A TV that can't go on by itself isn't given anything more to play next;
@@ -1057,8 +1165,7 @@ fn a_tv_is_told_of_whats_next_as_it_changes() {
     playing(&mut *session);
     assert_eq!(given_next(&tv)[2..], [after().url, other.url.clone()]);
     tv.go_on();
-    playing(&mut *session);
-    assert!(session.went_on());
+    goes_on(&mut *session);
     assert_eq!(tv.state().uri, other.url);
 }
 

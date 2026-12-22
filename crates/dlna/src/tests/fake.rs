@@ -66,6 +66,30 @@ fn what_is_asked_while_an_answer_is_held_is_taken_and_held_too() {
     assert_eq!(fake.state().answers_waiting, 0);
 }
 
+/// Answers held from an action on: what's asked before that is answered,
+/// and that and what's asked after is held.
+#[test]
+fn answers_are_held_from_an_action_on() {
+    let fake = FakeRenderer::start(Kind::Tv);
+    let device = fake.device();
+    fake.state().held_from = Some("SetAVTransportURI".into());
+    let ask = |action: &'static str| {
+        let service = device.av_transport.clone();
+        thread::spawn(move || soap::call(&service, action, &[("InstanceID", "0")], LONG))
+    };
+    assert!(ask("GetPositionInfo").join().unwrap().is_ok());
+    let loading = load(&device, "http://192.0.2.1/held.mp4");
+    assert!(fake.wait_for(|state| state.answers_waiting == 1));
+    let asking = ask("GetPositionInfo");
+    assert!(fake.wait_for(|state| state.answers_waiting == 2));
+    fake.state().answers_held = false;
+    assert!(loading.join().unwrap().is_ok());
+    assert!(asking.join().unwrap().is_ok());
+    // Once let go of, it isn't held again.
+    let loading = load(&device, "http://192.0.2.1/next.mp4");
+    assert!(loading.join().unwrap().is_ok());
+}
+
 /// One held as it goes away is answered, and it goes.
 #[test]
 fn an_answer_held_as_it_goes_away_comes() {

@@ -361,11 +361,8 @@ fn a_speaker_is_given_the_stream_from_where_the_block_is_and_again_to_seek(
     // answer, it says where it was in what it played before, asked before
     // it was given it again, which isn't taken to be from where it starts
     // now.
-    speaker.state().answers_held = true;
-    assert!(speaker.wait_for(|state| {
-        state.answers_waiting == 1
-            && (state.calls.last()).is_some_and(|call| call.action == "GetPositionInfo")
-    }));
+    speaker.state().held_from = Some("GetPositionInfo".into());
+    assert!(speaker.wait_for(|state| state.answers_waiting == 1));
     let given = asked(&speaker, "SetAVTransportURI");
     let mut seen = Vec::new();
     std::thread::scope(|scope| {
