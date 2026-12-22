@@ -136,7 +136,46 @@ pub struct Plan {
     pub filters: Filters,
 }
 
+/// The bit rate of a file that doesn't say its own.
+const FILE_RATE: u64 = 8_000_000;
+/// The bit rate of copied sound that doesn't say its own: as much as
+/// AC-3 has.
+const COPIED_SOUND: u64 = 640_000;
+
 impl Plan {
+    /// The bits a second a master playlist says it takes: a tenth more
+    /// than `media` has where its video is copied, else than the encoder's
+    /// most and the sound's.
+    pub(crate) fn bandwidth(&self, media: &MediaInfo) -> u64 {
+        let video = match &self.video {
+            Some(VideoPlan::Copy { .. }) => media.bit_rate.unwrap_or(FILE_RATE),
+            Some(VideoPlan::Encode { bit_rate, .. }) => bit_rate * 2,
+            None => 0,
+        };
+        let sound = match (&self.audio, &self.video) {
+            // Of the media's, as its video is.
+            (Some(AudioPlan::Copy { .. }), Some(VideoPlan::Copy { .. })) | (None, _) => 0,
+            (Some(AudioPlan::Copy { stream, .. }), _) => (media.audio(*stream))
+                .and_then(|audio| audio.bit_rate)
+                .unwrap_or(COPIED_SOUND),
+            (Some(AudioPlan::Encode { bit_rate, .. }), _) => *bit_rate,
+        };
+        (video + sound) * 11 / 10
+    }
+
+    /// Re-encode its video at fewer bits a second, where it takes more
+    /// than `most` (`bandwidth`), so that it takes no more.
+    fn lighten(&mut self, media: &MediaInfo, most: u64) {
+        let over = self.bandwidth(media).saturating_sub(most);
+        if let Some(VideoPlan::Encode { bit_rate, .. }) = &mut self.video {
+            // Each bit of its rate is 2.2 bits of its bandwidth.
+            let less = (over * 10).div_ceil(22);
+            *bit_rate = bit_rate
+                .saturating_sub(less)
+                .max((*bit_rate).min(LEAST_RATE));
+        }
+    }
+
     /// A few words on what happens to the media, for a person:
     /// "as is", "repackaged", "re-encoded to H.264, subtitles drawn in",
     /// "re-encoded to H.264, fitted to the screen".
@@ -982,14 +1021,26 @@ const HALF_RATE: (u32, u32) = (1920, 1080);
 /// The frames a second above which a ladder has a version at half them.
 const MOST_FULL_RATE: f64 = 30.0;
 
+/// The fewest bits a second a version is re-encoded at to say that it's
+/// lighter than the one before it.
+const LEAST_RATE: u64 = 300_000;
+
 /// Lighter versions of the video `top` sends over HLS, for a player that
 /// can't play it to pick from: fitted in each box of `LADDER` at its frame
 /// rate, no more than 60, and in `HALF_RATE` at half a rate above 30,
 /// each smaller than it or of a lower rate, and unlike the others. Each is
 /// re-encoded in its codec, H.264 or HEVC, keeping its depth and HDR
 /// where the device shows them, with what `request` asks done to its
-/// picture, and goes with its sound and the subtitles it draws in. None
-/// where it's sent otherwise, or this computer encodes no such version.
+/// picture, and goes with its sound and the subtitles it draws in. Each
+/// says a lower bandwidth than the one before it, as players take the one
+/// that says the most for the best. None where it's sent otherwise, or
+/// this computer encodes no such version.
+///
+/// Of a stream from a network there's the one in `HALF_RATE` alone, which
+/// nearly every device decodes. A player measures how fast segments come,
+/// and takes a lighter version where that's slow. Theirs come as fast as
+/// the stream does, so a lighter one comes no faster, and the player waits
+/// as Plays reads the stream again for it.
 pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Vec<Plan> {
     let Delivery::Hls(segments) = top.delivery else {
         return Vec::new();
@@ -1049,18 +1100,21 @@ pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Ve
     let slower = |rate: Option<f64>, than: Option<f64>| {
         rate.zip(than).is_some_and(|(rate, than)| rate < than)
     };
+    let fast = rate(&whole).is_some_and(|rate| rate > MOST_FULL_RATE + ABOUT_A_FRAME_RATE);
     let mut boxes: Vec<((u32, u32), u32)> = LADDER
         .iter()
         .filter(|(_, h264)| *h264 || codec == VideoCodec::Hevc)
         .map(|(within, _)| (*within, 0))
         .collect();
-    if rate(&whole).is_some_and(|rate| rate > MOST_FULL_RATE + ABOUT_A_FRAME_RATE) {
+    if let Source::Stream { .. } = request.source {
+        boxes = vec![(HALF_RATE, u32::from(fast))];
+    } else if fast {
         let after = boxes.iter().position(|(within, _)| *within == HALF_RATE);
         boxes.insert(after.map_or(boxes.len(), |at| at + 1), (HALF_RATE, 1));
     }
     let mut versions: Vec<Plan> = Vec::new();
     for (within, halved) in boxes {
-        let Some(version) = version(Some(within), halved) else {
+        let Some(mut version) = version(Some(within), halved) else {
             continue;
         };
         let lighter = pixels(&version) < pixels(&whole) || slower(rate(&version), rate(top));
@@ -1068,6 +1122,8 @@ pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Ve
             .iter()
             .all(|other| (pixels(other), rate(other)) != (pixels(&version), rate(&version)));
         if lighter && another {
+            let before = versions.last().unwrap_or(top).bandwidth(media);
+            version.lighten(media, before / 10 * 9);
             versions.push(version);
         }
     }

@@ -1326,6 +1326,7 @@ fn versions(info: &MediaInfo, request: &CastRequest, plan: &Plan, cut: bool) -> 
     };
     let lighter = match versions.len() {
         0 => String::new(),
+        1 => ", with a lighter version".to_owned(),
         count => format!(", with {count} lighter versions"),
     };
     log::info!(

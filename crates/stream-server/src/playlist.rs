@@ -449,19 +449,10 @@ fn encoded_video(plan: &VideoPlan, frame_rate: Option<f64>) -> Option<String> {
     })
 }
 
-/// The bit rate of copied sound that doesn't say its own: as much as
-/// AC-3 has.
-const COPIED_SOUND: u64 = 640_000;
-
-/// What the master playlist says: bandwidth, codecs, size and rate. Its
-/// bandwidth is the file's where its video is copied, else the encoder's
-/// most and the sound's.
+/// What the master playlist says: bandwidth, codecs, size and rate.
 pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
     let mut codecs = Vec::new();
     let mut known = true;
-    let mut copied = false;
-    let mut copied_sound = 0;
-    let mut encoded = 0;
     let mut supplemental = None;
     let mut resolution = None;
     let mut frame_rate = None;
@@ -471,7 +462,6 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
             dolby_vision,
             ..
         }) => {
-            copied = true;
             match input
                 .stream(*stream)
                 .and_then(|s| copied_video(&s.parameters(), *dolby_vision))
@@ -487,15 +477,7 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
                 frame_rate = video.frame_rate;
             }
         }
-        Some(
-            video @ VideoPlan::Encode {
-                width,
-                height,
-                bit_rate,
-                ..
-            },
-        ) => {
-            encoded += bit_rate * 2;
+        Some(video @ VideoPlan::Encode { width, height, .. }) => {
             resolution = Some((*width, *height));
             // A frame each field, where it's deinterlaced.
             frame_rate = plan.frame_rate(info);
@@ -508,9 +490,6 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
     }
     match &plan.audio {
         Some(AudioPlan::Copy { stream, .. }) => {
-            copied_sound = (info.audio(*stream))
-                .and_then(|audio| audio.bit_rate)
-                .unwrap_or(COPIED_SOUND);
             match input
                 .stream(*stream)
                 .and_then(|s| audio_codec(&s.parameters()))
@@ -519,8 +498,7 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
                 None => known = false,
             }
         }
-        Some(AudioPlan::Encode { to, bit_rate, .. }) => {
-            encoded += bit_rate;
+        Some(AudioPlan::Encode { to, .. }) => {
             codecs.push(
                 match to {
                     AudioCodec::Ac3 => "ac-3",
@@ -532,13 +510,8 @@ pub(crate) fn variant(input: &Input, info: &MediaInfo, plan: &Plan) -> Variant {
         }
         None => {}
     }
-    let copied = if copied {
-        info.bit_rate.unwrap_or(8_000_000)
-    } else {
-        copied_sound
-    };
     Variant {
-        bandwidth: (copied + encoded) * 11 / 10,
+        bandwidth: plan.bandwidth(info),
         codecs: (known && !codecs.is_empty()).then(|| codecs.join(",")),
         supplemental,
         resolution,

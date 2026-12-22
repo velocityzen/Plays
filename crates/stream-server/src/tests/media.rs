@@ -527,6 +527,31 @@ fn a_playlist_on_disk_reaches_no_network() {
     assert_eq!(connected.load(Ordering::SeqCst), 0);
 }
 
+/// An HLS stream has the bit rate that its master playlist lists it with.
+/// One whose playlist says none has none.
+#[test]
+fn an_hls_stream_has_the_bit_rate_its_master_playlist_says() {
+    crate::init();
+    let folder = std::env::temp_dir().join(format!("stream-server-rate-{}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    let sound = fixture("tune.flac");
+    fs::copy(sound, folder.join("tune.flac")).unwrap();
+    let list = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:2,\ntune.flac\n#EXT-X-ENDLIST\n";
+    fs::write(folder.join("list.m3u8"), list).unwrap();
+    let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3387361\nlist.m3u8\n";
+    fs::write(folder.join("master.m3u8"), master).unwrap();
+    let rate = |name: &str| {
+        let list = folder.join(name);
+        let input = (Opener::default().open(&Source::File(list), Arc::default())).unwrap();
+        MediaInfo::read(&input, name).bit_rate
+    };
+    let rates = [rate("master.m3u8"), rate("list.m3u8")];
+    let own = rate("tune.flac");
+    fs::remove_dir_all(&folder).ok();
+    assert_eq!(rates, [Some(3_387_361), None]);
+    assert!(own.is_some_and(|rate| rate > 0), "a file's own: {own:?}");
+}
+
 /// A host that takes requests and sends nothing back, and a stream on it.
 fn hung() -> (TcpListener, Source) {
     let host = TcpListener::bind("127.0.0.1:0").unwrap();

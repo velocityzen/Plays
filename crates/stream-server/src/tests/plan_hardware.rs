@@ -1205,6 +1205,106 @@ fn a_ladder_halves_only_a_rate_above_30() {
     }
 }
 
+/// A cast of a stream from a network has one lighter version at the most:
+/// 1080p at 30 frames a second or fewer, for a device that can't play the
+/// stream's. None where the stream's is no heavier than that.
+#[test]
+fn a_ladder_of_a_stream_has_what_nearly_every_device_plays_alone() {
+    if !encodes_here(VideoCodec::H264, false) || !encodes_here(VideoCodec::Hevc, false) {
+        return;
+    }
+    let (h264, hevc) = (VideoCodec::H264, VideoCodec::Hevc);
+    for (codec, size, rate, versions) in [
+        (h264, FULL_HD, 24.0, vec![]),
+        (h264, (1440, 1080), 30.0, vec![]),
+        (h264, FULL_HD, 60.0, vec![(FULL_HD, 30_000)]),
+        (h264, (1280, 720), 50.0, vec![((1280, 720), 25_000)]),
+        (h264, (1280, 720), 30.0, vec![]),
+        (hevc, UHD, 24.0, vec![(FULL_HD, 24_000)]),
+        (hevc, UHD, 60.0, vec![(FULL_HD, 30_000)]),
+    ] {
+        let media = video_at(codec, size, rate, None);
+        let profile = Profile {
+            fetches_urls: false,
+            video: vec![codec],
+            max_size: Some(UHD),
+            hls: Some(Segments::Fmp4),
+            ..Profile::default()
+        };
+        let source = Source::Stream {
+            url: "https://example.com/film.m3u8".into(),
+            live: false,
+        };
+        let (top, said) = laddered(&media, &CastRequest::new(source, profile));
+        assert!(matches!(top.video, Some(VideoPlan::Copy { .. })));
+        let versions: Vec<Said> = (versions.into_iter())
+            .map(|(size, rate)| (size, rate, codec, false, None))
+            .collect();
+        assert_eq!(said, versions, "{codec:?} {size:?} at {rate}");
+    }
+}
+
+/// Each version says that it takes less than the one before it, whatever
+/// the file it's made from takes: players take the one that says the most
+/// for the best, and would leave a file sent as it is for a lighter
+/// version that says more. Where a file takes far more, a version's video
+/// has the rate it would have alone.
+#[test]
+fn each_version_of_a_ladder_says_less_than_the_one_before_it() {
+    if !encodes_here(VideoCodec::H264, false) {
+        return;
+    }
+    let laddered = |rate: Option<u64>| {
+        let mut media = video_at(VideoCodec::H264, FULL_HD, 60.0, None);
+        media.bit_rate = rate;
+        let request = cast_to(Profile::default());
+        let top = plan(&media, &request).unwrap();
+        assert!(matches!(top.video, Some(VideoPlan::Copy { .. })));
+        let versions = ladder(&media, &request, &top);
+        assert_eq!(versions.len(), 3, "{rate:?}");
+        let said: Vec<u64> = std::iter::once(&top)
+            .chain(&versions)
+            .map(|plan| plan.bandwidth(&media))
+            .collect();
+        let rates: Vec<u64> = versions
+            .iter()
+            .map(|version| match version.video {
+                Some(VideoPlan::Encode { bit_rate, .. }) => bit_rate,
+                _ => panic!("re-encoded: {version:?}"),
+            })
+            .collect();
+        (said, rates)
+    };
+    for rate in [None, Some(3_000_000), Some(6_000_000), Some(20_000_000)] {
+        let (said, rates) = laddered(rate);
+        assert_eq!(said[0], rate.unwrap_or(8_000_000) * 11 / 10);
+        assert!(
+            said.windows(2).all(|pair| pair[1] <= pair[0] / 10 * 9),
+            "{rate:?}: {said:?}"
+        );
+        // No less than it need be.
+        assert!(
+            said.windows(2).all(|pair| pair[1] >= pair[0] / 2),
+            "{rate:?}: {said:?}"
+        );
+        assert!(rates.iter().all(|rate| *rate > LEAST_RATE), "{rates:?}");
+    }
+    let alone =
+        |size: (u32, u32), rate| video_bit_rate(size.0, size.1, Some(rate), VideoCodec::H264);
+    let (_, rates) = laddered(Some(100_000_000));
+    assert_eq!(
+        rates,
+        [
+            alone(FULL_HD, 30.0),
+            alone((1280, 720), 60.0),
+            alone((960, 540), 60.0)
+        ]
+    );
+    // Of next to nothing, each still has something to show.
+    let (_, rates) = laddered(Some(200_000));
+    assert_eq!(rates, [LEAST_RATE; 3]);
+}
+
 /// Video re-encoded above 60 frames a second, which HLS allows no more
 /// than, is halved till it's no more than 60, at a bit rate for that: 120
 /// and 240 to 60, 100 to 50, 61 to 30.5; 60 and a little over aren't.

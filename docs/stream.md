@@ -147,6 +147,9 @@ in code. If a sample is missing, the tests skip it.
     1080p, 1080p at half a rate above 30, 720p and 540p, each made when
     the device asks for it, and the jobs of the others stopped once no
     request waits on them
+  - Of a stream from a network, one lighter version at most: 1080p at
+    30 frames a second or fewer
+  - Each lighter version with a lower bandwidth than the one before it
   - The version the device moved from made on for 5 segments past where
     it moved, by the job of the one it moved to, from the same decode
   - Each version's segment k with the frames of the copied one's, also

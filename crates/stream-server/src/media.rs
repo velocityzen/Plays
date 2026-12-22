@@ -149,6 +149,8 @@ pub struct MediaInfo {
     pub duration: Option<f64>,
     /// The first timestamp, in seconds: where the timeline starts.
     pub start: f64,
+    /// Bits a second of all of it, where it says, or where the master
+    /// playlist of an HLS stream does.
     pub bit_rate: Option<u64>,
     pub streams: Vec<StreamInfo>,
 }
@@ -252,6 +254,16 @@ pub struct AudioInfo {
     pub bit_rate: Option<u64>,
 }
 
+/// The bits a second the master playlist of an HLS stream says that its
+/// version opened as `input` takes.
+fn listed_rate(input: &Input) -> Option<u64> {
+    input
+        .streams()
+        .filter_map(|stream| tag(&stream.metadata(), c"variant_bitrate")?.parse().ok())
+        .filter(|rate| *rate > 0)
+        .max()
+}
+
 impl MediaInfo {
     /// Read what `input` holds; `path` tells WebM from Matroska.
     pub(crate) fn read(input: &Input, path: &str) -> Self {
@@ -287,15 +299,21 @@ impl MediaInfo {
             (context.start_time, context.bit_rate)
         };
         let duration = input.duration();
+        let container = container(input.format().name(), path);
         Self {
-            container: container(input.format().name(), path),
+            container,
             duration: (duration > 0).then(|| duration as f64 / f64::from(ffi::AV_TIME_BASE)),
             start: if start == ffi::AV_NOPTS_VALUE {
                 0.0
             } else {
                 start as f64 / f64::from(ffi::AV_TIME_BASE)
             },
-            bit_rate: (bit_rate > 0).then_some(bit_rate as u64),
+            bit_rate: if container == Container::Hls {
+                // FFmpeg's is of the playlist's own bytes.
+                listed_rate(input)
+            } else {
+                u64::try_from(bit_rate).ok().filter(|rate| *rate > 0)
+            },
             streams,
         }
     }
