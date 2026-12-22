@@ -67,23 +67,24 @@ it first to run your build. Tests and smoke runs take no socket, unless
 ### Casting to PlayCast
 
 `cargo run -p playcast` opens PlayCast (`crates/playcast`), a device to
-cast to: an Apple TV or a TV with AirPlay, or another Plays, picked in its
-window. Plays finds it as the real one, on this computer too. As a Plays,
-it pairs by the PIN it shows, and its Plays group sets the codecs, HDR,
-screen and sound it says it plays. It plays only HTTP and HTTPS URLs, and
-shows what a sender asks of volume, tracks, subtitles and changes without
-doing it. It fetches what Plays sends at the speed its slider sets, and its
-Cut button stops the network. It picks the version of HLS to fetch as
-dash.js does, with the `abr` crate, and reads its playlists with the `hls`
-crate, as Plays does. Its Answers slider makes each answer to Plays wait a
-random time, up to 2 s. Its graphs show the throughput, what is loaded
-ahead and the version fetched over the last 2 minutes. It shows the video,
-with its subtitles, and plays the sound on this computer's speakers. It
-keeps who it is in `playcast` in the config folder. Plays' build leaves it
-out. `script/bundle-macos --playcast` makes it an app with its icon,
-`target/release/PlayCast.app`, and `script/install-linux --playcast`
-installs it on Linux. On macOS, allow it to accept incoming connections
-when the firewall asks: till then, Plays can't reach it.
+cast to: an Apple TV or a TV with AirPlay, a TV or a set-top box with DLNA,
+or another Plays, picked in its window. Plays finds it as the real one, on
+this computer too. As a Plays, it pairs by the PIN it shows, and its Plays
+group sets the codecs, HDR, screen and sound it says it plays. It plays
+only HTTP and HTTPS URLs, and shows what a sender asks of volume, tracks,
+subtitles and changes without doing it. It fetches what Plays sends at the
+speed its slider sets, and its Cut button stops the network. It picks the
+version of HLS to fetch as dash.js does, with the `abr` crate, and reads
+its playlists with the `hls` crate, as Plays does. Its Answers slider makes
+each answer to Plays wait a random time, up to 2 s. Its graphs show the
+throughput, what is loaded ahead and the version fetched over the last 2
+minutes. It shows the video, with its subtitles, and plays the sound on
+this computer's speakers. It keeps who it is in `playcast` in the config
+folder. Plays' build leaves it out. `script/bundle-macos --playcast` makes
+it an app with its icon, `target/release/PlayCast.app`, and
+`script/install-linux --playcast` installs it on Linux. On macOS, allow it
+to accept incoming connections when the firewall asks: till then, Plays
+can't reach it.
 
 ### Bundling, installing, releasing
 

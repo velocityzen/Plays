@@ -472,14 +472,14 @@ fn over_ipv6(location: &str) -> bool {
 
 /// The interfaces that are up, but this computer's own.
 #[derive(Default)]
-struct Interfaces {
+pub(crate) struct Interfaces {
     /// Their IPv4 addresses.
-    v4: Vec<Ipv4Addr>,
+    pub(crate) v4: Vec<Ipv4Addr>,
     /// The indexes of those with IPv6.
     v6: Vec<u32>,
 }
 
-fn interfaces() -> Interfaces {
+pub(crate) fn interfaces() -> Interfaces {
     let mut found = Interfaces::default();
     for interface in if_addrs::get_if_addrs().unwrap_or_default() {
         if interface.is_loopback() || !interface.is_oper_up() {
@@ -497,9 +497,9 @@ fn interfaces() -> Interfaces {
     found
 }
 
-/// SSDP's port on `any`, IPv4's or IPv6's, shared with whatever else
+/// `port`, SSDP's, on `any`, IPv4's or IPv6's, shared with whatever else
 /// listens on it.
-fn group_listener(any: IpAddr) -> io::Result<UdpSocket> {
+pub(crate) fn group_listener(any: IpAddr, port: u16) -> io::Result<UdpSocket> {
     let socket = Socket::new(
         Domain::for_address(SocketAddr::new(any, 0)),
         Type::DGRAM,
@@ -511,7 +511,7 @@ fn group_listener(any: IpAddr) -> io::Result<UdpSocket> {
     socket.set_reuse_address(true)?;
     #[cfg(unix)]
     socket.set_reuse_port(true)?;
-    socket.bind(&SocketAddr::new(any, GROUP.port()).into())?;
+    socket.bind(&SocketAddr::new(any, port).into())?;
     Ok(socket.into())
 }
 
@@ -875,7 +875,7 @@ impl Browser {
                     .inspect_err(|err| log::info!("dlna: not searching over IPv6: {err}"))
                     .ok();
                 let listen = |any: IpAddr| {
-                    group_listener(any)
+                    group_listener(any, GROUP.port())
                         .inspect_err(|err| {
                             log::warn!(
                                 "dlna: no NOTIFYs to {any}, as SSDP's port can't be had: {err}"

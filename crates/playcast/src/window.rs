@@ -38,7 +38,8 @@ use ui::theme::{
 
 use crate::airplay::{AirPlay, paired_ids};
 use crate::decode::{SoundStream, VideoStream};
-use crate::device::{Device, SignIn};
+use crate::device::{Device, Kind, SignIn};
+use crate::dlna::Dlna;
 use crate::fetch::Fetched;
 use crate::graphs::{self, History, Sample};
 use crate::kept::{self, Folder, Layout, Pane, PlaysIdentity, Settings};
@@ -46,7 +47,7 @@ use crate::loader::Version;
 use crate::loader::{self, Playback};
 use crate::logged::{Line, Logged};
 use crate::plays::Plays;
-use crate::session::{Session, Shared, Shown, Taken};
+use crate::session::{Given, Session, Shared, Shown, Taken};
 use crate::speaker::{self, Speaker};
 use crate::speed::{FASTEST, Late, Network, SLOWEST, Speed, rate};
 use crate::video::Video;
@@ -167,6 +168,7 @@ impl Setup {
 /// The device it is on the network.
 enum Running {
     AirPlay(AirPlay),
+    Dlna(Dlna),
     Plays(Plays),
 }
 
@@ -208,8 +210,9 @@ pub struct PlayCast {
     session: Arc<Shown<Session>>,
     /// The device on the network, or why it isn't.
     device: Result<Running, String>,
-    /// Who it was on AirPlay and as a Plays, while it's the other.
+    /// Who it was on AirPlay, on DLNA and as a Plays, while it's another.
     airplay_identity: Option<airplay::receiver::Identity>,
+    udn: Option<String>,
     plays_identity: Option<PlaysIdentity>,
     /// Why it isn't announced, when it isn't.
     unannounced: Option<String>,
@@ -300,6 +303,7 @@ impl PlayCast {
             history: History::default(),
             device: Err(String::new()),
             airplay_identity: None,
+            udn: None,
             plays_identity: None,
             unannounced: None,
             focus,
@@ -333,6 +337,15 @@ impl PlayCast {
     pub fn airplay(&self) -> Option<&AirPlay> {
         match &self.device {
             Ok(Running::AirPlay(airplay)) => Some(airplay),
+            _ => None,
+        }
+    }
+
+    /// The device on the network, if it's a DLNA renderer.
+    #[cfg(test)]
+    pub fn dlna(&self) -> Option<&Dlna> {
+        match &self.device {
+            Ok(Running::Dlna(dlna)) => Some(dlna),
             _ => None,
         }
     }
@@ -387,10 +400,11 @@ impl PlayCast {
     }
 
     /// Go on the network as the settings say, in place of how it was: who
-    /// it is on AirPlay and as a Plays stays.
+    /// it is on AirPlay, on DLNA and as a Plays stays.
     fn start(&mut self) {
         match std::mem::replace(&mut self.device, Err(String::new())) {
             Ok(Running::AirPlay(airplay)) => self.airplay_identity = Some(airplay.identity()),
+            Ok(Running::Dlna(dlna)) => self.udn = Some(dlna.udn().to_owned()),
             Ok(Running::Plays(plays)) => self.plays_identity = Some(plays.identity()),
             Err(_) => {}
         }
@@ -398,8 +412,8 @@ impl PlayCast {
         let folder = self.setup.folder.clone();
         let session = Arc::clone(&self.session);
         let network = Arc::clone(&self.network);
-        let started = match self.settings.device.airplay() {
-            Some(_) => {
+        let started = match self.settings.device.kind() {
+            Kind::AirPlay(_) => {
                 let identity = self.airplay_identity.take().unwrap_or_else(|| {
                     folder
                         .as_ref()
@@ -417,7 +431,17 @@ impl PlayCast {
                 )
                 .map(Running::AirPlay)
             }
-            None => {
+            Kind::Dlna(_) => {
+                let udn = self
+                    .udn
+                    .take()
+                    .unwrap_or_else(|| folder.as_ref().map_or_else(kept::new_udn, kept::udn));
+                let at = self.setup.at;
+                let clock = Clock::system();
+                Dlna::start(&self.settings, udn, at, session, network, self.rate, clock)
+                    .map(Running::Dlna)
+            }
+            Kind::Plays => {
                 let identity = self.plays_identity.take().unwrap_or_else(|| {
                     folder
                         .as_ref()
@@ -452,6 +476,7 @@ impl PlayCast {
         let name = &self.settings.name;
         let announced = match &mut self.device {
             Ok(Running::AirPlay(airplay)) => airplay.announce(name).map_err(|err| err.to_string()),
+            Ok(Running::Dlna(dlna)) => dlna.announce(name).map_err(|err| err.to_string()),
             Ok(Running::Plays(plays)) => plays.announce(name).map_err(|err| err.to_string()),
             Err(_) => Ok(()),
         };
@@ -552,7 +577,8 @@ impl PlayCast {
         match &self.device {
             Ok(Running::AirPlay(airplay)) => airplay.forget(id),
             Ok(Running::Plays(plays)) => plays.forget(id),
-            Err(_) => {}
+            // None pairs with a DLNA renderer.
+            Ok(Running::Dlna(_)) | Err(_) => {}
         }
         cx.notify();
     }
@@ -649,7 +675,7 @@ impl PlayCast {
     }
 
     /// What it acts as, by what name, and how AirPlay senders sign in: a
-    /// Plays always shows a PIN.
+    /// Plays always shows a PIN, and a DLNA renderer takes anyone.
     fn device_section(&self, cx: &mut Context<Self>) -> FormGroup {
         let group = self
             .group("Device", cx)
@@ -676,7 +702,7 @@ impl PlayCast {
     /// it decodes, the HDR its screen shows, its screen and its sound.
     /// None as any other device.
     fn plays_section(&self, cx: &mut Context<Self>) -> Option<FormGroup> {
-        self.settings.device.airplay().is_none().then_some(())?;
+        (self.settings.device == Device::Plays).then_some(())?;
         let told = &self.settings.plays;
         let codecs = Codec::ALL.into_iter().map(|codec| {
             let on = told.decodes(codec);
@@ -735,6 +761,7 @@ impl PlayCast {
             .child(info(theme, "Device", device));
         let on = match &self.device {
             Ok(Running::AirPlay(airplay)) => Ok((airplay.identity().id, airplay.address().port())),
+            Ok(Running::Dlna(dlna)) => Ok((dlna.udn().to_owned(), dlna.address().port())),
             Ok(Running::Plays(plays)) => Ok((plays.id().to_owned(), plays.port())),
             Err(err) => Err(err.clone()),
         };
@@ -759,8 +786,9 @@ impl PlayCast {
     }
 
     /// The senders paired with it, each by its id, or a Plays by the name
-    /// it said, each with a button to forget it.
-    fn paired_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
+    /// it said, each with a button to forget it. None as a DLNA renderer,
+    /// which none pairs with.
+    fn paired_section(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<FormGroup> {
         let paired: Vec<(String, String)> = match &self.device {
             Ok(Running::AirPlay(airplay)) => paired_ids(&airplay.identity())
                 .into_iter()
@@ -772,18 +800,21 @@ impl PlayCast {
                 .into_iter()
                 .map(|(sender, name)| (sender.id.clone(), name.unwrap_or(sender.id)))
                 .collect(),
+            Ok(Running::Dlna(_)) => return None,
             Err(_) => Vec::new(),
         };
         let group = self.group("Paired senders", cx);
         if paired.is_empty() {
-            return group.child(note(theme, "None"));
+            return Some(group.child(note(theme, "None")));
         }
-        group.children(paired.into_iter().enumerate().map(|(at, (id, shown))| {
-            let forget = Button::new(("forget", at), "Forget")
-                .small()
-                .on_click(cx.listener(move |this, _, _, cx| this.forget(&id, cx)));
-            FormRow::new(shown, forget).small()
-        }))
+        Some(
+            group.children(paired.into_iter().enumerate().map(|(at, (id, shown))| {
+                let forget = Button::new(("forget", at), "Forget")
+                    .small()
+                    .on_click(cx.listener(move |this, _, _, cx| this.forget(&id, cx)));
+                FormRow::new(shown, forget).small()
+            })),
+        )
     }
 
     fn session_section(&self, theme: &Theme, cx: &mut Context<Self>) -> FormGroup {
@@ -828,8 +859,10 @@ impl PlayCast {
             )
         });
         let taken = session.taken.iter().flat_map(Taken::said);
+        let given = session.given.iter().flat_map(Given::said);
         group
             .children(picture)
+            .children(given.map(|(what, said)| info(theme, what, said)))
             .children(taken.map(|(what, said)| info(theme, what, said)))
     }
 
@@ -1589,7 +1622,7 @@ impl Render for PlayCast {
                 .child(self.device_section(cx))
                 .children(self.plays_section(cx))
                 .child(self.identity_section(&theme, cx))
-                .child(self.paired_section(&theme, cx))
+                .children(self.paired_section(&theme, cx))
                 .child(self.network_section(&theme, cx))
         });
         let right = (self.slid(Pane::Right, now) > 0.).then(|| {

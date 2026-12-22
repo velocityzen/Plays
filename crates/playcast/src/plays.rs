@@ -600,7 +600,7 @@ impl Emulated {
             .is_some_and(|playing| playing.connection == number)
         {
             cast.playing = None;
-            self.session.change(stopped);
+            self.session.change(Session::stop);
         }
     }
 
@@ -609,7 +609,7 @@ impl Emulated {
         let mut cast = lock(&self.cast);
         cast.over = true;
         cast.playing = None;
-        self.session.change(stopped);
+        self.session.change(Session::stop);
     }
 }
 
@@ -653,17 +653,6 @@ fn said(session: &Session, now: Instant) -> Status {
         duration: playback.duration,
         speed: 1.0,
     }
-}
-
-/// `session` with nothing playing.
-fn stopped(session: &mut Session) {
-    session.players += 1;
-    session.playback = None;
-    session.screen = None;
-    session.queue.clear();
-    session.rate = 0.0;
-    session.rated = false;
-    session.taken = None;
 }
 
 /// What player `players` shows of what it plays in `owner`'s session,

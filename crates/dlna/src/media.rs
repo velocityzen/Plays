@@ -18,6 +18,8 @@
 use std::fmt;
 use std::time::Instant;
 
+#[cfg(any(test, feature = "receiver"))]
+use crate::xml::Element;
 use crate::xml::escape;
 
 /// One entry of a renderer's protocol info: something it plays.
@@ -272,6 +274,66 @@ impl Media {
     }
 }
 
+/// What the DIDL-Lite given with a URL says of it, as a renderer reads it.
+#[cfg(any(test, feature = "receiver"))]
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Described {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    /// Its cover art's URL.
+    pub cover: Option<String>,
+    /// Its MIME type.
+    pub mime: Option<String>,
+    /// Seconds.
+    pub duration: Option<f64>,
+    /// The URL of its subtitles.
+    pub subtitles: Option<String>,
+}
+
+#[cfg(any(test, feature = "receiver"))]
+impl Described {
+    /// What `didl` says of the first item in it: nothing, if it can't be
+    /// read, as many senders give none.
+    pub fn read(didl: &str) -> Self {
+        let Ok(didl) = Element::parse(didl) else {
+            return Self::default();
+        };
+        let Some(item) = didl.child("item") else {
+            return Self::default();
+        };
+        let said = |name: &str| {
+            let text = item.child_text(name)?;
+            (!text.is_empty()).then(|| text.to_owned())
+        };
+        let mime_of = |res: &Element| {
+            let info = Capability::parse(res.attribute("protocolInfo")?)?;
+            Some(info.mime)
+        };
+        // The media's first, then its subtitles, where they're there.
+        let mut resources = item.children("res");
+        let media = resources.next();
+        let subtitles = resources
+            .find(|res| mime_of(res).is_some_and(|mime| mime.starts_with("text/")))
+            .map(|res| res.text().to_owned());
+        Self {
+            title: said("title"),
+            artist: said("artist"),
+            album: said("album"),
+            album_artist: said("albumArtist"),
+            cover: said("albumArtURI"),
+            mime: media.and_then(mime_of),
+            duration: media
+                .and_then(|res| res.attribute("duration"))
+                .and_then(seconds),
+            subtitles: subtitles
+                .or_else(|| said("CaptionInfoEx"))
+                .or_else(|| said("CaptionInfo")),
+        }
+    }
+}
+
 /// Where a seek to `seconds` goes: Seek's target is in whole seconds, as
 /// many renderers take no more, so that's where it's heard after.
 pub fn sought(seconds: f64) -> f64 {
@@ -329,6 +391,19 @@ impl TransportState {
             "TRANSITIONING" => Self::Transitioning,
             "NO_MEDIA_PRESENT" => Self::NoMedia,
             other => Self::Other(other.to_owned()),
+        }
+    }
+
+    /// As UPnP names it.
+    #[cfg(any(test, feature = "receiver"))]
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Stopped => "STOPPED",
+            Self::Playing => "PLAYING",
+            Self::Paused => "PAUSED_PLAYBACK",
+            Self::Transitioning => "TRANSITIONING",
+            Self::NoMedia => "NO_MEDIA_PRESENT",
+            Self::Other(state) => state,
         }
     }
 }
@@ -406,6 +481,9 @@ pub struct Volume {
     pub muted: bool,
 }
 
+#[cfg(test)]
+#[path = "tests/media_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/media.rs"]
 mod tests;

@@ -12,7 +12,9 @@ workspace = true
 [features]
 # A pretend renderer on this computer, for tests here and in what uses the
 # crate, and sessions and browsers timed by a clock the test steps.
-fake = ["network/testing"]
+fake = ["receiver", "network/testing"]
+# A renderer for senders to play to, as PlayCast's DLNA devices are.
+receiver = []
 
 [dependencies]
 if-addrs = { workspace = true }

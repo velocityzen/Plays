@@ -7,8 +7,8 @@ use peers::{Changes, Codec, Hdr, Paired, Pick, Sender, Subtitles};
 
 use super::*;
 use crate::speaker::RATE;
-use crate::speed::{Set, Speed};
-use crate::testing::{Answer, Scratch, Served};
+use crate::speed::Speed;
+use crate::testing::{Answer, Scratch, Served, loaded, playback, stream};
 
 /// It, open at loopback; what it shows, and what's told as that changes.
 struct Receiving {
@@ -99,34 +99,6 @@ fn ids(identity: &PlaysIdentity) -> Vec<String> {
         .iter()
         .map(|(sender, _)| sender.id.clone())
         .collect()
-}
-
-/// How long each segment of the streams served lasts.
-const SEGMENT: f64 = 2.0;
-
-/// A stream of `segments` segments, served at `video.m3u8`.
-fn stream(segments: usize) -> Served {
-    let served = Served::start();
-    let mut playlist = String::from(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:VOD\n\
-         #EXT-X-MAP:URI=\"init.mp4\"\n",
-    );
-    for at in 0..segments {
-        playlist.push_str(&format!("#EXTINF:{SEGMENT:.3},\n{at}.m4s\n"));
-        served.answer(&format!("{at}.m4s"), Answer::media(1_000));
-    }
-    playlist.push_str("#EXT-X-ENDLIST\n");
-    served.answer("video.m3u8", Answer::playlist(&playlist));
-    served.answer("init.mp4", Answer::media(1_000));
-    served
-}
-
-/// Whether all of what plays is loaded, and it waits for no more.
-fn loaded(session: &Session) -> bool {
-    session
-        .playback
-        .as_ref()
-        .is_some_and(|playback| playback.to_end && !playback.playhead.waiting)
 }
 
 /// Why it refused, of what `asked` gave.
@@ -698,22 +670,6 @@ fn what_it_can_do_changes_though_it_is_not_advertised() {
     receiving.plays.set_capabilities(none.clone()).unwrap();
     let txt = receiving.plays.service("Den").txt;
     assert_eq!(txt, peers::advert(receiving.plays.id(), VERSION, &none));
-}
-
-/// What a test makes a player show: of `duration` seconds, all loaded,
-/// at `position` and `rate` from `now`.
-fn playback(duration: f64, position: f64, rate: f64, now: Instant) -> Playback {
-    let url = Url::parse("http://192.0.2.1/video.m3u8").unwrap();
-    let set = Set {
-        speed: Speed::Unlimited,
-        cut: false,
-    };
-    let start = loader::Start::Seconds(position);
-    let mut playback = Loader::new(Client::default(), url, start, rate, None, set, now).playback();
-    playback.duration = Some(duration);
-    playback.to_end = true;
-    playback.playhead.waiting = false;
-    playback
 }
 
 /// What plays is said as Plays says it: opening till it's shown, at where

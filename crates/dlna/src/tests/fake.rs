@@ -1,4 +1,7 @@
+use std::thread::{self, JoinHandle};
+
 use super::*;
+use crate::soap;
 
 /// Longer than any test runs: an answer is waited for till it comes.
 const LONG: Duration = Duration::from_secs(3600);

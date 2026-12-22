@@ -794,8 +794,7 @@ fn a_tv_that_plays_from_elsewhere_is_heard_playing_only_there() {
     assert!(tv.wait_for(|state| state.received("GetPositionInfo").len() > asked));
     tv.state().plays_after = Some(("Play".into(), 30.0));
     session.play().unwrap();
-    // Slow to say where, once it's said by event that it plays: the event
-    // goes before it takes what's asked next.
+    // Slow to say where, once it's said by event that it plays.
     tv.state().answers_held = true;
     assert!(tv.wait_for(|state| state.answers_waiting == 1));
     let heard = session.status().expect("a status");

@@ -1553,7 +1553,7 @@ fn a_plays_picked_starts_in_place_of_the_airplay_device(cx: &mut TestAppContext)
     assert!(shows(cx, "sign-in"));
     assert!(!shows(cx, "decodes-hevc"), "no Plays group");
     click_on(cx, "device");
-    click_on(cx, "device-4");
+    click_on(cx, "device-6");
     assert_eq!(Settings::read(&scratch.folder()).device, Device::Plays);
     let started = |cx: &mut VisualTestContext| {
         window
@@ -1582,6 +1582,42 @@ fn a_plays_picked_starts_in_place_of_the_airplay_device(cx: &mut TestAppContext)
     };
     assert_eq!(pick(Device::AppleTv4k, cx), (None, Some(on_airplay)));
     assert_eq!(pick(Device::Plays, cx), (Some(as_plays), None));
+}
+
+/// Picked, a DLNA renderer starts in place of the AirPlay device: anyone
+/// casts to it, so no sign-in is offered and none is paired, and it sets
+/// nothing of its own. What it's known by stays, as the TV and as the
+/// set-top box, for when it's that again.
+#[gpui::test]
+fn a_renderer_picked_starts_in_place_of_the_airplay_device(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let cx = &mut VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    let listed = |cx: &mut VisualTestContext, text: &str| painted_text(cx, text);
+    assert!(listed(cx, "Paired senders"));
+    let udn = kept::udn(&scratch.folder());
+    click_on(cx, "device");
+    click_on(cx, "device-4");
+    assert_eq!(Settings::read(&scratch.folder()).device, Device::DlnaTv);
+    let pick = |device, cx: &mut VisualTestContext| {
+        window
+            .update(cx, |view, _, cx| {
+                view.pick_device(device, cx);
+                view.dlna().map(|dlna| dlna.udn().to_owned())
+            })
+            .unwrap()
+    };
+    for device in [Device::DlnaTv, Device::DlnaBox] {
+        assert_eq!(pick(device, cx).as_ref(), Some(&udn), "{device:?}");
+        cx.run_until_parked();
+        draw(cx);
+        assert!(!shows(cx, "sign-in") && !shows(cx, "decodes-hevc"));
+        assert!(!listed(cx, "Paired senders"));
+        assert!(listed(cx, &udn), "its id");
+    }
+    assert_eq!(pick(Device::Plays, cx), None);
+    assert_eq!(pick(Device::DlnaTv, cx), Some(udn));
 }
 
 /// What a Plays says it can do is set in the window: each codec and kind

@@ -1,7 +1,7 @@
 //! What PlayCast keeps between runs, in `playcast` in the user's config
 //! folder: what it acts as, who it is to the senders that paired with it,
 //! on AirPlay and as a Plays, so a restart does not ask them to pair
-//! again, and how its window is laid out.
+//! again, what DLNA senders know it by, and how its window is laid out.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -102,6 +102,7 @@ mod told {
 const SETTINGS: &str = "settings.json";
 const AIRPLAY: &str = "airplay.json";
 const PLAYS: &str = "plays.json";
+const DLNA: &str = "dlna.json";
 const LAYOUT: &str = "layout.json";
 
 impl Settings {
@@ -334,6 +335,46 @@ impl KeptPlays {
             senders,
         })
     }
+}
+
+/// What DLNA senders know it by, its UDN, as kept.
+#[derive(Serialize, Deserialize)]
+struct KeptRenderer {
+    udn: String,
+}
+
+/// A new UDN: `uuid:` and a UUID made at random.
+pub fn new_udn() -> String {
+    // Version 4's, and its variant.
+    let bits = fastrand::u128(..) & !(0xf << 76) & !(0b11 << 62) | 4 << 76 | 0b10 << 62;
+    let hex = format!("{bits:032x}");
+    let groups = [0..8, 8..12, 12..16, 16..20, 20..32].map(|group| &hex[group]);
+    format!("uuid:{}", groups.join("-"))
+}
+
+/// Whether `udn` is one as `new_udn` makes them.
+fn is_udn(udn: &str) -> bool {
+    udn.strip_prefix("uuid:").is_some_and(|uuid| {
+        uuid.len() == 36
+            && uuid.char_indices().all(|(at, char)| match at {
+                8 | 13 | 18 | 23 => char == '-',
+                _ => char.is_ascii_hexdigit(),
+            })
+    })
+}
+
+/// The UDN kept in `folder`; a new one where none is, or it can't be read,
+/// which is kept from then on.
+pub fn udn(folder: &Folder) -> String {
+    let kept = read::<KeptRenderer>(folder, DLNA).map(|kept| kept.udn);
+    if let Some(udn) = kept.filter(|udn| is_udn(udn)) {
+        return udn;
+    }
+    let udn = new_udn();
+    if let Err(err) = write(folder, DLNA, &KeptRenderer { udn: udn.clone() }) {
+        log::warn!("could not keep who PlayCast is on DLNA: {err}");
+    }
+    udn
 }
 
 fn hex(bytes: &[u8]) -> String {

@@ -5168,6 +5168,7 @@ dependencies = [
  "cpal",
  "decoders",
  "dirs 5.0.1",
+ "dlna",
  "env_logger",
  "fastrand 2.5.0",
  "ffmpeg-link",

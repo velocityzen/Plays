@@ -3,7 +3,8 @@ use std::net::TcpStream;
 
 use network::sync::Watched;
 
-use crate::fake::{FakeRenderer, Kind as Renderer, RENDERING_CONTROL};
+use crate::fake::{FakeRenderer, Kind as Renderer};
+use crate::services::Offered;
 use crate::tests::playing;
 
 use super::*;
@@ -110,7 +111,7 @@ fn the_events_listener_stops_without_being_woken() {
     let (inner, mut heard) = unpolled(&fake, &token);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     // An event heard: it's listening.
-    let body = fake.state().last_change(RENDERING_CONTROL);
+    let body = fake.state().last_change(Offered::RenderingControl);
     let mut event = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     write!(
         event,

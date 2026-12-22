@@ -1,10 +1,11 @@
 //! The devices PlayCast acts as, which its device menu lists, and how
 //! senders sign in to them. Each says of itself what the real device
-//! says, so Plays sends it what it sends that device. All but the last
-//! are AirPlay's (`AirPlayDevice`); the last is another Plays, which
-//! senders pair with by a PIN alone.
+//! says, so Plays sends it what it sends that device. The first are
+//! AirPlay's (`AirPlayDevice`), then DLNA's (`DlnaDevice`), which anyone
+//! casts to; the last is another Plays, which senders pair with by a PIN
+//! alone.
 
-use airplay::receiver::{Access, Kind};
+use airplay::receiver::{Access, Kind as Receiving};
 use plist::{Dictionary, Value};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,13 @@ pub enum Device {
     /// its screen, so Plays fills the picture to the screen's shape.
     #[serde(rename = "airplay-tv")]
     AirPlayTv,
+    /// A TV that says which files it plays, and with what in them.
+    #[serde(rename = "dlna-tv")]
+    DlnaTv,
+    /// A set-top box that says it plays anything, as many do that don't, so
+    /// Plays sends it what they all play: H.264 and AAC in MPEG-TS.
+    #[serde(rename = "dlna-box")]
+    DlnaBox,
     /// Another Plays, sent the file or stream as it is.
     #[serde(rename = "plays")]
     Plays,
@@ -40,11 +48,13 @@ impl Device {
     ];
 
     /// Every one, in the menu's order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::AppleTv4k,
         Self::AppleTvHd,
         Self::AppleTv3,
         Self::AirPlayTv,
+        Self::DlnaTv,
+        Self::DlnaBox,
         Self::Plays,
     ];
 
@@ -55,6 +65,8 @@ impl Device {
             Self::AppleTvHd => "Apple TV HD",
             Self::AppleTv3 => "Apple TV 3",
             Self::AirPlayTv => "LG TV, AirPlay 2 built in",
+            Self::DlnaTv => "TV, DLNA",
+            Self::DlnaBox => "Set-top box, DLNA",
             Self::Plays => "Plays",
         }
     }
@@ -66,17 +78,73 @@ impl Device {
             Self::AppleTvHd => "AppleTV5,3",
             Self::AppleTv3 => "AppleTV3,1",
             Self::AirPlayTv => "OLED65C3PUA",
+            Self::DlnaTv => "PlayCast TV",
+            Self::DlnaBox => "PlayCast Box",
             Self::Plays => "_plays._tcp",
         }
     }
 
-    /// The AirPlay device it is; none for a Plays.
+    /// The device it is, by how it's cast to.
+    pub fn kind(self) -> Kind {
+        match self {
+            Self::AppleTv4k | Self::AppleTvHd | Self::AppleTv3 | Self::AirPlayTv => {
+                Kind::AirPlay(AirPlayDevice(self))
+            }
+            Self::DlnaTv => Kind::Dlna(DlnaDevice::Tv),
+            Self::DlnaBox => Kind::Dlna(DlnaDevice::Box),
+            Self::Plays => Kind::Plays,
+        }
+    }
+
+    /// The AirPlay device it is, if it's one.
     pub fn airplay(self) -> Option<AirPlayDevice> {
-        (self != Self::Plays).then_some(AirPlayDevice(self))
+        match self.kind() {
+            Kind::AirPlay(device) => Some(device),
+            Kind::Dlna(_) | Kind::Plays => None,
+        }
     }
 }
 
-/// A device PlayCast acts as over AirPlay: any but a Plays.
+/// A device PlayCast acts as, by how it's cast to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    AirPlay(AirPlayDevice),
+    Dlna(DlnaDevice),
+    Plays,
+}
+
+/// A device PlayCast acts as over DLNA.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DlnaDevice {
+    Tv,
+    Box,
+}
+
+/// What a TV says it plays: MP4 and MPEG-TS, its codecs in the names of
+/// DLNA's profiles, a 4K one's among them; and Matroska, which has none.
+const TV_PLAYS: [&str; 9] = [
+    "http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_HP_HD_AAC",
+    "http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_HP_HD_AC3",
+    "http-get:*:video/mp4:DLNA.ORG_PN=HEVC_MP4_MP_UHD_AAC",
+    "http-get:*:video/mp4:DLNA.ORG_PN=HEVC_MP4_MP_UHD_AC3",
+    "http-get:*:video/mpeg:DLNA.ORG_PN=AVC_TS_HP_HD_AAC",
+    "http-get:*:video/mpeg:DLNA.ORG_PN=AVC_TS_HP_HD_AC3",
+    "http-get:*:video/mpeg:DLNA.ORG_PN=HEVC_TS_MP_UHD_AAC",
+    "http-get:*:video/mpeg:DLNA.ORG_PN=HEVC_TS_MP_UHD_AC3",
+    "http-get:*:video/x-matroska:*",
+];
+
+impl DlnaDevice {
+    /// What it says it plays, as DLNA's protocol info lists it.
+    pub fn plays(self) -> String {
+        match self {
+            Self::Tv => TV_PLAYS.join(","),
+            Self::Box => "http-get:*:*:*".into(),
+        }
+    }
+}
+
+/// A device PlayCast acts as over AirPlay.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AirPlayDevice(Device);
 
@@ -97,15 +165,15 @@ impl AirPlayDevice {
     }
 
     /// The receiver it is, letting senders in by `sign_in`.
-    pub fn receiver(self, sign_in: SignIn) -> Kind {
+    pub fn receiver(self, sign_in: SignIn) -> Receiving {
         let access = match sign_in {
             SignIn::Pin => Access::Pin,
             SignIn::Password => Access::Password,
             SignIn::Open => Access::Open,
         };
         match self.0 {
-            Device::AppleTv3 => Kind::OldTv(access),
-            _ => Kind::Tv(access),
+            Device::AppleTv3 => Receiving::OldTv(access),
+            _ => Receiving::Tv(access),
         }
     }
 

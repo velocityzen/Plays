@@ -8,6 +8,11 @@ SOAP actions on three services: AVTransport, RenderingControl and
 ConnectionManager. The renderer tells the sender what it does with GENA
 events. The `dlna` crate does the protocol.
 
+The `dlna` crate can also be a renderer. PlayCast (`crates/playcast`) uses
+it to act as a TV that lists the files that it plays, or as a set-top box
+that says that it plays anything. You cast to PlayCast while you work on
+Plays. See [CONTRIBUTING.md](../CONTRIBUTING.md#casting-to-playcast).
+
 ## Finding renderers
 
 | Feature          | How                                                                                                                                                     | Plays |

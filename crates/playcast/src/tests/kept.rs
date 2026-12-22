@@ -169,6 +169,49 @@ fn a_broken_plays_identity_gives_a_new_one_kept_in_its_place() {
     assert_eq!(plays_identity(&folder), old, "whole, it's read");
 }
 
+/// What DLNA senders know it by is a UUID made at random, kept and read
+/// back.
+#[test]
+fn a_udn_is_made_once_and_kept() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let first = udn(&folder);
+    assert!(is_udn(&first), "{first}");
+    assert_eq!(udn(&folder), first, "kept");
+    let other = new_udn();
+    assert_ne!(other, first, "each its own");
+    let version: Vec<char> = other.chars().collect();
+    // After `uuid:`: version 4, made at random, of the usual variant.
+    assert_eq!(version[5 + 14], '4', "{other}");
+    assert!("89ab".contains(version[5 + 19]), "{other}");
+}
+
+/// A file that isn't as it's kept, or whose UDN isn't one, gives a new
+/// one, kept in its place.
+#[test]
+fn a_broken_udn_gives_a_new_one_kept_in_its_place() {
+    let scratch = Scratch::new();
+    let folder = scratch.folder();
+    let old = udn(&folder);
+    let bare = old.strip_prefix("uuid:").unwrap();
+    let broken = [
+        "not json".to_owned(),
+        r#"{"udn": 5}"#.to_owned(),
+        r#"{"udn": ""}"#.to_owned(),
+        format!(r#"{{"udn": "{bare}"}}"#),
+        format!(r#"{{"udn": "uuid:{}"}}"#, &bare[1..]),
+        format!(r#"{{"udn": "{old}0"}}"#),
+        format!(r#"{{"udn": "uuid:{}"}}"#, bare.replace('-', "0")),
+        format!(r#"{{"udn": "uuid:{}g"}}"#, &bare[..35]),
+    ];
+    for broken in broken {
+        fs::write(scratch.file(DLNA), &broken).unwrap();
+        let new = udn(&folder);
+        assert!(is_udn(&new) && new != old, "{broken}: {new}");
+        assert_eq!(udn(&folder), new, "kept in place of {broken}");
+    }
+}
+
 #[test]
 fn a_layout_is_kept_and_read_back() {
     let scratch = Scratch::new();

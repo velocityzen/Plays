@@ -275,3 +275,77 @@ fn where_it_is_counts_once_heard_since_it_began_doing_what_it_does() {
     status.heard_at(Some(10.0), then(5));
     assert_eq!(status.position_at, Some(then(4)), "first heard there");
 }
+
+/// What a renderer reads of what a sender says of it: a song with its
+/// cover, and a film with its subtitles, as Samsung TVs are told of them
+/// too.
+#[test]
+fn what_didl_lite_says_is_read() {
+    let song = Media {
+        kind: Kind::Audio,
+        mime: "audio/flac".into(),
+        title: Some("A <Song> & more".into()),
+        artist: Some("Someone".into()),
+        album: Some("Album".into()),
+        album_artist: Some("Many".into()),
+        cover: Some(Picture {
+            url: "http://192.0.2.1/cover.jpg?a=1&b=2".into(),
+            png: false,
+            size: Some((600, 600)),
+        }),
+        subtitles: None,
+        duration: Some(185.25),
+        ..film()
+    };
+    let read = Described::read(&song.didl());
+    let expected = Described {
+        title: song.title.clone(),
+        artist: song.artist.clone(),
+        album: song.album.clone(),
+        album_artist: song.album_artist.clone(),
+        cover: Some("http://192.0.2.1/cover.jpg?a=1&b=2".into()),
+        mime: Some("audio/flac".into()),
+        duration: Some(185.25),
+        subtitles: None,
+    };
+    assert_eq!(read, expected);
+    let subtitles = Subtitles {
+        url: "http://192.0.2.1/film.srt".into(),
+        mime: "text/srt".into(),
+    };
+    let film = Media {
+        subtitles: Some(subtitles.clone()),
+        ..film()
+    };
+    let read = Described::read(&film.didl());
+    assert_eq!(read.subtitles, Some(subtitles.url));
+    assert_eq!(read.mime, Some(film.mime));
+    assert_eq!((read.artist, read.cover), (None, None));
+    // As a sender that knows Samsung's way alone says it.
+    let samsung = "<DIDL-Lite xmlns:sec=\"http://www.sec.co.kr/\"><item><res>http://a/v</res>\
+         <sec:CaptionInfo sec:type=\"srt\">http://a/s.srt</sec:CaptionInfo></item></DIDL-Lite>";
+    let read = Described::read(samsung);
+    assert_eq!(read.subtitles.as_deref(), Some("http://a/s.srt"));
+    assert_eq!((read.title, read.mime, read.duration), (None, None, None));
+    // Another resource that's no text is no subtitles.
+    let picture = "<DIDL-Lite><item><res protocolInfo=\"http-get:*:video/mp4:*\">http://a/v</res>\
+         <res protocolInfo=\"http-get:*:image/jpeg:*\">http://a/i.jpg</res></item></DIDL-Lite>";
+    let read = Described::read(picture);
+    assert_eq!(read.mime.as_deref(), Some("video/mp4"));
+    assert_eq!(read.subtitles, None);
+}
+
+/// With no metadata, or none it can read, it's of nothing known.
+#[test]
+fn metadata_that_says_nothing_is_read_as_nothing() {
+    for nothing in [
+        "",
+        "NOT_IMPLEMENTED",
+        "<DIDL-Lite/>",
+        "<DIDL-Lite><item/></DIDL-Lite>",
+        "<DIDL-Lite><item><title> </title></item></DIDL-Lite>",
+        "<DIDL-Lite><item><title>cut off",
+    ] {
+        assert_eq!(Described::read(nothing), Described::default(), "{nothing}");
+    }
+}

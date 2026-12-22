@@ -83,6 +83,56 @@ impl Fault {
             _ => Self::Other,
         }
     }
+
+    /// Its number from `service`.
+    #[cfg(any(test, feature = "receiver"))]
+    pub(crate) fn code(self, service: &str) -> u16 {
+        match self {
+            Self::InvalidAction => 401,
+            Self::InvalidArgs => 402,
+            Self::ActionFailed | Self::Other => 501,
+            Self::InvalidValue => 601,
+            Self::NotImplemented => 602,
+            Self::TransitionNotAvailable => 701,
+            Self::NoContents => 702,
+            Self::ReadError => 703,
+            Self::FormatNotSupported => 704,
+            Self::TransportLocked => 705,
+            Self::SeekModeNotSupported => 710,
+            Self::IllegalSeekTarget => 711,
+            Self::IllegalMimeType => 714,
+            Self::ContentBusy => 715,
+            Self::ResourceNotFound => 716,
+            Self::PlaySpeedNotSupported => 717,
+            Self::InvalidInstanceId if service.contains(":RenderingControl:") => 702,
+            Self::InvalidInstanceId => 718,
+        }
+    }
+
+    /// What UPnP calls it.
+    #[cfg(any(test, feature = "receiver"))]
+    pub(crate) fn said(self) -> &'static str {
+        match self {
+            Self::InvalidAction => "Invalid Action",
+            Self::InvalidArgs => "Invalid Args",
+            Self::ActionFailed => "Action Failed",
+            Self::InvalidValue => "Argument Value Out of Range",
+            Self::NotImplemented => "Optional Action Not Implemented",
+            Self::TransitionNotAvailable => "Transition not available",
+            Self::NoContents => "No contents",
+            Self::ReadError => "Read error",
+            Self::FormatNotSupported => "Format not supported for playback",
+            Self::TransportLocked => "Transport is locked",
+            Self::SeekModeNotSupported => "Seek mode not supported",
+            Self::IllegalSeekTarget => "Illegal seek target",
+            Self::IllegalMimeType => "Illegal MIME-type",
+            Self::ContentBusy => "Content BUSY",
+            Self::ResourceNotFound => "Resource not found",
+            Self::PlaySpeedNotSupported => "Play speed not supported",
+            Self::InvalidInstanceId => "Invalid InstanceID",
+            Self::Other => "Refused",
+        }
+    }
 }
 
 /// What an action gave back, by name.
@@ -176,8 +226,8 @@ pub fn call(
 }
 
 /// A call as a device takes it.
-#[cfg(any(test, feature = "fake"))]
-pub fn read_call(message: &http::Message) -> Option<crate::fake::Call> {
+#[cfg(any(test, feature = "receiver"))]
+pub fn read_call(message: &http::Message) -> Option<crate::receiver::Call> {
     let header = message.header("SOAPAction")?.trim_matches('"');
     let (kind, action) = header.rsplit_once('#')?;
     let envelope = Element::parse(&message.text()).ok()?;
@@ -190,7 +240,7 @@ pub fn read_call(message: &http::Message) -> Option<crate::fake::Call> {
         .iter()
         .map(|arg| (arg.name.clone(), arg.text.clone()))
         .collect();
-    Some(crate::fake::Call {
+    Some(crate::receiver::Call {
         service: kind.to_owned(),
         action: action.to_owned(),
         args,
@@ -199,7 +249,7 @@ pub fn read_call(message: &http::Message) -> Option<crate::fake::Call> {
 }
 
 /// The answer to `action`, as a device gives it.
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 pub fn answer(kind: &str, action: &str, out: &[(&str, &str)]) -> String {
     envelope(&format!(
         "<u:{action}Response xmlns:u=\"{kind}\">{}</u:{action}Response>",
@@ -208,7 +258,7 @@ pub fn answer(kind: &str, action: &str, out: &[(&str, &str)]) -> String {
 }
 
 /// A refusal, as a device gives it, with HTTP's 500.
-#[cfg(any(test, feature = "fake"))]
+#[cfg(any(test, feature = "receiver"))]
 pub fn fault(code: u16, description: &str) -> String {
     envelope(&format!(
         "<s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring>\

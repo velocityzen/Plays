@@ -279,3 +279,69 @@ fn subtitles_asked_are_said_by_where_they_come_from() {
         "http://192.0.2.1/film.smi, stream 1, class ENCC"
     );
 }
+
+/// What a sender said of what it cast is said with what it's of, and its
+/// volume, muted or not; what it didn't say isn't.
+#[test]
+fn what_a_sender_said_of_the_media_is_said() {
+    let mut given = Given {
+        title: Some("Song".into()),
+        artist: Some("Band".into()),
+        album: Some("Album".into()),
+        cover: Some("http://192.0.2.1/cover.jpg".into()),
+        subtitles: Some("http://192.0.2.1/film.srt".into()),
+        volume: 40,
+        muted: false,
+    };
+    let said = |what: &'static str, said: &str| (what, said.to_owned());
+    assert_eq!(
+        given.said(),
+        [
+            said("Title", "Song"),
+            said("Artist", "Band"),
+            said("Album", "Album"),
+            said("Cover", "http://192.0.2.1/cover.jpg"),
+            said("Subtitles", "http://192.0.2.1/film.srt"),
+            said("Volume", "40%"),
+        ]
+    );
+    given.artist = None;
+    given.album = None;
+    given.cover = None;
+    given.subtitles = None;
+    given.muted = true;
+    let brief = [said("Title", "Song"), said("Volume", "40%, muted")];
+    assert_eq!(given.said(), brief);
+}
+
+/// Stopped, nothing plays, and a player started before is no longer the
+/// last; who's connected stays.
+#[test]
+fn stopped_nothing_plays_and_who_is_connected_stays() {
+    let mut session = Session {
+        connections: 1,
+        sender: Some("192.0.2.2".into()),
+        players: 3,
+        rate: 1.0,
+        rated: true,
+        given: Some(Given {
+            title: None,
+            artist: None,
+            album: None,
+            cover: None,
+            subtitles: None,
+            volume: 40,
+            muted: false,
+        }),
+        ..Session::default()
+    };
+    queue(&mut session, "1", "http://192.0.2.1/film.mp4", 0.0);
+    session.stop();
+    let stopped = Session {
+        connections: 1,
+        sender: Some("192.0.2.2".into()),
+        players: 4,
+        ..Session::default()
+    };
+    assert_eq!(session, stopped);
+}

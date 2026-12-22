@@ -26,25 +26,48 @@ fn what_devices_send_reads_back() {
             kind: MEDIA_RENDERER.into()
         })
     );
-    let search = Message::parse(search(MEDIA_RENDERER, 2, GROUP.into()).as_bytes()).unwrap();
-    assert!(search.searches_for("urn:schemas-upnp-org:device:MediaRenderer:3"));
-    assert!(!search.searches_for("urn:schemas-upnp-org:device:MediaServer:1"));
-    assert!(
-        Message::parse(b"M-SEARCH * HTTP/1.1\r\nST: ssdp:all\r\n\r\n")
-            .unwrap()
-            .searches_for("anything")
+    assert_eq!(
+        Message::parse(search(MEDIA_RENDERER, 2, GROUP.into()).as_bytes()),
+        Some(Message::Search {
+            target: MEDIA_RENDERER.into()
+        })
     );
+}
+
+/// A search is answered with what the renderer is of what's searched for:
+/// itself and each of its services, told apart by their USNs.
+#[test]
+fn a_search_is_answered_with_what_is_searched_for() {
+    let udn = tv().udn;
+    let answered = |target: &str| {
+        let kinds = answering(target, &udn);
+        kinds.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        answered("urn:schemas-upnp-org:device:MediaRenderer:3"),
+        [MEDIA_RENDERER]
+    );
+    assert_eq!(answered(&udn), [udn.as_str()]);
+    assert_eq!(answered("upnp:rootdevice"), ["upnp:rootdevice"]);
+    let transport = "urn:schemas-upnp-org:service:AVTransport:1";
+    assert_eq!(answered(transport), [transport]);
+    assert_eq!(answered("ssdp:all"), kinds(&udn));
+    assert_eq!(kinds(&udn).len(), 6);
+    for other in ["urn:schemas-upnp-org:device:MediaServer:1", "uuid:x", ""] {
+        assert!(answered(other).is_empty(), "{other}");
+    }
+    assert_eq!(usn(&udn, &udn), udn);
+    assert_eq!(usn(&udn, transport), format!("{udn}::{transport}"));
 }
 
 #[test]
 fn a_search_over_ipv6_goes_to_its_group() {
     let search = search(MEDIA_RENDERER, 2, GROUP_V6.into());
     assert!(search.contains("\r\nHOST: [ff02::c]:1900\r\n"), "{search}");
-    assert!(
-        Message::parse(search.as_bytes())
-            .unwrap()
-            .searches_for(MEDIA_RENDERER)
-    );
+    assert!(matches!(
+        Message::parse(search.as_bytes()),
+        Some(Message::Search { target }) if target == MEDIA_RENDERER
+    ));
 }
 
 #[test]

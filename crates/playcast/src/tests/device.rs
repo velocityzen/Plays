@@ -31,10 +31,10 @@ fn each_device_is_the_receiver_it_acts_as() {
     ];
     for (sign_in, access) in access {
         let old = airplay(Device::AppleTv3).receiver(sign_in);
-        assert_eq!(old, Kind::OldTv(access));
+        assert_eq!(old, Receiving::OldTv(access));
         for device in [Device::AppleTv4k, Device::AppleTvHd, Device::AirPlayTv] {
             let receiver = airplay(device).receiver(sign_in);
-            assert_eq!(receiver, Kind::Tv(access), "{device:?}");
+            assert_eq!(receiver, Receiving::Tv(access), "{device:?}");
         }
     }
 }
@@ -53,6 +53,8 @@ fn devices_and_sign_ins_are_kept_by_name() {
             "\"apple-tv-hd\"",
             "\"apple-tv-3\"",
             "\"airplay-tv\"",
+            "\"dlna-tv\"",
+            "\"dlna-box\"",
             "\"plays\""
         ]
     );
@@ -63,13 +65,16 @@ fn devices_and_sign_ins_are_kept_by_name() {
 }
 
 /// Each AirPlay device is one, and says the features it has: an Apple TV
-/// 4K and HD the same, the others their own. A Plays is none.
+/// 4K and HD the same, the others their own. A DLNA renderer and a Plays
+/// are none.
 #[test]
-fn every_device_but_a_plays_is_an_airplay_device() {
+fn an_airplay_device_is_one_and_no_other_is() {
     for device in Device::AIRPLAY {
         assert_eq!(airplay(device).model(), device.model(), "{device:?}");
     }
-    assert_eq!(Device::Plays.airplay(), None);
+    for device in [Device::DlnaTv, Device::DlnaBox, Device::Plays] {
+        assert_eq!(device.airplay(), None, "{device:?}");
+    }
     assert_eq!(
         airplay(Device::AppleTv4k).features(),
         airplay(Device::AppleTvHd).features()
@@ -79,4 +84,34 @@ fn every_device_but_a_plays_is_an_airplay_device() {
             .map(|device| airplay(device).features())
             .into();
     assert_eq!(features.len(), 3, "each its own: {features:?}");
+}
+
+/// A DLNA TV lists the files it plays, MP4, MPEG-TS and Matroska, with
+/// H.264, HEVC, AAC and AC-3 named in them; a set-top box says it plays
+/// anything, and names nothing.
+#[test]
+fn a_renderer_lists_what_it_plays() {
+    let listed = |device: DlnaDevice| dlna::Capability::parse_list(&device.plays());
+    let tv = listed(DlnaDevice::Tv);
+    assert!(tv.iter().all(dlna::Capability::is_http));
+    let kinds: std::collections::BTreeSet<_> = tv.iter().map(|it| it.mime.as_str()).collect();
+    let files = ["video/mp4", "video/mpeg", "video/x-matroska"];
+    assert_eq!(kinds, files.into());
+    for file in &files[..2] {
+        for video in ["AVC", "HEVC"] {
+            for sound in ["AAC", "AC3"] {
+                let named = tv.iter().any(|it| {
+                    let profile = it.profile.as_deref().unwrap_or_default();
+                    it.mime == *file && profile.starts_with(video) && profile.ends_with(sound)
+                });
+                assert!(named, "{file} with {video} and {sound}");
+            }
+        }
+    }
+    let anything = listed(DlnaDevice::Box);
+    assert_eq!(anything.len(), 1);
+    assert_eq!(
+        (anything[0].mime.as_str(), &anything[0].profile),
+        ("*", &None)
+    );
 }

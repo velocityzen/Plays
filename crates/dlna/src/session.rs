@@ -154,7 +154,7 @@ fn callback(listening: SocketAddr, token: &str) -> String {
     format!("http://{listening}/{token}")
 }
 
-fn token() -> String {
+pub(crate) fn token() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)

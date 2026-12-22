@@ -24,10 +24,13 @@ airplay = { path = "../airplay", features = ["receiver"] }
 cpal = "0.18"
 # Video decoded on the GPU where it can, as Plays decodes it.
 decoders = { workspace = true }
+# The DLNA renderer it acts as.
+dlna = { path = "../dlna", features = ["receiver"] }
 # Where it keeps who it is and what it acts as.
 dirs = "5"
 env_logger = "0.11"
-# How late each answer to a sender comes, when it's set to answer late.
+# How late each answer to a sender comes, when it's set to answer late; and
+# what DLNA senders know it by, made once.
 fastrand = "2"
 # What it fetches, demuxed and decoded, with the workspace's FFmpeg.
 ffmpeg-next = { workspace = true }

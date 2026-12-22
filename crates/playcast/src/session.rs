@@ -1,6 +1,7 @@
 //! What senders did, as the window shows it: who connected, the PIN shown
 //! while one pairs, what it was told to play, and what it does with it;
-//! and of a Plays, what else it was asked, which it takes but doesn't do.
+//! and what else it was told, of the media and how to play it, which it
+//! takes but doesn't do.
 //! The receivers' and the player's threads change it, and each change
 //! nudges the window to draw it again.
 
@@ -17,13 +18,15 @@ use crate::screen::Screen;
 /// What senders did.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Session {
-    /// The connections open.
+    /// The connections open; or, on DLNA, which keeps none open, the
+    /// subscriptions to its events.
     pub connections: usize,
     /// The PIN or code it shows, while a sender pairs.
     pub pin: Option<String>,
     /// The name the Plays pairing says it has, while it pairs.
     pub pairing: Option<String>,
-    /// The sender in a session, as it says: its name and id.
+    /// The sender in a session, as it says: its name and id; or its
+    /// address, on DLNA, where it says neither.
     pub sender: Option<String>,
     /// What it was told to play, the first queued playing.
     pub queue: Vec<Item>,
@@ -40,6 +43,48 @@ pub struct Session {
     pub screen: Option<Shared>,
     /// What a Plays asked of how what it cast plays.
     pub taken: Option<Taken>,
+    /// What another sender said of what it cast.
+    pub given: Option<Given>,
+}
+
+/// What a sender said of what it cast, and the volume it set: taken and
+/// shown, though PlayCast plays the sound as the media has it.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Given {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    /// The URLs of its cover and its subtitles.
+    pub cover: Option<String>,
+    pub subtitles: Option<String>,
+    /// 0 to 100.
+    pub volume: u32,
+    pub muted: bool,
+}
+
+impl Given {
+    /// What was said, as the window says it, by what it is.
+    pub fn said(&self) -> Vec<(&'static str, String)> {
+        [
+            ("Title", &self.title),
+            ("Artist", &self.artist),
+            ("Album", &self.album),
+            ("Cover", &self.cover),
+            ("Subtitles", &self.subtitles),
+        ]
+        .into_iter()
+        .filter_map(|(what, said)| Some((what, said.clone()?)))
+        .chain([("Volume", loudness(self.volume, self.muted))])
+        .collect()
+    }
+}
+
+/// A volume of 0 to 100, as it's said.
+fn loudness(volume: u32, muted: bool) -> String {
+    match muted {
+        true => format!("{volume}%, muted"),
+        false => format!("{volume}%"),
+    }
 }
 
 /// What a Plays asked of how what it cast plays: taken and shown, though
@@ -75,15 +120,9 @@ impl Taken {
 
     /// Each, as the window says it, by what it is.
     pub fn said(&self) -> [(&'static str, String); 6] {
-        let volume = format!("{:.0}%", self.volume * 100.0);
+        let volume = (self.volume * 100.0).round() as u32;
         [
-            (
-                "Volume",
-                match self.muted {
-                    true => format!("{volume}, muted"),
-                    false => volume,
-                },
-            ),
+            ("Volume", loudness(volume, self.muted)),
             (
                 "Tracks",
                 format!("video {}, audio {}", picked(self.video), picked(self.audio)),
@@ -225,6 +264,19 @@ impl Session {
     /// What plays: the first queued.
     pub fn playing(&self) -> Option<&Item> {
         self.queue.first()
+    }
+
+    /// Show nothing playing: what a player started before shows isn't
+    /// shown.
+    pub fn stop(&mut self) {
+        self.players += 1;
+        self.playback = None;
+        self.screen = None;
+        self.queue.clear();
+        self.rate = 0.0;
+        self.rated = false;
+        self.taken = None;
+        self.given = None;
     }
 
     /// Take in what a receiver heard.

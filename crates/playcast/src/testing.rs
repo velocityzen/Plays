@@ -1,4 +1,5 @@
-//! What the tests share: a folder of a test's own, and an HTTP server.
+//! What the tests share: a folder of a test's own, an HTTP server and what
+//! it serves, and what a player shows.
 
 use std::collections::HashMap;
 use std::fs;
@@ -8,11 +9,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Instant;
 
 use network::lock;
 use url::Url;
 
+use crate::fetch::Client;
 use crate::kept::Folder;
+use crate::loader::{Loader, Playback, Start};
+use crate::session::Session;
+use crate::speed::{Set, Speed};
 
 /// A folder of a test's own, gone once it's dropped.
 pub struct Scratch(pub PathBuf);
@@ -216,6 +222,50 @@ fn answer(stream: TcpStream, state: &Mutex<Asked>) {
     // One that stops reading, as a fetch of a range does, is let go.
     let _ = writing.write_all(head.as_bytes());
     let _ = writing.write_all(body);
+}
+
+/// How long each segment of the streams served lasts.
+const SEGMENT: f64 = 2.0;
+
+/// A stream of `segments` segments, served at `video.m3u8`.
+pub fn stream(segments: usize) -> Served {
+    let served = Served::start();
+    let mut playlist = String::from(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:VOD\n\
+         #EXT-X-MAP:URI=\"init.mp4\"\n",
+    );
+    for at in 0..segments {
+        playlist.push_str(&format!("#EXTINF:{SEGMENT:.3},\n{at}.m4s\n"));
+        served.answer(&format!("{at}.m4s"), Answer::media(1_000));
+    }
+    playlist.push_str("#EXT-X-ENDLIST\n");
+    served.answer("video.m3u8", Answer::playlist(&playlist));
+    served.answer("init.mp4", Answer::media(1_000));
+    served
+}
+
+/// Whether all of what plays is loaded, and it waits for no more.
+pub fn loaded(session: &Session) -> bool {
+    session
+        .playback
+        .as_ref()
+        .is_some_and(|playback| playback.to_end && !playback.playhead.waiting)
+}
+
+/// What a test makes a player show: of `duration` seconds, all loaded,
+/// at `position` and `rate` from `now`.
+pub fn playback(duration: f64, position: f64, rate: f64, now: Instant) -> Playback {
+    let url = Url::parse("http://192.0.2.1/video.m3u8").unwrap();
+    let set = Set {
+        speed: Speed::Unlimited,
+        cut: false,
+    };
+    let start = Start::Seconds(position);
+    let mut playback = Loader::new(Client::default(), url, start, rate, None, set, now).playback();
+    playback.duration = Some(duration);
+    playback.to_end = true;
+    playback.playhead.waiting = false;
+    playback
 }
 
 /// A file in `ignore/`, other projects' test files, said to be skipped

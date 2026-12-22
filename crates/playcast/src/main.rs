@@ -9,6 +9,7 @@ mod buffer;
 mod decode;
 mod decoder;
 mod device;
+mod dlna;
 mod fetch;
 mod graphs;
 mod kept;
@@ -34,9 +35,12 @@ actions!(playcast, [Quit]);
 /// program run outside an app bundle by its file's name.
 const NAME: &str = "PlayCast";
 
-/// What's logged where `RUST_LOG` doesn't say: PlayCast's, the AirPlay
-/// crate's and the peers crate's info.
-const LOG: &str = concat!(env!("CARGO_CRATE_NAME"), "=info,airplay=info,peers=info");
+/// What's logged where `RUST_LOG` doesn't say: the info of PlayCast, and of
+/// the crates it takes senders with.
+const LOG: &str = concat!(
+    env!("CARGO_CRATE_NAME"),
+    "=info,airplay=info,dlna=info,peers=info"
+);
 
 fn main() {
     let logged = logged::init(LOG);

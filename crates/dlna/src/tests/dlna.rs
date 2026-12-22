@@ -8,10 +8,9 @@ use std::time::{Duration, Instant};
 
 use network::events::{Receiver, wait, wait_for};
 
-use crate::fake::{
-    AV_TRANSPORT, FakeRenderer, Kind as Renderer, RENDERING_CONTROL, SOMETHING_ELSE,
-};
+use crate::fake::{FakeRenderer, Kind as Renderer, SOMETHING_ELSE};
 use crate::http::Url;
+use crate::services::Offered;
 use crate::session::{GONE_AFTER, POLL};
 use crate::xml::Element;
 use crate::*;
@@ -418,13 +417,13 @@ fn an_event_from_elsewhere_is_not_heard() {
         let subscriber = state
             .subscribers
             .iter()
-            .find(|subscriber| subscriber.service == RENDERING_CONTROL)
+            .find(|subscriber| subscriber.service == Offered::RenderingControl.kind())
             .cloned()
             .unwrap();
         state.volume = 90;
-        let loud = state.last_change(RENDERING_CONTROL);
+        let loud = state.last_change(Offered::RenderingControl);
         state.volume = 50;
-        let half = state.last_change(RENDERING_CONTROL);
+        let half = state.last_change(Offered::RenderingControl);
         state.volume = 20;
         (subscriber.callback, subscriber.sid, loud, half)
     };
@@ -598,11 +597,11 @@ fn event_of(fake: &FakeRenderer, transport: &str) -> (String, String, String) {
     let subscriber = state
         .subscribers
         .iter()
-        .find(|subscriber| subscriber.service == AV_TRANSPORT)
+        .find(|subscriber| subscriber.service == Offered::AvTransport.kind())
         .cloned()
         .expect("subscribed to what it does");
     let does = std::mem::replace(&mut state.transport, transport.to_owned());
-    let body = state.last_change(AV_TRANSPORT);
+    let body = state.last_change(Offered::AvTransport);
     state.transport = does;
     (subscriber.callback, subscriber.sid, body)
 }
@@ -893,7 +892,7 @@ fn a_subscription_that_cant_be_renewed_is_made_again() {
     let (_session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
     let first = fake.state().subscribers[0].sid.clone();
     // As when the renderer restarted and forgot it.
-    fake.state().subscribers.clear();
+    fake.forget_subscribers();
     clock.until_waiting(1);
     clock.step(Duration::from_secs(fake.state().subscription) / 2);
     assert!(fake.wait_for(|state| {
