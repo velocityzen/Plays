@@ -514,3 +514,57 @@ fn a_rules_selectors_are_apart_at_its_commas_outside_parentheses_brackets_and_qu
         Some(0xFF_00_00)
     );
 }
+
+#[test]
+fn letters_of_any_length_are_read_in_values_and_drop_only_the_selectors_they_end() {
+    let named = |value: &str| {
+        let sheet = sheet(&format!("::cue {{ font-family: {value} }}"));
+        sheet
+            .fonts
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    // Each long enough for an `!important`, which would start within a
+    // letter.
+    for name in [
+        "游ゴシック",
+        "微软雅黑",
+        "ＭＳ Ｐゴシック",
+        "맑은 고딕",
+        "Géorgie étroite",
+    ] {
+        assert_eq!(named(name), [name]);
+        assert_eq!(named(&format!("{name} !important")), [name]);
+        assert_eq!(named(&format!("{name}!IMPORTANT")), [name]);
+        assert_eq!(named(&format!("'{name}', sans-serif")), [name]);
+    }
+    // A value of letters where a colour is due is none, and what's after
+    // it is read.
+    assert_eq!(
+        color("::cue(c) { color: 赤赤赤赤赤; color: red }"),
+        Some(0xFF_00_00)
+    );
+    // Classes and voices in any script.
+    let red = Some(0xFF_00_00);
+    assert_eq!(
+        styled("::cue(.赤) { color: red }", ("<c.赤>x</c>", None))[0].2,
+        red
+    );
+    assert_eq!(
+        styled(
+            "::cue(v[voice=\"花子\"]) { color: red }",
+            ("<v 花子>x</v>", None)
+        )[0]
+        .2,
+        red
+    );
+    // A letter where a selector goes on as none can: no rule, and the
+    // rules around it apply.
+    for end in ["é", "游", "😀", " é"] {
+        let css =
+            format!("::cue(v[voice=A]{end}) {{ color: red }} ::cue(v) {{ background: blue }}");
+        let run = &styled(&css, ("<v A>x</v>", None))[0];
+        assert_eq!((run.2, run.3), (None, Some(0x00_00_FF_FF)), "{end}");
+    }
+}

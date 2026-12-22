@@ -31,6 +31,7 @@
 ## 🐛 Fixes
 
 - Some HLS streams, such as those from the servers of YouTube, no longer buffer without end
+- Films with WebVTT subtitles that name a font in Japanese, Chinese or another script now open
 - Sound no longer stops after less than a second while the seek bar moves on, as the next track did with gapless playback on
 - A sound file with a big cover no longer starts with a gap
 - A file on a slow disk shows "Buffering…" and waits for its sound, and the seek bar waits with it

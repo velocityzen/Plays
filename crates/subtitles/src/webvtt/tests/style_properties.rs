@@ -1,5 +1,5 @@
-use hegel::TestCase;
 use hegel::generators as gs;
+use hegel::{Generator, TestCase};
 
 use super::*;
 use crate::webvtt::parse;
@@ -104,6 +104,72 @@ fn any_sheet_styles_any_cue_its_text_well_formed(tc: TestCase) {
     if let Some(text) = parse(&payload, &sheet, Some("1")) {
         crate::cue::properties::assert_well_formed(&text);
     }
+}
+
+/// Up to eight pieces of CSS, the marks it's read by and letters of one to
+/// four bytes, in any order.
+#[hegel::composite]
+fn pieces(tc: &TestCase, marks: &'static [&'static str]) -> String {
+    let piece = hegel::one_of!(
+        gs::sampled_from(marks.to_vec()).map(str::to_owned),
+        gs::sampled_from(vec!["a", "é", "游", "ゴシック", "😀", " "]).map(str::to_owned),
+        gs::text().max_size(4),
+    );
+    tc.draw(gs::vecs(piece).max_size(8)).concat()
+}
+
+/// Rules whose selectors and declarations are of any letters among the
+/// marks they're read by: each is read or dropped, never more than that.
+#[hegel::test]
+fn a_rule_of_any_letters_is_read_or_dropped(tc: TestCase) {
+    let origin = tc.draw(pieces(&[
+        "*", "|", ".", "#", "[", "]", ":not(", ")", ",", "\\", "'",
+    ]));
+    let target = tc.draw(pieces(&[
+        "v",
+        "c",
+        "*",
+        ".",
+        "#",
+        "[voice]",
+        "[lang='游']",
+        "[voice=",
+        "]",
+        ":past",
+        ")",
+        ",",
+        "\\",
+        "\"",
+    ]));
+    let name = tc.draw(gs::sampled_from(vec![
+        "color",
+        "background",
+        "background-color",
+        "font-size",
+        "font-family",
+        "font-weight",
+        "font-style",
+        "text-decoration",
+    ]));
+    let value = tc.draw(pieces(&[
+        "!important",
+        "!",
+        "important",
+        "#",
+        "rgb(",
+        ")",
+        "%",
+        "em",
+        "gray",
+        "'",
+        "\"",
+        ",",
+        ";",
+    ]));
+    let css = format!("{origin}::cue({target}) {{ {name}: {value} }}");
+    let sheet = Sheet::parse(&css);
+    let text = parse("<v.a 游>x</v>y", &sheet, Some("1")).expect("text");
+    crate::cue::properties::assert_well_formed(&text);
 }
 
 #[hegel::test]

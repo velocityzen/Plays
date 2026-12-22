@@ -159,7 +159,7 @@ impl Target {
         };
         let (mut id, mut classes, mut attributes) = (None, Vec::new(), Vec::new());
         while let Some(kind) = rest.chars().next() {
-            rest = &rest[1..];
+            rest = &rest[kind.len_utf8()..];
             match kind {
                 '.' | '#' => {
                     let (name, after) = ident(rest)?;
@@ -496,8 +496,9 @@ impl Declared {
             let value = value
                 .len()
                 .checked_sub("!important".len())
-                .filter(|&at| value[at..].eq_ignore_ascii_case("!important"))
-                .map_or(value, |at| value[..at].trim_end());
+                .and_then(|at| value.split_at_checked(at))
+                .filter(|(_, end)| end.eq_ignore_ascii_case("!important"))
+                .map_or(value, |(value, _)| value.trim_end());
             match name.trim().to_ascii_lowercase().as_str() {
                 "color" => {
                     if let Some((rgb, _)) = color(value) {

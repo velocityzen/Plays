@@ -502,6 +502,27 @@ fn subtitles_ffmpeg_demuxes_but_cant_decode_are_tracks_the_crate_reads() {
 }
 
 #[test]
+fn a_webvtt_tracks_style_may_name_a_font_in_any_script() {
+    let folder = crate::testing::test_folder("scripts");
+    fs::create_dir_all(&folder).unwrap();
+    let header = "WEBVTT\n\nSTYLE\n::cue { font-family: 游ゴシック }\n";
+    let mkv = folder.join("webvtt.mkv");
+    fs::write(&mkv, webvtt_mkv(header, &[(500, 500, "Hi", None)])).unwrap();
+    let probe = crate::probe::Probe::of(&crate::Source::File(mkv.clone()));
+    assert!(probe.is_ok(), "{:?}", probe.err());
+    let cues = cues_in(&mkv, 0, &Video::default());
+    let texts = cues
+        .iter()
+        .flat_map(|cue| &cue.content)
+        .flat_map(|content| &content.texts);
+    let fonts: Vec<&str> = texts
+        .flat_map(|text| text.fonts.iter())
+        .map(|font| &**font)
+        .collect();
+    assert_eq!(fonts, ["游ゴシック"]);
+}
+
+#[test]
 fn files_of_each_format_ffmpeg_reads_beside_the_video_play() {
     let hello = "Hello there";
     let files = [
