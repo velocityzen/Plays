@@ -61,34 +61,43 @@ fn srt() -> SubtitleSource {
 }
 
 /// Whether `cast` is served at `at`: not where nothing listens, nor
-/// where another server does, as another test's may.
+/// where another server does, as another test's may. That has nothing at
+/// the cast's address, or answers whatever it's asked, at an address
+/// nothing's at too.
 fn serves_at(at: SocketAddr, cast: &Cast) -> bool {
-    let Ok(mut open) = TcpStream::connect(at) else {
-        return false;
+    let has = |path: &str| {
+        let Ok(mut open) = TcpStream::connect(at) else {
+            return false;
+        };
+        write!(open, "HEAD {path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+        let mut status = [0; 12];
+        open.read_exact(&mut status).is_ok() && status == *b"HTTP/1.1 200"
     };
     let url = cast.url();
     let path = url.split_once("://").unwrap().1;
-    let path = &path[path.find('/').unwrap()..];
-    write!(open, "HEAD {path} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
-    let mut status = [0; 12];
-    open.read_exact(&mut status).is_ok() && status == *b"HTTP/1.1 200"
+    has(&path[path.find('/').unwrap()..]) && !has("/no-cast/media")
 }
 
-/// Another server listening at `at`, if it's free, with nothing for
-/// what it's asked: another test's has another cast.
-fn another_at(at: SocketAddr) {
-    if let Ok(other) = TcpListener::bind(at) {
-        thread::spawn(move || {
-            let (mut open, _) = other.accept()?;
-            let mut asked = Vec::new();
-            while !asked.ends_with(b"\r\n\r\n") {
-                let mut byte = [0];
-                open.read_exact(&mut byte)?;
-                asked.push(byte[0]);
-            }
-            open.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
-        });
-    }
+/// Another server listening at `at`, if it's free, answering all it's
+/// asked with `status`: where it listens.
+fn another_at(at: SocketAddr, status: &'static str) -> Option<SocketAddr> {
+    let other = TcpListener::bind(at).ok()?;
+    let at = other.local_addr().unwrap();
+    thread::spawn(move || {
+        for open in other.incoming() {
+            let answered = open.and_then(|mut open| {
+                let mut asked = Vec::new();
+                while !asked.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    open.read_exact(&mut byte)?;
+                    asked.push(byte[0]);
+                }
+                write!(open, "HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n")
+            });
+            answered.ok();
+        }
+    });
+    Some(at)
 }
 
 /// A connection to `port` at `at` that asked for what's at `url`, kept
@@ -344,6 +353,22 @@ fn a_device_no_longer_cast_to_is_let_go_of() {
     server.remove(&other);
 }
 
+/// Where another server listens, a cast isn't served, whether that has
+/// nothing at the cast's address or answers whatever it's asked.
+#[test]
+fn another_server_is_not_the_one_a_cast_is_served_by() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let [at] = server.listening()[..] else {
+        panic!("{:?}", server.listening());
+    };
+    assert!(serves_at(at, &cast));
+    for status in ["404 Not Found", "200 OK"] {
+        let another = another_at(local(0), status).unwrap();
+        assert!(!serves_at(another, &cast), "{status}");
+    }
+}
+
 /// Cast to devices reaching this computer at two addresses, the server
 /// listens at each, on a port of its own, and nowhere else: not at the
 /// other's port, nor at every address. Where none is cast to anymore,
@@ -382,7 +407,7 @@ fn listens_where_each_device_reaches_it_alone() {
     if at_ipv4.port() != at_ipv6.port() {
         for (at, cast) in elsewhere {
             assert!(!serves_at(at, cast), "{at}");
-            another_at(at);
+            another_at(at, "404 Not Found");
             assert!(!serves_at(at, cast), "{at}, another server there");
         }
     }
