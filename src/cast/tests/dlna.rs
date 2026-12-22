@@ -1040,9 +1040,12 @@ fn given_next(renderer: &FakeRenderer) -> Vec<String> {
         .collect()
 }
 
-/// The status once it plays.
+/// The status once it plays and was heard where: till then, that it plays is
+/// only what an event said, and it may be said to get going yet.
 fn playing(session: &mut dyn Session) -> Status {
-    status_until(session, |status| status.state == State::Playing)
+    status_until(session, |status| {
+        status.state == State::Playing && status.at.is_some()
+    })
 }
 
 /// What `session` says once it heard that the TV went on to what's next,
@@ -1109,6 +1112,9 @@ fn a_tv_given_the_media_again_is_given_whats_next_again() {
     session.set_next(Some(&after())).unwrap();
     playing(&mut *session);
     session.load(&clip(0.0, true)).unwrap();
+    // Its events are taken in one at a time: once that of its volume is, so
+    // are those of what it did till now, as it was given it again.
+    tv.turn_volume(30);
     playing(&mut *session);
     assert_eq!(given_next(&tv), [after().url, after().url]);
     tv.go_on();

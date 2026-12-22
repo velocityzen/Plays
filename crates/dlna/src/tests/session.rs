@@ -96,13 +96,16 @@ fn an_answer_an_event_came_before_is_asked_again_at_once() {
     *lock(&inner.polling) = Some(polling);
     let told = inner.state().told;
     assert!(!inner.doubts(&TransportState::Stopped));
-    assert_eq!(inner.answered(TransportState::Playing, None, told), None);
-    assert!(inner.state().doubted.is_some());
+    let mut state = inner.state();
+    assert!(!inner.answered(&mut state, &TransportState::Playing, None, told));
+    assert!(state.doubted.is_some());
+    assert!(state.asked, "an event till then may be from before");
     assert_eq!(wake.try_recv(), Ok(()));
 }
 
 /// Nor where it was told to pause since, and took that: the answer is from
-/// before it did, or may be.
+/// before it did, or may be. It's asked again on the next poll, and not at
+/// once, as it may be yet to pause.
 #[test]
 fn an_answer_from_before_it_was_told_to_pause_is_not_taken() {
     let fake = FakeRenderer::start(Renderer::Tv);
@@ -114,10 +117,99 @@ fn an_answer_from_before_it_was_told_to_pause_is_not_taken() {
     });
     let told = inner.state().told;
     inner.took(TransportState::Paused, |_| true);
-    assert_eq!(inner.answered(TransportState::Playing, None, told), None);
+    let mut state = inner.state();
+    assert!(!inner.answered(&mut state, &TransportState::Playing, None, told));
+    assert_eq!(state.status.state, TransportState::Paused);
+    assert!(state.doubted.is_some(), "asked again");
+    assert!(wake.try_recv().is_err(), "on the next poll");
+}
+
+/// A session with a renderer that does `before`, polled: once that has
+/// answered what it does, `meanwhile` happens, and only then does it answer
+/// where it is, 7 seconds in.
+fn polled_as(
+    before: &str,
+    meanwhile: impl FnOnce(&Inner),
+) -> (FakeRenderer, Arc<Inner>, clock::Receiver<()>) {
+    let fake = FakeRenderer::start(Renderer::Speaker);
+    let (inner, _events) = unpolled(&fake, &token());
+    let (polling, wake) = clock::channel(&Clock::system());
+    *lock(&inner.polling) = Some(polling);
+    {
+        let mut state = fake.state();
+        state.transport = before.into();
+        state.position = 7.0;
+        state.held_from = Some("GetPositionInfo".into());
+    }
+    inner.update(|status| {
+        status.doing(TransportState::parse(before), inner.now());
+    });
+    std::thread::scope(|scope| {
+        let polling = scope.spawn(|| inner.poll(1));
+        assert!(fake.wait_for(|state| state.answers_waiting == 1));
+        assert_eq!(fake.state().received("GetTransportInfo").len(), 1);
+        meanwhile(&inner);
+        fake.state().answers_held = false;
+        assert_eq!(polling.join().unwrap().unwrap(), None);
+    });
+    assert_eq!(inner.state().status.position, Some(7.0), "heard still");
+    (fake, inner, wake)
+}
+
+/// Told to pause or to play on, which it takes as it's asked where it is,
+/// it does that: what it answered just before is from before. It's asked on
+/// the next poll whether it does.
+#[test]
+fn what_it_takes_as_its_asked_where_it_is_stays() {
+    for (before, told, then) in [
+        ("PLAYING", TransportState::Paused, "PAUSED_PLAYBACK"),
+        ("PAUSED_PLAYBACK", TransportState::Transitioning, "PLAYING"),
+        // It takes that it's to pause, and plays on.
+        ("PLAYING", TransportState::Paused, "PLAYING"),
+    ] {
+        let (fake, inner, wake) = polled_as(before, |inner| inner.took(told.clone(), |_| true));
+        assert_eq!(inner.state().status.state, told, "{before}");
+        assert!(wake.try_recv().is_err(), "it may be yet to do it");
+        fake.state().transport = then.into();
+        assert_eq!(inner.poll(1).unwrap(), None);
+        let does = inner.state().status.state.clone();
+        assert_eq!(does, TransportState::parse(then), "{before}");
+    }
+}
+
+/// An event that comes as it's asked where it is stays too, as the end of
+/// what it played: it's asked again at once, as that may be from before.
+#[test]
+fn an_event_that_comes_as_its_asked_where_it_is_stays() {
+    let stopped = Element::parse(
+        "<Event><InstanceID val=\"0\"><TransportState val=\"STOPPED\"/></InstanceID></Event>",
+    )
+    .unwrap();
+    for (then, does) in [
+        ("STOPPED", TransportState::Stopped),
+        ("PLAYING", TransportState::Playing),
+    ] {
+        let (fake, inner, wake) = polled_as("PLAYING", |inner| {
+            inner.changed(Evented::AvTransport, &stopped);
+        });
+        assert_eq!(inner.state().status.state, TransportState::Stopped);
+        assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
+        fake.state().transport = then.into();
+        assert_eq!(inner.poll(1).unwrap(), None);
+        assert_eq!(inner.state().status.state, does);
+    }
+}
+
+/// What it answers is what it does, where nothing else was heard as it was
+/// asked.
+#[test]
+fn what_it_answers_is_taken_where_nothing_came_meanwhile() {
+    let (fake, inner, wake) = polled_as("PLAYING", |_| {});
+    fake.state().transport = "PAUSED_PLAYBACK".into();
+    assert_eq!(inner.poll(1).unwrap(), None);
     assert_eq!(inner.state().status.state, TransportState::Paused);
-    assert!(inner.state().doubted.is_some(), "asked again");
-    assert_eq!(wake.try_recv(), Ok(()), "at once");
+    assert!(inner.state().doubted.is_none(), "nothing to ask about");
+    assert!(wake.try_recv().is_err());
 }
 
 /// What it was heard doing stays, and isn't doubted, where what it was told

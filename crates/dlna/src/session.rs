@@ -393,8 +393,9 @@ impl Inner {
 
     /// Ask what it's doing when that doesn't come as events, then where it
     /// is: one that starts playing somewhere between the two isn't said to
-    /// play where it was before. Where it is, asked before it was sent
-    /// somewhere or while it was, may be where it was.
+    /// play where it was before. What it does, heard otherwise till both
+    /// are answered, may be newer than the answer. Where it is, asked
+    /// before it was sent somewhere or while it was, may be where it was.
     fn poll(&self, polls: u32) -> Result<Option<Ended>> {
         let mark = self.mark();
         let often = self.poll_every.load(Ordering::Relaxed) < POLL.as_millis() as u64;
@@ -402,13 +403,13 @@ impl Inner {
             let mut state = self.state();
             (state.doubted.take(), state.told)
         };
-        let state = if doubted.is_none()
+        let answer = if doubted.is_none()
             && (self.evented(Evented::AvTransport) || (often && !polls.is_multiple_of(STATE_EVERY)))
         {
             None
         } else {
             match self.transport_state(POLL_ANSWER) {
-                Ok(state) => self.answered(state, doubted.as_ref(), told),
+                Ok(answer) => Some((answer, self.now())),
                 Err(err) => {
                     // Still to be asked about.
                     let mut state = self.state();
@@ -430,9 +431,12 @@ impl Inner {
             return Ok(Some(Ended::Replaced));
         }
         let playing = (position.track_uri.as_deref()).and_then(|uri| self.ours(uri));
-        self.update(|status| {
-            if let Some((state, at)) = state {
-                status.doing(state, at);
+        let mut state = self.state();
+        let answer =
+            answer.filter(|(answer, _)| self.answered(&mut state, answer, doubted.as_ref(), told));
+        self.update_in(&mut state, |status| {
+            if let Some((answer, at)) = answer {
+                status.doing(answer, at);
             }
             // An event said meanwhile that it went on: the answer may be of
             // what it played before.
@@ -449,6 +453,7 @@ impl Inner {
                 status.duration = position.duration;
             }
         });
+        drop(state);
         if polls.is_multiple_of(VOLUME_EVERY)
             && self.device.rendering_control.is_some()
             && !self.evented(Evented::RenderingControl)
@@ -461,30 +466,30 @@ impl Inner {
         Ok(None)
     }
 
-    /// What it does and when that was heard, by its `answer`: asked
-    /// as `told` events had come, for what one said, `doubted`, if one was.
-    /// `None` where another came since, which may be newer than the answer:
-    /// it's asked again.
+    /// Whether its `answer` is taken for what it does: asked as that was
+    /// heard otherwise `told` times, for what an event said, `doubted`, if
+    /// one was. Not where it was heard since, which may be newer than the
+    /// answer: it's asked again, at once unless that's to be on the next
+    /// poll already, as where it took what it was told since, which it may
+    /// be yet to do.
     fn answered(
         &self,
-        answer: TransportState,
+        state: &mut State,
+        answer: &TransportState,
         doubted: Option<&TransportState>,
         told: u64,
-    ) -> Option<(TransportState, Instant)> {
-        {
-            let mut state = self.state();
-            if state.told == told {
-                // As the event said: its events have caught up.
-                state.asked = doubted != Some(&answer);
-                return Some((answer, self.now()));
-            }
-            state.asked = true;
-            if state.doubted.is_none() {
-                state.doubted = Some(state.status.state.clone());
-            }
+    ) -> bool {
+        if state.told == told {
+            // As the event said: its events have caught up.
+            state.asked = doubted != Some(answer);
+            return true;
         }
-        self.wake();
-        None
+        state.asked = true;
+        if state.doubted.is_none() {
+            state.doubted = Some(state.status.state.clone());
+            self.wake();
+        }
+        false
     }
 
     /// An event said it's doing `event`: whether that's to be asked about,
