@@ -47,6 +47,8 @@ const SUBSCRIBED: Duration = Duration::from_secs(300);
 /// How long a subscription is taken to last, whatever the renderer says.
 const SHORTEST_SUBSCRIPTION: Duration = Duration::from_secs(30);
 const LONGEST_SUBSCRIPTION: Duration = Duration::from_secs(3600);
+/// How late an event that it plays may come, once it was told to.
+const EVENT_WITHIN: Duration = Duration::from_secs(10);
 /// How long an event or an unsubscribing has.
 const BRIEF: Duration = Duration::from_secs(2);
 /// How often the events listener looks for one, on the system's clock: a
@@ -115,6 +117,13 @@ struct State {
     /// told, and no event has said the same since: those that come may be
     /// from before.
     asked: bool,
+    /// When it was last told to play, and whether an event of that is yet
+    /// to come.
+    told_to_play: Option<Instant>,
+    play_due: bool,
+    /// How many events that it plays are yet to come of what it was told
+    /// before that.
+    plays_before: u32,
     /// What an event said it does, that isn't what it said when asked;
     /// it's asked again on the next poll.
     doubted: Option<TransportState>,
@@ -129,6 +138,27 @@ struct State {
     heard: Vec<Evented>,
     /// Why it ended, once it has.
     ended: Option<Ended>,
+}
+
+impl State {
+    /// It's given something, or told to pause or to play, `now`: an event
+    /// that it plays, where one is yet to come, is from before.
+    fn tells(&mut self, now: Instant) {
+        self.plays_before += u32::from(std::mem::take(&mut self.play_due));
+        // Some never come, as where it was given something else before it
+        // got to play.
+        let late = |told| now.duration_since(told) >= EVENT_WITHIN;
+        if self.told_to_play.is_none_or(late) {
+            self.plays_before = 0;
+        }
+    }
+
+    /// It's told to play, `now`.
+    fn tells_to_play(&mut self, now: Instant) {
+        self.tells(now);
+        self.told_to_play = Some(now);
+        self.play_due = true;
+    }
 }
 
 struct Inner {
@@ -295,11 +325,32 @@ impl Inner {
         if !changes(&state.status.state) {
             return;
         }
+        self.does_since(&mut state, now);
+    }
+
+    /// It took something to play, given something before: what it was heard
+    /// doing was with that. If it played, it's to get going again, till
+    /// it's heard what it does.
+    fn given_again(&self) {
+        let mut state = self.state();
+        state.tells(self.now());
+        let now = match state.status.state.clone() {
+            TransportState::Playing => TransportState::Transitioning,
+            does => does,
+        };
+        self.does_since(&mut state, now);
+    }
+
+    /// It does `now`, in its `state`, since it took what it was told: an
+    /// answer on its way is from before, and it's asked on the next poll. It
+    /// has something to play, so it can't answer that it hasn't: whatever it
+    /// answers, no event has said that yet.
+    fn does_since(&self, state: &mut State, now: TransportState) {
         state.told += 1;
         state.asked = true;
-        state.doubted = Some(state.status.state.clone());
+        state.doubted = Some(TransportState::NoMedia);
         let at = self.now();
-        self.update_in(&mut state, |status| {
+        self.update_in(state, |status| {
             status.doing(now, at);
         });
     }
@@ -493,11 +544,21 @@ impl Inner {
     }
 
     /// An event said it's doing `event`: whether that's to be asked about,
-    /// as it said something else when asked, which may be newer.
+    /// as it said something else when asked, which may be newer. Once it was
+    /// given something again, that it stopped or plays always is, as it does
+    /// both each time and may say so late. But that it plays what it was
+    /// told to last is news, though that may be over once it's asked.
     fn doubts(&self, event: &TransportState) -> bool {
         let mut state = self.state();
         state.told += 1;
-        let doubted = state.asked && *event != state.status.state;
+        let plays = *event == TransportState::Playing;
+        let as_told = plays && state.plays_before == 0 && std::mem::take(&mut state.play_due);
+        if plays && !as_told {
+            state.plays_before = state.plays_before.saturating_sub(1);
+        }
+        let again = state.loaded.len() > 1
+            && (plays || matches!(event, TransportState::Stopped | TransportState::NoMedia));
+        let doubted = *event != state.status.state && !as_told && (state.asked || again);
         if doubted {
             state.doubted = Some(event.clone());
         } else {
@@ -920,8 +981,17 @@ impl Session {
 
     /// Give it `media` to play, as play then plays.
     pub fn load(&self, media: &Media) -> Result<()> {
-        self.inner.state().loaded.push(media.url.trim().to_owned());
-        self.inner.send(|| self.set_uri(media))
+        let again = {
+            let mut state = self.inner.state();
+            let again = !state.loaded.is_empty();
+            state.loaded.push(media.url.trim().to_owned());
+            again
+        };
+        self.inner.send(|| self.set_uri(media))?;
+        if again {
+            self.inner.given_again();
+        }
+        Ok(())
     }
 
     fn set_uri(&self, media: &Media) -> Result<()> {
@@ -963,6 +1033,8 @@ impl Session {
 
     /// Play it: paused before, it gets going till it's heard to play.
     pub fn play(&self) -> Result<()> {
+        // Before it's told, as its event may come before its answer.
+        self.inner.state().tells_to_play(self.inner.now());
         self.inner.transport("Play", &[("Speed", "1")])?;
         self.inner.took(TransportState::Transitioning, |was| {
             *was == TransportState::Paused
@@ -974,6 +1046,7 @@ impl Session {
     /// to be heard that it played.
     pub fn pause(&self) -> Result<()> {
         self.inner.transport("Pause", &[])?;
+        self.inner.state().tells(self.inner.now());
         self.inner
             .took(TransportState::Paused, |was| *was != TransportState::Paused);
         Ok(())

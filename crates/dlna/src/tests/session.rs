@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::io::Write;
 use std::net::TcpStream;
 
@@ -55,9 +56,14 @@ fn tokens_differ() {
 /// A session with `fake`, its events to come under `token`, that nothing
 /// listens to nor polls.
 fn unpolled(fake: &FakeRenderer, token: &str) -> (Arc<Inner>, Receiver<Event>) {
+    unpolled_of(fake.device(), token)
+}
+
+/// As `unpolled`, with the renderer that `device` is.
+fn unpolled_of(device: Device, token: &str) -> (Arc<Inner>, Receiver<Event>) {
     let (events, heard) = network::events::events();
     let inner = Inner {
-        device: fake.device(),
+        device,
         state: Mutex::default(),
         events,
         callback: format!("http://127.0.0.1:1/{token}"),
@@ -197,6 +203,250 @@ fn an_event_that_comes_as_its_asked_where_it_is_stays() {
         fake.state().transport = then.into();
         assert_eq!(inner.poll(1).unwrap(), None);
         assert_eq!(inner.state().status.state, does);
+    }
+}
+
+/// Given something again as it's asked where it is, what it answered just
+/// before is of what it had till then: it's asked on the next poll. That it
+/// says the same then as before says nothing of its events.
+#[test]
+fn what_it_did_before_it_was_given_something_again_is_not_taken() {
+    for (before, meanwhile) in [
+        ("PLAYING", TransportState::Transitioning),
+        ("TRANSITIONING", TransportState::Transitioning),
+        ("STOPPED", TransportState::Stopped),
+    ] {
+        let (fake, inner, wake) = polled_as(before, Inner::given_again);
+        assert_eq!(inner.state().status.state, meanwhile, "{before}");
+        assert!(wake.try_recv().is_err(), "on the next poll");
+        for then in [before, "PLAYING"] {
+            fake.state().transport = then.into();
+            inner.given_again();
+            assert_eq!(inner.poll(1).unwrap(), None);
+            let does = inner.state().status.state.clone();
+            assert_eq!(does, TransportState::parse(then), "{before}");
+            assert!(inner.state().asked, "its events may be from before");
+        }
+    }
+}
+
+/// An event that it plays is waited for only so long: one that never got to
+/// play isn't taken to have one yet to come.
+#[test]
+fn that_it_plays_is_yet_to_be_said_only_so_long() {
+    let told = Instant::now();
+    let mut state = State::default();
+    state.tells_to_play(told);
+    state.tells(told + EVENT_WITHIN - Duration::from_millis(1));
+    assert_eq!((state.plays_before, state.play_due), (1, false));
+    state.tells(told + EVENT_WITHIN);
+    assert_eq!((state.plays_before, state.play_due), (0, false));
+}
+
+/// What a TV is told, does by itself, and says of that.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Step {
+    Load,
+    Play,
+    Pause,
+    /// It's paused from its remote.
+    PauseThere,
+    /// A slow one gets to play.
+    Start,
+    /// It plays to the end.
+    Finish,
+    /// The first event that's yet to come does.
+    Say,
+    /// It's asked what it does.
+    Ask,
+}
+
+/// A session with a TV that does as its steps say, and what's heard of it.
+struct Steps {
+    inner: Arc<Inner>,
+    events: Receiver<Event>,
+    does: TransportState,
+    /// What its events yet to come say it does.
+    to_say: VecDeque<TransportState>,
+    /// Slow, it was told to play, and is yet to.
+    starting: bool,
+    /// It was given something else before it got to play, so it's never
+    /// said to.
+    skipped: bool,
+    /// What it was given last is over.
+    over: bool,
+    told_to_play: bool,
+    /// It was heard to play what it was given last, and to stop then.
+    played: bool,
+    ended: bool,
+}
+
+impl Steps {
+    fn does(&mut self, now: TransportState) {
+        if self.does != now {
+            self.does = now.clone();
+            self.to_say.push_back(now);
+        }
+    }
+
+    fn heard(&mut self) {
+        while let Ok(event) = self.events.try_recv() {
+            let Event::Status(status) = event else {
+                continue;
+            };
+            match status.state {
+                TransportState::Playing => (self.played, self.ended) = (true, false),
+                TransportState::Stopped => self.ended = self.played,
+                _ => {}
+            }
+        }
+    }
+
+    /// As it's polled.
+    fn ask(&self) {
+        let mut state = self.inner.state();
+        let (doubted, told) = (state.doubted.take(), state.told);
+        if (self.inner).answered(&mut state, &self.does, doubted.as_ref(), told) {
+            let at = self.inner.now();
+            self.inner.update_in(&mut state, |status| {
+                status.doing(self.does.clone(), at);
+            });
+        }
+    }
+
+    /// As an event of its is taken in, and it's asked of what that said.
+    fn say(&mut self) {
+        let Some(said) = self.to_say.pop_front() else {
+            return;
+        };
+        if self.inner.doubts(&said) {
+            return self.ask();
+        }
+        self.inner.update(|status| {
+            status.doing(said, self.inner.now());
+        });
+    }
+
+    /// Take `step`: whether it can.
+    fn take(&mut self, step: Step, slow: bool) -> bool {
+        let playing = self.does == TransportState::Playing;
+        let can = match step {
+            Step::Load | Step::Ask => true,
+            Step::Play => !playing && !self.starting && !self.over,
+            Step::Pause | Step::PauseThere | Step::Finish => playing,
+            Step::Start => self.starting,
+            Step::Say => !self.to_say.is_empty(),
+        };
+        if !can {
+            return false;
+        }
+        match step {
+            Step::Load => {
+                self.does(TransportState::Stopped);
+                let given = {
+                    let mut state = self.inner.state();
+                    state.loaded.push(String::new());
+                    state.loaded.len()
+                };
+                if given > 1 {
+                    self.inner.given_again();
+                }
+                self.heard();
+                self.skipped |= std::mem::take(&mut self.starting);
+                (self.over, self.told_to_play) = (false, false);
+                (self.played, self.ended) = (false, false);
+            }
+            Step::Play => {
+                self.inner.state().tells_to_play(self.inner.now());
+                self.starting = slow && self.does != TransportState::Paused;
+                if !self.starting {
+                    self.does(TransportState::Playing);
+                }
+                self.inner.took(TransportState::Transitioning, |was| {
+                    *was == TransportState::Paused
+                });
+                self.told_to_play = true;
+            }
+            Step::Pause => {
+                self.does(TransportState::Paused);
+                self.inner.state().tells(self.inner.now());
+                self.inner
+                    .took(TransportState::Paused, |was| *was != TransportState::Paused);
+                self.heard();
+                // It took that, so it played.
+                self.played |= self.told_to_play;
+            }
+            Step::PauseThere => self.does(TransportState::Paused),
+            Step::Start => {
+                self.starting = false;
+                self.does(TransportState::Playing);
+            }
+            Step::Finish => {
+                self.over = true;
+                self.does(TransportState::Stopped);
+            }
+            Step::Say => self.say(),
+            Step::Ask => self.ask(),
+        }
+        self.heard();
+        true
+    }
+}
+
+/// However late its events come, and in whatever order it's told, does and
+/// says things, a TV is heard at the end of what it was given last only once
+/// it's there, and then always is. But where it was given something else
+/// before it got to play, that it plays may be of either: it's not said to
+/// be at an end that it may not be at.
+#[test]
+fn in_every_order_it_is_heard_to_end_as_it_does() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let device = fake.device();
+    let each = [
+        Step::Load,
+        Step::Play,
+        Step::Pause,
+        Step::PauseThere,
+        Step::Start,
+        Step::Finish,
+        Step::Say,
+        Step::Ask,
+    ];
+    for slow in [false, true] {
+        let mut orders = vec![vec![Step::Load]];
+        let mut ends = 0;
+        while let Some(order) = orders.pop() {
+            let (inner, events) = unpolled_of(device.clone(), "");
+            let mut tv = Steps {
+                inner,
+                events,
+                does: TransportState::NoMedia,
+                to_say: VecDeque::new(),
+                starting: false,
+                skipped: false,
+                over: false,
+                told_to_play: false,
+                played: false,
+                ended: false,
+            };
+            let can = order.iter().all(|step| {
+                let can = tv.take(*step, slow);
+                assert!(tv.over || !tv.ended, "no end yet: {order:?}");
+                can
+            });
+            if !can {
+                continue;
+            }
+            if order.len() < 8 {
+                orders.extend(each.map(|step| [order.as_slice(), &[step]].concat()));
+            }
+            while tv.take(Step::Say, slow) {
+                assert!(tv.over || !tv.ended, "no end yet, all said: {order:?}");
+            }
+            assert!(tv.ended || !tv.over || tv.skipped, "at its end: {order:?}");
+            ends += u32::from(tv.ended);
+        }
+        assert!(ends > 0);
     }
 }
 

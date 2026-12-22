@@ -921,6 +921,87 @@ fn a_tv_paused_before_it_is_heard_to_play_ends_as_it_stops() {
     status_until(&mut *session, |status| status.state == State::Ended);
 }
 
+/// Have `tv` say again what it does, though it does what it did, and wait
+/// till that's taken in: its events are one at a time, its volume's last.
+fn say_again(tv: &FakeRenderer) {
+    let volume = {
+        let mut state = tv.state();
+        state.silent = false;
+        state.duration += 1.0;
+        state.volume + 1
+    };
+    tv.turn_volume(volume);
+}
+
+/// A TV that's given its film again as it plays, and says late that it
+/// stopped for that, isn't at its end: what it was heard playing till then
+/// was what it had before. Once it played and stops, it is.
+#[test]
+fn a_tv_given_its_film_again_that_says_late_that_it_stopped_is_not_at_its_end() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    tv.state().plays_after = Some(("Play".into(), 5.0));
+    session.load(&clip(0.0, true)).unwrap();
+    playing(&mut *session);
+    tv.state().silent = true;
+    let sent = Instant::now();
+    session.load(&clip(0.0, false)).unwrap();
+    let not_ended = |status: &Status| assert_ne!(status.state, State::Ended, "{status:?}");
+    // Asked where it is, with none of its events come yet.
+    status_until(&mut *session, |status| {
+        not_ended(status);
+        heard_since(status, sent)
+    });
+    say_again(&tv);
+    status_until(&mut *session, |status| {
+        not_ended(status);
+        status.state == State::Paused
+    });
+    session.play().unwrap();
+    playing(&mut *session);
+    tv.finish();
+    status_until(&mut *session, |status| status.state == State::Ended);
+}
+
+/// One that's given its film again and is through with it at once, as near
+/// its end, is at its end, whenever it says so.
+#[test]
+fn a_tv_given_its_film_again_that_ends_at_once_is_at_its_end() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    playing(&mut *session);
+    // Said by event too, which its volume's comes after.
+    say_again(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    tv.finish();
+    status_until(&mut *session, |status| status.state == State::Ended);
+}
+
+/// One that says it plays as it's being given its film again says that of
+/// what it had: stopped by that, it isn't at its end.
+#[test]
+fn a_tv_that_says_it_plays_as_its_given_its_film_again_is_not_at_its_end() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    playing(&mut *session);
+    tv.state().held_from = Some("SetAVTransportURI".into());
+    thread::scope(|scope| {
+        let sending = scope.spawn(|| session.load(&clip(0.0, false)));
+        assert!(tv.wait_for(|state| state.held_from.is_none()));
+        tv.state().transport = "PLAYING".into();
+        say_again(&tv);
+        tv.state().transport = "STOPPED".into();
+        tv.state().answers_held = false;
+        sending.join().unwrap().unwrap();
+    });
+    status_until(&mut *session, |status| {
+        assert_ne!(status.state, State::Ended, "{status:?}");
+        status.state == State::Paused
+    });
+}
+
 /// A TV that won't seek till it plays is sent there once it does: till
 /// it's heard since, it's where it was sent, not where it was. Sent
 /// between seconds, it's at the whole second its seek goes to, as it's

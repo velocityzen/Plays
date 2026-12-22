@@ -840,6 +840,119 @@ fn heard_playing() -> (FakeRenderer, Clock, Session, Receiver<Event>) {
     (fake, clock, session, events)
 }
 
+/// Given the film again as it plays, it gets going till it's heard to play:
+/// what it was heard doing till then, it did before. Its events of that come
+/// late, and those of being given it twice may be mixed up: it's asked of
+/// each that says it stopped, and never said to have. Once it does stop,
+/// that's heard as it's said.
+#[test]
+fn one_given_the_film_again_is_not_said_to_stop_late() {
+    let (fake, clock, session, mut events) = heard_playing();
+    for _ in 0..2 {
+        session.load(&film()).unwrap();
+        assert_eq!(session.status().state, TransportState::Transitioning);
+        session.play().unwrap();
+    }
+    polled(&fake, &clock, POLL);
+    assert_eq!(session.status().state, TransportState::Playing);
+    while events.try_recv().is_ok() {}
+    for late in ["STOPPED", "PLAYING", "NO_MEDIA_PRESENT", "PLAYING"] {
+        let times = asked(&fake, "GetPositionInfo");
+        says(&fake, late);
+        if late != "PLAYING" {
+            assert!(fake.wait_for(|state| state.received("GetPositionInfo").len() > times));
+            clock.until_waiting(1);
+        }
+        assert_eq!(session.status().state, TransportState::Playing);
+    }
+    while let Ok(event) = events.try_recv() {
+        let playing =
+            matches!(&event, Event::Status(status) if status.state == TransportState::Playing);
+        assert!(playing, "{event:?}");
+    }
+    fake.state().transport = "STOPPED".into();
+    says(&fake, "STOPPED");
+    assert!(status(&mut events, |it| it.state == TransportState::Stopped).is_some());
+}
+
+/// What a TV that's `playing` is heard to do once it's given the film again,
+/// each time told to play it or not, and says `late` what it did, one after
+/// the other: when asked, it says it's stopped.
+fn heard_of_one_given_again(
+    playing: (FakeRenderer, Clock, Session, Receiver<Event>),
+    told_to_play: &[bool],
+    late: &[&str],
+) -> Vec<TransportState> {
+    let (fake, clock, session, mut events) = playing;
+    for told_to_play in told_to_play {
+        session.load(&film()).unwrap();
+        if *told_to_play {
+            session.play().unwrap();
+        }
+    }
+    while events.try_recv().is_ok() {}
+    fake.state().transport = "STOPPED".into();
+    for late in late {
+        clock.until_waiting(1);
+        let polls = asked(&fake, "GetPositionInfo");
+        let news = session.status().state != TransportState::parse(late);
+        says(&fake, late);
+        // It's asked what it does, or where it is as it plays.
+        assert!(!news || fake.wait_for(|state| state.received("GetPositionInfo").len() > polls));
+        clock.until_waiting(1);
+    }
+    let mut heard = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let Event::Status(status) = event {
+            heard.push(status.state);
+        }
+    }
+    heard.dedup();
+    heard
+}
+
+/// One that's given the film again near its end plays it, though that's
+/// over by the time it's asked. Given it twice, the first time it says that
+/// it plays may be of the first, with the second yet to play.
+#[test]
+fn one_given_the_film_again_is_heard_to_play_what_it_was_given_last() {
+    use TransportState::{Playing, Stopped};
+    let once = ["STOPPED", "PLAYING", "STOPPED"];
+    let twice = ["STOPPED", "PLAYING", "STOPPED", "PLAYING", "STOPPED"];
+    let played = [Stopped, Playing, Stopped];
+    let heard = |told: &[bool], late| heard_of_one_given_again(heard_playing(), told, late);
+    assert_eq!(heard(&[true], &once), played);
+    assert_eq!(heard(&[true, true], &once), [Stopped]);
+    assert_eq!(heard(&[true, true], &twice), played);
+    assert_eq!(heard(&[true, false], &once), [Stopped], "of the first");
+    assert_eq!(heard(&[false, true], &once), played);
+    // That it plays the first of all is yet to be said too.
+    let heard = |told: &[bool], late| heard_of_one_given_again(asked_and_playing(), told, late);
+    assert_eq!(heard(&[true], &once), [Stopped]);
+    assert_eq!(heard(&[true], &twice), played);
+    assert_eq!(heard(&[false], &once), [Stopped]);
+}
+
+/// What it's given first, it's heard to play and to stop by its events
+/// alone.
+#[test]
+fn one_given_a_film_once_is_not_asked_whether_it_stopped() {
+    let (fake, _clock, _session, mut events) = heard_playing();
+    fake.state().transport = "STOPPED".into();
+    says(&fake, "STOPPED");
+    assert!(status(&mut events, |it| it.state == TransportState::Stopped).is_some());
+    assert_eq!(asked(&fake, "GetTransportInfo"), 0);
+}
+
+/// One that refuses another film plays on what it has, and is said to.
+#[test]
+fn one_that_refuses_another_film_plays_on() {
+    let (fake, _clock, session, _events) = heard_playing();
+    fake.state().refuse.push(("SetAVTransportURI".into(), 716));
+    assert!(session.load(&next_film()).is_err());
+    assert_eq!(session.status().state, TransportState::Playing);
+}
+
 /// Once it took that it's to pause, it's paused, and said to be at once,
 /// not only as its event comes; and told to play on, it gets going, till
 /// it's heard to play.

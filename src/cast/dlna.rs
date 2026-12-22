@@ -788,7 +788,6 @@ impl DlnaSession {
     fn give(&mut self, media: Media, play: bool, start: f64) -> Result<(), Error> {
         // What it said till now is of what it played before.
         self.hear();
-        self.played = false;
         self.pending_seek = None;
         let given = if self.starts_at_url {
             starting_at(&media, start)
@@ -806,6 +805,7 @@ impl DlnaSession {
         }
         // Nor does what it said till it took this count.
         self.hear();
+        self.played = false;
         self.finished = false;
         self.strayed = false;
         if start > 0.0 && !self.starts_at_url {
