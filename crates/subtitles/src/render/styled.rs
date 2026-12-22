@@ -397,6 +397,18 @@ impl Line<'_> {
         ([px(font_size), px(ascent), px(descent)], lowered)
     }
 
+    /// How far from the left of where it wraps its alignment's point on
+    /// its text is, across: what `\pos` places, and what it's turned
+    /// about.
+    fn anchor(&self) -> f32 {
+        let (left, right) = self.extent;
+        match align(self.styled.alignment) {
+            TextAlign::Left => left,
+            TextAlign::Center => (left + right) / 2.0,
+            TextAlign::Right => right,
+        }
+    }
+
     fn area(&self) -> Area {
         let (x, y) = self.origin;
         Area {
@@ -440,7 +452,7 @@ fn marks(line: &Line, as_shapes: bool) -> Vec<TextMark> {
         .collect();
     let mut marks = Vec::new();
     if line.styled.border_style == BorderStyle::Back {
-        marks.extend(back(line, &parts).map(|(bounds, color)| fill(bounds, color)));
+        marks.extend(back(line).map(|(bounds, color)| fill(bounds, color)));
     }
     // Its shadow, outline, fill and sweeps, of each of `pieces`.
     let layers = |pieces: &[Piece]| -> [Vec<TextMark>; 4] {

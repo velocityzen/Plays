@@ -135,3 +135,38 @@ fn words_are_between_spaces_as_far_across_as_their_glyphs_go() {
     );
     assert!(x(0) < x(2) && x(2) < x(4));
 }
+
+#[test]
+fn rows_without_letters_go_no_way_from_where_they_line_up() {
+    let mut cx = TestAppContext::with_native_text();
+    let rows = cx.add_empty_window().update(|window, _| {
+        let run = |len: usize| TextRun {
+            len,
+            font: gpui::font(FONT),
+            color: gpui::white(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_text("\nHAM".into(), px(20.), &[run(4)], None, None)
+            .unwrap()
+            .into_iter()
+            .map(Rc::new)
+            .collect::<Vec<_>>()
+    });
+    cx.quit();
+    let wide = f32::from(rows[1].unwrapped_layout.width);
+    for (align, at) in [
+        (TextAlign::Left, 0.0),
+        (TextAlign::Center, 100.0),
+        (TextAlign::Right, 200.0),
+    ] {
+        assert_eq!(extent(&rows[..1], 200.0, align), (at, at));
+        // Beside one with letters, only those.
+        let (left, right) = extent(&rows, 200.0, align);
+        assert!((right - left - wide).abs() < 1e-3, "{left}..{right}");
+        assert!((left - at * (200.0 - wide) / 200.0).abs() < 1e-3, "{left}");
+    }
+}

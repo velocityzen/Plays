@@ -337,12 +337,7 @@ fn only(
 fn pivot(line: &Line) -> (f32, f32) {
     line.about.unwrap_or_else(|| {
         let (x, y) = line.origin;
-        let (left, right) = line.extent;
-        let across = match align(line.styled.alignment) {
-            TextAlign::Left => x + left,
-            TextAlign::Center => x + (left + right) / 2.0,
-            TextAlign::Right => x + right,
-        };
+        let across = x + line.anchor();
         let down = match row(line) {
             0 => y + line.height,
             1 => y + line.height / 2.0,

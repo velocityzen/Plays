@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use gpui::{Bounds, Pixels, TextAlign, WrappedLine, point, px, size};
 
-use super::shape::{CURVE_TOLERANCE, on_picture, x_at};
+use super::shape::{CURVE_TOLERANCE, on_picture};
 use super::wrap::rows;
 use super::{Area, Line, PLAIN, Places, Rules, Sizing, align, row};
 use crate::ass::Edge;
 use crate::cue::{Look, ScrollDirection, Span};
-use crate::render::layout::TextPlace;
+use crate::render::layout::{TextPlace, lined_up};
 use crate::render::theme::ABOVE_CONTROLS;
 
 /// Put each line where its alignment and margins, or `\pos`, say, in
@@ -91,7 +91,12 @@ fn alone(line: &Line, place: &TextPlace) -> (f32, f32) {
     let video = place.framing.and_then(|framing| framing.pixels());
     let across = |x| on_picture(styled, place, (x, 0.0)).0;
     let down = |y| on_picture(styled, place, (0.0, y)).1;
-    let (left, right) = line.extent;
+    // Its rows are lined up as wide as the widest, none narrower than
+    // nothing, from where that starts.
+    let widths = line.fills.iter().map(|fill| fill.unwrapped_layout.width);
+    let widest = widths.map(f32::from).fold(0.0, f32::max);
+    let left = lined_up(align(styled.alignment), line.wrap_width, widest);
+    let (from, to) = line.extent;
     let [top, bottom] = scroll.between;
     match scroll.direction {
         ScrollDirection::Left => {
@@ -100,7 +105,7 @@ fn alone(line: &Line, place: &TextPlace) -> (f32, f32) {
         }
         ScrollDirection::Right => {
             let shift = scroll.shift(canvas_width, video.map(|(width, _)| width));
-            (across(shift) - right, y)
+            (across(shift) - (to - from) - left, y)
         }
         ScrollDirection::Up => {
             let shift = scroll.shift(canvas_height, video.map(|(_, height)| height));
@@ -129,11 +134,7 @@ fn still(line: &Line, place: &TextPlace) -> (f32, f32) {
     let x = match styled.position {
         Some(at) => {
             let (x, _) = on_picture(styled, place, at);
-            match align(styled.alignment) {
-                TextAlign::Left => x,
-                TextAlign::Center => x - wrap / 2.0,
-                TextAlign::Right => x - wrap,
-            }
+            x - line.anchor()
         }
         None if wrap > width - (margin_left + margin_right) * across => left + (width - wrap) / 2.0,
         None => left + margin_left * across,
@@ -273,7 +274,14 @@ pub(super) fn placed(line: &Line, parts: &[Part]) -> Vec<Placed> {
                 line.starts[index],
             );
             let &(left, _) = part.rows.first()?;
-            let pen = left + x_at(&fill.unwrapped_layout, at - start);
+            let (glyph, pen) = fill
+                .unwrapped_layout
+                .runs
+                .iter()
+                .flat_map(|run| &run.glyphs)
+                .enumerate()
+                .find(|(_, glyph)| glyph.index == at - start)
+                .map(|(order, glyph)| (order, left + f32::from(glyph.position.x)))?;
             let baseline = part.top + line.ascent;
             let (across, down) = sized.scale;
             let map = |[x, y]: [f32; 2]| [pen + x * across, baseline + y * down - sized.above];
@@ -289,12 +297,6 @@ pub(super) fn placed(line: &Line, parts: &[Part]) -> Vec<Placed> {
                 return None;
             }
             let (look, first) = look_at(&line.text.spans, at, start);
-            let glyph = fill
-                .unwrapped_layout
-                .runs
-                .iter()
-                .flat_map(|run| &run.glyphs)
-                .position(|glyph| glyph.index >= at - start)?;
             Some(Placed {
                 edges: edges.into(),
                 bounds,

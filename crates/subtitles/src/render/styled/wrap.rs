@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use gpui::{TextAlign, WrappedLine};
 
+use super::shape::starts_cluster;
 use crate::cue::{Styled, Wrap};
-use crate::render::layout::{TextPlace, row_widths};
+use crate::render::layout::{TextPlace, lined_up, row_widths};
 use crate::render::theme::MIN_WRAP;
 
 /// How wide `styled`'s rows go, `across` pixels a unit of its script: its
@@ -24,22 +25,44 @@ pub(super) fn wrap_width(styled: &Styled, place: &TextPlace, across: f32) -> f32
 }
 
 /// How far across rows `fills`, each unwrapped, go from the left of where
-/// they're lined up across `width` as `align` says: from the leftmost to
-/// the rightmost.
+/// they're lined up across `width` as `align` says, as libass measures
+/// them: from where the leftmost of their letters starts to the furthest
+/// any ends, each where the next in its row starts, which is to the left
+/// of the first where they're set back further than they're wide. Where
+/// they line up if they've no letters.
 pub(super) fn extent(fills: &[Rc<WrappedLine>], width: f32, align: TextAlign) -> (f32, f32) {
     fills
         .iter()
-        .map(|fill| f32::from(fill.unwrapped_layout.width))
-        .map(|row| {
-            let left = match align {
-                TextAlign::Left => 0.0,
-                TextAlign::Center => (width - row) / 2.0,
-                TextAlign::Right => width - row,
-            };
-            (left, left + row)
+        .flat_map(|fill| {
+            let left = lined_up(align, width, f32::from(fill.unwrapped_layout.width));
+            clusters(fill)
+                .into_iter()
+                .map(move |[start, end]| (left + start, left + end))
         })
         .reduce(|(left, right), (l, r)| (left.min(l), right.max(r)))
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            let at = lined_up(align, width, 0.0);
+            (at, at)
+        })
+}
+
+/// Where each letter of `row`, unwrapped, starts and ends across it, with
+/// the marks on it: where the next starts, the last where the row ends.
+fn clusters(row: &WrappedLine) -> Vec<[f32; 2]> {
+    let layout = &row.unwrapped_layout;
+    let mut before = None;
+    let mut clusters: Vec<[f32; 2]> = Vec::with_capacity(row.text.len());
+    for glyph in layout.runs.iter().flat_map(|run| &run.glyphs) {
+        if starts_cluster(&row.text, glyph.index, before) {
+            let x = f32::from(glyph.position.x);
+            if let Some([_, end]) = clusters.last_mut() {
+                *end = x;
+            }
+            clusters.push([x, f32::from(layout.width)]);
+        }
+        before = Some(glyph.index);
+    }
+    clusters
 }
 
 /// Where each row of `text` starts and ends in it, in bytes: each of its
@@ -196,11 +219,7 @@ fn filled_from_bottom(words: &[Word], width: f32) -> Vec<Range<usize>> {
 pub(super) fn rows(line: &WrappedLine, x: f32, width: f32, align: TextAlign) -> Vec<(f32, f32)> {
     row_widths(line)
         .into_iter()
-        .map(|row| match align {
-            TextAlign::Left => (x, row),
-            TextAlign::Center => (x + (width - row) / 2.0, row),
-            TextAlign::Right => (x + width - row, row),
-        })
+        .map(|row| (x + lined_up(align, width, row), row))
         .collect()
 }
 

@@ -19,7 +19,7 @@ use super::{
     swept,
 };
 use crate::ass::Edge;
-use crate::cue::{BorderStyle, DRAWN, Fonts, Span, Styled, Text};
+use crate::cue::{BorderStyle, Fonts, Span, Styled, Text};
 use crate::render::layout::TextPlace;
 use crate::ycbcr::YCbCr;
 
@@ -623,7 +623,8 @@ fn spacings(text: &Text, per_unit: f32) -> Vec<(usize, f32)> {
 /// `line` with its letters spaced apart as libass spaces them: each of its
 /// glyphs' clusters as much further on as those before it are spaced from
 /// what follows, and the line as much wider as all of them are, the last
-/// too. Its text starts `from` bytes into its line's, which `spacings`
+/// too: narrower than nothing where they're set back further than they're
+/// wide. Its text starts `from` bytes into its line's, which `spacings`
 /// are of.
 fn spaced_apart(mut line: WrappedLine, from: usize, spacings: &[(usize, f32)]) -> WrappedLine {
     let spacing = |at: usize| {
@@ -637,11 +638,7 @@ fn spaced_apart(mut line: WrappedLine, from: usize, spacings: &[(usize, f32)]) -
     for run in &layout.runs {
         let mut glyphs = Vec::with_capacity(run.glyphs.len());
         for glyph in &run.glyphs {
-            let mark = line.text[glyph.index..]
-                .chars()
-                .next()
-                .is_some_and(combining);
-            if cluster != Some(glyph.index) && !mark {
+            if starts_cluster(&line.text, glyph.index, cluster) {
                 shift += after;
                 after = spacing(from + glyph.index);
             }
@@ -658,7 +655,7 @@ fn spaced_apart(mut line: WrappedLine, from: usize, spacings: &[(usize, f32)]) -
     }
     let unwrapped = LineLayout {
         font_size: layout.font_size,
-        width: (layout.width + px(shift + after)).max(px(0.0)),
+        width: layout.width + px(shift + after),
         ascent: layout.ascent,
         descent: layout.descent,
         runs,
@@ -675,31 +672,19 @@ fn spaced_apart(mut line: WrappedLine, from: usize, spacings: &[(usize, f32)]) -
 }
 
 /// `line` with the spaces of drawings in it as wide as the drawings: what
-/// follows each moved on by as much as it's wider than its space, and the
-/// line as much wider. Its text starts `from` bytes into its line's,
-/// which `widths` are of: where each drawing is, and how wide.
+/// follows each moved on by as much as it's wider than its space and how
+/// far that's set apart, as libass sets no drawing apart, and the line as
+/// much wider. Its text starts `from` bytes into its line's, which
+/// `widths` are of: where each drawing is, and how wide.
 fn widened(mut line: WrappedLine, from: usize, widths: &[(usize, f32)]) -> WrappedLine {
     let row = from..from + line.text.len();
     if !widths.iter().any(|(at, _)| row.contains(at)) {
         return line;
     }
     let layout = &line.unwrapped_layout;
-    // How far on what's from each drawing's end in the row is moved.
-    let moves: Vec<(usize, f32)> = widths
-        .iter()
-        .filter(|(at, _)| row.contains(at))
-        .map(|&(at, width)| {
-            let (start, end) = (at - from, at - from + DRAWN.len_utf8());
-            (end, width - (x_at(layout, end) - x_at(layout, start)))
-        })
-        .collect();
-    let shift = |index: usize| -> f32 {
-        moves
-            .iter()
-            .filter(|(end, _)| *end <= index)
-            .map(|(_, by)| by)
-            .sum()
-    };
+    // How far on each glyph is moved, by the drawings before it.
+    let mut shift = 0.0;
+    let mut spaces = own_widths(layout).into_iter();
     let runs = layout
         .runs
         .iter()
@@ -708,16 +693,22 @@ fn widened(mut line: WrappedLine, from: usize, widths: &[(usize, f32)]) -> Wrapp
             glyphs: run
                 .glyphs
                 .iter()
-                .map(|glyph| ShapedGlyph {
-                    position: point(glyph.position.x + px(shift(glyph.index)), glyph.position.y),
-                    ..glyph.clone()
+                .zip(&mut spaces)
+                .map(|(glyph, space)| {
+                    let position = point(glyph.position.x + px(shift), glyph.position.y);
+                    let drawn = widths.iter().find(|(at, _)| *at == from + glyph.index);
+                    shift += drawn.map_or(0.0, |(_, width)| width - space);
+                    ShapedGlyph {
+                        position,
+                        ..glyph.clone()
+                    }
                 })
                 .collect(),
         })
         .collect();
     let widened = LineLayout {
         font_size: layout.font_size,
-        width: (layout.width + px(shift(usize::MAX))).max(px(0.0)),
+        width: layout.width + px(shift),
         ascent: layout.ascent,
         descent: layout.descent,
         runs,
@@ -733,17 +724,12 @@ fn widened(mut line: WrappedLine, from: usize, widths: &[(usize, f32)]) -> Wrapp
     line
 }
 
-/// How far across `layout` the glyph at or after `index` in its text
-/// starts, or its width if none is.
-pub(super) fn x_at(layout: &LineLayout, index: usize) -> f32 {
-    layout
-        .runs
-        .iter()
-        .flat_map(|run| &run.glyphs)
-        .filter(|glyph| glyph.index >= index)
-        .map(|glyph| f32::from(glyph.position.x))
-        .reduce(f32::min)
-        .unwrap_or(f32::from(layout.width))
+/// Whether the glyph of what's at `index` in `text`, a row's, starts a
+/// cluster, after the one of what's at `before`: it's of another letter,
+/// and no mark on that one.
+pub(super) fn starts_cluster(text: &str, index: usize, before: Option<usize>) -> bool {
+    let mark = || text[index..].chars().next().is_some_and(combining);
+    before.is_none_or(|before| before != index && !mark())
 }
 
 /// `c` goes on the letter before it, in the same cluster.

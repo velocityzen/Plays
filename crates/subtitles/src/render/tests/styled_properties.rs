@@ -168,6 +168,91 @@ fn a_placed_line_is_laid_out_the_same_whatever_size_the_settings_ask_for(tc: Tes
     assert_eq!(asked, written);
 }
 
+/// A row of letters set apart any way, back past each other too.
+#[hegel::composite]
+fn spaced_row(tc: &TestCase) -> String {
+    let spacing = tc.draw(gs::integers::<i16>().min_value(-200).max_value(200));
+    let letters = tc.draw(gs::from_regex(r"[A-Za-z]{1,6}").fullmatch(true));
+    format!(r"{{\fsp{spacing}}}{letters}")
+}
+
+#[hegel::test(test_cases = 30)]
+fn a_placed_line_is_where_it_is_placed_however_its_letters_are_set_apart(tc: TestCase) {
+    let script = Script::parse(
+        "[Script Info]\nPlayResX: 640\nPlayResY: 360\n[V4+ Styles]\n\
+         Format: Name, Fontname, Fontsize, Outline, Shadow, Alignment\n\
+         Style: Default,Helvetica,36,0,0,2\n",
+    );
+    let x = f32::from(tc.draw(gs::integers::<u16>().max_value(640)));
+    let align = tc.draw(gs::integers::<u8>().min_value(1).max_value(9));
+    let rows = tc.draw(gs::vecs(spaced_row()).min_size(1).max_size(3));
+    let source = format!(
+        r"0,0,Default,,0,0,0,,{{\an{align}\pos({x},180)}}{}",
+        rows.join(r"\N")
+    );
+    let line = Dialogue::parse(&source);
+    let text = parse(line.text, Some((&script, &line))).unwrap();
+    let picture = Bounds {
+        origin: point(px(0.), px(0.)),
+        size: size(px(640.), px(360.)),
+    };
+    let place = TextPlace {
+        picture,
+        framing: None,
+        visible: picture,
+        area: picture,
+        controls_top: None,
+        as_shapes: false,
+    };
+    let mut cx = TestAppContext::with_native_text();
+    let family = SharedString::from("Helvetica");
+    let marks = cx.add_empty_window().update(|window, _| {
+        styled_marks(
+            &[&text],
+            1.0,
+            &family,
+            &place,
+            &mut Places::default(),
+            window.text_system(),
+        )
+    });
+    cx.quit();
+    // Where the leftmost letter starts and the furthest any ends: each
+    // where the next in its row starts, the last where its row ends.
+    let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+    for mark in &marks {
+        let TextMark::Line {
+            line, area, align, ..
+        } = mark
+        else {
+            panic!("only rows");
+        };
+        let layout = &line.unwrapped_layout;
+        let (room, wide) = (f32::from(area.size.width), f32::from(layout.width));
+        let from = f32::from(area.left())
+            + match align {
+                TextAlign::Left => 0.0,
+                TextAlign::Center => (room - wide) / 2.0,
+                TextAlign::Right => room - wide,
+            };
+        let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
+        let starts: Vec<f32> = glyphs.map(|glyph| f32::from(glyph.position.x)).collect();
+        let ends = starts.iter().copied().skip(1).chain([wide]);
+        for (start, end) in starts.iter().zip(ends) {
+            left = left.min(from + start);
+            right = right.max(from + end);
+        }
+    }
+    let at = match align % 3 {
+        1 => left,
+        2 => (left + right) / 2.0,
+        _ => right,
+    };
+    // To a few ulps of how far across it goes, as f32 rounds it.
+    let slack = 64.0 * f32::EPSILON * left.abs().max(right.abs()).max(640.0);
+    assert!((at - x).abs() <= slack, "{at} {x}: {left}..{right}");
+}
+
 #[hegel::test(test_cases = 30)]
 fn placed_lines_move_up_with_the_bottom_lines_or_stay(tc: TestCase) {
     let script = Script::parse(

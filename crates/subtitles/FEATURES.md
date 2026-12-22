@@ -69,6 +69,8 @@ Drawn:
   underline at their size, outlined and shadowed with the text
 - letters set apart by their spacing times `\fscx`, the last too, without
   ligatures
+- a row set back further than its letters are wide lined up, placed and
+  turned by its width below zero; a drawing's space not set apart
 - kerned only as Kerning says, not without it
 - colors carried from the encoding YCbCr Matrix names into the picture's
   (`Framing::ycbcr`), as mpv carries them; as written for None, an empty

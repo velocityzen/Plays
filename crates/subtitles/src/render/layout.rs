@@ -1016,7 +1016,7 @@ fn backgrounds(
 
 /// How far into `room` a row `width` wide starts, lined up as `align`
 /// says, as gpui lines rows up.
-fn lined_up(align: TextAlign, room: f32, width: f32) -> f32 {
+pub(crate) fn lined_up(align: TextAlign, room: f32, width: f32) -> f32 {
     match align {
         TextAlign::Left => 0.0,
         TextAlign::Center => (room - width) / 2.0,
@@ -1025,7 +1025,9 @@ fn lined_up(align: TextAlign, room: f32, width: f32) -> f32 {
 }
 
 /// How wide each row of a wrapped line is, measured as gpui centers them:
-/// from the first glyph of a row to the first glyph of the next.
+/// from the first glyph of a row to the first glyph of the next, which is
+/// less than nothing where its letters are set back further than they're
+/// wide.
 pub(crate) fn row_widths(line: &WrappedLine) -> Vec<f32> {
     let layout = &line.unwrapped_layout;
     let mut edges = vec![0.0];
@@ -1039,10 +1041,7 @@ pub(crate) fn row_widths(line: &WrappedLine) -> Vec<f32> {
         }
     }
     edges.push(f32::from(layout.width));
-    edges
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).max(0.0))
-        .collect()
+    edges.windows(2).map(|pair| pair[1] - pair[0]).collect()
 }
 
 /// `text` shaped in rows as `metrics` say, each span in its color and in

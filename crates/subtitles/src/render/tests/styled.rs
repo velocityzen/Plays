@@ -1034,8 +1034,127 @@ fn letters_are_set_apart_by_their_spacing_the_last_too() {
     };
     near(first, spread("HHHHHHHHHHHHHHHH", 640.0)[0].0, 0.01);
     near(second, spread("HHHHHHHHHHHH", 640.0)[0].0 + 60.0, 0.01);
-    // No narrower than nothing.
-    assert_eq!(spread(r"{\fsp-100}HH", 640.0)[0].0, 0.0);
+    // Narrower than nothing, set back further than they're wide.
+    let two = spread("HH", 640.0)[0].0;
+    near(spread(r"{\fsp-100}HH", 640.0)[0].0, two - 200.0, 0.01);
+}
+
+/// Where the white of `text`, a line of `style`, goes across.
+fn across_in(style: &str, text: &str) -> (f32, f32) {
+    let picture = drawn(texts(FONT, &[(style, text)]), &SubtitleStyle::default());
+    let [left, _, right, _] = ink(&picture).unwrap();
+    (left, right)
+}
+
+#[test]
+fn a_row_is_lined_up_by_its_width_below_nothing_too() {
+    if !installed(FONT) {
+        return;
+    }
+    // A letter's spacing is after it: centered, it's half of that further
+    // right, and right-aligned all of it, however far back it sets.
+    for (align, moved) in [(2, 0.5), (3, 1.0), (1, 0.0)] {
+        let (left, right) = across_in("Default", &format!(r"{{\an{align}}}i"));
+        for spacing in [-4.0, -12.0, -18.0] {
+            let text = format!(r"{{\an{align}\fsp{spacing}}}i");
+            let (back_left, back_right) = across_in("Default", &text);
+            near(back_left, left - spacing * moved, 1.0);
+            near(back_right, right - spacing * moved, 1.0);
+        }
+    }
+    // Each row of a line by its own.
+    let (plain, _) = across_in("Default", "A");
+    let rows = drawn(
+        texts(FONT, &[("Default", r"A\N{\fsp-100}A")]),
+        &SubtitleStyle::default(),
+    );
+    let [above, below] = across_rows(&rows, 284.0);
+    near(above.0, plain, 1.0);
+    near(below.0, plain + 50.0, 1.0);
+}
+
+#[test]
+fn a_line_set_back_further_than_its_letters_are_wide_is_placed_by_where_they_go() {
+    if !installed(FONT) {
+        return;
+    }
+    // Where the leftmost of its letters starts and the furthest any ends,
+    // from where its first starts: each ends where the next starts, the
+    // last where its row does.
+    let ends = |text: &str| {
+        let (width, starts) = spread(text, 640.0).remove(0);
+        let ends = starts.iter().copied().skip(1).chain([width]);
+        (
+            starts.iter().copied().fold(f32::INFINITY, f32::min),
+            ends.fold(f32::NEG_INFINITY, f32::max),
+        )
+    };
+    for letters in [
+        "HAM",
+        r"{\fsp-10}HAM",
+        r"{\fsp-100}HAM",
+        r"{\fsp-100}A",
+        r"{\fsp-100}H{\fsp0}AM",
+    ] {
+        let (first, last) = ends(letters);
+        let (plain, _) = across_in("Default", &format!(r"{{\an4\pos(320,100)}}{letters}"));
+        for (align, anchor) in [(5, (first + last) / 2.0), (6, last)] {
+            let text = format!(r"{{\an{align}\pos(320,100)}}{letters}");
+            near(across_in("Default", &text).0, plain + first - anchor, 1.0);
+        }
+        // Turned about the same point: half a turn mirrors it there.
+        let still = across_in("Default", &format!(r"{{\an5\pos(320,180)}}{letters}"));
+        let turned = format!(r"{{\an5\pos(320,180)\frz180}}{letters}");
+        let turned = across_in("Default", &turned);
+        near(turned.0, 640.0 - still.1, 1.5);
+        near(turned.1, 640.0 - still.0, 1.5);
+    }
+    // The leftmost where `\pos` says.
+    let (h, _) = across_in("Default", r"{\an4\pos(320,100)}M");
+    let (back, _) = across_in("Default", r"{\an4\pos(320,100)\fsp-100}HAM");
+    near(back, h, 1.0);
+}
+
+#[test]
+fn a_drawing_beside_letters_set_back_is_where_its_own_space_is() {
+    let square = "m 0 0 l 50 0 50 50 0 50";
+    let laid = |text: &str| {
+        let (starts, end) = glyphs_across(text);
+        let marks = marks_in(
+            texts(FONT, &[("Default", text)]),
+            &SubtitleStyle::default(),
+            &place(640.0, 360.0, false),
+        );
+        let [([left, _, right, _], _)] = drawings_among(&marks)[..] else {
+            panic!("one drawing");
+        };
+        (starts, end, [left, right])
+    };
+    let wide = |letter: &str| spread(letter, 640.0)[0].0;
+    // First: as far as it's wide to the next letter, not set apart from it
+    // itself.
+    for spacing in [0.0, 10.0, -100.0] {
+        let text = format!(r"{{\fsp{spacing}\p1}}{square}{{\p0}}AB");
+        let (starts, end, [left, right]) = laid(&text);
+        let [drawing, a, b] = starts[..] else {
+            panic!("{starts:?}");
+        };
+        near_all([left, right], [drawing, drawing + 50.0]);
+        near_all(
+            [a, b, end],
+            [
+                right,
+                right + wide("A") + spacing,
+                right + wide("A") + wide("B") + 2.0 * spacing,
+            ],
+        );
+    }
+    // Between them, and last.
+    let (starts, _, [left, right]) = laid(&format!(r"{{\fsp-100}}A{{\p1}}{square}{{\p0}}B"));
+    near_all([left, right], [starts[1], starts[2]]);
+    near(left, starts[0] + wide("A") - 100.0, 0.01);
+    let (starts, end, [left, right]) = laid(&format!(r"{{\fsp-100}}AB{{\p1}}{square}"));
+    near_all([left, right], [starts[2], end]);
 }
 
 #[test]
@@ -1341,6 +1460,17 @@ fn borderstyle_4_is_one_box_behind_the_whole_line_and_no_shadow() {
     assert_eq!(green, color(0x00ff_00ff));
     near(f32::from(bounds.size.width), widest(r"Two\Nrows"), 0.01);
     near(f32::from(bounds.size.height), 2.0 * 36.0 + 12.0, 0.01);
+    // As far as its letters go, set back too; none where they're set back
+    // further than its shadow makes up for.
+    let wide = |text: &str| {
+        back(text)
+            .first()
+            .map(|(bounds, _)| f32::from(bounds.size.width))
+    };
+    let letter = widest("A");
+    near(wide("A").unwrap(), letter + 12.0, 0.01);
+    near(wide(r"{\fsp-30}A").unwrap(), letter - 30.0 + 12.0, 0.01);
+    assert_eq!(wide(r"{\fsp-60}A"), None);
     // Its text has no shadow, but its outline.
     let outlined = lines_in(
         texts(FONT, &[("Back", r"{\bord2}Two")]),
@@ -2039,6 +2169,14 @@ fn a_banner_goes_across_a_unit_each_delay() {
     assert!((296.0..=300.0).contains(&right), "{right}");
     let [later, _, _, _] = scrolled_at("Banner;10;1", "HHHH", 3.5).unwrap();
     near(later - left, 50.0, 1.0);
+    // Set back further than they're wide, its first letter as far as it's
+    // gone; in from the left, as much further on as its letter ends back.
+    let wide = spread("H", 640.0)[0].0;
+    let [first, _, end, _] = scrolled_at("Banner;10", r"{\an1}H", 3.0).unwrap();
+    let [_, _, back, _] = scrolled_at("Banner;10", r"{\an1\fsp-100}HH", 3.0).unwrap();
+    near(back, end, 1.0);
+    let [back, ..] = scrolled_at("Banner;10;1", r"{\an1\fsp-100}H", 3.0).unwrap();
+    near(back, first - 40.0 + 100.0 - wide, 1.0);
     // As high as `\pos` says.
     let [_, _, _, bottom] = scrolled_at("Banner;10", r"{\pos(100,100)}HHHH", 1.0).unwrap();
     assert!(bottom < 100.0 && bottom > 85.0, "{bottom}");

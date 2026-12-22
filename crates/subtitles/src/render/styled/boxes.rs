@@ -379,10 +379,11 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     boxes
 }
 
-/// The box behind the whole of a line of BorderStyle 4: around its rows,
+/// The box behind the whole of a line of BorderStyle 4: around its text,
 /// as far out as its last look's shadow is across and down
-/// where that's past 0, in its shadow's color; none without rows.
-pub(super) fn back(line: &Line, parts: &[Part]) -> Option<(Bounds<Pixels>, u32)> {
+/// where that's past 0, in its shadow's color; none if that's no wider
+/// than nothing, its letters set back further than they're wide.
+pub(super) fn back(line: &Line) -> Option<(Bounds<Pixels>, u32)> {
     let look = line
         .text
         .spans
@@ -390,19 +391,15 @@ pub(super) fn back(line: &Line, parts: &[Part]) -> Option<(Bounds<Pixels>, u32)>
         .rev()
         .find_map(|span| span.look)
         .unwrap_or(PLAIN);
-    let (left, right) = parts
-        .iter()
-        .flat_map(|part| &part.rows)
-        .map(|&(left, width)| (left, left + width))
-        .reduce(|(left, right), (l, r)| (left.min(l), right.max(r)))?;
-    let (top, bottom) = (line.origin.1, line.origin.1 + line.height);
+    let area = line.area();
     let (across, down) = line.borders;
     let [x, y] = look.shadow_offset;
-    let bounds = Bounds::from_corners(point(px(left), px(top)), point(px(right), px(bottom)));
-    Some((
-        grow(bounds, [(x * across).max(0.0), (y * down).max(0.0)]),
-        look.shadow,
-    ))
+    let bounds = Bounds::from_corners(
+        point(px(area.left), px(area.top)),
+        point(px(area.right), px(area.bottom)),
+    );
+    let back = grow(bounds, [(x * across).max(0.0), (y * down).max(0.0)]);
+    (back.size.width > px(0.0)).then_some((back, look.shadow))
 }
 
 #[cfg(test)]
