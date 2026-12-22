@@ -436,7 +436,7 @@ pub(super) fn glyphs(
                 glyphs: [order, order + 1],
                 at: glyph.index,
                 start: x,
-                end: rows.get(row).map_or(x, |&(_, width)| width.max(x)),
+                end: rows.get(row).map_or(x, |&(_, width)| width),
                 reach: [x, own],
                 look,
                 sizing,

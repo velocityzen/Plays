@@ -1351,11 +1351,11 @@ fn boxes_are_where_letters_have_outlines_or_shadows_and_take_in_their_spacing() 
         .map(|glyph| f32::from(glyph.position.x))
         .fold(f32::INFINITY, f32::min);
     assert!(leftmost < 0.0, "{leftmost}");
-    near(
-        f32::from(boxes(back)[0].0.left()),
-        left + leftmost - 6.0,
-        0.01,
-    );
+    let furthest = boxes(back)
+        .iter()
+        .map(|(bounds, _)| f32::from(bounds.left()))
+        .fold(f32::INFINITY, f32::min);
+    near(furthest, left + leftmost - 6.0, 0.01);
     // One to each row a line wraps into, and to each part.
     let wrapping = "HH ".repeat(30);
     let rows = lines_in(
@@ -1409,22 +1409,51 @@ fn a_box_set_back_further_than_its_letter_is_wide_runs_from_its_end_to_its_start
     assert!(b_start + 6.0 < a_start - 6.0, "{starts:?}");
     near(f32::from(a.left()), b_start + 6.0, 0.01);
     near(f32::from(a.right()), a_start - 6.0, 0.01);
-    assert!(b.size.width >= px(0.0), "{b:?}");
-    // Alike, they're one box over both.
-    let alike = boxes_of(r"{\fsp-100}AB");
-    let [(both, _)] = alike[..] else {
-        panic!("{alike:?}");
+    // The last letter's to its left too, as wide as the letter less how
+    // far it's set back.
+    let wide = spread("B", 640.0)[0].0;
+    near(f32::from(b.left()), b_start + wide - 100.0 + 6.0, 0.01);
+    near(f32::from(b.right()), b_start - 6.0, 0.01);
+    // Alike, they're boxes of their own where they don't touch, and one
+    // where they do.
+    let alike = boxes_of(r"{\fsp-100}AB").into_iter();
+    let alike: Vec<_> = alike.map(|(bounds, _)| bounds).collect();
+    assert_eq!(alike, [a, b]);
+    for touching in [r"{\fsp-20}HAM", r"{\fsp5}HAM", "HAM"] {
+        assert_eq!(boxes_of(touching).len(), 1, "{touching}");
+    }
+    // Set back less than its outline is wide past its own width, it's
+    // around where it starts.
+    let narrow = boxes_of(r"{\fsp-30}A");
+    let [(narrow, _)] = narrow[..] else {
+        panic!("{narrow:?}");
     };
-    near_all(
-        [both.left(), both.top(), both.right(), both.bottom()].map(f32::from),
-        [
-            a.left().min(b.left()),
-            a.top().min(b.top()),
-            a.right().max(b.right()),
-            a.bottom().max(b.bottom()),
-        ]
-        .map(f32::from),
-    );
+    let wide = spread("A", 640.0)[0].0;
+    near(f32::from(narrow.size.width), wide - 30.0 + 12.0, 0.01);
+}
+
+#[test]
+fn boxes_reach_out_above_and_below_rows_however_narrow() {
+    let ends = |text: &str| {
+        let boxes = backgrounds(texts(FONT, &[("Box", text)])).0;
+        let tops = boxes.iter().map(|(bounds, _)| f32::from(bounds.top()));
+        let bottoms = boxes.iter().map(|(bounds, _)| f32::from(bounds.bottom()));
+        (
+            tops.fold(f32::INFINITY, f32::min),
+            bottoms.fold(f32::NEG_INFINITY, f32::max),
+        )
+    };
+    // As a plain row's: the outline of 6 above and below it.
+    assert_eq!(ends("A"), (278.0, 326.0));
+    assert_eq!(ends(r"{\fsp-100}A"), ends("A"));
+    assert_eq!(ends(r"A\NB"), (242.0, 326.0));
+    for rows in [
+        r"{\fsp-100}A\N{\fsp-100}B",
+        r"{\fsp-100}A\N{\fsp0}B",
+        r"A\N{\fsp-100}B",
+    ] {
+        assert_eq!(ends(rows), ends(r"A\NB"), "{rows}");
+    }
 }
 
 #[test]

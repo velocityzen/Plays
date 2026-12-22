@@ -269,27 +269,24 @@ pub(super) fn grow(bounds: Bounds<Pixels>, [across, down]: [f32; 2]) -> Bounds<P
     }
 }
 
-/// A box behind each run of `line`'s glyphs that have outlines or shadows,
-/// as far out as its outline is wide across and down, a pixel at least, and
-/// how it looks; only those of its first and last rows but empty ones
-/// reach out above and below. Each glyph's box is as tall as its letters
-/// are big, from its face's win ascent above the baseline, and, as in
+/// A box behind each run of `line`'s glyphs that have outlines or shadows, as
+/// far out as its outline is wide across and down, a pixel at least, and how it
+/// looks; only those of the first and last of its rows with glyphs reach out
+/// above and below, however wide they are. Each glyph's box is as tall as its
+/// letters are big, from its face's win ascent above the baseline, and, as in
 /// VSFilter, it and how far out it reaches are as much bigger again as its
-/// line's letters are scaled, and as much wider again as they're
-/// stretched, from where it starts and from its top.
+/// line's letters are scaled, and as much wider again as they're stretched,
+/// from where it starts and from its top.
 fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
     let (across, down) = line.borders;
     let scale = line.styled.scale;
-    let filled = || {
-        parts.iter().enumerate().flat_map(|(at, part)| {
-            part.rows
-                .iter()
-                .enumerate()
-                .filter(|(_, (_, width))| *width > 0.0)
-                .map(move |(row, _)| (at, row))
-        })
+    let lettered = || {
+        parts
+            .iter()
+            .enumerate()
+            .flat_map(|(at, part)| part.runs.iter().map(move |run| (at, run.row)))
     };
-    let (first, last) = (filled().next(), filled().last());
+    let (first, last) = (lettered().next(), lettered().next_back());
     let mut boxes: Vec<(Bounds<Pixels>, Run)> = Vec::new();
     let pieces = line.fills.iter().zip(&line.starts).zip(parts).enumerate();
     for (at, ((fill, &start), part)) in pieces {
@@ -346,8 +343,8 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
                     )
                 }
             };
-            // One that ends before it starts, its next letter set back
-            // further than its own is wide, runs from its end to its
+            // One that ends before it starts, what follows its letter set
+            // back further than that's wide, runs from its end to its
             // start, as VSFilter and libass fill it.
             let (start, end) = (x - beside, right + beside);
             let bounds = Bounds::from_corners(
@@ -359,7 +356,8 @@ fn boxes(line: &Line, parts: &[Part]) -> Vec<(Bounds<Pixels>, Run)> {
                 Some((united, run))
                     if ours
                         && (run.look, run.first) == (look, glyph.first)
-                        && bounds.left() <= united.right() =>
+                        && bounds.left() <= united.right()
+                        && united.left() <= bounds.right() =>
                 {
                     *united = Bounds::from_corners(
                         point(
