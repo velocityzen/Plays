@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::cast::target::State;
 use crate::testing::fixture;
+use crate::time::Seconds;
 use hdr::ActiveArea;
 use media::Orientation;
 use media::details::VideoDetails;
@@ -486,4 +488,477 @@ fn a_video_with_no_tags_is_cast_by_its_name(cx: &mut gpui::TestAppContext) {
     let load = loaded_on_a_tv(cx, fixture("clip.mp4"));
     assert!(!load.sound);
     assert_eq!(load.tags, Tags::titled("clip.mp4"));
+}
+
+/// A block casting the first file of its playlist to a TV that can go on
+/// to the next by itself, 100 s long there, at its start.
+struct Playlist {
+    window: crate::player_window::PlayerWindowHandle,
+    block: gpui::Entity<Block>,
+    fake: crate::cast::fake::FakeTarget,
+    tv: Device,
+}
+
+impl Playlist {
+    fn cast(
+        cx: &mut gpui::TestAppContext,
+        files: &[PathBuf],
+        shows: Shows,
+    ) -> (Self, gpui::VisualTestContext) {
+        use std::sync::Arc;
+
+        use crate::cast::fake::FakeTarget;
+        use crate::settings::{Save, SeveralFiles};
+        use crate::testing;
+
+        let (window, mut cx) = testing::start(cx);
+        let fake = FakeTarget::default();
+        let tv = fake.add("Living Room", shows);
+        fake.screen(&tv).lock().takes_next = true;
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |s| {
+                s.several_files = SeveralFiles::Playlist
+            });
+            cx.set_global(Casting::local(vec![Arc::new(fake.clone())]));
+        });
+        window
+            .update(&mut cx, |player_window, _, cx| {
+                player_window.open_paths(files.to_vec(), cx)
+            })
+            .unwrap();
+        testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+        let block = window
+            .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+            .unwrap();
+        block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
+        let playlist = Self {
+            window,
+            block,
+            fake,
+            tv,
+        };
+        // Its block isn't ticked before the TV says how long that is.
+        testing::wait_until(&mut cx, |_| playlist.loaded().len() == 1);
+        playlist.fake.screen(&playlist.tv).lock().status.duration = Some(Seconds(100.0));
+        playlist.rounds(&mut cx);
+        (playlist, cx)
+    }
+
+    /// Wait for the TV to be told to load a file for the `count`th time:
+    /// what that is.
+    fn loads(&self, cx: &mut gpui::TestAppContext, count: usize) -> crate::cast::target::Load {
+        crate::testing::wait_until(cx, |cx| {
+            // All that comes of what's known by now, as a player that
+            // opens says what it knows, and nothing after that.
+            self.rounds(cx);
+            self.loaded().len() == count
+        });
+        self.loaded().pop().unwrap()
+    }
+
+    /// What it was told to load, in turn.
+    fn loaded(&self) -> Vec<crate::cast::target::Load> {
+        use crate::cast::fake::Call;
+
+        let screen = self.fake.screen(&self.tv);
+        let calls = &screen.lock().calls;
+        (calls.iter())
+            .filter_map(|call| match call {
+                Call::Load(load) => Some(load.as_ref().clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What it was told to play next, in turn: None for nothing.
+    fn given(&self) -> Vec<Option<crate::cast::target::Load>> {
+        use crate::cast::fake::Call;
+
+        let screen = self.fake.screen(&self.tv);
+        let calls = &screen.lock().calls;
+        (calls.iter())
+            .filter_map(|call| match call {
+                Call::Next(next) => Some(next.as_deref().cloned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The TV says it's at `position`, and the block hears so.
+    fn at(&self, cx: &mut gpui::VisualTestContext, position: f64) {
+        self.fake.screen(&self.tv).lock().status.position = Seconds(position);
+        self.rounds(cx);
+    }
+
+    /// The block hears what the TV does, and does what comes of it: twice,
+    /// as what it asks then is done in the second.
+    fn rounds(&self, cx: &mut gpui::TestAppContext) {
+        for _ in 0..2 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            crate::testing::tick(self.window, cx);
+            cx.run_until_parked();
+        }
+    }
+
+    /// Wait for the block to have the file it goes on to open and all that
+    /// it's given with known, or for it to have none open.
+    fn settled(&self, cx: &mut gpui::VisualTestContext) {
+        crate::testing::wait_until(cx, |cx| {
+            crate::testing::tick(self.window, cx);
+            self.block.read_with(cx, |block, _| {
+                block.opened_ahead().is_none_or(|(_, player, _)| {
+                    player.error().is_some()
+                        || (player.is_known() && player.subtitles_settled() && player.cover_known())
+                })
+            })
+        });
+        self.rounds(cx);
+    }
+
+    /// Wait for the TV to be told what to play next for the `count`th
+    /// time, near the end of what it plays: the title of that.
+    fn next(&self, cx: &mut gpui::VisualTestContext, count: usize) -> Option<String> {
+        self.at(cx, 80.0);
+        self.settled(cx);
+        let mut given = self.given();
+        assert_eq!(given.len(), count, "{given:?}");
+        given.pop().unwrap().map(|next| next.tags.title.unwrap())
+    }
+
+    /// The TV goes on to what it was given by itself, and the block hears
+    /// so.
+    fn goes_on(&self, cx: &mut gpui::VisualTestContext) {
+        self.fake.screen(&self.tv).lock().go_on();
+        self.rounds(cx);
+    }
+
+    /// The file the block plays, and where that is, to 10 seconds: it
+    /// moves on as it's asked.
+    fn playing(&self, cx: &mut gpui::VisualTestContext) -> (String, f64) {
+        self.block.read_with(cx, |block, _| {
+            assert!(block.casting().is_some());
+            let name = block.file().unwrap().file_name().unwrap();
+            let place = (block.position() / 10.0).floor() * 10.0;
+            (name.to_string_lossy().into_owned(), place)
+        })
+    }
+
+    fn told_to_stop(&self) -> bool {
+        use crate::cast::fake::Call;
+
+        (self.fake.screen(&self.tv).lock().calls).contains(&Call::Stop)
+    }
+}
+
+/// A TV is given the next file of a playlist before the one it plays ends,
+/// and the block goes on to it with the TV, once, without giving it that
+/// again: its name, its length, where it is, and the file after it.
+#[gpui::test]
+fn a_playlist_goes_on_with_a_tv_that_goes_on_by_itself(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv", "clip-hdr10.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    cast.at(&mut cx, 60.0);
+    cast.settled(&mut cx);
+    assert!(cast.given().is_empty(), "too early");
+
+    assert_eq!(cast.next(&mut cx, 1).as_deref(), Some("clip-subs.mkv"));
+    let next = cast.given().pop().unwrap().unwrap();
+    assert_eq!((next.start, next.autoplay), (0.0, true));
+    assert_eq!(cast.playing(&mut cx), ("clip.mp4".into(), 80.0));
+    cast.rounds(&mut cx);
+    assert_eq!(cast.given().len(), 1, "once");
+
+    cast.goes_on(&mut cx);
+    assert_eq!(cast.playing(&mut cx), ("clip-subs.mkv".into(), 0.0));
+    cast.block.read_with(&cx, |block, _| {
+        assert!(block.is_playing());
+        assert_eq!(block.playlist_counter().as_deref(), Some("2 of 3"));
+        assert_eq!(block.duration(), next.duration);
+    });
+    // Its length there is what the TV was told, 2 s: the last is next.
+    cast.settled(&mut cx);
+    let given = cast.given().pop().unwrap().unwrap();
+    assert_eq!(given.tags.title.as_deref(), Some("clip-hdr10.mkv"));
+    cast.goes_on(&mut cx);
+    assert_eq!(cast.playing(&mut cx).0, "clip-hdr10.mkv");
+    cast.settled(&mut cx);
+    assert_eq!(cast.given().len(), 2, "nothing after the last");
+    assert_eq!(cast.loaded().len(), 1);
+    assert!(!cast.told_to_stop());
+
+    // What's asked there now is of that file; played here again, it's from
+    // there.
+    cast.block.update(&mut cx, |block, _| {
+        block.pause();
+        block.seek(Seconds(1.0));
+    });
+    cast.rounds(&mut cx);
+    let last = cast.fake.screen(&cast.tv).lock().calls.pop();
+    assert_eq!(last, Some(crate::cast::fake::Call::Seek(1.0)));
+    cast.block
+        .update(&mut cx, |block, cx| block.cast_to(None, cx));
+    cx.run_until_parked();
+    assert!(cast.told_to_stop());
+    cast.block.read_with(&cx, |block, _| {
+        assert!(block.casting().is_none());
+        assert_eq!(block.position(), 1.0);
+    });
+}
+
+/// Ticked once the TV is known to have gone on, but before it's looked at,
+/// the block goes on with it first: how far off the next file's end is
+/// doesn't have the one opened ahead let go of, and opened anew.
+#[gpui::test]
+fn a_block_ticked_as_a_tv_goes_on_goes_on_first(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    cast.next(&mut cx, 1);
+    {
+        let screen = cast.fake.screen(&cast.tv);
+        let mut screen = screen.lock();
+        screen.next.as_mut().expect("given").duration = Some(100.0);
+        screen.go_on();
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    let on = |cx: &gpui::VisualTestContext| {
+        cast.block
+            .read_with(cx, |block, _| block.file() == Some(files[1].as_path()))
+    };
+    while !on(&cx) {
+        assert!(cx.executor().tick(), "it goes on");
+        crate::testing::tick(cast.window, &mut cx);
+    }
+    let known = (cast.block).read_with(&cx, |block, _| block.player().is_known());
+    assert!(known, "it was open");
+    cast.rounds(&mut cx);
+    assert_eq!(cast.playing(&mut cx).0, "clip-subs.mkv");
+    assert_eq!(cast.given().len(), 1, "nor is it given again");
+    assert_eq!(cast.loaded().len(), 1);
+}
+
+/// A next file that fails here, though what's in it is known, isn't given.
+#[gpui::test]
+fn a_tv_isnt_to_go_on_to_a_file_that_failed(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    cast.at(&mut cx, 60.0);
+    cast.fake.screen(&cast.tv).lock().status.position = Seconds(80.0);
+    // Failed as soon as it's opened, before the block is ticked again.
+    crate::testing::wait_until(&mut cx, |cx| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        crate::testing::tick(cast.window, cx);
+        cast.block.update(cx, |block, _| {
+            let Some(player) = block.playback.next_player() else {
+                return false;
+            };
+            player.fail("the drive went".into());
+            true
+        })
+    });
+    crate::testing::wait_until(&mut cx, |cx| {
+        cast.block.read_with(cx, |block, _| {
+            (block.opened_ahead()).is_none_or(|(_, player, _)| {
+                player.info().is_some() && player.subtitles_settled() && player.cover_known()
+            })
+        })
+    });
+    let opened = |cx: &gpui::VisualTestContext| {
+        cast.block
+            .read_with(cx, |block, _| block.opened_ahead().is_some())
+    };
+    assert!(opened(&cx));
+    cast.rounds(&mut cx);
+    assert_eq!(cast.given(), []);
+}
+
+/// The file the TV went on from was played to its end, not left partway.
+#[gpui::test]
+fn the_file_a_tv_went_on_from_doesnt_resume(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    cast.at(&mut cx, 50.0);
+    let place = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| {
+            Settings::update(cx, crate::settings::Save::Later, |s| {
+                s.resume_in_playlists = true
+            });
+            crate::progress::recall(&files[0], true, cx)
+        })
+    };
+    cx.update(|_, cx| crate::progress::note(cast.block.read(cx).progress(), false, cx));
+    assert!(place(&mut cx).is_some_and(|place| place >= 50.0));
+    cast.next(&mut cx, 1);
+    // The TV is halfway through the next one as the block hears of it.
+    (cast.fake.screen(&cast.tv).lock().next.as_mut())
+        .expect("given")
+        .start = 1.0;
+    cast.goes_on(&mut cx);
+    assert_eq!(cast.playing(&mut cx).0, "clip-subs.mkv");
+    assert_eq!(place(&mut cx), None);
+}
+
+/// The next episode in a folder is given the same way, delayed as the one
+/// before, and nothing is served again as the block goes on to it.
+#[gpui::test]
+fn the_next_episode_goes_as_the_one_before_plays(cx: &mut gpui::TestAppContext) {
+    let clip = std::fs::read(fixture("clip.mp4")).unwrap();
+    let named = media::testing::made::in_own_folder(
+        &fixture("clip.mp4"),
+        "cast-episodes",
+        &[("1.mp4", &clip), ("2.mp4", &clip)],
+    );
+    let [first, second] = ["1.mp4", "2.mp4"].map(|name| named.with_file_name(name));
+    let (cast, mut cx) = Playlist::cast(cx, &[first], Shows::Video);
+    cast.block.update(&mut cx, |block, cx| {
+        block.set_audio_delay(Seconds(0.25), cx);
+    });
+    cast.rounds(&mut cx);
+    let loads = cast.loaded().len();
+    cast.fake.screen(&cast.tv).lock().status.duration = Some(Seconds(100.0));
+    assert_eq!(cast.next(&mut cx, 1).as_deref(), Some("2.mp4"));
+    let delay = |cx: &mut gpui::VisualTestContext| {
+        cast.block.read_with(cx, |block, _| {
+            (block.opened_ahead()).map(|(_, player, _)| player.audio_delay())
+        })
+    };
+    assert_eq!(delay(&mut cx), Some(0.25));
+    cast.goes_on(&mut cx);
+    assert_eq!(cast.playing(&mut cx).0, "2.mp4");
+    let block = cast.block.read_with(&cx, |block, _| {
+        (block.file() == Some(&second), block.player().audio_delay())
+    });
+    assert_eq!(block, (true, 0.25));
+    assert_eq!(cast.loaded().len(), loads, "served as it plays here");
+}
+
+/// A TV is given nothing next while the block loops or stays on its file,
+/// and what it was given is taken back.
+#[gpui::test]
+fn a_tv_isnt_to_go_on_where_the_block_doesnt(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    assert!(cast.next(&mut cx, 1).is_some());
+    cast.block
+        .update(&mut cx, |block, _| block.set_looping(true));
+    assert_eq!(cast.next(&mut cx, 2), None, "loops");
+    cast.block
+        .update(&mut cx, |block, _| block.set_looping(false));
+    assert!(cast.next(&mut cx, 3).is_some());
+    cast.at(&mut cx, 20.0);
+    assert_eq!(cast.given().len(), 4, "sought back");
+    assert_eq!(cast.given().pop().unwrap(), None);
+    assert!(cast.next(&mut cx, 5).is_some());
+    cast.block.update(&mut cx, |block, cx| block.stay(cx));
+    assert_eq!(cast.next(&mut cx, 6), None, "stays");
+}
+
+/// As what's next changes, the TV is given that: another file of the
+/// playlist, or the same in another language.
+#[gpui::test]
+fn a_tv_is_given_what_is_next_now(cx: &mut gpui::TestAppContext) {
+    let files = ["clip-subs.mkv", "clip.mp4", "clip-languages.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    assert_eq!(cast.next(&mut cx, 1).as_deref(), Some("clip.mp4"));
+    cast.block.update(&mut cx, |block, cx| {
+        block.remove_from_playlist(&[2], cx);
+    });
+    assert_eq!(cast.next(&mut cx, 3).as_deref(), Some("clip-languages.mkv"));
+    assert_eq!(cast.given()[1], None, "taken back first");
+    cast.block.update(&mut cx, |block, cx| {
+        block.select_track(TrackKind::Subtitle, None, cx)
+    });
+    cast.settled(&mut cx);
+    let last = cast.given().pop().unwrap().expect("given again");
+    assert_eq!(last.tags.title.as_deref(), Some("clip-languages.mkv"));
+    assert!(cast.given().len() > 3);
+}
+
+/// Where the block's playlist changed just as the TV went on, the TV plays
+/// what is next now; and where nothing is, the one before again, waiting.
+#[gpui::test]
+fn a_tv_that_went_on_to_what_isnt_next_now_is_given_what_is(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv", "clip-hdr10.mkv"].map(fixture);
+    for (files, plays, autoplay) in [
+        (&files[..], "clip-hdr10.mkv", true),
+        (&files[..2], "clip.mp4", false),
+    ] {
+        let mut app = cx.clone();
+        let (cast, mut cx) = Playlist::cast(&mut app, files, Shows::Video);
+        assert!(cast.next(&mut cx, 1).is_some());
+        cast.fake.screen(&cast.tv).lock().go_on();
+        // Not heard there yet.
+        cast.block.update(&mut cx, |block, cx| {
+            block.remove_from_playlist(&[2], cx);
+        });
+        let load = cast.loads(&mut cx, 2);
+        assert_eq!(load.tags.title.as_deref(), Some(plays));
+        assert_eq!((load.start, load.autoplay), (0.0, autoplay));
+        cast.rounds(&mut cx);
+        assert_eq!(cast.playing(&mut cx).0, plays);
+        assert_eq!(
+            cast.block.read_with(&cx, |block, _| block.is_playing()),
+            autoplay
+        );
+    }
+}
+
+/// A file that resumes partway, one with a picture for a speaker, one that
+/// doesn't play and a TV that can't go on by itself: each next file is cast
+/// as the one before ends, as it always was.
+#[gpui::test]
+fn what_cant_go_on_there_is_cast_once_the_one_before_ends(cx: &mut gpui::TestAppContext) {
+    let nothing = media::testing::made::in_own_folder(
+        &fixture("clip.mp4"),
+        "goes-on-to-none",
+        &[("no-video.mp4", b"nothing to play".to_vec())],
+    );
+    let no_video = nothing.with_file_name("no-video.mp4");
+    let sound = fixture("tone.m4a");
+    let cases = [
+        ("partway", [fixture("clip.mp4"), fixture("clip-subs.mkv")]),
+        ("a picture", [sound.clone(), fixture("clip.mp4")]),
+        ("broken", [sound.clone(), no_video]),
+        ("can't", [sound, fixture("tune.flac")]),
+    ];
+    for (why, files) in cases {
+        let shows = match why {
+            "a picture" => Shows::Sound,
+            _ => Shows::Video,
+        };
+        let mut app = cx.clone();
+        let (cast, mut cx) = Playlist::cast(&mut app, &files, shows);
+        match why {
+            "partway" => cx.update(|_, cx| {
+                Settings::update(cx, crate::settings::Save::Later, |s| {
+                    s.resume_in_playlists = true
+                });
+                let note = crate::progress::Note {
+                    file: files[1].clone(),
+                    position: 1.0,
+                    duration: 2.0,
+                    kept: crate::progress::Kept::default(),
+                };
+                crate::progress::note(Some(note), false, cx);
+            }),
+            "can't" => cast.fake.screen(&cast.tv).lock().takes_next = false,
+            _ => {}
+        }
+        cast.at(&mut cx, 80.0);
+        cast.settled(&mut cx);
+        assert_eq!(cast.given(), [], "{why}");
+        cast.fake.screen(&cast.tv).lock().status.state = State::Ended;
+        if why == "broken" {
+            continue;
+        }
+        let load = cast.loads(&mut cx, 2);
+        let title = files[1].file_name().unwrap().to_string_lossy().into_owned();
+        if why != "can't" {
+            assert_eq!(load.tags.title, Some(title), "{why}");
+        }
+    }
 }

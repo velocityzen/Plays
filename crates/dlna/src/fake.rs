@@ -46,6 +46,8 @@ pub struct State {
     /// The track it says it plays, when that isn't `uri`.
     pub track: Option<String>,
     pub metadata: String,
+    /// What it was given to play next, and the DIDL-Lite with it.
+    pub next: Option<(String, String)>,
     /// AVTransport's state, as it says it.
     pub transport: String,
     /// Seconds.
@@ -105,7 +107,10 @@ impl State {
     }
 
     fn playback(&self) -> Playback {
+        let (next_url, next_metadata) = self.next.clone().unwrap_or_default();
         Playback {
+            next_url,
+            next_metadata,
             url: self.uri.clone(),
             metadata: self.metadata.clone(),
             track: self.track.clone(),
@@ -116,6 +121,14 @@ impl State {
             volume: self.volume,
             muted: self.muted,
         }
+    }
+
+    /// Be at the start of what's at `url`.
+    fn set(&mut self, url: String, metadata: String) {
+        self.uri = url;
+        self.duration = Described::read(&metadata).duration.unwrap_or(0.0);
+        self.metadata = metadata;
+        self.position = 0.0;
     }
 
     /// Do what it's told, or say why not.
@@ -133,11 +146,11 @@ impl State {
                 return Err(Fault::TransportLocked);
             }
             Told::Set { url, metadata } => {
-                self.uri = url;
-                self.duration = Described::read(&metadata).duration.unwrap_or(0.0);
-                self.metadata = metadata;
-                self.position = 0.0;
+                self.set(url, metadata);
                 self.transport = "STOPPED".into();
+            }
+            Told::Next { url, metadata } => {
+                self.next = (!url.is_empty()).then_some((url, metadata));
             }
             Told::Play if self.uri.is_empty() => return Err(Fault::TransitionNotAvailable),
             Told::Play => self.transport = "PLAYING".into(),
@@ -290,6 +303,7 @@ impl FakeRenderer {
             uri: String::new(),
             track: None,
             metadata: String::new(),
+            next: None,
             transport: "NO_MEDIA_PRESENT".into(),
             position: 0.0,
             duration: 0.0,
@@ -387,6 +401,17 @@ impl FakeRenderer {
             let mut state = self.state();
             state.transport = "STOPPED".into();
             state.position = state.duration;
+        }
+        self.receiver.changed_and_told();
+    }
+
+    /// Go on to what it was given to play next, by itself, as what it
+    /// plays ends.
+    pub fn go_on(&self) {
+        {
+            let mut state = self.state();
+            let (url, metadata) = state.next.take().expect("something to go on to");
+            state.set(url, metadata);
         }
         self.receiver.changed_and_told();
     }

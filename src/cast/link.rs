@@ -209,11 +209,41 @@ enum Command {
         start: f64,
         autoplay: bool,
     },
+    /// What the device is to go on to by itself once what it plays ends, or
+    /// that it isn't to.
+    Next(Option<Box<Request>>),
 }
+
+impl Command {
+    /// Whether it's of the file it was asked for, and nothing to the next.
+    fn is_of_its_file(&self) -> bool {
+        match self {
+            Self::Seek(_)
+            | Self::Step { .. }
+            | Self::Subtitles { .. }
+            | Self::Reload { .. }
+            | Self::Changes { .. }
+            | Self::Next(_) => true,
+            Self::Play | Self::Pause | Self::Speed(_) | Self::Volume { .. } | Self::Looping(_) => {
+                false
+            }
+        }
+    }
+}
+
+/// A command, and which of the files the device went on to it's for: the
+/// first is 0.
+type Asking = (u64, Command);
 
 /// What the link's thread tells the block.
 struct Shared {
     phase: Phase,
+    /// Which of the files it went on to by itself it plays: the first is 0.
+    file: u64,
+    /// The one it went on to last.
+    went_on_to: Option<Source>,
+    /// Whether the device can go on to another by itself.
+    takes_next: bool,
     /// What the device last said, and when it was there.
     status: Option<(Status, Instant)>,
     /// Playing, it has been seen to move on since it was last told where
@@ -237,7 +267,7 @@ struct Asked {
 
 pub struct Link {
     device: Device,
-    commands: UnboundedSender<Command>,
+    commands: UnboundedSender<Asking>,
     /// Set as the link goes, so the media isn't read on for it.
     cancel: Arc<AtomicBool>,
     /// Set for the device to be left as it is once the link goes
@@ -247,6 +277,9 @@ pub struct Link {
     /// Commands sent so far.
     sent: u64,
     asked: Asked,
+    /// Which of the files the device went on to by itself the block knows
+    /// it plays (`take_went_on`).
+    file: u64,
     /// Whose time the device is moved on by, since it was heard: in a
     /// test, the time the test moves on.
     executor: BackgroundExecutor,
@@ -268,6 +301,9 @@ impl Link {
         let (commands, receiver) = mpsc::unbounded();
         let shared = Arc::new(Mutex::new(Shared {
             phase: Phase::Connecting,
+            file: 0,
+            went_on_to: None,
+            takes_next: false,
             status: None,
             moving: false,
             done: 0,
@@ -305,6 +341,7 @@ impl Link {
             shared,
             sent: 0,
             asked,
+            file: 0,
             executor: executor.clone(),
             task,
         }
@@ -403,7 +440,29 @@ impl Link {
     fn send(&mut self, command: Command, asked: Asked) {
         self.asked = asked;
         self.sent += 1;
-        let _ = self.commands.unbounded_send(command);
+        let _ = self.commands.unbounded_send((self.file, command));
+    }
+
+    /// Whether the device can be given what to play next (`give_next`).
+    pub fn takes_next(&self) -> bool {
+        self.shared.lock().takes_next
+    }
+
+    /// Have the device go on to `next` by itself once what it plays ends,
+    /// in place of what it was given before; or, with none, not to. It
+    /// changes nothing of what plays, so it isn't waited for.
+    pub fn give_next(&self, next: Option<Request>) {
+        let next = Command::Next(next.map(Box::new));
+        let _ = self.commands.unbounded_send((self.file, next));
+    }
+
+    /// What the device went on to by itself, of what it was given to play
+    /// next, once: all the link says is of that from then on, and all
+    /// that's asked of it is for that.
+    pub fn take_went_on(&mut self) -> Option<Source> {
+        let shared = self.shared.lock();
+        let before = std::mem::replace(&mut self.file, shared.file);
+        (before != shared.file).then(|| shared.went_on_to.clone())?
     }
 
     pub fn play(&mut self) {
@@ -583,7 +642,7 @@ trait Hooks {
 async fn run(
     (target, device, served): (&dyn Target, &Device, (Arc<Server>, Arc<AtomicBool>)),
     request: Request,
-    (mut commands, passing_on): (UnboundedReceiver<Command>, Arc<AtomicBool>),
+    (mut commands, passing_on): (UnboundedReceiver<Asking>, Arc<AtomicBool>),
     shared: Arc<Mutex<Shared>>,
     executor: &BackgroundExecutor,
 ) {
@@ -654,6 +713,82 @@ enum Round {
     Over,
 }
 
+/// A file as it's served for the device.
+struct Item {
+    request: CastRequest,
+    cast: Cast,
+    /// Its cover art, served beside each cast of it.
+    cover: Option<Arc<[u8]>>,
+    subtitles: Option<SubtitleChoice>,
+    load: Load,
+}
+
+impl Item {
+    /// `request`, served by `server` for the device at `address`, whose
+    /// `session` plays as `profile` says; unless `cancel` is set
+    /// meanwhile.
+    fn serve(
+        session: &dyn Session,
+        profile: &Profile,
+        (server, cancel): (&Server, &Arc<AtomicBool>),
+        address: SocketAddr,
+        request: Request,
+    ) -> Result<Self, Error> {
+        // A player reads a file's subtitles itself.
+        let subtitles = match profile.player {
+            true => request.subtitles,
+            false => request.subtitles.map(with_encoding),
+        };
+        let cast_request = request.changes.asked_in(CastRequest {
+            subtitles: subtitles.as_ref().map(|choice| choice.source.clone()),
+            text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
+            video: request.video,
+            audio: request.audio,
+            // Casting shares decoders and room on the GPU with playback.
+            decoders: pool::global(),
+            ..CastRequest::new(request.source, profile.clone())
+        });
+        let cast = server
+            .add_unless(cast_request.clone(), address, cancel)
+            .map_err(|err| Error::Failed(err.to_string()))?;
+        let load = Load {
+            tags: request.tags,
+            start: request.start,
+            autoplay: request.autoplay,
+            volume: request.volume,
+            muted: request.muted,
+            picture_here: request.picture_here,
+            cast_id: request.cast_id,
+            cover: cover(session, server, &cast, request.cover.as_deref()),
+            ..load_for(&cast)
+        };
+        let mut item = Self {
+            request: cast_request,
+            cast,
+            cover: request.cover,
+            subtitles,
+            load,
+        };
+        if !profile.player {
+            item.load.subtitles = item.served_subtitles();
+        }
+        Ok(item)
+    }
+
+    /// The subtitles picked, at the stream server's URLs for them.
+    fn served_subtitles(&self) -> Option<Subtitles> {
+        let choice = self.subtitles.as_ref()?;
+        Some(Subtitles {
+            source: choice.source.clone(),
+            webvtt_url: self.cast.webvtt_url()?,
+            srt_url: self.cast.srt_url()?,
+            language: choice.language.clone(),
+            name: choice.name.clone(),
+            style: choice.style.clone(),
+        })
+    }
+}
+
 /// The session, on the link's thread, and what it plays.
 struct Worker {
     session: Box<dyn Session>,
@@ -663,12 +798,11 @@ struct Worker {
     /// Set as the link goes: the media isn't read on for it.
     cancel: Arc<AtomicBool>,
     address: SocketAddr,
-    request: CastRequest,
-    cast: Cast,
-    /// Its cover art, served beside each cast of it.
-    cover: Option<Arc<[u8]>>,
-    subtitles: Option<SubtitleChoice>,
-    load: Load,
+    /// What the device plays, and what it's to go on to by itself.
+    item: Item,
+    next: Option<Item>,
+    /// How many times it went on.
+    file: u64,
     looping: bool,
     /// What the device last said it was doing.
     state: State,
@@ -705,46 +839,21 @@ impl Worker {
     ) -> Result<Self, Error> {
         let session = target.connect(device)?;
         let profile = session.profile();
-        // A player reads a file's subtitles itself.
-        let subtitles = match profile.player {
-            true => request.subtitles,
-            false => request.subtitles.map(with_encoding),
-        };
-        let cast_request = request.changes.asked_in(CastRequest {
-            subtitles: subtitles.as_ref().map(|choice| choice.source.clone()),
-            text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
-            video: request.video,
-            audio: request.audio,
-            // Casting shares decoders and room on the GPU with playback.
-            decoders: pool::global(),
-            ..CastRequest::new(request.source, profile.clone())
-        });
-        let cast = server
-            .add_unless(cast_request.clone(), device.address, &cancel)
-            .map_err(|err| Error::Failed(err.to_string()))?;
-        let load = Load {
-            tags: request.tags,
-            start: request.start,
-            autoplay: request.autoplay,
-            volume: request.volume,
-            muted: request.muted,
-            picture_here: request.picture_here,
-            cast_id: request.cast_id,
-            cover: cover(&*session, &server, &cast, request.cover.as_deref()),
-            ..load_for(&cast)
-        };
+        let (video, audio) = (request.video, request.audio);
+        let (changes, speed) = (request.changes, request.speed);
+        let looping = request.looping;
+        let served = (&*server, &cancel);
+        let item = Item::serve(&*session, &profile, served, device.address, request)?;
         let mut worker = Self {
             session,
             profile,
             server,
             cancel,
             address: device.address,
-            request: cast_request,
-            cast,
-            cover: request.cover,
-            subtitles,
-            load,
-            looping: request.looping,
+            item,
+            next: None,
+            file: 0,
+            looping,
             state: State::Buffering,
             since: None,
             done: 0,
@@ -752,15 +861,13 @@ impl Worker {
             shared,
         };
         if worker.profile.player {
-            worker.load.played = Some(Box::new(Played {
-                video: request.video,
-                audio: request.audio,
+            worker.item.load.played = Some(Box::new(Played {
+                video,
+                audio,
                 subtitles: worker.played_subtitles(),
-                changes: request.changes,
-                speed: request.speed,
+                changes,
+                speed,
             }));
-        } else {
-            worker.load.subtitles = worker.served_subtitles();
         }
         Ok(worker)
     }
@@ -769,24 +876,24 @@ impl Worker {
     /// it was made, which takes a while: it isn't served then.
     fn begin(mut self, device: &Device) -> Result<Self, Error> {
         if self.cancel.load(Ordering::Relaxed) {
-            self.server.remove(&self.cast);
+            self.server.remove(&self.item.cast);
             return Err(Error::Failed("called off before it played".into()));
         }
-        if let Err(err) = self.session.load(&self.load) {
-            self.server.remove(&self.cast);
+        if let Err(err) = self.session.load(&self.item.load) {
+            self.server.remove(&self.item.cast);
             let _ = self.session.stop();
             return Err(err);
         }
         {
             let mut shared = self.shared.lock();
-            shared.phase = on(&self.cast, &self.profile);
-            shared.duration = self.cast.duration();
+            shared.phase = on(&self.item.cast, &self.profile);
+            shared.duration = self.item.cast.duration();
         }
         log::info!(
             "casting to {} ({}): {}",
             device.name,
             device.kind,
-            served(&self.cast, &self.profile)
+            served(&self.item.cast, &self.profile)
         );
         Ok(self)
     }
@@ -794,7 +901,7 @@ impl Worker {
     /// How often the device is asked what it's doing: as often as a
     /// picture here follows it.
     fn poll(&self) -> Duration {
-        if self.load.picture_here {
+        if self.item.load.picture_here {
             FOLLOW_POLL
         } else {
             STATUS_POLL
@@ -804,9 +911,21 @@ impl Worker {
     /// A round: do `commands`, what the block asked since the last, and ask
     /// the device what it's doing, heard as it answers, by `now`, where it
     /// doesn't say when.
-    fn serve_once(&mut self, commands: Vec<Command>, now: impl Fn() -> Instant) -> Round {
-        self.done += commands.len() as u64;
+    fn serve_once(&mut self, commands: Vec<Asking>, now: impl Fn() -> Instant) -> Round {
+        self.done += (commands.iter())
+            .filter(|(_, command)| !matches!(command, Command::Next(_)))
+            .count() as u64;
+        let file = self.file;
+        // What was asked of a file it has gone on from is nothing to this.
+        let commands = (commands.into_iter())
+            .filter(|(of, command)| *of == file || !command.is_of_its_file())
+            .map(|(_, command)| command)
+            .collect();
         for command in coalesce(commands) {
+            self.follow();
+            if self.file != file && command.is_of_its_file() {
+                continue;
+            }
             if matches!(
                 command,
                 Command::Play
@@ -830,7 +949,12 @@ impl Worker {
                 Err(over) => return self.over(over),
             }
         }
-        let status = match self.session.status() {
+        let mut status = self.session.status();
+        if self.follow() {
+            // It may have been of the file before.
+            status = self.session.status();
+        }
+        let status = match status {
             Ok(status) => in_reason(status),
             Err(Error::FileRefused { from, playing }) => {
                 self.since = None;
@@ -848,7 +972,7 @@ impl Worker {
         // Not as the round began: an answer may take a while to come.
         let heard = now();
         self.state = status.state;
-        if status.state == State::Ended && self.looping && !self.load.live {
+        if status.state == State::Ended && self.looping && !self.item.load.live {
             self.since = None;
             match self.restart() {
                 Err(Error::Failed(why)) => log::debug!("casting: looping: {why}"),
@@ -864,6 +988,14 @@ impl Worker {
         }
         let at = status.at.map_or(heard, |at| self.hooks.heard_at(at, heard));
         let mut shared = self.shared.lock();
+        if shared.file != self.file {
+            shared.file = self.file;
+            shared.went_on_to = Some(self.item.request.source.clone());
+            shared.phase = on(&self.item.cast, &self.profile);
+            shared.duration = self.item.cast.duration();
+            shared.moving = false;
+        }
+        shared.takes_next = self.session.takes_next();
         let before = shared.status.filter(|_| shared.moving && moving);
         shared.status = Some(late_or_not(before, (status, at)));
         shared.moving = moving;
@@ -871,27 +1003,77 @@ impl Worker {
         Round::Going
     }
 
+    /// Take what was next for what the device plays, if it went on to that
+    /// by itself: whether it did.
+    fn follow(&mut self) -> bool {
+        if !self.session.went_on() {
+            return false;
+        }
+        let Some(mut next) = self.next.take() else {
+            return false;
+        };
+        log::info!("casting: it went on to {}", next.load.url);
+        next.load.volume = self.item.load.volume;
+        next.load.muted = self.item.load.muted;
+        let before = std::mem::replace(&mut self.item, next);
+        self.server.remove(&before.cast);
+        self.file += 1;
+        self.state = State::Buffering;
+        self.since = None;
+        true
+    }
+
+    /// Have the device go on to `next` once what it plays ends, or to
+    /// nothing. It plays on where that can't be done, which isn't said: the
+    /// block has it play what's next then.
+    fn serve_next(&mut self, next: Option<Request>) -> Result<(), Error> {
+        let served = (&*self.server, &self.cancel);
+        let next = next
+            .filter(|_| self.session.takes_next())
+            .map(|next| Item::serve(&*self.session, &self.profile, served, self.address, next))
+            .transpose()
+            .inspect_err(|err| log::info!("casting: can't serve what's next: {err}"))
+            .ok()
+            .flatten();
+        let told = self.session.set_next(next.as_ref().map(|next| &next.load));
+        // The device leaves the URL of the one before once it's told.
+        if let Some(before) = std::mem::replace(&mut self.next, next) {
+            self.server.remove(&before.cast);
+        }
+        match told {
+            Err(Error::Failed(why)) => {
+                log::info!("casting: what's next: {why}");
+                Ok(())
+            }
+            told => told,
+        }
+    }
+
     fn apply(&mut self, command: Command) -> Result<(), Error> {
         match command {
+            Command::Next(next) => self.serve_next(next.map(|next| *next)),
             // A device that plays the media itself is told of other tracks,
             // subtitles and changes, and nothing is served again.
             Command::Subtitles { subtitles, .. } if self.profile.player => {
-                self.subtitles = subtitles.map(|choice| *choice);
-                self.request.subtitles =
-                    self.subtitles.as_ref().map(|choice| choice.source.clone());
+                self.item.subtitles = subtitles.map(|choice| *choice);
+                self.item.request.subtitles = self
+                    .item
+                    .subtitles
+                    .as_ref()
+                    .map(|choice| choice.source.clone());
                 let subtitles = self.played_subtitles();
                 self.tell_played(|played| played.subtitles = subtitles)
             }
             Command::Reload { video, audio, .. } if self.profile.player => {
-                self.request.video = video;
-                self.request.audio = audio;
+                self.item.request.video = video;
+                self.item.request.audio = audio;
                 self.tell_played(|played| {
                     played.video = video;
                     played.audio = audio;
                 })
             }
             Command::Changes { changes, .. } if self.profile.player => {
-                self.request = changes.asked_in(self.request.clone());
+                self.item.request = changes.asked_in(self.item.request.clone());
                 self.tell_played(|played| played.changes = changes)
             }
             Command::Speed(speed) if self.profile.player => {
@@ -917,8 +1099,8 @@ impl Worker {
                 Ok(())
             }
             Command::Volume { volume, muted } => {
-                self.load.volume = volume;
-                self.load.muted = muted;
+                self.item.load.volume = volume;
+                self.item.load.muted = muted;
                 self.session.set_volume(volume, muted)
             }
             Command::Looping(looping) => {
@@ -943,23 +1125,23 @@ impl Worker {
                 let request = CastRequest {
                     video,
                     audio,
-                    ..self.request.clone()
+                    ..self.item.request.clone()
                 };
-                self.serve_again(request, self.subtitles.clone(), start, autoplay)
+                self.serve_again(request, self.item.subtitles.clone(), start, autoplay)
             }
             Command::Changes {
                 changes,
                 start,
                 autoplay,
             } => {
-                let request = changes.asked_in(self.request.clone());
+                let request = changes.asked_in(self.item.request.clone());
                 if self.serves_as(&request) {
                     // As it can't be delayed or adjusted, or already is.
-                    self.request = request;
+                    self.item.request = request;
                     return Ok(());
                 }
                 self.since = None;
-                self.serve_again(request, self.subtitles.clone(), start, autoplay)
+                self.serve_again(request, self.item.subtitles.clone(), start, autoplay)
             }
         }
     }
@@ -967,7 +1149,7 @@ impl Worker {
     /// Have the device play the media as `change` makes what it was told
     /// to, unless that's as it was.
     fn tell_played(&mut self, change: impl FnOnce(&mut Played)) -> Result<(), Error> {
-        let Some(played) = &mut self.load.played else {
+        let Some(played) = &mut self.item.load.played else {
             return Ok(());
         };
         let was = played.clone();
@@ -982,10 +1164,10 @@ impl Worker {
     /// them: a file's served beside the media, as it is. None where it
     /// can't be served.
     fn played_subtitles(&self) -> Option<PlayedSubtitles> {
-        let choice = self.subtitles.as_ref()?;
+        let choice = self.item.subtitles.as_ref()?;
         let beside = |path: &std::path::Path| {
             self.server
-                .add_beside(&self.cast, path)
+                .add_beside(&self.item.cast, path)
                 .inspect_err(|err| {
                     log::warn!("casting: can't serve {}: {err}", path.display());
                     self.shared.lock().failure = Some(format!("can't serve the subtitles: {err}"));
@@ -1029,8 +1211,6 @@ impl Worker {
         })
     }
 
-    /// Serve the media again as `request` says, with `subtitles`, and
-    /// load it there from `start`.
     /// Serve `subtitles` from now on: in the playlist beside the media,
     /// or, where they go in the picture, with the media served again, to
     /// play from `start`, `autoplay` or not.
@@ -1043,28 +1223,31 @@ impl Worker {
         let request = CastRequest {
             subtitles: subtitles.as_ref().map(|choice| choice.source.clone()),
             text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
-            ..self.request.clone()
+            ..self.item.request.clone()
         };
-        let planned = self.cast.planned(&request);
+        let planned = self.item.cast.planned(&request);
         let drawn = planned.as_ref().and_then(|plan| plan.subtitles.clone());
-        let redrawn = drawn.is_some() && request.text != self.request.text;
+        let redrawn = drawn.is_some() && request.text != self.item.request.text;
         // A file as it is goes as HLS while its subtitles go in the
         // playlist alone, and back once they're off.
-        let moved = planned.is_some_and(|plan| plan.delivery != self.cast.plan().delivery);
-        if drawn != self.cast.plan().subtitles || redrawn || moved {
+        let moved = planned.is_some_and(|plan| plan.delivery != self.item.cast.plan().delivery);
+        if drawn != self.item.cast.plan().subtitles || redrawn || moved {
             // In the picture: served again, at URLs of its own, so
             // nothing made with the old ones is fetched.
             return self.serve_again(request, subtitles, start, autoplay);
         }
         self.server
-            .set_subtitles(&self.cast, request.subtitles.clone())
+            .set_subtitles(&self.item.cast, request.subtitles.clone())
             .map_err(|err| Error::Failed(format!("can't serve the subtitles: {err}")))?;
-        self.subtitles = subtitles;
-        self.request = request;
-        self.load.subtitles = self.served_subtitles();
-        self.session.set_subtitles(self.load.subtitles.as_ref())
+        self.item.subtitles = subtitles;
+        self.item.request = request;
+        self.item.load.subtitles = self.item.served_subtitles();
+        self.session
+            .set_subtitles(self.item.load.subtitles.as_ref())
     }
 
+    /// Serve the media again as `request` says, with `subtitles`, and
+    /// load it there from `start`.
     fn serve_again(
         &mut self,
         request: CastRequest,
@@ -1076,30 +1259,30 @@ impl Worker {
             .server
             .add_unless(request.clone(), self.address, &self.cancel)
             .map_err(|err| Error::Failed(err.to_string()))?;
-        let old = std::mem::replace(&mut self.cast, cast);
-        self.request = request;
-        self.subtitles = subtitles;
-        self.load = Load {
-            tags: std::mem::take(&mut self.load.tags),
+        let old = std::mem::replace(&mut self.item.cast, cast);
+        self.item.request = request;
+        self.item.subtitles = subtitles;
+        self.item.load = Load {
+            tags: std::mem::take(&mut self.item.load.tags),
             start,
             autoplay,
-            volume: self.load.volume,
-            muted: self.load.muted,
-            picture_here: self.load.picture_here,
-            cast_id: std::mem::take(&mut self.load.cast_id),
+            volume: self.item.load.volume,
+            muted: self.item.load.muted,
+            picture_here: self.item.load.picture_here,
+            cast_id: std::mem::take(&mut self.item.load.cast_id),
             cover: cover(
                 &*self.session,
                 &self.server,
-                &self.cast,
-                self.cover.as_deref(),
+                &self.item.cast,
+                self.item.cover.as_deref(),
             ),
-            ..load_for(&self.cast)
+            ..load_for(&self.item.cast)
         };
-        self.load.subtitles = self.served_subtitles();
-        let loaded = self.session.load(&self.load);
+        self.item.load.subtitles = self.item.served_subtitles();
+        let loaded = self.session.load(&self.item.load);
         // The device leaves the old URL once it has the new one.
         self.server.remove(&old);
-        self.shared.lock().phase = on(&self.cast, &self.profile);
+        self.shared.lock().phase = on(&self.item.cast, &self.profile);
         loaded
     }
 
@@ -1111,9 +1294,9 @@ impl Worker {
         self.profile = self.session.profile();
         let request = CastRequest {
             profile: self.profile.clone(),
-            ..self.request.clone()
+            ..self.item.request.clone()
         };
-        let given = self.serve_again(request, self.subtitles.clone(), from, playing);
+        let given = self.serve_again(request, self.item.subtitles.clone(), from, playing);
         if let Err(err) = &given {
             log::warn!("casting: can't serve it again for what it plays: {err}");
             let _ = self.session.stop();
@@ -1125,11 +1308,11 @@ impl Worker {
     /// subtitles delayed and sped as they are, and its sound and picture
     /// as they would be planned.
     fn serves_as(&self, request: &CastRequest) -> bool {
-        let served = self.cast.plan();
-        let asked = self.cast.request();
+        let served = self.item.cast.plan();
+        let asked = self.item.cast.request();
         request.subtitle_delay == asked.subtitle_delay
             && request.subtitle_speed == asked.subtitle_speed
-            && self.cast.planned(request).is_some_and(|plan| {
+            && self.item.cast.planned(request).is_some_and(|plan| {
                 plan.audio_delay == served.audio_delay
                     && plan.adjustments == served.adjustments
                     && plan.tone == served.tone
@@ -1143,24 +1326,11 @@ impl Worker {
         self.session.play()
     }
 
-    /// The subtitles picked, at the stream server's URLs for them.
-    fn served_subtitles(&self) -> Option<Subtitles> {
-        let choice = self.subtitles.as_ref()?;
-        Some(Subtitles {
-            source: choice.source.clone(),
-            webvtt_url: self.cast.webvtt_url()?,
-            srt_url: self.cast.srt_url()?,
-            language: choice.language.clone(),
-            name: choice.name.clone(),
-            style: choice.style.clone(),
-        })
-    }
-
     fn stop(mut self) {
         if let Err(err) = self.session.stop() {
             log::debug!("casting: stopping: {err}");
         }
-        self.server.remove(&self.cast);
+        self.unserve();
     }
 
     /// End, the device left as it is for the block's next file
@@ -1169,13 +1339,21 @@ impl Worker {
         if let Err(err) = self.session.pass_on() {
             log::debug!("casting: passing on: {err}");
         }
-        self.server.remove(&self.cast);
+        self.unserve();
+    }
+
+    /// Serve nothing more for the device.
+    fn unserve(&mut self) {
+        self.server.remove(&self.item.cast);
+        if let Some(next) = self.next.take() {
+            self.server.remove(&next.cast);
+        }
     }
 
     /// The device went away, or plays something else now.
     fn over(&mut self, why: Error) -> Round {
         log::info!("casting: over: {why}");
-        self.server.remove(&self.cast);
+        self.unserve();
         self.shared.lock().phase = Phase::Over(why);
         Round::Over
     }
@@ -1316,10 +1494,10 @@ fn in_reason(status: Status) -> Status {
 }
 
 /// Commands as they're to be done: of seeks in a row, as a slider sends
-/// them, only the last; of the volume, looping, subtitles and changes
-/// asked for, and of the speeds, only the last of each, as each says all
-/// there is to it and is a call to the device the others would wait
-/// behind.
+/// them, only the last; of the volume, looping, subtitles, changes and
+/// what's next asked for, and of the speeds, only the last of each, as
+/// each says all there is to it and is a call to the device the others
+/// would wait behind.
 fn coalesce(commands: Vec<Command>) -> Vec<Command> {
     let last = |kind: fn(&Command) -> bool| commands.iter().rposition(kind);
     let volume = last(|command| matches!(command, Command::Volume { .. }));
@@ -1327,6 +1505,7 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
     let subtitles = last(|command| matches!(command, Command::Subtitles { .. }));
     let changes = last(|command| matches!(command, Command::Changes { .. }));
     let speed = last(|command| matches!(command, Command::Speed(_)));
+    let next = last(|command| matches!(command, Command::Next(_)));
     let mut kept: Vec<Command> = Vec::with_capacity(commands.len());
     for (index, command) in commands.into_iter().enumerate() {
         let latest = match command {
@@ -1335,6 +1514,7 @@ fn coalesce(commands: Vec<Command>) -> Vec<Command> {
             Command::Subtitles { .. } => subtitles,
             Command::Changes { .. } => changes,
             Command::Speed(_) => speed,
+            Command::Next(_) => next,
             _ => Some(index),
         };
         if latest != Some(index) {

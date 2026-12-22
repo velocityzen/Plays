@@ -292,6 +292,179 @@ fn what_a_message_says_is_one_event_of_its_last_status_once() {
     );
 }
 
+/// What plays after the film.
+fn next_film() -> Media {
+    Media {
+        url: "http://192.0.2.1:8080/cast/next.mp4".into(),
+        title: Some("Another Film".into()),
+        duration: Some(600.0),
+        ..film()
+    }
+}
+
+/// The next status that is of what's at `url`.
+fn playing(events: &mut Receiver<Event>, url: &str) -> MediaStatus {
+    let of =
+        |event: &Event| matches!(event, Event::Media(status) if status.url.as_deref() == Some(url));
+    match wait_for(events, of) {
+        Some(Event::Media(status)) => status,
+        _ => panic!("nothing of {url}"),
+    }
+}
+
+/// Given what's next as it plays, a device goes on to it by itself, and
+/// what it's told from then on is of that.
+#[test]
+fn a_device_goes_on_to_what_it_was_given_next() {
+    let (fake, session, mut events) = casting();
+    let first = playing(&mut events, &film().url);
+    let load = Load {
+        start: 3.0,
+        active_tracks: vec![1],
+        ..Load::default()
+    };
+    session.queue_next(&next_film(), &load).unwrap();
+    {
+        let state = fake.state();
+        let insert = &state.received(MEDIA, "QUEUE_INSERT")[0].payload;
+        assert_eq!(insert["mediaSessionId"], first.media_session);
+        assert_eq!(
+            insert["items"],
+            json!([{
+                "media": next_film().json(None),
+                "autoplay": true,
+                "startTime": 3.0,
+                "preloadTime": 10.0,
+                "activeTrackIds": [1],
+            }])
+        );
+        assert_eq!(state.playing.as_ref().unwrap().media["title"], Value::Null);
+        assert_eq!(
+            state.playing.as_ref().unwrap().media["contentId"],
+            film().url
+        );
+    }
+    fake.go_on();
+    let next = playing(&mut events, &next_film().url);
+    assert_eq!(next.state, PlayerState::Playing);
+    assert_eq!((next.position, next.duration), (3.0, Some(600.0)));
+    assert_eq!(next.active_tracks, [1]);
+    assert_ne!(next.item, first.item);
+    assert_eq!(session.pause().unwrap().state, PlayerState::Paused);
+    // It's what plays now: what's next is another.
+    session.take_back_next().unwrap();
+    assert!(fake.state().received(MEDIA, "QUEUE_REMOVE").is_empty());
+    assert!(!has_ended(&mut events));
+}
+
+/// A device may number what it goes on to anew, say the film ended as it
+/// gets the next, and say no more of that than which of its queue it is.
+#[test]
+fn a_device_goes_on_however_it_says_so() {
+    let (fake, session, mut events) = casting();
+    let first = playing(&mut events, &film().url);
+    session.queue_next(&next_film(), &Load::default()).unwrap();
+    let next_item = first.item.unwrap() + 1;
+    let say = |status: Value| {
+        fake.say(
+            MEDIA,
+            &json!({"type": "MEDIA_STATUS", "requestId": 0, "status": [status]}),
+        )
+    };
+    say(json!({
+        "mediaSessionId": first.media_session,
+        "playerState": "IDLE",
+        "idleReason": "FINISHED",
+        "currentItemId": first.item,
+        "loadingItemId": next_item,
+    }));
+    let between = playing(&mut events, &film().url);
+    assert_eq!(between.state, PlayerState::Buffering, "not over");
+    let renumbered = first.media_session + 7;
+    say(json!({
+        "mediaSessionId": renumbered,
+        "playerState": "BUFFERING",
+        "currentTime": 0.0,
+        "currentItemId": next_item,
+    }));
+    let next = playing(&mut events, &next_film().url);
+    assert_eq!(next.media_session, renumbered);
+    // What's said late of the film is of no matter.
+    say(json!({
+        "mediaSessionId": first.media_session,
+        "playerState": "IDLE",
+        "idleReason": "FINISHED",
+    }));
+    say(json!({
+        "mediaSessionId": renumbered,
+        "playerState": "PLAYING",
+        "currentTime": 1.0,
+        "currentItemId": next_item,
+    }));
+    let heard = wait(&mut events);
+    let Some(Event::Media(playing)) = heard else {
+        panic!("{heard:?}")
+    };
+    assert_eq!(playing.state, PlayerState::Playing);
+    assert_eq!(playing.url, Some(next_film().url), "as it said before");
+}
+
+/// It's asked what it does in whichever media session: one that went on in
+/// another refuses to say anything of the one before.
+#[test]
+fn a_device_that_goes_on_in_another_media_session_is_asked_there() {
+    let (fake, session, mut events) = casting();
+    let first = playing(&mut events, &film().url);
+    session.queue_next(&next_film(), &Load::default()).unwrap();
+    fake.go_on_anew();
+    let there = session.status().unwrap().expect("it plays");
+    assert_eq!(there.url, Some(next_film().url));
+    assert!(there.media_session > first.media_session);
+    session.pause().unwrap();
+    let state = fake.state();
+    let asked = state.received(MEDIA, "GET_STATUS");
+    assert_eq!(asked[0].payload["mediaSessionId"], Value::Null);
+    let paused = &state.received(MEDIA, "PAUSE")[0].payload;
+    assert_eq!(paused["mediaSessionId"], there.media_session);
+}
+
+/// What was to be next is taken back by its id, and once it's gone on to,
+/// or replaced with all that's loaded, there's nothing to take back.
+#[test]
+fn what_is_next_is_taken_back() {
+    let (fake, session, mut events) = casting();
+    let first = playing(&mut events, &film().url);
+    session.take_back_next().unwrap();
+    session.queue_next(&next_film(), &Load::default()).unwrap();
+    session.take_back_next().unwrap();
+    session.take_back_next().unwrap();
+    {
+        let state = fake.state();
+        let removed = state.received(MEDIA, "QUEUE_REMOVE");
+        assert_eq!(removed.len(), 1);
+        let next_item = first.item.unwrap() + 1;
+        assert_eq!(removed[0].payload["itemIds"], json!([next_item]));
+    }
+    fake.finish();
+    let over = playing(&mut events, &film().url);
+    assert_eq!(over.state, PlayerState::Idle(Some(IdleReason::Finished)));
+
+    session.queue_next(&next_film(), &Load::default()).unwrap();
+    session.load(&film(), &Load::default()).unwrap();
+    session.take_back_next().unwrap();
+    assert_eq!(fake.state().received(MEDIA, "QUEUE_REMOVE").len(), 1);
+}
+
+/// One that takes no queue says so, and plays on what it plays.
+#[test]
+fn a_device_that_takes_nothing_next_refuses_it() {
+    let (fake, session, _events) = casting();
+    fake.state().refuse_queue = true;
+    let refused = session.queue_next(&next_film(), &Load::default());
+    assert!(matches!(refused, Err(Error::Refused { .. })), "{refused:?}");
+    assert_eq!(session.play().unwrap().url, Some(film().url));
+}
+
 #[test]
 fn a_refused_load_says_so() {
     let fake = FakeDevice::start(Kind::Tv);

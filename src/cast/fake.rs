@@ -24,6 +24,7 @@ pub enum Call {
     Subtitles(Option<Box<Subtitles>>),
     Played(Box<Played>),
     Step(bool),
+    Next(Option<Box<Load>>),
     Stop,
 }
 
@@ -42,6 +43,21 @@ pub struct Screen {
     pub shows_cover: bool,
     /// How many times it was asked what it's doing.
     pub asked: u32,
+    /// Whether it goes on to what it's given to play next.
+    pub takes_next: bool,
+    /// What that is.
+    pub next: Option<Load>,
+    /// It goes on to that, its session yet to hear so.
+    pub goes_on: bool,
+}
+
+impl Screen {
+    /// Go on to what it was given to play next, as what it plays ends: it
+    /// says so, and what it does with that, once its session next hears.
+    pub fn go_on(&mut self) {
+        assert!(self.next.is_some(), "something next");
+        self.goes_on = true;
+    }
 }
 
 /// Each device, and its side.
@@ -76,6 +92,9 @@ impl FakeTarget {
             profile: Profile::default(),
             shows_cover: true,
             asked: 0,
+            takes_next: false,
+            next: None,
+            goes_on: false,
         };
         devices.push((device.clone(), Arc::new(Mutex::new(screen))));
         device
@@ -204,6 +223,32 @@ impl Session for FakeSession {
 
     fn step(&mut self, forward: bool) -> Result<(), Error> {
         self.told(Call::Step(forward), |status| status.state = State::Paused)
+    }
+
+    fn takes_next(&self) -> bool {
+        self.screen.lock().takes_next
+    }
+
+    fn set_next(&mut self, next: Option<&Load>) -> Result<(), Error> {
+        self.told(Call::Next(next.cloned().map(Box::new)), |_| {})?;
+        self.screen.lock().next = next.cloned();
+        Ok(())
+    }
+
+    fn went_on(&mut self) -> bool {
+        let mut screen = self.screen.lock();
+        if !std::mem::take(&mut screen.goes_on) {
+            return false;
+        }
+        let next = screen.next.take().expect("something next");
+        screen.status = Status {
+            state: State::Playing,
+            position: Seconds(next.start),
+            at: None,
+            duration: next.duration.map(Seconds),
+            speed: 1.0,
+        };
+        true
     }
 
     fn stop(&mut self) -> Result<(), Error> {

@@ -5,13 +5,14 @@
 //! refuses it, and says what it does now, as each status then says.
 //! PlayCast's Cast devices are its owners, and so is the tests' fake.
 
-use std::io;
+use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
+use std::{io, iter};
 
 use network::clock::{self, Clock};
 use network::lock;
@@ -144,6 +145,11 @@ pub trait Owner: Send + Sync + 'static {
 
     fn heard(&self, _heard: Heard) {}
 
+    /// Whether it takes what's to play next: one that doesn't refuses it.
+    fn queues(&self) -> bool {
+        true
+    }
+
     /// Whether it answers at all: one that doesn't has hung.
     fn answers(&self) -> bool {
         true
@@ -168,11 +174,101 @@ struct Running {
     launched: u64,
     media_sessions: u64,
     loaded: Option<Playing>,
+    /// What it goes on to once what's loaded ends, in order; and how many
+    /// items it had, ever.
+    queue: VecDeque<Queued>,
+    items: u64,
+}
+
+impl Running {
+    /// The next item's id.
+    fn number_item(&mut self) -> u64 {
+        self.items += 1;
+        self.items
+    }
+
+    /// The status of what's loaded, if anything is, doing what `playback`
+    /// says.
+    fn status(&self, playback: Playback) -> Option<Value> {
+        let playing = self.loaded.as_ref()?;
+        let mut status = playing.status(playback);
+        status["currentItemId"] = playing.item.into();
+        status["items"] = iter::once(json!({"itemId": playing.item, "media": playing.said}))
+            .chain((self.queue.iter()).map(|it| json!({"itemId": it.item, "media": it.said})))
+            .collect();
+        if playback.state == PlayerState::Idle(Some(IdleReason::Finished))
+            && let Some(next) = self.queue.front()
+        {
+            status["loadingItemId"] = next.item.into();
+        }
+        Some(status)
+    }
+
+    /// Put the items a QUEUE_INSERT gives in the queue, before the one it
+    /// names or at its end: false where one can't be, and then none is.
+    fn insert(&mut self, asked: &Value) -> bool {
+        let at = match asked["insertBefore"].as_u64() {
+            Some(before) => self.queue.iter().position(|queued| queued.item == before),
+            None => Some(self.queue.len()),
+        };
+        let items = (asked["items"].as_array()).filter(|items| !items.is_empty());
+        let (Some(at), Some(items)) = (at, items) else {
+            return false;
+        };
+        let Some(read) = items.iter().map(Queued::read).collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        for (after, mut queued) in read.into_iter().enumerate() {
+            queued.item = self.number_item();
+            self.queue.insert(at + after, queued);
+        }
+        true
+    }
+
+    /// Take the items a QUEUE_REMOVE names out of the queue: false where it
+    /// names none.
+    fn remove(&mut self, asked: &Value) -> bool {
+        let Some(ids) = asked["itemIds"].as_array() else {
+            return false;
+        };
+        (self.queue).retain(|queued| !ids.contains(&queued.item.into()));
+        true
+    }
+}
+
+/// An item it's to play once what's before it ends.
+struct Queued {
+    item: u64,
+    media: Media,
+    /// The media as it was given.
+    said: Value,
+    start: f64,
+    autoplay: bool,
+    active_tracks: Vec<u32>,
+}
+
+impl Queued {
+    /// An item as a sender gives it, not numbered yet: none if it says what
+    /// its id is, which is the receiver's to say, or not where its media is.
+    fn read(item: &Value) -> Option<Self> {
+        if !item["itemId"].is_null() {
+            return None;
+        }
+        Some(Self {
+            item: 0,
+            media: Media::read(&item["media"])?,
+            said: item["media"].clone(),
+            start: item["startTime"].as_f64().unwrap_or(0.0).max(0.0),
+            autoplay: item["autoplay"].as_bool().unwrap_or(true),
+            active_tracks: tracks(&item["activeTrackIds"]),
+        })
+    }
 }
 
 /// What's loaded, and how it's shown.
 struct Playing {
     media_session: u64,
+    item: u64,
     said: Value,
     active_tracks: Vec<u32>,
     volume: Volume,
@@ -606,6 +702,7 @@ impl Shared {
             return Some(self.load(&mut running, payload));
         }
         let id = payload["mediaSessionId"].as_u64();
+        let running = &mut *running;
         let Some(playing) = &mut running.loaded else {
             return match asked {
                 "GET_STATUS" => Some(Answer::says(media_status(request, None))),
@@ -619,8 +716,8 @@ impl Shared {
         }
         let done = match asked {
             "GET_STATUS" => {
-                let status = playing.status(self.owner.playback());
-                return Some(Answer::says(media_status(request, Some(status))));
+                let status = running.status(self.owner.playback());
+                return Some(Answer::says(media_status(request, status)));
             }
             "PLAY" => self.owner.told(Told::Play),
             "PAUSE" => self.owner.told(Told::Pause),
@@ -671,12 +768,16 @@ impl Shared {
                 };
                 (self.owner.told(Told::StreamVolume(volume))).map(|()| playing.volume = volume)
             }
+            "QUEUE_INSERT" | "QUEUE_REMOVE" if !self.owner.queues() => Err(Refused),
+            "QUEUE_INSERT" if running.insert(payload) => Ok(()),
+            "QUEUE_REMOVE" if running.remove(payload) => Ok(()),
+            "QUEUE_INSERT" | "QUEUE_REMOVE" => return refused("INVALID_PARAMS"),
             _ => return refused("INVALID_COMMAND"),
         };
         Some(match done {
             Ok(()) => {
-                let status = playing.status(self.owner.playback());
-                Answer::done(media_status(request, Some(status)))
+                let status = running.status(self.owner.playback());
+                Answer::done(media_status(request, status))
             }
             Err(Refused) => {
                 Answer::says(json!({"type": "INVALID_PLAYER_STATE", "requestId": request}))
@@ -707,8 +808,10 @@ impl Shared {
             return Answer::says(json!({"type": "LOAD_FAILED", "requestId": request}));
         }
         running.media_sessions = media_session;
+        running.queue.clear();
         let playing = Playing {
             media_session,
+            item: running.number_item(),
             said,
             active_tracks,
             volume: Volume {
@@ -716,7 +819,6 @@ impl Shared {
                 muted: false,
             },
         };
-        let status = playing.status(self.owner.playback());
         let interrupted = running.loaded.replace(playing).map(|old| {
             let interrupted = Playback {
                 state: PlayerState::Idle(Some(IdleReason::Interrupted)),
@@ -726,8 +828,36 @@ impl Shared {
         });
         Answer {
             then: interrupted,
-            ..Answer::done(media_status(request, Some(status)))
+            ..Answer::done(media_status(request, running.status(self.owner.playback())))
         }
+    }
+
+    /// Go on to the first of what's queued: whether there was one, and its
+    /// owner took it.
+    fn go_on(&self) -> bool {
+        let mut running = lock(&self.running);
+        let running = &mut *running;
+        let Some(playing) = &mut running.loaded else {
+            return false;
+        };
+        let Some(next) = running.queue.pop_front() else {
+            return false;
+        };
+        let loaded = Loaded {
+            media_session: playing.media_session,
+            media: next.media,
+            said: next.said.clone(),
+            start: next.start,
+            autoplay: next.autoplay,
+            active_tracks: next.active_tracks.clone(),
+        };
+        if self.owner.told(Told::Load(Box::new(loaded))).is_err() {
+            return false;
+        }
+        playing.item = next.item;
+        playing.said = next.said;
+        playing.active_tracks = next.active_tracks;
+        true
     }
 
     /// The senders connected to `to`.
@@ -757,8 +887,7 @@ impl Shared {
             return;
         };
         for sender in self.linked(&transport) {
-            let status = (lock(&self.running).loaded.as_ref())
-                .map(|playing| playing.status(self.owner.playback()));
+            let status = lock(&self.running).status(self.owner.playback());
             let Some(status) = status else {
                 return;
             };
@@ -909,6 +1038,17 @@ impl Receiver {
         self.shared.have_told(Tell::Changed { by: None });
     }
 
+    /// Go on to the first of what senders queued, as what's loaded ends,
+    /// its owner told to load it: false if nothing's queued, or it can't.
+    /// Not to be called with a lock of the owner's held.
+    pub fn go_on(&self) -> bool {
+        let went_on = self.shared.go_on();
+        if went_on {
+            self.changed();
+        }
+        went_on
+    }
+
     /// Wait till senders are told all they're to be so far.
     #[cfg(any(test, feature = "fake"))]
     pub(crate) fn told(&self) {
@@ -942,6 +1082,17 @@ impl Receiver {
     #[cfg(any(test, feature = "fake"))]
     pub(crate) fn status(&self) -> Value {
         self.shared.receiver_status(&0.into())
+    }
+
+    /// What's loaded is in another media session from now on.
+    #[cfg(any(test, feature = "fake"))]
+    pub(crate) fn renumber(&self) {
+        let mut running = lock(&self.shared.running);
+        let running = &mut *running;
+        if let Some(loaded) = &mut running.loaded {
+            running.media_sessions += 1;
+            loaded.media_session = running.media_sessions;
+        }
     }
 
     /// Load `media`, as another sender has it do.

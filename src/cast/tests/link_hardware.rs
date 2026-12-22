@@ -31,7 +31,7 @@ fn serves_the_media_again_to_draw_text_subtitles_into_it() {
     let (mut drawing, _) = worker(&fake, &device);
     drawing.apply(subtitles_drawn(&helvetica, false)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0], "drawn in");
-    assert!(drawing.cast.plan().subtitles.is_some());
+    assert!(drawing.item.cast.plan().subtitles.is_some());
     drawing.apply(subtitles_drawn(&helvetica, false)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0], "drawn so already");
     drawing.apply(subtitles_drawn(&courier, false)).unwrap();
@@ -45,12 +45,12 @@ fn serves_the_media_again_to_draw_text_subtitles_into_it() {
     let (mut copying, _) = worker(&fake, &beside);
     copying.apply(subtitles_drawn(&helvetica, false)).unwrap();
     assert_eq!(loaded_from(&fake, &beside), [0.0], "beside it");
-    assert_eq!(copying.cast.plan().subtitles, None);
+    assert_eq!(copying.item.cast.plan().subtitles, None);
     copying.apply(subtitles_drawn(&courier, false)).unwrap();
     assert_eq!(loaded_from(&fake, &beside), [0.0], "not drawn");
     copying.apply(subtitles_drawn(&helvetica, true)).unwrap();
     assert_eq!(loaded_from(&fake, &beside), [0.0, 1.0], "always drawn in");
-    assert!(copying.cast.plan().subtitles.is_some());
+    assert!(copying.item.cast.plan().subtitles.is_some());
     cx.quit();
 }
 
@@ -78,7 +78,7 @@ fn bends_dolby_vision_cropped_too() {
     };
     worker.apply(changes(cropped)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0], "cropped");
-    let plan = worker.cast.plan();
+    let plan = worker.item.cast.plan();
     assert!(
         matches!(
             plan.video,
@@ -101,7 +101,7 @@ fn bends_dolby_vision_cropped_too() {
     worker.apply(changes(alone)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0, 1.0], "gamma alone");
     assert!(matches!(
-        worker.cast.plan().video,
+        worker.item.cast.plan().video,
         Some(VideoPlan::Copy {
             dolby_vision: true,
             ..

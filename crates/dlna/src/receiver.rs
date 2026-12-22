@@ -94,6 +94,13 @@ pub enum Told {
         url: String,
         metadata: String,
     },
+    /// To go on to `url` by itself once what it plays ends: to nothing if
+    /// it's empty. From then on it's what it was given to play
+    /// (`Playback::url`).
+    Next {
+        url: String,
+        metadata: String,
+    },
     Play,
     Pause,
     Stop,
@@ -151,6 +158,10 @@ pub struct Playback {
     pub metadata: String,
     /// The track it says it plays, where that isn't `url`.
     pub track: Option<String>,
+    /// What it was given to play next, and the DIDL-Lite with it; empty for
+    /// nothing.
+    pub next_url: String,
+    pub next_metadata: String,
     pub state: TransportState,
     /// Whether it stopped because it couldn't play it.
     pub failed: bool,
@@ -311,11 +322,12 @@ pub(crate) fn last_change(service: Offered, playback: &Playback) -> String {
             format!(
                 "<TransportState val=\"{}\"/><TransportStatus val=\"{}\"/>\
                  <AVTransportURI val=\"{}\"/><CurrentTrackURI val=\"{}\"/>\
-                 <CurrentTrackDuration val=\"{}\"/>",
+                 <NextAVTransportURI val=\"{}\"/><CurrentTrackDuration val=\"{}\"/>",
                 escape(playback.state.name()),
                 transport_status(playback),
                 escape(&playback.url),
                 escape(&playback.url),
+                escape(&playback.next_url),
                 media::clock(playback.duration)
             ),
         ),
@@ -488,6 +500,10 @@ impl Shared {
                 url: arg("CurrentURI").trim().to_owned(),
                 metadata: arg("CurrentURIMetaData").to_owned(),
             },
+            "SetNextAVTransportURI" => Told::Next {
+                url: arg("NextURI").trim().to_owned(),
+                metadata: arg("NextURIMetaData").to_owned(),
+            },
             "Play" if !matches!(arg("Speed").trim(), "1" | "1/1") => {
                 return refused(Fault::PlaySpeedNotSupported);
             }
@@ -546,8 +562,8 @@ impl Shared {
                 ("MediaDuration", media::clock(playback.duration)),
                 ("CurrentURI", playback.url),
                 ("CurrentURIMetaData", playback.metadata),
-                ("NextURI", String::new()),
-                ("NextURIMetaData", String::new()),
+                ("NextURI", playback.next_url),
+                ("NextURIMetaData", playback.next_metadata),
                 ("PlayMedium", "NETWORK".into()),
                 ("RecordMedium", not_implemented()),
                 ("WriteStatus", not_implemented()),

@@ -8,6 +8,7 @@
 //! The cast button's menu, which says where the block plays, is its
 //! view's (`cast_view`).
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,20 +18,21 @@ use serde_json::json;
 use stream_server::{Pick, SubtitleSource, TextDrawing};
 use subtitles::typeset::Typesetter;
 
-use super::{Block, BlockEvent};
+use super::{Block, BlockEvent, Opening};
 use crate::api::Run;
 use crate::audio::{Held, hold_receiver, output_kind};
 use crate::cast::target::FOLLOW_POLL;
 use crate::cast::{
     Casting, Changes, Device, Error, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
 };
+use crate::progress::Note;
 use crate::settings::{Deblocking, Settings};
 use crate::tags::Tags;
-use media::Source;
 use media::decoder::MediaInfo;
 use media::details::VideoDetails;
 use media::framing::{Adjustments, BARS_CUT, Framing};
 use media::tracks::TrackKind;
+use media::{Player, Source};
 
 /// How often a casting block looks at what its device last said, which
 /// moves its bar.
@@ -43,9 +45,15 @@ const NEXT_CAST_POLL: Duration = Duration::from_millis(50);
 /// may never answer.
 const COVER_POLLS: u32 = 40;
 
+/// How long before the end of what it casts the file its device is to go on
+/// to is given to it without its cover art, still looked for.
+const COVERED_BY: f64 = 15.0;
+
 /// A block's cast.
 pub(in crate::block) struct Cast {
     pub(in crate::block) link: Link,
+    /// Its device was given the file opened ahead (`Playback::give_next`).
+    pub(in crate::block) gave_next: bool,
     /// It has played there, so its ending is the device going away rather
     /// than it not starting.
     on: bool,
@@ -56,6 +64,17 @@ pub(in crate::block) struct Cast {
     _held: Option<Held>,
     /// Keeps the block up to date with the device.
     _follow: Task<()>,
+}
+
+/// A file to cast: the one the block plays, or the one opened ahead.
+struct Casts<'a> {
+    player: &'a Player,
+    info: Option<&'a MediaInfo>,
+    /// What its device is to show of it, titled `title` where that's not
+    /// said.
+    tags: Tags,
+    title: SharedString,
+    adjustments: Adjustments,
 }
 
 /// A cast going on with the file just opened, once it's known what's in
@@ -149,7 +168,8 @@ impl Block {
         }
         let picture_here =
             device.shows == Shows::Sound && info.as_ref().is_some_and(|info| info.has_video);
-        let request = self.cast_request(info.as_deref(), start, autoplay, picture_here, cx);
+        let casts = self.casts(info.as_deref());
+        let request = self.cast_request(casts, start, autoplay, picture_here, cx);
         // Another device this casts to lets go; its sound is here again
         // until the new one plays it.
         self.playback.let_go_of_cast();
@@ -178,6 +198,7 @@ impl Block {
                 });
                 self.playback.hand_over(Cast {
                     link,
+                    gave_next: false,
                     on: false,
                     picture_here,
                     _held: held,
@@ -188,29 +209,95 @@ impl Block {
         }
     }
 
-    /// What to cast: the file or stream, with the tracks playing here; or,
-    /// with the picture here, its sound.
+    /// The file it plays, which holds `info`, to cast.
+    fn casts<'a>(&'a self, info: Option<&'a MediaInfo>) -> Casts<'a> {
+        Casts {
+            player: self.playback.local(),
+            info,
+            tags: info.map(|info| self.tags(info)).unwrap_or_default(),
+            title: self.title.clone(),
+            adjustments: self.adjustments,
+        }
+    }
+
+    /// Give the device it casts to the file opened ahead, once it's known
+    /// what's in it and its cover art is found, or may not be in time: that
+    /// goes on from this one there. Not one that can't go so, which is cast
+    /// once this one ends: a live stream, which would be behind by then,
+    /// one that doesn't play, or one with a picture for a speaker.
+    pub(super) fn give_next(&mut self, cx: &App) {
+        let left = self.duration().unwrap_or_default() - self.position();
+        let Some(player) = self.playback.yet_to_give() else {
+            return;
+        };
+        let Some(info) = player.info().filter(|_| player.subtitles_settled()) else {
+            return;
+        };
+        if !player.cover_known() && left > COVERED_BY {
+            return;
+        }
+        let goes = match self.casting().map(|device| device.shows) {
+            Some(Shows::Sound) => info.has_audio && !info.has_video,
+            _ => true,
+        };
+        if player.error().is_some() || info.live || !goes {
+            return;
+        }
+        let casts = Casts {
+            player,
+            info: Some(&*info),
+            tags: Tags::of(&info),
+            title: player.source().name().into(),
+            adjustments: self.kept_of(player.source(), cx).picture,
+        };
+        let request = self.cast_request(casts, 0.0, true, false, cx);
+        self.playback.give_next(request);
+    }
+
+    /// Go on to the next file with the device it casts to, once that went
+    /// on to it by itself. Where another is next by then, as the playlist
+    /// changed as the device did, the device plays that instead; and where
+    /// none is, this one again, paused.
+    pub(super) fn follow_on(&mut self, cx: &mut Context<Self>) {
+        let Some(there) = self.playback.take_went_on() else {
+            return;
+        };
+        // The device played this one to its end.
+        let progress = self.progress().map(|note| Note {
+            position: note.duration,
+            ..note
+        });
+        let file = self.file().map(Path::to_owned);
+        let (next, opening) = match self.around.play_on(file.as_deref()) {
+            Some(next) if served(&next, false) == there => (next, Opening::There),
+            Some(next) => (next, Opening::Playing),
+            None => (self.playback.local().source().clone(), Opening::Paused),
+        };
+        self.reopen_as(next, opening, progress, cx);
+    }
+
+    /// What to cast of `casts`: the file or stream, with the tracks playing
+    /// here; or, with the picture here, its sound.
     fn cast_request(
         &self,
-        info: Option<&MediaInfo>,
+        casts: Casts,
         start: f64,
         autoplay: bool,
         picture_here: bool,
         cx: &App,
     ) -> Request {
-        let player = self.playback.local();
-        let tags = info.map(|info| self.tags(info)).unwrap_or_default();
-        let source = match player.source() {
-            Source::File(path) => stream_server::Source::File(path.clone()),
-            Source::Url(url) => stream_server::Source::Stream {
-                url: url.clone(),
-                live: info.is_some_and(|info| info.live),
-            },
-        };
+        let changes = self.cast_changes(&casts, picture_here, cx);
+        let Casts {
+            player,
+            info,
+            tags,
+            title,
+            ..
+        } = casts;
         Request {
-            source,
+            source: served(player.source(), info.is_some_and(|info| info.live)),
             tags: Tags {
-                title: tags.title.or_else(|| Some(self.title.to_string())),
+                title: tags.title.or_else(|| Some(title.to_string())),
                 ..tags
             },
             cover: player.speaker_cover(),
@@ -230,28 +317,32 @@ impl Block {
             looping: player.is_looping(),
             speed: player.speed(),
             picture_here,
-            changes: self.cast_changes(info, picture_here, cx),
+            changes,
             cast_id: self.playback.cast_id.clone(),
         }
     }
 
-    /// What the block does to what it plays, for a device playing its
-    /// picture to do too: its delays and its picture's adjustments. With
-    /// the picture here, it all happens here.
-    fn cast_changes(&self, info: Option<&MediaInfo>, picture_here: bool, cx: &App) -> Changes {
+    /// What the block does to `casts` as it plays it, for a device playing
+    /// its picture to do too: its delays and its picture's adjustments.
+    /// With the picture here, it all happens here.
+    fn cast_changes(&self, casts: &Casts, picture_here: bool, cx: &App) -> Changes {
         if picture_here {
             return Changes::default();
         }
-        let player = self.playback.local();
+        let Casts {
+            player,
+            info,
+            adjustments,
+            ..
+        } = casts;
         let settings = cx.global::<Settings>();
         Changes {
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed().ratio(),
-            adjustments: info.and_then(|info| {
-                picture_adjustments(&self.adjustments, info, settings, self.bars())
-            }),
-            picture: self.adjustments,
+            adjustments: info
+                .and_then(|info| picture_adjustments(adjustments, info, settings, bars(player))),
+            picture: *adjustments,
             tone: self.tone_mapping(),
             filters: self.filters(),
         }
@@ -261,7 +352,7 @@ impl Block {
     /// it: its delays, adjustments, gamma and tone mapping.
     pub(in crate::block) fn send_cast_changes(&mut self, cx: &App) {
         let info = self.playback.local().info();
-        let changes = self.cast_changes(info.as_deref(), false, cx);
+        let changes = self.cast_changes(&self.casts(info.as_deref()), false, cx);
         self.playback.set_cast_changes(changes);
     }
 
@@ -285,6 +376,7 @@ impl Block {
     /// Show what the device does, say what went wrong, and end the cast
     /// once it's over. Whether it goes on.
     fn follow_cast(&mut self, cx: &mut Context<Self>) -> bool {
+        self.follow_on(cx);
         let Some(cast) = &mut self.playback.cast else {
             return false;
         };
@@ -371,7 +463,7 @@ impl Block {
                 &self.adjustments,
                 info,
                 cx.global::<Settings>(),
-                self.bars(),
+                bars(self.playback.local()),
             )
             .is_some()
         });
@@ -481,15 +573,21 @@ pub(in crate::block) fn subtitle_choice(info: &MediaInfo, cx: &App) -> Option<Su
     })
 }
 
-impl Block {
-    /// The part of the frame the shot on screen fills, where Dolby
-    /// Vision's level 5 says it has bars.
-    fn bars(&self) -> Option<ActiveArea> {
-        self.playback
-            .local()
-            .frame()
-            .and_then(|frame| frame.active_area())
+/// `source`, `live` or not, as the stream server is given it.
+fn served(source: &Source, live: bool) -> stream_server::Source {
+    match source {
+        Source::File(path) => stream_server::Source::File(path.clone()),
+        Source::Url(url) => stream_server::Source::Stream {
+            url: url.clone(),
+            live,
+        },
     }
+}
+
+/// The part of the frame the shot `player` shows fills, where Dolby
+/// Vision's level 5 says it has bars.
+fn bars(player: &Player) -> Option<ActiveArea> {
+    player.frame().and_then(|frame| frame.active_area())
 }
 
 /// What the viewer does to the picture, for a device re-encoding it to do

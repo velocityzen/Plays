@@ -45,11 +45,16 @@ over the other IP version.
 | Its events                          | GENA `SUBSCRIBE` to AVTransport and RenderingControl, `TIMEOUT: Second-300`, renewed at half that. `NOTIFY` with `LastChange`. `UNSUBSCRIBE` at the end      | ✅     |
 | Another sender takes it             | An event or `GetMediaInfo` names a URI that Plays did not give. Plays ends the cast                                                                          | ✅     |
 | Other speeds                        | `Play` at another `Speed`                                                                                                                                    | ⬜     |
-| The next item                       | `SetNextAVTransportURI`. `Next`, `Previous`                                                                                                                  | ⬜     |
+| The next item                       | `SetNextAVTransportURI`, over the last 30 s. The renderer goes on by itself, and AVTransport events or `GetPositionInfo` name the new URI                    | ✅     |
+| Next and previous                   | `Next`, `Previous`. Plays gives the other file itself                                                                                                        | ⬜     |
 | Repeat and shuffle                  | `SetPlayMode`                                                                                                                                                | ⬜     |
 
 Plays asks a service that it subscribed to until the first event comes.
 Some renderers send no events, and some networks drop them.
+
+A renderer that refuses the next item, or names what it plays by a URI of
+its own, gets the next file once the file before it ends. A live stream, a
+file that resumes partway, and a video for a speaker go that way too.
 
 ## Media
 

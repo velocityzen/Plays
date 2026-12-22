@@ -276,6 +276,24 @@ fn where_it_is_counts_once_heard_since_it_began_doing_what_it_does() {
     assert_eq!(status.position_at, Some(then(4)), "first heard there");
 }
 
+/// What it plays, it plays since it was first heard to; and how long that
+/// is isn't known by how long what it played before was.
+#[test]
+fn what_it_plays_counts_from_when_it_was_first_heard() {
+    let start = std::time::Instant::now();
+    let then = |ms| start + std::time::Duration::from_millis(ms);
+    let mut status = Status::default();
+    status.playing("http://192.0.2.1/a", then(0));
+    status.duration = Some(60.0);
+    status.playing("http://192.0.2.1/a", then(1));
+    assert_eq!(status.url_at, Some(then(0)));
+    assert_eq!(status.duration, Some(60.0));
+    status.playing("http://192.0.2.1/b", then(2));
+    assert_eq!(status.url.as_deref(), Some("http://192.0.2.1/b"));
+    assert_eq!(status.url_at, Some(then(2)));
+    assert_eq!(status.duration, None);
+}
+
 /// What a renderer reads of what a sender says of it: a song with its
 /// cover, and a film with its subtitles, as Samsung TVs are told of them
 /// too.

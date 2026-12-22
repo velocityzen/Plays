@@ -146,7 +146,6 @@ struct Inner {
     clock: Clock,
 }
 
-/// A path no other session has.
 /// Where a renderer is to send events: to `listening`, without the zone
 /// it's in, which is this computer's own.
 fn callback(listening: SocketAddr, token: &str) -> String {
@@ -154,6 +153,7 @@ fn callback(listening: SocketAddr, token: &str) -> String {
     format!("http://{listening}/{token}")
 }
 
+/// A path no other session has.
 pub(crate) fn token() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now()
@@ -302,6 +302,13 @@ impl Inner {
         !uri.is_empty() && !state.loaded.is_empty() && !state.loaded.iter().any(|ours| ours == uri)
     }
 
+    /// `uri`, where it's one it was given here.
+    fn ours(&self, uri: &str) -> Option<String> {
+        let uri = uri.trim();
+        let given = self.state().loaded.iter().any(|ours| ours == uri);
+        given.then(|| uri.to_owned())
+    }
+
     /// Where sends are: none while one is under way.
     fn mark(&self) -> Option<u64> {
         let state = self.state();
@@ -386,6 +393,8 @@ impl Inner {
                 }
             }
         };
+        let played = |status: &Status| (status.url.clone(), status.url_at);
+        let before = played(&self.state().status);
         let (position, heard) = self.position_heard(POLL_ANSWER)?;
         let since_sent = mark.is_some() && self.mark() == mark;
         let suspect = std::mem::take(&mut self.state().suspect)
@@ -396,9 +405,18 @@ impl Inner {
         if suspect && self.replaced() {
             return Ok(Some(Ended::Replaced));
         }
+        let playing = (position.track_uri.as_deref()).and_then(|uri| self.ours(uri));
         self.update(|status| {
             if let Some((state, at)) = state {
                 status.doing(state, at);
+            }
+            // An event said meanwhile that it went on: the answer may be of
+            // what it played before.
+            if played(status) != before {
+                return;
+            }
+            if let Some(url) = playing {
+                status.playing(&url, heard);
             }
             if since_sent {
                 status.heard_at(position.position, heard);
@@ -496,8 +514,12 @@ impl Inner {
                     .filter(|duration| *duration > 0.0);
                 let position = value("RelativeTimePosition").and_then(media::seconds);
                 let now = self.now();
+                let playing = uri.and_then(|uri| self.ours(uri));
                 let mut began = false;
                 self.update(|status| {
+                    if let Some(url) = playing {
+                        status.playing(&url, now);
+                    }
                     if let Some(state) = state {
                         began = status.doing(state, now);
                     }
@@ -892,6 +914,22 @@ impl Session {
             }
             done => done.map(drop),
         }
+    }
+
+    /// Have it go on to `next` by itself once what it plays ends, or with
+    /// `None` to nothing: `Status::url` says when it did. Many renderers
+    /// can't, and refuse it.
+    pub fn set_next(&self, next: Option<&Media>) -> Result<()> {
+        // Ours before it has it, as it may go on to it at once; and still
+        // once it's called off, as it may have gone on to it by then.
+        let given = next.map(|media| media.url.trim().to_owned());
+        self.inner.state().loaded.extend(given);
+        let didl = next.map(Media::didl).unwrap_or_default();
+        let url = next.map_or("", |media| media.url.as_str());
+        let args = [("NextURI", url), ("NextURIMetaData", didl.as_str())];
+        self.inner
+            .transport("SetNextAVTransportURI", &args)
+            .map(drop)
     }
 
     pub fn play(&self) -> Result<()> {

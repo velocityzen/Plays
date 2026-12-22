@@ -622,3 +622,40 @@ fn a_tv_showing_another_certificate_is_cast_to_only_once_trusted(cx: &mut TestAp
     let known = certificates.known(&id).expect("kept");
     assert_ne!(known, before, "the one it showed");
 }
+
+/// A playlist cast to a TV goes on with it: the TV has the next file before
+/// the one it plays ends, goes on to that by itself, and the block with it,
+/// loaded once.
+#[gpui::test]
+fn a_playlist_goes_on_with_the_tv(cx: &mut TestAppContext) {
+    let tv = FakeDevice::start(Kind::Tv);
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", true);
+    let view = block(window, &cx);
+    let next = testing::fixture("clip-one-key.mp4");
+    let added = view.update(&mut cx, |view, cx| {
+        view.add_to_playlist(vec![media::Source::File(next.clone())], None, cx)
+    });
+    cx.run_until_parked();
+    drop(added);
+    cast(&mut cx, &tv);
+    wait(&mut cx, "the TV to be given the next", |_| {
+        !sent(&tv, "QUEUE_INSERT").is_empty()
+    });
+    let item = &last(&tv, "QUEUE_INSERT")["items"][0];
+    assert_eq!(item["media"]["metadata"]["title"], "clip-one-key.mp4");
+    let url = item["media"]["contentId"].as_str().unwrap();
+    let (status, body) = get(url);
+    assert_eq!((status, body), (200, std::fs::read(&next).unwrap()));
+
+    tv.go_on();
+    wait(&mut cx, "the block to go on", |cx| {
+        view.read_with(cx, |view, _| view.file() == Some(&next))
+    });
+    wait(&mut cx, "the block to hear it", |cx| {
+        view.read_with(cx, |view, _| view.is_playing())
+    });
+    assert_eq!(sent(&tv, "LOAD").len(), 1);
+    assert!(sent(&tv, "STOP").is_empty());
+    let state = tv.state();
+    assert_eq!(state.playing.as_ref().unwrap().media["contentId"], url);
+}

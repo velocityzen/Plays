@@ -12,6 +12,7 @@ use std::sync::Arc;
 use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task};
 
 use self::playback::Playback;
+use self::sync::Delays;
 use super::around::{Around, Step};
 use super::console_window_view::ConsoleWindowView;
 use super::overlays::Overlays;
@@ -35,7 +36,6 @@ use media::chapters;
 use media::clock::Time;
 use media::decoder::MediaInfo;
 use media::filtering::SharedFilters;
-use media::fitting::Speed;
 use media::framing::{Adjustments, BARS_CUT, Framing};
 use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
@@ -317,6 +317,21 @@ fn names(source: &Source) -> (SharedString, Option<SharedString>) {
 /// ready, a stream's too.
 pub const AHEAD: f64 = 10.;
 
+/// How long before the end of what it casts the file that plays on after it
+/// is opened ahead, for the device to be given: in time for that to be
+/// served, and for the device to fetch some of it.
+pub const CAST_AHEAD: f64 = 30.;
+
+/// How a file opens in place of another.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Opening {
+    Playing,
+    Paused,
+    /// The device it casts to plays it already, as it went on to it by
+    /// itself.
+    There,
+}
+
 /// The tracks to play as `source` opens: those picked in it before, with
 /// the files added to it, if Settings say to resume it, in a playlist or
 /// not (`in_playlist`), else in the languages Settings prefer.
@@ -584,8 +599,11 @@ impl Block {
     /// with its delays, where it has none of its own. The pictures of the
     /// one it played go to whoever drew them (`BlockEvent::Reopened`).
     pub(super) fn switch_to(&mut self, source: Source, playing: bool, cx: &mut Context<Self>) {
-        let autoplay = playing || cx.global::<Settings>().autoplay;
-        self.reopen_as(source, autoplay, cx);
+        let opening = match playing || cx.global::<Settings>().autoplay {
+            true => Opening::Playing,
+            false => Opening::Paused,
+        };
+        self.reopen_as(source, opening, self.progress(), cx);
     }
 
     /// Play `source` instead, out of any playlist, as `switch_to` does, but
@@ -593,17 +611,25 @@ impl Block {
     /// here, which says how it plays (`crate::receiving`).
     pub fn open_in_place(&mut self, source: Source, cx: &mut Context<Self>) {
         self.around.end_playlist();
-        self.reopen_as(source, false, cx);
+        self.reopen_as(source, Opening::Paused, self.progress(), cx);
     }
 
-    /// `switch_to`, playing as it opens where `autoplay`.
-    fn reopen_as(&mut self, source: Source, autoplay: bool, cx: &mut Context<Self>) {
+    /// `switch_to`, playing or not as `opening` says, the file it played
+    /// left as `progress` says, to resume.
+    pub(super) fn reopen_as(
+        &mut self,
+        source: Source,
+        opening: Opening,
+        progress: Option<Note>,
+        cx: &mut Context<Self>,
+    ) {
         if let Source::File(path) = &source {
             recents::note_file(path, cx);
         }
         log::info!("opening {source}");
-        // The file it played is left where it was, to resume.
-        progress::note(self.progress(), true, cx);
+        let there = opening == Opening::There;
+        let autoplay = opening == Opening::Playing;
+        progress::note(progress, true, cx);
         // A cast goes on with the new file, which waits here meanwhile.
         let casting = self.casting().cloned();
         let player = self.playback.local();
@@ -612,10 +638,7 @@ impl Block {
             .as_deref()
             .map_or(&[][..], |info| info.tracks.as_slice());
         self.carried = std::mem::take(&mut self.carried).on(self.picked, tracks);
-        let delays = (
-            player.audio_delay(),
-            (player.subtitle_delay(), player.subtitle_speed()),
-        );
+        let delays = Delays::of(player);
         let wanted = wanted(&source, self.around.has_playlist(), cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
@@ -642,10 +665,10 @@ impl Block {
         self.sent_tags = Tags::default();
         // The device is left as it is for the new file, which it plays in
         // the same place if it can.
-        if casting.is_some() {
+        if casting.is_some() && !there {
             self.playback.pass_on_cast();
         }
-        self.playback.reopen(source, options);
+        self.playback.reopen(source, options, there);
         self.adjustments = Adjustments::default();
         self.resume(cx);
         self.carry_delays(delays);
@@ -656,7 +679,12 @@ impl Block {
         self.syncing = None;
         self.overlays.opened();
         self.around.opened();
-        if let Some(device) = casting {
+        if there {
+            // Changed since the device was given it, if they were.
+            if self.playback.local().is_known() {
+                self.send_cast_changes(cx);
+            }
+        } else if let Some(device) = casting {
             self.cast_once_known(device, autoplay, cx);
         }
         cx.emit(BlockEvent::Reopened(pictures));
@@ -702,6 +730,28 @@ impl Block {
         {
             return None;
         }
+        self.next_from_its_start(cx)
+    }
+
+    /// The file its device can go on to by itself, given it ahead: the one
+    /// this one plays on to, over its last `CAST_AHEAD` seconds. Not while
+    /// it loops or stays on this file, nor one that resumes partway, nor
+    /// with the picture here, which follows the device.
+    fn casts_on_to(&self, cx: &App) -> Option<Source> {
+        let cast = self.playback.cast.as_ref()?;
+        if !cast.link.takes_next()
+            || cast.picture_here
+            || self.playback.local().is_looping()
+            || !self.skip_state(cx).plays_on()
+            || self.duration()? - self.position() > CAST_AHEAD
+        {
+            return None;
+        }
+        self.next_from_its_start(cx)
+    }
+
+    /// The file it plays on to, unless that resumes partway.
+    fn next_from_its_start(&self, cx: &App) -> Option<Source> {
         let next = self.around.next(self.file())?;
         let in_playlist = self.around.has_playlist();
         let resumes = matches!(&next, Source::File(path)
@@ -710,10 +760,16 @@ impl Block {
     }
 
     /// Open the file this one's sound runs straight into ahead, waiting,
-    /// as it would open in its place, and run into it once it's ready; or
-    /// let go of one opened that it doesn't run into now.
+    /// as it would open in its place, and run into it once it's ready; or,
+    /// while it casts, the one its device can go on to, and give it that;
+    /// or let go of one opened that it doesn't go on to now.
     fn open_next(&mut self, cx: &App) {
-        let Some(next) = self.runs_on_to(cx) else {
+        let casting = self.playback.cast.is_some();
+        let next = match casting {
+            true => self.casts_on_to(cx),
+            false => self.runs_on_to(cx),
+        };
+        let Some(next) = next else {
             self.playback.let_go_of_next();
             return;
         };
@@ -726,26 +782,38 @@ impl Block {
             let wanted = wanted(&next, self.around.has_playlist(), cx).carrying(&carried);
             let options = self.options(wanted, false, cx);
             self.playback.open_next(&next, options);
+            if casting {
+                let before = Delays::of(self.playback.local());
+                let own = Delays::kept(&self.kept_of(&next, cx));
+                self.playback.delay_next(own.or(before));
+            }
         }
-        self.playback.run_on();
+        if casting {
+            self.give_next(cx);
+        } else {
+            self.playback.run_on();
+        }
     }
 
-    /// Hear and show its file `delays` (audio's, subtitles' with their
-    /// speed) late, as the one it played before was, where this one has
-    /// none of its own.
-    fn carry_delays(&mut self, (audio, (subtitles, speed)): (f64, (f64, Speed))) {
-        let player = self.playback.local();
-        let own = (
-            player.audio_delay(),
-            (player.subtitle_delay(), player.subtitle_speed()),
-        );
-        if own.0 == 0.0 {
-            self.playback.set_audio_delay(Seconds(audio));
+    /// How `source` was set to play, for the block to play it so.
+    pub(super) fn kept_of(&self, source: &Source, cx: &App) -> Kept {
+        match source {
+            Source::File(path) => progress::kept(path, self.around.has_playlist(), cx),
+            Source::Url(_) => Kept::default(),
         }
-        if own.1 == (0.0, Speed::AsTimed) {
-            self.playback.set_subtitle_delay(Seconds(subtitles));
-            self.playback.set_subtitle_speed(speed);
+    }
+
+    /// Hear and show its file with `delays`, the one's it played before,
+    /// where this one has none of its own.
+    fn carry_delays(&mut self, before: Delays) {
+        let own = Delays::of(self.playback.local());
+        let delays = own.or(before);
+        if delays == own {
+            return;
         }
+        self.playback.set_audio_delay(Seconds(delays.audio));
+        self.playback.set_subtitle_delay(Seconds(delays.subtitles));
+        self.playback.set_subtitle_speed(delays.subtitle_speed);
     }
 
     /// How the video shows, once its size is known: turned as the file
@@ -880,6 +948,7 @@ impl Block {
         if tick.retired.is_some() || was_playing != self.playback.local().is_playing() {
             cx.notify();
         }
+        self.follow_on(cx);
         self.open_next(cx);
         self.play_on(cx);
         tick.retired

@@ -68,7 +68,12 @@ Each message here is in `urn:x-cast:com.google.cast.media`.
 | Where it is               | `MEDIA_STATUS`: `playerState`, `idleReason`, `currentTime`, `duration`. Sent on each change, and on `GET_STATUS` | ✅     |
 | Live streams              | `streamType` `LIVE`                                                                                              | ✅     |
 | Other speeds              | `SET_PLAYBACK_RATE`                                                                                              | ⬜     |
-| A queue                   | `QUEUE_LOAD`, `QUEUE_INSERT`, `QUEUE_NEXT`, `QUEUE_PREV`, and `preloadTime` to load the next item ahead          | ⬜     |
+| The next item             | `QUEUE_INSERT` with `preloadTime`, over the last 30 s. `MEDIA_STATUS` then has the new `media`                   | ✅     |
+| A queue on the device     | `QUEUE_LOAD`, `QUEUE_NEXT`, `QUEUE_PREV`, `QUEUE_REORDER`                                                        | ⬜     |
+
+A device that refuses the next item gets the next file once the file
+before it ends. A live stream, a file that resumes partway, and a video for
+a speaker go that way too.
 
 ## Media
 

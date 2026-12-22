@@ -46,6 +46,9 @@ const LAUNCH: Duration = Duration::from_secs(20);
 const LOAD: Duration = Duration::from_secs(30);
 /// How often a device is asked again how the app is, while it starts.
 const ASK_AGAIN: Duration = Duration::from_millis(250);
+/// How long before what it plays ends a device gets the next item, in
+/// seconds.
+const PRELOAD: f64 = 10.0;
 /// How many of what was loaded before are known to have been ours.
 const MOST_BEFORE: usize = 8;
 
@@ -93,6 +96,20 @@ pub enum Ended {
     Replaced,
 }
 
+/// What the device was given to play next.
+struct Next {
+    url: String,
+    /// The device's id for it in its queue, once it says.
+    item: Option<u64>,
+}
+
+impl Next {
+    /// Whether `status` is of it.
+    fn is_played(&self, status: &MediaStatus) -> bool {
+        status.url.as_ref() == Some(&self.url) || (self.item.is_some() && status.item == self.item)
+    }
+}
+
 #[derive(Default)]
 struct State {
     /// The launched app's session, and where its messages go.
@@ -105,9 +122,55 @@ struct State {
     before: VecDeque<u64>,
     /// The request id of a LOAD under way.
     loading: Option<u32>,
+    next: Option<Next>,
     volume: Option<Volume>,
     /// What's playing, as it was last told.
     told: Option<MediaStatus>,
+}
+
+impl State {
+    /// What the device plays is `media_session` from now on; what's said of
+    /// the one before is of no matter.
+    fn number(&mut self, media_session: u64) {
+        if let Some(old) = self.media_session.replace(media_session)
+            && old != media_session
+        {
+            if self.before.len() == MOST_BEFORE {
+                self.before.pop_front();
+            }
+            self.before.push_back(old);
+        }
+    }
+
+    /// Take in that it plays what it was given to play next, if `status` is
+    /// of that.
+    fn go_on(&mut self, status: &mut MediaStatus) {
+        if let Some(next) = self.next.take_if(|next| next.is_played(status)) {
+            self.number(status.media_session);
+            status.url = Some(next.url);
+        }
+    }
+
+    /// Where `status` doesn't say what it plays, it's what it was told to
+    /// last.
+    fn identify(&self, status: &mut MediaStatus) {
+        if status.url.is_none()
+            && let Some(told) = &self.told
+            && (told.media_session, told.item) == (status.media_session, status.item)
+        {
+            status.url.clone_from(&told.url);
+        }
+    }
+
+    /// Learn the id of what it's to play next, from the queue in `status`.
+    fn learn_next(&mut self, status: &Value) {
+        let Some(next) = self.next.as_mut().filter(|next| next.item.is_none()) else {
+            return;
+        };
+        next.item = (status["items"].as_array().into_iter().flatten())
+            .find(|item| MediaStatus::url_of(&item["media"]).as_ref() == Some(&next.url))
+            .and_then(|item| item["itemId"].as_u64());
+    }
 }
 
 struct Inner {
@@ -256,21 +319,18 @@ impl Inner {
         let request = payload["requestId"].as_u64();
         let mut state = self.state();
         let mut last = None;
-        for status in payload["status"].as_array().into_iter().flatten() {
-            let Some(status) = MediaStatus::read(status) else {
+        for said in payload["status"].as_array().into_iter().flatten() {
+            let Some(mut status) = MediaStatus::read(said) else {
                 continue;
             };
+            state.learn_next(said);
+            state.go_on(&mut status);
+            state.identify(&mut status);
             if state.loading.is_some() {
                 // Ours once the LOAD's answer says so; until then, whatever
                 // it says is about what was before.
-                if state.loading.map(u64::from) == request
-                    && let Some(old) = state.media_session.replace(status.media_session)
-                    && old != status.media_session
-                {
-                    if state.before.len() == MOST_BEFORE {
-                        state.before.pop_front();
-                    }
-                    state.before.push_back(old);
+                if state.loading.map(u64::from) == request {
+                    state.number(status.media_session);
                 }
             } else {
                 if state.before.contains(&status.media_session) {
@@ -565,12 +625,14 @@ impl Session {
     }
 
     /// The first status in a MEDIA_STATUS answer.
-    fn media_answer(answer: &Value) -> Result<MediaStatus> {
-        answer["status"]
+    fn media_answer(&self, answer: &Value) -> Result<MediaStatus> {
+        let mut status = answer["status"]
             .as_array()
             .and_then(|status| status.first())
             .and_then(MediaStatus::read)
-            .ok_or_else(|| Error::protocol("a media answer without the media"))
+            .ok_or_else(|| Error::protocol("a media answer without the media"))?;
+        self.inner.state().identify(&mut status);
+        Ok(status)
     }
 
     /// Have it play `media`, as `load` says.
@@ -584,10 +646,15 @@ impl Session {
             "activeTrackIds": load.active_tracks,
         });
         let id = self.inner.next_id();
-        self.inner.state().loading = Some(id);
+        {
+            let mut state = self.inner.state();
+            state.loading = Some(id);
+            // Its queue goes with what it played.
+            state.next = None;
+        }
         let answer = self.inner.request_as(id, MEDIA, &transport, payload, LOAD);
         self.inner.state().loading = None;
-        Self::media_answer(&answer?)
+        self.media_answer(&answer?)
     }
 
     /// A media command for what's loaded.
@@ -595,7 +662,39 @@ impl Session {
         let transport = self.transport()?;
         payload["mediaSessionId"] = self.media_session()?.into();
         let answer = self.inner.request(MEDIA, &transport, payload, ANSWER)?;
-        Self::media_answer(&answer)
+        self.media_answer(&answer)
+    }
+
+    /// Have it go on to `media` by itself, as `load` says, once what it
+    /// plays ends: `MediaStatus::url` says when it did. It's one item at
+    /// most: what was to be next is taken back first (`take_back_next`).
+    pub fn queue_next(&self, media: &Media, load: &Load) -> Result<()> {
+        let insert = json!({
+            "type": "QUEUE_INSERT",
+            "items": [{
+                "media": media.json(load.style.as_ref()),
+                "autoplay": load.autoplay,
+                "startTime": load.start,
+                "preloadTime": PRELOAD,
+                "activeTrackIds": load.active_tracks,
+            }],
+        });
+        self.inner.state().next = Some(Next {
+            url: media.url.clone(),
+            item: None,
+        });
+        self.command(insert).map(drop)
+    }
+
+    /// Have it end with what it plays, not go on to what `queue_next` gave
+    /// it.
+    pub fn take_back_next(&self) -> Result<()> {
+        let Some(next) = self.inner.state().next.take() else {
+            return Ok(());
+        };
+        let item = (next.item).ok_or_else(|| Error::protocol("a queue without its items"))?;
+        self.command(json!({"type": "QUEUE_REMOVE", "itemIds": [item]}))
+            .map(drop)
     }
 
     pub fn play(&self) -> Result<MediaStatus> {
@@ -631,15 +730,14 @@ impl Session {
         self.certificate
     }
 
-    /// What it's doing now, if anything is loaded.
+    /// What it's doing now, if anything is loaded: in whichever media
+    /// session, as it may go on to what's next in another, and refuse to
+    /// say anything of the one before.
     pub fn status(&self) -> Result<Option<MediaStatus>> {
         let transport = self.transport()?;
-        let mut payload = json!({"type": "GET_STATUS"});
-        if let Some(media) = self.inner.state().media_session {
-            payload["mediaSessionId"] = media.into();
-        }
+        let payload = json!({"type": "GET_STATUS"});
         let answer = self.inner.request(MEDIA, &transport, payload, ANSWER)?;
-        Ok(Self::media_answer(&answer).ok())
+        Ok(self.media_answer(&answer).ok())
     }
 
     /// The volume of what it plays, 0 to 1, apart from the device's own.

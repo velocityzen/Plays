@@ -925,3 +925,254 @@ fn subtitles_changed_once_sought_go_from_there() {
         .find(|call| call.action == "Seek");
     assert_eq!(seek.and_then(|seek| seek.arg("Target")), Some("0:00:20"));
 }
+
+/// The clip that plays after `clip`.
+fn after() -> Load {
+    Load {
+        url: "http://192.0.2.1:8080/cast/after.mp4".into(),
+        tags: Tags::titled("After"),
+        duration: Some(30.0),
+        ..clip(0.0, true)
+    }
+}
+
+/// The URLs `renderer` was given to play next, in turn: empty for nothing.
+fn given_next(renderer: &FakeRenderer) -> Vec<String> {
+    (renderer.state().received("SetNextAVTransportURI"))
+        .iter()
+        .map(|call| call.arg("NextURI").unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// The status once it plays.
+fn playing(session: &mut dyn Session) -> Status {
+    status_until(session, |status| status.state == State::Playing)
+}
+
+/// A TV is given what's next once it plays, once, and goes on to it by
+/// itself, which the session says once: that plays from its start, as long
+/// as it is, and is what other subtitles are for.
+#[test]
+fn a_tv_goes_on_to_what_its_given_next() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    playing(&mut *session);
+    session.pause().unwrap();
+    status_until(&mut *session, |status| status.state == State::Paused);
+    session.set_next(Some(&after())).unwrap();
+    session.status().unwrap();
+    assert!(given_next(&tv).is_empty(), "not till it plays");
+    session.play().unwrap();
+    playing(&mut *session);
+    playing(&mut *session);
+    assert_eq!(given_next(&tv), [after().url], "once");
+    assert!(session.takes_next() && !session.went_on());
+
+    tv.state().position = 59.0;
+    status_until(&mut *session, |status| status.position == Seconds(59.0));
+    tv.go_on();
+    let there = playing(&mut *session);
+    assert_eq!(there.position, Seconds(0.0), "{there:?}");
+    assert!(session.went_on());
+    assert!(!session.went_on(), "once");
+    let subtitles = Subtitles {
+        source: stream_server::SubtitleSource::Track(0),
+        webvtt_url: "http://192.0.2.1:8080/cast/subs.vtt".into(),
+        srt_url: "http://192.0.2.1:8080/cast/subs.srt".into(),
+        language: None,
+        name: "English".into(),
+        style: crate::settings::SubtitleStyle::default(),
+    };
+    session.set_subtitles(Some(&subtitles)).unwrap();
+    assert_eq!(tv.state().uri, after().url);
+    tv.finish();
+    status_until(&mut *session, |status| status.state == State::Ended);
+}
+
+/// Given what it plays again, as with other subtitles, a TV is given what's
+/// next again too, once it plays.
+#[test]
+fn a_tv_given_the_media_again_is_given_whats_next_again() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    session.set_next(Some(&after())).unwrap();
+    playing(&mut *session);
+    session.load(&clip(0.0, true)).unwrap();
+    playing(&mut *session);
+    assert_eq!(given_next(&tv), [after().url, after().url]);
+    tv.go_on();
+    playing(&mut *session);
+    assert!(session.went_on());
+}
+
+/// A TV that can't go on by itself isn't given anything more to play next;
+/// one that won't go on to this file may to another. Both play on.
+#[test]
+fn a_tv_that_refuses_whats_next_plays_on() {
+    for (fault, takes) in [(401, false), (602, false), (716, true), (701, true)] {
+        let tv = FakeRenderer::start(Renderer::Tv);
+        (tv.state().refuse).push(("SetNextAVTransportURI".into(), fault));
+        let mut session = session_with(&tv);
+        session.load(&clip(0.0, true)).unwrap();
+        assert!(session.takes_next(), "till it's seen not to");
+        session.set_next(Some(&after())).unwrap();
+        playing(&mut *session);
+        assert_eq!(session.takes_next(), takes, "{fault}");
+        playing(&mut *session);
+        assert_eq!(given_next(&tv).len(), 1, "{fault}: not asked again");
+        session.set_next(None).unwrap();
+        assert_eq!(given_next(&tv).len(), 1, "{fault}: nothing to take back");
+        tv.finish();
+        status_until(&mut *session, |status| status.state == State::Ended);
+        assert!(!session.went_on());
+    }
+}
+
+/// What isn't next any more is taken back, or another is given in its
+/// place, which the TV goes on to.
+#[test]
+fn a_tv_is_told_of_whats_next_as_it_changes() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    session.set_next(Some(&after())).unwrap();
+    session.set_next(None).unwrap();
+    playing(&mut *session);
+    assert!(given_next(&tv).is_empty(), "it wasn't given it yet");
+    session.set_next(Some(&after())).unwrap();
+    playing(&mut *session);
+    session.set_next(None).unwrap();
+    assert_eq!(given_next(&tv), [after().url.as_str(), ""]);
+    assert_eq!(tv.state().next, None);
+
+    session.set_next(Some(&after())).unwrap();
+    playing(&mut *session);
+    let other = Load {
+        url: "http://192.0.2.1:8080/cast/other.mp4".into(),
+        ..after()
+    };
+    session.set_next(Some(&other)).unwrap();
+    playing(&mut *session);
+    assert_eq!(given_next(&tv)[2..], [after().url, other.url.clone()]);
+    tv.go_on();
+    playing(&mut *session);
+    assert!(session.went_on());
+    assert_eq!(tv.state().uri, other.url);
+}
+
+/// A TV that goes on to what it doesn't take back, or already had, is
+/// paused there, and what it played is at its end; it plays what it's given
+/// then.
+#[test]
+fn a_tv_that_goes_on_to_what_isnt_next_any_more_is_paused() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip(0.0, true)).unwrap();
+    session.set_next(Some(&after())).unwrap();
+    playing(&mut *session);
+    (tv.state().refuse).push(("SetNextAVTransportURI".into(), 701));
+    session.set_next(None).unwrap();
+    tv.go_on();
+    let ended = status_until(&mut *session, |status| status.state == State::Ended);
+    assert_eq!(ended.position, ended.duration.unwrap());
+    assert!(!session.went_on());
+    assert_eq!(tv.state().transport, "PAUSED_PLAYBACK");
+    let status = session.status().unwrap();
+    assert_eq!(status.state, State::Ended, "still");
+
+    session.load(&clip(0.0, true)).unwrap();
+    assert_eq!(playing(&mut *session).position, Seconds(0.0));
+}
+
+/// A TV that went on by itself just before it's given another file, to what
+/// was next or to what isn't any more, has that file: it isn't said to have
+/// gone on, over, or told to pause.
+#[test]
+fn a_tv_given_a_file_once_it_went_on_has_that_file() {
+    for called_off in [true, false] {
+        let tv = FakeRenderer::start(Renderer::Tv);
+        let mut session = session_with(&tv);
+        session.load(&clip(0.0, true)).unwrap();
+        session.set_next(Some(&after())).unwrap();
+        playing(&mut *session);
+        if called_off {
+            (tv.state().refuse).push(("SetNextAVTransportURI".into(), 701));
+            session.set_next(None).unwrap();
+        }
+        tv.go_on();
+        let other = Load {
+            url: "http://192.0.2.1:8080/cast/other.mp4".into(),
+            ..clip(0.0, false)
+        };
+        session.load(&other).unwrap();
+        assert!(!session.went_on(), "called off: {called_off}");
+        let status = session.status().unwrap();
+        assert_ne!(status.state, State::Ended, "called off: {called_off}");
+        assert!(tv.state().received("Pause").is_empty());
+        session.play().unwrap();
+        playing(&mut *session);
+        assert_eq!(tv.state().uri, other.url);
+    }
+}
+
+/// A TV that goes on to what isn't next any more, or to what is, just as
+/// it's given another file plays that file: it isn't paused, over, or said
+/// to have gone on.
+#[test]
+fn a_tv_given_a_file_as_it_goes_on_plays_that_file() {
+    for called_off in [true, false] {
+        let tv = FakeRenderer::start(Renderer::Tv);
+        let mut session = session_with(&tv);
+        session.load(&clip(0.0, true)).unwrap();
+        session.set_next(Some(&after())).unwrap();
+        playing(&mut *session);
+        if called_off {
+            (tv.state().refuse).push(("SetNextAVTransportURI".into(), 701));
+            session.set_next(None).unwrap();
+        }
+        let other = Load {
+            url: "http://192.0.2.1:8080/cast/other.mp4".into(),
+            ..clip(0.0, true)
+        };
+        tv.state().answers_held = true;
+        thread::scope(|scope| {
+            let loading = scope.spawn(|| session.load(&other));
+            assert!(tv.wait_for(|state| state.uri == other.url));
+            // Heard of before the answer, which is of the file given after.
+            let given = {
+                let mut state = tv.state();
+                state.next = Some((after().url, String::new()));
+                (state.uri.clone(), state.metadata.clone())
+            };
+            tv.go_on();
+            {
+                let mut state = tv.state();
+                (state.uri, state.metadata) = given;
+                state.answers_held = false;
+            }
+            loading.join().unwrap().unwrap();
+        });
+        assert!(!session.went_on(), "called off: {called_off}");
+        let status = session.status().unwrap();
+        assert_ne!(status.state, State::Ended, "called off: {called_off}");
+        playing(&mut *session);
+        assert!(tv.state().received("Pause").is_empty());
+        assert_eq!(tv.state().uri, other.url);
+    }
+}
+
+/// A speaker with no events that names what it plays itself wouldn't be
+/// heard going on: it's given nothing next.
+#[test]
+fn one_that_names_what_it_plays_itself_is_given_nothing_next() {
+    let speaker = FakeRenderer::start(Renderer::Speaker);
+    speaker.state().track = Some("http://192.0.2.7/its-own-name.mp4".into());
+    let mut session = session_with(&speaker);
+    session.load(&clip(0.0, true)).unwrap();
+    session.set_next(Some(&after())).unwrap();
+    playing(&mut *session);
+    playing(&mut *session);
+    assert!(given_next(&speaker).is_empty());
+}

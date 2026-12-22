@@ -317,6 +317,131 @@ fn loading_while_it_plays_stops_it_first_when_it_must() {
     assert_eq!(state.uri, next.url);
 }
 
+/// What plays after the film.
+fn next_film() -> Media {
+    Media {
+        url: "http://192.0.2.1:8080/cast/next".into(),
+        title: Some("Another Film".into()),
+        duration: Some(600.0),
+        ..film()
+    }
+}
+
+/// Given what's next as it plays, a renderer goes on to it by itself, and
+/// says by event that it plays that: still what it was given here.
+#[test]
+fn a_renderer_goes_on_to_what_it_was_given_next() {
+    let (fake, clock, session, mut events) = playing(Renderer::Tv);
+    let plays = |wanted: &str| {
+        let wanted = wanted.to_owned();
+        move |status: &Status| status.url.as_ref() == Some(&wanted)
+    };
+    let first = status(&mut events, plays(&film().url)).unwrap();
+    assert_eq!(first.duration, film().duration);
+    session.set_next(Some(&next_film())).unwrap();
+    assert_eq!(
+        fake.state().next,
+        Some((next_film().url, next_film().didl()))
+    );
+    assert_eq!(fake.state().uri, film().url, "it plays on");
+    fake.go_on();
+    let next = status(&mut events, plays(&next_film().url)).unwrap();
+    assert_eq!(next.state, TransportState::Playing);
+    assert_eq!(next.duration, next_film().duration);
+    assert_eq!(next.url_at, Some(clock.now()));
+    // Asked where it is since, it's there still, and it goes on.
+    polled(&fake, &clock, POLL);
+    polled(&fake, &clock, POLL);
+    assert_eq!(session.status().url, Some(next_film().url));
+    session.pause().unwrap();
+}
+
+/// One that goes on as it's asked where it is isn't heard back in what it
+/// played before: the answer, on its way, is of that.
+#[test]
+fn a_renderer_that_goes_on_as_it_is_asked_stays_there() {
+    let (fake, clock, session, mut events) = playing(Renderer::Tv);
+    session.set_next(Some(&next_film())).unwrap();
+    // Its events heard, it's asked only where it is.
+    let plays = |status: &Status| status.state == TransportState::Playing;
+    assert!(status(&mut events, plays).is_some());
+    polled(&fake, &clock, POLL);
+    polled(&fake, &clock, POLL);
+    {
+        let mut state = fake.state();
+        state.position = 59.0;
+        state.answers_held = true;
+    }
+    clock.step(POLL);
+    assert!(fake.wait_for(|state| state.answers_waiting == 1));
+    let held = fake.state().calls.last().map(|call| call.action.clone());
+    assert_eq!(held.as_deref(), Some("GetPositionInfo"));
+    fake.go_on();
+    let there = |status: &Status| status.url == Some(next_film().url);
+    assert!(status(&mut events, there).is_some());
+    fake.state().answers_held = false;
+    clock.until_waiting(1);
+    let now = session.status();
+    assert_eq!(now.url, Some(next_film().url));
+    assert_eq!(now.duration, next_film().duration);
+    assert_ne!(now.position, Some(59.0));
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(&event, Event::Status(status) if !there(status)),
+            "{event:?}"
+        );
+    }
+}
+
+/// One without events is asked what it plays along with where it is.
+#[test]
+fn a_renderer_without_events_is_asked_what_it_went_on_to() {
+    let (fake, clock, session, _events) = playing(Renderer::Speaker);
+    polled(&fake, &clock, POLL);
+    polled(&fake, &clock, POLL);
+    assert_eq!(session.status().url, Some(film().url));
+    session.set_next(Some(&next_film())).unwrap();
+    fake.go_on();
+    polled(&fake, &clock, POLL);
+    polled(&fake, &clock, POLL);
+    let status = session.status();
+    assert_eq!(status.url, Some(next_film().url));
+    assert_eq!(status.duration, next_film().duration);
+}
+
+/// What was to be next is called off with nothing. A renderer that went on
+/// to it by then still plays what it was given here, and says so.
+#[test]
+fn what_is_next_is_called_off() {
+    let (fake, _clock, session, mut events) = playing(Renderer::Tv);
+    session.set_next(Some(&next_film())).unwrap();
+    let called_off = fake.state().next.clone();
+    session.set_next(None).unwrap();
+    assert_eq!(fake.state().next, None);
+    fake.state().next = called_off;
+    fake.go_on();
+    let went_on = status(&mut events, |status| status.url == Some(next_film().url));
+    assert!(went_on.is_some(), "not taken for another's");
+}
+
+/// One that can't go on by itself says so, and plays on what it plays.
+#[test]
+fn a_renderer_that_takes_nothing_next_refuses_it() {
+    let (fake, _clock, session, _events) = playing(Renderer::Tv);
+    fake.state()
+        .refuse
+        .push(("SetNextAVTransportURI".into(), 401));
+    assert!(matches!(
+        session.set_next(Some(&next_film())),
+        Err(Error::Upnp {
+            fault: Fault::InvalidAction,
+            ..
+        })
+    ));
+    session.pause().unwrap();
+    assert_eq!(fake.state().uri, film().url);
+}
+
 #[test]
 fn events_tell_what_it_does() {
     let (fake, clock, session, mut events) = stepped(Renderer::Tv);
@@ -944,11 +1069,10 @@ fn what_played_before_isnt_taken_for_something_else() {
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.play_something_else();
     let (_clock, session, mut events) = connected(&fake);
-    assert!(
-        status(&mut events, |status| status.state
-            == TransportState::Playing)
-        .is_some()
-    );
+    let before = status(&mut events, |status| {
+        status.state == TransportState::Playing
+    });
+    assert_eq!(before.expect("it plays").url, None, "not given it here");
     // Asked where it is at once, as being told how often does: heard
     // there if the session went on.
     let mut went_on_at = |at: f64| {

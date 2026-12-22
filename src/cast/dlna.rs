@@ -308,6 +308,11 @@ impl Target for DlnaTarget {
             pending_seek: None,
             tries: 0,
             loudness: None,
+            next: None,
+            called_off: Vec::new(),
+            strayed: false,
+            takes_next: true,
+            went_on: false,
         }))
     }
 }
@@ -624,6 +629,15 @@ impl Loudness {
     }
 }
 
+/// What a renderer is given to play next.
+struct Next {
+    media: Media,
+    starts_at_url: bool,
+    /// Whether it has it: it's given it once it plays what's before, as
+    /// some take nothing next till then.
+    given: bool,
+}
+
 struct DlnaSession {
     core: Core<::dlna::Session>,
     capabilities: Option<Vec<Capability>>,
@@ -651,6 +665,16 @@ struct DlnaSession {
     tries: u32,
     /// Once it's given media; `None` there too where it has no volume.
     loudness: Option<Option<Loudness>>,
+    next: Option<Next>,
+    /// What it was given to play next and isn't to, by its URL: it may go
+    /// on to it still, where it doesn't take that back or already had. And
+    /// whether it did, and plays it.
+    called_off: Vec<String>,
+    strayed: bool,
+    /// Whether it takes what's next, till it's seen not to.
+    takes_next: bool,
+    /// Whether it went on to what was next, not yet said.
+    went_on: bool,
 }
 
 impl DlnaSession {
@@ -658,17 +682,24 @@ impl DlnaSession {
     fn hear(&mut self) {
         while let Some(event) = self.core.heard() {
             match event {
-                Event::Status(status) => match status.state {
-                    // Again after its end too, as from its remote.
-                    TransportState::Playing => {
-                        self.played = true;
-                        self.finished = false;
+                Event::Status(status) if self.strays(&status) => {
+                    self.finished = true;
+                    self.strayed = status.state == TransportState::Playing;
+                }
+                Event::Status(status) => {
+                    self.go_on_with(&status);
+                    match status.state {
+                        // Again after its end too, as from its remote.
+                        TransportState::Playing => {
+                            self.played = true;
+                            self.finished = false;
+                        }
+                        TransportState::Stopped | TransportState::NoMedia if self.played => {
+                            self.finished = true;
+                        }
+                        _ => {}
                     }
-                    TransportState::Stopped | TransportState::NoMedia if self.played => {
-                        self.finished = true;
-                    }
-                    _ => {}
-                },
+                }
                 Event::Volume(volume) => {
                     if let Some(Some(loudness)) = &mut self.loudness {
                         loudness.heard(volume);
@@ -679,12 +710,62 @@ impl DlnaSession {
         }
     }
 
+    /// Whether `status` is of what it was to play next till that was called
+    /// off.
+    fn strays(&self, status: &::dlna::Status) -> bool {
+        (status.url.as_ref()).is_some_and(|url| self.called_off.contains(url))
+    }
+
+    /// Take what was next for what it plays, once `status` is of that.
+    fn go_on_with(&mut self, status: &::dlna::Status) {
+        let plays = |next: &mut Next| next.given && status.url.as_ref() == Some(&next.media.url);
+        let Some(next) = self.next.take_if(plays) else {
+            return;
+        };
+        self.media = Some(next.media);
+        self.starts_at_url = next.starts_at_url;
+        self.sent = (0.0, status.url_at.unwrap_or_else(Instant::now));
+        self.pending_seek = None;
+        self.playing = true;
+        self.played = false;
+        self.finished = false;
+        self.went_on = true;
+    }
+
+    /// The URL it was given what it plays by.
+    fn given_url(&self) -> Option<String> {
+        let media = self.media.as_ref()?;
+        Some(match self.starts_at_url {
+            true => starting_at(media, self.sent.0).url,
+            false => media.url.clone(),
+        })
+    }
+
+    /// Give it what's next, if it hasn't that. A renderer that refuses it
+    /// plays on, and isn't given that again; nor anything, where it says it
+    /// can't take it at all.
+    fn give_next(&mut self) -> Result<(), Error> {
+        let Some(next) = self.next.as_mut().filter(|next| !next.given) else {
+            return Ok(());
+        };
+        next.given = true;
+        let media = next.media.clone();
+        match self.core.live()?.set_next(Some(&media)) {
+            Err(::dlna::Error::Upnp { fault, .. }) => {
+                log::info!("dlna: it doesn't take what's next: {fault:?}");
+                self.next = None;
+                self.takes_next = !matches!(fault, Fault::InvalidAction | Fault::NotImplemented);
+                Ok(())
+            }
+            given => given.map_err(|err| self.core.failed(err)),
+        }
+    }
+
     /// Give it `media` to play from `start`, and play it with `play`.
     fn give(&mut self, media: Media, play: bool, start: f64) -> Result<(), Error> {
         // What it said till now is of what it played before.
         self.hear();
         self.played = false;
-        self.finished = false;
         self.pending_seek = None;
         let given = if self.starts_at_url {
             starting_at(&media, start)
@@ -696,6 +777,14 @@ impl DlnaSession {
         self.sent = (if self.starts_at_url { start } else { 0.0 }, at);
         self.media = Some(media);
         self.playing = false;
+        // Some forget what's next along with what they played.
+        if let Some(next) = &mut self.next {
+            next.given = false;
+        }
+        // Nor does what it said till it took this count.
+        self.hear();
+        self.finished = false;
+        self.strayed = false;
         if start > 0.0 && !self.starts_at_url {
             self.seek(Seconds(start))?;
         }
@@ -741,25 +830,16 @@ impl DlnaSession {
         };
         (place, heard)
     }
-}
 
-impl Session for DlnaSession {
-    fn profile(&self) -> Profile {
-        profile(self.capabilities.as_deref(), self.screen.as_ref())
-    }
-
-    fn shows_cover(&self) -> bool {
-        true
-    }
-
-    fn load(&mut self, load: &Load) -> Result<(), Error> {
+    /// What it's given to play `load`.
+    fn media_of(&self, load: &Load) -> Media {
         let mime = named_as(&load.mime, self.capabilities.as_deref());
         let song = if load.sound {
             load.tags.clone()
         } else {
             Tags::default()
         };
-        let media = Media {
+        Media {
             url: load.url.clone(),
             kind: kind_of(&mime),
             mime,
@@ -782,7 +862,21 @@ impl Session for DlnaSession {
             duration: load.duration,
             size: None,
             subtitles: load.subtitles.as_ref().map(srt),
-        };
+        }
+    }
+}
+
+impl Session for DlnaSession {
+    fn profile(&self) -> Profile {
+        profile(self.capabilities.as_deref(), self.screen.as_ref())
+    }
+
+    fn shows_cover(&self) -> bool {
+        true
+    }
+
+    fn load(&mut self, load: &Load) -> Result<(), Error> {
+        let media = self.media_of(load);
         if self.loudness.is_none() {
             let session = self.core.remote()?;
             let loudness = session
@@ -804,6 +898,8 @@ impl Session for DlnaSession {
         }
         self.starts_at_url = load.starts_at_url;
         self.give(media, load.autoplay, load.start)?;
+        // Where it went on just before, that's over too.
+        self.went_on = false;
         // Asked often while a picture follows it, once it has the media:
         // asked before, it would say what it played before.
         self.core
@@ -910,6 +1006,40 @@ impl Session for DlnaSession {
         self.give(media, playing, position)
     }
 
+    fn takes_next(&self) -> bool {
+        self.takes_next
+    }
+
+    fn set_next(&mut self, next: Option<&Load>) -> Result<(), Error> {
+        self.hear();
+        let next = next.map(|load| Next {
+            media: self.media_of(load),
+            starts_at_url: load.starts_at_url,
+            given: false,
+        });
+        let before = std::mem::replace(&mut self.next, next);
+        let Some(before) = before.filter(|before| before.given) else {
+            return Ok(());
+        };
+        self.called_off.push(before.media.url);
+        if self.next.is_some() {
+            // Which it's given in its place.
+            return Ok(());
+        }
+        match self.core.live()?.set_next(None) {
+            Err(::dlna::Error::Upnp { fault, .. }) => {
+                log::info!("dlna: it doesn't take back what's next: {fault:?}");
+                Ok(())
+            }
+            taken => taken.map_err(|err| self.core.failed(err)),
+        }
+    }
+
+    fn went_on(&mut self) -> bool {
+        self.hear();
+        std::mem::take(&mut self.went_on)
+    }
+
     fn stop(&mut self) -> Result<(), Error> {
         self.core.stop();
         Ok(())
@@ -920,12 +1050,27 @@ impl Session for DlnaSession {
         if let Some(over) = self.core.over() {
             return Err(over);
         }
+        if std::mem::take(&mut self.strayed) {
+            self.pause()?;
+        }
         let status = self.core.remote()?.status();
+        // It may say more by now than was heard.
+        if !self.strays(&status) {
+            self.go_on_with(&status);
+        }
         if matches!(
             status.state,
             TransportState::Playing | TransportState::Paused
         ) {
             self.catch_up()?;
+        }
+        // One that doesn't say what it plays wouldn't say it went on.
+        if status.state == TransportState::Playing
+            && !self.finished
+            && status.url.is_some()
+            && status.url == self.given_url()
+        {
+            self.give_next()?;
         }
         let media_duration = self.media.as_ref().and_then(|media| media.duration);
         // A speaker says how long a stream is as how much it has played.

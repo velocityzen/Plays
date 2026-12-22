@@ -130,7 +130,8 @@ fn reads_what_the_device_says_it_is_doing() {
         "playerState": "PLAYING",
         "currentTime": 61.5,
         "activeTrackIds": [1],
-        "media": {"duration": 5400.0},
+        "currentItemId": 4,
+        "media": {"contentId": "http://192.0.2.1/film.mp4", "duration": 5400.0},
     });
     assert_eq!(
         MediaStatus::read(&status),
@@ -140,13 +141,31 @@ fn reads_what_the_device_says_it_is_doing() {
             duration: Some(5400.0),
             active_tracks: vec![1],
             media_session: 3,
+            url: Some("http://192.0.2.1/film.mp4".into()),
+            item: Some(4),
         })
     );
+    // Named by either, or neither.
+    let url = |media: Value| {
+        let status = json!({"mediaSessionId": 3, "playerState": "PLAYING", "media": media});
+        MediaStatus::read(&status).unwrap().url
+    };
+    let film = "http://192.0.2.1/film.mp4";
+    assert_eq!(url(json!({"contentUrl": film})).as_deref(), Some(film));
+    assert_eq!(url(json!({"duration": 5400.0})), None);
     let finished = json!({"mediaSessionId": 3, "playerState": "IDLE", "idleReason": "FINISHED"});
     assert_eq!(
         MediaStatus::read(&finished).unwrap().state,
         PlayerState::Idle(Some(IdleReason::Finished))
     );
+    // Unless it's getting the next item.
+    let mut between = finished.clone();
+    between["loadingItemId"] = 5.into();
+    let state = MediaStatus::read(&between).unwrap().state;
+    assert_eq!(state, PlayerState::Buffering);
+    between["idleReason"] = "ERROR".into();
+    let state = MediaStatus::read(&between).unwrap().state;
+    assert_eq!(state, PlayerState::Idle(Some(IdleReason::Error)));
     assert_eq!(MediaStatus::read(&json!({"playerState": "PLAYING"})), None);
 }
 

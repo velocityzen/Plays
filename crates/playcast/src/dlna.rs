@@ -72,6 +72,7 @@ impl Dlna {
             client: Client::default(),
             cast: Mutex::new(Cast {
                 given: None,
+                next: None,
                 player: None,
                 volume: VOLUME,
                 muted: false,
@@ -160,6 +161,8 @@ struct Emulated {
 /// What it was given, and what plays it.
 struct Cast {
     given: Option<Media>,
+    /// What it goes on to by itself once that ends.
+    next: Option<Media>,
     player: Option<Player>,
     /// 0 to 100.
     volume: u32,
@@ -178,6 +181,24 @@ struct Media {
     described: Described,
 }
 
+impl Media {
+    /// `url` as a sender gave it, with `metadata`: none where it's empty.
+    fn read(url: String, metadata: String) -> Result<Option<Self>, Fault> {
+        if url.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            url: Url::parse(&url)
+                .ok()
+                .filter(|url| matches!(url.scheme(), "http" | "https"))
+                .ok_or(Fault::ResourceNotFound)?,
+            described: Described::read(&metadata),
+            said: url,
+            metadata,
+        }))
+    }
+}
+
 impl Emulated {
     /// Have those subscribed told what it does now: called with nothing of
     /// its own locked.
@@ -187,28 +208,32 @@ impl Emulated {
         }
     }
 
-    /// Have `url` to play once it's told to, in place of what plays: none
-    /// where it's empty.
-    fn set(&self, cast: &mut Cast, url: String, metadata: String) -> Result<(), Fault> {
+    /// Have `given` to play once it's told to, in place of what plays, and
+    /// nothing after it.
+    fn set(&self, cast: &mut Cast, given: Option<Media>) -> Result<(), Fault> {
         if cast.over {
             return Err(Fault::TransitionNotAvailable);
         }
-        let given = match url.is_empty() {
-            true => None,
-            false => Some(Media {
-                url: Url::parse(&url)
-                    .ok()
-                    .filter(|url| matches!(url.scheme(), "http" | "https"))
-                    .ok_or(Fault::ResourceNotFound)?,
-                described: Described::read(&metadata),
-                said: url,
-                metadata,
-            }),
-        };
         cast.player = None;
         cast.given = given;
+        cast.next = None;
         self.session.change(Session::stop);
         Ok(())
+    }
+
+    /// Go on to what's next, if what plays is at its end.
+    fn go_on(self: &Arc<Self>) {
+        let mut cast = lock(&self.cast);
+        if !ended(&self.session.get(), self.clock.now()) {
+            return;
+        }
+        if let Some(next) = cast.next.take() {
+            log::info!("goes on to {}", next.said);
+            let went_on = self.set(&mut cast, Some(next));
+            if let Err(fault) = went_on.and_then(|()| self.play(&mut cast)) {
+                log::info!("could not go on: {fault:?}");
+            }
+        }
     }
 
     /// Play on, or play what it was given from its start.
@@ -255,6 +280,7 @@ impl Emulated {
         let owner = Arc::downgrade(self);
         let told = move || {
             if let Some(owner) = owner.upgrade() {
+                owner.go_on();
                 owner.changed();
             }
         };
@@ -281,7 +307,11 @@ impl Emulated {
     /// Do what it's `told` with `cast`, what it was given.
     fn act(self: &Arc<Self>, cast: &mut Cast, told: Told) -> Result<(), Fault> {
         match told {
-            Told::Set { url, metadata } => self.set(cast, url, metadata),
+            Told::Set { url, metadata } => self.set(cast, Media::read(url, metadata)?),
+            Told::Next { url, metadata } => {
+                cast.next = Media::read(url, metadata)?;
+                Ok(())
+            }
             Told::Play => self.play(cast),
             Told::Pause => {
                 let player = self.playing(cast).ok_or(Fault::TransitionNotAvailable)?;
@@ -347,6 +377,7 @@ impl Emulated {
         cast.over = true;
         cast.player = None;
         cast.given = None;
+        cast.next = None;
         self.session.change(Session::stop);
     }
 }
@@ -399,11 +430,16 @@ impl Owner for Owned {
 /// given to it. How long it lasts is as its player finds, or till then as
 /// its sender said.
 fn said(cast: &Cast, session: &Session, now: Instant) -> receiver::Playback {
+    let (next_url, next_metadata) = (cast.next.as_ref())
+        .map(|next| (next.said.clone(), next.metadata.clone()))
+        .unwrap_or_default();
     let Some(media) = &cast.given else {
         return receiver::Playback {
             url: String::new(),
             metadata: String::new(),
             track: None,
+            next_url,
+            next_metadata,
             state: TransportState::NoMedia,
             failed: false,
             position: 0.0,
@@ -421,7 +457,13 @@ fn said(cast: &Cast, session: &Session, now: Instant) -> receiver::Playback {
         url: media.said.clone(),
         metadata: media.metadata.clone(),
         track: None,
-        state: state(session, now),
+        next_url,
+        next_metadata,
+        // It goes on by itself.
+        state: match cast.next.is_some() && ended(session, now) {
+            true => TransportState::Transitioning,
+            false => state(session, now),
+        },
         failed: playback.is_some_and(|playback| playback.failed.is_some()),
         position: playback.map_or(told, |playback| playback.position(now)),
         duration: playback
@@ -431,6 +473,13 @@ fn said(cast: &Cast, session: &Session, now: Instant) -> receiver::Playback {
         volume: cast.volume,
         muted: cast.muted,
     }
+}
+
+/// Whether what plays is at its end at `now`, having played.
+fn ended(session: &Session, now: Instant) -> bool {
+    session.playing().is_some()
+        && (session.playback.as_ref())
+            .is_some_and(|playback| playback.failed.is_none() && playback.ended(now))
 }
 
 /// What a renderer given something does at `now`, as `session` shows it.

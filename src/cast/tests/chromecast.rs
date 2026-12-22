@@ -1,5 +1,11 @@
+use chromecast::fake::{FakeDevice, Kind};
+use serde_json::json;
+
 use super::*;
 use crate::cast::target::Cover;
+use crate::files::Folder;
+use crate::tags::Tags;
+use crate::testing;
 
 fn video(profile: &Profile) -> Vec<VideoCodec> {
     profile.video.clone()
@@ -213,4 +219,285 @@ fn without_a_tests_hooks_chromecast_finds_no_more() {
 
     assert_eq!(size_of::<Unhooked>(), 0);
     assert!(Unhooked.found().is_empty());
+}
+
+/// A session with `device`, as casting to it starts one.
+fn session_with(device: &FakeDevice) -> Box<dyn Session> {
+    let certificates = Arc::new(Certificates::load(&Folder::default()));
+    let target = ChromecastTarget::with(vec![device.device()], certificates);
+    let found = target.devices().remove(0);
+    target.connect(&found).expect("a session")
+}
+
+/// A clip to play, at `name`.
+fn clip(name: &str) -> Load {
+    Load {
+        url: format!("http://192.0.2.1:8080/cast/{name}"),
+        mime: "video/mp4".into(),
+        protocol_info: "http-get:*:video/mp4:*".into(),
+        tags: Tags::titled(name),
+        cover: None,
+        sound: false,
+        duration: Some(60.0),
+        live: false,
+        segments: None,
+        file: true,
+        start: 0.0,
+        autoplay: true,
+        volume: 1.0,
+        muted: false,
+        subtitles: None,
+        picture_here: false,
+        starts_at_url: false,
+        played: None,
+        cast_id: String::new(),
+    }
+}
+
+fn english(name: &str) -> Subtitles {
+    Subtitles {
+        source: SubtitleSource::Track(0),
+        webvtt_url: format!("http://192.0.2.1:8080/cast/{name}.vtt"),
+        srt_url: format!("http://192.0.2.1:8080/cast/{name}.srt"),
+        language: Some("eng".into()),
+        name: "English".into(),
+        style: SubtitleStyle::default(),
+    }
+}
+
+/// How many times `device` was sent `kind` on the media channel.
+fn sent(device: &FakeDevice, kind: &str) -> usize {
+    let state = device.state();
+    (state.received("urn:x-cast:com.google.cast.media", kind)).len()
+}
+
+/// The status once `wanted` says so, asked again as the device says more.
+fn status_until(session: &mut dyn Session, wanted: impl Fn(&Status) -> bool) -> Status {
+    loop {
+        let seen = testing::changes();
+        let status = session.status().expect("a status");
+        if wanted(&status) {
+            return status;
+        }
+        testing::changed_since(seen);
+    }
+}
+
+/// A TV is given what's next once it plays, once, with its subtitles, and
+/// goes on to it by itself, which the session says once. That's as loud as
+/// the block is, not as loud as each starts, and is what other subtitles
+/// and commands are for.
+#[test]
+fn a_tv_goes_on_to_what_its_given_next() {
+    let tv = FakeDevice::start(Kind::Tv);
+    let mut session = session_with(&tv);
+    let first = Load {
+        volume: 0.5,
+        ..clip("first.mp4")
+    };
+    session.load(&first).unwrap();
+    let next = Load {
+        subtitles: Some(english("next")),
+        duration: Some(30.0),
+        ..clip("next.mp4")
+    };
+    session.set_next(Some(&next)).unwrap();
+    assert_eq!(sent(&tv, "QUEUE_INSERT"), 0, "not told yet");
+    session.status().unwrap();
+    session.status().unwrap();
+    assert_eq!(sent(&tv, "QUEUE_INSERT"), 1, "once");
+    assert!(session.takes_next() && !session.went_on());
+
+    tv.go_on();
+    let there = session.status().unwrap();
+    assert_eq!(
+        (there.state, there.position),
+        (State::Playing, Seconds(0.0))
+    );
+    assert_eq!(there.duration, Some(Seconds(30.0)));
+    assert!(session.went_on());
+    assert!(!session.went_on(), "once");
+    {
+        let state = tv.state();
+        let playing = state.playing.as_ref().unwrap();
+        assert_eq!(playing.media["contentId"], next.url);
+        assert_eq!(playing.active_tracks, [TRACK]);
+        assert_eq!(playing.volume, 0.5);
+    }
+    session.pause().unwrap();
+    session.play().unwrap();
+    // The same subtitles are only shown or not; others are loaded with it.
+    let loads = sent(&tv, "LOAD");
+    session.set_subtitles(None).unwrap();
+    session.set_subtitles(Some(&english("next"))).unwrap();
+    assert_eq!(sent(&tv, "LOAD"), loads);
+    let other = Subtitles {
+        source: SubtitleSource::Track(1),
+        ..english("other")
+    };
+    session.set_subtitles(Some(&other)).unwrap();
+    let state = tv.state();
+    let media = &state.playing.as_ref().unwrap().media;
+    assert_eq!(media["contentId"], next.url);
+}
+
+/// At full volume, a TV that went on isn't told how loud to be.
+#[test]
+fn at_full_volume_a_tv_that_went_on_isnt_told_so() {
+    let tv = FakeDevice::start(Kind::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip("first.mp4")).unwrap();
+    session.set_next(Some(&clip("next.mp4"))).unwrap();
+    session.status().unwrap();
+    tv.go_on();
+    session.status().unwrap();
+    assert!(session.went_on());
+    assert_eq!(sent(&tv, "SET_VOLUME"), 0);
+}
+
+/// Loaded again, as with other subtitles, a TV is given what's next again.
+#[test]
+fn a_tv_loaded_again_is_given_whats_next_again() {
+    let tv = FakeDevice::start(Kind::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip("first.mp4")).unwrap();
+    session.set_next(Some(&clip("next.mp4"))).unwrap();
+    session.status().unwrap();
+    session.set_subtitles(Some(&english("first"))).unwrap();
+    session.status().unwrap();
+    assert_eq!(sent(&tv, "QUEUE_INSERT"), 2);
+    tv.go_on();
+    session.status().unwrap();
+    assert!(session.went_on());
+}
+
+/// A TV that refuses what's next plays on to its end, and is given nothing
+/// more to play next.
+#[test]
+fn a_tv_that_refuses_whats_next_plays_on() {
+    let tv = FakeDevice::start(Kind::Tv);
+    tv.state().refuse_queue = true;
+    let mut session = session_with(&tv);
+    session.load(&clip("first.mp4")).unwrap();
+    assert!(session.takes_next(), "till it's seen not to");
+    session.set_next(Some(&clip("next.mp4"))).unwrap();
+    assert_eq!(session.status().unwrap().state, State::Playing);
+    assert!(!session.takes_next());
+    session.status().unwrap();
+    assert_eq!(sent(&tv, "QUEUE_INSERT"), 1, "not asked again");
+    tv.finish();
+    status_until(&mut *session, |status| status.state == State::Ended);
+    assert!(!session.went_on());
+}
+
+/// What isn't next any more is taken back, or another is given in its
+/// place, which the TV goes on to.
+#[test]
+fn a_tv_is_told_of_whats_next_as_it_changes() {
+    let tv = FakeDevice::start(Kind::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip("first.mp4")).unwrap();
+    session.set_next(Some(&clip("next.mp4"))).unwrap();
+    session.set_next(None).unwrap();
+    session.status().unwrap();
+    assert_eq!(sent(&tv, "QUEUE_INSERT"), 0, "it wasn't given it yet");
+    assert_eq!(sent(&tv, "QUEUE_REMOVE"), 0);
+    session.set_next(Some(&clip("next.mp4"))).unwrap();
+    session.status().unwrap();
+    session.set_next(Some(&clip("other.mp4"))).unwrap();
+    assert_eq!(sent(&tv, "QUEUE_REMOVE"), 1);
+    session.status().unwrap();
+    tv.go_on();
+    session.status().unwrap();
+    assert!(session.went_on());
+    let state = tv.state();
+    let media = &state.playing.as_ref().unwrap().media;
+    assert_eq!(media["contentId"], clip("other.mp4").url);
+}
+
+/// A TV that goes on to what it doesn't take back is paused there, and what
+/// it played is at its end; it plays what it's given then.
+#[test]
+fn a_tv_that_goes_on_to_what_isnt_next_any_more_is_paused() {
+    let tv = FakeDevice::start(Kind::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip("first.mp4")).unwrap();
+    session.set_next(Some(&clip("next.mp4"))).unwrap();
+    session.status().unwrap();
+    tv.state().refuse_queue = true;
+    session.set_next(None).unwrap();
+    tv.go_on();
+    for _ in 0..2 {
+        let ended = session.status().unwrap();
+        assert_eq!((ended.state, ended.position), (State::Ended, Seconds(60.0)));
+    }
+    assert!(!session.went_on());
+    assert_eq!(tv.state().playing.as_ref().unwrap().state, "PAUSED");
+
+    // What it said of that may come after it's given something else.
+    let strayed_to = tv.state().playing.as_ref().unwrap().media_session;
+    session.load(&clip("first.mp4")).unwrap();
+    let late = json!({
+        "mediaSessionId": strayed_to,
+        "playerState": "PAUSED",
+        "currentTime": 0.0,
+        "media": {"contentId": clip("next.mp4").url},
+    });
+    let late = json!({"type": "MEDIA_STATUS", "requestId": 0, "status": [late]});
+    tv.say("urn:x-cast:com.google.cast.media", &late);
+    // Which it has by the time it's told something more.
+    session.set_volume(0.5, false).unwrap();
+    assert_eq!(session.status().unwrap().state, State::Playing);
+}
+
+/// A TV that went on by itself just before it's given another file, to what
+/// was next or to what isn't any more, plays that file: it isn't said to have
+/// gone on, over, or paused.
+#[test]
+fn a_tv_given_a_file_as_it_goes_on_plays_that_file() {
+    for called_off in [true, false] {
+        let tv = FakeDevice::start(Kind::Tv);
+        let mut session = session_with(&tv);
+        session.load(&clip("first.mp4")).unwrap();
+        session.set_next(Some(&clip("next.mp4"))).unwrap();
+        session.status().unwrap();
+        if called_off {
+            tv.state().refuse_queue = true;
+            session.set_next(None).unwrap();
+        }
+        tv.go_on();
+        // It's heard to have by the time it's told something more.
+        session.set_volume(0.5, false).unwrap();
+        session.load(&clip("other.mp4")).unwrap();
+        assert!(!session.went_on(), "called off: {called_off}");
+        assert_eq!(session.status().unwrap().state, State::Playing);
+        let state = tv.state();
+        let playing = state.playing.as_ref().unwrap();
+        assert_eq!(playing.media["contentId"], clip("other.mp4").url);
+        assert_eq!(playing.state, "PLAYING", "called off: {called_off}");
+    }
+}
+
+/// A TV that goes on in a media session of its own is asked there; and how
+/// long the file before was isn't said of one that's of no known length.
+#[test]
+fn a_tv_that_goes_on_in_another_media_session_is_asked_there() {
+    let tv = FakeDevice::start(Kind::Tv);
+    let mut session = session_with(&tv);
+    session.load(&clip("first.mp4")).unwrap();
+    let next = Load {
+        duration: None,
+        ..clip("next.mp4")
+    };
+    session.set_next(Some(&next)).unwrap();
+    assert_eq!(session.status().unwrap().duration, Some(Seconds(60.0)));
+    tv.go_on_anew();
+    tv.state().playing.as_mut().unwrap().position = 3.0;
+    let there = session.status().unwrap();
+    assert_eq!(
+        (there.state, there.position),
+        (State::Playing, Seconds(3.0))
+    );
+    assert_eq!(there.duration, None);
+    assert!(session.went_on());
 }

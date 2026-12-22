@@ -179,6 +179,86 @@ fn what_it_loads_plays_to_its_end() {
     }
 }
 
+/// What's queued plays from where it says once what plays ends, its sender
+/// told of no end between them; at the end of that, it ends.
+#[test]
+fn it_goes_on_to_what_is_queued() {
+    let (first, second) = (stream(1), stream(2));
+    let clock = Clock::stepped(Instant::now());
+    let mut casting = started(Device::GoogleTvStreamer, clock.clone()).unwrap();
+    let (sender, mut events) = casting.sender();
+    sender
+        .load(&film(&first.url("video.m3u8")), &Load::default())
+        .unwrap();
+    casting.until(loaded);
+    told(&mut events, PlayerState::Playing);
+    let next = Media {
+        title: Some("Next".into()),
+        ..film(&second.url("video.m3u8"))
+    };
+    let from = Load {
+        start: 1.0,
+        ..Load::default()
+    };
+    sender.queue_next(&next, &from).unwrap();
+    assert!(second.asked().is_empty(), "not yet");
+
+    clock.step(Duration::from_secs(2));
+    let shown = casting.until(|session| {
+        loaded(session) && session.playing().is_some_and(|item| item.url == next.url)
+    });
+    assert_eq!(shown.given.unwrap().title.as_deref(), Some("Next"));
+    let on = wait_for(&mut events, |event| match event {
+        Event::Media(status) => {
+            assert_ne!(status.state, FINISHED, "between them");
+            let on = status.url.as_ref() == Some(&next.url);
+            on && status.state == PlayerState::Playing
+        }
+        _ => false,
+    });
+    assert!(on.is_some());
+    clock.step(Duration::from_secs(1));
+    assert_eq!(sender.status().unwrap().unwrap().position, 2.0);
+    sender.pause().unwrap();
+    sender.play().unwrap();
+    clock.step(Duration::from_secs(2));
+    assert_eq!(told(&mut events, FINISHED), 4.0);
+}
+
+/// It ends with what plays where what was queued was taken back, or went
+/// as it was given something else; and where what plays fails.
+#[test]
+fn it_goes_on_to_nothing_it_is_not_to() {
+    let (first, second) = (stream(1), stream(1));
+    let clock = Clock::stepped(Instant::now());
+    let mut casting = started(Device::GoogleTvStreamer, clock.clone()).unwrap();
+    let (sender, mut events) = casting.sender();
+    let load = Load::default();
+    let (now, next) = (
+        film(&first.url("video.m3u8")),
+        film(&second.url("video.m3u8")),
+    );
+    for how in ["taken back", "given another"] {
+        sender.load(&now, &load).unwrap();
+        sender.queue_next(&next, &load).unwrap();
+        match how {
+            "taken back" => sender.take_back_next().unwrap(),
+            _ => drop(sender.load(&now, &load).unwrap()),
+        }
+        casting.until(loaded);
+        told(&mut events, PlayerState::Playing);
+        clock.step(Duration::from_secs(2));
+        assert_eq!(told(&mut events, FINISHED), 2.0, "{how}");
+        assert_eq!(casting.shown.get().playing().unwrap().url, now.url);
+    }
+
+    sender.load(&film(&first.url("none.m3u8")), &load).unwrap();
+    // Refused where it failed by then.
+    let _ = sender.queue_next(&next, &load);
+    told(&mut events, PlayerState::Idle(Some(IdleReason::Error)));
+    assert!(second.asked().is_empty());
+}
+
 /// How long a file lasts is as its sender said, till its decoder finds it.
 #[test]
 fn a_file_lasts_as_long_as_its_sender_said() {

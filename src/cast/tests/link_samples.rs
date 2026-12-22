@@ -20,14 +20,14 @@ fn leaves_dolby_vision_the_device_shows_as_it_is_for_a_gamma_alone() {
     let (mut worker, shared) = cast_bent(&fake, &device, video);
     assert!(
         matches!(
-            worker.cast.plan().video,
+            worker.item.cast.plan().video,
             Some(VideoPlan::Copy {
                 dolby_vision: true,
                 ..
             })
         ),
         "{:?}",
-        worker.cast.plan()
+        worker.item.cast.plan()
     );
     assert!(matches!(
         shared.lock().phase,
@@ -45,7 +45,7 @@ fn leaves_dolby_vision_the_device_shows_as_it_is_for_a_gamma_alone() {
     };
     worker.apply(changes(brighter)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0], "served again");
-    assert_eq!(worker.request.adjustments, brighter.adjustments);
+    assert_eq!(worker.item.request.adjustments, brighter.adjustments);
     assert!(matches!(
         shared.lock().phase,
         Phase::On {

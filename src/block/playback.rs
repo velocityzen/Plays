@@ -8,7 +8,8 @@
 //! elsewhere, or the player taking over again once a cast ends.
 //!
 //! The file that plays on after a sound file can be opened here ahead,
-//! waiting, so the sound here runs straight into its sound (`Next`).
+//! waiting, so the sound here runs straight into its sound (`Next`); and
+//! the one that plays on after what a device plays, to give it that.
 
 use std::sync::Arc;
 
@@ -17,7 +18,8 @@ use stream_server::Pick;
 
 use super::Block;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
-use crate::cast::{Changes, Device, Phase};
+use super::sync::Delays;
+use crate::cast::{Changes, Device, Phase, Request};
 use crate::time::Seconds;
 use media::fitting::Speed;
 use media::player::Tick;
@@ -47,12 +49,13 @@ impl Direction {
     }
 }
 
-/// The file that plays on after the one here, opened ahead, waiting, its
-/// sound queued, for the sound here to run straight into it as it ends.
+/// The file that plays on after the one here, opened ahead, waiting: its
+/// sound queued, for the sound here to run straight into it as it ends;
+/// or, while it casts, for its device to be given it.
 struct Next {
     source: Source,
-    /// None once it was seen to have a picture: only sound runs on into
-    /// sound, so it was let go of, and it opens as any file does.
+    /// None once it was seen to have a picture: only sound here runs on
+    /// into sound, so it was let go of, and it opens as any file does.
     player: Option<Player>,
     /// The sound here is set to run into it.
     cued: bool,
@@ -102,11 +105,14 @@ impl Playback {
     /// Open `source` here in place of what played, into the same mixer:
     /// the player opened ahead for it, if one was, which plays on from
     /// where it is, the sound here run into it or not. A device it cast to
-    /// lets go; the block goes on casting the new file once it's known
-    /// (`Block::cast_once_known`).
-    pub fn reopen(&mut self, source: Source, options: PlayerOptions) {
-        self.cast = None;
+    /// lets go, unless it plays the new file already (`there`); the block
+    /// goes on casting that once it's known (`Block::cast_once_known`).
+    pub fn reopen(&mut self, source: Source, options: PlayerOptions, there: bool) {
+        self.cast.take_if(|_| !there);
         self.next_cast = None;
+        if let Some(cast) = &mut self.cast {
+            cast.gave_next = false;
+        }
         let speed = self.player.speed();
         self.player.run_into(None);
         let ahead = (self.next.take())
@@ -126,6 +132,9 @@ impl Playback {
         };
         // As fast as the one before.
         self.player.set_speed(speed);
+        if self.cast.is_some() {
+            self.player.stay_awake(true);
+        }
         self.openings += 1;
     }
 
@@ -145,11 +154,40 @@ impl Playback {
     }
 
     /// Whether `source` was opened ahead to play on after this one, open
-    /// still or let go of for its picture.
+    /// still or, where it doesn't cast, let go of for its picture.
     pub fn opened_next(&self, source: &Source) -> bool {
-        self.next
-            .as_ref()
-            .is_some_and(|next| next.source == *source)
+        self.next.as_ref().is_some_and(|next| {
+            next.source == *source && (next.player.is_some() || self.cast.is_none())
+        })
+    }
+
+    /// Hear and show the file opened ahead with `delays`.
+    pub fn delay_next(&mut self, delays: Delays) {
+        if let Some(player) = self.ahead() {
+            player.set_audio_delay(Seconds(delays.audio));
+            player.set_subtitle_delay(Seconds(delays.subtitles));
+            player.set_subtitle_speed(delays.subtitle_speed);
+        }
+    }
+
+    /// The file opened ahead that the device it casts to isn't given yet.
+    pub fn yet_to_give(&self) -> Option<&Player> {
+        self.cast.as_ref().filter(|cast| !cast.gave_next)?;
+        self.next.as_ref()?.player.as_ref()
+    }
+
+    /// Have the device it casts to go on to the file opened ahead, cast as
+    /// `request` says.
+    pub fn give_next(&mut self, request: Request) {
+        if let Some(cast) = &mut self.cast {
+            cast.link.give_next(Some(request));
+            cast.gave_next = true;
+        }
+    }
+
+    /// What the device it casts to went on to by itself, once.
+    pub fn take_went_on(&mut self) -> Option<stream_server::Source> {
+        self.cast.as_mut()?.link.take_went_on()
     }
 
     /// The file opened ahead to play on after this one, while it's open:
@@ -160,9 +198,21 @@ impl Playback {
         Some((&next.source, next.player.as_ref()?, next.cued))
     }
 
+    /// Its player, for a test to have it fail.
+    #[cfg(test)]
+    pub fn next_player(&mut self) -> Option<&mut Player> {
+        self.next.as_mut()?.player.as_mut()
+    }
+
     /// Let go of the file opened ahead, if any: its sound stops, if the
-    /// sound here ran into it already.
+    /// sound here ran into it already, and a device given it isn't to go on
+    /// to it.
     pub fn let_go_of_next(&mut self) {
+        if let Some(cast) = &mut self.cast
+            && std::mem::take(&mut cast.gave_next)
+        {
+            cast.link.give_next(None);
+        }
         // Not run into as it goes.
         self.player.run_into(None);
         self.next = None;
@@ -494,6 +544,7 @@ impl Playback {
     /// the media again from where it is.
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>, cx: &App) {
         self.player.select_track(kind, index);
+        self.repick_next();
         let Some(cast) = &mut self.cast else {
             return;
         };
@@ -518,6 +569,14 @@ impl Playback {
         }
     }
 
+    /// Have the file opened ahead for the device open again, in the
+    /// languages now picked, which it was given it in.
+    fn repick_next(&mut self) {
+        if self.cast.is_some() {
+            self.let_go_of_next();
+        }
+    }
+
     /// Show the subtitles showing's forced events `alone`, or all of them,
     /// here and on the device, which draws bitmap subtitles into its
     /// video.
@@ -525,6 +584,7 @@ impl Playback {
         if !self.player.show_forced(alone) {
             return;
         }
+        self.repick_next();
         let Some(cast) = &mut self.cast else {
             return;
         };
@@ -634,6 +694,8 @@ impl Playback {
     pub fn hand_over(&mut self, cast: Cast) {
         // A device it cast to before lets go, and with it the sound.
         self.let_go_of_cast();
+        // Opened for the sound here to run into.
+        self.let_go_of_next();
         // A device plays at its own speed, which a picture here follows;
         // one that plays the media itself, as another Plays does, at the
         // block's.

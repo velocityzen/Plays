@@ -101,7 +101,7 @@ fn played_right_after_being_sent_back_from_the_end_it_plays_from_there() {
     worker.state = State::Ended;
 
     let round = worker.serve_once(
-        vec![Command::Seek(Seconds(1.0)), Command::Play],
+        vec![(0, Command::Seek(Seconds(1.0))), (0, Command::Play)],
         Instant::now,
     );
     assert_eq!(round, Round::Going);
@@ -220,7 +220,7 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
             duration: duration.map(Seconds),
             speed: 1.0,
         };
-        worker.serve_once(vec![Command::Pause], Instant::now);
+        worker.serve_once(vec![(0, Command::Pause)], Instant::now);
         let (status, _) = shared.lock().status.expect("the device heard");
         (status.position.0, status.duration.map(|d| d.0))
     };
@@ -261,6 +261,9 @@ pub(super) fn worker_for(
 fn connecting() -> Arc<Mutex<Shared>> {
     Arc::new(Mutex::new(Shared {
         phase: Phase::Connecting,
+        file: 0,
+        went_on_to: None,
+        takes_next: false,
         status: None,
         moving: false,
         done: 0,
@@ -727,8 +730,8 @@ fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
     };
     assert_eq!(load.played.as_deref(), Some(&played));
     assert_eq!(load.subtitles, None);
-    assert_eq!(load.url, worker.cast.url());
-    assert_eq!(worker.cast.plan().delivery, Delivery::File);
+    assert_eq!(load.url, worker.item.cast.url());
+    assert_eq!(worker.item.cast.plan().delivery, Delivery::File);
     assert!(matches!(
         &shared.lock().phase,
         Phase::On {
@@ -824,17 +827,17 @@ fn a_subtitle_file_goes_to_a_player_as_it_is() {
                 class: Some(class),
             }),
         ..
-    }) = worker.load.played.as_deref().cloned()
+    }) = worker.item.load.played.as_deref().cloned()
     else {
-        panic!("{:?}", worker.load.played);
+        panic!("{:?}", worker.item.load.played);
     };
     assert_eq!(class, "ENCC");
     assert!(url.ends_with(".srt"), "{url}");
     // It shows the file itself: none are served for it.
     assert!(
-        worker.load.subtitles.is_none(),
+        worker.item.load.subtitles.is_none(),
         "{:?}",
-        worker.load.subtitles
+        worker.item.load.subtitles
     );
     let (status, body) = crate::cast::tests::get(&url);
     assert_eq!((status, body), (200, std::fs::read(&srt).unwrap()));
@@ -857,7 +860,7 @@ fn a_subtitle_file_goes_to_a_player_as_it_is() {
             autoplay: true,
         })
         .unwrap();
-    let shown = worker.load.played.as_ref().unwrap().subtitles.clone();
+    let shown = worker.item.load.played.as_ref().unwrap().subtitles.clone();
     assert!(
         matches!(&shown, Some(PlayedSubtitles::File { url: again, forced: true, .. }) if *again == url),
         "{shown:?}"
@@ -880,7 +883,7 @@ fn a_subtitle_file_goes_to_a_player_as_it_is() {
                 autoplay: true,
             })
             .unwrap();
-        let shown = worker.load.played.as_ref().unwrap().subtitles.clone();
+        let shown = worker.item.load.played.as_ref().unwrap().subtitles.clone();
         assert_eq!(shown, Some(PlayedSubtitles::Stream { index: 2, forced }));
     }
     worker
@@ -890,7 +893,7 @@ fn a_subtitle_file_goes_to_a_player_as_it_is() {
             autoplay: true,
         })
         .unwrap();
-    assert_eq!(worker.load.played.unwrap().subtitles, None);
+    assert_eq!(worker.item.load.played.unwrap().subtitles, None);
 }
 
 /// The clip, sent as it is, is served again from where it was to delay
@@ -910,7 +913,7 @@ fn serves_the_media_again_for_other_delays() {
     };
     worker.apply(changes(delayed)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0]);
-    assert_eq!(worker.cast.plan().audio_delay, 0.5);
+    assert_eq!(worker.item.cast.plan().audio_delay, 0.5);
     assert!(matches!(
         shared.lock().phase,
         Phase::On {
@@ -929,7 +932,7 @@ fn serves_the_media_again_for_other_delays() {
         }))
         .unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0, 1.0]);
-    assert_eq!(worker.cast.request().subtitle_delay, -2.0);
+    assert_eq!(worker.item.cast.request().subtitle_delay, -2.0);
 
     // Subtitles sped up are served again so.
     let sped = Changes {
@@ -939,7 +942,10 @@ fn serves_the_media_again_for_other_delays() {
     };
     worker.apply(changes(sped)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0, 1.0, 1.0, 1.0]);
-    assert_eq!(worker.cast.request().subtitle_speed, sped.subtitle_speed);
+    assert_eq!(
+        worker.item.cast.request().subtitle_speed,
+        sped.subtitle_speed
+    );
     worker.apply(changes(sped)).unwrap();
     assert_eq!(
         loaded_from(&fake, &device),
@@ -1027,10 +1033,10 @@ fn leaves_media_it_cant_change_as_it_is() {
             ..
         }
     ));
-    assert_eq!(worker.request.audio_delay, 0.5);
-    assert_eq!(worker.request.adjustments, asked.adjustments);
-    assert_eq!(worker.request.filters, asked.filters);
-    assert_eq!(worker.cast.plan().filters, filters::Filters::default());
+    assert_eq!(worker.item.request.audio_delay, 0.5);
+    assert_eq!(worker.item.request.adjustments, asked.adjustments);
+    assert_eq!(worker.item.request.filters, asked.filters);
+    assert_eq!(worker.item.cast.plan().filters, filters::Filters::default());
 }
 
 /// Media with no HDR fitted to SDR has nothing to tone map: asked to by
@@ -1049,7 +1055,7 @@ fn leaves_media_without_hdr_to_fit_as_it_is_for_another_tone_curve() {
     };
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
-    assert_eq!(worker.request.tone, asked.tone);
+    assert_eq!(worker.item.request.tone, asked.tone);
 }
 
 #[test]
@@ -1229,4 +1235,233 @@ fn a_device_playing_faster_is_taken_to_be_late_by_as_much_more() {
     assert_eq!(says(11.0, 2.25), (10.5, 0.25), "as late as can be");
     // Shown at 15 by 2.5 s: 4.25 s of it behind.
     assert_eq!(says(10.75, 2.5), (10.75, 2.5), "fell behind");
+}
+
+/// The tone, to play after the clip.
+fn tone() -> Request {
+    Request {
+        source: Source::File(fixture("tone.m4a")),
+        tags: Tags::titled("Tone"),
+        ..request()
+    }
+}
+
+/// A link casting the clip to `device`, which goes on to what it's given
+/// next, once it's known to.
+fn linked_on(cx: &mut TestAppContext, device: &Device, fake: &FakeTarget) -> (Link, Arc<Server>) {
+    fake.screen(device).lock().takes_next = true;
+    let server = served();
+    let link = linked(cx, fake, device, &server);
+    assert!(!link.takes_next(), "not known before it's connected");
+    poll(cx);
+    assert!(link.takes_next());
+    (link, server)
+}
+
+/// The link asks its device what it does.
+fn poll(cx: &mut TestAppContext) {
+    cx.executor().advance_clock(STATUS_POLL);
+    cx.run_until_parked();
+}
+
+/// What `device` was last given to play next.
+fn given_next(fake: &FakeTarget, device: &Device) -> Option<Load> {
+    match calls(fake, device).pop() {
+        Some(Call::Next(next)) => next.map(|next| *next),
+        other => panic!("given nothing, not even that: {other:?}"),
+    }
+}
+
+/// A device is given what to play next, served beside what it plays, while
+/// that plays on. Once it went on to it, the link says so, once, and all it
+/// says is of that; the one before is served no more, and changes are made
+/// to the new one, as loud as the block.
+#[gpui::test]
+fn a_device_goes_on_to_the_file_its_given_next(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut link, server) = linked_on(cx, &device, &fake);
+    link.set_volume(0.5, false);
+    link.seek(Seconds(1.0));
+    cx.run_until_parked();
+    let clip = server.casts()[0].url();
+    link.give_next(Some(tone()));
+    assert_eq!(link.position(), 1.0, "not waited for");
+    assert!(link.phase() != Phase::Connecting);
+    cx.run_until_parked();
+    let next = given_next(&fake, &device).expect("the tone");
+    // What's asked after it is waited for.
+    link.seek(Seconds(1.5));
+    assert_eq!(link.position(), 1.5);
+    link.set_volume(0.5, true);
+    cx.run_until_parked();
+    assert_eq!(
+        (next.tags.title.as_deref(), next.start),
+        (Some("Tone"), 0.0)
+    );
+    assert!(next.autoplay && next.sound);
+    assert_eq!(get(&next.url).0, 200);
+    assert_eq!(link.take_went_on(), None);
+
+    fake.screen(&device).lock().go_on();
+    poll(cx);
+    let tone = Source::File(fixture("tone.m4a"));
+    assert_eq!(link.take_went_on(), Some(tone));
+    assert_eq!(link.take_went_on(), None, "once");
+    assert_eq!((link.position(), link.is_playing()), (0.0, true));
+    assert_eq!(link.duration(), next.duration);
+    fake.screen(&device).lock().status.duration = None;
+    poll(cx);
+    assert_eq!(link.duration(), next.duration, "the TV doesn't say");
+    let served: Vec<String> = server.casts().iter().map(Cast::url).collect();
+    assert_eq!(served, std::slice::from_ref(&next.url), "not {clip}");
+
+    link.reload(Pick::Best, Pick::Best);
+    cx.run_until_parked();
+    match calls(&fake, &device).pop() {
+        Some(Call::Load(load)) => {
+            assert_eq!(load.tags, next.tags);
+            assert_eq!((load.volume, load.muted), (0.5, true));
+        }
+        other => panic!("not loaded again: {other:?}"),
+    }
+    cx.executor().block_test(link.stop().expect("its task"));
+    assert!(server.casts().is_empty());
+}
+
+/// What the block asks of the file the device went on from, before it knows
+/// that, isn't done to the next one; but it's paused, and as loud, as asked,
+/// whichever it plays.
+#[gpui::test]
+fn what_is_asked_of_the_file_before_isnt_done_to_the_next(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut link, _server) = linked_on(cx, &device, &fake);
+    link.give_next(Some(tone()));
+    cx.run_until_parked();
+    let asked = |link: &mut Link| {
+        link.seek(Seconds(0.5));
+        link.set_subtitles(None);
+        link.set_changes(Changes {
+            audio_delay: 0.5,
+            ..Changes::default()
+        });
+        link.reload(Pick::Best, Pick::Best);
+        link.step(true);
+        link.give_next(Some(tone()));
+        link.pause();
+        link.set_volume(0.5, false);
+    };
+    let done = [Call::Pause, Call::Volume(0.5, false)];
+    // As it went on, and once its thread knows, though not the block.
+    fake.screen(&device).lock().go_on();
+    for when in ["as it went on", "known there"] {
+        fake.screen(&device).lock().calls.clear();
+        asked(&mut link);
+        cx.run_until_parked();
+        assert_eq!(calls(&fake, &device), done, "{when}");
+        assert!(!link.is_playing(), "{when}: done, not waited for");
+    }
+    assert!(link.take_went_on().is_some());
+    link.seek(Seconds(0.5));
+    cx.run_until_parked();
+    assert_eq!(calls(&fake, &device).last(), Some(&Call::Seek(0.5)));
+    cx.executor().block_test(link.stop().expect("its task"));
+}
+
+/// Played as it went on from the end, before that's heard, a device plays
+/// on: it isn't sent back to the start.
+#[test]
+fn a_device_that_went_on_from_the_end_isnt_played_from_the_start() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    fake.screen(&device).lock().takes_next = true;
+    let (mut worker, _) = worker(&fake, &device);
+    worker.serve_once(
+        vec![(0, Command::Next(Some(Box::new(tone()))))],
+        Instant::now,
+    );
+    fake.screen(&device).lock().status.state = State::Ended;
+    worker.serve_once(Vec::new(), Instant::now);
+    fake.screen(&device).lock().go_on();
+    worker.serve_once(vec![(0, Command::Play)], Instant::now);
+    assert_eq!(calls(&fake, &device).pop(), Some(Call::Play));
+    assert!(!calls(&fake, &device).contains(&Call::Seek(0.0)));
+    worker.stop();
+}
+
+/// What was next is served no more once another is, or nothing. What can't
+/// be served isn't next, and the device plays on, with nothing said to have
+/// gone wrong; nor is anything served to one that goes on to nothing.
+#[gpui::test]
+fn what_isnt_next_any_more_isnt_served(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (link, server) = linked_on(cx, &device, &fake);
+    let mut give = |next: Option<Request>| {
+        link.give_next(next);
+        cx.run_until_parked();
+        let given = given_next(&fake, &device).map(|next| next.url);
+        let mut served: Vec<String> = server.casts().iter().map(Cast::url).collect();
+        served.retain(|url| Some(url) == given.as_ref());
+        assert_eq!(served.len(), usize::from(given.is_some()));
+        assert_eq!(server.casts().len(), 1 + served.len());
+        given
+    };
+    let first = give(Some(tone())).expect("the tone");
+    let again = give(Some(tone())).expect("again");
+    assert_ne!(first, again);
+    assert_eq!(give(None), None);
+    give(Some(tone())).expect("once more");
+    let nowhere = Request {
+        source: Source::File(PathBuf::from("/nowhere/clip.mp4")),
+        ..request()
+    };
+    assert_eq!(give(Some(nowhere)), None);
+    fake.screen(&device).lock().takes_next = false;
+    assert_eq!(give(Some(tone())), None);
+    assert_eq!(link.take_failure(), None);
+    assert!(matches!(link.phase(), Phase::On { .. }));
+    cx.executor().block_test(link.stop().expect("its task"));
+}
+
+/// However a cast ends, what was next is served no more either.
+#[gpui::test]
+fn what_is_next_goes_with_the_cast(cx: &mut TestAppContext) {
+    for how in ["stopped", "passed on", "gone"] {
+        let fake = FakeTarget::default();
+        let device = fake.add("TV", Shows::Video);
+        let (link, server) = linked_on(cx, &device, &fake);
+        link.give_next(Some(tone()));
+        cx.run_until_parked();
+        assert_eq!(server.casts().len(), 2);
+        match how {
+            "stopped" => {}
+            "passed on" => link.pass_on(),
+            _ => {
+                fake.remove(&device);
+                poll(cx);
+                assert_eq!(link.phase(), Phase::Over(Error::Gone));
+            }
+        }
+        cx.executor().block_test(link.stop().expect("its task"));
+        assert!(server.casts().is_empty(), "{how}");
+    }
+}
+
+/// Of what's next asked for at once, only the last is served.
+#[test]
+fn keeps_only_the_last_file_asked_for_next() {
+    let kept = coalesce(vec![
+        Command::Next(Some(Box::new(tone()))),
+        Command::Pause,
+        Command::Next(None),
+        Command::Next(Some(Box::new(request()))),
+    ]);
+    match &kept[..] {
+        [Command::Pause, Command::Next(Some(next))] => {
+            assert_eq!(next.tags, request().tags);
+        }
+        _ => panic!("{} kept", kept.len()),
+    }
 }

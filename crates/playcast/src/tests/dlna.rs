@@ -553,6 +553,7 @@ fn what_plays_is_said_as_a_tv_says_it() {
     let now = Instant::now();
     let mut cast = Cast {
         given: None,
+        next: None,
         player: None,
         volume: 30,
         muted: true,
@@ -563,7 +564,7 @@ fn what_plays_is_said_as_a_tv_says_it() {
     assert_eq!(nothing.state, TransportState::NoMedia);
     assert_eq!((nothing.volume, nothing.muted), (30, true));
     let url = Url::parse("http://192.0.2.1/film.mp4").unwrap();
-    cast.given = Some(super::Media {
+    let film = super::Media {
         said: url.to_string(),
         url,
         metadata: "<DIDL-Lite/>".into(),
@@ -571,7 +572,8 @@ fn what_plays_is_said_as_a_tv_says_it() {
             duration: Some(12.0),
             ..Described::default()
         },
-    });
+    };
+    cast.given = Some(film.clone());
     let says = |session: &Session, now| {
         let says = said(&cast, session, now);
         assert_eq!((says.volume, says.muted), (30, true));
@@ -611,9 +613,112 @@ fn what_plays_is_said_as_a_tv_says_it() {
         name: "film.mp4".into(),
         error: crate::fetch::Error::Status(404),
     });
-    session.playback = Some(failed);
+    session.playback = Some(failed.clone());
     session.rate = 1.0;
-    assert_eq!(says(&session, now), (stopped, true, 4.0, 10.0));
+    assert_eq!(says(&session, now), (stopped.clone(), true, 4.0, 10.0));
+
+    // With more to come, it's between the two at its end, but not where it
+    // failed.
+    cast.next = Some(film);
+    session.playback = Some(playback(10.0, 10.0, 1.0, now));
+    let at_end = said(&cast, &session, now);
+    assert_eq!(at_end.state, TransportState::Transitioning);
+    assert_eq!(at_end.next_url, "http://192.0.2.1/film.mp4");
+    assert_eq!(at_end.next_metadata, "<DIDL-Lite/>");
+    session.playback = Some(failed);
+    assert_eq!(said(&cast, &session, now).state, stopped);
+}
+
+/// What it's given to play next plays from its start once what plays
+/// ends, its sender told of no stop between them; at the end of that, it
+/// stops.
+#[test]
+fn it_goes_on_to_what_is_next() {
+    let (first, second) = (stream(1), stream(2));
+    let clock = Clock::stepped(Instant::now());
+    let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
+    let (sender, mut events) = rendering.sender();
+    sender.load(&film(&first.url("video.m3u8"))).unwrap();
+    sender.play().unwrap();
+    rendering.until(loaded);
+    told(&mut events, &TransportState::Playing);
+    let next = dlna::Media {
+        title: Some("Next".into()),
+        ..film(&second.url("video.m3u8"))
+    };
+    sender.set_next(Some(&next)).unwrap();
+    assert_eq!(rendering.says().next_url, next.url);
+    assert!(second.asked().is_empty(), "not yet");
+
+    clock.step(Duration::from_secs(2));
+    let shown = rendering.until(|session| {
+        loaded(session) && session.playing().is_some_and(|item| item.url == next.url)
+    });
+    assert_eq!(shown.given.unwrap().title.as_deref(), Some("Next"));
+    let on = wait_for(&mut events, |event| match event {
+        Event::Status(status) => {
+            assert_ne!(status.state, TransportState::Stopped, "between them");
+            let on = status.url.as_ref() == Some(&next.url);
+            on && status.state == TransportState::Playing
+        }
+        _ => false,
+    });
+    assert!(on.is_some());
+    let says = rendering.says();
+    assert_eq!((says.url.as_str(), says.position), (&*next.url, 0.0));
+    assert_eq!(says.next_url, "", "once");
+    clock.step(Duration::from_secs(1));
+    assert_eq!(sender.position().unwrap().position, Some(1.0));
+    clock.step(Duration::from_secs(3));
+    told(&mut events, &TransportState::Stopped);
+}
+
+/// It stops at the end of what plays where what was next was taken back,
+/// or went as it was given something else; and where what plays fails.
+/// What isn't fetched over HTTP isn't taken as next.
+#[test]
+fn it_goes_on_to_nothing_it_is_not_to() {
+    let (first, second) = (stream(1), stream(1));
+    let clock = Clock::stepped(Instant::now());
+    let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
+    let (sender, mut events) = rendering.sender();
+    let owned = Owned(Arc::clone(&rendering.dlna.owner));
+    let (now, next) = (
+        film(&first.url("video.m3u8")),
+        film(&second.url("video.m3u8")),
+    );
+    for how in ["taken back", "given another"] {
+        sender.load(&now).unwrap();
+        sender.set_next(Some(&next)).unwrap();
+        match how {
+            "taken back" => sender.set_next(None).unwrap(),
+            _ => sender.load(&now).unwrap(),
+        }
+        assert_eq!(rendering.says().next_url, "", "{how}");
+        sender.play().unwrap();
+        rendering.until(loaded);
+        told(&mut events, &TransportState::Playing);
+        clock.step(Duration::from_secs(2));
+        told(&mut events, &TransportState::Stopped);
+        assert_eq!(rendering.says().url, now.url, "{how}");
+    }
+
+    sender.set_next(Some(&next)).unwrap();
+    let ftp = Told::Next {
+        url: "ftp://192.0.2.1/film.mkv".into(),
+        metadata: String::new(),
+    };
+    assert_eq!(owned.told(ftp), Err(Fault::ResourceNotFound));
+    assert_eq!(rendering.says().next_url, next.url, "the one before stays");
+
+    sender.load(&film(&first.url("none.m3u8"))).unwrap();
+    sender.set_next(Some(&next)).unwrap();
+    sender.play().unwrap();
+    told(&mut events, &TransportState::Transitioning);
+    told(&mut events, &TransportState::Stopped);
+    let says = rendering.says();
+    assert!(says.failed && says.next_url == next.url, "{says:?}");
+    assert!(second.asked().is_empty());
 }
 
 /// It goes by the time in the media whichever way a seek says it.

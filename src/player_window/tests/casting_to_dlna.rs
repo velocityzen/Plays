@@ -558,3 +558,39 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
         view.read_with(cx, |view, _| view.position()) > 1.5
     });
 }
+
+/// A playlist cast to a TV goes on with it: the TV has the next file before
+/// the one it plays ends, goes on to that by itself, and the block with it,
+/// given nothing again.
+#[gpui::test]
+fn a_playlist_goes_on_with_the_tv(cx: &mut TestAppContext) {
+    let tv = FakeRenderer::start(Kind::Tv);
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", true);
+    let view = block(window, &cx);
+    let next = testing::fixture("clip-one-key.mp4");
+    let added = view.update(&mut cx, |view, cx| {
+        view.add_to_playlist(vec![media::Source::File(next.clone())], None, cx)
+    });
+    cx.run_until_parked();
+    drop(added);
+    cast(&mut cx, &tv);
+    wait(&mut cx, "the TV to be given the next", |_| {
+        tv.state().next.is_some()
+    });
+    let given = asked(&tv, "SetAVTransportURI");
+    let (uri, metadata) = tv.state().next.clone().unwrap();
+    assert!(metadata.contains("clip-one-key.mp4"), "{metadata}");
+    let (status, body) = get(&uri);
+    assert_eq!((status, body), (200, std::fs::read(&next).unwrap()));
+
+    tv.go_on();
+    wait(&mut cx, "the block to go on", |cx| {
+        view.read_with(cx, |view, _| view.file() == Some(&next))
+    });
+    wait(&mut cx, "the block to hear it", |cx| {
+        view.read_with(cx, |view, _| view.is_playing())
+    });
+    assert_eq!(asked(&tv, "SetAVTransportURI"), given);
+    assert_eq!(asked(&tv, "Stop"), 0);
+    assert_eq!(tv.state().uri, uri);
+}

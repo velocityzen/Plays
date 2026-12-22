@@ -206,6 +206,17 @@ impl Emulated {
         }
     }
 
+    /// Have it go on to what a sender queued, if what plays is at its end.
+    /// Called with nothing of its own locked.
+    fn go_on(&self) {
+        let state = said(&self.session.get(), self.clock.now()).state;
+        if state == PlayerState::Idle(Some(IdleReason::Finished))
+            && let Some(receiver) = self.receiver.get().and_then(Weak::upgrade)
+        {
+            receiver.go_on();
+        }
+    }
+
     /// Play `loaded` in place of what plays.
     fn load(self: &Arc<Self>, cast: &mut Cast, loaded: Loaded) -> Result<(), Refused> {
         let media = loaded.media;
@@ -241,6 +252,7 @@ impl Emulated {
         let owner = Arc::downgrade(self);
         let told = move || {
             if let Some(owner) = owner.upgrade() {
+                owner.go_on();
                 owner.changed();
             }
         };

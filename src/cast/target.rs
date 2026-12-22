@@ -395,6 +395,25 @@ pub trait Session: Send {
         Err(Error::Failed("it can't step through frames".into()))
     }
 
+    /// Whether it can go on to another file by itself (`set_next`), as far
+    /// as is known.
+    fn takes_next(&self) -> bool {
+        false
+    }
+
+    /// Have it go on to `next`, from its start, by itself once what it
+    /// plays ends; or, with none, not to go on to what it was given to
+    /// before. One that turns out not to take it plays on as it does.
+    fn set_next(&mut self, _next: Option<&Load>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Whether it went on to what `set_next` gave it, as heard by now: once
+    /// for each. That's what it plays from then on.
+    fn went_on(&mut self) -> bool {
+        false
+    }
+
     /// Stop playing. The session ends here.
     fn stop(&mut self) -> Result<(), Error>;
 

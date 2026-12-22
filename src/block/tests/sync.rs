@@ -23,6 +23,27 @@ fn says_why_subtitles_didnt_fit_and_how_they_did() {
     assert_eq!(sync_text(pal(), -0.3), "25 → 23.976 fps, −300 ms");
 }
 
+/// A file with no delays of its own is played with those of the one before
+/// it; its sound's and its subtitles' are each its own or not.
+#[test]
+fn a_file_has_its_own_delays_or_those_of_the_one_before() {
+    let delays = |audio, subtitles, subtitle_speed| Delays {
+        audio,
+        subtitles,
+        subtitle_speed,
+    };
+    let none = delays(0.0, 0.0, Speed::AsTimed);
+    let before = delays(0.3, -1.0, pal());
+    assert_eq!(none.or(before), before);
+    assert_eq!(before.or(none), before);
+    let sound = delays(0.1, 0.0, Speed::AsTimed);
+    assert_eq!(sound.or(before), delays(0.1, -1.0, pal()));
+    let late = delays(0.0, 2.0, Speed::AsTimed);
+    assert_eq!(late.or(before), delays(0.3, 2.0, Speed::AsTimed));
+    let sped = delays(0.0, 0.0, pal());
+    assert_eq!(sped.or(before), delays(0.3, 0.0, pal()));
+}
+
 #[test]
 fn says_delays_plainly() {
     assert_eq!(delay_text(0.0), "0 ms");

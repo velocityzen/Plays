@@ -422,6 +422,10 @@ pub struct Status {
     pub position_at: Option<Instant>,
     /// Seconds, when it knows.
     pub duration: Option<f64>,
+    /// Which of what it was given here it plays, by its URL, when it says.
+    pub url: Option<String>,
+    /// When it was first heard to play that.
+    pub url_at: Option<Instant>,
 }
 
 impl Default for Status {
@@ -432,6 +436,8 @@ impl Default for Status {
             position: None,
             position_at: None,
             duration: None,
+            url: None,
+            url_at: None,
         }
     }
 }
@@ -452,6 +458,16 @@ impl Status {
             self.state_at = Some(at);
         }
         news
+    }
+
+    /// Play what's at `url`, heard `at`: how long what it played before was
+    /// says nothing of it.
+    pub(crate) fn playing(&mut self, url: &str, at: Instant) {
+        if self.url.as_deref() != Some(url) {
+            self.url = Some(url.to_owned());
+            self.url_at = Some(at);
+            self.duration = None;
+        }
     }
 
     /// Be at `position`, heard `at`: it's news if it moved, or wasn't

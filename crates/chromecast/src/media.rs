@@ -339,6 +339,10 @@ pub struct MediaStatus {
     pub active_tracks: Vec<u32>,
     /// The device's id for what it plays, which changes with each LOAD.
     pub media_session: u64,
+    /// The URL of what it plays, when it says.
+    pub url: Option<String>,
+    /// Which item of its queue that is, when it says.
+    pub item: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -404,10 +408,16 @@ impl MediaStatus {
     /// One entry of MEDIA_STATUS's `status`.
     pub(crate) fn read(status: &Value) -> Option<Self> {
         let media_session = status["mediaSessionId"].as_u64()?;
-        let state = PlayerState::named(
+        let mut state = PlayerState::named(
             status["playerState"].as_str()?,
             status["idleReason"].as_str(),
         );
+        // Between two items: it gets the next.
+        if state == PlayerState::Idle(Some(IdleReason::Finished))
+            && status["loadingItemId"].is_u64()
+        {
+            state = PlayerState::Buffering;
+        }
         Some(Self {
             state,
             position: status["currentTime"].as_f64().unwrap_or(0.0),
@@ -421,7 +431,17 @@ impl MediaStatus {
                 .filter_map(|id| u32::try_from(id.as_u64()?).ok())
                 .collect(),
             media_session,
+            url: Self::url_of(&status["media"]),
+            item: status["currentItemId"].as_u64(),
         })
+    }
+
+    /// The URL a status's `media` was given by.
+    pub(crate) fn url_of(media: &Value) -> Option<String> {
+        let url = media["contentId"]
+            .as_str()
+            .or(media["contentUrl"].as_str())?;
+        Some(url.to_owned())
     }
 }
 

@@ -578,6 +578,148 @@ fn what_it_cant_load_or_do_is_refused() {
     );
 }
 
+/// An item for the queue: `name`, from the start.
+fn item(name: &str) -> Value {
+    json!({"media": {"contentId": format!("http://192.0.2.1/{name}"), "contentType": "audio/mpeg"}})
+}
+
+/// The names in the queue of `status`, what's loaded first.
+fn queued(status: &Value) -> Vec<String> {
+    let items = status["status"][0]["items"].as_array().unwrap();
+    let url = |item: &Value| item["media"]["contentId"].as_str().unwrap().to_owned();
+    (items.iter())
+        .map(|item| url(item).rsplit('/').next().unwrap().to_owned())
+        .collect()
+}
+
+/// What senders queue is played in its order as it goes on, each loaded by
+/// its owner, and what's taken out isn't; and a load is in place of it all.
+#[test]
+fn it_goes_on_to_what_is_queued() {
+    let (receiver, doer) = start();
+    assert!(!receiver.go_on(), "nothing loaded");
+    let mut remote = Remote::connect(&receiver);
+    let app = remote.launch();
+    let id = remote.load(&app);
+    assert!(!receiver.go_on(), "nothing queued");
+    let mut ask = |payload: Value| remote.ask(&app, MEDIA, payload);
+    let insert = |items: Value, before: Value| json!({"type": "QUEUE_INSERT", "mediaSessionId": id, "items": items, "insertBefore": before});
+    let mut last = item("last");
+    last["startTime"] = 4.5.into();
+    last["autoplay"] = false.into();
+    last["activeTrackIds"] = json!([2]);
+    let status = ask(insert(json!([item("a"), last]), Value::Null));
+    assert_eq!(queued(&status), ["master.m3u8", "a", "last"]);
+    let ids: Vec<&Value> = (status["status"][0]["items"].as_array().unwrap().iter())
+        .map(|item| &item["itemId"])
+        .collect();
+    assert_eq!(*ids[0], status["status"][0]["currentItemId"]);
+    let status = ask(insert(json!([item("b"), item("c")]), ids[2].clone()));
+    assert_eq!(queued(&status), ["master.m3u8", "a", "b", "c", "last"]);
+    let b = &status["status"][0]["items"][2]["itemId"];
+    let remove = json!({"type": "QUEUE_REMOVE", "mediaSessionId": id, "itemIds": [b, ids[1]]});
+    let status = ask(remove);
+    assert_eq!(queued(&status), ["master.m3u8", "c", "last"]);
+    told(&doer);
+
+    // At the end of what's loaded, it says what it gets next.
+    let next = &status["status"][0]["items"][1]["itemId"];
+    doer.0.lock().playback.state = PlayerState::Idle(Some(IdleReason::Finished));
+    let ended = ask(json!({"type": "GET_STATUS"}));
+    assert_eq!(ended["status"][0]["playerState"], "IDLE");
+    assert_eq!(ended["status"][0]["loadingItemId"], *next);
+    assert!(receiver.go_on());
+    let on = ask(json!({"type": "GET_STATUS"}));
+    assert_eq!(on["status"][0]["currentItemId"], *next);
+    assert_eq!(on["status"][0]["mediaSessionId"], id);
+    assert_eq!(queued(&on), ["c", "last"]);
+    assert!(receiver.go_on());
+    let on = ask(json!({"type": "GET_STATUS"}));
+    assert_eq!(on["status"][0]["activeTrackIds"], json!([2]));
+    assert!(!receiver.go_on(), "no more");
+    let loaded: Vec<(String, f64, bool)> = (told(&doer).into_iter())
+        .map(|told| match told {
+            Told::Load(loaded) => (loaded.media.url, loaded.start, loaded.autoplay),
+            told => panic!("{told:?}"),
+        })
+        .collect();
+    assert_eq!(
+        loaded,
+        [
+            ("http://192.0.2.1/c".into(), 0.0, true),
+            ("http://192.0.2.1/last".into(), 4.5, false),
+        ]
+    );
+    ask(insert(json!([item("a")]), Value::Null));
+    let id = remote.load(&app);
+    assert!(!receiver.go_on(), "another is loaded");
+    let mut ask = |payload: Value| remote.ask(&app, MEDIA, payload);
+    ask(json!({"type": "QUEUE_INSERT", "mediaSessionId": id, "items": [item("a")]}));
+    ask(json!({"type": "STOP", "mediaSessionId": id}));
+    assert!(!receiver.go_on(), "stopped");
+    remote.load(&app);
+    assert!(!receiver.go_on(), "stopped, and another loaded");
+}
+
+/// What can't be queued is refused, and leaves the queue as it was; and
+/// what its owner can't load isn't gone on to.
+#[test]
+fn what_cant_be_queued_is_refused() {
+    let (receiver, doer) = start();
+    let mut remote = Remote::connect(&receiver);
+    let app = remote.launch();
+    let id = remote.load(&app);
+    let mut ask = |payload: Value| remote.ask(&app, MEDIA, payload);
+    let mut numbered = item("a");
+    numbered["itemId"] = 9.into();
+    let unknown = json!(99);
+    for (items, before) in [
+        (Value::Null, &Value::Null),
+        (json!([]), &Value::Null),
+        (json!([item("a"), {"media": {}}]), &Value::Null),
+        (json!([numbered]), &Value::Null),
+        (json!([item("a")]), &unknown),
+    ] {
+        let asked = json!({
+            "type": "QUEUE_INSERT",
+            "mediaSessionId": id,
+            "items": items,
+            "insertBefore": before,
+        });
+        assert_eq!(ask(asked.clone())["reason"], "INVALID_PARAMS", "{asked}");
+    }
+    let remove = json!({"type": "QUEUE_REMOVE", "mediaSessionId": id});
+    assert_eq!(ask(remove)["reason"], "INVALID_PARAMS");
+    let status = ask(json!({"type": "GET_STATUS"}));
+    assert_eq!(queued(&status), ["master.m3u8"]);
+
+    let insert = json!({"type": "QUEUE_INSERT", "mediaSessionId": id, "items": [item("a")]});
+    assert_eq!(queued(&ask(insert)), ["master.m3u8", "a"]);
+    doer.0.lock().refuses = true;
+    assert!(!receiver.go_on());
+    let status = ask(json!({"type": "GET_STATUS"}));
+    assert_eq!(queued(&status), ["master.m3u8"], "what it had stays");
+}
+
+/// Stopped, or its app closed, it goes on to nothing.
+#[test]
+fn a_stopped_queue_is_gone() {
+    let (receiver, _doer) = start();
+    let mut remote = Remote::connect(&receiver);
+    let app = remote.launch();
+    let insert =
+        |id: u64| json!({"type": "QUEUE_INSERT", "mediaSessionId": id, "items": [item("a")]});
+    let id = remote.load(&app);
+    remote.ask(&app, MEDIA, insert(id));
+    remote.ask(&app, MEDIA, json!({"type": "STOP", "mediaSessionId": id}));
+    assert!(!receiver.go_on());
+    let id = remote.load(&app);
+    let status = remote.ask(&app, MEDIA, insert(id));
+    assert_eq!(queued(&status), ["master.m3u8", "a"]);
+    receiver.close_app(true);
+    assert!(!receiver.go_on());
+}
+
 /// A refused load is what the sender's session says.
 #[test]
 fn a_refused_load_is_a_session_s_error() {

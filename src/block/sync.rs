@@ -12,13 +12,58 @@ use futures::channel::oneshot;
 use gpui::{AppContext as _, Context, Task};
 
 use super::Block;
+use crate::progress::Kept;
 use crate::time::Seconds;
-use media::Source;
 use media::decoder::MediaInfo;
 use media::fitting::{self, Fit, Speed, Unfit};
+use media::{Player, Source};
 
 /// Why a sync came to nothing, its block closed meanwhile.
 const CLOSED: &str = "its block has closed";
+
+/// How late a file is heard and its subtitles show, in seconds (negative:
+/// early), and how its subtitles are sped.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Delays {
+    pub audio: f64,
+    pub subtitles: f64,
+    pub subtitle_speed: Speed,
+}
+
+impl Delays {
+    /// Those `player` plays its file with.
+    pub fn of(player: &Player) -> Self {
+        Self {
+            audio: player.audio_delay(),
+            subtitles: player.subtitle_delay(),
+            subtitle_speed: player.subtitle_speed(),
+        }
+    }
+
+    /// Those a file was set to play with, as `kept`.
+    pub fn kept(kept: &Kept) -> Self {
+        Self {
+            audio: kept.audio_delay,
+            subtitles: kept.subtitle_delay,
+            subtitle_speed: kept.subtitle_speed,
+        }
+    }
+
+    /// These of a file's own; or, of the sound's and the subtitles', where
+    /// it has none, `before`'s, the file's played before it.
+    pub fn or(self, before: Self) -> Self {
+        let own = (self.subtitles, self.subtitle_speed) != (0.0, Speed::AsTimed);
+        let subtitles = if own { self } else { before };
+        Self {
+            audio: if self.audio == 0.0 {
+                before.audio
+            } else {
+                self.audio
+            },
+            ..subtitles
+        }
+    }
+}
 
 /// Subtitles being fitted to the sound, off the main thread: stopped once
 /// it's let go, as its block plays another file or closes.

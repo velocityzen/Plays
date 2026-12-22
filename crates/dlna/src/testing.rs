@@ -30,6 +30,8 @@ impl Default for Owned {
                 url: String::new(),
                 metadata: String::new(),
                 track: None,
+                next_url: String::new(),
+                next_metadata: String::new(),
                 state: TransportState::NoMedia,
                 failed: false,
                 position: 0.0,

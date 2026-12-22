@@ -153,6 +153,12 @@ impl Target for ChromecastTarget {
             volume: 1.0,
             muted: false,
             playback: Playback::Paused,
+            next: None,
+            called_off: Vec::new(),
+            strayed: false,
+            takes_next: true,
+            went_on: false,
+            turns: false,
         }))
     }
 
@@ -332,6 +338,17 @@ impl Remote for ::chromecast::Session {
     }
 }
 
+/// What a device is given to play next.
+struct Next {
+    media: Media,
+    /// Where its subtitles come from, which show, and how they look.
+    subtitles: Option<SubtitleSource>,
+    style: Option<TextTrackStyle>,
+    start: f64,
+    /// Whether it has it: it's given it once it plays what's before.
+    given: bool,
+}
+
 struct ChromecastSession {
     core: Core<::chromecast::Session>,
     profile: Profile,
@@ -352,6 +369,18 @@ struct ChromecastSession {
     volume: f32,
     muted: bool,
     playback: Playback,
+    next: Option<Next>,
+    /// What it was given to play next and isn't to, by its URL: it may go
+    /// on to it still, where it doesn't take that back or already had. And
+    /// whether it did, and plays it.
+    called_off: Vec<String>,
+    strayed: bool,
+    /// Whether it takes what's next, till it's seen not to.
+    takes_next: bool,
+    /// Whether it went on to what was next, not yet said.
+    went_on: bool,
+    /// Whether what it went on to is yet to be as loud as the block is.
+    turns: bool,
 }
 
 impl ChromecastSession {
@@ -367,6 +396,12 @@ impl ChromecastSession {
     /// Take in what it says of what it plays; what it was given before
     /// doesn't count.
     fn heard(&mut self, status: &MediaStatus) {
+        if (status.url.as_ref()).is_some_and(|url| self.called_off.contains(url)) {
+            self.playback.finish();
+            self.strayed = status.state == PlayerState::Playing;
+            return;
+        }
+        self.go_on_with(status);
         if Some(status.media_session) != self.media_session {
             return;
         }
@@ -378,6 +413,51 @@ impl ChromecastSession {
         if status.state == PlayerState::Idle(Some(IdleReason::Finished)) {
             self.playback.finish();
         }
+    }
+
+    /// Take what was next for what it plays, once `status` is of that.
+    fn go_on_with(&mut self, status: &MediaStatus) {
+        let plays = |next: &mut Next| next.given && status.url.as_ref() == Some(&next.media.url);
+        let Some(next) = self.next.take_if(plays) else {
+            return;
+        };
+        self.media_session = Some(status.media_session);
+        self.duration = next.media.duration;
+        self.media = Some(next.media);
+        self.subtitles = next.subtitles.map(|source| (source, true));
+        self.style = next.style;
+        self.given = 0;
+        self.playback = Playback::Playing;
+        self.went_on = true;
+        self.turns = true;
+    }
+
+    /// Give it what's next, if it hasn't that. A device that refuses it
+    /// plays on, and is given nothing more to play next: nor is it to go on
+    /// to that, where it took it but didn't say so in time.
+    fn give_next(&mut self) -> Result<(), Error> {
+        let Some(next) = self.next.as_mut().filter(|next| !next.given) else {
+            return Ok(());
+        };
+        next.given = true;
+        let load = ::chromecast::Load {
+            start: next.start,
+            autoplay: true,
+            active_tracks: if next.media.text_tracks.is_empty() {
+                Vec::new()
+            } else {
+                vec![TRACK]
+            },
+            style: next.style.clone(),
+        };
+        let media = next.media.clone();
+        if let Err(err) = self.core.live()?.queue_next(&media, &load) {
+            log::info!("chromecast: it doesn't take what's next: {err}");
+            self.takes_next = false;
+            self.next = None;
+            self.called_off.push(media.url);
+        }
+        Ok(())
     }
 
     /// How the cast is over, if it is: it went, stopped, or couldn't play
@@ -417,6 +497,13 @@ impl ChromecastSession {
         self.duration = media.duration;
         self.media = Some(media);
         self.playback = Playback::given(play);
+        // What was next went with what it played, and so did what was called
+        // off: it may be heard of still, but only as it was before.
+        self.called_off.clear();
+        self.strayed = false;
+        if let Some(next) = &mut self.next {
+            next.given = false;
+        }
         self.heard(&status);
         // Each starts at full volume.
         if self.volume < 1.0 || self.muted {
@@ -427,6 +514,7 @@ impl ChromecastSession {
 
     /// Set the stream's volume to the block's.
     fn turn(&mut self) -> Result<(), Error> {
+        self.turns = false;
         let (volume, muted) = (self.volume, self.muted);
         self.answered(|session| session.set_stream_volume(volume, muted))
     }
@@ -465,7 +553,10 @@ impl Session for ChromecastSession {
             .subtitles
             .as_ref()
             .map(|subtitles| style(&subtitles.style));
-        self.give(media_of(load), load.autoplay, load.start)
+        self.give(media_of(load), load.autoplay, load.start)?;
+        // Where it went on just before, that's over too.
+        self.went_on = false;
+        Ok(())
     }
 
     fn play(&mut self) -> Result<(), Error> {
@@ -543,6 +634,34 @@ impl Session for ChromecastSession {
         self.give(media, playing, position)
     }
 
+    fn takes_next(&self) -> bool {
+        self.takes_next
+    }
+
+    fn set_next(&mut self, next: Option<&Load>) -> Result<(), Error> {
+        self.hear();
+        let next = next.map(|load| Next {
+            media: media_of(load),
+            subtitles: (load.subtitles.as_ref()).map(|subtitles| subtitles.source.clone()),
+            style: (load.subtitles.as_ref()).map(|subtitles| style(&subtitles.style)),
+            start: load.start,
+            given: false,
+        });
+        let before = std::mem::replace(&mut self.next, next);
+        if let Some(before) = before.filter(|before| before.given) {
+            self.called_off.push(before.media.url);
+            if let Err(err) = self.core.live()?.take_back_next() {
+                log::info!("chromecast: it doesn't take back what's next: {err}");
+            }
+        }
+        Ok(())
+    }
+
+    fn went_on(&mut self) -> bool {
+        self.hear();
+        std::mem::take(&mut self.went_on)
+    }
+
     fn stop(&mut self) -> Result<(), Error> {
         self.core.stop();
         Ok(())
@@ -558,6 +677,16 @@ impl Session for ChromecastSession {
         }
         if let Some(over) = self.over() {
             return Err(over);
+        }
+        if std::mem::take(&mut self.strayed) {
+            self.core.tell(|session| session.pause())?;
+        }
+        if self.state == PlayerState::Playing && !self.playback.is_finished() {
+            // Each starts at full volume.
+            if self.turns && (self.volume < 1.0 || self.muted) {
+                self.turn()?;
+            }
+            self.give_next()?;
         }
         let end = self.duration.unwrap_or(self.position);
         let (state, position) = self.playback.at_end(end).unwrap_or_else(|| {

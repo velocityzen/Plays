@@ -36,6 +36,15 @@ const AV_TRANSPORT: &[Action] = &[
         gives: &[],
     },
     Action {
+        name: "SetNextAVTransportURI",
+        takes: &[
+            INSTANCE,
+            ("NextURI", "NextAVTransportURI"),
+            ("NextURIMetaData", "NextAVTransportURIMetaData"),
+        ],
+        gives: &[],
+    },
+    Action {
         name: "GetMediaInfo",
         takes: &[INSTANCE],
         gives: &[

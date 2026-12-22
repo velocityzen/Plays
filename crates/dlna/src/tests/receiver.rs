@@ -7,6 +7,7 @@ use super::*;
 use crate::device::{Device, Service};
 use crate::services::Offered;
 use crate::testing::{Owned, started, started_by};
+use crate::xml::Element;
 use crate::{Described, Error, Event as Said, Media, Session, Volume};
 
 const TRANSPORT: Offered = Offered::AvTransport;
@@ -123,6 +124,8 @@ fn its_owner_is_told_what_a_sender_does() {
     session.seek(61.9).unwrap();
     session.set_volume(0.35).unwrap();
     session.set_muted(true).unwrap();
+    session.set_next(Some(&film())).unwrap();
+    session.set_next(None).unwrap();
     drop(session);
     let notes = owner.0.lock();
     let Some(Told::Set { url, metadata }) = notes.told.first() else {
@@ -142,6 +145,14 @@ fn its_owner_is_told_what_a_sender_does() {
         },
         Told::Volume(35),
         Told::Muted(true),
+        Told::Next {
+            url: film().url,
+            metadata: film().didl(),
+        },
+        Told::Next {
+            url: String::new(),
+            metadata: String::new(),
+        },
     ];
     for told in told {
         assert!(notes.told.contains(&told), "{told:?} of {:?}", notes.told);
@@ -178,6 +189,8 @@ fn it_answers_with_what_its_owner_does() {
         playback.duration = 5400.5;
         playback.volume = 7;
         playback.muted = true;
+        playback.next_url = "http://192.0.2.1:8080/next.mkv?a=1&b=2".into();
+        playback.next_metadata = "<DIDL-Lite/>".into();
     }
     let position = asked("GetPositionInfo");
     let of = |name: &str| position.get(name).map(str::to_owned);
@@ -194,6 +207,11 @@ fn it_answers_with_what_its_owner_does() {
     let media = asked("GetMediaInfo");
     assert_eq!(media.get("NrTracks"), Some("1"));
     assert_eq!(media.get("CurrentURI"), Some(film().url.as_str()));
+    assert_eq!(
+        media.get("NextURI"),
+        Some("http://192.0.2.1:8080/next.mkv?a=1&b=2")
+    );
+    assert_eq!(media.get("NextURIMetaData"), Some("<DIDL-Lite/>"));
     assert_eq!(volume_of(&device), "7");
     let mute = call(rendering(&device), "GetMute", &[("Channel", "Master")]);
     assert_eq!(mute.unwrap().get("CurrentMute"), Some("1"));
@@ -368,6 +386,24 @@ fn who_subscribed_is_told_what_changes() {
         assert_eq!(volume_of(&device), "60");
     }
     assert_eq!(sent(), [2, 2]);
+}
+
+/// An event says what it plays, and what it's to play next.
+#[test]
+fn an_event_says_what_is_next() {
+    let mut playback = Owned::default().0.lock().playback.clone();
+    playback.url = "http://192.0.2.1:8080/film.mkv?a=1&b=2".into();
+    playback.next_url = "http://192.0.2.1:8080/next.mkv?a=1&b=2".into();
+    let event = Element::parse(&last_change(Offered::AvTransport, &playback)).unwrap();
+    let change = event
+        .child("property")
+        .and_then(|property| property.child("LastChange"))
+        .expect("a LastChange");
+    let change = Element::parse(change.text().trim()).unwrap();
+    let instance = change.child("InstanceID").unwrap();
+    let said = |name: &str| instance.child(name).and_then(|it| it.attribute("val"));
+    assert_eq!(said("AVTransportURI"), Some(playback.url.as_str()));
+    assert_eq!(said("NextAVTransportURI"), Some(playback.next_url.as_str()));
 }
 
 /// A subscription's events go to the sender that subscribed alone, and

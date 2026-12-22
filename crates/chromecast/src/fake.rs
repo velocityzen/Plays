@@ -98,6 +98,8 @@ pub struct State {
     pub playing: Option<Playing>,
     /// Whether it says no to LOAD.
     pub refuse_load: bool,
+    /// Whether it says no to what's to play next.
+    pub refuse_queue: bool,
     /// Whether it answers nothing, as a device that has hung.
     pub silent: bool,
     /// How many statuses it gives once launching before the app is up,
@@ -201,6 +203,10 @@ impl Owner for Pretend {
         }
     }
 
+    fn queues(&self) -> bool {
+        !self.0.lock().refuse_queue
+    }
+
     fn answers(&self) -> bool {
         !self.0.lock().silent
     }
@@ -228,6 +234,7 @@ impl FakeDevice {
             muted: false,
             playing: None,
             refuse_load: false,
+            refuse_queue: false,
             silent: false,
             starting: 0,
             pongs: 0,
@@ -287,6 +294,19 @@ impl FakeDevice {
         }
         self.receiver.changed();
         self.receiver.told();
+    }
+
+    /// What it plays comes to its end, and it goes on to what it was given
+    /// to play next, which senders are told once this returns.
+    pub fn go_on(&self) {
+        assert!(self.receiver.go_on(), "something to go on to");
+        self.receiver.told();
+    }
+
+    /// As `go_on`, in a media session of its own.
+    pub fn go_on_anew(&self) {
+        self.receiver.renumber();
+        self.go_on();
     }
 
     /// Another sender plays something else in the app.
