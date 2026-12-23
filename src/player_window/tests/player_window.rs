@@ -8,6 +8,8 @@ use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Deblocking, Save, Settings, Upscaling, VideoFit};
 use crate::testing::{self, find};
+use media::hdr::ToneCurve;
+use media::picture::Tone;
 use ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_SIZE};
 
 fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
@@ -238,4 +240,30 @@ fn the_traffic_lights_are_level_with_a_blocks_buttons_and_as_far_in_as_in_other_
         let full_screen = names(&mut cx);
         assert!(full_screen < lights.x, "{full_screen:?}");
     }
+}
+
+fn tones(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<Tone> {
+    blocks
+        .iter()
+        .map(|block| block.read_with(cx, |view, _| view.tone()))
+        .collect()
+}
+
+/// And what a block was set to otherwise is left where another of the
+/// settings that blocks start with changes.
+#[gpui::test]
+fn blocks_tone_map_again_as_settings_say_once_that_changes(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
+    let both = blocks(window, &cx);
+    let start = Settings::default().tone_mapping;
+    let own = Tone::Curve(ToneCurve::Bt2390);
+    let set = Tone::Curve(ToneCurve::DolbyStatic);
+    both[0].update(&mut cx, |view, cx| view.set_tone_quietly(own, cx));
+    change(&mut cx, |s| s.video_fit = VideoFit::Fill);
+    assert_eq!(fits(&both, &cx), [VideoFit::Fill, VideoFit::Fill]);
+    assert_eq!(tones(&both, &cx), [own, start], "each its own");
+
+    change(&mut cx, |s| s.tone_mapping = set);
+    assert_eq!(tones(&both, &cx), [set, set]);
 }

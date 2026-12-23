@@ -17,11 +17,10 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Background, Bounds, ClickEvent, Context, Corner, Div, Entity,
-    ExternalPaths, FocusHandle, FontFeatures, Hsla, KeyBinding, MouseButton, MouseDownEvent,
-    Pixels, Point, ScrollStrategy, SharedString, Subscription, TextRun, TitlebarOptions,
-    UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions,
-    actions, div, font, linear_color_stop, linear_gradient, point, px, uniform_list, white,
+    AnyElement, App, Background, ClickEvent, Context, Corner, Div, Entity, ExternalPaths,
+    FocusHandle, FontFeatures, Hsla, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollStrategy, SharedString, Size, Subscription, TextRun, UniformListScrollHandle, WeakEntity,
+    Window, actions, div, font, linear_color_stop, linear_gradient, point, px, uniform_list, white,
 };
 use serde_json::{Value, json};
 
@@ -30,18 +29,15 @@ use super::block::{self, Block};
 use super::playlist::Place;
 use super::playlist_editing::PlaylistRow;
 use super::playlist_selection::{Selection, next_after};
-use super::playlist_window;
+use super::side::{self, Side, SideView};
 use crate::api::{self, Run, Scope};
 use crate::id::Id;
-use crate::player_window::float_with_players;
-use crate::screens;
 use media::Source;
-use ui::APP_ID;
 use ui::components::{Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable};
 use ui::frame::{framed, title_bar};
 use ui::theme::Theme;
 use ui::theme::controls::ICON;
-use ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
+use ui::theme::layout::TOOLBAR_HEIGHT;
 use ui::theme::menu;
 use ui::theme::playlist::{
     FADE_FROM, LIST_PADDING, MENU_WIDTH, NUMBER_SIZE, ROW_HEIGHT, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE,
@@ -170,43 +166,13 @@ impl Render for DraggedName {
     }
 }
 
-impl PlaylistWindowView {
-    /// Open the playlist window of `block`, beside `beside`, the player
-    /// window it's in, on its screen.
-    pub(super) fn open_window(
-        block: &Entity<Block>,
-        beside: AnyWindowHandle,
-        cx: &mut App,
-    ) -> anyhow::Result<WindowHandle<Self>> {
-        let placed = beside
-            .update(cx, |_, window, cx| (window.bounds(), window.display(cx)))
-            .ok();
-        let (screen, bounds) = match placed {
-            Some((from, Some(screen))) => (
-                Some(screen.id()),
-                screens::next_to(from, WINDOW_SIZE, screen.bounds()),
-            ),
-            _ => {
-                let screen = screens::in_use(cx);
-                (screen, Bounds::centered(screen, WINDOW_SIZE, cx))
-            }
-        };
-        let title = title_of(block.read(cx));
-        let handle = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: screen,
-                titlebar: Some(titlebar(title.clone())),
-                window_min_size: Some(WINDOW_MIN_SIZE),
-                app_id: Some(APP_ID.into()),
-                // Keys stay with the video, ⇧P there closing it again.
-                focus: false,
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| Self::new(block, title, window, cx)),
-        )?;
-        float_with_players(cx);
-        Ok(handle)
+impl SideView for PlaylistWindowView {
+    const NAME: &'static str = "Playlist";
+    const SIZE: Size<Pixels> = WINDOW_SIZE;
+    const MIN_SIZE: Size<Pixels> = WINDOW_MIN_SIZE;
+
+    fn side(block: &mut Block) -> &mut Side<Self> {
+        block.playlist_window_side()
     }
 
     fn new(
@@ -215,19 +181,7 @@ impl PlaylistWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let closes = cx.observe_release_in(block, window, |_, _, window, _| {
-            window.remove_window();
-        });
-        // As it goes, by its own button, ⌘W or its block's command, its
-        // block has none open.
-        let handle = window.window_handle().downcast::<Self>();
-        let weak = block.downgrade();
-        cx.on_release(move |_, cx| {
-            if let (Some(block), Some(handle)) = (weak.upgrade(), handle) {
-                playlist_window::closed(&block, handle, cx);
-            }
-        })
-        .detach();
+        let closes = side::follow(block, window, cx);
         // Its block draws as it plays: only a change to what's listed
         // draws it again.
         let changes = cx.observe(block, |this, block, cx| {
@@ -265,7 +219,9 @@ impl PlaylistWindowView {
             _closes: closes,
         }
     }
+}
 
+impl PlaylistWindowView {
     /// Run `command` on its block, given `args` (null for none).
     fn send(&self, command: &str, args: Value, cx: &mut App) {
         block::send(self.id, command, args, cx);
@@ -538,7 +494,7 @@ impl PlaylistWindowView {
         self.keys = row_keys(&self.rows);
         self.selection.keep(&self.keys);
         self.listed = block.has_playlist();
-        let title = title_of(block);
+        let title = side::title::<Self>(block);
         if title != self.title {
             window.set_window_title(&title);
             self.title = title;
@@ -1019,23 +975,6 @@ fn fade(background: Hsla) -> Background {
         linear_color_stop(background, FADE_FROM),
         linear_color_stop(background.opacity(0.), 1.),
     )
-}
-
-/// Its window's title bar: none to see. On macOS the traffic lights sit
-/// over the window's top, as in Settings. The title still names the window
-/// in the Window menu.
-fn titlebar(title: SharedString) -> TitlebarOptions {
-    let mac = cfg!(target_os = "macos");
-    TitlebarOptions {
-        title: Some(title),
-        appears_transparent: mac,
-        traffic_light_position: mac.then_some(TRAFFIC_LIGHTS),
-    }
-}
-
-/// Its window's title: the playlist of what the block is called.
-fn title_of(block: &Block) -> SharedString {
-    format!("Playlist — {}", block.header_title()).into()
 }
 
 #[cfg(test)]

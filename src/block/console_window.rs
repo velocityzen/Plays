@@ -3,15 +3,20 @@
 //! one a block, opened for the block in front and showing it wherever it
 //! moves, until it closes, as the block does. ⌥~ opens and closes it.
 
-use gpui::{AnyWindowHandle, App, Entity, WindowHandle};
+use gpui::{AnyWindowHandle, App, Entity};
 
 use super::Block;
 use crate::block::console_window_view::ConsoleWindowView;
+use crate::block::side::{self, Side};
 
 impl Block {
     /// Whether its console window is open.
     pub fn shows_console_window(&self) -> bool {
         self.console_window.is_open()
+    }
+
+    pub(in crate::block) fn console_window_side(&mut self) -> &mut Side<ConsoleWindowView> {
+        &mut self.console_window
     }
 }
 
@@ -24,42 +29,7 @@ pub fn turn_console_window(
     turn: impl FnOnce(bool) -> bool,
     cx: &mut App,
 ) {
-    let open = block.read(cx).console_window.open();
-    match (open, turn(open.is_some())) {
-        (Some(handle), true) => {
-            handle
-                .update(cx, |_, window, _| window.activate_window())
-                .ok();
-        }
-        // Its view, let go as it goes, tells its block (`closed`).
-        (Some(handle), false) => {
-            handle
-                .update(cx, |_, window, _| window.remove_window())
-                .ok();
-        }
-        (None, true) => match ConsoleWindowView::open_window(block, window, cx) {
-            Ok(handle) => block.update(cx, |block, cx| {
-                block.console_window.opened(handle);
-                cx.notify();
-            }),
-            Err(err) => log::error!("could not open the console window: {err:#}"),
-        },
-        (None, false) => {}
-    }
-}
-
-/// `handle`, a console window of `block`'s, closed: unless another took
-/// its place, it has none open.
-pub(in crate::block) fn closed(
-    block: &Entity<Block>,
-    handle: WindowHandle<ConsoleWindowView>,
-    cx: &mut App,
-) {
-    block.update(cx, |block, cx| {
-        if block.console_window.closed(handle) {
-            cx.notify();
-        }
-    });
+    side::turn::<ConsoleWindowView>(block, window, turn, cx);
 }
 
 #[cfg(test)]

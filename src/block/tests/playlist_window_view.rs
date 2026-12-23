@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    Decorations, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta,
+    Bounds, Decorations, ExternalPaths, FileDropEvent, Modifiers, MouseButton, ScrollDelta,
     ScrollWheelEvent, TestAppContext, Tiling, VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
@@ -506,18 +506,6 @@ fn its_rows_scroll_under_its_top_which_fades_out_over_them(cx: &mut TestAppConte
     });
     playlist.run_until_parked();
     scrolls_under_its_top(&mut playlist, &block, TOOLBAR_HEIGHT);
-}
-
-#[test]
-fn its_title_bar_is_see_through_on_macos_with_the_traffic_lights_over_its_top() {
-    let titlebar = titlebar("Playlist — clip.mp4".into());
-    assert_eq!(titlebar.title, Some("Playlist — clip.mp4".into()));
-    let mac = cfg!(target_os = "macos");
-    assert_eq!(titlebar.appears_transparent, mac);
-    assert_eq!(
-        titlebar.traffic_light_position,
-        mac.then_some(TRAFFIC_LIGHTS)
-    );
 }
 
 #[gpui::test]

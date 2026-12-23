@@ -1,4 +1,4 @@
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{TestAppContext, VisualTestContext, WindowHandle, px, size};
 use serde_json::Value;
 
 use super::*;

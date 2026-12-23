@@ -112,23 +112,8 @@ pub struct PlayerWindow {
     /// How big it is inside, as last drawn: what a block's cell is split
     /// along the longer side of, and blocks are beside each other in.
     room: Size<Pixels>,
-    /// Gamma for SDR and HDR video, as last applied to the blocks.
-    gamma: [f32; 2],
-    /// The tone mapping Settings start blocks on, as last applied to them.
-    tone: Tone,
-    /// How Settings start blocks fitting their pictures, as last applied
-    /// to them.
-    fit: VideoFit,
-    /// How Settings start blocks scaling their pictures up, as last
-    /// applied to them.
-    upscaling: Upscaling,
-    /// Whether Settings deinterlace blocks, as last applied.
-    deinterlace: bool,
-    /// How Settings deblock blocks, as last applied.
-    deblocking: Deblocking,
-    /// Whether Settings have blocks preview frames over the seek bar, as
-    /// last applied.
-    previews: bool,
+    /// What Settings start blocks with, as last applied to them.
+    applied: Starting,
     maximized: Option<EntityId>,
     /// The block the mouse was last over, or clicked, or the keys went to,
     /// which shortcuts go to.
@@ -180,6 +165,60 @@ pub struct PlayerWindow {
     /// Its screen's speakers looked at again as the outputs, or the app's,
     /// change: as it opens, before they're known.
     _outputs_subscription: Subscription,
+}
+
+/// What Settings start blocks with: how their pictures look, and whether
+/// they preview frames over the seek bar.
+#[derive(Clone, Copy, PartialEq)]
+struct Starting {
+    /// Gamma for SDR and HDR video.
+    gamma: [f32; 2],
+    tone: Tone,
+    fit: VideoFit,
+    upscaling: Upscaling,
+    deinterlace: bool,
+    deblocking: Deblocking,
+    previews: bool,
+}
+
+impl Starting {
+    fn of(settings: &Settings) -> Self {
+        Self {
+            gamma: settings.gamma(),
+            tone: settings.tone_mapping,
+            fit: settings.video_fit,
+            upscaling: settings.upscaling,
+            deinterlace: settings.deinterlace,
+            deblocking: settings.deblocking,
+            previews: settings.seek_preview,
+        }
+    }
+
+    /// Start `block` again with what of it isn't as it `was`: the rest it
+    /// keeps, as changed since.
+    fn apply(self, was: Self, block: &mut Block, cx: &mut Context<Block>) {
+        if self.gamma != was.gamma {
+            block.picture_settings_changed(cx);
+        }
+        if self.tone != was.tone {
+            block.set_tone_quietly(self.tone, cx);
+        }
+        if self.fit != was.fit {
+            block.set_fit_quietly(self.fit, cx);
+        }
+        if self.upscaling != was.upscaling {
+            block.set_upscaling_quietly(self.upscaling, cx);
+        }
+        if self.deinterlace != was.deinterlace {
+            block.set_deinterlace_quietly(self.deinterlace, cx);
+        }
+        if self.deblocking != was.deblocking {
+            block.set_deblocking_quietly(self.deblocking, cx);
+        }
+        if self.previews != was.previews {
+            block.set_previews(self.previews);
+        }
+    }
 }
 
 impl EventEmitter<PlayerWindowEvent> for PlayerWindow {}
@@ -256,63 +295,20 @@ impl PlayerWindow {
         self.finish_moving(window, cx);
     }
 
-    /// Settings changed: how it goes full screen, the volume, and its
-    /// blocks' pictures for the gamma, their tone mapping, how they fit,
-    /// how they're scaled up, whether they're deinterlaced and how
-    /// deblocked, and whether they preview frames over the seek bar.
+    /// Settings changed: how it goes full screen, the volume, and what
+    /// blocks start with, which each starts again as it changes.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         window.set_fullscreen_style(settings.full_screen.style());
-        let (volume, gamma) = (settings.master_volume(), settings.gamma());
-        let (tone, fit) = (settings.tone_mapping, settings.video_fit);
-        let upscaling = settings.upscaling;
-        let (deinterlace, deblocking) = (settings.deinterlace, settings.deblocking);
-        let previews = settings.seek_preview;
+        let (volume, now) = (settings.master_volume(), Starting::of(settings));
         AudioEngine::set_master_volume(volume, cx);
-        if gamma != self.gamma {
-            self.gamma = gamma;
-            picture::set_gamma(gamma[0], gamma[1]);
-            for block in &self.blocks {
-                block.update(cx, |block, cx| block.picture_settings_changed(cx));
-            }
+        let was = std::mem::replace(&mut self.applied, now);
+        if now.gamma != was.gamma {
+            picture::set_gamma(now.gamma[0], now.gamma[1]);
         }
-        // Every block starts again as Settings now say.
-        if tone != self.tone {
-            self.tone = tone;
+        if now != was {
             for block in &self.blocks {
-                block.update(cx, |block, cx| block.set_tone_quietly(tone, cx));
-            }
-        }
-        if fit != self.fit {
-            self.fit = fit;
-            for block in &self.blocks {
-                block.update(cx, |block, cx| block.set_fit_quietly(fit, cx));
-            }
-        }
-        if upscaling != self.upscaling {
-            self.upscaling = upscaling;
-            for block in &self.blocks {
-                block.update(cx, |block, cx| block.set_upscaling_quietly(upscaling, cx));
-            }
-        }
-        if deinterlace != self.deinterlace {
-            self.deinterlace = deinterlace;
-            for block in &self.blocks {
-                block.update(cx, |block, cx| {
-                    block.set_deinterlace_quietly(deinterlace, cx)
-                });
-            }
-        }
-        if deblocking != self.deblocking {
-            self.deblocking = deblocking;
-            for block in &self.blocks {
-                block.update(cx, |block, cx| block.set_deblocking_quietly(deblocking, cx));
-            }
-        }
-        if previews != self.previews {
-            self.previews = previews;
-            for block in &self.blocks {
-                block.update(cx, |block, _| block.set_previews(previews));
+                block.update(cx, |block, cx| now.apply(was, block, cx));
             }
         }
         // The output the app plays through may be known now.
@@ -386,13 +382,7 @@ impl PlayerWindow {
             home: None,
             on_screen: None,
             screen_sound: None,
-            gamma: cx.global::<Settings>().gamma(),
-            tone: cx.global::<Settings>().tone_mapping,
-            fit: cx.global::<Settings>().video_fit,
-            upscaling: cx.global::<Settings>().upscaling,
-            deinterlace: cx.global::<Settings>().deinterlace,
-            deblocking: cx.global::<Settings>().deblocking,
-            previews: cx.global::<Settings>().seek_preview,
+            applied: Starting::of(cx.global::<Settings>()),
             _settings_subscription: settings_subscription,
             _casting_subscription: casting_subscription,
             _activation_subscription: activation_subscription,
@@ -460,7 +450,7 @@ impl PlayerWindow {
     /// applied as Settings change to it.
     #[cfg(all(test, target_os = "macos"))]
     pub(super) fn take_gamma_as_applied(&mut self, gamma: [f32; 2]) {
-        self.gamma = gamma;
+        self.applied.gamma = gamma;
     }
 
     /// The block keys go to.

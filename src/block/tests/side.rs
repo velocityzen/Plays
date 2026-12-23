@@ -27,3 +27,15 @@ fn one_closed_after_another_took_its_place_leaves_that_one_open() {
     assert!(side.closed(window(2)));
     assert!(side.open().is_none());
 }
+
+#[test]
+fn its_title_bar_is_see_through_on_macos_with_the_traffic_lights_over_its_top() {
+    let titlebar = titlebar("Playlist — clip.mp4".into());
+    assert_eq!(titlebar.title, Some("Playlist — clip.mp4".into()));
+    let mac = cfg!(target_os = "macos");
+    assert_eq!(titlebar.appears_transparent, mac);
+    assert_eq!(
+        titlebar.traffic_light_position,
+        mac.then_some(TRAFFIC_LIGHTS)
+    );
+}

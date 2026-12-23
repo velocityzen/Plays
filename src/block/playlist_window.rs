@@ -5,15 +5,20 @@
 //! moves, until it closes, as the block does. ⇧P opens and closes it; Add
 //! URLs to Playlist… opens it to ask for streams' URLs.
 
-use gpui::{AnyWindowHandle, App, Entity, WindowHandle};
+use gpui::{AnyWindowHandle, App, Entity};
 
 use super::Block;
 use crate::block::playlist_window_view::PlaylistWindowView;
+use crate::block::side::{self, Side};
 
 impl Block {
     /// Whether its playlist window is open.
     pub fn shows_playlist_window(&self) -> bool {
         self.playlist_window.is_open()
+    }
+
+    pub(in crate::block) fn playlist_window_side(&mut self) -> &mut Side<PlaylistWindowView> {
+        &mut self.playlist_window
     }
 }
 
@@ -26,28 +31,7 @@ pub fn turn_playlist_window(
     turn: impl FnOnce(bool) -> bool,
     cx: &mut App,
 ) {
-    let open = block.read(cx).playlist_window.open();
-    match (open, turn(open.is_some())) {
-        (Some(handle), true) => {
-            handle
-                .update(cx, |_, window, _| window.activate_window())
-                .ok();
-        }
-        // Its view, let go as it goes, tells its block (`closed`).
-        (Some(handle), false) => {
-            handle
-                .update(cx, |_, window, _| window.remove_window())
-                .ok();
-        }
-        (None, true) => match PlaylistWindowView::open_window(block, window, cx) {
-            Ok(handle) => block.update(cx, |block, cx| {
-                block.playlist_window.opened(handle);
-                cx.notify();
-            }),
-            Err(err) => log::error!("could not open the playlist window: {err:#}"),
-        },
-        (None, false) => {}
-    }
+    side::turn::<PlaylistWindowView>(block, window, turn, cx);
 }
 
 /// Ask for URLs to add to `block`'s playlist, in a sheet over its
@@ -63,20 +47,6 @@ pub fn ask_for_playlist_urls(block: &Entity<Block>, window: AnyWindowHandle, cx:
             })
             .ok();
     }
-}
-
-/// `handle`, a playlist window of `block`'s, closed: unless another took
-/// its place, it has none open.
-pub(in crate::block) fn closed(
-    block: &Entity<Block>,
-    handle: WindowHandle<PlaylistWindowView>,
-    cx: &mut App,
-) {
-    block.update(cx, |block, cx| {
-        if block.playlist_window.closed(handle) {
-            cx.notify();
-        }
-    });
 }
 
 #[cfg(test)]

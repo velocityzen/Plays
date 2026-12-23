@@ -9,36 +9,33 @@
 
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, Context, ElementId, Entity, SharedString, Subscription, Task,
-    TitlebarOptions, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    App, Context, ElementId, Entity, Pixels, SharedString, Size, Subscription, Task, WeakEntity,
+    Window, div,
 };
 use serde_json::{Value, json};
 
 use super::block::{self, Block};
 use super::console::{DELAY, Row, Topic};
 use super::console_view::lines;
-use super::console_window;
 use super::controls_view::{self, command_tooltip};
+use super::side::{self, Side, SideView};
 use super::tracks::{track_choices, track_heading};
 use super::tracks_view::{select_command, track_row};
 use crate::api::Run;
 use crate::api::commands::video;
 use crate::folded;
 use crate::id::Id;
-use crate::player_window::float_with_players;
-use crate::screens;
 use crate::settings::VideoFit;
 use crate::settings::fields::FITS;
 use media::decoder::MediaInfo;
 use media::fitting::Speed;
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::tracks::TrackKind;
-use ui::APP_ID;
 use ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
 use ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use ui::theme::Theme;
 use ui::theme::console::{FONT, REFRESH, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE};
-use ui::theme::layout::{TOOLBAR_HEIGHT, TRAFFIC_LIGHTS};
+use ui::theme::layout::TOOLBAR_HEIGHT;
 
 pub struct ConsoleWindowView {
     pub(super) block: WeakEntity<Block>,
@@ -52,50 +49,13 @@ pub struct ConsoleWindowView {
     _closes: Subscription,
 }
 
-impl ConsoleWindowView {
-    /// Open the console window of `block`, beside `beside`, the player
-    /// window it's in, on its screen.
-    pub(super) fn open_window(
-        block: &Entity<Block>,
-        beside: AnyWindowHandle,
-        cx: &mut App,
-    ) -> anyhow::Result<WindowHandle<Self>> {
-        let placed = beside
-            .update(cx, |_, window, cx| (window.bounds(), window.display(cx)))
-            .ok();
-        let (screen, bounds) = match placed {
-            Some((from, Some(screen))) => (
-                Some(screen.id()),
-                screens::next_to(from, WINDOW_SIZE, screen.bounds()),
-            ),
-            _ => {
-                let screen = screens::in_use(cx);
-                (screen, Bounds::centered(screen, WINDOW_SIZE, cx))
-            }
-        };
-        let title = title_of(block.read(cx));
-        // On macOS its transport is in the title bar, with the traffic
-        // lights, as the playlist window's tools are.
-        let mac = cfg!(target_os = "macos");
-        let handle = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                display_id: screen,
-                titlebar: Some(TitlebarOptions {
-                    title: Some(title.clone()),
-                    appears_transparent: mac,
-                    traffic_light_position: mac.then_some(TRAFFIC_LIGHTS),
-                }),
-                window_min_size: Some(WINDOW_MIN_SIZE),
-                app_id: Some(APP_ID.into()),
-                // Keys stay with the video, ⌥~ there closing it again.
-                focus: false,
-                ..Default::default()
-            },
-            |window, cx| cx.new(|cx| Self::new(block, title, window, cx)),
-        )?;
-        float_with_players(cx);
-        Ok(handle)
+impl SideView for ConsoleWindowView {
+    const NAME: &'static str = "Console";
+    const SIZE: Size<Pixels> = WINDOW_SIZE;
+    const MIN_SIZE: Size<Pixels> = WINDOW_MIN_SIZE;
+
+    fn side(block: &mut Block) -> &mut Side<Self> {
+        block.console_window_side()
     }
 
     fn new(
@@ -104,19 +64,7 @@ impl ConsoleWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let closes = cx.observe_release_in(block, window, |_, _, window, _| {
-            window.remove_window();
-        });
-        // As it goes, by its own button, ⌘W or its block's command, its
-        // block has none open.
-        let handle = window.window_handle().downcast::<Self>();
-        let weak = block.downgrade();
-        cx.on_release(move |_, cx| {
-            if let (Some(block), Some(handle)) = (weak.upgrade(), handle) {
-                console_window::closed(&block, handle, cx);
-            }
-        })
-        .detach();
+        let closes = side::follow(block, window, cx);
         folded::observe(cx);
         // What it shows changes as the block plays, which draws nothing
         // here.
@@ -136,7 +84,9 @@ impl ConsoleWindowView {
             _closes: closes,
         }
     }
+}
 
+impl ConsoleWindowView {
     /// Run `command` on its block, given `args` (null for none), and show
     /// what it did.
     fn send(&self, command: &str, args: Value, cx: &mut Context<Self>) {
@@ -226,7 +176,7 @@ impl ConsoleWindowView {
             let block = block.read(cx);
             let info = block.player().info();
             (
-                title_of(block),
+                side::title::<Self>(block),
                 State::of(block),
                 block.console_sections(),
                 info,
@@ -542,11 +492,6 @@ fn top(transport: Option<gpui::Div>, window: &Window) -> gpui::Div {
         .child(drag("drag-start"))
         .children(transport)
         .child(drag("drag-end"))
-}
-
-/// Its window's title: the console of what the block is called.
-fn title_of(block: &Block) -> SharedString {
-    format!("Console — {}", block.header_title()).into()
 }
 
 /// The heading of `topic`'s group: a `stream`'s first is its own.
