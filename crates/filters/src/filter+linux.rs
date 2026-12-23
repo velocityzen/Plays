@@ -3,7 +3,7 @@
 //! writes, its rows a whole number of words apart, filtered into another,
 //! and copied back. One context serves every filter in the process.
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use blade_graphics::{self as gpu, ShaderData as _};
 use ffmpeg_next::frame;
@@ -107,17 +107,43 @@ fn context() -> Result<Arc<gpu::Context>, String> {
 /// Buffers let go of, kept to be used again.
 struct Spare {
     context: Arc<gpu::Context>,
-    buffers: Mutex<Vec<(u64, gpu::Buffer)>>,
+    kept: Mutex<Kept>,
+}
+
+/// Those of the sizes that planes were last taken in: what's of others is
+/// a stream's that has changed its size, or what's let go of late.
+#[derive(Default)]
+struct Kept {
+    sizes: Vec<u64>,
+    buffers: Vec<(u64, gpu::Buffer)>,
 }
 
 impl Spare {
-    /// A buffer of `size` bytes: a spare one, or a new one.
-    fn take(&self, size: u64) -> gpu::Buffer {
-        let mut buffers = self.buffers.lock().unwrap_or_else(|err| err.into_inner());
-        if let Some(at) = buffers.iter().position(|(each, _)| *each == size) {
-            return buffers.swap_remove(at).1;
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    /// Buffers of `sizes` bytes, a frame's planes', each a spare one or a
+    /// new one; spare ones of other sizes are destroyed.
+    fn take(&self, sizes: Vec<u64>) -> Vec<(u64, gpu::Buffer)> {
+        let mut kept = self.kept();
+        for (_, buffer) in (kept.buffers).extract_if(.., |(size, _)| !sizes.contains(size)) {
+            self.context.destroy_buffer(buffer);
         }
-        drop(buffers);
+        let taken = (sizes.iter())
+            .map(|&size| {
+                let spare = kept.buffers.iter().position(|(each, _)| *each == size);
+                spare.map_or_else(
+                    || (size, self.made(size)),
+                    |at| kept.buffers.swap_remove(at),
+                )
+            })
+            .collect();
+        kept.sizes = sizes;
+        taken
+    }
+
+    fn made(&self, size: u64) -> gpu::Buffer {
         self.context.create_buffer(gpu::BufferDesc {
             name: "plane",
             size: size.max(4),
@@ -125,12 +151,12 @@ impl Spare {
         })
     }
 
-    /// Keep `buffer`, of `size` bytes, to use again, or destroy it if
-    /// enough are kept.
+    /// Keep `buffer`, of `size` bytes, to use again, or destroy it if it's
+    /// of no size in use, or enough are kept.
     fn give(&self, size: u64, buffer: gpu::Buffer) {
-        let mut buffers = self.buffers.lock().unwrap_or_else(|err| err.into_inner());
-        if buffers.len() < MOST_SPARE {
-            buffers.push((size, buffer));
+        let mut kept = self.kept();
+        if kept.sizes.contains(&size) && kept.buffers.len() < MOST_SPARE {
+            kept.buffers.push((size, buffer));
         } else {
             self.context.destroy_buffer(buffer);
         }
@@ -139,11 +165,8 @@ impl Spare {
 
 impl Drop for Spare {
     fn drop(&mut self) {
-        let buffers = self
-            .buffers
-            .get_mut()
-            .unwrap_or_else(|err| err.into_inner());
-        for (_, buffer) in buffers.drain(..) {
+        let kept = self.kept.get_mut().unwrap_or_else(|err| err.into_inner());
+        for (_, buffer) in kept.buffers.drain(..) {
             self.context.destroy_buffer(buffer);
         }
     }
@@ -211,7 +234,7 @@ impl Gpu {
         });
         let spare = Arc::new(Spare {
             context: Arc::clone(&context),
-            buffers: Mutex::new(Vec::new()),
+            kept: Mutex::default(),
         });
         Ok(Self {
             context,
@@ -347,9 +370,7 @@ impl Gpu {
 
     /// Buffers for the planes `layout` says.
     fn of_layout(&self, layout: Layout) -> Planes {
-        let buffers = (layout.planes.iter())
-            .map(|plane| (size(plane), self.spare.take(size(plane))))
-            .collect();
+        let buffers = self.spare.take(layout.planes.iter().map(size).collect());
         Planes {
             buffers,
             layout,
@@ -397,3 +418,7 @@ fn groups(plane: &Plane) -> [u32; 3] {
     let words = (plane.row_bytes() as u32).div_ceil(4);
     [words.div_ceil(GROUP), plane.height.div_ceil(GROUP), 1]
 }
+
+#[cfg(test)]
+#[path = "tests/filter+linux.rs"]
+mod tests;
