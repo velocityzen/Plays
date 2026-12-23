@@ -82,6 +82,20 @@ impl Rendering {
         }
     }
 
+    /// `sender` has it play what isn't at `served`, which says so only
+    /// once the sender is told that it starts: where it failed before,
+    /// that would never be said. Once it failed, what it shows.
+    fn fails(&mut self, served: &Served, sender: &Sender, events: &mut Events<Event>) -> Session {
+        served.holding(|| {
+            sender.play().unwrap();
+            told(events, &TransportState::Transitioning);
+        });
+        self.until(|session| {
+            let playback = session.playback.as_ref();
+            playback.is_some_and(|playback| playback.failed.is_some())
+        })
+    }
+
     /// What it says it does.
     fn says(&self) -> receiver::Playback {
         Owned(Arc::clone(&self.dlna.owner)).playback()
@@ -343,14 +357,11 @@ fn what_is_not_there_stops_with_an_error() {
     let (sender, mut events) = rendering.sender();
     sender.load(&film(&served.url("video.m3u8"))).unwrap();
     for players in [2, 3] {
-        sender.play().unwrap();
-        told(&mut events, &TransportState::Transitioning);
+        let shown = rendering.fails(&served, &sender, &mut events);
+        assert_eq!(shown.players, players);
         told(&mut events, &TransportState::Stopped);
         let says = rendering.says();
         assert_eq!((says.state, says.failed), (TransportState::Stopped, true));
-        let shown = rendering.until(|session| session.playback.is_some());
-        assert_eq!(shown.players, players);
-        assert!(shown.playback.unwrap().failed.is_some(), "shown");
     }
 }
 
@@ -713,8 +724,7 @@ fn it_goes_on_to_nothing_it_is_not_to() {
 
     sender.load(&film(&first.url("none.m3u8"))).unwrap();
     sender.set_next(Some(&next)).unwrap();
-    sender.play().unwrap();
-    told(&mut events, &TransportState::Transitioning);
+    rendering.fails(&first, &sender, &mut events);
     told(&mut events, &TransportState::Stopped);
     let says = rendering.says();
     assert!(says.failed && says.next_url == next.url, "{says:?}");

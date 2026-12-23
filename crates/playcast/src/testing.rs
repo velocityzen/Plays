@@ -146,6 +146,12 @@ impl Served {
         lock(&self.state).answers.insert(format!("/{path}"), answer);
     }
 
+    /// Do `act`, nothing asked answered till it's done.
+    pub fn holding(&self, act: impl FnOnce()) {
+        let _state = lock(&self.state);
+        act();
+    }
+
     /// The paths asked, in turn, and the range asked of each.
     pub fn asked(&self) -> Vec<(String, Option<String>)> {
         lock(&self.state).asked.clone()
