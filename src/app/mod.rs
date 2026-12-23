@@ -25,7 +25,7 @@ use futures::channel::mpsc::UnboundedReceiver;
 use gpui::App;
 use serde_json::json;
 
-pub use awake::Awake;
+pub use awake::{Awake, playing};
 pub(crate) use history::FocusHistory;
 #[cfg(test)]
 use menus::MenuBar;

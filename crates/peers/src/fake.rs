@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
+use network::clock::Clock;
 use network::events::{self, Receiver as Heard};
 use network::lock;
 use network::sync::{Changing, Watched};
@@ -71,9 +72,15 @@ pub struct Fake {
 impl Fake {
     /// Listening on this computer's loopback, paired with no one.
     pub fn start() -> Self {
+        Self::start_by(Clock::system())
+    }
+
+    /// As `start`, timing its senders by `clock`.
+    pub fn start_by(clock: Clock) -> Self {
         let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let own = identity(rand::random());
         let (receiver, incoming) =
-            Receiver::start(identity(rand::random()), Vec::new(), at).expect("a fake receiver");
+            Receiver::start_by(own, Vec::new(), at, clock).expect("a fake receiver");
         let played = Arc::new(Watched::new(Played::default()));
         let tells = Arc::new(Mutex::new(Vec::new()));
         let thread = thread::Builder::new()

@@ -34,6 +34,7 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// What a pairing message's error code says of a receiver refusing.
 const MAX_TRIES: u8 = 5;
 const BUSY: u8 = 7;
+const BACKOFF: u8 = 3;
 
 /// Start pairing, as the Plays called `name`, with the receiver at
 /// `addresses`, which shows a PIN for it and the name: `Pairing::finish`
@@ -52,6 +53,10 @@ pub fn pair(addresses: &[SocketAddr], name: &str) -> Result<Pairing> {
     match refused {
         None => Ok(Pairing { stream, m2 }),
         Some(BUSY) => Err(Error::Refused("it's pairing with another Plays".into())),
+        Some(BACKOFF) => Err(Error::Refused(
+            "it shows no PIN for a while after a pairing there was cancelled: try again later"
+                .into(),
+        )),
         Some(MAX_TRIES) => Err(Error::Refused(
             "it takes no PIN after so many wrong ones: turn its receiving off and on".into(),
         )),

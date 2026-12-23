@@ -55,6 +55,7 @@
 
 - Other Plays cannot find this one or cast to it until you turn that on. The commands between two paired Plays are encrypted
 - After 10 wrong PINs in a row, Plays pairs with no other Plays until you turn casting here off and on
+- After you cancel a pairing, or a device asks for PINs and leaves, no PIN window opens for a while, longer each time. The PIN window leaves the keyboard to what plays
 - A stream cast to another Plays goes as its own URL, with any user name and password in it, over that encrypted connection. Other cast devices never get the password
 - Open Recent and Go to… show a stream without the user name, password and query of its URL
 - A WebVTT subtitle style with thousands of selectors inside each other no longer ends Plays

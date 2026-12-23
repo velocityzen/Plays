@@ -1,6 +1,7 @@
 //! The PIN window: as another Plays asks to pair with this one, to cast
 //! here, the PIN to type on it, in a small window of its own in front,
-//! by the name the Plays says it has, which nothing proves.
+//! by the name the Plays says it has, which nothing proves. It leaves the
+//! keyboard to what plays here.
 //! Cancel, or closing the window, turns the pairing down. It closes as the
 //! PIN is tried, or the Plays that asked goes.
 
@@ -10,6 +11,7 @@ use gpui::{
 };
 
 use super::Receiving;
+use crate::app::{self, Awake};
 use crate::player_window::float_with_players;
 use crate::screens;
 use ui::APP_ID;
@@ -54,7 +56,7 @@ impl PinView {
                 is_resizable: false,
                 is_minimizable: false,
                 app_id: Some(APP_ID.into()),
-                focus: true,
+                focus: takes_keyboard(cx),
                 ..Default::default()
             },
             |window, cx| {
@@ -83,6 +85,12 @@ impl PinView {
     pub fn pin(&self) -> &str {
         &self.pin
     }
+}
+
+/// Whether the window takes the keyboard as it opens: not while something
+/// plays or is cast, as anyone on the network has it open.
+fn takes_keyboard(cx: &App) -> bool {
+    app::playing(cx) == Awake::Nothing
 }
 
 impl Render for PinView {

@@ -372,18 +372,97 @@ fn one_sender_pairs_at_a_time() {
     assert_eq!(fake.receiver().paired().len(), 2);
 }
 
+/// Turned down by the user, it ends, and no one is shown a PIN for a while:
+/// twice as long after the next, till one pairs.
 #[test]
-fn a_pairing_turned_down_ends_and_the_next_shows_another_pin() {
-    let fake = Fake::start();
+fn a_pairing_turned_down_ends_and_the_next_waits() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = Fake::start_by(clock.clone());
     assert!(!fake.receiver().refuse_pairing(), "none to turn down");
+    let waits = |wait: Duration| {
+        clock.step(wait - Duration::from_secs(1));
+        assert!(refused_for_now(&fake), "{wait:?}");
+        clock.step(Duration::from_secs(1));
+    };
+    turn_down(&fake);
+    assert!(fake.receiver().paired().is_empty());
+    waits(AFTER_CANCEL);
+    turn_down(&fake);
+    waits(AFTER_CANCEL * 2);
+    paired_with(&fake);
+    turn_down(&fake);
+    waits(AFTER_CANCEL);
+    paired_with(&fake);
+    assert_eq!(fake.receiver().paired().len(), 2);
+}
+
+/// Ask to pair with `fake`, which turns it down, its PIN right or not.
+fn turn_down(fake: &Fake) {
     let refused = pair(&fake.addresses(), "Den").unwrap();
     let pin = fake.pin();
     assert!(fake.receiver().refuse_pairing());
-    fake.wait_until(|played| played.pin.is_none());
     assert!(refused.finish(&pin).is_err());
-    assert!(fake.receiver().paired().is_empty());
+    fake.wait_until(|played| played.pin.is_none());
+}
+
+/// Whether a sender asking to pair with `fake` is told to try again later,
+/// and is shown no PIN.
+fn refused_for_now(fake: &Fake) -> bool {
+    let asked = pair(&fake.addresses(), "Den").map(drop);
+    let shown = fake.played().pin.is_some();
+    !shown && matches!(&asked, Err(Error::Refused(why)) if why.contains("later"))
+}
+
+/// A sender that asks for a PIN and goes, again and again, waits for the
+/// next, longer each time.
+#[test]
+fn a_sender_that_leaves_its_pins_waits_for_the_next() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = Fake::start_by(clock.clone());
+    let leave = || {
+        drop(pair(&fake.addresses(), "Den").unwrap());
+        fake.wait_until(|played| played.pin.is_none());
+    };
+    for _ in 0..LEFT_FREE {
+        leave();
+    }
+    leave();
+    assert!(refused_for_now(&fake));
+    clock.step(AFTER_LEFT);
+    leave();
+    clock.step(AFTER_LEFT);
+    assert!(refused_for_now(&fake), "twice as long");
+    clock.step(AFTER_LEFT);
     paired_with(&fake);
-    assert_eq!(fake.receiver().paired().len(), 1);
+    // Paired, it's let start over.
+    leave();
+    paired_with(&fake);
+}
+
+/// Another address doesn't wait for what one left, but does after a cancel;
+/// no wait is longer than `MOST_WAIT`, after which what came before counts
+/// no more.
+#[test]
+fn an_address_waits_for_what_it_left_and_all_for_what_was_cancelled() {
+    let [one, other] = [1, 2].map(|n| IpAddr::from([192, 0, 2, n]));
+    let mut waits = Waits::default();
+    let mut now = Instant::now();
+    for _ in 0..40 {
+        waits.left(one, now);
+    }
+    assert!(waits.hold(one, now + MOST_WAIT - Duration::from_secs(1)));
+    assert!(!waits.hold(one, now + MOST_WAIT));
+    assert!(!waits.hold(other, now));
+
+    for _ in 0..40 {
+        waits.cancelled(other, now);
+    }
+    assert!(waits.hold(one, now + MOST_WAIT - Duration::from_secs(1)));
+    now += MOST_WAIT * 2;
+    assert!(!waits.hold(one, now) && !waits.hold(other, now));
+    waits.cancelled(other, now);
+    assert_eq!(waits.everyone, Some(now + AFTER_CANCEL));
+    assert_eq!(waits.left.len(), 1, "what's over is let go of");
 }
 
 #[test]

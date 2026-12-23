@@ -31,7 +31,7 @@ pub fn watch(cx: &mut App) {
         let mut hold = None;
         loop {
             cx.background_executor().timer(POLL).await;
-            let Ok(want) = cx.update(playing) else {
+            let Ok(want) = cx.update(|cx| playing(cx)) else {
                 return;
             };
             if !keeping.tries(want) {
@@ -94,7 +94,7 @@ impl Keeping {
 }
 
 /// What the players in every window keep awake.
-fn playing(cx: &mut App) -> Awake {
+pub fn playing(cx: &App) -> Awake {
     cx.windows()
         .into_iter()
         .filter_map(PlayerWindowHandle::of)
