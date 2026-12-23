@@ -758,7 +758,7 @@ pub fn with(
         },
         Kind::Folder => match &value {
             Value::Null => {}
-            Value::String(path) if Path::new(path).is_absolute() && !Path::new(path).is_file() => {}
+            Value::String(address) if is_folder(&media::source::addressed(address)) => {}
             _ => return takes("a folder's full path, or null for Pictures"),
         },
         Kind::Output if !(value.is_null() || value.is_object()) => {
@@ -831,6 +831,11 @@ fn put(json: &mut Value, key: &str, value: Value) {
         }
         here = fields.entry(part.to_owned()).or_insert(Value::Null);
     }
+}
+
+/// Whether `path` names a folder, there already or to be made.
+fn is_folder(path: &Path) -> bool {
+    path.is_absolute() && !path.is_file()
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use super::tracks::{FileStream, Track, TrackKind};
 /// A file added to what plays, to add again as it opens again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Added {
+    #[serde(with = "super::source::as_address")]
     pub path: PathBuf,
     /// What it was added for.
     pub kind: AddedKind,

@@ -1811,7 +1811,7 @@ fn a_screenshot_reads_how_it_looks_as_the_app_has_it() {
     };
     saved.screenshots.format = ScreenshotFormat::Jpeg;
     let path = folder.file("settings.json").unwrap();
-    crate::files::write_whole(&path, saved.to_json().as_bytes()).unwrap();
+    crate::files::write_whole(&path, saved.to_json().unwrap().as_bytes()).unwrap();
     let read = Settings::load_only(&folder, screenshot::SETTINGS);
     assert_eq!(
         read,

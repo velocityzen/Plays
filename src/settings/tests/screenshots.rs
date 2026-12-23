@@ -1,6 +1,23 @@
 use super::*;
 use crate::settings::Settings;
 
+/// A folder is kept whatever it's called, and with it the other settings.
+#[cfg(unix)]
+#[test]
+fn a_folder_is_saved_and_read_whatever_its_name() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    for name in [&b"/tmp/a b"[..], b"/tmp/shots\xff"] {
+        let mut settings = Settings {
+            master_volume: 0.25,
+            ..Settings::default()
+        };
+        settings.screenshots.folder = Some(OsStr::from_bytes(name).into());
+        let json = settings.to_json().unwrap();
+        assert_eq!(Settings::import(&json).unwrap(), settings, "{json}");
+    }
+}
+
 #[test]
 fn reads_screenshot_settings() {
     let settings: Settings = serde_json::from_str(

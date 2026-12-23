@@ -397,7 +397,7 @@ pub fn listed(block: &Block) -> Value {
 /// A file in a playlist, as `LISTED` says it.
 fn item(row: &PlaylistRow) -> Value {
     let (file, url) = match &row.source {
-        media::Source::File(path) => (Some(path.display().to_string()), None),
+        media::Source::File(path) => (Some(media::source::address(path)), None),
         media::Source::Url(_) => (None, Some(row.source.to_string())),
     };
     json!({

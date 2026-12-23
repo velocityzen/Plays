@@ -125,7 +125,7 @@ fn export(window: &mut Window, cx: &mut Context<SettingsView>) {
             _ => return,
         };
         let written = cx
-            .background_spawn(async move { write_copy(&path, &json) })
+            .background_spawn(async move { write_copy(&path, &json?) })
             .await;
         if let Err(err) = written {
             cx.update(|window, cx| {

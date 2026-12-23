@@ -864,7 +864,7 @@ impl PlaylistWindowView {
     /// or after the rest.
     fn add(&self, paths: &ExternalPaths, at: Option<usize>, cx: &mut App) {
         let paths: Vec<String> = (paths.paths().iter())
-            .map(|path| path.display().to_string())
+            .map(|path| media::source::address(path))
             .collect();
         let mut args = json!({"paths": paths});
         if let Some(at) = at {

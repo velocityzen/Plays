@@ -354,6 +354,24 @@ fn files_dropped_on_it_are_added_where_dropped(cx: &mut TestAppContext) {
     );
 }
 
+/// A file dropped is the one added, whatever it's called.
+#[cfg(unix)]
+#[gpui::test]
+fn a_file_dropped_with_a_name_that_isnt_utf_8_is_added(cx: &mut TestAppContext) {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let (cx, block, mut playlist) = playlist_of(cx, &["clip.mp4", "tone.m4a"]);
+    let odd: std::path::PathBuf = OsStr::from_bytes(b"/gone/clip\xff.mp4").into();
+    let on_second = testing::find(&mut playlist, "playlist-row-1").center();
+    dropped(&mut playlist, vec![odd.clone()], on_second);
+    let added = block.read_with(&cx, |block, _| block.playlist_rows()[1].source.clone());
+    assert_eq!(added, media::Source::File(odd));
+    let listed = block.read_with(&cx, |block, _| {
+        crate::api::commands::playlist::listed(block)
+    });
+    assert_eq!(listed["items"][1]["file"], "file:///gone/clip%FF.mp4");
+}
+
 /// Each line of text drawn in `cx`'s window.
 fn lines(cx: &mut VisualTestContext) -> Vec<String> {
     (testing::painted(cx).into_iter())

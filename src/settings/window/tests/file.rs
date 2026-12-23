@@ -25,11 +25,11 @@ fn a_copy_written_is_read_back_as_the_same_settings() {
     write_copy(&path, "before").unwrap();
     fs::hard_link(&path, folder.join("before")).unwrap();
     settings.file_details = !settings.file_details;
-    write_copy(&path, &settings.to_json()).unwrap();
+    write_copy(&path, &settings.to_json().unwrap()).unwrap();
     assert_eq!(fs::read_to_string(folder.join("before")).unwrap(), "before");
     let read = read_copy(&path).unwrap();
     assert_eq!(read.file_details, settings.file_details);
-    assert_eq!(read.to_json(), settings.to_json());
+    assert_eq!(read.to_json().unwrap(), settings.to_json().unwrap());
 }
 
 #[test]

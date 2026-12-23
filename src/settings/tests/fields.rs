@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 
 use serde_json::json;
@@ -363,6 +365,16 @@ fn takes_what_the_window_offers() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_whose_name_isnt_text_is_taken_as_its_address() {
+    let field = find("screenshots.folder", &[]).unwrap();
+    let address = json!("file:///tmp/shots%FF");
+    let set = with(&Settings::default(), &field, address, &[]).unwrap();
+    let folder = std::ffi::OsStr::from_bytes(b"/tmp/shots\xff");
+    assert_eq!(set.screenshots.folder, Some(folder.into()));
+}
+
 #[test]
 fn turns_the_rest_away_saying_what_it_takes() {
     let settings = Settings::default();
@@ -412,6 +424,10 @@ fn turns_the_rest_away_saying_what_it_takes() {
     );
     assert_eq!(
         set("screenshots.folder", json!("shots")),
+        "screenshots.folder is a folder's full path, or null for Pictures"
+    );
+    assert_eq!(
+        set("screenshots.folder", json!("https://example.com/shots")),
         "screenshots.folder is a folder's full path, or null for Pictures"
     );
     assert_eq!(

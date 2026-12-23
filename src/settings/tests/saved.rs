@@ -83,7 +83,7 @@ fn a_good_file_is_read_as_it_is() {
         master_volume: 0.25,
         ..Settings::default()
     };
-    let json = settings.to_json();
+    let json = settings.to_json().unwrap();
     assert!(
         json.starts_with(&format!("{{\n  \"version\": {VERSION},")),
         "{json}"
@@ -104,7 +104,7 @@ fn exported_settings_import_as_they_were() {
         theme: ThemeMode::Dark,
         ..Settings::default()
     };
-    let imported = Settings::import(&settings.to_json()).unwrap();
+    let imported = Settings::import(&settings.to_json().unwrap()).unwrap();
     assert_eq!(imported, settings);
 }
 
@@ -291,7 +291,7 @@ fn a_file_that_reads_whole_is_read_at_once() {
         ..Settings::default()
     };
     saved.subtitles.size = 1.5;
-    let path = file("whole", &saved.to_json());
+    let path = file("whole", &saved.to_json().unwrap());
     let (settings, read) = reads(|| Settings::load_from(&path));
     assert_eq!(settings, saved);
     assert_eq!(read, 1);

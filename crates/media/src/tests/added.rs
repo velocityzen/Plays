@@ -129,6 +129,27 @@ fn a_file_without_what_its_added_for_adds_nothing_saying_why() {
     assert!(gone.tracks(None).is_empty());
 }
 
+/// Whatever the file is called, as it's kept with a video's place.
+#[cfg(unix)]
+#[test]
+fn a_file_added_is_the_same_again_from_json() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let names: [(&[u8], &str); 2] = [
+        (b"/media/a b.srt", "/media/a b.srt"),
+        (b"/media/a\xff.srt", "file:///media/a%FF.srt"),
+    ];
+    for (name, kept) in names {
+        let added = Added {
+            path: OsStr::from_bytes(name).into(),
+            kind: AddedKind::Subtitles,
+        };
+        let json = serde_json::to_value(&added).unwrap();
+        assert_eq!(json["path"], kept);
+        assert_eq!(serde_json::from_value::<Added>(json).unwrap(), added);
+    }
+}
+
 #[test]
 fn what_a_file_is_added_for_is_its_tracks_kind() {
     for kind in [TrackKind::Audio, TrackKind::Subtitle] {

@@ -147,6 +147,7 @@ fn choose_folder(cx: &mut App) {
         if let Ok(Ok(Some(paths))) = picked.await
             && let Some(folder) = paths.into_iter().next()
         {
+            let folder = media::source::address(&folder);
             cx.update(|cx| set(&setting::SCREENSHOTS_FOLDER, folder, cx))
                 .ok();
         }
@@ -170,3 +171,7 @@ fn quality_slider(view: &mut SettingsView, value: u8) -> AnyElement {
         value.to_string(),
     )
 }
+
+#[cfg(test)]
+#[path = "tests/screenshots_view.rs"]
+mod tests;

@@ -5,6 +5,7 @@ use super::*;
 use crate::files;
 use crate::settings::Save;
 use media::Orientation;
+use media::added::AddedKind;
 use media::framing::{ASPECT_RATIOS, CROPS};
 use media::picking::Subtitles;
 
@@ -399,6 +400,33 @@ fn a_broken_file_is_no_places_and_is_saved_over(cx: &mut TestAppContext) {
 /// What's kept of a file of places that wasn't read whole.
 fn aside(folder: &Folder) -> Option<String> {
     fs::read_to_string(files::with_suffix(&folder.file(FILE).unwrap(), ".bad")).ok()
+}
+
+/// A file added with a name that isn't UTF-8 is kept, and keeps no other
+/// place from being saved.
+#[cfg(unix)]
+#[test]
+fn a_file_added_is_kept_whatever_its_name() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let folder = Folder::for_test("progress-added-name");
+    let [movie, show] = ["/videos/movie.mkv", "/videos/show.mkv"].map(Path::new);
+    for name in [&b"/videos/a b.srt"[..], b"/videos/a\xff.srt"] {
+        let added = vec![Added {
+            path: OsStr::from_bytes(name).into(),
+            kind: AddedKind::Subtitles,
+        }];
+        let mut note = at(movie, 600.0, 7200.0);
+        note.kept.added.clone_from(&added);
+        let mut progress = Progress::default();
+        progress.note(&note, now());
+        progress.note(&at(show, 900.0, 7200.0), now());
+        let json = progress.take_unsaved().expect("places to save");
+        files::write_whole(&folder.file(FILE).unwrap(), &json).unwrap();
+        let again = Progress::load(&folder);
+        assert_eq!(again.kept(movie, now()).added, added);
+        assert_eq!(again.recall(show, now()), Some(900.0));
+    }
 }
 
 #[test]

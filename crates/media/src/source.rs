@@ -318,6 +318,22 @@ pub fn addressed(address: &str) -> PathBuf {
     }
 }
 
+/// A path in JSON (`#[serde(with)]`), as `address` has it: one whose name
+/// isn't UTF-8 can't be there as itself.
+pub mod as_address {
+    use std::path::{Path, PathBuf};
+
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&super::address(path))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<PathBuf, D::Error> {
+        String::deserialize(from).map(|text| super::addressed(&text))
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/source.rs"]
 mod tests;

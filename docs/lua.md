@@ -319,8 +319,8 @@ return found
 ```
 
 - `plays.ls(folder)`: it returns everything in the folder, hidden entries
-  too, sorted by name. Each entry has `name`, `path` (its full path) and
-  `type`. `type` is `"file"`, `"folder"` or `"other"`. For a link, `type` is
+  too, sorted by name. Each entry has `name`, `path` (its full path, or its
+  `file://` URL if its name is not UTF-8) and `type`. `type` is `"file"`, `"folder"` or `"other"`. For a link, `type` is
   the type of what the link points at. If it cannot read the folder, it
   returns nil and the reason. The path of the folder starts from the folder
   that the script runs in, or from `~`.

@@ -91,22 +91,34 @@ impl Settings {
     /// Save them in the app's folder, soon, off the UI thread, as a full
     /// flush can take a while: several saves in a row are written once.
     pub fn save(&self, cx: &mut App) {
-        if let Some(path) = Self::path(cx) {
-            files::write_soon(path, self.to_json().into_bytes(), cx);
+        if let Some(path) = Self::path(cx)
+            && let Some(json) = self.to_save()
+        {
+            files::write_soon(path, json, cx);
         }
     }
 
     /// Save the app's settings in their file now, as it's about to be
     /// shown, after any save under way, and in place of any waiting.
     pub fn save_now(cx: &mut App) {
-        if let Some(path) = Self::path(cx) {
-            let json = cx.global::<Self>().to_json();
-            files::write_now(path, json.into_bytes(), cx);
+        if let Some(path) = Self::path(cx)
+            && let Some(json) = cx.global::<Self>().to_save()
+        {
+            files::write_now(path, json, cx);
         }
     }
 
+    /// What to save, or nothing where they can't be written as JSON: the
+    /// file stays as it was.
+    fn to_save(&self) -> Option<Vec<u8>> {
+        self.to_json()
+            .inspect_err(|err| log::error!("could not save the settings: {err}"))
+            .ok()
+            .map(String::into_bytes)
+    }
+
     /// The settings as their file holds them, this Plays' version first.
-    pub fn to_json(&self) -> String {
+    pub fn to_json(&self) -> serde_json::Result<String> {
         #[derive(Serialize)]
         struct File<'a> {
             version: u64,
@@ -117,7 +129,7 @@ impl Settings {
             version: VERSION,
             settings: self,
         };
-        serde_json::to_string_pretty(&file).unwrap_or_default()
+        serde_json::to_string_pretty(&file)
     }
 
     /// Settings from a file someone picked, such as one exported: a JSON

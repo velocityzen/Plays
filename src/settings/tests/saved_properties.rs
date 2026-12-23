@@ -38,7 +38,7 @@ fn any_fields_read_leniently_to_settings_that_read_back_whole(tc: TestCase) {
 fn imports_or_says_why(text: &str) -> Option<Settings> {
     match Settings::import(text) {
         Ok(settings) => {
-            let again = Settings::import(&settings.to_json()).expect("its export imports");
+            let again = Settings::import(&settings.to_json().unwrap()).expect("its export imports");
             assert_eq!(again, settings, "exported and imported again");
             Some(settings)
         }

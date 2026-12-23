@@ -61,7 +61,7 @@ fn fields_read<T: DeserializeOwned>() -> &'static [&'static str] {
 /// settings of their own.
 #[test]
 fn every_setting_read_is_exported() {
-    let exported: Value = serde_json::from_str(&Settings::default().to_json()).unwrap();
+    let exported: Value = serde_json::from_str(&Settings::default().to_json().unwrap()).unwrap();
     let nested = [
         ("", fields_read::<Settings>()),
         ("audio_output", fields_read::<AudioOutputSettings>()),
@@ -95,7 +95,7 @@ fn the_settings_file_keeps_which_block_has_the_focus_as_block_focus() {
         block_focus: BlockFocus::Clicked,
         ..Settings::default()
     };
-    let json = settings.to_json();
+    let json = settings.to_json().unwrap();
     assert!(json.contains(r#""block_focus": "clicked""#), "{json}");
     assert!(!json.contains("front_block"), "{json}");
     let path = file("block-focus", &json);
@@ -115,7 +115,7 @@ fn the_settings_file_keeps_what_the_time_shows_after_where_it_is_as_its_duration
         },
         ..Settings::default()
     };
-    let json = settings.to_json();
+    let json = settings.to_json().unwrap();
     assert!(json.contains(r#""duration": "left""#), "{json}");
     assert!(!json.contains(r#""length""#), "{json}");
     let path = file("time-duration", &json);
@@ -133,7 +133,7 @@ fn the_settings_file_keeps_whether_the_seek_bar_previews_frames() {
         seek_preview: false,
         ..Settings::default()
     };
-    let json = settings.to_json();
+    let json = settings.to_json().unwrap();
     assert!(json.contains(r#""seek_preview": false"#), "{json}");
     let path = file("seek-preview", &json);
     assert!(!Settings::load_from(&path).seek_preview);
@@ -152,7 +152,7 @@ fn the_settings_file_keeps_whether_a_blur_of_the_cover_fills_a_sounds_block() {
     );
     let mut settings = Settings::default();
     settings.music_mode.cover_background = false;
-    let json = settings.to_json();
+    let json = settings.to_json().unwrap();
     assert!(json.contains(r#""cover_background": false"#), "{json}");
     let path = file("cover-background", &json);
     assert!(!Settings::load_from(&path).music_mode.cover_background);

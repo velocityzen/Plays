@@ -67,7 +67,7 @@ end
 ---What a folder has.
 ---@class plays.Entry
 ---@field name string Its name.
----@field path string Its full path.
+---@field path string Its full path, or its file:// URL if its name is not UTF-8.
 ---@field type "file"|"folder"|"other" What it is; a link's, what it points at.
 
 ---@class plays.JsonOptions

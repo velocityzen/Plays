@@ -432,7 +432,10 @@ fn reveals_the_settings_file_saving_it_first(cx: &mut TestAppContext) {
     assert_eq!(done, Ok(json!(file.display().to_string())));
     assert!(there, "saved before it's shown");
     let saved = saved(&folder).expect("saved first");
-    assert_eq!(saved, settings(&mut cx, Settings::to_json));
+    assert_eq!(
+        saved,
+        settings(&mut cx, |settings| settings.to_json().unwrap())
+    );
 }
 
 #[gpui::test]

@@ -36,6 +36,7 @@ pub enum ScreenshotHdr {
 #[serde(default)]
 pub struct ScreenshotSettings {
     /// `None` for the Pictures folder.
+    #[serde(with = "folder_address")]
     pub folder: Option<PathBuf>,
     pub format: ScreenshotFormat,
     /// JPEG quality, from 1 to 100.
@@ -43,6 +44,25 @@ pub struct ScreenshotSettings {
     /// With the subtitles showing drawn in.
     pub subtitles: bool,
     pub hdr: ScreenshotHdr,
+}
+
+/// The folder in the settings' file, as `media::source::as_address` has a
+/// path.
+mod folder_address {
+    use std::path::PathBuf;
+
+    use media::source::{address, addressed};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[allow(clippy::ref_option)] // As serde has it.
+    pub fn serialize<S: Serializer>(folder: &Option<PathBuf>, to: S) -> Result<S::Ok, S::Error> {
+        folder.as_deref().map(address).serialize(to)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Option<PathBuf>, D::Error> {
+        let text = Option::<String>::deserialize(from)?;
+        Ok(text.as_deref().map(addressed))
+    }
 }
 
 pub const JPEG_QUALITY_RANGE: RangeInclusive<u8> = 50..=100;

@@ -24,7 +24,7 @@ fn ls(lua: &Lua, folder: String) -> mlua::Result<Answer> {
 }
 
 /// Everything in `folder`, hidden too, by name: each `{name, path, type}`,
-/// its full path, and its type "file", "folder" or "other", a link's what
+/// its full path, as `media::source::address` has it, and its type "file", "folder" or "other", a link's what
 /// it points at. A relative `folder` is from where the script runs, and
 /// `~` the home folder.
 fn listing(folder: &Path) -> Result<Value, String> {
@@ -44,7 +44,7 @@ fn listing(folder: &Path) -> Result<Value, String> {
         };
         json!({
             "name": name.to_string_lossy(),
-            "path": path.to_string_lossy(),
+            "path": media::source::address(&path),
             "type": kind,
         })
     });
