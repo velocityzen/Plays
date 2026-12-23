@@ -5,11 +5,14 @@
 //! file it plays, and files added to it make one.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::Context as _;
 use gpui::{AppContext as _, Context, PathPromptOptions, Task};
+use serde_json::Value;
 
 use super::Block;
+use crate::api::commands::playlist::listed;
 use crate::block::playlist::{Place, Playlist};
 use crate::files;
 use crate::player_window::expanded;
@@ -47,6 +50,13 @@ impl Block {
                 current: place == Place::In(at),
             })
             .collect()
+    }
+
+    /// Its playlist as `block.playlist.ls` lists it, listed again only once
+    /// it changes.
+    pub fn playlist_listed(&self) -> Arc<Value> {
+        let playing = self.playback.local().source();
+        (self.around).listing(playing, || listed(&self.playlist_rows()))
     }
 
     /// How many files its playlist has: 1, the one it plays, without one.

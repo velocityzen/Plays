@@ -291,3 +291,27 @@ fn opened(block: &Entity<Block>, cx: &TestAppContext) -> Option<String> {
         block.opened_ahead().map(|(source, _, _)| source.name())
     })
 }
+
+/// What events see of its playlist is what `block.playlist.ls` lists, made
+/// once for all of them, till it's another: an edit, or the next playing.
+#[gpui::test]
+fn events_share_one_listing_of_it_till_it_changes(cx: &mut TestAppContext) {
+    let (mut cx, block) = playing(cx, &["clip.mp4", "clip-subs.mkv"]);
+    let seen = |cx: &VisualTestContext| {
+        block.read_with(cx, |block, _| {
+            let seen = block.seen().playlist;
+            assert_eq!(*seen, listed(&block.playlist_rows()));
+            assert_eq!(block.seen().playlist, seen);
+            assert!(Arc::ptr_eq(&block.seen().playlist, &seen), "made again");
+            seen
+        })
+    };
+    let first = seen(&cx);
+    block.update(&mut cx, |block, cx| block.change_volume(-0.1, cx));
+    assert!(Arc::ptr_eq(&seen(&cx), &first), "not for its volume");
+    add(&block, &["tone.m4a"], None, &mut cx);
+    let edited = seen(&cx);
+    assert_ne!(edited, first);
+    assert!(pick(&block, 2, &mut cx));
+    assert_ne!(seen(&cx), edited);
+}

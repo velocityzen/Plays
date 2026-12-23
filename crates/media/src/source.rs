@@ -1,5 +1,6 @@
 //! What a player plays: a local file or a network stream.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, DirEntry, FileType};
 use std::path::{Path, PathBuf};
@@ -75,34 +76,33 @@ fn is_media(path: &Path) -> bool {
     known && !hidden
 }
 
-/// The media files before and after a file in its folder, by name, and
-/// all of them.
+/// The media files before and after a file in its folder, by name, its
+/// next episode, and all of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Neighbors {
     pub previous: Option<PathBuf>,
     pub next: Option<PathBuf>,
+    /// The episode after it (`next_episode`), found once, as a block asks
+    /// with each frame it draws.
+    pub next_episode: Option<PathBuf>,
     /// Every media file in the folder, by name.
     pub all: Vec<PathBuf>,
 }
 
-impl Neighbors {
-    /// The episode after `file` in its folder: the media file whose name is
-    /// the same as its own up to a number and one more there, padded or
-    /// not, whatever follows it, such as an episode's title: `Show 9.mkv`'s
-    /// is `Show 10.mkv`, `S01E09`'s `S01E10`. Where several are, the one
-    /// the same furthest in, so `S01E02` comes after `S01E01` before
-    /// `S02E01` does, then the first by name.
-    pub fn next_episode(&self, file: &Path) -> Option<&Path> {
-        let name = file.file_name()?.as_encoded_bytes();
-        self.all
-            .iter()
-            .filter_map(|other| {
-                let at = numbered_after(name, other.file_name()?.as_encoded_bytes())?;
-                Some((at, other.as_path()))
-            })
-            .min_by_key(|&(at, _)| std::cmp::Reverse(at))
-            .map(|(_, path)| path)
-    }
+/// The episode after the file `name` among `names`, its folder's: the media
+/// file whose name is the same as its own up to a number and one more there,
+/// padded or not, whatever follows it, such as an episode's title:
+/// `Show 9.mkv`'s is `Show 10.mkv`, `S01E09`'s `S01E10`. Where several are,
+/// the one the same furthest in, so `S01E02` comes after `S01E01` before
+/// `S02E01` does, then the first by name.
+fn next_episode<'a>(name: &OsStr, names: &[&'a OsStr]) -> Option<&'a OsStr> {
+    (names.iter())
+        .filter_map(|&other| {
+            let at = numbered_after(name.as_encoded_bytes(), other.as_encoded_bytes())?;
+            Some((at, other))
+        })
+        .min_by_key(|&(at, _)| std::cmp::Reverse(at))
+        .map(|(_, other)| other)
 }
 
 /// Where `name`'s number starts, where `other` is the same up to it and
@@ -211,7 +211,7 @@ impl Source {
     }
 
     /// The media files before and after this file in its folder, by name,
-    /// and all of them, given `files`, the folder's (`media_in`); none for
+    /// its next episode, and all of them, given `files`, the folder's (`media_in`); none for
     /// a stream. It needn't be a media file itself.
     pub fn neighbors_among(&self, files: &[PathBuf]) -> Neighbors {
         let Self::File(path) = self else {
@@ -226,6 +226,7 @@ impl Source {
         Neighbors {
             previous: before.checked_sub(1).map(|i| folder.join(names[i])),
             next: names.get(after).map(|other| folder.join(other)),
+            next_episode: next_episode(name, &names).map(|other| folder.join(other)),
             all: names.iter().map(|other| folder.join(other)).collect(),
         }
     }

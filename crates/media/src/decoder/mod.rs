@@ -78,7 +78,7 @@ pub use shared::{Shared, VideoFrame};
 pub(super) use video::{Threading, open_video, thread_count};
 
 use self::hooks::Hooks as _;
-use super::chapters::Chapter;
+use super::chapters::Chapters;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
 use super::frame_cache::{self, Follow, Followed, Made};
@@ -196,7 +196,7 @@ pub struct MediaInfo {
     pub video_details: Option<VideoDetails>,
     pub audio_details: Option<AudioDetails>,
     /// The file's parts, in order, as its chapters say.
-    pub chapters: Vec<Chapter>,
+    pub chapters: Chapters,
     /// Where the media starts in the file, in its timestamps: what its
     /// tracks' times are taken from.
     pub start: f64,

@@ -14,6 +14,7 @@ fn listed_folder(around: &mut Around) {
     around.listed(Neighbors {
         previous: Some(path("Show 1.mkv")),
         next: Some(path("Show 3.mkv")),
+        next_episode: Some(path("Show 3.mkv")),
         all: ["Show 1.mkv", "Show 2.mkv", "Show 3.mkv"]
             .map(path)
             .to_vec(),
@@ -92,16 +93,12 @@ fn steps_through_its_playlist_rather_than_its_folder() {
     let mut around = of(&["a.mkv", "b.mkv"]);
     listed_folder(&mut around);
     assert_eq!(around.step(-1), Step::PastPlaylist);
-    assert_eq!(
-        around.next(None),
-        Some(file("b.mkv")),
-        "looking doesn't move"
-    );
+    assert_eq!(around.next(), Some(file("b.mkv")), "looking doesn't move");
     assert_eq!(around.state(), (0, Some(Place::In(0))));
     assert_eq!(around.step(1), Step::InPlaylist(file("b.mkv")));
     assert_eq!(around.state(), (0, Some(Place::In(1))));
     assert_eq!(around.step(1), Step::PastPlaylist);
-    assert_eq!(around.play_on(None), None, "nothing after the last");
+    assert_eq!(around.play_on(), None, "nothing after the last");
 }
 
 #[test]
@@ -110,7 +107,6 @@ fn without_a_playlist_steps_through_its_folder_once_listed() {
     assert_eq!(around.step(1), Step::Listing);
     assert!(!around.has_beside(1) && around.folder_files().is_none());
     listed_folder(&mut around);
-    let playing = PathBuf::from("/tv/Show 2.mkv");
     assert_eq!(
         around.step(-1),
         Step::InFolder(PathBuf::from("/tv/Show 1.mkv"))
@@ -120,9 +116,8 @@ fn without_a_playlist_steps_through_its_folder_once_listed() {
         Step::InFolder(PathBuf::from("/tv/Show 3.mkv"))
     );
     let next = Some(Source::File(PathBuf::from("/tv/Show 3.mkv")));
-    assert_eq!(around.next(Some(&playing)), next);
-    assert_eq!(around.play_on(Some(&playing)), next);
-    assert_eq!(around.next(None), None, "a stream has no next episode");
+    assert_eq!(around.next(), next);
+    assert_eq!(around.play_on(), next);
     assert_eq!(around.folder_files().map(<[PathBuf]>::len), Some(3));
 }
 
@@ -138,9 +133,8 @@ fn a_folder_listed_again_is_forgotten_till_it_is_and_past_its_end_is_nothing() {
     );
     assert!(around.folder_files().is_none());
     around.listed(Neighbors {
-        previous: None,
-        next: None,
         all: vec![PathBuf::from("/tv/Alone.mkv")],
+        ..Neighbors::default()
     });
     assert_eq!(around.step(-1), Step::PastFolder);
     assert_eq!(around.step(1), Step::PastFolder);
@@ -155,4 +149,31 @@ fn going_on_called_off_is_called_off_for_one_file() {
     assert!(around.stays());
     around.opened();
     assert!(!around.stays(), "not for the next file");
+}
+
+/// What the API lists is listed again only once it changes, as each look
+/// for events asks for it: an edit, the one playing, another file where it
+/// has no playlist.
+#[test]
+fn its_listed_for_the_api_again_only_once_it_changes() {
+    let made = std::cell::Cell::new(0);
+    let listing = |around: &Around, playing: &str| {
+        let number = around.listing(&file(playing), || {
+            made.set(made.get() + 1);
+            made.get().into()
+        });
+        // Asked again, the same.
+        let again = around.listing(&file(playing), || panic!("listed again"));
+        assert!(Arc::ptr_eq(&number, &again));
+        number.as_u64().expect("its number")
+    };
+    let mut around = of(&["a.mkv", "b.mkv", "c.mkv"]);
+    assert_eq!(listing(&around, "a.mkv"), 1);
+    around.edit(&file("a.mkv"), |playlist| playlist.move_to(&[2], 1));
+    assert_eq!(listing(&around, "a.mkv"), 2, "edited");
+    around.step(1);
+    assert_eq!(listing(&around, "c.mkv"), 3, "the next plays");
+    around.end_playlist();
+    assert_eq!(listing(&around, "c.mkv"), 4, "it alone");
+    assert_eq!(listing(&around, "d.mkv"), 5, "another file");
 }

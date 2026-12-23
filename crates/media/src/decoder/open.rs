@@ -499,7 +499,7 @@ pub(super) fn media_info(
     let duration = (input.duration() > 0).then(|| input.duration() as f64 / AV_TIME_BASE);
     // On the playback timeline, which starts where the streams do.
     let offset = start_offset.unwrap_or(0.0);
-    let chapters = chapters(input, offset);
+    let chapters = chapters(input, offset).into();
     let video = decoders.video.as_ref();
     let audio = decoders.audio.as_ref();
     // A file with only sound may keep its tags on it, as Ogg does.

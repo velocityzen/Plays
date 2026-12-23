@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use media::chapters::Chapter;
 
 use super::*;
 use crate::files::test_folder;
@@ -66,7 +67,7 @@ fn chapter(start: f64, end: f64, title: &str) -> Chapter {
 /// end, `after` after it.
 fn video(duration: f64, has: Has, left: f64, after: After) -> State {
     State {
-        chapters: has.chapters(duration),
+        chapters: has.chapters(duration).into(),
         position: duration - left,
         duration: Some(duration),
         video: true,
@@ -246,8 +247,8 @@ fn with_the_countdown_hidden_a_video_goes_on_showing_nothing_but_credits_skip_to
 
 #[test]
 fn an_intro_is_skipped_past_and_one_running_to_the_end_left_to_play() {
-    let with = |chapters| State {
-        chapters,
+    let with = |chapters: Vec<Chapter>| State {
+        chapters: chapters.into(),
         ..video(LONG, NoCredits, 80., After::GoesOn)
     };
     let cold_open = chapter(0., 10., "Story");

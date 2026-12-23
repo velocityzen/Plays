@@ -484,7 +484,7 @@ impl Block {
     /// The file in its folder numbered one more than this one, where there's
     /// one (`Neighbors::next_episode`).
     pub(super) fn next_episode(&self) -> Option<&Path> {
-        self.around.next_episode(self.file()?)
+        self.around.next_episode()
     }
 
     /// Once this file has played to its end, play on, playing, as
@@ -500,8 +500,7 @@ impl Block {
             return;
         }
         let failed = failed.then(|| self.title.clone());
-        let file = self.file().map(Path::to_owned);
-        if let Some(next) = self.around.play_on(file.as_deref()) {
+        if let Some(next) = self.around.play_on() {
             self.switch_to(next, true, cx);
             if let Some(title) = failed {
                 self.note(format!("Couldn't play {title}"), cx);
@@ -755,7 +754,7 @@ impl Block {
 
     /// The file it plays on to, unless that resumes partway.
     fn next_from_its_start(&self, cx: &App) -> Option<Source> {
-        let next = self.around.next(self.file())?;
+        let next = self.around.next()?;
         let in_playlist = self.around.has_playlist();
         let resumes = matches!(&next, Source::File(path)
             if progress::recall(path, in_playlist, cx).is_some());

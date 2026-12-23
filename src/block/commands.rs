@@ -7,7 +7,7 @@ use super::osd::{Reel, Roll};
 use super::playback::Direction;
 use crate::block::tracks::{shows_forced, track_choices};
 use crate::time::Seconds;
-use media::chapters::{self, Chapter};
+use media::chapters::{self, Chapters};
 use media::tracks::TrackKind;
 
 /// How far into a chapter, in seconds, going to the one before goes back to
@@ -110,7 +110,7 @@ impl Block {
     }
 
     /// The file's chapters, once it's open.
-    pub fn chapters(&self) -> Vec<Chapter> {
+    pub fn chapters(&self) -> Chapters {
         self.playback
             .local()
             .info()

@@ -31,7 +31,7 @@ fn block(id: Id) -> BlockSeen {
         deinterlace: false,
         console: false,
         console_window: false,
-        playlist: json!({"items": [], "playing": null, "next": null}),
+        playlist: json!({"items": [], "playing": null, "next": null}).into(),
         in_playlist: false,
         playlist_window: false,
         over_video: OverVideo::default(),
@@ -884,12 +884,12 @@ fn a_playlist_changing_is_told_and_a_file_alone_changing_is_not() {
         json!({"items": items, "playing": playing, "next": next})
     };
     let first = BlockSeen {
-        playlist: list(json!(1), json!(2)),
+        playlist: list(json!(1), json!(2)).into(),
         in_playlist: true,
         ..here.clone()
     };
     let second = BlockSeen {
-        playlist: list(json!(2), Value::Null),
+        playlist: list(json!(2), Value::Null).into(),
         ..first.clone()
     };
     assert_eq!(
@@ -904,7 +904,7 @@ fn a_playlist_changing_is_told_and_a_file_alone_changing_is_not() {
         json!({"items": items, "playing": 1, "next": null})
     };
     let left = BlockSeen {
-        playlist: alone("a.mp4"),
+        playlist: alone("a.mp4").into(),
         in_playlist: false,
         ..first.clone()
     };
@@ -919,7 +919,7 @@ fn a_playlist_changing_is_told_and_a_file_alone_changing_is_not() {
 
     // A file alone playing on to another in its folder, none.
     let other = BlockSeen {
-        playlist: alone("c.mp4"),
+        playlist: alone("c.mp4").into(),
         ..left.clone()
     };
     assert!(block_changes(&left, &other).is_empty());

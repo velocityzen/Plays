@@ -8,7 +8,6 @@
 //! The cast button's menu, which says where the block plays, is its
 //! view's (`cast_view`).
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -286,8 +285,7 @@ impl Block {
             position: note.duration,
             ..note
         });
-        let file = self.file().map(Path::to_owned);
-        let (next, opening) = match self.around.play_on(file.as_deref()) {
+        let (next, opening) = match self.around.play_on() {
             Some(next) if served(&next, false) == there => (next, Opening::There),
             Some(next) => (next, Opening::Playing),
             None => (self.playback.local().source().clone(), Opening::Paused),

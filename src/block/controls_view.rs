@@ -241,7 +241,7 @@ impl BlockControlsView {
         let progress = duration
             .filter(|d| *d > 0.0)
             .map_or(0.0, |d| (position / d) as f32);
-        let chapters = info.map_or(&[][..], |info| info.chapters.as_slice());
+        let chapters = info.map_or(&[][..], |info| &info.chapters[..]);
         let place = Place {
             position,
             duration,

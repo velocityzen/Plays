@@ -2,6 +2,7 @@
 //! next: what changed, told once, in order.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -108,7 +109,7 @@ pub struct BlockSeen {
     /// Its console window is open.
     pub console_window: bool,
     /// What it plays one after another, as `block.playlist.ls` lists it.
-    pub playlist: Value,
+    pub playlist: Arc<Value>,
     /// It has a playlist, not just the one it plays.
     pub in_playlist: bool,
     /// Its playlist window is open.
@@ -445,7 +446,7 @@ fn block_changes(
         }
         // A block's own file alone is no playlist to tell of.
         if (old.in_playlist || block.in_playlist) && old.playlist != block.playlist {
-            tell("block.playlist.changed", block.playlist.clone());
+            tell("block.playlist.changed", Value::clone(&block.playlist));
         }
     }
     // A cast goes on from one file to the next.

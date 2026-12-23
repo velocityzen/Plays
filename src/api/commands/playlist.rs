@@ -37,7 +37,11 @@ pub const COMMANDS: &[Spec] = &[
          file that it plays.",
         Scope::Block,
         LISTED,
-        |_, target, cx| target::read_block(target, cx, |block, _| listed(block)),
+        |_, target, cx| {
+            target::read_block(target, cx, |block, _| {
+                Value::clone(&block.playlist_listed())
+            })
+        },
     )
     .keywords(&["list", "ls", "queue", "files"]),
     Spec::custom(
@@ -383,9 +387,8 @@ fn turn_window(switch: Switch, target: &Target, cx: &mut App) -> Outcome {
     done()
 }
 
-/// `block`'s playlist as `block.playlist.ls` lists it (`LISTED`).
-pub fn listed(block: &Block) -> Value {
-    let rows = block.playlist_rows();
+/// A block's playlist of `rows` as `block.playlist.ls` lists it (`LISTED`).
+pub fn listed(rows: &[PlaylistRow]) -> Value {
     let items: Vec<Value> = rows.iter().map(item).collect();
     let playing = rows.iter().find(|row| row.current).map(|row| row.number);
     // After one taken out of it, its first.

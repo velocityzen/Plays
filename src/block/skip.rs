@@ -13,7 +13,7 @@ use gpui::{App, Context};
 use super::Block;
 use crate::settings::Settings;
 use crate::time::Seconds;
-use media::chapters::{self, Chapter, Part};
+use media::chapters::{Chapters, Part};
 
 /// How long before its end a video counts down to the next file.
 pub const COUNTDOWN: f64 = 15.;
@@ -84,7 +84,7 @@ impl After {
 /// A file as it plays: all Skip decides from.
 #[derive(Clone, Debug, Default)]
 pub struct State {
-    pub chapters: Vec<Chapter>,
+    pub chapters: Chapters,
     pub position: f64,
     /// How long it is, once known.
     pub duration: Option<f64>,
@@ -109,7 +109,7 @@ impl State {
         if let Some(next) = self.last_seconds() {
             return Some(next);
         }
-        let (part, to) = chapters::skip(&self.chapters, self.position)?;
+        let (part, to) = self.chapters.skip(self.position)?;
         let ends = self.duration.is_some_and(|duration| to > duration - AT_END);
         match (ends, part) {
             (false, _) => Some(Skip::Past(part, to)),

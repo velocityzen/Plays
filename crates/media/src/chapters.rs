@@ -2,6 +2,9 @@
 //! where going to the next or the one before lands, and which are an intro
 //! or credits, to skip.
 
+use std::ops::Deref;
+use std::sync::Arc;
+
 /// How near its start a time counts as in a chapter, for a seek that lands
 /// a hair before it.
 const AT_START: f64 = 0.01;
@@ -31,12 +34,82 @@ pub enum Part {
     Credits,
 }
 
+/// A file's chapters, in order, and which of them are skipped, found once
+/// for a block to ask with each frame it draws. Shared, not copied.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chapters {
+    all: Arc<[Chapter]>,
+    skipped: Arc<[Skipped]>,
+}
+
+/// A chapter that's skipped.
+#[derive(Clone, Debug, PartialEq)]
+struct Skipped {
+    /// Its place among them.
+    chapter: usize,
+    part: Part,
+    /// Where it's skipped to: its end, or that of the last chapter right
+    /// after it of the same part, as an opening in two.
+    to: f64,
+}
+
+impl From<Vec<Chapter>> for Chapters {
+    fn from(all: Vec<Chapter>) -> Self {
+        let mut skipped: Vec<Skipped> = Vec::new();
+        // From the last, whose end the ones before it are skipped to.
+        for (index, chapter) in all.iter().enumerate().rev() {
+            let Some(part) = chapter.part() else {
+                continue;
+            };
+            let to = match skipped.last() {
+                Some(after) if after.chapter == index + 1 && after.part == part => after.to,
+                _ => chapter.end,
+            };
+            skipped.push(Skipped {
+                chapter: index,
+                part,
+                to,
+            });
+        }
+        Self {
+            all: all.into(),
+            skipped: skipped.into(),
+        }
+    }
+}
+
+impl Deref for Chapters {
+    type Target = [Chapter];
+
+    fn deref(&self) -> &[Chapter] {
+        &self.all
+    }
+}
+
+impl Chapters {
+    /// The intro or credits `time` is in, and where they end: with the
+    /// chapters right after its of the same part.
+    pub fn skip(&self, time: f64) -> Option<(Part, f64)> {
+        let index = at(self, time)?;
+        let skipped = self.skipped.iter().find(|part| part.chapter == index)?;
+        Some((skipped.part, skipped.to))
+    }
+}
+
+// For tests: how many titles were read for the part they name.
+#[cfg(test)]
+thread_local! {
+    static TITLES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Chapter {
     /// What it holds that's skipped, as its title says: "Intro",
     /// "Opening", "OP" or "Opening Credits", say; "Credits", "End
     /// Credits", "Ending", "ED" or "Outro"; in any case, with a number
     /// after it or not.
     pub fn part(&self) -> Option<Part> {
+        #[cfg(test)]
+        TITLES_READ.with(|read| read.set(read.get() + 1));
         let title = self.title.as_deref()?.to_lowercase();
         let words: Vec<&str> = title
             .split(|c: char| !c.is_alphanumeric())
@@ -55,18 +128,6 @@ impl Chapter {
             _ => None,
         }
     }
-}
-
-/// The intro or credits `time` is in, and where they end: with the
-/// chapters right after its of the same part, as an opening in two.
-pub fn skip(chapters: &[Chapter], time: f64) -> Option<(Part, f64)> {
-    let index = at(chapters, time)?;
-    let part = chapters[index].part()?;
-    let last = chapters[index..]
-        .iter()
-        .take_while(|chapter| chapter.part() == Some(part))
-        .last()?;
-    Some((part, last.end))
 }
 
 /// The chapter `time` is in: the last to start by then.

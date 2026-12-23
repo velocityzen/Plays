@@ -5,6 +5,7 @@
 //! counted for its playlist window, its folder is forgotten while it's
 //! listed again, and going on, called off, is called off for one file.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use gpui::prelude::*;
 use gpui::{App, Task};
 use media::source::media_in;
 use media::{Neighbors, Source};
+use serde_json::Value;
 
 use super::playlist::{Place, Playlist};
 
@@ -50,6 +52,8 @@ pub struct Around {
     playlist: Option<Playlist>,
     /// Counts the edits of its playlist, for its window to see them.
     edits: u64,
+    /// Its playlist as the API lists it, and what that lists (`listing`).
+    listing_made: RefCell<Option<(Listed, Arc<Value>)>>,
     /// The files before and after this one in its folder; `None` while the
     /// folder is listed.
     neighbors: Option<Neighbors>,
@@ -59,6 +63,10 @@ pub struct Around {
     /// its countdown's cross does.
     stays: bool,
 }
+
+/// What a listing of its playlist lists: its playlist as it is (`state`),
+/// or, without one, the file it plays.
+type Listed = ((u64, Option<Place>), Option<Source>);
 
 /// Where a step to the file before or after goes.
 #[derive(Debug, PartialEq)]
@@ -82,6 +90,7 @@ impl Around {
         Self {
             playlist: Playlist::new(playlist),
             edits: 0,
+            listing_made: RefCell::default(),
             neighbors: None,
             listing: Task::ready(()),
             stays: false,
@@ -103,6 +112,22 @@ impl Around {
         (self.edits, self.playlist.as_ref().map(Playlist::place))
     }
 
+    /// Its playlist as `list` lists it for the API, or `playing`, the one it
+    /// plays, without one: listed again only once it changes, as each look
+    /// for events asks.
+    pub fn listing(&self, playing: &Source, list: impl FnOnce() -> Value) -> Arc<Value> {
+        let alone = (!self.has_playlist()).then(|| playing.clone());
+        let now = (self.state(), alone);
+        if let Some((of, made)) = &*self.listing_made.borrow()
+            && *of == now
+        {
+            return Arc::clone(made);
+        }
+        let made = Arc::new(list());
+        *self.listing_made.borrow_mut() = Some((now, Arc::clone(&made)));
+        made
+    }
+
     /// Its file's folder is listed again, by `listing`: what it knew of it
     /// is forgotten till it's listed, and a listing before stops.
     pub fn list_folder(&mut self, listing: Task<()>) {
@@ -120,10 +145,10 @@ impl Around {
         (self.neighbors.as_ref()).map(|neighbors| neighbors.all.as_slice())
     }
 
-    /// The file in its folder numbered one more than `file`, where there's
-    /// one (`Neighbors::next_episode`).
-    pub fn next_episode(&self, file: &Path) -> Option<&Path> {
-        self.neighbors.as_ref()?.next_episode(file)
+    /// The file in its folder numbered one more than its own, where there's
+    /// one, once listed (`Neighbors::next_episode`).
+    pub fn next_episode(&self) -> Option<&Path> {
+        self.neighbors.as_ref()?.next_episode.as_deref()
     }
 
     /// There's a file before (`-1`) or after (`1`) the one playing: in its
@@ -165,23 +190,21 @@ impl Around {
         }
     }
 
-    /// What plays after `file`, the one playing: the next in its playlist,
-    /// if it has one, else its next episode in its folder.
-    pub fn next(&self, file: Option<&Path>) -> Option<Source> {
+    /// What plays after the one playing: the next in its playlist, if it has
+    /// one, else its next episode in its folder.
+    pub fn next(&self) -> Option<Source> {
         match &self.playlist {
             Some(playlist) => playlist.beside(1).cloned(),
-            None => self
-                .next_episode(file?)
-                .map(|next| Source::File(next.to_owned())),
+            None => (self.next_episode()).map(|next| Source::File(next.to_owned())),
         }
     }
 
-    /// Play on from `file`, the one playing, to what plays after it
-    /// (`next`): in its playlist, it plays that from now on.
-    pub fn play_on(&mut self, file: Option<&Path>) -> Option<Source> {
+    /// Play on from the one playing to what plays after it (`next`): in its
+    /// playlist, it plays that from now on.
+    pub fn play_on(&mut self) -> Option<Source> {
         match &mut self.playlist {
             Some(playlist) => playlist.step(1),
-            None => self.next(file),
+            None => self.next(),
         }
     }
 

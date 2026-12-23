@@ -572,7 +572,7 @@ impl Shared {
 
     /// Give the file `chapters` in place of its own, once it's known.
     pub fn set_chapters(&self, chapters: Vec<crate::chapters::Chapter>) {
-        self.update_info(|info| info.chapters = chapters);
+        self.update_info(|info| info.chapters = chapters.into());
     }
 
     /// Have its video shown as having alpha, once its info's known.

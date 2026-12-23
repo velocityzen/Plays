@@ -57,6 +57,7 @@ fn finds_the_media_files_before_and_after_a_file_and_all_of_them() {
         Neighbors {
             previous: Some(folder.join("a.mkv")),
             next: Some(folder.join("e.MP4")),
+            next_episode: None,
             all: ["a.mkv", "c.mp3", "e.MP4"]
                 .map(|name| folder.join(name))
                 .into(),
@@ -150,15 +151,11 @@ fn names_without_an_extension_only_what_has_one() {
 #[test]
 fn finds_the_next_episode_by_its_number() {
     let next = |names: &[&str], file: &str| {
-        let folder = Neighbors {
-            all: names
-                .iter()
-                .map(|name| Path::new("/tv").join(name))
-                .collect(),
-            ..Neighbors::default()
-        };
-        folder
-            .next_episode(&Path::new("/tv").join(file))
+        let path = |name| Path::new("/tv").join(name);
+        let folder: Vec<_> = names.iter().map(path).collect();
+        Source::File(path(&file))
+            .neighbors_among(&folder)
+            .next_episode
             .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
     };
     // Unpadded, they aren't in order by name.

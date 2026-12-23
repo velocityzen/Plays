@@ -366,9 +366,7 @@ fn a_file_dropped_with_a_name_that_isnt_utf_8_is_added(cx: &mut TestAppContext) 
     dropped(&mut playlist, vec![odd.clone()], on_second);
     let added = block.read_with(&cx, |block, _| block.playlist_rows()[1].source.clone());
     assert_eq!(added, media::Source::File(odd));
-    let listed = block.read_with(&cx, |block, _| {
-        crate::api::commands::playlist::listed(block)
-    });
+    let listed = block.read_with(&cx, |block, _| block.playlist_listed());
     assert_eq!(listed["items"][1]["file"], "file:///gone/clip%FF.mp4");
 }
 
