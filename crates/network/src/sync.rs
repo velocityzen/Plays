@@ -1,28 +1,22 @@
 //! Waiting on other threads for as long as they take: for word to stop
-//! (`Stop`), and, in tests (the `testing` feature), for a value they
-//! change (`Watched`). Those waiting are woken as it comes, not on
-//! looking again after a while.
+//! (`Stop`), and for a value they change (`Watched`). Those waiting are
+//! woken as it comes, not on looking again after a while.
 
-#[cfg(any(test, feature = "testing"))]
 use std::ops::{Deref, DerefMut};
-#[cfg(any(test, feature = "testing"))]
-use std::sync::MutexGuard;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::lock;
 
-/// A value threads wait on to change, for tests. It's changed locked, and
+/// A value threads wait on to change. It's changed locked, and
 /// those waiting are woken as each lock is let go of.
-#[cfg(any(test, feature = "testing"))]
 #[derive(Debug, Default)]
 pub struct Watched<T> {
     value: Mutex<T>,
     changed: Condvar,
 }
 
-#[cfg(any(test, feature = "testing"))]
 impl<T> Watched<T> {
     pub fn new(value: T) -> Self {
         Self {
@@ -59,13 +53,11 @@ impl<T> Watched<T> {
 
 /// A `Watched` value, locked. Those waiting on it are woken as it's let
 /// go of.
-#[cfg(any(test, feature = "testing"))]
 pub struct Changing<'a, T> {
     value: MutexGuard<'a, T>,
     changed: &'a Condvar,
 }
 
-#[cfg(any(test, feature = "testing"))]
 impl<T> Deref for Changing<'_, T> {
     type Target = T;
 
@@ -74,14 +66,12 @@ impl<T> Deref for Changing<'_, T> {
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
 impl<T> DerefMut for Changing<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.value
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
 impl<T> Drop for Changing<'_, T> {
     fn drop(&mut self) {
         self.changed.notify_all();

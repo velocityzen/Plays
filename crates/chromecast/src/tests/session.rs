@@ -8,9 +8,9 @@ use network::clock::Clock;
 use network::events::{Receiver, wait_for};
 use serde_json::{Value, json};
 
-use super::{ASK_AGAIN, LAUNCH, MOST_BEFORE};
+use super::{ASK_AGAIN, HEARTBEAT_EVERY, LAUNCH, MOST_BEFORE};
 use crate::fake::{FakeDevice, Kind, State};
-use crate::proto::{MEDIA, RECEIVER};
+use crate::proto::{HEARTBEAT, MEDIA, RECEIVER};
 use crate::tests::{casting, ended, film};
 use crate::*;
 
@@ -30,7 +30,7 @@ fn asked(state: &State) -> usize {
 
 /// Asked again each time the clock comes round to it while the app
 /// starts, waiting on the clock till then, and cast to once it's up. The
-/// launch is all that waits on the session's clock till it's up.
+/// launch and the heartbeat are all that wait on the session's clock.
 #[test]
 fn a_device_slow_to_start_the_app_is_asked_till_it_has() {
     let fake = FakeDevice::start(Kind::Tv);
@@ -38,7 +38,7 @@ fn a_device_slow_to_start_the_app_is_asked_till_it_has() {
     let clock = Clock::stepped(Instant::now());
     let connecting = connecting(&fake, &clock);
     for again in 1..=3 {
-        clock.until_waiting(1);
+        clock.until_waiting(2);
         assert_eq!(asked(&fake.state()), again - 1, "not till the clock says");
         assert!(!connecting.is_finished(), "the app isn't up yet");
         clock.step(ASK_AGAIN);
@@ -54,7 +54,7 @@ fn a_device_slow_to_start_the_app_is_asked_till_it_has() {
 }
 
 /// Asked again each time the clock comes round to it till the time it
-/// has to start the app is up, and given up on then.
+/// has to start the app is up, pinged meanwhile, and given up on then.
 #[test]
 fn a_device_that_never_starts_the_app_isnt_cast_to() {
     let fake = FakeDevice::start(Kind::Tv);
@@ -62,11 +62,17 @@ fn a_device_that_never_starts_the_app_isnt_cast_to() {
     let clock = Clock::stepped(Instant::now());
     let connecting = connecting(&fake, &clock);
     let times = usize::try_from(LAUNCH.as_millis() / ASK_AGAIN.as_millis()).unwrap();
-    clock.step(LAUNCH - ASK_AGAIN);
-    assert!(fake.wait_for(|state| asked(state) == times - 1));
+    for again in 1..times {
+        clock.until_waiting(2);
+        clock.step(ASK_AGAIN);
+        assert!(fake.wait_for(|state| asked(state) >= again));
+    }
     // Asked all it was to be by then, it waits for the last time.
-    clock.until_waiting(1);
+    clock.until_waiting(2);
     assert_eq!(asked(&fake.state()), times - 1);
+    let beats = (LAUNCH - ASK_AGAIN).as_secs() / HEARTBEAT_EVERY.as_secs();
+    let pings = fake.state().received(HEARTBEAT, "PING").len();
+    assert_eq!(pings as u64, beats, "pinged while it starts the app");
     assert!(!connecting.is_finished(), "kept to the time it has");
     clock.step(ASK_AGAIN);
     let Err(error) = connecting.join().unwrap() else {

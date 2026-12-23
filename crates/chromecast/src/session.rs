@@ -1,9 +1,8 @@
 //! A cast: the Default Media Receiver launched on a device, given a URL
 //! and driven while it plays it. Requests wait for their answers, matched
 //! by request id; a thread of the session's reads everything the device
-//! says, keeps the heartbeat, and tells what happens over a channel. In
-//! tests, another thread keeps the heartbeat by the session's clock, which
-//! the test steps.
+//! says, and tells what happens over a channel. Another keeps the
+//! heartbeat by the session's clock, which a test steps.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -16,7 +15,6 @@ use std::time::{Duration, Instant};
 use network::clock::Clock;
 use network::events::{Events, Receiver};
 use network::lock;
-#[cfg(any(test, feature = "fake"))]
 use network::sync::Stop;
 use serde_json::{Value, json};
 
@@ -31,13 +29,9 @@ use crate::proto::{CONNECTION, CastMessage, HEARTBEAT, MEDIA, PLATFORM, RECEIVER
 pub const DEFAULT_MEDIA_RECEIVER: &str = "CC1AD845";
 
 /// How often to ping the device, and how long it may say nothing before
-/// it's taken to be gone: in tests, from when the app is up, by the
-/// session's clock.
+/// it's taken to be gone.
 pub(crate) const HEARTBEAT_EVERY: Duration = Duration::from_secs(5);
 pub(crate) const SILENCE: Duration = Duration::from_secs(15);
-/// How often the reading thread looks up to keep the heartbeat.
-#[cfg(not(any(test, feature = "fake")))]
-const TICK: Duration = Duration::from_millis(500);
 
 /// How long a device has to answer: a request, launching the app, and
 /// loading what's cast, which it fetches first.
@@ -183,15 +177,12 @@ struct Inner {
     /// Whether we are ending it, so it ending isn't news.
     stopping: AtomicBool,
     events: Events<Event>,
-    /// What the launch goes by, and in tests the heartbeat and the
-    /// silence.
+    /// What the launch, the heartbeat and the silence go by.
     clock: Clock,
     /// When the device last said anything, by the clock: for the thread
-    /// that keeps the heartbeat in tests.
-    #[cfg(any(test, feature = "fake"))]
+    /// that keeps the heartbeat.
     heard: Mutex<Instant>,
     /// Told once the cast is over, which ends the heartbeat's thread.
-    #[cfg(any(test, feature = "fake"))]
     over: Stop,
 }
 
@@ -360,11 +351,8 @@ impl Inner {
     fn end(&self, why: Option<Ended>) {
         self.ended.store(true, Ordering::Relaxed);
         lock(&self.waiting).clear();
-        #[cfg(any(test, feature = "fake"))]
-        {
-            self.over.stop();
-            self.clock.wake();
-        }
+        self.over.stop();
+        self.clock.wake();
         if let Some(why) = why
             && !self.stopping.load(Ordering::Relaxed)
         {
@@ -376,7 +364,6 @@ impl Inner {
     }
 
     /// The device said something, now.
-    #[cfg(any(test, feature = "fake"))]
     fn heard(&self) {
         let now = self.clock.now();
         let mut heard = lock(&self.heard);
@@ -384,48 +371,9 @@ impl Inner {
     }
 }
 
-/// Read what the device says until the cast is over, keeping the
-/// heartbeat: each read waits a `TICK` at most, so it pings in time.
-#[cfg(not(any(test, feature = "fake")))]
-fn read(inner: &Inner, mut incoming: Incoming) {
-    let _ = incoming.set_timeout(Some(TICK));
-    let mut heard = Instant::now();
-    let mut pinged = Instant::now();
-    let ended = loop {
-        match incoming.next() {
-            Ok(Some(message)) => {
-                heard = Instant::now();
-                if let Some(ended) = inner.handle(&message) {
-                    break Some(ended);
-                }
-            }
-            Ok(None) => break Some(Ended::Gone),
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) => {}
-            Err(err) => {
-                log::debug!("chromecast: {err}");
-                break Some(Ended::Gone);
-            }
-        }
-        if heard.elapsed() > SILENCE {
-            log::info!("chromecast: the device stopped answering");
-            break Some(Ended::Gone);
-        }
-        if pinged.elapsed() >= HEARTBEAT_EVERY {
-            pinged = Instant::now();
-            let _ = inner.send(HEARTBEAT, PLATFORM, &json!({"type": "PING"}));
-        }
-    };
-    inner.end(ended);
-}
-
 /// Read what the device says until the cast is over, each read waiting as
-/// long as it takes: in tests, a thread of its own keeps the heartbeat
+/// long as it takes: a thread of its own keeps the heartbeat
 /// (`keep_heartbeat`).
-#[cfg(any(test, feature = "fake"))]
 fn read(inner: &Inner, mut incoming: Incoming) {
     let ended = loop {
         match incoming.next() {
@@ -447,9 +395,7 @@ fn read(inner: &Inner, mut incoming: Incoming) {
 
 /// Ping the device every `HEARTBEAT_EVERY` from `pinged`, by the clock,
 /// till the cast is over; once it has said nothing for `SILENCE`, close
-/// the connection, which ends the cast as gone. In tests, which step the
-/// clock, in the reading thread's place.
-#[cfg(any(test, feature = "fake"))]
+/// the connection, which ends the cast as gone.
 fn keep_heartbeat(inner: &Inner, pinged: Instant) {
     let mut ping = pinged + HEARTBEAT_EVERY;
     loop {
@@ -476,8 +422,7 @@ pub struct Session {
     reader: Option<JoinHandle<()>>,
     /// What the device is known by.
     identity: Fingerprint,
-    /// The thread that keeps the heartbeat in tests.
-    #[cfg(any(test, feature = "fake"))]
+    /// The thread that keeps the heartbeat.
     heartbeat: Option<JoinHandle<()>>,
 }
 
@@ -492,8 +437,8 @@ impl Session {
 
     /// As `connect`, with the heartbeat, the silence after which the cast
     /// ends, and the launch's wait for the app read off `clock`: as a test
-    /// has it, stepping the clock. The heartbeat starts once this returns,
-    /// and waits on the clock till the cast is over. The connection, and
+    /// has it, stepping the clock. The heartbeat starts once connected, and
+    /// waits on the clock till the cast is over. The connection, and
     /// each request's wait for its answer, go by the system's time still:
     /// a write under way as a test stepped past how long it may wait would
     /// be taken for a device that takes nothing.
@@ -525,10 +470,8 @@ impl Session {
             ended: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             events,
-            #[cfg(any(test, feature = "fake"))]
             heard: Mutex::new(clock.now()),
             clock,
-            #[cfg(any(test, feature = "fake"))]
             over: Stop::default(),
         });
         inner.send(CONNECTION, PLATFORM, &json!({"type": "CONNECT"}))?;
@@ -536,35 +479,26 @@ impl Session {
         let reader = thread::Builder::new()
             .name("chromecast session".into())
             .spawn(move || read(&reading, incoming))?;
-        #[cfg_attr(
-            not(any(test, feature = "fake")),
-            expect(unused_mut, reason = "the reader keeps the heartbeat")
-        )]
         let mut session = Self {
             inner,
             reader: Some(reader),
             identity,
-            #[cfg(any(test, feature = "fake"))]
             heartbeat: None,
         };
-        session.launch()?;
-        #[cfg(any(test, feature = "fake"))]
         session.keep_heartbeat()?;
+        session.launch()?;
         Ok((session, receiver))
     }
 
     /// Keep the heartbeat on a thread of its own, from now, by the clock:
-    /// in tests, in the reader's place. It starts with the app up, which
-    /// the device has just said.
-    #[cfg(any(test, feature = "fake"))]
+    /// while the app starts too.
     fn keep_heartbeat(&mut self) -> Result<()> {
-        let launched = self.inner.clock.now();
-        self.inner.heard();
+        let connected = self.inner.clock.now();
         let beating = Arc::clone(&self.inner);
         self.heartbeat = Some(
             thread::Builder::new()
                 .name("chromecast heartbeat".into())
-                .spawn(move || keep_heartbeat(&beating, launched))?,
+                .spawn(move || keep_heartbeat(&beating, connected))?,
         );
         Ok(())
     }
@@ -804,7 +738,6 @@ impl Drop for Session {
             let _ = reader.join();
         }
         // The reader ends the heartbeat's thread as it ends.
-        #[cfg(any(test, feature = "fake"))]
         if let Some(heartbeat) = self.heartbeat.take() {
             let _ = heartbeat.join();
         }

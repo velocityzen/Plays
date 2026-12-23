@@ -2,24 +2,21 @@
 //! thread while others write. Devices sign their own certificates, so any
 //! is taken here, the handshake still checked against it, and handed on, to
 //! say which device it is (`identity`). A write the device takes nothing
-//! of for too long fails, which closes the connection: the system times
-//! it, or in tests a thread of the channel's, by the clock it's given.
+//! of for too long fails, which closes the connection: a thread of the
+//! channel's times it, by the clock it's given.
 
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
-#[cfg(any(test, feature = "fake"))]
 use std::thread;
 use std::time::Duration;
-#[cfg(any(test, feature = "fake"))]
 use std::time::Instant;
 
 use network::clock::Clock;
 use network::http::Deadline;
 use network::lock;
-#[cfg(any(test, feature = "fake"))]
 use network::sync::{Stop, Watched};
 use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -36,7 +33,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long the whole handshake may take, however the device sends it.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a write waits for the device to take it: one that takes
-/// nothing for that long is gone. In tests, by the clock.
+/// nothing for that long is gone.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn provider() -> Arc<CryptoProvider> {
@@ -163,27 +160,18 @@ fn sealed(tls: &mut Connection) -> io::Result<Vec<u8>> {
 /// not the TLS lock, so the reading half needn't wait on a device slow to
 /// take them.
 fn flush(tls: &Mutex<Connection>, writing: &Mutex<Writing>, mut tcp: &TcpStream) -> io::Result<()> {
-    let _writing = lock(writing);
+    let writing = lock(writing);
     let records = sealed(&mut lock(tls))?;
-    #[cfg(any(test, feature = "fake"))]
-    let _watched = _writing.begin();
+    let _watched = writing.begin();
     tcp.write_all(&records)
 }
 
 /// What a write holds while records are sealed and sent, which keeps them
-/// in order: nothing more, as the system times the writes.
-#[cfg(not(any(test, feature = "fake")))]
-type Writing = ();
-
-/// What a write holds while records are sealed and sent, which keeps them
-/// in order: in tests, the watch that times the writes.
-#[cfg(any(test, feature = "fake"))]
+/// in order: the watch that times the writes.
 type Writing = Arc<Watch>;
 
 /// The writes to a device, which a thread of the channel's watches, and
-/// the clock they're timed by: in tests, which step the clock, in the
-/// system's place.
-#[cfg(any(test, feature = "fake"))]
+/// the clock they're timed by.
 struct Watch {
     writes: Watched<Writes>,
     clock: Clock,
@@ -191,7 +179,6 @@ struct Watch {
 
 /// The write under way, if one is, and whether the connection is closed,
 /// which ends the watch.
-#[cfg(any(test, feature = "fake"))]
 #[derive(Default)]
 struct Writes {
     under_way: Option<Under>,
@@ -199,7 +186,6 @@ struct Writes {
 }
 
 /// A write under way: since when, by the clock, and word once it's done.
-#[cfg(any(test, feature = "fake"))]
 #[derive(Clone)]
 struct Under {
     since: Instant,
@@ -207,13 +193,11 @@ struct Under {
 }
 
 /// A write being watched, till it's dropped.
-#[cfg(any(test, feature = "fake"))]
 struct Watching<'a> {
     watch: &'a Watch,
     done: Arc<Stop>,
 }
 
-#[cfg(any(test, feature = "fake"))]
 impl Watch {
     /// Writes on `tcp` wait as long as a thread of the channel's lets
     /// them, which shuts it once one has waited `WRITE_TIMEOUT` by
@@ -281,7 +265,6 @@ impl Watch {
     }
 }
 
-#[cfg(any(test, feature = "fake"))]
 impl Drop for Watching<'_> {
     /// The write is done: no longer under way, and the watch told so.
     fn drop(&mut self) {
@@ -291,28 +274,13 @@ impl Drop for Watching<'_> {
     }
 }
 
-/// Writes on `tcp` wait `WRITE_TIMEOUT` at most for the device to take
-/// them, as the system times them.
-#[cfg(not(any(test, feature = "fake")))]
-fn time_writes(tcp: &TcpStream, _clock: &Clock) -> io::Result<Writing> {
-    tcp.set_write_timeout(Some(WRITE_TIMEOUT))
-}
-
-/// Writes on `tcp` are timed by a thread of the channel's, by `clock`.
-#[cfg(any(test, feature = "fake"))]
-fn time_writes(tcp: &TcpStream, clock: &Clock) -> io::Result<Writing> {
-    Watch::start(tcp, clock)
-}
-
 /// The writing half.
 pub(crate) struct Channel {
     tls: Arc<Mutex<Connection>>,
     /// Held while records are sealed and sent, which keeps them in order.
     writing: Arc<Mutex<Writing>>,
     tcp: TcpStream,
-    /// The watch on the writes, in tests, told once nothing more is
-    /// written.
-    #[cfg(any(test, feature = "fake"))]
+    /// The watch on the writes, told once nothing more is written.
     watch: Arc<Watch>,
     /// Sends held once sealed, as a device taking nothing holds them, while
     /// a test says.
@@ -341,7 +309,7 @@ pub(crate) struct Incoming {
 impl Channel {
     /// Connect at the first of `addresses` that takes it, how long that
     /// takes read off `clock`: the system's, or as a test has it, one it
-    /// steps, which times the writes after too. The certificate the device
+    /// steps. It times the writes after too. The certificate the device
     /// showed comes back with the connection.
     pub fn connect_timed_by(
         addresses: &[SocketAddr],
@@ -363,8 +331,8 @@ impl Channel {
     }
 
     /// Shake hands on `tcp` as `tls` is to, client or server, within
-    /// `HANDSHAKE_TIMEOUT` all told, read off `clock`, which in tests times
-    /// the writes after it too.
+    /// `HANDSHAKE_TIMEOUT` all told, read off `clock`, which times the
+    /// writes after it too.
     pub fn start(
         tcp: TcpStream,
         mut tls: Connection,
@@ -386,11 +354,10 @@ impl Channel {
         };
         // Reads wait as long as it takes.
         tcp.set_read_timeout(None)?;
-        let writing = Arc::new(Mutex::new(time_writes(&tcp, clock)?));
+        let writing = Arc::new(Mutex::new(Watch::start(&tcp, clock)?));
         let tls = Arc::new(Mutex::new(tls));
         let channel = Self {
             tls: Arc::clone(&tls),
-            #[cfg(any(test, feature = "fake"))]
             watch: Arc::clone(&lock(&writing)),
             writing: Arc::clone(&writing),
             tcp: tcp.try_clone()?,
@@ -417,18 +384,16 @@ impl Channel {
     pub(crate) fn send_frame(&self, frame: &[u8]) -> io::Result<()> {
         // Taken first, so the message is sealed and sent in its place, and
         // what's sent is said to have gone or not.
-        let _writing = lock(&self.writing);
+        let writing = lock(&self.writing);
         let records = {
             let mut tls = lock(&self.tls);
             tls.writer().write_all(frame)?;
             sealed(&mut tls)?
         };
-        #[cfg(any(test, feature = "fake"))]
-        let watched = _writing.begin();
+        let watched = writing.begin();
         #[cfg(test)]
         self.wait_while_held();
         let flushed = (&self.tcp).write_all(&records);
-        #[cfg(any(test, feature = "fake"))]
         drop(watched);
         if flushed.is_err() {
             let _ = self.tcp.shutdown(Shutdown::Both);
@@ -448,12 +413,10 @@ impl Channel {
         lock(&self.tls).send_close_notify();
         let _ = flush(&self.tls, &self.writing, &self.tcp);
         let _ = self.tcp.shutdown(Shutdown::Both);
-        #[cfg(any(test, feature = "fake"))]
         self.watch.close();
     }
 }
 
-#[cfg(any(test, feature = "fake"))]
 impl Drop for Channel {
     /// Nothing more is written, so the watch is over.
     fn drop(&mut self) {
@@ -462,14 +425,6 @@ impl Drop for Channel {
 }
 
 impl Incoming {
-    /// How long a read waits before `next` gives up with `WouldBlock` or
-    /// `TimedOut`; it can be called again after. In tests, a thread of the
-    /// session's keeps the heartbeat, and reads wait as long as it takes.
-    #[cfg(not(any(test, feature = "fake")))]
-    pub fn set_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        self.tcp.set_read_timeout(timeout)
-    }
-
     /// The next message, waited for as long as it takes, or `None` once
     /// the other side has closed.
     pub fn next(&mut self) -> io::Result<Option<CastMessage>> {

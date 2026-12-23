@@ -89,6 +89,18 @@ impl Clock {
             thread::sleep(left);
         }
     }
+
+    /// Wake the threads waiting on it to look again at what else they wait
+    /// for: whether they were told to stop, or a message came. The
+    /// system's has nothing to wake, as a `Stop` and a channel wake those
+    /// waiting on them.
+    #[inline]
+    pub fn wake(&self) {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(stepped) = &self.stepped {
+            stepped.lock().woken += 1;
+        }
+    }
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -112,16 +124,6 @@ impl Clock {
     pub fn step(&self, by: Duration) {
         if let Some(stepped) = &self.stepped {
             stepped.lock().at += by;
-        }
-    }
-
-    /// Wake the threads waiting on it to look again at what else they wait
-    /// for: whether they were told to stop, or a message came. The
-    /// system's has nothing to wake, as a `Stop` and a channel wake those
-    /// waiting on them.
-    pub fn wake(&self) {
-        if let Some(stepped) = &self.stepped {
-            stepped.lock().woken += 1;
         }
     }
 
