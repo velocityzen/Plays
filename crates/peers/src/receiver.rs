@@ -4,13 +4,16 @@
 //! shows, and the sender tries it once. A sender paired verifies, says who
 //! it is, and then what it asks goes to the app, which answers each
 //! (`Asked`); the app tells it what happens as it plays (`Tells`). Each is
-//! written as the app gives it, so the sender hears them in that order.
+//! put in a line to be written on a thread of its own, so the sender hears
+//! them in that order, and the app never waits for one that doesn't read:
+//! with `OUTBOX` lines waiting, its connection ends.
 
 use std::collections::HashMap;
 use std::fmt;
+use std::io::{self, Write as _};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -19,7 +22,7 @@ use network::clock::Clock;
 use network::events::{Events, Receiver as Heard};
 use network::http::Deadline;
 use network::{Accepted, lock};
-use pairing::channel::Sealed;
+use pairing::channel::{Keys, Sealed};
 use pairing::tlv8::{Tag, Tlv};
 use pairing::{Accessory, Controller, Identity, Outcome, Verifying};
 use serde::Deserialize;
@@ -28,7 +31,7 @@ use serde_json::Value;
 use crate::browser::{disown, own};
 use crate::error::{Error, Result};
 use crate::message::{Command, Event, MOST_NAME, Opening, Said, Status, shown};
-use crate::wire::{self, Kind, Lines, read_frame, write_frame, write_line};
+use crate::wire::{self, Kind, Lines, line, read_frame, write_frame};
 
 /// The most connections at once, and the most from one address, so that one
 /// device doesn't take them all: more are let go of as they come.
@@ -44,6 +47,8 @@ const TYPING: Duration = Duration::from_secs(300);
 const IDLE: Duration = Duration::from_secs(300);
 /// How long the other side has to take what's written.
 const WRITE: Duration = Duration::from_secs(5);
+/// How many lines may wait to be written before the connection ends.
+const OUTBOX: usize = 64;
 /// How long the app has to answer a request.
 const ANSWER: Duration = Duration::from_secs(10);
 
@@ -124,14 +129,86 @@ impl fmt::Debug for Connection {
     }
 }
 
-type Writer = Arc<Mutex<Sealed<TcpStream>>>;
+/// What's said to a sender, written on a thread of its own in the order
+/// it's said.
+#[derive(Clone)]
+struct Writer {
+    lines: SyncSender<Line>,
+    stream: Arc<TcpStream>,
+}
+
+/// What the thread that writes does next.
+enum Line {
+    Write(Vec<u8>),
+    /// End the connection, as the last was written.
+    End,
+}
+
+impl Writer {
+    /// Write to `stream`, sealed with `keys`, till told to end, or till it
+    /// can't.
+    fn start(stream: &TcpStream, keys: Keys) -> io::Result<(Self, JoinHandle<()>)> {
+        let mut sealed = Sealed::new(stream.try_clone()?, keys);
+        let (lines, waiting) = mpsc::sync_channel(OUTBOX);
+        let writing = thread::Builder::new()
+            .name("plays receiver writer".into())
+            .spawn(move || {
+                while let Ok(Line::Write(line)) = waiting.recv() {
+                    if let Err(err) = sealed.write_all(&line) {
+                        log::info!("a sender can't be told more: {err}");
+                        break;
+                    }
+                }
+                let _ = sealed.get_ref().shutdown(Shutdown::Both);
+            })?;
+        let stream = Arc::new(stream.try_clone()?);
+        Ok((Self { lines, stream }, writing))
+    }
+
+    /// Have `said` written, without waiting: whether it's to be. With no
+    /// room for it, the connection ends.
+    fn say(&self, said: &Said) -> bool {
+        match line(said) {
+            Ok(line) => self.put(Line::Write(line)),
+            Err(err) => {
+                log::warn!("can't tell a sender {said:?}: {err}");
+                false
+            }
+        }
+    }
+
+    /// End the connection once what was said is written; without waiting.
+    fn end(&self) {
+        self.put(Line::End);
+    }
+
+    fn put(&self, line: Line) -> bool {
+        match self.lines.try_send(line) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_)) => {
+                log::warn!("a sender doesn't read what it's told: letting go of it");
+                let _ = self.stream.shutdown(Shutdown::Both);
+                false
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        }
+    }
+
+    /// As `say`, waiting for room: on the connection's own thread, which
+    /// reads no more till then.
+    fn say_in_turn(&self, said: &Said) -> Result<()> {
+        let line = Line::Write(line(said)?);
+        self.lines.send(line).map_err(|_| Error::Ended)
+    }
+}
 
 /// Tells a sender what happens.
 #[derive(Clone)]
 pub struct Tells(Writer);
 
 impl Tells {
-    /// Tell it `event`: whether it was told. `Event::Gone` isn't: it's
+    /// Tell it `event`, without waiting: whether it's told, as far as is
+    /// known here. `Event::Gone` isn't: it's
     /// what the sender makes of the connection ending. Nor is
     /// `Event::Forgotten`, which forgetting it tells (`Receiver::forget`).
     pub fn tell(&self, event: &Event) -> bool {
@@ -142,13 +219,13 @@ impl Tells {
             Event::Failed(why) => Said::Failed { why: why.clone() },
             Event::Gone | Event::Forgotten => return false,
         };
-        write_line(&mut *lock(&self.0), &said).is_ok()
+        self.0.say(&said)
     }
 }
 
 /// A request for the app to answer, in time: one it lets go of is
-/// refused. The answer is written to the sender as it's given, so what the
-/// app tells after it (`Tells`) comes after it.
+/// refused. The app doesn't wait for the answer to be written, and what it
+/// tells after it (`Tells`) comes after it.
 pub struct Asked {
     /// Checked (`Command::checked`).
     pub command: Command,
@@ -201,22 +278,21 @@ struct Answer {
     re: u64,
     writer: Writer,
     /// Whether it was answered: by the app, or as refused, as the app didn't
-    /// answer in time. Held while the answer is written, so it's written
-    /// once.
+    /// answer in time.
     answered: Arc<Mutex<bool>>,
-    /// Tells the connection it was answered, and whether that was written.
+    /// Tells the connection it was answered, and whether that's written.
     written: mpsc::Sender<bool>,
 }
 
 impl Answer {
-    /// Write `said` to the sender, where it wasn't answered.
+    /// Have `said` written to the sender, where it wasn't answered.
     fn give(self, said: &Said) {
         let mut answered = lock(&self.answered);
         if *answered {
             return;
         }
         *answered = true;
-        let written = write_line(&mut *lock(&self.writer), said).is_ok();
+        let written = self.writer.say(said);
         drop(answered);
         let _ = self.written.send(written);
     }
@@ -672,8 +748,8 @@ impl Shared {
         for live in lock(&self.connections).values() {
             if let Some((_, writer)) = live.sender.as_ref().filter(|(sender, _)| sender == id) {
                 // Gone already, it hears nothing.
-                let _ = write_line(&mut *lock(writer), &Said::Forgot);
-                let _ = live.stream.shutdown(Shutdown::Both);
+                writer.say(&Said::Forgot);
+                writer.end();
             }
         }
         forgot
@@ -707,8 +783,24 @@ fn sealed(
     let keys = wire::keys(secret).swapped();
     stream.set_read_timeout(Some(IDLE))?;
     stream.set_write_timeout(Some(WRITE))?;
-    let mut lines = Lines::new(Sealed::new(stream.try_clone()?, keys));
-    let writer: Writer = Arc::new(Mutex::new(Sealed::new(stream.try_clone()?, keys)));
+    let lines = Lines::new(Sealed::new(stream.try_clone()?, keys));
+    let (writer, writing) = Writer::start(stream, keys)?;
+    let ended = hear(shared, lines, number, &writer, sender);
+    // What was said last is written before the connection is closed.
+    let _ = writer.lines.send(Line::End);
+    let _ = writing.join();
+    ended
+}
+
+/// What a verified `sender` asks over `lines`, as `sealed` says, answered
+/// with `writer`.
+fn hear(
+    shared: &Shared,
+    mut lines: Lines<Sealed<TcpStream>>,
+    number: u64,
+    writer: &Writer,
+    sender: String,
+) -> Result<()> {
     let Some(line) = lines.next()? else {
         return Ok(());
     };
@@ -723,34 +815,33 @@ fn sealed(
             if shared.forget(&sender) {
                 shared.incoming.send(Incoming::Forgot { sender });
             }
-            write_line(&mut *lock(&writer), &Said::Done { re: id })?;
-            return Ok(());
+            return writer.say_in_turn(&Said::Done { re: id });
         }
     };
     // Forgotten as it verified, it's let go of here.
     if let Some(live) = lock(&shared.connections).get_mut(&number) {
-        live.sender = Some((sender.clone(), Arc::clone(&writer)));
+        live.sender = Some((sender.clone(), writer.clone()));
     }
     if !shared.knows(&sender) {
         return Ok(());
     }
-    write_line(&mut *lock(&writer), &Said::Done { re: id })?;
+    writer.say_in_turn(&Said::Done { re: id })?;
     let (asks, commands) = network::events::events();
     shared.incoming.send(Incoming::Connected(Connection {
         sender,
         name: shown(&name, MOST_NAME),
         version: shown(&version, MOST_NAME),
         commands,
-        tells: Tells(Arc::clone(&writer)),
+        tells: Tells(writer.clone()),
     }));
     while let Some(line) = lines.next()? {
         let (id, command) = request::<Command>(&line)?;
         let stop = matches!(command, Ok(Command::Stop));
         match command.and_then(Command::checked) {
-            Err(why) => write_line(&mut *lock(&writer), &Said::Refused { re: id, why })?,
+            Err(why) => writer.say_in_turn(&Said::Refused { re: id, why })?,
             Ok(command) => {
                 let limit = *lock(&shared.answer_within);
-                answer(&asks, command, id, &writer, limit)?;
+                answer(&asks, command, id, writer, limit)?;
             }
         }
         if stop {
@@ -791,7 +882,7 @@ fn answer(
         command,
         answer: Answer {
             re: id,
-            writer: Arc::clone(writer),
+            writer: writer.clone(),
             answered: Arc::clone(&answered),
             written,
         },
@@ -814,8 +905,7 @@ fn answer(
         re: id,
         why: why.into(),
     };
-    write_line(&mut *lock(writer), &said)?;
-    Ok(())
+    writer.say_in_turn(&said)
 }
 
 /// Whether an answer was `written`, as an error where it wasn't: the

@@ -139,9 +139,14 @@ impl<R: Read> Lines<R> {
 
 /// Write `value` as a line of JSON.
 pub(crate) fn write_line(writer: &mut impl Write, value: &impl Serialize) -> io::Result<()> {
+    writer.write_all(&line(value)?)
+}
+
+/// `value` as a line of JSON.
+pub(crate) fn line(value: &impl Serialize) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
-    writer.write_all(&line)
+    Ok(line)
 }
 
 #[cfg(test)]

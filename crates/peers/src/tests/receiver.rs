@@ -249,6 +249,37 @@ fn what_the_app_tells_after_it_answers_comes_after_the_answer() {
     }
 }
 
+/// Told more than it reads, a sender is let go of: the app doesn't wait for
+/// it, as `OUTBOX` lines are taken however large, and then no more. What it
+/// asked before has ended.
+#[test]
+fn a_sender_that_doesnt_read_is_let_go_of_and_not_waited_for() {
+    let (receiver, address, heard) = receiving();
+    let paired = paired_at(address, &heard);
+    let mut raw = Raw::connect(address, &paired);
+    raw.hello();
+    let mut connection = loop {
+        if let Incoming::Connected(connection) = heard.recv().unwrap() {
+            break connection;
+        }
+    };
+    // More than the system holds for it by itself.
+    let long = Event::Failed("long ".repeat(200_000));
+    let told = (0..OUTBOX * 100).take_while(|_| connection.tells.tell(&long));
+    let told = told.count();
+    assert!((OUTBOX..OUTBOX * 100).contains(&told), "{told}");
+    assert!(events::wait(&mut connection.commands).is_none(), "ended");
+    assert!(!connection.tells.tell(&Event::Ended));
+
+    // Another connects as before.
+    let (sender, _heard) = {
+        app(heard, |asked, _| asked.done());
+        Sender::connect(&[address], &paired, "Den", "1").unwrap()
+    };
+    sender.play().unwrap();
+    drop(receiver);
+}
+
 /// An answer the app gives once its time ran out, and the request was
 /// refused, isn't written: the sender hears one answer to each request.
 #[test]
