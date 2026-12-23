@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::files;
 use crate::settings::Settings;
 
 /// What a copy is called unless it is named otherwise.
@@ -67,7 +68,7 @@ pub fn export_folder() -> PathBuf {
 
 /// Write `json`, the settings, as a copy at `path`.
 pub fn write_copy(path: &Path, json: &str) -> io::Result<()> {
-    fs::write(path, json)
+    files::write_theirs(path, json.as_bytes())
 }
 
 /// The settings in the copy at `path`.

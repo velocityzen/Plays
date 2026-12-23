@@ -222,6 +222,10 @@ fn saves_its_playlist_to_be_read_back_and_says_why_not(cx: &mut TestAppContext) 
     let folder = test_folder("playlist-saved");
     fs::create_dir_all(&folder).unwrap();
     let saved = folder.join("both.m3u8");
+    // The one there is replaced, not written over: a hard link keeps it.
+    let before = folder.join("before.m3u8");
+    fs::write(&saved, "clip.mp4\n").unwrap();
+    fs::hard_link(&saved, &before).unwrap();
     block.update(&mut cx, |block, cx| {
         block.save_playlist(saved.clone(), cx).detach()
     });
@@ -231,6 +235,7 @@ fn saves_its_playlist_to_be_read_back_and_says_why_not(cx: &mut TestAppContext) 
         Source::File(fixture("tone.m4a")),
     ];
     assert_eq!(playlist_file::read(&saved).unwrap(), both);
+    assert_eq!(fs::read_to_string(&before).unwrap(), "clip.mp4\n");
     assert_eq!(
         fs::read_to_string(&saved).unwrap(),
         playlist_file::written(&both, &folder),

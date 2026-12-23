@@ -68,10 +68,13 @@ fn write_by_way_of(path: &Path, beside: &Path, contents: &[u8]) -> io::Result<()
     // Only one left by a crash of a process that had this one's number;
     // it keeps the permissions it was made with.
     let _ = fs::remove_file(beside);
-    let written = create(beside).and_then(|mut file| {
-        file.write_all(contents)?;
-        file.sync_all()
-    });
+    replace(path, beside, create(beside)?, contents)
+}
+
+/// Write `contents` to `file`, which is at `beside`, then have it take the
+/// name `path`; it's removed where that fails, what was at `path` as it was.
+fn replace(path: &Path, beside: &Path, mut file: File, contents: &[u8]) -> io::Result<()> {
+    let written = file.write_all(contents).and_then(|()| file.sync_all());
     if let Err(err) = written.and_then(|()| fs::rename(beside, path)) {
         let _ = fs::remove_file(beside);
         return Err(err);
@@ -81,6 +84,37 @@ fn write_by_way_of(path: &Path, beside: &Path, contents: &[u8]) -> io::Result<()
         let _ = File::open(folder).and_then(|folder| folder.sync_all());
     }
     Ok(())
+}
+
+/// Write `contents` to `path`, where the user wants a file of theirs, its
+/// folder there already. As `write_whole`, one written halfway leaves the
+/// file that was there as it was, and a link stays one; but the file keeps
+/// the permissions it had, or has those of any new file.
+pub fn write_theirs(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let path = through_link(path);
+    match fs::symlink_metadata(&path) {
+        // One that can't be written isn't to be replaced either.
+        Ok(there) if there.is_file() => drop(File::options().write(true).open(&path)?),
+        // A link to nothing yet, or a pipe.
+        Ok(_) => return fs::write(&path, contents),
+        Err(_) => {}
+    }
+    let beside = beside(&path);
+    let file = match File::create_new(&beside) {
+        Ok(file) => file,
+        // The system lets the app write a file picked in a dialog, but not
+        // always others in its folder.
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            return fs::write(&path, contents);
+        }
+        Err(err) => return Err(err),
+    };
+    if let Ok(there) = fs::metadata(&path)
+        && let Err(err) = file.set_permissions(there.permissions())
+    {
+        log::debug!("{}: can't keep its permissions: {err}", path.display());
+    }
+    replace(&path, &beside, file, contents)
 }
 
 /// The folder `path` is in, if it names one.

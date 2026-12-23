@@ -11,6 +11,7 @@ use gpui::{AppContext as _, Context, PathPromptOptions, Task};
 
 use super::Block;
 use crate::block::playlist::{Place, Playlist};
+use crate::files;
 use crate::player_window::expanded;
 use crate::recents;
 use media::{Source, playlist_file};
@@ -203,7 +204,8 @@ impl Block {
         let saved = cx.background_spawn(async move {
             let folder = saving.parent().unwrap_or(Path::new("/"));
             let text = playlist_file::written(&sources, folder);
-            std::fs::write(&saving, text).with_context(|| format!("{}", saving.display()))
+            files::write_theirs(&saving, text.as_bytes())
+                .with_context(|| format!("{}", saving.display()))
         });
         cx.spawn(async move |this, cx| {
             let saved = saved.await;

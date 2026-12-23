@@ -339,6 +339,97 @@ fn what_cant_be_read_is_moved_aside_for_what_is_saved_in_its_place() {
     assert_eq!(read_or_set_aside(&path).as_deref(), Some(&b"{}"[..]));
 }
 
+/// A file of the user's is replaced whole, by one with its permissions, and
+/// a link to it stays a link. One new is as any new file is.
+#[cfg(unix)]
+#[test]
+fn a_users_file_is_replaced_and_keeps_its_permissions() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+
+    let folder = test_folder("theirs");
+    fs::create_dir_all(&folder).unwrap();
+    let (path, link) = (folder.join("films.m3u8"), folder.join("link.m3u8"));
+    let any = folder.join("any");
+    fs::write(&any, b"").unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    write_theirs(&path, b"one").unwrap();
+    assert_eq!(
+        (fs::read(&path).unwrap(), mode(&path)),
+        (b"one".to_vec(), mode(&any))
+    );
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    symlink("films.m3u8", &link).unwrap();
+    let before = fs::metadata(&path).unwrap().ino();
+    write_theirs(&link, b"two").unwrap();
+    assert_eq!(
+        (fs::read(&path).unwrap(), mode(&path)),
+        (b"two".to_vec(), 0o640)
+    );
+    assert_ne!(fs::metadata(&path).unwrap().ino(), before, "another file");
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+
+    // A link to a file not there yet makes that.
+    fs::remove_file(&path).unwrap();
+    write_theirs(&link, b"three").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"three");
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(
+        fs::read_dir(&folder).unwrap().count(),
+        3,
+        "nothing left beside"
+    );
+}
+
+/// As with a full disk: here the file written is open only to be read.
+#[test]
+fn a_users_file_that_cant_be_written_whole_is_as_it_was() {
+    let folder = test_folder("theirs-failing");
+    fs::create_dir_all(&folder).unwrap();
+    let (path, beside) = (folder.join("films.m3u8"), folder.join("beside"));
+    fs::write(&path, b"one").unwrap();
+    fs::write(&beside, b"").unwrap();
+    let file = File::open(&beside).unwrap();
+    assert!(replace(&path, &beside, file, b"two").is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"one");
+    assert!(!beside.exists());
+
+    let nowhere = folder.join("gone").join("films.m3u8");
+    assert_eq!(
+        write_theirs(&nowhere, b"two").unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+}
+
+/// A file its user made read-only isn't replaced; one in a folder they can't
+/// write in is written as it is.
+#[cfg(unix)]
+#[test]
+fn a_users_file_is_written_only_where_they_may() {
+    use std::os::unix::fs::PermissionsExt;
+    if !permissions_hold_here() {
+        return;
+    }
+    let folder = test_folder("theirs-permissions");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("films.m3u8");
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    fs::write(&path, b"one").unwrap();
+    set(&path, 0o444).unwrap();
+    assert_eq!(
+        write_theirs(&path, b"two").unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"one");
+
+    set(&path, 0o644).unwrap();
+    set(&folder, 0o555).unwrap();
+    let written = write_theirs(&path, b"two");
+    set(&folder, 0o755).unwrap();
+    written.unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"two");
+}
+
 /// Whole as JSON, or not all there, not JSON, or of something else.
 #[test]
 fn a_damaged_json_file_is_nothing_and_kept_aside() {
