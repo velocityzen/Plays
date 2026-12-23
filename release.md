@@ -77,6 +77,7 @@
 - If Plays cannot read which developer signed it, it installs no update (macOS)
 - A cast no longer leaves out a subtitle whose end comes before its start
 - Subtitles that another Plays casts here are kept in a folder that only you can open, also on Linux
+- If another Plays forgets this one while you cast to it, the block says so, and no longer that the device is gone
 - Until an AirPlay speaker plays, Plays opens no port for its buttons. From then on, no device can hold that port with many or slow connections
 
 ## Changes to know about

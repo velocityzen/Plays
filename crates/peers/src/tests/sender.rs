@@ -126,6 +126,80 @@ fn a_receiver_that_goes_ends_what_waits_for_it() {
     assert!(matches!(sender.status(), Err(Error::Ended)));
 }
 
+/// A session past its hello, nothing of it read yet, with what's to read
+/// it and what it tells; and where the receiver writes.
+fn unread() -> (
+    Sender,
+    Sealed<TcpStream>,
+    Receiver<Event>,
+    Sealed<TcpStream>,
+) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (theirs, _) = listener.accept().unwrap();
+    let keys = wire::keys(&[6; 32]);
+    let reading = Sealed::new(stream.try_clone().unwrap(), keys);
+    let (events, heard) = events::events();
+    let inner = Inner {
+        writer: Mutex::new(Sealed::new(stream.try_clone().unwrap(), keys)),
+        stream,
+        next: AtomicU64::new(1),
+        waiting: Mutex::default(),
+        events,
+        ended: AtomicBool::new(false),
+        stopping: AtomicBool::new(false),
+    };
+    let sender = Sender {
+        inner: Arc::new(inner),
+        reader: None,
+    };
+    (sender, reading, heard, Sealed::new(theirs, keys.swapped()))
+}
+
+/// How it ended is told before what waits for an answer hears that it did:
+/// asked why then, it's there.
+#[test]
+fn how_it_ended_is_told_before_that_it_did() {
+    let (sender, reading, mut heard, mut theirs) = unread();
+    write_line(&mut theirs, &Said::Forgot).unwrap();
+    let inner = &sender.inner;
+    let (answer, answered) = mpsc::channel();
+    // Held, nothing that waits is let go of.
+    let mut waiting = lock(&inner.waiting);
+    waiting.insert(1, answer);
+    thread::scope(|scope| {
+        scope.spawn(|| read(inner, reading));
+        while !inner.ended.load(Ordering::Acquire) {
+            thread::yield_now();
+        }
+        let told = heard.try_recv().ok();
+        drop(waiting);
+        assert_eq!(told, Some(Event::Forgotten));
+    });
+    assert!(answered.recv().is_err(), "let go of");
+}
+
+/// Asked something as the receiver closed the connection, with what it said
+/// last yet to be read: that's how it ended, not that it can't be written
+/// to.
+#[test]
+fn what_cant_be_asked_any_more_waits_for_how_it_ended() {
+    let (sender, reading, mut heard, mut theirs) = unread();
+    write_line(&mut theirs, &Said::Forgot).unwrap();
+    // As once the receiver closed it.
+    sender.inner.stream.shutdown(Shutdown::Write).unwrap();
+    let (status, told) = thread::scope(|scope| {
+        let asking = scope.spawn(|| (sender.status(), heard.try_recv().ok()));
+        while lock(&sender.inner.waiting).is_empty() && !asking.is_finished() {
+            thread::yield_now();
+        }
+        read(&sender.inner, reading);
+        asking.join().unwrap()
+    });
+    assert!(matches!(status, Err(Error::Ended)), "{status:?}");
+    assert_eq!(told, Some(Event::Forgotten));
+}
+
 #[test]
 fn a_receiver_that_isnt_the_one_paired_with_is_refused() {
     let receiver = speaking(Vec::new());

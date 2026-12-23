@@ -194,9 +194,15 @@ impl ReceivedCast {
                 None => Err(NOTHING.into()),
             },
         };
+        let loads = matches!(asked.command, Command::Load(_));
         match answer {
             Ok(()) => asked.done(),
             Err(why) => asked.refuse(why),
+        }
+        // What's loaded may have failed by now: told once that's answered,
+        // as the sender hears no more after it.
+        if loads {
+            self.block_changed(cx);
         }
     }
 
@@ -344,7 +350,8 @@ impl ReceivedCast {
         self.watch(block, source, waiting, cx);
     }
 
-    /// Follow `block`, playing what was loaded.
+    /// Follow `block`, playing what was loaded. What it does by now is
+    /// yet to be seen (`block_changed`).
     fn watch(
         &mut self,
         block: Entity<Block>,
@@ -372,7 +379,6 @@ impl ReceivedCast {
             told_ended: false,
             _watching: watching,
         });
-        self.block_changed(cx);
     }
 
     fn block(&self) -> Option<Entity<Block>> {

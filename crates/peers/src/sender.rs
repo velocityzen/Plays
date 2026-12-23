@@ -5,6 +5,7 @@
 //! receiver says, and tells what happens over a channel.
 
 use std::collections::HashMap;
+use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -254,7 +255,8 @@ impl Sender {
         self.ask(command).map(drop)
     }
 
-    /// Send `command`, and wait for its answer.
+    /// Send `command`, and wait for its answer. Where that won't come, as
+    /// the cast is over, how it ended was told by now.
     fn ask(&self, command: impl Serialize) -> Result<Said> {
         let inner = &self.inner;
         let id = inner.next.fetch_add(1, Ordering::Relaxed);
@@ -266,6 +268,11 @@ impl Sender {
             return Err(Error::Ended);
         }
         let sent = write_line(&mut *lock(&inner.writer), &Request { id, command });
+        let sent = match sent {
+            // Closed there: how it ended is among what's yet to be read.
+            Err(err) if is_closed(&err) => Ok(()),
+            sent => sent,
+        };
         let said = sent.map(|()| answered.recv_timeout(ANSWER));
         lock(&inner.waiting).remove(&id);
         match said? {
@@ -340,13 +347,25 @@ fn read(inner: &Inner, reading: Sealed<TcpStream>) {
             Said::Done { .. } | Said::Status { .. } | Said::Refused { .. } => {}
         }
     };
-    inner.ended.store(true, Ordering::Release);
-    // Those waiting hear it's over.
-    lock(&inner.waiting).clear();
+    // How it ended before that it did, which those waiting hear then.
     if !inner.stopping.load(Ordering::Relaxed) {
         inner.events.last(over);
     }
+    inner.ended.store(true, Ordering::Release);
+    lock(&inner.waiting).clear();
     let _ = inner.stream.shutdown(Shutdown::Both);
+}
+
+/// Whether writing failed with `err` as the other side closed the
+/// connection.
+fn is_closed(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::BrokenPipe
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::NotConnected
+    )
 }
 
 /// What a line from a receiver says: `None` for what a newer one says
