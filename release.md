@@ -71,6 +71,7 @@
 - A short HLS playlist can no longer fill the memory through its variables or a long key
 - An HLS playlist or its server can no longer end Plays with a segment said to be of a huge size
 - An HLS stream whose segment is a whole film no longer puts all of the film in memory
+- If Plays cannot read which developer signed it, it installs no update (macOS)
 - Subtitles that another Plays casts here are kept in a folder that only you can open, also on Linux
 - Until an AirPlay speaker plays, Plays opens no port for its buttons. From then on, no device can hold that port with many or slow connections
 

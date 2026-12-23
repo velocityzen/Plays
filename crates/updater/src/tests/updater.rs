@@ -475,7 +475,7 @@ const INFO: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// and an update signed for it, staged beside it: its executable this
 /// system's `true`.
 #[cfg(target_os = "macos")]
-fn signed_staged(scratch: &Scratch) -> Staged {
+pub(crate) fn signed_staged(scratch: &Scratch) -> Staged {
     let install = Install::at(scratch.join("Applications/Plays.app"));
     fs::create_dir_all(install.path().join("Contents/MacOS")).unwrap();
     fs::write(install.path().join("Contents/MacOS/plays"), "0.1.0").unwrap();

@@ -60,8 +60,9 @@ updater verify feed.jsonl --key ~/plays-release-keys/updates.pub
   Linux, and `plays.exe` on Windows.
 - On macOS, Plays takes only an update that passes
   `codesign --verify --strict --deep`. If the running app has a team, the
-  update must also have a signature from that team. Sign, notarize and
-  staple the app before you pack it.
+  update must also have a signature from that team. If Plays cannot read
+  who signed one of them, it does not install the update. Sign, notarize
+  and staple the app before you pack it.
 - Platforms have the form `OS-ARCH`: `macos-aarch64`, `macos-x86_64`,
   `linux-x86_64`, `linux-aarch64`, `windows-x86_64`. Give one `--update`
   for each platform. Give one `--delta` for each platform and earlier
