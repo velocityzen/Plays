@@ -5,14 +5,13 @@
 use std::ffi::CStr;
 use std::path::PathBuf;
 
+use decoders::subtitles::demuxed_of;
 use ffmpeg::format::stream::{Disposition, Stream};
 use ffmpeg::media;
 use ffmpeg_next as ffmpeg;
 
 use ffmpeg_safe::DolbyVision;
 use subtitles::captions::Kind;
-
-use super::subtitles::demuxed_of;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackKind {

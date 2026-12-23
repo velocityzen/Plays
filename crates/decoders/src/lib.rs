@@ -19,6 +19,7 @@
 //! - the keyframes a decoder kept past a flush goes on from (`keyframe`)
 //! - HEVC of more than one layer kept to its base layer, which the GPU
 //!   decodes alone (`base_layer`)
+//! - a subtitle track's packets read into texts (`subtitles`)
 //!
 //! On macOS, frames can stay on the GPU and be drawn from there. Elsewhere,
 //! and wherever that isn't possible, they are copied back to memory.
@@ -61,6 +62,7 @@ pub mod keyframe;
 mod open;
 pub mod pool;
 mod prores;
+pub mod subtitles;
 
 pub use decoder::{Decoder, ERROR_LIMIT, Setup, Threads};
 pub use error::{Error, Result};

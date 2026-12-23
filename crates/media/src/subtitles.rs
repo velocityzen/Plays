@@ -1,51 +1,24 @@
 //! Subtitles: text and bitmap subtitle streams decoded by FFmpeg into the
 //! cues of the `subtitles` crate, which the block draws over the video.
 //!
-//! FFmpeg turns every text format (ASS, MicroDVD) into ASS dialogue
-//! lines; an ASS or SSA track's header is its script, and the header it
-//! writes for another sets out how its lines start, as a MicroDVD
-//! track's default style has them. SubRip, WebVTT and SAMI are read as
-//! they're written, their markup by the `subtitles` crate, as FFmpeg
-//! strips some of SubRip's, drops WebVTT's classes and joins SAMI's
-//! languages; WebVTT's settings, which place its box, are left beside its
-//! words, and a WebVTT file is read whole by the crate, as FFmpeg splits
-//! its cues only at blank lines (`external`). Bitmap formats (PGS,
-//! VobSub, DVB) become images placed on the picture as fractions of its
-//! size. WebVTT in MP4 and Matroska and TTML in MP4, which FFmpeg demuxes
-//! but has no decoder for, and MP4 timed text, whose decoder reads only
-//! some of it, are read by the crate from their packets
-//! (`subtitles::demuxed`).
+//! Text is read as a cast reads it (`decoders::subtitles`); a WebVTT file
+//! is read whole by the crate, as FFmpeg splits its cues only at blank
+//! lines (`external`). Bitmap formats (PGS, VobSub, DVB) become images
+//! placed on the picture as fractions of its size.
 
 use std::path::Path;
 use std::slice;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use ffmpeg::codec::subtitle::{self as rect, Rect};
+use decoders::subtitles::{End, Timeline, Words, demuxed_cues, demuxed_of};
+use ffmpeg::codec::subtitle as rect;
 use ffmpeg::{Packet, Rational, codec};
 use ffmpeg_next as ffmpeg;
-use ffmpeg_safe::SubtitleText;
-use subtitles::ass::{self, Defaults, Script};
 use subtitles::bitmap::{Image, fit, pgs, pixels, vobsub};
 use subtitles::captions::Cea708;
 use subtitles::demuxed::Demuxed;
-use subtitles::sami::{self, Synced};
-use subtitles::srt;
-use subtitles::text::parse_plain;
-use subtitles::webvtt::{self, CueBox, Sheet, matroska};
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
-
-const AV_TIME_BASE: f64 = 1_000_000.0;
-/// A decoded `AVSubtitle`, freed when dropped.
-struct Decoded(ffmpeg::Subtitle);
-
-impl Drop for Decoded {
-    fn drop(&mut self) {
-        // SAFETY: frees what the decoder allocated for this subtitle (and
-        // nothing if it allocated nothing); the struct is zeroed afterwards.
-        unsafe { ffmpeg::ffi::avsubtitle_free(self.0.as_mut_ptr()) };
-    }
-}
 
 pub struct SubtitleDecoder {
     pub index: usize,
@@ -57,15 +30,8 @@ pub struct SubtitleDecoder {
     /// The video's coded size: what bitmaps are placed on when the stream
     /// doesn't say, and on SD video the shape a PGS canvas fits to.
     canvas: Option<(u32, u32)>,
-    /// How an ASS or SSA track's lines are drawn.
-    script: Option<Script>,
-    /// How another text track's lines start, as its header says.
-    defaults: Defaults,
-    /// Whether its cues are given as they show, each till the next.
-    till_next: bool,
-    /// Whether its file gives each line its length, so one of no length
-    /// shows nothing (`ffmpeg_safe::lengths_given`).
-    lengths_given: bool,
+    /// How its text is read.
+    words: Words,
     /// Whether its bitmaps' canvas is fitted to the picture's height.
     fitted: bool,
     /// What a VobSub track's index says of how its subpictures show; and
@@ -73,33 +39,10 @@ pub struct SubtitleDecoder {
     vobsub: vobsub::Index,
     /// The part of each object a PGS track's latest composition shows.
     pgs: Option<pgs::Crops>,
-    /// Its text, read in the encoding its file was found in, or looks to
-    /// be in, where it isn't UTF-8.
-    text: SubtitleText,
-    /// Whether it's SubRip, read as its packets have it, into `line`.
-    srt: bool,
-    /// Whether it's WebVTT, read as its packets have it: a stream's, as
-    /// a file is read whole (`external`).
-    webvtt: bool,
-    /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
-    /// `line`: its paragraphs of `class` alone, if it's given one.
-    sami: Option<sami::Reader>,
-    class: Option<String>,
-    line: String,
     /// Its CEA-708 captions, decoded here, as FFmpeg has no decoder of
     /// them, where it's theirs rather than CEA-608's; and what they show.
     cea708: Option<Cea708>,
     showing: Option<Arc<CueContent>>,
-}
-
-/// The subtitles of `parameters`, where FFmpeg demuxes them but can't
-/// decode them: read by the `subtitles` crate.
-pub fn demuxed_of(parameters: &codec::Parameters) -> Option<Demuxed> {
-    Demuxed::of(
-        parameters.id().name(),
-        ffmpeg_safe::codec_tag(parameters),
-        ffmpeg_safe::extradata(parameters),
-    )
 }
 
 impl SubtitleDecoder {
@@ -127,35 +70,16 @@ impl SubtitleDecoder {
         }
         let decoder = ffmpeg_safe::subtitle_decoder(parameters, time_base, encoding, palette)
             .context("opening the subtitle decoder")?;
-        let header = header(&decoder);
-        let ass = matches!(parameters.id(), codec::Id::ASS | codec::Id::SSA);
-        let (script, defaults) = match header.as_deref() {
-            Some(header) if ass => (
-                Some(Script::parse(header).with_fonts(fonts)),
-                Defaults::default(),
-            ),
-            Some(header) => (None, Defaults::of(header)),
-            None => (None, Defaults::default()),
-        };
         Ok(Self {
             index,
-            script,
-            defaults,
+            words: Words::of_track(parameters.id(), &decoder, encoding, fonts),
             decoder: Some(decoder),
             demuxed: None,
             time_base: f64::from(time_base),
             canvas,
-            till_next: ffmpeg_safe::shown_till_next(parameters.id()),
-            lengths_given: false,
             fitted: ffmpeg_safe::fitted_to_height(parameters.id()),
             vobsub: vobsub_index(parameters),
             pgs: (parameters.id() == codec::Id::HDMV_PGS_SUBTITLE).then(pgs::Crops::default),
-            text: SubtitleText::told(encoding),
-            srt: parameters.id() == codec::Id::SUBRIP,
-            webvtt: parameters.id() == codec::Id::WEBVTT,
-            sami: (parameters.id() == codec::Id::SAMI).then(sami::Reader::default),
-            class: None,
-            line: String::new(),
             cea708: None,
             showing: None,
         })
@@ -178,19 +102,10 @@ impl SubtitleDecoder {
             demuxed: None,
             time_base: 1.0,
             canvas: None,
-            script: None,
-            defaults: Defaults::default(),
-            till_next: false,
-            lengths_given: false,
+            words: Words::none(),
             fitted: false,
             vobsub: vobsub::Index::default(),
             pgs: None,
-            text: SubtitleText::told(None),
-            srt: false,
-            webvtt: false,
-            sami: None,
-            class: None,
-            line: String::new(),
             cea708: None,
             showing: None,
         }
@@ -200,7 +115,7 @@ impl SubtitleDecoder {
     /// one of no length shows nothing where it is.
     #[must_use]
     pub fn lengths_given(mut self, given: bool) -> Self {
-        self.lengths_given = given;
+        self.words = self.words.lengths_given(given);
         self
     }
 
@@ -216,7 +131,7 @@ impl SubtitleDecoder {
     /// one, rather than all of them.
     #[must_use]
     pub fn showing(mut self, class: Option<String>) -> Self {
-        self.class = class;
+        self.words = self.words.showing(class);
         self
     }
 
@@ -244,122 +159,55 @@ impl SubtitleDecoder {
     /// `each`: one, if any, but a TTML sample's in MP4, one each time what
     /// it shows changes.
     pub fn decode(&mut self, packet: &Packet, offset: f64, mut each: impl FnMut(Cue)) {
+        let at = Timeline {
+            time_base: self.time_base,
+            offset,
+        };
         let Some(demuxed) = &self.demuxed else {
-            if let Some(cue) = self.cue(packet, offset) {
+            if let Some(cue) = self.cue(packet, at) {
                 each(cue);
             }
             return;
         };
-        let (Some(pts), Some(data)) = (packet.pts(), packet.data()) else {
-            return;
-        };
-        let start = pts as f64 * self.time_base;
-        let end =
-            (packet.duration() > 0).then(|| start + packet.duration() as f64 * self.time_base);
-        let addition = ffmpeg_safe::block_addition(packet, matroska::ADDITION);
-        demuxed.cues(
-            data,
-            addition,
-            (start, end),
-            self.time_base,
-            |start, end, texts| {
-                let content = CueContent {
-                    texts,
-                    ..CueContent::default()
-                };
-                let end = end.map(|end| end - offset);
-                each(Cue::new(start - offset, end, Some(Arc::new(content))));
-            },
-        );
+        demuxed_cues(demuxed, packet, at, |start, end, texts| {
+            let content = CueContent {
+                texts,
+                ..CueContent::default()
+            };
+            each(Cue::new(start, end, Some(Arc::new(content))));
+        });
     }
 
     /// The cue a packet FFmpeg decodes gives, if any.
-    fn cue(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
-        if self.sami.is_some() {
-            return self.sync(packet, offset);
-        }
+    fn cue(&mut self, packet: &Packet, at: Timeline) -> Option<Cue> {
         if self.cea708.is_some() {
-            return self.dtvcc(packet, offset);
+            return self.dtvcc(packet, at);
         }
         if let (Some(crops), Some(data)) = (&mut self.pgs, packet.data()) {
             crops.read(data);
         }
-        let mut subtitle = Decoded(ffmpeg::Subtitle::new());
-        match self.decoder.as_mut()?.decode(packet, &mut subtitle.0) {
-            Ok(true) => {}
-            Ok(false) => return None,
-            Err(err) => {
-                log::debug!("subtitle decode error: {err}");
-                return None;
-            }
-        }
-        let subtitle = &subtitle.0;
-        let decoded = subtitle.pts().map(|pts| pts as f64 / AV_TIME_BASE);
-        let sent = packet.pts().map(|pts| pts as f64 * self.time_base);
-        // Cues shown till the next are timed by their packets, as mpv times
-        // them all: FFmpeg gives them the time the one before changed.
-        let base = if self.till_next {
-            sent.or(decoded)
-        } else {
-            decoded.or(sent)
-        }? - offset;
-        let start = base + f64::from(subtitle.start()) / 1000.0;
-        let end = match subtitle.end() {
-            u32::MAX if self.till_next => None,
-            // A line of no length (FFmpeg ends a text line of any), where
-            // its file gives each its length.
-            0 if self.lengths_given => return None,
-            0 | u32::MAX => {
-                (packet.duration() > 0).then(|| base + packet.duration() as f64 * self.time_base)
-            }
-            end => Some(base + f64::from(end) / 1000.0),
+        let shown = self.words.read(self.decoder.as_mut()?, packet, at)?;
+        let bitmaps = shown.decoded.bitmaps();
+        let content = CueContent {
+            texts: shown.texts,
+            bitmaps: bitmaps
+                .filter_map(|(at, bitmap)| self.bitmap(&bitmap, at))
+                .collect(),
         };
-
-        let mut content = CueContent::default();
-        for (at, rect) in subtitle.rects().enumerate() {
-            match rect {
-                Rect::Ass(_) if self.srt => {
-                    self.line.clear();
-                    let at = ffmpeg_safe::subtitle_position(packet);
-                    srt::to_ass(&self.text.packet(packet), at, &mut self.line);
-                    content.texts.extend(ass::parse(&self.line, None));
-                }
-                Rect::Ass(_) if self.webvtt => {
-                    let id = ffmpeg_safe::cue_identifier(packet);
-                    let source = self.text.packet(packet);
-                    content
-                        .texts
-                        .extend(webvtt::parse(&source, &Sheet::default(), id.as_deref()));
-                }
-                Rect::Ass(rect) => {
-                    let event = self.text.ass(&rect);
-                    let script = self.script.as_mut();
-                    content
-                        .texts
-                        .extend(ass::parse_event(&event, script, &self.defaults));
-                }
-                Rect::Text(text) => content.texts.extend(parse_plain(&self.text.plain(&text))),
-                Rect::Bitmap(bitmap) => content.bitmaps.extend(self.bitmap(&bitmap, at)),
-                Rect::None(_) => {}
-            }
-        }
-        if let Some(cue_box) =
-            ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::of(&settings))
-        {
-            for text in &mut content.texts {
-                text.cue_box = Some(cue_box);
-            }
-        }
+        let end = match shown.end {
+            End::At(end) => Some(end),
+            End::Next | End::Unknown => None,
+        };
         Some(Cue::new(
-            start,
-            end.filter(|end| *end > start),
+            shown.start,
+            end,
             (!content.is_empty()).then(|| Arc::new(content)),
         ))
     }
 
     /// The cue a packet of a picture's pairs shows from that picture till
     /// the next, if their DTVCC packets change what shows.
-    fn dtvcc(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
+    fn dtvcc(&mut self, packet: &Packet, at: Timeline) -> Option<Cue> {
         let captions = self.cea708.as_mut()?;
         if !captions.read(packet.data()?) {
             return None;
@@ -373,7 +221,7 @@ impl SubtitleDecoder {
         if same {
             return None;
         }
-        let start = packet.pts()? as f64 * self.time_base - offset;
+        let start = packet.pts()? as f64 * at.time_base - at.offset;
         self.showing = (!texts.is_empty()).then(|| {
             Arc::new(CueContent {
                 texts,
@@ -383,46 +231,10 @@ impl SubtitleDecoder {
         Some(Cue::new(start, None, self.showing.clone()))
     }
 
-    /// A SAMI packet's cue, shown till the next of its class: FFmpeg's
-    /// decoder joins every class's paragraphs, ends each SYNC at the next
-    /// whatever its class, and turns away one any of which clears. None
-    /// for a SYNC with nothing of its class.
-    fn sync(&mut self, packet: &Packet, offset: f64) -> Option<Cue> {
-        let start = packet.pts()? as f64 * self.time_base - offset;
-        let reader = self.sami.as_mut()?;
-        self.line.clear();
-        let source = self.text.packet(packet);
-        let text = match reader.to_ass(&source, self.class.as_deref(), &mut self.line) {
-            Synced::Passes => return None,
-            Synced::Clears => None,
-            Synced::Shows => ass::parse(&self.line, None),
-        };
-        let content = text.map(|text| {
-            Arc::new(CueContent {
-                texts: vec![text],
-                ..CueContent::default()
-            })
-        });
-        Some(Cue::new(start, None, content))
-    }
-
     /// The size bitmaps are placed on: the stream's own, else the video's.
     fn canvas(&self) -> Option<(u32, u32)> {
-        let Some(decoder) = &self.decoder else {
-            return self.canvas;
-        };
-        // SAFETY: the decoder's context is valid while it is. Read through
-        // the pointer, never a reference: it holds the file's numbers, which
-        // its Rust enums may have no variant for.
-        let (width, height) = unsafe {
-            let raw = decoder.as_ptr();
-            ((*raw).width, (*raw).height)
-        };
-        if width > 0 && height > 0 {
-            Some((width as u32, height as u32))
-        } else {
-            self.canvas
-        }
+        let own = self.decoder.as_ref().and_then(decoders::subtitles::canvas);
+        own.or(self.canvas)
     }
 
     /// A subtitle's `at`th rect, its image placed on its canvas: of a
@@ -491,22 +303,6 @@ fn vobsub_index(parameters: &codec::Parameters) -> vobsub::Index {
         return vobsub::Index::default();
     }
     vobsub::Index::of(ffmpeg_safe::extradata(parameters))
-}
-
-/// A text track's header: an ASS or SSA track's own, or the one FFmpeg
-/// writes for another.
-fn header(decoder: &ffmpeg::decoder::Subtitle) -> Option<String> {
-    // SAFETY: the decoder's context is valid while it is, and its header,
-    // when it has one, `subtitle_header_size` bytes.
-    let header = unsafe {
-        let raw = decoder.as_ptr();
-        let (data, size) = ((*raw).subtitle_header, (*raw).subtitle_header_size);
-        if data.is_null() || size <= 0 {
-            return None;
-        }
-        String::from_utf8_lossy(slice::from_raw_parts(data, size as usize)).into_owned()
-    };
-    Some(header)
 }
 
 #[cfg(test)]

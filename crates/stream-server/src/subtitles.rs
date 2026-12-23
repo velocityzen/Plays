@@ -14,20 +14,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ffmpeg::codec::subtitle::Rect;
+use decoders::subtitles::{End, Shown, Timeline, Words, demuxed_cues, demuxed_of};
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{CaptionPacket, SubtitleText};
 use network::clock::Clock;
 use network::lock;
-use subtitles::ass::{self, Defaults, Script};
 use subtitles::captions::{Captions, Cea708, Kind, Ordered, Video};
 use subtitles::demuxed::Demuxed;
-use subtitles::sami::{self, Synced};
 use subtitles::srt;
-use subtitles::text::parse_plain;
 use subtitles::ttml;
-use subtitles::webvtt::{self, CueBox, Sheet, matroska};
+use subtitles::webvtt;
 use subtitles::{Fonts, Text};
 
 use crate::Error;
@@ -401,87 +398,58 @@ pub(crate) fn read(
         drop(input);
         return read_webvtt(path, encoding);
     }
+    let at = Timeline {
+        time_base: f64::from(time_base),
+        offset,
+    };
     if let Some(demuxed) = demuxed_of(&parameters) {
         // Where its file's movie says more of it than FFmpeg gives.
         let demuxed = match file {
             Some(path) => demuxed.in_file(path, id),
             None => demuxed,
         };
-        return Ok(read_demuxed(
-            &mut input,
-            (index, f64::from(time_base)),
-            &demuxed,
-            offset,
-            reading,
-        ));
+        return Ok(read_demuxed(&mut input, index, &demuxed, at, reading));
     }
     let mut decoder = ffmpeg_safe::subtitle_decoder(&parameters, time_base, encoding, None)
         .map_err(|err| Error::Source(format!("can't read the subtitles: {err}")))?;
     set_discard(&mut input, Some(index));
 
-    let time_base = f64::from(time_base);
-    let mut words = Words::of_track(parameters.id(), &decoder, encoding, class);
-    if let SubtitleSource::File { .. } = subtitles {
-        words.lengths_given = ffmpeg_safe::lengths_given(input.format().name(), parameters.id());
-    }
-    if drawn {
-        words.drawn = true;
-        let fonts = Fonts::new(ffmpeg_safe::attached_fonts(&input), None);
-        words.script = words.script.map(|script| script.with_fonts(fonts));
-    }
+    let file_fonts = || Fonts::new(ffmpeg_safe::attached_fonts(&input), None);
+    let fonts = drawn.then(file_fonts).flatten();
+    let given = matches!(subtitles, SubtitleSource::File { .. })
+        && ffmpeg_safe::lengths_given(input.format().name(), parameters.id());
+    let mut words = Words::of_track(parameters.id(), &decoder, encoding, fonts)
+        .lengths_given(given)
+        .showing(class.map(str::to_owned));
     let mut gathered = Gathered::handing_on(reading);
     for (stream, packet) in input.packets() {
         if stream.index() != index {
             continue;
         }
-        if let Some(given) = words.cue(&mut decoder, &packet, (time_base, offset)) {
-            gathered.take(given);
+        if let Some(shown) = words.read(&mut decoder, &packet, at) {
+            gathered.take(kept(shown, drawn));
         }
     }
     Ok(gathered.cues())
 }
 
-/// The subtitles of `parameters`, where FFmpeg demuxes them but can't
-/// decode them: read by the `subtitles` crate.
-pub(crate) fn demuxed_of(parameters: &ffmpeg::codec::Parameters) -> Option<Demuxed> {
-    Demuxed::of(
-        parameters.id().name(),
-        ffmpeg_safe::codec_tag(parameters),
-        ffmpeg_safe::extradata(parameters),
-    )
-}
-
-/// Every cue of stream `index` of `input`, its packets `time_base` apart,
-/// which FFmpeg demuxes but can't decode: read by the `subtitles` crate,
-/// timed on the media's timeline, which starts at `offset`.
+/// Every cue of stream `index` of `input`, timed as `at` says, which
+/// FFmpeg demuxes but can't decode: read by the `subtitles` crate.
 fn read_demuxed(
     input: &mut Input,
-    (index, time_base): (usize, f64),
+    index: usize,
     demuxed: &Demuxed,
-    offset: f64,
+    at: Timeline,
     reading: Option<&Reading>,
 ) -> Vec<Cue> {
     set_discard(input, Some(index));
     let mut gathered = Gathered::handing_on(reading);
     for (stream, packet) in input.packets() {
-        let (Some(pts), Some(data)) = (packet.pts(), packet.data()) else {
-            continue;
-        };
-        if stream.index() != index {
-            continue;
+        if stream.index() == index {
+            demuxed_cues(demuxed, &packet, at, |start, end, texts| {
+                gathered.take((start, end, texts));
+            });
         }
-        let start = pts as f64 * time_base;
-        let end = (packet.duration() > 0).then(|| start + packet.duration() as f64 * time_base);
-        let addition = ffmpeg_safe::block_addition(&packet, matroska::ADDITION);
-        demuxed.cues(
-            data,
-            addition,
-            (start, end),
-            time_base,
-            |start, end, texts| {
-                gathered.take((start - offset, end.map(|end| end - offset), texts));
-            },
-        );
     }
     gathered.cues()
 }
@@ -574,16 +542,19 @@ fn captions(
             )
             .map_err(|err| Error::Source(format!("can't read the captions: {err}")))?;
             let mut words = Words::of_track(ffmpeg::codec::Id::EIA_608, &decoder, None, None);
-            let (mut made, mut kept) = (CaptionPacket::default(), Vec::new());
-            let time_base = f64::from(time_base);
+            let (mut made, mut pairs_kept) = (CaptionPacket::default(), Vec::new());
+            let at = Timeline {
+                time_base: f64::from(time_base),
+                offset,
+            };
             pictures(&mut input, (video, reader), |pts, pairs| {
-                kept.clear();
-                kind.keep(pairs, &mut kept);
-                let packet = made.of(&kept, pts);
-                if let Some(given) = words.cue(&mut decoder, packet, (time_base, offset)) {
-                    gathered.take(given);
+                pairs_kept.clear();
+                kind.keep(pairs, &mut pairs_kept);
+                let packet = made.of(&pairs_kept, pts);
+                if let Some(shown) = words.read(&mut decoder, packet, at) {
+                    gathered.take(kept(shown, false));
                 }
-                gathered.passed(pts as f64 * time_base - offset);
+                gathered.passed(pts as f64 * at.time_base - offset);
             });
         }
         Kind::Cea708 => {
@@ -714,191 +685,32 @@ impl<'a> Gathered<'a> {
     }
 }
 
-/// When a decoded `subtitle` of `packet` starts and ends, on the media's
-/// timeline, which starts at `offset` in its timestamps, `time_base` apart;
-/// no end for one shown `till_next`, and as it starts for a line of no
-/// length where its file's lines are each given theirs (`lengths_given`).
-fn times(
-    subtitle: &ffmpeg::Subtitle,
-    packet: &ffmpeg::Packet,
-    (time_base, offset): (f64, f64),
-    (till_next, lengths_given): (bool, bool),
-) -> Option<(f64, Option<f64>)> {
-    let decoded = subtitle
-        .pts()
-        .map(|pts| pts as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE));
-    let sent = packet.pts().map(|pts| pts as f64 * time_base);
-    // Cues shown till the next are timed by their packets, as Plays times
-    // them.
-    let base = if till_next {
-        sent.or(decoded)
-    } else {
-        decoded.or(sent)
-    }? - offset;
-    let start = base + f64::from(subtitle.start()) / 1000.0;
-    let end = match subtitle.end() {
-        u32::MAX if till_next => None,
-        // A line of no length (FFmpeg ends a text line of any).
-        0 if lengths_given => Some(start),
-        0 | u32::MAX if packet.duration() > 0 => Some(base + packet.duration() as f64 * time_base),
-        0 | u32::MAX => Some(start + UNKNOWN_LENGTH),
-        end => Some(base + f64::from(end) / 1000.0),
-    };
-    Some((start, end))
-}
-
 /// A cue a packet gives: when it starts, and ends unless it's shown till
 /// the next, and its words, none where it clears what showed.
 type Given = (f64, Option<f64>, Vec<Text>);
 
-/// How a track's words are read: as the player reads them.
-struct Words<'a> {
-    /// Its text, in the encoding its file was found in, or looks to be in.
-    text: SubtitleText,
-    /// How an ASS or SSA track's script places its lines.
-    script: Option<Script>,
-    /// How another track's lines start, as its header says.
-    defaults: Defaults,
-    /// Whether its cues are given as they show, each till the next.
-    till_next: bool,
-    /// Whether its file gives each line its length, so one of no length
-    /// shows nothing (`ffmpeg_safe::lengths_given`).
-    lengths_given: bool,
-    /// Whether it's SubRip, read as its packets have it, into `line`.
-    srt: bool,
-    /// Whether it's WebVTT, read as its packets have it: a stream's, as
-    /// a file is read whole (`read_webvtt`).
-    webvtt: bool,
-    /// Its SYNCs' reader, if it's SAMI, read as its packets have it, into
-    /// `line`: its paragraphs of `class` alone, if it's given one.
-    sami: Option<sami::Reader>,
-    class: Option<&'a str>,
-    line: String,
-    /// Whether its texts are kept as its script draws them, rather than
-    /// as a cast writes them (`cast`).
-    drawn: bool,
-}
-
-impl<'a> Words<'a> {
-    /// A track of format `id`, decoded by `decoder`, its file found to be in
-    /// `encoding`, showing a SAMI file's paragraphs of `class` alone, if
-    /// it's given one.
-    fn of_track(
-        id: ffmpeg::codec::Id,
-        decoder: &ffmpeg::decoder::Subtitle,
-        encoding: Option<&str>,
-        class: Option<&'a str>,
-    ) -> Self {
-        let ass = crate::media::is_styled(id);
-        let (script, defaults) = match header(decoder) {
-            Some(header) if ass => (Some(Script::parse(&header)), Defaults::default()),
-            Some(header) => (None, Defaults::of(&header)),
-            None => (None, Defaults::default()),
-        };
-        Self {
-            text: SubtitleText::told(encoding),
-            script,
-            defaults,
-            till_next: ffmpeg_safe::shown_till_next(id),
-            lengths_given: false,
-            srt: id == ffmpeg::codec::Id::SUBRIP,
-            webvtt: id == ffmpeg::codec::Id::WEBVTT,
-            sami: (id == ffmpeg::codec::Id::SAMI).then(sami::Reader::default),
-            class,
-            line: String::new(),
-            drawn: false,
-        }
-    }
-
-    /// `text` as it's kept: as its script draws it, or as a cast writes
-    /// it.
-    fn kept(&self, text: Option<Text>) -> Option<Text> {
-        if self.drawn { text } else { cast(text) }
-    }
-
-    /// The cue `packet` gives, timed on the media's timeline, which starts
-    /// at `offset` in its timestamps, `time_base` apart. SAMI's, which
-    /// `decoder` isn't given, show till the next SYNC of their class:
-    /// FFmpeg's decoder joins every class's paragraphs, and turns away a
-    /// SYNC any of which clears.
-    fn cue(
-        &mut self,
-        decoder: &mut ffmpeg::decoder::Subtitle,
-        packet: &ffmpeg::Packet,
-        (time_base, offset): (f64, f64),
-    ) -> Option<Given> {
-        if let Some(reader) = &mut self.sami {
-            let start = packet.pts()? as f64 * time_base - offset;
-            self.line.clear();
-            let source = self.text.packet(packet);
-            let texts = match reader.to_ass(&source, self.class, &mut self.line) {
-                Synced::Passes => return None,
-                Synced::Clears => Vec::new(),
-                Synced::Shows => self
-                    .kept(ass::parse(&self.line, None))
-                    .into_iter()
-                    .collect(),
-            };
-            return Some((start, None, texts));
-        }
-        let mut subtitle = Decoded(ffmpeg::Subtitle::new());
-        match decoder.decode(packet, &mut subtitle.0) {
-            Ok(true) => {}
-            Ok(false) => return None,
-            Err(err) => {
-                log::debug!("a cue didn't decode: {err}");
-                return None;
-            }
-        }
-        let subtitle = &subtitle.0;
-        let shown = (self.till_next, self.lengths_given);
-        let (start, end) = times(subtitle, packet, (time_base, offset), shown)?;
-        Some((start, end, self.texts(subtitle, packet)))
-    }
-
-    /// The words of each part of a decoded `subtitle` of `packet`, in the
-    /// box a WebVTT cue's settings give it.
-    fn texts(&mut self, subtitle: &ffmpeg::Subtitle, packet: &ffmpeg::Packet) -> Vec<Text> {
-        let mut texts = Vec::new();
-        for rect in subtitle.rects() {
-            let text = match rect {
-                Rect::Ass(_) if self.srt => {
-                    self.line.clear();
-                    let at = ffmpeg_safe::subtitle_position(packet);
-                    srt::to_ass(&self.text.packet(packet), at, &mut self.line);
-                    ass::parse(&self.line, None)
-                }
-                Rect::Ass(_) if self.webvtt => {
-                    let id = ffmpeg_safe::cue_identifier(packet);
-                    let source = self.text.packet(packet);
-                    webvtt::parse(&source, &Sheet::default(), id.as_deref())
-                }
-                Rect::Ass(rect) => {
-                    let event = self.text.ass(&rect);
-                    ass::parse_event(&event, self.script.as_mut(), &self.defaults)
-                }
-                Rect::Text(text) => parse_plain(&self.text.plain(&text)),
-                Rect::Bitmap(_) | Rect::None(_) => None,
-            };
-            texts.extend(self.kept(text));
-        }
-        if let Some(cue_box) =
-            ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::of(&settings))
-        {
-            for text in &mut texts {
-                text.cue_box = Some(cue_box);
-            }
-        }
-        texts
-    }
+/// What a packet of a track shows, as it's kept: its texts as its script
+/// draws them, if they're `drawn`, else as a cast writes them (`cast`).
+fn kept(shown: Shown, drawn: bool) -> Given {
+    let end = match shown.end {
+        End::At(end) => Some(end),
+        End::Next => None,
+        End::Unknown => Some(shown.start + UNKNOWN_LENGTH),
+    };
+    let texts = if drawn {
+        shown.texts
+    } else {
+        shown.texts.into_iter().filter_map(cast).collect()
+    };
+    (shown.start, end, texts)
 }
 
 /// A text as a cast writes it: its words, their italics and bold, and
 /// where it goes, without what a script draws it with, its drawings among
 /// it, or works out as it shows.
-fn cast(text: Option<Text>) -> Option<Text> {
+fn cast(text: Text) -> Option<Text> {
     let mut text = text
-        .and_then(Text::without_drawings)
+        .without_drawings()
         .filter(|text| !text.text.trim().is_empty())?;
     text.styled = None;
     text.timed = None;
@@ -918,36 +730,6 @@ pub(crate) fn delayed(cues: &[Cue], delay: f64, speed: f64) -> Vec<Cue> {
             ..cue.clone()
         })
         .collect()
-}
-
-/// A text track's header: an ASS or SSA track's own, or the one FFmpeg
-/// writes for another, whose default style holds what a track says of its
-/// lines, as MicroDVD's default line.
-fn header(decoder: &ffmpeg::decoder::Subtitle) -> Option<std::borrow::Cow<'_, str>> {
-    // SAFETY: the decoder is open, and its header, where it has one, is
-    // `subtitle_header_size` bytes it owns.
-    let header = unsafe {
-        let context = decoder.as_ptr();
-        let (data, size) = ((*context).subtitle_header, (*context).subtitle_header_size);
-        match usize::try_from(size) {
-            Ok(size) if !data.is_null() && size > 0 => {
-                String::from_utf8_lossy(std::slice::from_raw_parts(data, size))
-            }
-            _ => return None,
-        }
-    };
-    Some(header)
-}
-
-/// A decoded `AVSubtitle`, freed when dropped.
-pub(crate) struct Decoded(pub ffmpeg::Subtitle);
-
-impl Drop for Decoded {
-    fn drop(&mut self) {
-        // SAFETY: frees what the decoder allocated for this subtitle (and
-        // nothing if it allocated nothing).
-        unsafe { ffmpeg::ffi::avsubtitle_free(self.0.as_mut_ptr()) };
-    }
 }
 
 /// WebVTT of the cues showing between `from` and `to` (all of them with

@@ -42,6 +42,74 @@ fn cues_of(path: &Path, video: &Video) -> Vec<Cue> {
     cues
 }
 
+/// The words and times of `cues`, one shown till the next, or for as long
+/// as its file doesn't say, ended as a cast ends it: as the next starts,
+/// or after 4 seconds.
+fn as_cast(cues: &[Cue]) -> Vec<(f64, f64, Vec<Text>)> {
+    let next = |at: usize| cues.get(at + 1).map(|next| next.start);
+    (cues.iter().enumerate())
+        .filter_map(|(at, cue)| {
+            let end = cue.end.or_else(|| next(at)).unwrap_or(cue.start + 4.0);
+            Some((cue.start, end, cue.content.as_ref()?.texts.clone()))
+        })
+        .collect()
+}
+
+#[test]
+fn each_formats_cues_are_the_same_in_a_cast() {
+    let folder = test_folder("cues-in-a-cast");
+    fs::create_dir_all(&folder).unwrap();
+    let ass = "[Script Info]\nPlayResX: 640\nPlayResY: 360\n\n[V4+ Styles]\n\
+        Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Alignment\n\
+        Style: Default,Arial,20,&H000000FF,-1,8\n\n[Events]\n\
+        Format: Layer, Start, End, Style, Text\n\
+        Dialogue: 0,0:00:01.00,0:00:02.50,Default,{\\pos(9,9)\\i1}One\\Ntwo\n\
+        Dialogue: 0,0:00:03.00,0:00:04.00,Default,{\\k20}Three\n";
+    let files = [
+        (
+            "one.srt",
+            "1\n00:00:01,000 --> 00:00:02,500\n<i>One</i> <font color=red>two</font>\n\n\
+             2\n00:00:03,000 --> 00:00:04,000\n{\\an8}Three\n\n\
+             3\n00:00:05,000 --> 00:00:05,000\nOf no length\n",
+        ),
+        ("one.ass", ass),
+        ("one.ssa", ass),
+        (
+            "one.vtt",
+            "WEBVTT\n\nSTYLE\n::cue(.loud) { color: red }\n\n\
+             00:01.000 --> 00:02.500 line:0 position:10%\n<c.loud>One</c> <b>two</b>\n\n\
+             00:03.000 --> 00:04.000\nThree\n",
+        ),
+        (
+            "one.smi",
+            "<SAMI><BODY>\n<SYNC Start=1000><P Class=ENCC>One<BR>two\n\
+             <SYNC Start=2500><P Class=ENCC>&nbsp;\n\
+             <SYNC Start=3000><P Class=ENCC>Three\n</BODY></SAMI>\n",
+        ),
+        (
+            "one.sub",
+            "{0}{0}{Y:b}{c:$0000FF}\n{25}{60}{y:i}One|two\n{75}{100}Three\n",
+        ),
+        (
+            "one.ttml",
+            "<tt xmlns='http://www.w3.org/ns/ttml'><body><div>\
+             <p begin='1s' end='2.5s'>One<br/>two</p><p begin='3s' end='4s'>Three</p>\
+             </div></body></tt>",
+        ),
+    ];
+    for (name, contents) in files {
+        let path = folder.join(name);
+        fs::write(&path, contents).unwrap();
+        let here = as_cast(&cues_of(&path, &Video::default()));
+        assert_eq!(here.len(), 2, "{name}");
+        assert_eq!(here, stream_server::testing::cues(&path), "{name}");
+    }
+    let mp4 = mov_text(&folder, 7, [0xFF, 0, 0, 0xFF], [0, 0]);
+    let here = as_cast(&cues_of(&mp4, &Video::default()));
+    assert_eq!(here.len(), 1, "MP4 timed text");
+    assert_eq!(here, stream_server::testing::cues(&mp4));
+}
+
 /// Where the bitmaps of `cues` go, and the shape of the canvas they're
 /// fitted to, if they are.
 fn bitmaps(cues: &[Cue]) -> Vec<([f32; 4], Option<f32>)> {

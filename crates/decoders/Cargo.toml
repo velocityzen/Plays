@@ -2,7 +2,7 @@
 name = "decoders"
 version = "0.1.0"
 edition = "2024"
-description = "Video decoded through FFmpeg, on the GPU where it can: devices, frames copied back, a decoder that goes on in software, one on a thread of its own, a pool of decoders, and the keyframes one is reused at"
+description = "Video decoded through FFmpeg, on the GPU where it can: devices, frames copied back, a decoder that goes on in software, one on a thread of its own, a pool of decoders, and the keyframes one is reused at; and subtitles read into texts"
 license = "MIT"
 publish = false
 
@@ -21,6 +21,8 @@ ffmpeg-next = { workspace = true }
 ffmpeg-safe = { workspace = true }
 log = { workspace = true }
 parking_lot = { workspace = true }
+# The texts a subtitle track's packets are read into.
+subtitles = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # VA-API's profiles, looked up in libva as FFmpeg loaded it.

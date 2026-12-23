@@ -182,7 +182,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `hdr` | PQ, HLG, tone mapping, Dolby Vision's reshaping, on the CPU and as a prelude for Metal and WGSL shaders |
 | `enhancement` | Dolby Vision profile 7's enhancement layer, decoded and composed with its base layer, for the app and the stream server |
 | `filters` | Video deinterlaced and deblocked on the GPU |
-| `decoders` | The video decoder the app and the stream server share, on the GPU where it can, its thread with a frame queue, and a pool of its decoders |
+| `decoders` | What the app and the stream server decode with: video, on the GPU where it can, its thread with a frame queue, a pool of its decoders; and subtitles, read into texts |
 | `ffmpeg-safe` | Sound reads of what ffmpeg-next reads unsoundly, or not at all |
 | `ffmpeg-link` | Links the static FFmpeg |
 | `file-types` | The formats Plays opens |

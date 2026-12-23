@@ -5,6 +5,8 @@ use std::sync::atomic::AtomicBool;
 use subtitles::testing::{
     mov_text_entry, mov_text_mp4, mov_text_mp4_on, mov_text_sample, webvtt_mkv, webvtt_mp4,
 };
+use subtitles::text::parse_plain;
+use subtitles::webvtt::CueBox;
 use subtitles::{Align, Placement};
 
 /// Where a cue goes: its row, and its column.

@@ -18,7 +18,8 @@ use std::path::Path;
 use std::slice;
 use std::sync::Arc;
 
-use ffmpeg::codec::subtitle::{Bitmap, Rect};
+use decoders::subtitles::{self as reading, Decoded};
+use ffmpeg::codec::subtitle::Bitmap;
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, codec, ffi};
 use ffmpeg_next as ffmpeg;
@@ -30,7 +31,6 @@ use crate::Error;
 use crate::encode::Colors;
 use crate::layer::{Drawn, Layer};
 use crate::media::{Opener, Source};
-use crate::subtitles::Decoded;
 
 /// Leeway for times read from timestamps, in seconds.
 const EPSILON: f64 = 1e-3;
@@ -398,7 +398,7 @@ impl Overlay {
         if let (Some(crops), Some(data)) = (&mut self.pgs, packet.data()) {
             crops.read(data);
         }
-        let mut decoded = Decoded(ffmpeg::Subtitle::new());
+        let mut decoded = Decoded::empty();
         match self.decoder.decode(packet, &mut decoded.0) {
             Ok(true) => {}
             Ok(false) => return,
@@ -425,27 +425,13 @@ impl Overlay {
             0 | u32::MAX => None,
             end => Some(base + f64::from(end) / 1000.0),
         };
-        // SAFETY: the decoder is open. PGS's sets its size from the
-        // canvas each display set gives. Read through the pointer, never a
-        // reference: it holds the file's numbers, which its Rust enums may
-        // have no variant for.
-        let canvas = unsafe {
-            let raw = self.decoder.as_ptr();
-            ((*raw).width, (*raw).height)
-        };
-        let canvas = match canvas {
-            (width, height) if width > 0 && height > 0 => (width as u32, height as u32),
-            _ => self.canvas,
-        };
-        let images = subtitle
-            .rects()
-            .enumerate()
-            .filter_map(|(at, rect)| match rect {
-                Rect::Bitmap(bitmap) => {
-                    let crop = self.pgs.and_then(|crops| crops.of(at));
-                    image(&bitmap, &self.vobsub, crop)
-                }
-                _ => None,
+        // PGS's sets its size from the canvas each display set gives.
+        let canvas = reading::canvas(&self.decoder).unwrap_or(self.canvas);
+        let images = decoded
+            .bitmaps()
+            .filter_map(|(at, bitmap)| {
+                let crop = self.pgs.and_then(|crops| crops.of(at));
+                image(&bitmap, &self.vobsub, crop)
             })
             .collect();
         let images = risen(images, canvas, &self.style);

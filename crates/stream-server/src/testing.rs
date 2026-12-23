@@ -7,13 +7,15 @@
 //! - HDR converted for a device: a frame's rows (`HdrRows`)
 //!
 //! And for tests that re-encode, whether they can here (`encodes_here`);
-//! for tests that make media, the `ffmpeg` tool (`ffmpeg`); and for those
-//! that stop listening, whether nothing listens (`nothing_listens_at`).
+//! for tests that make media, the `ffmpeg` tool (`ffmpeg`); for those
+//! that stop listening, whether nothing listens (`nothing_listens_at`);
+//! and for the player's, a subtitle file's cues as a cast has them
+//! (`cues`).
 
 use std::io::{self, Read};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::process::Command;
-#[cfg(target_os = "macos")]
 use std::sync::Arc;
 
 use ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL;
@@ -27,13 +29,14 @@ use subtitles::typeset::Target;
 #[cfg(target_os = "macos")]
 use subtitles::typeset::Typeset;
 
-use crate::VideoCodec;
 use crate::blend::{self, Patch, Tiles};
 use crate::encode::{self, Colors};
 use crate::hdr::{Conversion, Converter};
 #[cfg(target_os = "macos")]
 use crate::layer::{self, Blend, Frames, Layer, Text};
+use crate::media::{Opener, Source};
 use crate::overlay::{Coding, Image};
+use crate::{SubtitleSource, VideoCodec};
 
 /// Whether this computer has a hardware encoder for `codec`, 10-bit if
 /// `ten_bit`, as a plan for 720p would find it; said where it hasn't, for
@@ -50,6 +53,24 @@ pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
         );
     }
     here
+}
+
+/// Every cue of the first stream of the subtitle file at `path`, as a cast
+/// that draws them has them: when it starts and ends, and its texts.
+pub fn cues(path: &Path) -> Vec<(f64, f64, Vec<subtitles::Text>)> {
+    let file = SubtitleSource::File {
+        path: path.to_owned(),
+        stream: 0,
+        encoding: None,
+        class: None,
+    };
+    let media = Source::File("unused.mp4".into());
+    let stop = Arc::default();
+    let cues = crate::subtitles::read(&file, (&media, &Opener::default()), stop, true, None);
+    let cues = cues.expect("reading the subtitles");
+    cues.into_iter()
+        .map(|cue| (cue.start, cue.end, cue.texts))
+        .collect()
 }
 
 /// The `ffmpeg` tool, reading no keys: given the terminal, as `status()`

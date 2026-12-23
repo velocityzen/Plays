@@ -6,6 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use decoders::subtitles::{demuxed_of, is_styled};
 use ffmpeg::codec::Id;
 use ffmpeg::ffi;
 use ffmpeg::format::context::Input;
@@ -16,7 +17,6 @@ use ffmpeg_safe::{DisplayMatrix, DolbyVision, tag};
 use crate::Error;
 use crate::adjust::Adjustments;
 use crate::profile::{AudioCodec, Container, Hdr, VideoCodec};
-use crate::subtitles::demuxed_of;
 
 /// Where a cast's media comes from.
 #[derive(Clone, PartialEq, Debug)]
@@ -628,11 +628,6 @@ pub(crate) fn audio_codec(id: Id) -> AudioCodec {
         | Id::PCM_U8 => AudioCodec::Pcm,
         _ => AudioCodec::Other,
     }
-}
-
-/// Whether subtitles of `id` are styled: ASS or SSA.
-pub(crate) fn is_styled(id: Id) -> bool {
-    matches!(id, Id::ASS | Id::SSA)
 }
 
 /// Whether the subtitle stream `stream` of the file at `path` is styled;

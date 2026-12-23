@@ -8,6 +8,7 @@ use std::ffi::c_int;
 use std::ptr;
 
 use anyhow::Result;
+use decoders::subtitles::demuxed_of;
 use ffmpeg::format::context::Input;
 use ffmpeg::format::stream::{Disposition, Stream};
 use ffmpeg::util::color;
@@ -22,7 +23,6 @@ use super::decoder;
 use super::orientation::Orientation;
 use super::raw::Developed;
 use super::source::Source;
-use super::subtitles::demuxed_of;
 use super::tracks::Track;
 use super::{details, external};
 use ffmpeg_safe::{Colors, sys};
