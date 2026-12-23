@@ -398,3 +398,70 @@ fn ebml_uint(id: &[u8], value: u64) -> Vec<u8> {
     let first = bytes.iter().position(|byte| *byte != 0).unwrap_or(7);
     ebml(id, &bytes[first..])
 }
+
+/// `whole` as a broken or a hostile file has it: a few times, some of it
+/// left out, changed, there again elsewhere, more put in, or all after it
+/// cut off, what's put there `any`'s.
+#[cfg(test)]
+pub(crate) fn broken<T: Clone>(
+    tc: &hegel::TestCase,
+    whole: &[T],
+    any: impl Fn(&hegel::TestCase) -> T,
+) -> Vec<T> {
+    use hegel::generators as gs;
+    let up_to = |most: usize| tc.draw(gs::integers::<usize>().max_value(most));
+    let mut broken = whole.to_vec();
+    for _ in 0..up_to(6) {
+        let at = up_to(broken.len());
+        let some = at..at + up_to((broken.len() - at).min(24));
+        match up_to(4) {
+            0 => {
+                broken.drain(some);
+            }
+            1 => broken[some]
+                .iter_mut()
+                .take(4)
+                .for_each(|one| *one = any(tc)),
+            2 => {
+                let again = broken[some].to_vec();
+                let to = up_to(broken.len());
+                broken.splice(to..to, again);
+            }
+            3 => {
+                let more: Vec<T> = (0..up_to(4)).map(|_| any(tc)).collect();
+                broken.splice(at..at, more);
+            }
+            _ => broken.truncate(at),
+        }
+    }
+    broken
+}
+
+/// `whole`'s bytes, broken: those put in any, or the least and the most
+/// that lengths and counts are.
+#[cfg(test)]
+pub(crate) fn broken_bytes(tc: &hegel::TestCase, whole: &[u8]) -> Vec<u8> {
+    use hegel::generators as gs;
+    broken(tc, whole, |tc| {
+        tc.draw(hegel::one_of!(
+            gs::integers::<u8>(),
+            gs::sampled_from(vec![0, 1, 0x7F, 0x80, 0xFE, 0xFF]),
+        ))
+    })
+}
+
+/// `whole`'s letters, broken: those put in any, or what text formats are
+/// marked up with, or letters longer or shorter in another case.
+#[cfg(test)]
+pub(crate) fn broken_text(tc: &hegel::TestCase, whole: &str) -> String {
+    use hegel::generators as gs;
+    const MARKS: &str = "<>&;:,.%(){}[]\\/\"'#=*!|-+ \t\r\n0919aeEİßK\0\u{FEFF}";
+    let whole: Vec<char> = whole.chars().collect();
+    let broken = broken(tc, &whole, |tc| {
+        tc.draw(hegel::one_of!(
+            gs::sampled_from(MARKS.chars().collect::<Vec<_>>()),
+            gs::characters(),
+        ))
+    });
+    broken.into_iter().collect()
+}

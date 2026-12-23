@@ -374,3 +374,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/packet_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/packet_fuzz.rs"]
+mod fuzz;

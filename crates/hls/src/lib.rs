@@ -33,3 +33,7 @@ fn join(base: &Url, uri: &str) -> Result<Url, Error> {
 #[cfg(test)]
 #[path = "tests/lib.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/lib_fuzz.rs"]
+mod fuzz;

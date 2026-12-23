@@ -94,3 +94,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/pgs_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/pgs_fuzz.rs"]
+mod fuzz;

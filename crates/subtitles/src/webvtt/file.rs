@@ -258,3 +258,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/file_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/file_fuzz.rs"]
+mod fuzz;

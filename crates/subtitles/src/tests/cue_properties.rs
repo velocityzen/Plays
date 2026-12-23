@@ -5,9 +5,8 @@ use super::*;
 use crate::ass::{Dialogue, Script};
 use crate::text::parse_plain;
 
-/// `text` is lines, none blank or begun or ended blank, its spans covering
-/// it, each a different style from the one before.
-pub(crate) fn assert_well_formed(text: &Text) {
+/// `text`'s spans cover it, none of them empty, each of whole letters.
+pub(crate) fn assert_covered(text: &Text) {
     let mut at = 0;
     for span in &text.spans {
         assert!(span.len > 0);
@@ -15,6 +14,12 @@ pub(crate) fn assert_well_formed(text: &Text) {
         assert!(text.text.is_char_boundary(at));
     }
     assert_eq!(at, text.text.len());
+}
+
+/// `text` is lines, none blank or begun or ended blank, its spans covering
+/// it, each a different style from the one before.
+pub(crate) fn assert_well_formed(text: &Text) {
+    assert_covered(text);
     for pair in text.spans.windows(2) {
         assert_ne!(Span { len: 0, ..pair[0] }, Span { len: 0, ..pair[1] });
     }

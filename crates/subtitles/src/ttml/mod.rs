@@ -803,3 +803,7 @@ mod samples;
 #[cfg(test)]
 #[path = "tests/ttml_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/ttml_fuzz.rs"]
+mod fuzz;

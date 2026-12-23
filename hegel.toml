@@ -1,4 +1,4 @@
-# Hegel's settings, for the protocol crates' fuzz tests (`*_fuzz.rs`).
+# Hegel's settings, for the fuzz tests (`*_fuzz.rs`).
 # `HEGEL_DEFAULT_PROFILE=fuzz cargo test --workspace fuzz` runs them long,
 # as the Fuzz workflow does each week.
 [profiles.fuzz]

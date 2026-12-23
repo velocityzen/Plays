@@ -1678,3 +1678,7 @@ mod tests;
 #[cfg(test)]
 #[path = "tests/tags_properties.rs"]
 mod properties;
+
+#[cfg(test)]
+#[path = "tests/tags_fuzz.rs"]
+mod fuzz;

@@ -1,6 +1,7 @@
-# The crates' fuzz tests (`*_fuzz.rs`), as hegel.toml's fuzz profile runs
-# them: a million cases each, new ones each run, where Tests tries the
-# same hundred every time. Once a week, or run it by hand (Actions → Fuzz).
+# Every fuzz test (`*_fuzz.rs`), as hegel.toml's fuzz profile runs them: a
+# million cases each, new ones each run, where Tests tries the same hundred
+# every time; fewer where a test says so, as the app's own do, which play a
+# clip in each. Once a week, or run it by hand (Actions → Fuzz).
 # When one fails, Hegel prints the smallest case it found and a
 # `#[hegel::reproduce_failure]` line to replay it: keep the case as a unit
 # test or with `#[hegel::explicit_test_case]`, and fix what it shows.
@@ -13,26 +14,63 @@ on:
 
 permissions: {}
 
+env:
+  HEGEL_DEFAULT_PROFILE: fuzz
+  HEGEL_PRINT_BLOB: "true"
+  # Debug info would take more of the disk than a runner has.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   fuzz:
-    name: Fuzz tests
+    name: The crates' fuzz tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
-    env:
-      HEGEL_DEFAULT_PROFILE: fuzz
-      HEGEL_PRINT_BLOB: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Rust, as rust-toolchain.toml names it
         run: rustup toolchain install
+      # The subtitles' tests are built with gpui.
+      - name: What Plays is built and tested with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
+            libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg xvfb
       - name: Fuzz
         run: |
           packages=()
-          for file in crates/*/src/tests/*_fuzz.rs; do
-              packages+=(-p "$(cut -d/ -f2 <<<"$file")")
-          done
+          while read -r crate; do
+              packages+=(-p "$crate")
+          done < <(git ls-files 'crates/*_fuzz.rs' | cut -d/ -f2 | sort -u)
           cargo test --release --locked "${packages[@]}" fuzz
+
+  app:
+    name: The app's
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust, as rust-toolchain.toml names it
+        run: rustup toolchain install
+      - name: What Plays is built and tested with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
+            libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-xcb-dev libxcb1-dev libvulkan1 mesa-vulkan-drivers ffmpeg xvfb
+      - name: FFmpeg
+        run: script/build-ffmpeg
+      - name: Fuzz
+        run: cargo test --locked -p plays fuzz
