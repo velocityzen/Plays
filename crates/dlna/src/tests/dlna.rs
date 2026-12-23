@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use network::events::{Receiver, wait, wait_for};
 
-use crate::fake::{FakeRenderer, Kind as Renderer, SOMETHING_ELSE};
+use crate::fake::{FakeRenderer, Kind as Renderer, SOMETHING_ELSE, State};
 use crate::http::Url;
 use crate::services::Offered;
 use crate::session::{GONE_AFTER, POLL};
@@ -723,16 +723,29 @@ fn a_tv_whose_events_never_come_is_asked() {
 /// Where `fake`'s events of what it does go, and one that says it does
 /// `transport`.
 fn event_of(fake: &FakeRenderer, transport: &str) -> (String, String, String) {
+    event_as(fake, Offered::AvTransport, |state| {
+        state.transport = transport.to_owned();
+    })
+}
+
+/// Where `fake`'s events of `service` go, and what one says where it's as
+/// `change` has it: it isn't.
+fn event_as(
+    fake: &FakeRenderer,
+    service: Offered,
+    change: impl FnOnce(&mut State),
+) -> (String, String, String) {
     let mut state = fake.state();
     let subscriber = state
         .subscribers
         .iter()
-        .find(|subscriber| subscriber.service == Offered::AvTransport.kind())
+        .find(|subscriber| subscriber.service == service.kind())
         .cloned()
-        .expect("subscribed to what it does");
-    let does = std::mem::replace(&mut state.transport, transport.to_owned());
-    let body = state.last_change(Offered::AvTransport);
-    state.transport = does;
+        .expect("subscribed to it");
+    let is = (state.transport.clone(), state.uri.clone(), state.volume);
+    change(&mut state);
+    let body = state.last_change(service);
+    (state.transport, state.uri, state.volume) = is;
     (subscriber.callback, subscriber.sid, body)
 }
 
@@ -740,6 +753,28 @@ fn event_of(fake: &FakeRenderer, transport: &str) -> (String, String, String) {
 fn says(fake: &FakeRenderer, transport: &str) {
     let (callback, sid, body) = event_of(fake, transport);
     notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
+}
+
+/// What the session told of since `events` were last looked at, with every
+/// event `fake` sent it till now taken in: they're taken in turn, and this
+/// has it say a volume of `level`, unlike the last, after them.
+fn told_till_now(fake: &FakeRenderer, events: &mut Receiver<Event>, level: u32) -> Vec<Event> {
+    let (callback, sid, body) = event_as(fake, Offered::RenderingControl, |state| {
+        state.volume = level;
+    });
+    notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
+    let last = Event::Volume(Volume {
+        level: level as f32 / 100.0,
+        muted: false,
+    });
+    let mut told = Vec::new();
+    let heard = wait_for(events, |event| {
+        told.push(event.clone());
+        *event == last
+    });
+    assert!(heard.is_some());
+    told.pop();
+    told
 }
 
 /// A TV whose events come late, playing the film, and asked so: the
@@ -832,12 +867,82 @@ fn an_event_as_it_is_asked_is_newer_than_the_answer() {
 }
 
 /// A TV playing the film, heard to by an event, and none of its events
-/// come from then on: only as it's asked does it say more.
+/// come from then on: only as it's asked does it say more. Those it sent
+/// are taken in, and it was asked what they had it asked.
 fn heard_playing() -> (FakeRenderer, Clock, Session, Receiver<Event>) {
     let (fake, clock, session, mut events) = playing(Renderer::Tv);
     assert!(status(&mut events, |it| it.state == TransportState::Playing).is_some());
+    // Back once it has sent them all.
+    fake.turn_volume(30);
     fake.state().silent = true;
+    told_till_now(&fake, &mut events, 20);
+    clock.until_waiting(1);
     (fake, clock, session, events)
+}
+
+/// A TV that goes on to what's next by itself, just before it's given
+/// something else, may say so only once it has that: it's asked what it
+/// does and plays, and isn't said to play what it went on to, whether it
+/// was heard to play what it was given, paused since, or is yet to be.
+#[test]
+fn what_it_went_on_to_before_it_was_given_another_is_not_what_it_plays() {
+    let other = Media {
+        url: "http://192.0.2.1:8080/cast/other".into(),
+        ..film()
+    };
+    let next = Some(next_film().url);
+    for (heard_to_play, does) in [
+        (false, "PLAYING"),
+        // Over by the time it's asked.
+        (false, "STOPPED"),
+        (true, "PAUSED_PLAYBACK"),
+    ] {
+        let (fake, clock, session, mut events) = heard_playing();
+        session.set_next(Some(&next_film())).unwrap();
+        session.load(&other).unwrap();
+        session.play().unwrap();
+        if heard_to_play {
+            polled(&fake, &clock, POLL);
+            assert_eq!(session.status().state, TransportState::Playing);
+        }
+        fake.state().transport = does.into();
+        told_till_now(&fake, &mut events, 40);
+        let polls = asked(&fake, "GetPositionInfo");
+        let (callback, sid, body) = event_as(&fake, Offered::AvTransport, |state| {
+            state.uri = next_film().url;
+            state.transport = "PLAYING".into();
+        });
+        notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
+        let told = told_till_now(&fake, &mut events, 60);
+        let strayed = |event: &Event| matches!(event, Event::Status(it) if it.url == next);
+        assert!(!told.iter().any(strayed), "{told:?}");
+        clock.until_waiting(1);
+        assert_eq!(asked(&fake, "GetPositionInfo"), polls + 1, "asked at once");
+        let status = session.status();
+        assert_eq!(status.state, TransportState::parse(does));
+        assert_eq!(status.url.as_ref(), Some(&other.url));
+
+        // That it plays what it was given last is still news.
+        if !heard_to_play {
+            says(&fake, "PLAYING");
+            told_till_now(&fake, &mut events, 70);
+            assert_eq!(session.status().state, TransportState::Playing);
+            clock.until_waiting(1);
+        }
+
+        // Given what it went on to itself, it does play it.
+        fake.state().transport = "PLAYING".into();
+        session.load(&next_film()).unwrap();
+        session.play().unwrap();
+        notify_from(IpAddr::V4(Ipv4Addr::LOCALHOST), &callback, &sid, &body);
+        told_till_now(&fake, &mut events, 80);
+        clock.until_waiting(1);
+        let status = session.status();
+        assert_eq!(
+            (status.state, status.url),
+            (TransportState::Playing, next.clone())
+        );
+    }
 }
 
 /// Given the film again as it plays, it gets going till it's heard to play:

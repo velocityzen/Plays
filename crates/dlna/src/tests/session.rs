@@ -57,6 +57,11 @@ fn unpolled(fake: &FakeRenderer, token: &str) -> (Arc<Inner>, Receiver<Event>) {
 
 /// As `unpolled`, with the renderer that `device` is.
 fn unpolled_of(device: Device, token: &str) -> (Arc<Inner>, Receiver<Event>) {
+    unpolled_by(device, token, Clock::system())
+}
+
+/// As `unpolled_of`, by `clock`.
+fn unpolled_by(device: Device, token: &str, clock: Clock) -> (Arc<Inner>, Receiver<Event>) {
     let (events, heard) = network::events::events();
     let inner = Inner {
         device,
@@ -66,7 +71,7 @@ fn unpolled_of(device: Device, token: &str) -> (Arc<Inner>, Receiver<Event>) {
         ended: AtomicBool::new(false),
         poll_every: AtomicU64::new(POLL.as_millis() as u64),
         polling: Mutex::default(),
-        clock: Clock::system(),
+        clock,
     };
     (Arc::new(inner), heard)
 }
@@ -97,7 +102,7 @@ fn an_answer_an_event_came_before_is_asked_again_at_once() {
     let (polling, wake) = clock::channel(&Clock::system());
     *lock(&inner.polling) = Some(polling);
     let told = inner.state().told;
-    assert!(!inner.doubts(&TransportState::Stopped));
+    assert!(!inner.doubts(&TransportState::Stopped, false));
     let mut state = inner.state();
     assert!(!inner.answered(&mut state, &TransportState::Playing, None, told));
     assert!(state.doubted.is_some());
@@ -126,20 +131,34 @@ fn an_answer_from_before_it_was_told_to_pause_is_not_taken() {
     assert!(wake.try_recv().is_err(), "on the next poll");
 }
 
-/// A session with a renderer that does `before`, polled: once that has
-/// answered what it does, `meanwhile` happens, and only then does it answer
-/// where it is, 7 seconds in.
+/// A session with a renderer that does `before`, polled, its clock
+/// stepped: once that has answered what it does, `meanwhile` happens, and
+/// only then does it answer where it is, 7 seconds in.
 fn polled_as(
     before: &str,
     meanwhile: impl FnOnce(&Inner),
 ) -> (FakeRenderer, Arc<Inner>, clock::Receiver<()>) {
+    let polled = polled_in(before, "", meanwhile);
+    let position = polled.1.state().status.position;
+    assert_eq!(position, Some(7.0), "heard still");
+    polled
+}
+
+/// As `polled_as`, playing `url`.
+fn polled_in(
+    before: &str,
+    url: &str,
+    meanwhile: impl FnOnce(&Inner),
+) -> (FakeRenderer, Arc<Inner>, clock::Receiver<()>) {
     let fake = FakeRenderer::start(Renderer::Speaker);
-    let (inner, _events) = unpolled(&fake, &token());
-    let (polling, wake) = clock::channel(&Clock::system());
+    let clock = Clock::stepped(Instant::now());
+    let (polling, wake) = clock::channel(&clock);
+    let (inner, _events) = unpolled_by(fake.device(), &token(), clock);
     *lock(&inner.polling) = Some(polling);
     {
         let mut state = fake.state();
         state.transport = before.into();
+        state.uri = url.into();
         state.position = 7.0;
         state.held_from = Some("GetPositionInfo".into());
     }
@@ -154,8 +173,81 @@ fn polled_as(
         fake.state().answers_held = false;
         assert_eq!(polling.join().unwrap().unwrap(), None);
     });
-    assert_eq!(inner.state().status.position, Some(7.0), "heard still");
     (fake, inner, wake)
+}
+
+/// Sent something as it's asked where it is, what it answers may be from
+/// before that: none of it is taken, and it's asked again at once, though
+/// not till all it's sent is done with.
+#[test]
+fn where_it_was_as_it_was_sent_something_is_asked_again_at_once() {
+    let url = "http://192.0.2.1:8080/cast/media";
+    let nothing = |inner: &Inner| {
+        let status = inner.state().status.clone();
+        assert_eq!(
+            (status.position, status.duration, status.url),
+            (None, None, None)
+        );
+    };
+
+    let (fake, inner, wake) = polled_in("PLAYING", url, |inner| {
+        inner.state().loaded.push(url.into());
+        inner.send(|| ());
+    });
+    nothing(&inner);
+    assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
+    assert!(wake.try_recv().is_err(), "and once");
+
+    inner.send(|| {
+        assert_eq!(inner.poll(1).unwrap(), None);
+        nothing(&inner);
+        assert!(wake.try_recv().is_err(), "it's being sent something");
+    });
+    assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
+
+    fake.state().position = 1.0;
+    assert_eq!(inner.poll(1).unwrap(), None);
+    let status = inner.state().status.clone();
+    assert_eq!(
+        (status.position, status.url.as_deref()),
+        (Some(1.0), Some(url))
+    );
+    assert!(wake.try_recv().is_err(), "that's where it is");
+}
+
+/// One that refuses to say where it is plays all the same, once it was
+/// asked; one that doesn't answer may yet say.
+#[test]
+fn one_that_refuses_to_say_where_it_is_plays_all_the_same() {
+    let mut fake = FakeRenderer::start(Renderer::Speaker);
+    let mut device = fake.device();
+    // Which takes no such question.
+    let refuses = device.rendering_control.as_ref().unwrap().control.clone();
+    device.av_transport.control = refuses;
+    let (inner, _events) = unpolled_of(device, &token());
+    // Asked often, it's asked what it does only now and then.
+    inner.poll_every.store(1, Ordering::Relaxed);
+    let plays = || {
+        let status = inner.state().status.clone();
+        (
+            status.state == TransportState::Playing,
+            status.placed_since_state(),
+        )
+    };
+    inner.update(|status| {
+        status.doing(TransportState::Playing, inner.now());
+    });
+    assert_eq!(plays(), (true, false), "yet to be asked where");
+    assert!(inner.poll(1).is_err_and(|err| !err.is_unreachable()));
+    assert_eq!(plays(), (true, true));
+
+    inner.update(|status| {
+        status.doing(TransportState::Stopped, inner.now());
+        status.doing(TransportState::Playing, inner.now());
+    });
+    fake.go_away();
+    assert!(inner.poll(1).is_err_and(|err| err.is_unreachable()));
+    assert_eq!(plays(), (true, false), "it didn't answer");
 }
 
 /// Told to pause or to play on, which it takes as it's asked where it is,
@@ -177,6 +269,36 @@ fn what_it_takes_as_its_asked_where_it_is_stays() {
         let does = inner.state().status.state.clone();
         assert_eq!(does, TransportState::parse(then), "{before}");
     }
+}
+
+/// One that starts to play somewhere else just as it answered where it is,
+/// and says so by event before that answer is here, isn't taken to play
+/// where it was, however late the answer comes: it's asked again at once.
+#[test]
+fn where_it_was_before_it_played_isnt_where_it_plays() {
+    let plays = Element::parse(
+        "<Event><InstanceID val=\"0\"><TransportState val=\"PLAYING\"/></InstanceID></Event>",
+    )
+    .unwrap();
+    let (fake, inner, wake) = polled_as("PAUSED_PLAYBACK", |inner| {
+        inner.clock.step(Duration::from_millis(1));
+        inner.changed(Evented::AvTransport, &plays);
+        inner.clock.step(Duration::from_millis(200));
+    });
+    let status = inner.state().status.clone();
+    assert_eq!(status.state, TransportState::Playing);
+    assert!(!status.placed_since_state(), "{status:?}");
+    assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
+
+    {
+        let mut state = fake.state();
+        state.transport = "PLAYING".into();
+        state.position = 30.0;
+    }
+    assert_eq!(inner.poll(1).unwrap(), None);
+    let status = inner.state().status.clone();
+    assert_eq!(status.position, Some(30.0));
+    assert!(status.placed_since_state(), "{status:?}");
 }
 
 /// An event that comes as it's asked where it is stays too, as the end of
@@ -315,7 +437,7 @@ impl Steps {
         let Some(said) = self.to_say.pop_front() else {
             return;
         };
-        if self.inner.doubts(&said) {
+        if self.inner.doubts(&said, false) {
             return self.ask();
         }
         self.inner.update(|status| {

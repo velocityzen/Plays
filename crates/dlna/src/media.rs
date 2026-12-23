@@ -420,6 +420,9 @@ pub struct Status {
     /// doing `state`. Renderers move their position on about once a
     /// second, so it was truest then.
     pub position_at: Option<Instant>,
+    /// When it was first asked where it is since it was heard doing
+    /// `state`, and answered, though it may not have said.
+    pub placed_at: Option<Instant>,
     /// Seconds, when it knows.
     pub duration: Option<f64>,
     /// Which of what it was given here it plays, by its URL, when it says.
@@ -435,6 +438,7 @@ impl Default for Status {
             state_at: None,
             position: None,
             position_at: None,
+            placed_at: None,
             duration: None,
             url: None,
             url_at: None,
@@ -443,11 +447,11 @@ impl Default for Status {
 }
 
 impl Status {
-    /// Whether where it is, where it says, was heard since it was heard
-    /// doing what it does: an event may say it plays before it's asked
-    /// where, and it may have started somewhere else.
+    /// Whether where it is was heard, or that it doesn't say, since it was
+    /// heard doing what it does: an event may say it plays before it's
+    /// asked where, and it may have started somewhere else.
     pub fn placed_since_state(&self) -> bool {
-        self.position.is_none() || self.position_at >= self.state_at
+        self.placed_at >= self.state_at
     }
 
     /// Be doing `state`, heard `at`; whether that's news.
@@ -476,6 +480,7 @@ impl Status {
         if position != self.position || !self.placed_since_state() {
             self.position = position;
             self.position_at = position.map(|_| at);
+            self.placed_at = Some(at);
         }
     }
 }

@@ -264,6 +264,8 @@ fn where_it_is_counts_once_heard_since_it_began_doing_what_it_does() {
     let then = |ms| start + std::time::Duration::from_millis(ms);
     let mut status = Status::default();
     assert!(status.doing(TransportState::Stopped, then(0)));
+    assert!(!status.placed_since_state(), "yet to be asked where");
+    status.heard_at(None, then(0));
     assert!(status.placed_since_state(), "where it doesn't say");
     status.heard_at(Some(10.0), then(1));
     assert!(status.doing(TransportState::Playing, then(2)));

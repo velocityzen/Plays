@@ -99,11 +99,17 @@ struct State {
     /// The URLs given it here, so what it plays can be told from what
     /// something else gave it.
     loaded: Vec<String>,
+    /// Where among those what it last took to play is: it has nothing from
+    /// before that to play any more, unless it's there again since.
+    taken: usize,
     /// Counts what it was sent from here, loads and seeks, begun and
     /// ended, and those under way, so an answer can be known to be from
     /// before one or during one.
     sends: u64,
     sending: u32,
+    /// Where it said it was may be from before it was sent somewhere: it's
+    /// asked again once nothing is under way.
+    unplaced: bool,
     /// An event said it plays something not given it here; it's asked on
     /// the next poll.
     suspect: bool,
@@ -135,6 +141,15 @@ struct State {
 }
 
 impl State {
+    /// Whether `url`, given it here, was given it before what it last took.
+    fn is_before(&self, url: &str) -> bool {
+        !self
+            .loaded
+            .iter()
+            .skip(self.taken)
+            .any(|given| given == url)
+    }
+
     /// It's given something, or told to pause or to play, `now`: an event
     /// that it plays, where one is yet to come, is from before.
     fn tells(&mut self, now: Instant) {
@@ -395,7 +410,16 @@ impl Inner {
         let mut state = self.state();
         state.sending -= 1;
         state.sends += 1;
+        self.place_again(&mut state);
         sent
+    }
+
+    /// Have it asked again where it is, at once, if it's `unplaced`, and
+    /// it isn't being sent somewhere.
+    fn place_again(&self, state: &mut State) {
+        if state.sending == 0 && std::mem::take(&mut state.unplaced) {
+            self.wake();
+        }
     }
 
     /// Whether something else gave it what it plays: what it's set to play,
@@ -428,10 +452,9 @@ impl Inner {
                 .any(|subscription| subscription.of == of)
     }
 
-    /// Where it says it is, and when it was there: halfway between the
-    /// asking and the answer.
-    fn position_heard(&self, timeout: Duration) -> Result<(Position, Instant)> {
-        let asked = self.now();
+    /// Where it says it is, `asked` now, and when it was there: halfway
+    /// between the asking and the answer.
+    fn position_heard(&self, asked: Instant, timeout: Duration) -> Result<(Position, Instant)> {
         let position = self.position(timeout)?;
         Ok((position, asked + self.now().duration_since(asked) / 2))
     }
@@ -465,7 +488,17 @@ impl Inner {
         };
         let played = |status: &Status| (status.url.clone(), status.url_at);
         let before = played(&self.state().status);
-        let (position, heard) = self.position_heard(POLL_ANSWER)?;
+        let asked = self.now();
+        let (position, heard) = match self.position_heard(asked, POLL_ANSWER) {
+            Ok(heard) => heard,
+            Err(err) => {
+                // One that can't say where it is plays all the same.
+                if !err.is_unreachable() {
+                    self.update(|status| status.heard_at(None, asked));
+                }
+                return Err(err);
+            }
+        };
         let since_sent = mark.is_some() && self.mark() == mark;
         let suspect = std::mem::take(&mut self.state().suspect)
             || position
@@ -477,23 +510,29 @@ impl Inner {
         }
         let playing = (position.track_uri.as_deref()).and_then(|uri| self.ours(uri));
         let mut state = self.state();
+        if !since_sent {
+            state.unplaced = true;
+            self.place_again(&mut state);
+        }
         let answer =
             answer.filter(|(answer, _)| self.answered(&mut state, answer, doubted.as_ref(), told));
         self.update_in(&mut state, |status| {
             if let Some((answer, at)) = answer {
                 status.doing(answer, at);
             }
-            // An event said meanwhile that it went on: the answer may be of
-            // what it played before.
-            if played(status) != before {
+            // It was given something meanwhile, or an event said that it
+            // went on: the answer may be of what it played before.
+            if !since_sent || played(status) != before {
                 return;
             }
             if let Some(url) = playing {
                 status.playing(&url, heard);
             }
-            if since_sent {
-                status.heard_at(position.position, heard);
-            }
+            // It began what it does since it was asked: it may have
+            // answered before, and be somewhere else now.
+            let began_since = status.state_at > Some(asked);
+            let heard_there = if began_since { asked } else { heard };
+            status.heard_at(position.position, heard_there);
             if position.duration.is_some() {
                 status.duration = position.duration;
             }
@@ -541,18 +580,21 @@ impl Inner {
     /// as it said something else when asked, which may be newer. Once it was
     /// given something again, that it stopped or plays always is, as it does
     /// both each time and may say so late. But that it plays what it was
-    /// told to last is news, though that may be over once it's asked.
-    fn doubts(&self, event: &TransportState) -> bool {
+    /// told to last is news, though that may be over once it's asked; not
+    /// where it's of what it was given `before` that.
+    fn doubts(&self, event: &TransportState, before: bool) -> bool {
         let mut state = self.state();
         state.told += 1;
         let plays = *event == TransportState::Playing;
-        let as_told = plays && state.plays_before == 0 && std::mem::take(&mut state.play_due);
+        let as_told =
+            plays && !before && state.plays_before == 0 && std::mem::take(&mut state.play_due);
         if plays && !as_told {
             state.plays_before = state.plays_before.saturating_sub(1);
         }
         let again = state.loaded.len() > 1
             && (plays || matches!(event, TransportState::Stopped | TransportState::NoMedia));
-        let doubted = *event != state.status.state && !as_told && (state.asked || again);
+        let news = *event != state.status.state && !as_told;
+        let doubted = before || (news && (state.asked || again));
         if doubted {
             state.doubted = Some(event.clone());
         } else {
@@ -588,8 +630,11 @@ impl Inner {
                 if uri.is_some_and(|uri| self.foreign(uri)) {
                     self.state().suspect = true;
                 }
+                let playing = uri.and_then(|uri| self.ours(uri));
+                let before = (playing.as_ref()).is_some_and(|url| self.state().is_before(url));
                 let state = value("TransportState").map(TransportState::parse);
-                if state.as_ref().is_some_and(|state| self.doubts(state)) {
+                let doubted = (state.as_ref()).is_some_and(|state| self.doubts(state, before));
+                if doubted || before {
                     return self.wake();
                 }
                 let duration = value("CurrentTrackDuration")
@@ -598,14 +643,14 @@ impl Inner {
                     .filter(|duration| *duration > 0.0);
                 let position = value("RelativeTimePosition").and_then(media::seconds);
                 let now = self.now();
-                let playing = uri.and_then(|uri| self.ours(uri));
-                let mut began = false;
                 self.update(|status| {
                     if let Some(url) = playing {
                         status.playing(&url, now);
                     }
-                    if let Some(state) = state {
-                        began = status.doing(state, now);
+                    // Asked where it is now, which events seldom say: by the
+                    // time that it plays is heard of, it's being asked.
+                    if state.is_some_and(|state| status.doing(state, now)) {
+                        self.wake();
                     }
                     if duration.is_some() {
                         status.duration = duration;
@@ -614,10 +659,6 @@ impl Inner {
                         status.heard_at(position, now);
                     }
                 });
-                // Asked where it is now, which events seldom say.
-                if began {
-                    self.wake();
-                }
             }
             Evented::RenderingControl => {
                 let level = value("Volume").and_then(|level| level.parse::<f32>().ok());
@@ -947,14 +988,14 @@ impl Session {
 
     /// Give it `media` to play, as play then plays.
     pub fn load(&self, media: &Media) -> Result<()> {
-        let again = {
+        let given = {
             let mut state = self.inner.state();
-            let again = !state.loaded.is_empty();
             state.loaded.push(media.url.trim().to_owned());
-            again
+            state.loaded.len() - 1
         };
         self.inner.send(|| self.set_uri(media))?;
-        if again {
+        self.inner.state().taken = given;
+        if given > 0 {
             self.inner.given_again();
         }
         Ok(())

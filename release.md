@@ -38,6 +38,8 @@
 - A cast of a network stream no longer stalls about 11 seconds in, as on a Roku
 - Some older MPEG-TS streams that played nothing on a TV can be cast
 - A film cast to a DLNA TV is no longer taken as over while the TV plays it, as when you pick other subtitles
+- When a DLNA TV starts to play from another place, the block no longer shows the old place for a moment
+- If a DLNA TV goes on to the next file just as you pick another one, it no longer pauses the one that you picked
 - A block cast to a DLNA TV shows at once that you paused it or played it on
 - If an AirPlay speaker leaves its volume to Plays, the volume that you set on the speaker works
 - Sound to an AirPlay speaker no longer jumps after about a day without a pause
