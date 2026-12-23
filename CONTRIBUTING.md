@@ -265,6 +265,8 @@ which `crates/test-timers` does not read.
 
 ## Conventions
 
+- A commit message: a subject of 72 characters at most, an empty line, then
+  the text.
 - Naming: [ARCHITECTURE.md](ARCHITECTURE.md#naming).
 - `cargo clippy --workspace --all-targets --all-features` prints nothing.
   The lints are in the root `Cargo.toml`: a function over 100 lines is
