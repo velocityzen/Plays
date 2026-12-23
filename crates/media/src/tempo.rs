@@ -278,25 +278,32 @@ impl Stretch {
     fn best(&self, after: usize, nominal: usize) -> usize {
         let low = nominal.saturating_sub(self.search);
         let high = nominal + self.search;
-        let rough = (low..=high)
-            .step_by(ROUGH)
-            .max_by(|&a, &b| {
-                let a = self.likeness(after, a, ROUGH);
-                let b = self.likeness(after, b, ROUGH);
-                a.total_cmp(&b)
-            })
+        let rough = self
+            .likest(after, (low..=high).step_by(ROUGH), ROUGH)
             .unwrap_or(nominal);
         let near = rough.saturating_sub(ROUGH - 1).max(low)..=(rough + ROUGH - 1).min(high);
-        near.max_by(|&a, &b| {
-            self.likeness(after, a, 1)
-                .total_cmp(&self.likeness(after, b, 1))
-        })
-        .unwrap_or(rough)
+        self.likest(after, near, 1).unwrap_or(rough)
+    }
+
+    /// The one of `places` most like the half window at `after`, by every
+    /// `every` frames: of those as much, the last.
+    fn likest(
+        &self,
+        after: usize,
+        places: impl Iterator<Item = usize>,
+        every: usize,
+    ) -> Option<usize> {
+        places
+            .map(|at| (at, self.likeness(after, at, every)))
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(at, _)| at)
     }
 
     /// How alike the half windows at `a` and `b` sound, both channels as
     /// one, every `every` frames.
     fn likeness(&self, a: usize, b: usize, every: usize) -> f32 {
+        #[cfg(test)]
+        COMPARED.with(|compared| compared.set(compared.get() + 1));
         let (frames, _) = self.input[..self.held * SOURCE_CHANNELS].as_chunks::<SOURCE_CHANNELS>();
         frames[a..a + self.hop]
             .iter()
@@ -321,6 +328,12 @@ impl Stretch {
         self.after = self.after.map(|after| after - gone);
         self.input_pts += gone as f64 / f64::from(self.rate);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many half windows were compared.
+    static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The speed after `speed` in `SPEEDS`, `faster` or slower; the fastest

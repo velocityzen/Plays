@@ -85,3 +85,36 @@ fn any_sound_at_any_speeds_is_heard_in_order_and_no_louder(tc: TestCase) {
         "it takes all the sound it's fed, as it wants it"
     );
 }
+
+/// Where a window goes on best is the place the most alike, of those as
+/// much the last, roughly and then around that, whatever the sound:
+/// silence too, where all are.
+#[hegel::test]
+fn a_window_goes_on_from_the_place_most_alike(tc: TestCase) {
+    let pattern = tc.draw(
+        gs::vecs(gs::floats::<f32>().min_value(-1.0).max_value(1.0))
+            .min_size(1)
+            .max_size(64),
+    );
+    let mut stretch = Stretch::new(8_000);
+    let held = stretch.feed(0.0, &sound(&pattern, 8_000));
+    let most = held - stretch.hop;
+    let after = tc.draw(gs::integers::<usize>().max_value(most));
+    let nominal = tc.draw(gs::integers::<usize>().max_value(most - stretch.search));
+    let likest = |places: Vec<usize>, every| {
+        let like = |&at: &usize| stretch.likeness(after, at, every);
+        let most = places.iter().map(like).max_by(f32::total_cmp).unwrap();
+        let mut alike = places
+            .iter()
+            .filter(|at| like(at).to_bits() == most.to_bits());
+        *alike.next_back().unwrap()
+    };
+    let (low, high) = (
+        nominal.saturating_sub(stretch.search),
+        nominal + stretch.search,
+    );
+    let rough = likest((low..=high).step_by(ROUGH).collect(), ROUGH);
+    let near = |at: &usize| at.abs_diff(rough) < ROUGH;
+    let best = likest((low..=high).filter(near).collect(), 1);
+    assert_eq!(stretch.best(after, nominal), best);
+}

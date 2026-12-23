@@ -88,6 +88,24 @@ fn faster_or_slower_its_first_half_window_is_heard_as_it_is_not_faded_in() {
     }
 }
 
+/// Each place a window may go on from is compared once with the sound
+/// before it, roughly and then around the best of those.
+#[test]
+fn a_place_is_compared_once() {
+    let mut stretch = Stretch::new(RATE);
+    stretch.feed(0.0, &tone(440.0, 0.5));
+    COMPARED.set(0);
+    let nominal = stretch.search * 2;
+    stretch.best(0, nominal);
+    let roughly = (2 * stretch.search + 1).div_ceil(ROUGH);
+    let around = 2 * ROUGH - 1;
+    let compared = COMPARED.get();
+    assert!(
+        (roughly..=roughly + around).contains(&compared),
+        "{compared}"
+    );
+}
+
 #[test]
 fn reset_its_first_half_window_is_heard_as_it_is_again() {
     let sound = tone(700.0, 0.5);
