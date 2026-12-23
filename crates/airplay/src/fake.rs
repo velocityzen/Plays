@@ -201,6 +201,9 @@ pub struct State {
     /// Whether the event connection, once the sender's on it, is held
     /// untaken while it's set: as a receiver slow to take it.
     pub events_held: bool,
+    /// Whether sound that comes is held untaken while it's set: buffered, it
+    /// reads no more of it then.
+    pub sound_held: bool,
     /// Its queue: each item's id, and where it starts. The first plays.
     queue: Vec<(String, f64)>,
     /// Where those it's told are its PTP peers follow its clock, here:
@@ -402,6 +405,9 @@ impl Owner for Fake {
                     }
                     Heard::EventsClosed => state.events_closed = true,
                     Heard::Sound { timestamp, packet } => {
+                        drop(state);
+                        let held = |state: &State| state.sound_held && !state.gone;
+                        let mut state = self.state.wait_until(|state| !held(state));
                         let seq = packet.seq;
                         let mut again = true;
                         state.packets.entry(timestamp).or_insert_with(|| {
@@ -627,6 +633,7 @@ impl FakeReceiver {
                 closed: 0,
                 events_closed: false,
                 events_held: false,
+                sound_held: false,
                 queue: Vec::new(),
                 ptp_port: None,
                 ptp_silent: false,

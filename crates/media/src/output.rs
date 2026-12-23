@@ -603,6 +603,7 @@ impl Speaker {
         on_event: impl Fn(DeviceEvent) + Send + 'static,
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
+        stream.give_up_once(Arc::clone(&stop));
         let name = playing.name.clone();
         let thread = std::thread::Builder::new()
             .name("airplay speaker".into())
@@ -699,7 +700,11 @@ fn speak(
             heard.saturating_duration_since(now).as_secs_f64(),
             now,
         );
-        stream.write(&mix).map_err(|err| err.to_string())?;
+        match stream.write(&mix) {
+            // Given up as it's to stop.
+            Err(_) if stop.load(Ordering::Relaxed) => break,
+            sent => sent.map_err(|err| err.to_string())?,
+        }
         if let Some(left) = unsettled {
             unsettled = left
                 .checked_sub(SPEAKER_FRAMES as u64)

@@ -1,3 +1,6 @@
+use std::io::Read;
+use std::net::{Ipv4Addr, Shutdown, TcpListener};
+
 use super::*;
 use crate::fake::{FakeReceiver, Kind, Packet, Received, Shown};
 use crate::now_playing::Artwork;
@@ -369,6 +372,90 @@ fn each_buffered_packet_names_its_format_and_one_none_names_goes_in_realtime() {
     assert_eq!(stream.sound(), Sound::realtime(Format::PCM));
     assert!(sent(&fake, "SETPEERS").is_empty());
     stream.stop();
+}
+
+/// A speaker that takes no more buffered sound isn't waited on once nobody
+/// wants the stream: nor asked to end it, which it wouldn't answer.
+#[test]
+fn a_speaker_that_takes_no_more_sound_is_not_waited_on() {
+    let alac = Format::ALAC.audio_format();
+    let (fake, clock, ptp) = buffering(alac, alac);
+    let (mut stream, mut events) = connect(&fake.device(), &clock, &ptp);
+    let unwanted = Arc::new(AtomicBool::new(false));
+    stream.give_up_once(Arc::clone(&unwanted));
+    let noise = noise(16, 16);
+    stream
+        .write(&noise[..FRAMES_PER_PACKET * CHANNELS])
+        .unwrap();
+    // Each packet from now on is due, and goes at once.
+    clock.step(Duration::from_secs(3600));
+    stream.write(&noise).unwrap();
+    wait_for_named(&fake, 17);
+
+    fake.state().sound_held = true;
+    unwanted.store(true, Ordering::Relaxed);
+    // They go as long as there's room for them on the way.
+    let err = loop {
+        if let Err(err) = stream.write(&noise) {
+            break err;
+        }
+    };
+    assert!(err.to_string().contains("takes no more sound"), "{err}");
+    assert!(matches!(events.try_recv(), Ok(Event::Gone)));
+    stream.stop();
+    let ends = |request: &Received| request.method == "TEARDOWN";
+    assert!(!fake.state().requests.iter().any(ends));
+    fake.state().sound_held = false;
+}
+
+/// A connection there's no more room on, whose writes say so at once, as
+/// a stream's do after a while; and its other end.
+fn full() -> (TcpStream, TcpStream) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut data = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (other, _) = listener.accept().unwrap();
+    data.set_nonblocking(true).unwrap();
+    while data.write(&[0; 1 << 16]).is_ok() {}
+    (data, other)
+}
+
+#[test]
+fn a_write_that_waits_is_given_up_when_told_and_not_before() {
+    let (mut data, _other) = full();
+    let mut looks = 0;
+    let up = || {
+        looks += 1;
+        looks == 3
+    };
+    // More than the system makes room for, however much that grows to.
+    let more = vec![1; 32 << 20];
+    let err = write_unless(&mut data, &more, up).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::TimedOut);
+    assert_eq!(looks, 3);
+}
+
+/// What went before is not sent again.
+#[test]
+fn a_write_that_waits_goes_on_once_it_is_taken() {
+    let (mut data, other) = full();
+    let mut other = Some(other);
+    let mut reading = None;
+    let all: Vec<u8> = (0..3 << 20).map(|n| (n % 251) as u8 + 1).collect();
+    let up = || {
+        // It waited: read from now on.
+        if let Some(mut other) = other.take() {
+            reading = Some(std::thread::spawn(move || {
+                let mut taken = Vec::new();
+                other.read_to_end(&mut taken).map(|_| taken)
+            }));
+        }
+        false
+    };
+    write_unless(&mut data, &all, up).unwrap();
+    data.shutdown(Shutdown::Write).unwrap();
+    let taken = reading.expect("it waited").join().unwrap().unwrap();
+    let first = taken.iter().position(|&byte| byte != 0).unwrap();
+    assert!(taken[first..] == all[..], "not as sent");
 }
 
 /// Flushed, buffered sound is held and dropped up to the next packet; what

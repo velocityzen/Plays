@@ -10,8 +10,9 @@
 //! under a key the ANNOUNCE gives wrapped for it.
 
 use std::collections::VecDeque;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,7 +22,7 @@ use network::lock;
 use plist::{Dictionary, Value};
 
 use crate::codec::{Encoder, Encoders, Format, Sound};
-use crate::connection::Request;
+use crate::connection::{REPLY_TIMEOUT, Request};
 use crate::credentials::Credentials;
 use crate::crypto;
 use crate::device::{Device, Features, Leaves, Redundancy, Shows};
@@ -49,6 +50,12 @@ const ROOM: usize = 1500 - 40 - 8 - 12 - 16 - 8;
 const MASTER_WAIT: Duration = Duration::from_secs(3);
 /// How long the speaker has to take buffered sound's connection.
 const DATA_CONNECT: Duration = Duration::from_secs(5);
+/// How long the speaker has to take a packet of buffered sound: one that
+/// lost its power or its network takes none, and would be waited on for as
+/// long as the system tries, which is minutes.
+const DATA_STALL: Duration = REPLY_TIMEOUT;
+/// How often a packet that waits to be taken looks whether it's still to go.
+const DATA_LOOK: Duration = Duration::from_millis(100);
 /// The lowest volume in dB, and silence.
 const MIN_DB: f32 = -30.0;
 const MUTED_DB: f32 = -144.0;
@@ -144,6 +151,9 @@ pub struct AudioStream {
     /// Whether a speaker told as MediaRemote does was told the commands it
     /// may ask for.
     offered: bool,
+    /// Set once nobody waits for it to play on: a packet that the speaker
+    /// doesn't take is then given up.
+    unwanted: Arc<AtomicBool>,
 }
 
 /// How the packets go.
@@ -510,6 +520,7 @@ impl AudioStream {
             item: None,
             state: None,
             offered: false,
+            unwanted: Arc::default(),
         };
         stream.record().map_err(turned_down)?;
         Ok(stream)
@@ -556,6 +567,13 @@ impl AudioStream {
     /// Frames written since the stream started, or since the last flush.
     pub fn frames(&self) -> u64 {
         self.sent + (self.pending.len() / CHANNELS) as u64
+    }
+
+    /// Give up on a packet that the speaker doesn't take once `unwanted` is
+    /// set, not only once it had its time: for whoever is to stop the
+    /// stream while another thread writes to it.
+    pub fn give_up_once(&mut self, unwanted: Arc<AtomicBool>) {
+        self.unwanted = unwanted;
     }
 
     /// When the `frame`th frame since the stream started (or the last
@@ -647,7 +665,15 @@ impl AudioStream {
                 // Its length counts its own two bytes.
                 let length = u16::try_from(packet.len() + 2)
                     .map_err(|_| Error::protocol("a packet past 64 KiB"))?;
-                data.write_all(&[&length.to_be_bytes()[..], &packet].concat())?;
+                let packet = [&length.to_be_bytes()[..], &packet].concat();
+                let clock = self.control.clock();
+                let until = clock.now() + DATA_STALL;
+                let up = || {
+                    self.unwanted.load(Ordering::Relaxed)
+                        || self.control.gone()
+                        || clock.now() >= until
+                };
+                write_unless(data, &packet, up).inspect_err(|_| self.control.lost())?;
                 self.seq = (self.seq + 1) & rtp::BUFFERED_SEQ;
             }
         }
@@ -1090,11 +1116,37 @@ fn buffered(
     let at = SocketAddr::new(remote, port(&stream, "dataPort")?);
     let data = TcpStream::connect_timeout(&at, DATA_CONNECT).map_err(refused)?;
     data.set_nodelay(true).map_err(refused)?;
+    data.set_write_timeout(Some(DATA_LOOK)).map_err(refused)?;
     Ok(Transport::Buffered {
         data,
         following,
         _control_socket: control_socket,
     })
+}
+
+/// Write all of `bytes` to `data`, whose writes wait `DATA_LOOK` each; given
+/// up once it waits and `up` says so.
+fn write_unless(
+    data: &mut impl Write,
+    mut bytes: &[u8],
+    mut up: impl FnMut() -> bool,
+) -> std::io::Result<()> {
+    while !bytes.is_empty() {
+        match data.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(written) => bytes = &bytes[written..],
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            // Which of the two it is depends on the system.
+            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                if up() {
+                    let why = "the speaker takes no more sound";
+                    return Err(std::io::Error::new(ErrorKind::TimedOut, why));
+                }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
 }
 
 /// How long `n` frames play for, at `rate` frames a second. Whole seconds

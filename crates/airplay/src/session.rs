@@ -231,6 +231,12 @@ impl Control {
         self.gone.load(Ordering::Relaxed)
     }
 
+    /// Take the receiver as gone, as when it takes no more of what it's
+    /// sent on another connection: it isn't asked to end the session.
+    pub fn lost(&self) {
+        went(&self.gone, &self.events);
+    }
+
     /// The session's URI, for its RTSP requests.
     pub fn uri(&self) -> String {
         self.connection().uri()

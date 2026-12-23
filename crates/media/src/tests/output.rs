@@ -149,6 +149,37 @@ fn connect_by(
     .expect("connected to the fake")
 }
 
+/// A stream to `speaker`, which takes ALAC buffered, following its PTP
+/// clock from here, on `clock`.
+fn connect_buffered(
+    speaker: &FakeReceiver,
+    clock: &network::clock::Clock,
+) -> (AudioStream, Receiver<ReceiverEvent>, Arc<airplay::Ptp>) {
+    let here = std::net::Ipv4Addr::LOCALHOST.into();
+    let me = 0x0200_00FF_FE00_0099;
+    let ptp = airplay::Ptp::listen(clock.clone(), me, here, (0, 0), speaker.ptp_port());
+    let ptp = Arc::new(ptp.expect("ports for PTP here"));
+    let alac = airplay::Format::ALAC.audio_format();
+    let mut state = speaker.state();
+    state.list_formats(alac);
+    state.list_buffered(alac);
+    state.ptp_port = Some(ptp.addresses().1.port());
+    drop(state);
+    let (stream, events) = AudioStream::connect_following(
+        &speaker.device(),
+        None,
+        &Sender::new("Plays"),
+        None,
+        &|_| None,
+        clock.clone(),
+        &ptp,
+    )
+    .expect("connected to the fake");
+    let buffered = airplay::Sound::buffered(airplay::Format::ALAC);
+    assert_eq!(stream.sound(), buffered);
+    (stream, events, ptp)
+}
+
 /// Play into `stream`, `speaker`'s, which says its `events`, telling `told`
 /// what becomes of it, its first packet sent.
 fn play_by(
@@ -353,29 +384,7 @@ fn a_speaker_that_lists_aac_eld_alone_gets_the_mix_in_it() {
 fn a_speaker_that_buffers_gets_the_mix_buffered() {
     let speaker = FakeReceiver::start(Kind::Speaker);
     let clock = network::clock::Clock::system();
-    let here = std::net::Ipv4Addr::LOCALHOST.into();
-    let me = 0x0200_00FF_FE00_0099;
-    let ptp = airplay::Ptp::listen(clock.clone(), me, here, (0, 0), speaker.ptp_port());
-    let ptp = Arc::new(ptp.expect("ports for PTP here"));
-    let alac = airplay::Format::ALAC.audio_format();
-    let mut state = speaker.state();
-    state.list_formats(alac);
-    state.list_buffered(alac);
-    state.ptp_port = Some(ptp.addresses().1.port());
-    drop(state);
-    let sender = Sender::new("Plays");
-    let (stream, events) = AudioStream::connect_following(
-        &speaker.device(),
-        None,
-        &sender,
-        None,
-        &|_| None,
-        clock,
-        &ptp,
-    )
-    .expect("connected to the fake");
-    let buffered = airplay::Sound::buffered(airplay::Format::ALAC);
-    assert_eq!(stream.sound(), buffered);
+    let (stream, events, _ptp) = connect_buffered(&speaker, &clock);
     let mixer = Mixer::new(44_100, 1.0);
     tone_in(&mixer, 10.0);
     let mut output = AudioOutput::with_mixer(mixer.clone());
@@ -396,6 +405,23 @@ fn a_speaker_that_buffers_gets_the_mix_buffered() {
             .any(|packet| packet.samples.iter().any(|sample| sample.abs() > 0.01)),
         "the tone"
     );
+}
+
+/// One that takes no more of it, as one that lost its power, isn't waited
+/// on to let go of the output, which isn't told it was lost.
+#[test]
+fn an_output_is_let_go_of_though_its_speaker_takes_no_more_sound() {
+    let clock = network::clock::Clock::stepped(Instant::now());
+    let speaker = FakeReceiver::start_by(Kind::Speaker, clock.clone());
+    let (stream, events, _ptp) = connect_buffered(&speaker, &clock);
+    let (told, hears) = mpsc::channel();
+    let output = play_by(&speaker, stream, events, told);
+    speaker.state().sound_held = true;
+    // All it sends is due, till there's no more room for it.
+    let_go(output, &clock);
+    speaker.state().sound_held = false;
+    let lost = |event: DeviceEvent| matches!(event, DeviceEvent::Lost);
+    assert!(!hears.try_iter().any(lost));
 }
 
 /// A speaker that lists ALAC or PCM, 24-bit stereo at 48 kHz, gets the
