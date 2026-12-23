@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use network::events;
@@ -33,8 +33,11 @@ fn ask_on(stream: &mut TcpStream, remote: &Remote, path: &str, token: &str) -> u
 
 /// As `ask_on`, on a connection of its own.
 fn ask(remote: &Remote, path: &str, token: &str) -> u16 {
-    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, remote.port())).unwrap();
-    ask_on(&mut stream, remote, path, token)
+    ask_on(&mut connect(remote), remote, path, token)
+}
+
+fn connect(remote: &Remote) -> TcpStream {
+    TcpStream::connect((Ipv4Addr::LOCALHOST, remote.port())).unwrap()
 }
 
 /// The last SETUP of `requests`.
@@ -337,6 +340,109 @@ fn a_speaker_whose_stream_ended_is_turned_away() {
     let token = listening.token.to_string();
     drop(listening);
     assert_eq!(ask(&remote, "/ctrl-int/1/pause", &token), 403);
+}
+
+/// Turned away, a connection is closed: kept open, it'd hold a place.
+#[test]
+fn a_connection_turned_away_is_closed() {
+    let remote = remote();
+    let mut stream = connect(&remote);
+    assert_eq!(ask_on(&mut stream, &remote, "/ctrl-int/1/pause", "1"), 403);
+    assert!(Message::read(&mut stream, false).is_err(), "still open");
+    let mut stream = connect(&remote);
+    stream.write_all(b"pause\r\n\r\n").unwrap();
+    let answer = Message::read(&mut stream, false).unwrap();
+    assert_eq!(answer.head.status(), Some(403));
+    assert!(Message::read(&mut stream, false).is_err(), "still open");
+}
+
+/// A request is to come whole within `IDLE` of the last answer, or of when
+/// its connection was taken.
+#[test]
+fn a_connection_that_sends_no_whole_request_in_time_is_closed() {
+    let clock = Clock::stepped(Instant::now());
+    let remote = Remote::start_by(Ipv4Addr::LOCALHOST, clock.clone()).unwrap();
+    let (events, _heard) = events::events();
+    let listening = remote.listen(events);
+    let token = listening.token.to_string();
+    let mut stream = connect(&remote);
+    clock.until_deadlines(1);
+    for _ in 0..3 {
+        clock.step(IDLE - Duration::from_secs(1));
+        assert_eq!(
+            ask_on(&mut stream, &remote, "/ctrl-int/1/play", &token),
+            204
+        );
+    }
+    stream
+        .write_all(b"GET /ctrl-int/1/play HTTP/1.1\r\n")
+        .unwrap();
+    clock.step(IDLE);
+    // What comes after it's over wakes the read that waits, or is refused.
+    let _ = stream.write_all(b"Host: speaker\r\n");
+    assert!(Message::read(&mut stream, false).is_err(), "answered");
+}
+
+#[test]
+fn a_device_has_no_more_than_its_share_of_connections() {
+    let remote = remote();
+    let (events, _heard) = events::events();
+    let listening = remote.listen(events);
+    let token = listening.token.to_string();
+    let asks =
+        |stream: &mut TcpStream, token: &str| ask_on(stream, &remote, "/ctrl-int/1/play", token);
+    let mut open: Vec<TcpStream> = (0..MAX_PER_PEER).map(|_| connect(&remote)).collect();
+    for stream in &mut open {
+        assert_eq!(asks(stream, &token), 204);
+    }
+    let mut more = connect(&remote);
+    assert!(Message::read(&mut more, false).is_err(), "one too many");
+    for stream in &mut open {
+        assert_eq!(asks(stream, &token), 204, "those open go on");
+    }
+    // One closed leaves its place to another.
+    let mut closed = open.pop().unwrap();
+    assert_eq!(asks(&mut closed, "0"), 403);
+    assert!(Message::read(&mut closed, false).is_err());
+    assert_eq!(asks(&mut connect(&remote), &token), 204);
+}
+
+#[test]
+fn many_devices_have_no_more_connections_than_all_may() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let shared = Arc::new(Shared::default());
+    let from = |device: usize| shared.take(&stream, Ipv4Addr::from(device as u32).into());
+    let mut places: Vec<Place> = (0..MAX_CONNECTIONS).map_while(from).collect();
+    assert_eq!(places.len(), MAX_CONNECTIONS);
+    assert!(from(MAX_CONNECTIONS).is_none());
+    places.pop();
+    assert!(from(MAX_CONNECTIONS).is_some());
+}
+
+/// As with no file descriptors left: it neither ends nor runs on at once.
+#[test]
+fn after_a_connection_that_cannot_be_taken_it_waits_and_takes_the_next() {
+    let clock = Clock::stepped(Instant::now());
+    let shared = Arc::new(Shared::default());
+    let (asking, asked) = mpsc::channel();
+    let next = || {
+        asking.send(()).unwrap();
+        Err(io::ErrorKind::Other.into())
+    };
+    thread::scope(|scope| {
+        let accepting = scope.spawn(|| accept(&next, &shared, &clock));
+        for _ in 0..3 {
+            asked.recv().unwrap();
+            clock.until_waiting(1);
+            assert!(asked.try_recv().is_err(), "asked again at once");
+            clock.step(ACCEPT_AGAIN);
+        }
+        asked.recv().unwrap();
+        shared.stop.stop();
+        clock.wake();
+        accepting.join().unwrap();
+    });
 }
 
 /// Dropped, it closes the connections open, and takes no more.

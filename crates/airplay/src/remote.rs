@@ -13,16 +13,18 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use network::clock::Clock;
 use network::events::Events;
-use network::http::Reader;
-use network::lock;
+use network::http::{Deadline, Reader};
 use network::mdns::Service;
+use network::sync::Stop;
+use network::{Accepted, lock};
 use plist::{Dictionary, Value};
 
 use crate::audio::volume_from_db;
@@ -162,6 +164,17 @@ impl Event {
     }
 }
 
+/// How long a connection waits for its next request, all of it: one sent a
+/// byte at a time takes no longer.
+const IDLE: Duration = Duration::from_secs(30);
+/// How many connections are open at once, and how many of them from one
+/// address: a speaker asks on one or two. More are closed as they come.
+const MAX_CONNECTIONS: usize = 32;
+const MAX_PER_PEER: usize = 4;
+/// How long to wait after taking a connection failed, as it does while the
+/// app is out of file descriptors, before trying again.
+const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
+
 /// The sender's remote control: where speakers ask, and the streams whose
 /// speakers may. Takes no more requests once dropped.
 pub struct Remote {
@@ -177,48 +190,67 @@ pub struct Remote {
 struct Shared {
     /// Where each stream's speaker's asking goes, by its token.
     streams: Mutex<HashMap<u32, Events<Event>>>,
-    /// The connections open, by number, to close as it stops.
-    connections: Mutex<HashMap<u64, TcpStream>>,
+    /// The connections open, by number, with whose each is, to close as it
+    /// stops.
+    connections: Mutex<HashMap<u64, (IpAddr, TcpStream)>>,
     /// The next connection's number.
     next: AtomicU64,
-    gone: AtomicBool,
+    stop: Stop,
+}
+
+impl Shared {
+    /// A place for `stream`, from `peer`, unless too many are open.
+    fn take(self: &Arc<Self>, stream: &TcpStream, peer: IpAddr) -> Option<Place> {
+        let kept = stream
+            .try_clone()
+            .inspect_err(|err| log::debug!("airplay: can't take {peer}'s connection: {err}"))
+            .ok()?;
+        let mut open = lock(&self.connections);
+        let theirs = open.values().filter(|(from, _)| *from == peer).count();
+        if open.len() >= MAX_CONNECTIONS || theirs >= MAX_PER_PEER {
+            log::debug!(
+                "airplay: {} connections open, {theirs} from {peer}: closing another",
+                open.len()
+            );
+            return None;
+        }
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        open.insert(number, (peer, kept));
+        Some(Place {
+            shared: Arc::clone(self),
+            number,
+        })
+    }
+}
+
+/// An open connection's place among them, given back once dropped.
+struct Place {
+    shared: Arc<Shared>,
+    number: u64,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        lock(&self.shared.connections).remove(&self.number);
+    }
 }
 
 impl Remote {
-    /// Take requests at a port of this computer's, at all its addresses.
-    pub fn start() -> io::Result<Self> {
-        Self::start_at(Ipv4Addr::UNSPECIFIED)
+    /// Take requests at a port of this computer's, at `address`: all its
+    /// addresses, or, in a test, its loopback alone.
+    pub fn start_at(address: Ipv4Addr) -> io::Result<Self> {
+        Self::start_by(address, Clock::system())
     }
 
-    /// As `start`, at `address` alone: a test's loopback.
-    pub fn start_at(address: Ipv4Addr) -> io::Result<Self> {
+    /// As `start_at`, its requests timed by `clock`.
+    fn start_by(address: Ipv4Addr, clock: Clock) -> io::Result<Self> {
         let listener = TcpListener::bind((address, 0))?;
         let address = listener.local_addr()?;
         let shared = Arc::new(Shared::default());
         let accepting = Arc::clone(&shared);
         let thread = thread::Builder::new()
             .name("airplay remote".into())
-            .spawn(move || {
-                for stream in listener.incoming() {
-                    if accepting.gone.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok(stream) = stream else {
-                        continue;
-                    };
-                    let number = accepting.next.fetch_add(1, Ordering::Relaxed);
-                    if let Ok(kept) = stream.try_clone() {
-                        lock(&accepting.connections).insert(number, kept);
-                    }
-                    let shared = Arc::clone(&accepting);
-                    let _ = thread::Builder::new()
-                        .name("airplay remote request".into())
-                        .spawn(move || {
-                            serve(stream, &shared);
-                            lock(&shared.connections).remove(&number);
-                        });
-                }
-            })?;
+            .spawn(move || accept(&|| listener.accept(), &accepting, &clock))?;
         Ok(Self {
             id: rand::random(),
             address,
@@ -287,8 +319,8 @@ impl Drop for Remote {
     /// Stop taking requests: those open closed, and the listener woken to
     /// see it, and waited for to close.
     fn drop(&mut self) {
-        self.shared.gone.store(true, Ordering::Relaxed);
-        for (_, stream) in lock(&self.shared.connections).drain() {
+        self.shared.stop.stop();
+        for (_, (_, stream)) in lock(&self.shared.connections).drain() {
             let _ = stream.shutdown(Shutdown::Both);
         }
         let here = match self.address {
@@ -324,9 +356,54 @@ fn number(value: &Value) -> Option<f64> {
         .or_else(|| value.as_signed_integer().map(|number| number as f64))
 }
 
-/// Answer the requests on `stream` till it closes: each command, of a
-/// stream's speaker that's listened to, goes to that stream.
-fn serve(mut stream: TcpStream, shared: &Shared) {
+/// Take the connections `next` gives till told to stop, each served by a
+/// thread of its own, its requests timed by `clock`.
+fn accept(
+    next: &dyn Fn() -> io::Result<(TcpStream, SocketAddr)>,
+    shared: &Arc<Shared>,
+    clock: &Clock,
+) {
+    loop {
+        let taken = next();
+        if shared.stop.stopped() {
+            return;
+        }
+        let (stream, peer) = match taken {
+            Ok((stream, peer)) => (Accepted::from(stream), peer.ip()),
+            Err(err) => {
+                log::debug!("airplay: can't take a connection: {err}");
+                if clock.wait_until(clock.now() + ACCEPT_AGAIN, &shared.stop) {
+                    return;
+                }
+                continue;
+            }
+        };
+        let taken = clock.now();
+        let Some(place) = shared.take(&stream, peer) else {
+            continue;
+        };
+        let clock = clock.clone();
+        let spawned = thread::Builder::new()
+            .name("airplay remote request".into())
+            .spawn(move || {
+                serve(&stream, (taken, clock), &place.shared);
+                // Whoever sees it closed can open another.
+                drop(place);
+                drop(stream);
+            });
+        if let Err(err) = spawned {
+            log::warn!("airplay: can't take a speaker's connection: {err}");
+        }
+    }
+}
+
+/// Answer the requests on `stream`, each to come whole within `IDLE` of the
+/// last answer by the clock, the first of when it was `taken`: each
+/// command, of a stream's speaker that's listened to, goes to that stream.
+/// One turned away is asked no more on it.
+fn serve(stream: &TcpStream, (taken, clock): (Instant, Clock), shared: &Shared) {
+    let mut stream = Deadline::timed_by(stream, clock);
+    stream.start_from(taken, IDLE);
     let mut reader = Reader::default();
     while let Ok(Some(request)) = reader.read(&mut stream, false) {
         let path = request.head.request().map(|(_, path)| path.to_owned());
@@ -352,7 +429,8 @@ fn serve(mut stream: TcpStream, shared: &Shared) {
             "HTTP/1.1 {status}\r\nDAAP-Server: Plays\r\nContent-Type: application/x-dmap-tagged\r\n\
              Content-Length: 0\r\n\r\n"
         );
-        if stream.write_all(reply.as_bytes()).is_err() {
+        stream.start(IDLE);
+        if stream.write_all(reply.as_bytes()).is_err() || !status.starts_with('2') {
             break;
         }
     }

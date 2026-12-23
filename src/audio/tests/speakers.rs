@@ -69,6 +69,22 @@ fn a_speaker_is_told_its_own_volume_once_as_it_starts() {
     assert_eq!(set, ["volume: -12.000000"], "where it was, once");
 }
 
+/// Nothing else on the network is let ask till a speaker is there to.
+#[test]
+fn what_speakers_ask_is_taken_from_the_first_played_through() {
+    let speaker = FakeReceiver::start(Kind::Speaker);
+    let speakers = speakers(&[&speaker]);
+    let id = &speakers.list()[0].id;
+    assert_eq!(speakers.remote_port(), 0, "no port open");
+    let mut first = output();
+    speakers.open(&mut first, id, |_| {}).expect("playing");
+    let port = speakers.remote_port();
+    assert_ne!(port, 0);
+    let mut second = output();
+    speakers.open(&mut second, id, |_| {}).expect("playing");
+    assert_eq!(speakers.remote_port(), port, "the same for the next");
+}
+
 /// A speaker that lists every format gets the best, the mixer at its rate;
 /// one that played in a format before starts there instead; and one lost
 /// before it settled starts a format down the next time.

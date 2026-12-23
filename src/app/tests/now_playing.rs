@@ -288,7 +288,6 @@ fn through(
         let pairings = Arc::clone(&cx.global::<AppPairings>().0);
         Arc::new(Speakers::with(vec![speaker.device()], pairings))
     });
-    let port = speakers.remote_port();
     let devices = Devices {
         local: Local {
             list: Vec::new,
@@ -297,7 +296,7 @@ fn through(
             watch: drop,
         },
         bluetooth: Bluetooth::NONE,
-        speakers: Some(speakers),
+        speakers: Some(Arc::clone(&speakers)),
     };
     cx.update(|_, cx| {
         // The tone is a second long: it goes on as long as the test does.
@@ -337,7 +336,8 @@ fn through(
             .any(|&sample| sample != 0.0);
         heard && testing::all_started(window, 1, cx)
     });
-    (window, cx, port)
+    // Open from the first speaker played through on.
+    (window, cx, speakers.remote_port())
 }
 
 /// A MediaRemote command, `code`, as a speaker asks for it on the event

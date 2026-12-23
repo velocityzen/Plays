@@ -36,17 +36,15 @@ impl Speakers {
             hooks: Hooked {
                 fakes: Mutex::new(fakes),
             },
-            remote: airplay::Remote::start_at(Ipv4Addr::LOCALHOST)
-                .ok()
-                .map(Arc::new),
-            _advert: None,
+            asked: Mutex::default(),
+            asked_at: Ipv4Addr::LOCALHOST,
         }
     }
 
-    /// The port its speakers ask at, on this computer's loopback: as a
-    /// speaker finds it advertised.
+    /// The port its speakers ask at, on this computer's loopback, as a
+    /// speaker finds it advertised: 0 till one was played through.
     pub fn remote_port(&self) -> u16 {
-        self.remote.as_ref().map_or(0, |remote| remote.port())
+        (self.asked.lock().as_ref()).map_or(0, |asked| asked.remote.port())
     }
 
     /// These, keeping the formats they play in in `formats`.

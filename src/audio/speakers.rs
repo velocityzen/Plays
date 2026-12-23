@@ -10,6 +10,7 @@
 //! format it lists, from where it played before (`SpeakerFormats`).
 
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::thread;
 
@@ -101,9 +102,17 @@ pub struct Speakers {
     held: Mutex<Vec<String>>,
     /// What a test has it find: nothing outside tests.
     hooks: Hooked,
-    /// Where the speakers played through ask for play, pause and so on.
-    remote: Option<Arc<Remote>>,
-    /// The remote control, advertised for speakers to find, while it looks.
+    /// Where the speakers played through ask for play, pause and so on, from
+    /// the first one on: until then, no port is open for it.
+    asked: Mutex<Option<Asked>>,
+    /// The address it's at: every one of this computer's, or, in a test, its
+    /// loopback.
+    asked_at: Ipv4Addr,
+}
+
+/// A remote control, advertised for speakers to find.
+struct Asked {
+    remote: Arc<Remote>,
     _advert: Option<Advert>,
 }
 
@@ -113,31 +122,17 @@ impl Speakers {
     /// look.
     pub fn start(pairings: Arc<Pairings>, formats: Arc<SpeakerFormats>) -> Option<Self> {
         match Browser::start() {
-            Ok((browser, found)) => {
-                let remote = Remote::start()
-                    .inspect_err(|err| log::warn!("can't take what AirPlay speakers ask: {err}"))
-                    .ok()
-                    .map(Arc::new);
-                let advert = remote.as_ref().and_then(|remote| {
-                    let host = format!("plays-{}.local.", remote.id()[..8].to_lowercase());
-                    Advert::start(&host, remote.service())
-                        .inspect_err(|err| {
-                            log::warn!("AirPlay speakers can't find where to ask: {err}");
-                        })
-                        .ok()
-                });
-                Some(Self {
-                    browser: Some(browser),
-                    found: Mutex::new(Some(found)),
-                    pairings,
-                    formats,
-                    volumes: Arc::default(),
-                    held: Mutex::default(),
-                    hooks: Hooked::default(),
-                    remote,
-                    _advert: advert,
-                })
-            }
+            Ok((browser, found)) => Some(Self {
+                browser: Some(browser),
+                found: Mutex::new(Some(found)),
+                pairings,
+                formats,
+                volumes: Arc::default(),
+                held: Mutex::default(),
+                hooks: Hooked::default(),
+                asked: Mutex::default(),
+                asked_at: Ipv4Addr::UNSPECIFIED,
+            }),
             Err(err) => {
                 log::warn!("can't look for AirPlay speakers: {err}");
                 None
@@ -207,6 +202,28 @@ impl Speakers {
         self.receiver(id).is_some()
     }
 
+    /// Where a speaker played through asks, started with the first; `None`
+    /// if it can't be, which the next one tries again.
+    fn remote(&self) -> Option<Arc<Remote>> {
+        let mut asked = self.asked.lock();
+        if asked.is_none() {
+            let remote = Remote::start_at(self.asked_at)
+                .inspect_err(|err| log::warn!("can't take what AirPlay speakers ask: {err}"))
+                .ok()?;
+            let host = format!("plays-{}.local.", remote.id()[..8].to_lowercase());
+            let advert = (!self.asked_at.is_loopback()).then(|| {
+                Advert::start(&host, remote.service()).inspect_err(|err| {
+                    log::warn!("AirPlay speakers can't find where to ask: {err}");
+                })
+            });
+            *asked = Some(Asked {
+                remote: Arc::new(remote),
+                _advert: advert.and_then(Result::ok),
+            });
+        }
+        asked.as_ref().map(|asked| Arc::clone(&asked.remote))
+    }
+
     /// Play `output` through speaker `id`, connected with what pairing
     /// with it left, if it was, in the best format it takes from where it
     /// played before. Its own volume is set once, to where it says it is,
@@ -222,8 +239,8 @@ impl Speakers {
     ) -> Result<Playing, OpenError> {
         let receiver = self.receiver(id).ok_or(OpenError::Missing)?;
         let credentials = self.pairings.credentials_for(&receiver);
-        let sender = match &self.remote {
-            Some(remote) => self.pairings.sender().answering_at(Arc::clone(remote)),
+        let sender = match self.remote() {
+            Some(remote) => self.pairings.sender().answering_at(remote),
             None => self.pairings.sender(),
         };
         let start = self.formats.start_for(&receiver.id);
