@@ -12,7 +12,7 @@ use futures::channel::oneshot;
 use gpui::prelude::*;
 use gpui::{AnyWindowHandle, App, Context, Entity, PathPromptOptions};
 
-use crate::block::Block;
+use crate::block::{Block, Folders};
 use crate::id::Id;
 use crate::player_window::blocks::window_size_for;
 use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle};
@@ -22,6 +22,10 @@ use media::Source;
 use media::playlist_file;
 use media::source::{kind_of, media_in};
 use ui::theme::layout::WINDOW_SIZE;
+
+/// The most files that open in a block or a window each at once, a decoder
+/// each: macOS lets an app have 256 files open.
+const MOST_AT_ONCE: usize = 32;
 
 /// How what's opened plays, where not as Settings say.
 #[derive(Clone, Copy, Debug, Default)]
@@ -91,7 +95,8 @@ impl PlayerWindow {
 
     /// A block for each of `listed`, one playing them all one after
     /// another, or a window for each, as Settings → Playback say, unless
-    /// `opening` says else; a playlist file's in one block either way. A
+    /// `opening` says else; a playlist file's in one block either way, and
+    /// more than `MOST_AT_ONCE` in one too, with a note saying so. A
     /// window each, the first opens here if nothing is open here yet, and
     /// each other in a window of its own beside the one before. The first
     /// opened here is in front, kept there though the mouse rests on
@@ -105,15 +110,19 @@ impl PlayerWindow {
         let settings = cx.global::<Settings>();
         let several = opening.several_files.unwrap_or(settings.several_files);
         let autoplay = opening.autoplay.unwrap_or(settings.autoplay);
-        let blocks = match several {
-            SeveralFiles::Playlist => to_blocks_as_playlist(listed).into_iter().collect(),
-            SeveralFiles::Together | SeveralFiles::Windows => to_blocks(listed),
+        let count = listed.len();
+        let too_many = several != SeveralFiles::Playlist && count > MOST_AT_ONCE;
+        let blocks = if too_many || several == SeveralFiles::Playlist {
+            to_blocks_as_playlist(listed).into_iter().collect()
+        } else {
+            to_blocks(listed)
         };
         if blocks.is_empty() {
             return Vec::new();
         }
         let mixer = self.mixer(cx);
         let shown = self.over_video;
+        let mut folders = Folders::default();
         let (mut opened, mut alone, mut ids) = (Vec::new(), Vec::new(), Vec::new());
         for ToOpen {
             source,
@@ -133,7 +142,11 @@ impl PlayerWindow {
                 }
                 block.set_over_video(shown, cx);
                 block.resume(cx);
-                block.find_neighbors(cx);
+                block.find_neighbors(&mut folders, cx);
+                if too_many {
+                    let note = "are too many to open at once: they play one after another";
+                    block.note(format!("{count} files {note}"), cx);
+                }
                 block
             });
             ids.push(block.read(cx).id());

@@ -47,7 +47,11 @@ fn finds_the_media_files_before_and_after_a_file_and_all_of_them() {
     for name in ["a.mkv", "b.txt", "c.mp3", ".d.mp4", "e.MP4"] {
         std::fs::write(folder.join(name), b"").unwrap();
     }
-    let neighbors = |name: &str| Source::File(folder.join(name)).neighbors();
+    let neighbors = |name: &str| {
+        let file = Source::File(folder.join(name));
+        assert_eq!(file.folder(), Some(folder.as_path()));
+        file.neighbors_among(&media_in(&folder))
+    };
     assert_eq!(
         neighbors("c.mp3"),
         Neighbors {
@@ -62,10 +66,15 @@ fn finds_the_media_files_before_and_after_a_file_and_all_of_them() {
     assert_eq!(neighbors("e.MP4").next, None);
     // A file that isn't media still has the ones around it by name.
     assert_eq!(neighbors("b.txt").next, Some(folder.join("c.mp3")));
-    assert_eq!(
-        Source::Url("https://example.com/live.m3u8".into()).neighbors(),
-        Neighbors::default()
-    );
+    let stream = Source::Url("https://example.com/live.m3u8".into());
+    assert_eq!(stream.folder(), None);
+    let none = stream.neighbors_among(&media_in(&folder));
+    assert_eq!(none, Neighbors::default());
+    // A bare name is in the folder Plays runs in, and so are those beside it.
+    let bare = Source::File("b.mkv".into());
+    assert_eq!(bare.folder(), Some(Path::new(".")));
+    let beside = bare.neighbors_among(&["./a.mkv".into(), "./c.mkv".into()]);
+    assert_eq!(beside.previous, Some("a.mkv".into()));
 }
 
 #[test]

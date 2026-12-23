@@ -9,11 +9,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, AppContext, Context, EventEmitter, RenderImage, SharedString, Task};
+use gpui::{App, Context, EventEmitter, RenderImage, SharedString, Task};
 
 use self::playback::Playback;
 use self::sync::Delays;
-use super::around::{Around, Step};
+use super::around::{Around, Folders, Step};
 use super::console_window_view::ConsoleWindowView;
 use super::overlays::Overlays;
 use super::playlist::Playlist;
@@ -426,11 +426,10 @@ impl Block {
         }
     }
 
-    /// Find the files before and after this one in its folder, in the
-    /// background: the folder may be on a network drive.
-    pub fn find_neighbors(&mut self, cx: &mut Context<Self>) {
-        let source = self.playback.local().source().clone();
-        let listing = cx.background_spawn(async move { source.neighbors() });
+    /// Find the files before and after this one in its folder, listed in
+    /// `folders` for all that open with it, in the background.
+    pub fn find_neighbors(&mut self, folders: &mut Folders, cx: &mut Context<Self>) {
+        let listing = folders.neighbors(self.playback.local().source().clone(), cx);
         let listing = cx.spawn(async move |this, cx| {
             let neighbors = listing.await;
             this.update(cx, |this, cx| {
@@ -676,7 +675,7 @@ impl Block {
         self.adjustments = Adjustments::default();
         self.resume(cx);
         self.carry_delays(delays);
-        self.find_neighbors(cx);
+        self.find_neighbors(&mut Folders::default(), cx);
         self.playback.set_muted(muted);
         self.scrub = None;
         self.hidden_subtitles = None;

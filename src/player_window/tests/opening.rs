@@ -440,6 +440,90 @@ fn closing_what_opened_together_goes_through_it_in_order_the_newest_first(cx: &m
     assert!(block_ids(window, &cx).is_empty());
 }
 
+/// A folder of `count` videos, of which none plays: just the names matter.
+fn folder_of(name: &str, count: usize) -> PathBuf {
+    let folder = test_folder(name);
+    fs::create_dir_all(&folder).unwrap();
+    for number in 0..count {
+        fs::write(folder.join(format!("{number:03}.mp4")), b"").unwrap();
+    }
+    folder
+}
+
+/// A folder's files open at once up to a limit, and past it in turn in one
+/// block that says so, whichever way Settings have several open at once.
+#[gpui::test]
+fn a_folder_of_too_many_files_opens_as_a_playlist(cx: &mut TestAppContext) {
+    let (few, many) = (folder_of("opening-few", 32), folder_of("opening-many", 33));
+    let (window, mut cx) = testing::start(cx);
+    let open = |folder: &PathBuf, several, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.several_files = several));
+        window
+            .update(cx, |player_window, _, cx| {
+                player_window.open_paths(vec![folder.clone()], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let noted = |cx: &mut VisualTestContext| {
+        window
+            .read_with(cx, |player_window, cx| {
+                player_window.blocks.last().unwrap().read(cx).noted()
+            })
+            .unwrap()
+    };
+    open(&few, SeveralFiles::Together, &mut cx);
+    assert_eq!(playlists(window, &cx), [1; 32], "each alone");
+    assert_eq!(noted(&mut cx), None);
+
+    let said = "33 files are too many to open at once: they play one after another";
+    open(&many, SeveralFiles::Together, &mut cx);
+    let all = playlists(window, &cx);
+    assert_eq!((all.len(), all[32]), (33, 33), "one more, playing them all");
+    assert_eq!(noted(&mut cx), Some(said.into()));
+
+    // In windows, in one, beside this one.
+    open(&many, SeveralFiles::Windows, &mut cx);
+    let windows = player_windows(&cx);
+    assert_eq!(windows.len(), 2);
+    assert_eq!(playlists(windows[1], &cx), [33]);
+
+    // In turn, as asked: nothing to say.
+    open(&many, SeveralFiles::Playlist, &mut cx);
+    assert_eq!(playlists(window, &cx).last(), Some(&33));
+    assert_eq!(noted(&mut cx), None);
+}
+
+/// Files that open together have their folder listed once for them all, as
+/// a link in it, followed at each listing, tells.
+#[cfg(unix)]
+#[gpui::test]
+fn files_that_open_together_share_the_listing_of_their_folder(cx: &mut TestAppContext) {
+    let folder = folder_of("opening-shared", 4);
+    let link = folder.join("004.mp4");
+    std::os::unix::fs::symlink(folder.join("000.mp4"), &link).unwrap();
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![folder.clone()], cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let blocks = window.read_with(&cx, |player_window, _| player_window.players().len());
+    assert_eq!(blocks.unwrap(), 5);
+    testing::wait_until(&mut cx, |cx| {
+        let blocks = window.read_with(cx, |player_window, _| player_window.players());
+        (blocks.unwrap().iter())
+            .all(|block| block.read_with(cx, |block, _| block.knows_neighbors()))
+    });
+    let followed = media::source::FOLLOWED.lock().unwrap();
+    let times = followed.iter().filter(|path| **path == link).count();
+    assert_eq!(
+        times, 2,
+        "as the folder opens, and for the files beside each"
+    );
+}
+
 /// Choose `files` in the open panel of `window`, as File → Open shows it;
 /// with none, cancel it.
 fn choose(window: PlayerWindowHandle, cx: &mut VisualTestContext, files: &[&str]) {

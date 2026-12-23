@@ -38,6 +38,7 @@ mod tracks_view;
 mod visualizer;
 
 pub(crate) use add_urls_view::urls;
+pub use around::Folders;
 pub use block::playback::Direction;
 pub use block::received::PlayedAs;
 pub use block::screenshot;

@@ -6960,7 +6960,7 @@ end
 ---@class plays.Window.app.open.Args
 ---@field urls string[] Each is the path of a file or folder, a file:// URL, or the URL of a stream. From where the script runs, or from `~`.
 ---@field autoplay? boolean Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
----@field several_files? "together"|"playlist"|"windows" How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+---@field several_files? "together"|"playlist"|"windows" How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide. More than 32 files always play one after another in one block.
 ---@field new_window? boolean Whether to open in a new window, unless the window it would open in is empty. If it is not given, Settings decide.
 ---@field kind? "video"|"audio" Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
 

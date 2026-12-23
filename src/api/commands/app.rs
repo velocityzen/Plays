@@ -78,7 +78,8 @@ pub const COMMANDS: &[Spec] = &[
                 Kind::Choice(|| vec!["together", "playlist", "windows"]),
                 "How to open several files, or the files of a folder: each in its own block \
                  (together), one after another in one block (playlist), or each in its own window \
-                 (windows). If it is not given, Settings decide.",
+                 (windows). If it is not given, Settings decide. More than 32 files always play \
+                 one after another in one block.",
             ),
             Arg::optional(
                 "new_window",

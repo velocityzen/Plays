@@ -4618,7 +4618,7 @@ The keys that run commands changed.
 - Arguments:
   - `urls` (a list of text): Each is the path of a file or folder, a file:// URL, or the URL of a stream.
   - `autoplay` (true or false, optional): Whether each one plays as it opens, or opens paused. If it is not given, Settings decide.
-  - `several_files` (one of together, playlist, windows, optional): How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide.
+  - `several_files` (one of together, playlist, windows, optional): How to open several files, or the files of a folder: each in its own block (together), one after another in one block (playlist), or each in its own window (windows). If it is not given, Settings decide. More than 32 files always play one after another in one block.
   - `new_window` (true or false, optional): Whether to open in a new window, unless the window it would open in is empty. If it is not given, Settings decide.
   - `kind` (one of video, audio, optional): Open only the video files in folders, or only the sound files. If it is not given, open all their media files.
 - Returns: {window, blocks}: the id of the window that they open in, and the ids of the blocks made there, in order. If Plays found nothing to open, the list of blocks is empty. Plays sends this answer after it makes the blocks.

@@ -5,12 +5,42 @@
 //! counted for its playlist window, its folder is forgotten while it's
 //! listed again, and going on, called off, is called off for one file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::Task;
+use futures::FutureExt as _;
+use futures::future::Shared;
+use gpui::prelude::*;
+use gpui::{App, Task};
+use media::source::media_in;
 use media::{Neighbors, Source};
 
 use super::playlist::{Place, Playlist};
+
+/// The folders of files that open at once, each listed once for them all.
+#[derive(Default)]
+pub struct Folders(HashMap<PathBuf, Shared<Task<Arc<[PathBuf]>>>>);
+
+impl Folders {
+    /// The files before and after `source` in its folder, once that's
+    /// listed, in the background: it may be on a network drive.
+    pub fn neighbors(&mut self, source: Source, cx: &App) -> Task<Neighbors> {
+        let Some(folder) = source.folder() else {
+            return Task::ready(Neighbors::default());
+        };
+        let listing = self
+            .0
+            .entry(folder.to_owned())
+            .or_insert_with_key(|folder| {
+                let folder = folder.clone();
+                cx.background_spawn(async move { media_in(&folder).into() })
+                    .shared()
+            });
+        let listing = listing.clone();
+        cx.background_spawn(async move { source.neighbors_among(&listing.await) })
+    }
+}
 
 pub struct Around {
     /// The files opened with this one, to play one after another, as

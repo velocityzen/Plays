@@ -195,32 +195,36 @@ impl Source {
         matches!(self, Self::Url(_))
     }
 
+    /// The folder this file is in, to list for `neighbors_among`; none for
+    /// a stream.
+    pub fn folder(&self) -> Option<&Path> {
+        let Self::File(path) = self else {
+            return None;
+        };
+        let folder = path.parent()?;
+        // A bare file name is in the current folder.
+        Some(if folder.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            folder
+        })
+    }
+
     /// The media files before and after this file in its folder, by name,
-    /// and all of them; none for a stream. It needn't be a media file
-    /// itself.
-    ///
-    /// Lists the folder (`media_in`), so not for the UI thread.
-    pub fn neighbors(&self) -> Neighbors {
+    /// and all of them, given `files`, the folder's (`media_in`); none for
+    /// a stream. It needn't be a media file itself.
+    pub fn neighbors_among(&self, files: &[PathBuf]) -> Neighbors {
         let Self::File(path) = self else {
             return Neighbors::default();
         };
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             return Neighbors::default();
         };
-        // A bare file name is in the current folder.
-        let listed = if folder.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            folder
-        };
-        let names: Vec<_> = media_in(listed)
-            .into_iter()
-            .filter_map(|file| file.file_name().map(ToOwned::to_owned))
-            .collect();
-        let before = names.partition_point(|other| other.as_os_str() < name);
-        let after = names.partition_point(|other| other.as_os_str() <= name);
+        let names: Vec<_> = files.iter().filter_map(|file| file.file_name()).collect();
+        let before = names.partition_point(|&other| other < name);
+        let after = names.partition_point(|&other| other <= name);
         Neighbors {
-            previous: before.checked_sub(1).map(|i| folder.join(&names[i])),
+            previous: before.checked_sub(1).map(|i| folder.join(names[i])),
             next: names.get(after).map(|other| folder.join(other)),
             all: names.iter().map(|other| folder.join(other)).collect(),
         }
