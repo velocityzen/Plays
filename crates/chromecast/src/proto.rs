@@ -1,6 +1,7 @@
 //! What goes over the channel: Chromium's `CastMessage` (from
 //! `cast_channel.proto`), each after its length in four bytes, big-endian.
-//! Every message here carries JSON.
+//! Every message here carries JSON, but those in which a device proves
+//! which it is.
 
 use prost::Message as _;
 use serde_json::Value;
@@ -9,12 +10,16 @@ use serde_json::Value;
 const MAX: usize = 64 * 1024;
 
 pub const CONNECTION: &str = "urn:x-cast:com.google.cast.tp.connection";
+/// Where a device proves which it is.
+pub const DEVICE_AUTH: &str = "urn:x-cast:com.google.cast.tp.deviceauth";
 pub const HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
 pub const RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
 pub const MEDIA: &str = "urn:x-cast:com.google.cast.media";
 
 /// The device itself, as opposed to an app on it.
 pub const PLATFORM: &str = "receiver-0";
+/// This end of the connection.
+pub const SENDER: &str = "sender-0";
 
 #[derive(Clone, PartialEq, prost::Message)]
 pub struct CastMessage {
@@ -46,6 +51,18 @@ impl CastMessage {
             payload_type: 0,
             payload_utf8: Some(payload.to_string()),
             payload_binary: None,
+        }
+    }
+
+    pub fn binary(source: &str, destination: &str, namespace: &str, payload: Vec<u8>) -> Self {
+        Self {
+            protocol_version: 0,
+            source_id: source.to_owned(),
+            destination_id: destination.to_owned(),
+            namespace: namespace.to_owned(),
+            payload_type: 1,
+            payload_utf8: None,
+            payload_binary: Some(payload),
         }
     }
 

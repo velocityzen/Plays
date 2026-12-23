@@ -1,7 +1,7 @@
 //! The TLS connection to a device: Cast messages each way, read on one
 //! thread while others write. Devices sign their own certificates, so any
-//! is taken the first time, and after that only the one shown then; the
-//! handshake is still checked against it. A write the device takes nothing
+//! is taken here, the handshake still checked against it, and handed on, to
+//! say which device it is (`identity`). A write the device takes nothing
 //! of for too long fails, which closes the connection: the system times
 //! it, or in tests a thread of the channel's, by the clock it's given.
 
@@ -25,10 +25,7 @@ use rustls::client::Resumption;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{
-    CertificateError, ClientConfig, ClientConnection, Connection, DigitallySignedStruct,
-    SignatureScheme,
-};
+use rustls::{ClientConfig, ClientConnection, Connection, DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
@@ -46,15 +43,15 @@ pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// A device's certificate, as SHA-256 has it: what tells one device's
-/// apart from another's, as one that poses as a device shows its own.
+/// What a device is known by, as SHA-256 has it: the key it proves it has,
+/// or the certificate it shows. What poses as a device has its own.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Fingerprint(pub [u8; 32]);
 
 impl Fingerprint {
-    /// That of `certificate`, as DER.
-    pub fn of(certificate: &[u8]) -> Self {
-        Self(Sha256::digest(certificate).into())
+    /// That of a key or a certificate, as DER.
+    pub fn of(der: &[u8]) -> Self {
+        Self(Sha256::digest(der).into())
     }
 }
 
@@ -71,7 +68,7 @@ impl FromStr for Fingerprint {
 
     fn from_str(text: &str) -> std::result::Result<Self, String> {
         if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(format!("not a certificate's fingerprint: {text:?}"));
+            return Err(format!("not a fingerprint: {text:?}"));
         }
         let digit = |byte: u8| (byte as char).to_digit(16).unwrap_or_default() as u8;
         let mut bytes = [0; 32];
@@ -82,31 +79,22 @@ impl FromStr for Fingerprint {
     }
 }
 
-/// A device's certificate: any, the first time, as a device's is its own;
-/// after, only the one it showed then (`known`). The handshake's signature
-/// is still checked against it. Keeps the one shown, whichever it is.
+/// Takes any certificate, as a device's is its own. The handshake's
+/// signature is still checked against it.
 #[derive(Debug)]
-struct Pinned {
+struct Any {
     provider: Arc<CryptoProvider>,
-    known: Option<Fingerprint>,
-    shown: Mutex<Option<Fingerprint>>,
 }
 
-impl ServerCertVerifier for Pinned {
+impl ServerCertVerifier for Any {
     fn verify_server_cert(
         &self,
-        certificate: &CertificateDer<'_>,
+        _: &CertificateDer<'_>,
         _: &[CertificateDer<'_>],
         _: &ServerName<'_>,
         _: &[u8],
         _: UnixTime,
     ) -> std::result::Result<ServerCertVerified, rustls::Error> {
-        let shown = Fingerprint::of(certificate);
-        *lock(&self.shown) = Some(shown);
-        if self.known.is_some_and(|known| known != shown) {
-            let changed = CertificateError::ApplicationVerificationFailure;
-            return Err(rustls::Error::InvalidCertificate(changed));
-        }
         Ok(ServerCertVerified::assertion())
     }
 
@@ -145,24 +133,21 @@ impl ServerCertVerifier for Pinned {
     }
 }
 
-/// A connection's TLS, taking the certificate `known`, or any if none is,
-/// and what keeps the one shown. Never resumed, so each handshake shows
-/// one.
-fn client_config(known: Option<Fingerprint>) -> io::Result<(Arc<ClientConfig>, Arc<Pinned>)> {
+/// A connection's TLS, taking any certificate. Never resumed, so each
+/// handshake shows one.
+fn client_config() -> io::Result<Arc<ClientConfig>> {
     let provider = provider();
-    let pinned = Arc::new(Pinned {
+    let any = Arc::new(Any {
         provider: Arc::clone(&provider),
-        known,
-        shown: Mutex::default(),
     });
     let mut config = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(io::Error::other)?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::clone(&pinned) as Arc<dyn ServerCertVerifier>)
+        .with_custom_certificate_verifier(any)
         .with_no_client_auth();
     config.resumption = Resumption::disabled();
-    Ok((Arc::new(config), pinned))
+    Ok(Arc::new(config))
 }
 
 /// What TLS has to send, as records.
@@ -347,7 +332,7 @@ struct Held {
 pub(crate) struct Incoming {
     tls: Arc<Mutex<Connection>>,
     writing: Arc<Mutex<Writing>>,
-    tcp: TcpStream,
+    tcp: Arc<TcpStream>,
     /// What's been read and not yet made into messages.
     plain: Vec<u8>,
     closed: bool,
@@ -356,14 +341,12 @@ pub(crate) struct Incoming {
 impl Channel {
     /// Connect at the first of `addresses` that takes it, how long that
     /// takes read off `clock`: the system's, or as a test has it, one it
-    /// steps, which times the writes after too. The device shows the
-    /// certificate `known`, if one is, or fails as `CertificateChanged`;
-    /// the one it showed comes back with the connection.
+    /// steps, which times the writes after too. The certificate the device
+    /// showed comes back with the connection.
     pub fn connect_timed_by(
         addresses: &[SocketAddr],
-        known: Option<Fingerprint>,
         clock: &Clock,
-    ) -> Result<(Self, Incoming, Fingerprint)> {
+    ) -> Result<(Self, Incoming, CertificateDer<'static>)> {
         let (tcp, remote) = network::connect_first_by(
             addresses,
             CONNECT_TIMEOUT,
@@ -371,18 +354,12 @@ impl Channel {
             TcpStream::connect_timeout,
         )?;
         let name = ServerName::IpAddress(remote.ip().into());
-        let (config, pinned) = client_config(known)?;
-        let tls = ClientConnection::new(config, name).map_err(io::Error::other)?;
-        let started = Self::start(tcp, tls.into(), clock);
-        let shown = *lock(&pinned.shown);
-        match (started, shown) {
-            (Ok((channel, incoming)), Some(shown)) => Ok((channel, incoming, shown)),
-            (_, Some(shown)) if known.is_some_and(|known| known != shown) => {
-                Err(Error::CertificateChanged)
-            }
-            (Err(err), _) => Err(err.into()),
-            (Ok(_), None) => Err(Error::protocol("no certificate shown")),
-        }
+        let tls = ClientConnection::new(client_config()?, name).map_err(io::Error::other)?;
+        let (channel, incoming) = Self::start(tcp, tls.into(), clock)?;
+        let shown = (lock(&channel.tls).peer_certificates())
+            .and_then(|shown| shown.first().cloned())
+            .ok_or_else(|| Error::protocol("no certificate shown"))?;
+        Ok((channel, incoming, shown))
     }
 
     /// Shake hands on `tcp` as `tls` is to, client or server, within
@@ -423,7 +400,7 @@ impl Channel {
         let incoming = Incoming {
             tls,
             writing,
-            tcp,
+            tcp: Arc::new(tcp),
             plain,
             closed,
         };
@@ -496,6 +473,36 @@ impl Incoming {
     /// The next message, waited for as long as it takes, or `None` once
     /// the other side has closed.
     pub fn next(&mut self) -> io::Result<Option<CastMessage>> {
+        let tcp = Arc::clone(&self.tcp);
+        self.next_read(&mut &*tcp)
+    }
+
+    /// The next message that `is` the one waited for, those before it
+    /// passed over, or `None` once the other side has closed: `TimedOut` or
+    /// `WouldBlock` where none is there `within` from now, read off `clock`.
+    pub fn within(
+        &mut self,
+        within: Duration,
+        clock: &Clock,
+        is: impl Fn(&CastMessage) -> bool,
+    ) -> io::Result<Option<CastMessage>> {
+        let tcp = Arc::clone(&self.tcp);
+        let mut timed = Deadline::timed_by(&*tcp, clock.clone());
+        timed.start(within);
+        let found = loop {
+            match self.next_read(&mut timed) {
+                Ok(Some(message)) if !is(&message) => {}
+                Err(err) if err.kind() == io::ErrorKind::InvalidData => {}
+                found => break found,
+            }
+        };
+        // Reads wait as long as it takes again.
+        tcp.set_read_timeout(None)?;
+        found
+    }
+
+    /// The next message, as `next`, what comes read by `tcp`.
+    fn next_read(&mut self, tcp: &mut impl Read) -> io::Result<Option<CastMessage>> {
         loop {
             if let Some(message) = proto::take(&mut self.plain)? {
                 return Ok(Some(message));
@@ -505,7 +512,7 @@ impl Incoming {
             }
             let mut buffer = [0; 16 * 1024];
             // Read without the lock, so writing goes on meanwhile.
-            let n = (&self.tcp).read(&mut buffer)?;
+            let n = tcp.read(&mut buffer)?;
             if n == 0 {
                 self.closed = true;
                 continue;

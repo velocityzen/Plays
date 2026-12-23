@@ -218,7 +218,7 @@ For the parts of each casting protocol that Plays supports, see [docs/airplay.md
 - When Plays casts SubRip, SAMI and CEA-608 subtitles as text, they lose their exact positions. They keep only the third of the picture and the side that they are on.
 - When Plays repackages Dolby Vision, it keeps the Dolby Vision signaling only in HLS of fragmented MP4. Otherwise, Plays sends it as HDR10 or HLG.
 - Plays cannot play through several AirPlay speakers as a group.
-- Plays knows a Chromecast by the certificate that it shows the first time. It does not check that certificate against Google's.
+- Plays knows a Chromecast by the key that it proves the first time. It does not make sure that the key is from Google.
 - Another Plays gets a stream's URL as it is, with any user name and password in it, over the connection that pairing encrypts.
 
 ### Casting hardware checklist

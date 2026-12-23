@@ -13,6 +13,7 @@ mod device;
 mod error;
 #[cfg(any(test, feature = "fake"))]
 pub mod fake;
+mod identity;
 mod media;
 mod proto;
 #[cfg(any(test, feature = "receiver"))]

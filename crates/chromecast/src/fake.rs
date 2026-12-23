@@ -15,7 +15,7 @@ use crate::media::{PlayerState, Volume};
 use crate::proto::{HEARTBEAT, PLATFORM, RECEIVER, kind};
 pub use crate::receiver::{App, Received};
 use crate::receiver::{
-    Certificate, Config, Heard, Loaded, Owner, Playback, Receiver, Refused, Told,
+    Certificate, Config, Heard, Identity, Loaded, Owner, Playback, Receiver, Refused, Told,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -226,7 +226,19 @@ pub struct FakeDevice {
 }
 
 impl FakeDevice {
+    /// One known by the certificate it shows, as it proves nothing more.
     pub fn start(kind: Kind) -> Self {
+        Self::with(kind, None)
+    }
+
+    /// One that proves which it is, with the same identity whenever one is
+    /// started, and shows a certificate that's new each time.
+    pub fn proven(kind: Kind) -> Self {
+        let identity = Identity::new(include_bytes!("tests/identity.pk8"));
+        Self::with(kind, Some(identity.expect("an identity for the fake")))
+    }
+
+    fn with(kind: Kind, identity: Option<Identity>) -> Self {
         let pretend = Arc::new(Pretend(Watched::new(State {
             received: Vec::new(),
             app: None,
@@ -245,6 +257,7 @@ impl FakeDevice {
             model: kind.model().to_owned(),
             capabilities: kind.capabilities(),
             certificate: Certificate::new().expect("a certificate for the fake"),
+            identity,
             address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             // Never stepped, so no sender is pinged or given up on,
             // however long a test takes.

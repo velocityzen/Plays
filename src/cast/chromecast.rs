@@ -61,7 +61,7 @@ const SOUND: [AudioCodec; 6] = [
 pub struct ChromecastTarget {
     /// Looking for devices until dropped; tests have their fakes instead.
     browser: Option<Browser>,
-    /// The certificate each device showed the first time.
+    /// What each device is known by.
     certificates: Arc<Certificates>,
     /// What a test has it find: nothing outside tests.
     hooks: Hooked,
@@ -69,7 +69,7 @@ pub struct ChromecastTarget {
 
 impl ChromecastTarget {
     /// Look for devices on every network this computer is on, each known
-    /// by the certificate it showed the first time, as `certificates` keep.
+    /// by its certificate, as `certificates` keep.
     pub fn start(certificates: Arc<Certificates>) -> ::chromecast::Result<Self> {
         // What's found is asked for when wanted, so news of it goes unheard.
         let (browser, _found) = Browser::start()?;
@@ -136,9 +136,7 @@ impl Target for ChromecastTarget {
             Err(::chromecast::Error::CertificateChanged) => return Err(Error::Changed),
             Err(err) => return Err(Error::Failed(err.to_string())),
         };
-        if known.is_none() {
-            (self.certificates).keep(&device.id, &device.name, session.certificate());
-        }
+        (self.certificates).keep(&device.id, &device.name, session.identity());
         Ok(Box::new(ChromecastSession {
             core: Core::new(session, events),
             profile,
@@ -162,8 +160,7 @@ impl Target for ChromecastTarget {
         }))
     }
 
-    /// Know `device` no longer, so the certificate it shows next is taken
-    /// and kept.
+    /// Know `device` no longer, so whatever it is next is taken and kept.
     fn trust(&self, device: &Device) {
         self.certificates.forget(&device.id);
     }

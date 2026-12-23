@@ -24,8 +24,12 @@ use crate::browser::SERVICE;
 pub use crate::certificate::Certificate;
 use crate::channel::{Channel, Incoming};
 use crate::device::Capabilities;
+use crate::identity;
+pub use crate::identity::Identity;
 use crate::media::{IdleReason, Media, PlayerState, Volume};
-use crate::proto::{CONNECTION, CastMessage, HEARTBEAT, MEDIA, PLATFORM, RECEIVER, kind};
+use crate::proto::{
+    CONNECTION, CastMessage, DEVICE_AUTH, HEARTBEAT, MEDIA, PLATFORM, RECEIVER, kind,
+};
 use crate::session::{DEFAULT_MEDIA_RECEIVER, HEARTBEAT_EVERY, SILENCE};
 
 /// Who a message to every sender is for.
@@ -40,6 +44,9 @@ pub struct Config {
     pub model: String,
     pub capabilities: Capabilities,
     pub certificate: Certificate,
+    /// What it proves which it is with: one with none is known by its
+    /// certificate.
+    pub identity: Option<Identity>,
     /// Where it takes senders, on any port for 0.
     pub address: SocketAddr,
     /// When senders are pinged, and given up on once silent, go by it.
@@ -532,6 +539,9 @@ impl Shared {
 
     /// Do what `message` asks, and answer it.
     fn take(&self, sender: &Sender, message: &CastMessage) {
+        if message.namespace == DEVICE_AUTH {
+            return self.prove(sender, message);
+        }
         let payload = message.payload();
         let (from, to) = (message.source_id.as_str(), message.destination_id.as_str());
         let namespace = message.namespace.as_str();
@@ -604,6 +614,21 @@ impl Shared {
                 });
             }
             (_, asked) => log::debug!("chromecast receiver: {namespace} {asked:?}, not answered"),
+        }
+    }
+
+    /// Prove which device it is, as `asked`, if it can.
+    fn prove(&self, sender: &Sender, asked: &CastMessage) {
+        let Config {
+            certificate,
+            identity,
+            ..
+        } = &self.config;
+        if self.owner.answers()
+            && let Some(answer) = identity::answer(asked, identity.as_ref(), certificate.der())
+            && let Err(err) = sender.channel.send(&answer)
+        {
+            log::debug!("chromecast receiver: to sender {}: {err}", sender.id);
         }
     }
 

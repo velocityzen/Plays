@@ -1,9 +1,10 @@
-//! The certificate each Cast device showed the first time Plays cast to
-//! it, kept in the app's folder (`chromecast.json`) by the device's id,
-//! with its name. A device that shows another later is not cast to till
-//! the user trusts it (`cast.trust`), as something on the network may pose
-//! as it to get what's cast. Without a folder, as in tests, they're kept
-//! while the app runs.
+//! What each Cast device is known by, kept in the app's folder
+//! (`chromecast.json`) by the device's id, with its name: the certificate
+//! it was made with, by its key, which it proves it has, or where it proves
+//! none, the one it showed the first time Plays cast to it. A device that's
+//! another later is not cast to till the user trusts it (`cast.trust`), as
+//! something on the network may pose as it to get what's cast. Without a
+//! folder, as in tests, they're kept while the app runs.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -59,7 +60,7 @@ impl Certificates {
         }
     }
 
-    /// The certificate device `id` showed the first time, if it's known.
+    /// What device `id` is known by, if it is.
     /// One that can't be read is taken for none, so the device is known
     /// again by the one it shows next.
     pub fn known(&self, id: &str) -> Option<Fingerprint> {

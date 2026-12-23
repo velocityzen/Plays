@@ -136,26 +136,49 @@ fn what_was_loaded_long_before_ours_is_another_senders() {
     );
 }
 
-/// A device is known again by the certificate it showed: one that shows
-/// it is cast to, and another with its id that shows its own is refused
-/// before anything is sent to it.
+/// A device that proves nothing is known again by the certificate it
+/// showed: one that shows it is cast to, and another with its id that shows
+/// its own is refused before it's told anything.
 #[test]
 fn a_device_is_known_again_by_its_certificate() {
     let fake = FakeDevice::start(Kind::Tv);
     let (session, _events) = Session::connect(&fake.device(), None).unwrap();
-    let certificate = session.certificate();
+    let identity = session.identity();
     drop(session);
-    let (again, _events) = Session::connect(&fake.device(), Some(certificate)).unwrap();
-    assert_eq!(again.certificate(), certificate);
+    let (again, _events) = Session::connect(&fake.device(), Some(identity)).unwrap();
+    assert_eq!(again.identity(), identity);
 
     let posing = FakeDevice::start(Kind::Tv);
     assert_eq!(posing.device().id, fake.device().id);
-    let refused = Session::connect(&posing.device(), Some(certificate)).err();
+    refused(&posing, identity);
+    let (its_own, _events) = Session::connect(&posing.device(), None).unwrap();
+    assert_ne!(its_own.identity(), identity);
+}
+
+/// `fake` isn't the device `known`, and is told nothing.
+fn refused(fake: &FakeDevice, known: Fingerprint) {
+    let refused = Session::connect(&fake.device(), Some(known)).err();
     assert!(
         matches!(refused, Some(Error::CertificateChanged)),
         "{refused:?}"
     );
-    assert!(posing.state().received.is_empty());
-    let (its_own, _events) = Session::connect(&posing.device(), None).unwrap();
-    assert_ne!(its_own.certificate(), certificate);
+    assert!(fake.state().received.is_empty());
+}
+
+/// A device that proves which it is is known again as it makes another
+/// certificate. One that proves it's another, or proves nothing, isn't it.
+#[test]
+fn a_device_is_known_again_as_it_makes_another_certificate() {
+    let fake = FakeDevice::proven(Kind::Tv);
+    let (session, _events) = Session::connect(&fake.device(), None).unwrap();
+    let identity = session.identity();
+    drop((session, fake));
+
+    let renewed = FakeDevice::proven(Kind::Tv);
+    let (again, _events) = Session::connect(&renewed.device(), Some(identity)).unwrap();
+    assert_eq!(again.identity(), identity);
+    drop(again);
+
+    refused(&FakeDevice::start(Kind::Tv), identity);
+    refused(&FakeDevice::proven(Kind::Tv), Fingerprint([7; 32]));
 }

@@ -38,11 +38,13 @@ on Plays. See [CONTRIBUTING.md](../CONTRIBUTING.md#casting-to-playcast).
 | Messages              | `CastMessage` of `cast_channel.proto`, after its length in 4 bytes, big-endian. Each carries JSON                          | ✅     |
 | Virtual connections   | `urn:x-cast:com.google.cast.tp.connection`: `CONNECT` to `receiver-0`, then to the app's `transportId`. `CLOSE` at the end | ✅     |
 | Kept alive            | `urn:x-cast:com.google.cast.tp.heartbeat`: `PING` every 5 s, answered with `PONG`. A device silent for 15 s is gone        | ✅     |
-| The first certificate | Plays keeps the certificate that a device shows the first time                                                             | ✅     |
-| Device authentication | `urn:x-cast:com.google.cast.tp.deviceauth`: the device proves with a certificate from Google that it is a Cast device      | ⬜     |
+| Device authentication | `urn:x-cast:com.google.cast.tp.deviceauth`: the device signs a random number and its TLS certificate with its own key      | ✅     |
+| The first identity    | Plays keeps the key that a device proves the first time. If it proves none, Plays keeps its TLS certificate                | ✅     |
+| Google's certificate  | The certificate of the device's key comes from Google                                                                      | ⬜     |
 
-If a device later shows another certificate, Plays does not play on it.
-The user must trust the new certificate first.
+A device makes a new TLS certificate every few days, but its key stays.
+If a device later proves another key, or none, Plays does not play on it.
+The user must trust the device first.
 
 ## The receiver app
 

@@ -56,6 +56,7 @@
 - A cast of a film whose picture stands still for long, or ends before its sound, plays the sound at its own time
 - A small MP4 subtitle with thousands of karaoke steps no longer takes gigabytes of memory
 - Some large broken TTML and WebVTT files no longer take very long, or gigabytes of memory, to open
+- A Chromecast that you already cast to no longer asks you to trust it again every few days
 - The app icon is no longer cut off at its sides on some versions of macOS
 - The interface uses a font that is installed (Linux)
 

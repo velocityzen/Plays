@@ -625,6 +625,25 @@ fn a_tv_showing_another_certificate_is_cast_to_only_once_trusted(cx: &mut TestAp
     assert_ne!(known, before, "the one it showed");
 }
 
+/// A TV that proves it's the one Plays knows is cast to unasked as it shows
+/// another certificate, as each does every few days.
+#[gpui::test]
+fn a_tv_that_makes_another_certificate_is_still_the_same(cx: &mut TestAppContext) {
+    let before = FakeDevice::proven(Kind::Tv);
+    let id = before.device().id;
+    let (session, _events) = chromecast::Session::connect(&before.device(), None).unwrap();
+    let known = session.identity();
+    drop((session, before));
+    let certificates = Arc::new(Certificates::load(&Folder::default()));
+    certificates.keep(&id, "Fake TV", known);
+
+    let tv = FakeDevice::proven(Kind::Tv);
+    let (_window, mut cx) = start_knowing(cx, &tv, Arc::clone(&certificates), "clip.mp4", false);
+    cast(&mut cx, &tv);
+    assert!(!cx.has_pending_prompt(), "nothing to ask");
+    assert_eq!(certificates.known(&id), Some(known));
+}
+
 /// A playlist cast to a TV goes on with it: the TV has the next file before
 /// the one it plays ends, goes on to that by itself, and the block with it,
 /// loaded once.

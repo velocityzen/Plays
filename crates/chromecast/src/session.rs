@@ -23,12 +23,12 @@ use serde_json::{Value, json};
 use crate::channel::{Channel, Fingerprint, Incoming};
 use crate::device::Device;
 use crate::error::{Error, Result};
+use crate::identity;
 use crate::media::{IdleReason, Media, MediaStatus, PlayerState, TextTrackStyle, Volume};
-use crate::proto::{CONNECTION, CastMessage, HEARTBEAT, MEDIA, PLATFORM, RECEIVER, kind};
+use crate::proto::{CONNECTION, CastMessage, HEARTBEAT, MEDIA, PLATFORM, RECEIVER, SENDER, kind};
 
 /// The Default Media Receiver, Google's app that plays a URL.
 pub const DEFAULT_MEDIA_RECEIVER: &str = "CC1AD845";
-const SENDER: &str = "sender-0";
 
 /// How often to ping the device, and how long it may say nothing before
 /// it's taken to be gone: in tests, from when the app is up, by the
@@ -474,8 +474,8 @@ fn keep_heartbeat(inner: &Inner, pinged: Instant) {
 pub struct Session {
     inner: Arc<Inner>,
     reader: Option<JoinHandle<()>>,
-    /// The certificate the device showed.
-    certificate: Fingerprint,
+    /// What the device is known by.
+    identity: Fingerprint,
     /// The thread that keeps the heartbeat in tests.
     #[cfg(any(test, feature = "fake"))]
     heartbeat: Option<JoinHandle<()>>,
@@ -483,9 +483,9 @@ pub struct Session {
 
 impl Session {
     /// Connect to `device` and launch the Default Media Receiver on it.
-    /// The device shows the certificate `known`, as it did before, if one
-    /// is, or fails as `CertificateChanged` before anything is sent to it;
-    /// the first time, any (`certificate`).
+    /// The device is the one `known`, if one is, or fails as
+    /// `CertificateChanged` before it's told anything; the first time, any
+    /// is taken (`identity`).
     pub fn connect(device: &Device, known: Option<Fingerprint>) -> Result<(Self, Receiver<Event>)> {
         Self::timed_by(device, known, Clock::system())
     }
@@ -511,8 +511,11 @@ impl Session {
         known: Option<Fingerprint>,
         clock: Clock,
     ) -> Result<(Self, Receiver<Event>)> {
-        let (channel, incoming, certificate) =
-            Channel::connect_timed_by(&device.addresses, known, &Clock::system())?;
+        let system = Clock::system();
+        let (channel, mut incoming, certificate) =
+            Channel::connect_timed_by(&device.addresses, &system)?;
+        let identity = identity::of(&channel, &mut incoming, &certificate, known, &system)
+            .inspect_err(|_| channel.close())?;
         let (events, receiver) = network::events::events();
         let inner = Arc::new(Inner {
             channel,
@@ -540,7 +543,7 @@ impl Session {
         let mut session = Self {
             inner,
             reader: Some(reader),
-            certificate,
+            identity,
             #[cfg(any(test, feature = "fake"))]
             heartbeat: None,
         };
@@ -724,10 +727,9 @@ impl Session {
         self.command(payload)
     }
 
-    /// The certificate the device showed, to know it by when it's
-    /// connected to again.
-    pub fn certificate(&self) -> Fingerprint {
-        self.certificate
+    /// What to know the device by when it's connected to again.
+    pub fn identity(&self) -> Fingerprint {
+        self.identity
     }
 
     /// What it's doing now, if anything is loaded: in whichever media

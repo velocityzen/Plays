@@ -80,6 +80,7 @@ fn start_by(clock: Clock) -> (Receiver, Arc<Doer>) {
         model: "Google TV Streamer".into(),
         capabilities: Capabilities(Capabilities::VIDEO_OUT | Capabilities::AUDIO_OUT),
         certificate: Certificate::new().unwrap(),
+        identity: None,
         address: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
         clock,
     };
@@ -116,7 +117,7 @@ impl Remote {
     fn connect(receiver: &Receiver) -> Self {
         let clock = Clock::stepped(Instant::now());
         let (channel, incoming, _) =
-            Channel::connect_timed_by(&[receiver.address()], None, &clock).unwrap();
+            Channel::connect_timed_by(&[receiver.address()], &clock).unwrap();
         let mut remote = Self {
             channel,
             incoming,

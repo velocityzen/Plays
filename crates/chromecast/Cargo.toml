@@ -24,6 +24,8 @@ rcgen = { version = "0.14", optional = true, default-features = false, features 
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+# What a device signs to prove which it is.
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the

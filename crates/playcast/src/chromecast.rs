@@ -93,6 +93,7 @@ impl Chromecast {
             model: settings.device.model().into(),
             capabilities: CAPABILITIES,
             certificate: identity.certificate.clone(),
+            identity: None,
             address: SocketAddr::new(at, 0),
             clock,
         };

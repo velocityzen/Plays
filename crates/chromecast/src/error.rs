@@ -15,8 +15,8 @@ pub enum Error {
     /// The session is over: the device went away, or another sender took
     /// it over.
     Ended,
-    /// It showed a certificate other than the one it showed before: it may
-    /// be something else posing as it.
+    /// It's not the device it was before, by the key it proves it has or the
+    /// certificate it shows: it may be something else posing as it.
     CertificateChanged,
 }
 
