@@ -121,7 +121,7 @@ fn cast_in(cx: &mut VisualTestContext, block: &Entity<Block>) -> Entity<Received
 /// and what's wanted of it.
 fn fetched_copy(url: &str) -> (PathBuf, Wanted) {
     let path = kept_as(url);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    made(&path).unwrap();
     std::fs::copy(crate::testing::fixture("clip.srt"), &path).unwrap();
     let wanted = Wanted::File {
         path: path.clone(),
@@ -188,9 +188,10 @@ fn a_subtitle_file_is_kept_by_the_name_its_url_ends_in_and_no_other_path() {
     assert_eq!(name("http://a/..."), "subtitles.srt");
     assert_eq!(name("http://a/ü.srt"), "srt");
     let kept = kept_as("http://a/../../x.srt");
-    let folder = std::env::temp_dir().join("plays-received");
-    assert!(kept.starts_with(&folder), "{}", kept.display());
-    assert_eq!(kept.parent().unwrap().parent().unwrap(), folder);
+    assert_eq!(
+        kept.parent().unwrap().parent().unwrap(),
+        std::env::temp_dir()
+    );
     assert_ne!(
         kept_as("http://a/x.srt").parent(),
         kept_as("http://a/x.srt").parent()
@@ -754,11 +755,10 @@ fn subtitles_fetched_for_a_block_gone_meanwhile_are_deleted_at_once(cx: &mut Tes
     cast.update(&mut cx, |cast, cx| cast.fetch(url, 0, false, None, cx));
     cx.run_until_parked();
     assert_eq!(*asked.lock().unwrap(), [format!("/{name}")]);
-    let kept = std::fs::read_dir(std::env::temp_dir().join("plays-received"))
-        .into_iter()
+    let kept = std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
         .flatten()
-        .flatten()
-        .filter(|folder| folder.path().join(&name).exists())
+        .filter(|folder| folder.path() != served && folder.path().join(&name).exists())
         .count();
     assert_eq!(kept, 0);
     drop(cast);
@@ -822,6 +822,31 @@ fn subtitles_fetched_once_receiving_turned_off_are_not_kept(cx: &mut TestAppCont
     assert_eq!(kept_folders(&mut cx), Vec::<PathBuf>::new());
     assert!(!listed(&mut cx, &block).contains(&path));
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// Its folder is made new, for this user alone, and never one, or a link,
+/// that another put there first.
+#[test]
+fn a_subtitle_files_folder_is_new_and_its_users_alone() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+
+    let path = kept_as("http://a/x.srt");
+    let folder = path.parent().unwrap();
+    made(&path).unwrap();
+    let found = std::fs::symlink_metadata(folder).unwrap();
+    assert!(found.is_dir());
+    assert_eq!(found.mode() & 0o777, 0o700);
+
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let refused = |path: &Path| made(path).unwrap_err().kind();
+    let there = std::io::ErrorKind::AlreadyExists;
+    assert_eq!(refused(&path), there, "made before");
+    let link = kept_as("http://a/x.srt");
+    symlink(folder, link.parent().unwrap()).unwrap();
+    assert_eq!(refused(&link), there, "a link");
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+    std::fs::remove_file(link.parent().unwrap()).unwrap();
+    std::fs::remove_dir(folder).unwrap();
 }
 
 #[test]

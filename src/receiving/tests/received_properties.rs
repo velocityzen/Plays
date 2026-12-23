@@ -52,18 +52,16 @@ fn url(tc: &TestCase) -> String {
 }
 
 /// Whatever URL a sender gives, its subtitle file is kept in a folder of
-/// its own in the temp folder's plays-received, by a name that's safe; and
+/// its own in the temp folder, by a name that's safe; and
 /// by the name the URL ends in, cut to 64 characters, where that one is.
 #[hegel::test]
 fn subtitles_from_any_url_are_kept_in_their_own_folder_by_a_safe_name(tc: TestCase) {
     let url = url(&tc);
     let kept = kept_as(&url);
     let folder = kept.parent().unwrap();
-    assert_eq!(
-        folder.parent().unwrap(),
-        std::env::temp_dir().join("plays-received")
-    );
+    assert_eq!(folder.parent().unwrap(), std::env::temp_dir());
     let own = folder.file_name().unwrap().to_str().unwrap();
+    let own = own.strip_prefix("plays-received-").unwrap();
     assert!(
         own.len() == 16 && own.bytes().all(|b| b.is_ascii_hexdigit()),
         "{own}"

@@ -992,9 +992,7 @@ fn a_subtitle_file_beside_the_stream_is_fetched_and_shown(cx: &mut TestAppContex
                 Some(track.index) == info.subtitle_track
                     && track.file.as_ref().is_some_and(|file| {
                         file.path.ends_with("clip.srt")
-                            && file
-                                .path
-                                .starts_with(std::env::temp_dir().join("plays-received"))
+                            && file.path.starts_with(std::env::temp_dir())
                     })
             })
         })

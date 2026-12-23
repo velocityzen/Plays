@@ -577,6 +577,7 @@ impl ReceivedCast {
                 .map_err(|err| err.to_string())?
                 .ok_or("too large")?;
             let path = kept_as(&url);
+            made(&path).map_err(|err| err.to_string())?;
             if let Err(err) = crate::files::write_whole(&path, &fetched.body) {
                 delete(path.parent().map(Path::to_owned));
                 return Err(err.to_string());
@@ -763,8 +764,9 @@ fn played_as(changes: &peers::Changes, tone: Tone, deblocking: Deblocking) -> Pl
     }
 }
 
-/// Where the subtitle file at `url` is kept: in the temp folder, by the
-/// name it ends in, of letters, digits, dots, dashes and underscores.
+/// Where the subtitle file at `url` is kept: in a folder of its own in the
+/// temp folder (`made`), by the name it ends in, of letters, digits, dots,
+/// dashes and underscores.
 fn kept_as(url: &str) -> PathBuf {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let name: String = path
@@ -779,10 +781,19 @@ fn kept_as(url: &str) -> PathBuf {
         "" => "subtitles.srt".to_owned(),
         name => name.to_owned(),
     };
-    let folder = std::env::temp_dir()
-        .join("plays-received")
-        .join(format!("{:016x}", rand_id()));
-    Path::new(&folder).join(name)
+    let folder = format!("plays-received-{:016x}", rand_id());
+    std::env::temp_dir().join(folder).join(name)
+}
+
+/// Make the folder of `path`, as `kept_as` names it, open to this user
+/// alone. Others on the computer can write in the temp folder on Linux, so
+/// one that's there already, or a link, is another's, and an error.
+fn made(path: &Path) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or(path);
+    let mut new = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
+    new.create(folder)
 }
 
 /// A number for a folder of its own.
