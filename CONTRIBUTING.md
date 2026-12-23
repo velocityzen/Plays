@@ -127,11 +127,11 @@ cargo run -p airplay --example airplay -- list
 ```
 
 - `script/check`: formatting, clippy in debug and release builds, the
-  workspace's tests, the updater's release tool's, the gpui fork's own
-  (`script/gpui-fork test`, in a copy of the tree where the fork is a
-  workspace member), what a future Rust
-  rejects, gpui's Linux build, and RustSec's advisories against the locked
-  crates and their licenses, which need cargo-deny (`brew install
+  app with its default features, the workspace's tests, the updater's
+  release tool's, the gpui fork's own (`script/gpui-fork test`, in a
+  copy of the tree where the fork is a workspace member), what a future
+  Rust rejects, gpui's Linux build, and RustSec's advisories against the
+  locked crates and their licenses, which need cargo-deny (`brew install
   cargo-deny`); `deny.toml` lists the advisories that can't reach Plays,
   and why, and the licenses allowed. It counts the crates locked at more
   than one version, which `cargo deny check bans` lists.
