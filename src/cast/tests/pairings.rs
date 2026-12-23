@@ -12,6 +12,8 @@ pub(crate) struct TestKeys {
     /// What each is called in the keychain.
     pub(crate) labels: Mutex<HashMap<String, String>>,
     refusing: bool,
+    /// Whether it gives nothing while it's set, as one that's locked.
+    pub(crate) locked: Mutex<bool>,
     /// Where a delete stops, once it's noted the thread it's on.
     deleting: Mutex<Option<Arc<crate::testing::Gate>>>,
     deleted_on: Mutex<Option<std::thread::ThreadId>>,
@@ -34,6 +36,9 @@ impl TestKeys {
 
 impl Keys for TestKeys {
     fn get(&self, account: &str) -> Result<Option<String>, keychain::Error> {
+        if *self.locked.lock() {
+            return Err(keychain::Error::new("the keychain is locked"));
+        }
         Ok(self.kept.lock().get(account).cloned())
     }
 

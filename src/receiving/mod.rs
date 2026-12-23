@@ -58,6 +58,9 @@ enum State {
     Starting {
         _reading: Task<()>,
     },
+    /// Turned on, but not receiving: why. Turned off and on, it's tried
+    /// again.
+    Failed(String),
     On(On),
 }
 
@@ -102,7 +105,7 @@ impl Receiving {
         let receiving = cx.global_mut::<Self>();
         match (&mut receiving.state, on) {
             (State::Off, true) => Self::start(cx),
-            (State::Starting { .. } | State::On(_), false) => Self::stop(cx),
+            (State::Starting { .. } | State::Failed(_) | State::On(_), false) => Self::stop(cx),
             (State::On(receiving), true) if receiving.name != name => {
                 if let Some(advert) = &mut receiving.advert
                     && let Err(err) = advert.rename(&name)
@@ -127,7 +130,14 @@ impl Receiving {
         });
         let starting = cx.spawn(async move |cx| {
             let (identity, decodes) = found.await;
-            cx.update(|cx| Self::started(identity, decodes, cx)).ok();
+            cx.update(|cx| match identity {
+                Ok(identity) => Self::started(identity, decodes, cx),
+                Err(why) => {
+                    let why = format!("the keychain doesn't give this Plays' key: {why}");
+                    Self::failed_to_start(why, cx);
+                }
+            })
+            .ok();
         });
         cx.global_mut::<Self>().state = State::Starting { _reading: starting };
     }
@@ -141,8 +151,7 @@ impl Receiving {
         let (receiver, mut heard) = match peers::Receiver::start(identity, senders, at) {
             Ok(started) => started,
             Err(err) => {
-                log::error!("receiving: can't listen: {err}");
-                cx.global_mut::<Self>().state = State::Off;
+                Self::failed_to_start(format!("it can't listen: {err}"), cx);
                 return;
             }
         };
@@ -175,6 +184,19 @@ impl Receiving {
             told,
             _hearing: hearing,
         });
+    }
+
+    fn failed_to_start(why: String, cx: &mut App) {
+        log::error!("receiving: {why}");
+        cx.global_mut::<Self>().state = State::Failed(why);
+    }
+
+    /// Why it doesn't receive, though it's turned on.
+    pub fn failed(cx: &App) -> Option<&str> {
+        match &cx.try_global::<Self>()?.state {
+            State::Failed(why) => Some(why),
+            _ => None,
+        }
     }
 
     /// Say again what it can do, where that changed: a screen came, went
@@ -300,6 +322,12 @@ impl Receiving {
     #[cfg(test)]
     pub fn advertise_with(advertise: Advertise, cx: &mut App) {
         cx.global_mut::<Self>().advertise = advertise;
+    }
+
+    /// Keep what pairing leaves in `kept` from now on.
+    #[cfg(test)]
+    pub fn keep_in(kept: Kept, cx: &mut App) {
+        cx.global_mut::<Self>().kept = Arc::new(kept);
     }
 
     /// What pairing left.

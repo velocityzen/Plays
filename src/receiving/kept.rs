@@ -88,27 +88,25 @@ impl Kept {
     }
 
     /// This Plays' identity, as it was kept, or made now and kept: made
-    /// afresh where what was kept can't be read, so senders pair again.
-    /// The keychain may ask the user first, so it's asked off the UI
-    /// thread.
-    pub fn identity(&self) -> Identity {
+    /// afresh where none is kept or what is kept is no key, so senders pair
+    /// again. Or why the keychain that keeps it doesn't give it, as while
+    /// it's locked: the key and the senders stay kept. The keychain may ask
+    /// the user first, so it's asked off the UI thread.
+    pub fn identity(&self) -> Result<Identity, String> {
         let saved = self.saved.lock().clone();
         let text = if saved.in_keychain {
-            self.keys.as_ref().and_then(|keys| {
-                keys.get(ACCOUNT)
-                    .inspect_err(|err| log::warn!("receiving: can't read its key: {err}"))
-                    .ok()?
-            })
+            let keys = self.keys.as_ref().ok_or("this build uses no keychain")?;
+            keys.get(ACCOUNT).map_err(|err| err.to_string())?
         } else {
             saved.secret
         };
         if let Some(secret) = text.as_deref().and_then(seed) {
-            return peers::identity(secret);
+            return Ok(peers::identity(secret));
         }
         // A key made at random, under the id its advert gives.
         let identity = peers::identity(Identity::new("").secret());
         self.keep_secret(&identity);
-        identity
+        Ok(identity)
     }
 
     /// Keep `identity`'s key: in the keychain, or where it doesn't take

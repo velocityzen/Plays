@@ -72,7 +72,11 @@ fn bytes32(text: &str) -> Option<[u8; 32]> {
 /// whose `senders` are objects with a `key` and a `name` of text, any of
 /// them missing, and nothing else read. Its secret where the file keeps it
 /// and it reads, and its senders, by id, with their keys.
-type Read = (Option<[u8; 32]>, Vec<(String, Option<[u8; 32]>)>);
+struct Read {
+    own: Option<[u8; 32]>,
+    in_keychain: bool,
+    senders: Vec<(String, Option<[u8; 32]>)>,
+}
 
 fn what_it_holds(text: &str) -> Option<Read> {
     let Value::Object(root) = serde_json::from_str::<Value>(text).ok()? else {
@@ -109,13 +113,18 @@ fn what_it_holds(text: &str) -> Option<Read> {
         read.push((id, key));
     }
     let own = secret.filter(|_| !in_keychain).and_then(|s| bytes32(s));
-    Some((own, read))
+    Some(Read {
+        own,
+        in_keychain,
+        senders: read,
+    })
 }
 
 /// Whatever its file holds, receiving has one key from then on, kept for
 /// the next time: the one the file holds where it reads, else one made
-/// now, and then no sender is kept. The senders it lists, by key and by
-/// name, are those the file holds with keys that read.
+/// now, and then no sender is kept. Where it says that the keychain keeps
+/// the key, and there's none, it has no key, and keeps the senders. Those it
+/// lists, by key and by name, are those the file holds with keys that read.
 #[hegel::test]
 fn whatever_its_file_holds_it_has_one_key_and_the_senders_that_read(tc: TestCase) {
     let folder = Folder::for_test("receiving-kept-any");
@@ -124,19 +133,24 @@ fn whatever_its_file_holds_it_has_one_key_and_the_senders_that_read(tc: TestCase
     let text = file(&tc);
     fs::write(&path, &text).unwrap();
     let read = what_it_holds(&text);
-    let own = read.as_ref().and_then(|(own, _)| *own);
 
     let kept = Kept::load(&folder, None);
-    let identity = kept.identity();
-    if let Some(own) = own {
-        assert_eq!(identity.public(), peers::identity(own).public(), "its own");
+    let public = |kept: &Kept| kept.identity().ok().map(|identity| identity.public());
+    let identity = public(&kept);
+    if read.as_ref().is_some_and(|read| read.in_keychain) {
+        assert_eq!(identity, None, "in no keychain");
+    } else {
+        assert!(identity.is_some());
     }
-    assert_eq!(kept.identity().public(), identity.public(), "one key");
-    let again = Kept::load(&folder, None);
-    assert_eq!(again.identity().public(), identity.public(), "kept");
+    if let Some(own) = read.as_ref().and_then(|read| read.own) {
+        assert_eq!(identity, Some(peers::identity(own).public()), "its own");
+    }
+    assert_eq!(public(&kept), identity, "one key");
+    assert_eq!(public(&Kept::load(&folder, None)), identity, "kept");
 
     let senders: Vec<(String, [u8; 32])> = match read {
-        Some((Some(_), senders)) => senders
+        Some(read) if read.own.is_some() || read.in_keychain => read
+            .senders
             .into_iter()
             .filter_map(|(id, key)| Some((id, key?)))
             .collect(),

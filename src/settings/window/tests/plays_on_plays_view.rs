@@ -86,6 +86,26 @@ fn its_switches_set_receiving_and_looking_and_it_shows_what_it_tells(cx: &mut Te
 }
 
 #[gpui::test]
+fn it_says_why_other_plays_cant_cast_here(cx: &mut TestAppContext) {
+    use crate::cast::pairings::tests::TestKeys;
+
+    let folder = Folder::for_test("settings-receiving-locked");
+    let keys = Arc::new(TestKeys::default());
+    let kept = || crate::receiving::Kept::load(&folder, Some(keys.clone()));
+    kept().identity().unwrap();
+    *keys.locked.lock() = true;
+    let (mut cx, mut settings) = pane(cx);
+    cx.update(|_, cx| Receiving::keep_in(kept(), cx));
+    click(&mut settings, "plays-receive");
+    wait_until(&mut settings, |cx| {
+        cx.update(|cx| Receiving::failed(cx).is_some())
+    });
+    settings.run_until_parked();
+    let shown = text_in(&mut settings, "plays-told");
+    assert!(shown.contains("the keychain is locked"), "{shown}");
+}
+
+#[gpui::test]
 fn a_name_typed_is_taken_by_return_or_leaving_it_and_none_is_this_computers(
     cx: &mut TestAppContext,
 ) {

@@ -66,9 +66,12 @@ impl Pane for PlaysOnPlaysPane {
                 .w_48()
                 .child(name_field(view, s, window, cx)),
         );
-        let told = match Receiving::told(cx) {
-            Some(told) => plays::said(&told),
-            None => "Told once other Plays can cast here.".to_owned(),
+        let told = match (Receiving::told(cx), Receiving::failed(cx)) {
+            (Some(told), _) => plays::said(&told),
+            (None, Some(why)) => format!(
+                "Other Plays can't cast here, because {why}. To try again, turn that off and on."
+            ),
+            (None, None) => "Told once other Plays can cast here.".to_owned(),
         };
         let told = row("This Plays:", Some(told.into()), div()).wrapped(|row| {
             div()

@@ -776,6 +776,45 @@ fn turned_off_the_sender_goes_and_what_it_cast_pauses_and_stays(cx: &mut TestApp
     assert!(windows(&mut cx).contains(&window));
 }
 
+/// It isn't found, nor does it ask the keychain again and again, till it's
+/// turned off and on once that gives its key.
+#[gpui::test]
+fn while_the_keychain_doesnt_give_its_key_it_says_why_and_receives_nothing(
+    cx: &mut TestAppContext,
+) {
+    use crate::cast::pairings::tests::TestKeys;
+
+    let folder = crate::files::Folder::for_test("receiving-locked");
+    let keys = std::sync::Arc::new(TestKeys::default());
+    let kept = || Kept::load(&folder, Some(keys.clone()));
+    let id = kept().identity().unwrap().id().to_owned();
+    let (adverts, mut cx) = app(cx, false);
+    *keys.locked.lock() = true;
+    cx.update(|_, cx| {
+        Receiving::keep_in(kept(), cx);
+        Settings::update(cx, Save::Later, |s| s.casting.receive = true);
+    });
+    wait_until(&mut cx, |cx| {
+        cx.update(|cx| Receiving::failed(cx).is_some())
+    });
+    let why = cx.update(|_, cx| Receiving::failed(cx).unwrap().to_owned());
+    assert!(why.ends_with("the keychain is locked"), "{why}");
+    *keys.locked.lock() = false;
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.casting.receive_name = "Den".into()));
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| Receiving::failed(cx).is_some()), "still");
+    assert_eq!(adverts.said(), Vec::<String>::new());
+
+    turn(&mut cx, false);
+    assert_eq!(
+        cx.update(|_, cx| Receiving::failed(cx).map(str::to_owned)),
+        None
+    );
+    turn(&mut cx, true);
+    assert_eq!(cx.update(|_, cx| Receiving::id(cx)), Some(id));
+    assert_eq!(adverts.said().len(), 1);
+}
+
 #[gpui::test]
 fn played_to_its_end_the_sender_is_told(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);

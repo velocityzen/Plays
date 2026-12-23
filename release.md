@@ -47,6 +47,7 @@
 - Each part of an ASS line has its own outline width and shadow distance
 - ASS lines in Hebrew and Arabic wrap, and have their punctuation on the correct side
 - Karaoke in ASS subtitles fills each syllable as libass does it
+- If the keychain is locked, Plays no longer forgets the other Plays that cast to it. Settings say why it does not receive
 - The app icon is no longer cut off at its sides on some versions of macOS
 - The interface uses a font that is installed (Linux)
 
