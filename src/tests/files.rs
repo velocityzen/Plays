@@ -339,6 +339,22 @@ fn what_cant_be_read_is_moved_aside_for_what_is_saved_in_its_place() {
     assert_eq!(read_or_set_aside(&path).as_deref(), Some(&b"{}"[..]));
 }
 
+/// Whole as JSON, or not all there, not JSON, or of something else.
+#[test]
+fn a_damaged_json_file_is_nothing_and_kept_aside() {
+    let path = test_folder("read-json").join("list.json");
+    let aside = with_suffix(&path, ".bad");
+    assert!(read_json::<Vec<u32>>(&path).is_empty());
+    write_whole(&path, b"[1, 2]").unwrap();
+    assert_eq!(read_json::<Vec<u32>>(&path), [1, 2]);
+    assert!(!aside.exists(), "nothing wrong with it");
+    for damaged in [&b"[1, 2"[..], b"", b"[\"\xff\"]", b"{\"a\": 1}"] {
+        write_whole(&path, damaged).unwrap();
+        assert!(read_json::<Vec<u32>>(&path).is_empty());
+        assert_eq!(fs::read(&aside).unwrap(), damaged);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_this_process_cant_read_is_moved_aside() {

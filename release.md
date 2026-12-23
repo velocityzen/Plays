@@ -49,6 +49,7 @@
 - Karaoke in ASS subtitles fills each syllable as libass does it
 - If the keychain is locked, Plays no longer forgets the other Plays that cast to it. Settings say why it does not receive
 - If a Plays that casts here stops listening, the windows here no longer stand still for up to 5 seconds
+- If a file of where you left off, of paired devices or of their certificates is damaged, Plays keeps it as NAME.bad and does not write over it. One damaged place no longer loses the others
 - The app icon is no longer cut off at its sides on some versions of macOS
 - The interface uses a font that is installed (Linux)
 

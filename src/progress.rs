@@ -14,8 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::files::Folder;
+use crate::files::{self, Folder};
 use crate::settings::Settings;
 use media::added::Added;
 use media::fitting::Speed;
@@ -224,18 +225,33 @@ fn worth_resuming(position: f64, duration: f64) -> bool {
         && position <= duration * (1.0 - MARGIN)
 }
 
+/// The places in the file at `path`, by file, each read by itself: with one
+/// that can't be, the others are, and the file is kept aside.
+fn read(path: &Path) -> HashMap<String, Spot> {
+    let saved: HashMap<String, Value> = files::read_json(path);
+    let all = saved.len();
+    let places: HashMap<String, Spot> = saved
+        .into_iter()
+        .filter_map(|(file, spot)| Some((file, serde_json::from_value(spot).ok()?)))
+        .collect();
+    let lost = all - places.len();
+    if lost > 0
+        && let Ok(bytes) = fs::read(path)
+    {
+        files::keep_aside(
+            path,
+            &bytes,
+            &format!("{lost} of {all} places can't be read"),
+        );
+    }
+    places
+}
+
 impl Progress {
     /// The places saved in `folder`, but those too old.
     pub fn load(folder: &Folder) -> Self {
-        let files = folder
-            .file(FILE)
-            .and_then(|path| {
-                let text = fs::read_to_string(&path).ok()?;
-                serde_json::from_str(&text)
-                    .inspect_err(|err| log::warn!("ignoring {}: {err}", path.display()))
-                    .ok()
-            })
-            .unwrap_or_default();
+        let files = folder.file(FILE).map(|path| read(&path));
+        let files = files.unwrap_or_default();
         let mut progress = Self {
             files,
             changed: false,
@@ -318,7 +334,7 @@ pub fn note(notes: impl IntoIterator<Item = Note>, save: bool, cx: &mut App) {
         && let Some(contents) = progress.take_unsaved()
         && let Some(path) = Folder::of(cx).file(FILE)
     {
-        crate::files::write_soon(path, contents, cx);
+        files::write_soon(path, contents, cx);
     }
 }
 
@@ -349,12 +365,13 @@ pub fn kept(file: &Path, in_playlist: bool, cx: &App) -> Kept {
         .unwrap_or_default()
 }
 
-/// Forget every file's place, the saved ones too, as Settings stop keeping
-/// them.
+/// Forget every file's place, the saved ones too, and those kept aside, as
+/// Settings stop keeping them.
 pub fn forget_all(cx: &mut App) {
     cx.set_global(Progress::default());
     if let Some(path) = Folder::of(cx).file(FILE) {
-        crate::files::remove_soon(path, cx);
+        files::remove_soon(files::with_suffix(&path, ".bad"), cx);
+        files::remove_soon(path, cx);
     }
 }
 

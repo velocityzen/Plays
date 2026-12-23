@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 
 const ID: &str = "02:00:00:00:00:02";
@@ -20,10 +22,9 @@ fn a_tv_added_is_kept_in_the_folder_and_read_back() {
     assert!(!again.contains("another"));
 }
 
-/// A file it can't read is left out, and saved over once there's one to
-/// keep.
+/// A file it can't read is left out, and kept aside.
 #[test]
-fn a_broken_file_keeps_none_and_is_saved_over() {
+fn a_broken_file_keeps_none_and_is_kept_aside() {
     let folder = Folder::for_test("airplay-hls-only-broken");
     let path = folder.file(FILE).unwrap();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -32,6 +33,8 @@ fn a_broken_file_keeps_none_and_is_saved_over() {
     assert!(!hls_only.contains(ID));
     hls_only.add(ID);
     assert!(HlsOnly::load(&folder).contains(ID));
+    let aside = files::with_suffix(&path, ".bad");
+    assert_eq!(fs::read(aside).unwrap(), b"[ not json");
 
     fs::write(&path, r#"{ "02:00:00:00:00:02": true }"#).unwrap();
     assert!(!HlsOnly::load(&folder).contains(ID));

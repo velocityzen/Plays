@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{App, BackgroundExecutor, Global};
 use parking_lot::Mutex;
+use serde::de::DeserializeOwned;
 
 /// The folder the app keeps its files in: `plays` in the system's config
 /// folder. Tests and smoke runs have none, so they never read or write the
@@ -293,6 +294,19 @@ pub fn read_or_set_aside(path: &Path) -> Option<Vec<u8>> {
             None
         }
     }
+}
+
+/// What the app's JSON file at `path` holds: nothing, as `T` starts, where
+/// there's none. One that can't be read is kept beside it, as `NAME.bad`,
+/// so what's saved in its place doesn't lose it.
+pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> T {
+    let Some(bytes) = read_or_set_aside(path) else {
+        return T::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|err| {
+        keep_aside(path, &bytes, &err.to_string());
+        T::default()
+    })
 }
 
 /// `bytes`, read from the app's file at `path` and not taken whole, as

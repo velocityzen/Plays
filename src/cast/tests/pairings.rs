@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fs;
 
 use airplay::PinPairing;
 use airplay::fake::{FakeReceiver, Kind};
@@ -134,7 +135,7 @@ fn a_receiver_forgotten_is_saved_off_the_ui_thread_for_its_owner_alone(
 }
 
 #[test]
-fn a_broken_file_is_no_pairings_and_is_saved_over() {
+fn a_broken_file_is_no_pairings_and_is_kept_aside() {
     let folder = Folder::for_test("airplay-pairings-broken");
     let path = folder.file(FILE).unwrap();
     files::write_whole(&path, b"{ \"receivers\": ").unwrap();
@@ -142,6 +143,8 @@ fn a_broken_file_is_no_pairings_and_is_saved_over() {
     assert!(pairings.paired().is_empty());
     pairings.keep("TV1", "Den", Said::default(), &credentials());
     assert_eq!(Pairings::load(&folder, None).paired().len(), 1);
+    let aside = files::with_suffix(&path, ".bad");
+    assert_eq!(fs::read(aside).unwrap(), b"{ \"receivers\": ");
 }
 
 #[test]

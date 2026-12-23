@@ -41,7 +41,7 @@ fn pairings_are_saved_in_the_apps_folder_and_read_back() {
 }
 
 #[test]
-fn a_broken_file_is_no_pairings_and_is_saved_over() {
+fn a_broken_file_is_no_pairings_and_is_kept_aside() {
     let folder = Folder::for_test("plays-pairings-broken");
     let path = folder.file(FILE).unwrap();
     crate::files::write_whole(&path, b"{ not json").unwrap();
@@ -52,6 +52,8 @@ fn a_broken_file_is_no_pairings_and_is_saved_over() {
         PlaysPairings::load(&folder, None).paired("a"),
         Some(pairing(1))
     );
+    let aside = crate::files::with_suffix(&path, ".bad");
+    assert_eq!(std::fs::read(aside).unwrap(), b"{ not json");
 }
 
 #[test]

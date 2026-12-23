@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fs;
 
 use hegel::TestCase;
 use hegel::generators as gs;

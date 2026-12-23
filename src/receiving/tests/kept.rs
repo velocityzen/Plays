@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 use crate::cast::pairings::tests::TestKeys;
 
@@ -100,7 +102,7 @@ fn a_key_lost_is_made_again_and_its_senders_let_go_of() {
 }
 
 #[test]
-fn a_broken_file_is_nothing_kept_and_is_saved_over() {
+fn a_broken_file_is_nothing_kept_and_is_kept_aside() {
     let folder = Folder::for_test("receiving-kept-broken");
     let path = folder.file(FILE).unwrap();
     crate::files::write_whole(&path, b"{ not json").unwrap();
@@ -111,6 +113,8 @@ fn a_broken_file_is_nothing_kept_and_is_saved_over() {
     let again = Kept::load(&folder, None);
     assert_eq!(again.identity().unwrap().secret(), identity.secret());
     assert_eq!(again.senders(), [sender(4)]);
+    let aside = crate::files::with_suffix(&path, ".bad");
+    assert_eq!(fs::read(aside).unwrap(), b"{ not json");
 }
 
 #[test]

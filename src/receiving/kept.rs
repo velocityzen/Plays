@@ -5,7 +5,6 @@
 //! keychain doesn't take it.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -59,18 +58,11 @@ pub struct Kept {
 
 impl Kept {
     /// What's kept in `folder`, this Plays' key in `keys` if it's there:
-    /// nothing if there's no file, or it can't be read.
+    /// nothing if there's no file, or it can't be read, and then it's kept
+    /// aside (`files::read_json`).
     pub fn load(folder: &Folder, keys: Option<Arc<dyn Keys>>) -> Self {
         let file = folder.file(FILE);
-        let saved = file
-            .as_ref()
-            .and_then(|path| {
-                let text = fs::read_to_string(path).ok()?;
-                serde_json::from_str(&text)
-                    .inspect_err(|err| log::warn!("ignoring {}: {err}", path.display()))
-                    .ok()
-            })
-            .unwrap_or_default();
+        let saved = file.as_deref().map(files::read_json).unwrap_or_default();
         Self {
             file,
             saved: Mutex::new(saved),

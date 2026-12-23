@@ -3,7 +3,6 @@
 //! then on. Without a folder, as in tests, they're kept while the app runs.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::PathBuf;
 
 use parking_lot::Mutex;
@@ -23,15 +22,7 @@ impl HlsOnly {
     /// read, in which case it's saved over once there's one to keep.
     pub fn load(folder: &Folder) -> Self {
         let file = folder.file(FILE);
-        let ids = file
-            .as_ref()
-            .and_then(|path| {
-                let text = fs::read_to_string(path).ok()?;
-                serde_json::from_str(&text)
-                    .inspect_err(|err| log::warn!("ignoring {}: {err}", path.display()))
-                    .ok()
-            })
-            .unwrap_or_default();
+        let ids = file.as_deref().map(files::read_json).unwrap_or_default();
         Self {
             file,
             ids: Mutex::new(ids),

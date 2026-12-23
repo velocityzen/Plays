@@ -1,4 +1,5 @@
 use gpui::TestAppContext;
+use serde_json::json;
 
 use super::*;
 use crate::files;
@@ -383,13 +384,43 @@ fn a_broken_file_is_no_places_and_is_saved_over(cx: &mut TestAppContext) {
         let folder = Folder::for_test(&format!("progress-{name}"));
         files::write_whole(&folder.file(FILE).unwrap(), text.as_bytes()).unwrap();
         assert!(Progress::load(&folder).files.is_empty(), "{name}");
+        assert_eq!(aside(&folder).as_deref(), Some(text));
     }
-    let folder = Folder::for_test("progress-half");
+    let folder = Folder::for_test("progress-over");
+    files::write_whole(&folder.file(FILE).unwrap(), b"[1, 2]").unwrap();
     start(cx, &folder);
     let movie = Path::new("/videos/movie.mkv");
     cx.update(|cx| note([at(movie, 600.0, 7200.0)], true, cx));
     cx.run_until_parked();
     assert_eq!(Progress::load(&folder).recall(movie, now()), Some(600.0));
+    assert_eq!(aside(&folder).as_deref(), Some("[1, 2]"));
+}
+
+/// What's kept of a file of places that wasn't read whole.
+fn aside(folder: &Folder) -> Option<String> {
+    fs::read_to_string(files::with_suffix(&folder.file(FILE).unwrap(), ".bad")).ok()
+}
+
+#[test]
+fn a_damaged_place_loses_only_itself() {
+    let folder = Folder::for_test("progress-damaged-place");
+    let path = folder.file(FILE).unwrap();
+    let [movie, show] = ["/videos/movie.mkv", "/videos/show.mkv"];
+    let good = json!({ "position": 600.0, "played": now() });
+    let write = |places: Value| files::write_whole(&path, places.to_string().as_bytes()).unwrap();
+    write(json!({ movie: good, show: good }));
+    let both = Progress::load(&folder);
+    assert_eq!(both.files.len(), 2);
+    assert_eq!(aside(&folder), None);
+
+    for damaged in [json!({ "position": "600" }), json!([]), Value::Null] {
+        let places = json!({ movie: good, show: damaged });
+        write(places.clone());
+        let read = Progress::load(&folder);
+        assert_eq!(read.recall(Path::new(movie), now()), Some(600.0));
+        assert_eq!(read.recall(Path::new(show), now()), None);
+        assert_eq!(aside(&folder), Some(places.to_string()));
+    }
 }
 
 #[gpui::test]
@@ -401,6 +432,7 @@ fn forgetting_every_place_removes_the_file(cx: &mut TestAppContext) {
     cx.update(|cx| note([at(movie, 600.0, 7200.0)], true, cx));
     cx.run_until_parked();
     assert!(path.exists());
+    files::write_whole(&files::with_suffix(&path, ".bad"), b"{").unwrap();
     cx.update(|cx| {
         // One waiting to be written, too.
         note([at(movie, 900.0, 7200.0)], true, cx);

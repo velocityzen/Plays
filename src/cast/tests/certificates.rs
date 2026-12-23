@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 
 fn fingerprint(byte: u8) -> Fingerprint {
@@ -31,7 +33,7 @@ fn what_is_kept_is_read_back_from_the_folder() {
     assert!(text.contains(&fingerprint(1).to_string()), "{text}");
 }
 
-/// A file that can't be read is taken for none, and saved over; a
+/// A file that can't be read is taken for none, and kept aside; a
 /// certificate in it that can't be read, for none kept for that device.
 #[test]
 fn what_cant_be_read_is_taken_for_nothing_known() {
@@ -45,6 +47,8 @@ fn what_cant_be_read_is_taken_for_nothing_known() {
         Certificates::load(&folder).known("tv"),
         Some(fingerprint(1))
     );
+    let aside = files::with_suffix(&file, ".bad");
+    assert_eq!(fs::read(aside).unwrap(), b"not json");
 
     let mangled = r#"{"devices": {"tv": {"name": "Living Room", "certificate": "nope"}}}"#;
     files::write_whole(&file, mangled.as_bytes()).unwrap();
