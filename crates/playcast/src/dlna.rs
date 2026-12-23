@@ -73,6 +73,7 @@ impl Dlna {
             cast: Mutex::new(Cast {
                 given: None,
                 next: None,
+                ended: false,
                 player: None,
                 volume: VOLUME,
                 muted: false,
@@ -163,6 +164,9 @@ struct Cast {
     given: Option<Media>,
     /// What it goes on to by itself once that ends.
     next: Option<Media>,
+    /// Whether that ended with nothing next: it's stopped till it's told
+    /// to play, whatever it's given next.
+    ended: bool,
     player: Option<Player>,
     /// 0 to 100.
     volume: u32,
@@ -221,18 +225,21 @@ impl Emulated {
         Ok(())
     }
 
-    /// Go on to what's next, if what plays is at its end.
+    /// Go on to what's next, if what plays is at its end: with nothing
+    /// next, it's stopped there.
     fn go_on(self: &Arc<Self>) {
         let mut cast = lock(&self.cast);
-        if !ended(&self.session.get(), self.clock.now()) {
+        if cast.ended || !ended(&self.session.get(), self.clock.now()) {
             return;
         }
-        if let Some(next) = cast.next.take() {
-            log::info!("goes on to {}", next.said);
-            let went_on = self.set(&mut cast, Some(next));
-            if let Err(fault) = went_on.and_then(|()| self.play(&mut cast)) {
-                log::info!("could not go on: {fault:?}");
-            }
+        let Some(next) = cast.next.take() else {
+            cast.ended = true;
+            return;
+        };
+        log::info!("goes on to {}", next.said);
+        let went_on = self.set(&mut cast, Some(next));
+        if let Err(fault) = went_on.and_then(|()| self.play(&mut cast)) {
+            log::info!("could not go on: {fault:?}");
         }
     }
 
@@ -246,6 +253,7 @@ impl Emulated {
         }
         // What ended or failed, let go of.
         cast.player = None;
+        cast.ended = false;
         let players = self.session.change(|session| {
             session.stop();
             session.queue = vec![Item {
@@ -460,7 +468,7 @@ fn said(cast: &Cast, session: &Session, now: Instant) -> receiver::Playback {
         next_url,
         next_metadata,
         // It goes on by itself.
-        state: match cast.next.is_some() && ended(session, now) {
+        state: match cast.next.is_some() && !cast.ended && ended(session, now) {
             true => TransportState::Transitioning,
             false => state(session, now),
         },

@@ -565,6 +565,7 @@ fn what_plays_is_said_as_a_tv_says_it() {
     let mut cast = Cast {
         given: None,
         next: None,
+        ended: false,
         player: None,
         volume: 30,
         muted: true,
@@ -636,6 +637,10 @@ fn what_plays_is_said_as_a_tv_says_it() {
     assert_eq!(at_end.state, TransportState::Transitioning);
     assert_eq!(at_end.next_url, "http://192.0.2.1/film.mp4");
     assert_eq!(at_end.next_metadata, "<DIDL-Lite/>");
+    // Nor where that came once it had ended.
+    cast.ended = true;
+    assert_eq!(said(&cast, &session, now).state, stopped);
+    cast.ended = false;
     session.playback = Some(failed);
     assert_eq!(said(&cast, &session, now).state, stopped);
 }
@@ -714,6 +719,8 @@ fn it_goes_on_to_nothing_it_is_not_to() {
         assert_eq!(rendering.says().url, now.url, "{how}");
     }
 
+    // As its player tells it, which may be yet to.
+    rendering.dlna.owner.go_on();
     sender.set_next(Some(&next)).unwrap();
     let ftp = Told::Next {
         url: "ftp://192.0.2.1/film.mkv".into(),
@@ -729,6 +736,41 @@ fn it_goes_on_to_nothing_it_is_not_to() {
     let says = rendering.says();
     assert!(says.failed && says.next_url == next.url, "{says:?}");
     assert!(second.asked().is_empty());
+}
+
+/// Given what's next only once it ended, it stays stopped there. Played
+/// again, it goes on to that at the end.
+#[test]
+fn what_is_next_once_it_ended_waits_till_it_is_played_again() {
+    let (first, second) = (stream(1), stream(1));
+    let clock = Clock::stepped(Instant::now());
+    let mut rendering = Rendering::start(Device::DlnaTv, clock.clone());
+    let (sender, _events) = rendering.sender();
+    let (now, next) = (
+        film(&first.url("video.m3u8")),
+        film(&second.url("video.m3u8")),
+    );
+    sender.load(&now).unwrap();
+    sender.play().unwrap();
+    rendering.until(loaded);
+    clock.step(Duration::from_secs(2));
+    // As its player tells it, which may be yet to.
+    rendering.dlna.owner.go_on();
+    sender.set_next(Some(&next)).unwrap();
+    // As its player tells it again, where its network is set.
+    rendering.dlna.owner.go_on();
+    let says = rendering.says();
+    assert_eq!((says.url, says.state), (now.url, TransportState::Stopped));
+    assert_eq!(says.next_url, next.url);
+    assert!(second.asked().is_empty(), "not till it's played again");
+
+    sender.play().unwrap();
+    rendering.until(loaded);
+    clock.step(Duration::from_secs(2));
+    rendering.until(|session| {
+        loaded(session) && session.playing().is_some_and(|item| item.url == next.url)
+    });
+    assert_eq!(rendering.says().state, TransportState::Playing);
 }
 
 /// It goes by the time in the media whichever way a seek says it.
