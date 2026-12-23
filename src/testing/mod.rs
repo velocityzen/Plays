@@ -35,7 +35,7 @@ use crate::app::about::AboutView;
 use crate::block::{Block, BlockView};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::window::SettingsView;
+use crate::settings_window::SettingsView;
 use media::testing::made::{made_from, media};
 use ui::theme::layout::WINDOW_SIZE;
 

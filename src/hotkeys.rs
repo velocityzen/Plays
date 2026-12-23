@@ -6,14 +6,15 @@
 //! is on the keyboard, as the US layout names it, whatever layout is on,
 //! never by what it types (gpui's `us_key`).
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use gpui::{App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate, Keystroke};
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::api::{self, Invocation, Reach, Run, Scope, Spec};
-use crate::settings::Settings;
+use crate::settings::{ChangedKeys, Settings};
 
 /// Where `key` works, given to a command whose keys reach `reach`: a
 /// player window's in one with files open. A key that types (one without
@@ -49,7 +50,8 @@ pub fn commands() -> impl Iterator<Item = &'static Spec> {
     api::all().filter(|spec| spec.takes_keys())
 }
 
-/// The keys of every command that takes them, by its id.
+/// The keys of every command that takes them, by its id: those Settings
+/// have changed (`of`), and the rest as they start out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hotkeys(BTreeMap<&'static str, Vec<String>>);
 
@@ -82,6 +84,55 @@ pub fn normalize(key: &str) -> Option<String> {
 }
 
 impl Hotkeys {
+    /// Every command's keys, those in `settings` as they changed them: the
+    /// last worked out is kept, as each button shown asks for its own.
+    ///
+    /// Commands the settings don't mention keep their defaults, so new ones
+    /// get theirs; the keys given to others are theirs as saved, each taken
+    /// from any other that had it where both work, as one recorded is
+    /// (`add`): a key saved for one that another starts out with since, or
+    /// that the file gives two, runs one of them. Ones named that no longer
+    /// exist, and keys that aren't, are left out.
+    pub fn of(settings: &Settings) -> Rc<Self> {
+        thread_local! {
+            static LAST: RefCell<Option<(ChangedKeys, Rc<Hotkeys>)>> = const { RefCell::new(None) };
+        }
+        let changed = &settings.hotkeys;
+        LAST.with_borrow_mut(|last| match last {
+            Some((from, hotkeys)) if from == changed => Rc::clone(hotkeys),
+            _ => {
+                let hotkeys = Rc::new(Self::changed_as(changed));
+                *last = Some((changed.clone(), Rc::clone(&hotkeys)));
+                hotkeys
+            }
+        })
+    }
+
+    fn changed_as(changed: &ChangedKeys) -> Self {
+        let mut hotkeys = Self::default();
+        for (name, keys) in &changed.0 {
+            let named = commands().find(|spec| spec.id == name);
+            if let Some(spec) = named {
+                hotkeys.0.insert(spec.id, Vec::new());
+                for key in keys {
+                    hotkeys.add(spec.id, key);
+                }
+            }
+        }
+        hotkeys
+    }
+
+    /// What Settings keep of it: only the commands whose keys were changed,
+    /// so the others get new defaults as they come.
+    pub fn changed(&self) -> ChangedKeys {
+        let changed = commands()
+            .filter_map(|spec| Some((spec, self.0.get(spec.id)?)))
+            .filter(|(spec, keys)| **keys != default_keys(spec))
+            .map(|(spec, keys)| (spec.id.to_owned(), keys.clone()))
+            .collect();
+        ChangedKeys(changed)
+    }
+
     /// The keys of `command`, by its id.
     pub fn keys(&self, command: &str) -> &[String] {
         self.0.get(command).map_or(&[], Vec::as_slice)
@@ -159,40 +210,28 @@ impl Hotkeys {
     }
 }
 
-/// Only the commands whose keys were changed, so the others get new
-/// defaults as they come; each under its id.
-impl Serialize for Hotkeys {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let map: BTreeMap<&str, &Vec<String>> = commands()
-            .filter_map(|spec| Some((spec, self.0.get(spec.id)?)))
-            .filter(|(spec, keys)| **keys != default_keys(spec))
-            .map(|(spec, keys)| (spec.id, keys))
-            .collect();
-        map.serialize(serializer)
+/// `settings` as they're read from a file or a command, their keys as a
+/// command's would be recorded: each key one command's, and none for what
+/// isn't one.
+pub fn settled(settings: Settings) -> Settings {
+    let hotkeys = Hotkeys::of(&settings).changed();
+    Settings {
+        hotkeys,
+        ..settings
     }
 }
 
-/// Commands the file doesn't mention keep their defaults, so new ones get
-/// theirs; the keys it gives others are theirs as saved, each taken from
-/// any other that had it where both work, as one recorded is (`add`): a
-/// key saved for one that another starts out with since, or that the file
-/// gives two, runs one of them. Ones it names that no longer exist, and
-/// keys that aren't, are left out.
-impl<'de> Deserialize<'de> for Hotkeys {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let map = BTreeMap::<String, Vec<String>>::deserialize(deserializer)?;
-        let mut hotkeys = Self::default();
-        for (name, keys) in map {
-            let named = commands().find(|spec| spec.id == name);
-            if let Some(spec) = named {
-                hotkeys.0.insert(spec.id, Vec::new());
-                for key in &keys {
-                    hotkeys.add(spec.id, key);
-                }
-            }
-        }
-        Ok(hotkeys)
-    }
+/// Change the shortcuts in `settings`, as a test's settings file may.
+#[cfg(test)]
+pub fn change(settings: &mut Settings, how: impl FnOnce(&mut Hotkeys)) {
+    let mut hotkeys = Hotkeys::clone(&Hotkeys::of(settings));
+    how(&mut hotkeys);
+    settings.hotkeys = hotkeys.changed();
+}
+
+/// The keys of `command`, by its id, as Settings have them now.
+pub fn keys(command: &str, cx: &App) -> Vec<String> {
+    Hotkeys::of(cx.global::<Settings>()).keys(command).to_vec()
 }
 
 /// Whether `key` is one `command` starts out with.
@@ -210,7 +249,7 @@ pub fn record(command: &str, pressed: &Keystroke, cx: &mut App) -> (Vec<String>,
         key_char: None,
     }
     .unparse();
-    let mut hotkeys = cx.global::<Settings>().hotkeys.clone();
+    let mut hotkeys = Hotkeys::clone(&Hotkeys::of(cx.global::<Settings>()));
     let taken = hotkeys.add(command, &key);
     save(&hotkeys, cx);
     let note = taken.map(|from| {
@@ -223,14 +262,14 @@ pub fn record(command: &str, pressed: &Keystroke, cx: &mut App) -> (Vec<String>,
 /// Take `key` from `command`'s keys, saved as `record` saves them: its
 /// keys now.
 pub fn unrecord(command: &str, key: &str, cx: &mut App) -> Vec<String> {
-    let mut hotkeys = cx.global::<Settings>().hotkeys.clone();
+    let mut hotkeys = Hotkeys::clone(&Hotkeys::of(cx.global::<Settings>()));
     hotkeys.remove(command, key);
     save(&hotkeys, cx);
     hotkeys.keys(command).to_vec()
 }
 
 fn save(hotkeys: &Hotkeys, cx: &mut App) {
-    let args = json!({"key": "hotkeys", "value": hotkeys});
+    let args = json!({"key": "hotkeys", "value": hotkeys.changed()});
     api::dispatch(Invocation::new("app.settings.set").with_args(args), cx);
 }
 

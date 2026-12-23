@@ -203,10 +203,11 @@ fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut Te
 
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |settings| {
-            let hotkeys = &mut settings.hotkeys;
-            hotkeys.remove("block.playback.play_pause", "space");
-            hotkeys.remove("block.playback.play_pause", "p");
-            hotkeys.add("block.playback.play_pause", "k");
+            crate::hotkeys::change(settings, |hotkeys| {
+                hotkeys.remove("block.playback.play_pause", "space");
+                hotkeys.remove("block.playback.play_pause", "p");
+                hotkeys.add("block.playback.play_pause", "k");
+            });
         });
     });
     assert_eq!(says(&mut cx, "play"), ["Play/Pause", "K"], "changed");

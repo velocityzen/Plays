@@ -20,6 +20,7 @@ mod receiving;
 mod recents;
 mod screens;
 mod settings;
+mod settings_window;
 mod tags;
 #[cfg(debug_assertions)]
 mod telemetry;
@@ -33,6 +34,9 @@ mod desktop_file;
 #[cfg(test)]
 #[path = "tests/gpui_shaders.rs"]
 mod gpui_shaders;
+#[cfg(test)]
+#[path = "tests/modules.rs"]
+mod modules;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -82,7 +86,7 @@ fn main() {
         .map(|arg| Source::from_arg(PathBuf::from(arg)))
         .collect();
 
-    let settings = settings::Settings::load(&files::Folder::app());
+    let settings = hotkeys::settled(settings::Settings::load(&files::Folder::app()));
     let app = Application::new().with_assets(assets::Assets);
     // Files opened from Finder or dropped on the Dock icon. The first ones
     // arrive before the app has finished launching, so they wait here.

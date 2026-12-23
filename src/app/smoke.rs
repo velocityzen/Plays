@@ -29,8 +29,8 @@ use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::progress;
 #[cfg(target_os = "macos")]
 use crate::settings::ControlsVisibility;
-use crate::settings::window::SettingsView;
 use crate::settings::{FloatOnTop, Save, Settings};
+use crate::settings_window::SettingsView;
 use crate::time::Seconds;
 use media::Source;
 use media::tracks::TrackKind;
@@ -1597,13 +1597,7 @@ fn press_in(cx: &mut AsyncApp, window: AnyWindowHandle, key: &str) -> Result<(),
 /// Press the first key Settings give `command`, by its id.
 fn press_for(cx: &mut AsyncApp, command: &str) -> Result<(), String> {
     let key = cx
-        .update(|cx| {
-            cx.global::<Settings>()
-                .hotkeys
-                .keys(command)
-                .first()
-                .cloned()
-        })
+        .update(|cx| crate::hotkeys::keys(command, cx).first().cloned())
         .map_err(|_| "the app went away")?
         .ok_or_else(|| format!("{command} has no key"))?;
     press(cx, &key)

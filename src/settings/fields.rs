@@ -10,14 +10,13 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::cast::Protocol;
 use media::hdr::ToneCurve;
 use media::picture::Tone;
 use media::tracks;
 
 use super::{
     BlockFocus, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE,
-    IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, SUBTITLE_COLORS,
+    IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, Protocol, SUBTITLE_COLORS,
     SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr,
     Settings, SeveralFiles, SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS,
     ThemeMode, TimeDuration, TimePrecision, Transparency, Upscaling, VideoFit, Visualizer,

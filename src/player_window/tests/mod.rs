@@ -48,8 +48,8 @@ use crate::pip::PipEvent;
 use crate::player_window::PlayerWindowHandle;
 use crate::screens::blackout::POLL as BLACKOUT_POLL;
 use crate::screens::{self, blackout};
-use crate::settings::window::SettingsView;
 use crate::settings::{ControlsVisibility, FloatOnTop, FullScreen, PanelLook, Save, Settings};
+use crate::settings_window::SettingsView;
 use crate::testing::{
     self, click, double_click, find, fixture, hover, press, shows, view_of, wait_until,
 };
@@ -975,9 +975,15 @@ fn windows_go_full_screen_as_settings_say(cx: &mut TestAppContext) {
     assert_eq!(next, FullscreenStyle::OverDisplay, "a new window too");
 }
 
+/// Whether Black out goes by this window, as the app says it does.
+fn is_player(window: AnyWindowHandle) -> bool {
+    PlayerWindowHandle::of(window).is_some()
+}
+
 #[gpui::test]
 fn other_screens_black_out_while_a_window_is_full_screen(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
+    cx.update(|_, cx| blackout::watch(is_player, cx));
     let second = u32::from(cx.add_display(size(px(2560.), px(1440.))));
     // As the app does, outside any window's update.
     let covered = |cx: &mut VisualTestContext| -> Vec<u32> {
@@ -1104,7 +1110,7 @@ fn a_window_ticks_now_and_then_while_a_block_waits_but_not_for_one_failed(cx: &m
 #[gpui::test]
 fn black_out_looks_only_while_its_on(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    cx.update(|_, cx| blackout::watch(cx));
+    cx.update(|_, cx| blackout::watch(is_player, cx));
     let watching = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         cx.update(|_, cx| blackout::hooks::watching(cx))
@@ -1125,6 +1131,7 @@ fn black_out_looks_only_while_its_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn black_out_covers_the_screens_as_last_looked_at(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
+    cx.update(|_, cx| blackout::watch(is_player, cx));
     // Looked at as the system says they changed rather than each time
     // Black out looks, ten times a second, as asking is slow on X11: it
     // covers what was seen.

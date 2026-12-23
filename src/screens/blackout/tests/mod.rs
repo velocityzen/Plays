@@ -96,7 +96,7 @@ fn covers_a_screen_as_soon_as_it_connects(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     cx.update(|window, cx| {
         screens::watch(cx);
-        watch(cx);
+        watch(|_| true, cx);
         Settings::update(cx, Save::Later, |s| s.black_out_screens = true);
         window.toggle_fullscreen();
     });
@@ -120,7 +120,7 @@ fn a_screen_the_mouse_moved_on_shows_till_it_rests_by_the_windows_clock(cx: &mut
     let (_, mut cx) = testing::start(cx);
     cx.update(|window, cx| {
         screens::watch(cx);
-        watch(cx);
+        watch(|_| true, cx);
         Settings::update(cx, Save::Later, |s| s.black_out_screens = true);
         window.toggle_fullscreen();
     });

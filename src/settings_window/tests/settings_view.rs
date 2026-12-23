@@ -25,8 +25,8 @@ use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
 use crate::screens;
-use crate::settings::window::place::forget_settings_place;
 use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
+use crate::settings_window::place::forget_settings_place;
 use crate::testing::{
     self, Gate, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
 };
@@ -954,7 +954,7 @@ fn hotkeys_lists_every_command_that_takes_keys_and_records_any_key(cx: &mut Test
         Box::leak(format!("hotkey-add-{command}").into_boxed_str())
     };
     let keys = |command: &'static str, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| cx.global::<Settings>().hotkeys.keys(command).to_vec())
+        cx.update(|_, cx| crate::hotkeys::keys(command, cx))
     };
     for spec in crate::hotkeys::commands() {
         assert!(shows(&mut settings, add(spec.id)), "{} is listed", spec.id);

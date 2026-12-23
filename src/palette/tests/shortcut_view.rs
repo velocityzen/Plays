@@ -13,13 +13,12 @@ use crate::palette::palette_view::tests::{
     times_painted, type_in,
 };
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::Settings;
-use crate::settings::window::SettingsView;
+use crate::settings_window::SettingsView;
 use crate::testing::{self, press, shows};
 
 /// `command`'s keys, as saved.
 fn keys(cx: &mut VisualTestContext, command: &str) -> Vec<String> {
-    cx.update(|_, cx| cx.global::<Settings>().hotkeys.keys(command).to_vec())
+    cx.update(|_, cx| hotkeys::keys(command, cx))
 }
 
 /// A key as it's saved: ⌘ as cmd on macOS, ctrl elsewhere.

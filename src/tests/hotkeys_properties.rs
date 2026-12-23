@@ -2,7 +2,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 use serde_json::json;
 
-use super::tests::twice;
+use super::tests::{read, twice};
 use super::*;
 
 /// A settings file's keys: some commands, or names no command has (any
@@ -45,12 +45,14 @@ fn saved(tc: &TestCase) -> BTreeMap<String, Vec<String>> {
 #[hegel::test]
 fn any_file_read_gives_each_key_one_command_where_it_works(tc: TestCase) {
     let mut saved = tc.draw(saved());
-    let hotkeys: Hotkeys = serde_json::from_value(json!(saved)).unwrap();
+    let hotkeys = read(json!(saved));
     assert_eq!(twice(&hotkeys), [] as [String; 0]);
     // Names no command has are left out, with their keys.
     saved.retain(|name, _| commands().any(|spec| spec.id == name));
-    let known: Hotkeys = serde_json::from_value(json!(saved)).unwrap();
+    let known = read(json!(saved));
     assert_eq!(hotkeys, known);
+    // What Settings keep of them says the same again.
+    assert_eq!(read(json!(hotkeys.changed())), hotkeys);
     // Each key saved runs one of those it was saved for.
     for (command, keys) in &saved {
         for key in keys.iter().filter_map(|key| normalize(key)) {

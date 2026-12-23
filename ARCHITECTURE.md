@@ -18,7 +18,7 @@ flowchart TB
     subgraph uithread ["UI thread, on gpui"]
         app["App<br/>src/app"]
         api["API<br/>src/api: every command, by name"]
-        settings["Settings window<br/>src/settings/window"]
+        settings["Settings window<br/>src/settings_window"]
         subgraph windows ["Windows"]
             player_window["PlayerWindow<br/>src/player_window"]
             blocks["Blocks<br/>src/block"]
@@ -210,7 +210,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | `cast/` | Casting blocks to TVs, speakers and other Plays |
 | `receiving/` | Letting other Plays cast here: the advert, pairing with a PIN, a window for each cast |
 | `palette/` | The command palette and Go to… |
-| `settings/` | Settings; `window/`: the Settings window |
+| `settings/` | Settings, and the file they are saved in |
+| `settings_window/` | The Settings window |
 | `screens/` | Screens; `blackout/`: covering the others |
 | `pip/` | Picture in Picture, macOS |
 | `telemetry/` | The telemetry window of the whole app's state, in debug builds |
@@ -225,6 +226,8 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 - `src/audio` names no window. It asks the windows through
   `audio::Windows`, which the app sets. `src/audio/tests/windowless.rs`
   checks.
+- `src/tests/modules.rs` lists the modules of `src` that still use each
+  other in a circle. None joins them.
 - Code one OS builds is in `<file>+macos.rs` or `<file>+linux.rs` beside
   the shared file (`mod+linux.rs` for a `mod.rs`), declared with `#[path]`
   under its `cfg`, as `mod os` where each OS has one, else `mod macos` or

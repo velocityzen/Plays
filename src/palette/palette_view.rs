@@ -86,7 +86,7 @@ impl Lookup for App {
     }
 
     fn keys(&self, command: &str) -> Vec<String> {
-        self.global::<Settings>().hotkeys.keys(command).to_vec()
+        hotkeys::keys(command, self)
     }
 
     fn folder_files(&self, window: &Target) -> (Vec<PathBuf>, Option<PathBuf>) {

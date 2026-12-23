@@ -74,7 +74,7 @@ pub fn run(
     media::pressure::watch();
     icon::follow(cx);
     updates::start(cx);
-    blackout::watch(cx);
+    blackout::watch(|window| PlayerWindowHandle::of(window).is_some(), cx);
     screens::watch(cx);
 
     open_at_launch(sources, cx);

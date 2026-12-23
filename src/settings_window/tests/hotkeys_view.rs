@@ -4,7 +4,6 @@
 use gpui::{Bounds, TestAppContext, VisualTestContext, px, size};
 
 use crate::hotkeys;
-use crate::settings::Settings;
 use crate::testing::{self, click, open_settings, press, ringed, shows, tab_to};
 
 /// The Settings window at Hotkeys, tall enough to show every command.
@@ -109,7 +108,7 @@ fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppConte
 fn the_search_stays_while_keys_are_recorded(cx: &mut TestAppContext) {
     let mut settings = hotkeys_pane(cx);
     let keys = |command: &'static str, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| cx.global::<Settings>().hotkeys.keys(command).to_vec())
+        cx.update(|_, cx| hotkeys::keys(command, cx))
     };
 
     search(&mut settings, "loop");
@@ -142,9 +141,7 @@ fn return_on_a_commands_add_chip_records_its_keys_which_stay_on_the_chip(cx: &mu
     let mut settings = hotkeys_pane(cx);
     let command = "block.playback.loop.on";
     let recording = "hotkey-recording-block.playback.loop.on";
-    let keys = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| cx.global::<Settings>().hotkeys.keys(command).to_vec())
-    };
+    let keys = |cx: &mut VisualTestContext| cx.update(|_, cx| hotkeys::keys(command, cx));
     search(&mut settings, "loop");
     tab_to(&mut settings, add(command));
     press(&mut settings, "enter");

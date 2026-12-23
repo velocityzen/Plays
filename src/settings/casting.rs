@@ -1,10 +1,55 @@
 //! The settings on the Casting pane.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cast::Protocol;
+/// A protocol Plays casts with, in the order of its name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
+pub enum Protocol {
+    AirPlay,
+    Chromecast,
+    #[serde(rename = "DLNA")]
+    Dlna,
+    /// Other copies of Plays.
+    Plays,
+    /// For tests: `fake`'s devices.
+    #[cfg(test)]
+    Fake,
+}
+
+impl Protocol {
+    /// What Settings and the commands call it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::AirPlay => "AirPlay",
+            Self::Chromecast => "Chromecast",
+            Self::Dlna => "DLNA",
+            Self::Plays => "Plays",
+            #[cfg(test)]
+            Self::Fake => "Fake",
+        }
+    }
+
+    /// What it finds, as Settings say.
+    pub const fn finds(self) -> &'static str {
+        match self {
+            Self::AirPlay => "Apple TVs and TVs with AirPlay",
+            Self::Chromecast => "Chromecasts, Google TVs and Nest speakers",
+            Self::Dlna => "TVs and speakers that play from the network",
+            Self::Plays => "Plays on other computers",
+            #[cfg(test)]
+            Self::Fake => "fake devices",
+        }
+    }
+}
+
+impl fmt::Display for Protocol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
 
 /// Which protocols look for devices to cast to, and how subtitles go.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

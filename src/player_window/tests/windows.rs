@@ -10,7 +10,7 @@ use crate::api::{self, Error, Invocation, Target};
 use crate::app::player_windows;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::window::SettingsView;
+use crate::settings_window::SettingsView;
 use crate::testing::{self, press, shows};
 use ui::theme::layout::WINDOW_SIZE;
 

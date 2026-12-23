@@ -1,7 +1,7 @@
 use gpui::div;
 
 use super::*;
-use crate::settings::window::form::{Row, group, row};
+use crate::settings_window::form::{Row, group, row};
 
 fn found(finder: &Finder, texts: &[&str]) -> bool {
     finder.finds(texts.iter().copied())

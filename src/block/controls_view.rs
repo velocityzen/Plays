@@ -475,7 +475,7 @@ impl BlockControlsView {
 /// the command's title, and its first key as Settings have it.
 pub(super) fn command_tooltip(command: &'static str, cx: &App) -> Tooltip {
     let title = api::find(command).map_or(command, |spec| spec.title);
-    let keys = cx.global::<Settings>().hotkeys.keys(command);
+    let keys = hotkeys::keys(command, cx);
     Tooltip::new(title).keys(keys.first().map(|key| hotkeys::display(key)))
 }
 

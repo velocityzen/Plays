@@ -608,7 +608,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
                 let kept = cx.global::<Settings>().clone();
                 Settings::update(cx, Save::Now, |settings| {
                     settings.autoplay = !settings.autoplay;
-                    settings.hotkeys.add("block.playback.play_pause", "ctrl-p");
+                    crate::hotkeys::change(settings, |hotkeys| {
+                        hotkeys.add("block.playback.play_pause", "ctrl-p");
+                    });
                     settings.over_video.notes = !settings.over_video.notes;
                 });
                 Settings::update(cx, Save::Later, |settings| *settings = kept);

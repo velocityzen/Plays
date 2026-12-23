@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, Div, KeyDownEvent, SharedString, Stateful, Windo
 use super::form::{Group, group, reset, row};
 use super::{Pane, SettingsView};
 use crate::api::commands::NAMESPACES;
-use crate::hotkeys;
+use crate::hotkeys::{self, Hotkeys};
 use crate::settings::Settings;
 use crate::settings::fields::setting;
 use ui::components::{Button, ComponentSize, ControlFrame, Icon, Sizable};
@@ -69,6 +69,7 @@ impl Pane for HotkeysPane {
                     .on_click(|_, _, cx| reset(&setting::HOTKEYS, cx)),
             )],
         )];
+        let now = Hotkeys::of(s);
         for (namespace, title) in NAMESPACES {
             let rows = hotkeys::commands()
                 .filter(|spec| spec.namespace() == namespace)
@@ -79,7 +80,7 @@ impl Pane for HotkeysPane {
                         .as_ref()
                         .filter(|(noted, _)| *noted == spec.id)
                         .map(|(_, note)| note.clone());
-                    let keys = s.hotkeys.keys(spec.id);
+                    let keys = now.keys(spec.id);
                     let shown = keys.iter().map(|key| hotkeys::display(key));
                     row(spec.title, note, key_chips(view, spec.id, keys, theme, cx))
                         .found_by(spec.keywords.iter().copied())

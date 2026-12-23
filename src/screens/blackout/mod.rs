@@ -22,9 +22,8 @@ mod x11;
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Bounds, Global, Pixels, Point};
+use gpui::{AnyWindowHandle, App, Bounds, Global, Pixels, Point};
 
-use crate::player_window::PlayerWindowHandle;
 use crate::screens;
 use crate::settings::Settings;
 
@@ -118,14 +117,19 @@ struct Blackout {
     native: Native,
     /// Something looks, every `POLL`, at what to cover.
     watching: bool,
+    /// Whether a window is one that covers go up for, full screen: a player
+    /// window. None are till it's watched.
+    plays: Option<fn(AnyWindowHandle) -> bool>,
 }
 
 impl Global for Blackout {}
 
 /// Look, every `POLL` while the setting is on, at what to cover, for the
-/// mouse and windows full screen; and at once as the screens change: while
-/// it's off, nothing wakes for it.
-pub fn watch(cx: &mut App) {
+/// mouse and windows full screen, those that `plays` says are player
+/// windows; and at once as the screens change: while it's off, nothing
+/// wakes for it.
+pub fn watch(plays: fn(AnyWindowHandle) -> bool, cx: &mut App) {
+    cx.default_global::<Blackout>().plays = Some(plays);
     cx.observe_global::<Settings>(start_watching).detach();
     screens::on_change(cx, follow_screens).detach();
     start_watching(cx);
@@ -197,11 +201,12 @@ pub fn update(cx: &mut App) {
 /// Where Plays' windows full screen are, and the scale of the first,
 /// which on X11 is every window's.
 fn full_screen(cx: &mut App) -> (Vec<Spot>, f32) {
+    let plays = cx.default_global::<Blackout>().plays;
     let mut scale = 1.;
     let spots = cx
         .windows()
         .into_iter()
-        .filter_map(PlayerWindowHandle::of)
+        .filter(|&window| plays.is_some_and(|plays| plays(window)))
         .filter_map(|handle| {
             handle
                 .update(cx, |_, window, cx| {

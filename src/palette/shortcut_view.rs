@@ -15,7 +15,7 @@ use gpui::{Context, Hsla, KeyDownEvent, ScrollStrategy, Window, div};
 use super::palette::Changing;
 use super::palette_view::{PaletteView, RowParts};
 use crate::api::Spec;
-use crate::hotkeys;
+use crate::hotkeys::{self, Hotkeys};
 use crate::settings::Settings;
 
 impl PaletteView {
@@ -26,7 +26,7 @@ impl PaletteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let keys = cx.global::<Settings>().hotkeys.keys(spec.id).to_vec();
+        let keys = hotkeys::keys(spec.id, cx);
         let line = self.palette.start_changing(spec, keys);
         window.focus(&self.focus_handle);
         self.show_line(line, ScrollStrategy::Center, cx);
@@ -36,7 +36,7 @@ impl PaletteView {
     /// with its keys as they are now.
     pub(super) fn stop_changing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Saved by now: what's saved is done before the next key comes.
-        let hotkeys = cx.global::<Settings>().hotkeys.clone();
+        let hotkeys = Hotkeys::of(cx.global::<Settings>());
         let query = self.input.read(cx).text().to_owned();
         let Some(line) = self
             .palette

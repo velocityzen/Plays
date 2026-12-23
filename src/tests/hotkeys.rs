@@ -44,6 +44,16 @@ pub(super) fn twice(hotkeys: &Hotkeys) -> Vec<String> {
     twice
 }
 
+/// The keys a settings file's `hotkeys` give each command.
+pub(super) fn read(file: Value) -> Hotkeys {
+    let hotkeys = serde_json::from_value(file).unwrap();
+    let settings = Settings {
+        hotkeys,
+        ..Settings::default()
+    };
+    Hotkeys::clone(&Hotkeys::of(&settings))
+}
+
 #[test]
 fn every_command_that_takes_keys_has_its_own_and_they_dont_clash() {
     let hotkeys = Hotkeys::default();
@@ -272,7 +282,7 @@ fn reads_and_writes_the_settings_file() {
     hotkeys.add("block.audio.mute.toggle", "shift-y");
     hotkeys.remove("block.playback.play_pause", "p");
     hotkeys.add("window.open_files", "secondary-shift-k");
-    let saved = serde_json::to_value(&hotkeys).unwrap();
+    let saved = serde_json::to_value(hotkeys.changed()).unwrap();
     // Under their commands' ids.
     let names: Vec<&str> = saved
         .as_object()
@@ -289,15 +299,16 @@ fn reads_and_writes_the_settings_file() {
         ]
     );
     assert_eq!(saved["block.playback.play_pause"], json!(["space"]));
-    assert_eq!(serde_json::from_value::<Hotkeys>(saved).unwrap(), hotkeys);
+    assert_eq!(read(saved), hotkeys);
 
     // Missing commands keep their defaults; unknown ones, names that
     // aren't ids, and bad keys go.
-    let read: Hotkeys = serde_json::from_str(
-        r#"{"block.playback.play_pause": ["k", "bad key"], "dance": ["d"],
-            "loop": ["alt-l"], "block.playback.restart": ["shift-k"]}"#,
-    )
-    .unwrap();
+    let read = read(json!({
+        "block.playback.play_pause": ["k", "bad key"],
+        "dance": ["d"],
+        "loop": ["alt-l"],
+        "block.playback.restart": ["shift-k"],
+    }));
     assert_eq!(read.keys("block.playback.play_pause"), ["k"]);
     assert_eq!(
         read.keys("block.playback.loop.toggle"),
@@ -314,7 +325,6 @@ fn reads_and_writes_the_settings_file() {
 #[test]
 fn a_key_saved_for_one_command_runs_it_alone_where_both_work() {
     assert_eq!(twice(&Hotkeys::default()), [] as [String; 0]);
-    let read = |file: Value| serde_json::from_value::<Hotkeys>(file).unwrap();
     // A key saved for one that another starts out with: the one it was
     // saved for has it.
     let saved = read(json!({"block.subtitles.up": ["p"]}));
@@ -346,20 +356,22 @@ fn a_key_saved_for_one_command_runs_it_alone_where_both_work() {
 
 #[test]
 fn saves_only_changed_keys_so_new_defaults_arrive() {
-    assert_eq!(serde_json::to_string(&Hotkeys::default()).unwrap(), "{}");
+    assert_eq!(
+        serde_json::to_string(&Hotkeys::default().changed()).unwrap(),
+        "{}"
+    );
     let mut hotkeys = Hotkeys::default();
     hotkeys.remove("block.playback.restart", "home");
     assert_eq!(
-        serde_json::to_string(&hotkeys).unwrap(),
+        serde_json::to_string(&hotkeys.changed()).unwrap(),
         r#"{"block.playback.restart":[]}"#
     );
     // A file's keys are read as it saved them, keys a command started out
     // with before too; those it doesn't mention are today's.
-    let read: Hotkeys = serde_json::from_value(json!({
+    let read = read(json!({
         "block.playback.next_frame": ["alt-right", "."],
         "block.video.take_screenshot": ["s"],
-    }))
-    .unwrap();
+    }));
     assert_eq!(read.keys("block.playback.next_frame"), ["alt-right", "."]);
     assert_eq!(read.keys("block.video.take_screenshot"), ["s"]);
     let today = Hotkeys::default();
@@ -367,6 +379,43 @@ fn saves_only_changed_keys_so_new_defaults_arrive() {
         read.keys("block.playback.previous_frame"),
         today.keys("block.playback.previous_frame")
     );
+}
+
+#[test]
+fn settings_read_keep_only_keys_that_commands_have() {
+    let file = r#"{"master_volume": 0.5, "hotkeys": {
+        "block.playback.play_pause": ["space", "p"],
+        "block.playback.restart": ["shift-K", "bad key"],
+        "dance": ["d"]
+    }}"#;
+    let settings = settled(Settings::import(file).unwrap());
+    let kept: Vec<_> = settings.hotkeys.0.iter().collect();
+    assert_eq!(
+        kept,
+        [(
+            &"block.playback.restart".to_owned(),
+            &vec!["shift-k".to_owned()]
+        )]
+    );
+    assert_eq!(settings.master_volume, 0.5, "the rest left be");
+    assert_eq!(settled(settings.clone()), settings, "settled once");
+}
+
+#[test]
+fn keys_worked_out_follow_the_settings_asked_about() {
+    let mut settings = Settings::default();
+    let before = Hotkeys::of(&settings);
+    assert!(
+        Rc::ptr_eq(&before, &Hotkeys::of(&settings.clone())),
+        "the same keys, worked out once"
+    );
+    change(&mut settings, |hotkeys| {
+        hotkeys.add("block.playback.restart", "p");
+    });
+    let keys = |settings: &Settings, command| Hotkeys::of(settings).keys(command).to_vec();
+    assert_eq!(keys(&settings, "block.playback.play_pause"), ["space"]);
+    assert_eq!(keys(&settings, "block.playback.restart"), ["home", "p"]);
+    assert_eq!(*Hotkeys::of(&Settings::default()), *before);
 }
 
 #[test]

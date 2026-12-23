@@ -12,8 +12,8 @@ use gpui::{
 use super::*;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::tests::open;
-use crate::settings::window::SettingsView;
 use crate::settings::{Save, Settings};
+use crate::settings_window::SettingsView;
 use crate::testing::{self, click, find, hover, press, shows};
 use ui::theme::screensaver::{RETURN, SPEED};
 

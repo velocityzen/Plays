@@ -11,10 +11,10 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::cast::{Casting, Protocol};
 use crate::files::Folder;
-use crate::hotkeys;
+use crate::hotkeys::{self, Hotkeys};
 use crate::settings::fields::{self, Field, Values};
-use crate::settings::window::SettingsView;
 use crate::settings::{Save, Settings};
+use crate::settings_window::SettingsView;
 use ui::fonts::installed_fonts;
 
 const KEY: Arg = Arg::required(
@@ -188,7 +188,7 @@ pub fn changed(cx: &App) -> Vec<(String, Value)> {
 
 /// Each command keys can run, with its keys now.
 fn keymap(cx: &App) -> Value {
-    let hotkeys = &cx.global::<Settings>().hotkeys;
+    let hotkeys = Hotkeys::of(cx.global::<Settings>());
     hotkeys::commands()
         .map(|spec| {
             let keys = hotkeys.keys(spec.id);
@@ -259,6 +259,7 @@ fn put(field: &Field, value: Value, command: &str, cx: &mut App) -> Outcome {
     };
     let changed = fields::with(cx.global::<Settings>(), field, value, &fonts)
         .map_err(|why| Error::bad_args(command, why))?;
+    let changed = hotkeys::settled(changed);
     Settings::update(cx, Save::Now, |settings| *settings = changed);
     Ok(fields::get(cx.global::<Settings>(), &field.key))
 }
@@ -302,7 +303,7 @@ fn reload(_: Args, cx: &mut App) -> Outcome {
             "there's no settings file yet: every setting is as Plays starts it out",
         ));
     }
-    let loaded = Settings::load(&Folder::of(cx));
+    let loaded = hotkeys::settled(Settings::load(&Folder::of(cx)));
     let changed = fields::changed(cx.global::<Settings>(), &loaded, &protocols(cx));
     // Read from the file, so not saved over it.
     Settings::update(cx, Save::Later, |settings| *settings = loaded);

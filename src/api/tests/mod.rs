@@ -15,7 +15,7 @@ use crate::block::Block;
 use crate::palette;
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::window::SettingsView;
+use crate::settings_window::SettingsView;
 use crate::testing::{self, fixture};
 use ui::theme::layout::WINDOW_SIZE;
 

@@ -21,13 +21,10 @@ fn a_bad_value_costs_only_itself() {
     assert_eq!(settings.theme, default.theme);
     assert_eq!(settings.subtitles.color, default.subtitles.color);
     assert_eq!(settings.subtitles.size, 1.5);
+    let changed: Vec<_> = settings.hotkeys.0.into_iter().collect();
     assert_eq!(
-        settings.hotkeys.keys("block.playback.play_pause"),
-        default.hotkeys.keys("block.playback.play_pause")
-    );
-    assert_eq!(
-        settings.hotkeys.keys("block.playback.loop.toggle"),
-        ["alt-l"]
+        changed,
+        [("block.playback.loop.toggle".into(), vec!["alt-l".into()])]
     );
     assert_eq!(kept_aside(&path).as_deref(), Some(text), "the file kept");
     let Ok(Value::Object(fields)) = serde_json::from_str(text) else {

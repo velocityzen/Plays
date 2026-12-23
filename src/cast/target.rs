@@ -8,11 +8,11 @@ use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use peers::Capabilities;
-use serde::{Deserialize, Serialize};
 use stream_server::{Pick, Profile, Segments, SubtitleSource};
 use subtitles::captions::Kind;
 
 use super::link::Changes;
+pub use crate::settings::Protocol;
 use crate::settings::SubtitleStyle;
 use crate::tags::Tags;
 use crate::time::Seconds;
@@ -21,56 +21,12 @@ use crate::time::Seconds;
 /// its sound.
 pub const FOLLOW_POLL: Duration = Duration::from_millis(100);
 
-/// A protocol Plays casts with, in the order of its name.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
-pub enum Protocol {
-    AirPlay,
-    Chromecast,
-    #[serde(rename = "DLNA")]
-    Dlna,
-    /// Other copies of Plays.
-    Plays,
-    /// For tests: `fake`'s devices.
-    #[cfg(test)]
-    Fake,
-}
-
 impl Protocol {
     /// Whether its devices play the media themselves, as another Plays
     /// does (`Profile::player`): they play at the speed they're told, and
     /// step through frames.
     pub const fn plays_itself(self) -> bool {
         matches!(self, Self::Plays)
-    }
-
-    /// What Settings and the commands call it.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::AirPlay => "AirPlay",
-            Self::Chromecast => "Chromecast",
-            Self::Dlna => "DLNA",
-            Self::Plays => "Plays",
-            #[cfg(test)]
-            Self::Fake => "Fake",
-        }
-    }
-
-    /// What it finds, as Settings say.
-    pub const fn finds(self) -> &'static str {
-        match self {
-            Self::AirPlay => "Apple TVs and TVs with AirPlay",
-            Self::Chromecast => "Chromecasts, Google TVs and Nest speakers",
-            Self::Dlna => "TVs and speakers that play from the network",
-            Self::Plays => "Plays on other computers",
-            #[cfg(test)]
-            Self::Fake => "fake devices",
-        }
-    }
-}
-
-impl fmt::Display for Protocol {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
     }
 }
 

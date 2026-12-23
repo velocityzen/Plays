@@ -1,7 +1,7 @@
 //! Where windows are: the first window of a launch opens where the last
 //! one closed was, on its screen and at its size; a screen the system
 //! numbered anew is known by its name, as the Settings window's place is
-//! (`settings::window::place`). A window Output Device put full screen on another
+//! (`settings_window::place`). A window Output Device put full screen on another
 //! screen comes back where it was once out of full screen, unless its
 //! screen has gone. Wayland places windows itself, whatever is asked.
 

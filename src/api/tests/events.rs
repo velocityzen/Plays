@@ -37,7 +37,9 @@ fn settings_are_told_by_key_and_shortcuts_by_command(cx: &mut TestAppContext) {
 
     cx.update(|cx| {
         Settings::update(cx, Save::Later, |settings| {
-            settings.hotkeys.add("block.playback.play_pause", "ctrl-p");
+            crate::hotkeys::change(settings, |hotkeys| {
+                hotkeys.add("block.playback.play_pause", "ctrl-p");
+            });
         });
     });
     cx.run_until_parked();

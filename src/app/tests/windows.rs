@@ -2,7 +2,7 @@ use gpui::{AnyWindowHandle, TestAppContext, VisualTestContext, WindowId};
 
 use super::*;
 use crate::player_window::PlayerWindowHandle;
-use crate::settings::window::SettingsView;
+use crate::settings_window::SettingsView;
 use crate::testing::{self, press};
 use ui::theme::layout::WINDOW_SIZE;
 

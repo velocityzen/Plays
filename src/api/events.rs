@@ -49,7 +49,7 @@ pub use seen::{
 
 use super::commands::{self, cast, output};
 use super::{Invocation, target};
-use crate::hotkeys;
+use crate::hotkeys::{self, Hotkeys};
 use crate::id::Id;
 use crate::settings::{FloatOnTop, Settings, fields};
 
@@ -550,9 +550,10 @@ fn settings_changed(cx: &mut App) {
     for kind in panels.into_iter().chain(floats).chain(receiving) {
         tell(&Event::app(kind, json!({})), cx);
     }
+    let (old, new) = (Hotkeys::of(&old), Hotkeys::of(&settings));
     let commands: Vec<&str> = hotkeys::commands()
         .map(|spec| spec.id)
-        .filter(|&id| old.hotkeys.keys(id) != settings.hotkeys.keys(id))
+        .filter(|&id| old.keys(id) != new.keys(id))
         .collect();
     if !commands.is_empty() {
         tell(

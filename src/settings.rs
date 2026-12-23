@@ -9,16 +9,15 @@ pub use subtitles::{
     SubtitleStyle, SubtitleWeight,
 };
 
-use crate::hotkeys::Hotkeys;
 use media::picture::Tone;
 pub use ui::theme::{PanelLook, ThemeMode};
 
 pub mod fields;
-pub mod window;
 
 mod appearance;
 mod audio;
 mod casting;
+mod keys;
 mod languages;
 mod music;
 mod playback;
@@ -30,7 +29,8 @@ pub use self::appearance::{
     BlockFocus, ControlsVisibility, FileNames, FloatOnTop, FullScreen, IconColor, OverVideo, Panel,
 };
 pub use self::audio::{AudioDevice, AudioOutputSettings, ScreenSpeakers};
-pub use self::casting::CastingSettings;
+pub use self::casting::{CastingSettings, Protocol};
+pub use self::keys::ChangedKeys;
 pub use self::languages::Languages;
 pub use self::music::{MusicMode, Visualizer};
 pub use self::playback::{SeveralFiles, TimeDuration, TimePrecision, TimeShown};
@@ -158,7 +158,7 @@ pub struct Settings {
     pub transparency_color: Rgb,
     pub subtitles: SubtitleStyle,
     pub screenshots: ScreenshotSettings,
-    pub hotkeys: Hotkeys,
+    pub hotkeys: ChangedKeys,
     /// Let a command line, `plays` and scripts, run commands and hear what
     /// changes, over the socket. Off until turned on in Settings: a command
     /// line can't turn it on, as it's refused.
@@ -224,7 +224,7 @@ impl Default for Settings {
             transparency_color: Rgb(0x000000),
             subtitles: SubtitleStyle::default(),
             screenshots: ScreenshotSettings::default(),
-            hotkeys: Hotkeys::default(),
+            hotkeys: ChangedKeys::default(),
             command_line_control: false,
             check_for_updates: true,
         }

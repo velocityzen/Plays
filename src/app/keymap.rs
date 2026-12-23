@@ -3,6 +3,8 @@
 //! the number keys: 1 to 9 seek the block in front, ⌘1 to ⌘9 go to the
 //! blocks of the window in front, and ⌥⌘1 to ⌥⌘9 to the player windows.
 
+use std::rc::Rc;
+
 use gpui::{App, Global, KeyBinding};
 
 use super::menus;
@@ -15,12 +17,12 @@ use ui::components::name_sheet;
 use ui::text_input;
 
 /// The shortcuts in the keymap, to tell when Settings change them.
-struct BoundHotkeys(Hotkeys);
+struct BoundHotkeys(Rc<Hotkeys>);
 impl Global for BoundHotkeys {}
 
 /// Put the commands' keys in the keymap, and show them in the menus.
 pub(super) fn bind_keys(cx: &mut App) {
-    let hotkeys = cx.global::<Settings>().hotkeys.clone();
+    let hotkeys = Hotkeys::of(cx.global::<Settings>());
     cx.clear_key_bindings();
     text_input::bind_keys(cx);
     crate::player_window::bind_keys(cx);
@@ -28,7 +30,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     name_sheet::bind_keys(cx);
     pairing_view::bind_keys(cx);
     palette::bind_keys(cx);
-    crate::settings::window::bind_keys(cx);
+    crate::settings_window::bind_keys(cx);
     cx.bind_keys(hotkeys.bindings());
     cx.bind_keys(number_keys());
     cx.set_global(BoundHotkeys(hotkeys));
@@ -69,7 +71,7 @@ pub(super) fn watch_hotkeys(cx: &mut App) {
     cx.observe_global::<Settings>(|cx| {
         let changed = cx
             .try_global::<BoundHotkeys>()
-            .is_none_or(|bound| bound.0 != cx.global::<Settings>().hotkeys);
+            .is_none_or(|bound| bound.0 != Hotkeys::of(cx.global::<Settings>()));
         if changed {
             bind_keys(cx);
         }

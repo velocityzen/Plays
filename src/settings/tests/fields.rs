@@ -338,7 +338,7 @@ fn takes_what_the_window_offers() {
         })
     );
     let keys = set("hotkeys", json!({"block.playback.play_pause": ["alt-p"]})).hotkeys;
-    assert_eq!(keys.keys("block.playback.play_pause"), ["alt-p"]);
+    assert_eq!(keys.0["block.playback.play_pause"], ["alt-p"]);
     let looking = set("casting.look_with.Chromecast", json!(false)).casting;
     assert!(!looking.looks_with(Protocol::Chromecast));
     assert!(looking.looks_with(Protocol::Dlna), "the others left be");
