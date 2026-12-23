@@ -688,7 +688,7 @@ fn speak(
         {
             log::info!("AirPlay speaker {name} wasn't told what plays: {err}");
         }
-        let now = Instant::now();
+        let now = stream.clock().now();
         // Mixed now, it's heard as the next frame written is: the
         // speaker's latency, and what it says it adds, from when it's due.
         let heard = stream

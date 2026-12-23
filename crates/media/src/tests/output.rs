@@ -10,7 +10,7 @@ use futures::StreamExt as _;
 
 use super::*;
 use crate::audio::{AudioChunk, AudioSource};
-use crate::clock::Clock;
+use crate::clock::{Clock, Time};
 use crate::testing::until;
 
 #[cfg(target_os = "macos")]
@@ -209,8 +209,10 @@ fn a_speaker_plays_the_mix_and_what_it_says_it_adds_holds_the_clock_back() {
     let speaker = FakeReceiver::start(Kind::OldSpeaker);
     // A second of its own, on top of AirPlay's second and a half.
     speaker.state().audio_latency = 44_100;
-    let (stream, events) = connect(&speaker);
-    let mixer = Mixer::new(48_000, 1.0);
+    let clock = network::clock::Clock::stepped(Instant::now());
+    let (stream, events) = connect_by(&speaker, &clock);
+    // On a time of its own, so none of it plays before the speaker does.
+    let mixer = Mixer::on(48_000, 1.0, Time::stepped(Instant::now()));
     let source = playing_in(&mixer, 0.25, 10.0);
     let mut output = AudioOutput::with_mixer(mixer.clone());
     let playing = output
@@ -220,20 +222,22 @@ fn a_speaker_plays_the_mix_and_what_it_says_it_adds_holds_the_clock_back() {
     assert_eq!(playing.rate, 44_100);
     assert_eq!(mixer.sample_rate(), 44_100, "the speaker's rate");
 
-    assert!(speaker.wait_for(|state| state.packets.len() >= 10));
-    let heard = source.clock.now();
-    // Sent from 10 s a moment ago, heard 2.5 s after it's sent.
+    assert!(speaker.wait_for(|state| state.packets.contains_key(&66_150)));
+    let mut played = Duration::ZERO;
+    speak_for(&speaker, &clock, &mut played, Duration::from_millis(200));
+    let heard = source.clock.at(clock.now());
+    let samples = speaker.state().samples();
+    let_go(output, &clock);
+    // Sent from 10 s, 0.2 s ago, heard 2.5 s after it's sent.
     assert!(
-        (heard - 7.5).abs() < 0.3,
+        (heard - 7.7).abs() < 0.02,
         "the clock is at {heard}, not 2.5 s behind what's sent"
     );
-    let samples = speaker.state().samples();
     assert!(
         samples[..4000].iter().all(|&sample| sample == 0.25),
         "the mix, as it is: {:?}",
         &samples[..8]
     );
-    drop(output);
     assert!(
         speaker.wait_for(|state| state.closed == state.connections),
         "the stream ends with the output"

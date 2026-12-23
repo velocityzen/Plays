@@ -541,7 +541,6 @@ impl AudioStream {
     }
 
     /// The clock the stream goes by.
-    #[cfg(any(test, feature = "fake"))]
     pub fn clock(&self) -> &Clock {
         self.control.clock()
     }
