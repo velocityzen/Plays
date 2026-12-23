@@ -106,6 +106,7 @@ fn a_samples_text_and_boxes_read_back_as_written(tc: TestCase) {
             blinks,
             text_box,
             delay,
+            read: bytes.len(),
         }
     );
 }

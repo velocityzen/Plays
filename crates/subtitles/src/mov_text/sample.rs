@@ -25,6 +25,13 @@ const WHITE: u32 = 0xFF_FFFF;
 /// How many of a sample's karaoke events are sung at most: past them, the
 /// rest isn't, as each is a moment its whole text shows anew.
 const MOST_EVENTS: usize = 1024;
+/// How many times a sample's own bytes what it shows is kept to, as each
+/// moment holds its whole text anew: past that, the rest of it is one
+/// moment, neither sung nor blinking.
+const KEPT: usize = 16;
+/// What a sample shows is kept to that, or to this many bytes, whichever
+/// is more.
+const KEPT_AT_LEAST: usize = 1 << 20;
 /// How many links and how many blinking ranges a sample has at most: past
 /// them, the rest aren't.
 const MOST_RANGES: usize = 256;
@@ -49,6 +56,8 @@ pub struct Sample<'a> {
     text_box: Option<[i16; 4]>,
     /// How long it's held still while it scrolls, in its track's ticks.
     delay: u32,
+    /// How many bytes it was read from.
+    read: usize,
 }
 
 /// What shows of a sample from a moment on.
@@ -78,6 +87,7 @@ impl<'a> Sample<'a> {
             blinks: Vec::new(),
             text_box: None,
             delay: 0,
+            read: bytes.len(),
         };
         for (kind, content) in boxes(modifiers) {
             match &kind {
@@ -130,7 +140,8 @@ impl<'a> Sample<'a> {
     /// moment at a time as its karaoke sings and its blinking text goes
     /// and comes back, those it shows nothing in left out. Blinking text
     /// shows throughout a sample that's open, and text scrolls only in
-    /// one that isn't (`Entry::placed`).
+    /// one that isn't (`Entry::placed`). Past `KEPT` times what it was
+    /// read from, its text shows to the end as it is.
     pub fn shows(
         &self,
         entry: &Entry,
@@ -169,6 +180,8 @@ impl<'a> Sample<'a> {
                 out: blink % 2 == 1 && blink < BLINKS,
             }
         };
+        let most = KEPT.saturating_mul(self.read).max(KEPT_AT_LEAST);
+        let mut kept = 0_usize;
         let mut from = (0.0, moment(0.0));
         for at in changes.into_iter().map(Some).chain([None]) {
             let next = at.map(|at| (at, moment(at)));
@@ -176,8 +189,19 @@ impl<'a> Sample<'a> {
                 continue;
             }
             let timing = (length, from.0, f64::from(self.delay) * tick);
+            if kept > most {
+                let plain = Moment {
+                    sung: None,
+                    out: false,
+                };
+                if let Some(text) = self.text(entry, &marks, plain, timing) {
+                    each(start + from.0, end, text);
+                }
+                return;
+            }
             if let Some(text) = self.text(entry, &marks, from.1, timing) {
                 let till = next.map_or(end, |(at, _)| Some(start + at));
+                kept += text.text.len() + text.spans.len() * size_of::<Span>();
                 each(start + from.0, till, text);
             }
             if let Some(next) = next {

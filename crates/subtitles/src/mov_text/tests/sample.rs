@@ -416,11 +416,14 @@ fn karaoke_highlights_what_it_sings_as_its_events_go() {
 #[test]
 fn a_sample_sings_its_first_karaoke_events_each_in_its_time_and_no_more() {
     let entry = Entry::default();
-    let letters = 2 * MOST_EVENTS;
+    let letters = 64;
     let text = "x".repeat(letters);
-    // A letter sung a millisecond, each, more than are sung.
-    let events: Vec<(u32, u16, u16)> = (0..u16::try_from(letters).unwrap())
-        .map(|n| (u32::from(n) + 1, n, n + 1))
+    // A letter sung a millisecond, over and over, more than are sung.
+    let events: Vec<(u32, u16, u16)> = (0..2 * MOST_EVENTS)
+        .map(|n| {
+            let sung = u16::try_from(n % letters).unwrap();
+            (u32::try_from(n).unwrap() + 1, sung, sung + 1)
+        })
         .collect();
     let sample = mov_text_sample(&text, &[(b"krok", karaoke(0, &events))]);
     let shown = shown(&sample, &entry, (0.0, Some(10.0)));
@@ -428,13 +431,51 @@ fn a_sample_sings_its_first_karaoke_events_each_in_its_time_and_no_more() {
     for (n, (start, end, looks)) in shown[..MOST_EVENTS].iter().enumerate() {
         let at = |n: usize| n as f64 * 0.001;
         assert_eq!((*start, *end), (at(n), Some(at(n + 1))));
-        let sung = format!("{}[x]{}", "x".repeat(n), "x".repeat(letters - n - 1));
+        let before = n % letters;
+        let after = letters - before - 1;
+        let sung = format!("{}[x]{}", "x".repeat(before), "x".repeat(after));
         assert_eq!(marked(looks), sung);
     }
     // Then as it is, the rest not sung.
     let (start, end, looks) = &shown[MOST_EVENTS];
     assert_eq!((*start, *end), (0.001 * MOST_EVENTS as f64, Some(10.0)));
     assert_eq!(marked(looks), text);
+}
+
+/// A sample whose every letter has its own look, sung a letter at a time:
+/// each moment holds all of them, so past some it's all shown at once.
+#[test]
+fn a_sample_that_takes_too_much_to_sing_shows_unsung_to_its_end() {
+    let letters = 4096_u16;
+    let text = "x".repeat(letters.into());
+    let mut styles = letters.to_be_bytes().to_vec();
+    for n in 0..letters {
+        let color = 0xFF | (u32::from(n) << 8);
+        styles.extend(record(n, n + 1, 0, color));
+    }
+    let events: Vec<(u32, u16, u16)> = (0..1000).map(|n| (u32::from(n) + 1, n, n + 1)).collect();
+    let boxes = [
+        (b"styl", styles),
+        (b"krok", karaoke(0, &events)),
+        (b"blnk", range(0, 2)),
+    ];
+    let bytes = mov_text_sample(&text, &boxes);
+    let shown = shown(&bytes, &Entry::default(), (0.0, Some(10.0)));
+    let size = |looks: &[Look]| usize::from(letters) + looks.len() * size_of::<Span>();
+    let whole: usize = shown.iter().map(|(.., looks)| size(looks)).sum();
+    let most = (KEPT * bytes.len()).max(KEPT_AT_LEAST) + 2 * size(&shown[0].2);
+    assert!(whole <= most, "{whole} bytes, {most} at most");
+    let (last, sung) = shown.split_last().unwrap();
+    assert!(sung.len() > 1, "it's sung till then");
+    for (n, (start, end, looks)) in sung.iter().enumerate() {
+        assert_eq!(
+            (*start, *end),
+            (0.001 * n as f64, Some(0.001 * (n + 1) as f64))
+        );
+        assert!(marked(looks).starts_with(&format!("{}[x]x", "x".repeat(n))));
+    }
+    assert_eq!((last.0, last.1), (0.001 * sung.len() as f64, Some(10.0)));
+    assert_eq!(marked(&last.2), text, "none sung, and none out");
 }
 
 #[test]

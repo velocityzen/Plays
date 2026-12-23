@@ -851,6 +851,14 @@ fn glyphs(
     (wrap_width, align, line_height): (f32, TextAlign, f32),
     mut each: impl FnMut(usize, &Span, [f32; 3], f32),
 ) {
+    // Where each span ends, as a glyph's is looked for among them.
+    let mut end = 0;
+    let ends: Vec<usize> = (text.spans.iter())
+        .map(|span| {
+            end += span.len;
+            end
+        })
+        .collect();
     let mut start = 0;
     for ((i, line), part) in lines.iter().enumerate().zip(text.text.split('\n')) {
         let layout = &line.unwrapped_layout;
@@ -880,7 +888,8 @@ fn glyphs(
             let end = glyphs
                 .get(at + 1)
                 .map_or(f32::from(layout.width), |&(_, _, x, _)| x);
-            let Some(span) = span_at(&text.spans, start + index) else {
+            let past = ends.partition_point(|&end| end <= start + index);
+            let Some(span) = text.spans.get(past) else {
                 continue;
             };
             let left = lined_up(align, wrap_width, widths.get(row).copied().unwrap_or(0.0)) + x
@@ -889,15 +898,6 @@ fn glyphs(
         }
         start += part.len() + 1;
     }
-}
-
-/// The span of `spans` that byte `at` of their text is in.
-fn span_at(spans: &[Span], at: usize) -> Option<&Span> {
-    let mut end = 0;
-    spans.iter().find(|span| {
-        end += span.len;
-        at < end
-    })
 }
 
 /// Where `block`'s top is wanted on its `line`, and the way it moves to
