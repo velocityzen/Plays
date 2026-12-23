@@ -1,6 +1,7 @@
 use decoders::decoding::Seen;
 use parking_lot::Mutex;
 
+use super::twin::{PACKETS_AHEAD, Twin};
 use super::*;
 
 use crate::decoder::tests::{giving_apart, stepped_shared, stepping};
@@ -492,7 +493,7 @@ impl Giving {
         session: &Session,
         queued: &mut Vec<i64>,
     ) {
-        while decoder.runs.iter().any(|run| run.twin) {
+        while decoder.runs.given.iter().any(|run| run.twin) {
             let seen = self.seen(decoder);
             let moved = decoder.pump(session);
             if take_queued(decoder, session.shared, queued) == 0 && !moved {
@@ -578,7 +579,7 @@ fn a_second_decoder_is_at_work_from_its_first_packet() {
             decoder.decode(packet, &session);
             // The packet given to the second, before the decode thread
             // looks at it.
-            if decoder.runs.back().is_some_and(|run| run.twin) {
+            if decoder.runs.at_twin() {
                 return Some(giving.at_work(&shared));
             }
             decoder.pump(&session);
@@ -667,7 +668,7 @@ fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
     let giving = Giving::default();
     giving.give(&mut decoder, &session, &packets[..25], &mut queued);
     assert!(
-        matches!(decoder.twin, Some(Ok(_))) || shared.refused(),
+        matches!(decoder.runs.twin, Some(Ok(_))) || shared.refused(),
         "its first run"
     );
     shared.clock().set_rate(1.0);
@@ -683,7 +684,7 @@ fn back_at_real_time_its_second_decoder_is_let_go_of_once_it_decodes_alone() {
     }
     assert_eq!(queued, (0..50).collect::<Vec<_>>());
     assert!(decoder.runs.is_empty());
-    assert!(decoder.twin.is_none());
+    assert!(decoder.runs.twin.is_none());
     assert_eq!(shared.decoded_twinned(), 25);
 }
 
@@ -705,7 +706,7 @@ fn played_faster_than_real_time_still_its_second_decoder_is_kept_between_its_run
         return;
     }
     assert!(decoder.runs.is_empty());
-    assert!(matches!(decoder.twin, Some(Ok(_))));
+    assert!(matches!(decoder.runs.twin, Some(Ok(_))));
 }
 
 #[test]
@@ -725,12 +726,12 @@ fn a_seek_lets_go_of_the_runs_given_out() {
     if test_skipped::gpu_refused(shared.refused()) {
         return;
     }
-    assert_eq!(decoder.runs.len(), 1);
+    assert_eq!(decoder.runs.given.len(), 1);
     // Taken up by the second decoder.
     let twin = decoder.twin_watch().unwrap();
     crate::testing::until(|| twin.changes() > 0);
     decoder.reset();
-    assert!(decoder.runs.is_empty() && decoder.held.is_empty());
+    assert!(decoder.runs.is_empty() && decoder.runs.held.is_empty());
     shared.reset_queues(shared.serial());
     let after = session(&shared);
     let mut queued = Vec::new();
@@ -772,7 +773,7 @@ fn a_scrub_decodes_alone_however_fast_its_clock_runs() {
         decoder.decode(packet, &session);
         assert!(decoder.runs.is_empty());
     }
-    assert!(decoder.twin.is_none());
+    assert!(decoder.runs.twin.is_none());
     assert_eq!(shared.decoded_twinned(), 0);
 }
 
@@ -816,7 +817,7 @@ fn with_twin(most_ahead: usize, shared: &Arc<Shared>) -> Option<(VideoDecoder, P
     if !twin.opened() {
         return None;
     }
-    decoder.twin = Some(Ok(twin));
+    decoder.runs.twin = Some(Ok(twin));
     Some((decoder, packets[1].clone()))
 }
 
@@ -846,7 +847,7 @@ impl Drop for LetsOn<'_> {
 }
 
 fn twin_of(decoder: &VideoDecoder) -> &Twin {
-    match &decoder.twin {
+    match &decoder.runs.twin {
         Some(Ok(twin)) => twin,
         _ => unreachable!(),
     }
@@ -859,7 +860,7 @@ fn its_second_decoder_is_given_so_many_packets_it_hasnt_started_on() {
         return;
     };
     let _lets_on = LetsOn(&shared, &time);
-    decoder.runs.push_back(Run {
+    decoder.runs.given.push_back(Run {
         twin: true,
         open: true,
     });
@@ -886,7 +887,7 @@ fn behind_its_second_decoders_run_its_own_holds_as_many_frames_as_that_decodes_a
     let Some((mut decoder, _)) = with_twin(2, &shared) else {
         return;
     };
-    decoder.runs.extend([
+    decoder.runs.given.extend([
         Run {
             twin: true,
             open: false,
@@ -897,10 +898,16 @@ fn behind_its_second_decoders_run_its_own_holds_as_many_frames_as_that_decodes_a
         },
     ]);
     // Of what it holds, frames count, not runs' ends.
-    decoder.held.push_back(Out::Ended);
-    decoder.held.push_back(Out::Frame(frame::Video::empty()));
+    decoder.runs.held.push_back(Out::Ended);
+    decoder
+        .runs
+        .held
+        .push_back(Out::Frame(frame::Video::empty()));
     assert!(decoder.takes(&shared));
-    decoder.held.push_back(Out::Frame(frame::Video::empty()));
+    decoder
+        .runs
+        .held
+        .push_back(Out::Frame(frame::Video::empty()));
     assert!(!decoder.takes(&shared));
 }
 
@@ -918,13 +925,13 @@ fn every_frame_is_out_once_none_is_held_and_the_second_decoder_has_none_of_the_r
         left_out: false,
     }));
     assert!(decoder.all_out(), "no run of the second's");
-    decoder.runs.push_back(Run {
+    decoder.runs.given.push_back(Run {
         twin: true,
         open: false,
     });
     assert!(!decoder.all_out(), "its run's packet waiting");
     decoder.runs.clear();
-    decoder.held.push_back(Out::Ended);
+    decoder.runs.held.push_back(Out::Ended);
     assert!(!decoder.all_out(), "one held");
 }
 

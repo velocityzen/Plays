@@ -17,6 +17,7 @@ use super::decoder::{
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
+use super::kept::KeptFrames;
 use super::moving::{Go, Moving};
 use super::nudge::Nudge;
 use super::picking::Wanted;
@@ -114,22 +115,8 @@ pub struct Player {
     /// are made by.
     tone: SharedTone,
     filters: SharedFilters,
-    /// Fills its frame cache around the playhead while paused: started
-    /// once that's wanted, if it prefetches.
-    prefetch: Option<Prefetch>,
-    prefetches: bool,
-    /// How it last told its cache it plays: at what speed after which
-    /// seek, or not.
-    told_playing: Option<(f64, u64)>,
-    /// What it last told its cache it takes: frames made so, or none.
-    /// `None` till it's told it anything, and once its cache let go of
-    /// its frames by itself.
-    told_takes: Option<Option<Made>>,
-    /// What it last had its prefetch fill the cache around.
-    told_around: Option<Around>,
-    /// The seek it last had its cache's files balanced for, as it kept
-    /// less than it wanted.
-    balanced_for: u64,
+    /// Its frames in its file's cache.
+    kept: KeptFrames,
     /// Pictures of its frames for where the pointer is along the seek
     /// bar, while they're on: a file's alone, as a stream isn't read
     /// twice.
@@ -379,12 +366,7 @@ impl Player {
             decoding,
             tone,
             filters,
-            prefetch: None,
-            prefetches: options.prefetch && !network,
-            told_playing: None,
-            told_takes: None,
-            told_around: None,
-            balanced_for: 0,
+            kept: KeptFrames::new(options.prefetch && !network),
             preview,
             stats: Stats::new(name, opened),
             recent: Recent::default(),
@@ -883,12 +865,12 @@ impl Player {
         // A frame kept shows at once, the decoder going on exactly from it;
         // a scrub's leaves it be, as the drag's end seeks. Else
         // prefetching gives way to the seek.
-        let kept = self.kept(time, mode, serial);
+        let kept = self.find_kept(time, mode, serial);
         let (time, mode) = match &kept {
             Some(_) if mode == SeekMode::Scrub => (time, mode),
             Some((to, _)) => (*to, SeekMode::Exact),
             None => {
-                self.prefetch_around(None);
+                self.kept.stop_filling();
                 (time, mode)
             }
         };
@@ -923,21 +905,12 @@ impl Player {
     /// shows there, if that frame is kept: an exact seek's or a scrub's, at
     /// `time`; a skip's where the demuxer lands it, else at `time` if that
     /// one is. Those made otherwise let go of first.
-    fn kept(&mut self, time: f64, mode: SeekMode, serial: u64) -> Option<(f64, Found)> {
+    fn find_kept(&mut self, time: f64, mode: SeekMode, serial: u64) -> Option<(f64, Found)> {
         self.keep_frames();
         if !self.keeps_frames() {
             return None;
         }
-        let cache = self.shared.cache()?;
-        let (made, taker) = (self.made(), self.shared.taker());
-        let exact = || (cache.find_for(taker, made, time, serial)).map(|found| (time, found));
-        match mode {
-            SeekMode::Exact | SeekMode::Scrub => exact(),
-            SeekMode::Skip { forward } => {
-                (cache.land_for(taker, made, time, forward, serial)).or_else(exact)
-            }
-            SeekMode::Live => None,
-        }
+        KeptFrames::find(&self.shared, self.made(), (time, mode), serial)
     }
 
     /// How its frames are made now: of the latest pick of a video track,
@@ -962,50 +935,10 @@ impl Player {
     /// Keep the frames it decodes, made as they are now, if it does now,
     /// telling the cache how it plays; else let go of those kept.
     fn keep_frames(&mut self) {
-        // None till its decode thread joins its file's cache, which takes
-        // its frames from then on, if it keeps them.
-        let Some(cache) = self.shared.cache() else {
-            let made = self.keeps_frames().then(|| self.made());
-            self.shared.place().take_once_joined(made);
-            return;
-        };
-        cache.drawn_now();
-        // Told only what changed: each tick of each block tells it.
-        if self.shared.place().was_closed() {
-            (self.told_takes, self.told_playing) = (None, None);
-        }
-        let taker = self.shared.taker();
         let takes = self.keeps_frames().then(|| self.made());
-        let mut told = false;
-        if self.told_takes != Some(takes) {
-            self.told_takes = Some(takes);
-            told = true;
-            match takes {
-                Some(made) => cache.open_for(taker, made),
-                None => cache.close_for(taker),
-            }
-        }
-        if takes.is_some() {
-            let playing = self
-                .is_set_to_play()
-                .then(|| (self.speed, self.shared.serial()));
-            if playing != self.told_playing {
-                self.told_playing = playing;
-                told = true;
-                cache.play_for(taker, playing.map(|(speed, _)| speed), self.position());
-            }
-        } else {
-            self.told_playing = None;
-            self.prefetch_around(None);
-        }
-        // Over their budget, the caches of players wanted more now keep
-        // more: of one playing, or one keeping less than it wants that
-        // seeks, as it's drawn later than those that don't.
-        let seek = self.shared.serial();
-        if told || (cache.is_short() && self.balanced_for != seek) {
-            self.balanced_for = seek;
-            self.shared.place().balance();
-        }
+        let playing = self.is_set_to_play().then_some(self.speed);
+        let position = self.position();
+        self.kept.keep(&self.shared, takes, playing, position);
     }
 
     /// What to fill the cache around: the playhead, while it keeps frames
@@ -1014,7 +947,7 @@ impl Player {
     /// The seek a frame kept was shown for isn't waited on: what's around
     /// it is wanted more.
     fn around(&self) -> Option<Around> {
-        if !self.prefetches
+        if !self.kept.prefetches()
             || self.is_set_to_play()
             || !self.keeps_frames()
             || !self.moving.is_still()
@@ -1032,28 +965,6 @@ impl Player {
             start: self.shared.start_offset()?,
             end: self.duration(),
         })
-    }
-
-    /// Fill the cache around `around`, or nothing: started the first time
-    /// there's something to fill.
-    fn prefetch_around(&mut self, around: Option<Around>) {
-        if around.is_some()
-            && self.prefetch.is_none()
-            && let Some(cache) = self.shared.cache()
-        {
-            self.prefetch = Some(Prefetch::spawn(
-                self.source.clone(),
-                cache,
-                self.decoding,
-                (self.tone.clone(), self.filters.clone()),
-            ));
-        }
-        if let Some(prefetch) = &self.prefetch
-            && around != self.told_around
-        {
-            self.told_around = around;
-            prefetch.want(around);
-        }
     }
 
     /// Go on from where a live stream is now, letting go of what was read
@@ -1088,10 +999,7 @@ impl Player {
             return;
         }
         // Those kept were converted as before.
-        if let Some(cache) = self.shared.cache() {
-            cache.close_for(self.shared.taker());
-            (self.told_takes, self.told_playing) = (None, None);
-        }
+        self.kept.close(&self.shared);
         let shown = || self.frame_pts();
         if let Some(time) = self.seeking_to().or_else(shown) {
             self.seek(Seconds(time));
@@ -1470,7 +1378,10 @@ impl Player {
 
         self.note_started();
         self.keep_frames();
-        self.prefetch_around(self.around());
+        (self.kept).fill(self.around(), &self.shared, |cache| {
+            let look = (self.tone.clone(), self.filters.clone());
+            Prefetch::spawn(self.source.clone(), cache, self.decoding, look)
+        });
         // Moved on as it now plays, between ticks.
         self.on_screen.lock().running = self.is_set_to_play() && !self.phase.is_waiting();
         tick.animate = self.is_set_to_play() || self.phase.is_waiting() || self.moving.moves_on();
@@ -1903,7 +1814,7 @@ impl Player {
     #[cfg(debug_assertions)]
     pub fn background(&self) -> (Option<bool>, Option<(bool, bool)>) {
         (
-            self.prefetch.as_ref().map(Prefetch::is_busy),
+            self.kept.prefetch.as_ref().map(Prefetch::is_busy),
             self.preview.as_ref().map(Preview::activity),
         )
     }

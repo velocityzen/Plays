@@ -1,15 +1,14 @@
 //! Decoding video: packets into frames, on the GPU when it can, made into
 //! pictures to show.
 
-use std::collections::VecDeque;
 use std::num::NonZero;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Result, bail};
 use decoders::{Decoder, Hardware, Opening, Setup, Threads};
-use enhancement::{Composing, Found, Layers};
+use enhancement::Layers;
 use ffmpeg::format::Pixel;
 use ffmpeg::{Discard, Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
@@ -26,22 +25,33 @@ use crate::clock::{Clock, Time};
 use crate::filtering;
 use crate::frame_cache::{FrameCache, Keeper, Made};
 use crate::orientation::Orientation;
-use crate::picture::{self, Look, Picture};
-use crate::raw::{Developed, Developer, ForGpu};
+use crate::picture::{Look, Picture};
 
 #[path = "converting.rs"]
 mod converting;
+#[path = "costs.rs"]
+mod costs;
+#[path = "developing.rs"]
+mod developing;
+#[path = "enhanced.rs"]
+mod enhanced;
 #[cfg(target_os = "macos")]
 #[path = "video+macos.rs"]
 mod os;
 #[cfg(not(target_os = "macos"))]
 #[path = "video+linux.rs"]
 mod os;
+#[path = "runs.rs"]
+mod runs;
 #[path = "twin.rs"]
 mod twin;
 
 use converting::{Converting, Job, Keep};
-use twin::{Out, PACKETS_AHEAD, Twin, most_ahead};
+use costs::Costs;
+use developing::Developing;
+use enhanced::{Enhanced, Waiting};
+use runs::{Run, Runs};
+use twin::{Out, most_ahead};
 
 /// Decoded video kept ahead of the playhead, by memory.
 const VIDEO_QUEUE_BYTES: usize = 32 * 1024 * 1024;
@@ -61,16 +71,6 @@ const SLICES_FROM: f64 = 0.382;
 /// Pixels a software decoding thread is given at most, past six threads:
 /// a sixth of 4K.
 const PIXELS_PER_THREAD: usize = 3840 * 2160 / 6;
-/// Frames waiting for their enhancement layer at most, past which the
-/// oldest shows without it: more than its decoder's threads hold back.
-const MOST_WAITING: usize = 12;
-/// How many of the packets decoded last it knows the cost of (`Spent`):
-/// seconds of them.
-const SPENT_KEPT: usize = 1024;
-/// The most packets noted as in the decoder, their frames not out: more
-/// are those left out, made into none.
-const MOST_IN_FLIGHT: usize = 64;
-
 pub(super) struct VideoDecoder {
     pub(super) index: usize,
     /// The shape of its pixels, where its container gives it.
@@ -88,14 +88,7 @@ pub(super) struct VideoDecoder {
     pictures: Pictures,
     decoded: frame::Video,
     /// Develops ProRes RAW's frames into pictures to show.
-    developer: Developer,
-    /// Whether ProRes RAW is developed on the GPU as it's drawn, where it
-    /// can be, as hardware decoding is on: else on the CPU.
-    develops_on_gpu: bool,
-    /// Whether developing has failed, said once.
-    undeveloped: bool,
-    /// What ProRes RAW's frames develop into, as last reported.
-    developed: Option<Developed>,
+    developing: Developing,
     /// Whether the last frame came from the hardware decoder, as last reported.
     reported: Option<bool>,
     /// Whether the last frame had alpha, as last reported.
@@ -103,9 +96,7 @@ pub(super) struct VideoDecoder {
     /// Whether a picture has come out yet, to say its size.
     sized: bool,
     /// Dolby Vision profile 7's enhancement layer, decoded beside it.
-    layers: Option<Layers>,
-    /// Frames to show once their enhancement layer is decoded, in order.
-    waiting: VecDeque<Waiting>,
+    enhanced: Option<Enhanced>,
     /// Deinterlaces and deblocks frames as their block asks, a frame
     /// behind where it deinterlaces.
     filter: Filter,
@@ -136,23 +127,11 @@ pub(super) struct VideoDecoder {
     pub(super) keeping: Option<Keeping>,
     /// How many threads it decodes on.
     threading: Threading,
-    /// How long opening it took.
-    opened_in: Duration,
-    /// What decoding on from the keyframe before each packet it decoded
-    /// last took.
-    spent: Spent,
-    /// What decoding the packet it decodes took so far.
-    decoding: Duration,
+    /// What its work takes.
+    costs: Costs,
     /// Woken after resting, the frames to this time are queued already:
     /// decoded on to as a seek's are, not queued again.
     pub(super) skip_to: Option<f64>,
-    /// The packets given to the decoder whose frames haven't come out, by
-    /// their time, with when each was given (`Time::cost_now`): those
-    /// left out among them that others refer to come out too.
-    in_flight: VecDeque<(f64, Instant)>,
-    /// How long the last frame out took to come out after its packet went
-    /// in.
-    latency: Duration,
     /// Gone on to a keyframe further on (`pass_to_keyframe`), none of its
     /// frames out yet.
     passing: bool,
@@ -161,68 +140,9 @@ pub(super) struct VideoDecoder {
     /// where none could be had, after which they're made here, as they
     /// are once it's gone.
     apart: Option<Result<Converting, ()>>,
-    /// Played faster than real time, decodes every other run of frames
-    /// (`Twin`), started for the first; `Err` where none could be had, or
-    /// once it's gone, after which its own decoder decodes them all.
-    twin: Option<Result<Twin, ()>>,
-    /// The runs given out since it last decoded alone, the last still
-    /// taking packets, oldest first: their frames are queued in turn.
-    /// None while it decodes alone, its frames queued as they come out.
-    runs: VecDeque<Run>,
-    /// Its own decoder's frames and their runs' ends, waiting for the
-    /// twin's runs before them to be queued.
-    held: VecDeque<Out>,
-}
-
-/// A run of frames given out, from a keyframe that closes off those
-/// before it to the next (`twin`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Run {
-    /// Whether the twin decodes it, not its own decoder.
-    twin: bool,
-    /// Whether its packets are still coming: its end isn't given.
-    open: bool,
-}
-
-/// What decoding took from the keyframe before each of the packets
-/// decoded last, by their time: near enough what decoding from that
-/// keyframe again to show one of their frames takes, as after a seek,
-/// which decodes on the way those others refer to alone.
-#[derive(Default)]
-struct Spent {
-    /// Since the last keyframe, of the packets referred to.
-    since_key: Duration,
-    /// Each packet's time, and what decoding on to it took since its
-    /// keyframe, the last first.
-    at: VecDeque<(f64, Duration)>,
-}
-
-impl Spent {
-    /// Note a packet at `time` decoded in `took`: a keyframe or not,
-    /// `referred_to` by others or not.
-    fn note(&mut self, time: Option<f64>, key: bool, referred_to: bool, took: Duration) {
-        if key {
-            self.since_key = Duration::ZERO;
-        }
-        let to_it = self.since_key + took;
-        if key || referred_to {
-            self.since_key = to_it;
-        }
-        if let Some(time) = time {
-            self.at.push_front((time, to_it));
-            self.at.truncate(SPENT_KEPT);
-        }
-    }
-
-    /// What decoding on to the frame at `time` took from its keyframe:
-    /// to the packet nearest it, `within` of it; none where none is.
-    fn to(&self, time: f64, within: f64) -> Option<Duration> {
-        self.at
-            .iter()
-            .filter(|(at, _)| (at - time).abs() <= within)
-            .min_by(|(a, _), (b, _)| (a - time).abs().total_cmp(&(b - time).abs()))
-            .map(|&(_, spent)| spent)
-    }
+    /// The runs it and a second decoder decode by turns, played faster
+    /// than real time.
+    runs: Runs,
 }
 
 /// Where a decoder keeps the frames it decodes, as made into pictures to
@@ -284,27 +204,11 @@ struct Short {
     timestamp: Option<i64>,
 }
 
-/// A frame waiting for its enhancement layer, with what it shows by.
-struct Waiting {
-    frame: frame::Video,
-    pts: f64,
-    timestamp: Option<i64>,
-    on_gpu: bool,
-    /// On a scrub's way (`VideoFrame::lead`).
-    lead: bool,
-}
-
 /// Makes decoded frames drawable.
 struct Pictures {
     show: Show,
     /// Hardware frames copied back from the GPU.
     downloaded: frame::Video,
-    /// The last frame composed of Dolby Vision's two layers.
-    composed: frame::Video,
-    /// How the frames before were composed, kept for the next.
-    composing: Composing,
-    /// Whether composing has failed, said once.
-    failed: bool,
 }
 
 /// Makes frames in memory, or on the GPU on macOS, drawable.
@@ -444,7 +348,6 @@ impl VideoDecoder {
     ) -> Result<Self> {
         let opening = time.cost_now();
         let parameters = stream.parameters.clone();
-        let develops_on_gpu = hardware;
         let setup = setup_of(stream, threading);
         let decoder = Decoder::open(pool::global(), &parameters, hardware, setup)?;
         if decoder.width() == 0 || decoder.height() == 0 {
@@ -462,15 +365,11 @@ impl VideoDecoder {
             frame_duration,
             pictures: Pictures::new(max_short_side),
             decoded: frame::Video::empty(),
-            developer: Developer::default(),
-            develops_on_gpu,
-            undeveloped: false,
-            developed: None,
+            developing: Developing::new(hardware),
             reported: None,
             reported_alpha: None,
             sized: false,
-            layers: None,
-            waiting: VecDeque::new(),
+            enhanced: None,
             filter: Filter::new(Filters::default(), frame_duration),
             next_pts: 0.0,
             position: None,
@@ -484,17 +383,11 @@ impl VideoDecoder {
             pick: 0,
             keeping: None,
             threading,
-            opened_in: time.cost_now().saturating_duration_since(opening),
-            spent: Spent::default(),
-            decoding: Duration::ZERO,
+            costs: Costs::new(time.cost_now().saturating_duration_since(opening)),
             skip_to: None,
-            in_flight: VecDeque::new(),
-            latency: Duration::ZERO,
             passing: false,
             apart: None,
-            twin: None,
-            runs: VecDeque::new(),
-            held: VecDeque::new(),
+            runs: Runs::default(),
         })
     }
 
@@ -503,8 +396,7 @@ impl VideoDecoder {
     /// before it, as it last did. Not known where it's decoded no frame
     /// near it lately.
     pub(super) fn wake_cost(&self, time: f64) -> Option<Duration> {
-        let spent = self.spent.to(time, self.frame_duration)?;
-        Some(self.opened_in + spent)
+        self.costs.wake(time, self.frame_duration)
     }
 
     /// Whether it keeps the frames it decodes now: its player's paused,
@@ -530,9 +422,9 @@ impl VideoDecoder {
         !self.finished
             && self.skip_to.is_none()
             && self.runs.is_empty()
-            && self.held.is_empty()
+            && self.runs.held.is_empty()
             && self.short.is_none()
-            && self.layers.is_none()
+            && self.enhanced.is_none()
             && self.queued(shared) < self.max_queued_frames()
     }
 
@@ -549,7 +441,7 @@ impl VideoDecoder {
 
     /// Whether it decodes Dolby Vision's enhancement layer with it.
     pub(super) fn has_layers(&self) -> bool {
-        self.layers.is_some()
+        self.enhanced.is_some()
     }
 
     /// Decode Dolby Vision profile 7's enhancement layer with it, if
@@ -557,8 +449,9 @@ impl VideoDecoder {
     pub(super) fn with_layers(mut self, stream: &StreamInfo, streams: &[StreamInfo]) -> Self {
         let streams: Vec<_> = streams.iter().map(StreamInfo::as_layer).collect();
         let threads = thread_count(&stream.parameters, Threading::Playback, false);
-        self.layers = Layers::of(stream.as_layer(), self.frame_duration, &streams, threads);
-        if self.layers.is_some()
+        self.enhanced = Layers::of(stream.as_layer(), self.frame_duration, &streams, threads)
+            .map(Enhanced::new);
+        if self.enhanced.is_some()
             && self.decoder.hardware().is_some()
             && decoders::ONE_AT_A_TIME
             && self.threading == Threading::Playback
@@ -586,7 +479,7 @@ impl VideoDecoder {
     /// The stream of its enhancement layer, when that has one of its own,
     /// whose packets come with its own.
     pub(super) fn layer_stream(&self) -> Option<usize> {
-        self.layers.as_ref()?.stream
+        self.enhanced.as_ref()?.stream()
     }
 
     pub(super) fn codec_name(&self) -> String {
@@ -632,10 +525,9 @@ impl VideoDecoder {
     /// that one starts afresh (`Decoder::reset`).
     pub(super) fn reset(&mut self) {
         self.decoder.reset();
-        if let Some(layers) = &mut self.layers {
-            layers.reset();
+        if let Some(enhanced) = &mut self.enhanced {
+            enhanced.reset();
         }
-        self.waiting.clear();
         self.filter.reset();
         self.ending = false;
         self.finished = false;
@@ -644,11 +536,10 @@ impl VideoDecoder {
         self.made_to = None;
         self.start = Start::Keyframe;
         self.skip_to = None;
-        self.in_flight.clear();
+        self.costs.reset();
         self.passing = false;
         self.runs.clear();
-        self.held.clear();
-        if let Some(Ok(twin)) = &self.twin {
+        if let Some(twin) = self.runs.twin() {
             twin.let_go();
         }
         self.retarget();
@@ -672,7 +563,7 @@ impl VideoDecoder {
     /// How long a frame takes to come out of the decoder after its packet
     /// goes in, as the last one did.
     pub(super) fn latency(&self) -> Duration {
-        self.latency
+        self.costs.latency()
     }
 
     /// Note a frame out at `pts`: what it took to come out, by the
@@ -680,13 +571,7 @@ impl VideoDecoder {
     /// out, never will.
     fn came_out(&mut self, pts: f64, time: &Time) {
         self.passing = false;
-        let half = self.frame_duration / 2.0;
-        if let Some(&(_, given)) =
-            (self.in_flight.iter()).find(|&&(time, _)| (time - pts).abs() < half)
-        {
-            self.latency = time.cost_now().saturating_duration_since(given);
-        }
-        self.in_flight.retain(|&(time, _)| time >= pts + half);
+        self.costs.came_out(pts, self.frame_duration / 2.0, time);
     }
 
     /// Whether a scrub to `time` decodes on to it: it is ahead of the frame
@@ -714,7 +599,7 @@ impl VideoDecoder {
     /// making its frames into pictures, which a seek doesn't for those
     /// before where it goes.
     pub(super) fn decode(&mut self, packet: &Packet, session: &Session) {
-        self.decoding = Duration::ZERO;
+        self.costs.next_packet();
         // What the twin's decoding took isn't known here.
         if self.decode_packet(packet, session) {
             return;
@@ -727,16 +612,15 @@ impl VideoDecoder {
             .zip(packet.data())
             .is_none_or(|(keyframes, data)| keyframes.referred_to(data));
         let key = own && packet.is_key();
-        self.spent
-            .note(time, key, own && referred_to, self.decoding);
+        self.costs.decoded(time, key, own && referred_to);
     }
 
     /// Whether it's given to the twin.
     fn decode_packet(&mut self, packet: &Packet, session: &Session) -> bool {
         if packet.stream() != self.index {
             // The enhancement layer's own stream.
-            if let Some(layers) = &mut self.layers {
-                layers.decode(packet);
+            if let Some(enhanced) = &mut self.enhanced {
+                enhanced.decode(packet);
             }
             self.release(session);
             return false;
@@ -744,10 +628,10 @@ impl VideoDecoder {
         self.note_playing(session);
         let slowed = session.shared.hooks().decoding_takes();
         // Its enhancement layer first, for its frames to be there.
-        if let Some(layers) = &mut self.layers
-            && layers.stream.is_none()
+        if let Some(enhanced) = &mut self.enhanced
+            && enhanced.stream().is_none()
         {
-            layers.decode(packet);
+            enhanced.decode(packet);
         }
         if self.leads(packet) {
             session.shared.hooks().take(session.shared.time(), slowed);
@@ -761,14 +645,14 @@ impl VideoDecoder {
         {
             self.next_run(session);
         }
-        let apart = self.runs.back().is_some_and(|run| run.twin);
+        let apart = self.runs.at_twin();
         // A decode a test slowed costs what it was slowed by, however far
         // the test steps the player's time meanwhile: its frame comes out
         // as much later as the time it took.
         let slowed_from = (!apart && !slowed.is_zero()).then(|| {
             let started = session.shared.time().cost_now();
             session.shared.hooks().take(session.shared.time(), slowed);
-            self.decoding += slowed;
+            self.costs.add(slowed);
             started
         });
         // Frames other frames don't refer to aren't decoded on the way to a
@@ -787,14 +671,11 @@ impl VideoDecoder {
             self.made_to = Some(self.made_to.map_or(time, |made| made.max(time)));
         }
         if let Some(time) = time {
-            if self.in_flight.len() >= MOST_IN_FLIGHT {
-                self.in_flight.pop_front();
-            }
             let given = slowed_from.unwrap_or_else(|| session.shared.time().cost_now());
-            self.in_flight.push_back((time, given));
+            self.costs.went_in(time, given);
         }
         if apart {
-            self.give_twin(twin::Job::Packet {
+            self.runs.give(twin::Job::Packet {
                 packet: packet.clone(),
                 left_out,
             });
@@ -808,7 +689,8 @@ impl VideoDecoder {
         let started = session.shared.time().cost_now();
         session.shared.hooks().decoding();
         self.decoder.send(packet);
-        self.decoding += (session.shared.time().cost_now()).saturating_duration_since(started);
+        let took = (session.shared.time().cost_now()).saturating_duration_since(started);
+        self.costs.add(took);
         self.drain(session);
         false
     }
@@ -843,10 +725,7 @@ impl VideoDecoder {
     /// the last frame shown where a seek's past where it starts.
     pub(super) fn finish(&mut self, session: &Session) {
         if !self.ending {
-            if self.runs.back().is_some_and(|run| run.twin && run.open) {
-                self.give_twin(twin::Job::End);
-                self.close_run();
-            }
+            self.runs.end_twins();
             self.decoder.send_eof();
             self.ending = true;
         }
@@ -855,10 +734,7 @@ impl VideoDecoder {
         }
         // The last run's frames all out, it ends; then every run's frames
         // are queued, in turn, before what follows.
-        if self.runs.back().is_some_and(|run| !run.twin && run.open) {
-            self.close_run();
-            self.held.push_back(Out::Ended);
-        }
+        self.runs.end_own();
         self.pump(session);
         if !self.runs.is_empty() {
             return;
@@ -876,8 +752,8 @@ impl VideoDecoder {
         }
         let rest = self.filter.finish();
         self.show_filtered(rest, false, session);
-        if let Some(layers) = &mut self.layers {
-            layers.finish();
+        if let Some(enhanced) = &mut self.enhanced {
+            enhanced.finish();
         }
         self.release(session);
         self.converted();
@@ -928,20 +804,6 @@ impl VideoDecoder {
         }
     }
 
-    /// Say what ProRes RAW's frames develop into, as it changes.
-    fn report_developed(&mut self, developed: Option<Developed>, session: &Session) {
-        let Some(developed) = developed else {
-            return;
-        };
-        if self.developed.replace(developed) != Some(developed) {
-            session.shared.update_info(|info| {
-                if let Some(video) = &mut info.video_details {
-                    video.develop_into(developed);
-                }
-            });
-        }
-    }
-
     /// Say whether the video's frames have alpha, as they change.
     fn report_alpha(&mut self, alpha: bool, session: &Session) {
         if self.reported_alpha.replace(alpha) != Some(alpha) {
@@ -963,7 +825,7 @@ impl VideoDecoder {
             // Its run's frames wait for the twin's before them.
             if !self.runs.is_empty() {
                 let frame = std::mem::replace(&mut self.decoded, frame::Video::empty());
-                self.held.push_back(Out::Frame(frame));
+                self.runs.hold(frame);
                 continue;
             }
             self.took(session);
@@ -1030,43 +892,25 @@ impl VideoDecoder {
         session: &Session,
     ) {
         let on_gpu = decoders::is_hardware_frame(&self.decoded);
-        // ProRes RAW is developed once it's to be shown: on the GPU as
-        // it's drawn, where it can be, its mosaic handed over as it is,
-        // else on the CPU, its pictures in memory then.
-        let for_gpu = (self.develops_on_gpu && self.pictures.show.frames.develops_raw())
-            .then(|| ForGpu::of(&self.decoded))
-            .flatten();
-        let developed = match &for_gpu {
-            Some(raw) => Ok(Some(raw.developed)),
-            None => self.developer.develop(&mut self.decoded),
+        // ProRes RAW is developed once it's to be shown.
+        let draws = self.pictures.show.frames.develops_raw();
+        let developed = self.developing.develop(&mut self.decoded, draws, session);
+        let Some((raw, size)) = developed else {
+            return;
         };
-        let (on_gpu, raw) = match developed {
-            Ok(developed) => {
-                self.report_developed(developed, session);
-                (on_gpu && developed.is_none(), developed.is_some())
-            }
-            Err(err) => {
-                if !std::mem::replace(&mut self.undeveloped, true) {
-                    log::warn!("{}: {err:#}", session.name);
-                }
-                return;
-            }
-        };
-        let size = for_gpu.map_or((self.decoded.width(), self.decoded.height()), |raw| {
-            raw.size
-        });
+        let on_gpu = on_gpu && !raw;
         self.report_size(size, session);
         // ProRes RAW, and Dolby Vision's two layers, are shown as they
         // are.
         let filters = filtering::asked();
         self.filter.set(filters);
-        if filters.any() && !raw && self.layers.is_none() {
+        if filters.any() && !raw && self.enhanced.is_none() {
             let made = self.filtered(pts, session.scrub);
             self.show_filtered(made, lead, session);
-        } else if self.layers.is_some()
+        } else if let Some(enhanced) = &mut self.enhanced
             && let Some(frame) = reference(&self.decoded)
         {
-            self.waiting.push_back(Waiting {
+            enhanced.wait(Waiting {
                 frame,
                 pts,
                 timestamp,
@@ -1138,38 +982,29 @@ impl VideoDecoder {
         decoders::ONE_AT_A_TIME
             && self.decoder.hardware().is_some()
             && self.threading == Threading::Playback
-            && self.layers.is_none()
+            && self.enhanced.is_none()
             && !session.scrub
             && session.shared.clock().runs_fast()
-            && !matches!(self.twin, Some(Err(())))
+            && !self.runs.is_lost()
     }
 
     /// Whether its second decoder is there to decode a run, started for
     /// the first.
     fn twin_ready(&mut self, session: &Session) -> bool {
         let (parameters, setup) = (&self.parameters, self.setup);
-        let twin = self.twin.get_or_insert_with(|| {
-            let most = most_ahead(parameters);
+        self.runs.ready(|| {
             let twin = twin::spawn(
                 parameters.clone(),
                 setup,
                 session.shared.clone(),
                 session.name,
-                most,
+                most_ahead(parameters),
             );
             if let Some(twin) = &twin {
                 session.shared.hooks().twin_starts(twin);
             }
-            twin.ok_or(())
-        });
-        match twin {
-            Ok(twin) if twin.gone() => {
-                self.twin = Some(Err(()));
-                false
-            }
-            Ok(_) => true,
-            Err(()) => false,
-        }
+            twin
+        })
     }
 
     /// At a keyframe that closes off those before it, a run starts: the
@@ -1178,28 +1013,14 @@ impl VideoDecoder {
     /// other's.
     fn next_run(&mut self, session: &Session) {
         let twins = self.twins_now(session);
-        match self.runs.back().copied() {
-            None if twins && self.twin_ready(session) => {
-                self.end_own_run(session);
-                self.runs.push_back(Run {
-                    twin: true,
-                    open: true,
-                });
-            }
+        match self.runs.last() {
             Some(Run { twin: true, .. }) => {
-                self.give_twin(twin::Job::End);
-                self.close_run();
-                self.runs.push_back(Run {
-                    twin: false,
-                    open: true,
-                });
+                self.runs.end_twins();
+                self.runs.start(false);
             }
-            Some(Run { twin: false, .. }) if twins && self.twin_ready(session) => {
+            None | Some(Run { twin: false, .. }) if twins && self.twin_ready(session) => {
                 self.end_own_run(session);
-                self.runs.push_back(Run {
-                    twin: true,
-                    open: true,
-                });
+                self.runs.start(true);
             }
             None => self.let_twin_go(session),
             // Its own run goes on.
@@ -1208,17 +1029,10 @@ impl VideoDecoder {
     }
 
     /// Decoding alone where two decoders aren't wanted, let go of the
-    /// twin, and its decoder: started again for the next run they are.
+    /// second.
     fn let_twin_go(&mut self, session: &Session) {
-        if matches!(self.twin, Some(Ok(_))) && !self.twins_now(session) {
-            self.twin = None;
-        }
-    }
-
-    /// The run given out last takes no more packets.
-    fn close_run(&mut self) {
-        if let Some(run) = self.runs.back_mut() {
-            run.open = false;
+        if !self.twins_now(session) {
+            self.runs.let_twin_go();
         }
     }
 
@@ -1230,28 +1044,17 @@ impl VideoDecoder {
         self.decoder.send_eof();
         self.drain(session);
         self.decoder.reset();
-        if !self.runs.is_empty() {
-            self.close_run();
-            self.held.push_back(Out::Ended);
-        }
-    }
-
-    /// Give the twin `job`; where it's gone, its own decoder decodes every
-    /// run from the next on.
-    fn give_twin(&mut self, job: twin::Job) {
-        if !matches!(&self.twin, Some(Ok(twin)) if twin.give(job)) {
-            self.twin = Some(Err(()));
-        }
+        self.runs.end_own();
     }
 
     /// Queue the frames of the runs given out, a run's after the one's
     /// before, as the frames queued have room: whether any went, or a run
     /// ended. Its own run alone left, none of it held, it decodes alone
-    /// again. A run of a twin that's gone ends with the frames it had out.
+    /// again.
     pub(super) fn pump(&mut self, session: &Session) -> bool {
         let mut any = false;
-        while let Some(&run) = self.runs.front() {
-            if !run.twin && run.open && self.runs.len() == 1 && self.held.is_empty() {
+        while !self.runs.is_empty() {
+            if self.runs.is_own_alone() {
                 self.runs.clear();
                 self.let_twin_go(session);
                 break;
@@ -1259,22 +1062,12 @@ impl VideoDecoder {
             if self.queued(session.shared) >= self.max_queued_frames() {
                 break;
             }
-            let out = if run.twin {
-                match &self.twin {
-                    Some(Ok(twin)) => twin.take().or_else(|| twin.gone().then_some(Out::Ended)),
-                    _ => Some(Out::Ended),
-                }
-            } else {
-                self.held.pop_front()
-            };
-            match out {
+            match self.runs.take() {
                 Some(Out::Frame(frame)) => {
                     self.decoded = frame;
                     self.took(session);
                 }
-                Some(Out::Ended) => {
-                    self.runs.pop_front();
-                }
+                Some(Out::Ended) => {}
                 None => break,
             }
             any = true;
@@ -1287,35 +1080,14 @@ impl VideoDecoder {
     /// `PACKETS_AHEAD` it hasn't started on; or, of its own held behind the
     /// twin's, where it holds fewer frames than the twin decodes ahead.
     pub(super) fn takes(&self, shared: &Shared) -> bool {
-        match self.runs.back() {
-            Some(run) if run.twin => match &self.twin {
-                Some(Ok(twin)) => twin.waiting() < PACKETS_AHEAD,
-                // Gone, what it's given is passed over.
-                _ => true,
-            },
-            Some(_) if self.runs.len() > 1 => {
-                let held = (self.held.iter())
-                    .filter(|out| matches!(out, Out::Frame(_)))
-                    .count();
-                let most = match &self.twin {
-                    Some(Ok(twin)) => twin.most_ahead(),
-                    _ => usize::MAX,
-                };
-                held < most
-            }
-            _ => self.queued(shared) < self.max_queued_frames(),
-        }
+        (self.runs.takes()).unwrap_or_else(|| self.queued(shared) < self.max_queued_frames())
     }
 
     /// Whether every frame of the packets given is queued, or passed
     /// over, as far as its decoders let them out: none held, and the
     /// twin's all taken.
     pub(super) fn all_out(&self) -> bool {
-        self.held.is_empty()
-            && match &self.twin {
-                Some(Ok(twin)) => !self.runs.iter().any(|run| run.twin) || twin.idle(),
-                _ => true,
-            }
+        self.runs.all_out()
     }
 
     /// Wait till the picture of the frame made apart last, if any, is
@@ -1394,7 +1166,7 @@ impl VideoDecoder {
         // to the next, nor composed; nor once the packets end, so the
         // last frame shows.
         if !self.ending
-            && self.layers.is_none()
+            && self.enhanced.is_none()
             && !filtering::asked().any()
             && let Some(refresh) = session.shared.refresh()
             && superseded(pts, self.frame_duration, session.shared.clock(), refresh)
@@ -1440,22 +1212,15 @@ impl VideoDecoder {
     /// composed with it, and those whose won't be, without. A scrub
     /// doesn't wait.
     fn release(&mut self, session: &Session) {
-        while let Some(front) = self.waiting.front() {
-            let found = match (&mut self.layers, front.timestamp) {
-                (Some(layers), Some(timestamp)) => layers.take(timestamp),
-                _ => Found::Missing,
-            };
-            let enhancement = match found {
-                Found::Later if !session.scrub && self.waiting.len() < MOST_WAITING => break,
-                Found::Frame(frame) => Some(frame),
-                Found::Later | Found::Missing => None,
-            };
-            let Some(waiting) = self.waiting.pop_front() else {
-                break;
-            };
+        while let Some((waiting, layer)) =
+            (self.enhanced.as_mut()).and_then(|enhanced| enhanced.take(session.scrub))
+        {
             let (frame, on_gpu) = (&waiting.frame, waiting.on_gpu);
-            let picture = enhancement
-                .and_then(|layer| self.pictures.composed(frame, on_gpu, &layer, session))
+            let picture = layer
+                .zip(self.enhanced.as_mut())
+                .and_then(|(layer, enhanced)| {
+                    (self.pictures).composed((frame, on_gpu), &layer, enhanced, session)
+                })
                 .or_else(|| self.pictures.picture(frame, on_gpu, session));
             if let Some(picture) = picture {
                 self.queue(
@@ -1571,9 +1336,6 @@ impl Pictures {
                 frames: os::Frames::default(),
             },
             downloaded: frame::Video::empty(),
-            composed: frame::Video::empty(),
-            composing: Composing::default(),
-            failed: false,
         }
     }
 
@@ -1606,13 +1368,13 @@ impl Pictures {
         self.show.in_memory(frame, session)
     }
 
-    /// Make a picture of Dolby Vision's two layers composed; `None` if they
-    /// don't compose.
+    /// Make a picture of Dolby Vision's two layers composed, the frame of
+    /// the first on the GPU or not; `None` if they don't compose.
     fn composed(
         &mut self,
-        base: &frame::Video,
-        on_gpu: bool,
-        enhancement: &frame::Video,
+        (base, on_gpu): (&frame::Video, bool),
+        layer: &frame::Video,
+        enhanced: &mut Enhanced,
         session: &Session,
     ) -> Option<Picture> {
         let base = if on_gpu {
@@ -1623,21 +1385,8 @@ impl Pictures {
         } else {
             base
         };
-        // The RPU comes with the base layer in one track, with the
-        // enhancement layer in two.
-        let composer = match self.composing.of(base) {
-            Some(composer) => composer,
-            None => self.composing.of(enhancement)?,
-        };
-        // On the threads that convert pictures.
-        let composed = &mut self.composed;
-        if let Err(err) = picture::in_pool(|| composer.compose(base, enhancement, composed)) {
-            if !std::mem::replace(&mut self.failed, true) {
-                log::warn!("{}: {err:#}; showing the base layer", session.name);
-            }
-            return None;
-        }
-        self.show.in_memory(&self.composed, session)
+        let composed = enhanced.compose(base, layer, session.name)?;
+        self.show.in_memory(composed, session)
     }
 }
 

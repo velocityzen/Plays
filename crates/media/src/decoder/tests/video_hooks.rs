@@ -25,10 +25,7 @@ impl VideoDecoder {
     /// What a test sees of its second decoder from another thread, once
     /// there's one.
     pub(in crate::decoder) fn twin_watch(&self) -> Option<Seen> {
-        match &self.twin {
-            Some(Ok(twin)) => Some(twin.seen()),
-            _ => None,
-        }
+        self.runs.twin().map(|twin| twin.seen())
     }
 
     /// Give a grey frame at `pts` to be made apart, as one decoded on the

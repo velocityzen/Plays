@@ -1,5 +1,8 @@
-use super::*;
+use std::time::Instant;
+
 use decoders::keyframe::Keyframes;
+
+use super::*;
 
 use crate::clock::Time;
 use crate::decoder::MediaInfo;
@@ -180,45 +183,13 @@ fn what_showing_a_frame_again_takes_grows_from_its_keyframe_and_starts_again_at_
         shared.frames().unwrap().clear();
     }
     let cost = |time| decoder.wake_cost(time).unwrap();
-    assert!(cost(0.0) >= decoder.opened_in, "opening it counts");
+    assert!(cost(0.0) >= decoder.costs.opened_in, "opening it counts");
     // The keyframe's, and more.
     assert!(cost(0.0) < cost(0.96));
     assert!(cost(1.0) < cost(1.96));
     // Between frames, the nearest one's; none past them.
     assert_eq!(cost(0.49), cost(0.48));
     assert_eq!(decoder.wake_cost(2.5), None, "none decoded near it");
-}
-
-#[test]
-fn showing_a_frame_again_takes_its_keyframe_the_frames_it_refers_to_and_its_own() {
-    let ms = Duration::from_millis;
-    let mut spent = Spent::default();
-    // In decode order: a keyframe, a frame referred to, one between them
-    // referred to by none, the next, then the next keyframe.
-    spent.note(Some(0.0), true, true, ms(10));
-    spent.note(Some(0.08), false, true, ms(4));
-    spent.note(Some(0.04), false, false, ms(3));
-    spent.note(Some(0.12), false, true, ms(5));
-    spent.note(None, false, true, ms(1));
-    spent.note(Some(1.0), true, true, ms(9));
-    spent.note(Some(1.04), false, true, ms(2));
-    let to = |time| spent.to(time, 0.02);
-    assert_eq!(to(0.0), Some(ms(10)));
-    assert_eq!(to(0.08), Some(ms(14)));
-    assert_eq!(to(0.04), Some(ms(17)));
-    assert_eq!(to(0.12), Some(ms(19)), "not the one referred to by none");
-    assert_eq!(to(1.0), Some(ms(9)), "from the next keyframe");
-    assert_eq!(to(1.04), Some(ms(11)));
-    assert_eq!(to(0.13), Some(ms(19)), "the nearest");
-    assert_eq!(to(0.5), None);
-
-    // Decoded again, as after a seek, the latest; the earliest let go of.
-    spent.note(Some(0.0), true, true, ms(20));
-    assert_eq!(spent.to(0.0, 0.02), Some(ms(20)));
-    for frame in 0..SPENT_KEPT {
-        spent.note(Some(2.0 + frame as f64), false, true, ms(1));
-    }
-    assert_eq!(spent.to(1.04, 0.02), None);
 }
 
 #[test]
@@ -1028,16 +999,20 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
     let at_now = Time::stepped(now);
     let ago = |ms| now - Duration::from_millis(ms);
     decoder
+        .costs
         .in_flight
         .extend([(1.0, ago(300)), (1.04, ago(200))]);
     decoder.came_out(1.0, &at_now);
     assert_eq!(decoder.latency(), Duration::from_millis(300));
-    assert_eq!(decoder.in_flight.len(), 1);
+    assert_eq!(decoder.costs.in_flight.len(), 1);
     // Out past those left out, which never come out: they're forgotten.
-    decoder.in_flight.extend([(1.08, ago(100)), (1.2, ago(50))]);
+    decoder
+        .costs
+        .in_flight
+        .extend([(1.08, ago(100)), (1.2, ago(50))]);
     decoder.came_out(1.2, &at_now);
     assert_eq!(decoder.latency(), Duration::from_millis(50));
-    assert!(decoder.in_flight.is_empty());
+    assert!(decoder.costs.in_flight.is_empty());
     // A frame whose packet wasn't noted leaves it as it was.
     decoder.came_out(5.0, &at_now);
     assert_eq!(decoder.latency(), Duration::from_millis(50));
@@ -1052,7 +1027,11 @@ fn its_latency_is_what_the_last_frame_out_took_after_its_packet_went_in() {
         decoder.decode(packet, &session);
         shared.frames().unwrap().clear();
     }
-    assert!(decoder.in_flight.is_empty(), "{:?}", decoder.in_flight);
+    assert!(
+        decoder.costs.in_flight.is_empty(),
+        "{:?}",
+        decoder.costs.in_flight
+    );
     assert!(decoder.latency() > Duration::ZERO);
 }
 

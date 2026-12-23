@@ -230,7 +230,7 @@ impl Player {
         let around = self.around();
         self.shared.eof()
             && around.is_some()
-            && (self.prefetch.as_ref())
+            && (self.kept.prefetch.as_ref())
                 .is_some_and(|prefetch| prefetch.wanted() == around && prefetch.is_idle())
     }
 }
@@ -241,7 +241,7 @@ impl Player {
     /// Whether it filled its frame cache around where it's paused, as
     /// far as it fills it.
     pub fn prefetched(&self) -> bool {
-        (self.prefetch.as_ref())
+        (self.kept.prefetch.as_ref())
             .is_some_and(|prefetch| prefetch.wanted().is_some() && prefetch.is_idle())
     }
 

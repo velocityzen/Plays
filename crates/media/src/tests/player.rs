@@ -2454,14 +2454,18 @@ pub(super) fn prefetching() -> PlayerOptions {
 
 /// Whether its prefetching decodes now.
 fn prefetches(player: &Player) -> bool {
-    player.prefetch.as_ref().is_some_and(Prefetch::is_busy)
+    player.kept.prefetch.as_ref().is_some_and(Prefetch::is_busy)
 }
 
 /// The playhead its prefetching last decoded around, once it's done
 /// something there: it stays, where it may decode and stop before it's
 /// looked at.
 fn decoded_around(player: &Player) -> Option<Around> {
-    player.prefetch.as_ref().and_then(Prefetch::decoded_around)
+    player
+        .kept
+        .prefetch
+        .as_ref()
+        .and_then(Prefetch::decoded_around)
 }
 
 /// Tick it till its prefetching has kept every frame from `from` to `to`,
@@ -2649,7 +2653,12 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     ticked_till(&mut player, |player| {
         decoded_around(player).is_some_and(|around| around.time == 0.4)
     });
-    let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted).unwrap();
+    let wanted = player
+        .kept
+        .prefetch
+        .as_ref()
+        .and_then(Prefetch::wanted)
+        .unwrap();
     assert_eq!((wanted.time, wanted.stream), (0.4, 0));
 
     // A seek to a frame it doesn't reach, 5 s past the playhead and no
@@ -2659,22 +2668,31 @@ fn prefetching_fills_around_the_playhead_while_paused_and_gives_way_at_once() {
     assert!(!cache.has(player.made(), far));
     player.seek(Seconds(far));
     assert!(player.is_seeking());
-    assert_eq!(player.prefetch.as_ref().unwrap().wanted(), None, "at once");
+    assert_eq!(
+        player.kept.prefetch.as_ref().unwrap().wanted(),
+        None,
+        "at once"
+    );
     // Nor at a tick before it lands, decoding on to it from 0 s.
     player.tick();
     assert!(player.is_seeking());
-    let prefetch = player.prefetch.as_ref().unwrap();
+    let prefetch = player.kept.prefetch.as_ref().unwrap();
     assert_eq!(prefetch.wanted(), None, "nor as it ticks");
     waited_till(&player, |player| !prefetches(player));
     // Landed, around there.
     shown_till_landed(&mut player);
     player.tick();
-    let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted).unwrap();
+    let wanted = player
+        .kept
+        .prefetch
+        .as_ref()
+        .and_then(Prefetch::wanted)
+        .unwrap();
     assert_eq!(wanted.time, far);
 
     // Playing: none, nor kept.
     player.play();
-    assert_eq!(player.prefetch.as_ref().unwrap().wanted(), None);
+    assert_eq!(player.kept.prefetch.as_ref().unwrap().wanted(), None);
     waited_till(&player, |player| !prefetches(player));
     assert!(cache.is_empty());
 }
@@ -2728,7 +2746,7 @@ fn a_stream_is_not_prefetched() {
     // A tick with what it plays known starts prefetching, if it would.
     player.tick();
     assert!(player.info().is_some() && player.shared.start_offset().is_some());
-    assert!(player.prefetch.is_none());
+    assert!(player.kept.prefetch.is_none());
 }
 
 #[test]
@@ -4206,13 +4224,13 @@ fn while_skips_wait_it_prefetches_nothing_and_once_they_land_around_there() {
     held_checking(&mut player, 0.25, 10, Duration::from_millis(30), |player| {
         if skips_wait_landed(player) {
             landed += 1;
-            let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted);
+            let wanted = player.kept.prefetch.as_ref().and_then(Prefetch::wanted);
             assert!(wanted.is_none(), "it prefetched around a skip's landing");
         }
     });
     assert!(landed >= 1, "no skip waited for one that landed");
     player.tick();
-    let wanted = player.prefetch.as_ref().and_then(Prefetch::wanted);
+    let wanted = player.kept.prefetch.as_ref().and_then(Prefetch::wanted);
     let around = wanted.map(|around| around.time).expect("it prefetches");
     assert!(
         (around - from - 2.5).abs() < 1e-9,
@@ -4535,7 +4553,11 @@ fn a_tick_that_changes_nothing_it_tells_its_cache_doesnt_lock_it() {
         let keeps = |cache: &frame_cache::FrameCache| cache.taker(taker).is_some();
         assert_eq!(keeps(&cache), !autoplay, "playing: {autoplay}");
         player.tick();
-        assert_eq!(player.prefetch.is_some(), !autoplay, "playing: {autoplay}");
+        assert_eq!(
+            player.kept.prefetch.is_some(),
+            !autoplay,
+            "playing: {autoplay}"
+        );
         let locks = (frame_cache::hooks::locks_here(), Prefetch::wants_here());
         for _ in 0..3 {
             player.tick();
