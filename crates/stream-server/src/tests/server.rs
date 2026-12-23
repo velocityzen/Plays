@@ -1542,6 +1542,43 @@ fn a_stream_goes_to_a_player_by_its_url() {
     assert_eq!(port_of(&server), None, "listened for its subtitles");
 }
 
+/// A file's extension is in its URL only where that takes it as it is: one
+/// with another plays by a name without it.
+#[test]
+fn a_files_extension_is_in_its_url_only_where_it_can_be() {
+    let named = |name: &str| file_name(&Source::File(PathBuf::from("/films").join(name)));
+    assert_eq!(named("film.mkv"), "media.mkv");
+    assert_eq!(named("Film.MP4"), "media.mp4");
+    for name in [
+        "film",
+        "film.a b?c",
+        "film.a#b",
+        "film.a%20",
+        "film.мп4",
+        "film.",
+        "film.toolongtobe",
+    ] {
+        assert_eq!(named(name), "media", "{name}");
+    }
+
+    let folder = std::env::temp_dir().join(format!("extension-in-url-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let odd = folder.join("film.a b?c");
+    std::fs::copy(fixture(), &odd).unwrap();
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(odd), Profile::default()),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        )
+        .unwrap();
+    assert!(cast.url().ends_with("/media"), "{}", cast.url());
+    let reply = crate::tests::get(&cast.url());
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.body, std::fs::read(fixture()).unwrap());
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// A file beside a cast's media is served as it is, under the cast's
 /// token, to the cast's device alone, and only while the cast is.
 #[test]

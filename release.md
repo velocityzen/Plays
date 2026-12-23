@@ -57,6 +57,7 @@
 - A small MP4 subtitle with thousands of karaoke steps no longer takes gigabytes of memory
 - Some large broken TTML and WebVTT files no longer take very long, or gigabytes of memory, to open
 - A Chromecast that you already cast to no longer asks you to trust it again every few days
+- A file whose extension holds a space, a question mark or other such characters can be cast
 - The app icon is no longer cut off at its sides on some versions of macOS
 - The interface uses a font that is installed (Linux)
 

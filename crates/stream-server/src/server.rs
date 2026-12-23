@@ -487,14 +487,7 @@ fn beside_names(asked: Beside, served: usize) -> Vec<(String, Beside)> {
             return vec![(format!("{stem}.{extension}"), asked)];
         }
     };
-    let extension = path
-        .extension()
-        .map(|extension| extension.to_string_lossy().to_lowercase())
-        .filter(|extension| {
-            (1..=8).contains(&extension.len())
-                && extension.chars().all(|c| c.is_ascii_alphanumeric())
-        });
-    let Some(extension) = extension else {
+    let Some(extension) = extension_in_url(&path) else {
         return vec![(stem, asked)];
     };
     let mut names = vec![(format!("{stem}.{extension}"), asked)];
@@ -1276,14 +1269,25 @@ fn token() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// The name `source` is served by: a file's extension kept.
 fn file_name(source: &Source) -> String {
-    match source {
-        Source::File(path) => match Path::new(path).extension() {
-            Some(extension) => format!("media.{}", extension.to_string_lossy().to_lowercase()),
-            None => "media".into(),
-        },
-        Source::Stream { .. } => "media".into(),
+    let extension = match source {
+        Source::File(path) => extension_in_url(path),
+        Source::Stream { .. } => None,
+    };
+    match extension {
+        Some(extension) => format!("media.{extension}"),
+        None => "media".into(),
     }
+}
+
+/// The extension of the file at `path`, to go into a URL as it is: a short
+/// one of letters and digits alone, as a device may not read another.
+fn extension_in_url(path: &Path) -> Option<String> {
+    let extension = path.extension()?.to_str()?.to_lowercase();
+    let plain =
+        (1..=8).contains(&extension.len()) && extension.chars().all(|c| c.is_ascii_alphanumeric());
+    plain.then_some(extension)
 }
 
 /// `source`, opened with `opener` from its start, and what's in it. It's given
