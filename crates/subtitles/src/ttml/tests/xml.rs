@@ -76,6 +76,8 @@ fn a_number_with_a_sign_is_no_reference() {
         assert_eq!(unescape(kept), kept);
     }
     assert_eq!(unescape("&#65;&#x41;"), "AA");
+    // One no `;` ends, before one that's read.
+    assert_eq!(unescape("a & b &amp; &#6&#54;5;"), "a & b & &#665;");
 }
 
 #[test]
@@ -152,4 +154,15 @@ fn a_tags_attributes_are_read_as_far_as_theyre_whole() {
     assert_eq!(tokens("<p ='1' a='2'/>")[0], "<Ttml:p/>");
     // An end tag's name, spaces around it.
     assert_eq!(tokens("<p></p >")[1], "</Ttml:p>");
+}
+
+/// `&`s that no `;` ends each look no further than the next.
+#[test]
+fn a_text_of_ampersands_alone_is_looked_through_once() {
+    for text in ["&".repeat(10_000), "&a ".repeat(10_000)] {
+        LOOKED.with(|looked| looked.set(0));
+        assert_eq!(unescape(&text), text);
+        let looked = LOOKED.with(std::cell::Cell::get);
+        assert!(looked <= 2 * text.len(), "{looked} of {}", text.len());
+    }
 }

@@ -163,7 +163,12 @@ pub fn unescape(text: &str) -> Cow<'_, str> {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let read = rest.find(';').and_then(|end| {
+        // As far as the next, as none has one inside it.
+        let end = rest[1..].find([';', '&']).map(|end| end + 1);
+        #[cfg(test)]
+        LOOKED.with(|looked| looked.set(looked.get() + end.unwrap_or(rest.len())));
+        let read = end.filter(|&end| rest[end..].starts_with(';'));
+        let read = read.and_then(|end| {
             let character = match &rest[1..end] {
                 "lt" => '<',
                 "gt" => '>',
@@ -198,6 +203,13 @@ pub fn unescape(text: &str) -> Cow<'_, str> {
     }
     out.push_str(rest);
     Cow::Owned(out)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many bytes `&`s have looked through for the `;` that ends
+    /// their references.
+    pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A document's tokens, in order.

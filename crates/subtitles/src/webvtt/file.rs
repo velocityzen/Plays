@@ -9,6 +9,10 @@ use super::Header;
 use super::header::{Reading, lines};
 use crate::Text;
 
+/// How many cues room is made for at most before a file is read: more
+/// than a film's most often has, as a file of arrows has none.
+const ROOM: usize = 4096;
+
 /// The spaces around a cue's timings, as the spec has them.
 const SPACES: [char; 3] = [' ', '\t', '\x0C'];
 
@@ -93,7 +97,7 @@ impl File {
             header: Header::default(),
             text: String::new(),
             // Each cue starts at a line with an arrow.
-            cues: Vec::with_capacity(after.matches("-->").count()),
+            cues: Vec::with_capacity(after.matches("-->").take(ROOM).count()),
         };
         for line in lines(after) {
             reader.line(line);

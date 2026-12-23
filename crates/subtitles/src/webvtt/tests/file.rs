@@ -179,3 +179,16 @@ fn timestamps_are_read_as_the_spec_has_them() {
         assert_eq!(timings(wrong), None, "{wrong:?}");
     }
 }
+
+/// A file of arrows alone has no cues, so no more room is made for them
+/// than for a film's; and more cues than that are all read.
+#[test]
+fn room_is_made_for_no_more_cues_than_a_film_has() {
+    let arrows = format!("WEBVTT\n\n{}", "-->\n".repeat(10 * ROOM));
+    let file = File::read(&arrows).unwrap();
+    assert_eq!(file.cues, []);
+    assert!(file.cues.capacity() <= ROOM, "{}", file.cues.capacity());
+    let cue = "00:01.000 --> 00:02.000\nx\n\n";
+    let cues = format!("WEBVTT\n\n{}", cue.repeat(ROOM + 1));
+    assert_eq!(File::read(&cues).unwrap().cues.len(), ROOM + 1);
+}

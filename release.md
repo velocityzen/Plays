@@ -55,6 +55,7 @@
 - A folder of more than 32 files opens in one block, which plays them one after another, and says so. Before, each file opened a block of its own, and the Mac ran out of open files
 - A cast of a film whose picture stands still for long, or ends before its sound, plays the sound at its own time
 - A small MP4 subtitle with thousands of karaoke steps no longer takes gigabytes of memory
+- Some large broken TTML and WebVTT files no longer take very long, or gigabytes of memory, to open
 - The app icon is no longer cut off at its sides on some versions of macOS
 - The interface uses a font that is installed (Linux)
 
