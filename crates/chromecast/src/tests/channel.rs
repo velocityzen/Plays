@@ -507,7 +507,9 @@ fn one_message_is_waited_for_till_its_time_is_up() {
     assert_eq!(found.unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(incoming.tcp.read_timeout().unwrap(), None);
     channel.send(&text("that")).unwrap();
-    assert_eq!(incoming.next().unwrap(), Some(text("that")));
+    // The ping is read by the wait that it had look again, or after it.
+    let said = std::iter::from_fn(|| incoming.next().unwrap()).find(|it| *it != ping());
+    assert_eq!(said, Some(text("that")));
     channel.close();
     let closed = incoming.within(within, &clock, |_| true);
     assert!(!matches!(closed, Ok(Some(_))), "{closed:?}");

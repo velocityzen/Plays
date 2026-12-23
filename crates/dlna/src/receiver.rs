@@ -840,10 +840,17 @@ impl Receiver {
         self.shared.tell(None, None);
     }
 
-    /// As `changed`, back once those subscribed were told.
+    /// Have `change` change what its owner does, by itself, and those
+    /// subscribed told: back once they were. What it was asked till then
+    /// is answered, and they're told of that, before: `change` would undo
+    /// it unsaid.
     #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn changed_and_told(&self) {
-        self.changed();
+    pub(crate) fn change_and_tell(&self, change: impl FnOnce()) {
+        {
+            let _turn = lock(&self.shared.turn);
+            change();
+            self.changed();
+        }
         let (told, all_told) = std::sync::mpsc::channel();
         let _ = self.shared.events.send(Sending::Told(told));
         // Stopped, it tells no one.

@@ -435,6 +435,8 @@ fn what_a_sender_asks_of_how_it_plays_is_taken_and_shown() {
         stepped: (2, 1),
     };
     assert_eq!(receiving.shown.get().taken, Some(taken));
+    // Till it's open, it says that it buffers.
+    receiving.until(loaded);
     let status = sender.status().unwrap();
     assert_eq!((status.state, status.speed), (State::Paused, 1.0));
     sender.set_subtitles(None).unwrap();

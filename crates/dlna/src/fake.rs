@@ -408,50 +408,45 @@ impl FakeRenderer {
     /// Play to the end, those subscribed told once this returns, as of what
     /// else it does on its own.
     pub fn finish(&self) {
-        {
+        self.receiver.change_and_tell(|| {
             let mut state = self.state();
             state.transport = "STOPPED".into();
             state.position = state.duration;
-        }
-        self.receiver.changed_and_told();
+        });
     }
 
     /// Go on to what it was given to play next, by itself, as what it
     /// plays ends.
     pub fn go_on(&self) {
-        {
+        self.receiver.change_and_tell(|| {
             let mut state = self.state();
             let (url, metadata) = state.next.take().expect("something to go on to");
             state.set(url, metadata);
-        }
-        self.receiver.changed_and_told();
+        });
     }
 
     /// Play what it was given again from the start, as from its remote.
     pub fn play_again(&self) {
-        {
+        self.receiver.change_and_tell(|| {
             let mut state = self.state();
             state.transport = "PLAYING".into();
             state.position = 0.0;
-        }
-        self.receiver.changed_and_told();
+        });
     }
 
     /// Play something else, as from another controller.
     pub fn play_something_else(&self) {
-        {
+        self.receiver.change_and_tell(|| {
             let mut state = self.state();
             state.uri = SOMETHING_ELSE.into();
             state.transport = "PLAYING".into();
             state.position = 0.0;
-        }
-        self.receiver.changed_and_told();
+        });
     }
 
     /// Turn its volume, as from its remote.
     pub fn turn_volume(&self, volume: u32) {
-        self.state().volume = volume;
-        self.receiver.changed_and_told();
+        (self.receiver).change_and_tell(|| self.state().volume = volume);
     }
 
     /// Forget who subscribed, as when it's restarted.

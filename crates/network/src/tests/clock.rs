@@ -123,6 +123,37 @@ fn a_receiver_waiting_on_a_stepped_clock_takes_a_message_as_its_sent() {
     assert_eq!(clock.now(), start, "not stepped");
 }
 
+/// A thread that a stepped clock woke is waited for till it waits again:
+/// what it does with each message is done by then.
+#[test]
+fn a_thread_woken_is_waiting_only_once_its_done() {
+    let clock = Clock::stepped(Instant::now());
+    let (sender, receiver) = channel(&clock);
+    let done = Arc::new(Watched::new(0));
+    let waiting = {
+        let done = Arc::clone(&done);
+        std::thread::spawn(move || {
+            while let Ok(message) = receiver.recv_within(LONG) {
+                std::thread::yield_now();
+                *done.lock() = message;
+            }
+        })
+    };
+    for message in 1..=100 {
+        clock.until_waiting(1);
+        sender.send(message).unwrap();
+        clock.until_waiting(1);
+        assert_eq!(*done.lock(), message);
+        // Stepped short of its wait, it looks, and waits on.
+        clock.step(Duration::from_millis(1));
+        clock.until_waiting(1);
+        assert_eq!(clock.waiting(), 1);
+    }
+    drop(sender);
+    waiting.join().unwrap();
+    assert_eq!(clock.waiting(), 0);
+}
+
 /// Stepped short of where its wait ends, a receiver with nothing sent it
 /// waits on; stepped there, it gives up.
 #[test]

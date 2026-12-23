@@ -434,7 +434,9 @@ fn the_blocks_controls_reach_the_tv_and_its_status_moves_the_bar(cx: &mut TestAp
     tv.finish();
     wait(&mut cx, "the bar to show the end", |cx| {
         view.read_with(cx, |view, _| {
-            !view.is_playing() && (view.position() - 2.0).abs() < 1e-9
+            // Asked where it is, the TV may be there before it's heard that
+            // it stopped.
+            view.has_ended() && !view.is_playing() && (view.position() - 2.0).abs() < 1e-9
         })
     });
     assert!(

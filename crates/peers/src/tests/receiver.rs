@@ -392,6 +392,8 @@ fn one_sender_pairs_at_a_time() {
     // Refused, the other doesn't spend the PIN.
     let paired = first.finish(&pin).unwrap();
     assert_eq!(fake.receiver().paired()[0].id, paired.id);
+    // Heard once its PIN's shown no more: the next is another.
+    fake.wait_until(|played| played.paired.len() == 1);
 
     // A sender that goes before it tries takes its PIN with it.
     let gone = pair(&fake.addresses(), "Den").unwrap();
@@ -451,7 +453,10 @@ fn a_sender_that_leaves_its_pins_waits_for_the_next() {
     let clock = Clock::stepped(Instant::now());
     let fake = Fake::start_by(clock.clone());
     let leave = || {
-        drop(pair(&fake.addresses(), "Den").unwrap());
+        let asking = pair(&fake.addresses(), "Den").unwrap();
+        // Shown on a thread of its own: no PIN before that isn't its end.
+        fake.pin();
+        drop(asking);
         fake.wait_until(|played| played.pin.is_none());
     };
     for _ in 0..LEFT_FREE {

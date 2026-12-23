@@ -30,12 +30,14 @@ pub struct Clock {
 }
 
 /// A clock a test steps: where it's stepped to, how many threads wait on
-/// it, and how many times it's been woken.
+/// it, how many of them have looked at it since it was last stepped or
+/// woken, and how many times it has been.
 #[cfg(any(test, feature = "testing"))]
 #[derive(Debug)]
 struct Stepped {
     at: Instant,
     waiting: usize,
+    looked: usize,
     woken: u64,
     /// How many deadlines have been started on it.
     deadlines: usize,
@@ -98,8 +100,17 @@ impl Clock {
     pub fn wake(&self) {
         #[cfg(any(test, feature = "testing"))]
         if let Some(stepped) = &self.stepped {
-            stepped.lock().woken += 1;
+            stepped.lock().stir();
         }
+    }
+}
+
+#[cfg(any(test, feature = "testing"))]
+impl Stepped {
+    /// Have those waiting look again.
+    fn stir(&mut self) {
+        self.woken += 1;
+        self.looked = 0;
     }
 }
 
@@ -111,6 +122,7 @@ impl Clock {
         let stepped = Stepped {
             at,
             waiting: 0,
+            looked: 0,
             woken: 0,
             deadlines: 0,
         };
@@ -123,7 +135,9 @@ impl Clock {
     /// it. The system's goes on of its own, and isn't stepped.
     pub fn step(&self, by: Duration) {
         if let Some(stepped) = &self.stepped {
-            stepped.lock().at += by;
+            let mut stepped = stepped.lock();
+            stepped.at += by;
+            stepped.stir();
         }
     }
 
@@ -134,11 +148,13 @@ impl Clock {
             .map_or(0, |stepped| stepped.lock().waiting)
     }
 
-    /// Once `count` threads, or more, wait on it, however long that takes:
-    /// at once on the system's, which nothing waits on.
+    /// Once `count` threads, or more, wait on it with nothing left to do,
+    /// however long that takes: one it was stepped or woken for since
+    /// counts only once it waits again. At once on the system's, which
+    /// nothing waits on.
     pub fn until_waiting(&self, count: usize) {
         if let Some(stepped) = &self.stepped {
-            drop(stepped.wait_until(|state| state.waiting >= count));
+            drop(stepped.wait_until(|state| state.looked >= count));
         }
     }
 
@@ -166,20 +182,26 @@ impl Clock {
     }
 }
 
-/// Wait on a clock a test steps till `ready` holds of it, counted among
-/// those waiting meanwhile: at once, and not counted, if it holds
-/// already.
+/// Wait on a clock a test steps till `ready` holds of it, looked at anew
+/// each time it's stepped or woken, and counted among those waiting
+/// meanwhile: at once, and not counted, if it holds already.
 #[cfg(any(test, feature = "testing"))]
 fn wait(stepped: &Watched<Stepped>, mut ready: impl FnMut(&Stepped) -> bool) {
-    {
-        let mut state = stepped.lock();
-        if ready(&state) {
-            return;
-        }
-        state.waiting += 1;
+    let mut waits = 0;
+    loop {
+        let woken = {
+            let mut state = stepped.lock();
+            if ready(&state) {
+                state.waiting -= waits;
+                return;
+            }
+            state.waiting += 1 - waits;
+            waits = 1;
+            state.looked += 1;
+            state.woken
+        };
+        drop(stepped.wait_until(|state| state.woken != woken));
     }
-    let mut state = stepped.wait_until(|state| ready(state));
-    state.waiting -= 1;
 }
 
 /// A channel whose receiver waits for a message on `clock`: as `mpsc`'s

@@ -889,7 +889,7 @@ impl Block {
     }
 
     /// Played to the end, here or there.
-    pub(in crate::block) fn has_ended(&self) -> bool {
+    pub fn has_ended(&self) -> bool {
         self.playback.has_ended()
     }
 

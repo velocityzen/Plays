@@ -273,6 +273,12 @@ fn an_open_device_lets_any_sender_in() {
     }
 }
 
+/// Whether it plays: it has what plays, and moves on. It's told to after
+/// it's told what.
+fn plays(playback: &Playback) -> bool {
+    playback.ready() && playback.playhead.rate == 1.0
+}
+
 /// A sender casts: it shows who, what and from where; it fetches it from
 /// where it was told, and says it plays it.
 #[test]
@@ -293,7 +299,7 @@ fn a_sender_casts_and_it_plays_what_it_fetches() {
             Start::Share(share) => share * 20.0,
         };
         assert!((position - 12.0).abs() < 0.01, "{device:?}: {position}");
-        let played = playing.until(Playback::ready);
+        let played = playing.until(plays);
         assert!(played.position(Instant::now()) >= 12.0, "{device:?}");
         assert!(playing.shown.get().screen.is_some(), "{device:?}");
         let info = session.playback_info().unwrap();
@@ -369,7 +375,7 @@ fn on_a_cut_network_it_waits_till_it_is_connected_again() {
     let info = session.playback_info().unwrap();
     assert_eq!(info.state, PlaybackState::Loading);
     network.set_cut(false);
-    playing.until(Playback::ready);
+    playing.until(plays);
     let info = session.playback_info().unwrap();
     assert_eq!(info.state, PlaybackState::Playing);
     session.stop();
