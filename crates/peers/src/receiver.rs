@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use network::clock::Clock;
 use network::events::{Events, Receiver as Heard};
+use network::http::Deadline;
 use network::{Accepted, lock};
 use pairing::channel::Sealed;
 use pairing::tlv8::{Tag, Tlv};
@@ -29,11 +30,14 @@ use crate::error::{Error, Result};
 use crate::message::{Command, Event, MOST_NAME, Opening, Said, Status, shown};
 use crate::wire::{self, Kind, Lines, read_frame, write_frame, write_line};
 
-/// The most connections at once: more are let go of as they come.
+/// The most connections at once, and the most from one address, so that one
+/// device doesn't take them all: more are let go of as they come.
 const MOST_CONNECTIONS: usize = 16;
-/// How long a sender pairing may take over a step: a while for the step
-/// after the PIN is shown, which it's typed for.
-const PAIRING_STEP: Duration = Duration::from_secs(30);
+const MOST_FROM_ONE: usize = 8;
+/// How long a connection has till its sender is verified, or is shown a
+/// PIN; how long it has the PIN for, as it's typed; and again as long as at
+/// first once that's tried.
+const UNVERIFIED: Duration = Duration::from_secs(30);
 const TYPING: Duration = Duration::from_secs(300);
 /// How long a verified sender may say nothing: it asks where the cast is
 /// far more often.
@@ -229,6 +233,8 @@ impl fmt::Debug for Asked {
 /// A connection open now.
 struct Live {
     stream: TcpStream,
+    /// The address it's from.
+    from: IpAddr,
     /// The sender verified on it, and what tells it what happens, once it
     /// said who it is.
     sender: Option<(String, Writer)>,
@@ -390,8 +396,8 @@ fn listen(listener: &TcpListener, shared: &Arc<Shared>) {
         if shared.stop.load(Ordering::Relaxed) {
             break;
         }
-        let stream = match stream {
-            Ok(stream) => Accepted::from(stream),
+        let (stream, taken) = match stream {
+            Ok(stream) => (Accepted::from(stream), shared.clock.now()),
             Err(err) => {
                 log::warn!("can't take a sender: {err}");
                 // As when out of files: not again at once.
@@ -406,57 +412,63 @@ fn listen(listener: &TcpListener, shared: &Arc<Shared>) {
                 continue;
             }
         };
-        let number = shared.next.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut connections = lock(&shared.connections);
-            let Ok(clone) = stream.try_clone() else {
-                continue;
-            };
-            if connections.len() >= MOST_CONNECTIONS {
-                continue;
-            }
-            connections.insert(
-                number,
-                Live {
-                    stream: clone,
-                    sender: None,
-                },
-            );
-        }
+        let Some(place) = shared.take(&stream, from) else {
+            continue;
+        };
         let serving = thread::Builder::new()
             .name("plays receiver connection".into())
-            .spawn({
-                let shared = Arc::clone(shared);
-                move || serve(&shared, &stream, number, from)
+            .spawn(move || {
+                let (shared, number) = (&*place.shared, place.number);
+                if let Err(err) = converse(shared, &stream, number, from, taken) {
+                    log::info!("the connection of a sender at {from} ended: {err}");
+                }
+                shared.release(number);
+                // Its place is another's once the sender hears it ended.
+                drop(place);
+                drop(stream);
             });
-        if serving.is_err() {
-            lock(&shared.connections).remove(&number);
+        if let Err(err) = serving {
+            log::warn!("can't take a sender at {from}: {err}");
         }
     }
 }
 
-fn serve(shared: &Shared, stream: &TcpStream, number: u64, from: IpAddr) {
-    if let Err(err) = converse(shared, stream, number, from) {
-        log::info!("a sender's connection ended: {err}");
+/// An open connection's place among them, given back once dropped.
+struct Place {
+    shared: Arc<Shared>,
+    number: u64,
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        lock(&self.shared.connections).remove(&self.number);
     }
-    shared.release(number);
-    lock(&shared.connections).remove(&number);
 }
 
 /// Pairing, in plain frames, till pair-verify gives a secret, then what
-/// the sender asks.
-fn converse(shared: &Shared, stream: &TcpStream, number: u64, from: IpAddr) -> Result<()> {
-    stream.set_read_timeout(Some(PAIRING_STEP))?;
-    stream.set_write_timeout(Some(WRITE))?;
-    let mut plain = stream;
+/// the sender asks. The connection was `taken` then, and is let go of if its
+/// sender isn't verified in time, however much it says.
+fn converse(
+    shared: &Shared,
+    stream: &TcpStream,
+    number: u64,
+    from: IpAddr,
+    taken: Instant,
+) -> Result<()> {
+    let mut plain = Deadline::timed_by(stream, shared.clock.clone());
+    plain.start_from(taken, UNVERIFIED);
+    let mut typing = false;
     let mut verifying = Verifying::default();
     while let Some((kind, message)) = read_frame(&mut plain)? {
         match kind {
             Kind::Setup => {
                 let reply = shared.setup(number, from, &message)?;
                 write_frame(&mut plain, Kind::Setup, &reply)?;
-                let typing = holder(lock(&shared.pairing).as_ref()) == Some(number);
-                stream.set_read_timeout(Some(if typing { TYPING } else { PAIRING_STEP }))?;
+                let typed = typing;
+                typing = holder(lock(&shared.pairing).as_ref()) == Some(number);
+                if typing != typed {
+                    plain.start(if typing { TYPING } else { UNVERIFIED });
+                }
             }
             Kind::Verify => {
                 let (reply, outcome) = lock(&shared.accessory).verify(&mut verifying, &message)?;
@@ -544,6 +556,36 @@ fn said_name(tlv: &Tlv) -> Option<String> {
 }
 
 impl Shared {
+    /// A place for `stream`, from `from`, unless too many are open.
+    fn take(self: &Arc<Self>, stream: &TcpStream, from: IpAddr) -> Option<Place> {
+        let kept = stream
+            .try_clone()
+            .inspect_err(|err| log::warn!("can't take a sender at {from}: {err}"))
+            .ok()?;
+        let mut open = lock(&self.connections);
+        let theirs = open.values().filter(|live| live.from == from).count();
+        if open.len() >= MOST_CONNECTIONS || theirs >= MOST_FROM_ONE {
+            log::info!(
+                "a sender at {from} isn't taken: {} connections are open, {theirs} its own",
+                open.len()
+            );
+            return None;
+        }
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        open.insert(
+            number,
+            Live {
+                stream: kept,
+                from,
+                sender: None,
+            },
+        );
+        Some(Place {
+            shared: Arc::clone(self),
+            number,
+        })
+    }
+
     /// The answer to pair-setup `message` from connection `number`, at
     /// `from`. Its M1 has a PIN made and shown, unless another connection's
     /// pairing has one; only that connection takes the steps after. After
@@ -664,6 +706,7 @@ fn sealed(
 ) -> Result<()> {
     let keys = wire::keys(secret).swapped();
     stream.set_read_timeout(Some(IDLE))?;
+    stream.set_write_timeout(Some(WRITE))?;
     let mut lines = Lines::new(Sealed::new(stream.try_clone()?, keys));
     let writer: Writer = Arc::new(Mutex::new(Sealed::new(stream.try_clone()?, keys)));
     let Some(line) = lines.next()? else {

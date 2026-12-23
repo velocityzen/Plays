@@ -506,11 +506,13 @@ fn a_sender_not_paired_gets_only_pairing() {
     assert!(heard.is_empty(), "{heard:?}");
 }
 
+/// One device's connections leave room for another's, and one closed leaves
+/// its place to the next.
 #[test]
-fn only_so_many_connections_are_taken_at_once() {
+fn only_so_many_connections_of_one_device_are_taken_at_once() {
     let fake = Fake::start();
     let address = fake.addresses()[0];
-    let open: Vec<TcpStream> = (0..MOST_CONNECTIONS)
+    let mut open: Vec<TcpStream> = (0..MOST_FROM_ONE)
         .map(|_| TcpStream::connect(address).unwrap())
         .collect();
     // Taken, it would show a PIN for this.
@@ -519,7 +521,63 @@ fn only_so_many_connections_are_taken_at_once() {
     write_frame(&mut m1, Kind::Setup, &pairing::Setup::new("").m1()).unwrap();
     let _ = one_more.write_all(&m1);
     assert_eq!(one_more.read(&mut [0; 16]).unwrap_or(0), 0, "taken");
-    drop(open);
+
+    let shared = &fake.receiver().shared;
+    assert_eq!(lock(&shared.connections).len(), MOST_FROM_ONE);
+    let another = shared.take(&open[0], [192, 0, 2, 1].into());
+    assert!(another.is_some(), "another device");
+    drop(another);
+
+    // What isn't a pairing message has it closed.
+    let mut closed = open.pop().unwrap();
+    closed.write_all(b"???").unwrap();
+    assert_eq!(closed.read(&mut [0; 16]).unwrap_or(0), 0);
+    assert_eq!(lock(&shared.connections).len(), MOST_FROM_ONE - 1);
+    paired_with(&fake);
+}
+
+#[test]
+fn many_devices_have_no_more_connections_than_all_may() {
+    let fake = Fake::start();
+    let listener = TcpListener::bind(localhost()).unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let from = |device: usize| {
+        let device = Ipv4Addr::from(device as u32);
+        fake.receiver().shared.take(&stream, device.into())
+    };
+    let mut places: Vec<Place> = (0..MOST_CONNECTIONS).map_while(from).collect();
+    assert_eq!(places.len(), MOST_CONNECTIONS);
+    assert!(from(MOST_CONNECTIONS).is_none());
+    places.pop();
+    assert!(from(MOST_CONNECTIONS).is_some());
+}
+
+/// However much it says meanwhile: here pair-setup's M3 with no PIN shown,
+/// refused each time. A PIN shown leaves it time to type that.
+#[test]
+fn a_sender_that_stays_unverified_is_let_go_of_in_time() {
+    let clock = Clock::stepped(Instant::now());
+    let fake = Fake::start_by(clock.clone());
+    let mut stream = TcpStream::connect(fake.addresses()[0]).unwrap();
+    let mut says = |step: u8| {
+        let message = Tlv::new().byte(Tag::State, step).encode();
+        write_frame(&mut stream, Kind::Setup, &message).ok()?;
+        expect(&mut stream, Kind::Setup).ok()
+    };
+    let half = UNVERIFIED / 2;
+    assert!(says(3).is_some());
+    clock.step(half);
+    assert!(says(3).is_some(), "in time");
+    clock.step(half);
+    // The message that it reads as the time is up is its last.
+    says(3);
+    assert!(says(3).is_none(), "let go of");
+
+    let pairing = pair(&fake.addresses(), "Den").unwrap();
+    let pin = fake.pin();
+    clock.step(TYPING - Duration::from_secs(1));
+    pairing.finish(&pin).unwrap();
+    assert_eq!(fake.receiver().paired().len(), 1);
 }
 
 #[test]
