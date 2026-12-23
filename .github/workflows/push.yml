@@ -1,0 +1,25 @@
+# What script/check checks, on Linux on x86-64 (test.yml), of each push to
+# main and each pull request, so that a change that fails there is known
+# before a release. A newer push stops the run of an older one. macOS, ARM
+# and the smoke runs are left to a release's, or to Tests run by hand.
+name: Push
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  linux:
+    name: Tests
+    permissions:
+      contents: read
+    uses: $/.github/workflows/test.yml
+    with:
+      linux: true

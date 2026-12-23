@@ -5,7 +5,8 @@
 # as Linux is released, of the commit run on; and the smoke runs on Linux
 # (script/smoke), the real app driven under Xvfb. The Release workflow
 # runs it before it builds anything, so a commit that fails any isn't
-# released; or run it by hand (Actions → Tests). Tests needing hardware or
+# released; push.yml runs its Linux job on each push to main (`linux`); or
+# run it by hand (Actions → Tests). Tests needing hardware or
 # files put in ignore/, in their code files' `hardware` and `samples`
 # modules, are left out, said how many; the rest whose needs a runner
 # lacks (a font, a shell) skip, summed up.
@@ -13,13 +14,18 @@ name: Tests
 
 on:
   workflow_call:
+    inputs:
+      linux:
+        description: Only script/check, on Linux on x86-64
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions: {}
 
 jobs:
   test:
-    name: ${{ matrix.name || matrix.os }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     # A test waits for what it needs with no deadline, so one that waits
     # for what never comes holds its job: libtest names it after 60
@@ -31,12 +37,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # What a test may not skip for lacking (crates/test-skipped), as each
-          # runner has it.
-          - { os: macos, runner: macos-26, require: "fonts,unprivileged,network" }
-          - { os: linux, runner: ubuntu-24.04, require: "unprivileged,network,x11" }
-          - { os: linux, name: linux-arm, runner: ubuntu-24.04-arm, require: "unprivileged,network,x11" }
+        # Each with what a test may not skip for lacking (crates/test-skipped),
+        # as its runner has it.
+        include: >-
+          ${{ fromJSON(inputs.linux && '[
+            {"name": "linux", "runner": "ubuntu-24.04", "require": "unprivileged,network,x11"}
+          ]' || '[
+            {"name": "macos", "runner": "macos-26", "require": "fonts,unprivileged,network"},
+            {"name": "linux", "runner": "ubuntu-24.04", "require": "unprivileged,network,x11"},
+            {"name": "linux-arm", "runner": "ubuntu-24.04-arm", "require": "unprivileged,network,x11"}
+          ]') }}
     env:
       # Debug info would take more of the disk than a runner has.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -75,6 +85,7 @@ jobs:
 
   smoke:
     name: smoke (linux)
+    if: ${{ !inputs.linux }}
     runs-on: ubuntu-24.04
     # The smoke build, as a release's, then each scenario for a few seconds.
     timeout-minutes: 120
