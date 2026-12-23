@@ -1,10 +1,10 @@
 use super::*;
 use crate::dovi::tests::rpu_frame;
-use crate::tests::attached_peak;
+use crate::tests::look;
 use crate::yuv::tests::stored_bottom_up;
 
-/// A grey 10-bit BT.2020 PQ frame.
-fn pq_frame() -> frame::Video {
+/// A grey 10-bit frame that doesn't say its colors.
+fn grey_frame() -> frame::Video {
     let mut frame = frame::Video::new(Pixel::P010LE, 16, 16);
     for plane in 0..2 {
         ffmpeg_safe::plane_mut(&mut frame, plane)
@@ -12,6 +12,12 @@ fn pq_frame() -> frame::Video {
             .0
             .fill(0x80);
     }
+    frame
+}
+
+/// A grey 10-bit BT.2020 PQ frame.
+fn pq_frame() -> frame::Video {
+    let mut frame = grey_frame();
     tag_pq(&mut frame);
     frame
 }
@@ -30,18 +36,18 @@ fn a_surface_carries_its_videos_peak_and_gives_it_back_read() {
     let mut mastered = pq_frame();
     hdr::attach_peak(&mut mastered, 1000.0).unwrap();
     let surface = converter.upload(&mastered, 16, 16).unwrap();
-    assert_eq!(attached_peak(surface.buffer()), Some(1000.0));
+    assert_eq!(look(&surface).peak_nits, Some(1000.0));
     assert_eq!(hdr::peak_nits(&surface.read().unwrap()), Some(1000.0));
 
     let unsaid = converter.upload(&pq_frame(), 16, 16).unwrap();
-    assert_eq!(attached_peak(unsaid.buffer()), None);
+    assert_eq!(look(&unsaid).peak_nits, None);
     assert_eq!(hdr::peak_nits(&unsaid.read().unwrap()), None);
 
     // Dolby Vision's, from its RPU.
     let surface = converter
         .upload(&rpu_frame((16, 16), [512; 3], 3079), 16, 16)
         .unwrap();
-    let peak = attached_peak(surface.buffer()).unwrap();
+    let peak = look(&surface).peak_nits.unwrap();
     assert!((peak - 1000.6).abs() < 0.1, "{peak}");
 }
 
@@ -472,6 +478,59 @@ fn an_hdr_buffer_as_drawn_is_its_own_surface() {
     let raw = source.as_concrete_TypeRef();
     let copied = converter.convert_buffer(&sdr, raw, 16, 16).unwrap();
     assert_ne!(copied.buffer().as_concrete_TypeRef(), raw);
+}
+
+/// A decoder's buffer handed on twice, as it is, with other values of its
+/// frame's each time, keeps the values of each: nothing of the second is on
+/// the buffer, which the first may be drawn from meanwhile. HDR10's peak,
+/// and Dolby Vision's reshaping and its peak.
+#[test]
+fn a_buffer_handed_on_twice_keeps_the_values_of_each() {
+    use ::hdr::testing::profile5;
+
+    let mastered_at = |nits| {
+        let mut frame = pq_frame();
+        hdr::attach_peak(&mut frame, nits).unwrap();
+        frame
+    };
+    // Its luma's brighter half, which the frame's grey is in, `slope` times
+    // as steep as `profile5` has it.
+    let reshaped_by = |slope, source_max_pq| {
+        let (header, mut mapping, mut color) = profile5();
+        mapping.curves[0].poly_coef[1][2] *= slope;
+        color.source_max_pq = source_max_pq;
+        let mut frame = grey_frame();
+        ::hdr::testing::attach_rpu(&mut frame, &header, &mapping, &color, None);
+        frame
+    };
+    let pairs = [
+        [mastered_at(1000.0), mastered_at(4000.0)],
+        [reshaped_by(1, 3079), reshaped_by(2, 2081)],
+    ];
+    for (frames, dolby_vision) in pairs.iter().zip([false, true]) {
+        let mut converter = Converter::new().unwrap();
+        let source = converter.copy(&frames[0]).unwrap();
+        let raw = source.as_concrete_TypeRef();
+        let mut hand_on = |frame| {
+            let surface = converter.convert_buffer(frame, raw, 16, 16).unwrap();
+            assert_eq!(surface.buffer().as_concrete_TypeRef(), raw);
+            surface
+        };
+        let first = hand_on(&frames[0]);
+        let (as_handed, on_it) = (look(&first), attachments(first.buffer()));
+        let second = hand_on(&frames[1]);
+        assert_eq!(attachments(first.buffer()), on_it, "written to");
+        assert_eq!(look(&first), as_handed);
+        assert_eq!(as_handed.reshaping.is_some(), dolby_vision);
+        assert_ne!(look(&second).peak_nits, as_handed.peak_nits);
+        if dolby_vision {
+            assert_ne!(look(&second).reshaping, as_handed.reshaping);
+            let tone = hdr::ToneMapping::default();
+            let mut drawing = drawing((16, 16));
+            let mut drawn = |surface| drawn_as(&mut drawing, &[surface], (16, 16), tone);
+            assert_ne!(drawn(&first), drawn(&second), "drawn by the same");
+        }
+    }
 }
 
 /// How many times brighter than SDR white the screen `drawn` draws on can

@@ -12,7 +12,7 @@ use core_video::image_buffer::{
     kCVImageBufferYCbCrMatrix_ITU_R_2020, kCVImageBufferYCbCrMatrixKey,
 };
 use core_video::pixel_buffer::{
-    kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
+    CVPixelBuffer, kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey,
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
 };
 use hdr::{ActiveArea, ShotCurve, Trim, nits_to_pq, srgb_decode};

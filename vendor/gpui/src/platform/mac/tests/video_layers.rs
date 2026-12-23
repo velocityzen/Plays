@@ -194,7 +194,7 @@ fn a_videos_layer_draws_its_frame_over_what_its_drawn_over_moved_to_where_the_la
     );
     let placed = Placed::of(&surface, viewport(1000, 1000), 1.).unwrap();
     let frame = grey_frame(32, 32, 200);
-    let scene = scene_of(&surface, frame.clone(), surface.look, &placed);
+    let scene = scene_of(&surface, frame.clone(), surface.look.clone(), &placed);
     let moved = device_bounds(0., -10., 100., 50.);
     let [under] = &scene.quads[..] else {
         panic!("one quad under it");
@@ -218,7 +218,7 @@ fn a_videos_layer_draws_its_frame_over_what_its_drawn_over_moved_to_where_the_la
         }),
         ..surface
     };
-    let scene = scene_of(&bare, frame, bare.look, &placed);
+    let scene = scene_of(&bare, frame, bare.look.clone(), &placed);
     assert!(
         scene.quads.is_empty(),
         "nothing under it: what's behind shows"
@@ -242,15 +242,15 @@ fn a_frame_painted_to_look_another_way_is_drawn_again_as_it_now_looks() {
     assert!(drawn_alike(&surface, &surface.clone()));
     let bent = SurfaceLook {
         gamma: 2.,
-        ..surface.look
+        ..surface.look.clone()
     };
     let repainted = PaintSurface {
-        look: bent,
+        look: bent.clone(),
         ..surface.clone()
     };
     assert!(!drawn_alike(&surface, &repainted), "drawn as before");
     let placed = Placed::of(&repainted, viewport(1000, 1000), 1.).unwrap();
-    let scene = scene_of(&repainted, feed.0.clone(), bent, &placed);
+    let scene = scene_of(&repainted, feed.0.clone(), bent.clone(), &placed);
     let [drawn] = &scene.surfaces[..] else {
         panic!("its frame");
     };
@@ -405,7 +405,7 @@ fn a_videos_layer_is_drawn_into_its_own_texture() {
         Some(rgb(0x00ff00).into()),
     );
     let placed = Placed::of(&surface, viewport(8, 8), 1.).unwrap();
-    let scene = scene_of(&surface, video.0.clone(), surface.look, &placed);
+    let scene = scene_of(&surface, video.0.clone(), surface.look.clone(), &placed);
     let mut renderer = MetalRenderer::for_videos(metal::Device::system_default().unwrap());
     let pixels = read_back(&mut renderer, &scene, placed.pixels.size);
     let [red, green, blue, alpha] = pixels[4 * 8 + 4];

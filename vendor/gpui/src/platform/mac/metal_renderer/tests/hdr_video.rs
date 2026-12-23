@@ -128,7 +128,7 @@ fn pq_grey(nits: f32) -> (CVPixelBuffer, f32) {
     (buffer, pq_to_nits(held) / hdr::REFERENCE_WHITE_NITS)
 }
 
-/// `value` attached to `buffer` as `key`, as Plays attaches it.
+/// `value` attached to `buffer` as `key`, as its color tags are.
 fn attach(buffer: &CVPixelBuffer, key: CFStringRef, value: *const std::ffi::c_void) {
     unsafe {
         CVBufferSetAttachment(
@@ -140,19 +140,18 @@ fn attach(buffer: &CVPixelBuffer, key: CFStringRef, value: *const std::ffi::c_vo
     }
 }
 
-/// `nits` attached to `buffer` as its video's peak.
-fn attach_peak(buffer: &CVPixelBuffer, nits: f32) {
-    let key = CFString::from_static_string(PEAK_ATTACHMENT);
-    let peak = CFNumber::from(nits);
-    attach(buffer, key.as_concrete_TypeRef(), peak.as_CFTypeRef());
-}
-
 /// `buffer` drawn alone, by BT.2390's curve and `gamma`, on a screen whose
 /// headroom is `headroom`: the light the screen shows, relative to SDR
 /// white. The grey's every pixel is the same grey.
 fn shown(buffer: &CVPixelBuffer, headroom: f32, gamma: f32) -> f32 {
+    shown_to(None, buffer, headroom, gamma)
+}
+
+/// As `shown`, its video's peak `peak_nits`, if it's known.
+fn shown_to(peak_nits: Option<f32>, buffer: &CVPixelBuffer, headroom: f32, gamma: f32) -> f32 {
     let look = crate::SurfaceLook {
         gamma,
+        peak_nits,
         ..Default::default()
     };
     shown_as(buffer, look, OffscreenSurfaces::new(screen(), headroom))
@@ -280,13 +279,13 @@ fn full_range_and_video_range_are_each_shown_as_they_code() {
 }
 
 /// Under a headroom of 2, a 1000 nit highlight is fitted to the peak its
-/// video attaches; without one, or with one that's no peak, to 1000
-/// nits, which it then reaches the headroom at.
+/// video's look gives; without one, or with one that's no peak, to 1000
+/// nits, which it then reaches the headroom at. The same buffer is drawn
+/// by each look's own.
 #[test]
-fn a_highlight_is_fitted_to_the_peak_its_video_attaches_or_to_1000_nits() {
+fn a_highlight_is_fitted_to_the_peak_its_look_gives_or_to_1000_nits() {
     let headroom = 2.;
-    let (known, light) = pq_grey(1000.);
-    attach_peak(&known, 4000.);
+    let (buffer, light) = pq_grey(1000.);
     let to_its_peak = fitted(light, headroom, Some(4000.));
     let to_1000 = fitted(light, headroom, None);
     assert!(
@@ -295,18 +294,15 @@ fn a_highlight_is_fitted_to_the_peak_its_video_attaches_or_to_1000_nits() {
     );
     assert_near(to_1000, headroom, "1000 nits at the headroom");
     assert_near(
-        shown(&known, headroom, 1.),
+        shown_to(Some(4000.), &buffer, headroom, 1.),
         to_its_peak,
-        "its peak attached",
+        "its peak given",
     );
 
-    let (unknown, _) = pq_grey(1000.);
-    assert_near(shown(&unknown, headroom, 1.), to_1000, "no peak");
+    assert_near(shown(&buffer, headroom, 1.), to_1000, "no peak");
     for no_peak in [0., -4000., f32::NAN, f32::INFINITY] {
-        let (buffer, _) = pq_grey(1000.);
-        attach_peak(&buffer, no_peak);
         assert_near(
-            shown(&buffer, headroom, 1.),
+            shown_to(Some(no_peak), &buffer, headroom, 1.),
             to_1000,
             &format!("a peak of {no_peak}"),
         );
@@ -320,9 +316,8 @@ fn a_videos_peak_is_shown_at_the_headroom_whatever_the_gamma() {
     let headroom = 2.;
     for gamma in [1., 0.9, 1.2] {
         let (buffer, _) = pq_grey(4000.);
-        attach_peak(&buffer, 4000.);
         assert_near(
-            shown(&buffer, headroom, gamma),
+            shown_to(Some(4000.), &buffer, headroom, gamma),
             headroom,
             &format!("gamma {gamma}"),
         );
@@ -358,7 +353,7 @@ fn a_shot_is_shown_by_its_trims_for_the_screens_primaries() {
     let on = |primaries| {
         shown_as(
             &buffer,
-            look,
+            look.clone(),
             OffscreenSurfaces::new(screen(), 1.).on_screen_of(primaries),
         )
     };

@@ -16,9 +16,8 @@
 //! as it shows.
 //!
 //! Dolby Vision profiles 5 and 20 aren't YCbCr, so mustn't be converted:
-//! their frames are only scaled, into buffers of their own format, and carry
-//! the frame's reshaping (`dovi`) for gpui's Dolby Vision shader under
-//! [`DOLBY_VISION_ATTACHMENT`].
+//! their frames are only scaled, into buffers of their own format, and go
+//! to gpui's Dolby Vision shader with the frame's reshaping (`dovi`).
 //!
 //! HDR decoded in software goes the same way (`Converter::upload`), to be
 //! as bright: each frame is copied into a 10-bit 4:2:0 buffer in its own
@@ -66,14 +65,6 @@ use super::raw::{self, ForGpu};
 use super::{picture, still};
 use ffmpeg_safe::Colors;
 
-/// The pixel buffer attachment (a `CFData` of `hdr::ShaderParams`) that
-/// makes vendor/gpui draw a surface as Dolby Vision. Matches
-/// `DOLBY_VISION_ATTACHMENT` in its metal_renderer.rs.
-pub const DOLBY_VISION_ATTACHMENT: &str = "PlaysDolbyVision";
-/// The pixel buffer attachment (a `CFNumber`) with the brightest an HDR
-/// surface's video gets, in nits (`hdr::peak_nits`), which vendor/gpui tone
-/// maps to. Matches `PEAK_ATTACHMENT` in its metal_renderer.rs.
-pub const PEAK_ATTACHMENT: &str = "PlaysPeak";
 /// The pixel buffer attachment (`CFData`) that makes a 16-bit one-plane
 /// buffer ProRes RAW's mosaic, with how gpui develops it (`ForGpu`'s
 /// params). Matches `RAW_ATTACHMENT` in its metal_renderer.rs.
@@ -118,8 +109,9 @@ pub struct Surface {
     hdr: bool,
     /// How an HDR frame's samples encode light; none for Dolby Vision.
     transfer: Option<Transfer>,
-    /// Dolby Vision's reshaping, which gpui's own shader does as it draws.
-    reshaping: Option<Arc<Reshaping>>,
+    /// Dolby Vision's reshaping, and as gpui's own shader takes it, which
+    /// does it as it draws.
+    reshaping: Option<(Arc<Reshaping>, Arc<[u8; gpui::DOVI_PARAMS_SIZE]>)>,
     /// The brightest its video gets, in nits, if anything says.
     peak_nits: Option<f32>,
     /// HDR10+'s curve for its scene, if it gives one.
@@ -135,10 +127,12 @@ pub struct Surface {
 
 // SAFETY: CoreVideo buffers are reference counted thread-safely, and nothing
 // writes to the pixels once they're decoded, uploaded or transferred, nor
-// to their attachments, set as they're made, before they're shared: how
-// it's drawn, which changes with the settings, is handed to gpui with the
-// buffer (`for_drawing`), as gpui reads attachments off the main thread
-// without retaining them. The one written later is the clean aperture, by
+// anything of a frame's own to their attachments, as a buffer may be
+// another frame's too, shared already: how it's drawn is handed to gpui
+// with the buffer (`for_drawing`), as gpui reads attachments off the main
+// thread without retaining them. What a frame attaches is its colors'
+// tags, CoreVideo's own constants, which live as long as the process, the
+// same each time. The one written later is the clean aperture, by
 // Picture in Picture's scaler (`Scaler::scale` in src/pip/frames+macos.rs),
 // for as long as it scales the buffer, then put back: gpui doesn't read it,
 // and CoreVideo locks attachments.
@@ -195,7 +189,7 @@ impl Surface {
     /// The frame's reshaping, if it is Dolby Vision: only gpui's own
     /// shader shows it right as it is.
     pub fn reshaping(&self) -> Option<&Reshaping> {
-        self.reshaping.as_deref()
+        self.reshaping.as_ref().map(|(reshaping, _)| &**reshaping)
     }
 
     /// The gamma it is drawn with now, for its kind of video.
@@ -204,15 +198,19 @@ impl Surface {
     }
 
     /// The buffer to draw now, as it is, and how to draw it: with the
-    /// current gamma for its kind of video, tone mapped by HDR10+'s curve
-    /// for its scene and Dolby Vision's for its shot while `tone` follows
-    /// them, else by the curve of Plays' it gives. Handed over with it,
-    /// not attached to it, as gpui reads its attachments off the main
-    /// thread: a change shows at once, paused surfaces included.
+    /// current gamma for its kind of video, Dolby Vision's reshaping, its
+    /// video's peak, and tone mapped by HDR10+'s curve for its scene and
+    /// Dolby Vision's for its shot while `tone` follows them, else by the
+    /// curve of Plays' it gives. Handed over with it, not attached to it,
+    /// as gpui reads its attachments off the main thread, and another
+    /// frame may be the same buffer: a change shows at once, paused
+    /// surfaces included.
     pub fn for_drawing(&self, tone: hdr::ToneMapping) -> (CVPixelBuffer, gpui::SurfaceLook) {
         let on = tone.own;
         let look = gpui::SurfaceLook {
             gamma: self.gamma(),
+            reshaping: self.reshaping.as_ref().map(|(_, drawn)| Arc::clone(drawn)),
+            peak_nits: self.peak_nits,
             scene_curve: self.scene_curve.filter(|_| on),
             shot_curve: self.shot_curve.as_deref().filter(|_| on).copied(),
             tone_curve: tone.curve,
@@ -377,7 +375,6 @@ impl Mosaics {
         buffer.unlock_base_address(0);
         written?;
         tag_raw(&buffer, &raw.params);
-        tag_peak(&buffer, raw.peak_nits);
         Ok(Surface {
             buffer,
             id: next_id(),
@@ -653,8 +650,8 @@ impl Converter {
                 })?;
             destination
         };
-        if let Some(reshaping) = &reshaping {
-            tag_dolby_vision(&destination, reshaping);
+        if reshaping.is_some() {
+            tag_bt2020_pq(destination.as_concrete_TypeRef());
         } else {
             tag_converted(&source, &destination, hdr);
         }
@@ -662,9 +659,6 @@ impl Converter {
             Some(reshaping) => reshaping.peak_nits(),
             None => hdr::peak_nits(frame),
         };
-        if let Some(nits) = peak_nits {
-            tag_peak(&destination, nits);
-        }
         let scene_curve = reshaping
             .is_none()
             .then(|| hdr::SceneCurve::of(frame))
@@ -685,7 +679,11 @@ impl Converter {
             id: next_id(),
             hdr,
             transfer,
-            reshaping: reshaping.map(Arc::new),
+            reshaping: reshaping.map(|reshaping| {
+                let params = reshaping.shader_params();
+                let drawn = params.as_bytes().try_into().expect("as long, always");
+                (Arc::new(reshaping), Arc::new(drawn))
+            }),
             peak_nits,
             scene_curve,
             shot_curve: shot_curve.map(Arc::new),
@@ -993,23 +991,6 @@ fn tag_bt2020_pq(buffer: CVPixelBufferRef) {
     }
 }
 
-/// Give a Dolby Vision surface its tags and the frame's reshaping.
-fn tag_dolby_vision(destination: &CVPixelBuffer, reshaping: &Reshaping) {
-    let buffer = destination.as_concrete_TypeRef();
-    tag_bt2020_pq(buffer);
-    let key = CFString::from_static_string(DOLBY_VISION_ATTACHMENT);
-    let params = CFData::from_buffer(reshaping.shader_params().as_bytes());
-    // SAFETY: the buffer is valid, and nothing reads it yet.
-    unsafe {
-        CVBufferSetAttachment(
-            buffer,
-            key.as_concrete_TypeRef(),
-            params.as_CFTypeRef(),
-            kCVAttachmentMode_ShouldNotPropagate,
-        );
-    }
-}
-
 /// Make a surface ProRes RAW's mosaic, which gpui develops by `params`.
 fn tag_raw(destination: &CVPixelBuffer, params: &[u8; gpui::RAW_PARAMS_SIZE]) {
     let key = CFString::from_static_string(RAW_ATTACHMENT);
@@ -1020,21 +1001,6 @@ fn tag_raw(destination: &CVPixelBuffer, params: &[u8; gpui::RAW_PARAMS_SIZE]) {
             destination.as_concrete_TypeRef(),
             key.as_concrete_TypeRef(),
             params.as_CFTypeRef(),
-            kCVAttachmentMode_ShouldNotPropagate,
-        );
-    }
-}
-
-/// Give an HDR surface its video's peak, for gpui to tone map to.
-fn tag_peak(destination: &CVPixelBuffer, nits: f32) {
-    let key = CFString::from_static_string(PEAK_ATTACHMENT);
-    let peak = CFNumber::from(nits);
-    // SAFETY: the buffer is valid, and nothing reads it yet.
-    unsafe {
-        CVBufferSetAttachment(
-            destination.as_concrete_TypeRef(),
-            key.as_concrete_TypeRef(),
-            peak.as_CFTypeRef(),
             kCVAttachmentMode_ShouldNotPropagate,
         );
     }

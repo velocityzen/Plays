@@ -4,16 +4,17 @@
 //! its video's size, blurred across then down (`shot_detail_blur`), for its
 //! fragment to read.
 
+use std::sync::Arc;
+
 use core_foundation::base::TCFType;
 use core_video::metal_texture::CVMetalTextureGetTexture;
-use core_video::pixel_buffer::CVPixelBuffer;
 use foreign_types::ForeignTypeRef;
 use hdr::SHOT_PARAMS;
 use metal::MTLPixelFormat;
 
-use super::hdr_video::{HdrSurfaceParams, dolby_vision_params, is_hdr};
+use super::hdr_video::{HdrSurfaceParams, is_hdr};
 use super::{MetalRenderer, raw};
-use crate::Scene;
+use crate::{DOVI_PARAMS_SIZE, PaintSurface, Scene};
 
 /// Plays: what works out and blurs tone detail's differences, from the
 /// kernels in `library`, and what fragments read where there is none.
@@ -54,7 +55,7 @@ impl Pipelines {
 
 /// Plays: an HDR surface's tone detail, readied for the frame being drawn.
 pub(super) struct Readied {
-    /// Its surface's: its pixel buffer and shot.
+    /// Its surface's: its pixel buffer, shot and reshaping.
     key: Key,
     size: (u64, u64),
     /// Its differences, then their blur.
@@ -65,13 +66,14 @@ pub(super) struct Readied {
     drawn: bool,
 }
 
-/// Plays: a surface's pixel buffer and its shot's fitted parameters, which
-/// its differences depend on.
-type Key = (usize, [u32; SHOT_PARAMS]);
+/// Plays: a surface's pixel buffer, its shot's fitted parameters and its
+/// reshaping, which its differences depend on.
+type Key = (usize, [u32; SHOT_PARAMS], Option<Arc<[u8; DOVI_PARAMS_SIZE]>>);
 
-fn key(buffer: &CVPixelBuffer, params: &HdrSurfaceParams) -> Key {
+fn key(surface: &PaintSurface, params: &HdrSurfaceParams) -> Key {
     let shot = params.shot_curve().map(f32::to_bits);
-    (buffer.as_concrete_TypeRef() as usize, shot)
+    let buffer = surface.image_buffer.as_concrete_TypeRef();
+    (buffer as usize, shot, surface.look.reshaping.clone())
 }
 
 /// Plays: a half float texture of `size` for tone detail.
@@ -99,7 +101,7 @@ impl MetalRenderer {
             readied.drawn = false;
         }
         let backdrops = !scene.backdrops.is_empty();
-        let mut readying: Vec<(Key, HdrSurfaceParams, &CVPixelBuffer)> = Vec::new();
+        let mut readying: Vec<(Key, HdrSurfaceParams, &PaintSurface)> = Vec::new();
         for surface in &scene.surfaces {
             let buffer = &surface.image_buffer;
             if (self.layered(surface) && !backdrops)
@@ -117,16 +119,17 @@ impl MetalRenderer {
             if params.tone_detail() <= 0. {
                 continue;
             }
-            let key = key(buffer, &params);
+            let key = key(surface, &params);
             if !readying.iter().any(|(other, ..)| *other == key) {
-                readying.push((key, params, buffer));
+                readying.push((key, params, surface));
             }
         }
         if !readying.is_empty() {
             let command_buffer = self.command_queue.new_command_buffer();
             let encoder = command_buffer.new_compute_command_encoder();
             let mut planes = Vec::new();
-            for (key, params, buffer) in readying {
+            for (key, params, surface) in readying {
+                let buffer = &surface.image_buffer;
                 let size = (buffer.get_width() as u64, buffer.get_height() as u64);
                 // The textures of a surface no longer drawn, or new ones.
                 let index = match (self.tone_detail.iter())
@@ -137,7 +140,7 @@ impl MetalRenderer {
                         let texture =
                             || detail_texture(&self.device, size, metal::MTLStorageMode::Private);
                         self.tone_detail.push(Readied {
-                            key,
+                            key: key.clone(),
                             size,
                             blurred: texture(),
                             across: texture(),
@@ -173,7 +176,7 @@ impl MetalRenderer {
                     buffer.get_width_of_plane(1),
                     buffer.get_height_of_plane(1),
                 );
-                let dovi = dolby_vision_params(buffer);
+                let dovi = surface.look.reshaping.as_deref();
                 encoder.set_compute_pipeline_state(if dovi.is_some() {
                     &self.tone_detail_pipelines.dovi
                 } else {
@@ -191,9 +194,8 @@ impl MetalRenderer {
                     size_of::<HdrSurfaceParams>() as u64,
                     &params as *const HdrSurfaceParams as *const _,
                 );
-                if let Some(dovi) = &dovi {
-                    let bytes = dovi.bytes();
-                    encoder.set_bytes(1, bytes.len() as u64, bytes.as_ptr() as *const _);
+                if let Some(dovi) = dovi {
+                    encoder.set_bytes(1, dovi.len() as u64, dovi.as_ptr() as *const _);
                 }
                 let each = metal::MTLSize::new(16, 16, 1);
                 let groups = metal::MTLSize::new(size.0.div_ceil(16), size.1.div_ceil(16), 1);
@@ -217,15 +219,15 @@ impl MetalRenderer {
         self.tone_detail.retain(|readied| readied.drawn);
     }
 
-    /// Plays: what the fragment of an HDR surface of `buffer`, drawn with
+    /// Plays: what the fragment of `surface`, an HDR one drawn with
     /// `params`, reads its tone detail from: as `ready_tone_detail` readied
     /// it this frame, or a texel of none, its params then keeping none.
     pub(super) fn tone_detail_of(
         &self,
-        buffer: &CVPixelBuffer,
+        surface: &PaintSurface,
         params: &mut HdrSurfaceParams,
     ) -> metal::Texture {
-        let key = key(buffer, params);
+        let key = key(surface, params);
         let readied = (self.tone_detail.iter()).find(|readied| readied.drawn && readied.key == key);
         match readied {
             Some(readied) => readied.blurred.clone(),

@@ -206,7 +206,7 @@ impl OffscreenSurfaces {
                 bounds: bounds.scale(1.),
                 content_mask: content_mask.scale(1.),
                 image_buffer: image_buffer.clone(),
-                look: *look,
+                look: look.clone(),
                 content: ContentTransform::IDENTITY,
                 upscaling,
                 video: None,

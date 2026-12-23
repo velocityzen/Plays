@@ -370,9 +370,10 @@ fn hdr_surfaces_match_software_tone_mapping() {
                 Some(code_point),
                 "{name}, {decoded}: transfer function tag"
             );
-            assert_eq!(attached_peak(buffer), peak, "{name}, {decoded}: peak");
+            let drawn_to = look(&surface).peak_nits;
+            assert_eq!(drawn_to, peak, "{name}, {decoded}: peak");
 
-            let surface = hdr_surface_to_sdr(buffer, transfer);
+            let surface = hdr_surface_to_sdr(&surface, transfer);
             assert_eq!(
                 (surface.width, surface.height),
                 (width, height),
@@ -435,25 +436,15 @@ pub(crate) fn hdr_media_in(name: &str, trc: &str, full_range: bool, metadata: &s
     media(name, &args)
 }
 
-/// The peak, in nits, a surface carries for gpui to tone map to, as gpui
-/// reads it.
-pub(crate) fn attached_peak(buffer: &core_video::pixel_buffer::CVPixelBuffer) -> Option<f32> {
-    use core_foundation::number::CFNumber;
-    use core_foundation::string::CFString;
-    use core_video::buffer::TCVBuffer;
-
-    let key = CFString::from_static_string(crate::videotoolbox::PEAK_ATTACHMENT);
-    buffer
-        .as_buffer()
-        .get_attachment(&key, None)
-        .and_then(|value| value.downcast::<CFNumber>())
-        .and_then(|number| number.to_f32())
+/// How `surface` is handed to gpui to draw.
+pub(crate) fn look(surface: &crate::picture::Frame) -> gpui::SurfaceLook {
+    surface.for_drawing(crate::hdr::ToneMapping::default()).1
 }
 
 /// RGB (0-255) of a 10-bit HDR surface as gpui's `surface_hdr_fragment`
 /// computes it for an SDR screen (EDR headroom 1).
 fn hdr_surface_to_sdr(
-    buffer: &core_video::pixel_buffer::CVPixelBuffer,
+    surface: &crate::picture::Frame,
     transfer: crate::hdr::Transfer,
 ) -> SurfaceRgb {
     use core_video::pixel_buffer::kCVPixelBufferLock_ReadOnly;
@@ -463,6 +454,7 @@ fn hdr_surface_to_sdr(
         pq_to_nits, srgb_encode, tone_map,
     };
 
+    let buffer = surface.buffer();
     let (width, height) = (buffer.get_width(), buffer.get_height());
     assert_eq!(buffer.lock_base_address(kCVPixelBufferLock_ReadOnly), 0);
     let plane = |index: usize| {
@@ -478,7 +470,9 @@ fn hdr_surface_to_sdr(
         }
     };
     let (luma, chroma) = (plane(0), plane(1));
-    let peak = attached_peak(buffer).map(|nits| nits / REFERENCE_WHITE_NITS);
+    let peak = look(surface)
+        .peak_nits
+        .map(|nits| nits / REFERENCE_WHITE_NITS);
     let luma_stride = buffer.get_bytes_per_row_of_plane(0) / 2;
     let chroma_stride = buffer.get_bytes_per_row_of_plane(1) / 2;
     // BT.2020, video range; the 10 bits are the top ones of each sample.

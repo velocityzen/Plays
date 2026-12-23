@@ -47,9 +47,9 @@ files in their place; `build.rs` writes the WGSL so put together to
   screen's headroom and what each surface is drawn by, is in
   `src/platform/mac/metal_renderer/hdr_video.rs`, and its shaders, with
   Dolby Vision's, in `src/platform/mac/shaders/hdr_video.metal`.
-- 10-bit surfaces that carry a `PlaysDolbyVision` attachment (a `CFData`
-  that Plays sets) are Dolby Vision profile 5, drawn by a third shader,
-  `surface_dovi_fragment`. The attachment holds the frame's reshaping curves
+- 10-bit surfaces whose `SurfaceLook` has a `reshaping` are Dolby Vision
+  profile 5, drawn by a third shader,
+  `surface_dovi_fragment`. It holds the frame's reshaping curves
   and matrices exactly as the shader's `DoviParams`, passed with
   `set_fragment_bytes`. The shader turns the samples into BT.2020 light with
   them, then tone maps like `surface_hdr_fragment`.
@@ -78,14 +78,14 @@ files in their place; `build.rs` writes the WGSL so put together to
   `gpui::render_offscreen*` helpers are in `src/test/render_offscreen.rs`,
   and draw on Metal from
   `src/platform/mac/metal_renderer/render_offscreen.rs`.
-- An HDR surface's `PlaysPeak` attachment (a `CFNumber`, nits) is the
+- An HDR surface's `peak_nits`, in its `SurfaceLook`, is the
   brightest its video gets: tone mapping reaches the headroom there.
   Without it, BT.2390's and ST 2094-10's curves take 1,000 nits, and
   Reinhard's eases toward the headroom.
 - A surface is drawn as the `SurfaceLook` handed over with it says
   (`src/video.rs`): with `VideoFrame`, `Window::paint_video` and the
-  `PaintSurface` it makes. Its buffer is read off the main thread, so how
-  it's drawn, which changes with Plays' settings, isn't attached to it.
+  `PaintSurface` it makes. Its buffer is read off the main thread, and may
+  be another surface's too, so how it's drawn isn't attached to it.
 - An HDR surface's `tone_curve` picks which of Plays' curves
   (`hdr::ToneCurve`) tone maps where no curve of the video's own does:
   BT.2390's EETF in PQ, the default, reference white SDR white; ST 2094-10's

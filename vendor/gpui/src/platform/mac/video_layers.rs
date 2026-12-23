@@ -193,7 +193,7 @@ impl VideoLayers {
             if redraw || with_transaction {
                 let (id, frame, look) = match layer.video.feed.frame(None) {
                     Some(frame) => (Some(frame.id), frame.image_buffer, frame.look),
-                    None => (None, surface.image_buffer.clone(), surface.look),
+                    None => (None, surface.image_buffer.clone(), surface.look.clone()),
                 };
                 if redraw || id.is_none() || id != layer.drawn {
                     layer.shown = layer.draw(renderer, frame, look, id, with_transaction);

@@ -1,7 +1,7 @@
 // Plays: HDR video, see `hdr_video.rs`.
 mod hdr_video;
 pub(crate) use hdr_video::is_hdr;
-use hdr_video::{HdrSurfaceParams, dolby_vision_params, gamut_squeeze};
+use hdr_video::{HdrSurfaceParams, gamut_squeeze};
 /// Plays: Dolby Vision's colors squeezed into the screen's gamut, see
 /// `gamut.rs`.
 mod gamut;
@@ -1536,7 +1536,7 @@ impl MetalRenderer {
                 (MTLPixelFormat::R8Unorm, MTLPixelFormat::RG8Unorm)
             };
             if hdr {
-                let dovi = dolby_vision_params(&surface.image_buffer);
+                let dovi = surface.look.reshaping.as_deref();
                 command_encoder.set_render_pipeline_state(if raw.is_some() {
                     &self.raw_surfaces_pipeline_state
                 } else if dovi.is_some() {
@@ -1550,7 +1550,7 @@ impl MetalRenderer {
                     self.edr_headroom,
                     self.screen_primaries,
                 );
-                let detail = self.tone_detail_of(&surface.image_buffer, &mut params);
+                let detail = self.tone_detail_of(surface, &mut params);
                 command_encoder
                     .set_fragment_texture(SurfaceInputIndex::DetailTexture as u64, Some(&detail));
                 let squeeze = gamut_squeeze(&surface.look, self.screen_primaries);
@@ -1563,11 +1563,10 @@ impl MetalRenderer {
                     &params as *const HdrSurfaceParams as *const _,
                 );
                 if let Some(dovi) = dovi {
-                    let bytes = dovi.bytes();
                     command_encoder.set_fragment_bytes(
                         SurfaceInputIndex::DoviParams as u64,
-                        bytes.len() as u64,
-                        bytes.as_ptr() as *const _,
+                        dovi.len() as u64,
+                        dovi.as_ptr() as *const _,
                     );
                 }
             } else {

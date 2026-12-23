@@ -31,13 +31,24 @@ pub struct VideoFrame {
     pub look: SurfaceLook,
 }
 
+/// Plays: the size of `DoviParams` in `shaders/hdr_video.metal`: six rows
+/// of matrices, then three curves of three `float4`s and eight pieces of
+/// seven.
+pub const DOVI_PARAMS_SIZE: usize = 16 * (6 + 3 * (3 + 8 * 7));
+
 /// Plays: how a surface is drawn, handed over with it, as its buffer is
-/// read off the main thread and its attachments can't change once it's
-/// shared.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// read off the main thread, and may be another surface's too, so nothing
+/// of a surface's own is attached to it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SurfaceLook {
     /// The gamma it's drawn with (see PLAYS.md).
     pub gamma: f32,
+    /// A Dolby Vision surface's reshaping, which makes it one: as
+    /// `DoviParams` in `shaders/hdr_video.metal` has it.
+    pub reshaping: Option<Arc<[u8; DOVI_PARAMS_SIZE]>>,
+    /// The brightest an HDR surface's video gets, in nits, which tone
+    /// mapping reaches the headroom at, if it's known.
+    pub peak_nits: Option<f32>,
     /// HDR10+'s curve for an HDR surface's scene, if it's tone mapped by
     /// it.
     pub scene_curve: Option<SceneCurve>,
@@ -54,6 +65,8 @@ impl Default for SurfaceLook {
     fn default() -> Self {
         Self {
             gamma: 1.,
+            reshaping: None,
+            peak_nits: None,
             scene_curve: None,
             shot_curve: None,
             tone_curve: ToneCurve::default(),

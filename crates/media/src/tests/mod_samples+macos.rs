@@ -370,30 +370,6 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
     }
 }
 
-/// The reshaping a Dolby Vision surface carries for gpui's shader.
-fn dovi_params(buffer: &core_video::pixel_buffer::CVPixelBuffer) -> ::hdr::ShaderParams {
-    use core_foundation::base::TCFType;
-    use core_foundation::data::{CFData, CFDataRef};
-    use core_foundation::string::CFString;
-    use core_video::buffer::CVBufferGetAttachment;
-
-    use crate::videotoolbox::DOLBY_VISION_ATTACHMENT;
-    use ::hdr::ShaderParams;
-
-    let key = CFString::from_static_string(DOLBY_VISION_ATTACHMENT);
-    // SAFETY: reading an attachment of a valid buffer.
-    unsafe {
-        let value = CVBufferGetAttachment(
-            buffer.as_concrete_TypeRef(),
-            key.as_concrete_TypeRef(),
-            std::ptr::null_mut(),
-        );
-        assert!(!value.is_null(), "surfaces should carry the reshaping");
-        ShaderParams::from_bytes(CFData::wrap_under_get_rule(value as CFDataRef).bytes())
-            .expect("the reshaping, whole")
-    }
-}
-
 /// RGB (0-255) of a Dolby Vision `surface` as gpui's
 /// `surface_dovi_fragment` computes it for an SDR screen: reshaped by the
 /// frame's reshaping, then tone mapped by the curve for its shot and its
@@ -406,8 +382,9 @@ fn dovi_surface_to_sdr(surface: &crate::picture::Frame) -> SurfaceRgb {
     };
 
     let buffer = surface.buffer();
-    let params = dovi_params(buffer);
     let (_, look) = surface.for_drawing(ToneMapping::default());
+    let params = look.reshaping.expect("its frame's reshaping");
+    let params = ::hdr::ShaderParams::from_bytes(&params[..]).expect("as the shader reads it");
     // Fitted to an SDR screen, its white Dolby's 100 nits, as the
     // renderer fits it under a headroom of 1.
     let shot = look

@@ -11,7 +11,6 @@ use std::sync::Arc;
 use cocoa::base::YES;
 use core_foundation::base::TCFType;
 use core_foundation::data::{CFData, CFDataRef};
-use core_foundation::number::{CFNumber, CFNumberRef};
 use core_foundation::string::{CFString, CFStringRef};
 use core_video::{
     buffer::CVBufferGetAttachment,
@@ -37,14 +36,6 @@ use super::MetalRenderer;
 /// Plays: frames without an HDR surface before EDR is turned off again, so a
 /// paused or briefly hidden HDR video doesn't make the screen ramp up and down.
 const EDR_LINGER_FRAMES: u32 = 120;
-/// Plays: the pixel buffer attachment (`CFData`) that holds a Dolby Vision
-/// frame's reshaping, as `DoviParams` in `shaders/hdr_video.metal`. Plays
-/// sets it.
-const DOLBY_VISION_ATTACHMENT: &str = "PlaysDolbyVision";
-/// Plays: the pixel buffer attachment (`CFNumber`) with the brightest an HDR
-/// surface's video gets, in nits, which tone mapping reaches the headroom
-/// at; unknown without it. Plays sets it.
-const PEAK_ATTACHMENT: &str = "PlaysPeak";
 /// AppKit's `NSDisplayGamutP3`, a screen that shows P3's colors.
 const DISPLAY_GAMUT_P3: i64 = 2;
 
@@ -145,14 +136,6 @@ pub(crate) fn is_hdr(buffer: &CVPixelBuffer) -> bool {
         || super::raw::params(buffer).is_some()
 }
 
-/// Plays: a Dolby Vision surface's reshaping, which `surface_dovi_fragment`
-/// takes as it is. Checked against the size of `DoviParams`, the one thing
-/// that can be checked here.
-pub(super) fn dolby_vision_params(buffer: &CVPixelBuffer) -> Option<CFData> {
-    attached_data(buffer, DOLBY_VISION_ATTACHMENT)
-        .filter(|data| data.len() == DOVI_PARAMS_SIZE as isize)
-}
-
 /// Plays: the bytes Plays attached to a surface as `key`.
 pub(super) fn attached_data(buffer: &CVPixelBuffer, key: &'static str) -> Option<CFData> {
     let key = CFString::from_static_string(key);
@@ -169,32 +152,8 @@ pub(super) fn attached_data(buffer: &CVPixelBuffer, key: &'static str) -> Option
     Some(unsafe { CFData::wrap_under_get_rule(value as CFDataRef) })
 }
 
-/// Plays: a positive number Plays attached to a surface as `key`.
-fn attached_number(buffer: &CVPixelBuffer, key: &'static str) -> Option<f32> {
-    let key = CFString::from_static_string(key);
-    let value = unsafe {
-        CVBufferGetAttachment(
-            buffer.as_concrete_TypeRef(),
-            key.as_concrete_TypeRef(),
-            ptr::null_mut(),
-        )
-    };
-    if value.is_null() {
-        return None;
-    }
-    let number = unsafe { CFNumber::wrap_under_get_rule(value as CFNumberRef) };
-    number
-        .to_f32()
-        .filter(|number| number.is_finite() && *number > 0.)
-}
-
-/// Plays: the size of `DoviParams` in `shaders/hdr_video.metal`: six rows
-/// of matrices, then three curves of three `float4`s and eight pieces of
-/// seven.
-const DOVI_PARAMS_SIZE: usize = 16 * (6 + 3 * (3 + 8 * 7));
-
-/// Plays: how `surface_hdr_fragment` turns an HDR surface into light, read
-/// from the color tags on its pixel buffer. Matches `HdrSurfaceParams` in
+/// Plays: how `surface_hdr_fragment` turns an HDR surface into light, by
+/// the color tags on its pixel buffer and its look. Matches `HdrSurfaceParams` in
 /// `shaders/hdr_video.metal`.
 #[repr(C)]
 pub(super) struct HdrSurfaceParams {
@@ -273,7 +232,7 @@ impl HdrSurfaceParams {
             Some(fit) if gamut_squeeze(look, screen_primaries).is_some() => fit.white,
             _ => 0.,
         };
-        let peak_nits = attached_number(buffer, PEAK_ATTACHMENT);
+        let peak_nits = (look.peak_nits).filter(|nits| nits.is_finite() && *nits > 0.);
         let tone_curve = look.tone_curve.params(headroom, peak_nits);
         let identity = [
             [1., 0., 0., 0.],

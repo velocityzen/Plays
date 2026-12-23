@@ -28,8 +28,8 @@ use crate::testing::{forced_media, forced_media_in, http, stream_media};
 pub(crate) mod macos;
 #[cfg(target_os = "macos")]
 pub(super) use macos::{
-    MASTERED_AT_1000_NITS, attached_peak, block_differences, converted_first_frame,
-    decoded_first_frame, first_frame, hdr_media, hdr_media_in, lean,
+    MASTERED_AT_1000_NITS, block_differences, converted_first_frame, decoded_first_frame,
+    first_frame, hdr_media, hdr_media_in, lean, look,
 };
 
 pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
