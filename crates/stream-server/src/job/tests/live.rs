@@ -1,5 +1,5 @@
 use super::*;
-use crate::job::tests::{VideoPackets, copied_in, tone_in, video_in};
+use crate::job::tests::{Packets, copied_in, tone_in, video_in};
 use crate::media::Source;
 use crate::profile::Segments;
 
@@ -39,7 +39,7 @@ fn a_live_job_that_panics_fails_what_waits_on_it_at_once() {
 
 /// Each segment `media` is cut into live, each holding `most` bytes of
 /// packets at most: how long it is, and its video's packets.
-fn live_segments(media: &Media, most: usize) -> Vec<(f64, VideoPackets)> {
+fn live_segments(media: &Media, most: usize) -> Vec<(f64, Packets)> {
     let mut made = Vec::new();
     cut_live(
         media,

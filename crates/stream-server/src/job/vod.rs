@@ -6,7 +6,7 @@
 //! to makes the one it moved from too, past where it moved, from the same
 //! decode, should it come back.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::Error;
 use crate::playlist;
-use crate::segments::{Cuts, Domain, Known, Timeline};
+use crate::segments::{Cuts, Domain, Known, LONGEST_COPIED, Timeline};
 use crate::sync;
 
 /// Segments kept behind the last one asked for, for players that ask twice.
@@ -90,10 +90,74 @@ fn keys_from(timeline: &Timeline, from: usize) -> Keys {
 }
 
 /// What a job has cut of a version: the segment it makes, and the sound
-/// held for the next.
+/// held for those after it.
 struct Cutting {
     segment: usize,
-    held: Vec<Out>,
+    held: VecDeque<Out>,
+    /// Whether `segment` has anything in it.
+    written: bool,
+}
+
+/// What comes of ending a segment.
+enum Ended {
+    /// The next is made.
+    Next,
+    /// No more of its version is asked for.
+    Version,
+    /// The job is stopped.
+    Job,
+}
+
+impl Cutting {
+    /// A version made from segment `from` on: the first is cut whatever is
+    /// in it, MP4's init segment with it.
+    fn from(from: usize) -> Self {
+        Self {
+            segment: from,
+            held: VecDeque::new(),
+            written: true,
+        }
+    }
+
+    fn write(&mut self, pipeline: &mut Pipeline, out: Out) -> Result<(), Error> {
+        self.written = true;
+        pipeline.write(out)
+    }
+
+    /// End the segment made, hand it over as `making` says, and start the
+    /// next, once where that ends is known, with the sound held for it.
+    fn end(
+        &mut self,
+        (pipeline, version): (&mut Pipeline, usize),
+        known: &mut Known<'_>,
+        stop: &AtomicBool,
+        making: &mut Making<'_>,
+    ) -> Result<Ended, Error> {
+        let muxer = pipeline.muxer(version)?;
+        let bytes = if self.written {
+            muxer.cut()?
+        } else {
+            Vec::new()
+        };
+        let cut = Product::Segment(self.segment, bytes);
+        if !hand_over(muxer, cut, Product::Init, making.deliver) {
+            pipeline.end(version);
+            return Ok(Ended::Version);
+        }
+        self.segment += 1;
+        self.written = false;
+        if !known.reach(self.segment, stop) {
+            return Ok(Ended::Job);
+        }
+        while let Some(follower) = self.held.pop_front() {
+            if past(&known.timeline, self.segment, &follower, false) {
+                self.held.push_front(follower);
+                break;
+            }
+            self.write(pipeline, follower)?;
+        }
+        Ok(Ended::Next)
+    }
 }
 
 /// Make a file's segments from `from` on, handing each to `deliver`
@@ -120,8 +184,9 @@ fn make_segments(
 /// decode: the first's from where it starts; one after it from where it
 /// starts, if where that is is known and it can be made with the first,
 /// else not at all, which it's told. Each is cut once where it ends is
-/// known, waiting for a scan to find it. It stops once no version is made,
-/// or `stop` is set.
+/// known, waiting for a scan to find it, as its picture gets there; or, as
+/// that stands still or has ended, as its sound is `LONGEST_COPIED`
+/// segments past it. It stops once no version is made, or `stop` is set.
 fn make_versions(
     cuts: &Cuts,
     stop: &Arc<AtomicBool>,
@@ -144,10 +209,7 @@ fn make_versions(
     let mut pipeline = Pipeline::open(first.media, start, keys, domain, Arc::clone(stop))?;
     add_others(&mut pipeline, &known, domain, &mut makings[1..]);
     let mut cutting: Vec<Cutting> = (makings.iter())
-        .map(|making| Cutting {
-            segment: making.from,
-            held: Vec::new(),
-        })
+        .map(|making| Cutting::from(making.from))
         .collect();
     // Where each version's `segment` ends is known: its first's above,
     // each after it as it's cut.
@@ -161,48 +223,56 @@ fn make_versions(
             pipeline.end(version);
             return Ok(pipeline.makes());
         }
-        let Cutting { segment, held } = &mut cutting[version];
+        let cutting = &mut cutting[version];
         let leader = out.output == 0;
+        let time = out.time;
         // At a keyframe, or the frame a segment is cut at between them.
-        let cuts = out.key || known.timeline.forced(*segment + 1);
-        if leader && cuts && past(&known.timeline, *segment, &out, true) {
-            let bytes = pipeline.muxer(version)?.cut()?;
-            let cut = Product::Segment(*segment, bytes);
-            if !hand_over(pipeline.muxer(version)?, cut, Product::Init, making.deliver) {
-                pipeline.end(version);
-                return Ok(pipeline.makes());
-            }
-            *segment += 1;
-            // A gap in the media leaves segments with nothing in them.
-            loop {
-                if !known.reach(*segment, stop) {
-                    return Ok(false);
-                }
-                if !past(&known.timeline, *segment, &out, true) {
-                    break;
-                }
-                if !(making.deliver)(Product::Segment(*segment, Vec::new())) {
-                    pipeline.end(version);
-                    return Ok(pipeline.makes());
-                }
-                *segment += 1;
-            }
-            for follower in held.drain(..) {
-                pipeline.write(follower)?;
-            }
-        } else if !leader && past(&known.timeline, *segment, &out, false) {
-            // It starts after this segment; it waits for the leading
+        let cuts = out.key || known.timeline.forced(cutting.segment + 1);
+        let held = !leader && past(&known.timeline, cutting.segment, &out, false);
+        let mut out = Some(out);
+        if held {
+            // It starts after this segment, and waits for the leading
             // stream's keyframe to cut it.
-            held.push(out);
-            return Ok(true);
+            cutting.held.extend(out.take());
         }
-        pipeline.write(out)?;
+        loop {
+            let next = cutting.segment + 1;
+            let due = match &out {
+                Some(out) => leader && cuts && past(&known.timeline, cutting.segment, out, true),
+                // The picture stands still, or ended.
+                None => {
+                    let longest = making.media.segment * LONGEST_COPIED;
+                    let last = pipeline.last_frame(version);
+                    next < known.timeline.len()
+                        && time >= known.timeline.start(next) + longest
+                        && !last
+                            .is_some_and(|out| past(&known.timeline, cutting.segment, out, true))
+                }
+            };
+            if !due {
+                break;
+            }
+            if held && let Some(frame) = pipeline.let_go_of_frame(version) {
+                cutting.write(pipeline, frame)?;
+            }
+            // A gap in the media leaves segments with nothing in them.
+            match cutting.end((pipeline, version), &mut known, stop, making)? {
+                Ended::Next => {}
+                Ended::Version => return Ok(pipeline.makes()),
+                Ended::Job => return Ok(false),
+            }
+        }
+        if let Some(out) = out {
+            cutting.write(pipeline, out)?;
+        }
         Ok(true)
     })?;
     if !read {
         return Ok(());
     }
-    finish(&mut pipeline, makings, &mut cutting)?;
+    if !finish(&mut pipeline, makings, &mut cutting, (&mut known, stop))? {
+        return Ok(());
+    }
     if !pipeline.makes() || !known.all(stop) {
         return Ok(());
     }
@@ -251,21 +321,30 @@ fn add_others(
 }
 
 /// End the segment each version still made is cut to, with the media, and
-/// hand it over with what's held for it.
+/// those after it that sound is held for, and hand them over. False if the
+/// job is stopped first.
 fn finish(
     pipeline: &mut Pipeline,
     makings: &mut [Making<'_>],
     cutting: &mut [Cutting],
-) -> Result<(), Error> {
+    (known, stop): (&mut Known<'_>, &AtomicBool),
+) -> Result<bool, Error> {
     for (version, making) in makings.iter_mut().enumerate() {
         if !pipeline.making(version) {
             continue;
         }
-        let Cutting { segment, held } = &mut cutting[version];
-        for follower in held.drain(..) {
-            pipeline.write(follower)?;
+        let cutting = &mut cutting[version];
+        while !cutting.held.is_empty() {
+            match cutting.end((pipeline, version), known, stop, making)? {
+                Ended::Next => {}
+                Ended::Version => break,
+                Ended::Job => return Ok(false),
+            }
         }
-        let last = Product::Segment(*segment, pipeline.muxer(version)?.finish()?);
+        if !pipeline.making(version) {
+            continue;
+        }
+        let last = Product::Segment(cutting.segment, pipeline.muxer(version)?.finish()?);
         if !hand_over(
             pipeline.muxer(version)?,
             last,
@@ -275,7 +354,7 @@ fn finish(
             pipeline.end(version);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// What makes the versions of a file a job makes: `make_versions`.

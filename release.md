@@ -53,6 +53,7 @@
 - If a playlist or a copy of the settings cannot be saved whole, as with a full disk, the file that was there stays as it was
 - On Linux, files and folders with a name that is not UTF-8 work as others do: as the folder for screenshots, as a file added to a video, and dropped on the playlist window
 - A folder of more than 32 files opens in one block, which plays them one after another, and says so. Before, each file opened a block of its own, and the Mac ran out of open files
+- A cast of a film whose picture stands still for long, or ends before its sound, plays the sound at its own time
 - The app icon is no longer cut off at its sides on some versions of macOS
 - The interface uses a font that is installed (Linux)
 

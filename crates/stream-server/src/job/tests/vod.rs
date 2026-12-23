@@ -6,10 +6,10 @@ use ::subtitles::SubtitleStyle;
 
 use super::*;
 use crate::job::pipeline::tests::streaming;
-use crate::job::tests::{copied_in, tone_in, video_in};
+use crate::job::tests::{copied_in, sound_in, tone_in, video_in};
 use crate::media::{MediaInfo, Source};
-use crate::plan::{Plan, VideoPlan};
-use crate::profile::Segments;
+use crate::plan::{AudioPlan, Plan, VideoPlan};
+use crate::profile::{AudioCodec, Segments};
 
 /// The tone, re-encoded to AC-3, in segments a tenth of a second long:
 /// ten of them.
@@ -217,7 +217,7 @@ fn a_job_cuts_copied_video_where_a_scan_found_it_cut() {
         let cuts = Cuts::scan(
             (&media.source, &Default::default()),
             &media.info,
-            0,
+            (0, false),
             segment,
         );
         let mut known = cuts.known();
@@ -250,6 +250,124 @@ fn a_job_cuts_copied_video_where_a_scan_found_it_cut() {
             );
         }
     }
+}
+
+/// clip-no-duration.mkv, twelve seconds with a keyframe each second, less
+/// the frames that `less` says, with the tone over and over as its sound,
+/// both copied into MPEG-TS segments a second long; as `name`.
+fn standing(name: &str, less: &str) -> Media {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
+    let path =
+        std::env::temp_dir().join(format!("stream-server-job-{}-{name}", std::process::id()));
+    let made = crate::testing::ffmpeg()
+        .args(["-loglevel", "error", "-y", "-i"])
+        .arg(fixtures.join("clip-no-duration.mkv"))
+        .args(["-stream_loop", "11", "-i"])
+        .arg(fixtures.join("tone.m4a"))
+        .args(["-map", "0:v", "-map", "1:a", "-c", "copy", "-t", "12"])
+        .arg("-bsf:v")
+        .arg(format!("noise=drop='{less}'"))
+        .arg(&path)
+        .status()
+        .expect("ffmpeg makes the test's clip");
+    assert!(made.success());
+    let mut media = copied_in("clip-no-duration.mkv", 1.0);
+    media.source = Source::File(path);
+    let input = (media.opener.open(&media.source, Arc::default())).unwrap();
+    media.info = MediaInfo::read(&input, &media.source.location());
+    media.info.duration = Some(12.0);
+    media.plan.audio = Some(AudioPlan::Copy {
+        stream: 1,
+        codec: AudioCodec::Aac,
+    });
+    media
+}
+
+/// Its picture standing still from the first second to the ninth.
+const STILL: &str = "gte(pts*tb,1)*lt(pts*tb,9)";
+/// Its picture ending after the first second.
+const ENDED: &str = "gte(pts*tb,1)";
+
+/// Segments every second, as where the picture is re-encoded.
+fn every_second() -> Timeline {
+    Timeline {
+        starts: (0..12).map(f64::from).collect(),
+        end: 12.0,
+        keyframes: None,
+        forced: Vec::new(),
+    }
+}
+
+/// While the picture stands still, and once it has ended, each segment has
+/// the sound of its own time, cut every second or where a scan of a copied
+/// picture says; whether the job starts there or at the start. The frames
+/// there are stay in their own too.
+#[test]
+fn sound_is_in_its_own_segment_while_the_picture_stands_still_or_after_it_ends() {
+    for (name, less) in [("still.mkv", STILL), ("ended.mkv", ENDED)] {
+        let media = standing(name, less);
+        let scanned = {
+            let source = (&media.source, &Default::default());
+            let cuts = Cuts::scan(source, &media.info, (0, true), 1.0);
+            let mut known = cuts.known();
+            assert!(known.all(&AtomicBool::new(false)));
+            known.timeline
+        };
+        assert!(scanned.longest() < 2.0, "{name}: {:?}", scanned.starts);
+        for timeline in [every_second(), scanned] {
+            let starts = &timeline.starts;
+            let cuts = Cuts::whole(timeline.clone());
+            let all = Mutex::default();
+            made_from(&media, &cuts, 0, &all);
+            let all = all.into_inner().unwrap();
+            assert_eq!(all.len(), timeline.len());
+            for (n, bytes) in &all {
+                let sound = sound_in(bytes);
+                let (first, last) = (sound[0].0, sound[sound.len() - 1].0);
+                // A packet's 21 ms either way.
+                let (start, end) = (timeline.start(*n), timeline.end_of(*n));
+                assert!((first - start).abs() < 0.03, "{name}: {n} from {first}");
+                assert!((last - end).abs() < 0.05, "{name}: {n} to {last}");
+                for (shows, ..) in video_in(bytes) {
+                    let its = start - 1e-3..end;
+                    assert!(its.contains(&shows), "{name}: {shows} in {n}, {starts:?}");
+                }
+            }
+            let frames: usize = all.iter().map(|(_, bytes)| video_in(bytes).len()).sum();
+            assert_eq!(frames, if less == STILL { 100 } else { 25 }, "{name}");
+
+            let later = Mutex::default();
+            made_from(&media, &cuts, 4, &later);
+            let later = later.into_inner().unwrap();
+            assert_eq!(later.len(), timeline.len() - 4);
+            for ((n, bytes), (same, theirs)) in later.iter().zip(&all[4..]) {
+                assert_eq!(n, same);
+                assert_eq!(sound_in(bytes), sound_in(theirs), "{name}: {n} alone");
+            }
+        }
+    }
+}
+
+/// Once the picture has ended, sound isn't held till the media ends: a
+/// segment is handed over as the sound is five past it, here as the source
+/// breaks between its seventh second and its eighth.
+#[test]
+fn sound_after_the_picture_isnt_held_till_the_end() {
+    let media = standing("held.mkv", ENDED);
+    let location = media.source.location();
+    // A second of the picture, and the rest of the sound.
+    let packets = 25 + (7.5 * 48_000.0 / 1024.0) as usize;
+    lock(&crate::job::BREAKS).push((location, packets));
+    let made = Mutex::new(Vec::new());
+    let cuts = Cuts::whole(every_second());
+    let failed = make_segments(&media, &cuts, 0, &Arc::default(), &mut |product| {
+        if let Product::Segment(segment, _) = product {
+            lock(&made).push(segment);
+        }
+        true
+    });
+    assert!(failed.is_err(), "it breaks");
+    assert_eq!(made.into_inner().unwrap(), [0, 1]);
 }
 
 /// A stream cut where its playlist lists its segments, or where a scan found
@@ -307,7 +425,7 @@ fn a_job_that_waits_for_its_device_leaves_the_network_to_the_scan() {
     media.opener = opener;
     let scanned = (&media.source, &media.opener);
     // Segments of a second, so that it waits long before the end.
-    let cuts = Cuts::scan(scanned, &media.info, 0, 1.0);
+    let cuts = Cuts::scan(scanned, &media.info, (0, false), 1.0);
     let vod = Vod::new(Arc::new(media), Arc::clone(&cuts));
     vod.segment(0).unwrap();
     assert!(cuts.known().all(&AtomicBool::new(false)));
@@ -355,7 +473,7 @@ fn closing_stops_finding_keyframes() {
     let host = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let url = format!("http://{}/recording.ts", host.local_addr().unwrap());
     let source = Source::Stream { url, live: false };
-    let cuts = Cuts::scan((&source, &Default::default()), &media.info, 0, 2.0);
+    let cuts = Cuts::scan((&source, &Default::default()), &media.info, (0, false), 2.0);
     let vod = Vod::new(Arc::new(media), cuts);
     let (mut held, _) = host.accept().unwrap();
     vod.close();

@@ -150,13 +150,18 @@ fn a_scan_finds_the_keyframes_starting_segments() {
     let cuts = Cuts::scan(
         (&source("clip-no-duration.mkv"), &Default::default()),
         &info,
-        0,
+        (0, false),
         1.5,
     );
     assert_eq!(whole(&cuts).starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
     // Its keyframes found by reading it as the cast's media is opened.
     let (opener, opened) = crate::tests::noting(None);
-    let cuts = Cuts::scan((&source("clip-no-duration.mkv"), &opener), &info, 0, 1.5);
+    let cuts = Cuts::scan(
+        (&source("clip-no-duration.mkv"), &opener),
+        &info,
+        (0, false),
+        1.5,
+    );
     assert_eq!(whole(&cuts).starts, [0.0, 2.0, 4.0, 6.0, 8.0, 10.0]);
     let path = source("clip-no-duration.mkv").location();
     assert_eq!(*network::lock(&opened), [(path, false)]);
@@ -172,7 +177,7 @@ fn a_scan_cuts_between_keyframes_further_apart_than_a_segment_may_be() {
     let cuts = Cuts::scan(
         (&source("clip-no-duration.mkv"), &Default::default()),
         &info,
-        0,
+        (0, false),
         0.1,
     );
     let cut = whole(&cuts);
@@ -210,6 +215,50 @@ fn a_scan_cuts_between_keyframes_further_apart_than_a_segment_may_be() {
     assert!(one.longest_at_first(&AtomicBool::new(false)) > 5.0);
 }
 
+/// Where the picture stands still for longer than copied video's segments
+/// may be, segments start at each target meanwhile, past the frames there
+/// are, none shorter than it; else none do.
+#[test]
+fn segments_start_while_the_picture_stands_still_for_too_long() {
+    let started = |last: f64, still: (f64, f64)| {
+        let mut timeline = Timeline {
+            starts: vec![0.0, last],
+            end: 0.0,
+            keyframes: Some((vec![0, 0], Domain::Pts)),
+            forced: Vec::new(),
+        };
+        let any = timeline.still(still, 0.001, 2.0);
+        assert_eq!(any, timeline.len() > 2);
+        assert_eq!(timeline.forced, (2..timeline.len()).collect::<Vec<_>>());
+        let keys = timeline.keyframes.unwrap().0;
+        for (key, start) in keys.iter().zip(&timeline.starts).skip(2) {
+            assert!(
+                (*key as f64 * 0.001 - start).abs() < 0.0011,
+                "{key} {start}"
+            );
+        }
+        timeline.starts.split_off(2)
+    };
+    assert_eq!(
+        started(4.0, (4.5, 14.0)),
+        [0.0; 0],
+        "no longer than it may be"
+    );
+    assert_eq!(started(4.0, (4.5, 14.5)), [6.0, 8.0, 10.0, 12.0]);
+    assert_eq!(started(4.0, (11.0, 15.0)), [11.0 + NEAR], "past its frames");
+    assert_eq!(started(4.0, (14.0, 14.04)), [0.0; 0], "frames all along");
+    let mut none = Timeline {
+        starts: Vec::new(),
+        end: 0.0,
+        keyframes: Some((Vec::new(), Domain::Pts)),
+        forced: Vec::new(),
+    };
+    assert!(
+        !none.still((0.0, 60.0), 0.001, 2.0),
+        "before the first frame"
+    );
+}
+
 /// Cuts of `name`'s video, copied, in segments `target` long.
 fn cuts_of(input: &mut Input, info: &MediaInfo, name: &str, target: f64) -> Arc<Cuts> {
     cuts(
@@ -228,7 +277,7 @@ fn a_scan_finding_no_keyframes_cuts_every_target_length() {
     let cuts = Cuts::scan(
         (&source("clip-no-duration.mkv"), &Default::default()),
         &info,
-        1,
+        (1, false),
         5.0,
     );
     let cut = whole(&cuts);
@@ -481,7 +530,7 @@ fn a_scan_ends_once_closed_or_nothing_holds_its_cuts() {
     let (_, info) = unindexed();
     for close in [true, false] {
         let (host, source) = hung();
-        let cuts = Cuts::scan((&source, &Default::default()), &info, 0, 2.0);
+        let cuts = Cuts::scan((&source, &Default::default()), &info, (0, false), 2.0);
         let stop = Arc::clone(&cuts.stop);
         let (mut held, _) = host.accept().unwrap();
         assert!(asked(&mut held).starts_with(b"GET /recording.ts "));
@@ -524,7 +573,7 @@ fn the_longest_at_first_is_known_once_a_scan_has_read_far_enough_of_a_file_still
     // Segments half a second long, cut at its keyframes, a second
     // apart: the first 9,000 bytes hold two of them and the third's first
     // frames, all it waits for over a network.
-    let cuts = Cuts::scan((&source, &Default::default()), &info, 0, 0.5);
+    let cuts = Cuts::scan((&source, &Default::default()), &info, (0, false), 0.5);
     let mut held = send_part(&host, "clip-no-duration.mkv", 9_000);
     // Never called off: waiting for the rest, it waits on.
     let longest = cuts.longest_at_first(&AtomicBool::new(false));
@@ -767,7 +816,7 @@ fn a_scan_over_a_network_leaves_it_to_the_jobs() {
             let known = cuts.known();
             let scanning = scope.spawn(|| {
                 let weak = Arc::downgrade(&cuts);
-                let read = scan(&weak, (&stream, &opener), 0, 2.0, &cuts.stop);
+                let read = scan(&weak, (&stream, &opener), (0, None), 2.0, &cuts.stop);
                 cuts.finish(12.0);
                 read
             });
@@ -801,13 +850,13 @@ fn a_scan_over_a_network_leaves_it_to_the_jobs() {
 fn a_scan_waiting_for_a_job_ends_once_closed() {
     let (_, info) = unindexed();
     let (stream, opener) = as_a_stream();
-    assert!(Cuts::scan((&stream, &opener), &info, 0, 2.0).far);
+    assert!(Cuts::scan((&stream, &opener), &info, (0, false), 2.0).far);
     let cuts = far();
     thread::scope(|scope| {
         let _reads = cuts.known();
         let scanning = scope.spawn(|| {
             let weak = Arc::downgrade(&cuts);
-            scan(&weak, (&stream, &opener), 0, 2.0, &cuts.stop)
+            scan(&weak, (&stream, &opener), (0, None), 2.0, &cuts.stop)
         });
         assert_eq!(yielded(&cuts, 1), (0.0, false));
         cuts.close();
@@ -817,7 +866,7 @@ fn a_scan_waiting_for_a_job_ends_once_closed() {
     });
     // A file is read on, whatever the jobs do.
     let (file, opener) = (source("clip-no-duration.mkv"), Opener::default());
-    let cuts = Cuts::scan((&file, &opener), &info, 0, 2.0);
+    let cuts = Cuts::scan((&file, &opener), &info, (0, false), 2.0);
     assert!(!cuts.far);
     let _reads = [cuts.known(), cuts.known()];
     assert_eq!(whole(&cuts).len(), 6);

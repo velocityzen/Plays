@@ -142,6 +142,25 @@ impl Timeline {
         true
     }
 
+    /// The picture shows nothing new from `from` to `to`, in seconds of a
+    /// stream in `time_base`: where a segment would be longer than copied
+    /// video's may be, one starts every `target` meanwhile, for the sound.
+    /// Whether any does.
+    fn still(&mut self, (from, to): (f64, f64), time_base: f64, target: f64) -> bool {
+        let Some(&last) = self.starts.last() else {
+            return false;
+        };
+        let count = self.len();
+        if to - last > target * LONGEST_COPIED + 1e-3 {
+            let mut next = (last + target).max(from + NEAR);
+            while next + target <= to && self.cut_at((next / time_base).ceil() as i64, next, 0.0) {
+                self.forced.push(self.len() - 1);
+                next += target;
+            }
+        }
+        self.len() > count
+    }
+
     /// Start a segment at copied video's frame `at`, at `time`, a keyframe
     /// if `key`, as a scan reads it for segments `target` long: whether it
     /// did.
@@ -166,7 +185,7 @@ pub(crate) fn cuts(
 ) -> Arc<Cuts> {
     match timeline(input, media, plan, target) {
         Ok(timeline) => Cuts::whole(timeline),
-        Err(stream) => Cuts::scan(source, media, stream, target),
+        Err(stream) => Cuts::scan(source, media, (stream, plan.audio.is_some()), target),
     }
 }
 
@@ -410,15 +429,15 @@ impl Cuts {
         }
     }
 
-    /// Copied video stream `stream`'s, found by reading `source` on a
-    /// thread of its own, which ends once all are found or nothing holds
+    /// Copied video stream `stream`'s, with `sound` or without, found by
+    /// reading `source` on a thread of its own, which ends once all are found or nothing holds
     /// them. With no keyframes found, the video is cut every `target`
     /// seconds, as where it's re-encoded. Over a network, it reads while no
     /// job does.
     pub fn scan(
         (source, opener): (&Source, &Opener),
         media: &MediaInfo,
-        stream: usize,
+        (stream, sound): (usize, bool),
         target: f64,
     ) -> Arc<Self> {
         let timeline = Timeline {
@@ -437,7 +456,8 @@ impl Cuts {
             .name("stream-server keyframes".into())
             .spawn(move || {
                 let scanned = sync::unwound("finding keyframes", || {
-                    scan(&held, (&source, &opener), stream, target, &stop)
+                    let sound = sound.then_some(end);
+                    scan(&held, (&source, &opener), (stream, sound), target, &stop)
                 });
                 if let Err(err) = scanned {
                     log::warn!("{}: {err}", source.location());
@@ -731,12 +751,13 @@ impl Known<'_> {
 /// Read `source` for copied video stream `stream`'s keyframes, giving
 /// each that starts a segment to the cuts `held`, and each frame that
 /// starts one where no keyframe came before it was too long, until `stop`
-/// is set, the file ends, or nothing holds them. Over a network, it waits
-/// while a job reads.
+/// is set, the file ends, or nothing holds them. With `sound`, till when it
+/// says, segments start where the picture stands still too
+/// (`Timeline::still`). Over a network, it waits while a job reads.
 fn scan(
     held: &Weak<Cuts>,
     (source, opener): (&Source, &Opener),
-    stream: usize,
+    (stream, sound): (usize, Option<f64>),
     target: f64,
     stop: &Arc<AtomicBool>,
 ) -> Result<(), Error> {
@@ -757,16 +778,17 @@ fn scan(
             continue;
         };
         let Some(cuts) = held.upgrade() else {
-            break;
+            return Ok(());
         };
         if media::stopping(stop) {
-            break;
+            return Ok(());
         }
         let time = at as f64 * time_base;
         let mut found = lock(&cuts.found);
-        found.read = time;
+        let before = std::mem::replace(&mut found.read, time);
         let timeline = &mut found.timeline;
-        if timeline.frame(at, time, packet.is_key(), target) {
+        let still = sound.is_some() && timeline.still((before, time), time_base, target);
+        if timeline.frame(at, time, packet.is_key(), target) || still {
             cuts.changed.notify_all();
         }
         if timeline.len() == MOST_SEGMENTS {
@@ -781,6 +803,13 @@ fn scan(
             }
             found = sync::wait(&cuts.changed, found);
         }
+    }
+    if let Some(end) = sound
+        && let Some(cuts) = held.upgrade()
+    {
+        let mut found = lock(&cuts.found);
+        let read = found.read;
+        found.timeline.still((read, end), time_base, target);
     }
     Ok(())
 }

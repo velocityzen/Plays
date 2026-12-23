@@ -87,13 +87,25 @@ pub(super) fn copied_in(name: &str, segment: f64) -> Media {
     }
 }
 
-/// Video packets: when each shows, in seconds, whether it's a keyframe,
-/// and its size.
-pub(super) type VideoPackets = Vec<(f64, bool, usize)>;
+/// A stream's packets: when each shows, in seconds, whether it's a
+/// keyframe, and its size.
+pub(super) type Packets = Vec<(f64, bool, usize)>;
 
 /// The video packets in MPEG-TS `segment`, in the order they're in, when
 /// each shows less the muxer's offset.
-pub(super) fn video_in(segment: &[u8]) -> VideoPackets {
+pub(super) fn video_in(segment: &[u8]) -> Packets {
+    packets_in(segment, ffmpeg::media::Type::Video)
+}
+
+/// Its sound's, as `video_in` has its video's.
+pub(super) fn sound_in(segment: &[u8]) -> Packets {
+    packets_in(segment, ffmpeg::media::Type::Audio)
+}
+
+fn packets_in(segment: &[u8], medium: ffmpeg::media::Type) -> Packets {
+    if segment.is_empty() {
+        return Vec::new();
+    }
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
         "stream-server-video-{}-{}.ts",
@@ -104,7 +116,7 @@ pub(super) fn video_in(segment: &[u8]) -> VideoPackets {
     let mut input = ffmpeg_safe::input_file(&path).unwrap();
     let packets = input
         .packets()
-        .filter(|(stream, _)| stream.parameters().medium() == ffmpeg::media::Type::Video)
+        .filter(|(stream, _)| stream.parameters().medium() == medium)
         .filter_map(|(stream, packet)| {
             let time = packet.pts()? as f64 * f64::from(stream.time_base());
             Some((time - crate::mux::OFFSET, packet.is_key(), packet.size()))

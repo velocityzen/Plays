@@ -139,20 +139,20 @@ impl Lengths {
         Some(previous)
     }
 
-    /// The packets still held, at the end, each as long as its stream's
-    /// last one when it doesn't say.
+    /// The packet still held of stream `output`, as long as the one before
+    /// it when it doesn't say.
+    fn let_go(&mut self, output: usize) -> Option<Out> {
+        let mut out = self.held[output].take()?;
+        if out.packet.duration() <= 0 {
+            out.packet.set_duration(self.last[output]);
+        }
+        Some(out)
+    }
+
+    /// The packets still held, at the end.
     fn rest(&mut self) -> Vec<Out> {
-        let last = &self.last;
-        self.held
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(output, held)| {
-                let mut out = held.take()?;
-                if out.packet.duration() <= 0 {
-                    out.packet.set_duration(last[output]);
-                }
-                Some(out)
-            })
+        (0..self.held.len())
+            .filter_map(|output| self.let_go(output))
             .collect()
     }
 }
@@ -317,6 +317,19 @@ impl Pipeline {
             .and_then(Option::as_mut)
             .map(|version| &mut version.muxer)
             .ok_or_else(|| Error::Mux(format!("version {version} is no longer made")))
+    }
+
+    /// Version `version`'s latest frame, where it's held till the next says
+    /// how long it lasts.
+    pub(super) fn last_frame(&self, version: usize) -> Option<&Out> {
+        let version = self.versions.get(version)?.as_ref()?;
+        version.lengths.held.first()?.as_ref()
+    }
+
+    /// Hold that frame no longer, as none comes after it for a while.
+    pub(super) fn let_go_of_frame(&mut self, version: usize) -> Option<Out> {
+        let version = self.versions.get_mut(version)?.as_mut()?;
+        version.lengths.let_go(0)
     }
 
     /// Stop making version `version`: no packet of it comes after. Its
