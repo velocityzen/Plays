@@ -15,7 +15,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock};
-use network::{Accepted, lock};
+use network::listening::{Listener, Stopper};
+use network::lock;
 
 pub use crate::announce::Announced;
 use crate::http::{self, Deadline, Message, Url};
@@ -399,13 +400,13 @@ impl Shared {
         )
     }
 
-    /// Serve the one request on `stream`, from a sender at `peer`.
-    fn serve(&self, stream: &TcpStream, peer: SocketAddr) {
+    /// Serve the one request on `stream`, from a sender at `from`.
+    fn serve(&self, stream: &TcpStream, from: IpAddr) {
         let _ = stream.set_write_timeout(Some(REQUEST));
         let message = match Message::read(Deadline::new(stream, REQUEST), false) {
             Ok(message) => message,
             Err(err) => {
-                log::debug!("dlna receiver: from {peer}: {err}");
+                log::debug!("dlna receiver: from {from}: {err}");
                 return;
             }
         };
@@ -423,7 +424,7 @@ impl Shared {
             ("SUBSCRIBE", Some((service, "event")))
                 if self.config.evented && service.is_evented() =>
             {
-                self.subscribe(service, &message, stream, peer.ip());
+                self.subscribe(service, &message, stream, from);
             }
             ("UNSUBSCRIBE", Some((_, "event"))) => {
                 let sid = message.header("SID").unwrap_or_default();
@@ -774,6 +775,7 @@ impl Event {
 /// A renderer, taking senders till it's dropped.
 pub struct Receiver {
     pub(crate) shared: Arc<Shared>,
+    stopper: Arc<Stopper>,
     accepting: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -783,6 +785,7 @@ impl Receiver {
     pub fn start(config: Config, owner: Arc<dyn Owner>) -> io::Result<Self> {
         let listener = TcpListener::bind(config.address)?;
         let address = listener.local_addr()?;
+        let (listener, stopper) = Listener::new(listener)?;
         let (events, sent) = clock::channel(&config.clock);
         let shared = Arc::new(Shared {
             name: Mutex::new(config.name.clone()),
@@ -801,9 +804,10 @@ impl Receiver {
         let taking = Arc::clone(&shared);
         let accepting = thread::Builder::new()
             .name("dlna receiver".into())
-            .spawn(move || accept(&taking, &listener))?;
+            .spawn(move || accept(&taking, listener))?;
         Ok(Self {
             shared,
+            stopper,
             accepting: Mutex::new(Some(accepting)),
         })
     }
@@ -864,11 +868,11 @@ impl Receiver {
         if self.shared.stopped.swap(true, Ordering::Relaxed) {
             return;
         }
-        // Each of its threads waits for what comes next: a connection, and
-        // an event.
-        let _ = TcpStream::connect(self.shared.address);
+        let woken = self.stopper.stop();
         let _ = self.shared.events.send(Sending::Stop);
-        if let Some(accepting) = lock(&self.accepting).take() {
+        if let Some(accepting) = lock(&self.accepting).take()
+            && woken
+        {
             let _ = accepting.join();
         }
     }
@@ -882,25 +886,14 @@ impl Drop for Receiver {
 
 /// Serve each connection `listener` takes, on a thread of its own, till
 /// it's stopped.
-fn accept(shared: &Arc<Shared>, listener: &TcpListener) {
-    loop {
-        let taken = listener.accept();
-        if shared.stopped() {
-            return;
-        }
-        let (stream, peer) = match taken {
-            Ok((stream, peer)) => (Accepted::from(stream), peer),
-            Err(err) => {
-                log::debug!("dlna receiver: {err}");
-                continue;
-            }
-        };
+fn accept(shared: &Arc<Shared>, mut listener: Listener) {
+    while let Some((stream, from)) = listener.take() {
         let serving = Arc::clone(shared);
         let served = thread::Builder::new()
             .name("dlna sender".into())
-            .spawn(move || serving.serve(&stream, peer));
+            .spawn(move || serving.serve(&stream, from));
         if let Err(err) = served {
-            log::warn!("dlna receiver: can't serve {peer}: {err}");
+            log::warn!("dlna receiver: can't serve {from}: {err}");
         }
     }
 }

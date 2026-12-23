@@ -2,7 +2,7 @@
 name = "network"
 version = "0.1.0"
 edition = "2024"
-description = "What the casting crates share on the network: connecting, reading HTTP and RTSP messages within bounds, sending events within bounds, and finding devices over mDNS"
+description = "What the casting crates share on the network: connecting, listening, reading HTTP and RTSP messages within bounds, sending events within bounds, and finding devices over mDNS"
 license = "MIT"
 publish = false
 
@@ -22,6 +22,9 @@ testing = []
 futures-channel = { workspace = true }
 log = { workspace = true }
 mdns-sd = { version = "0.22.0", optional = true }
+# A listener waits for a connection, or to be told to stop, with no
+# timer.
+mio = { version = "1.2", features = ["os-poll", "net"] }
 
 [dev-dependencies]
 # The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the

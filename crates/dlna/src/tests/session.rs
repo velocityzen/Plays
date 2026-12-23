@@ -10,10 +10,6 @@ use crate::tests::playing;
 
 use super::*;
 
-/// Longer than any test runs: what waits this long is woken, or the test
-/// never ends.
-const LONG: Duration = Duration::from_secs(3600);
-
 #[test]
 fn how_long_a_subscription_lasts() {
     assert_eq!(
@@ -500,12 +496,9 @@ fn the_events_listener_stops_without_being_woken() {
         body.len()
     )
     .unwrap();
-    let closing = Arc::new(Stop::default());
-    let listening = {
-        let closing = Arc::clone(&closing);
-        let renderer = [IpAddr::from([127, 0, 0, 1])];
-        thread::spawn(move || listen(&inner, &listener, &renderer, &closing))
-    };
+    let (listener, closing) = Listener::new(listener).unwrap();
+    let renderer = [IpAddr::from([127, 0, 0, 1])];
+    let listening = thread::spawn(move || listen(&inner, listener, &renderer));
     let quiet = Volume {
         level: 0.2,
         muted: false,
@@ -514,7 +507,7 @@ fn the_events_listener_stops_without_being_woken() {
         network::events::wait(&mut heard),
         Some(Event::Volume(quiet))
     );
-    closing.stop();
+    assert!(closing.stop());
     listening.join().unwrap();
 }
 
@@ -539,7 +532,7 @@ fn a_subscription_being_renewed_as_the_session_ends_is_ended() {
     // The renewal answered once the session's ending.
     let closing = Arc::clone(&session.closing);
     let ending = thread::spawn(move || drop(session));
-    assert!(closing.wait(LONG), "it ends");
+    closing.wait_till_stopped();
     fake.state().renewals_held = false;
     ending.join().unwrap();
     let mut state = fake.state();

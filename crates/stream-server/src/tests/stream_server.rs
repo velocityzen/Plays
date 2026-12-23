@@ -391,7 +391,7 @@ fn closed_unanswered(mut stream: TcpStream) -> bool {
 fn others_on_the_network_take_none_of_the_connections() {
     let server = server();
     let (_elsewhere, url) = cast_elsewhere(&server);
-    let others: Vec<_> = (0..=http::MAX_CONNECTIONS).map(|_| asking(&url)).collect();
+    let others: Vec<_> = (0..=http::LIMITS.all).map(|_| asking(&url)).collect();
     for other in others {
         assert!(closed_unanswered(other));
     }

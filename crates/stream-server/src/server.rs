@@ -22,7 +22,7 @@ use network::sync::Watched;
 use crate::adjust::Adjustments;
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
-use crate::listening::{Kept, Listening, Places, local_address};
+use crate::listening::{Kept, Places, listen, local_address};
 use crate::media::{MediaInfo, Opened, Opener, Source, StreamKind};
 use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
@@ -196,7 +196,7 @@ impl Server {
             let shared = Arc::clone(&self.shared);
             let handler: http::Handler = Arc::new(move |request: &Request| shared.handle(request));
             let shared = Arc::clone(&self.shared);
-            Listening::start(at, handler, move |peer| shared.serves(peer))
+            listen(at, handler, move |peer| shared.serves(peer))
         })
     }
 

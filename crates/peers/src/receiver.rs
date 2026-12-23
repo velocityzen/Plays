@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write as _};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 use network::clock::Clock;
 use network::events::{Events, Receiver as Heard};
 use network::http::Deadline;
-use network::{Accepted, lock};
+use network::listening::{Connections, Limits, Listening, Taken};
+use network::lock;
 use pairing::channel::{Keys, Sealed};
 use pairing::tlv8::{Tag, Tlv};
 use pairing::{Accessory, Controller, Identity, Outcome, Verifying};
@@ -33,10 +34,12 @@ use crate::error::{Error, Result};
 use crate::message::{Command, Event, MOST_NAME, Opening, Said, Status, shown};
 use crate::wire::{self, Kind, Lines, line, read_frame, write_frame};
 
-/// The most connections at once, and the most from one address, so that one
-/// device doesn't take them all: more are let go of as they come.
-const MOST_CONNECTIONS: usize = 16;
-const MOST_FROM_ONE: usize = 8;
+/// The most connections at once, and the most from one address: more are
+/// let go of as they come.
+const LIMITS: Limits = Limits {
+    all: 16,
+    from_one: 8,
+};
 /// How long a connection has till its sender is verified, or is shown a
 /// PIN; how long it has the PIN for, as it's typed; and again as long as at
 /// first once that's tried.
@@ -306,15 +309,9 @@ impl fmt::Debug for Asked {
     }
 }
 
-/// A connection open now.
-struct Live {
-    stream: TcpStream,
-    /// The address it's from.
-    from: IpAddr,
-    /// The sender verified on it, and what tells it what happens, once it
-    /// said who it is.
-    sender: Option<(String, Writer)>,
-}
+/// The sender verified on a connection, and what tells it what happens,
+/// once it said who it is.
+type Verified = Option<(String, Writer)>;
 
 struct Shared {
     accessory: Mutex<Accessory>,
@@ -326,10 +323,8 @@ struct Shared {
     /// What pairings that came to nothing have the next wait for, looked at
     /// with `pairing` held.
     waits: Mutex<Waits>,
-    connections: Mutex<HashMap<u64, Live>>,
+    connections: Arc<Connections<Verified>>,
     incoming: Events<Incoming>,
-    stop: AtomicBool,
-    next: AtomicU64,
     /// How long the app has to answer a request: `ANSWER`, but in tests.
     answer_within: Mutex<Duration>,
     clock: Clock,
@@ -338,11 +333,18 @@ struct Shared {
 /// Takes senders, as long as it's kept.
 pub struct Receiver {
     shared: Arc<Shared>,
-    id: String,
-    port: u16,
-    /// Where the listener is woken from, to stop.
-    wake: SocketAddr,
-    listener: Option<JoinHandle<()>>,
+    listening: Listening<Verified>,
+    // Dropped after `listening`, once it takes no one.
+    id: Own,
+}
+
+/// The id of this computer's own receiver, no device to cast to meanwhile.
+struct Own(String);
+
+impl Drop for Own {
+    fn drop(&mut self) {
+        disown(&self.0);
+    }
 }
 
 impl Receiver {
@@ -364,8 +366,6 @@ impl Receiver {
         at: SocketAddr,
         clock: Clock,
     ) -> Result<(Self, Heard<Incoming>)> {
-        let listener = TcpListener::bind(at)?;
-        let address = listener.local_addr()?;
         let id = identity.id().to_owned();
         let (incoming, heard) = network::events::events();
         let shared = Arc::new(Shared {
@@ -373,38 +373,36 @@ impl Receiver {
             pairing: Mutex::new(None),
             wrong: AtomicU32::new(0),
             waits: Mutex::default(),
-            connections: Mutex::default(),
+            connections: Connections::new(LIMITS),
             incoming,
-            stop: AtomicBool::new(false),
-            next: AtomicU64::new(1),
             answer_within: Mutex::new(ANSWER),
             clock,
         });
-        let thread = thread::Builder::new()
-            .name("plays receiver".into())
-            .spawn({
-                let shared = Arc::clone(&shared);
-                move || listen(&listener, &shared)
-            })?;
+        let serving = Arc::clone(&shared);
+        let listening = Listening::start(
+            at,
+            "plays receiver",
+            (Arc::clone(&shared.connections), shared.clock.clone()),
+            |_| true,
+            move |taken| {
+                if let Err(err) = converse(&serving, &taken) {
+                    log::info!("the connection of a sender at {} ended: {err}", taken.from);
+                }
+                serving.release(taken.number());
+            },
+        )?;
         own(&id);
-        let wake = match address.ip() {
-            IpAddr::V4(ip) if ip.is_unspecified() => (Ipv4Addr::LOCALHOST, address.port()).into(),
-            IpAddr::V6(ip) if ip.is_unspecified() => (Ipv6Addr::LOCALHOST, address.port()).into(),
-            _ => address,
-        };
         let receiver = Self {
             shared,
-            id,
-            port: address.port(),
-            wake,
-            listener: Some(thread),
+            listening,
+            id: Own(id),
         };
         Ok((receiver, heard))
     }
 
     /// Its id, as its advert gives it.
     pub fn id(&self) -> &str {
-        &self.id
+        &self.id.0
     }
 
     /// Give the app `limit` to answer each request, in place of `ANSWER`.
@@ -415,7 +413,7 @@ impl Receiver {
 
     /// The port it listens on.
     pub fn port(&self) -> u16 {
-        self.port
+        self.listening.address().port()
     }
 
     /// The senders paired with, oldest first.
@@ -444,101 +442,26 @@ impl Receiver {
             lock(&self.shared.waits).cancelled(asking.from, self.shared.clock.now());
             asking.number
         };
-        if let Some(live) = lock(&self.shared.connections).get(&number) {
-            let _ = live.stream.shutdown(Shutdown::Both);
+        if let Some(open) = self.shared.connections.open().get(&number) {
+            open.close();
         }
         true
-    }
-}
-
-impl Drop for Receiver {
-    fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
-        // Wakes the listener where it waits for the next.
-        let _ = TcpStream::connect_timeout(&self.wake, WRITE);
-        if let Some(listener) = self.listener.take() {
-            let _ = listener.join();
-        }
-        for live in lock(&self.shared.connections).values() {
-            let _ = live.stream.shutdown(Shutdown::Both);
-        }
-        disown(&self.id);
-    }
-}
-
-/// Take connections till told to stop, each on a thread of its own.
-fn listen(listener: &TcpListener, shared: &Arc<Shared>) {
-    for stream in listener.incoming() {
-        if shared.stop.load(Ordering::Relaxed) {
-            break;
-        }
-        let (stream, taken) = match stream {
-            Ok(stream) => (Accepted::from(stream), shared.clock.now()),
-            Err(err) => {
-                log::warn!("can't take a sender: {err}");
-                // As when out of files: not again at once.
-                thread::sleep(Duration::from_millis(100));
-                continue;
-            }
-        };
-        let from = match stream.peer_addr() {
-            Ok(from) => from.ip().to_canonical(),
-            Err(err) => {
-                log::info!("a sender went as it was taken: {err}");
-                continue;
-            }
-        };
-        let Some(place) = shared.take(&stream, from) else {
-            continue;
-        };
-        let serving = thread::Builder::new()
-            .name("plays receiver connection".into())
-            .spawn(move || {
-                let (shared, number) = (&*place.shared, place.number);
-                if let Err(err) = converse(shared, &stream, number, from, taken) {
-                    log::info!("the connection of a sender at {from} ended: {err}");
-                }
-                shared.release(number);
-                // Its place is another's once the sender hears it ended.
-                drop(place);
-                drop(stream);
-            });
-        if let Err(err) = serving {
-            log::warn!("can't take a sender at {from}: {err}");
-        }
-    }
-}
-
-/// An open connection's place among them, given back once dropped.
-struct Place {
-    shared: Arc<Shared>,
-    number: u64,
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        lock(&self.shared.connections).remove(&self.number);
     }
 }
 
 /// Pairing, in plain frames, till pair-verify gives a secret, then what
 /// the sender asks. The connection was `taken` then, and is let go of if its
 /// sender isn't verified in time, however much it says.
-fn converse(
-    shared: &Shared,
-    stream: &TcpStream,
-    number: u64,
-    from: IpAddr,
-    taken: Instant,
-) -> Result<()> {
+fn converse(shared: &Shared, taken: &Taken<Verified>) -> Result<()> {
+    let (stream, number) = (&*taken.stream, taken.number());
     let mut plain = Deadline::timed_by(stream, shared.clock.clone());
-    plain.start_from(taken, UNVERIFIED);
+    plain.start_from(taken.at, UNVERIFIED);
     let mut typing = false;
     let mut verifying = Verifying::default();
     while let Some((kind, message)) = read_frame(&mut plain)? {
         match kind {
             Kind::Setup => {
-                let reply = shared.setup(number, from, &message)?;
+                let reply = shared.setup(number, taken.from, &message)?;
                 write_frame(&mut plain, Kind::Setup, &reply)?;
                 let typed = typing;
                 typing = holder(lock(&shared.pairing).as_ref()) == Some(number);
@@ -632,36 +555,6 @@ fn said_name(tlv: &Tlv) -> Option<String> {
 }
 
 impl Shared {
-    /// A place for `stream`, from `from`, unless too many are open.
-    fn take(self: &Arc<Self>, stream: &TcpStream, from: IpAddr) -> Option<Place> {
-        let kept = stream
-            .try_clone()
-            .inspect_err(|err| log::warn!("can't take a sender at {from}: {err}"))
-            .ok()?;
-        let mut open = lock(&self.connections);
-        let theirs = open.values().filter(|live| live.from == from).count();
-        if open.len() >= MOST_CONNECTIONS || theirs >= MOST_FROM_ONE {
-            log::info!(
-                "a sender at {from} isn't taken: {} connections are open, {theirs} its own",
-                open.len()
-            );
-            return None;
-        }
-        let number = self.next.fetch_add(1, Ordering::Relaxed);
-        open.insert(
-            number,
-            Live {
-                stream: kept,
-                from,
-                sender: None,
-            },
-        );
-        Some(Place {
-            shared: Arc::clone(self),
-            number,
-        })
-    }
-
     /// The answer to pair-setup `message` from connection `number`, at
     /// `from`. Its M1 has a PIN made and shown, unless another connection's
     /// pairing has one; only that connection takes the steps after. After
@@ -745,8 +638,8 @@ impl Shared {
     /// telling it so on each: whether it was paired.
     fn forget(&self, id: &str) -> bool {
         let forgot = lock(&self.accessory).forget(id);
-        for live in lock(&self.connections).values() {
-            if let Some((_, writer)) = live.sender.as_ref().filter(|(sender, _)| sender == id) {
+        for open in self.connections.open().values() {
+            if let Some((_, writer)) = open.of.as_ref().filter(|(sender, _)| sender == id) {
                 // Gone already, it hears nothing.
                 writer.say(&Said::Forgot);
                 writer.end();
@@ -819,8 +712,8 @@ fn hear(
         }
     };
     // Forgotten as it verified, it's let go of here.
-    if let Some(live) = lock(&shared.connections).get_mut(&number) {
-        live.sender = Some((sender.clone(), writer.clone()));
+    if let Some(open) = shared.connections.open().get_mut(&number) {
+        open.of = Some((sender.clone(), writer.clone()));
     }
     if !shared.knows(&sender) {
         return Ok(());

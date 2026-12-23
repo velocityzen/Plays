@@ -5,14 +5,12 @@
 //! for devices it isn't the way to.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
-use std::thread::{self, JoinHandle};
 
-use mio::Waker;
 use network::clock::Clock;
-use network::sync::Stop;
+use network::listening::{Connections, Listening};
 
 use crate::Error;
 use crate::http::{self, Handler};
@@ -59,7 +57,9 @@ impl Places {
         });
         if place.listening.is_none() {
             let started = start(at)?;
-            place.port.store(started.address.port(), Ordering::Relaxed);
+            place
+                .port
+                .store(started.address().port(), Ordering::Relaxed);
             place.listening = Some(started);
         }
         Ok(())
@@ -78,7 +78,7 @@ impl Places {
                 place.listening = None;
             } else if let Some(listening) = &place.listening {
                 listening
-                    .connections
+                    .connections()
                     .close_unless(|peer| here().any(|cast| cast.device == peer));
             }
             true
@@ -90,7 +90,7 @@ impl Places {
         self.0
             .values()
             .filter_map(|place| place.listening.as_ref())
-            .map(|listening| listening.connections.len())
+            .map(|listening| listening.connections().open().len())
             .sum()
     }
 
@@ -100,85 +100,27 @@ impl Places {
             .0
             .values()
             .filter_map(|place| place.listening.as_ref())
-            .map(|listening| listening.address)
+            .map(Listening::address)
             .collect();
         at.sort();
         at
     }
 }
 
-/// Listening for casts' devices, and the connections taken from them.
-pub(crate) struct Listening {
-    /// Where, at the port the system picked.
+/// Listen at `address`, answering as `handler` does the peers `admit` lets
+/// in.
+pub(crate) fn listen(
     address: SocketAddr,
-    stop: Arc<Stop>,
-    /// Wakes its thread, which sleeps till a connection comes, to see it's
-    /// told to stop.
-    waker: Waker,
-    thread: Option<JoinHandle<()>>,
-    connections: Arc<http::Connections>,
-}
-
-impl Listening {
-    /// At `address`, answering as `handler` does the peers `admit` lets in.
-    pub(crate) fn start(
-        address: SocketAddr,
-        handler: Handler,
-        admit: impl Fn(IpAddr) -> bool + Send + 'static,
-    ) -> Result<Self, Error> {
-        let listener = TcpListener::bind(address)?;
-        let address = listener.local_addr()?;
-        let (listener, waker) = http::Listener::new(listener)?;
-        let stop = Arc::new(Stop::default());
-        let connections = Arc::new(http::Connections::default());
-        let thread = {
-            let stop = Arc::clone(&stop);
-            let connections = Arc::clone(&connections);
-            thread::Builder::new()
-                .name("stream-server".into())
-                .spawn(move || {
-                    http::serve(
-                        listener,
-                        handler,
-                        admit,
-                        connections,
-                        &stop,
-                        &Clock::system(),
-                    );
-                })?
-        };
-        log::info!("stream server on {address}");
-        Ok(Self {
-            address,
-            stop,
-            waker,
-            thread: Some(thread),
-            connections,
-        })
-    }
-}
-
-impl Drop for Listening {
-    fn drop(&mut self) {
-        // Seen at once, waking it where it waits for a connection.
-        self.stop.stop();
-        let woken = self.waker.wake();
-        if let Err(err) = &woken {
-            // Left to stop as the next connection wakes it.
-            log::warn!(
-                "stream server on {}: can't wake it to stop: {err}",
-                self.address
-            );
-        }
-        if let Some(thread) = self.thread.take()
-            && woken.is_ok()
-        {
-            let _ = thread.join();
-        }
-        // None is taken now: those open, sending or waiting, close.
-        self.connections.close_unless(|_| false);
-        log::info!("stream server on {} stopped", self.address);
-    }
+    handler: Handler,
+    admit: impl Fn(IpAddr) -> bool + Send + 'static,
+) -> Result<Listening, Error> {
+    let clock = Clock::system();
+    let timed = (Connections::new(http::LIMITS), clock.clone());
+    let listening = Listening::start(address, "stream-server", timed, admit, move |taken| {
+        http::serve(&taken, &clock, &handler);
+    })?;
+    log::info!("stream server on {}", listening.address());
+    Ok(listening)
 }
 
 /// The address a device at `device` reaches this computer at, served

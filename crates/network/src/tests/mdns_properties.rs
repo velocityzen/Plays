@@ -5,6 +5,7 @@ use hegel::generators as gs;
 
 use super::tests::{Named, record};
 use super::*;
+use crate::room::{MOST_AT_ONE, MOST_KEPT};
 
 /// The most records resolved at once: twice the most kept at one address.
 const NAMES: usize = 2 * MOST_AT_ONE;

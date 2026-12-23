@@ -17,17 +17,8 @@ use std::thread::{self, JoinHandle};
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo, instance_name_unescaped};
 
 use crate::events::{Events, Receiver, events};
+use crate::room::{Heard, Room, room};
 use crate::{Found, claimed, lock};
-
-/// The most records of a type kept: past it, the one resolved longest ago
-/// makes room for a new one, so a network sending without end can't fill
-/// memory, nor records it keeps sending keep out a device that comes
-/// later.
-const MOST_KEPT: usize = 256;
-/// The most records of a type kept at any one address: past it, new ones
-/// there are left out, so one host claiming many can't fill the room
-/// other devices need.
-const MOST_AT_ONE: usize = 16;
 
 /// A service record as mDNS gives it, resolved.
 #[derive(Clone, PartialEq, Debug)]
@@ -89,7 +80,20 @@ struct Kept {
     record: Record,
 }
 
-/// The records found and the devices they make.
+impl Heard for Kept {
+    type Last = u64;
+
+    fn last(&self) -> u64 {
+        self.newest
+    }
+
+    fn is_at(&self, ip: IpAddr) -> bool {
+        self.record.addresses.contains(&ip)
+    }
+}
+
+/// The records found and the devices they make: of each type, as many as
+/// `room` says at most.
 pub struct Directory<P: Protocol> {
     resolutions: u64,
     /// Each service type's records, by full name.
@@ -147,26 +151,17 @@ impl<P: Protocol> Directory<P> {
         };
         let mut made_room = None;
         if !records.contains_key(&fullname) {
-            let at = |ip: &IpAddr| {
-                records
-                    .values()
-                    .filter(|kept| kept.record.addresses.contains(ip))
-                    .count()
-            };
-            if let Some(ip) = record.addresses.iter().find(|ip| at(ip) >= MOST_AT_ONE) {
-                log::debug!("{}: {MOST_AT_ONE} records at {ip}; not {fullname}", P::NAME);
-                return Vec::new();
-            }
-            if records.len() >= MOST_KEPT {
-                let oldest = records
-                    .iter()
-                    .min_by_key(|(_, kept)| kept.newest)
-                    .map(|(name, _)| name.clone());
-                made_room = oldest.and_then(|name| {
-                    log::debug!("{}: {MOST_KEPT} records kept; {name} makes room", P::NAME);
-                    let kept = records.remove(&name)?;
-                    P::id(service, &kept.record)
-                });
+            match room(records, &record.addresses) {
+                Room::Free => {}
+                Room::Of(oldest) => {
+                    log::debug!("{}: {oldest} makes room for {fullname}", P::NAME);
+                    let kept = records.remove(&oldest);
+                    made_room = kept.and_then(|kept| P::id(service, &kept.record));
+                }
+                Room::None(ip) => {
+                    log::debug!("{}: too many records at {ip}; not {fullname}", P::NAME);
+                    return Vec::new();
+                }
             }
         }
         self.resolutions += 1;

@@ -1,5 +1,5 @@
 use std::io;
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 
 use super::*;
 use crate::http::Response;
@@ -11,7 +11,7 @@ mod macos;
 
 /// Listening at `at`, answering nothing.
 fn start(at: SocketAddr) -> Result<Listening, Error> {
-    Listening::start(at, Arc::new(|_| Response::status(404)), |_| true)
+    listen(at, Arc::new(|_| Response::status(404)), |_| true)
 }
 
 fn here(ip: impl Into<IpAddr>) -> SocketAddr {
@@ -141,7 +141,7 @@ fn a_place_lets_go_of_devices_cast_to_elsewhere() {
     // Taken by each listener.
     for at in [first, second] {
         let listening = places.0[&at].listening.as_ref().unwrap();
-        listening.connections.wait_for(1);
+        listening.connections().wait_for(1);
     }
     let this = IpAddr::from(Ipv4Addr::LOCALHOST);
     let elsewhere = IpAddr::from(Ipv4Addr::new(192, 0, 2, 1));

@@ -13,18 +13,16 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use network::clock::Clock;
 use network::events::Events;
 use network::http::{Deadline, Reader};
+use network::listening::{Connections, Limits, Listening, Taken};
+use network::lock;
 use network::mdns::Service;
-use network::sync::Stop;
-use network::{Accepted, lock};
 use plist::{Dictionary, Value};
 
 use crate::audio::volume_from_db;
@@ -168,72 +166,22 @@ impl Event {
 /// byte at a time takes no longer.
 const IDLE: Duration = Duration::from_secs(30);
 /// How many connections are open at once, and how many of them from one
-/// address: a speaker asks on one or two. More are closed as they come.
-const MAX_CONNECTIONS: usize = 32;
-const MAX_PER_PEER: usize = 4;
-/// How long to wait after taking a connection failed, as it does while the
-/// app is out of file descriptors, before trying again.
-const ACCEPT_AGAIN: Duration = Duration::from_millis(100);
+/// address: a speaker asks on one or two.
+const LIMITS: Limits = Limits {
+    all: 32,
+    from_one: 4,
+};
 
 /// The sender's remote control: where speakers ask, and the streams whose
 /// speakers may. Takes no more requests once dropped.
 pub struct Remote {
     id: u64,
-    address: SocketAddr,
-    shared: Arc<Shared>,
-    /// The thread taking connections, which ends once it stops.
-    accepting: Option<JoinHandle<()>>,
+    listening: Listening,
+    streams: Streams,
 }
 
-/// What the remote control's threads share.
-#[derive(Default)]
-struct Shared {
-    /// Where each stream's speaker's asking goes, by its token.
-    streams: Mutex<HashMap<u32, Events<Event>>>,
-    /// The connections open, by number, with whose each is, to close as it
-    /// stops.
-    connections: Mutex<HashMap<u64, (IpAddr, TcpStream)>>,
-    /// The next connection's number.
-    next: AtomicU64,
-    stop: Stop,
-}
-
-impl Shared {
-    /// A place for `stream`, from `peer`, unless too many are open.
-    fn take(self: &Arc<Self>, stream: &TcpStream, peer: IpAddr) -> Option<Place> {
-        let kept = stream
-            .try_clone()
-            .inspect_err(|err| log::debug!("airplay: can't take {peer}'s connection: {err}"))
-            .ok()?;
-        let mut open = lock(&self.connections);
-        let theirs = open.values().filter(|(from, _)| *from == peer).count();
-        if open.len() >= MAX_CONNECTIONS || theirs >= MAX_PER_PEER {
-            log::debug!(
-                "airplay: {} connections open, {theirs} from {peer}: closing another",
-                open.len()
-            );
-            return None;
-        }
-        let number = self.next.fetch_add(1, Ordering::Relaxed);
-        open.insert(number, (peer, kept));
-        Some(Place {
-            shared: Arc::clone(self),
-            number,
-        })
-    }
-}
-
-/// An open connection's place among them, given back once dropped.
-struct Place {
-    shared: Arc<Shared>,
-    number: u64,
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        lock(&self.shared.connections).remove(&self.number);
-    }
-}
+/// Where each stream's speaker's asking goes, by its token.
+type Streams = Arc<Mutex<HashMap<u32, Events<Event>>>>;
 
 impl Remote {
     /// Take requests at a port of this computer's, at `address`: all its
@@ -244,18 +192,20 @@ impl Remote {
 
     /// As `start_at`, its requests timed by `clock`.
     fn start_by(address: Ipv4Addr, clock: Clock) -> io::Result<Self> {
-        let listener = TcpListener::bind((address, 0))?;
-        let address = listener.local_addr()?;
-        let shared = Arc::new(Shared::default());
-        let accepting = Arc::clone(&shared);
-        let thread = thread::Builder::new()
-            .name("airplay remote".into())
-            .spawn(move || accept(&|| listener.accept(), &accepting, &clock))?;
+        let streams = Streams::default();
+        let asked = Arc::clone(&streams);
+        let timed = (Connections::new(LIMITS), clock.clone());
+        let listening = Listening::start(
+            (address, 0).into(),
+            "airplay remote",
+            timed,
+            |_| true,
+            move |taken| serve(&taken, clock.clone(), &asked),
+        )?;
         Ok(Self {
             id: rand::random(),
-            address,
-            shared,
-            accepting: Some(thread),
+            listening,
+            streams,
         })
     }
 
@@ -266,7 +216,7 @@ impl Remote {
 
     /// The port it takes requests at.
     pub fn port(&self) -> u16 {
-        self.address.port()
+        self.listening.address().port()
     }
 
     /// What to advertise, for receivers to find it by its id.
@@ -291,7 +241,7 @@ impl Remote {
     /// Take what a stream's speaker asks, sending it to `events`, till the
     /// token given back is dropped: the stream's `Active-Remote`.
     pub(crate) fn listen(&self, events: Events<Event>) -> Asking {
-        let mut streams = lock(&self.shared.streams);
+        let mut streams = lock(&self.streams);
         let token = loop {
             let token = rand::random::<u32>();
             if token != 0 && !streams.contains_key(&token) {
@@ -301,7 +251,7 @@ impl Remote {
         streams.insert(token, events);
         Asking {
             token,
-            shared: Arc::clone(&self.shared),
+            streams: Arc::clone(&self.streams),
         }
     }
 }
@@ -310,29 +260,8 @@ impl fmt::Debug for Remote {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Remote")
             .field("id", &self.id())
-            .field("address", &self.address)
+            .field("address", &self.listening.address())
             .finish_non_exhaustive()
-    }
-}
-
-impl Drop for Remote {
-    /// Stop taking requests: those open closed, and the listener woken to
-    /// see it, and waited for to close.
-    fn drop(&mut self) {
-        self.shared.stop.stop();
-        for (_, (_, stream)) in lock(&self.shared.connections).drain() {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
-        let here = match self.address {
-            SocketAddr::V4(address) if address.ip().is_unspecified() => {
-                SocketAddr::from((Ipv4Addr::LOCALHOST, address.port()))
-            }
-            address => address,
-        };
-        let _ = TcpStream::connect(here);
-        if let Some(accepting) = self.accepting.take() {
-            let _ = accepting.join();
-        }
     }
 }
 
@@ -340,12 +269,12 @@ impl Drop for Remote {
 /// dropped.
 pub(crate) struct Asking {
     pub token: u32,
-    shared: Arc<Shared>,
+    streams: Streams,
 }
 
 impl Drop for Asking {
     fn drop(&mut self) {
-        lock(&self.shared.streams).remove(&self.token);
+        lock(&self.streams).remove(&self.token);
     }
 }
 
@@ -356,61 +285,20 @@ fn number(value: &Value) -> Option<f64> {
         .or_else(|| value.as_signed_integer().map(|number| number as f64))
 }
 
-/// Take the connections `next` gives till told to stop, each served by a
-/// thread of its own, its requests timed by `clock`.
-fn accept(
-    next: &dyn Fn() -> io::Result<(TcpStream, SocketAddr)>,
-    shared: &Arc<Shared>,
-    clock: &Clock,
-) {
-    loop {
-        let taken = next();
-        if shared.stop.stopped() {
-            return;
-        }
-        let (stream, peer) = match taken {
-            Ok((stream, peer)) => (Accepted::from(stream), peer.ip()),
-            Err(err) => {
-                log::debug!("airplay: can't take a connection: {err}");
-                if clock.wait_until(clock.now() + ACCEPT_AGAIN, &shared.stop) {
-                    return;
-                }
-                continue;
-            }
-        };
-        let taken = clock.now();
-        let Some(place) = shared.take(&stream, peer) else {
-            continue;
-        };
-        let clock = clock.clone();
-        let spawned = thread::Builder::new()
-            .name("airplay remote request".into())
-            .spawn(move || {
-                serve(&stream, (taken, clock), &place.shared);
-                // Whoever sees it closed can open another.
-                drop(place);
-                drop(stream);
-            });
-        if let Err(err) = spawned {
-            log::warn!("airplay: can't take a speaker's connection: {err}");
-        }
-    }
-}
-
-/// Answer the requests on `stream`, each to come whole within `IDLE` of the
-/// last answer by the clock, the first of when it was `taken`: each
-/// command, of a stream's speaker that's listened to, goes to that stream.
-/// One turned away is asked no more on it.
-fn serve(stream: &TcpStream, (taken, clock): (Instant, Clock), shared: &Shared) {
-    let mut stream = Deadline::timed_by(stream, clock);
-    stream.start_from(taken, IDLE);
+/// Answer the requests on a connection `taken`, each to come whole within
+/// `IDLE` of the last answer by the clock, the first of when it was taken:
+/// each command, of a stream's speaker that's listened to, goes to that
+/// stream, of `streams`. One turned away is asked no more on it.
+fn serve(taken: &Taken, clock: Clock, streams: &Streams) {
+    let mut stream = Deadline::timed_by(&*taken.stream, clock);
+    stream.start_from(taken.at, IDLE);
     let mut reader = Reader::default();
     while let Ok(Some(request)) = reader.read(&mut stream, false) {
         let path = request.head.request().map(|(_, path)| path.to_owned());
         let token = request
             .header("Active-Remote")
             .and_then(|token| token.trim().parse::<u32>().ok());
-        let events = token.and_then(|token| lock(&shared.streams).get(&token).cloned());
+        let events = token.and_then(|token| lock(streams).get(&token).cloned());
         let status = match (events, path) {
             (None, _) => "403 Forbidden",
             (Some(events), Some(path)) => {

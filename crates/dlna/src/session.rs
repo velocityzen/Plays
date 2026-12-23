@@ -7,7 +7,6 @@
 //! and when what it says was heard, go by the session's clock, which a test
 //! steps.
 
-use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
@@ -17,8 +16,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
-use network::sync::Stop;
-use network::{Accepted, lock};
+use network::listening::{Listener, Stopper};
+use network::lock;
 
 use crate::device::{Device, Service};
 use crate::error::{Error, Result};
@@ -51,11 +50,6 @@ const LONGEST_SUBSCRIPTION: Duration = Duration::from_secs(3600);
 const EVENT_WITHIN: Duration = Duration::from_secs(10);
 /// How long an event or an unsubscribing has.
 const BRIEF: Duration = Duration::from_secs(2);
-/// How often the events listener looks for one, on the system's clock: a
-/// renderer waits up to this for its event to be taken. Told to stop, it
-/// does at once.
-const TICK: Duration = Duration::from_millis(50);
-
 /// What a session says as it goes.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
@@ -777,46 +771,18 @@ impl Inner {
 }
 
 /// Take the renderer's events, from its `addresses` alone, until
-/// `closing`, which wakes it. What comes from elsewhere is left unread:
+/// `listener` is told to stop. What comes from elsewhere is left unread:
 /// its state is still asked for then, as no event of its own has come.
-/// Each connection is `Accepted` as it's taken, so it closes for the
-/// other end however it's let go of.
-fn listen(inner: &Inner, listener: &TcpListener, addresses: &[IpAddr], closing: &Stop) {
+fn listen(inner: &Inner, mut listener: Listener, addresses: &[IpAddr]) {
     let base = Url::parse(&inner.callback)
         .map(|url| url.path)
         .unwrap_or_default();
     let path = |of: Evented| format!("{base}/{}", of.path());
     let transport = path(Evented::AvTransport);
     let rendering = path(Evented::RenderingControl);
-    // Not waiting in accept, which nothing may wake: once the Mac changes
-    // network, nothing can connect to the address it listens at.
-    if let Err(err) = listener.set_nonblocking(true) {
-        log::info!("dlna: no events: {err}");
-        return;
-    }
-    while !closing.stopped() {
-        let stream = match listener.accept() {
-            Ok((stream, peer)) => {
-                let stream = Accepted::from(stream);
-                if !addresses.contains(&peer.ip()) {
-                    log::debug!("dlna: an event from {peer}, not the renderer");
-                    continue;
-                }
-                stream
-            }
-            Err(err) => {
-                if !matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) {
-                    log::debug!("dlna: events: {err}");
-                }
-                closing.wait(TICK);
-                continue;
-            }
-        };
-        // Taken as the listener is, on macOS.
-        if stream.set_nonblocking(false).is_err() {
+    while let Some((stream, from)) = listener.take() {
+        if !addresses.contains(&from) {
+            log::debug!("dlna: an event from {from}, not the renderer");
             continue;
         }
         // Events are heard one at a time, so each has BRIEF as a whole:
@@ -878,7 +844,7 @@ fn poll(inner: &Inner, wake: &clock::Receiver<()>) {
 /// A session with a renderer.
 pub struct Session {
     inner: Arc<Inner>,
-    closing: Arc<Stop>,
+    closing: Arc<Stopper>,
     listener: Option<JoinHandle<()>>,
     poller: Option<JoinHandle<()>>,
 }
@@ -906,10 +872,11 @@ impl Session {
         let remote = *reached
             .first()
             .ok_or_else(|| Error::protocol(format!("no address for {}", control.host)))?;
-        let addresses: Vec<IpAddr> = reached.iter().map(SocketAddr::ip).collect();
+        let addresses: Vec<IpAddr> = (reached.iter()).map(|at| at.ip().to_canonical()).collect();
         // Events come to the address the renderer is reached from.
         let listener = TcpListener::bind(http::local_address_towards(remote)?)?;
         let listening = listener.local_addr()?;
+        let (listener, closing) = Listener::new(listener)?;
         let (events, receiver) = network::events::events();
         let (polling, wake) = clock::channel(&clock);
         let inner = Arc::new(Inner {
@@ -922,12 +889,10 @@ impl Session {
             polling: Mutex::new(Some(polling)),
             clock,
         });
-        let closing = Arc::new(Stop::default());
         let listened = Arc::clone(&inner);
-        let closed = Arc::clone(&closing);
         let listener = thread::Builder::new()
             .name("dlna events".into())
-            .spawn(move || listen(&listened, &listener, &addresses, &closed))?;
+            .spawn(move || listen(&listened, listener, &addresses))?;
         let services = [
             (Evented::AvTransport, Some(&device.av_transport)),
             (Evented::RenderingControl, device.rendering_control.as_ref()),
@@ -948,8 +913,9 @@ impl Session {
         let poller = match poller {
             Ok(poller) => poller,
             Err(err) => {
-                closing.stop();
-                let _ = listener.join();
+                if closing.stop() {
+                    let _ = listener.join();
+                }
                 inner.unsubscribe();
                 return Err(err.into());
             }
@@ -1132,7 +1098,7 @@ impl Drop for Session {
     /// Leave the renderer as it is, unsubscribed.
     fn drop(&mut self) {
         self.inner.ended.store(true, Ordering::Relaxed);
-        self.closing.stop();
+        let woken = self.closing.stop();
         drop(lock(&self.inner.polling).take());
         // A renewal under way puts its subscription back when answered, so
         // the polling thread is done before they're ended.
@@ -1143,7 +1109,9 @@ impl Drop for Session {
         if self.inner.state().ended != Some(Ended::Gone) {
             self.inner.unsubscribe();
         }
-        if let Some(listener) = self.listener.take() {
+        if let Some(listener) = self.listener.take()
+            && woken
+        {
             let _ = listener.join();
         }
     }

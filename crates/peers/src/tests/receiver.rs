@@ -537,13 +537,12 @@ fn a_sender_not_paired_gets_only_pairing() {
     assert!(heard.is_empty(), "{heard:?}");
 }
 
-/// One device's connections leave room for another's, and one closed leaves
-/// its place to the next.
+/// One closed leaves its place to the next.
 #[test]
 fn only_so_many_connections_of_one_device_are_taken_at_once() {
     let fake = Fake::start();
     let address = fake.addresses()[0];
-    let mut open: Vec<TcpStream> = (0..MOST_FROM_ONE)
+    let mut open: Vec<TcpStream> = (0..LIMITS.from_one)
         .map(|_| TcpStream::connect(address).unwrap())
         .collect();
     // Taken, it would show a PIN for this.
@@ -553,34 +552,15 @@ fn only_so_many_connections_of_one_device_are_taken_at_once() {
     let _ = one_more.write_all(&m1);
     assert_eq!(one_more.read(&mut [0; 16]).unwrap_or(0), 0, "taken");
 
-    let shared = &fake.receiver().shared;
-    assert_eq!(lock(&shared.connections).len(), MOST_FROM_ONE);
-    let another = shared.take(&open[0], [192, 0, 2, 1].into());
-    assert!(another.is_some(), "another device");
-    drop(another);
+    let connections = &fake.receiver().shared.connections;
+    assert_eq!(connections.open().len(), LIMITS.from_one);
 
     // What isn't a pairing message has it closed.
     let mut closed = open.pop().unwrap();
     closed.write_all(b"???").unwrap();
     assert_eq!(closed.read(&mut [0; 16]).unwrap_or(0), 0);
-    assert_eq!(lock(&shared.connections).len(), MOST_FROM_ONE - 1);
+    assert_eq!(connections.open().len(), LIMITS.from_one - 1);
     paired_with(&fake);
-}
-
-#[test]
-fn many_devices_have_no_more_connections_than_all_may() {
-    let fake = Fake::start();
-    let listener = TcpListener::bind(localhost()).unwrap();
-    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let from = |device: usize| {
-        let device = Ipv4Addr::from(device as u32);
-        fake.receiver().shared.take(&stream, device.into())
-    };
-    let mut places: Vec<Place> = (0..MOST_CONNECTIONS).map_while(from).collect();
-    assert_eq!(places.len(), MOST_CONNECTIONS);
-    assert!(from(MOST_CONNECTIONS).is_none());
-    places.pop();
-    assert!(from(MOST_CONNECTIONS).is_some());
 }
 
 /// However much it says meanwhile: here pair-setup's M3 with no PIN shown,

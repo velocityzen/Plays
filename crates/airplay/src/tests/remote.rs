@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpStream};
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use network::events;
@@ -391,7 +391,7 @@ fn a_device_has_no_more_than_its_share_of_connections() {
     let token = listening.token.to_string();
     let asks =
         |stream: &mut TcpStream, token: &str| ask_on(stream, &remote, "/ctrl-int/1/play", token);
-    let mut open: Vec<TcpStream> = (0..MAX_PER_PEER).map(|_| connect(&remote)).collect();
+    let mut open: Vec<TcpStream> = (0..LIMITS.from_one).map(|_| connect(&remote)).collect();
     for stream in &mut open {
         assert_eq!(asks(stream, &token), 204);
     }
@@ -405,44 +405,6 @@ fn a_device_has_no_more_than_its_share_of_connections() {
     assert_eq!(asks(&mut closed, "0"), 403);
     assert!(Message::read(&mut closed, false).is_err());
     assert_eq!(asks(&mut connect(&remote), &token), 204);
-}
-
-#[test]
-fn many_devices_have_no_more_connections_than_all_may() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    let shared = Arc::new(Shared::default());
-    let from = |device: usize| shared.take(&stream, Ipv4Addr::from(device as u32).into());
-    let mut places: Vec<Place> = (0..MAX_CONNECTIONS).map_while(from).collect();
-    assert_eq!(places.len(), MAX_CONNECTIONS);
-    assert!(from(MAX_CONNECTIONS).is_none());
-    places.pop();
-    assert!(from(MAX_CONNECTIONS).is_some());
-}
-
-/// As with no file descriptors left: it neither ends nor runs on at once.
-#[test]
-fn after_a_connection_that_cannot_be_taken_it_waits_and_takes_the_next() {
-    let clock = Clock::stepped(Instant::now());
-    let shared = Arc::new(Shared::default());
-    let (asking, asked) = mpsc::channel();
-    let next = || {
-        asking.send(()).unwrap();
-        Err(io::ErrorKind::Other.into())
-    };
-    thread::scope(|scope| {
-        let accepting = scope.spawn(|| accept(&next, &shared, &clock));
-        for _ in 0..3 {
-            asked.recv().unwrap();
-            clock.until_waiting(1);
-            assert!(asked.try_recv().is_err(), "asked again at once");
-            clock.step(ACCEPT_AGAIN);
-        }
-        asked.recv().unwrap();
-        shared.stop.stop();
-        clock.wake();
-        accepting.join().unwrap();
-    });
 }
 
 /// Dropped, it closes the connections open, and takes no more.

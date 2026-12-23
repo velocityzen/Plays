@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
+use network::room::{Heard, MOST_KEPT, Room, room};
 use network::{claimed, lock};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 
@@ -45,15 +46,6 @@ const BOTH_WITHIN: Duration = Duration::from_secs(SEARCH_WAIT as u64 + 3);
 /// clock, those hearing datagrams on the system's.
 const TICK: Duration = Duration::from_millis(250);
 
-/// The most renderers kept: past it, the one heard from longest ago makes
-/// room for a new one, so adverts sent without end can't keep out a
-/// renderer switched on later.
-const MOST_KEPT: usize = 256;
-/// The most renderers kept at any one address: past it, adverts of others
-/// there are let be, so one host giving many UDNs can't fill the room
-/// others need. A host with many IPv6 addresses still can, for a while,
-/// till those heard from longest ago make room.
-const MOST_AT_ONE: usize = 16;
 /// How many descriptions are read at once, and how many more may wait.
 const DESCRIBERS: usize = 4;
 const WAITING: usize = 64;
@@ -109,8 +101,20 @@ impl Entry {
     }
 }
 
+impl Heard for Entry {
+    type Last = Instant;
+
+    fn last(&self) -> Instant {
+        self.last
+    }
+
+    fn is_at(&self, ip: IpAddr) -> bool {
+        self.from == Some(ip)
+    }
+}
+
 /// The renderers heard of, by the UDN their adverts give, or for another
-/// claiming one, [`claimed`]'s.
+/// claiming one, [`claimed`]'s: as many as `room` says at most.
 #[derive(Default)]
 struct Directory {
     entries: HashMap<String, Entry>,
@@ -285,16 +289,19 @@ impl Directory {
                 // But on loopback, which can't be heard from off this
                 // computer.
                 let from = address_of(&advert.location);
-                let there = self.entries.values().filter(|entry| entry.from == from);
-                if from.is_some_and(|from| !from.is_loopback()) && there.count() >= MOST_AT_ONE {
-                    log::debug!("dlna: {MOST_AT_ONE} renderers at {from:?}; not {key}");
+                let counted = from.filter(|from| !from.is_loopback());
+                let room = room(&self.entries, counted.as_slice());
+                if let Room::None(ip) = room {
+                    log::debug!("dlna: too many renderers at {ip}; not {key}");
                     return None;
                 }
                 if !self.addresses.may_describe(&advert.location, now) {
                     return None;
                 }
-                if self.entries.len() >= MOST_KEPT {
-                    self.make_room();
+                if let Room::Of(oldest) = room {
+                    log::debug!("dlna: {oldest} makes room for {key}");
+                    let found = self.byebye(&oldest);
+                    self.made_room.extend(found);
                 }
                 self.entries.insert(
                     key.clone(),
@@ -303,7 +310,7 @@ impl Directory {
                         heard: now,
                         last: now,
                         location: advert.location.clone(),
-                        from: address_of(&advert.location),
+                        from,
                         v4: None,
                         location_expires: expires,
                         expires,
@@ -365,20 +372,6 @@ impl Directory {
                 self.entries.remove(key);
             }
             None => {}
-        }
-    }
-
-    /// The renderer heard from longest ago gone, to make room for another.
-    fn make_room(&mut self) {
-        let oldest = self
-            .entries
-            .iter()
-            .min_by_key(|(_, entry)| entry.last)
-            .map(|(key, _)| key.clone());
-        if let Some(oldest) = oldest {
-            log::debug!("dlna: {MOST_KEPT} renderers kept; {oldest} makes room");
-            let found = self.byebye(&oldest);
-            self.made_room.extend(found);
         }
     }
 

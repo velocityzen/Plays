@@ -1,4 +1,5 @@
 use super::*;
+use crate::room::{MOST_AT_ONE, MOST_KEPT};
 
 /// Devices that are a name, made from one record of the first type, or
 /// one of the second if there's none of the first.

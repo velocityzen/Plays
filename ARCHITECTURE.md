@@ -171,7 +171,7 @@ A Cargo workspace: Plays, and its crates in `crates/`.
 | Crate | What it is |
 | --- | --- |
 | `chromecast`, `dlna`, `airplay` | Finding and driving Google Cast, UPnP and AirPlay devices; a receiver of each to cast to, with their `receiver` features |
-| `network` | What those share: connecting, bounded HTTP and RTSP, bounded events, claimed ids, mDNS found, announced and advertised |
+| `network` | What those share: connecting, listening and bounded connections, bounded HTTP and RTSP, bounded events, the room for devices found, claimed ids, mDNS found, announced and advertised |
 | `pairing` | HomeKit's pairing with a PIN, both sides, and the encrypted channel it leads to |
 | `peers` | Finding other Plays, pairing with one, and casting to it or being cast to |
 | `playcast` | PlayCast, a streaming device emulator to cast to while developing; Plays doesn't depend on it |

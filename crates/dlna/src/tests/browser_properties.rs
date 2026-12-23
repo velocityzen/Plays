@@ -1,5 +1,6 @@
 use hegel::TestCase;
 use hegel::generators as gs;
+use network::room::MOST_AT_ONE;
 
 use super::tests::{advert, device};
 use super::*;

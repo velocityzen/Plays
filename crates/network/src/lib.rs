@@ -1,19 +1,22 @@
 //! What the casting crates share on the network, so a fix in one reaches
 //! them all: connecting to the first of a device's addresses that takes
 //! it, connections taken that close for the other end however they're let
-//! go of (`Accepted`), reading HTTP and RTSP messages within bounds and in
-//! time, names as they're shown, what a device claiming another's id is
-//! kept as, events sent with a bound on those waiting, the time as a test
-//! steps it, waiting on other threads, and, with the `mdns` feature,
-//! finding devices over mDNS.
+//! go of (`Accepted`), as many at once as a server takes (`listening`),
+//! reading HTTP and RTSP messages within bounds and in time, names as
+//! they're shown, how many devices found are kept (`room`), what one
+//! claiming another's id is kept as, events sent with a bound on those
+//! waiting, the time as a test steps it, waiting on other threads, and,
+//! with the `mdns` feature, finding devices over mDNS.
 
 #![forbid(unsafe_code)]
 
 pub mod clock;
 pub mod events;
 pub mod http;
+pub mod listening;
 #[cfg(feature = "mdns")]
 pub mod mdns;
+pub mod room;
 pub mod sync;
 
 use std::io;
