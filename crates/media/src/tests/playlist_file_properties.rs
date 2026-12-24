@@ -111,10 +111,12 @@ fn an_hls_playlist_is_a_stream_not_a_list(tc: TestCase) {
 fn any_entry_names_a_source_or_nothing_from_anywhere(tc: TestCase) {
     let entry = tc.draw(hegel::one_of!(
         gs::text(),
-        gs::text().map(|path| format!("file://{path}"))
+        gs::text().map(|path| format!("file://{path}")),
+        gs::from_regex("(file://)?/?([a-z/]|%[0-9A-F]{2}|\\x00){0,8}").fullmatch(true)
     ));
     if let Some(Source::File(path)) = resolve(&entry, &Base::Folder(Path::new("/lists"))) {
         assert!(path.is_absolute(), "{path:?}");
+        assert!(!path.to_string_lossy().contains('\0'), "{path:?}");
     }
     let base = Url::parse("https://radio.example/lists/all.m3u").unwrap();
     match resolve(&entry, &Base::Url(&base)) {

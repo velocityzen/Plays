@@ -673,7 +673,7 @@ pub(super) fn start_demuxer(
         let (shared, name) = (shared.clone(), name.to_owned());
         spawn_demux(reader, &demuxer, name.clone())?;
         thread::Builder::new()
-            .name(format!("record {name}"))
+            .name(::decoders::thread_name("record", &name))
             .spawn(move || {
                 guarded(&shared, &name, || {
                     timeshift::keep(input, &mut recorder, || shared.stopped(), &name);
@@ -707,7 +707,7 @@ pub(super) fn spawn_demux(
     let demuxer = demuxer.clone();
     demuxer.shared.hooks().demux_starts(&demuxer);
     thread::Builder::new()
-        .name(format!("demux {name}"))
+        .name(::decoders::thread_name("demux", &name))
         .spawn(move || {
             guarded(&demuxer.shared, &name, || {
                 demux(feed, &demuxer, &name);

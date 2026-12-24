@@ -21,7 +21,7 @@ use crate::frame_cache::{self, Decoded, FrameCache, Keeper, Made, Place};
 use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
 use crate::testing::{changed, changed_since, changes, fixture, until};
-use crate::tests::options;
+use crate::tests::{options, stepped_options};
 
 const OPTIONS: DecodeOptions = DecodeOptions {
     max_short_side: None,
@@ -33,6 +33,23 @@ const OPTIONS: DecodeOptions = DecodeOptions {
 pub(in crate::decoder) fn stepped_shared() -> (Arc<Shared>, Time) {
     let time = Time::stepped(Instant::now());
     (Arc::new(Shared::on(None, 1.0, time.clone())), time)
+}
+
+/// A path with a zero in it, which no file has, nor can a thread's name:
+/// the player says it can't be opened, and plays nothing in its place.
+#[test]
+fn a_path_with_a_zero_in_it_is_said_not_to_open() {
+    let mut path = fixture("clip.mp4").into_os_string();
+    path.push("\0.mp4");
+    let source = Source::File(path.into());
+    let mut player = Player::open(source.clone(), None, stepped_options(true, false).0);
+    until(|| {
+        player.tick();
+        player.error().is_some() || player.frame_pts().is_some()
+    });
+    let why = player.error().expect("it doesn't open").to_string();
+    assert!(why.contains(&format!("could not open {source}")), "{why}");
+    assert_eq!(player.frame_pts(), None);
 }
 
 /// Run `work`, stepping `time`, which `shared` reads, on by `each`

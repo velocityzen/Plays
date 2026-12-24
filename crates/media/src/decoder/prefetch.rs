@@ -93,7 +93,7 @@ impl Prefetch {
         });
         let thread_control = control.clone();
         let spawned = thread::Builder::new()
-            .name(format!("prefetch {}", source.name()))
+            .name(::decoders::thread_name("prefetch", &source.name()))
             .spawn(move || {
                 tone.follow();
                 filters.follow();

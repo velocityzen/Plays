@@ -321,7 +321,7 @@ impl Link {
             let shared = Arc::clone(&shared);
             let served = (server, Arc::clone(&cancel));
             let passing = Arc::clone(&passing_on);
-            let name = super::thread_name("cast to", &device.name);
+            let name = decoders::thread_name("cast to", &device.name);
             let looping = executor.clone();
             Hooked::apart(name, executor, async move {
                 let link = (&*target, &device, served);

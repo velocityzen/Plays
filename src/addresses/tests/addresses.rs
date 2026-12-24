@@ -106,6 +106,11 @@ fn says_which_one_is_no_address_or_that_there_is_none() {
         sources("file://elsewhere/a.mkv"),
         Err("file://elsewhere/a.mkv: That file:// URL names no file on this computer".to_owned())
     );
+    assert_eq!(
+        sources("file:///Movies/a%00.mkv"),
+        Err("file:///Movies/a%00.mkv: That file:// URL names no file on this computer".to_owned())
+    );
+    assert_eq!(sources("/Movies/a\0.mkv"), refused("/Movies/a\0.mkv"));
     for nothing in ["", " \n\t\r\n", " , "] {
         assert_eq!(sources(nothing), Err(NONE.to_owned()));
     }

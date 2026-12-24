@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use url::{Host, Url};
 
 use super::decoder;
-use super::source::{Source, media_in};
+use super::source::{Source, file_at, has_zero, media_in};
 
 /// The extensions of playlist files, lowercase.
 pub const EXTENSIONS: [&str; 3] = ["m3u", "m3u8", "pls"];
@@ -180,10 +180,11 @@ pub enum Base<'a> {
 
 /// What `entry`, from a playlist at `base`, names: a stream, a file by its
 /// URL, or a file by its path, whole or from `base`. `None` for an
-/// address Plays can't open, or a Windows path anywhere else; nor a file
-/// from a playlist from the network, which no one there may open or list
-/// here; nor, from one on the internet, what's on this computer or the
-/// LAN, or a port of its own to connect or listen on (`may_name`).
+/// address Plays can't open, a path with a zero in it (`has_zero`), or a
+/// Windows path anywhere else; nor a file from a playlist from the network,
+/// which no one there may open or list here; nor, from one on the internet,
+/// what's on this computer or the LAN, or a port of its own to connect or
+/// listen on (`may_name`).
 pub fn resolve(entry: &str, base: &Base) -> Option<Source> {
     let source = named(entry, base)?;
     match (base, &source) {
@@ -205,13 +206,13 @@ fn named(entry: &str, base: &Base) -> Option<Source> {
                 return None;
             };
             let url = Url::parse(entry).ok()?;
-            return url.to_file_path().ok().map(Source::File);
+            return file_at(&url).map(Source::File);
         }
         return Source::parse_url(entry).ok();
     }
     match base {
         Base::Folder(folder) => {
-            let path = local_path(entry)?;
+            let path = local_path(entry).filter(|path| !has_zero(path))?;
             Some(Source::File(lexical(&folder.join(path))))
         }
         Base::Url(base) => {

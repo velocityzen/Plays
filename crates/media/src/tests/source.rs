@@ -40,6 +40,21 @@ fn opens_file_urls_from_the_system() {
     assert_eq!(Source::from_open_url("mailto:me@example.com"), None);
 }
 
+/// No file's path has a zero in it, so a URL with one names no file: what
+/// an address with it names is a path, as any other that names no file.
+#[test]
+fn a_file_url_with_a_zero_in_it_names_no_file() {
+    let url = "file:///tmp/a%00.mp4";
+    assert_eq!(Source::from_open_url(url), None);
+    assert_eq!(Source::addressed(url), Source::File(url.into()));
+    assert_eq!(addressed(url), Path::new(url));
+    // The name `a%00.mp4`, its percent sign written as one.
+    assert_eq!(
+        Source::from_open_url("file:///tmp/a%2500.mp4"),
+        Some(Source::File("/tmp/a%00.mp4".into()))
+    );
+}
+
 #[test]
 fn finds_the_media_files_before_and_after_a_file_and_all_of_them() {
     let folder = crate::testing::test_folder("neighbors");

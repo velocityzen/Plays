@@ -95,7 +95,7 @@ impl Converting {
         let thread_control = control.clone();
         let own_name = name.to_owned();
         let spawned = thread::Builder::new()
-            .name(format!("convert {name}"))
+            .name(::decoders::thread_name("convert", name))
             .spawn(move || {
                 if let Some(tone) = tone {
                     tone.follow();

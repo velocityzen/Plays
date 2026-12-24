@@ -259,7 +259,7 @@ pub fn spawn(
     let name = source.name();
     let told = shared.clone();
     let spawned = thread::Builder::new()
-        .name(format!("decode {name}"))
+        .name(::decoders::thread_name("decode", &name))
         .spawn(move || {
             tone.follow();
             filters.follow();

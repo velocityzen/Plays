@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::files;
 use media::Source;
 use media::playlist_file::is_playlist_file;
-use media::source::kind_of;
+use media::source::{has_zero, kind_of};
 
 /// Why a text without any address won't do.
 const NONE: &str = "Enter the URL of a stream or the path of a file";
@@ -152,10 +152,14 @@ fn source(address: &str) -> Result<Source, String> {
         Some(scheme) if scheme.eq_ignore_ascii_case("file") => Source::from_open_url(address)
             .ok_or_else(|| "That file:// URL names no file on this computer".into()),
         Some(_) => Source::parse_url(address),
-        None if address == "~" || starts_bare(address) => {
-            Ok(Source::File(files::full(Path::new(address))))
+        None => {
+            let path = Path::new(address);
+            if (address == "~" || starts_bare(address)) && !has_zero(path) {
+                Ok(Source::File(files::full(path)))
+            } else {
+                Err(NOT_AN_ADDRESS.into())
+            }
         }
-        None => Err(NOT_AN_ADDRESS.into()),
     }
 }
 

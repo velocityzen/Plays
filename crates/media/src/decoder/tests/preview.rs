@@ -444,3 +444,12 @@ fn looking_in_the_cache_it_keeps_its_pictures_till_let_go_of() {
         "let go of"
     );
 }
+
+/// A path with a zero in it, which no file has, nor can a thread's name.
+#[test]
+fn a_path_with_a_zero_in_it_has_nothing_to_preview() {
+    let path = Path::new("/media/clip\0.mp4");
+    let (_preview, previewing) = previewing_with(path, 1.0, false, (IDLE, Time::System));
+    let shown = settled(&previewing, 0.5);
+    assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
+}

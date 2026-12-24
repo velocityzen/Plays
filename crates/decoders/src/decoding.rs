@@ -15,7 +15,7 @@ use ffmpeg::{Discard, Packet, frame};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
-use crate::{Decoder, panic_message};
+use crate::{Decoder, panic_message, thread_name};
 
 /// What the decoder's given: a packet, of which only the frames others
 /// refer to are decoded where it's `left_out`; or the end of the packets
@@ -150,7 +150,7 @@ impl Decoding {
         let thread_control = control.clone();
         let own_name = name.to_owned();
         let thread = thread::Builder::new()
-            .name(format!("decode {name}"))
+            .name(thread_name("decode", name))
             .spawn(move || {
                 let control = &*thread_control;
                 // Gone however it ends.

@@ -282,6 +282,13 @@ fn holds_room_for(target: &frame::Video, source: &frame::Video) -> bool {
     }
 }
 
+/// A thread's name, `what` it does for the file or the device called
+/// `name`: but its zeros, which a thread's name can't have, as starting
+/// one so named panics.
+pub fn thread_name(what: &str, name: &str) -> String {
+    format!("{what} {}", name.replace('\0', ""))
+}
+
 /// What a caught `panic` said: its message, where it has one.
 pub fn panic_message(panic: &(dyn Any + Send)) -> &str {
     panic

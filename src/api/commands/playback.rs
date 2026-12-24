@@ -18,6 +18,7 @@ use crate::block::Direction;
 use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
 use crate::time::Seconds;
+use media::source::{self, has_zero};
 use media::tempo::{MAX_SPEED, MIN_SPEED};
 
 pub const COMMANDS: &[Spec] = &[
@@ -690,8 +691,8 @@ struct PlayFile {
 /// URL, as one whose name isn't UTF-8 is named (`media::source::address`).
 fn file(args: Args) -> Result<PathBuf, Error> {
     let PlayFile { path: given } = args.read()?;
-    let path = media::source::addressed(&given);
-    if !path.is_absolute() {
+    let path = source::addressed(&given);
+    if !path.is_absolute() || has_zero(&path) {
         let why = format!("{given}: give a file's full path");
         return Err(Error::bad_args(args.command, why));
     }

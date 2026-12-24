@@ -21,6 +21,20 @@ fn a_panic_says_its_message_or_that_it_gave_none() {
     }
 }
 
+/// Whatever a file or a device is called, a thread can be named for it.
+#[test]
+fn a_thread_is_named_for_a_name_but_its_zeros() {
+    for (name, called) in [
+        ("clip.mp4", "decode clip.mp4"),
+        ("a\0b.mp4\0", "decode ab.mp4"),
+        ("\0", "decode "),
+    ] {
+        assert_eq!(thread_name("decode", name), called);
+        let named = std::thread::Builder::new().name(thread_name("decode", name));
+        named.spawn(|| ()).unwrap().join().unwrap();
+    }
+}
+
 #[test]
 fn keeps_ffmpegs_pick_where_it_decodes_on_the_gpu_itself() {
     ffmpeg::init().unwrap();

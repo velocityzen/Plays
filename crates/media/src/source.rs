@@ -171,7 +171,7 @@ impl Source {
     /// or folder opened from Finder or dropped on the Dock icon, or a stream.
     pub fn from_open_url(text: &str) -> Option<Self> {
         match url::Url::parse(text) {
-            Ok(url) if url.scheme() == "file" => url.to_file_path().ok().map(Self::File),
+            Ok(url) if url.scheme() == "file" => file_at(&url).map(Self::File),
             _ => Self::parse_url(text).ok(),
         }
     }
@@ -315,10 +315,22 @@ pub fn address(path: &Path) -> String {
     }
 }
 
+/// Whether `path` has a zero in it, as no file's path has: one that comes
+/// from outside, as `%00` in a `file://` URL does, is refused there, as
+/// naming a thread for it panics, and titling a window on Wayland.
+pub fn has_zero(path: &Path) -> bool {
+    path.as_os_str().as_encoded_bytes().contains(&0)
+}
+
+/// The file on this computer the `file://` URL `url` names, if it does.
+pub fn file_at(url: &url::Url) -> Option<PathBuf> {
+    url.to_file_path().ok().filter(|path| !has_zero(path))
+}
+
 /// The path `address` names.
 pub fn addressed(address: &str) -> PathBuf {
     match url::Url::parse(address) {
-        Ok(url) if url.scheme() == "file" => url.to_file_path().unwrap_or_else(|()| address.into()),
+        Ok(url) if url.scheme() == "file" => file_at(&url).unwrap_or_else(|| address.into()),
         _ => address.into(),
     }
 }

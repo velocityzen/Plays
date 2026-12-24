@@ -282,7 +282,7 @@ impl Control {
     fn spawn(self: &Arc<Self>) -> bool {
         let control = self.clone();
         let spawned = thread::Builder::new()
-            .name(format!("preview {}", self.source.name()))
+            .name(::decoders::thread_name("preview", &self.source.name()))
             .spawn(move || {
                 control.tone.follow();
                 Previewer::new(control).run();

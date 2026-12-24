@@ -21,6 +21,7 @@ use crate::settings::{Panel, Save, Settings, SeveralFiles};
 use crate::settings_window::{ABOUT, DEFAULT_PLAYER, SettingsView};
 use media::Source;
 use media::ffmpeg_version;
+use media::source::has_zero;
 use ui::sentence::capitalized;
 use ui::theme::layout::WINDOW_SIZE;
 
@@ -777,8 +778,9 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
 /// What `url` opens: a file or folder by its full path or file:// URL, or
 /// a stream; or why it's neither.
 pub(super) fn source(url: &str) -> Result<Source, String> {
-    if Path::new(url).is_absolute() {
-        return Ok(Source::File(url.into()));
+    let path = Path::new(url);
+    if path.is_absolute() && !has_zero(path) {
+        return Ok(Source::File(path.into()));
     }
     if let Some(source) = Source::from_open_url(url) {
         return Ok(source);

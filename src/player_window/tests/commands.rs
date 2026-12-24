@@ -298,6 +298,21 @@ fn play_file_instead_takes_a_file_by_its_url_its_name_whole(cx: &mut TestAppCont
             "https://example.com/a.mkv: give a file's full path"
         ))
     );
+    // No file's path has a zero in it.
+    for zero in ["/media/a\0.mkv", "file:///media/a%00.mkv"] {
+        let refused = run_on(
+            &mut cx,
+            &block,
+            "block.playback.play_file",
+            json!({"path": zero}),
+        );
+        let why = format!("{zero}: give a file's full path");
+        assert_eq!(
+            refused,
+            Err(Error::bad_args("block.playback.play_file", why))
+        );
+    }
+    plays(&mut cx, &odd);
 }
 
 #[gpui::test]
@@ -608,6 +623,14 @@ fn open_plays_paths_and_urls_in_the_window_named_or_in_front(cx: &mut TestAppCon
         (
             "gopher://192.0.2.1/clip.mp4",
             "gopher://192.0.2.1/clip.mp4: gopher:// streams aren't supported",
+        ),
+        (
+            "/media/a\0.mkv",
+            "/media/a\0.mkv: give a file's full path, or a URL",
+        ),
+        (
+            "file:///media/a%00.mkv",
+            "file:///media/a%00.mkv: file:// streams aren't supported",
         ),
     ] {
         let wrong = run(

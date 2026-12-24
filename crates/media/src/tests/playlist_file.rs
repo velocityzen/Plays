@@ -132,6 +132,27 @@ fn entries_name_files_from_the_playlist_s_folder() {
     assert_eq!(resolve("gopher://radio.example/", &folder), None);
 }
 
+/// No file's path has a zero in it: an entry with one is left out, as
+/// others Plays can't open are, however it's written.
+#[test]
+fn an_entry_with_a_zero_in_it_is_left_out() {
+    let folder = Base::Folder(Path::new("/music"));
+    for entry in ["a\0.mp3", "/else/a\0.mp3", "file:///else/a%00.mp3"] {
+        assert_eq!(resolve(entry, &folder), None, "{entry:?}");
+    }
+    // A name with a percent sign in it, written so.
+    assert_eq!(
+        resolve("file:///else/a%2500.mp3", &folder),
+        Some(file("/else/a%00.mp3"))
+    );
+
+    let folder = crate::testing::test_folder("playlist-zero");
+    std::fs::create_dir_all(&folder).unwrap();
+    let list = folder.join("list.m3u");
+    std::fs::write(&list, "/a.mp3\nfile:///b%00.mp3\nc\0.mp3\n/d.mp3\n").unwrap();
+    assert_eq!(read(&list).unwrap(), [file("/a.mp3"), file("/d.mp3")]);
+}
+
 #[cfg(not(windows))]
 #[test]
 fn windows_paths_name_files_here_but_for_their_drives() {

@@ -291,3 +291,12 @@ fn a_plan_fills_the_nearer_side_first_within_the_media() {
     };
     assert_eq!(plan.next(&cache, &[]), Some(Task::Fill(0.0, 1.5)));
 }
+
+/// A path with a zero in it, which no file has, nor can a thread's name.
+#[test]
+fn a_path_with_a_zero_in_it_has_nothing_to_prefetch() {
+    let (prefetch, cache) = prefetching("clip\0.mp4", 1 << 20);
+    prefetch.want(Some(around(0.5, 1.0)));
+    settled(&prefetch);
+    assert_eq!(cache.len(), 0);
+}

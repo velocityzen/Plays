@@ -19,8 +19,8 @@ pub enum Spawner {
 
 impl Spawner {
     /// Do `work`, on a thread named for `what` it does with the device
-    /// called `name` (`thread_name`) where it goes on a thread. Where no
-    /// thread can be had, it's dropped undone, and the error said.
+    /// called `name` (`decoders::thread_name`) where it goes on a thread.
+    /// Where no thread can be had, it's dropped undone, and the error said.
     pub fn spawn(
         self,
         what: &str,
@@ -34,7 +34,7 @@ impl Spawner {
                 Ok(())
             }
             Self::Threads => thread::Builder::new()
-                .name(super::thread_name(what, name))
+                .name(decoders::thread_name(what, name))
                 .spawn(work)
                 .map(drop),
         }
