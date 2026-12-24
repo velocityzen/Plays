@@ -22,7 +22,7 @@ pub fn fetch(
     limit: usize,
     stop: impl Fn() -> bool,
 ) -> Result<Option<Fetched>> {
-    let mut connection = Connection::open(url, options, stop)?;
+    let mut connection = Connection::open(url.as_bytes(), options, stop)?;
     let Some(body) = connection.read_all(limit)? else {
         return Ok(None);
     };
@@ -61,9 +61,10 @@ unsafe impl<S: Send> Send for Connection<S> {}
 
 impl<S: Fn() -> bool> Connection<S> {
     /// A connection to `url`, opened with `options`; its reads give up
-    /// once `stop` says so.
-    pub fn open(url: &str, mut options: Dictionary, stop: S) -> Result<Self, ffmpeg::Error> {
-        if url.starts_with("crypto") {
+    /// once `stop` says so. Its bytes are FFmpeg's to read, as the path of
+    /// a file in it needn't be UTF-8.
+    pub fn open(url: &[u8], mut options: Dictionary, stop: S) -> Result<Self, ffmpeg::Error> {
+        if url.starts_with(b"crypto") {
             // What it decrypts goes on from what it read, not from the
             // start, and can't be told once it's open.
             options.set("reconnect_streamed", "0");
@@ -211,4 +212,4 @@ impl<S> Drop for Connection<S> {
 
 #[cfg(test)]
 #[path = "tests/fetch.rs"]
-mod tests;
+pub(super) mod tests;

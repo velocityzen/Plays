@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -6,7 +7,11 @@ use std::time::{Duration, Instant};
 use url::Url;
 
 use super::*;
-use crate::testing::http;
+use crate::decoder::fetch::tests::{KEY, encrypted};
+use crate::decoder::open_input;
+use crate::source::Source;
+use crate::testing::made::{kept, made_in};
+use crate::testing::{http, stream_media, test_folder};
 
 /// Where the playlists and their segments are.
 const BASE: &str = "http://example.test/";
@@ -724,6 +729,111 @@ fn files_on_disk_reach_nothing_else() {
         Some(io::ErrorKind::Unsupported),
         "a part of a file encrypted"
     );
+}
+
+/// Names a folder may have: on Linux any bytes, where macOS's own disks
+/// refuse one that isn't UTF-8.
+fn folder_names() -> Vec<&'static OsStr> {
+    let mut names = vec![OsStr::new("films"), OsStr::new("films \u{e9}")];
+    if cfg!(target_os = "linux") {
+        names.push(OsStr::from_bytes(b"films\xff"));
+    }
+    names
+}
+
+/// The encrypted file at `path`, as an HLS playlist on disk reaches it.
+fn connect_encrypted(path: PathBuf) -> io::Result<Box<dyn Link>> {
+    let url = format!("crypto+{}", Url::from_file_path(path).unwrap());
+    let options = KEY.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    Files.connect(&url, &options, Arc::new(|| false))
+}
+
+#[test]
+fn an_encrypted_file_on_disk_is_decrypted_whatever_its_folder_is_called() {
+    let (encrypted, plain) = encrypted();
+    for name in folder_names() {
+        let folder = test_folder("files encrypted").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("segment.ts"), &encrypted).unwrap();
+        let link = connect_encrypted(folder.join("segment.ts")).unwrap();
+        assert_eq!(read_link(link), plain, "{name:?}");
+    }
+}
+
+/// The disk says there's none, asked by that name, on macOS too.
+#[test]
+fn an_encrypted_file_that_isnt_there_is_not_found_whatever_its_folder_is_called() {
+    let folder = test_folder("files encrypted gone");
+    std::fs::create_dir_all(folder.join("films")).unwrap();
+    let there = folder.join("films/segment.ts");
+    std::fs::write(&there, encrypted().0).unwrap();
+    for name in ["films gone".as_bytes(), b"films\xff"] {
+        let gone = folder.join(OsStr::from_bytes(name)).join("segment.ts");
+        let missing = connect_encrypted(gone).err().map(|err| err.kind());
+        assert_eq!(missing, Some(io::ErrorKind::NotFound), "{name:?}");
+    }
+    // Nor is one opened by what comes before a zero in its name.
+    let mut cut = there.into_os_string();
+    cut.push("\0.ts");
+    assert!(connect_encrypted(cut.into()).is_err());
+}
+
+/// The HLS of `stream_media`'s stream, its segments encrypted.
+fn encrypted_hls() -> PathBuf {
+    const HLS: &[&str] = &["-c", "copy", "-f", "hls", "-hls_time", "1"];
+    const VOD: &[&str] = &["-hls_list_size", "0", "-hls_playlist_type", "vod"];
+    let stream = stream_media().join("stream.ts");
+    let recipe = format!("{HLS:?} {VOD:?}");
+    made_in(&kept(), "hls-encrypted", &recipe, |hls| {
+        let make = || -> io::Result<bool> {
+            std::fs::create_dir(hls)?;
+            // Of a media file's extension, or FFmpeg refuses it.
+            let key = hls.join("key.ts");
+            std::fs::write(&key, bytes(5, 16))?;
+            let told = hls.join("key.txt");
+            std::fs::write(&told, format!("key.ts\n{}\n", key.display()))?;
+            let status = crate::testing::ffmpeg()
+                .args(["-hide_banner", "-loglevel", "error", "-i"])
+                .arg(&stream)
+                .args(HLS)
+                .args(VOD)
+                .arg("-hls_key_info_file")
+                .arg(told)
+                .arg("-hls_segment_filename")
+                .arg(hls.join("segment%d.ts"))
+                .arg(hls.join("vod.m3u8"))
+                .status()?;
+            Ok(status.success())
+        };
+        match make() {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("ffmpeg couldn't make the encrypted HLS".into()),
+            Err(err) => Err(err.to_string()),
+        }
+    })
+}
+
+/// Each segment decrypted with the key beside it, as much is read as of
+/// the same playlist not encrypted.
+#[test]
+fn an_encrypted_playlist_on_disk_plays_whatever_its_folder_is_called() {
+    let packets = |list: PathBuf| {
+        let mut input = open_input(&Source::File(list), None, || false).unwrap();
+        input.packets().count()
+    };
+    let all = packets(stream_media().join("hls/vod.m3u8"));
+    assert!(all > 0);
+    let made = encrypted_hls();
+    let text = std::fs::read_to_string(made.join("vod.m3u8")).unwrap();
+    assert!(text.contains("#EXT-X-KEY:METHOD=AES-128"), "{text}");
+    for name in folder_names() {
+        let folder = test_folder("hls encrypted").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        for entry in std::fs::read_dir(&made).unwrap().flatten() {
+            std::fs::copy(entry.path(), folder.join(entry.file_name())).unwrap();
+        }
+        assert_eq!(packets(folder.join("vod.m3u8")), all, "{name:?}");
+    }
 }
 
 #[test]

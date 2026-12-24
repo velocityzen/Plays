@@ -4,7 +4,7 @@ use subtitles::testing::{pgs, webvtt_mkv, webvtt_mp4};
 use crate::subtitles::tests::cue_of;
 
 fn naming(middle: &str) -> Naming {
-    Naming::parse(middle)
+    Naming::parse(middle.as_bytes())
 }
 
 /// A whole file ending partway through a character isn't UTF-8; the
@@ -109,6 +109,153 @@ fn finds_files_for_a_video() {
     assert_eq!(found[6].1.language.as_deref(), Some("eng"));
 }
 
+/// As Linux gives them, any bytes: a name goes with a video's of the same
+/// bytes, but for the case of ASCII's letters, and no other.
+#[test]
+fn names_are_matched_by_their_bytes() {
+    let said = |name: &'static [u8], stem: &[u8]| {
+        let (base, extension) = split_extension(name)?;
+        Some((middle(base, Some(stem))?, extension))
+    };
+    assert_eq!(said(b"clip\xff.srt", b"clip\xff"), Some((&b""[..], "srt")));
+    assert_eq!(
+        said(b"CLIP\xff.en.ASS", b"clip\xff"),
+        Some((&b"en"[..], "ass"))
+    );
+    assert_eq!(
+        said(b"clip.caf\xe9.srt", b"clip"),
+        Some((&b"caf\xe9"[..], "srt"))
+    );
+    for another in [
+        &b"clip\xfe.srt"[..],
+        b"clip.srt",
+        b"clip\xff2.srt",
+        "clip\u{fffd}.srt".as_bytes(),
+        // Of a character the video's name has the start of.
+        b"clip\xff\xa9.srt",
+    ] {
+        assert_eq!(said(another, b"clip\xff"), None, "{another:?}");
+    }
+    for other in [
+        &b"clip\xff.nfo"[..],
+        b"clip\xff.sr\xff",
+        b"clip\xff",
+        b".srt",
+    ] {
+        assert_eq!(split_extension(other), None, "{other:?}");
+    }
+
+    let forced = Naming::parse(b"en.caf\xe9.forced");
+    assert_eq!(forced.language.as_deref(), Some("en"));
+    assert_eq!(forced.title.as_deref(), Some("caf\u{fffd}"));
+    assert!(forced.forced);
+}
+
+/// `name`, bytes that needn't be UTF-8, as a path: macOS's own disks
+/// refuse one that isn't.
+#[cfg(target_os = "linux")]
+fn odd(name: &[u8]) -> &Path {
+    Path::new(std::ffi::OsStr::from_bytes(name))
+}
+
+/// The files `find` finds for the video `name` in `dir`, by their paths
+/// there, and what their names say.
+#[cfg(target_os = "linux")]
+fn found_for(dir: &Path, name: &[u8]) -> Vec<(PathBuf, Naming)> {
+    find(&dir.join(odd(name)))
+        .into_iter()
+        .map(|found| {
+            let path = found.path.strip_prefix(dir).unwrap();
+            (path.to_owned(), found.naming)
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn finds_files_for_a_video_whose_name_isnt_utf8() {
+    let dir = crate::testing::test_folder("find-odd-video");
+    fs::create_dir_all(dir.join(odd(b"Subs/CLIP\xff"))).unwrap();
+    fs::create_dir_all(dir.join(odd(b"Subs/clip\xfe"))).unwrap();
+    let names: [&[u8]; 14] = [
+        b"clip\xff.mp4",
+        b"clip\xff.srt",
+        b"CLIP\xff.en.forced.ASS",
+        b"clip\xff.de.idx",
+        b"clip\xff.de.sub",
+        b"Subs/clip\xff.es.vtt",
+        b"Subs/CLIP\xff/2_English.srt",
+        // Other videos', their names alike but for such bytes.
+        b"clip.mp4",
+        b"clip.srt",
+        b"clip\xfe.srt",
+        b"clip\xff2.srt",
+        "clip\u{fffd}.srt".as_bytes(),
+        b"Subs/clip\xfe.srt",
+        b"Subs/clip\xfe/English.srt",
+    ];
+    for name in names {
+        fs::write(dir.join(odd(name)), "").unwrap();
+    }
+    let found = found_for(&dir, b"clip\xff.mp4");
+    let paths: Vec<&Path> = found.iter().map(|(path, _)| path.as_path()).collect();
+    assert_eq!(
+        paths,
+        [
+            odd(b"clip\xff.de.idx"),
+            odd(b"CLIP\xff.en.forced.ASS"),
+            odd(b"clip\xff.srt"),
+            odd(b"Subs/clip\xff.es.vtt"),
+            odd(b"Subs/CLIP\xff/2_English.srt"),
+        ]
+    );
+    assert_eq!(found[1].1.language.as_deref(), Some("en"));
+    assert!(found[1].1.forced);
+    assert_eq!(found[2].1, Naming::default());
+
+    let beside: Vec<PathBuf> = (found_for(&dir, b"clip.mp4").into_iter())
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(beside, [Path::new("clip.srt")]);
+}
+
+/// Subtitle files of names that aren't UTF-8, for a video whose name is.
+#[cfg(target_os = "linux")]
+#[test]
+fn finds_files_whose_own_names_arent_utf8() {
+    let dir = crate::testing::test_folder("find-odd-subtitles");
+    fs::create_dir_all(dir.join("Subs/Movie")).unwrap();
+    let names: [&[u8]; 8] = [
+        b"Movie.mkv",
+        // "Рус" in Windows-1251.
+        b"Movie.\xd0\xf3\xf1.srt",
+        b"Movie\xff.srt",
+        // An index with the bitmaps it's for, their names' letters in
+        // another case, and one whose bitmaps have another's name.
+        b"Subs/Movie/a\xff.idx",
+        b"Subs/Movie/A\xff.sub",
+        b"Subs/Movie/b\xfe.idx",
+        b"Subs/Movie/b\xff.sub",
+        b"Subs/Movie/c\xff.nfo",
+    ];
+    for name in names {
+        fs::write(dir.join(odd(name)), "").unwrap();
+    }
+    let found = found_for(&dir, b"Movie.mkv");
+    let paths: Vec<&Path> = found.iter().map(|(path, _)| path.as_path()).collect();
+    assert_eq!(
+        paths,
+        [
+            odd(b"Movie.\xd0\xf3\xf1.srt"),
+            odd(b"Subs/Movie/a\xff.idx"),
+            odd(b"Subs/Movie/b\xfe.idx"),
+            odd(b"Subs/Movie/b\xff.sub"),
+        ]
+    );
+    let title = "\u{fffd}".repeat(3);
+    assert_eq!(found[0].1.title.as_deref(), Some(title.as_str()));
+}
+
 /// On a share far away each look at a file is a trip: only those named
 /// for the video, or its folders, are looked at, and the folder's listing
 /// says what each is. Only a link is looked at again, to follow it.
@@ -199,6 +346,34 @@ fn tells_text_encodings() {
     let sample = usize::try_from(ENCODING_SAMPLE_BYTES).unwrap();
     fs::write(&long, format!("a{}", "\u{e9}".repeat(sample))).unwrap();
     assert_eq!(text_encoding(&long), None);
+}
+
+/// A file with an old-encoded name likely holds text in the same
+/// encoding.
+#[cfg(target_os = "linux")]
+#[test]
+fn tells_the_text_encoding_of_a_file_whose_name_isnt_utf8() {
+    let dir = crate::testing::test_folder("odd-name-encodings");
+    fs::create_dir_all(&dir).unwrap();
+    let line = "Привет, как дела? Это субтитры.";
+    let text = format!("1\n00:00:01,000 --> 00:00:02,000\n{line}\n");
+    let (cp1251, _, _) = encoding_rs::WINDOWS_1251.encode(&text);
+    // "Фильм" in Windows-1251.
+    let path = dir.join(odd(b"\xd4\xe8\xeb\xfc\xec.srt"));
+    fs::write(&path, &cp1251).unwrap();
+    assert_eq!(text_encoding(&path), Some("windows-1251"));
+    let (mut decoder, mut file) =
+        SubtitleFile::open((&path, 0), 0, &Video::default(), &AtomicBool::new(false)).unwrap();
+    let cue = cue_of(file.next(f64::INFINITY).unwrap(), &mut decoder, 0.0).unwrap();
+    assert_eq!(cue.content.unwrap().texts[0].text, line);
+
+    // None to tell of text in UTF-8, nor of bitmaps.
+    let utf8 = dir.join(odd(b"utf8\xff.srt"));
+    fs::write(&utf8, &text).unwrap();
+    assert_eq!(text_encoding(&utf8), None);
+    let bitmaps = dir.join(odd(b"disc\xff.sup"));
+    fs::write(&bitmaps, &cp1251).unwrap();
+    assert_eq!(text_encoding(&bitmaps), None);
 }
 
 /// A folder of the test's own, `test`, holding `files`, each named and
@@ -996,4 +1171,21 @@ fn a_tests_thread_opening_a_subtitle_file_does_the_work_of_its_search() {
         gate.open();
     });
     assert!(!work.settled(), "at work");
+}
+
+/// A subtitle file whose name isn't UTF-8, as Linux may have one, added to
+/// a video: macOS's own disks refuse such a name.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_subtitle_file_whose_name_isnt_utf8_is_added() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let folder = crate::testing::test_folder("odd-name-subtitles");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(std::ffi::OsStr::from_bytes(b"clip\xff.srt"));
+    fs::write(&path, "1\n00:00:00,000 --> 00:00:01,000\nHello\n").unwrap();
+    let tracks = added(&path, None).unwrap();
+    let files: Vec<_> = (tracks.iter())
+        .filter_map(|track| Some(track.file.as_ref()?.path.as_path()))
+        .collect();
+    assert_eq!(files, [path.as_path()]);
 }

@@ -13,6 +13,7 @@
 
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek as _, SeekFrom};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -104,7 +105,8 @@ impl Network for Ffmpeg {
         for (key, value) in options {
             dictionary.set(key, value);
         }
-        let connection = Connection::open(url, dictionary, move || stop()).map_err(io_error)?;
+        let connection =
+            Connection::open(url.as_bytes(), dictionary, move || stop()).map_err(io_error)?;
         Ok(Box::new(connection))
     }
 }
@@ -136,8 +138,9 @@ impl Network for Files {
                 format!("{url}: Plays reads no encrypted part of a file"),
             ));
         }
-        let path = file_path(inner)?;
-        let path = path.to_str().ok_or_else(|| no_file(url))?;
+        // By the bytes of its path, which needn't be UTF-8.
+        let mut address = b"crypto:".to_vec();
+        address.extend_from_slice(file_path(inner)?.as_os_str().as_bytes());
         let mut dictionary = ffmpeg::Dictionary::new();
         dictionary.set("protocol_whitelist", ffmpeg_safe::FILE_PROTOCOLS);
         for (key, value) in options
@@ -146,8 +149,8 @@ impl Network for Files {
         {
             dictionary.set(key, value);
         }
-        let connection = Connection::open(&format!("crypto:{path}"), dictionary, move || stop())
-            .map_err(io_error)?;
+        let connection =
+            Connection::open(&address, dictionary, move || stop()).map_err(io_error)?;
         Ok(Box::new(connection))
     }
 

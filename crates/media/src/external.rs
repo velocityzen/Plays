@@ -12,6 +12,7 @@
 
 use std::fs::{self, DirEntry, File};
 use std::io::Read;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,17 +70,18 @@ pub struct Naming {
 }
 
 /// The subtitle files for the video at `video`, those beside it first,
-/// each folder's in name order.
+/// each folder's in name order. Names are matched by their bytes, as one
+/// on Linux needn't be UTF-8.
 pub fn find(video: &Path) -> Vec<Found> {
-    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem().and_then(|s| s.to_str()))
-    else {
+    let (Some(dir), Some(stem)) = (video.parent(), video.file_stem()) else {
         return Vec::new();
     };
+    let stem = stem.as_bytes();
     let mut found = Vec::new();
     let beside = listing(dir);
     collect(&beside, Some(stem), &mut found);
     for folder in folders(&beside, |name| {
-        name.eq_ignore_ascii_case("subs") || name.eq_ignore_ascii_case("subtitles")
+        name.eq_ignore_ascii_case(b"subs") || name.eq_ignore_ascii_case(b"subtitles")
     }) {
         let in_folder = listing(&folder);
         collect(&in_folder, Some(stem), &mut found);
@@ -98,10 +100,10 @@ fn listing(dir: &Path) -> Vec<DirEntry> {
 }
 
 /// The folders among `entries` whose names pass `matches`.
-fn folders(entries: &[DirEntry], matches: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+fn folders(entries: &[DirEntry], matches: impl Fn(&[u8]) -> bool) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = entries
         .iter()
-        .filter(|entry| entry.file_name().to_str().is_some_and(&matches))
+        .filter(|entry| matches(entry.file_name().as_bytes()))
         .filter(|entry| is_folder(entry))
         .map(DirEntry::path)
         .collect();
@@ -111,29 +113,29 @@ fn folders(entries: &[DirEntry], matches: impl Fn(&str) -> bool) -> Vec<PathBuf>
 
 /// Add the subtitle files among `entries` named after `stem`, or all of
 /// them.
-fn collect(entries: &[DirEntry], stem: Option<&str>, found: &mut Vec<Found>) {
-    let mut files: Vec<(String, PathBuf)> = entries
+fn collect(entries: &[DirEntry], stem: Option<&[u8]>, found: &mut Vec<Found>) {
+    let mut files: Vec<(Vec<u8>, PathBuf)> = entries
         .iter()
-        .filter_map(|entry| Some((entry.file_name().to_str()?.to_owned(), entry)))
+        .map(|entry| (entry.file_name().into_vec(), entry))
         .filter(|(name, _)| {
             split_extension(name).is_some_and(|(base, _)| middle(base, stem).is_some())
         })
         .filter(|(_, entry)| is_file(entry))
         .map(|(name, entry)| (name, entry.path()))
         .collect();
-    files.sort_by_cached_key(|(name, _)| name.to_lowercase());
+    files.sort_by_cached_key(|(name, _)| lowercase(name));
     // VobSub is an `.idx` file and a `.sub` file; FFmpeg opens the `.idx`.
-    let vobsubs: Vec<String> = files
+    let vobsubs: Vec<Vec<u8>> = files
         .iter()
         .filter_map(|(name, _)| split_extension(name))
-        .filter(|(_, extension)| extension == "idx")
-        .map(|(base, _)| base.to_lowercase())
+        .filter(|(_, extension)| *extension == "idx")
+        .map(|(base, _)| lowercase(base))
         .collect();
     for (name, path) in &files {
         let Some((base, extension)) = split_extension(name) else {
             continue;
         };
-        if extension == "sub" && vobsubs.contains(&base.to_lowercase()) {
+        if extension == "sub" && vobsubs.contains(&lowercase(base)) {
             continue;
         }
         let Some(middle) = middle(base, stem) else {
@@ -150,34 +152,49 @@ fn collect(entries: &[DirEntry], stem: Option<&str>, found: &mut Vec<Found>) {
 /// the video's name, `stem`, and the extension: `en.forced` of
 /// `Movie.en.forced` for `Movie`. All of it if there's no video's name, and
 /// `None` for another video's, such as `Movie 2` for `Movie`.
-fn middle<'a>(base: &'a str, stem: Option<&str>) -> Option<&'a str> {
+fn middle<'a>(base: &'a [u8], stem: Option<&[u8]>) -> Option<&'a [u8]> {
     let Some(stem) = stem else {
         return Some(base);
     };
     match strip_prefix_ignore_case(base, stem)? {
-        "" => Some(""),
-        rest => rest.strip_prefix('.'),
+        b"" => Some(b""),
+        rest => rest.strip_prefix(b"."),
     }
 }
 
-/// A subtitle file's name without its extension, and the extension in
-/// lowercase; `None` for other files.
-fn split_extension(name: &str) -> Option<(&str, String)> {
-    let (base, extension) = name.rsplit_once('.')?;
-    let extension = extension.to_ascii_lowercase();
-    (!base.is_empty() && EXTENSIONS.contains(&extension.as_str())).then_some((base, extension))
+/// A subtitle file's name without its extension, and the extension, one
+/// of `EXTENSIONS`; `None` for other files.
+fn split_extension(name: &[u8]) -> Option<(&[u8], &'static str)> {
+    let dot = name.iter().rposition(|&byte| byte == b'.')?;
+    let (base, extension) = (&name[..dot], &name[dot + 1..]);
+    let known = EXTENSIONS
+        .iter()
+        .find(|known| known.as_bytes().eq_ignore_ascii_case(extension))?;
+    (!base.is_empty()).then_some((base, known))
 }
 
-fn strip_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = text.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix)
-        .then(|| &text[prefix.len()..])
+fn strip_prefix_ignore_case<'a>(name: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    let (head, rest) = name.split_at_checked(prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(rest)
+}
+
+/// `name` in lowercase, but for the bytes in it that aren't UTF-8, left as
+/// they are: names that differ in those alone still do.
+fn lowercase(name: &[u8]) -> Vec<u8> {
+    let mut lower = Vec::with_capacity(name.len());
+    for chunk in name.utf8_chunks() {
+        lower.extend_from_slice(chunk.valid().to_lowercase().as_bytes());
+        lower.extend_from_slice(chunk.invalid());
+    }
+    lower
 }
 
 impl Naming {
     /// Read the part of a file name between the video's name and the
-    /// extension, such as `en.forced` or `2_English`.
-    fn parse(middle: &str) -> Self {
+    /// extension, such as `en.forced` or `2_English`; what isn't UTF-8 in
+    /// it as replacement characters.
+    fn parse(middle: &[u8]) -> Self {
+        let middle = String::from_utf8_lossy(middle);
         let mut naming = Self::default();
         let mut title = Vec::new();
         for part in middle.split('.').filter(|part| !part.is_empty()) {
@@ -291,21 +308,12 @@ pub fn tracks(video: &Path) -> Vec<Track> {
 /// those beside it are, else all of it, as those in a folder of the
 /// video's own are. Opening it to see can take a while.
 pub fn added(path: &Path, video: Option<&Path>) -> Result<Vec<Track>> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
+    let name = path.file_name().unwrap_or_default().as_bytes();
     let base = split_extension(name).map_or_else(
-        || {
-            path.file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or_default()
-        },
+        || path.file_stem().unwrap_or_default().as_bytes(),
         |(base, _)| base,
     );
-    let stem = video
-        .and_then(Path::file_stem)
-        .and_then(|stem| stem.to_str());
+    let stem = video.and_then(Path::file_stem).map(|stem| stem.as_bytes());
     let naming = middle(base, stem).or_else(|| middle(base, None));
     let found = Found {
         path: path.to_owned(),
@@ -736,9 +744,8 @@ impl Drop for Reading {
 /// (which FFmpeg reads itself), by its iconv name, for FFmpeg to convert.
 /// Reads some of it, so not for the UI thread.
 pub fn text_encoding(path: &Path) -> Option<&'static str> {
-    let name = path.file_name()?.to_str()?;
-    let (_, extension) = split_extension(name)?;
-    if UNTOLD_EXTENSIONS.contains(&extension.as_str()) {
+    let (_, extension) = split_extension(path.file_name()?.as_bytes())?;
+    if UNTOLD_EXTENSIONS.contains(&extension) {
         return None;
     }
     let mut bytes = Vec::new();

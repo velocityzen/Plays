@@ -121,12 +121,15 @@ fn a_file_of_a_length_broken_off_for_good_isnt_whole() {
     server.join().unwrap();
 }
 
-#[test]
-fn an_encrypted_file_of_no_length_ends_where_its_server_ends_it() {
-    // CBC-AES128 of NIST SP 800-38A, F.2.1. Its last byte, 0x10, says that
-    // its last block is padding.
-    let key = "2b7e151628aed2a6abf7158809cf4f3c";
-    let iv = "000102030405060708090a0b0c0d0e0f";
+/// The key and the IV `encrypted` is encrypted with, as FFmpeg's options.
+pub const KEY: [(&str, &str); 2] = [
+    ("key", "2b7e151628aed2a6abf7158809cf4f3c"),
+    ("iv", "000102030405060708090a0b0c0d0e0f"),
+];
+
+/// A file encrypted, and what it holds: CBC-AES128 of NIST SP 800-38A,
+/// F.2.1. Its last byte, 0x10, says that its last block is padding.
+pub fn encrypted() -> (Vec<u8>, Vec<u8>) {
     let encrypted = hex(
         "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2\
          73bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7",
@@ -135,12 +138,19 @@ fn an_encrypted_file_of_no_length_ends_where_its_server_ends_it() {
         "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51\
          30c81c46a35ce411e5fbc1191a0a52ef",
     );
+    (encrypted, plain)
+}
+
+#[test]
+fn an_encrypted_file_of_no_length_ends_where_its_server_ends_it() {
+    let (encrypted, plain) = encrypted();
     let dir = folder("encrypted", &encrypted);
     for ends in [Unsized::Chunked, Unsized::Closed] {
         let (address, asked) = http::serve_unsized(dir.clone(), ends, false);
         let mut options = ffmpeg_safe::network_options();
-        options.set("key", key);
-        options.set("iv", iv);
+        for (name, value) in KEY {
+            options.set(name, value);
+        }
         let got = fetched(&format!("crypto+http://{address}/file"), options);
         assert_eq!(got.as_ref(), Some(&plain), "{ends:?}");
         assert_eq!(asked.lock().unwrap().len(), 1, "{ends:?}: asked for once");

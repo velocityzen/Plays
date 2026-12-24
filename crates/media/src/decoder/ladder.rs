@@ -157,8 +157,9 @@ fn read_url(
     if names_media(&url) {
         return Ok(None);
     }
-    let mut connection = Connection::open(location, ffmpeg_safe::network_options(), stop)
-        .with_context(|| format!("could not open {source}"))?;
+    let mut connection =
+        Connection::open(location.as_bytes(), ffmpeg_safe::network_options(), stop)
+            .with_context(|| format!("could not open {source}"))?;
     let typed = connection
         .mime_type()
         .is_some_and(|kind| is_playlist_type(&kind));
