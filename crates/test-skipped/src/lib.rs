@@ -34,6 +34,10 @@ pub enum Need {
     Unprivileged,
     /// An address on a network, besides this computer's own (loopback).
     Network,
+    /// Sending to a group on that network (multicast), as mDNS does. macOS
+    /// refuses it to a program that isn't let on the local network, as a
+    /// test on GitHub's macOS runner isn't.
+    Multicast,
     /// A keychain to keep secrets in, unlocked: macOS's, or the Secret
     /// Service on Linux.
     Keychain,
@@ -44,7 +48,7 @@ pub enum Need {
 
 impl Need {
     /// Every need, in order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Assets,
         Self::Encoder,
         Self::Fonts,
@@ -55,6 +59,7 @@ impl Need {
         Self::Shell,
         Self::Unprivileged,
         Self::Network,
+        Self::Multicast,
         Self::Keychain,
         Self::Energy,
     ];
@@ -72,6 +77,7 @@ impl Need {
             Self::Shell => "shell",
             Self::Unprivileged => "unprivileged",
             Self::Network => "network",
+            Self::Multicast => "multicast",
             Self::Keychain => "keychain",
             Self::Energy => "energy",
         }

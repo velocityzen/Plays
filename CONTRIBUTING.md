@@ -148,7 +148,7 @@ cargo run -p airplay --example airplay -- list
   `script/check` sums them up. `PLAYS_REQUIRE`, needs split by commas or
   `all`, fails them instead: `assets`, `encoder`, `fonts`, `gpu`,
   `fallback`, `wayland`, `x11`, `shell`, `unprivileged`, `network`,
-  `keychain`, `energy`. Unset, `script/check` on macOS requires
+  `multicast`, `keychain`, `energy`. Unset, `script/check` on macOS requires
   `encoder,gpu,fallback,fonts,unprivileged,energy`, and `assets` where
   `ignore/` exists; CI requires what each runner has.
 - GPU tests run on lavapipe (`mesa-vulkan-drivers`); where a driver can't

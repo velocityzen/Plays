@@ -38,14 +38,15 @@ jobs:
       fail-fast: false
       matrix:
         # Each with what a test may not skip for lacking (crates/test-skipped),
-        # as its runner has it.
+        # as its runner has it. macOS keeps the tests on its runner off the
+        # local network, so they can't send to a group there (multicast).
         include: >-
           ${{ fromJSON(inputs.linux && '[
-            {"name": "linux", "runner": "ubuntu-24.04", "require": "unprivileged,network,x11"}
+            {"name": "linux", "runner": "ubuntu-24.04", "require": "unprivileged,network,multicast,x11"}
           ]' || '[
             {"name": "macos", "runner": "macos-26", "require": "fonts,unprivileged,network"},
-            {"name": "linux", "runner": "ubuntu-24.04", "require": "unprivileged,network,x11"},
-            {"name": "linux-arm", "runner": "ubuntu-24.04-arm", "require": "unprivileged,network,x11"}
+            {"name": "linux", "runner": "ubuntu-24.04", "require": "unprivileged,network,multicast,x11"},
+            {"name": "linux-arm", "runner": "ubuntu-24.04-arm", "require": "unprivileged,network,multicast,x11"}
           ]') }}
     env:
       # Debug info would take more of the disk than a runner has.

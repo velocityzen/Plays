@@ -373,7 +373,7 @@ fn on_a_network() -> bool {
         .and_then(|socket| socket.send_to(&[0; 12], "224.0.0.251:5353"));
     if let Err(err) = sent {
         test_skipped::skip(
-            test_skipped::Need::Network,
+            test_skipped::Need::Multicast,
             &format!("can't send to mDNS from {address}: {err}"),
         );
         return false;
