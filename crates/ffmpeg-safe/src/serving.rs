@@ -15,6 +15,8 @@ use ffmpeg_next::util::error::{EINVAL, EIO, ENOMEM};
 use ffmpeg_next::util::interrupt;
 use ffmpeg_next::{Dictionary, Error, ffi};
 
+use crate::input::open_context;
+
 /// What FFmpeg reads in place of what it opens.
 pub type Reader = Box<dyn Read + Send>;
 
@@ -94,7 +96,7 @@ pub fn input_stream_serving(
     options.set("http_persistent", "0");
     options.set("http_multiple", "0");
     // SAFETY: making a context has no preconditions. Null means it failed.
-    let mut context = unsafe { ffi::avformat_alloc_context() };
+    let context = unsafe { ffi::avformat_alloc_context() };
     if context.is_null() {
         return Err(Error::Other { errno: ENOMEM });
     }
@@ -122,38 +124,12 @@ pub fn input_stream_serving(
     // the server, which outlives the context as said above. The open and
     // close stand in for FFmpeg's, which they call.
     unsafe {
-        (*context).interrupt_callback = stops.interrupt;
         (*context).opaque = Arc::as_ptr(&server).cast_mut().cast();
         (*context).io_open = Some(open_served);
         (*context).io_close2 = Some(close_served);
     }
-    // SAFETY: ffmpeg-next hands over the dictionary it owns.
-    let mut options = unsafe { options.disown() };
-    // SAFETY: the context and the address are valid. On failure FFmpeg
-    // frees the context, closing what it opened first.
-    let opened = unsafe {
-        ffi::avformat_open_input(
-            &raw mut context,
-            address.as_ptr(),
-            ptr::null(),
-            &raw mut options,
-        )
-    };
-    // SAFETY: what FFmpeg left of the options is ours to free.
-    drop(unsafe { Dictionary::own(options) });
-    if opened < 0 {
-        return Err(Error::from(opened));
-    }
-    // SAFETY: the context is open.
-    let found = unsafe { ffi::avformat_find_stream_info(context, ptr::null_mut()) };
-    if found < 0 {
-        // SAFETY: the context is open, and closed once, here.
-        unsafe { ffi::avformat_close_input(&raw mut context) };
-        return Err(Error::from(found));
-    }
-    // SAFETY: the context is open, and the input closes it before it drops
-    // the closure that keeps the server.
-    Ok(unsafe { Input::wrap_with_interrupt(context, stops.guard) })
+    // SAFETY: the context is ours, made above and not yet open.
+    unsafe { open_context(context, &address, options, stops) }
 }
 
 /// The open an input served by `input_stream_serving` makes: a reader of

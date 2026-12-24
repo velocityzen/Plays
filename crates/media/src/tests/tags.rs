@@ -51,6 +51,19 @@ fn a_song_says_the_same_in_every_format() {
     }
 }
 
+/// As Linux may have one: macOS's own disks refuse a name that isn't
+/// UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_song_whose_name_isnt_utf8_says_the_same() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let folder = crate::testing::test_folder("tags-odd-name");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(std::ffi::OsStr::from_bytes(b"song\xff.flac"));
+    std::fs::copy(tone("tags/song.flac", "flac", &SONG), &path).unwrap();
+    assert_eq!(Tags::read(&path).unwrap(), song());
+}
+
 #[test]
 fn a_song_from_a_shop_says_its_place_on_the_album() {
     let Some(path) = ignored("01 Рэп больше не кал.m4a") else {

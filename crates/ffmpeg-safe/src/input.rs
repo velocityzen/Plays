@@ -4,10 +4,14 @@
 //! whitelist fetches from wherever it says, and a stream from this
 //! computer's own files. An input opened can be made to say no length.
 
+use std::ffi::{CStr, CString};
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
+use std::ptr;
 
 use ffmpeg_next::format::context::Input;
-use ffmpeg_next::util::error;
+use ffmpeg_next::util::error::{EINVAL, ENOMEM};
+use ffmpeg_next::util::interrupt::{self, Interrupt};
 use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 /// What a file on disk may reach: files, the decryption of an HLS
@@ -22,21 +26,68 @@ pub fn input_file<P: AsRef<Path> + ?Sized>(path: &P) -> Result<Input, Error> {
 /// Open the file at `path` with `options`, reaching only
 /// `FILE_PROTOCOLS`, giving up once `interrupt` says to.
 ///
-/// A path that isn't UTF-8 is an error, as is one with a zero in it:
-/// ffmpeg-next panics on either.
+/// Opened by the bytes of its path, whatever they are, as a name on Linux
+/// needn't be UTF-8: ffmpeg-next panics on one that isn't. A path with a
+/// zero in it, which no file has, is an error.
 pub fn input_file_with<P: AsRef<Path> + ?Sized>(
     path: &P,
     interrupt: impl FnMut() -> bool + Send + 'static,
     mut options: Dictionary<'_>,
 ) -> Result<Input, Error> {
-    let text = path.as_ref().to_str();
-    if text.is_none_or(|text| text.contains('\0')) {
-        return Err(Error::Other {
-            errno: error::EINVAL,
-        });
-    }
+    let path = CString::new(path.as_ref().as_os_str().as_bytes())
+        .map_err(|_| Error::Other { errno: EINVAL })?;
     options.set("protocol_whitelist", FILE_PROTOCOLS);
-    format::input_with_interrupt_and_dictionary(path, interrupt, options)
+    // SAFETY: making a context has no preconditions. Null means it failed.
+    let context = unsafe { ffi::avformat_alloc_context() };
+    if context.is_null() {
+        return Err(Error::Other { errno: ENOMEM });
+    }
+    // SAFETY: the context was just made, and nothing else has it.
+    unsafe { open_context(context, &path, options, interrupt::new(Box::new(interrupt))) }
+}
+
+/// The input `context` is once it has opened `address` with `options` and
+/// found its streams, giving up once `stops` says to. The input keeps
+/// `stops`, and drops it after it's closed.
+///
+/// # Safety
+/// `context` was made by `avformat_alloc_context` and isn't open, and
+/// nothing else has it: on failure it's freed.
+pub(crate) unsafe fn open_context(
+    mut context: *mut ffi::AVFormatContext,
+    address: &CStr,
+    options: Dictionary<'_>,
+    stops: Interrupt,
+) -> Result<Input, Error> {
+    // SAFETY: the context is valid, as the caller promises.
+    unsafe { (*context).interrupt_callback = stops.interrupt };
+    // SAFETY: ffmpeg-next hands over the dictionary it owns.
+    let mut options = unsafe { options.disown() };
+    // SAFETY: the context and the address are valid. On failure FFmpeg
+    // frees the context, closing what it opened first.
+    let opened = unsafe {
+        ffi::avformat_open_input(
+            &raw mut context,
+            address.as_ptr(),
+            ptr::null(),
+            &raw mut options,
+        )
+    };
+    // SAFETY: what FFmpeg left of the options is ours to free.
+    drop(unsafe { Dictionary::own(options) });
+    if opened < 0 {
+        return Err(Error::from(opened));
+    }
+    // SAFETY: the context is open.
+    let found = unsafe { ffi::avformat_find_stream_info(context, ptr::null_mut()) };
+    if found < 0 {
+        // SAFETY: the context is open, and closed once, here.
+        unsafe { ffi::avformat_close_input(&raw mut context) };
+        return Err(Error::from(found));
+    }
+    // SAFETY: the context is open, and the input closes it before it drops
+    // the closure its reads ask.
+    Ok(unsafe { Input::wrap_with_interrupt(context, stops.guard) })
 }
 
 /// What a stream on the network may reach: every protocol Plays streams

@@ -83,6 +83,62 @@ fn a_playlist_on_disk_reaches_no_network() {
     assert_eq!(connected.load(Ordering::SeqCst), 0);
 }
 
+/// As Linux may have one: macOS's own disks refuse a name that isn't
+/// UTF-8.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_video_whose_name_isnt_utf8_plays() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let folder = crate::testing::test_folder("odd-name-plays");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(std::ffi::OsStr::from_bytes(b"clip\xff.mp4"));
+    fs::copy(crate::testing::fixture("clip.mp4"), &path).unwrap();
+    let (mut player, time) = first_frame(&path, Wanted::default(), true);
+    let frame = Duration::from_millis(40);
+    assert!(play_until(&mut player, &time, frame, |player| {
+        player.frame_pts().is_some_and(|pts| pts > 0.5)
+    }));
+    assert!(player.error().is_none(), "{:?}", player.error());
+}
+
+/// An HLS playlist on disk, and its segments, in a folder so named too.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_playlist_whose_name_isnt_utf8_plays_the_segments_beside_it() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let folder = crate::testing::test_folder("odd-name-playlist");
+    let folder = folder.join(std::ffi::OsStr::from_bytes(b"films\xff"));
+    fs::create_dir_all(&folder).unwrap();
+    let made = crate::testing::stream_media().join("hls");
+    for entry in fs::read_dir(&made).unwrap().flatten() {
+        fs::copy(entry.path(), folder.join(entry.file_name())).unwrap();
+    }
+    let list = folder.join(std::ffi::OsStr::from_bytes(b"vod\xff.m3u8"));
+    fs::rename(folder.join("vod.m3u8"), &list).unwrap();
+    let packets = |list: PathBuf| {
+        let mut input = open_input(&Source::File(list), None, || false).unwrap();
+        input.packets().count()
+    };
+    let all = packets(made.join("vod.m3u8"));
+    assert!(all > 0);
+    assert_eq!(packets(list), all);
+}
+
+/// With a zero in it: the file named by what comes before isn't opened in
+/// its place.
+#[test]
+fn a_path_no_file_can_have_is_an_error() {
+    let mut cut = crate::testing::fixture("clip.mp4").into_os_string();
+    cut.push("\0.mp4");
+    let source = Source::File(cut.into());
+    let refused = open_input(&source, None, || false).map(|_| ());
+    let why = format!("{:#}", refused.unwrap_err());
+    assert!(
+        why.starts_with(&format!("could not open {source}")),
+        "{why}"
+    );
+}
+
 /// A live HLS stream, as opened and once gone live again: each time it
 /// waits on its server for what comes next, a seek gives the wait up and
 /// lands at once, rather than once the server answers, which it never

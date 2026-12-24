@@ -1,7 +1,8 @@
-use std::ffi::CStr;
+use std::ffi::{CStr, OsStr};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::Arc;
@@ -9,7 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
 use ffmpeg_next::format::context::Input;
-use ffmpeg_next::{Dictionary, ffi, format};
+use ffmpeg_next::util::error::{EINVAL, ENOENT};
+use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 use super::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
@@ -431,13 +433,94 @@ fn an_input_made_to_say_no_length_says_none_of_any_stream() {
     assert_eq!(input.duration(), ffi::AV_NOPTS_VALUE, "again, as before");
 }
 
+/// Why the file at `path` won't open.
+fn refused(path: impl AsRef<Path>) -> Error {
+    input_file(path.as_ref()).map(|_| ()).unwrap_err()
+}
+
+/// Names as Linux keeps them, any bytes: macOS's own disks refuse a name
+/// that isn't UTF-8.
+#[cfg(target_os = "linux")]
 #[test]
-fn a_path_ffmpeg_next_cant_take_is_an_error() {
-    assert!(input_file("/media/a\0b.mkv").is_err(), "a zero in it");
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt as _;
-        let odd = std::ffi::OsStr::from_bytes(b"/media/clip\xff.mp4");
-        assert!(input_file(odd).is_err(), "not UTF-8");
+fn opens_a_file_whatever_the_bytes_of_its_name() {
+    let folder = Folder::new("names");
+    let names: [&[u8]; 4] = [
+        b"clip\xff.mp4",
+        b"caf\xe9.mp4",
+        // A character cut short, then none at all.
+        b"\xe2\x82.mp4",
+        b"\xfe\xff",
+    ];
+    for name in names {
+        let path = folder.0.join(OsStr::from_bytes(name));
+        fs::copy(fixture("clip.mp4"), &path).unwrap();
+        assert!(input_file(&path).is_ok_and(plays), "{path:?}");
     }
+    // Not taken for one whose name is alike but for such bytes.
+    let alike = folder.0.join(OsStr::from_bytes(b"clip\xfe.mp4"));
+    assert_eq!(refused(alike), Error::Other { errno: ENOENT });
+
+    // Nor is what's in a folder of such a name out of reach.
+    let inside = folder.0.join(OsStr::from_bytes(b"films\xff"));
+    fs::create_dir(&inside).unwrap();
+    fs::copy(fixture("clip.mp4"), inside.join("clip.mp4")).unwrap();
+    assert!(input_file(&inside.join("clip.mp4")).is_ok_and(plays));
+}
+
+/// The disk says there's none, asked by that name, on macOS too.
+#[test]
+fn a_file_that_isnt_there_is_not_found_whatever_its_name() {
+    let folder = Folder::new("gone");
+    for name in ["gone.mp4".as_bytes(), b"gone\xff.mp4"] {
+        let path = folder.0.join(OsStr::from_bytes(name));
+        assert_eq!(refused(&path), Error::Other { errno: ENOENT }, "{path:?}");
+    }
+}
+
+#[test]
+fn a_path_with_a_zero_in_it_is_refused() {
+    // Not opened by what comes before the zero, a file that's there.
+    let mut cut = fixture("clip.mp4").into_os_string();
+    cut.push("\0.mp4");
+    for path in [Path::new(&cut), Path::new("\0")] {
+        assert_eq!(refused(path), Error::Other { errno: EINVAL }, "{path:?}");
+    }
+    let odd = OsStr::from_bytes(b"/media/clip\xff\0.mp4");
+    assert_eq!(refused(odd), Error::Other { errno: EINVAL });
+}
+
+#[test]
+fn a_file_opens_with_the_options_asked() {
+    let with = |limit| {
+        let mut options = Dictionary::new();
+        options.set("max_streams", limit);
+        input_file_with(&fixture("clip.mp4"), || false, options)
+    };
+    assert!(with("2").is_ok_and(plays));
+    assert!(with("1").is_err(), "fewer streams than it has");
+}
+
+/// What it asks whether to stop is kept as long as the input, and no
+/// longer, whether it opens or not.
+#[test]
+fn a_file_is_read_until_told_to_stop() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let opened = |path: &Path| {
+        let stopped = Arc::clone(&stopped);
+        let stop = move || stopped.load(Ordering::SeqCst);
+        input_file_with(path, stop, Dictionary::new())
+    };
+    let clip = fixture("clip.mp4");
+    let input = opened(&clip).expect("the fixture");
+    assert_eq!(Arc::strong_count(&stopped), 2);
+    assert!(plays(input), "not told to");
+    assert_eq!(Arc::strong_count(&stopped), 1, "closed");
+
+    assert!(opened(&clip.with_file_name("gone.mp4")).is_err());
+    assert_eq!(Arc::strong_count(&stopped), 1, "never opened");
+
+    stopped.store(true, Ordering::SeqCst);
+    let told = opened(&clip).map(|_| ()).unwrap_err();
+    assert_eq!(told, Error::Exit);
+    assert_eq!(Arc::strong_count(&stopped), 1, "given up on");
 }
