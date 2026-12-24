@@ -264,7 +264,7 @@ impl PlayCast {
         setup.logged.watch(nudge.clone());
         let redraw = cx.spawn(async move |this, cx| {
             while nudged.next().await.is_some() {
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                if this.update(cx, |this, cx| this.nudged(cx)).is_err() {
                     break;
                 }
             }
@@ -329,6 +329,13 @@ impl PlayCast {
         };
         this.start();
         this
+    }
+
+    /// What plays changed: its sound plays, and it's drawn. The sound
+    /// doesn't wait for that, as a window that's covered isn't drawn.
+    fn nudged(&mut self, cx: &mut Context<Self>) {
+        self.video.hear(&self.session.get());
+        cx.notify();
     }
 
     /// What it acts as.

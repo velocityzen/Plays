@@ -601,12 +601,17 @@ fn a_device_playing_on_is_taken_to_be_late_by_no_more_than_late() {
     assert_eq!(says(State::Playing, 10.5, 1.0), (10.25, 0.5), "late");
     assert_eq!(says(State::Playing, 11.75, 1.5), (11.75, 1.5), "ahead");
     assert_eq!(
-        says(State::Playing, 10.25, 2.0),
+        says(State::Playing, 10.125, 2.0),
+        (11.75, 1.5),
+        "2 s late, and a while to come"
+    );
+    assert_eq!(
+        says(State::Playing, 10.25, 2.5),
         (11.75, 1.5),
         "as late as can be"
     );
-    assert_eq!(says(State::Playing, 10.5, 2.5), (10.5, 2.5), "fell behind");
-    assert_eq!(says(State::Paused, 10.25, 3.0), (10.25, 3.0), "paused");
+    assert_eq!(says(State::Playing, 10.5, 3.0), (10.5, 3.0), "fell behind");
+    assert_eq!(says(State::Paused, 10.25, 3.5), (10.25, 3.5), "paused");
 }
 
 /// What the block asks between two rounds is done in one: seeks in a row
@@ -1286,10 +1291,10 @@ fn a_device_playing_faster_is_taken_to_be_late_by_as_much_more() {
     assert_eq!(says(10.5, 0.25), (10.5, 0.25), "moving");
     // Shown at 11.5 by 0.75 s.
     assert_eq!(says(11.25, 0.75), (10.5, 0.25), "late");
-    // Shown at 14.5 by 2.25 s: 3.5 s of it behind.
-    assert_eq!(says(11.0, 2.25), (10.5, 0.25), "as late as can be");
-    // Shown at 15 by 2.5 s: 4.25 s of it behind.
-    assert_eq!(says(10.75, 2.5), (10.75, 2.5), "fell behind");
+    // Shown at 16.5 by 3.25 s: 5 s of it behind.
+    assert_eq!(says(11.5, 3.25), (10.5, 0.25), "as late as can be");
+    // Shown at 17 by 3.5 s: 5.25 s of it behind.
+    assert_eq!(says(11.75, 3.5), (11.75, 3.5), "fell behind");
 }
 
 /// The tone, to play after the clip.

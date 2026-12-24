@@ -1,7 +1,7 @@
 //! The window's right column: what plays, fitted to it with black around
 //! it, and its subtitles over it, as plain text. It draws a picture each
 //! frame while it plays; where its player waits for more, the picture
-//! holds. Its speaker plays the sound of what it shows.
+//! holds. Its speaker plays the sound of what it's told to, drawn or not.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -41,6 +41,19 @@ impl Video {
             .map(|shown| (shown.width, shown.height, shown.light))
     }
 
+    #[cfg(test)]
+    pub fn speaker(&self) -> Option<&Speaker> {
+        self.speaker.as_ref()
+    }
+
+    /// Play the sound of what `session` plays.
+    pub fn hear(&self, session: &Session) {
+        if let Some(speaker) = &self.speaker {
+            let screen = session.screen.as_ref();
+            speaker.play(screen.map(|Shared(screen)| Arc::clone(screen)));
+        }
+    }
+
     /// The column, for `session` at `now`.
     pub fn render(&mut self, session: &Session, now: Instant, window: &mut Window) -> Div {
         if session.screen != self.screen {
@@ -49,25 +62,10 @@ impl Video {
             if let Some(shown) = self.shown.take() {
                 let _ = window.drop_image(shown.image);
             }
-            if let Some(speaker) = &self.speaker {
-                speaker.play(
-                    self.screen
-                        .as_ref()
-                        .map(|Shared(screen)| Arc::clone(screen)),
-                );
-            }
         }
         let mut text = None;
         if let (Some(Shared(screen)), Some(playback)) = (&self.screen, &session.playback) {
-            let position = playback.position(now);
-            let rate = playback.playhead.rate;
-            let playing = rate > 0.0 && !playback.playhead.waiting && playback.failed.is_none();
-            screen.follow(now, position, playing);
-            let clock = if playing {
-                screen.clock(now, position, rate)
-            } else {
-                position
-            };
+            let clock = screen.clock(now);
             if let Some(frame) = screen.picture_at(clock) {
                 let same = self
                     .shown
@@ -78,7 +76,7 @@ impl Video {
                 }
             }
             text = self.subtitles.at(screen, clock);
-            if playing {
+            if playback.moving().rate() > 0.0 {
                 window.request_animation_frame();
             }
         }

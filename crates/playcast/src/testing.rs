@@ -14,6 +14,7 @@ use std::time::Instant;
 use network::lock;
 use url::Url;
 
+use crate::buffer::{Buffer, Read};
 use crate::fetch::Client;
 use crate::kept::Folder;
 use crate::loader::{Loader, Playback, Start};
@@ -272,6 +273,99 @@ pub fn playback(duration: f64, position: f64, rate: f64, now: Instant) -> Playba
     playback.to_end = true;
     playback.playhead.waiting = false;
     playback
+}
+
+/// A film whose parts take each their own bytes a second.
+pub struct Film {
+    /// Where each part ends, in seconds and in bytes.
+    ends: Vec<(f64, u64)>,
+}
+
+impl Film {
+    /// Of `parts`, each as long, and of as many bytes.
+    pub fn of(parts: &[(f64, u64)]) -> Self {
+        let mut end = (0.0, 0);
+        let ends = parts.iter().map(|&(seconds, bytes)| {
+            end = (end.0 + seconds, end.1 + bytes);
+            end
+        });
+        Self {
+            ends: ends.collect(),
+        }
+    }
+
+    pub fn duration(&self) -> f64 {
+        self.ends.last().unwrap().0
+    }
+
+    pub fn bytes(&self) -> u64 {
+        self.ends.last().unwrap().1
+    }
+
+    /// The parts, each by where it starts and where it ends.
+    fn parts(&self) -> impl Iterator<Item = ((f64, u64), (f64, u64))> {
+        let starts = std::iter::once((0.0, 0)).chain(self.ends.iter().copied());
+        starts.zip(self.ends.iter().copied())
+    }
+
+    /// Where `byte` plays.
+    pub fn time(&self, byte: u64) -> f64 {
+        let (from, to) = self.parts().find(|(_, to)| byte <= to.1).unwrap();
+        from.0 + (byte - from.1) as f64 / (to.1 - from.1) as f64 * (to.0 - from.0)
+    }
+
+    /// The byte that plays at `time`.
+    pub fn byte(&self, time: f64) -> u64 {
+        let (from, to) = self.parts().find(|(_, to)| time <= to.0).unwrap();
+        from.1 + ((time - from.0) / (to.0 - from.0) * (to.1 - from.1) as f64) as u64
+    }
+}
+
+/// What reads a film from a buffer as its decoder does, a second ahead of
+/// where it plays, on the test's own thread.
+pub struct Decoder {
+    film: Film,
+    seeks: u64,
+    /// Where it reads next.
+    pub at: u64,
+}
+
+impl Decoder {
+    /// One of what `buffer` holds of `film`, from `to`, for the seek
+    /// `seeks`.
+    pub fn start(buffer: &Buffer, film: Film, seeks: u64, to: f64) -> Self {
+        buffer.set_decodes(true);
+        let at = film.byte(to);
+        Self { film, seeks, at }
+    }
+
+    /// Read on from where `to` plays, for the seek `seeks`.
+    pub fn seek(&mut self, seeks: u64, to: f64) {
+        self.seeks = seeks;
+        self.at = self.film.byte(to);
+    }
+
+    /// Decode what's there, to a second ahead of `position`: whether any
+    /// was.
+    pub fn go_on(&mut self, buffer: &Buffer, position: f64) -> bool {
+        let mut piece = [0; 32 * 1024];
+        let mut decoded = false;
+        while self.film.time(self.at) < position + 1.0 {
+            match buffer.read(self.at, &mut piece) {
+                Some(Read::Bytes(count)) => {
+                    self.at += count as u64;
+                    buffer.gave(self.seeks, self.film.time(self.at));
+                    decoded = true;
+                }
+                Some(Read::End | Read::Interrupted) => {
+                    buffer.went_on(self.seeks);
+                    break;
+                }
+                None => break,
+            }
+        }
+        decoded
+    }
 }
 
 /// A file in `ignore/`, other projects' test files, said to be skipped

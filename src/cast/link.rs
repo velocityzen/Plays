@@ -43,8 +43,9 @@ pub(super) const STATUS_POLL: Duration = Duration::from_millis(500);
 
 /// How far behind where it's shown a device playing on can say it is, and
 /// be taken to be late in saying so: it says where it was as it was asked,
-/// some while before its answer came. Further behind, it fell behind.
-const LATE: Duration = Duration::from_secs(2);
+/// some while before its answer came. Further behind, it fell behind. A
+/// device can take 2 s to answer, and the answer some more to come.
+const LATE: Duration = Duration::from_millis(2500);
 
 /// The furthest a device is taken to be in its media, or to say it lasts,
 /// in seconds: a hundred years, past a live stream's time since 1970.

@@ -715,6 +715,7 @@ fn the_picture_of_the_moment_is_shown(cx: &mut TestAppContext) {
     )
     .playback();
     playback.playhead.waiting = false;
+    screen.go_on(now, playback.moving());
     let drawn = |cx: &mut VisualTestContext| {
         window.update(cx, |_, window, _| window.refresh()).unwrap();
         cx.run_until_parked();
@@ -740,6 +741,41 @@ fn the_picture_of_the_moment_is_shown(cx: &mut TestAppContext) {
         })
         .unwrap();
     assert_eq!(drawn(cx), None);
+}
+
+/// The sound of what plays goes to the speaker as the window's told of it,
+/// not as it's drawn: covered, it isn't. Nothing playing, there's none.
+#[gpui::test]
+fn the_speaker_plays_what_plays_with_nothing_drawn(cx: &mut TestAppContext) {
+    use crate::speaker::Speaker;
+
+    let scratch = Scratch::new();
+    let window = open(&scratch, cx);
+    let screen = crate::screen::Screen::new(crate::buffer::Buffer::new());
+    window
+        .update(cx, |view, _, cx| {
+            view.video = Video::new(Some(Speaker::silent()));
+            // It's drawn only once this ends.
+            let mut plays = |playing: Option<&Arc<crate::screen::Screen>>| {
+                let screen = playing.map(|screen| Shared(Arc::clone(screen)));
+                view.session.change(|session| session.screen = screen);
+                view.nudged(cx);
+                view.video.speaker().unwrap().playing()
+            };
+            assert!(plays(Some(&screen)).is_some_and(|playing| Arc::ptr_eq(&playing, &screen)));
+            assert!(plays(None).is_none());
+        })
+        .unwrap();
+    // It's told each time what plays changes.
+    let session = read(window, cx, |view| Arc::clone(&view.session));
+    session.change(|session| session.screen = Some(Shared(screen)));
+    cx.run_until_parked();
+    assert!(read(window, cx, |view| view
+        .video
+        .speaker()
+        .unwrap()
+        .playing()
+        .is_some()));
 }
 
 #[test]

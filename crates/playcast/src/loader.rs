@@ -12,7 +12,10 @@
 //!
 //! What comes is kept in its buffer, for the decoder: the segments, a
 //! file's bytes and the cues. A file's bytes the decoder wants are fetched
-//! first. What's far behind where it plays is let go of.
+//! first. What's far behind where it plays is let go of. It plays once the
+//! decoder gave something, and where a file's bytes play goes by how far
+//! the decoder read it: a film takes more bytes a second in one place than
+//! in another.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -22,7 +25,7 @@ use abr::{Abr, Throughput};
 use hls::MediaPlaylist as Media;
 use url::Url;
 
-use crate::buffer::{self, Buffer};
+use crate::buffer::{self, Buffer, Decoded, Place};
 use crate::fetch::{self, Body, Client, Error, Fetched};
 use crate::speed::{Limit, Set};
 
@@ -45,6 +48,9 @@ pub const DROPPED: &str = "dropped, too slow";
 pub const BEHIND: f64 = 60.0;
 /// How fast a file it's told no length of plays: bytes a second.
 const FILE_RATE: f64 = 1_000_000.0;
+/// How much of a stream is decoded, in seconds, before how fast it plays
+/// goes by that.
+const STREAM_KNOWN: f64 = 10.0;
 /// How much of a file a range fetches: as long as plays in this many
 /// seconds, within `RANGE_BYTES`.
 const RANGE_SECONDS: f64 = 4.0;
@@ -113,6 +119,31 @@ impl Playhead {
     }
 }
 
+/// Where it plays, how it goes on from there, and how far.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Moving {
+    playhead: Playhead,
+    end: f64,
+    failed: bool,
+}
+
+impl Moving {
+    /// Where it is at `now`.
+    pub fn position(&self, now: Instant) -> f64 {
+        self.playhead.at(now, self.end)
+    }
+
+    /// How fast it goes on: not at all where it's paused, waits for more,
+    /// or failed.
+    pub fn rate(&self) -> f64 {
+        if self.playhead.waiting || self.failed {
+            0.0
+        } else {
+            self.playhead.rate.max(0.0)
+        }
+    }
+}
+
 /// What's loaded, in order, none touching: start and end of each.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Ranges(Vec<(f64, f64)>);
@@ -154,14 +185,6 @@ impl Ranges {
             *from = from.max(at);
             *to > at
         });
-    }
-
-    /// Times multiplied by `by`.
-    pub fn scale(&mut self, by: f64) {
-        for (from, to) in &mut self.0 {
-            *from *= by;
-            *to *= by;
-        }
     }
 }
 
@@ -206,7 +229,16 @@ pub struct Playback {
 impl Playback {
     /// Where it is at `now`.
     pub fn position(&self, now: Instant) -> f64 {
-        self.playhead.at(now, self.end())
+        self.moving().position(now)
+    }
+
+    /// Where it plays, as it goes on.
+    pub fn moving(&self) -> Moving {
+        Moving {
+            playhead: self.playhead,
+            end: self.end(),
+            failed: self.failed.is_some(),
+        }
     }
 
     /// Whether it has what plays at `now`: it waits for none.
@@ -354,12 +386,39 @@ struct File {
     rate: f64,
     /// Whether it came to its end.
     ended: bool,
+    /// How far its decoder is, which its other bytes are placed by: its
+    /// start, where that isn't known.
+    place: Place,
+    /// Where what's loaded from there on ends.
+    next: u64,
 }
 
 impl File {
     /// Whether byte `at` is in it.
     fn has(&self, at: u64) -> bool {
         self.whole.is_none_or(|whole| at < whole)
+    }
+
+    /// Whether all of it is loaded, from where it plays to its end.
+    fn to_end(&self) -> bool {
+        self.ended || self.whole.is_some_and(|whole| self.next >= whole)
+    }
+
+    /// Where byte `at` plays, in seconds: `duration` where it ends, if
+    /// that's known.
+    fn time(&self, at: u64, duration: Option<f64>) -> f64 {
+        let time = self.place.time + (at as f64 - self.place.byte as f64) / self.rate;
+        match duration {
+            Some(duration) if self.whole == Some(at) => duration,
+            Some(duration) => time.clamp(0.0, duration),
+            None => time.max(0.0),
+        }
+    }
+
+    /// The byte that plays at `time`.
+    fn byte(&self, time: f64) -> u64 {
+        // Not below 0, as it's cast.
+        (self.place.byte as f64 + (time - self.place.time) * self.rate) as u64
     }
 }
 
@@ -570,6 +629,9 @@ impl Loader {
             }
             self.retry_at = None;
         }
+        if self.fetches_the_unwanted() {
+            self.fetching = None;
+        }
         if self.fetching.is_some() {
             return self.read(now);
         }
@@ -582,10 +644,31 @@ impl Loader {
         }
     }
 
+    /// Whether the range of a file under way holds up its decoder, which
+    /// gave nothing to play yet and waits to read elsewhere: at the index at
+    /// its end, or where a seek goes.
+    fn fetches_the_unwanted(&self) -> bool {
+        let (Some(fetching), Source::File(file)) = (&self.fetching, &self.source) else {
+            return false;
+        };
+        let Goal::Range {
+            from,
+            bytes: Some(bytes),
+        } = fetching.goal
+        else {
+            return false;
+        };
+        let to_come = from + fetching.bytes..from + bytes;
+        self.buffer.decoded() == Decoded::Nothing
+            && !to_come.is_empty()
+            && (self.buffer.wanted()).is_some_and(|at| file.has(at) && !to_come.contains(&at))
+    }
+
     /// Play on to `now`: wait where what's loaded runs out, short of the
-    /// end, and play on once enough more is loaded.
+    /// end, and play on once enough more is loaded, and decoded from there.
     fn go_on(&mut self, now: Instant) {
         self.take_duration();
+        self.place_file();
         let end = self.play_end();
         let at = self.playhead.at(now, end);
         self.playhead.position = at;
@@ -593,7 +676,8 @@ impl Loader {
         let ahead = self.loaded.end_from(at) - at;
         let to_end = self.to_end();
         if self.playhead.waiting {
-            if ahead >= ENOUGH || (to_end && ahead > 0.0) {
+            let enough = ahead >= ENOUGH || (to_end && ahead > 0.0);
+            if enough && self.buffer.decoded() != Decoded::Nothing {
                 self.playhead.waiting = false;
             }
         } else if at >= end && !to_end {
@@ -615,11 +699,43 @@ impl Loader {
         if let Source::File(file) = &mut self.source
             && let Some(whole) = file.whole
         {
-            let rate = whole as f64 / duration;
-            self.loaded.scale(file.rate / rate);
-            file.rate = rate;
+            file.rate = whole as f64 / duration;
         }
         self.start_at_share();
+    }
+
+    /// Place what's loaded of a file: by how far its decoder is, once it
+    /// gave something, else by how many bytes a second it is as a whole.
+    fn place_file(&mut self) {
+        let Source::File(file) = &mut self.source else {
+            return;
+        };
+        let (runs, decoded) = self.buffer.runs();
+        file.place = Place::default();
+        let mut from = file.byte(self.playhead.position);
+        if let Decoded::To(place) = decoded {
+            // A stream says no length to tell its rate by.
+            if file.whole.is_none() && place.time >= STREAM_KNOWN {
+                file.rate = place.byte as f64 / place.time;
+            }
+            file.place = place;
+            from = place.byte;
+        }
+        file.next = (runs.iter())
+            .find(|&&(start, end)| (start..=end).contains(&from))
+            .map_or(from, |&(_, end)| end);
+        let file = &*file;
+        let duration = self.known_duration;
+        self.loaded = Ranges::default();
+        for (start, end) in runs {
+            (self.loaded).add(file.time(start, duration), file.time(end, duration));
+        }
+        // What its decoder went through is there, however many bytes a
+        // second that took.
+        if let Decoded::To(place) = decoded {
+            let to = file.time(file.next, duration).max(place.time);
+            self.loaded.add(self.playhead.position.min(place.time), to);
+        }
     }
 
     /// Let go of what's far behind where it plays.
@@ -630,7 +746,9 @@ impl Loader {
         }
         self.loaded.forget_before(before);
         let byte = match &self.source {
-            Source::File(file) => (before * file.rate) as u64,
+            // Where its decoder will read isn't known.
+            Source::File(_) if self.buffer.decoded() == Decoded::Nothing => 0,
+            Source::File(file) => file.byte(before),
             Source::Hls(_) | Source::Unknown => 0,
         };
         self.buffer.forget_before(before, byte);
@@ -687,13 +805,7 @@ impl Loader {
                     && self.loaded.end_from(self.playhead.position) >= playlist.end() - TOUCHING
             }),
             // Fetched to its last byte.
-            Source::File(file) => {
-                file.ended
-                    || file.whole.is_some_and(|whole| {
-                        self.loaded.end_from(self.playhead.position)
-                            >= whole as f64 / file.rate - TOUCHING
-                    })
-            }
+            Source::File(file) => file.to_end(),
             Source::Unknown => false,
         }
     }
@@ -712,6 +824,7 @@ impl Loader {
         let playhead = self.playhead;
         let short_at = |end: f64| playhead.reaches(end - AHEAD);
         let wanted = self.buffer.wanted();
+        let decoded = self.buffer.decoded();
         match &mut self.source {
             Source::Unknown => Ok(Goal::First),
             Source::Hls(hls) => {
@@ -795,8 +908,10 @@ impl Loader {
             }
             // A stream is read as one fetch, which ended.
             Source::File(file) if !file.ranged || to_end => Err(None),
+            // It says once it wants more, or has something to play.
+            Source::File(_) if decoded == Decoded::Nothing => Err(None),
             Source::File(_) if ahead >= AHEAD + TOUCHING => Err(short_at(position + ahead)),
-            Source::File(file) => Ok(next_range(file, ((position + ahead) * file.rate) as u64)),
+            Source::File(file) => Ok(next_range(file, file.next)),
         }
     }
 
@@ -946,7 +1061,7 @@ impl Loader {
                 let within = usize::try_from(got.saturating_sub(before)).unwrap_or(usize::MAX);
                 self.buffer
                     .put_bytes(from + before, &piece[..within.min(piece.len())]);
-                self.loaded_bytes(from, got);
+                self.place_file();
             }
             Goal::First
             | Goal::Playlist(_)
@@ -1037,22 +1152,15 @@ impl Loader {
             ranged,
             rate,
             ended: false,
+            place: Place::default(),
+            next: 0,
         });
         self.start_at_share();
         let got = bytes.map_or(got, |bytes| got.min(bytes));
         self.buffer.found_file(buffer::File { whole, ranged });
         self.buffer
             .put_bytes(0, &piece[..usize::try_from(got).unwrap_or(usize::MAX)]);
-        self.loaded_bytes(0, got);
-    }
-
-    /// What `bytes` of a file from `from` load.
-    fn loaded_bytes(&mut self, from: u64, bytes: u64) {
-        if let Source::File(file) = &self.source {
-            let rate = file.rate;
-            self.loaded
-                .add(from as f64 / rate, (from + bytes) as f64 / rate);
-        }
+        self.place_file();
     }
 
     /// Start where the share it was told to start at is, once how long it
@@ -1466,3 +1574,7 @@ fn cue_to_fetch(hls: &Hls, loaded: &Ranges, position: f64) -> Option<usize> {
 #[cfg(test)]
 #[path = "tests/loader.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/loader_properties.rs"]
+mod properties;

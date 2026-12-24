@@ -21,7 +21,8 @@ type Playing = Arc<Mutex<Option<Arc<Screen>>>>;
 pub struct Speaker {
     rate: u32,
     playing: Playing,
-    _stream: cpal::Stream,
+    /// None in a test.
+    _stream: Option<cpal::Stream>,
 }
 
 impl Speaker {
@@ -34,6 +35,22 @@ impl Speaker {
                 None
             }
         }
+    }
+
+    /// One of no output, for a test.
+    #[cfg(test)]
+    pub fn silent() -> Self {
+        Self {
+            rate: RATE,
+            playing: Playing::default(),
+            _stream: None,
+        }
+    }
+
+    /// The screen whose sound it plays.
+    #[cfg(test)]
+    pub fn playing(&self) -> Option<Arc<Screen>> {
+        network::lock(&self.playing).clone()
     }
 
     /// The rate it plays at, which sound is resampled to.
@@ -75,7 +92,7 @@ fn open() -> Result<Speaker, String> {
     Ok(Speaker {
         rate,
         playing,
-        _stream: stream,
+        _stream: Some(stream),
     })
 }
 

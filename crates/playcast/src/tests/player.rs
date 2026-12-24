@@ -8,7 +8,7 @@ use crate::fetch::Client;
 use crate::loader::{self, Playback};
 use crate::speaker::RATE;
 use crate::speed::Speed;
-use crate::testing::{Answer, Cast, Served, ignored, playback};
+use crate::testing::{Answer, Cast, Sent, Served, ignored, playback};
 
 /// A stream of 5 segments of 2 s, at `video.m3u8`.
 fn stream() -> Served {
@@ -141,6 +141,51 @@ fn what_plays_is_decoded_onto_its_screen() {
             sought.time
         );
     }
+}
+
+/// What plays goes on with no window drawing it, as when it's covered:
+/// its pictures are let go of, so it's decoded to its end, and its speaker
+/// has its sound all along.
+#[test]
+fn what_plays_goes_on_with_nothing_drawing_it() {
+    let served = Served::start();
+    let film = Answer {
+        body: Arc::new(std::fs::read(Sent::file()).unwrap()),
+        ..Answer::media(0)
+    };
+    served.answer("clip.mp4", film);
+    let clock = Clock::stepped(Instant::now());
+    let network = Network::new(Speed::Unlimited);
+    let loader = Loader::new(
+        Client::default(),
+        served.url("clip.mp4"),
+        loader::Start::Seconds(0.0),
+        1.0,
+        None,
+        network.get(),
+        clock.now(),
+    );
+    let player = Player::start(loader, &network, clock.clone(), RATE, |_| true);
+    let screen = player.screen();
+    assert!(screen.wait_held(0));
+    // Of its 2 s, it holds 1.2 s of pictures.
+    let step = Duration::from_millis(50);
+    let mut heard = vec![0.0; RATE as usize / 20 * 2];
+    let mut position = 0.0;
+    for _ in 0..1_000 {
+        clock.step(step);
+        clock.until_waiting(1);
+        position = screen.clock(clock.now());
+        if position >= 1.9 {
+            break;
+        }
+        let to = position + step.as_secs_f64();
+        assert!(screen.decodes_to(to), "stuck short of {to} s");
+        screen.fill(&mut heard, RATE, 0.0, clock.now());
+        let silent = heard.iter().all(|&sample| sample == 0.0);
+        assert!(!silent || position == 0.0, "silent at {position} s");
+    }
+    assert!(position >= 1.9, "it stays at {position} s");
 }
 
 /// What gets to its end is shown at once, though nothing else changed and

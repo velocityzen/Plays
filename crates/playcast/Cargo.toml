@@ -70,6 +70,8 @@ url = { workspace = true }
 ffmpeg-link = { workspace = true }
 
 [dev-dependencies]
+# Property tests, of films of any bit rates.
+hegeltest = { workspace = true }
 # The window, headless.
 gpui = { workspace = true, features = ["test-support"] }
 # Menus that open and close at once, by the tests' clock.

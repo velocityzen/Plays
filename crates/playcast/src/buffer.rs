@@ -4,8 +4,9 @@
 //! go of what's far behind where it plays. The decoder reads it on a thread
 //! of its own, and waits for what isn't there yet; reading a file where
 //! nothing is, it says where it reads, for the loader to fetch it first.
+//! How far it decoded, and read to do so, the loader goes by.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// A segment fetched, with its version's init segment, if it has one.
@@ -73,6 +74,29 @@ pub struct Sought {
     pub to: f64,
 }
 
+/// How many of the decoder's reads tell where it reads: some files keep
+/// their sound far from their pictures, and it reads both by turns.
+const RECENT: usize = 64;
+
+/// How far a file is decoded: to `time`, with its bytes read to `byte`.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Place {
+    pub time: f64,
+    pub byte: u64,
+}
+
+/// How far what plays is decoded, since the last seek.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Decoded {
+    /// It isn't known: nothing decodes it, or can.
+    #[default]
+    Unknown,
+    /// It's yet to give what shows, or plays where nothing does.
+    Nothing,
+    /// To here.
+    To(Place),
+}
+
 #[derive(Default)]
 struct Kept {
     kind: Option<File>,
@@ -80,20 +104,27 @@ struct Kept {
     /// By where they start, in microseconds.
     by_start: BTreeMap<i64, Arc<Segment>>,
     /// A file's bytes, by where each run of them starts; none touching.
-    bytes: BTreeMap<u64, Vec<u8>>,
+    bytes: BTreeMap<u64, VecDeque<u8>>,
     /// Whether a stream came to its end.
     ended: bool,
     /// How long a file lasts, as its decoder found.
     duration: Option<f64>,
     /// Where the decoder waits to read a file.
     wanted: Option<u64>,
+    /// Whether a decoder decodes it, how far, and where its last read of a
+    /// file ended.
+    decodes: bool,
+    decoded: Decoded,
+    read_to: u64,
+    /// Where its last reads started, `RECENT` at most, since the last seek.
+    recent: VecDeque<u64>,
     /// The cues' WebVTT, by their index in the subtitles' playlist.
     cues: BTreeMap<usize, Arc<str>>,
     sought: Option<Sought>,
     stopped: bool,
 }
 
-/// Told of a seek, a stop, or what the decoder wants.
+/// Told of a seek, a stop, what the decoder wants, and once it gives.
 type Told = Box<dyn Fn() + Send + Sync>;
 
 /// What a device keeps, shared by its loader and its decoder.
@@ -128,8 +159,8 @@ impl Buffer {
         changed
     }
 
-    /// Tell `told` of each seek, stop, and what the decoder wants, from
-    /// now on.
+    /// Tell `told` of each seek, stop, what the decoder wants, and once it
+    /// gives something or nothing for a seek, from now on.
     pub fn when_told(&self, told: Told) {
         self.told
             .lock()
@@ -179,8 +210,10 @@ impl Buffer {
             let mut run = kept.bytes.remove(&start).unwrap_or_default();
             let over = usize::try_from(from - start).unwrap_or(usize::MAX);
             let both = (run.len() - over).min(piece.len());
-            run[over..over + both].copy_from_slice(&piece[..both]);
-            run.extend_from_slice(&piece[both..]);
+            for (kept, came) in run.range_mut(over..over + both).zip(piece) {
+                *kept = *came;
+            }
+            run.extend(&piece[both..]);
             // Runs it overlaps or touches after.
             let end = start + run.len() as u64;
             let after: Vec<u64> = kept
@@ -189,11 +222,12 @@ impl Buffer {
                 .map(|(&at, _)| at)
                 .collect();
             for at in after {
-                let next = kept.bytes.remove(&at).unwrap_or_default();
+                let mut next = kept.bytes.remove(&at).unwrap_or_default();
                 let past = at + next.len() as u64;
                 if past > end {
                     let skip = usize::try_from(end - at).unwrap_or(usize::MAX);
-                    run.extend_from_slice(&next[skip..]);
+                    next.drain(..skip);
+                    run.append(&mut next);
                 }
             }
             kept.bytes.insert(start, run);
@@ -224,21 +258,84 @@ impl Buffer {
     }
 
     /// Let go of the segments that end before `time`, and of a file's
-    /// bytes before `byte`.
+    /// bytes before `byte`, but for those from where its decoder reads.
     pub fn forget_before(&self, time: f64, byte: u64) {
         let mut kept = self.kept();
+        let byte = kept.recent.iter().copied().fold(byte, u64::min);
         kept.by_start.retain(|_, segment| segment.end() > time);
         let runs: Vec<u64> = kept.bytes.range(..byte).map(|(&at, _)| at).collect();
         for at in runs {
-            let Some(run) = kept.bytes.remove(&at) else {
+            let Some(mut run) = kept.bytes.remove(&at) else {
                 continue;
             };
             let end = at + run.len() as u64;
             if end > byte {
-                let skip = usize::try_from(byte - at).unwrap_or(usize::MAX);
-                kept.bytes.insert(byte, run[skip..].to_vec());
+                // What's kept isn't copied: it's let go of a piece at a
+                // time, as what plays plays on.
+                run.drain(..usize::try_from(byte - at).unwrap_or(usize::MAX));
+                kept.bytes.insert(byte, run);
             }
         }
+    }
+
+    /// Where each run of a file's bytes kept starts and ends, in order, and
+    /// how far it's decoded.
+    pub fn runs(&self) -> (Vec<(u64, u64)>, Decoded) {
+        let kept = self.kept();
+        let runs = (kept.bytes.iter())
+            .map(|(&at, run)| (at, at + run.len() as u64))
+            .collect();
+        (runs, kept.decoded)
+    }
+
+    /// Whether a decoder decodes what plays, from now on.
+    pub fn set_decodes(&self, decodes: bool) {
+        {
+            let mut kept = self.kept();
+            kept.decodes = decodes;
+            kept.decoded = if decodes {
+                Decoded::Nothing
+            } else {
+                Decoded::Unknown
+            };
+        }
+        self.tell();
+    }
+
+    /// How far what plays is decoded, since the last seek.
+    pub fn decoded(&self) -> Decoded {
+        self.kept().decoded
+    }
+
+    /// Its decoder gave what plays to `time`, for the seek `seeks`.
+    pub fn gave(&self, seeks: u64, time: f64) {
+        let mut kept = self.kept();
+        if !kept.decodes || sought(&kept) != seeks {
+            return;
+        }
+        let before = kept.decoded;
+        let time = match before {
+            Decoded::To(place) => place.time.max(time),
+            Decoded::Nothing | Decoded::Unknown => time,
+        };
+        let byte = kept.read_to;
+        kept.decoded = Decoded::To(Place { time, byte });
+        drop(kept);
+        if before == Decoded::Nothing {
+            self.tell();
+        }
+    }
+
+    /// Its decoder went on past what it had for the seek `seeks`: where it
+    /// gave nothing of it, there's nothing to wait for.
+    pub fn went_on(&self, seeks: u64) {
+        let mut kept = self.kept();
+        if kept.decoded != Decoded::Nothing || sought(&kept) != seeks {
+            return;
+        }
+        kept.decoded = Decoded::Unknown;
+        drop(kept);
+        self.tell();
     }
 
     /// How long the file kept lasts, in seconds, as its decoder found.
@@ -321,6 +418,10 @@ impl Buffer {
             let seeks = sought(kept) + 1;
             kept.sought = Some(Sought { seeks, to });
             kept.wanted = None;
+            kept.recent.clear();
+            if kept.decodes {
+                kept.decoded = Decoded::Nothing;
+            }
         });
         self.tell();
     }
@@ -398,8 +499,16 @@ fn segment_from(kept: &Kept, at: f64) -> Option<Arc<Segment>> {
 /// Read as `read` does, and want what isn't there.
 fn read_or_want(kept: &mut Kept, at: u64, into: &mut [u8]) -> Option<Read> {
     let read = read(kept, at, into);
-    if read.is_none() {
-        kept.wanted = Some(at);
+    match read {
+        Some(Read::Bytes(count)) => {
+            kept.read_to = at + count as u64;
+            if kept.recent.len() >= RECENT {
+                kept.recent.pop_front();
+            }
+            kept.recent.push_back(at);
+        }
+        Some(Read::End | Read::Interrupted) => {}
+        None => kept.wanted = Some(at),
     }
     read
 }
@@ -410,7 +519,7 @@ fn read(kept: &Kept, at: u64, into: &mut [u8]) -> Option<Read> {
         if at < end {
             let from = usize::try_from(at - start).ok()?;
             let count = into.len().min(run.len() - from);
-            into[..count].copy_from_slice(&run[from..from + count]);
+            copy(run, from, &mut into[..count]);
             return Some(Read::Bytes(count));
         }
     }
@@ -420,6 +529,14 @@ fn read(kept: &Kept, at: u64, into: &mut [u8]) -> Option<Read> {
         None if kept.ended && kept.bytes.range(at..).next().is_none() => Some(Read::End),
         _ => None,
     }
+}
+
+/// Copy what `run` has from `from` into `into`, which it fills.
+fn copy(run: &VecDeque<u8>, from: usize, into: &mut [u8]) {
+    let (first, second) = run.as_slices();
+    let (one, two) = into.split_at_mut(first.len().saturating_sub(from).min(into.len()));
+    one.copy_from_slice(&first[from.min(first.len())..][..one.len()]);
+    two.copy_from_slice(&second[from.saturating_sub(first.len())..][..two.len()]);
 }
 
 #[cfg(test)]

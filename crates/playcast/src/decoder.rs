@@ -18,9 +18,14 @@ use crate::screen::Screen;
 /// Decode what `buffer` keeps into `screen`, sound at `rate`, till the
 /// buffer is stopped.
 pub fn start(buffer: Arc<Buffer>, screen: Arc<Screen>, rate: u32) {
+    // Before what plays goes on without it.
+    buffer.set_decodes(true);
     thread::Builder::new()
         .name("decoder".into())
-        .spawn(move || run(&buffer, &screen, rate))
+        .spawn(move || {
+            run(&buffer, &screen, rate);
+            buffer.set_decodes(false);
+        })
         .expect("a thread for the decoder");
 }
 
@@ -54,6 +59,7 @@ fn segments(buffer: &Buffer, screen: &Screen, decoding: &mut Decoding) {
             let went_on = decoding.segment(&segment, from, &mut screen.out(seeks));
             screen.set_skipped(decoding.skipped());
             if went_on {
+                buffer.went_on(seeks);
                 at = segment.end();
                 from = None;
                 continue;
@@ -120,6 +126,7 @@ fn file(buffer: &Arc<Buffer>, screen: &Screen, decoding: &mut Decoding, file: Fi
                 );
             }
         }
+        buffer.went_on(seeks);
         if !buffer.wait_sought(seeks) {
             return;
         }

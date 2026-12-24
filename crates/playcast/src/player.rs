@@ -1,7 +1,7 @@
 //! A device's player, on a thread of its own: it takes the loader's turns
 //! at the clock's time, and what it's told between them, and shows what
 //! it does as it changes. Its decoder decodes what the loader keeps, on a
-//! thread of its own, into its screen.
+//! thread of its own, into its screen, which it has go on as it plays.
 
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
@@ -20,6 +20,9 @@ use crate::speed::{Network, Set};
 /// How often it shows what it does while nothing else changes: as a
 /// fetch comes, and as it plays.
 const SHOWN_EVERY: Duration = Duration::from_millis(250);
+/// How often, playing, it has its screen let go of what's behind: well
+/// before the pictures held run out, at 120 a second too.
+const GOES_ON_EVERY: Duration = Duration::from_millis(100);
 
 /// What it's told.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -62,9 +65,10 @@ impl Player {
             let _ = waking.send(Command::Wake);
         }));
         decoder::start(Arc::clone(&buffer), Arc::clone(&screen), rate);
+        let shows = Arc::clone(&screen);
         thread::Builder::new()
             .name("player".into())
-            .spawn(move || run(loader, &clock, &told, show))
+            .spawn(move || run(loader, &shows, &clock, &told, show))
             .expect("a thread for the player");
         Self {
             commands,
@@ -120,6 +124,7 @@ impl Drop for Player {
 
 fn run(
     mut loader: Loader,
+    screen: &Screen,
     clock: &Clock,
     commands: &Receiver<Command>,
     mut show: impl FnMut(Playback) -> bool,
@@ -129,6 +134,12 @@ fn run(
         let now = clock.now();
         let next = loader.turn(now);
         let playback = loader.playback();
+        let moving = playback.moving();
+        screen.go_on(now, moving);
+        let next = match next {
+            Next::At(at) if moving.rate() > 0.0 => Next::At(at.min(now + GOES_ON_EVERY)),
+            next => next,
+        };
         if worth_showing(shown.as_ref(), &playback, now) {
             if !show(playback.clone()) {
                 return;

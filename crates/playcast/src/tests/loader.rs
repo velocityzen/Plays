@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::speed::Speed;
-use crate::testing::{Answer, Served};
+use crate::testing::{Answer, Decoder, Film, Served};
 
 /// How long each segment of the streams served lasts, and how many there
 /// are.
@@ -1024,6 +1024,183 @@ fn a_file_is_fetched_by_ranges_and_from_a_seek() {
     run.until(|playback, _| playback.to_end);
     let last = served.asked().last().cloned().unwrap();
     assert_eq!(last.1.as_deref(), Some("bytes=9700000-9999999"));
+}
+
+/// With a decoder, what's loaded isn't played before the decoder gave
+/// something of it, at its start and at a seek; where the decoder can give
+/// nothing, it plays on.
+#[test]
+fn what_plays_waits_for_its_decoder() {
+    let served = Served::start();
+    let film = || Film::of(&[(100.0, 10_000_000)]);
+    served.answer("film.mp4", Answer::media(10_000_000));
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(0.0),
+        1.0,
+        Some(100.0),
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    buffer.set_decodes(true);
+    let position = |run: &Run| run.playback().position(run.now);
+    run.go(5.0);
+    assert!(run.playback().playhead.waiting);
+    assert_eq!(position(&run), 0.0, "nothing decoded");
+    let mut decoder = Decoder::start(&buffer, film(), 0, 0.0);
+    while !decoder.go_on(&buffer, 0.0) {
+        run.go(0.0);
+    }
+    run.until(|playback, _| !playback.playhead.waiting);
+    run.go(1.0);
+    assert!((position(&run) - 1.0).abs() < 1e-6, "{}", position(&run));
+
+    run.loader.seek(run.now, 50.0);
+    run.go(5.0);
+    assert_eq!(position(&run), 50.0, "nothing decoded from there");
+    decoder.seek(1, 50.0);
+    while !decoder.go_on(&buffer, 50.0) {
+        run.go(0.0);
+    }
+    run.go(1.0);
+    assert!((position(&run) - 51.0).abs() < 1e-6, "{}", position(&run));
+
+    // From there it can give nothing.
+    run.loader.seek(run.now, 2.0);
+    run.go(5.0);
+    assert_eq!(position(&run), 2.0);
+    buffer.went_on(2);
+    run.until(|playback, _| !playback.playhead.waiting);
+    run.go(1.0);
+    assert!((position(&run) - 3.0).abs() < 1e-6, "{}", position(&run));
+}
+
+/// Where a film takes more bytes a second at its end than at its start,
+/// what its decoder is yet to read is kept, and fetched on from there.
+#[test]
+fn a_file_is_placed_by_where_its_decoder_reads() {
+    let served = Served::start();
+    // 100 s of 20 kB a second, then 100 s of 180 kB.
+    let parts = [(100.0, 2_000_000), (100.0, 18_000_000)];
+    served.answer("film.mkv", Answer::media(20_000_000));
+    let mut run = Run::told(
+        &served,
+        "film.mkv",
+        Start::Seconds(0.0),
+        1.0,
+        Some(200.0),
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    let mut decoder = Decoder::start(&buffer, Film::of(&parts), 0, 0.0);
+    // As a whole it's 100 kB a second: by that, what plays 60 s before is
+    // past where its decoder reads.
+    while run.playback().position(run.now) < 95.0 {
+        run.go(0.1);
+        let position = run.playback().position(run.now);
+        decoder.go_on(&buffer, position);
+        assert_eq!(buffer.wanted(), None, "at {position} s");
+    }
+    let (runs, _) = buffer.runs();
+    let [(from, to)] = runs[..] else {
+        panic!("one run: {runs:?}");
+    };
+    assert!(from < 1_000_000, "a minute behind is kept, from {from}");
+    assert!(to > decoder.at, "to {to}");
+    let ahead = run.playback().ahead(run.now);
+    assert!((AHEAD..AHEAD + 60.0).contains(&ahead), "{ahead} s ahead");
+    let fetched: u64 = run.playback().fetches.iter().map(|it| it.bytes).sum();
+    // The first tells what it is, and more of it may come than is kept.
+    assert!((to..to + 64 * 1024).contains(&fetched), "{fetched} of {to}");
+}
+
+/// Before its decoder gave anything, a range under way that holds up what
+/// its decoder waits for, as its index at its end, is let go of for that.
+#[test]
+fn a_range_that_holds_up_the_decoder_is_let_go_of() {
+    let served = Served::start();
+    served.answer("film.mp4", Answer::media(10_000_000));
+    let mut run = Run::told(
+        &served,
+        "film.mp4",
+        Start::Seconds(30.0),
+        1.0,
+        Some(100.0),
+        mbit(1.0),
+    );
+    let buffer = run.loader.buffer();
+    buffer.set_decodes(true);
+    let mut piece = [0; 16];
+    // Not its first, from its start.
+    let under_way = |playback: &Playback| {
+        (playback.fetching.as_ref())
+            .is_some_and(|(name, bytes)| name.contains('–') && !name.contains(" 0–") && *bytes > 0)
+    };
+    // Its start, then its index, then from 30 s.
+    assert_eq!(buffer.read(5_000_000, &mut piece), None);
+    run.until(|playback, _| under_way(playback));
+    let asked = |at: usize| served.asked()[at].1.clone().unwrap();
+    assert_eq!(asked(1), "bytes=5000000-5399999");
+    // What's coming in it is waited for.
+    assert_eq!(buffer.read(5_300_000, &mut piece), None);
+    run.go(0.1);
+    assert_eq!(served.asked().len(), 2);
+    assert_eq!(buffer.read(9_900_000, &mut piece), None);
+    run.until(|_, _| served.asked().len() == 3);
+    assert_eq!(asked(2), "bytes=9900000-9999999");
+
+    // Once it gave something, what's ahead is let come.
+    run.until(|_, _| buffer.wanted().is_none());
+    assert_eq!(buffer.read(3_000_000, &mut piece), None);
+    run.until(|_, _| buffer.wanted().is_none());
+    assert_eq!(
+        buffer.read(3_000_000, &mut piece),
+        Some(buffer::Read::Bytes(16))
+    );
+    buffer.gave(1, 30.0);
+    let before = served.asked().len();
+    run.until(|playback, _| under_way(playback) && served.asked().len() == before);
+    assert_eq!(buffer.read(8_000_000, &mut piece), None);
+    run.go(0.1);
+    assert_eq!(served.asked().len(), before, "it goes on");
+}
+
+/// A stream of fewer bytes a second than guessed is placed by its decoder
+/// too: what that's yet to read is kept.
+#[test]
+fn a_stream_is_placed_by_where_its_decoder_reads() {
+    let served = Served::start();
+    served.answer(
+        "live.ts",
+        Answer {
+            ranged: false,
+            kind: "video/mp2t",
+            ..Answer::media(20_000_000)
+        },
+    );
+    let mut run = Run::new(
+        &served,
+        "live.ts",
+        Start::Seconds(0.0),
+        1.0,
+        Speed::Unlimited,
+    );
+    let buffer = run.loader.buffer();
+    // 100 kB a second.
+    let film = Film::of(&[(200.0, 20_000_000)]);
+    let mut decoder = Decoder::start(&buffer, film, 0, 0.0);
+    while run.playback().position(run.now) < 150.0 {
+        run.go(0.1);
+        let position = run.playback().position(run.now);
+        decoder.go_on(&buffer, position);
+        let (runs, _) = buffer.runs();
+        let held = runs
+            .iter()
+            .any(|&(from, to)| (from..=to).contains(&decoder.at));
+        assert!(held, "at {position} s: {} of {runs:?}", decoder.at);
+    }
+    assert!(buffer.runs().0[0].0 > 5_000_000, "far behind is let go of");
 }
 
 /// A stream, which says no length, is read as it comes, in one fetch.

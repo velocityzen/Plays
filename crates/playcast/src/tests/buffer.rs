@@ -61,8 +61,6 @@ fn bytes_put_in_any_order_read_back_as_they_are() {
     assert_eq!(read_all(&buffer, 12, 4), Some((Read::End, Vec::new())));
 }
 
-/// Where nothing came, a read gets nothing, and its end comes only once
-/// it's said.
 /// Copied for each piece, a stream of 50 MB takes minutes on a busy
 /// machine.
 #[test]
@@ -72,7 +70,7 @@ fn pieces_that_follow_each_other_are_kept_without_copying_those_before() {
     let mut last = std::ptr::null();
     for piece in 0..4096_u64 {
         buffer.put_bytes(piece * 4, &[piece as u8; 4]);
-        let at = buffer.kept().bytes[&0].as_ptr();
+        let at = buffer.kept().bytes[&0].as_slices().0.as_ptr();
         moved += usize::from(at != last);
         last = at;
     }
@@ -82,6 +80,107 @@ fn pieces_that_follow_each_other_are_kept_without_copying_those_before() {
     assert_eq!(bytes, [232, 232, 232, 232, 233, 233, 233, 233]);
 }
 
+/// Nor is what's kept copied as what's behind it is let go of, a piece at
+/// a time: it's hundreds of megabytes of a film.
+#[test]
+fn what_is_kept_is_not_copied_as_what_is_behind_is_let_go_of() {
+    let buffer = Buffer::new();
+    let bytes: Vec<u8> = (0..1_000_u32).map(|at| at as u8).collect();
+    buffer.put_bytes(0, &bytes);
+    let last = |buffer: &Buffer| {
+        let kept = buffer.kept();
+        let (_, run) = kept.bytes.last_key_value().unwrap();
+        std::ptr::from_ref(run.back().unwrap())
+    };
+    let before = last(&buffer);
+    for byte in (100..900).step_by(100) {
+        buffer.forget_before(0.0, byte);
+        assert_eq!(last(&buffer), before, "from {byte}");
+        assert_eq!(buffer.runs().0, [(byte, 1_000)]);
+        assert_eq!(buffer.kept().bytes[&byte], &bytes[byte as usize..]);
+    }
+    // More comes after, and over it.
+    buffer.put_bytes(990, &[7; 20]);
+    let mut wanted = bytes[800..990].to_vec();
+    wanted.extend([7; 20]);
+    assert_eq!(read_all(&buffer, 800, 1_000).unwrap().1, wanted);
+}
+
+/// Where its decoder reads in two places by turns, as in a file whose
+/// sound is far from its pictures, what's from the first on is kept,
+/// however far the second is; no longer read, it's let go of.
+#[test]
+fn what_its_decoder_reads_by_turns_is_kept() {
+    let buffer = Buffer::new();
+    buffer.put_bytes(0, &[0; 10_000]);
+    for turn in 0..50 {
+        read_all(&buffer, 1_000 + turn * 10, 10);
+        read_all(&buffer, 9_000 + turn * 10, 10);
+        buffer.forget_before(0.0, 8_000);
+    }
+    let (from, _) = buffer.runs().0[0];
+    assert!((1_000..=1_490).contains(&from), "from {from}");
+    for turn in 50..90 {
+        read_all(&buffer, 9_000 + turn * 10, 10);
+    }
+    buffer.forget_before(0.0, 8_000);
+    assert_eq!(buffer.runs().0, [(1_380, 10_000)], "read a while ago");
+    for turn in 0..64 {
+        read_all(&buffer, 9_000 + turn * 10, 10);
+    }
+    buffer.forget_before(0.0, 8_000);
+    assert_eq!(buffer.runs().0, [(8_000, 10_000)]);
+}
+
+/// How far it's decoded is as its decoder says for the last seek, with
+/// where it last read to; a seek starts it anew, and what gave nothing
+/// isn't waited for. Whoever's told is, once it's something, or nothing.
+#[test]
+fn how_far_it_is_decoded_is_since_the_last_seek() {
+    let buffer = Buffer::new();
+    let told = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&told);
+    buffer.when_told(Box::new(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+    }));
+    let told = || told.swap(0, Ordering::SeqCst);
+    let to = |time, byte| Decoded::To(Place { time, byte });
+    buffer.put_bytes(0, &[0; 100]);
+    // Nothing decodes it.
+    buffer.gave(0, 1.0);
+    assert_eq!((buffer.decoded(), told()), (Decoded::Unknown, 0));
+    buffer.set_decodes(true);
+    assert_eq!((buffer.decoded(), told()), (Decoded::Nothing, 1));
+    read_all(&buffer, 0, 40);
+    buffer.gave(0, 1.0);
+    assert_eq!((buffer.decoded(), told()), (to(1.0, 40), 1));
+    read_all(&buffer, 40, 20);
+    buffer.gave(0, 2.0);
+    // Sound a little behind the picture.
+    buffer.gave(0, 1.9);
+    buffer.went_on(0);
+    assert_eq!((buffer.decoded(), told()), (to(2.0, 60), 0), "told once");
+
+    buffer.seek(30.0);
+    assert_eq!((buffer.decoded(), told()), (Decoded::Nothing, 1));
+    // Of before the seek.
+    buffer.gave(0, 2.1);
+    buffer.went_on(0);
+    assert_eq!((buffer.decoded(), told()), (Decoded::Nothing, 0));
+    buffer.went_on(1);
+    assert_eq!((buffer.decoded(), told()), (Decoded::Unknown, 1));
+    // It gave something after all.
+    buffer.gave(1, 30.0);
+    assert_eq!(buffer.decoded(), to(30.0, 60));
+    // Its decoder stopped.
+    buffer.set_decodes(false);
+    assert_eq!(buffer.decoded(), Decoded::Unknown);
+    buffer.seek(1.0);
+    assert_eq!(buffer.decoded(), Decoded::Unknown);
+}
+
+/// Where nothing came, a read gets nothing, and its end comes only once
+/// it's said.
 #[test]
 fn where_nothing_came_a_read_gets_nothing() {
     let buffer = Buffer::new();
