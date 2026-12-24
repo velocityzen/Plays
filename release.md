@@ -2,14 +2,22 @@
 
 ## ✨ New features
 
-- Casting to another Plays, which plays the file as it is and says what its GPU decodes, its HDR, screen and speakers
-- Other Plays cast here once you turn it on in Settings → Plays on Plays, after a PIN the first time. What each one casts plays in one window, named after it
-- A cast to another Plays follows the speed, frame steps, tracks, subtitles and picture changes of the block
-- Two fingers on a trackpad change the volume, up and down, and seek, left and right. A mouse wheel does the same
+### Plays on Plays
+
+- Casting to another Plays running on the same network.
+- No reencoding, bit perfect casting
+- Remote control of the other Plays including the speed, frame steps, tracks, subtitles and picture changes of the block
+
+### Airplay, DLNA, Google Cast
+
 - AirPlay speakers that can show it get the title, artist, album, cover and progress of what plays
 - The buttons of an AirPlay speaker, touch and Siri on a HomePod, and the remote of an Apple TV control what plays through them
 - DLNA and Google Cast devices and other Plays show the cover of what you cast, and the artist and album of a song
 - A playlist cast to a DLNA or Google Cast device goes to its next file by itself, without the TV's own screen in between
+
+### And more
+
+- Two fingers on a trackpad change the volume, up and down, and seek, left and right. A mouse wheel does the same
 - Bars cut, a crop (C) that removes the black bars that a Dolby Vision video names for each shot
 - Open URL takes several URLs at once, a space or a line break apart
 - Open in a new window, in Settings → Playback, gives what you open a window of its own
