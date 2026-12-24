@@ -436,7 +436,7 @@ fn a_plays_gone_as_it_started_a_program_leaves_the_socket_to_the_next() {
 /// that takes. Let go of as it's closed, a lock is held a moment more by
 /// a program another test starts as it's open, till that program's start
 /// closes its copy.
-fn once_free(path: &Path, name: &str) {
+pub(crate) fn once_free(path: &Path, name: &str) {
     let lock = held_open(&folder(path).join(name)).unwrap();
     lock.lock().unwrap();
     lock.unlock().unwrap();

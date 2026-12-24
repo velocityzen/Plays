@@ -3,7 +3,7 @@ use std::path::Path;
 use futures::channel::mpsc::TryRecvError;
 
 use super::*;
-use crate::api::socket::tests::Talking;
+use crate::api::socket::tests::{Talking, once_free};
 
 /// The next message told the app, waiting for it as long as it takes:
 /// none once nothing can tell it more.
@@ -159,6 +159,8 @@ fn closing_the_socket_stops_the_thread_taking_clients() {
     let path = crate::api::socket::tests::socket("close");
     let (mut socket, _told) = socket_at(&path, &Clock::stepped());
     assert_eq!(socket.claim(), None, "taken");
+    // So that closing, by a clock that stands still, has nothing to wait for.
+    once_free(&path, super::super::LOCK);
     // Not connecting, which would wake the thread itself.
     assert!(path.exists(), "taken");
     let taking = socket.close().expect("it was taken");
@@ -178,6 +180,8 @@ fn closing_leaves_a_socket_another_put_there() {
     let path = crate::api::socket::tests::socket("close-theirs");
     let (mut socket, _told) = socket_at(&path, &Clock::stepped());
     assert_eq!(socket.claim(), None, "taken");
+    // So that closing, by a clock that stands still, has nothing to wait for.
+    once_free(&path, super::super::LOCK);
     std::fs::remove_file(&path).unwrap();
     let theirs = std::os::unix::net::UnixListener::bind(&path).unwrap();
     theirs.set_nonblocking(true).unwrap();
