@@ -14,7 +14,7 @@ use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
 use crate::block::Block;
-use crate::player_window::{PlayerWindowHandle, Side, Toward, block_label_taken};
+use crate::player_window::{PlayerWindowHandle, Side, Toward, block_label_taken, label_given};
 use crate::settings::{OverVideo, Panel};
 
 pub const COMMANDS: &[Spec] = &[
@@ -869,7 +869,7 @@ fn rename(args: Args, target: &Target, cx: &mut App) -> Outcome {
             .map_err(|_| closed())?;
         return done();
     };
-    let label = label.trim();
+    let label = label_given(&label).map_err(|why| Error::bad_args(args.command, why))?;
     if block_label_taken(label, id, cx) {
         let message = format!("another block is called {label}");
         return Err(Error::bad_args(args.command, message));

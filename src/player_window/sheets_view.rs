@@ -9,7 +9,7 @@ use gpui::{AnyView, Context, Entity, EntityId, StyleRefinement, Subscription, Wi
 use serde_json::json;
 
 use super::pairing::{Pin, Then};
-use super::{Ask, PlayerWindow, PlayerWindowView};
+use super::{Ask, PlayerWindow, PlayerWindowView, label_given};
 use crate::addresses::{AddressEvent, AddressSheet, Purpose};
 use crate::api::{self, Run, Target};
 use crate::audio::AudioEngine;
@@ -18,6 +18,7 @@ use crate::cast::pairing_view::{PairingDialog, PairingEvent};
 use crate::palette::{Listing, PaletteEvent, PaletteView};
 use media::Source;
 use ui::components::name_sheet::{NameEvent, NameSheet};
+use ui::sentence::capitalized;
 
 /// The sheets over a window, each up till it's answered or dismissed.
 #[derive(Default)]
@@ -190,7 +191,8 @@ impl PlayerWindowView {
 
     /// Ask for a name in a sheet `id` titled `title`, holding `name`, and
     /// hand the name typed, trimmed, to `name_it`, which says why it won't
-    /// do, the sheet staying up. Focuses the sheet up already, if one is.
+    /// do, as `label_given` may, the sheet staying up. Focuses the sheet up
+    /// already, if one is.
     fn ask_name(
         &mut self,
         id: &'static str,
@@ -208,7 +210,9 @@ impl PlayerWindowView {
         let subscription =
             cx.subscribe_in(&sheet, window, move |this, sheet, event, window, cx| {
                 if let NameEvent::Name(name) = event
-                    && let Err(why) = name_it(this, name.trim(), cx)
+                    && let Err(why) = label_given(name)
+                        .map_err(|why| format!("{}.", capitalized(&why)))
+                        .and_then(|name| name_it(this, name, cx))
                 {
                     sheet.update(cx, |sheet, cx| sheet.refuse(why, cx));
                     return;

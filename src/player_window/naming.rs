@@ -14,14 +14,14 @@ use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHan
 
 impl PlayerWindow {
     /// Label the window `label`, trimmed, its title showing it; a blank one
-    /// takes its label away. Why not, if another window has it.
+    /// takes its label away. Why not, if another window has it or none can.
     pub fn set_label(
         &mut self,
         label: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let label = label.trim();
+        let label = label_given(label)?;
         if Self::label_taken(label, cx) {
             return Err(format!("another window is called {label}"));
         }
@@ -89,6 +89,15 @@ impl PlayerWindow {
             .any(|block| block.entity_id() != id && block.read(cx).label() == Some(label))
             || block_label_taken(label, id, cx)
     }
+}
+
+/// The label `given` for a window or a block, trimmed. Why not, if it has a
+/// null character in it: titling a window with one on Wayland panics.
+pub fn label_given(given: &str) -> Result<&str, String> {
+    if given.contains('\0') {
+        return Err("a label can't have a null character in it".into());
+    }
+    Ok(given.trim())
 }
 
 /// Whether a block but `id`, in any player window that can be read, is
