@@ -430,3 +430,14 @@ fn an_input_made_to_say_no_length_says_none_of_any_stream() {
     forget_length(&mut input);
     assert_eq!(input.duration(), ffi::AV_NOPTS_VALUE, "again, as before");
 }
+
+#[test]
+fn a_path_ffmpeg_next_cant_take_is_an_error() {
+    assert!(input_file("/media/a\0b.mkv").is_err(), "a zero in it");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let odd = std::ffi::OsStr::from_bytes(b"/media/clip\xff.mp4");
+        assert!(input_file(odd).is_err(), "not UTF-8");
+    }
+}

@@ -26,12 +26,11 @@ use crate::cast::{
 };
 use crate::progress::Note;
 use crate::settings::{Deblocking, Settings};
-use crate::tags::Tags;
 use media::decoder::MediaInfo;
 use media::details::VideoDetails;
 use media::framing::{Adjustments, BARS_CUT, Framing};
 use media::tracks::TrackKind;
-use media::{Player, Source};
+use media::{Player, Source, Tags};
 
 /// How often a casting block looks at what its device last said, which
 /// moves its bar.
@@ -264,7 +263,7 @@ impl Block {
         let casts = Casts {
             player,
             info: Some(&*info),
-            tags: Tags::of(&info),
+            tags: info.tags.clone(),
             title: player.source().name().into(),
             adjustments: self.kept_of(player.source(), cx).picture,
         };

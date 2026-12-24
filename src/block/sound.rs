@@ -4,7 +4,7 @@
 use gpui::SharedString;
 
 use super::console::{bit_rate, joined, sample_rate, with_profile};
-use crate::tags::Tags;
+use media::Tags;
 use media::decoder::MediaInfo;
 use ui::sentence::capitalized;
 

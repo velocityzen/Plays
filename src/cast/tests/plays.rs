@@ -11,9 +11,9 @@ use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
 use crate::cast::tests::get;
 use crate::files::Folder;
-use crate::tags::Tags;
 use crate::testing::{fixture, wait_until};
 use media::Orientation;
+use media::Tags;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS};
 use media::testing::http;
 

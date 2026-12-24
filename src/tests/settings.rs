@@ -69,6 +69,7 @@ fn every_setting_read_is_exported() {
         ("languages", fields_read::<Languages>()),
         ("music_mode", fields_read::<MusicMode>()),
         ("over_video", fields_read::<OverVideo>()),
+        ("playlist_rows", fields_read::<PlaylistRows>()),
         ("screenshots", fields_read::<ScreenshotSettings>()),
         ("subtitles", fields_read::<SubtitleStyle>()),
     ];

@@ -4,8 +4,8 @@ use serde_json::json;
 use super::*;
 use crate::cast::target::Cover;
 use crate::files::Folder;
-use crate::tags::Tags;
 use crate::testing;
+use media::Tags;
 
 fn video(profile: &Profile) -> Vec<VideoCodec> {
     profile.video.clone()
@@ -185,6 +185,7 @@ fn only_sound_with_an_artist_or_an_album_is_a_song() {
         artist: named("Simon & Garfunkel"),
         album: named("Bookends"),
         album_artist: named("Various Artists"),
+        ..Tags::default()
     };
     assert_eq!(
         song(true, &tags),

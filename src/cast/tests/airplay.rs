@@ -1,5 +1,5 @@
 use super::*;
-use crate::tags::Tags;
+use media::Tags;
 
 #[test]
 fn a_receiver_that_turns_this_computer_away_says_what_lets_it_in() {

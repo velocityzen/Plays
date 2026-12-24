@@ -7,6 +7,7 @@
 use std::path::Path;
 
 use ffmpeg_next::format::context::Input;
+use ffmpeg_next::util::error;
 use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 /// What a file on disk may reach: files, the decryption of an HLS
@@ -20,11 +21,20 @@ pub fn input_file<P: AsRef<Path> + ?Sized>(path: &P) -> Result<Input, Error> {
 
 /// Open the file at `path` with `options`, reaching only
 /// `FILE_PROTOCOLS`, giving up once `interrupt` says to.
+///
+/// A path that isn't UTF-8 is an error, as is one with a zero in it:
+/// ffmpeg-next panics on either.
 pub fn input_file_with<P: AsRef<Path> + ?Sized>(
     path: &P,
     interrupt: impl FnMut() -> bool + Send + 'static,
     mut options: Dictionary<'_>,
 ) -> Result<Input, Error> {
+    let text = path.as_ref().to_str();
+    if text.is_none_or(|text| text.contains('\0')) {
+        return Err(Error::Other {
+            errno: error::EINVAL,
+        });
+    }
     options.set("protocol_whitelist", FILE_PROTOCOLS);
     format::input_with_interrupt_and_dictionary(path, interrupt, options)
 }

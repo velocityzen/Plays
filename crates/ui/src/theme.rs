@@ -849,6 +849,9 @@ pub mod playlist {
     /// A row's number: three quarters of the size of its name, which is
     /// `text_sm`.
     pub const NUMBER_SIZE: Rems = Rems(0.875 * 0.75);
+    /// How much a row fades what it says beside its file's name: over the
+    /// window, to about `text_muted`.
+    pub const MORE_FADED: f32 = 0.35;
     /// The menu of the rows picked.
     pub const MENU_WIDTH: Pixels = px(200.);
 }
@@ -960,6 +963,10 @@ pub mod settings {
     /// The audio output button, which its menu lines up with.
     pub const DEVICE_BUTTON_WIDTH: Pixels = px(220.);
     pub const DEVICE_MENU_WIDTH: Pixels = px(300.);
+    /// What a playlist's rows say, picked in a menu as wide as its button,
+    /// and the field of its pattern.
+    pub const ROW_FORMAT_WIDTH: Pixels = px(200.);
+    pub const ROW_PATTERN_WIDTH: Pixels = px(280.);
     /// How far below a medium button's top the menu it opens goes: its
     /// height (`controls::HEIGHT`), and a menu's gap (`menu::GAP`). The
     /// audio output's, the font's and the languages' menus go there.

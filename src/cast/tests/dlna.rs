@@ -734,6 +734,7 @@ fn a_song_is_loaded_with_whose_it_is_and_a_video_by_its_title() {
                 artist: artist.map(str::to_owned),
                 album: Some("Bookends".into()),
                 album_artist: Some("Various Artists".into()),
+                ..Tags::default()
             },
             sound,
             ..clip(0.0, false)

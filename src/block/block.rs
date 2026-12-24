@@ -29,7 +29,6 @@ use crate::id::Id;
 use crate::progress::{self, Kept, Note};
 use crate::recents;
 use crate::settings::{AudioDevice, OverVideo, Settings, Upscaling, VideoFit};
-use crate::tags::Tags;
 use crate::time::Seconds;
 use media::added::Added;
 use media::chapters;
@@ -41,7 +40,7 @@ use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
 use media::player::Tick;
-use media::{Mixer, Picture, PlayerOptions, Source};
+use media::{Mixer, Picture, PlayerOptions, Source, Tags};
 
 // The model's own files, which alone reach its fields besides this one:
 // what draws it goes through its methods.
@@ -527,7 +526,7 @@ impl Block {
     /// tags; and of this file, not the one before, what they don't say as
     /// the Plays casting it here says it.
     pub fn tags(&self, info: &MediaInfo) -> Tags {
-        let own = Tags::of(info);
+        let own = info.tags.clone();
         if self.playback.local().info().is_none() {
             return own;
         }

@@ -10,13 +10,14 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::pattern::{self, MOST_IN_A_PATTERN};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
 use media::tracks;
 
 use super::{
     BlockFocus, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE,
-    IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, Protocol, SUBTITLE_COLORS,
+    IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, Protocol, RowFormat, SUBTITLE_COLORS,
     SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr,
     Settings, SeveralFiles, SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS,
     ThemeMode, TimeDuration, TimePrecision, Transparency, Upscaling, VideoFit, Visualizer,
@@ -95,6 +96,14 @@ pub const SEVERAL_FILES: [(SeveralFiles, &str); 3] = [
     (SeveralFiles::Together, "Together"),
     (SeveralFiles::Playlist, "One after another"),
     (SeveralFiles::Windows, "A window each"),
+];
+
+pub const ROW_FORMATS: [(RowFormat, &str); 5] = [
+    (RowFormat::FileName, "File name"),
+    (RowFormat::Title, "Title"),
+    (RowFormat::TitleArtist, "Title and artist"),
+    (RowFormat::TitleArtistAlbum, "Title, artist and album"),
+    (RowFormat::Custom, "Custom"),
 ];
 
 pub const SCREENSAVER_MINUTES: [(u32, &str); 6] = [
@@ -217,6 +226,10 @@ pub enum Kind {
     /// A name to be shown by, of `MOST_IN_A_NAME` bytes at most, with no
     /// control characters; empty for what's shown otherwise.
     Name,
+    /// How a file shows in a line, by its tags (`pattern::Pattern`): of
+    /// `MOST_IN_A_PATTERN` characters at most, none of them control
+    /// characters; empty for its name.
+    Pattern,
 }
 
 /// The most bytes in a name (`Kind::Name`): as many as a label in a
@@ -252,6 +265,7 @@ impl Kind {
             Self::Keys => "keys",
             Self::Languages => "languages",
             Self::Name => "name",
+            Self::Pattern => "pattern",
         }
     }
 }
@@ -375,6 +389,13 @@ settings! {
         Kind::Choice(|| choices(&TIME_DURATIONS)),
     ),
     TIME_ENDS = ("time.ends", "When it ends", "Playback", Kind::Toggle),
+    PLAYLIST_ROWS_FORMAT = (
+        "playlist_rows.format",
+        "Show files by",
+        "Playback",
+        Kind::Choice(|| choices(&ROW_FORMATS)),
+    ),
+    PLAYLIST_ROWS_PATTERN = ("playlist_rows.pattern", "Pattern", "Playback", Kind::Pattern),
     MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
     AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output", "Audio", Kind::Output),
     AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
@@ -792,7 +813,16 @@ pub fn with(
                 ));
             }
         },
-        Kind::Toggle | Kind::Output | Kind::Screens | Kind::Keys => {}
+        Kind::Pattern
+            if (value.as_str()).is_none_or(|pattern| pattern::fitted(pattern) != pattern) =>
+        {
+            return takes(&format!(
+                "a line of {MOST_IN_A_PATTERN} characters at most, in which {} stand for what a \
+                 file's tags say, or \"\" for its name",
+                pattern::tags()
+            ));
+        }
+        Kind::Toggle | Kind::Output | Kind::Screens | Kind::Keys | Kind::Pattern => {}
     }
     let mut json = serde_json::to_value(settings).map_err(|err| err.to_string())?;
     put(&mut json, key, value);

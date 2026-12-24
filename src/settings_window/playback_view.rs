@@ -1,17 +1,21 @@
 //! Playback: what files do when they open, several at once too, how far
 //! seeking goes, and the seek bar: its frame preview, chapters and the
-//! time under it.
+//! time under it; and what a playlist's rows say of their files.
 
-use gpui::{Context, Window};
+use gpui::prelude::*;
+use gpui::{AnyElement, Context, Corner, KeyDownEvent, SharedString, Window, div, point};
 
-use super::form::{Group, Row, group, percent_slider, row_for, set};
+use super::form::{Group, Row, TypedField, group, percent_slider, row_for, set};
 use super::{Pane, SettingsView};
+use crate::pattern::{self, Pattern};
 use crate::progress::{self, KEEP_DAYS};
 use crate::settings::fields::setting;
-use crate::settings::{Settings, fields};
-use ui::components::{Segmented, Switch};
+use crate::settings::{RowFormat, Settings, fields};
+use media::{Source, Tags};
+use ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
 use ui::theme::Theme;
-use ui::theme::settings::PLAYBACK_COLOR;
+use ui::theme::menu;
+use ui::theme::settings::{MENU_TOP, PLAYBACK_COLOR, ROW_FORMAT_WIDTH, ROW_PATTERN_WIDTH};
 
 pub(super) struct PlaybackPane;
 
@@ -33,9 +37,10 @@ impl Pane for PlaybackPane {
         view: &mut SettingsView,
         s: &Settings,
         _: &Theme,
-        _: &mut Window,
-        _: &mut Context<SettingsView>,
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
+        let playlist = playlist_rows(view, s, window, cx);
         vec![
             group(
                 None,
@@ -128,7 +133,138 @@ impl Pane for PlaybackPane {
                 ],
             ),
             group(Some("Seek bar"), seek_bar_rows(s)),
+            group(Some("Playlist"), playlist),
         ]
+    }
+
+    /// Return takes the pattern typed.
+    fn key_down(
+        &self,
+        view: &mut SettingsView,
+        event: &KeyDownEvent,
+        cx: &mut Context<SettingsView>,
+    ) {
+        if event.keystroke.key == "enter" {
+            take_pattern(view, cx);
+        }
+    }
+}
+
+/// What the rows of a playlist's window say of their files, with how one
+/// shows; and, for Custom, the field its pattern is typed in.
+fn playlist_rows(
+    view: &mut SettingsView,
+    s: &Settings,
+    window: &mut Window,
+    cx: &mut Context<SettingsView>,
+) -> Vec<Row> {
+    let rows = &s.playlist_rows;
+    let custom = rows.format == RowFormat::Custom;
+    let format = row_for(
+        &setting::PLAYLIST_ROWS_FORMAT,
+        Some(match custom {
+            true => format!(
+                "In the pattern, {} stand for what a file's tags say. What they don't say is \
+                 left out",
+                pattern::tags()
+            )
+            .into(),
+            false => such_as(rows.pattern()),
+        }),
+        format_picker(view, rows.format, cx),
+    )
+    .found_by(["tags", "pattern", "title", "artist", "album"]);
+    if !custom {
+        return vec![format];
+    }
+    let field = (view.row_pattern)
+        .get_or_insert_with(|| TypedField::new("{file}", take_pattern, window, cx));
+    let input = field.show(&rows.pattern, cx);
+    let pattern = row_for(
+        &setting::PLAYLIST_ROWS_PATTERN,
+        Some(such_as(field.typed(cx))),
+        div()
+            .debug_selector(|| "playlist-pattern".into())
+            .w(ROW_PATTERN_WIDTH)
+            .flex_none()
+            .child(input),
+    );
+    vec![format, pattern]
+}
+
+/// The button that shows the format picked and opens the menu of them.
+fn format_picker(
+    view: &SettingsView,
+    picked: RowFormat,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let name = (fields::ROW_FORMATS.iter())
+        .find(|(format, _)| *format == picked)
+        .map_or("", |(_, name)| name);
+    Popover::new(
+        "playlist-rows-backdrop",
+        Button::new("playlist-rows", name)
+            .icon_right("chevron-up-down")
+            .w(ROW_FORMAT_WIDTH)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.row_format_menu.set_open(true, cx);
+                cx.notify();
+            })),
+    )
+    .anchor(Corner::TopRight, point(ROW_FORMAT_WIDTH, MENU_TOP))
+    .when(view.row_format_menu.drawn(cx), |this| {
+        this.menu(format_menu(picked, cx), view.row_format_menu)
+    })
+    .on_dismiss(cx.listener(|view, _, _, cx| {
+        view.row_format_menu.set_open(false, cx);
+        cx.notify();
+    }))
+    .into_any_element()
+}
+
+fn format_menu(picked: RowFormat, cx: &mut Context<SettingsView>) -> impl IntoElement {
+    let rows = fields::ROW_FORMATS.map(|(format, name)| {
+        MenuRow::new(SharedString::from(format!("playlist-rows-{name}")), name)
+            .checked(format == picked)
+            .mx_1()
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.row_format_menu.set_open(false, cx);
+                set(&setting::PLAYLIST_ROWS_FORMAT, format, cx);
+                cx.notify();
+            }))
+    });
+    Panel::new()
+        .occlude()
+        .w(ROW_FORMAT_WIDTH)
+        .py(menu::PADDING)
+        .children(rows)
+}
+
+/// A song's file as it shows by `pattern`, to see what it does.
+fn such_as(pattern: &str) -> SharedString {
+    let file = Source::File("03 Teardrop.flac".into());
+    let said = |text: &str| Some(text.to_owned());
+    let tags = Tags {
+        title: said("Teardrop"),
+        artist: said("Massive Attack"),
+        album: said("Mezzanine"),
+        album_artist: said("Massive Attack"),
+        track: Some(3),
+        disc: Some(1),
+        year: Some(1998),
+    };
+    let line = Pattern::new(pattern).line(&file, &tags);
+    format!("Such as: {}", pattern::text(&line)).into()
+}
+
+/// Take the pattern typed.
+fn take_pattern(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
+    let Some(field) = &view.row_pattern else {
+        return;
+    };
+    let typed = pattern::fitted(field.typed(cx));
+    if typed != cx.global::<Settings>().playlist_rows.pattern {
+        set(&setting::PLAYLIST_ROWS_PATTERN, typed, cx);
     }
 }
 

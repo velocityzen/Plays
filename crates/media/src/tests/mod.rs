@@ -899,10 +899,10 @@ fn reads_a_songs_tags_and_bits() {
     ];
     args.extend(TAGS);
     let info = info_of(media("tags/tone.flac", &args));
-    assert_eq!(info.title.as_deref(), Some("Tone"));
-    assert_eq!(info.artist.as_deref(), Some("Plays"));
-    assert_eq!(info.album.as_deref(), Some("Fixtures"));
-    assert_eq!(info.album_artist.as_deref(), Some("Various Artists"));
+    assert_eq!(info.tags.title.as_deref(), Some("Tone"));
+    assert_eq!(info.tags.artist.as_deref(), Some("Plays"));
+    assert_eq!(info.tags.album.as_deref(), Some("Fixtures"));
+    assert_eq!(info.tags.album_artist.as_deref(), Some("Various Artists"));
     let audio = info.audio_details.as_ref().unwrap();
     assert_eq!((audio.bits, audio.sample_rate), (Some(24), 96_000));
 
@@ -918,7 +918,7 @@ fn reads_a_songs_tags_and_bits() {
         ],
     ));
     assert_eq!(lossy.audio_details.as_ref().unwrap().bits, None);
-    assert_eq!(lossy.title, None);
+    assert_eq!(lossy.tags.title, None);
 }
 
 /// PCM keeps no count of its bits but its codec's own.
@@ -957,7 +957,7 @@ fn reads_tags_without_the_spaces_around_them() {
         ],
     ));
     assert_eq!(
-        (info.title.as_deref(), info.artist.as_deref()),
+        (info.tags.title.as_deref(), info.tags.artist.as_deref()),
         (Some("Tone"), None)
     );
 }
@@ -975,10 +975,29 @@ fn reads_the_tags_a_file_with_only_sound_keeps_on_it() {
     ];
     args.extend(TAGS);
     let info = info_of(media("tags/tone.opus", &args));
-    assert_eq!(info.title.as_deref(), Some("Tone"));
-    assert_eq!(info.artist.as_deref(), Some("Plays"));
-    assert_eq!(info.album.as_deref(), Some("Fixtures"));
-    assert_eq!(info.album_artist.as_deref(), Some("Various Artists"));
+    assert_eq!(info.tags.title.as_deref(), Some("Tone"));
+    assert_eq!(info.tags.artist.as_deref(), Some("Plays"));
+    assert_eq!(info.tags.album.as_deref(), Some("Fixtures"));
+    assert_eq!(info.tags.album_artist.as_deref(), Some("Various Artists"));
+}
+
+/// A file's tags are the same read alone as those it plays with, wherever
+/// it keeps them.
+#[test]
+fn a_file_says_the_same_in_its_tags_read_without_playing_it() {
+    let fixtures = crate::testing::fixtures();
+    for name in [
+        "tune.flac",
+        "western-tags.wav",
+        "western-tags.mkv",
+        "clip-chapters.mkv",
+        "clip.mp4",
+        "tone.m4a",
+    ] {
+        let path = fixtures.join(name);
+        let read = crate::Tags::read(&path).unwrap();
+        assert_eq!(read, info_of(path).tags, "{name}");
+    }
 }
 
 /// Names written in Windows-1252, not UTF-8, as a WAV's INFO and a
@@ -987,10 +1006,10 @@ fn reads_the_tags_a_file_with_only_sound_keeps_on_it() {
 fn reads_names_written_in_another_encoding() {
     let fixtures = crate::testing::fixtures();
     let song = info_of(fixtures.join("western-tags.wav"));
-    assert_eq!(song.title.as_deref(), Some("Café"));
+    assert_eq!(song.tags.title.as_deref(), Some("Café"));
 
     let info = info_of(fixtures.join("western-tags.mkv"));
-    assert_eq!(info.title.as_deref(), Some("Résumé"));
+    assert_eq!(info.tags.title.as_deref(), Some("Résumé"));
     let sound: Vec<_> = info
         .tracks(TrackKind::Audio)
         .map(|track| track.title.as_deref())
@@ -1031,7 +1050,7 @@ fn takes_no_tags_from_a_films_sound() {
     ));
     assert!(info.has_video);
     assert_eq!(
-        (info.title.as_deref(), info.artist.as_deref()),
+        (info.tags.title.as_deref(), info.tags.artist.as_deref()),
         (None, None)
     );
 }

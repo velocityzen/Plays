@@ -2,7 +2,6 @@
 //! files beside it and the tracks that play from the start, what the player
 //! shows of it, and the demux thread that reads it.
 
-use std::ffi::CStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,6 +35,7 @@ use crate::details::{AudioDetails, ContainerDetails, VideoDetails};
 use crate::external;
 use crate::picking::{Showing, Wanted};
 use crate::source::Source;
+use crate::tags::Tags;
 use crate::tracks::{Track, TrackKind};
 
 /// How often waiting for the subtitle files beside a file checks it's
@@ -502,12 +502,10 @@ pub(super) fn media_info(
     let chapters = chapters(input, offset).into();
     let video = decoders.video.as_ref();
     let audio = decoders.audio.as_ref();
-    // A file with only sound may keep its tags on it, as Ogg does.
     let sound = video
         .is_none()
         .then(|| decoders.selected(TrackKind::Audio))
         .flatten();
-    let tag = |key| tag(input, sound, key);
     let live = source.is_network() && duration.is_none();
     MediaInfo {
         duration,
@@ -523,10 +521,7 @@ pub(super) fn media_info(
         audio_codec: audio.map(|a| a.codec_name()),
         hardware: None,
         alpha: false,
-        title: tag(c"title"),
-        artist: tag(c"artist"),
-        album: tag(c"album"),
-        album_artist: tag(c"album_artist"),
+        tags: Tags::of(input, sound),
         video_track: decoders.selected(TrackKind::Video),
         audio_track: decoders.selected(TrackKind::Audio),
         subtitle_track: decoders.selected(TrackKind::Subtitle),
@@ -538,15 +533,6 @@ pub(super) fn media_info(
         chapters,
         start: offset,
     }
-}
-
-/// The file's tag `key`, or the stream `sound`'s if the file has none.
-fn tag(input: &ffmpeg::format::context::Input, sound: Option<usize>, key: &CStr) -> Option<String> {
-    ffmpeg_safe::tag(&input.metadata(), key).or_else(|| {
-        sound
-            .and_then(|index| input.stream(index))
-            .and_then(|stream| ffmpeg_safe::tag(&stream.metadata(), key))
-    })
 }
 
 /// The file's chapters, in order, on the playback timeline, which starts

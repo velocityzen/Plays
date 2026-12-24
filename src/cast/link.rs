@@ -30,8 +30,8 @@ use super::target::{
 };
 use crate::hooks::{Unhooked, changed};
 use crate::settings::SubtitleStyle;
-use crate::tags::Tags;
 use crate::time::Seconds;
+use media::Tags;
 use media::decoder::pool;
 use media::framing;
 use media::hdr::ToneMapping;

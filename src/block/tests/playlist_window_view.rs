@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::api::{self, Invocation};
 use crate::files::test_folder;
-use crate::settings::{Save, Settings, SeveralFiles};
+use crate::settings::{PlaylistRows, RowFormat, Save, Settings, SeveralFiles};
 use crate::testing::{self, click, fixture};
 use ui::theme::playlist::TOP;
 
@@ -331,7 +331,7 @@ fn files_dropped_on_it_are_added_where_dropped(cx: &mut TestAppContext) {
     dropped(&mut playlist, vec![fixture("tune.flac")], on_second);
     assert_eq!(
         rows(&mut playlist),
-        ["1 clip.mp4", "2 tune.flac", "3 tone.m4a"]
+        ["1 clip.mp4", "2 Tone  Plays", "3 tone.m4a"]
     );
 
     // Past the rows, after them.
@@ -340,7 +340,12 @@ fn files_dropped_on_it_are_added_where_dropped(cx: &mut TestAppContext) {
     dropped(&mut playlist, vec![fixture("clip-subs.mkv")], below);
     assert_eq!(
         rows(&mut playlist),
-        ["1 clip.mp4", "2 tune.flac", "3 tone.m4a", "4 clip-subs.mkv"]
+        [
+            "1 clip.mp4",
+            "2 Tone  Plays",
+            "3 tone.m4a",
+            "4 clip-subs.mkv"
+        ]
     );
 
     // A folder with nothing to play in it, nothing.
@@ -448,7 +453,7 @@ fn scrolls_under_its_top(playlist: &mut VisualTestContext, block: &Entity<Block>
         list.bottom() - LIST_PADDING,
         "the last row at the end"
     );
-    assert!(lines(playlist).contains(&"western-tags.mkv".to_string()));
+    assert!(lines(playlist).contains(&"Résumé".to_string()));
     wheel(playlist, list.center(), px(-1000.));
 
     // The wheel over it scrolls the rows, the second under it now, drawn
@@ -640,6 +645,168 @@ fn rows_dropped_go_before_a_row_above_them_and_after_one_below() {
     assert_eq!(moved_to(&[1, 4], 2), 2, "between them");
 }
 
+/// Rows show by `format`, and by `pattern` as Custom.
+fn shown_by(cx: &mut VisualTestContext, format: RowFormat, pattern: &str) {
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |settings| {
+            settings.playlist_rows = PlaylistRows {
+                format,
+                pattern: pattern.to_owned(),
+            };
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Wait till it's known what the fixture `name` says in its tags, titled
+/// `title`.
+fn wait_for_title(playlist: &mut VisualTestContext, name: &str, title: &str) {
+    let source = Source::File(fixture(name));
+    let view = playlist.update(|window, _| window.root::<PlaylistWindowView>().flatten().unwrap());
+    testing::wait_until(playlist, |cx| {
+        let tags = view.read_with(cx, |view, _| view.tags.of(&source));
+        tags.title.as_deref() == Some(title)
+    });
+    playlist.run_until_parked();
+}
+
+#[gpui::test]
+fn a_row_says_what_its_files_tags_do_as_settings_have_it(cx: &mut TestAppContext) {
+    let (_, block, mut playlist) = playlist_of(cx, &["clip.mp4", "tune.flac", "western-tags.wav"]);
+    // Those that don't play are read too; one with no tags has its name.
+    wait_for_title(&mut playlist, "tune.flac", "Tone");
+    wait_for_title(&mut playlist, "western-tags.wav", "Café");
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 clip.mp4", "2 Tone  Plays", "3 Café"]
+    );
+
+    shown_by(&mut playlist, RowFormat::TitleArtistAlbum, "");
+    assert_eq!(rows(&mut playlist)[1], "2 Tone  Plays · Fixtures");
+    shown_by(&mut playlist, RowFormat::Title, "");
+    assert_eq!(rows(&mut playlist)[1], "2 Tone");
+    shown_by(&mut playlist, RowFormat::FileName, "");
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 clip.mp4", "2 tune.flac", "3 western-tags.wav"]
+    );
+    shown_by(
+        &mut playlist,
+        RowFormat::Custom,
+        "{track} [{album}] {title} {year}",
+    );
+    assert_eq!(rows(&mut playlist)[1], "2 [Fixtures] Tone");
+
+    // The API lists files as before.
+    let listed = playlist.update(|_, cx| {
+        let name = block.read(cx).id().to_string();
+        api::run(Invocation::new("block.playlist.ls").on_block(name), cx).unwrap()
+    });
+    assert!(listed.to_string().contains("tune.flac"), "{listed}");
+    assert!(!listed.to_string().contains("Tone"), "{listed}");
+}
+
+#[gpui::test]
+fn rows_are_drawn_again_once_their_tags_are_read(cx: &mut TestAppContext) {
+    let (mut cx, block, mut playlist) = playlist_of(cx, &["clip.mp4", "tone.m4a"]);
+    let view = playlist.update(|window, _| window.root::<PlaylistWindowView>().flatten().unwrap());
+    let song = Source::File(fixture("tune.flac"));
+    let told = Rc::new(Cell::new(false));
+    let _heard = cx.update(|_, cx| {
+        let told = told.clone();
+        cx.observe(&view, move |view, cx| {
+            if view.read(cx).tags.of(&song).title.is_some() {
+                told.set(true);
+            }
+        })
+    });
+    let added = json!({"paths": [fixture("tune.flac")]});
+    run(&mut cx, &block, "block.playlist.add", added);
+    assert!(told.get());
+}
+
+#[gpui::test]
+fn a_streams_row_says_what_its_tags_do_once_it_plays(cx: &mut TestAppContext) {
+    let (mut cx, block, mut playlist) = playlist_of(cx, &["clip.mp4", "tone.m4a"]);
+    let folder = fixture("tune.flac").parent().unwrap().to_owned();
+    // Answers once `answer` goes.
+    let (answer, answers) = std::sync::mpsc::channel::<()>();
+    let answers = std::sync::Mutex::new(answers);
+    let at = media::testing::http::serve_made(folder, move |_| {
+        answers.lock().unwrap().recv().ok();
+        None
+    });
+    let url = format!("http://{at}/tune.flac");
+    run(
+        &mut cx,
+        &block,
+        "block.playlist.add",
+        json!({"paths": [url]}),
+    );
+    let named = format!("3 {at}/tune.flac");
+    assert_eq!(rows(&mut playlist)[2], named, "not fetched for its tags");
+
+    run(&mut cx, &block, "block.playlist.play", json!({"number": 3}));
+    assert_eq!(rows(&mut playlist)[2], named, "not opened yet");
+    let view = playlist.update(|window, _| window.root::<PlaylistWindowView>().flatten().unwrap());
+    let told = Rc::new(Cell::new(false));
+    let _heard = cx.update(|_, cx| {
+        let told = told.clone();
+        cx.observe(&view, move |_, _| told.set(true))
+    });
+    drop(answer);
+    plays(&block, &mut cx);
+    testing::step_clock(&mut cx, testing::STEP);
+    assert!(told.get(), "drawn again once it's opened");
+    assert_eq!(rows(&mut playlist)[2], "3 Tone  Plays");
+    // Known still, once another plays.
+    run(&mut cx, &block, "block.playlist.play", json!({"number": 1}));
+    plays(&block, &mut cx);
+    assert_eq!(rows(&mut playlist)[2], "3 Tone  Plays");
+}
+
+#[gpui::test]
+fn no_file_is_read_where_rows_show_only_names(cx: &mut TestAppContext) {
+    let (mut cx, block, mut playlist) = playlist_of(cx, &["clip.mp4", "clip.mp4"]);
+    shown_by(&mut playlist, RowFormat::FileName, "");
+    let song = fixture("tune.flac");
+    run(
+        &mut cx,
+        &block,
+        "block.playlist.add",
+        json!({"paths": [song]}),
+    );
+    let song = Source::File(song);
+    assert_eq!(rows(&mut playlist)[2], "3 tune.flac");
+    let known = playlist.update(|window, cx| {
+        let view = window.root::<PlaylistWindowView>().flatten().unwrap();
+        view.read(cx).tags.of(&song)
+    });
+    assert_eq!(known, media::Tags::default());
+}
+
+#[test]
+fn whats_beside_a_files_name_is_its_color_faded() {
+    let run = |text: &str, names| LineRun {
+        text: text.to_owned(),
+        names,
+    };
+    let line = [run("Café", true), run("  ", false), run("Plays", false)];
+    let (text, ranges) = highlights(&line);
+    assert_eq!(text, "Café  Plays");
+    let row = gpui::TextStyle {
+        color: gpui::blue(),
+        ..gpui::TextStyle::default()
+    };
+    let mut faded = Vec::new();
+    for (range, style) in ranges {
+        let color = row.clone().highlight(style).color;
+        assert_eq!(color, gpui::blue().opacity(1. - MORE_FADED));
+        faded.push(&text[range]);
+    }
+    assert_eq!(faded, ["  ", "Plays"]);
+}
+
 #[test]
 fn counts_its_files() {
     assert_eq!(files(0), "0 files");
@@ -767,7 +934,12 @@ fn clicks_with_shift_and_command_pick_several_which_move_and_go_together(cx: &mu
     playlist.run_until_parked();
     assert_eq!(
         rows(&mut playlist),
-        ["1 clip-subs.mkv", "2 tune.flac", "3 clip.mp4", "4 tone.m4a"]
+        [
+            "1 clip-subs.mkv",
+            "2 Tone  Plays",
+            "3 clip.mp4",
+            "4 tone.m4a"
+        ]
     );
     assert_eq!(picked(&mut playlist), [0, 1]);
 

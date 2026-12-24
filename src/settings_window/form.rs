@@ -5,7 +5,10 @@
 use std::ops::RangeInclusive;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, KeyDownEvent, SharedString, Window, div, rgb, transparent_black};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable, KeyDownEvent, SharedString, Subscription, Window,
+    div, rgb, transparent_black,
+};
 
 use serde::Serialize;
 use serde_json::json;
@@ -16,6 +19,7 @@ use crate::settings::fields::{self, Field, Kind};
 use crate::settings::{Rgb, Save, Settings};
 use ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
 use ui::focus::{self, KeyFocus};
+use ui::text_input::{Edited, TextInput};
 use ui::theme::Theme;
 use ui::theme::controls;
 use ui::theme::settings::SWATCH;
@@ -50,6 +54,54 @@ pub(super) fn slide(field: &Field, value: impl Serialize, slide: Slide, cx: &mut
             *settings = moved;
         }
     });
+}
+
+/// The field a setting of text is typed in, while its pane shows: what's
+/// typed is taken once it loses the keys, or as its pane has Return do.
+pub(super) struct TypedField {
+    pub(super) input: Entity<TextInput>,
+    /// The setting, as it was when it last showed it.
+    shown: Option<String>,
+    /// Takes what's typed as it loses the keys, and draws the pane again
+    /// as it's typed.
+    _changes: [Subscription; 2],
+}
+
+impl TypedField {
+    /// Empty, showing `placeholder`; `take` sets the setting to what's
+    /// typed.
+    pub(super) fn new(
+        placeholder: impl Into<SharedString>,
+        take: fn(&mut SettingsView, &mut Context<SettingsView>),
+        window: &mut Window,
+        cx: &mut Context<SettingsView>,
+    ) -> Self {
+        let input = cx.new(|cx| TextInput::new(placeholder, cx));
+        let focus = input.focus_handle(cx);
+        let blurred = cx.on_blur(&focus, window, move |view, _, cx| take(view, cx));
+        let typed = cx.subscribe(&input, |_, _, _: &Edited, cx| cx.notify());
+        Self {
+            input,
+            shown: None,
+            _changes: [blurred, typed],
+        }
+    }
+
+    /// Show `value`, what the setting is, as it changes: not what's typed,
+    /// while it's typed.
+    pub(super) fn show(&mut self, value: &str, cx: &mut App) -> Entity<TextInput> {
+        if self.shown.as_deref() != Some(value) {
+            self.shown = Some(value.to_owned());
+            let value = value.to_owned();
+            (self.input).update(cx, |input, cx| input.set_text(value, cx));
+        }
+        self.input.clone()
+    }
+
+    /// What's typed.
+    pub(super) fn typed<'a>(&self, cx: &'a App) -> &'a str {
+        self.input.read(cx).text()
+    }
 }
 
 /// Rows on one card, under an optional heading, which the search narrows

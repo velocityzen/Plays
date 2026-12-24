@@ -1,5 +1,6 @@
 //! A block's playlist in a window of its own (`playlist_window`): a row a
-//! file, by its place and name, the one playing marked, unless it's taken
+//! file, by its place and what its tags say, as Settings → Playback has it
+//! (`Pattern`), else its name, the one playing marked, unless it's taken
 //! out of it as it plays. A click picks a row, with ⌘ another, with ⇧ a
 //! run of them (`Selection`), and ↑ and ↓ move through them; a double
 //! click or Return plays a row's file. Rows picked move together, dragged,
@@ -18,20 +19,23 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Background, ClickEvent, Context, Corner, Div, Entity, ExternalPaths,
-    FocusHandle, FontFeatures, Hsla, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point,
-    ScrollStrategy, SharedString, Size, Subscription, TextRun, UniformListScrollHandle, WeakEntity,
-    Window, actions, div, font, linear_color_stop, linear_gradient, point, px, uniform_list, white,
+    FocusHandle, FontFeatures, HighlightStyle, Hsla, KeyBinding, MouseButton, MouseDownEvent,
+    Pixels, Point, ScrollStrategy, SharedString, Size, StyledText, Subscription, TextRun,
+    UniformListScrollHandle, WeakEntity, Window, actions, div, font, linear_color_stop,
+    linear_gradient, point, px, uniform_list, white,
 };
 use serde_json::{Value, json};
 
-use super::block::{self, Block};
-use super::playlist::Place;
-use super::playlist_editing::PlaylistRow;
+use super::block::{self, Block, BlockEvent};
+use super::playlist_editing::{PlaylistRow, PlaylistState};
 use super::playlist_selection::{Selection, next_after};
+use super::playlist_tags::{self, RowTags};
 use super::side::{self, Side, SideView};
 use crate::addresses::{self, AddressEvent, AddressSheet, Purpose};
 use crate::api::{self, Run, Scope};
 use crate::id::Id;
+use crate::pattern::{self, Pattern, Run as LineRun};
+use crate::settings::Settings;
 use media::Source;
 use ui::components::{Button, ComponentSize, Icon, MenuFade, MenuRow, Panel, Popover, Sizable};
 use ui::frame::{framed, title_bar};
@@ -40,7 +44,8 @@ use ui::theme::controls::ICON;
 use ui::theme::layout::TOOLBAR_HEIGHT;
 use ui::theme::menu;
 use ui::theme::playlist::{
-    FADE_FROM, LIST_PADDING, MENU_WIDTH, NUMBER_SIZE, ROW_HEIGHT, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE,
+    FADE_FROM, LIST_PADDING, MENU_WIDTH, MORE_FADED, NUMBER_SIZE, ROW_HEIGHT, TOP, WINDOW_MIN_SIZE,
+    WINDOW_SIZE,
 };
 use ui::theme::text::TextStyle;
 
@@ -123,14 +128,16 @@ pub struct PlaylistWindowView {
     /// How wide its rows' numbers are, as wide as the longest of them.
     number_width: Pixels,
     /// What its rows were drawn from (`Block::playlist_state`).
-    drawn_from: Option<(u64, Option<Place>, Source)>,
+    drawn_from: Option<PlaylistState>,
+    /// What its files say in their tags, for its rows.
+    tags: RowTags,
     scroll: UniformListScrollHandle,
     /// Its list's, which takes the keys once it's in front.
     focus_handle: FocusHandle,
     /// The sheet asking for URLs to add, while it's up.
     add_urls: Option<(Entity<AddressSheet>, Subscription)>,
     /// Draws it again as its block's playlist changes.
-    _changes: Subscription,
+    _changes: [Subscription; 2],
     /// Gives its list the keys as it comes to the front.
     _activation: Subscription,
     /// Closes it as its block closes.
@@ -183,12 +190,15 @@ impl SideView for PlaylistWindowView {
     ) -> Self {
         let closes = side::follow(block, window, cx);
         // Its block draws as it plays: only a change to what's listed
-        // draws it again.
-        let changes = cx.observe(block, |this, block, cx| {
-            if this.drawn_from.as_ref() != Some(&block.read(cx).playlist_state()) {
-                cx.notify();
-            }
-        });
+        // draws it again. A file that opens is told of alone.
+        let changes = [
+            cx.observe(block, |this, block, cx| this.follow(&block, cx)),
+            cx.subscribe(block, |this, block, event, cx| {
+                if matches!(event, BlockEvent::Changed) {
+                    this.follow(&block, cx);
+                }
+            }),
+        ];
         // Opened, it leaves the keys with the video; brought to the front,
         // its list takes them, unless something in it has them.
         // The rows picked show dimmer while it's behind.
@@ -211,6 +221,7 @@ impl SideView for PlaylistWindowView {
             listed: false,
             number_width: px(0.),
             drawn_from: None,
+            tags: RowTags::default(),
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle(),
             add_urls: None,
@@ -495,11 +506,51 @@ impl PlaylistWindowView {
         self.keys = row_keys(&self.rows);
         self.selection.keep(&self.keys);
         self.listed = block.has_playlist();
+        if let Some(tags) = block.playing_tags() {
+            self.tags.note(block.player().source().clone(), tags);
+        }
         let title = side::title::<Self>(block);
         if title != self.title {
             window.set_window_title(&title);
             self.title = title;
         }
+    }
+}
+
+impl PlaylistWindowView {
+    /// Draw it again, if what it lists of `block` changed.
+    fn follow(&self, block: &Entity<Block>, cx: &mut Context<Self>) {
+        if self.drawn_from.as_ref() != Some(&block.read(cx).playlist_state()) {
+            cx.notify();
+        }
+    }
+
+    /// Read what the files of the rows at `rows` say in their tags, those
+    /// not known yet, each shown once it's read.
+    fn read_tags(&mut self, rows: Range<usize>, cx: &mut Context<Self>) {
+        let shown = self.rows[rows].iter().map(|row| &row.source);
+        if !self.tags.want(shown) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            while let Some(path) = this.update(cx, |this, _| this.tags.next())? {
+                let source = Source::File(path.clone());
+                let read = cx.background_spawn(async move { playlist_tags::read(&path) });
+                let tags = read.await;
+                this.update(cx, |this, cx| {
+                    this.tags.note(source, tags);
+                    cx.notify();
+                })?;
+            }
+            anyhow::Ok(())
+        })
+        .detach();
+    }
+
+    /// What the row at `at` says of its file, by `pattern`.
+    fn line(&self, at: usize, pattern: &Pattern) -> Vec<LineRun> {
+        let source = &self.rows[at].source;
+        pattern.line(source, &self.tags.of(source))
     }
 }
 
@@ -515,13 +566,17 @@ impl Render for PlaylistWindowView {
         let under_top = top.as_ref().map_or(px(0.), |(_, height)| *height);
         let rows = self.rows.len();
         let row_theme = theme.clone();
+        let pattern = Pattern::new(cx.global::<Settings>().playlist_rows.pattern());
         let active = window.is_window_active();
         let list = uniform_list(
             "playlist-rows",
             rows,
             cx.processor(move |this, range: Range<usize>, _, cx| {
+                if pattern.reads_tags() {
+                    this.read_tags(range.clone(), cx);
+                }
                 range
-                    .map(|at| this.render_row(at, &row_theme, active, cx))
+                    .map(|at| this.render_row(at, &pattern, &row_theme, active, cx))
                     .collect::<Vec<_>>()
             }),
         )
@@ -657,9 +712,10 @@ impl PlaylistWindowView {
     }
 
     /// What the row at `at` shows, left to right: the play mark where it's
-    /// the one playing, its place and its name; `lit`, in white, as it's
-    /// picked in the window in front.
-    fn cells(&self, at: usize, lit: bool, theme: &Theme) -> [Div; 3] {
+    /// the one playing, its place and `line`, what it says of its file, all
+    /// but the file's name faded; `lit`, in white, as it's picked in the
+    /// window in front.
+    fn cells(&self, at: usize, line: &[LineRun], lit: bool, theme: &Theme) -> [Div; 3] {
         let row = &self.rows[at];
         let (accent, muted) = if lit {
             (white(), white().opacity(0.7))
@@ -690,21 +746,24 @@ impl PlaylistWindowView {
             .min_w_0()
             .truncate()
             .when(row.current, |this| this.text_color(accent))
-            .child(SharedString::from(row.source.name()));
+            .child(styled(line));
         [marker, label, title]
     }
 
-    /// The row at `at`, from edge to edge of the window: its place, its
-    /// name, the one playing marked, lit where it's picked; its cross at its
-    /// end while hovered, where there's more than the one playing alone.
+    /// The row at `at`, from edge to edge of the window: its place and what
+    /// it says of its file by `pattern`, the one playing marked, lit where
+    /// it's picked; its cross at its end while hovered, where there's more
+    /// than the one playing alone.
     fn render_row(
         &self,
         at: usize,
+        pattern: &Pattern,
         theme: &Theme,
         active: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = &self.rows[at];
+        let line = self.line(at, pattern);
         let block = self.id;
         let number = row.number;
         let picked = self.selection.is_picked(&self.keys[at]);
@@ -727,7 +786,7 @@ impl PlaylistWindowView {
                 (true, false) => this.bg(theme.surface_active),
                 (false, _) => this.hover(|style| style.bg(theme.surface_hover)),
             })
-            .children(self.cells(at, picked && active, theme))
+            .children(self.cells(at, &line, picked && active, theme))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 this.clicked(at, event, cx);
             }))
@@ -765,7 +824,7 @@ impl PlaylistWindowView {
             vec![number]
         };
         let name: SharedString = match from.len() {
-            1 => row.source.name().into(),
+            1 => pattern::text(&line).into(),
             several => format!("{several} files").into(),
         };
         element
@@ -829,6 +888,30 @@ impl PlaylistWindowView {
         }
         self.send("block.playlist.add", args, cx);
     }
+}
+
+/// `line` as a row shows it: the file's name in the row's color, and what
+/// else it says that color, faded.
+fn styled(line: &[LineRun]) -> StyledText {
+    let (text, faded) = highlights(line);
+    StyledText::new(text).with_highlights(faded)
+}
+
+/// What `line` says, and where in it is what fades.
+fn highlights(line: &[LineRun]) -> (String, Vec<(Range<usize>, HighlightStyle)>) {
+    let faded = HighlightStyle {
+        fade_out: Some(MORE_FADED),
+        ..HighlightStyle::default()
+    };
+    let mut end = 0;
+    let more = (line.iter())
+        .filter_map(|run| {
+            let start = end;
+            end += run.text.len();
+            (!run.names).then_some((start..end, faded))
+        })
+        .collect();
+    (pattern::text(line), more)
 }
 
 /// Where the first of the rows at `from`, from 1, in order, goes, they

@@ -21,6 +21,7 @@ mod keys;
 mod languages;
 mod music;
 mod playback;
+mod playlist;
 mod saved;
 mod screenshots;
 mod video;
@@ -34,6 +35,7 @@ pub use self::keys::ChangedKeys;
 pub use self::languages::Languages;
 pub use self::music::{MusicMode, Visualizer};
 pub use self::playback::{SeveralFiles, TimeDuration, TimePrecision, TimeShown};
+pub use self::playlist::{PlaylistRows, RowFormat};
 pub use self::screenshots::{
     JPEG_QUALITY_RANGE, ScreenshotFormat, ScreenshotHdr, ScreenshotSettings,
 };
@@ -127,6 +129,8 @@ pub struct Settings {
     pub file_details: bool,
     /// The time under each block's seek bar.
     pub time: TimeShown,
+    /// What the rows of a playlist's window say.
+    pub playlist_rows: PlaylistRows,
     pub panels: PanelLook,
     pub over_video: OverVideo,
     pub float_on_top: FloatOnTop,
@@ -208,6 +212,7 @@ impl Default for Settings {
             file_names: FileNames::Full,
             file_details: true,
             time: TimeShown::default(),
+            playlist_rows: PlaylistRows::default(),
             panels: PanelLook::Frosted,
             over_video: OverVideo::default(),
             float_on_top: FloatOnTop::Off,

@@ -86,6 +86,7 @@ use super::orientation::Orientation;
 use super::picking::Wanted;
 use super::picture::{Look, SharedTone};
 use super::source::Source;
+use super::tags::Tags;
 use super::tracks::{Track, TrackKind};
 use audio::AudioDecoder;
 use decoders::{Decoders, Follows};
@@ -176,12 +177,7 @@ pub struct MediaInfo {
     /// Whether the video's pictures say how opaque each pixel is, once
     /// frames come out: ProRes 4444's alpha, say.
     pub alpha: bool,
-    pub title: Option<String>,
-    /// Who made it, as its tags say; for a song, the album it's on, and
-    /// whose album that is.
-    pub artist: Option<String>,
-    pub album: Option<String>,
-    pub album_artist: Option<String>,
+    pub tags: Tags,
     /// Every track that can be played, in the file's order, then the
     /// subtitle files beside it.
     pub tracks: Vec<Track>,

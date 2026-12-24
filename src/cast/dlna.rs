@@ -42,8 +42,8 @@ use super::target::{
     Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
 };
 use crate::hooks::{Count, Counting as _, changed};
-use crate::tags::Tags;
 use crate::time::Seconds;
+use media::Tags;
 
 /// What subtitles go as.
 const SRT: &str = "text/srt";

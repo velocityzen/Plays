@@ -13,13 +13,10 @@ use gpui::{
     WindowHandle, WindowOptions, div, font, rgb, white,
 };
 
-use super::form::Group;
+use super::form::{Group, TypedField};
 use super::place::{note_settings_place, save_settings_place, settings_place};
 use super::search::{Finder, narrow};
-use super::{
-    PANES, default_player, file_view, hotkeys_view, languages_view, plays_on_plays_view,
-    subtitles_view,
-};
+use super::{PANES, default_player, file_view, hotkeys_view, languages_view, subtitles_view};
 use crate::api::socket::NotListening;
 use crate::cast::{AppPlaysPairings, Casting};
 use crate::player_window::float_with_players;
@@ -62,7 +59,12 @@ pub struct SettingsView {
     /// The menu of languages to add to a list, while it's open.
     pub(super) language_menu: Option<languages_view::Menu>,
     /// The field this Plays' name is typed in, once Plays on Plays shows.
-    pub(super) receive_name: Option<plays_on_plays_view::NameField>,
+    pub(super) receive_name: Option<TypedField>,
+    /// The field the pattern of a playlist's rows is typed in, once it
+    /// shows.
+    pub(super) row_pattern: Option<TypedField>,
+    /// The menu of what those rows say.
+    pub(super) row_format_menu: MenuFade,
     /// Whether the settings file's menu is open.
     pub(super) file_menu: MenuFade,
     pub(super) default_player: default_player::State,
@@ -183,6 +185,8 @@ impl SettingsView {
             device_menu: MenuFade::default(),
             language_menu: None,
             receive_name: None,
+            row_pattern: None,
+            row_format_menu: MenuFade::default(),
             file_menu: MenuFade::default(),
             default_player: default_player::State::default(),
             recording: hotkeys_view::Recording::default(),

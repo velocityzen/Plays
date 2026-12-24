@@ -4507,7 +4507,7 @@ The sound of the app now goes somewhere else.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys, languages or name. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code.
+- Returns: [{key, title, pane, kind, value, default, choices?: [{value, label}], min?, max?}], in the order that Settings shows them. The kind is toggle, choice (with its choices), number (with its min and max), font, folder, output, screens, keys, languages, name or pattern. A screens setting has a choice for each screen, by its name: default, never or always. A languages setting is a list, by name or code, and Plays keeps it by code. A pattern setting is a line of text in which tags such as {title} stand for what a file says.
 - Events: none.
 
 #### Get Setting

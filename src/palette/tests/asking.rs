@@ -355,6 +355,22 @@ fn a_settings_value_is_picked_as_settings_offers_it_or_typed_as_it_takes_it() {
     assert_eq!(read(" Den "), Ok(json!("Den")));
     assert_eq!(read(""), Ok(json!("")), "none: this computer's");
 
+    let pattern = first(
+        "app.settings.set",
+        json!({"key": "playlist_rows.pattern"}),
+        &mut told,
+    )
+    .unwrap();
+    assert!(pattern.prompt.starts_with("Text with {title}, {artist}"));
+    let Ask::Type(read) = pattern.ask else {
+        panic!("a pattern is typed");
+    };
+    assert_eq!(
+        read(" {artist} – {title} "),
+        Ok(json!("{artist} – {title}"))
+    );
+    assert_eq!(read(""), Ok(json!("")), "none: the file's name");
+
     let keys = chosen(first("app.settings.reset", Value::Null, &mut told).unwrap());
     let set = chosen(first("app.settings.set", Value::Null, &mut told).unwrap());
     assert!(

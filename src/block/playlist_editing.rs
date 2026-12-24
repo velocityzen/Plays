@@ -17,7 +17,7 @@ use crate::block::playlist::{Place, Playlist};
 use crate::files;
 use crate::player_window::expanded;
 use crate::recents;
-use media::{Source, playlist_file};
+use media::{Source, Tags, playlist_file};
 
 /// A row of a block's playlist, as its window lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +27,18 @@ pub struct PlaylistRow {
     pub source: Source,
     /// It's the one the block plays.
     pub current: bool,
+}
+
+/// What the rows of a block's playlist window change with.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::block) struct PlaylistState {
+    /// How many times its playlist was edited.
+    edits: u64,
+    /// Where the one playing is in it, and which that is.
+    place: Option<Place>,
+    playing: Source,
+    /// Whether that one is opened, so that it's known what it says.
+    known: bool,
 }
 
 impl Block {
@@ -83,11 +95,22 @@ impl Block {
         self.around.has_playlist()
     }
 
-    /// What its playlist window's rows change with: each edit of its
-    /// playlist, where the one playing is in it, and which that is.
-    pub(in crate::block) fn playlist_state(&self) -> (u64, Option<Place>, Source) {
+    /// What its playlist window's rows change with.
+    pub(in crate::block) fn playlist_state(&self) -> PlaylistState {
         let (edits, place) = self.around.state();
-        (edits, place, self.playback.local().source().clone())
+        let player = self.playback.local();
+        PlaylistState {
+            edits,
+            place,
+            playing: player.source().clone(),
+            known: player.is_known(),
+        }
+    }
+
+    /// What the file it plays says in its tags, once it's opened.
+    pub(in crate::block) fn playing_tags(&self) -> Option<Tags> {
+        let info = self.playback.local().info()?;
+        Some(self.tags(&info))
     }
 
     /// What it would save as a playlist: its playlist, or the one it

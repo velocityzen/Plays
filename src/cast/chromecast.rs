@@ -27,8 +27,8 @@ use super::target::{
 };
 use crate::hooks::Unhooked;
 use crate::settings::{Rgb, SubtitleEdge, SubtitleStyle, SubtitleWeight};
-use crate::tags::Tags;
 use crate::time::Seconds;
+use media::Tags;
 use media::tracks::language_tag;
 
 /// The subtitle track's id among what's cast.

@@ -14,8 +14,8 @@ use subtitles::captions::Kind;
 use super::link::Changes;
 pub use crate::settings::Protocol;
 use crate::settings::SubtitleStyle;
-use crate::tags::Tags;
 use crate::time::Seconds;
+use media::Tags;
 
 /// How often a device is asked where it is while a picture here follows
 /// its sound.

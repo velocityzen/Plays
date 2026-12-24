@@ -22,7 +22,6 @@ use crate::block::{Block, BlockEvent, Direction, PlayedAs};
 use crate::player_window::{Opening, PlayerWindowHandle};
 use crate::receiving::Receiving;
 use crate::settings::{Deblocking, SeveralFiles};
-use crate::tags::Tags;
 use crate::time::Seconds;
 use media::decoder;
 use media::fitting::{Speed, speeds};
@@ -30,7 +29,7 @@ use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
 use media::tracks::TrackKind;
-use media::{Orientation, Source};
+use media::{Orientation, Source, Tags};
 
 /// What a command is refused with while nothing plays.
 const NOTHING: &str = "nothing plays";
@@ -313,6 +312,7 @@ impl ReceivedCast {
             artist: load.artist,
             album: load.album,
             album_artist: load.album_artist,
+            ..Tags::default()
         };
         block.update(cx, |block, cx| {
             block.set_label(label, cx);

@@ -14,6 +14,7 @@ mod hooks;
 mod hotkeys;
 mod id;
 mod palette;
+mod pattern;
 mod pip;
 mod player_window;
 mod progress;
@@ -22,7 +23,6 @@ mod recents;
 mod screens;
 mod settings;
 mod settings_window;
-mod tags;
 #[cfg(debug_assertions)]
 mod telemetry;
 #[cfg(test)]

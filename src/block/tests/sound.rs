@@ -5,9 +5,12 @@ fn song() -> MediaInfo {
     MediaInfo {
         has_audio: true,
         audio_codec: Some("aac".to_owned()),
-        title: Some("Рэп больше не кал".to_owned()),
-        artist: Some("2h Company".to_owned()),
-        album: Some("Искусство ухода за АК-47".to_owned()),
+        tags: Tags {
+            title: Some("Рэп больше не кал".to_owned()),
+            artist: Some("2h Company".to_owned()),
+            album: Some("Искусство ухода за АК-47".to_owned()),
+            ..Tags::default()
+        },
         container: ContainerDetails {
             format: "QuickTime / MOV".to_owned(),
             bit_rate: Some(294_204),
@@ -27,7 +30,7 @@ fn song() -> MediaInfo {
 
 /// The lines of a file whose tags are all that's said of it.
 fn lines_of(info: &MediaInfo, name: &SharedString) -> SoundLines {
-    SoundLines::of(info, Tags::of(info), name)
+    SoundLines::of(info, info.tags.clone(), name)
 }
 
 #[test]
@@ -46,9 +49,7 @@ fn a_song_shows_its_title_artist_album_and_quality() {
 #[test]
 fn a_file_with_no_tags_is_titled_by_its_name() {
     let info = MediaInfo {
-        title: None,
-        artist: None,
-        album: None,
+        tags: Tags::default(),
         ..song()
     };
     let lines = lines_of(&info, &"tone.m4a".into());
@@ -60,7 +61,10 @@ fn a_file_with_no_tags_is_titled_by_its_name() {
 fn the_album_artist_shows_by_the_album_only_when_not_the_artist() {
     let name = "song.flac".into();
     let by = |album_artist: &str| MediaInfo {
-        album_artist: Some(album_artist.to_owned()),
+        tags: Tags {
+            album_artist: Some(album_artist.to_owned()),
+            ..song().tags
+        },
         ..song()
     };
     let other = lines_of(&by("Various Artists"), &name);
@@ -72,18 +76,14 @@ fn the_album_artist_shows_by_the_album_only_when_not_the_artist() {
     let same = lines_of(&by("2H COMPANY"), &name);
     assert_eq!(same.album.as_deref(), Some("Искусство ухода за АК-47"));
     // With no artist, the album artist is the artist.
-    let no_artist = MediaInfo {
-        artist: None,
-        ..by("Various Artists")
-    };
+    let mut no_artist = by("Various Artists");
+    no_artist.tags.artist = None;
     let lines = lines_of(&no_artist, &name);
     assert_eq!(lines.artist.as_deref(), Some("Various Artists"));
     assert_eq!(lines.album.as_deref(), Some("Искусство ухода за АК-47"));
     // With no album, it stands alone.
-    let no_album = MediaInfo {
-        album: None,
-        ..by("Various Artists")
-    };
+    let mut no_album = by("Various Artists");
+    no_album.tags.album = None;
     let lines = lines_of(&no_album, &name);
     assert_eq!(lines.album.as_deref(), Some("Various Artists"));
 }

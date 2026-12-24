@@ -556,3 +556,22 @@ fn tells_what_changed_converting_each_side_once() {
     assert_eq!(values.get("no.such.key"), Value::Null);
     assert_eq!(converted(), before);
 }
+
+#[test]
+fn a_pattern_is_a_line_of_so_many_characters() {
+    let field = find("playlist_rows.pattern", &[]).unwrap();
+    let settings = Settings::default();
+    for taken in ["", "{artist} – {title}", "{no} such tag", &"é".repeat(200)] {
+        let changed = with(&settings, &field, json!(taken), &[]).unwrap();
+        assert_eq!(changed.playlist_rows.pattern, taken);
+    }
+    for refused in [
+        json!("{title}\n{artist}"),
+        json!("é".repeat(201)),
+        json!(3),
+        Value::Null,
+    ] {
+        let why = with(&settings, &field, refused.clone(), &[]).unwrap_err();
+        assert!(why.contains("{album_artist}"), "{refused}: {why}");
+    }
+}

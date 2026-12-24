@@ -6,9 +6,9 @@
 use std::sync::Arc;
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, Focusable, KeyDownEvent, SharedString, Subscription, Window, div};
+use gpui::{Context, Entity, KeyDownEvent, SharedString, Window, div};
 
-use super::form::{Group, Row, group, row, row_for, set};
+use super::form::{Group, Row, TypedField, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::cast::{AppPlaysPairings, Casting, Looking, Protocol, computer, plays};
 use crate::receiving::Receiving;
@@ -119,40 +119,17 @@ fn receive_hint() -> String {
     }
 }
 
-/// The field the name is typed in, while the pane shows: what it takes,
-/// once Return is pressed or it loses the keys.
-pub(super) struct NameField {
-    input: Entity<TextInput>,
-    /// The name Settings had when it last showed it.
-    shown: Option<String>,
-    _blurred: Subscription,
-}
-
-/// The name's field, made the first time the pane shows, showing the name
-/// Settings have as it changes: not what's typed, while it's typed.
+/// The name's field, made the first time the pane shows; empty, it shows
+/// this computer's.
 fn name_field(
     view: &mut SettingsView,
     s: &Settings,
     window: &mut Window,
     cx: &mut Context<SettingsView>,
 ) -> Entity<TextInput> {
-    let field = view.receive_name.get_or_insert_with(|| {
-        let input = cx.new(|cx| TextInput::new(computer::name(), cx));
-        let focus = input.focus_handle(cx);
-        let blurred = cx.on_blur(&focus, window, |view, _, cx| take_name(view, cx));
-        NameField {
-            input,
-            shown: None,
-            _blurred: blurred,
-        }
-    });
-    let name = &s.casting.receive_name;
-    if field.shown.as_ref() != Some(name) {
-        field.shown = Some(name.clone());
-        let name = name.clone();
-        field.input.update(cx, |input, cx| input.set_text(name, cx));
-    }
-    field.input.clone()
+    let field = (view.receive_name)
+        .get_or_insert_with(|| TypedField::new(computer::name(), take_name, window, cx));
+    field.show(&s.casting.receive_name, cx)
 }
 
 /// Take the name typed, fitted as a name is (`fields::fitted_name`).
@@ -160,7 +137,7 @@ fn take_name(view: &mut SettingsView, cx: &mut Context<SettingsView>) {
     let Some(field) = &view.receive_name else {
         return;
     };
-    let typed = fields::fitted_name(field.input.read(cx).text());
+    let typed = fields::fitted_name(field.typed(cx));
     if typed != cx.global::<Settings>().casting.receive_name {
         set(&setting::CASTING_RECEIVE_NAME, typed, cx);
     }

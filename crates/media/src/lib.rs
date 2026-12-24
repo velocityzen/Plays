@@ -35,6 +35,7 @@ pub mod speaker_encoders;
 pub mod speech;
 pub mod still;
 pub mod subtitles;
+pub mod tags;
 pub mod tempo;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -56,6 +57,7 @@ pub use output::AudioOutput;
 pub use picture::Picture;
 pub use player::{Player, PlayerOptions};
 pub use source::{Neighbors, Source};
+pub use tags::Tags;
 
 /// The version of the FFmpeg the app runs with, which is built into it.
 pub fn ffmpeg_version() -> gpui::SharedString {

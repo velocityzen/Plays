@@ -2,8 +2,8 @@ use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::api::Invocation;
-use crate::settings::{SeveralFiles, TimeDuration, TimePrecision, TimeShown};
-use crate::testing::{self, click, open_settings};
+use crate::settings::{PlaylistRows, Save, SeveralFiles, TimeDuration, TimePrecision, TimeShown};
+use crate::testing::{self, click, open_settings, press};
 
 #[gpui::test]
 fn turning_the_next_episode_off_and_on_sets_it(cx: &mut TestAppContext) {
@@ -185,4 +185,78 @@ fn how_the_time_shows_is_picked(cx: &mut TestAppContext) {
     click(&mut settings, "time-duration-Total");
     click(&mut settings, "time-ends");
     assert_eq!(shown(&mut settings), TimeShown::default());
+}
+
+/// How a playlist's rows are set to show, and what's typed for a pattern.
+fn rows(cx: &mut VisualTestContext) -> PlaylistRows {
+    cx.update(|_, cx| cx.global::<Settings>().playlist_rows.clone())
+}
+
+/// Whether `text` is in what the pane shows.
+fn says(cx: &mut VisualTestContext, text: &str) -> bool {
+    let shown: Vec<String> = testing::painted(cx)
+        .into_iter()
+        .map(|(text, _)| text.to_string())
+        .collect();
+    shown.join(" ").contains(text)
+}
+
+#[gpui::test]
+fn a_playlists_rows_show_as_picked_and_custom_by_a_pattern_typed(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-Playback");
+    testing::scroll_to(&mut settings, "playlist-rows");
+    assert_eq!(rows(&mut settings).format, RowFormat::TitleArtist);
+    assert!(says(&mut settings, "Such as: Teardrop  Massive Attack"));
+    for (selector, format) in [
+        ("playlist-rows-File name", RowFormat::FileName),
+        ("playlist-rows-Title", RowFormat::Title),
+        (
+            "playlist-rows-Title, artist and album",
+            RowFormat::TitleArtistAlbum,
+        ),
+        ("playlist-rows-Title and artist", RowFormat::TitleArtist),
+    ] {
+        click(&mut settings, "playlist-rows");
+        click(&mut settings, selector);
+        assert_eq!(rows(&mut settings).format, format);
+        assert!(!testing::shows(&mut settings, "playlist-pattern"));
+        assert!(!testing::shows(&mut settings, selector), "its menu closed");
+    }
+
+    click(&mut settings, "playlist-rows");
+    click(&mut settings, "playlist-rows-Custom");
+    testing::scroll_to(&mut settings, "playlist-pattern");
+    let first = PlaylistRows::default().pattern;
+    assert_eq!(rows(&mut settings).pattern, first);
+    click(&mut settings, "playlist-pattern");
+    press(&mut settings, "secondary-a");
+    settings.simulate_input("{title} ({year})");
+    assert!(says(&mut settings, "Teardrop (1998)"), "as it's typed");
+    assert_eq!(rows(&mut settings).pattern, first, "not as it's typed");
+    press(&mut settings, "enter");
+    assert_eq!(rows(&mut settings).pattern, "{title} ({year})");
+
+    // Typed and left, it's taken; set elsewhere, it shows here.
+    press(&mut settings, "secondary-a");
+    settings.simulate_input("{file}");
+    click(&mut settings, "playlist-rows");
+    click(&mut settings, "playlist-rows-Title");
+    assert_eq!(rows(&mut settings).pattern, "{file}", "on leaving it");
+    settings.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.playlist_rows = PlaylistRows {
+                format: RowFormat::Custom,
+                pattern: "{year}".to_owned(),
+            };
+        });
+    });
+    settings.run_until_parked();
+    let typed = settings.update(|window, cx| {
+        let view = window.root::<SettingsView>().flatten().unwrap();
+        let field = view.read(cx).row_pattern.as_ref().unwrap();
+        field.typed(cx).to_owned()
+    });
+    assert_eq!(typed, "{year}");
 }

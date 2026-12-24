@@ -24,6 +24,7 @@ mod overlays;
 mod pip;
 mod playlist;
 mod playlist_selection;
+mod playlist_tags;
 mod playlist_window_view;
 mod routing;
 mod seek_picture;

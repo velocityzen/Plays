@@ -19,6 +19,7 @@ use crate::api::args::{Arg, Kind};
 use crate::api::commands::output;
 use crate::api::{self, Spec, Target};
 use crate::files;
+use crate::pattern;
 use crate::settings::fields::{self, Field};
 use crate::time::Seconds;
 use media::tempo::{SPEEDS, speed_text};
@@ -682,7 +683,8 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
         | fields::Kind::Screens
         | fields::Kind::Keys
         | fields::Kind::Languages
-        | fields::Kind::Name => return None,
+        | fields::Kind::Name
+        | fields::Kind::Pattern => return None,
     };
     Some(values)
 }
@@ -816,6 +818,10 @@ fn typed(
                 )),
                 fields::Kind::Name => Some((
                     "A name; none for this computer's".to_owned(),
+                    Rc::new(|typed| Ok(json!(typed.trim()))),
+                )),
+                fields::Kind::Pattern => Some((
+                    format!("Text with {}; none for its name", pattern::tags()),
                     Rc::new(|typed| Ok(json!(typed.trim()))),
                 )),
                 fields::Kind::Languages => Some((
