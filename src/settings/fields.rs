@@ -94,7 +94,7 @@ pub const FULL_SCREENS: [(FullScreen, &str); 2] = [
 
 pub const SEVERAL_FILES: [(SeveralFiles, &str); 3] = [
     (SeveralFiles::Together, "Together"),
-    (SeveralFiles::Playlist, "One after another"),
+    (SeveralFiles::Playlist, "As playlist"),
     (SeveralFiles::Windows, "A window each"),
 ];
 
@@ -352,15 +352,8 @@ settings! {
         "Playback",
         Kind::Toggle,
     ),
-    GAPLESS = ("gapless", "Play sound files without gaps", "Playback", Kind::Toggle),
     LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
     RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
-    RESUME_IN_PLAYLISTS = (
-        "resume_in_playlists",
-        "Resume files in a playlist",
-        "Playback",
-        Kind::Toggle,
-    ),
     DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Playback", PERCENT),
     SEEK_STEP_SECONDS = (
         "seek_step_seconds",
@@ -396,6 +389,13 @@ settings! {
         Kind::Choice(|| choices(&ROW_FORMATS)),
     ),
     PLAYLIST_ROWS_PATTERN = ("playlist_rows.pattern", "Pattern", "Playback", Kind::Pattern),
+    GAPLESS = ("gapless", "Play sound files without gaps", "Playback", Kind::Toggle),
+    RESUME_IN_PLAYLISTS = (
+        "resume_in_playlists",
+        "Resume files in a playlist",
+        "Playback",
+        Kind::Toggle,
+    ),
     MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
     AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output", "Audio", Kind::Output),
     AUDIO_OUTPUT_WAIT_FOR_DEVICE = (

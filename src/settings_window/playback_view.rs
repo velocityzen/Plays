@@ -1,6 +1,7 @@
 //! Playback: what files do when they open, several at once too, how far
 //! seeking goes, and the seek bar: its frame preview, chapters and the
-//! time under it; and what a playlist's rows say of their files.
+//! time under it; and playlists: what their rows say of their files, and
+//! how those play.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Corner, KeyDownEvent, SharedString, Window, div, point};
@@ -40,7 +41,8 @@ impl Pane for PlaybackPane {
         window: &mut Window,
         cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
-        let playlist = playlist_rows(view, s, window, cx);
+        let mut playlist = playlist_rows(view, s, window, cx);
+        playlist.extend([gapless_row(s), resume_in_playlists_row(s)]);
         vec![
             group(
                 None,
@@ -55,8 +57,8 @@ impl Pane for PlaybackPane {
                         &setting::SEVERAL_FILES,
                         Some(
                             "Opened or dropped at once, or a folder's: a block each, all \
-                             playing, one block playing them in turn, or a window each. More \
-                             than 32 always play in turn"
+                             playing, one block with them as its playlist, or a window each. \
+                             More than 32 always open as a playlist"
                                 .into(),
                         ),
                         Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
@@ -91,7 +93,6 @@ impl Pane for PlaybackPane {
                         Switch::new("countdown", s.next_episode_countdown)
                             .on_toggle(|&on, _, cx| set(&setting::NEXT_EPISODE_COUNTDOWN, on, cx)),
                     ),
-                    gapless_row(s),
                     row_for(
                         &setting::LOOP_BY_DEFAULT,
                         None,
@@ -99,7 +100,6 @@ impl Pane for PlaybackPane {
                             .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
                     ),
                     resume_row(s),
-                    resume_in_playlists_row(s),
                     row_for(
                         &setting::DEFAULT_VOLUME,
                         None,
@@ -313,11 +313,7 @@ fn seek_bar_rows(s: &Settings) -> Vec<Row> {
 fn gapless_row(s: &Settings) -> Row {
     row_for(
         &setting::GAPLESS,
-        Some(
-            "In a playlist, each runs straight into the next, as an album's tracks \
-             do"
-            .into(),
-        ),
+        Some("Each runs straight into the next, as an album's tracks do".into()),
         Switch::new("gapless", s.gapless).on_toggle(|&on, _, cx| set(&setting::GAPLESS, on, cx)),
     )
 }

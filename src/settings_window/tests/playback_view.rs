@@ -52,7 +52,7 @@ fn several_files_open_together_in_turn_or_in_a_window_each_as_picked(cx: &mut Te
     assert!(last.right() <= width, "{last:?} in {width:?}");
     click(&mut settings, "several-files-A window each");
     assert_eq!(picked(&mut settings), SeveralFiles::Windows);
-    click(&mut settings, "several-files-One after another");
+    click(&mut settings, "several-files-As playlist");
     assert_eq!(picked(&mut settings), SeveralFiles::Playlist);
     click(&mut settings, "several-files-Together");
     assert_eq!(picked(&mut settings), SeveralFiles::Together);
@@ -89,8 +89,9 @@ fn resuming_in_a_playlist_is_set_only_while_files_resume(cx: &mut TestAppContext
             (settings.resume_files, settings.resume_in_playlists)
         })
     };
+    // Tall enough for both switches, each in a group of its own.
+    settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(4000.)));
     click(&mut settings, "pane-Playback");
-    testing::scroll_to(&mut settings, "resume-in-playlists");
     assert_eq!(on(&mut settings), (true, true), "on by default");
     click(&mut settings, "resume-in-playlists");
     assert_eq!(on(&mut settings), (true, false), "off");
@@ -149,6 +150,29 @@ fn the_seek_bars_settings_are_in_its_group_under_the_rest(cx: &mut TestAppContex
         "time-duration-Total",
         "time-ends",
     ] {
+        let at = testing::find(&mut settings, row).top();
+        assert!(at > above, "{row} at {at:?}, over {above:?}");
+        above = at;
+    }
+}
+
+#[gpui::test]
+fn a_playlists_settings_are_in_its_group_under_the_seek_bars(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    // Tall enough for every row.
+    settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(4000.)));
+    click(&mut settings, "pane-Playback");
+    let title = (testing::painted(&mut settings).iter())
+        .find(|(text, _)| text == "Playlist")
+        .map(|(_, at)| at.bottom())
+        .expect("its group's title");
+    for row in ["resume", "time-ends"] {
+        let at = testing::find(&mut settings, row).bottom();
+        assert!(at < title, "{row} at {at:?}, under {title:?}");
+    }
+    let mut above = title;
+    for row in ["playlist-rows", "gapless", "resume-in-playlists"] {
         let at = testing::find(&mut settings, row).top();
         assert!(at > above, "{row} at {at:?}, over {above:?}");
         above = at;
