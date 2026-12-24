@@ -3,18 +3,23 @@
 //! stays visible in long URLs. A field of one line takes no line breaks:
 //! lines pasted in it go in a space apart. A field of several
 //! (`multi_line`) breaks its text into lines at each one, which Return
-//! types, and Up and Down move between them. A field for a password hides
-//! it, a dot for each character, and keeps it off the clipboard.
+//! types, and Up and Down move between them. A field can go from one to the
+//! other as it's typed in (`set_rows`). A field for a password hides it, a
+//! dot for each character, and keeps it off the clipboard and out of what's
+//! undone.
+
+mod history;
+mod words;
 
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Element, ElementId,
+    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, Div, Element, ElementId,
     ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
     GlobalElementId, Hsla, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent, ShapedLine, SharedString, Style,
-    TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*, px,
-    relative, size,
+    MouseUpEvent, PaintQuad, Pixels, Point, ScrollWheelEvent, ShapedLine, SharedString, Stateful,
+    Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, point, prelude::*,
+    px, relative, size,
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -23,6 +28,8 @@ use super::theme::Theme;
 use super::theme::controls::{
     CARET_WIDTH, COMPOSING_UNDERLINE, HEIGHT, LINE_BREAK_WIDTH, SELECTION, TEXT_SCROLL_MARGIN,
 };
+use history::{Held, History, Run, Step};
+use words::{word_after, word_at, word_before};
 
 actions!(
     text_input,
@@ -34,8 +41,19 @@ actions!(
         SelectLeft,
         SelectRight,
         SelectAll,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
         Home,
         End,
+        SelectHome,
+        SelectEnd,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToHome,
+        Undo,
+        Redo,
         Paste,
         Cut,
         Copy,
@@ -46,6 +64,8 @@ actions!(
         SelectDown,
         TextStart,
         TextEnd,
+        SelectTextStart,
+        SelectTextEnd,
     ]
 );
 
@@ -66,12 +86,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-right", SelectRight, context),
         KeyBinding::new("home", Home, context),
         KeyBinding::new("end", End, context),
-        KeyBinding::new("secondary-left", Home, context),
-        KeyBinding::new("secondary-right", End, context),
+        KeyBinding::new("shift-home", SelectHome, context),
+        KeyBinding::new("shift-end", SelectEnd, context),
         KeyBinding::new("secondary-a", SelectAll, context),
         KeyBinding::new("secondary-v", Paste, context),
         KeyBinding::new("secondary-c", Copy, context),
         KeyBinding::new("secondary-x", Cut, context),
+        KeyBinding::new("secondary-z", Undo, context),
+        KeyBinding::new("secondary-shift-z", Redo, context),
         KeyBinding::new("enter", Newline, lines),
         KeyBinding::new("up", Up, lines),
         KeyBinding::new("down", Down, lines),
@@ -79,7 +101,40 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-down", SelectDown, lines),
         KeyBinding::new("secondary-up", TextStart, lines),
         KeyBinding::new("secondary-down", TextEnd, lines),
+        KeyBinding::new("secondary-shift-up", SelectTextStart, lines),
+        KeyBinding::new("secondary-shift-down", SelectTextEnd, lines),
+        KeyBinding::new("secondary-home", TextStart, lines),
+        KeyBinding::new("secondary-end", TextEnd, lines),
+        KeyBinding::new("secondary-shift-home", SelectTextStart, lines),
+        KeyBinding::new("secondary-shift-end", SelectTextEnd, lines),
     ]);
+    // By a word with ⌥ on macOS, where ⌘ goes to the line's ends, and with
+    // Ctrl elsewhere.
+    if cfg!(target_os = "macos") {
+        cx.bind_keys([
+            KeyBinding::new("alt-left", WordLeft, context),
+            KeyBinding::new("alt-right", WordRight, context),
+            KeyBinding::new("alt-shift-left", SelectWordLeft, context),
+            KeyBinding::new("alt-shift-right", SelectWordRight, context),
+            KeyBinding::new("alt-backspace", DeleteWordLeft, context),
+            KeyBinding::new("alt-delete", DeleteWordRight, context),
+            KeyBinding::new("cmd-left", Home, context),
+            KeyBinding::new("cmd-right", End, context),
+            KeyBinding::new("cmd-shift-left", SelectHome, context),
+            KeyBinding::new("cmd-shift-right", SelectEnd, context),
+            KeyBinding::new("cmd-backspace", DeleteToHome, context),
+        ]);
+    } else {
+        cx.bind_keys([
+            KeyBinding::new("ctrl-left", WordLeft, context),
+            KeyBinding::new("ctrl-right", WordRight, context),
+            KeyBinding::new("ctrl-shift-left", SelectWordLeft, context),
+            KeyBinding::new("ctrl-shift-right", SelectWordRight, context),
+            KeyBinding::new("ctrl-backspace", DeleteWordLeft, context),
+            KeyBinding::new("ctrl-delete", DeleteWordRight, context),
+            KeyBinding::new("ctrl-y", Redo, context),
+        ]);
+    }
 }
 
 pub struct TextInput {
@@ -89,6 +144,7 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    history: History,
     last_layout: Option<Layout>,
     last_bounds: Option<Bounds<Pixels>>,
     /// How far the text is scrolled to the left to keep the cursor in view.
@@ -101,6 +157,9 @@ pub struct TextInput {
     reveal: bool,
     /// How many lines it shows: one for a field of one line.
     rows: usize,
+    /// The room kept at its right end, inside its frame, for what's drawn
+    /// over it there.
+    end_room: Pixels,
     is_selecting: bool,
     colors: Colors,
     size: ComponentSize,
@@ -191,12 +250,14 @@ impl TextInput {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            history: History::default(),
             last_layout: None,
             last_bounds: None,
             scroll_x: px(0.),
             scroll_y: px(0.),
             reveal: false,
             rows: 1,
+            end_room: px(0.),
             is_selecting: false,
             colors: Colors {
                 placeholder: gpui::transparent_black(),
@@ -220,6 +281,29 @@ impl TextInput {
     pub fn multi_line(mut self, rows: usize) -> Self {
         self.rows = rows.max(2);
         self
+    }
+
+    /// With `room` at its right end that its text stays out of, for a
+    /// button drawn over it there.
+    pub fn end_room(mut self, room: Pixels) -> Self {
+        self.end_room = room;
+        self
+    }
+
+    /// Show `rows` lines at once from now on. With one, it becomes a field
+    /// of one line: the lines it holds go a space apart, and what was
+    /// edited before can't be undone, as it may have had several.
+    pub fn set_rows(&mut self, rows: usize, cx: &mut Context<Self>) {
+        self.rows = rows.max(1);
+        self.reveal = true;
+        if !self.is_multi_line() {
+            self.history = History::default();
+            let line = one_line(&self.content);
+            if line != self.content.as_ref() {
+                self.hold(line.len()..line.len(), line.into(), cx);
+            }
+        }
+        cx.notify();
     }
 
     fn is_multi_line(&self) -> bool {
@@ -275,15 +359,81 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Replace the text and select all of it, so typing replaces it.
+    /// What's on the cursor's line before what's selected.
+    pub fn line_before(&self) -> &str {
+        let before = &self.content[..within(&self.content, self.selected_range.clone()).start];
+        before.rsplit('\n').next().unwrap_or_default()
+    }
+
+    /// Replace the text and select all of it, so typing replaces it. What
+    /// was edited before can't be undone.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.content = text.into();
-        self.selected_range = 0..self.content.len();
+        let text = text.into();
+        self.history = History::default();
+        self.hold(0..text.len(), text, cx);
+    }
+
+    /// Replace all of the text, as an edit that can be undone, the cursor
+    /// after it.
+    pub fn rewrite(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.edit(0..self.content.len(), text, None, cx);
+    }
+
+    /// Put `text` in place of what's selected, as pasting it does.
+    pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.edit(self.range_to_replace(None), text, None, cx);
+    }
+
+    /// Hold `content`, `selected` of it selected.
+    fn hold(&mut self, selected: Range<usize>, content: SharedString, cx: &mut Context<Self>) {
+        self.content = content;
+        self.selected_range = selected;
         self.selection_reversed = false;
         self.marked_range = None;
         self.reveal = true;
         cx.emit(Edited);
         cx.notify();
+    }
+
+    fn held(&self) -> Held {
+        Held {
+            content: self.content.clone(),
+            selected: self.selected_range.clone(),
+        }
+    }
+
+    /// Put `text` in place of `range`, the cursor after it: an edit that
+    /// can be undone, together with the one before if it's a `run` that
+    /// goes on from it.
+    fn edit(&mut self, range: Range<usize>, text: &str, run: Option<Run>, cx: &mut Context<Self>) {
+        let text = self.fitted(text);
+        let end = range.start + text.len();
+        // What's composed was noted as its composing began.
+        let changes = !range.is_empty() || !text.is_empty();
+        if changes && self.marked_range.is_none() && !self.masked {
+            let from = self.cursor_offset();
+            let step = run.map(|run| Step { run, from, to: end });
+            self.history.edit(self.held(), step);
+        }
+        let content = [
+            &self.content[..range.start],
+            &text,
+            &self.content[range.end..],
+        ]
+        .concat();
+        self.hold(end..end, content.into(), cx);
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.history.undo(self.held()) {
+            self.hold(before.selected, before.content, cx);
+        }
+    }
+
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(after) = self.history.redo(self.held()) {
+            self.hold(after.selected, after.content, cx);
+        }
     }
 
     fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
@@ -315,18 +465,63 @@ impl TextInput {
         self.select_to(self.content.len(), cx)
     }
 
+    /// Where the word before `offset` starts. Hidden text doesn't tell
+    /// where its words are: all of it is one.
+    fn word_before(&self, offset: usize) -> usize {
+        if self.masked {
+            0
+        } else {
+            word_before(&self.content, offset)
+        }
+    }
+
+    /// Where the word after `offset` ends, as `word_before` has words.
+    fn word_after(&self, offset: usize) -> usize {
+        if self.masked {
+            self.content.len()
+        } else {
+            word_after(&self.content, offset)
+        }
+    }
+
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.word_before(self.cursor_offset()), cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.word_after(self.cursor_offset()), cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_before(self.cursor_offset()), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_after(self.cursor_offset()), cx);
+    }
+
+    /// Where the line `offset` is on starts and ends.
+    fn line_around(&self, offset: usize) -> Range<usize> {
+        let starts = line_starts(&self.content);
+        line_range(&self.content, &starts, line_of(&starts, offset))
+    }
+
     /// To the start of the cursor's line.
     fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
-        let starts = line_starts(&self.content);
-        let line = line_of(&starts, self.cursor_offset());
-        self.move_to(starts[line], cx);
+        self.move_to(self.line_around(self.cursor_offset()).start, cx);
     }
 
     /// To the end of the cursor's line.
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
-        let starts = line_starts(&self.content);
-        let line = line_of(&starts, self.cursor_offset());
-        self.move_to(line_range(&self.content, &starts, line).end, cx);
+        self.move_to(self.line_around(self.cursor_offset()).end, cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.line_around(self.cursor_offset()).start, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.line_around(self.cursor_offset()).end, cx);
     }
 
     fn text_start(&mut self, _: &TextStart, _: &mut Window, cx: &mut Context<Self>) {
@@ -335,6 +530,14 @@ impl TextInput {
 
     fn text_end(&mut self, _: &TextEnd, _: &mut Window, cx: &mut Context<Self>) {
         self.move_to(self.content.len(), cx);
+    }
+
+    fn select_text_start(&mut self, _: &SelectTextStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(0, cx);
+    }
+
+    fn select_text_end(&mut self, _: &SelectTextEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.content.len(), cx);
     }
 
     fn newline(&mut self, _: &Newline, window: &mut Window, cx: &mut Context<Self>) {
@@ -400,18 +603,45 @@ impl TextInput {
             .floor_char_boundary(to.start + across.min(to.len()))
     }
 
-    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            self.select_to(self.previous_boundary(self.cursor_offset()), cx)
-        }
-        self.replace_text_in_range(None, "", window, cx)
+    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+        self.erase_to(self.previous_boundary(self.cursor_offset()), cx);
     }
 
-    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected_range.is_empty() {
-            self.select_to(self.next_boundary(self.cursor_offset()), cx)
+    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        self.erase_to(self.next_boundary(self.cursor_offset()), cx);
+    }
+
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.erase_to(self.word_before(self.cursor_offset()), cx);
+    }
+
+    fn delete_word_right(&mut self, _: &DeleteWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.erase_to(self.word_after(self.cursor_offset()), cx);
+    }
+
+    /// Erase what's on the cursor's line before it, or, at the line's
+    /// start, the line break there.
+    fn delete_to_home(&mut self, _: &DeleteToHome, _: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor_offset();
+        let start = self.line_around(cursor).start;
+        let to = if start == cursor {
+            self.previous_boundary(cursor)
+        } else {
+            start
+        };
+        self.erase_to(to, cx);
+    }
+
+    /// Erase what's selected or composed, or else from the cursor to
+    /// `offset`, one after another undone together.
+    fn erase_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() || !self.selected_range.is_empty() {
+            self.edit(self.range_to_replace(None), "", None, cx);
+            return;
         }
-        self.replace_text_in_range(None, "", window, cx)
+        let cursor = self.cursor_offset();
+        let range = within(&self.content, cursor.min(offset)..cursor.max(offset));
+        self.edit(range, "", Some(Run::Erased), cx);
     }
 
     fn on_mouse_down(
@@ -421,11 +651,24 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle);
-        self.is_selecting = true;
+        let at = self.index_for_mouse_position(event.position);
+        // A second click selects the word there, and a third the line.
+        // Dragged on from, they keep that.
+        self.is_selecting = event.click_count < 2;
         if event.modifiers.shift {
-            self.select_to(self.index_for_mouse_position(event.position), cx);
+            self.select_to(at, cx);
+        } else if self.is_selecting {
+            self.move_to(at, cx)
         } else {
-            self.move_to(self.index_for_mouse_position(event.position), cx)
+            let line = self.line_around(at);
+            let selected = if event.click_count == 2 && !self.masked {
+                let word = word_at(&self.content[line.clone()], at - line.start);
+                line.start + word.start..line.start + word.end
+            } else {
+                line
+            };
+            self.move_to(selected.start, cx);
+            self.select_to(selected.end, cx);
         }
     }
 
@@ -439,7 +682,7 @@ impl TextInput {
         }
     }
 
-    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             // One line only: a URL copied with a trailing newline should
             // still work, and URLs copied a line each stay apart.
@@ -448,7 +691,7 @@ impl TextInput {
             } else {
                 one_line(&text)
             };
-            self.replace_text_in_range(None, &text, window, cx);
+            self.insert(&text, cx);
         }
     }
 
@@ -626,15 +869,12 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         let range = self.range_to_replace(range_utf16.as_ref());
-        let new_text = &self.fitted(new_text);
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
-        self.selected_range = range.start + new_text.len()..range.start + new_text.len();
-        self.marked_range.take();
-        self.reveal = true;
-        cx.emit(Edited);
-        cx.notify();
+        // A character typed, not a selection replaced nor a line broken.
+        let typed = range.is_empty()
+            && range.start == self.cursor_offset()
+            && new_text != "\n"
+            && new_text.graphemes(true).count() == 1;
+        self.edit(range, new_text, typed.then_some(Run::Typed), cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -646,6 +886,10 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         let range = self.range_to_replace(range_utf16.as_ref());
+        // Undone as one, from before the first of it.
+        if self.marked_range.is_none() && !new_text.is_empty() && !self.masked {
+            self.history.edit(self.held(), None);
+        }
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -1054,6 +1298,41 @@ impl Element for TextElement {
     }
 }
 
+impl TextInput {
+    /// `field` taking the keys that move by words and to a line's ends,
+    /// and those that undo.
+    fn by_word_and_line(field: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        field
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_home))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+    }
+
+    /// `field`, of several lines, taking the keys that break and move
+    /// between them, and the wheel.
+    fn by_lines(field: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
+        field
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::text_start))
+            .on_action(cx.listener(Self::text_end))
+            .on_action(cx.listener(Self::select_text_start))
+            .on_action(cx.listener(Self::select_text_end))
+            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+    }
+}
+
 impl Sizable for TextInput {
     fn with_size(mut self, size: ComponentSize) -> Self {
         self.size = size;
@@ -1092,17 +1371,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
-            .when(self.is_multi_line(), |input| {
-                input
-                    .on_action(cx.listener(Self::newline))
-                    .on_action(cx.listener(Self::up))
-                    .on_action(cx.listener(Self::down))
-                    .on_action(cx.listener(Self::select_up))
-                    .on_action(cx.listener(Self::select_down))
-                    .on_action(cx.listener(Self::text_start))
-                    .on_action(cx.listener(Self::text_end))
-                    .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
-            })
+            .map(|input| Self::by_word_and_line(input, cx))
+            .when(self.is_multi_line(), |input| Self::by_lines(input, cx))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1116,13 +1386,22 @@ impl Render for TextInput {
                         .border_color(if focused { theme.accent } else { theme.border })
                         .bg(theme.background)
                         // As high as its lines, with as much room above and
-                        // below them as a field of one line has.
+                        // below them as a field of one line has. Where what
+                        // it's in has less room, two of its lines show at
+                        // least.
                         .when(self.is_multi_line(), |input| {
-                            let room = (self.size.pick(HEIGHT) - window.line_height()) / 2.;
-                            input.h_auto().items_start().py(room.max(px(0.)))
+                            let line = window.line_height();
+                            let room = ((self.size.pick(HEIGHT) - line) / 2.).max(px(0.));
+                            input
+                                .h_auto()
+                                .min_h((line + room) * 2.)
+                                .flex_col()
+                                .items_start()
+                                .py(room)
                         })
                 }
             })
+            .when(self.end_room > px(0.), |input| input.pr(self.end_room))
             .w_full()
             .text_color(theme.text)
             .overflow_hidden()

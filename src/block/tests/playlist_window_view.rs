@@ -651,12 +651,12 @@ fn counts_its_files() {
 fn add_url_asks_for_streams_and_adds_them_after_the_rest(cx: &mut TestAppContext) {
     let (_cx, _block, mut playlist) = playlist_of(cx, &["clip.mp4", "tone.m4a"]);
     click(&mut playlist, "playlist-add-urls");
-    assert!(testing::shows(&mut playlist, "add-urls-sheet"));
+    assert!(testing::shows(&mut playlist, "addresses-sheet"));
     playlist.simulate_input("https://a.example/one.mp4");
-    testing::press(&mut playlist, "enter");
+    testing::press(&mut playlist, "shift-enter");
     playlist.simulate_input("rtsp://b.example/two");
     testing::press(&mut playlist, "secondary-enter");
-    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
+    assert!(!testing::shows(&mut playlist, "addresses-sheet"));
     assert_eq!(
         rows(&mut playlist),
         [
@@ -671,7 +671,7 @@ fn add_url_asks_for_streams_and_adds_them_after_the_rest(cx: &mut TestAppContext
     click(&mut playlist, "playlist-add-urls");
     playlist.simulate_input("https://a.example/three");
     testing::press(&mut playlist, "escape");
-    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
+    assert!(!testing::shows(&mut playlist, "addresses-sheet"));
     assert_eq!(rows(&mut playlist).len(), 4);
 }
 
@@ -688,27 +688,34 @@ fn the_urls_pasted_on_it_are_added_and_shown_to_put_right_where_one_wont_do(
         &mut playlist,
         "https://a.example/one\nhttps://a.example/two\n",
     );
-    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
+    assert!(!testing::shows(&mut playlist, "addresses-sheet"));
     assert_eq!(
         rows(&mut playlist),
         ["1 clip.mp4", "2 a.example/one", "3 a.example/two"]
     );
 
+    paste(&mut playlist, "/Movies/My Film, Part 2.mkv, /Movies/b.mkv");
+    assert_eq!(
+        rows(&mut playlist)[3..],
+        ["4 My Film, Part 2.mkv", "5 b.mkv"],
+        "files by their paths"
+    );
+
     paste(&mut playlist, " \n ");
     assert!(
-        !testing::shows(&mut playlist, "add-urls-sheet"),
+        !testing::shows(&mut playlist, "addresses-sheet"),
         "nothing to add"
     );
 
     paste(&mut playlist, "https://a.example/three oops");
-    assert!(testing::shows(&mut playlist, "add-urls-sheet"));
-    assert_eq!(rows(&mut playlist).len(), 3, "nothing added");
-    assert!(text_in(&mut playlist, "add-urls-error").starts_with("oops: "));
+    assert!(testing::shows(&mut playlist, "addresses-sheet"));
+    assert_eq!(rows(&mut playlist).len(), 5, "nothing added");
+    assert!(text_in(&mut playlist, "addresses-error").starts_with("oops: "));
     // All of it selected, typed over.
     playlist.simulate_input("https://a.example/four");
     testing::press(&mut playlist, "secondary-enter");
-    assert!(!testing::shows(&mut playlist, "add-urls-sheet"));
-    assert_eq!(rows(&mut playlist)[3], "4 a.example/four");
+    assert!(!testing::shows(&mut playlist, "addresses-sheet"));
+    assert_eq!(rows(&mut playlist)[5], "6 a.example/four");
 }
 
 #[gpui::test]

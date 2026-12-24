@@ -8,9 +8,9 @@ use gpui::prelude::*;
 use gpui::{AnyView, Context, Entity, EntityId, StyleRefinement, Subscription, Window};
 use serde_json::json;
 
-use super::open_url_view::{OpenUrlDialog, OpenUrlEvent};
 use super::pairing::{Pin, Then};
 use super::{Ask, PlayerWindow, PlayerWindowView};
+use crate::addresses::{AddressEvent, AddressSheet, Purpose};
 use crate::api::{self, Run, Target};
 use crate::audio::AudioEngine;
 use crate::block::cast_to;
@@ -22,14 +22,21 @@ use ui::components::name_sheet::{NameEvent, NameSheet};
 /// The sheets over a window, each up till it's answered or dismissed.
 #[derive(Default)]
 pub(super) struct Sheets {
-    /// "Open URL", over a window playing.
-    open_url: Option<(Entity<OpenUrlDialog>, Subscription)>,
+    /// "Open URL".
+    open_url: Option<(Entity<AddressSheet>, Subscription)>,
     /// What to call the window, or one of its blocks.
     naming: Option<(Entity<NameSheet>, Subscription)>,
     /// The command palette, or Go to….
     palette: Option<(Entity<PaletteView>, Subscription)>,
     /// The PIN a TV or speaker shows.
     pairing: Option<Pairing>,
+}
+
+impl Sheets {
+    /// Whether Open URL is up.
+    pub(super) fn open_url_up(&self) -> bool {
+        self.open_url.is_some()
+    }
 }
 
 /// The sheet asking for a PIN, and what's done once paired.
@@ -51,8 +58,7 @@ impl PlayerWindowView {
         }
     }
 
-    /// A sheet, or the empty window's form, is done with: the window takes
-    /// the keys back.
+    /// A sheet is done with: the window takes the keys back.
     pub(super) fn take_keys_back(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(self.player_window.read(cx).focus_handle());
         cx.notify();
@@ -120,24 +126,15 @@ impl PlayerWindowView {
             .map(|(palette, _)| palette.clone())
     }
 
-    /// Show the "Open URL" form: in place of the empty window's buttons, or
-    /// in a sheet over a window that is playing. Focuses it if already up.
+    /// Show Open URL's sheet, or focus the one up already.
     fn show_open_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.player_window.read(cx).blocks().is_empty() {
-            self.empty.url_form_open = true;
-            self.empty
-                .url_form
-                .update(cx, |form, cx| form.focus(window, cx));
-            cx.notify();
-            return;
-        }
         if let Some((dialog, _)) = &self.sheets.open_url {
             dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
             return;
         }
-        let dialog = cx.new(|cx| OpenUrlDialog::new(window, cx));
+        let dialog = cx.new(|cx| AddressSheet::new(Purpose::Open, None, window, cx));
         let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
-            if let OpenUrlEvent::Open(sources) = event {
+            if let AddressEvent::Confirm(sources) = event {
                 let urls: Vec<String> = sources.iter().map(Source::address).collect();
                 this.send("app.open", json!({"urls": urls}), cx);
             }

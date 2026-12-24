@@ -716,7 +716,7 @@ fn open_and_open_url_open_a_window_with_none_where_others_wait_for_one(cx: &mut 
     );
     let mut opened_cx = VisualTestContext::from_window(opened[0].into(), &cx);
     assert!(
-        testing::shows(&mut opened_cx, "open-url-open"),
+        testing::shows(&mut opened_cx, "addresses-confirm"),
         "asking for the URL there"
     );
     // One there now, it's the one asked again.

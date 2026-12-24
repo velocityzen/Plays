@@ -665,3 +665,221 @@ fn its_lines_scroll_to_the_cursor_and_by_the_wheel(cx: &mut TestAppContext) {
     });
     assert_eq!(ime, Some(6), "the fourth line, d");
 }
+
+/// The key that moves by a word, with an arrow.
+const BY_WORD: &str = if cfg!(target_os = "macos") {
+    "alt"
+} else {
+    "ctrl"
+};
+
+/// Press `key` with `BY_WORD`: what's selected then.
+fn by_word(cx: &mut VisualTestContext, input: &Entity<TextInput>, key: &str) -> Range<usize> {
+    cx.simulate_keystrokes(&format!("{BY_WORD}-{key}"));
+    state(cx, input).1
+}
+
+#[gpui::test]
+fn keys_move_select_and_erase_by_words(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    type_text(cx, &input, "one two, three");
+    assert_eq!(by_word(cx, &input, "left"), 9..9);
+    assert_eq!(by_word(cx, &input, "left"), 4..4);
+    assert_eq!(by_word(cx, &input, "right"), 7..7);
+    assert_eq!(by_word(cx, &input, "shift-right"), 7..14);
+    assert_eq!(by_word(cx, &input, "shift-left"), 7..9);
+    cx.simulate_keystrokes("right");
+    by_word(cx, &input, "backspace");
+    assert_eq!(state(cx, &input), ("one three".to_owned(), 4..4));
+    by_word(cx, &input, "delete");
+    assert_eq!(state(cx, &input), ("one ".to_owned(), 4..4));
+    by_word(cx, &input, "delete");
+    assert_eq!(state(cx, &input).0, "one ", "nothing after it to erase");
+}
+
+#[gpui::test]
+fn keys_select_to_the_ends_of_the_line_and_of_the_text(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    type_text(cx, &input, "one\ntwo\nthree");
+    cx.simulate_keystrokes("up left");
+    assert_eq!(state(cx, &input).1, 6..6);
+    cx.simulate_keystrokes("shift-home");
+    assert_eq!(state(cx, &input).1, 4..6);
+    cx.simulate_keystrokes("right shift-end");
+    assert_eq!(state(cx, &input).1, 6..7);
+    cx.simulate_keystrokes("left secondary-shift-up");
+    assert_eq!(state(cx, &input).1, 0..6);
+    cx.simulate_keystrokes("right secondary-shift-down");
+    assert_eq!(state(cx, &input).1, 6..13);
+}
+
+#[gpui::test]
+fn erasing_to_the_start_of_a_line_takes_its_break_once_there(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    type_text(cx, &input, "one\ntwo");
+    let erase = |cx: &mut VisualTestContext| {
+        edit(cx, &input, |input, window, cx| {
+            input.delete_to_home(&DeleteToHome, window, cx)
+        });
+        state(cx, &input)
+    };
+    assert_eq!(erase(cx), ("one\n".to_owned(), 4..4));
+    assert_eq!(erase(cx), ("one".to_owned(), 3..3));
+    assert_eq!(erase(cx), (String::new(), 0..0));
+    assert_eq!(erase(cx), (String::new(), 0..0), "nothing left");
+}
+
+#[gpui::test]
+fn what_is_typed_erased_and_pasted_is_undone_and_done_again(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    let press = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        state(cx, &input).0
+    };
+    cx.simulate_input("abcd");
+    assert_eq!(press(cx, "backspace backspace"), "ab");
+    cx.write_to_clipboard(ClipboardItem::new_string("xyz".into()));
+    assert_eq!(press(cx, "secondary-v"), "abxyz");
+
+    assert_eq!(press(cx, "secondary-z"), "ab");
+    assert_eq!(press(cx, "secondary-z"), "abcd", "both erased, together");
+    assert_eq!(press(cx, "secondary-z"), "", "all typed, together");
+    assert_eq!(press(cx, "secondary-z"), "", "nothing before that");
+    assert_eq!(press(cx, "secondary-shift-z"), "abcd");
+    assert_eq!(press(cx, "secondary-shift-z secondary-shift-z"), "abxyz");
+    assert_eq!(press(cx, "secondary-shift-z"), "abxyz", "nothing after");
+}
+
+#[gpui::test]
+fn a_selection_typed_over_is_back_selected_once_undone(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    type_text(cx, &input, "abc");
+    cx.simulate_keystrokes("shift-left shift-left");
+    cx.simulate_input("xy");
+    assert_eq!(state(cx, &input).0, "axy");
+    cx.simulate_keystrokes("secondary-z");
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(state(cx, &input), ("abc".to_owned(), 1..3));
+}
+
+#[gpui::test]
+fn what_is_composed_is_undone_as_one(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    type_text(cx, &input, "ab");
+    compose(cx, &input, "n", 1..1);
+    compose(cx, &input, "ni", 2..2);
+    type_text(cx, &input, "你");
+    assert_eq!(state(cx, &input).0, "ab你");
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(state(cx, &input), ("ab".to_owned(), 2..2));
+}
+
+#[gpui::test]
+fn text_set_or_hidden_is_not_brought_back_by_undoing(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    type_text(cx, &input, "typed");
+    edit(cx, &input, |input, _, cx| input.set_text("set", cx));
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(state(cx, &input).0, "set");
+
+    edit(cx, &input, |input, _, cx| {
+        input.set_text("", cx);
+        input.masked = true;
+    });
+    type_text(cx, &input, "secret");
+    edit(cx, &input, |input, _, cx| input.rewrite("", cx));
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(state(cx, &input).0, "", "a password stays gone");
+}
+
+#[gpui::test]
+fn a_hidden_field_does_not_tell_where_its_words_are(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    type_text(cx, &input, "one two three");
+    edit(cx, &input, |input, _, _| input.masked = true);
+    draw(cx);
+    assert_eq!(by_word(cx, &input, "left"), 0..0);
+    assert_eq!(by_word(cx, &input, "right"), 13..13);
+    click_times(cx, &input, 1, 2);
+    assert_eq!(state(cx, &input).1, 0..13, "all of it, clicked twice");
+}
+
+/// Click the third character's start on line `line` (from 0) of what it
+/// shows, `times` over, then drag a little.
+fn click_times(cx: &mut VisualTestContext, input: &Entity<TextInput>, line: usize, times: usize) {
+    let at = cx.update(|_, cx| {
+        let input = input.read(cx);
+        let layout = input.last_layout.as_ref().expect("drawn");
+        let bounds = input.last_bounds.expect("drawn");
+        let line = line.min(layout.lines.len() - 1);
+        let across = layout.lines[line].1.x_for_index(2);
+        bounds.origin + point(across, layout.line_height * (line as f32 + 0.5))
+    });
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: gpui::Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: times,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_move(
+        at + point(px(3.), px(0.)),
+        MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    cx.simulate_event(MouseUpEvent {
+        position: at,
+        modifiers: gpui::Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: times,
+    });
+}
+
+#[gpui::test]
+fn two_clicks_select_a_word_and_three_its_line(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    type_text(cx, &input, "one two\nthree four");
+    draw(cx);
+    click_times(cx, &input, 1, 2);
+    assert_eq!(state(cx, &input).1, 8..13);
+    click_times(cx, &input, 1, 3);
+    assert_eq!(state(cx, &input).1, 8..18, "without its line break");
+}
+
+#[gpui::test]
+fn a_field_goes_from_one_line_to_several_and_back(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    let height = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.update(|_, cx| input.read(cx).last_bounds.expect("drawn").size.height)
+    };
+    type_text(cx, &input, "one");
+    let line = height(cx);
+    edit(cx, &input, |input, _, cx| input.set_rows(4, cx));
+    assert_eq!(height(cx), line * 4.);
+    assert_eq!(state(cx, &input), ("one".to_owned(), 3..3), "as it was");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("two");
+    assert_eq!(state(cx, &input).0, "one\ntwo");
+
+    edit(cx, &input, |input, _, cx| input.set_rows(1, cx));
+    assert_eq!(height(cx), line);
+    assert_eq!(state(cx, &input), ("one two".to_owned(), 7..7));
+    cx.simulate_keystrokes("secondary-z");
+    assert_eq!(state(cx, &input).0, "one two", "no lines undone back in");
+}
+
+#[gpui::test]
+fn text_put_in_from_outside_is_an_edit_like_a_paste(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    type_text(cx, &input, "one\ntwo three");
+    cx.simulate_keystrokes("shift-left shift-left");
+    let before = cx.update(|_, cx| input.read(cx).line_before().to_owned());
+    assert_eq!(before, "two thr", "before what's selected, on its line");
+    edit(cx, &input, |input, _, cx| input.insert("x\r\ny", cx));
+    assert_eq!(state(cx, &input), ("one\ntwo thrx\ny".to_owned(), 14..14));
+    edit(cx, &input, |input, _, cx| input.rewrite("all", cx));
+    assert_eq!(state(cx, &input), ("all".to_owned(), 3..3));
+    cx.simulate_keystrokes("secondary-z secondary-z");
+    assert_eq!(state(cx, &input), ("one\ntwo three".to_owned(), 11..13));
+}

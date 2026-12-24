@@ -5,11 +5,11 @@
 //! click or Return plays a row's file. Rows picked move together, dragged,
 //! and Delete or the cross shown over a row takes them out; right-clicked,
 //! they have a menu. Files dropped on it from elsewhere are added there;
-//! below, Add Files…, Add URL… and Save…. Add URL… asks for streams' URLs
-//! in a sheet over it (`AddUrlsSheet`), and ⌘V adds the URLs on the
-//! clipboard, or shows them there where one won't do; what's added goes
-//! after the rows picked. Its block's keys work here too. What's done here
-//! is done by the `block.playlist` commands.
+//! below, Add Files…, Add URL… and Save…. Add URL… asks for URLs and paths
+//! in a sheet over it (`AddressSheet`), and ⌘V adds those on the clipboard,
+//! or shows them there where one won't do; what's added goes after the rows
+//! picked. Its block's keys work here too. What's done here is done by the
+//! `block.playlist` commands.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -24,12 +24,12 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::add_urls_view::{AddUrlsEvent, AddUrlsSheet, urls};
 use super::block::{self, Block};
 use super::playlist::Place;
 use super::playlist_editing::PlaylistRow;
 use super::playlist_selection::{Selection, next_after};
 use super::side::{self, Side, SideView};
+use crate::addresses::{self, AddressEvent, AddressSheet, Purpose};
 use crate::api::{self, Run, Scope};
 use crate::id::Id;
 use media::Source;
@@ -128,7 +128,7 @@ pub struct PlaylistWindowView {
     /// Its list's, which takes the keys once it's in front.
     focus_handle: FocusHandle,
     /// The sheet asking for URLs to add, while it's up.
-    add_urls: Option<(Entity<AddUrlsSheet>, Subscription)>,
+    add_urls: Option<(Entity<AddressSheet>, Subscription)>,
     /// Draws it again as its block's playlist changes.
     _changes: Subscription,
     /// Gives its list the keys as it comes to the front.
@@ -239,10 +239,11 @@ impl PlaylistWindowView {
             sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
             return;
         }
-        let sheet = cx.new(|cx| AddUrlsSheet::new(text.as_deref(), window, cx));
+        let sheet =
+            cx.new(|cx| AddressSheet::new(Purpose::AddToPlaylist, text.as_deref(), window, cx));
         let subscription = cx.subscribe_in(&sheet, window, |this, _, event, window, cx| {
-            if let AddUrlsEvent::Add(sources) = event {
-                this.add_streams(sources, cx);
+            if let AddressEvent::Confirm(sources) = event {
+                this.add_sources(sources, cx);
             }
             this.add_urls = None;
             window.focus(&this.focus_handle);
@@ -264,10 +265,10 @@ impl PlaylistWindowView {
         self.selection.places(&self.keys)
     }
 
-    /// Add `streams` to its block's playlist, after the rows picked or the
+    /// Add `sources` to its block's playlist, after the rows picked or the
     /// rest.
-    fn add_streams(&self, streams: &[Source], cx: &mut App) {
-        let paths: Vec<String> = streams.iter().map(Source::address).collect();
+    fn add_sources(&self, sources: &[Source], cx: &mut App) {
+        let paths: Vec<String> = sources.iter().map(Source::address).collect();
         self.send(
             "block.playlist.add",
             self.adding(json!({"paths": paths})),
@@ -470,9 +471,9 @@ impl PlaylistWindowView {
         cx.notify();
     }
 
-    /// Add the URLs on the clipboard after the rows picked or the rest;
-    /// where one won't do, show them all in the sheet asking for URLs, to
-    /// put right there.
+    /// Add what the URLs and paths on the clipboard name after the rows
+    /// picked or the rest; where one won't do, show them all in the sheet
+    /// asking for them, to put right there.
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
@@ -480,8 +481,8 @@ impl PlaylistWindowView {
         if text.trim().is_empty() {
             return;
         }
-        match urls(&text) {
-            Ok(streams) => self.add_streams(&streams, cx),
+        match addresses::sources(&text) {
+            Ok(sources) => self.add_sources(&sources, cx),
             Err(_) => self.ask_for_urls(Some(text), window, cx),
         }
     }

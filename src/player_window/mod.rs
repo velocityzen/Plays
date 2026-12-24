@@ -6,7 +6,6 @@ mod arrangement;
 mod empty_view;
 mod grid_view;
 mod mouse_view;
-mod open_url_view;
 #[allow(clippy::module_inception)]
 mod player_window;
 mod player_window_view;
@@ -26,7 +25,6 @@ pub use arrangement::Side;
 pub use focus::Toward;
 pub use naming::block_label_taken;
 pub use on_top::float_with_players;
-pub use open_url_view::bind_keys;
 pub use opening::{Opening, expanded};
 pub use over_video::follow_settings as follow_over_video_settings;
 pub use place::{Place, save_place_on_quit};

@@ -6,7 +6,6 @@
 //! notes on what shortcuts did. The API, the menus and the palette reach a
 //! block through its `Block`; only its window draws it.
 
-mod add_urls_view;
 mod around;
 #[allow(clippy::module_inception)]
 mod block;
@@ -37,7 +36,6 @@ mod tracks;
 mod tracks_view;
 mod visualizer;
 
-pub(crate) use add_urls_view::urls;
 pub use around::Folders;
 pub use block::playback::Direction;
 pub use block::received::PlayedAs;
@@ -58,8 +56,7 @@ pub use osd_view::update_note;
 pub use playlist_editing::PlaylistRow;
 pub use playlist_window::{ask_for_playlist_urls, turn_playlist_window};
 
-/// The keys of the playlist window and its sheet.
+/// The keys of the playlist window.
 pub fn bind_keys(cx: &mut gpui::App) {
-    add_urls_view::bind_keys(cx);
     playlist_window_view::bind_keys(cx);
 }

@@ -15,12 +15,11 @@ use gpui::{
     Subscription, Window, WindowBackgroundAppearance, black, div, linear_color_stop,
     linear_gradient,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::empty_view::EmptyView;
 use super::grid_view::{Dropping, GridView};
 use super::mouse_view::{Mouse, track_mouse};
-use super::open_url_view::{OpenUrlEvent, UrlForm};
 use super::sheets_view::Sheets;
 use super::toolbar_view::ToolbarView;
 use super::{CONTENT_GROUP, PlayerWindow, PlayerWindowEvent, TOOLBAR, toolbar_space};
@@ -29,7 +28,6 @@ use crate::app::updates;
 use crate::block::{Graveyard, update_note};
 use crate::hooks::Unhooked;
 use crate::settings::Settings;
-use media::Source;
 use media::nudge::Nudge;
 use ui::fade::{Fade, Fades};
 use ui::frame::{framed, handles_only};
@@ -73,7 +71,6 @@ impl PlayerWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let url_form = cx.new(|cx| UrlForm::new(cx).centered());
         let subscriptions = vec![
             cx.observe(&player_window, |this, _, cx| this.blocks_changed(cx)),
             cx.subscribe_in(&player_window, window, |this, _, event, window, cx| {
@@ -84,15 +81,6 @@ impl PlayerWindowView {
             // the system's look changes their colors.
             cx.observe_window_appearance(window, |_, window, _| window.refresh()),
             cx.observe_window_bounds(window, |this, window, cx| this.note_size(window, cx)),
-            cx.subscribe_in(&url_form, window, |this, form, event, window, cx| {
-                if let OpenUrlEvent::Open(sources) = event {
-                    let urls: Vec<String> = sources.iter().map(Source::address).collect();
-                    this.send("app.open", json!({"urls": urls}), cx);
-                }
-                form.update(cx, |form, cx| form.clear(cx));
-                this.empty.url_form_open = false;
-                this.take_keys_back(window, cx);
-            }),
         ];
         keep_ticking(window, cx);
         let now = ui::now(cx);
@@ -102,7 +90,7 @@ impl PlayerWindowView {
             graveyard: Graveyard::new(cx.background_executor()),
             toolbar: ToolbarView::default(),
             grid: GridView::default(),
-            empty: EmptyView::new(url_form, now),
+            empty: EmptyView::new(now),
             mouse: Mouse::new(window.viewport_size(), now),
             traffic_lights_shown: true,
             see_through: false,
@@ -252,12 +240,6 @@ impl Render for PlayerWindowView {
             window.request_animation_frame();
         }
         let focus_handle = entity.read(cx).focus_handle().clone();
-        // Something was opened another way while the empty window's form was
-        // up; it goes away with the ring, and so does its focus.
-        if !empty && self.empty.url_form_open {
-            self.empty.url_form_open = false;
-            window.focus(&focus_handle);
-        }
         let content = if empty {
             self.render_empty(&theme, window, cx).into_any_element()
         } else {
@@ -270,8 +252,7 @@ impl Render for PlayerWindowView {
         // while typing a URL.
         let main = div()
             .id("player_window")
-            // Its shortcuts are for players, and single keys such as space and
-            // j would otherwise go to them while typing in the ring's field.
+            // Its shortcuts are for players, which it has none of, empty.
             .when(!empty, |this| this.key_context("PlayerWindow"))
             .track_focus(&focus_handle)
             .size_full()

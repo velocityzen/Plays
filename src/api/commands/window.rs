@@ -79,15 +79,16 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "window.open_url",
         "Open URL…",
-        "Type the URL of a stream to play in the window. If there is no window, it plays in a new \
-         one.",
+        "Type or paste what to play in the window: the URLs of streams, and the paths of files and \
+         folders. Line breaks, commas and spaces separate them. If there is no window, they play \
+         in a new one.",
         |player_window, window, cx| {
             window.activate_window();
             player_window.show_open_url(cx);
         },
     )
     .opens_window()
-    .keywords(&["stream", "link", "network", "http", "rtsp"])
+    .keywords(&["stream", "link", "network", "http", "rtsp", "path", "paste"])
     .keys(&["secondary-shift-o"])
     .reach(Reach::Anywhere),
     Spec::custom(

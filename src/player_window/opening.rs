@@ -221,8 +221,7 @@ impl PlayerWindow {
         .unwrap_or_else(|_| Self::open_window(WINDOW_SIZE, cx))
     }
 
-    /// Show the "Open URL" form: in place of the empty window's buttons, or
-    /// in a sheet over a window that is playing.
+    /// Show Open URL's sheet over the window.
     pub fn show_open_url(&mut self, cx: &mut Context<Self>) {
         cx.emit(PlayerWindowEvent::Ask(Ask::OpenUrl));
     }

@@ -77,8 +77,7 @@ pub enum PlayerWindowEvent {
 pub enum Ask {
     /// Run a command, or go to a place, from the palette listing these.
     Palette(Listing),
-    /// A URL to open: in place of the empty window's buttons, or in a sheet
-    /// over the window playing.
+    /// The URLs and paths to open.
     OpenUrl,
     /// What to call the window.
     Label,

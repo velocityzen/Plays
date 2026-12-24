@@ -8,6 +8,7 @@ use std::rc::Rc;
 use gpui::{App, Global, KeyBinding};
 
 use super::menus;
+use crate::addresses;
 use crate::api::commands::{block, playback, window};
 use crate::cast::pairing_view;
 use crate::hotkeys::Hotkeys;
@@ -25,7 +26,7 @@ pub(super) fn bind_keys(cx: &mut App) {
     let hotkeys = Hotkeys::of(cx.global::<Settings>());
     cx.clear_key_bindings();
     text_input::bind_keys(cx);
-    crate::player_window::bind_keys(cx);
+    addresses::bind_keys(cx);
     crate::block::bind_keys(cx);
     name_sheet::bind_keys(cx);
     pairing_view::bind_keys(cx);

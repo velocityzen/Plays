@@ -592,18 +592,13 @@ fn an_empty_window_shows_the_logo_with_the_open_buttons_alike_under_it(cx: &mut 
     );
     assert!(open_file.top() > logo.bottom(), "under the logo");
 
-    // Open URL's form takes their place, under the logo.
-    click(&mut cx, "open-url-empty");
-    assert!(!shows(&mut cx, "open-empty"));
-    assert!(find(&mut cx, "text-input").top() > logo.bottom());
-
     // In the smallest window, smaller, and all of it fits.
     cx.simulate_resize(WINDOW_MIN_SIZE);
     let logo = find(&mut cx, "logo");
     assert!(logo.size.width < LOGO_MAX, "{:?}", logo.size);
     let viewport = cx.update(|window, _| window.viewport_size());
     assert!(logo.top() > px(0.));
-    assert!(find(&mut cx, "text-input").bottom() < viewport.height);
+    assert!(find(&mut cx, "open-url-empty").bottom() < viewport.height);
     // Its share of the height under the toolbar, all of it in full screen.
     let under_toolbar = viewport.height - TOOLBAR_SPACE;
     assert!(
@@ -636,14 +631,14 @@ fn open_urls_error_stays_till_something_is_typed(cx: &mut TestAppContext) {
         .unwrap();
     cx.simulate_input("not a url");
     press(&mut cx, "enter");
-    assert!(shows(&mut cx, "open-url-error"), "it says why");
+    assert!(shows(&mut cx, "addresses-error"), "it says why");
     press(&mut cx, "left right home end shift-right");
     assert!(
-        shows(&mut cx, "open-url-error"),
+        shows(&mut cx, "addresses-error"),
         "moving the cursor keeps it"
     );
     cx.simulate_input("x");
-    assert!(!shows(&mut cx, "open-url-error"), "typing takes it away");
+    assert!(!shows(&mut cx, "addresses-error"), "typing takes it away");
 }
 
 #[gpui::test]

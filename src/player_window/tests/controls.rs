@@ -183,7 +183,7 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
         })
         .unwrap();
     assert!(
-        shows(&mut cx, "open-url-sheet"),
+        shows(&mut cx, "addresses-sheet"),
         "in a sheet over the blocks"
     );
     assert!(
@@ -199,7 +199,7 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
             .in_window(window_name(window, &cx))]
     );
     assert!(
-        !shows(&mut cx, "open-url-sheet"),
+        !shows(&mut cx, "addresses-sheet"),
         "the sheet goes once it opens it"
     );
     assert!(
@@ -224,7 +224,7 @@ fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
 }
 
 #[gpui::test]
-fn an_empty_windows_buttons_and_url_form_send_theirs_to_it(cx: &mut TestAppContext) {
+fn an_empty_windows_buttons_and_open_url_send_theirs_to_it(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     let name = window_name(window, &cx);
     let in_window = |command: &str, args: Value| {
@@ -239,7 +239,7 @@ fn an_empty_windows_buttons_and_url_form_send_theirs_to_it(cx: &mut TestAppConte
     click(&mut cx, "open-url-empty");
     assert_eq!(sent(&mut cx), [in_window("window.open_url", Value::Null)]);
 
-    // The form, as Open URL shows it: what's typed opens in the window.
+    // What's typed in its dialog opens in the window.
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.show_open_url(cx)
@@ -264,4 +264,39 @@ fn an_empty_windows_buttons_and_url_form_send_theirs_to_it(cx: &mut TestAppConte
         sent(&mut cx),
         [in_window("app.open", json!({"urls": [URL, SECOND_URL]}))]
     );
+}
+
+/// Over an empty window, Open URL is the dialog a playing one shows, what's
+/// under it as it was. Cancelled, what was typed is gone; a file opened
+/// another way leaves it up, with what's typed and the keys.
+#[gpui::test]
+fn open_url_is_a_dialog_over_an_empty_window_too(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let (start, rest) = URL.split_at(8);
+    let under = ["logo", "open-empty", "open-url-empty"];
+    let before = under.map(|part| find(&mut cx, part));
+    click(&mut cx, "open-url-empty");
+    assert!(shows(&mut cx, "addresses-sheet"));
+    assert_eq!(under.map(|part| find(&mut cx, part)), before);
+
+    cx.simulate_input("typed");
+    press(&mut cx, "escape");
+    assert!(!shows(&mut cx, "addresses-sheet"));
+    assert!(testing::takes_keys(window, &mut cx));
+
+    click(&mut cx, "open-url-empty");
+    cx.simulate_input(start);
+    open(window, &mut cx, &["clip.mp4"], false);
+    assert!(shows(&mut cx, "addresses-sheet"), "it stays up");
+    cx.simulate_input(rest);
+    cx.update(|_, cx| api::hooks::intercept(cx));
+    press(&mut cx, "enter");
+    assert_eq!(
+        sent(&mut cx),
+        [Invocation::new("app.open")
+            .with_args(json!({"urls": [URL]}))
+            .in_window(window_name(window, &cx))]
+    );
+    assert!(!shows(&mut cx, "addresses-sheet"));
+    assert!(testing::takes_keys(window, &mut cx));
 }

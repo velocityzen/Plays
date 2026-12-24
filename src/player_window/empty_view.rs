@@ -1,19 +1,17 @@
-//! The empty window: the app's logo, with the open buttons under it, or
-//! the "Open URL" form while it is open. Pressed anywhere else and dragged,
-//! it moves the window, as its title bar does. Left alone, its logo
-//! bounces about (`screensaver`).
+//! The empty window: the app's logo, with the open buttons under it.
+//! Pressed anywhere else and dragged, it moves the window, as its title bar
+//! does. Left alone, its logo bounces about (`screensaver`).
 
 use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Div, Entity, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, Window, div, svg,
+    Context, Div, ExternalPaths, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Window, div, svg,
 };
 
 use serde_json::Value;
 
-use super::open_url_view::UrlForm;
 use super::player_window_view::Hooks as _;
 use super::screensaver::{Screensaver, measure, note_home, note_room};
 use super::{CONTENT_GROUP, PlayerWindowView, toolbar_space};
@@ -27,10 +25,6 @@ use ui::theme::layout::{
 
 /// The empty window's own part of drawing a window.
 pub(super) struct EmptyView {
-    /// The "Open URL" form, which takes the place of the buttons while
-    /// `url_form_open`.
-    pub(super) url_form: Entity<UrlForm>,
-    pub(super) url_form_open: bool,
     /// Where it was pressed, while that may yet move the window.
     press: Option<Point<Pixels>>,
     /// Left alone, its logo bounces about.
@@ -38,12 +32,9 @@ pub(super) struct EmptyView {
 }
 
 impl EmptyView {
-    /// The empty window, with `url_form` for its "Open URL" form, as it
-    /// opens at `now`.
-    pub(super) fn new(url_form: Entity<UrlForm>, now: Instant) -> Self {
+    /// The empty window, as it opens at `now`.
+    pub(super) fn new(now: Instant) -> Self {
         Self {
-            url_form,
-            url_form_open: false,
             press: None,
             screensaver: Screensaver::new(now),
         }
@@ -101,41 +92,35 @@ impl PlayerWindowView {
             Some(at) => (place, Some(logo.absolute().left(at.x).top(at.y))),
         };
 
-        // A press on what's under it is its own, not the window's. Faded
-        // out, it takes none.
-        let under = div()
+        // Two columns alike, each as wide as the wider button, as one whose
+        // shortcut is spelled out, Ctrl+Shift+O, needs. A press on them is
+        // their own, not the window's. Faded out, they take none.
+        let buttons = div()
             .opacity(frame.buttons)
             .when(frame.buttons <= 0., Styled::invisible)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let under = if self.empty.url_form_open {
-            under.w(EMPTY_WIDTH).child(self.empty.url_form.clone())
-        } else {
-            // Two columns alike, each as wide as the wider button, as one
-            // whose shortcut is spelled out, Ctrl+Shift+O, needs.
-            under
-                .min_w(EMPTY_WIDTH)
-                .grid()
-                .grid_cols(2)
-                .gap_2()
-                .child(
-                    Button::new("open-empty", "Open")
-                        .wide()
-                        .shortcut(open_shortcut)
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("window.open_files", Value::Null, cx);
-                        })),
-                )
-                .child(
-                    Button::new("open-url-empty", "Open URL")
-                        .wide()
-                        .shortcut(url_shortcut)
-                        .justify_center()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send("window.open_url", Value::Null, cx);
-                        })),
-                )
-        };
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .min_w(EMPTY_WIDTH)
+            .grid()
+            .grid_cols(2)
+            .gap_2()
+            .child(
+                Button::new("open-empty", "Open")
+                    .wide()
+                    .shortcut(open_shortcut)
+                    .justify_center()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send("window.open_files", Value::Null, cx);
+                    })),
+            )
+            .child(
+                Button::new("open-url-empty", "Open URL")
+                    .wide()
+                    .shortcut(url_shortcut)
+                    .justify_center()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send("window.open_url", Value::Null, cx);
+                    })),
+            );
 
         let empty = div()
             .debug_selector(|| "empty".into())
@@ -149,7 +134,7 @@ impl PlayerWindowView {
         self.move_window_by(empty, window, cx)
             .child(measure(this, note_room))
             .child(place)
-            .child(under)
+            .child(buttons)
             .children(out)
     }
 

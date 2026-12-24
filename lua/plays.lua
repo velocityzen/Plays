@@ -2591,7 +2591,7 @@ do
 
   ---**Add URLs to Playlist…**
   ---
-  ---Type or paste the URLs of streams to add to the block's playlist, in a sheet over its playlist window. The window opens if it is closed. Spaces and line breaks separate the URLs. To add URLs without the sheet, give them to block.playlist.add.
+  ---Type or paste what to add to the block's playlist, in a sheet over its playlist window: the URLs of streams, and the paths of files and folders. Line breaks, commas and spaces separate them. The window opens if it is closed. To add them without the sheet, give them to block.playlist.add.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3303,7 +3303,7 @@ do
 
   ---**Open URL…**
   ---
-  ---Type the URL of a stream to play in the window. If there is no window, it plays in a new one.
+  ---Type or paste what to play in the window: the URLs of streams, and the paths of files and folders. Line breaks, commas and spaces separate them. If there is no window, they play in a new one.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4895,7 +4895,7 @@ do
 
   ---**Add URLs to Playlist…**
   ---
-  ---Type or paste the URLs of streams to add to the block's playlist, in a sheet over its playlist window. The window opens if it is closed. Spaces and line breaks separate the URLs. To add URLs without the sheet, give them to block.playlist.add.
+  ---Type or paste what to add to the block's playlist, in a sheet over its playlist window: the URLs of streams, and the paths of files and folders. Line breaks, commas and spaces separate them. The window opens if it is closed. To add them without the sheet, give them to block.playlist.add.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.add_urls() end
@@ -6621,7 +6621,7 @@ do
 
   ---**Open URL…**
   ---
-  ---Type the URL of a stream to play in the window. If there is no window, it plays in a new one.
+  ---Type or paste what to play in the window: the URLs of streams, and the paths of files and folders. Line breaks, commas and spaces separate them. If there is no window, they play in a new one.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.open_url() end

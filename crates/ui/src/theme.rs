@@ -440,7 +440,7 @@ pub mod radius {
     /// Panels over the picture: the controls' are small; notes, the
     /// console and the track reel are medium.
     pub const OVERLAY: [Pixels; 3] = [px(16.), px(24.), px(32.)];
-    /// Dialogs: Open URL.
+    /// Dialogs, such as Open URL's.
     pub const DIALOG: Pixels = px(12.);
     /// Cards: a group of settings, the subtitle preview.
     pub const CARD: [Pixels; 3] = [px(8.), px(10.), px(12.)];
@@ -579,10 +579,9 @@ pub mod layout {
     /// accent while a file is dragged over the window.
     pub const LOGO_OPACITY: f32 = 0.35;
     pub const LOGO_DROP_OPACITY: f32 = 0.8;
-    /// Between the logo and the open buttons, or the URL form, under it.
+    /// Between the logo and the open buttons under it.
     pub const EMPTY_GAP: Pixels = px(24.);
-    /// How wide the URL form is, and the open buttons together at least,
-    /// each half.
+    /// How wide the open buttons are together at least, each half.
     pub const EMPTY_WIDTH: Pixels = px(320.);
 }
 
@@ -846,10 +845,6 @@ pub mod playlist {
     /// A row's number: three quarters of the size of its name, which is
     /// `text_sm`.
     pub const NUMBER_SIZE: Rems = Rems(0.875 * 0.75);
-    /// The lines of the field URLs are added in, and how far below the
-    /// window's top its sheet sits: under the traffic lights.
-    pub const URLS_ROWS: usize = 6;
-    pub const URLS_TOP: Pixels = px(44.);
     /// The menu of the rows picked.
     pub const MENU_WIDTH: Pixels = px(200.);
 }
@@ -1017,7 +1012,28 @@ pub mod palette {
     pub const KEYCAP_RADIUS: Pixels = px(5.);
 }
 
-/// The Open URL dialog.
+/// The field that takes the addresses of what to open, and its sheet.
+pub mod addresses {
+    use gpui::{Pixels, px};
+
+    /// The lines it shows once expanded, where there's room for them.
+    pub const ROWS: usize = 6;
+    /// The button that expands it, a small one: how far in from the
+    /// field's top and right it is, which centers it in a large field of
+    /// one line, and the room the field's text leaves it.
+    pub const EXPAND_INSET: Pixels = px(6.);
+    pub const EXPAND_ROOM: Pixels = px(34.);
+    /// How far below its window's top the sheet sits, as a part of the
+    /// window's height: no further than other dialogs (`dialog::TOP`), and
+    /// under the traffic lights.
+    pub const TOP: f32 = 0.15;
+    pub const TOP_LEAST: Pixels = px(44.);
+    /// The room left below the sheet in a short window, and at its sides
+    /// in a narrow one.
+    pub const MARGIN: Pixels = px(12.);
+}
+
+/// Dialogs over a window.
 pub mod dialog {
     use gpui::{Pixels, px};
 

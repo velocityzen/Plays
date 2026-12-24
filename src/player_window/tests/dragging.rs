@@ -501,9 +501,10 @@ fn an_empty_window_drags_by_anything_but_what_is_in_its_ring(cx: &mut TestAppCon
     drag_by(&mut cx, "open-empty", by);
     assert_eq!(moves(&cx), 1, "not by a button");
     click(&mut cx, "open-url-empty");
-    assert!(shows(&mut cx, "text-input"), "the URL form is open");
+    assert!(shows(&mut cx, "text-input"), "Open URL is up");
     drag_by(&mut cx, "text-input", point(px(60.), px(0.)));
     assert_eq!(moves(&cx), 1, "not by the field, where it selects");
+    testing::press(&mut cx, "escape");
 
     // Full screen, the window stays put.
     cx.update(|window, _| window.toggle_fullscreen());
