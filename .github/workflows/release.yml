@@ -164,8 +164,7 @@ jobs:
         run: rustup toolchain install
       - name: What Plays is built with
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
+          script/apt-install build-essential pkg-config clang libclang-dev nasm ninja-build python3 \
             libssl-dev zlib1g-dev libva-dev libvdpau-dev libx11-dev libffmpeg-nvenc-dev \
             libasound2-dev libfontconfig-dev libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-xcb-dev libxcb1-dev

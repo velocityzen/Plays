@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Installs Ubuntu packages for the CI workflows. A mirror can take a
+# connection and then send nothing for hours, so each download is stopped
+# after PLAYS_APT_LIMIT (5m if unset, as `timeout` takes it) and tried
+# again, 3 times in all. apt keeps the packages it has, and the part of the
+# one it was at. The installing has no limit: stopped halfway, it would
+# leave packages half set up.
+#
+#     script/apt-install PACKAGE...
+set -euo pipefail
+if [ $# -eq 0 ]; then
+    echo "usage: script/apt-install PACKAGE..." >&2
+    exit 2
+fi
+limit=${PLAYS_APT_LIMIT:-5m}
+tries=3
+
+download() {
+    local try status
+    for try in $(seq "$tries"); do
+        status=0
+        sudo timeout --kill-after=10s "$limit" apt-get "$@" || status=$?
+        [ "$status" -ne 0 ] || return 0
+        # timeout's status for what it stopped, or killed 10 seconds later.
+        if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+            echo "== apt-get $1 was stopped after $limit (try $try of $tries)" >&2
+        else
+            echo "== apt-get $1 failed with $status (try $try of $tries)" >&2
+        fi
+    done
+    return 1
+}
+
+download update
+download install -y --download-only "$@"
+sudo apt-get install -y "$@"
