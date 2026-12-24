@@ -136,6 +136,7 @@ fn subtitles_look_as_settings_say() {
 #[test]
 fn a_cover_is_loaded_with_what_it_is_the_cover_of() {
     let load = |sound: bool, cover: Option<Cover>| Load {
+        certificate: None,
         url: "http://192.0.2.1:1/t/media".into(),
         mime: if sound { "audio/flac" } else { "video/mp4" }.into(),
         protocol_info: String::new(),
@@ -157,6 +158,7 @@ fn a_cover_is_loaded_with_what_it_is_the_cover_of() {
         cast_id: String::new(),
     };
     let cover = Cover {
+        certificate: None,
         url: "http://192.0.2.1:1/t/beside1.jpg".into(),
         png: false,
         size: Some((600, 375)),
@@ -233,6 +235,7 @@ fn session_with(device: &FakeDevice) -> Box<dyn Session> {
 /// A clip to play, at `name`.
 fn clip(name: &str) -> Load {
     Load {
+        certificate: None,
         url: format!("http://192.0.2.1:8080/cast/{name}"),
         mime: "video/mp4".into(),
         protocol_info: "http-get:*:video/mp4:*".into(),

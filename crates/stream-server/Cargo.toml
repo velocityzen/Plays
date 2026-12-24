@@ -41,7 +41,10 @@ rayon = { workspace = true }
 # The listener, whose connections close for the device however they're
 # let go of.
 network = { workspace = true }
-# A listener over IPv4 and IPv6 both.
+# The certificate another Plays is served media over TLS with, and TLS.
+base64 = "0.23"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
 # Plain numbers, with no padding, handed to the GPU as their bytes.
 bytemuck = { version = "1", features = ["derive"] }
 # Where a bitmap subtitle track's canvas goes on the frame, as the player

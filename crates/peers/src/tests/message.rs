@@ -41,6 +41,7 @@ fn each_command_has_its_own_words() {
         said(&Command::Subtitles {
             subtitles: Some(Subtitles::File {
                 url: "http://h/t/beside1.srt".into(),
+                certificate: None,
                 stream: 0,
                 forced: false,
                 class: None,
@@ -113,6 +114,7 @@ fn subtitles_at(url: &str) -> Command {
     Command::Subtitles {
         subtitles: Some(Subtitles::File {
             url: url.to_owned(),
+            certificate: None,
             stream: 0,
             forced: false,
             class: None,
@@ -216,12 +218,15 @@ fn the_picture_or_the_sound_turned_off_is_refused_saying_so() {
 #[test]
 fn a_cover_is_fetched_over_http_alone() {
     let load = |cover: &str| Load {
-        cover: Some(cover.into()),
+        cover: Some(Cover {
+            url: cover.into(),
+            certificate: None,
+        }),
         ..Load::new("http://h/a.flac")
     };
     let taken = load("https://h/beside1.png");
     let said = serde_json::to_value(Command::Load(Box::new(taken.clone()))).unwrap();
-    assert_eq!(said["cover"], json!("https://h/beside1.png"));
+    assert_eq!(said["cover"], json!({"url": "https://h/beside1.png"}));
     let heard = command(said);
     assert_eq!(heard, Command::Load(Box::new(taken)));
     assert_eq!(heard.clone().checked(), Ok(heard));
@@ -240,6 +245,105 @@ fn a_cover_is_fetched_over_http_alone() {
             panic!("{url} taken for a cover");
         };
         assert!(why.contains("only http and https URLs"), "{why}");
+    }
+}
+
+/// A certificate as a sender's server has it.
+const CERTIFICATE: &str =
+    "-----BEGIN CERTIFICATE-----\nMIIBAz+/\nAA==\n-----END CERTIFICATE-----\n";
+
+/// Each URL of a load with its server's certificate.
+fn proven(url: &str, certificate: &str) -> [Command; 3] {
+    let certificate = Some(certificate.to_owned());
+    let load = Load {
+        certificate: certificate.clone(),
+        ..Load::new(url)
+    };
+    let covered = Load {
+        cover: Some(Cover {
+            url: url.into(),
+            certificate: certificate.clone(),
+        }),
+        ..Load::new("http://h/a.flac")
+    };
+    let subtitles = Subtitles::File {
+        url: url.into(),
+        certificate,
+        stream: 0,
+        forced: false,
+        class: None,
+    };
+    [
+        Command::Load(Box::new(load)),
+        Command::Load(Box::new(covered)),
+        Command::Subtitles {
+            subtitles: Some(subtitles),
+        },
+    ]
+}
+
+#[test]
+fn a_certificate_goes_with_the_url_its_server_is_at() {
+    let [load, covered, subtitles] = proven("https://10.0.0.2:7000/t/a", CERTIFICATE);
+    let said = |command: &Command| serde_json::to_value(command).unwrap();
+    assert_eq!(said(&load)["certificate"], json!(CERTIFICATE));
+    assert_eq!(said(&covered).get("certificate"), None);
+    assert_eq!(said(&covered)["cover"]["certificate"], json!(CERTIFICATE));
+    assert_eq!(
+        said(&subtitles)["subtitles"]["certificate"],
+        json!(CERTIFICATE)
+    );
+    for asked in [load, covered, subtitles] {
+        let heard = command(said(&asked));
+        assert_eq!(heard, asked);
+        assert_eq!(heard.checked(), Ok(asked));
+    }
+    let without = Command::Load(Box::new(Load::new("https://h/a")));
+    assert_eq!(said(&without).get("certificate"), None);
+}
+
+/// A certificate says nothing of a server that shows none.
+#[test]
+fn a_certificate_for_a_url_without_tls_is_refused() {
+    for url in ["http://10.0.0.2:7000/t/a", "HTTP://10.0.0.2/a"] {
+        for asked in proven(url, CERTIFICATE) {
+            let why = asked.checked().unwrap_err();
+            assert!(why.contains("which isn't https"), "{why}");
+        }
+    }
+}
+
+/// Only one certificate is taken, as PEM: nothing else goes to what reads
+/// it.
+#[test]
+fn what_isnt_one_certificate_is_refused() {
+    let (first, last) = (
+        "-----BEGIN CERTIFICATE-----\n",
+        "-----END CERTIFICATE-----\n",
+    );
+    let long = |bytes: usize| format!("{first}{}\n{last}", "A".repeat(bytes));
+    let around = first.len() + last.len() + 1;
+    assert!(
+        proven("https://h/a", &long(MOST_CERTIFICATE - around))
+            .into_iter()
+            .all(|asked| asked.checked().is_ok())
+    );
+    for not_one in [
+        String::new(),
+        "MIIBAz==".into(),
+        first.into(),
+        format!("{first}{last}"),
+        format!("{first}\n{last}"),
+        format!("{CERTIFICATE}{CERTIFICATE}"),
+        format!("{first}MIIB: Az\n{last}"),
+        CERTIFICATE.replace("CERTIFICATE", "PRIVATE KEY"),
+        format!(" {CERTIFICATE}"),
+        long(MOST_CERTIFICATE - around + 1),
+    ] {
+        for asked in proven("https://h/a", &not_one) {
+            let why = asked.checked().unwrap_err();
+            assert_eq!(why, "a certificate that isn't one", "{not_one:?}");
+        }
     }
 }
 
@@ -399,6 +503,7 @@ fn subtitles_of_a_class_as_the_file_names_it_are_taken() {
     let subtitles = |class: &str| Command::Subtitles {
         subtitles: Some(Subtitles::File {
             url: "http://h/f.smi".into(),
+            certificate: None,
             stream: 0,
             forced: false,
             class: Some(class.into()),

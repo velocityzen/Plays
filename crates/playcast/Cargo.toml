@@ -61,8 +61,9 @@ serde_json = { workspace = true }
 subtitles = { workspace = true }
 # Its window, drawn with Plays' components and theme.
 ui = { workspace = true }
-# Fetching what it plays over plain HTTP, as a device does.
-ureq = { version = "3", default-features = false }
+# Fetching what it plays over HTTP, as a device does, and over TLS what
+# another Plays sends it.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 url = { workspace = true }
 
 [build-dependencies]

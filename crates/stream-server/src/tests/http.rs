@@ -172,11 +172,19 @@ fn serving(handler: Handler) -> Listening {
 
 /// As `serving`, its requests timed by `clock`.
 fn serving_by(handler: Handler, clock: Clock) -> Listening {
+    serving_with(handler, clock, None)
+}
+
+/// As `serving_by`, over TLS with `certificate` too, where there's one.
+fn serving_with(handler: Handler, clock: Clock, certificate: Option<Certificate>) -> Listening {
     let timed = (Connections::new(LIMITS), clock.clone());
     let at = (std::net::Ipv4Addr::LOCALHOST, 0).into();
-    let serve = move |taken| serve(&taken, &clock, &handler);
+    let serve = move |taken| serve(&taken, &clock, &handler, certificate.as_ref());
     Listening::start(at, "stream-server", timed, |_| true, serve).unwrap()
 }
+
+/// This computer's address the servers here listen at.
+const HERE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
 
 /// Whether a request on `stream` is answered, rather than the
 /// connection closed.
@@ -299,4 +307,126 @@ fn a_connection_closed_sends_no_more() {
     assert!(sent.len() < LONG, "all sent");
     // Its place given back, or this waits on.
     connections.wait_for(0);
+}
+
+/// The head of an answer on `open`, a connection.
+fn head(open: &mut impl Read) -> String {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        open.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).unwrap()
+}
+
+/// On one port, a request over TLS is answered as one without is, each
+/// told apart for the handler: ranges, several on a connection, and bodies
+/// of no known length, which end where they say.
+#[test]
+fn one_port_answers_with_tls_and_without() {
+    let bytes: Vec<u8> = (0..=255).cycle().take(300_000).collect();
+    let body = bytes.clone();
+    let handler = Arc::new(move |request: &Request| match request.path.as_str() {
+        "/secure" => Response::text("text/plain", request.secure.to_string()),
+        "/stream" => Response::unmade("video/mp2t"),
+        _ => Response::bytes("video/mp4", body.clone()),
+    });
+    let certificate = Certificate::new(HERE).unwrap();
+    let pem = certificate.pem().to_owned();
+    let server = serving_with(handler, Clock::system(), Some(certificate));
+    let (address, connections) = (server.address(), server.connections());
+    let url = |path: &str| format!("https://{address}/{path}");
+
+    let (_, _, plain) = asked(address, "GET /secure HTTP/1.1\r\nConnection: close\r\n\r\n");
+    assert_eq!(plain, b"false");
+    let over = |path| crate::tests::try_get_proven(&pem, &url(path)).unwrap();
+    assert_eq!(over("secure").body, b"true");
+    assert_eq!(over("media").body, bytes);
+    let stream = over("stream");
+    assert_eq!((stream.status, stream.body.len()), (200, 0));
+
+    // Two requests on one connection, the second of a range.
+    let mut open = crate::tests::proven(&pem, &url(""));
+    open.write_all(b"GET /secure HTTP/1.1\r\n\r\n").unwrap();
+    assert!(head(&mut open).starts_with("HTTP/1.1 200"));
+    open.read_exact(&mut [0; 4]).unwrap();
+    open.write_all(b"GET /media HTTP/1.1\r\nRange: bytes=1000-1003\r\n\r\n")
+        .unwrap();
+    assert!(head(&mut open).starts_with("HTTP/1.1 206"));
+    let mut four = [0; 4];
+    open.read_exact(&mut four).unwrap();
+    assert_eq!(four, bytes[1000..1004]);
+    drop(open);
+    connections.wait_for(0);
+}
+
+/// A server with another certificate than the one told isn't taken for it,
+/// nor is one whose certificate is for another address; where there's none
+/// to show, TLS isn't answered at all, and a plain request still is.
+#[test]
+fn only_the_certificate_told_is_taken() {
+    let handler: Handler = Arc::new(|_: &Request| Response::status(200));
+    let with = |certificate| serving_with(Arc::clone(&handler), Clock::system(), certificate);
+    let refused = |server: &Listening, pem: &str| {
+        let url = format!("https://{}/", server.address());
+        crate::tests::try_get_proven(pem, &url).is_err()
+    };
+    let told = Certificate::new(HERE).unwrap();
+    let another = with(Some(Certificate::new(HERE).unwrap()));
+    assert!(refused(&another, told.pem()), "another's");
+
+    let elsewhere = Certificate::new([192, 0, 2, 1].into()).unwrap();
+    let pem = elsewhere.pem().to_owned();
+    assert!(refused(&with(Some(elsewhere)), &pem), "another address's");
+
+    let none = with(None);
+    assert!(refused(&none, told.pem()), "none to show");
+    assert!(answered(TcpStream::connect(none.address()).unwrap()));
+}
+
+/// A handshake that stops halfway is let go of once the first request's
+/// time is over, as a request that does is; and one that isn't TLS after
+/// all at once.
+#[test]
+fn a_handshake_takes_no_longer_than_a_first_request_may() {
+    let clock = Clock::stepped(Instant::now());
+    let handler = Arc::new(|_: &Request| Response::status(200));
+    let certificate = Certificate::new(HERE).unwrap();
+    let server = serving_with(handler, clock.clone(), Some(certificate));
+    let (address, connections) = (server.address(), server.connections());
+    // A record of 256 bytes said, none of them sent.
+    let mut slow = taken(address, connections, 1);
+    trickle(&mut slow, &[HANDSHAKE, 3, 1, 1, 0], &clock, IDLE / 100);
+    clock.step(IDLE);
+    slow.write_all(&[1]).ok();
+    assert!(closed(&mut slow), "closed once its time is over");
+    connections.wait_for(0);
+
+    let mut nonsense = taken(address, connections, 1);
+    nonsense.write_all(&[HANDSHAKE; 64]).unwrap();
+    let mut said = Vec::new();
+    let _ = nonsense.read_to_end(&mut said);
+    assert!(!said.starts_with(b"HTTP"), "{said:?}");
+    connections.wait_for(0);
+}
+
+/// A connection over TLS is kept open for its next request as long after
+/// each answer as one without is.
+#[test]
+fn over_tls_each_request_has_its_own_time() {
+    let clock = Clock::stepped(Instant::now());
+    let handler = Arc::new(|_: &Request| Response::status(204));
+    let certificate = Certificate::new(HERE).unwrap();
+    let pem = certificate.pem().to_owned();
+    let server = serving_with(handler, clock.clone(), Some(certificate));
+    let mut open = crate::tests::proven(&pem, &format!("https://{}/", server.address()));
+    for _ in 0..3 {
+        // A byte at a time, as only a read after the time is over fails.
+        for byte in b"GET / HTTP/1.1\r\n\r\n" {
+            open.write_all(&[*byte]).unwrap();
+        }
+        assert!(head(&mut open).starts_with("HTTP/1.1 204"));
+        clock.step(IDLE / 4 * 3);
+    }
 }

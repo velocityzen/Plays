@@ -8,7 +8,7 @@ use peers::{Changes, Codec, Hdr, Paired, Pick, Sender, Subtitles};
 use super::*;
 use crate::speaker::RATE;
 use crate::speed::Speed;
-use crate::testing::{Answer, Scratch, Served, loaded, playback, stream};
+use crate::testing::{Answer, Scratch, Sent, Served, loaded, playback, stream};
 
 /// It, open at loopback; what it shows, and what's told as that changes.
 struct Receiving {
@@ -312,6 +312,25 @@ fn a_stream_not_fetched_over_http_is_refused() {
     assert_eq!((shown.playing(), &shown.taken), (None, &None));
 }
 
+/// What a sender serves over TLS plays, told its certificate, and is
+/// shown by its URL alone.
+#[test]
+fn what_is_cast_over_tls_plays() {
+    let sent = Sent::start();
+    let mut receiving = Receiving::new();
+    let (sender, _events) = receiving.sender("Laptop");
+    let load = Load {
+        certificate: Some(sent.certificate.clone()),
+        autoplay: false,
+        ..Load::new(sent.url.as_str())
+    };
+    sender.load(&load).unwrap();
+    let failed = |session: &Session| session.playback.as_ref()?.failed.clone();
+    let shown = receiving.until(|session| loaded(session) || failed(session).is_some());
+    assert_eq!(failed(&shown), None);
+    assert_eq!(shown.playing().unwrap().url, sent.url.as_str());
+}
+
 /// What isn't there is told as failed, which ends the cast, though the
 /// failure stays shown: what the sender asks next, now or as it connects
 /// again, finds nothing it cast playing.
@@ -412,6 +431,7 @@ fn what_a_sender_asks_of_how_it_plays_is_taken_and_shown() {
     };
     let subtitles = Subtitles::File {
         url: served.url("film.srt").to_string(),
+        certificate: None,
         stream: 0,
         forced: true,
         class: None,

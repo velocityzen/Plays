@@ -449,6 +449,10 @@ impl Emulated {
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https"))
             .ok_or(ONLY_HTTP)?;
+        let client = match &load.certificate {
+            Some(certificate) => Client::proven(certificate).map_err(|err| err.to_string())?,
+            None => self.client.clone(),
+        };
         if cast.over {
             return Err(CLOSING.into());
         }
@@ -474,7 +478,7 @@ impl Emulated {
             session.players
         });
         let loader = Loader::new(
-            self.client.clone(),
+            client,
             url,
             loader::Start::Seconds(load.start),
             rate,

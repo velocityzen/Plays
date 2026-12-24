@@ -1,14 +1,15 @@
 //! The server: each cast is served under a path of its own, a random
 //! token, so a device can reach what it was told to play and nothing else.
 //! Only a cast's device is served at all, and only while a cast has a URL
-//! of the server's is it listened for.
+//! of the server's is it listened for. A cast to another Plays is served
+//! only over TLS.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use ::hdr::ToneMapping;
@@ -22,7 +23,7 @@ use network::sync::Watched;
 use crate::adjust::Adjustments;
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
-use crate::listening::{Kept, Places, listen, local_address};
+use crate::listening::{Kept, Places, Told, listen, local_address};
 use crate::media::{MediaInfo, Opened, Opener, Source, StreamKind};
 use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
@@ -185,18 +186,15 @@ impl Server {
     }
 
     /// Start listening at `at`, unless it's listened at, for a cast there
-    /// with its URLs at `port` to have a URL of it.
-    fn listen(
-        &self,
-        places: &mut Places,
-        at: SocketAddr,
-        port: &Arc<AtomicU16>,
-    ) -> Result<(), Error> {
-        places.listen(at, port, |at| {
+    /// that tells its device `told` to have a URL of it.
+    fn listen(&self, places: &mut Places, at: SocketAddr, told: &Arc<Told>) -> Result<(), Error> {
+        places.listen(at, told, |at| {
             let shared = Arc::clone(&self.shared);
             let handler: http::Handler = Arc::new(move |request: &Request| shared.handle(request));
             let shared = Arc::clone(&self.shared);
-            listen(at, handler, move |peer| shared.serves(peer))
+            listen(at, Arc::clone(told), handler, move |peer| {
+                shared.serves(peer)
+            })
         })
     }
 
@@ -277,20 +275,7 @@ impl Server {
             .map(|version| media_of(info.clone(), version, None))
             .collect();
         let media = media_of(info, plan, hvcc);
-        let output = match (media.plan.delivery, cuts) {
-            (Delivery::Direct, _) => Output::Direct,
-            (Delivery::File, _) => match &media.source {
-                Source::File(path) => Output::File(path.clone()),
-                Source::Stream { .. } => Output::Direct,
-            },
-            (Delivery::Hls(_), Some(cuts)) => Output::Vod(Vod::versions(
-                std::iter::once(Arc::clone(&media)).chain(versions),
-                &cuts,
-            )),
-            (Delivery::Hls(_), None) => Output::Live(Live::new(Arc::clone(&media))),
-            (Delivery::Stream, _) => Output::Stream,
-            (Delivery::Sound(container), _) => Output::Sound(container),
-        };
+        let output = output(&media, versions, cuts);
         // What's read for it stops, should it not be served after all.
         let given_up = |err: Error| {
             stop.store(true, Ordering::Relaxed);
@@ -300,9 +285,14 @@ impl Server {
         let mut places = lock(&self.places);
         let (at, host) = self.place(device).map_err(given_up)?;
         // Its URLs have the port listened on there.
-        let port = places.port(at);
+        let told = places.told(at);
+        let secure = request.profile.player;
+        if secure && let Err(err) = told.certify(host) {
+            self.settle(&mut places);
+            return Err(given_up(err));
+        }
         let fetched = matches!(output, Output::Direct) && request.subtitles.is_none();
-        if !fetched && let Err(err) = self.listen(&mut places, at, &port) {
+        if !fetched && let Err(err) = self.listen(&mut places, at, &told) {
             // Not listening for it after all.
             self.settle(&mut places);
             return Err(given_up(err));
@@ -310,7 +300,8 @@ impl Server {
         let state = Arc::new(CastState {
             at,
             host,
-            port,
+            told,
+            secure,
             file_name: file_name(&media.source),
             token: token.clone(),
             device: device.ip(),
@@ -392,7 +383,7 @@ impl Server {
         let state = &cast.state;
         state.set_subtitles(subtitles);
         if state.served()
-            && let Err(err) = self.listen(&mut places, state.at, &state.port)
+            && let Err(err) = self.listen(&mut places, state.at, &state.told)
         {
             state.set_subtitles(None);
             return Err(err);
@@ -445,7 +436,7 @@ impl Server {
                 }
             }
         };
-        if let Err(err) = self.listen(&mut places, state.at, &state.port) {
+        if let Err(err) = self.listen(&mut places, state.at, &state.told) {
             lock(&state.beside).retain(|(served, _)| name_stem(served) != name_stem(&name));
             self.settle(&mut places);
             return Err(err);
@@ -552,6 +543,17 @@ impl Cast {
             Output::Stream => format!("{}stream.ts", state.base()),
             Output::Sound(container) => format!("{}{}", state.base(), sound_name(*container)),
         }
+    }
+
+    /// The certificate, as PEM, that proves what's at `url` is served by
+    /// this server, for a device that gets it over TLS: another Plays,
+    /// which takes no other. None where it's not of this cast, as a
+    /// stream's own URL isn't.
+    pub fn certificate_of(&self, url: &str) -> Option<&str> {
+        let state = &self.state;
+        let ours = state.secure && url.starts_with(&state.base());
+        let certificate = state.told.certificate().filter(|_| ours)?;
+        Some(certificate.pem())
     }
 
     /// The MIME type to tell the device.
@@ -667,8 +669,12 @@ struct CastState {
     at: SocketAddr,
     /// Where the device reaches this computer.
     host: IpAddr,
-    /// The port listened on there, as its URLs have it.
-    port: Arc<AtomicU16>,
+    /// What its URLs have of there: the port, and the certificate that
+    /// proves it's this server.
+    told: Arc<Told>,
+    /// Served only over TLS, as to another Plays, which is told the
+    /// certificate.
+    secure: bool,
     /// The file's name in its URL, keeping its extension for devices that
     /// go by it.
     file_name: String,
@@ -745,11 +751,11 @@ impl Subtitles {
 }
 
 impl CastState {
-    /// `http://host:port/token/`.
+    /// `http://host:port/token/`, or `https` where it's served over TLS.
     fn base(&self) -> String {
-        let port = self.port.load(Ordering::Relaxed);
-        let at = SocketAddr::new(self.host, port);
-        format!("http://{at}/{}/", self.token)
+        let at = SocketAddr::new(self.host, self.told.port());
+        let scheme = if self.secure { "https" } else { "http" };
+        format!("{scheme}://{at}/{}/", self.token)
     }
 
     /// Whether the device gets anything from the server: all but media it
@@ -1162,6 +1168,11 @@ impl Shared {
             log::warn!("{peer} asked for a cast to {}", state.device);
             return Response::status(404);
         }
+        // What's sent in the clear can be read on the way.
+        if state.secure && !request.secure {
+            log::warn!("{} asked for a cast to it without TLS", state.device);
+            return Response::status(404);
+        }
         let response = state.respond(name, request);
         log::debug!(
             "{:?} {name} by {}: {}",
@@ -1364,6 +1375,29 @@ fn versions(info: &MediaInfo, request: &CastRequest, plan: &Plan, cut: bool) -> 
 /// they go by default.
 fn subtitle_style(request: &CastRequest) -> SubtitleStyle {
     (request.text.as_ref()).map_or_else(SubtitleStyle::default, |drawing| drawing.style.clone())
+}
+
+/// How `media` is served: over HLS cut where `cuts` says, its lighter
+/// `versions` with it, or live without them.
+fn output(
+    media: &Arc<Media>,
+    versions: Vec<Arc<Media>>,
+    cuts: Option<Arc<segments::Cuts>>,
+) -> Output {
+    match (media.plan.delivery, cuts) {
+        (Delivery::Direct, _) => Output::Direct,
+        (Delivery::File, _) => match &media.source {
+            Source::File(path) => Output::File(path.clone()),
+            Source::Stream { .. } => Output::Direct,
+        },
+        (Delivery::Hls(_), Some(cuts)) => Output::Vod(Vod::versions(
+            std::iter::once(Arc::clone(media)).chain(versions),
+            &cuts,
+        )),
+        (Delivery::Hls(_), None) => Output::Live(Live::new(Arc::clone(media))),
+        (Delivery::Stream, _) => Output::Stream,
+        (Delivery::Sound(container), _) => Output::Sound(container),
+    }
 }
 
 /// The text subtitles `plan` draws into the video, read from now, as

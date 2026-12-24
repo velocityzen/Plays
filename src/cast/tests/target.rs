@@ -40,11 +40,12 @@ fn a_cover_is_a_png_or_a_jpeg_of_its_size() {
         (b"words", false, None),
     ] {
         let expected = Cover {
+            certificate: None,
             url: "http://h/c".into(),
             png: is_png,
             size,
         };
-        assert_eq!(Cover::served(picture, "http://h/c".into()), expected);
+        assert_eq!(Cover::served(picture, "http://h/c".into(), None), expected);
     }
 }
 

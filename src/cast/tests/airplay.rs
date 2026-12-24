@@ -115,6 +115,7 @@ fn an_older_apple_tv_open_to_everyone_is_cast_to_without_a_pin() {
     assert_eq!(session.profile(), profile("AppleTV3,1", None, true));
     session
         .load(&Load {
+            certificate: None,
             url: "http://192.0.2.1:8080/stream/master.m3u8".into(),
             mime: "application/vnd.apple.mpegurl".into(),
             protocol_info: String::new(),
@@ -155,6 +156,7 @@ fn an_older_apple_tv_plays_from_where_the_block_is() {
     let device = target.devices().remove(0);
     let mut session = target.connect(&device).unwrap();
     let load = |duration: Option<f64>| Load {
+        certificate: None,
         url: "http://192.0.2.1:8080/stream/master.m3u8".into(),
         mime: "application/vnd.apple.mpegurl".into(),
         protocol_info: String::new(),
@@ -576,6 +578,7 @@ const HLS_URL: &str = "http://192.0.2.1:8080/stream/master.m3u8";
 /// HLS.
 fn given(url: &str, file: bool, start: f64) -> Load {
     Load {
+        certificate: None,
         url: url.into(),
         mime: if file {
             "video/mp4"

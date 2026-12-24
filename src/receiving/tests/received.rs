@@ -277,7 +277,10 @@ fn a_cast_song_shows_the_cover_its_sender_sends(cx: &mut TestAppContext) {
     let picture = in_own_folder(&picture, "cast-cover-sent", &[("sent.tiff", tiff.unwrap())]);
     let at = http::serve(picture.parent().unwrap().to_owned(), None);
     let load = Load {
-        cover: Some(format!("http://{at}/sent.tiff")),
+        cover: Some(peers::Cover {
+            url: format!("http://{at}/sent.tiff"),
+            certificate: None,
+        }),
         cast: "a block".into(),
         ..load_of("tone.m4a")
     };
@@ -654,6 +657,7 @@ fn load_with_subtitles(
         cast: cast.into(),
         subtitles: Some(peers::Subtitles::File {
             url: format!("http://{at}/clip.srt"),
+            certificate: None,
             stream: 0,
             forced: false,
             class: None,
@@ -663,6 +667,12 @@ fn load_with_subtitles(
     let source = source_of(&load.url);
     ask(cx, sender, move |sender| sender.load(&load)).expect("loaded");
     let (_, block) = playing(cx, &source);
+    let fetched = shown_file(cx, &block);
+    (block, fetched)
+}
+
+/// The subtitle file `block` shows, once it shows one.
+fn shown_file(cx: &mut VisualTestContext, block: &Entity<Block>) -> PathBuf {
     let mut fetched = None;
     wait_until(cx, |cx| {
         fetched = block.read_with(cx, |block, _| {
@@ -675,7 +685,7 @@ fn load_with_subtitles(
         });
         fetched.is_some()
     });
-    (block, fetched.unwrap())
+    fetched.unwrap()
 }
 
 /// Close `block`, let go of here first, so it goes as it's closed.
@@ -752,7 +762,9 @@ fn subtitles_fetched_for_a_block_gone_meanwhile_are_deleted_at_once(cx: &mut Tes
     // there.
     close(&mut cx, block);
     let url = format!("http://{at}/{name}");
-    cast.update(&mut cx, |cast, cx| cast.fetch(url, 0, false, None, cx));
+    cast.update(&mut cx, |cast, cx| {
+        cast.fetch((url, None), 0, false, None, cx)
+    });
     cx.run_until_parked();
     assert_eq!(*asked.lock().unwrap(), [format!("/{name}")]);
     let kept = std::fs::read_dir(std::env::temp_dir())
@@ -885,4 +897,141 @@ fn a_crop_of_0_cuts_the_bars_and_an_unknown_one_none() {
     assert_eq!(cropped(Some(1.0)), Some(CROPS[1]));
     assert_eq!(cropped(Some(1.25)), None);
     assert_eq!(cropped(None), None);
+}
+
+/// The fixture `name`, served by a server of its own as a cast to this
+/// Plays is, over TLS, with `beside` it: a load of it as its sender says
+/// it, told the certificate.
+fn sent_over_tls(
+    name: &str,
+    beside: impl FnOnce(&stream_server::Server, &stream_server::Cast, &mut Load),
+) -> (stream_server::Server, Load) {
+    let here = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+    let server = stream_server::Server::on(here);
+    let file = stream_server::Source::File(testing::fixture(name));
+    let request = stream_server::CastRequest::new(file, stream_server::Profile::player());
+    let cast = server.add(request, here).unwrap();
+    let url = cast.url();
+    assert!(url.starts_with("https://"), "{url}");
+    let mut load = Load {
+        certificate: cast.certificate_of(&url).map(str::to_owned),
+        title: "Holiday".into(),
+        cast: "a block".into(),
+        autoplay: false,
+        ..Load::new(url)
+    };
+    beside(&server, &cast, &mut load);
+    (server, load)
+}
+
+/// Whether what's at `url` is fetched here now.
+fn fetches(url: &str) -> bool {
+    decoder::fetch_small(url, MOST_SUBTITLES).is_ok()
+}
+
+/// What another Plays sends over TLS plays here with its subtitles, told
+/// the certificate, which is taken while its block is here, though its
+/// sender goes, and no longer.
+#[gpui::test]
+fn what_is_sent_over_tls_plays_with_its_subtitles(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let made = casts_made(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let (_server, load) = sent_over_tls("clip.mp4", |server, cast, load| {
+        let url = server
+            .add_beside(cast, &testing::fixture("clip.srt"))
+            .unwrap();
+        load.subtitles = Some(Subtitles::File {
+            certificate: cast.certificate_of(&url).map(str::to_owned),
+            url,
+            stream: 0,
+            forced: false,
+            class: None,
+        });
+    });
+    let url = load.url.clone();
+    let source = source_of(&url);
+    ask(&mut cx, &sender, move |sender| sender.load(&load)).expect("loaded");
+    let (_, block) = playing(&mut cx, &source);
+    let shown = shown_file(&mut cx, &block);
+    assert!(shown.ends_with("beside1.srt"), "{}", shown.display());
+    assert!(fetches(&url), "taken while it plays");
+    drop(sender);
+    wait_until(&mut cx, |cx| {
+        let made = made.borrow();
+        let cast = made.last().unwrap().upgrade();
+        cast.is_none_or(|cast| cast.read_with(cx, |cast, _| cast.playing.is_none()))
+    });
+    assert!(fetches(&url), "taken though its sender went");
+    close(&mut cx, block);
+    assert!(!fetches(&url), "and no longer");
+}
+
+/// A cover sent over TLS shows, told its certificate.
+#[gpui::test]
+fn a_cover_sent_over_tls_shows(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let (_server, load) = sent_over_tls("tone.m4a", |server, cast, load| {
+        let mut picture = std::io::Cursor::new(Vec::new());
+        image::RgbImage::new(48, 48)
+            .write_to(&mut picture, image::ImageFormat::Png)
+            .unwrap();
+        let url = server.add_picture(cast, picture.get_ref()).unwrap();
+        load.cover = Some(peers::Cover {
+            certificate: cast.certificate_of(&url).map(str::to_owned),
+            url,
+        });
+    });
+    let source = source_of(&load.url);
+    ask(&mut cx, &sender, move |sender| sender.load(&load)).expect("loaded");
+    let (_, block) = playing(&mut cx, &source);
+    wait_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.player().cover_known())
+    });
+    let cover = block.read_with(&cx, |block, _| {
+        block.cover().map(|cover| cover.size(0).width.0)
+    });
+    assert_eq!(cover, Some(48));
+}
+
+/// A server that proves itself with another certificate than the one its
+/// sender told, or with one its sender told nothing of, is played nothing
+/// from.
+#[gpui::test]
+fn a_server_not_proven_is_played_nothing_from(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (_other, others) = sent_over_tls("clip.mp4", |_, _, _| {});
+    let (_server, own) = sent_over_tls("clip.mp4", |_, _, _| {});
+    for certificate in [others.certificate, None] {
+        let (sender, events) = connect(&mut cx, &paired, "Den");
+        let load = Load {
+            certificate,
+            ..own.clone()
+        };
+        ask(&mut cx, &sender, move |sender| sender.load(&load)).expect("asked");
+        crate::receiving::tests::told_it_failed(&mut cx, &sender, events);
+    }
+}
+
+/// Another file cast to the block has only its own server's certificate
+/// taken.
+#[gpui::test]
+fn what_is_cast_next_to_the_block_has_only_its_own_server_proven(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    let paired = paired(&mut cx);
+    let (sender, _events) = connect(&mut cx, &paired, "Den");
+    let served = [(); 2].map(|()| sent_over_tls("clip.mp4", |_, _, _| {}));
+    let [first, next] = served.each_ref().map(|(_, load)| load.clone());
+    let urls = [first.url.clone(), next.url.clone()];
+    for load in [first, next] {
+        let source = source_of(&load.url);
+        ask(&mut cx, &sender, move |sender| sender.load(&load)).expect("loaded");
+        playing(&mut cx, &source);
+    }
+    cx.run_until_parked();
+    assert_eq!(urls.map(|url| fetches(&url)), [false, true]);
 }

@@ -7,7 +7,8 @@
 //! adjusted, fitted to SDR and its subtitles blended in, in one pass.
 //! Subtitles are served beside it, as WebVTT and SRT, or drawn into video
 //! that's re-encoded: bitmap ones, and text ones drawn as the app draws
-//! them.
+//! them. Another Plays gets its media over TLS, on the same port, and is
+//! told the certificate it's served with.
 //!
 //! ```no_run
 //! use stream_server::{CastRequest, Profile, Server, Source};
@@ -26,6 +27,7 @@
 mod adjust;
 #[cfg(any(not(target_os = "macos"), test, feature = "testing"))]
 mod blend;
+mod certificate;
 #[cfg(target_os = "macos")]
 mod convert;
 mod encode;

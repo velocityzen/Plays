@@ -671,6 +671,7 @@ fn a_renderer_over_ipv6_is_where_it_was_found() {
 /// A clip to play from `start`.
 fn clip(start: f64, autoplay: bool) -> Load {
     Load {
+        certificate: None,
         url: "http://192.0.2.1:8080/cast/clip.mp4".into(),
         mime: "video/mp4".into(),
         protocol_info: "http-get:*:video/mp4:*".into(),
@@ -708,6 +709,7 @@ fn a_cover_is_loaded_with_what_it_is_the_cover_of() {
         session.load(&load).unwrap();
         assert!(!renderer.state().metadata.contains("albumArtURI"));
         load.cover = Some(Cover {
+            certificate: None,
             url: "http://192.0.2.1:1/t/beside1.png".into(),
             png: true,
             size: Some((600, 600)),
@@ -1107,6 +1109,7 @@ fn subtitles_changed_once_sought_go_from_there() {
 /// The clip that plays after `clip`.
 fn after() -> Load {
     Load {
+        certificate: None,
         url: "http://192.0.2.1:8080/cast/after.mp4".into(),
         tags: Tags::titled("After"),
         duration: Some(30.0),
@@ -1246,6 +1249,7 @@ fn a_tv_is_told_of_whats_next_as_it_changes() {
     session.set_next(Some(&after())).unwrap();
     playing(&mut *session);
     let other = Load {
+        certificate: None,
         url: "http://192.0.2.1:8080/cast/other.mp4".into(),
         ..after()
     };
@@ -1298,6 +1302,7 @@ fn a_tv_given_a_file_once_it_went_on_has_that_file() {
         }
         tv.go_on();
         let other = Load {
+            certificate: None,
             url: "http://192.0.2.1:8080/cast/other.mp4".into(),
             ..clip(0.0, false)
         };
@@ -1328,6 +1333,7 @@ fn a_tv_given_a_file_as_it_goes_on_plays_that_file() {
             session.set_next(None).unwrap();
         }
         let other = Load {
+            certificate: None,
             url: "http://192.0.2.1:8080/cast/other.mp4".into(),
             ..clip(0.0, true)
         };

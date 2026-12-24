@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use ffmpeg_safe::Pinned;
 use futures::StreamExt;
 use gpui::{App, AppContext, Context, Entity, EntityId, Global, Subscription, WeakEntity};
 use peers::{Asked, Command, Connection, Event, Load, Pick, State, Status, Subtitles, Tells};
@@ -67,6 +68,14 @@ impl Global for Placed {}
 struct Fetched(HashMap<EntityId, Vec<PathBuf>>);
 
 impl Global for Fetched {}
+
+/// What the servers of what each block plays prove themselves with, by its
+/// id: taken there while the block is here, as it plays on though its
+/// sender went.
+#[derive(Default)]
+struct Proven(HashMap<EntityId, Vec<Pinned>>);
+
+impl Global for Proven {}
 
 /// The block playing what's cast here.
 struct Playing {
@@ -235,6 +244,8 @@ impl ReceivedCast {
         };
         // What it played, it plays no longer: it's told nothing of it.
         self.playing = None;
+        // Before it opens.
+        let proven = proven(&source, &load);
         if let Some(block) = block {
             // The connection that played it is told it's replaced, though
             // it's the same file again.
@@ -245,6 +256,7 @@ impl ReceivedCast {
                     .ok();
             }
             block.update(cx, |block, cx| block.open_in_place(source.clone(), cx));
+            keep_proven(&block, proven, cx);
             self.play_in(block, source, load, cx);
             return Ok(());
         }
@@ -264,6 +276,7 @@ impl ReceivedCast {
             })
             .map_err(|_| "the window closed".to_owned())?
             .ok_or_else(|| "the block didn't open".to_owned())?;
+        keep_proven(&block, proven, cx);
         self.play_in(block, source, load, cx);
         Ok(())
     }
@@ -318,7 +331,7 @@ impl ReceivedCast {
             block.set_label(label, cx);
             block.set_sent_tags(tags, cx);
             if let Some(cover) = load.cover {
-                block.show_sent_cover(cover);
+                block.show_sent_cover(cover.url);
             }
             block.set_looping(false);
             block.set_volume(load.volume);
@@ -525,11 +538,13 @@ impl ReceivedCast {
             }),
             Some(Subtitles::File {
                 url,
+                certificate,
                 stream,
                 forced,
                 class,
             }) => {
-                self.fetch(url.clone(), stream as usize, forced, class, cx);
+                let at = (url.clone(), certificate);
+                self.fetch(at, stream as usize, forced, class, cx);
                 Some(Wanted::Fetching { url })
             }
         };
@@ -567,11 +582,12 @@ impl ReceivedCast {
         true
     }
 
-    /// Fetch the subtitle file at `url`, then add it to the block. Its URL
+    /// Fetch the subtitle file at `url`, whose server proves itself with
+    /// `certificate` where there's one, then add it to the block. Its URL
     /// is http or https, as `Command::checked` let it through.
     fn fetch(
         &mut self,
-        url: String,
+        (url, certificate): (String, Option<String>),
         stream: usize,
         forced: bool,
         class: Option<String>,
@@ -579,6 +595,7 @@ impl ReceivedCast {
     ) {
         let asked = url.clone();
         let fetched = cx.background_spawn(async move {
+            let _proven = certificate.map(|certificate| Pinned::new(&url, certificate));
             let fetched = decoder::fetch_small(&url, MOST_SUBTITLES)
                 .map_err(|err| err.to_string())?
                 .ok_or("too large")?;
@@ -800,6 +817,39 @@ fn made(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
     new.create(folder)
+}
+
+/// What the servers of `source`, which `load` loads, and of its cover
+/// prove themselves with, where the sender says: taken there from now on,
+/// till they're dropped.
+fn proven(source: &Source, load: &Load) -> Vec<Pinned> {
+    let media = match source {
+        Source::Url(url) => Some((url, &load.certificate)),
+        Source::File(_) => None,
+    };
+    let cover = load.cover.as_ref();
+    (media.into_iter())
+        .chain(cover.map(|cover| (&cover.url, &cover.certificate)))
+        .filter_map(|(url, certificate)| Some(Pinned::new(url, certificate.as_ref()?)))
+        .collect()
+}
+
+/// Keep what's `proven` for what `block` plays till the block goes, in
+/// place of what was for what it played before. Their files are deleted
+/// away from here.
+fn keep_proven(block: &Entity<Block>, proven: Vec<Pinned>, cx: &mut App) {
+    let id = block.entity_id();
+    let kept = &mut cx.default_global::<Proven>().0;
+    let first = !kept.contains_key(&id);
+    let before = kept.insert(id, proven);
+    cx.background_spawn(async move { drop(before) }).detach();
+    if first {
+        cx.observe_release(block, move |_, cx| {
+            let proven = cx.default_global::<Proven>().0.remove(&id);
+            cx.background_spawn(async move { drop(proven) }).detach();
+        })
+        .detach();
+    }
 }
 
 /// A number for a folder of its own.

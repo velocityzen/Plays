@@ -871,6 +871,7 @@ fn a_subtitle_file_goes_to_a_player_as_it_is() {
         subtitles:
             Some(PlayedSubtitles::File {
                 url,
+                certificate,
                 stream: 0,
                 forced: false,
                 class: Some(class),
@@ -888,8 +889,8 @@ fn a_subtitle_file_goes_to_a_player_as_it_is() {
         "{:?}",
         worker.item.load.subtitles
     );
-    let (status, body) = crate::cast::tests::get(&url);
-    assert_eq!((status, body), (200, std::fs::read(&srt).unwrap()));
+    let body = crate::cast::tests::get_proven(&url, certificate.as_deref());
+    assert_eq!(body, std::fs::read(&srt).unwrap());
 
     let pictures = SubtitleChoice {
         source: SubtitleSource::Bitmaps {
@@ -910,10 +911,14 @@ fn a_subtitle_file_goes_to_a_player_as_it_is() {
         })
         .unwrap();
     let shown = worker.item.load.played.as_ref().unwrap().subtitles.clone();
-    assert!(
-        matches!(&shown, Some(PlayedSubtitles::File { url: again, forced: true, .. }) if *again == url),
-        "{shown:?}"
-    );
+    let again = Some(PlayedSubtitles::File {
+        url,
+        certificate,
+        stream: 0,
+        forced: true,
+        class: None,
+    });
+    assert_eq!(shown, again);
     for (source, forced) in [
         (SubtitleSource::Forced(2), true),
         (SubtitleSource::Track(2), false),

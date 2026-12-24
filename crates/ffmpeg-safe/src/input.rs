@@ -14,6 +14,9 @@ use ffmpeg_next::util::error::{EINVAL, ENOMEM};
 use ffmpeg_next::util::interrupt::{self, Interrupt};
 use ffmpeg_next::{Dictionary, Error, ffi, format};
 
+use crate::pinned::pinned;
+use crate::serving::input_stream_serving;
+
 /// What a file on disk may reach: files, the decryption of an HLS
 /// segment's, and `data:` URIs.
 pub const FILE_PROTOCOLS: &str = "file,crypto,data";
@@ -118,13 +121,19 @@ pub fn network_options() -> Dictionary<'static> {
 
 /// Open the stream at `url` with `network_options`, giving up once
 /// `interrupt` says to: not connecting at all where it says so already,
-/// as FFmpeg connects before it first asks.
+/// as FFmpeg connects before it first asks. Its server proves itself with
+/// the certificate pinned to `url`, if one is.
 pub fn input_stream<P: AsRef<Path> + ?Sized>(
     url: &P,
     mut interrupt: impl FnMut() -> bool + Send + 'static,
 ) -> Result<Input, Error> {
     if interrupt() {
         return Err(Error::Exit);
+    }
+    let address = url.as_ref().to_str();
+    if let Some(address) = address.filter(|address| pinned(address.as_bytes()).is_some()) {
+        // Through opens that take the certificate for this URL alone.
+        return input_stream_serving(address, interrupt, network_options(), Box::new(|_, _| None));
     }
     format::input_with_interrupt_and_dictionary(url, interrupt, network_options())
 }

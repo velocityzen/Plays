@@ -147,6 +147,7 @@ pub(super) fn load_of(name: &str) -> Load {
     let at = http::serve(fixture(name).parent().unwrap().to_owned(), None);
     Load {
         url: format!("http://{at}/{name}"),
+        certificate: None,
         title: "Holiday".into(),
         artist: None,
         album: None,
@@ -975,6 +976,7 @@ fn a_subtitle_file_beside_the_stream_is_fetched_and_shown(cx: &mut TestAppContex
     let load = Load {
         subtitles: Some(Subtitles::File {
             url: format!("http://{at}/clip.srt"),
+            certificate: None,
             stream: 0,
             forced: false,
             class: None,
@@ -1045,7 +1047,7 @@ fn a_stream_that_cant_play_is_told_as_failed(cx: &mut TestAppContext) {
 
 /// Once what `sender` cast fails here, it's told so, as its window draws,
 /// before it asks anything: the cast is over, so it drives nothing there.
-fn told_it_failed(
+pub(super) fn told_it_failed(
     cx: &mut VisualTestContext,
     sender: &std::sync::Arc<Sender>,
     events: Heard<Event>,

@@ -1,7 +1,8 @@
 //! What ffmpeg-next reads unsoundly from FFmpeg, or not at all, read
 //! soundly, files opened as themselves, streams whose opens Plays may
-//! answer itself, FFmpeg's bitstream filters, sound resampled keeping its
-//! layout, and FFmpeg set up once.
+//! answer itself, servers taken by a certificate Plays was told, FFmpeg's
+//! bitstream filters, sound resampled keeping its layout, and FFmpeg set up
+//! once.
 //! clippy.toml bans the ffmpeg-next calls these stand in for.
 
 mod bitstream;
@@ -11,6 +12,7 @@ mod init;
 mod input;
 mod layout;
 mod nal;
+mod pinned;
 mod plane;
 mod resampler;
 mod serving;
@@ -29,6 +31,7 @@ pub use input::{
 };
 pub use layout::Layout;
 pub use nal::{extradata, nal_units, with_extradata};
+pub use pinned::{Pinned, pin_connection};
 pub use plane::{alpha_depth, bottom_up, depth, has_alpha, is_420, plane, plane_mut, planes_mut};
 pub use resampler::Resampler;
 pub use serving::{Reader, Serve, Served, input_stream_serving};

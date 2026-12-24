@@ -290,6 +290,37 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
+/// The clip of Plays' own tests, served as Plays casts it to another
+/// Plays: over TLS.
+pub struct Sent {
+    _server: stream_server::Server,
+    pub url: Url,
+    /// What its server proves itself with, as PEM.
+    pub certificate: String,
+}
+
+impl Sent {
+    pub fn start() -> Self {
+        let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let server = stream_server::Server::on(local);
+        let file = stream_server::Source::File(Self::file());
+        let request = stream_server::CastRequest::new(file, stream_server::Profile::player());
+        let cast = server.add(request, local).expect("it casts");
+        let url = cast.url();
+        let certificate = cast.certificate_of(&url).expect("over TLS").to_owned();
+        Self {
+            _server: server,
+            url: Url::parse(&url).expect("a URL"),
+            certificate,
+        }
+    }
+
+    /// The file it serves, as it is.
+    pub fn file() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4")
+    }
+}
+
 /// What the stream server makes of a file as Plays casts it to an Apple
 /// TV 4K: HLS of fMP4 segments, with lighter versions where this computer
 /// has an encoder for them.

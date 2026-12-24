@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ureq::Agent;
 use ureq::http::header;
+use ureq::tls::{Certificate, RootCerts, TlsConfig};
 use url::Url;
 
 /// How much is read at a time.
@@ -23,8 +24,24 @@ pub struct Client(Agent);
 
 impl Default for Client {
     fn default() -> Self {
+        Self::with(TlsConfig::default())
+    }
+}
+
+impl Client {
+    /// One that takes `certificate`, as PEM, for its server's, and no
+    /// other: an error where it isn't one.
+    pub fn proven(certificate: &str) -> Result<Self, Error> {
+        let certificate = Certificate::from_pem(certificate.as_bytes())
+            .map_err(|err| Error::Unreadable(err.to_string()))?;
+        let taken = RootCerts::new_with_certs(&[certificate]);
+        Ok(Self::with(TlsConfig::builder().root_certs(taken).build()))
+    }
+
+    fn with(tls: TlsConfig) -> Self {
         Self(
             Agent::config_builder()
+                .tls_config(tls)
                 .http_status_as_error(false)
                 .user_agent("PlayCast")
                 .timeout_connect(Some(CONNECT))
@@ -34,9 +51,7 @@ impl Default for Client {
                 .into(),
         )
     }
-}
 
-impl Client {
     /// What `url` answers: of its bytes, the `range` from the first to the
     /// last if given, or to its end.
     pub fn open(&self, url: &Url, range: Option<(u64, Option<u64>)>) -> Result<Body, Error> {

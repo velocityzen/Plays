@@ -269,6 +269,7 @@ fn subtitles_asked_are_said_by_where_they_come_from() {
     assert_eq!(said(captions), "CEA-608 of video 1");
     let file = |stream, class: Option<&str>| Subtitles::File {
         url: "http://192.0.2.1/film.smi".into(),
+        certificate: None,
         stream,
         forced: false,
         class: class.map(Into::into),

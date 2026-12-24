@@ -1,6 +1,8 @@
 //! A small HTTP/1.1 server: a thread for each connection, kept open between
 //! requests, with GET, HEAD and OPTIONS; byte ranges of whatever has a
-//! known length; and the CORS headers Chromecast's receiver needs.
+//! known length; and the CORS headers Chromecast's receiver needs. A
+//! connection that starts TLS gets it on the same port, where there's a
+//! certificate to show.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -12,7 +14,9 @@ use std::time::Duration;
 use network::clock::Clock;
 use network::http::{Deadline, Head};
 use network::listening::{Limits, Taken};
+use rustls::{ServerConnection, StreamOwned};
 
+use crate::certificate::Certificate;
 use crate::job::Chunks;
 
 /// How long a kept-open connection waits for its next request, head and
@@ -29,6 +33,8 @@ pub(crate) const LIMITS: Limits = Limits {
 const STALL: Duration = Duration::from_secs(300);
 /// The most a request's line and headers may take.
 const MAX_HEAD: usize = 16 * 1024;
+/// What a TLS connection starts with, its handshake, and no request does.
+const HANDSHAKE: u8 = 0x16;
 
 pub(crate) const SERVER: &str = "stream-server/0.1 UPnP/1.0 DLNADOC/1.50";
 
@@ -48,6 +54,8 @@ pub(crate) struct Request {
     pub headers: Vec<(String, String)>,
     /// Who asked, when it came over the network.
     pub peer: Option<IpAddr>,
+    /// Whether it came over TLS.
+    pub secure: bool,
 }
 
 impl Request {
@@ -138,28 +146,142 @@ impl Response {
 
 pub(crate) type Handler = Arc<dyn Fn(&Request) -> Response + Send + Sync>;
 
+/// A connection, plain or over TLS: requests are read from it, and answers
+/// written to its `writer`.
+trait Line: BufRead {
+    /// Whether it's over TLS.
+    const SECURE: bool;
+
+    fn writer(&mut self) -> impl Write;
+
+    /// The next request is to be read whole within `IDLE` from now.
+    fn wait(&mut self);
+}
+
+/// A connection as it comes, its reads timed.
+struct Plain<'a> {
+    reader: BufReader<Deadline<&'a TcpStream>>,
+    stream: &'a TcpStream,
+}
+
+impl Read for Plain<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.reader.read(buf)
+    }
+}
+
+impl BufRead for Plain<'_> {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        self.reader.fill_buf()
+    }
+
+    fn consume(&mut self, amount: usize) {
+        self.reader.consume(amount);
+    }
+}
+
+impl Write for Plain<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl Line for Plain<'_> {
+    const SECURE: bool = false;
+
+    /// The socket itself, which the system copies a file to by itself on
+    /// Linux.
+    fn writer(&mut self) -> impl Write {
+        self.stream
+    }
+
+    fn wait(&mut self) {
+        self.reader.get_mut().start(IDLE);
+    }
+}
+
+impl Line for StreamOwned<ServerConnection, Plain<'_>> {
+    const SECURE: bool = true;
+
+    fn writer(&mut self) -> impl Write {
+        self
+    }
+
+    fn wait(&mut self) {
+        self.sock.wait();
+    }
+}
+
+/// Whether what `reader` reads first starts TLS; not where nothing comes.
+fn starts_tls(reader: &mut impl BufRead) -> bool {
+    loop {
+        match reader.fill_buf() {
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            read => return read.is_ok_and(|bytes| bytes.first() == Some(&HANDSHAKE)),
+        }
+    }
+}
+
 /// Answer the requests of a connection `taken` as `handler` does, timed
-/// by `clock`, till it ends.
-pub(crate) fn serve(taken: &Taken, clock: &Clock, handler: &Handler) {
-    if let Err(err) = connection(taken, clock, handler) {
+/// by `clock`, till it ends: over TLS where it starts that, shown the
+/// `certificate`, if there's one.
+pub(crate) fn serve(
+    taken: &Taken,
+    clock: &Clock,
+    handler: &Handler,
+    certificate: Option<&Certificate>,
+) {
+    if let Err(err) = connection(taken, clock, handler, certificate) {
         log::debug!("a connection ended: {err}");
     }
 }
 
 /// Serve the requests on a connection, timed by the clock: each read whole
-/// within `IDLE` of the last answer, the first of when it was taken.
-fn connection(taken: &Taken, clock: &Clock, handler: &Handler) -> io::Result<()> {
+/// within `IDLE` of the last answer, the first of when it was taken, TLS's
+/// handshake with it.
+fn connection(
+    taken: &Taken,
+    clock: &Clock,
+    handler: &Handler,
+    certificate: Option<&Certificate>,
+) -> io::Result<()> {
     let stream: &TcpStream = &taken.stream;
     stream.set_write_timeout(Some(STALL))?;
     let _ = stream.set_nodelay(true);
     let mut reader = Deadline::timed_by(stream, clock.clone());
     reader.start_from(taken.at, IDLE);
-    let mut reader = BufReader::new(reader);
+    let mut plain = Plain {
+        reader: BufReader::new(reader),
+        stream,
+    };
+    if !starts_tls(&mut plain) {
+        return answer(&mut plain, taken.from, handler);
+    }
+    let certificate = certificate.ok_or_else(|| io::Error::other("no certificate for TLS"))?;
+    let tls = ServerConnection::new(certificate.config()).map_err(io::Error::other)?;
+    let mut secure = StreamOwned::new(tls, plain);
+    answer(&mut secure, taken.from, handler)?;
+    // Said over, so the other end knows nothing was cut off. Not in the
+    // handshake, whose end it would wait for.
+    if !secure.conn.is_handshaking() {
+        secure.conn.send_close_notify();
+        secure.flush()?;
+    }
+    Ok(())
+}
+
+/// Answer the requests from `peer` on `line`, one after another.
+fn answer<L: Line>(line: &mut L, peer: IpAddr, handler: &Handler) -> io::Result<()> {
     loop {
-        let Some((mut request, keep_alive)) = read_request(&mut reader)? else {
+        let Some((mut request, keep_alive)) = read_request(line)? else {
             return Ok(());
         };
-        request.peer = Some(taken.from);
+        request.peer = Some(peer);
+        request.secure = L::SECURE;
         let response = if request.method == Method::Options {
             Response::status(204)
                 .with("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
@@ -175,11 +297,11 @@ fn connection(taken: &Taken, clock: &Clock, handler: &Handler) -> io::Result<()>
         } else {
             handler(&request)
         };
-        let keep_alive = write_response(stream, &request, response, keep_alive)?;
+        let keep_alive = write_response(line.writer(), &request, response, keep_alive)?;
         if !keep_alive {
             return Ok(());
         }
-        reader.get_mut().start(IDLE);
+        line.wait();
     }
 }
 
@@ -258,6 +380,7 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<Option<(Request, bool)>
         query,
         headers,
         peer: None,
+        secure: false,
     };
     // Whatever body came with it isn't wanted, but is read past.
     if let Some(len) = request
@@ -344,7 +467,7 @@ fn reason(status: u16) -> &'static str {
 /// Send the response, taking the range the request asks for; returns
 /// whether the connection stays open.
 fn write_response(
-    mut writer: &TcpStream,
+    mut writer: impl Write,
     request: &Request,
     mut response: Response,
     keep_alive: bool,

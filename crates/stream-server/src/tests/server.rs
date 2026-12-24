@@ -242,7 +242,7 @@ fn a_cast_the_device_fetches_itself_is_listened_for_only_for_its_subtitles() {
     let cast = server.add(request.clone(), here).unwrap();
     assert_eq!(cast.plan().delivery, Delivery::Direct);
     assert_eq!(port_of(&server), None, "with no subtitles");
-    assert_eq!(cast.state.port.load(Ordering::Relaxed), 0, "listened for");
+    assert_eq!(cast.state.told.port(), 0, "listened for");
 
     server.set_subtitles(&cast, Some(srt())).unwrap();
     let port = port_of(&server).expect("listening for its subtitles");
@@ -698,7 +698,8 @@ fn cast_as(state: &CastState, media: Arc<Media>, output: Output) -> CastState {
         device: state.device,
         at: state.at,
         host: state.host,
-        port: Arc::clone(&state.port),
+        told: Arc::clone(&state.told),
+        secure: state.secure,
         file_name: state.file_name.clone(),
         media,
         output,
@@ -1476,9 +1477,9 @@ fn a_request_waiting_as_the_device_moves_to_another_version_is_answered() {
 /// isn't this computer's own (loopback) is told to ask, which isn't
 /// reached here.
 fn at_this_computer(url: &str, port: u16) -> String {
-    let rest = url.strip_prefix("http://").unwrap();
+    let (scheme, rest) = url.split_once("://").unwrap();
     let path = &rest[rest.find('/').unwrap()..];
-    format!("http://{}{path}", local(port))
+    format!("{scheme}://{}{path}", local(port))
 }
 
 /// Each container goes to a player as its file, served whole, whatever
@@ -1508,7 +1509,7 @@ fn every_container_goes_to_a_player_as_its_file() {
         assert_eq!(cast.plan().delivery, Delivery::File, "{name}");
         assert_eq!(cast.plan().describe(), "as is", "{name}");
         assert_eq!(cast.webvtt_url(), None, "{name}: subtitles served");
-        let reply = crate::tests::get(&cast.url());
+        let reply = crate::tests::get_from(&cast, &cast.url());
         assert_eq!(reply.status, 200, "{name}");
         assert_eq!(reply.body, std::fs::read(&path).unwrap(), "{name}");
         server.remove(&cast);
@@ -1600,7 +1601,7 @@ fn a_file_beside_is_served_to_its_casts_device_alone() {
     let url = server.add_beside(&cast, &path).unwrap();
     let port = port_of(&server).expect("listening for it");
     assert_eq!(url, format!("{}beside1.srt", cast.state.base()));
-    let reply = crate::tests::get(&url);
+    let reply = crate::tests::get_from(&cast, &url);
     assert_eq!(reply.status, 200);
     assert_eq!(reply.body, std::fs::read(&path).unwrap());
     assert_eq!(
@@ -1617,7 +1618,7 @@ fn a_file_beside_is_served_to_its_casts_device_alone() {
         )
         .unwrap();
     let under_other = crate::tests::sibling(&other.url(), "beside1.srt");
-    assert_eq!(crate::tests::get(&under_other).status, 404);
+    assert_eq!(crate::tests::get_from(&other, &under_other).status, 404);
     let elsewhere = server
         .add(
             CastRequest::new(Source::File(fixture()), Profile::player()),
@@ -1626,11 +1627,13 @@ fn a_file_beside_is_served_to_its_casts_device_alone() {
         .unwrap();
     let theirs = server.add_beside(&elsewhere, &path).unwrap();
     let asked_here = at_this_computer(&theirs, port);
-    assert_eq!(crate::tests::get(&asked_here).status, 404, "{asked_here}");
+    let certificate = cast.certificate_of(&url).unwrap().to_owned();
+    let get = |url: &str| crate::tests::try_get_proven(&certificate, url).unwrap();
+    assert_eq!(get(&asked_here).status, 404, "{asked_here}");
 
     // Gone with its cast.
     server.remove(&cast);
-    assert_eq!(crate::tests::get(&url).status, 404);
+    assert_eq!(get(&url).status, 404);
     assert!(
         server.add_beside(&cast, &path).is_err(),
         "a cast not served"
@@ -1663,7 +1666,7 @@ fn a_picture_beside_is_served_to_its_casts_device() {
     let other = server.add_picture(&cast, &png).unwrap();
     assert_eq!(other, format!("{}beside2.png", cast.state.base()));
     for (url, picture, mime) in [(&url, &jpeg, "image/jpeg"), (&other, &png, "image/png")] {
-        let reply = crate::tests::get(url);
+        let reply = crate::tests::get_from(&cast, url);
         assert_eq!(reply.status, 200);
         assert_eq!(&reply.body, picture);
         assert_eq!(reply.header("Content-Type"), Some(mime));
@@ -1708,9 +1711,9 @@ fn nothing_but_the_files_given_is_reached_beside_a_cast() {
         "subs.srt",
     ] {
         let asked = crate::tests::sibling(&url, name);
-        assert_eq!(crate::tests::get(&asked).status, 404, "{name}");
+        assert_eq!(crate::tests::get_from(&cast, &asked).status, 404, "{name}");
     }
-    assert_eq!(crate::tests::get(&url).status, 200);
+    assert_eq!(crate::tests::get_from(&cast, &url).status, 200);
 }
 
 /// A VobSub `.idx` beside the media takes its `.sub` with it, under the
@@ -1737,13 +1740,180 @@ fn a_vobsub_index_takes_its_pictures_with_it() {
 
     let url = server.add_beside(&cast, &idx).unwrap();
     assert!(url.ends_with("/beside1.idx"), "{url}");
-    let pictures = crate::tests::get(&crate::tests::sibling(&url, "beside1.sub"));
+    let pictures = crate::tests::get_from(&cast, &crate::tests::sibling(&url, "beside1.sub"));
     assert_eq!(pictures.status, 200);
     assert_eq!(pictures.body, [0, 0, 1, 0xba]);
 
     let alone = server.add_beside(&cast, &lone).unwrap();
     assert!(alone.ends_with("/beside2.idx"), "{alone}");
-    let none = crate::tests::get(&crate::tests::sibling(&url, "beside2.sub"));
+    let none = crate::tests::get_from(&cast, &crate::tests::sibling(&url, "beside2.sub"));
     assert_eq!(none.status, 404);
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A server on this computer, a cast by it of `path` to another Plays, and
+/// the certificate that Plays is told.
+fn to_a_player(path: PathBuf) -> (Server, Cast, String) {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = server
+        .add(
+            CastRequest::new(Source::File(path), Profile::player()),
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+        )
+        .unwrap();
+    let certificate = cast.certificate_of(&cast.url()).unwrap().to_owned();
+    (server, cast, certificate)
+}
+
+/// The packets of what's at `url`, as another Plays opens it: told
+/// `certificate`, if it is.
+fn played(url: &str, certificate: Option<&str>) -> Result<usize, ffmpeg_next::Error> {
+    crate::init();
+    let _told = certificate.map(|told| ffmpeg_safe::Pinned::new(url, told));
+    let mut input = ffmpeg_safe::input_stream(url, || false)?;
+    Ok(input.packets().count())
+}
+
+/// Another Plays plays a file over TLS, told the certificate, and seeks in
+/// it, which takes a connection of its own.
+#[test]
+fn a_player_plays_and_seeks_over_tls() {
+    let (_server, cast, certificate) = to_a_player(fixture());
+    let url = cast.url();
+    assert!(url.starts_with("https://127.0.0.1:"), "{url}");
+    let all = ffmpeg_safe::input_file(&fixture())
+        .unwrap()
+        .packets()
+        .count();
+    assert_eq!(played(&url, Some(&certificate)), Ok(all));
+
+    let _told = ffmpeg_safe::Pinned::new(&url, certificate);
+    let mut input = ffmpeg_safe::input_stream(&url, || false).unwrap();
+    assert_eq!(input.packets().count(), all);
+    input.seek(0, ..).unwrap();
+    assert_eq!(input.packets().count(), all, "again from its start");
+}
+
+/// Over IPv6 too, whose address its URL has in brackets.
+#[test]
+fn a_player_plays_over_tls_at_an_ipv6_address() {
+    let here = SocketAddr::from((Ipv6Addr::LOCALHOST, 0));
+    let server = Server::on(here);
+    let request = CastRequest::new(Source::File(fixture()), Profile::player());
+    let cast = server.add(request, here).unwrap();
+    let url = cast.url();
+    assert!(url.starts_with("https://[::1]:"), "{url}");
+    let certificate = cast.certificate_of(&url);
+    assert!(certificate.is_some());
+    assert!(matches!(played(&url, certificate), Ok(1..)));
+    assert!(played(&url, None).is_err());
+}
+
+/// It plays from no other server: not where it's told another certificate,
+/// for the same address too, nor told none, as no authority signed it.
+#[test]
+fn a_player_plays_only_from_the_server_it_was_told() {
+    let (_server, cast, _) = to_a_player(fixture());
+    let (_other, _, others) = to_a_player(fixture());
+    assert!(played(&cast.url(), Some(&others)).is_err());
+    assert!(played(&cast.url(), None).is_err());
+    assert!(played(&cast.url(), Some("no certificate")).is_err());
+}
+
+/// What a player is sent is never sent in the clear: a plain request for
+/// it, or for a file beside it, is answered as one for nothing is.
+#[test]
+fn a_players_cast_isnt_sent_without_tls() {
+    let (server, cast, _) = to_a_player(fixture());
+    let SubtitleSource::File { path, .. } = srt() else {
+        unreachable!()
+    };
+    let beside = server.add_beside(&cast, &path).unwrap();
+    for url in [cast.url(), beside] {
+        assert_eq!(crate::tests::get_from(&cast, &url).status, 200, "{url}");
+        let plain = crate::tests::get(&url.replacen("https", "http", 1));
+        assert_eq!(plain.status, 404, "{url}");
+        assert!(plain.body.is_empty(), "{url}");
+    }
+}
+
+/// A TV gets plain HTTP, and is told of no certificate, on the port where
+/// another Plays gets TLS: whichever is cast to first.
+#[test]
+fn a_tv_gets_plain_http_beside_a_player() {
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    for player_first in [true, false] {
+        let server = Server::segmented(here, 1.0);
+        let to = |profile| {
+            let request = CastRequest::new(Source::File(fixture()), profile);
+            server.add(request, here).unwrap()
+        };
+        let mut casts: Vec<Cast> = [player_first, !player_first]
+            .map(|player| match player {
+                true => to(Profile::player()),
+                false => to(Profile::default()),
+            })
+            .into();
+        if player_first {
+            casts.reverse();
+        }
+        let port = port_of(&server).unwrap();
+        let (tv, player) = (casts[0].url(), casts[1].url());
+        assert!(tv.starts_with(&format!("http://127.0.0.1:{port}/")), "{tv}");
+        assert!(
+            player.starts_with(&format!("https://127.0.0.1:{port}/")),
+            "{player}"
+        );
+        assert_eq!(casts[0].certificate_of(&tv), None);
+        let file = std::fs::read(fixture()).unwrap();
+        assert_eq!(crate::tests::get(&tv).body, file);
+        assert_eq!(crate::tests::get_from(&casts[1], &player).body, file);
+    }
+}
+
+/// A stream a player fetches itself has no certificate of ours, though
+/// what's beside it does, the same one after listening stopped and began
+/// again.
+#[test]
+fn a_streams_own_url_has_no_certificate_and_whats_beside_it_does() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+    let stream = Source::Stream {
+        url: crate::tests::streamed("clip.mp4"),
+        live: false,
+    };
+    let cast = server
+        .add(CastRequest::new(stream, Profile::player()), here)
+        .unwrap();
+    assert_eq!(cast.certificate_of(&cast.url()), None);
+    let beside = server.add_picture(&cast, b"\x89PNG\r\n\x1a\n").unwrap();
+    let told = cast.certificate_of(&beside).unwrap();
+    assert_eq!(crate::tests::get_from(&cast, &beside).status, 200);
+    assert_eq!(cast.certificate_of("https://example.com/a.mp4"), None);
+    assert!(told.starts_with("-----BEGIN CERTIFICATE-----"));
+}
+
+/// What a player opens names files of this computer in vain: the
+/// certificate is read from a file, and a playlist's segments aren't.
+#[test]
+fn what_a_player_is_sent_reaches_no_files() {
+    let folder = std::env::temp_dir().join(format!("names-files-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let (list, segment) = (folder.join("list.m3u8"), folder.join("segment.ts"));
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let made = streamed(&server);
+    std::fs::write(&segment, crate::tests::get(&made.url()).body).unwrap();
+    let text = format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nfile://{}\n#EXT-X-ENDLIST\n",
+        segment.display()
+    );
+    std::fs::write(&list, text).unwrap();
+    // As a file on this computer, it plays: what it names is there.
+    let here = ffmpeg_safe::input_file(&list).unwrap().packets().count();
+    assert!(here > 0);
+
+    let (_server, cast, certificate) = to_a_player(list);
+    let sent = played(&cast.url(), Some(&certificate));
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(matches!(sent, Err(_) | Ok(0)), "{sent:?}");
 }

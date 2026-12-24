@@ -170,6 +170,9 @@ impl fmt::Display for Error {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Load {
     pub url: String,
+    /// What the stream server proves itself with at `url`, where it serves
+    /// that over TLS (`Cast::certificate_of`).
+    pub certificate: Option<String>,
     pub mime: String,
     /// UPnP's `protocolInfo` for it.
     pub protocol_info: String,
@@ -217,6 +220,8 @@ pub struct Load {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Cover {
     pub url: String,
+    /// As `Load::certificate`.
+    pub certificate: Option<String>,
     /// A PNG, else a JPEG.
     pub png: bool,
     /// Its width and height in pixels, where they can be read.
@@ -224,11 +229,13 @@ pub struct Cover {
 }
 
 impl Cover {
-    /// `picture`, a JPEG or a PNG, served at `url`.
-    pub fn served(picture: &[u8], url: String) -> Self {
+    /// `picture`, a JPEG or a PNG, served at `url`, over TLS with
+    /// `certificate` where there's one.
+    pub fn served(picture: &[u8], url: String, certificate: Option<String>) -> Self {
         let format = image::guess_format(picture).ok();
         Self {
             url,
+            certificate,
             png: format == Some(image::ImageFormat::Png),
             size: format.and_then(|format| {
                 image::ImageReader::with_format(Cursor::new(picture), format)
@@ -264,6 +271,8 @@ pub enum PlayedSubtitles {
     /// the class of the paragraphs to show.
     File {
         url: String,
+        /// As `Load::certificate`.
+        certificate: Option<String>,
         stream: usize,
         forced: bool,
         class: Option<String>,

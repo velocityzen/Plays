@@ -147,14 +147,23 @@ fn exchange(url: &str, request: &str) -> Vec<u8> {
 }
 
 fn request(method: &str, url: &str, headers: &[(&str, &str)]) -> Reply {
-    let rest = url.strip_prefix("http://").unwrap();
+    reply(&exchange(url, &request_text(method, url, headers)))
+}
+
+/// The text of a request for `url`.
+fn request_text(method: &str, url: &str, headers: &[(&str, &str)]) -> String {
+    let (_, rest) = url.split_once("://").unwrap();
     let (host, path) = rest.split_once('/').unwrap();
     let mut text = format!("{method} /{path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
     for (name, value) in headers {
         text.push_str(&format!("{name}: {value}\r\n"));
     }
     text.push_str("\r\n");
-    let all = exchange(url, &text);
+    text
+}
+
+/// What `all` answers.
+fn reply(all: &[u8]) -> Reply {
     let split = all
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -182,6 +191,45 @@ fn request(method: &str, url: &str, headers: &[(&str, &str)]) -> Reply {
 
 pub(super) fn get(url: &str) -> Reply {
     request("GET", url, &[])
+}
+
+/// `url` over TLS, from a server that proves itself with `certificate`, as
+/// PEM; an error where it doesn't.
+pub(super) fn try_get_proven(certificate: &str, url: &str) -> std::io::Result<Reply> {
+    let mut stream = proven(certificate, url);
+    stream.write_all(request_text("GET", url, &[]).as_bytes())?;
+    let mut all = Vec::new();
+    stream.read_to_end(&mut all)?;
+    Ok(reply(&all))
+}
+
+/// A connection to `url` that takes `certificate`, as PEM, for its
+/// server's, and no other.
+pub(super) fn proven(
+    certificate: &str,
+    url: &str,
+) -> rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+    use rustls::pki_types::pem::PemObject as _;
+    let mut taken = rustls::RootCertStore::empty();
+    let certificate = rustls::pki_types::CertificateDer::from_pem_slice(certificate.as_bytes());
+    taken.add(certificate.unwrap()).unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(taken)
+        .with_no_client_auth();
+    let host = url.strip_prefix("https://").unwrap().split('/').next();
+    let at: std::net::SocketAddr = host.unwrap().parse().unwrap();
+    let client = rustls::ClientConnection::new(Arc::new(config), at.ip().into()).unwrap();
+    rustls::StreamOwned::new(client, TcpStream::connect(at).unwrap())
+}
+
+/// `url` of what `cast` serves another Plays, over TLS with its
+/// certificate.
+pub(super) fn get_from(cast: &crate::Cast, url: &str) -> Reply {
+    let certificate = cast.certificate_of(url).expect("served over TLS");
+    try_get_proven(certificate, url).unwrap()
 }
 
 /// `url` with its last part replaced by `name`.

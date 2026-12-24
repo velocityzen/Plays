@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::testing::{Answer, Served};
+use crate::testing::{Answer, Sent, Served};
 
 /// All of what `body` gives, a piece at a time.
 fn all_of(body: &mut Body) -> Vec<u8> {
@@ -124,4 +124,36 @@ fn a_fetch_is_named_by_its_file_and_measured_by_its_time() {
         Some(6_000_000.0)
     );
     assert_eq!(fetched(Duration::ZERO).throughput(), None);
+}
+
+/// What another Plays sends is fetched over TLS from the server its
+/// certificate proves, whole or in ranges, and from no other: not with
+/// another's certificate, nor told of none.
+#[test]
+fn what_another_plays_sends_comes_only_from_the_server_proven() {
+    let (sent, other) = (Sent::start(), Sent::start());
+    let bytes = std::fs::read(Sent::file()).unwrap();
+    let client = Client::proven(&sent.certificate).unwrap();
+    assert_eq!(all_of(&mut client.open(&sent.url, None).unwrap()), bytes);
+    let mut range = client.open(&sent.url, Some((100, Some(199)))).unwrap();
+    assert_eq!(all_of(&mut range), bytes[100..200]);
+
+    for unproven in [
+        Client::proven(&other.certificate).unwrap(),
+        Client::default(),
+    ] {
+        match unproven.open(&sent.url, None) {
+            Err(Error::Failed(why)) => assert!(why.contains("certificate"), "{why}"),
+            Err(other) => panic!("{other:?}"),
+            Ok(_) => panic!("fetched from a server not proven"),
+        }
+    }
+}
+
+#[test]
+fn what_isnt_a_certificate_proves_nothing() {
+    for not_one in ["", "MIIB", "-----BEGIN CERTIFICATE-----\n"] {
+        let refused = Client::proven(not_one).err();
+        assert!(matches!(refused, Some(Error::Unreadable(_))), "{not_one:?}");
+    }
 }

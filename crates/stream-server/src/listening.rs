@@ -6,26 +6,58 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use network::clock::Clock;
 use network::listening::{Connections, Listening};
 
 use crate::Error;
+use crate::certificate::Certificate;
 use crate::http::{self, Handler};
 
-/// The addresses casts' devices reach the server at, each with its port
-/// there, which their URLs have, and listening there while one of them is
-/// served.
+/// The addresses casts' devices reach the server at, each with what they're
+/// told of it, and listening there while one of them is served.
 #[derive(Default)]
 pub(crate) struct Places(HashMap<SocketAddr, Place>);
 
 #[derive(Default)]
 struct Place {
-    /// The port last listened on, 0 till it is.
-    port: Arc<AtomicU16>,
+    told: Arc<Told>,
     listening: Option<Listening>,
+}
+
+/// What casts' devices are told of an address the server is reached at,
+/// the same while there's a cast there.
+#[derive(Debug, Default)]
+pub(crate) struct Told {
+    /// The port last listened on, 0 till it is.
+    port: AtomicU16,
+    /// What it proves itself with to another Plays, once one is cast to
+    /// there.
+    certificate: OnceLock<Certificate>,
+}
+
+impl Told {
+    /// The port there, which casts have their URLs at.
+    pub(crate) fn port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
+    }
+
+    /// The certificate there, if it has one.
+    pub(crate) fn certificate(&self) -> Option<&Certificate> {
+        self.certificate.get()
+    }
+
+    /// A certificate there, for `address`, made unless it has one.
+    pub(crate) fn certify(&self, address: IpAddr) -> Result<(), Error> {
+        if self.certificate.get().is_none() {
+            let made = Certificate::new(address)?;
+            // Made elsewhere meanwhile, that one is as good.
+            let _ = self.certificate.set(made);
+        }
+        Ok(())
+    }
 }
 
 /// A cast, as where it's listened for goes by.
@@ -38,28 +70,27 @@ pub(crate) struct Kept {
 }
 
 impl Places {
-    /// The port at `at`, which a cast there has its URLs at.
-    pub(crate) fn port(&mut self, at: SocketAddr) -> Arc<AtomicU16> {
-        Arc::clone(&self.0.entry(at).or_default().port)
+    /// What a cast at `at` tells its device of it.
+    pub(crate) fn told(&mut self, at: SocketAddr) -> Arc<Told> {
+        Arc::clone(&self.0.entry(at).or_default().told)
     }
 
     /// Listen at `at`, unless it's listened at, as `start` does, for casts
-    /// there, whose URLs have the port in `port`.
+    /// there, which tell their devices of it what `told` has.
     pub(crate) fn listen(
         &mut self,
         at: SocketAddr,
-        port: &Arc<AtomicU16>,
+        told: &Arc<Told>,
         start: impl FnOnce(SocketAddr) -> Result<Listening, Error>,
     ) -> Result<(), Error> {
         let place = self.0.entry(at).or_insert_with(|| Place {
-            port: Arc::clone(port),
+            told: Arc::clone(told),
             listening: None,
         });
         if place.listening.is_none() {
             let started = start(at)?;
-            place
-                .port
-                .store(started.address().port(), Ordering::Relaxed);
+            let port = started.address().port();
+            place.told.port.store(port, Ordering::Relaxed);
             place.listening = Some(started);
         }
         Ok(())
@@ -108,16 +139,17 @@ impl Places {
 }
 
 /// Listen at `address`, answering as `handler` does the peers `admit` lets
-/// in.
+/// in, over TLS with the certificate in `told` where they start it.
 pub(crate) fn listen(
     address: SocketAddr,
+    told: Arc<Told>,
     handler: Handler,
     admit: impl Fn(IpAddr) -> bool + Send + 'static,
 ) -> Result<Listening, Error> {
     let clock = Clock::system();
     let timed = (Connections::new(http::LIMITS), clock.clone());
     let listening = Listening::start(address, "stream-server", timed, admit, move |taken| {
-        http::serve(&taken, &clock, &handler);
+        http::serve(&taken, &clock, &handler, told.certificate());
     })?;
     log::info!("stream server on {}", listening.address());
     Ok(listening)

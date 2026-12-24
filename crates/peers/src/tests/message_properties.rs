@@ -41,6 +41,35 @@ pub(crate) fn url(tc: &TestCase) -> String {
     format!("{scheme}{rest}")
 }
 
+/// A certificate as PEM, for a server at `url` where that's https; or for
+/// any and of any text, where `any`.
+fn certificate(tc: &TestCase, url: &str, any: bool) -> Option<String> {
+    let https = url.to_ascii_lowercase().starts_with("https://");
+    if tc.draw(gs::booleans()) || !(https || any) {
+        return None;
+    }
+    if any && tc.draw(gs::weighted_booleans(0.3)) {
+        return Some(tc.draw(gs::text().max_size(40)));
+    }
+    let lines = tc.draw(
+        gs::vecs(gs::from_regex(r"[A-Za-z0-9+/=]{1,64}").fullmatch(true))
+            .min_size(1)
+            .max_size(6),
+    );
+    let inside = lines.join("\n");
+    Some(format!(
+        "-----BEGIN CERTIFICATE-----\n{inside}\n-----END CERTIFICATE-----\n"
+    ))
+}
+
+/// Cover art at `url`.
+fn cover(tc: &TestCase, url: String, any: bool) -> Cover {
+    Cover {
+        certificate: certificate(tc, &url, any),
+        url,
+    }
+}
+
 /// A pick a receiver can act on: never off.
 fn played(tc: &TestCase) -> Pick {
     if tc.draw(gs::booleans()) {
@@ -69,12 +98,16 @@ fn subtitles(tc: &TestCase) -> Option<Subtitles> {
             video: tc.draw(gs::integers::<u32>()),
             cea708: tc.draw(gs::booleans()),
         }),
-        _ => Some(Subtitles::File {
-            url: url(tc),
-            stream: tc.draw(gs::integers::<u32>()),
-            forced: tc.draw(gs::booleans()),
-            class: tc.draw(gs::booleans()).then(|| class(tc)),
-        }),
+        _ => {
+            let url = url(tc);
+            Some(Subtitles::File {
+                certificate: certificate(tc, &url, true),
+                url,
+                stream: tc.draw(gs::integers::<u32>()),
+                forced: tc.draw(gs::booleans()),
+                class: tc.draw(gs::booleans()).then(|| class(tc)),
+            })
+        }
     }
 }
 
@@ -186,12 +219,16 @@ fn taken(tc: &TestCase) -> Command {
     let subtitles = |tc: &TestCase| match tc.draw(gs::integers::<u8>().max_value(2)) {
         0 => None,
         1 => subtitles(tc).filter(|s| !matches!(s, Subtitles::File { .. })),
-        _ => Some(Subtitles::File {
-            url: web_url(tc),
-            stream: tc.draw(gs::integers::<u32>()),
-            forced: tc.draw(gs::booleans()),
-            class: tc.draw(gs::booleans()).then(|| taken_class(tc)),
-        }),
+        _ => {
+            let url = web_url(tc);
+            Some(Subtitles::File {
+                certificate: certificate(tc, &url, false),
+                url,
+                stream: tc.draw(gs::integers::<u32>()),
+                forced: tc.draw(gs::booleans()),
+                class: tc.draw(gs::booleans()).then(|| taken_class(tc)),
+            })
+        }
     };
     let changes = |tc: &TestCase| Changes {
         tone_curve: name(tc),
@@ -199,24 +236,30 @@ fn taken(tc: &TestCase) -> Command {
         ..changes(tc, false)
     };
     match tc.draw(gs::integers::<u8>().max_value(5)) {
-        0 | 1 => Command::Load(Box::new(Load {
-            url: stream_url(tc),
-            title: title(tc),
-            artist: tag(tc),
-            album: tag(tc),
-            album_artist: tag(tc),
-            cover: tc.draw(gs::booleans()).then(|| web_url(tc)),
-            start: number(tc, 0.0, 1e6, false),
-            autoplay: tc.draw(gs::booleans()),
-            volume: number(tc, 0.0, 1.0, false) as f32,
-            muted: tc.draw(gs::booleans()),
-            speed: number(tc, 0.25, 4.0, false),
-            video: played(tc),
-            audio: played(tc),
-            subtitles: subtitles(tc),
-            changes: changes(tc),
-            cast: cast(tc, false),
-        })),
+        0 | 1 => {
+            let url = stream_url(tc);
+            Command::Load(Box::new(Load {
+                certificate: certificate(tc, &url, false),
+                url,
+                title: title(tc),
+                artist: tag(tc),
+                album: tag(tc),
+                album_artist: tag(tc),
+                cover: tc
+                    .draw(gs::booleans())
+                    .then(|| cover(tc, web_url(tc), false)),
+                start: number(tc, 0.0, 1e6, false),
+                autoplay: tc.draw(gs::booleans()),
+                volume: number(tc, 0.0, 1.0, false) as f32,
+                muted: tc.draw(gs::booleans()),
+                speed: number(tc, 0.25, 4.0, false),
+                video: played(tc),
+                audio: played(tc),
+                subtitles: subtitles(tc),
+                changes: changes(tc),
+                cast: cast(tc, false),
+            }))
+        }
         2 => Command::Subtitles {
             subtitles: subtitles(tc),
         },
@@ -272,24 +315,28 @@ pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
     let volume = |tc: &TestCase| number(tc, 0.0, 1.0, any) as f32;
     let speed = |tc: &TestCase| number(tc, 0.25, 4.0, any);
     match tc.draw(gs::integers::<u8>().max_value(11)) {
-        0 => Command::Load(Box::new(Load {
-            url: url(tc),
-            title: title(tc),
-            artist: tag(tc),
-            album: tag(tc),
-            album_artist: tag(tc),
-            cover: tc.draw(gs::booleans()).then(|| url(tc)),
-            start: number(tc, 0.0, 1e6, any),
-            autoplay: tc.draw(gs::booleans()),
-            volume: volume(tc),
-            muted: tc.draw(gs::booleans()),
-            speed: speed(tc),
-            video: pick(tc),
-            audio: pick(tc),
-            subtitles: subtitles(tc),
-            changes: changes(tc, any),
-            cast: cast(tc, any),
-        })),
+        0 => {
+            let at = url(tc);
+            Command::Load(Box::new(Load {
+                certificate: certificate(tc, &at, true),
+                url: at,
+                title: title(tc),
+                artist: tag(tc),
+                album: tag(tc),
+                album_artist: tag(tc),
+                cover: tc.draw(gs::booleans()).then(|| cover(tc, url(tc), true)),
+                start: number(tc, 0.0, 1e6, any),
+                autoplay: tc.draw(gs::booleans()),
+                volume: volume(tc),
+                muted: tc.draw(gs::booleans()),
+                speed: speed(tc),
+                video: pick(tc),
+                audio: pick(tc),
+                subtitles: subtitles(tc),
+                changes: changes(tc, any),
+                cast: cast(tc, any),
+            }))
+        }
         1 => Command::Play,
         2 => Command::Pause,
         3 => Command::Seek {
@@ -409,6 +456,14 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     };
+    let proves = |certificate: &Option<String>, url: &str| {
+        certificate.as_deref().is_none_or(|certificate| {
+            at(url, &["https"])
+                && certificate.matches("-----BEGIN").count() == 1
+                && certificate.starts_with("-----BEGIN CERTIFICATE-----")
+                && certificate.len() <= 4096
+        })
+    };
     let a_class = |class: &str| class.len() <= 64 && !class.chars().any(char::is_control);
     let changes_hold = |changes: &Changes| {
         [
@@ -435,15 +490,34 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             assert!(a_speed(load.speed), "{}", load.speed);
             assert!(changes_hold(&load.changes));
             assert!(load.cast.len() <= MOST_CAST, "{}", load.cast.len());
-            if let Some(Subtitles::File { url, class, .. }) = &load.subtitles {
+            assert!(proves(&load.certificate, &load.url), "{load:?}");
+            if let Some(cover) = &load.cover {
+                assert!(web(&cover.url), "{cover:?}");
+                assert!(proves(&cover.certificate, &cover.url), "{cover:?}");
+            }
+            if let Some(Subtitles::File {
+                url,
+                certificate,
+                class,
+                ..
+            }) = &load.subtitles
+            {
                 assert!(web(url), "{url}");
+                assert!(proves(certificate, url), "{certificate:?}");
                 assert!(class.as_deref().is_none_or(a_class), "{class:?}");
             }
         }
         Command::Subtitles {
-            subtitles: Some(Subtitles::File { url, class, .. }),
+            subtitles:
+                Some(Subtitles::File {
+                    url,
+                    certificate,
+                    class,
+                    ..
+                }),
         } => {
             assert!(web(url), "{url}");
+            assert!(proves(certificate, url), "{certificate:?}");
             assert!(class.as_deref().is_none_or(a_class), "{class:?}");
         }
         Command::Seek { time } => assert!(time.is_finite() && *time >= 0.0),

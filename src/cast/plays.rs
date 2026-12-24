@@ -373,11 +373,15 @@ impl Session for PlaysSession {
         });
         let sent = peers::Load {
             url: load.url.clone(),
+            certificate: load.certificate.clone(),
             title: load.tags.title.clone().unwrap_or_default(),
             artist: load.tags.artist.clone(),
             album: load.tags.album.clone(),
             album_artist: load.tags.album_artist.clone(),
-            cover: load.cover.as_ref().map(|cover| cover.url.clone()),
+            cover: load.cover.as_ref().map(|cover| peers::Cover {
+                url: cover.url.clone(),
+                certificate: cover.certificate.clone(),
+            }),
             start: load.start,
             autoplay: load.autoplay,
             volume: load.volume,
@@ -504,11 +508,13 @@ fn subtitles(subtitles: &PlayedSubtitles) -> peers::Subtitles {
         },
         PlayedSubtitles::File {
             url,
+            certificate,
             stream,
             forced,
             class,
         } => peers::Subtitles::File {
             url: url.clone(),
+            certificate: certificate.clone(),
             stream: index(*stream),
             forced: *forced,
             // A class it doesn't take is left out, so the cast plays: with

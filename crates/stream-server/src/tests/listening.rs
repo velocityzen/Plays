@@ -11,7 +11,8 @@ mod macos;
 
 /// Listening at `at`, answering nothing.
 fn start(at: SocketAddr) -> Result<Listening, Error> {
-    listen(at, Arc::new(|_| Response::status(404)), |_| true)
+    let told = Arc::default();
+    listen(at, told, Arc::new(|_| Response::status(404)), |_| true)
 }
 
 fn here(ip: impl Into<IpAddr>) -> SocketAddr {
@@ -50,14 +51,14 @@ fn each_address_is_listened_at_on_a_port_of_its_own() {
     let mut places = Places::default();
     let ipv4 = here(Ipv4Addr::LOCALHOST);
     let ipv6 = here(Ipv6Addr::LOCALHOST);
-    let at_ipv4 = places.port(ipv4);
-    let at_ipv6 = places.port(ipv6);
-    assert_eq!(at_ipv4.load(Ordering::Relaxed), 0, "till it's listened at");
+    let at_ipv4 = places.told(ipv4);
+    let at_ipv6 = places.told(ipv6);
+    assert_eq!(at_ipv4.port(), 0, "till it's listened at");
     assert!(places.listening().is_empty());
 
     places.listen(ipv4, &at_ipv4, start).unwrap();
     places.listen(ipv6, &at_ipv6, start).unwrap();
-    let ports = [&at_ipv4, &at_ipv6].map(|port| port.load(Ordering::Relaxed));
+    let ports = [&at_ipv4, &at_ipv6].map(|port| port.port());
     assert_eq!(
         places.listening(),
         [
@@ -65,7 +66,7 @@ fn each_address_is_listened_at_on_a_port_of_its_own() {
             SocketAddr::new(ipv6.ip(), ports[1])
         ]
     );
-    assert!(Arc::ptr_eq(&places.port(ipv4), &at_ipv4), "the one port");
+    assert!(Arc::ptr_eq(&places.told(ipv4), &at_ipv4), "the one port");
     places
         .listen(ipv4, &at_ipv4, |_| panic!("listened at again"))
         .unwrap();
@@ -79,8 +80,8 @@ fn listening_stops_where_no_cast_is_served() {
     let mut places = Places::default();
     let ipv4 = here(Ipv4Addr::LOCALHOST);
     let ipv6 = here(Ipv6Addr::LOCALHOST);
-    let at_ipv4 = places.port(ipv4);
-    let at_ipv6 = places.port(ipv6);
+    let at_ipv4 = places.told(ipv4);
+    let at_ipv6 = places.told(ipv6);
     places.listen(ipv4, &at_ipv4, start).unwrap();
     places.listen(ipv6, &at_ipv6, start).unwrap();
     let [listening_ipv4, listening_ipv6] = places.listening()[..] else {
@@ -95,10 +96,10 @@ fn listening_stops_where_no_cast_is_served() {
     ]);
     assert_eq!(places.listening(), [listening_ipv4], "where one's served");
     assert!(nothing_listens_at(listening_ipv6));
-    assert!(Arc::ptr_eq(&places.port(ipv6), &at_ipv6), "kept for it");
+    assert!(Arc::ptr_eq(&places.told(ipv6), &at_ipv6), "kept for it");
 
     places.settle(&[cast(ipv4, true, device)]);
-    assert!(!Arc::ptr_eq(&places.port(ipv6), &at_ipv6), "forgotten");
+    assert!(!Arc::ptr_eq(&places.told(ipv6), &at_ipv6), "forgotten");
     assert_eq!(places.listening(), [listening_ipv4]);
 
     places.settle(&[]);
@@ -113,12 +114,12 @@ fn an_address_not_this_computers_isnt_listened_at() {
     let mut places = Places::default();
     // TEST-NET-1, no computer's.
     let elsewhere = here(Ipv4Addr::new(192, 0, 2, 1));
-    let port = places.port(elsewhere);
+    let told = places.told(elsewhere);
     assert!(matches!(
-        places.listen(elsewhere, &port, start),
+        places.listen(elsewhere, &told, start),
         Err(Error::Io(_))
     ));
-    assert_eq!(port.load(Ordering::Relaxed), 0);
+    assert_eq!(told.port(), 0);
     assert!(places.listening().is_empty());
 }
 
@@ -131,9 +132,9 @@ fn a_place_lets_go_of_devices_cast_to_elsewhere() {
     // Another place this computer reaches itself at, on a port of its own.
     let second = TcpListener::bind(first).unwrap().local_addr().unwrap();
     let ports = [first, second].map(|at| {
-        let port = places.port(at);
-        places.listen(at, &port, start).unwrap();
-        port.load(Ordering::Relaxed)
+        let told = places.told(at);
+        places.listen(at, &told, start).unwrap();
+        told.port()
     });
     let open = |port| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     let mut at_first = open(ports[0]);

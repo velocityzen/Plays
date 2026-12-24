@@ -181,6 +181,7 @@ fn shown(subtitles: &Subtitles) -> String {
             stream,
             forced,
             class,
+            ..
         } => {
             let mut said = url.clone();
             if *stream > 0 {

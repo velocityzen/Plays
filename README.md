@@ -85,7 +85,7 @@ GPU-accelerated UI framework of Zed.
 ### Casting
 
 - Chromecast, Google TV, Nest, DLNA, Apple TV and TVs with AirPlay
-- Another Plays on the network, sent each file as it is.
+- Another Plays on the network, sent each file as it is, over TLS.
 - Plays sends files as they are, repackaged or re-encoded, as the device needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for other devices
 - Over HLS, lighter versions of the video for the device to pick from.

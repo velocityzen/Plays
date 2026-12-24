@@ -16,6 +16,7 @@ use ffmpeg_next::util::interrupt;
 use ffmpeg_next::{Dictionary, Error, ffi};
 
 use crate::input::open_context;
+use crate::pinned::pinned;
 
 /// What FFmpeg reads in place of what it opens.
 pub type Reader = Box<dyn Read + Send>;
@@ -82,7 +83,8 @@ fn locked<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// and give each open of the stream to `serve` first. It gives up once
 /// `interrupt` says to: it does not connect at all if `interrupt` says so
 /// before. FFmpeg's kept connections and parallel requests are off, as
-/// they work only on connections that FFmpeg opened.
+/// they work only on connections that FFmpeg opened. What `serve` leaves to
+/// FFmpeg takes the certificate pinned to its address, if one is.
 pub fn input_stream_serving(
     url: &str,
     mut interrupt: impl FnMut() -> bool + Send + 'static,
@@ -167,8 +169,15 @@ unsafe extern "C" fn open_served(
         }
     };
     let Some(served) = served else {
-        // SAFETY: as FFmpeg called this, so this calls its own.
-        return unsafe { (server.open)(context, connection, url, flags, options) };
+        // SAFETY: as FFmpeg called this, so this calls its own, or one that
+        // stands in for it. The address is null or nul-terminated.
+        return unsafe {
+            let pin = (!url.is_null()).then(|| pinned(CStr::from_ptr(url).to_bytes()));
+            match pin.flatten() {
+                Some(pin) => pin.open(context, connection, url, flags, options),
+                None => (server.open)(context, connection, url, flags, options),
+            }
+        };
     };
     // SAFETY: FFmpeg gives a place for the connection it opens.
     match unsafe { connect(served) } {

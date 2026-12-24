@@ -119,6 +119,8 @@ in code. If a sample is missing, the tests skip it.
 ## Network
 
 - HTTP with and without ranges, and HTTP that stalls or fails
+- HTTPS from a server whose certificate Plays was told. Plays refuses a
+  server with another certificate
 - HLS: VOD of MPEG-TS and of fragmented MP4 segments, live streams with a
   sliding window, master playlists with variants, redirects and missing
   variants, `EXT-X-DEFINE` variables, byte ranges, and HLS saved on disk
@@ -128,6 +130,9 @@ in code. If a sample is missing, the tests skip it.
 - Files as they are: MP4, M4A, Matroska. To an AirPlay TV, an MP4 without
   subtitles and not tagged `hev1` or `dvhe`, and HLS once the TV cannot
   play it
+- To another Plays: the file, its cover and its subtitle files over TLS
+  only. The stream server makes the certificate, and the receiver takes no
+  other. A TV gets plain HTTP on the same port
 - HLS of MPEG-TS and fragmented MP4:
   - H.264 copied or re-encoded, FFV1 to HEVC 10-bit, AC-3 and E-AC-3
     copied, sound to AAC or AC-3, delayed, and live
@@ -225,5 +230,6 @@ These samples are too big to commit. They are in `ignore/`:
   view
 - HDR10+ in a file
 - Theora, VC-1
-- DASH, encrypted HLS, HTTPS, RTSP, RTMP
+- DASH, encrypted HLS, RTSP, RTMP, and HTTPS with a certificate that an
+  authority signed
 - Hardware decoding outside macOS, and NVENC and VA-API encoding

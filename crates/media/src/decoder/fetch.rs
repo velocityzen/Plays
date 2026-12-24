@@ -60,15 +60,17 @@ pub struct Connection<S> {
 unsafe impl<S: Send> Send for Connection<S> {}
 
 impl<S: Fn() -> bool> Connection<S> {
-    /// A connection to `url`, opened with `options`; its reads give up
-    /// once `stop` says so. Its bytes are FFmpeg's to read, as the path of
-    /// a file in it needn't be UTF-8.
+    /// A connection to `url`, opened with `options`, and the certificate
+    /// pinned to it, if one is; its reads give up once `stop` says so. Its
+    /// bytes are FFmpeg's to read, as the path of a file in it needn't be
+    /// UTF-8.
     pub fn open(url: &[u8], mut options: Dictionary, stop: S) -> Result<Self, ffmpeg::Error> {
         if url.starts_with(b"crypto") {
             // What it decrypts goes on from what it read, not from the
             // start, and can't be told once it's open.
             options.set("reconnect_streamed", "0");
         }
+        ffmpeg_safe::pin_connection(url, &mut options)?;
         let stop = Box::new(stop);
         let interrupt = ffi::AVIOInterruptCB {
             callback: Some(stopped::<S>),

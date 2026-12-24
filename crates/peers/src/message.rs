@@ -24,6 +24,8 @@ const MOST_TITLE: usize = 256;
 const MOST_WORD: usize = 32;
 /// The longest class of a subtitle file's lines, in bytes.
 const MOST_CLASS: usize = 64;
+/// The longest certificate taken (`Load::certificate`), in bytes.
+const MOST_CERTIFICATE: usize = 4096;
 /// The longest id of a sender block's casts (`Load::cast`), in bytes.
 pub const MOST_CAST: usize = 64;
 
@@ -71,6 +73,9 @@ pub enum Subtitles {
     /// paragraphs to show.
     File {
         url: String,
+        /// What its server proves itself with, as `Load::certificate`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        certificate: Option<String>,
         #[serde(default)]
         stream: u32,
         #[serde(default)]
@@ -135,12 +140,28 @@ impl Default for Changes {
     }
 }
 
+/// Cover art: a JPEG or a PNG the receiver fetches at an `http` or `https`
+/// URL.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Cover {
+    pub url: String,
+    /// What its server proves itself with, as `Load::certificate`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
+}
+
 /// What to play, and how.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Load {
     /// Where the receiver plays it from: a network stream's URL at a scheme
     /// Plays plays (`file_types::STREAM_SCHEMES`).
     pub url: String,
+    /// The certificate, as PEM, that the server at `url` proves itself
+    /// with, where the sender serves it over TLS: the receiver takes no
+    /// other there. Without one, an authority the computer trusts signed
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate: Option<String>,
     #[serde(default)]
     pub title: String,
     /// Who made it, the album it's on, and whose that is, as the sender
@@ -151,11 +172,9 @@ pub struct Load {
     pub album: Option<String>,
     #[serde(default)]
     pub album_artist: Option<String>,
-    /// Where the media's cover art is, a JPEG or a PNG the receiver fetches
-    /// at an `http` or `https` URL, shown where the media served holds
-    /// none.
+    /// The media's cover art, shown where the media served holds none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cover: Option<String>,
+    pub cover: Option<Cover>,
     /// Where to start, in seconds.
     #[serde(default)]
     pub start: f64,
@@ -208,6 +227,7 @@ impl Load {
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             url: url.into(),
+            certificate: None,
             title: String::new(),
             artist: None,
             album: None,
@@ -308,11 +328,15 @@ impl Command {
 
 fn checked_load(mut load: Load) -> Result<Load, String> {
     stream_url(&load.url)?;
+    certificate_checked(load.certificate.as_deref(), &load.url)?;
     at_or_past_start(load.start, "a start")?;
     volume_checked(load.volume)?;
     played_speed_checked(load.speed)?;
     subtitles_checked(load.subtitles.as_ref())?;
-    load.cover.as_deref().map_or(Ok(()), web_url)?;
+    if let Some(cover) = &load.cover {
+        web_url(&cover.url)?;
+        certificate_checked(cover.certificate.as_deref(), &cover.url)?;
+    }
     played_checked(load.video, load.audio)?;
     load.title = shown(&load.title, MOST_TITLE);
     for tag in [&mut load.artist, &mut load.album, &mut load.album_artist] {
@@ -403,6 +427,27 @@ fn web_url(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `certificate`, if there's one, is one a receiver takes for the
+/// server at `url`: one certificate as PEM, for an `https` URL.
+fn certificate_checked(certificate: Option<&str>, url: &str) -> Result<(), String> {
+    let Some(certificate) = certificate else {
+        return Ok(());
+    };
+    if !of_a_host(url, &["https"]) {
+        return Err(format!("a certificate for {url:?}, which isn't https"));
+    }
+    let base64 = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'\n');
+    let inside = certificate
+        .strip_prefix("-----BEGIN CERTIFICATE-----\n")
+        .and_then(|rest| rest.strip_suffix("\n-----END CERTIFICATE-----\n"));
+    if certificate.len() > MOST_CERTIFICATE
+        || !inside.is_some_and(|inside| !inside.is_empty() && inside.bytes().all(base64))
+    {
+        return Err("a certificate that isn't one".into());
+    }
+    Ok(())
+}
+
 /// Whether `url` is at one of `schemes`, of any case, with a host, and no
 /// space or control character in it.
 fn of_a_host(url: &str, schemes: &[&str]) -> bool {
@@ -435,8 +480,14 @@ fn volume_checked(volume: f32) -> Result<(), String> {
 
 fn subtitles_checked(subtitles: Option<&Subtitles>) -> Result<(), String> {
     match subtitles {
-        Some(Subtitles::File { url, class, .. }) => {
+        Some(Subtitles::File {
+            url,
+            certificate,
+            class,
+            ..
+        }) => {
             web_url(url)?;
+            certificate_checked(certificate.as_deref(), url)?;
             match class {
                 Some(class) if !takes_class(class) => {
                     Err(format!("subtitles of a class called {class:?}"))

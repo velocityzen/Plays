@@ -9,7 +9,7 @@ use super::*;
 use crate::cast::link::{Link, Phase, Request, STATUS_POLL};
 use crate::cast::spawner::Spawner;
 use crate::cast::target::Shows;
-use crate::cast::tests::get;
+use crate::cast::tests::get_proven;
 use crate::files::Folder;
 use crate::testing::{fixture, wait_until};
 use media::Orientation;
@@ -403,8 +403,11 @@ fn a_file_goes_to_another_plays_as_it_is_with_how_to_play_it(cx: &mut TestAppCon
         [Some("Someone"), Some("Clips"), Some("Many")]
     );
     let cover = loaded.cover.expect("the cover it shows");
-    assert!(cover.ends_with("/beside1.png"), "{cover}");
-    assert!(get(&cover).1.ends_with(b"and so on"));
+    assert!(cover.url.ends_with("/beside1.png"), "{cover:?}");
+    let picture = get_proven(&cover.url, cover.certificate.as_deref());
+    assert!(picture.ends_with(b"and so on"));
+    let clip = get_proven(&loaded.url, loaded.certificate.as_deref());
+    assert_eq!(clip, std::fs::read(fixture("clip.mp4")).unwrap());
     assert_eq!(
         (loaded.video, loaded.audio),
         (peers::Pick::Default, peers::Pick::Stream(1))
@@ -432,7 +435,8 @@ fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
     };
     let (_link, server) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
     let played = fake.wait_until(|played| played.loaded.is_some());
-    assert_eq!(played.loaded.as_ref().unwrap().url, url);
+    let loaded = played.loaded.as_ref().unwrap();
+    assert_eq!((&loaded.url, &loaded.certificate), (&url, &None));
     assert_eq!(
         server.casts()[0].plan().delivery,
         stream_server::Delivery::Direct
@@ -450,7 +454,8 @@ fn a_stream_at_another_scheme_goes_to_another_plays_by_its_own_url(cx: &mut Test
     };
     let (_link, server) = casting(cx, &fake, able(&[Codec::H264], &[]), request(stream));
     let played = fake.wait_until(|played| played.loaded.is_some());
-    assert_eq!(played.loaded.as_ref().unwrap().url, url);
+    let loaded = played.loaded.as_ref().unwrap();
+    assert_eq!((&loaded.url, &loaded.certificate), (&url, &None));
     assert_eq!(
         server.casts()[0].plan().delivery,
         stream_server::Delivery::Direct
@@ -545,6 +550,7 @@ fn a_subtitle_file_beside_the_video_is_served_and_its_url_given(cx: &mut TestApp
     let played = fake.wait_until(|played| played.loaded.is_some());
     let Some(peers::Subtitles::File {
         url,
+        certificate,
         stream: 0,
         forced: false,
         class: None,
@@ -553,8 +559,7 @@ fn a_subtitle_file_beside_the_video_is_served_and_its_url_given(cx: &mut TestApp
         panic!("{:?}", played.loaded);
     };
     drop(played);
-    let (status, body) = crate::cast::tests::get(&url);
-    assert_eq!(status, 200);
+    let body = get_proven(&url, certificate.as_deref());
     assert_eq!(body, std::fs::read(srt).unwrap());
 }
 

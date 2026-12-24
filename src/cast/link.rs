@@ -1177,14 +1177,17 @@ impl Worker {
     /// can't be served.
     fn played_subtitles(&self) -> Option<PlayedSubtitles> {
         let choice = self.item.subtitles.as_ref()?;
+        let cast = &self.item.cast;
+        let certificate = |url: &str| cast.certificate_of(url).map(str::to_owned);
         let beside = |path: &std::path::Path| {
             self.server
-                .add_beside(&self.item.cast, path)
+                .add_beside(cast, path)
                 .inspect_err(|err| {
                     log::warn!("casting: can't serve {}: {err}", path.display());
                     self.shared.lock().failure = Some(format!("can't serve the subtitles: {err}"));
                 })
                 .ok()
+                .map(|url| (certificate(&url), url))
         };
         Some(match &choice.source {
             SubtitleSource::Track(index) => PlayedSubtitles::Stream {
@@ -1204,22 +1207,30 @@ impl Worker {
                 stream,
                 class,
                 ..
-            } => PlayedSubtitles::File {
-                url: beside(path)?,
-                stream: *stream,
-                forced: false,
-                class: class.clone(),
-            },
+            } => {
+                let (certificate, url) = beside(path)?;
+                PlayedSubtitles::File {
+                    url,
+                    certificate,
+                    stream: *stream,
+                    forced: false,
+                    class: class.clone(),
+                }
+            }
             SubtitleSource::Bitmaps {
                 path,
                 stream,
                 forced,
-            } => PlayedSubtitles::File {
-                url: beside(path)?,
-                stream: *stream,
-                forced: *forced,
-                class: None,
-            },
+            } => {
+                let (certificate, url) = beside(path)?;
+                PlayedSubtitles::File {
+                    url,
+                    certificate,
+                    stream: *stream,
+                    forced: *forced,
+                    class: None,
+                }
+            }
         })
     }
 
@@ -1428,8 +1439,10 @@ fn shows_hdr(video: &VideoInfo, profile: &Profile) -> bool {
 
 /// What a device is told of a cast, before the block's part.
 fn load_for(cast: &Cast) -> Load {
+    let url = cast.url();
     Load {
-        url: cast.url(),
+        certificate: cast.certificate_of(&url).map(str::to_owned),
+        url,
         mime: cast.mime().to_owned(),
         protocol_info: cast.protocol_info(),
         tags: Tags::default(),
@@ -1472,7 +1485,10 @@ fn cover(
         .add_picture(cast, picture)
         .inspect_err(|err| log::warn!("casting: can't serve the cover: {err}"))
         .ok()
-        .map(|url| Cover::served(picture, url))
+        .map(|url| {
+            let certificate = cast.certificate_of(&url).map(str::to_owned);
+            Cover::served(picture, url, certificate)
+        })
 }
 
 /// A subtitle file's encoding, read from it.
