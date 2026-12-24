@@ -216,6 +216,7 @@ fn a_tv_plays_a_url_queued_and_is_driven_while_it_does() {
             state: PlaybackState::Playing,
             position: 12.0,
             duration: Some(60.0),
+            loaded: None,
         }
     );
     session.pause().unwrap();
@@ -268,6 +269,7 @@ fn a_tv_plays_a_url_queued_and_is_driven_while_it_does() {
             state: PlaybackState::Paused,
             position: 5.0,
             duration: Some(60.0),
+            loaded: None,
         }
     );
     let removed: Vec<_> = fake
@@ -332,6 +334,7 @@ fn a_tv_given_a_url_paused_before_its_ready_is_paused_again_once_it_is() {
                 state: PlaybackState::Paused,
                 position: 12.0,
                 duration: Some(60.0),
+                loaded: None,
             }
         );
     }
@@ -468,6 +471,7 @@ fn a_tv_without_the_queue_is_told_with_play_and_driven_while_it_plays() {
             state: PlaybackState::Playing,
             position: 12.0,
             duration: Some(60.0),
+            loaded: None,
         }
     );
     session.pause().unwrap();
@@ -563,6 +567,31 @@ fn a_tv_without_an_event_connection_is_told_with_play() {
     session.stop();
 }
 
+/// A TV says how far it loaded, told what to play by the queue or with
+/// `/play`, and says nothing of it for what it's given next.
+#[test]
+fn a_tv_says_how_far_it_loaded_however_its_told_what_to_play() {
+    for no_queue in [false, true] {
+        let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
+        fake.state().no_queue = no_queue;
+        let credentials = pair(&fake);
+        let (mut session, _events) =
+            VideoSession::connect(&fake.device(), Some(&credentials), &sender()).unwrap();
+        let url = "http://192.0.2.1:8080/stream/master.m3u8";
+        session.play(url, 12.0, Some(60.0), true).unwrap();
+        fake.state().loads(&[(6.0, 18.5)]);
+        let info = session.playback_info().unwrap();
+        assert_eq!(info.loaded, Some(24.5), "told with /play: {no_queue}");
+        session.seek(30.0).unwrap();
+        let info = session.playback_info().unwrap();
+        assert_eq!(info.loaded, None, "not there yet");
+
+        session.play(url, 12.0, Some(60.0), true).unwrap();
+        assert_eq!(session.playback_info().unwrap().loaded, None);
+        session.stop();
+    }
+}
+
 /// An AirPlay 1 TV open to everyone, as an Apple TV 3, takes AirPlay 2's
 /// session unpaired, with an event connection all the same, and no
 /// remote-control stream: it's told with `/play`, plain, and plays.
@@ -582,6 +611,7 @@ fn an_airplay_1_tv_open_to_everyone_plays_a_url_unpaired() {
             state: PlaybackState::Playing,
             position: 12.0,
             duration: Some(60.0),
+            loaded: None,
         }
     );
     session.pause().unwrap();

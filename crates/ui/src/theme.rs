@@ -298,6 +298,10 @@ pub mod overlay {
     pub fn track() -> Hsla {
         hsla(0.0, 0.0, 1.0, 0.28)
     }
+    /// What's loaded of a stream, over a slider's track.
+    pub fn loaded() -> Hsla {
+        hsla(0.0, 0.0, 1.0, 0.5)
+    }
     pub fn scrim() -> Hsla {
         hsla(0.0, 0.0, 0.0, 0.62)
     }

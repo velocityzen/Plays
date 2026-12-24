@@ -89,6 +89,7 @@ GPU-accelerated UI framework of Zed.
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for other devices
 - Over HLS, lighter versions of the video for the device to pick from.
 - Casts keep subtitles, delays and picture adjustments
+- The seek bar shows how far a TV with AirPlay loaded the video
 - The sound of a video to a speaker, while its picture plays on this computer
 
 ### And

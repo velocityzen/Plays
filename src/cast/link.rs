@@ -420,6 +420,18 @@ impl Link {
                 .is_some_and(|(status, _)| status.state == State::Playing)
     }
 
+    /// How far into the media the device has loaded on from where it is,
+    /// if it says so. Told to go before where it was as it said that, or
+    /// past what it had loaded, it's to say it anew first.
+    pub fn loaded(&self) -> Option<f64> {
+        let position = self.position();
+        let (status, _) = self.shared.lock().status?;
+        let loaded = status.loaded?.0;
+        (status.position.0..loaded)
+            .contains(&position)
+            .then_some(loaded)
+    }
+
     /// Played to the end.
     pub fn has_ended(&self) -> bool {
         let shared = self.shared.lock();
@@ -1477,14 +1489,15 @@ fn with_encoding(mut choice: SubtitleChoice) -> SubtitleChoice {
 }
 
 /// What a device says it's doing, as far as it can be: at a time no media
-/// is, it's at its start, media longer than any it says nothing of, and it
-/// plays at the nearest speed Plays plays at, or its own where it says no
-/// number.
+/// is, it's at its start, media longer than any, or loaded past that, it
+/// says nothing of, and it plays at the nearest speed Plays plays at, or
+/// its own where it says no number.
 fn in_reason(status: Status) -> Status {
     let time = |time: Seconds| (0.0..=LONGEST).contains(&time.0).then_some(time);
     Status {
         position: time(status.position).unwrap_or_default(),
         duration: status.duration.and_then(time),
+        loaded: status.loaded.and_then(time),
         speed: match status.speed.is_nan() {
             true => 1.0,
             false => status.speed.clamp(MIN_SPEED, MAX_SPEED),

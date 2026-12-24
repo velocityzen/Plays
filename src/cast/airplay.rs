@@ -411,6 +411,7 @@ impl AirPlaySession {
                 state: PlaybackState::Loading,
                 position: 0.0,
                 duration: None,
+                loaded: None,
             },
             waiting: None,
             clock,
@@ -442,6 +443,7 @@ impl AirPlaySession {
             state: PlaybackState::Loading,
             position: start,
             duration: self.info.duration,
+            loaded: None,
         };
         // Each starts at full volume.
         if self.volume < 1.0 || self.muted {
@@ -627,6 +629,7 @@ impl Session for AirPlaySession {
             position: Seconds(position),
             at: None,
             duration: self.info.duration.map(Seconds),
+            loaded: self.info.loaded.map(Seconds),
             speed: 1.0,
         })
     }

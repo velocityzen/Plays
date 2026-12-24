@@ -109,6 +109,46 @@ fn its_tip_shows_while_the_mouse_is_over_it_or_drags_it(cx: &mut TestAppContext)
     assert!(!shows(cx, "bar-tip"), "let go off it");
 }
 
+/// Sliders across the window at `.0`, loaded from `.1` to `.2`.
+struct Loaded(f32, f32, f32);
+
+impl Render for Loaded {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let &mut Self(value, from, to) = self;
+        div()
+            .size_full()
+            .child(Slider::new("bar", value, Rc::default()).loaded(from..to))
+    }
+}
+
+/// Where along a slider at `value` what's loaded `from` one point `to`
+/// another is drawn, from 0 to 1, if it is.
+fn loaded_drawn((value, from, to): (f32, f32, f32), cx: &mut TestAppContext) -> Option<(f32, f32)> {
+    let (_, cx) = cx.add_window_view(|_, _| Loaded(value, from, to));
+    cx.run_until_parked();
+    let bar = find(cx, "bar");
+    let drawn = cx.debug_bounds("loaded")?;
+    let along = |x: Pixels| ((x - bar.left()) / bar.size.width * 100.).round() / 100.;
+    assert!(drawn.top() >= bar.top() && drawn.bottom() <= bar.bottom());
+    Some((along(drawn.left()), along(drawn.right())))
+}
+
+#[gpui::test]
+fn what_s_loaded_is_drawn_from_where_it_starts_to_where_it_ends(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    assert_eq!(loaded_drawn((0.25, 0.25, 0.5), cx), Some((0.25, 0.5)));
+    assert_eq!(loaded_drawn((0., 0., 1.), cx), Some((0., 1.)));
+    // Dragged elsewhere, the knob leaves it where it is.
+    assert_eq!(loaded_drawn((0.9, 0.25, 0.5), cx), Some((0.25, 0.5)));
+    // No farther than the slider goes.
+    assert_eq!(loaded_drawn((0.5, 0.5, 1.75), cx), Some((0.5, 1.)));
+    assert_eq!(loaded_drawn((0.5, 0.5, f32::INFINITY), cx), Some((0.5, 1.)));
+    for nothing in [(0.5, 0.5), (0.5, 0.25), (1.25, 1.5), (0.5, f32::NAN)] {
+        let (from, to) = nothing;
+        assert_eq!(loaded_drawn((0.5, from, to), cx), None, "{nothing:?}");
+    }
+}
+
 /// A slider across the window, whose tip says what `said` makes of
 /// where along it the mouse is.
 struct Saying(fn(f32) -> String, Rc<Cell<bool>>);

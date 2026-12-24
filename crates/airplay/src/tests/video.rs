@@ -21,6 +21,7 @@ fn reads_what_the_tv_says_it_is_doing() {
             state: PlaybackState::Playing,
             position: 12.5,
             duration: Some(120.0),
+            loaded: None,
         }
     );
     let mut paused = playing.clone();
@@ -112,6 +113,7 @@ fn reads_what_the_queue_says_it_is_doing() {
             state: PlaybackState::Playing,
             position: 12.5,
             duration: Some(120.0),
+            loaded: None,
         }
     );
     let with = |key: &str, value: Value| {
@@ -165,6 +167,7 @@ fn what_the_queue_wasnt_ready_to_play_is_loading_whatever_it_says() {
             state: PlaybackState::Loading,
             position: 0.0,
             duration: None,
+            loaded: None,
         }
     );
     let ended = info(&[("playbackState", "stopped".into())]);
@@ -187,6 +190,7 @@ fn what_the_queue_says_of_the_item_before_is_loading_the_one_given() {
             state: PlaybackState::Loading,
             position: 0.0,
             duration: None,
+            loaded: None,
         }
     );
 }
@@ -252,6 +256,7 @@ fn a_tv_saying_its_buffer_is_empty_and_it_keeps_up_is_playing() {
             state: PlaybackState::Playing,
             position: 2.801_289_581,
             duration: Some(1800.0),
+            loaded: Some(19.969_160_997_732_427),
         }
     );
     let mut stalled = playing.clone();
@@ -270,6 +275,133 @@ fn a_tv_saying_its_buffer_is_empty_and_it_keeps_up_is_playing() {
             PlaybackState::Paused
         );
     }
+}
+
+/// What an Apple TV 4K's queue answered, set still ten seconds into an HLS
+/// stream: its ranges are of times, as all it says there is.
+#[test]
+fn the_queue_says_what_it_loaded_in_times() {
+    let range = |start: Value, duration: Value| -> Value {
+        info(&[("start", start), ("duration", duration)]).into()
+    };
+    let answer = info(&[
+        ("item", info(&[("uuid", ITEM.into())]).into()),
+        ("duration", cm(110_110, 1000, 1)),
+        ("position", cm(10_000, 1000, 1)),
+        ("rate", 0.0.into()),
+        ("readyToPlay", true.into()),
+        ("playbackState", "loading".into()),
+        ("playbackBufferEmpty", false.into()),
+        ("playbackBufferFull", false.into()),
+        ("playbackLikelyToKeepUp", true.into()),
+        (
+            "loadedTimeRanges",
+            Value::Array(vec![range(
+                cm(2_160_000, 360_000, 1),
+                cm(6_486_480, 360_000, 1),
+            )]),
+        ),
+        (
+            "seekableTimeRanges",
+            Value::Array(vec![range(cm(0, 1000, 1), cm(110_110, 1000, 1))]),
+        ),
+        ("stallCount", 0.into()),
+    ]);
+    assert_eq!(
+        read_queue_info(&answer, ITEM),
+        PlaybackInfo {
+            state: PlaybackState::Loading,
+            position: 10.0,
+            duration: Some(110.11),
+            loaded: Some(24.018),
+        }
+    );
+    let other = "1F0B7C55-2D1E-4E0A-9C11-0A5B3D2E4F60";
+    assert_eq!(
+        read_queue_info(&answer, other).loaded,
+        None,
+        "another item's"
+    );
+    // Neither way of saying a time is read as the other.
+    assert_eq!(read_playback_info(&answer, true).loaded, None);
+    let mut indefinite = answer.clone();
+    indefinite.insert(
+        "loadedTimeRanges".into(),
+        Value::Array(vec![range(cm(0, 1000, 1), cm(0, 0, 0x11))]),
+    );
+    assert_eq!(read_queue_info(&indefinite, ITEM).loaded, None);
+}
+
+/// `/playback-info`'s ranges, each a start and a duration.
+fn ranges(ranges: &[(f64, f64)]) -> Value {
+    let ranges = ranges
+        .iter()
+        .map(|&(start, duration)| {
+            info(&[("start", start.into()), ("duration", duration.into())]).into()
+        })
+        .collect();
+    Value::Array(ranges)
+}
+
+/// How far it's loaded on from ten seconds in, saying `loaded`.
+fn loaded_from_ten(loaded: Value) -> Option<f64> {
+    loaded_from(10.0, &info(&[("loadedTimeRanges", loaded)]), number)
+}
+
+#[test]
+fn its_loaded_on_to_the_end_of_the_ranges_from_where_it_is() {
+    assert_eq!(loaded_from_ten(ranges(&[(0.0, 40.0)])), Some(40.0));
+    assert_eq!(loaded_from_ten(ranges(&[(10.0, 5.0)])), Some(15.0));
+    let apart = [(60.0, 5.0), (8.0, 4.0), (0.0, 3.0)];
+    assert_eq!(loaded_from_ten(ranges(&apart)), Some(12.0), "to the gap");
+    let touching = [(20.0, 5.0), (8.0, 12.0)];
+    assert_eq!(loaded_from_ten(ranges(&touching)), Some(25.0));
+    let within = [(0.0, 30.0), (12.0, 2.0)];
+    assert_eq!(loaded_from_ten(ranges(&within)), Some(30.0));
+    // A whole number of seconds may be said as an integer.
+    let whole = info(&[("start", 0.into()), ("duration", 30.into())]);
+    assert_eq!(
+        loaded_from_ten(Value::Array(vec![whole.into()])),
+        Some(30.0)
+    );
+}
+
+#[test]
+fn ranges_that_say_nothing_of_where_it_is_are_no_loading_ahead() {
+    for (of, said) in [
+        ("none", vec![]),
+        ("behind it", vec![(0.0, 9.0)]),
+        ("up to it", vec![(0.0, 10.0)]),
+        ("past it", vec![(11.0, 5.0)]),
+        ("no length", vec![(10.0, 0.0)]),
+        ("a length back", vec![(15.0, -10.0)]),
+        ("not a number", vec![(f64::NAN, 40.0), (0.0, f64::NAN)]),
+        ("endless", vec![(0.0, f64::INFINITY)]),
+        ("since ever", vec![(f64::NEG_INFINITY, 40.0)]),
+    ] {
+        assert_eq!(loaded_from_ten(ranges(&said)), None, "{of}");
+    }
+    // One of no use leaves the others.
+    let some = [(f64::NAN, 1.0), (0.0, 40.0), (0.0, f64::INFINITY)];
+    assert_eq!(loaded_from_ten(ranges(&some)), Some(40.0));
+}
+
+#[test]
+fn what_isnt_ranges_is_no_loading_ahead() {
+    for said in [
+        Value::Boolean(true),
+        "0-40".into(),
+        info(&[("start", 0.0.into()), ("duration", 40.0.into())]).into(),
+        Value::Array(vec![40.0.into(), Value::Array(vec![])]),
+        Value::Array(vec![info(&[("start", 0.0.into())]).into()]),
+        Value::Array(vec![info(&[("duration", 40.0.into())]).into()]),
+        Value::Array(vec![
+            info(&[("start", "0".into()), ("duration", 40.0.into())]).into(),
+        ]),
+    ] {
+        assert_eq!(loaded_from_ten(said.clone()), None, "{said:?}");
+    }
+    assert_eq!(loaded_from(10.0, &info(&[]), number), None);
 }
 
 #[test]

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use airplay::fake::{FakeReceiver, Kind};
 use airplay::{Clock, PinPairing};
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Bounds, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px};
 use plist::{Dictionary, Value};
 use serde_json::json;
 
@@ -21,7 +21,7 @@ use crate::cast::airplay::{AirPlayTarget, START_LIMIT};
 use crate::cast::pairings::Said;
 use crate::cast::{AppPairings, Casting, HlsOnly, Pairings, Protocol};
 use crate::player_window::PlayerWindowHandle;
-use crate::testing::{self, click, hover, press, shows};
+use crate::testing::{self, click, find, hover, press, shows};
 use crate::time::Seconds;
 use media::output::DeviceInfo;
 use media::tracks::TrackKind;
@@ -721,6 +721,63 @@ fn the_blocks_controls_reach_it_and_its_status_moves_the_bar(cx: &mut TestAppCon
         plays(&tv).len() == 3
     });
     assert_eq!(last_play(&tv).start, 0.0, "from the start");
+}
+
+/// The seek bar shows what the TV loaded ahead of where it plays, under
+/// the bar as it's dragged, and nothing of it once the TV says nothing or
+/// the block plays here again.
+#[gpui::test]
+fn the_seek_bar_shows_what_the_tv_loaded(cx: &mut TestAppContext) {
+    let tv = tv();
+    let (window, mut cx) = start(cx, &tv, "clip.mp4", false);
+    paired_before(&mut cx, &tv);
+    let view = block(window, &cx);
+    cast(&mut cx, &tv);
+    press(&mut cx, "space");
+    wait(&mut cx, "it to pause", |_| rates(&tv).last() == Some(&0.0));
+    hover(&mut cx, "seek");
+    assert!(!shows(&mut cx, "loaded"), "it says nothing of it");
+
+    // Of the clip's two seconds, from a quarter in to three quarters.
+    let says = |position: f64, loaded: &[(f64, f64)]| {
+        let mut state = tv.state();
+        state
+            .playback
+            .insert("position".into(), Value::Real(position));
+        state.loads(loaded);
+    };
+    says(0.5, &[(0.25, 1.25)]);
+    wait(&mut cx, "what's loaded to show", |cx| shows(cx, "loaded"));
+    let bar = find(&mut cx, "seek");
+    let loaded = find(&mut cx, "loaded");
+    let shares = |at: Bounds<Pixels>| {
+        let along = |x: Pixels| (x - bar.left()) / bar.size.width;
+        (along(at.left()), along(at.right()))
+    };
+    let near = |(from, to): (f32, f32)| (from - 0.25).abs() < 0.02 && (to - 0.75).abs() < 0.02;
+    assert!(near(shares(loaded)), "{:?}", shares(loaded));
+
+    // Dragged to the start, the bar leaves it where it is.
+    let start = point(bar.left() + px(1.), bar.center().y);
+    cx.simulate_mouse_down(bar.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(start, MouseButton::Left, Modifiers::none());
+    let loaded = find(&mut cx, "loaded");
+    assert!(near(shares(loaded)), "{:?}", shares(loaded));
+    // Let go there, the TV has yet to say what it loaded from there.
+    cx.simulate_mouse_up(start, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!shows(&mut cx, "loaded"));
+
+    says(0.5, &[(0.25, 1.25)]);
+    wait(&mut cx, "what's loaded to show", |cx| shows(cx, "loaded"));
+    says(0.5, &[]);
+    wait(&mut cx, "what's loaded to go", |cx| !shows(cx, "loaded"));
+    says(0.5, &[(0.25, 1.25)]);
+    wait(&mut cx, "what's loaded to show", |cx| shows(cx, "loaded"));
+    view.update(&mut cx, |view, cx| view.end_cast(cx));
+    cx.run_until_parked();
+    hover(&mut cx, "seek");
+    assert!(!shows(&mut cx, "loaded"), "it plays here");
 }
 
 #[gpui::test]

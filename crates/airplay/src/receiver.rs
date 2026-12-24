@@ -504,6 +504,18 @@ pub fn ready(start: f64, duration: f64, rate: f64) -> Dictionary {
     playback
 }
 
+/// Time ranges, as the queue says them, from how `/playback-info` does:
+/// their starts and durations as times.
+fn queue_ranges(ranges: &[Value]) -> Value {
+    let ranges = ranges.iter().filter_map(Value::as_dictionary).map(|range| {
+        let times = range
+            .iter()
+            .filter_map(|(key, value)| Some((key.clone(), time(value.as_real()?))));
+        Value::Dictionary(times.collect())
+    });
+    Value::Array(ranges.collect())
+}
+
 /// What it's doing, as the queue says it, from what `/playback-info`
 /// would say: of the item `item`, whether it's `ready`, as tvOS says no
 /// more till it is, and, still, whether it was set a rate since it was
@@ -541,6 +553,11 @@ pub fn queue_info(
     for key in ["position", "duration"] {
         if let Some(seconds) = playback.get(key).and_then(Value::as_real) {
             info.insert(key.into(), time(seconds));
+        }
+    }
+    for key in ["loadedTimeRanges", "seekableTimeRanges"] {
+        if let Some(ranges) = playback.get(key).and_then(Value::as_array) {
+            info.insert(key.into(), queue_ranges(ranges));
         }
     }
     let rate = playback.get("rate").and_then(Value::as_real).unwrap_or(0.0);

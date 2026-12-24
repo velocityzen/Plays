@@ -86,6 +86,7 @@ impl FakeTarget {
                 position: Seconds(0.0),
                 at: None,
                 duration: None,
+                loaded: None,
                 speed: 1.0,
             },
             gone: false,
@@ -189,6 +190,7 @@ impl Session for FakeSession {
                 position: Seconds(load.start),
                 at: None,
                 duration: load.duration.map(Seconds),
+                loaded: None,
                 speed: load.played.as_ref().map_or(1.0, |played| played.speed),
             }
         })
@@ -246,6 +248,7 @@ impl Session for FakeSession {
             position: Seconds(next.start),
             at: None,
             duration: next.duration.map(Seconds),
+            loaded: None,
             speed: 1.0,
         };
         true

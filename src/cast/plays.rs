@@ -473,6 +473,7 @@ impl Session for PlaysSession {
             position: Seconds(status.position),
             at: None,
             duration: status.duration.map(Seconds),
+            loaded: None,
             speed: status.speed,
         })
     }

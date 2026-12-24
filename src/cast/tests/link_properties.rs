@@ -28,12 +28,13 @@ fn any_number(tc: &TestCase) -> f64 {
 
 /// Whatever numbers a Chromecast, DLNA renderer, AirPlay receiver or
 /// other Plays says, where it is is taken to be from none to a hundred
-/// years in, how long its media is as none or as long, and how fast it
-/// plays as the nearest speed Plays plays at, or its own where it's no
+/// years in, how long its media is and how far it loaded as none or as
+/// long, and how fast it plays as the nearest speed Plays plays at, or its own where it's no
 /// number; numbers there taken as said.
 #[hegel::test]
 fn any_numbers_a_device_says_are_taken_within_reason(tc: TestCase) {
     let (position, duration) = (tc.draw(any_number()), tc.draw(gs::optional(any_number())));
+    let loaded = tc.draw(gs::optional(any_number()));
     let speed = tc.draw(any_number());
     let state = tc.draw(gs::sampled_from(vec![
         State::Buffering,
@@ -46,6 +47,7 @@ fn any_numbers_a_device_says_are_taken_within_reason(tc: TestCase) {
         position: Seconds(position),
         at: None,
         duration: duration.map(Seconds),
+        loaded: loaded.map(Seconds),
         speed,
     };
     let taken = in_reason(said);
@@ -69,6 +71,8 @@ fn any_numbers_a_device_says_are_taken_within_reason(tc: TestCase) {
     }
     let duration = duration.filter(|&time| reasonable(time));
     assert_eq!(taken.duration, duration.map(Seconds));
+    let loaded = loaded.filter(|&time| reasonable(time));
+    assert_eq!(taken.loaded, loaded.map(Seconds));
     assert_eq!(taken.state, state);
     let speeds = media::tempo::MIN_SPEED..=media::tempo::MAX_SPEED;
     if speeds.contains(&speed) {

@@ -229,6 +229,19 @@ impl State {
             .collect()
     }
 
+    /// Say these of what plays are loaded, each a start and a duration in
+    /// seconds.
+    pub fn loads(&mut self, ranges: &[(f64, f64)]) {
+        let ranges = ranges.iter().map(|&(start, duration)| {
+            let mut range = Dictionary::new();
+            range.insert("start".into(), start.into());
+            range.insert("duration".into(), duration.into());
+            Value::Dictionary(range)
+        });
+        self.playback
+            .insert("loadedTimeRanges".into(), Value::Array(ranges.collect()));
+    }
+
     /// List the formats of `audioFormat` bits `formats` for realtime sound
     /// in `GET /info`, as Shairport Sync does.
     pub fn list_formats(&mut self, formats: u64) {

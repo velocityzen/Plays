@@ -5,6 +5,7 @@
 //! of them at once.
 
 use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -238,9 +239,13 @@ impl BlockControlsView {
         let behind = block.behind_live().filter(|&behind| behind > LIVE_NEAR);
         let duration = block.duration();
         let position = block.bar_position();
-        let progress = duration
-            .filter(|d| *d > 0.0)
-            .map_or(0.0, |d| (position / d) as f32);
+        let along = |time: f64| {
+            duration
+                .filter(|d| *d > 0.0)
+                .map_or(0.0, |d| (time / d) as f32)
+        };
+        // From where it plays, wherever the bar is dragged.
+        let loaded = (block.loaded()).map(|loaded| along(block.position())..along(loaded));
         let chapters = info.map_or(&[][..], |info| &info.chapters[..]);
         let place = Place {
             position,
@@ -288,7 +293,8 @@ impl BlockControlsView {
                     .gap(CONTROLS_GAP)
                     .when(!live, |this| {
                         this.child(self.render_seek_bar(
-                            progress,
+                            along(position),
+                            loaded,
                             notches,
                             (tip, over_tip),
                             theme,
@@ -315,12 +321,14 @@ impl BlockControlsView {
             )
     }
 
-    /// The seek bar, with a notch where each chapter starts, and the time
-    /// under the mouse, with the name of its chapter, under a picture of
-    /// the frame there.
+    /// The seek bar, brighter where the device it casts to has loaded
+    /// ahead, with a notch where each chapter starts, and the time under
+    /// the mouse, with the name of its chapter, under a picture of the
+    /// frame there.
     fn render_seek_bar(
         &self,
         progress: f32,
+        loaded: Option<Range<f32>>,
         notches: Vec<f32>,
         (tip, over_tip): (
             Option<impl Fn(f32) -> Option<SharedString> + 'static>,
@@ -333,6 +341,7 @@ impl BlockControlsView {
             Slider::new("seek", progress, self.seek_drag.clone())
                 .overlay()
                 .fill(theme.accent)
+                .when_some(loaded, Slider::loaded)
                 .notches(notches)
                 .when_some(tip, Slider::tip)
                 .when_some(over_tip, Slider::over_tip)

@@ -218,6 +218,7 @@ fn a_device_saying_a_time_no_media_has_is_taken_to_say_none() {
             position: Seconds(position),
             at: None,
             duration: duration.map(Seconds),
+            loaded: None,
             speed: 1.0,
         };
         worker.serve_once(vec![(0, Command::Pause)], Instant::now);
@@ -355,6 +356,53 @@ fn a_link_does_what_its_told_at_once_and_asks_the_device_each_poll(cx: &mut Test
 
     cx.executor().block_test(link.stop().expect("its task"));
     assert_eq!(calls(&fake, &device).last(), Some(&Call::Stop));
+}
+
+/// What a device loaded is ahead of where it is: told to go before that,
+/// or past it, nothing is till it says so there; within it, or told
+/// anything else, it stays.
+#[gpui::test]
+fn a_device_is_loaded_ahead_of_where_it_is_till_told_to_go_elsewhere(cx: &mut TestAppContext) {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let mut link = linked(cx, &fake, &device, &served());
+    let says = |position: f64, loaded: Option<f64>, cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        let screen = fake.screen(&device);
+        let status = Status {
+            position: Seconds(position),
+            loaded: loaded.map(Seconds),
+            ..screen.lock().status
+        };
+        screen.lock().status = status;
+        cx.executor().advance_clock(STATUS_POLL);
+        cx.run_until_parked();
+    };
+    assert_eq!(link.loaded(), None, "nothing said");
+    link.pause();
+    says(0.5, None, cx);
+    assert_eq!(link.loaded(), None, "it doesn't say");
+    says(0.5, Some(1.5), cx);
+    assert_eq!(link.loaded(), Some(1.5));
+
+    link.set_volume(0.5, false);
+    assert_eq!(link.loaded(), Some(1.5), "turned down");
+    link.seek(Seconds(1.0));
+    assert_eq!(link.loaded(), Some(1.5), "within it");
+    link.seek(Seconds(1.75));
+    assert_eq!(link.loaded(), None, "past it");
+    link.seek(Seconds(0.25));
+    assert_eq!(link.loaded(), None, "before it");
+    says(0.25, Some(0.75), cx);
+    assert_eq!(link.loaded(), Some(0.75));
+
+    says(0.5, Some(0.5), cx);
+    assert_eq!(link.loaded(), None, "run dry");
+    for unreasonable in [f64::NAN, f64::INFINITY, -1.0, 1e300] {
+        says(0.5, Some(unreasonable), cx);
+        assert_eq!(link.loaded(), None, "{unreasonable}");
+    }
+    cx.executor().block_test(link.stop().expect("its task"));
 }
 
 /// A device loading what it was given plays where it was asked to, once
@@ -539,6 +587,7 @@ fn a_device_playing_on_is_taken_to_be_late_by_no_more_than_late() {
             position: Seconds(position),
             at: None,
             duration: Some(Seconds(3600.0)),
+            loaded: None,
             speed: 1.0,
         };
         let heard = start + Duration::from_secs_f64(after);
@@ -1220,6 +1269,7 @@ fn a_device_playing_faster_is_taken_to_be_late_by_as_much_more() {
             position: Seconds(position),
             at: None,
             duration: Some(Seconds(3600.0)),
+            loaded: None,
             speed: 2.0,
         };
         let heard = start + Duration::from_secs_f64(after);

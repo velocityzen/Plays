@@ -332,6 +332,12 @@ impl Playback {
         }
     }
 
+    /// How far into the media the device it casts to has loaded on from
+    /// where it is, if it says so.
+    pub fn loaded(&self) -> Option<f64> {
+        self.cast.as_ref()?.link.loaded()
+    }
+
     /// Played to the end, here or there.
     pub fn has_ended(&self) -> bool {
         match &self.cast {
@@ -886,6 +892,12 @@ impl Block {
     /// there, else where it plays.
     pub fn bar_position(&self) -> f64 {
         self.scrub.unwrap_or_else(|| self.position())
+    }
+
+    /// How far into the media the device it casts to has loaded on from
+    /// where it is, if it says so.
+    pub fn loaded(&self) -> Option<f64> {
+        self.playback.loaded()
     }
 
     /// Played to the end, here or there.

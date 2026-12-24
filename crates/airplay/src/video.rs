@@ -32,6 +32,9 @@ pub struct PlaybackInfo {
     pub position: f64,
     /// Seconds, once it knows.
     pub duration: Option<f64>,
+    /// Seconds in, how far it's loaded on from where it is, without a
+    /// gap, if it says.
+    pub loaded: Option<f64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -544,6 +547,40 @@ fn number(info: &Dictionary, key: &str) -> Option<f64> {
         .or_else(|| value.as_signed_integer().map(|n| n as f64))
 }
 
+/// The seconds the time at `key` is, as the queue says times.
+fn seconds_at(info: &Dictionary, key: &str) -> Option<f64> {
+    seconds(info.get(key))
+}
+
+/// How far it says it's loaded on from `position`, without a gap, where
+/// that's loaded: its ranges, each with a start and a duration, which
+/// `time` reads. One with no length, or none that's a number, is no range.
+fn loaded_from(
+    position: f64,
+    info: &Dictionary,
+    time: fn(&Dictionary, &str) -> Option<f64>,
+) -> Option<f64> {
+    let ranges = info.get("loadedTimeRanges")?.as_array()?;
+    let mut ranges: Vec<(f64, f64)> = ranges
+        .iter()
+        .filter_map(Value::as_dictionary)
+        .filter_map(|range| {
+            let start = time(range, "start")?;
+            Some((start, start + time(range, "duration")?))
+        })
+        .filter(|(start, end)| start.is_finite() && end.is_finite() && start < end)
+        .collect();
+    ranges.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+    ranges.into_iter().fold(None, |loaded, (start, end)| {
+        let from = loaded.unwrap_or(position);
+        if start <= from && from < end {
+            Some(end)
+        } else {
+            loaded
+        }
+    })
+}
+
 fn flag(info: &Dictionary, key: &str) -> bool {
     info.get(key).and_then(Value::as_boolean).unwrap_or(false)
 }
@@ -588,6 +625,7 @@ fn read_playback_info(info: &Dictionary, started: bool) -> PlaybackInfo {
         state,
         position,
         duration,
+        loaded: loaded_from(position, info, number),
     }
 }
 
@@ -619,10 +657,11 @@ fn read_queue_info(info: &Dictionary, item: &str) -> PlaybackInfo {
             state: PlaybackState::Loading,
             position: 0.0,
             duration: None,
+            loaded: None,
         };
     }
-    let position = seconds(info.get("position")).unwrap_or(0.0);
-    let duration = seconds(info.get("duration")).filter(|duration| *duration > 0.0);
+    let position = seconds_at(info, "position").unwrap_or(0.0);
+    let duration = seconds_at(info, "duration").filter(|duration| *duration > 0.0);
     let state = match info.get("playbackState").and_then(Value::as_string) {
         Some("stopped") => PlaybackState::Ended,
         // Paused, as it says when what it was given doesn't come.
@@ -639,9 +678,13 @@ fn read_queue_info(info: &Dictionary, item: &str) -> PlaybackInfo {
         state,
         position,
         duration,
+        loaded: loaded_from(position, info, seconds_at),
     }
 }
 
+#[cfg(test)]
+#[path = "tests/video_properties.rs"]
+mod properties;
 #[cfg(test)]
 #[path = "tests/video.rs"]
 mod tests;

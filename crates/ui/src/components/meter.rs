@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use gpui::prelude::*;
 use gpui::{App, Hsla, Refineable, StyleRefinement, Window, div, relative};
 
@@ -11,6 +13,8 @@ use crate::theme::controls::METER_HEIGHT;
 #[derive(IntoElement)]
 pub struct Meter {
     value: f32,
+    /// What's loaded, from 0 to 1, and its color.
+    loaded: Option<(Range<f32>, Hsla)>,
     track: Option<Hsla>,
     fill: Option<Hsla>,
     size: ComponentSize,
@@ -21,11 +25,19 @@ impl Meter {
     pub fn new(value: f32) -> Self {
         Self {
             value,
+            loaded: None,
             track: None,
             fill: None,
             size: ComponentSize::Medium,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// The part of the bar that's loaded, from 0 to 1, under the fill, and
+    /// its color over the bar's.
+    pub fn loaded(mut self, loaded: Range<f32>, color: Hsla) -> Self {
+        self.loaded = Some((loaded, color));
+        self
     }
 
     /// The color of the bar behind the fill; defaults to the theme's track.
@@ -57,11 +69,28 @@ impl Styled for Meter {
 impl RenderOnce for Meter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::get(window, cx);
+        let loaded = (self.loaded)
+            .map(|(loaded, color)| {
+                let (from, to) = (loaded.start.clamp(0.0, 1.0), loaded.end.clamp(0.0, 1.0));
+                (from, to, color)
+            })
+            .filter(|(from, to, _)| from < to);
         let mut meter = div()
+            .relative()
             .w_full()
             .h(self.size.pick(METER_HEIGHT))
             .rounded_full()
             .bg(self.track.unwrap_or(theme.track))
+            .children(loaded.map(|(from, to, color)| {
+                div()
+                    .debug_selector(|| "loaded".into())
+                    .absolute()
+                    .h_full()
+                    .left(relative(from))
+                    .w(relative(to - from))
+                    .rounded_full()
+                    .bg(color)
+            }))
             .child(
                 div()
                     .h_full()

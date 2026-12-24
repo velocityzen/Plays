@@ -315,18 +315,16 @@ impl GalleryView {
             cx.notify();
         }));
         let dragging = &self.dragging;
-        let slider = |size, id: &str, notched: bool, overlay: bool| {
+        let slider = |size, id: &str, dress: &dyn Fn(Slider) -> Slider| {
             let slid = slid.clone();
             div()
                 .w(FILL_WIDTH)
                 .child(
-                    Slider::new(
+                    dress(Slider::new(
                         SharedString::from(format!("{id}-slider")),
                         value,
                         dragging.clone(),
-                    )
-                    .when(notched, |slider| slider.notches(vec![0.25, 0.5, 0.75]))
-                    .when(overlay, Slider::overlay)
+                    ))
                     .with_size(size)
                     .on_change(move |event, window, cx| slid(event, window, cx)),
                 )
@@ -370,12 +368,17 @@ impl GalleryView {
                     .with_size(size)
                     .into_any_element()
                 }),
-                row("Slider", theme, &|size, id| slider(size, id, false, false)),
+                row("Slider", theme, &|size, id| {
+                    slider(size, id, &|slider| slider)
+                }),
                 row("Slider, notches", theme, &|size, id| {
-                    slider(size, id, true, false)
+                    slider(size, id, &|slider| slider.notches(vec![0.25, 0.5, 0.75]))
                 }),
                 over_video(row("Slider, over video", theme, &|size, id| {
-                    slider(size, id, false, true)
+                    slider(size, id, &Slider::overlay)
+                })),
+                over_video(row("Slider, loaded", theme, &|size, id| {
+                    slider(size, id, &|slider| slider.overlay().loaded(value..0.8))
                 })),
                 row("Meter", theme, &|size, _| {
                     Meter::new(value)

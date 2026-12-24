@@ -296,6 +296,9 @@ pub struct Status {
     pub at: Option<Instant>,
     /// How long the media is, when the device says.
     pub duration: Option<Seconds>,
+    /// How far into the media it's loaded on from where it is, when it
+    /// says.
+    pub loaded: Option<Seconds>,
     /// How fast it plays: 1 at its own speed, as a device that says
     /// nothing of it plays.
     pub speed: f64,

@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -50,6 +51,8 @@ pub struct Slider {
     dragging: Rc<Cell<bool>>,
     overlay: bool,
     fill: Option<Hsla>,
+    /// What's loaded, from 0 to 1.
+    loaded: Option<Range<f32>>,
     /// Where notches are cut across the track, from 0 to 1.
     notches: Vec<f32>,
     /// How near a notch the mouse lands it on the notch.
@@ -70,6 +73,7 @@ impl Slider {
             dragging,
             overlay: false,
             fill: None,
+            loaded: None,
             notches: Vec::new(),
             snap: None,
             tip: None,
@@ -88,6 +92,13 @@ impl Slider {
     /// The color of the part of the track up to the knob.
     pub fn fill(mut self, color: Hsla) -> Self {
         self.fill = Some(color);
+        self
+    }
+
+    /// The part of the track that's loaded, from 0 to 1, as of a stream:
+    /// brighter than the rest.
+    pub fn loaded(mut self, loaded: Range<f32>) -> Self {
+        self.loaded = Some(loaded);
         self
     }
 
@@ -139,20 +150,44 @@ impl Sizable for Slider {
     }
 }
 
+/// The colors a slider is drawn in.
+struct Colors {
+    track: Hsla,
+    /// What's loaded, over the track.
+    loaded: Hsla,
+    fill: Hsla,
+    knob: Hsla,
+    notch: Hsla,
+}
+
+impl Colors {
+    /// Over video, as `overlay` says, or in the `theme`.
+    fn of(overlay: bool, theme: &Theme) -> Self {
+        if overlay {
+            Self {
+                track: overlay::track(),
+                loaded: overlay::loaded(),
+                fill: overlay::text(),
+                knob: overlay::text(),
+                notch: overlay::notch(),
+            }
+        } else {
+            Self {
+                track: theme.track,
+                loaded: theme.track,
+                fill: theme.accent,
+                knob: theme.accent,
+                notch: theme.background,
+            }
+        }
+    }
+}
+
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let (track, fill, knob_color, notch) = if self.overlay {
-            (
-                overlay::track(),
-                overlay::text(),
-                overlay::text(),
-                overlay::notch(),
-            )
-        } else {
-            (theme.track, theme.accent, theme.accent, theme.background)
-        };
-        let fill = self.fill.unwrap_or(fill);
+        let colors = Colors::of(self.overlay, &theme);
+        let fill = self.fill.unwrap_or(colors.fill);
         let value = self.value.clamp(0.0, 1.0);
         let dragging = self.dragging;
         // A tab stop where it changes something, an arrow moving it a step
@@ -204,7 +239,13 @@ impl RenderOnce for Slider {
             .h(height)
             .w_full()
             .min_w(SLIDER_MIN_WIDTH)
-            .child(Meter::new(value).track(track).fill(fill).with_size(size))
+            .child(
+                Meter::new(value)
+                    .when_some(self.loaded, |meter, part| meter.loaded(part, colors.loaded))
+                    .track(colors.track)
+                    .fill(fill)
+                    .with_size(size),
+            )
             .child(
                 div()
                     .absolute()
@@ -221,7 +262,7 @@ impl RenderOnce for Slider {
                             .ml(-SLIDER_NOTCH / 2.)
                             .w(SLIDER_NOTCH)
                             .h(bar)
-                            .bg(notch)
+                            .bg(colors.notch)
                     }))
                     .child(
                         div()
@@ -232,7 +273,7 @@ impl RenderOnce for Slider {
                             .ml(-knob / 2.)
                             .size(knob)
                             .rounded_full()
-                            .bg(knob_color)
+                            .bg(colors.knob)
                             .when(ringed, |this| {
                                 this.child(focus::ring(knob / 2., window, cx))
                             }),
