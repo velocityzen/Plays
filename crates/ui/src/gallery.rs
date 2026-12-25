@@ -224,16 +224,6 @@ impl GalleryView {
                         .with_size(size),
                 )
                 .child(
-                    Button::new(
-                        SharedString::from(format!("{id}-overlay-primary")),
-                        "Primary",
-                    )
-                    .primary()
-                    .overlay()
-                    .rounded_full()
-                    .with_size(size),
-                )
-                .child(
                     Button::icon(SharedString::from(format!("{id}-overlay-icon")), "play")
                         .overlay()
                         .with_size(size),
@@ -374,12 +364,9 @@ impl GalleryView {
                 row("Slider, notches", theme, &|size, id| {
                     slider(size, id, &|slider| slider.notches(vec![0.25, 0.5, 0.75]))
                 }),
-                over_video(row("Slider, over video", theme, &|size, id| {
-                    slider(size, id, &Slider::overlay)
-                })),
-                over_video(row("Slider, loaded", theme, &|size, id| {
-                    slider(size, id, &|slider| slider.overlay().loaded(value..0.8))
-                })),
+                row("Slider, loaded", theme, &|size, id| {
+                    slider(size, id, &|slider| slider.loaded(value..0.8))
+                }),
                 row("Meter", theme, &|size, _| {
                     Meter::new(value)
                         .w(FILL_WIDTH)
@@ -403,7 +390,7 @@ impl GalleryView {
             this.checked = *row;
             cx.notify();
         }));
-        let menu = |size: ComponentSize, id: &str, overlay: bool| {
+        let menu = |size: ComponentSize, id: &str| {
             let rows = ["Auto", "English", "Off"]
                 .into_iter()
                 .enumerate()
@@ -412,25 +399,22 @@ impl GalleryView {
                     MenuRow::new(SharedString::from(format!("{id}-row-{ix}")), label)
                         .checked(ix == checked)
                         .when(ix == 1, |row| row.detail("AAC"))
-                        .when(overlay, MenuRow::overlay)
                         .with_size(size)
                         .on_click(move |_, window, cx| check(&ix, window, cx))
                 });
-            let panel = Panel::new()
+            Panel::menu()
                 .w(FILL_WIDTH)
                 .py(menu::PADDING)
                 .with_size(size)
-                .children(rows);
-            if overlay { panel.overlay() } else { panel }.into_any_element()
+                .children(rows)
+                .into_any_element()
         };
         section(
             "Surfaces",
             theme,
             vec![
-                row("Menu", theme, &|size, id| menu(size, id, false)),
-                over_video(row("Menu, over video", theme, &|size, id| {
-                    menu(size, id, true)
-                })),
+                row("Menu", theme, &menu),
+                over_video(row("Menu, over video", theme, &menu)),
                 over_video(row("Note", theme, &|size, _| {
                     Panel::note("Volume 80%").with_size(size).into_any_element()
                 })),

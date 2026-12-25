@@ -62,12 +62,7 @@ impl Render for Menu {
                         .anchor(Corner::TopLeft, point(px(0.), px(40.)))
                         .when(self.menu.drawn(cx), |this| {
                             this.menu(
-                                Panel::new()
-                                    .overlay()
-                                    .occlude()
-                                    .w(px(120.))
-                                    .child(item)
-                                    .child(other),
+                                Panel::menu().w(px(120.)).child(item).child(other),
                                 self.menu,
                             )
                         })

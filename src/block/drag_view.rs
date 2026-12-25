@@ -18,7 +18,6 @@ use super::block::Block;
 use super::block_view::{BlockView, Hooks as _};
 use ui::components::Panel;
 use ui::theme::layout::{DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET, WINDOW_DRAG_HEIGHT};
-use ui::theme::overlay;
 
 /// A block being dragged: onto another's place, or about its window.
 #[derive(Clone)]
@@ -69,15 +68,9 @@ impl Render for DraggedTitle {
                 .flex()
                 .when(!after, |row| row.justify_end())
                 .child(
-                    Panel::note(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(overlay::text())
-                            .child(self.title.clone()),
-                    )
-                    .text_xs()
-                    .min_w_0(),
+                    Panel::note(div().min_w_0().truncate().child(self.title.clone()))
+                        .text_xs()
+                        .min_w_0(),
                 ),
         )
     }

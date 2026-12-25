@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyView, App, Context, SharedString, Window, div};
 
 use super::{ComponentSize, Panel, Sizable};
-use crate::theme::{overlay, panel};
+use crate::theme::{Theme, panel};
 
 /// What a control does, said while the mouse rests on it: a note centered
 /// under the control (over it, with no room under it) with its name, and
@@ -52,11 +52,12 @@ impl<T: Into<SharedString>> From<T> for Tooltip {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = Theme::get(window, cx).text_muted;
         let keys = self
             .keys
             .clone()
-            .map(|keys| div().text_color(overlay::text_muted()).child(keys));
+            .map(|keys| div().text_color(muted).child(keys));
         Panel::note(
             div()
                 .flex()

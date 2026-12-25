@@ -221,8 +221,7 @@ fn device_menu(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> i
                 }))
         })
         .collect::<Vec<_>>();
-    Panel::new()
-        .occlude()
+    Panel::menu()
         .w(DEVICE_MENU_WIDTH)
         .max_h(menu::MAX_HEIGHT)
         .scrollable()

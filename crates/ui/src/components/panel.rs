@@ -1,19 +1,22 @@
 use std::panic::Location;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ElementId, Refineable, SharedString, StyleRefinement, Window, div};
+use gpui::{
+    AnyElement, App, ElementId, Pixels, Refineable, SharedString, StyleRefinement, Window, div, px,
+};
 
 use super::{ComponentSize, Sizable};
-use crate::theme::{Look, Theme, backdrop, overlay, panel, radius, sheet};
+use crate::theme::{Look, Theme, backdrop, panel, radius, sheet};
 
-/// A floating panel to put anything in. By default it is a menu's: the
-/// theme's surface color with a hairline border, rounded corners and a
-/// shadow, and no padding, as a menu's rows keep their own room.
-/// [`overlay`](Self::overlay) makes it a panel on the picture instead,
-/// padded, and [`note`](Self::note) is such a panel;
-/// [`sheet`](Self::sheet) is a sheet's card. Its size sets its corners, its
-/// text and, over the picture, its padding. Size, lay out and fill it like
-/// a `div`; styles set on it win over its own.
+/// A floating panel to put anything in, which shows what's under it, a
+/// picture or the window, as Settings' panel look says, in the theme's
+/// colors, with a hairline border and a shadow. They all look so, and
+/// differ in their corners and the room inside: well-rounded and padded,
+/// as the controls over a video ([`new`](Self::new)); a line on a pill
+/// ([`note`](Self::note)); a menu ([`menu`](Self::menu)); and a sheet's
+/// card ([`sheet`](Self::sheet)). Its size sets its corners, its text and
+/// its padding. Size, lay out and fill it like a `div`; styles set on it
+/// win over its own.
 /// [`scrollable`](Self::scrollable) makes what's in it scroll where it's
 /// taller than the panel.
 #[derive(IntoElement)]
@@ -25,8 +28,10 @@ pub struct Panel {
     name: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
+    /// Its corners and padding, by size.
+    corners: [Pixels; 3],
+    padding: [Pixels; 3],
     occlude: bool,
-    overlay: bool,
     scrollable: bool,
     size: ComponentSize,
 }
@@ -46,26 +51,37 @@ impl Panel {
             name: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
+            corners: radius::PANEL,
+            padding: panel::PADDING,
             occlude: false,
-            overlay: false,
             scrollable: false,
             size: ComponentSize::default(),
         }
     }
 
-    /// A note over the picture: a line on a pill.
+    /// A note: a line on a pill.
     #[track_caller]
     pub fn note(text: impl IntoElement) -> Self {
         Self::new()
-            .overlay()
             .rounded_full()
             .py(panel::NOTE_PADDING_Y)
             .child(text)
     }
 
-    /// The card of a sheet ([`Sheet`](super::Sheet)): a menu's look with a
-    /// sheet's corners and width, narrower where there's less room, and
-    /// padded, what's in it one under the other.
+    /// A menu, which takes the mouse, not padded: its rows keep their own
+    /// room.
+    #[track_caller]
+    pub fn menu() -> Self {
+        Self {
+            corners: radius::MENU,
+            padding: [px(0.); 3],
+            ..Self::new().occlude()
+        }
+    }
+
+    /// The card of a sheet ([`Sheet`](super::Sheet)), as wide as sheets
+    /// are, narrower where there's less room, what's in it one under the
+    /// other.
     #[track_caller]
     pub fn sheet() -> Self {
         Self::new()
@@ -76,15 +92,6 @@ impl Panel {
             .flex_col()
             .gap_3()
             .p_4()
-    }
-
-    /// For drawing over video, which is dark in both themes: light text
-    /// and well-rounded superellipse corners, no border or shadow, over the
-    /// picture as Settings' panel look shows it (see-through black when
-    /// plain). Use `overlay::text_muted()` for dimmer text in it.
-    pub fn overlay(mut self) -> Self {
-        self.overlay = true;
-        self
     }
 
     /// What's in it scrolls up and down where it's taller than the panel,
@@ -105,9 +112,9 @@ impl Panel {
         self
     }
 
-    /// Take the mouse, so clicks and hovers don't reach what is under it:
-    /// for menus and sheets, but not for notes, which would stop the block
-    /// under them counting as hovered.
+    /// Take the mouse, so clicks and hovers don't reach what is under it, as
+    /// menus and sheets do: not for notes, which would stop the block under
+    /// them counting as hovered.
     pub fn occlude(mut self) -> Self {
         self.occlude = true;
         self
@@ -136,26 +143,18 @@ impl ParentElement for Panel {
 impl RenderOnce for Panel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let size = self.size;
-        let panel = size.text(div().overflow_hidden());
-        let mut panel = if self.overlay {
-            let panel = panel
-                .superellipse(size.pick(radius::OVERLAY))
-                .p(size.pick(panel::OVERLAY_PADDING))
-                .text_color(overlay::text());
-
-            match backdrop::for_look(Look::get(cx).panels) {
-                Some(backdrop) => panel.backdrop(backdrop),
-                None => panel.bg(overlay::scrim()),
-            }
-        } else {
-            let theme = Theme::get(window, cx);
-            panel
-                .superellipse(size.pick(radius::MENU))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.surface)
-                .shadow_lg()
-                .text_color(theme.text)
+        let theme = Theme::get(window, cx);
+        let panel = size
+            .text(div().overflow_hidden())
+            .superellipse(size.pick(self.corners))
+            .p(size.pick(self.padding))
+            .border(panel::BORDER)
+            .border_color(theme.border)
+            .shadow_lg()
+            .text_color(theme.text);
+        let mut panel = match backdrop::for_look(Look::get(cx).panels, theme.dark) {
+            Some(backdrop) => panel.backdrop(backdrop),
+            None => panel.bg(backdrop::plain(theme.dark)),
         };
         refine(panel.style(), self.style);
         let panel = panel
@@ -191,7 +190,7 @@ fn refine(own: &mut StyleRefinement, mut given: StyleRefinement) {
 }
 
 /// What a panel too short for what's in it scrolls, and how each look
-/// draws the picture under an overlay panel.
+/// draws what's under a panel.
 #[cfg(test)]
 #[path = "tests/panel.rs"]
 mod tests;

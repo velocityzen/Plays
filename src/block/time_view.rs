@@ -20,7 +20,7 @@ use media::chapters::Chapter;
 use ui::components::{Badge, MenuRow, Panel, Popover};
 use ui::theme::player::{TIME_MENU_OFFSET, TIME_MENU_WIDTH};
 use ui::theme::text::TextStyle;
-use ui::theme::{Theme, menu, overlay};
+use ui::theme::{Theme, menu};
 
 /// Where a file is, for the time under its seek bar.
 pub(super) struct Place {
@@ -194,7 +194,6 @@ fn render_time(badge: Option<impl IntoElement>, time_label: String) -> Div {
                 .truncate()
                 .text_xs()
                 .text_figures_even()
-                .text_color(overlay::text())
                 .child(time_label),
         )
 }
@@ -231,8 +230,7 @@ fn render_time_menu(theme: &Theme, cx: &Context<BlockView>) -> AnyElement {
             .when(!first, |this| this.border_t_1().border_color(theme.border))
             .children(rows)
     };
-    Panel::new()
-        .occlude()
+    Panel::menu()
         .w(TIME_MENU_WIDTH)
         .child(section(precisions.into(), true))
         .child(section(durations.into(), false))

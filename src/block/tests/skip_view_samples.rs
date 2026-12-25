@@ -77,10 +77,8 @@ fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestA
     // All the way round, faint, and a quarter of the way clockwise from
     // its top, bright: the top right of the ring.
     let [(round, faint), (quarter, bright)] = <[_; 2]>::try_from(paths).unwrap();
-    assert_eq!(
-        (faint, bright),
-        (overlay::track().into(), overlay::text().into())
-    );
+    let theme = cx.update(|window, cx| Theme::get(window, cx));
+    assert_eq!((faint, bright), (theme.track.into(), theme.text.into()));
     let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
     assert!(near(round.left(), countdown.left()) && near(round.right(), countdown.right()));
     assert!(near(round.top(), countdown.top()) && near(round.bottom(), countdown.bottom()));

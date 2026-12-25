@@ -102,7 +102,6 @@ impl BlockControlsView {
             return None;
         }
         let button = Button::icon("cast", "cast")
-            .overlay()
             // Not over its menu.
             .when(!self.cast_menu.is_open(), |button| {
                 button.tooltip("Play On")
@@ -185,8 +184,7 @@ fn render_cast_menu(
         .then(|| render_video_on(block, screens, here, video, theme, cx));
     let audio = (!outputs.is_empty() || !sound.is_empty())
         .then(|| render_audio_on(block, outputs, sound, cx));
-    Panel::new()
-        .occlude()
+    Panel::menu()
         .flex()
         .flex_col()
         .w(CAST_MENU_WIDTH)

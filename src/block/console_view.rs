@@ -10,20 +10,18 @@ use super::block_view::BlockView;
 use super::console::Row;
 use ui::components::Panel;
 use ui::theme::console::{FONT, LABEL_WIDTH, MAX_WIDTH};
-use ui::theme::overlay;
-use ui::theme::panel;
+use ui::theme::{Theme, panel};
 
 impl BlockView {
-    pub(super) fn render_console(&self, block: &Block, cx: &App) -> Option<Div> {
+    pub(super) fn render_console(&self, block: &Block, theme: &Theme, cx: &App) -> Option<Div> {
         if !block.shows_console() {
             return None;
         }
         // Apart by margins, not a flex gap: the panel is a block, which
         // taffy sizes at the width its lines wrap to (a flex column in
         // the row it's in is as tall as they'd be unwrapped).
-        let sections = (block.console_sections().into_iter().enumerate()).map(|(at, (_, rows))| {
-            lines(rows, overlay::text_muted()).when(at > 0, |this| this.mt_2())
-        });
+        let sections = (block.console_sections().into_iter().enumerate())
+            .map(|(at, (_, rows))| lines(rows, theme.text_muted).when(at > 0, |this| this.mt_2()));
         // Within the block, above its controls: its lines wrap where it's
         // narrow, and it scrolls where it's short.
         Some(
@@ -38,7 +36,6 @@ impl BlockView {
                 .items_start()
                 .child(
                     Panel::new()
-                        .overlay()
                         .id("console")
                         .scrollable()
                         .min_w_0()
@@ -46,7 +43,6 @@ impl BlockView {
                         .max_h_full()
                         .font_family(FONT)
                         .text_xs()
-                        .text_color(overlay::text())
                         .children(sections),
                 ),
         )

@@ -104,7 +104,7 @@ impl Pane for AppearancePane {
                     row_for(
                         &setting::PANELS,
                         Some(
-                            "How the controls, notes and menus on a video show it through them"
+                            "How the controls, notes, menus and sheets show what's under them"
                                 .into(),
                         ),
                         Segmented::new("panels", &fields::PANELS, s.panels)

@@ -4,13 +4,13 @@
 
 use gpui::prelude::*;
 use gpui::{
-    Behind, Context, Corners, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    Background, Behind, Context, Corners, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
     VisualTestContext, Window, WindowBackgroundAppearance, div, point, px,
 };
 
 use super::{ComponentSize, Panel};
-use crate::testing::{find, set_up};
-use crate::theme::{Look, PanelLook, overlay, radius, sheet};
+use crate::testing::{click, find, set_up};
+use crate::theme::{Look, PanelLook, Theme, ThemeMode, backdrop, radius, sheet};
 
 const ROWS: usize = 10;
 const ROW: Pixels = px(30.);
@@ -151,7 +151,7 @@ fn a_scrollable_panel_with_room_for_whats_in_it_stays_put(cx: &mut TestAppContex
     assert_eq!(find(cx, "left-0"), first);
 }
 
-/// How each look draws the picture under an overlay panel, drawn off
+/// How each look draws what's under a panel, drawn off
 /// screen by the renderer windows use on macOS (Linux's has the same
 /// shaders in WGSL).
 #[cfg(target_os = "macos")]
@@ -172,7 +172,6 @@ impl Render for OverThePicture {
         });
         div().size_full().p_8().child(
             Panel::new()
-                .overlay()
                 .id("over")
                 .w(px(200.))
                 .h(px(80.))
@@ -193,7 +192,7 @@ fn a_panel_has_whats_behind_a_see_through_window_blurred_or_under_glass_as_its_l
     assert_eq!(regions.len(), 1, "{regions:?}");
     let region = &regions[0];
     assert_eq!(region.bounds, panel);
-    let corner = ComponentSize::default().pick(radius::OVERLAY);
+    let corner = ComponentSize::default().pick(radius::PANEL);
     assert_eq!(region.corner_radii, Corners::all(corner));
     assert!(region.corner_smoothing > 0., "a superellipse's corners");
     assert_eq!(region.opacity, 1.);
@@ -220,14 +219,7 @@ fn a_panel_has_whats_behind_a_see_through_window_blurred_or_under_glass_as_its_l
     // Under glass as Glass and Glow, blurred as Tint, and nothing as Plain,
     // which has no backdrop.
     let look = |panels, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            Look {
-                panels,
-                ..Look::get(cx)
-            }
-            .set(cx)
-        });
-        cx.run_until_parked();
+        look(cx, ThemeMode::System, panels);
         cx.behind_regions()
     };
     for (panels, behind) in [
@@ -248,8 +240,8 @@ fn a_panel_has_whats_behind_a_see_through_window_blurred_or_under_glass_as_its_l
     assert_eq!(look(PanelLook::Frosted, cx), regions);
 }
 
-/// Two notes, as over the picture, in a window whose text is dark, as it
-/// is in light mode: one sized from outside, as Buffering is, one not.
+/// Two notes, in a window whose text is of another color: one sized from
+/// outside, as Buffering is, one not.
 struct Notes;
 
 impl Render for Notes {
@@ -259,21 +251,24 @@ impl Render for Notes {
             .flex()
             .gap_4()
             .p_4()
-            .text_color(gpui::black())
+            .text_color(gpui::red())
             .child(Panel::note("Small").text_xs())
             .child(Panel::note("Usual"))
     }
 }
 
 #[gpui::test]
-fn a_notes_text_is_light_however_its_sized(cx: &mut TestAppContext) {
+fn a_notes_text_is_the_themes_however_its_sized(cx: &mut TestAppContext) {
     cx.update(set_up);
     let (_, cx) = cx.add_window_view(|_, _| Notes);
-    cx.run_until_parked();
-    let colors = cx.update(|window, _| window.painted_text_colors());
-    assert_eq!(colors.len(), 2, "{colors:?}");
-    for (text, color) in colors {
-        assert_eq!(color, overlay::text(), "{text}");
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        look(cx, mode, PanelLook::Frosted);
+        let (colors, theme) =
+            cx.update(|window, cx| (window.painted_text_colors(), Theme::get(window, cx)));
+        assert_eq!(colors.len(), 2, "{colors:?}");
+        for (text, color) in colors {
+            assert_eq!(color, theme.text, "{mode:?}: {text}");
+        }
     }
     let lines = cx.update(|window, _| window.painted_text());
     let height = |text: &str| {
@@ -348,4 +343,81 @@ fn styles_set_on_a_sheets_card_win_over_its_own(cx: &mut TestAppContext) {
     assert_eq!(card.size.width, wide);
     assert_eq!(first.origin, card.origin + point(border, border));
     assert_eq!(second.top(), first.bottom());
+}
+
+/// Look so from now on, drawn again.
+fn look(cx: &mut VisualTestContext, mode: ThemeMode, panels: PanelLook) {
+    cx.update(|_, cx| Look { mode, panels }.set(cx));
+    cx.run_until_parked();
+}
+
+/// One of each kind of panel, apart from each other, over something that
+/// counts the clicks reaching it.
+#[derive(Default)]
+struct EachKind {
+    under: usize,
+}
+
+const KINDS: [&str; 4] = ["panel", "note", "menu", "sheet"];
+
+impl Render for EachKind {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let kinds = [
+            Panel::new().child("A panel"),
+            Panel::note("A note"),
+            Panel::menu().child("A menu"),
+            Panel::sheet().child("On a sheet"),
+        ];
+        div()
+            .id("under")
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_4()
+            .on_click(cx.listener(|this, _, _, _| this.under += 1))
+            .children(KINDS.into_iter().zip(kinds).map(|(id, panel)| panel.id(id)))
+    }
+}
+
+#[gpui::test]
+fn every_kind_of_panel_has_the_one_look_in_dark_mode_and_light(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let (_, cx) = cx.add_window_view(|_, _| EachKind::default());
+    for (mode, dark) in [(ThemeMode::Dark, true), (ThemeMode::Light, false)] {
+        for panels in [
+            PanelLook::Frosted,
+            PanelLook::Glass,
+            PanelLook::Glow,
+            PanelLook::Tint,
+        ] {
+            look(cx, mode, panels);
+            let style = backdrop::for_look(panels, dark).unwrap();
+            let drawn = KINDS.map(|kind| (find(cx, kind), style));
+            let backdrops = cx.update(|window, _| window.painted_backdrops());
+            assert_eq!(backdrops, drawn, "{mode:?}, {panels:?}");
+        }
+
+        look(cx, mode, PanelLook::Plain);
+        assert_eq!(cx.update(|window, _| window.painted_backdrops()), []);
+        let plain = Background::from(backdrop::plain(dark));
+        for kind in KINDS {
+            let at = find(cx, kind);
+            let quads = cx.update(|window, _| window.painted_quads());
+            assert!(quads.contains(&(at, plain)), "{mode:?}: {kind} is plain");
+        }
+    }
+}
+
+/// A menu's clicks are its own; a note's or another panel's are what's
+/// under it's too, unless it takes the mouse.
+#[gpui::test]
+fn a_menu_takes_the_mouse_and_other_panels_leave_it(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let (view, cx) = cx.add_window_view(|_, _| EachKind::default());
+    cx.run_until_parked();
+    for (kind, reaching) in [("panel", 1), ("note", 2), ("menu", 2)] {
+        click(cx, kind);
+        assert_eq!(view.read_with(cx, |view, _| view.under), reaching, "{kind}");
+    }
 }

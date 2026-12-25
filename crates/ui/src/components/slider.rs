@@ -16,7 +16,7 @@ use crate::theme::controls::{
     SLIDER_OVER_TIP_GAP, SLIDER_TIP_GAP,
 };
 use crate::theme::text::TextStyle;
-use crate::theme::{Theme, menu, overlay};
+use crate::theme::{Theme, menu};
 
 /// Where a drag is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,7 +49,6 @@ pub struct Slider {
     id: ElementId,
     value: f32,
     dragging: Rc<Cell<bool>>,
-    overlay: bool,
     fill: Option<Hsla>,
     /// What's loaded, from 0 to 1.
     loaded: Option<Range<f32>>,
@@ -71,7 +70,6 @@ impl Slider {
             id: id.into(),
             value,
             dragging,
-            overlay: false,
             fill: None,
             loaded: None,
             notches: Vec::new(),
@@ -83,13 +81,8 @@ impl Slider {
         }
     }
 
-    /// Colors for drawing over video, which is dark in both themes.
-    pub fn overlay(mut self) -> Self {
-        self.overlay = true;
-        self
-    }
-
-    /// The color of the part of the track up to the knob.
+    /// The color of its knob and the part of the track up to it, in place
+    /// of the accent.
     pub fn fill(mut self, color: Hsla) -> Self {
         self.fill = Some(color);
         self
@@ -150,44 +143,10 @@ impl Sizable for Slider {
     }
 }
 
-/// The colors a slider is drawn in.
-struct Colors {
-    track: Hsla,
-    /// What's loaded, over the track.
-    loaded: Hsla,
-    fill: Hsla,
-    knob: Hsla,
-    notch: Hsla,
-}
-
-impl Colors {
-    /// Over video, as `overlay` says, or in the `theme`.
-    fn of(overlay: bool, theme: &Theme) -> Self {
-        if overlay {
-            Self {
-                track: overlay::track(),
-                loaded: overlay::loaded(),
-                fill: overlay::text(),
-                knob: overlay::text(),
-                notch: overlay::notch(),
-            }
-        } else {
-            Self {
-                track: theme.track,
-                loaded: theme.track,
-                fill: theme.accent,
-                knob: theme.accent,
-                notch: theme.background,
-            }
-        }
-    }
-}
-
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let colors = Colors::of(self.overlay, &theme);
-        let fill = self.fill.unwrap_or(colors.fill);
+        let fill = self.fill.unwrap_or(theme.accent);
         let value = self.value.clamp(0.0, 1.0);
         let dragging = self.dragging;
         // A tab stop where it changes something, an arrow moving it a step
@@ -241,8 +200,8 @@ impl RenderOnce for Slider {
             .min_w(SLIDER_MIN_WIDTH)
             .child(
                 Meter::new(value)
-                    .when_some(self.loaded, |meter, part| meter.loaded(part, colors.loaded))
-                    .track(colors.track)
+                    // Over the track, so as bright again.
+                    .when_some(self.loaded, |meter, part| meter.loaded(part, theme.track))
                     .fill(fill)
                     .with_size(size),
             )
@@ -262,7 +221,7 @@ impl RenderOnce for Slider {
                             .ml(-SLIDER_NOTCH / 2.)
                             .w(SLIDER_NOTCH)
                             .h(bar)
-                            .bg(colors.notch)
+                            .bg(theme.background)
                     }))
                     .child(
                         div()
@@ -273,7 +232,7 @@ impl RenderOnce for Slider {
                             .ml(-knob / 2.)
                             .size(knob)
                             .rounded_full()
-                            .bg(colors.knob)
+                            .bg(fill)
                             .when(ringed, |this| {
                                 this.child(focus::ring(knob / 2., window, cx))
                             }),

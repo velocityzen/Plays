@@ -317,8 +317,7 @@ fn language_menu(
         }))
         .on_action(cx.listener(|view, _: &Shut, _, cx| shut(view, cx)))
         .child(
-            Panel::new()
-                .occlude()
+            Panel::menu()
                 .w(LANGUAGE_MENU_WIDTH)
                 // Return adds the first only from the search: on a row, it
                 // adds that row's.

@@ -524,6 +524,7 @@ fn panels_over_the_video_show_it_through_them_as_settings_say(cx: &mut TestAppCo
     ] {
         cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = look));
         let backdrops = backdrops(&mut cx);
+        let dark = cx.update(|window, cx| Theme::get(window, cx).dark);
         assert!(
             backdrops
                 .iter()
@@ -533,7 +534,7 @@ fn panels_over_the_video_show_it_through_them_as_settings_say(cx: &mut TestAppCo
         assert!(
             backdrops
                 .iter()
-                .all(|(_, style)| Some(*style) == backdrop::for_look(look)),
+                .all(|(_, style)| Some(*style) == backdrop::for_look(look, dark)),
             "{look:?}: {backdrops:?}"
         );
     }

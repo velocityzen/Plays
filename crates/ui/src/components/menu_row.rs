@@ -8,7 +8,7 @@ use super::{ClickHandler, ComponentSize, Sizable};
 use crate::focus::{self, KeyFocus};
 use crate::theme::controls;
 use crate::theme::menu::{CHECK_WIDTH, ROW_HEIGHT, ROW_PADDING};
-use crate::theme::{Theme, overlay, radius};
+use crate::theme::{Theme, radius};
 
 /// Rows light up as a whole, details included.
 const GROUP: &str = "menu-row";
@@ -27,7 +27,6 @@ pub struct MenuRow {
     /// Whether room is kept before the name for the check.
     checkable: bool,
     detail: Option<AnyElement>,
-    overlay: bool,
     /// Lit by its menu, which keeps which row the keys are at.
     lit: Option<bool>,
     size: ComponentSize,
@@ -43,7 +42,6 @@ impl MenuRow {
             checked: false,
             checkable: true,
             detail: None,
-            overlay: false,
             lit: None,
             size: ComponentSize::Medium,
             on_click: None,
@@ -68,12 +66,6 @@ impl MenuRow {
     /// font's sample.
     pub fn detail(mut self, detail: impl IntoElement) -> Self {
         self.detail = Some(detail.into_any_element());
-        self
-    }
-
-    /// Colors for drawing over video, which is dark in both themes.
-    pub fn overlay(mut self) -> Self {
-        self.overlay = true;
         self
     }
 
@@ -109,12 +101,7 @@ impl Styled for MenuRow {
 impl RenderOnce for MenuRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let muted = if self.overlay {
-            overlay::text_muted()
-        } else {
-            theme.text_muted
-        };
-        let accent = theme.accent;
+        let (muted, accent) = (theme.text_muted, theme.accent);
         let size = self.size;
         let clickable = self.on_click.is_some();
         // Tests find a row by its id.

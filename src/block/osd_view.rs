@@ -128,10 +128,9 @@ pub fn update_note(notice: &Notice) -> Div {
     )
 }
 
-/// A button on a note over the picture, as round as the note is: frosted
-/// where it's primary, else just its label until hovered.
+/// A button on a note, as round as the note is.
 pub(super) fn note_button(button: Button) -> Button {
-    button.overlay().small().rounded_full()
+    button.small().rounded_full()
 }
 
 /// The reel `shown` after a track or tone mapping was picked: it rolls a
@@ -160,7 +159,6 @@ fn render_reel(reel: &Reel, shown: Duration) -> AnyElement {
         }
         Some(
             reel_row(("reel", (row + 2) as usize), reel.row(row)?, row == 0)
-                .overlay()
                 .absolute()
                 .left_0()
                 .right_0()
@@ -174,11 +172,10 @@ fn render_reel(reel: &Reel, shown: Duration) -> AnyElement {
         reel.rows
             .iter()
             .enumerate()
-            .map(|(at, row)| reel_row(("reel-width", at), row, true).overlay()),
+            .map(|(at, row)| reel_row(("reel-width", at), row, true)),
     );
     Panel::new()
         .id("reel")
-        .overlay()
         .max_w_full()
         .p(menu::PADDING)
         .child(

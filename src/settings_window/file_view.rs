@@ -97,8 +97,7 @@ fn menu(theme: &Theme, cx: &mut Context<SettingsView>) -> impl IntoElement {
             })
             .child(row)
     });
-    Panel::new()
-        .occlude()
+    Panel::menu()
         .w(FILE_MENU_WIDTH)
         .child(div().py(menu::PADDING).children(rows))
 }

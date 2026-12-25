@@ -29,7 +29,7 @@ use ui::components::{
     Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };
 use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
-use ui::theme::{Theme, controls, overlay, panel};
+use ui::theme::{Theme, controls, panel};
 
 /// The controls' panel is small: it is short, and has buttons close to its
 /// corners.
@@ -40,7 +40,8 @@ const PANEL_SIZE: ComponentSize = ComponentSize::Small;
 /// while they show.
 pub(super) fn height(live: bool) -> Pixels {
     panel::INSET
-        + PANEL_SIZE.pick(panel::OVERLAY_PADDING) * 2.
+        + PANEL_SIZE.pick(panel::PADDING) * 2.
+        + panel::BORDER * 2.
         + ComponentSize::Medium.pick(controls::HEIGHT)
         + if live {
             px(0.)
@@ -286,7 +287,6 @@ impl BlockControlsView {
             )
             .child(
                 Panel::new()
-                    .overlay()
                     .with_size(PANEL_SIZE)
                     .flex()
                     .flex_col()
@@ -297,7 +297,6 @@ impl BlockControlsView {
                             loaded,
                             notches,
                             (tip, over_tip),
-                            theme,
                             cx,
                         ))
                     })
@@ -334,13 +333,10 @@ impl BlockControlsView {
             Option<impl Fn(f32) -> Option<SharedString> + 'static>,
             Option<impl Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>,
         ),
-        theme: &Theme,
         cx: &Context<BlockView>,
     ) -> Div {
         div().px_1().debug_selector(|| "seek".into()).child(
             Slider::new("seek", progress, self.seek_drag.clone())
-                .overlay()
-                .fill(theme.accent)
                 .when_some(loaded, Slider::loaded)
                 .notches(notches)
                 .when_some(tip, Slider::tip)
@@ -402,9 +398,8 @@ impl BlockControlsView {
             .when(shows(Control::Loop), |this| {
                 this.child(
                     Button::icon("loop", "loop")
-                        .overlay()
                         .tooltip(command_tooltip("block.playback.loop.toggle", cx))
-                        .icon_color(overlay::text_muted())
+                        .icon_color(theme.text_muted)
                         .selected(looping)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send("block.playback.loop.toggle", Value::Null, cx);
@@ -414,7 +409,6 @@ impl BlockControlsView {
             .when(shows(Control::Mute), |this| {
                 this.child(
                     Button::icon("mute", volume_icon)
-                        .overlay()
                         .tooltip(command_tooltip("block.audio.mute.toggle", cx))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send("block.audio.mute.toggle", Value::Null, cx);
@@ -439,7 +433,7 @@ impl BlockControlsView {
                                 },
                                 self.volume_drag.clone(),
                             )
-                            .overlay()
+                            .fill(theme.text)
                             .on_change(cx.listener(BlockView::on_volume)),
                         ),
                 )
@@ -456,7 +450,6 @@ impl BlockControlsView {
     ) -> Popover {
         let subtitles_on = info.subtitle_track.is_some();
         let button = Button::icon("tracks", "subtitles")
-            .overlay()
             // Not over its menu.
             .when(!self.tracks_menu.is_open(), |button| {
                 button.tooltip("Tracks")
@@ -565,7 +558,6 @@ fn render_transport(keys: [Key; 5], shown: &[Control], cx: &Context<BlockView>) 
         .map(|key| {
             let command = key.command;
             Button::icon(key.id, key.icon)
-                .overlay()
                 .tooltip(command_tooltip(command, cx))
                 .disabled(key.disabled)
                 .on_click(cx.listener(move |this, _, _, cx| {

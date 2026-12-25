@@ -571,7 +571,7 @@ settings! {
     ),
     PANELS = (
         "panels",
-        "Panels over the video",
+        "Panels",
         "Appearance",
         Kind::Choice(|| choices(&super::PANELS)),
     ),

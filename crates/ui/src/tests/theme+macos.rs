@@ -112,7 +112,7 @@ fn over_a_colorful_picture_the_name_glows_in_the_accent_not_the_pictures_colors(
     assert!(r > 0.05 && b < 0.01, "red, not blue: {r} {b}");
     let glow = BackdropStyle {
         edge: px(0.),
-        ..backdrop::for_look(PanelLook::Glow).unwrap()
+        ..backdrop::for_look(PanelLook::Glow, true).unwrap()
     };
     let (r, b) = added(glow);
     assert!(r > 0.05 && b < 0.01, "as Glow panels do: {r} {b}");

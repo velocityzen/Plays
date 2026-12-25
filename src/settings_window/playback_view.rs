@@ -233,8 +233,7 @@ fn format_menu(picked: RowFormat, cx: &mut Context<SettingsView>) -> impl IntoEl
                 cx.notify();
             }))
     });
-    Panel::new()
-        .occlude()
+    Panel::menu()
         .w(ROW_FORMAT_WIDTH)
         .py(menu::PADDING)
         .children(rows)

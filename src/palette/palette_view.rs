@@ -441,7 +441,7 @@ impl PaletteView {
             .h(FIELD_HEIGHT)
             .px_3()
             .superellipse(FIELD_RADIUS)
-            .bg(theme.surface_hover)
+            .bg(theme.hover)
             .child(
                 div()
                     .debug_selector(|| "palette-search-icon".into())
@@ -460,7 +460,7 @@ impl PaletteView {
                         .px_2()
                         .py_0p5()
                         .superellipse(radius::ROW)
-                        .bg(theme.surface_active)
+                        .bg(theme.active)
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
                         .child(command),

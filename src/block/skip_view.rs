@@ -20,7 +20,7 @@ use super::osd_view::note_button;
 use super::skip::{Skip, ring, seconds};
 use ui::components::{Button, ComponentSize, Icon, Panel};
 use ui::theme::player::{COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
-use ui::theme::{controls, overlay, panel};
+use ui::theme::{Theme, controls, panel};
 
 impl BlockView {
     /// Skip's button, as `skip` is, with the countdown before it while it
@@ -31,12 +31,13 @@ impl BlockView {
         block: &Block,
         skip: Skip,
         overlays: f32,
+        theme: &Theme,
         cx: &Context<Self>,
     ) -> Div {
         let countdown = match skip {
             Skip::Next {
                 countdown: Some(left),
-            } => Some(render_countdown(left, cx)),
+            } => Some(render_countdown(left, theme, cx)),
             _ => None,
         };
         let button = note_button(Button::new("skip", skip.label()).ghost()).on_click(
@@ -68,8 +69,9 @@ impl BlockView {
 
 /// The ring counting down with `left`, the seconds in it; hovered, a cross
 /// that calls going on off.
-fn render_countdown(left: f64, cx: &Context<BlockView>) -> Stateful<Div> {
+fn render_countdown(left: f64, theme: &Theme, cx: &Context<BlockView>) -> Stateful<Div> {
     const GROUP: &str = "skip-countdown";
+    let (hover, track, text) = (theme.hover, theme.track, theme.text);
     let part = ring(left);
     let size = ComponentSize::Small.pick(controls::HEIGHT);
     let shown_on_hover = |shown: bool| {
@@ -97,7 +99,7 @@ fn render_countdown(left: f64, cx: &Context<BlockView>) -> Stateful<Div> {
         .size(size)
         .rounded_full()
         .cursor_pointer()
-        .hover(|style| style.bg(overlay::hover()))
+        .hover(move |style| style.bg(hover))
         .on_click(cx.listener(|this, _, _, cx| {
             this.send("block.playback.stay", Value::Null, cx);
         }))
@@ -105,7 +107,7 @@ fn render_countdown(left: f64, cx: &Context<BlockView>) -> Stateful<Div> {
             canvas(
                 |_, _, _| {},
                 move |bounds, (), window, _| {
-                    for (part, color) in [(1., overlay::track()), (part, overlay::text())] {
+                    for (part, color) in [(1., track), (part, text)] {
                         if let Some(arc) = arc(bounds, part) {
                             window.paint_path(arc, color);
                         }
@@ -117,14 +119,13 @@ fn render_countdown(left: f64, cx: &Context<BlockView>) -> Stateful<Div> {
         .child(
             shown_on_hover(false)
                 .text_size(COUNTDOWN_SECONDS)
-                .text_color(overlay::text())
                 .child(seconds(left).to_string()),
         )
         .child(
             shown_on_hover(true).child(
                 Icon::new("close")
                     .size(COUNTDOWN_SECONDS)
-                    .color(overlay::text())
+                    .color(text)
                     .debug_selector("skip-stay"),
             ),
         )

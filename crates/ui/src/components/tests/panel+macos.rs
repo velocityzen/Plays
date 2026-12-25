@@ -19,8 +19,9 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
 }
 
+/// `look`'s in dark mode.
 fn look(look: PanelLook) -> BackdropStyle {
-    backdrop::for_look(look).expect("a backdrop")
+    backdrop::for_look(look, true).expect("a backdrop")
 }
 
 /// The panel, with `style`.
@@ -366,4 +367,22 @@ fn over_what_is_drawn_a_panel_and_an_icon_leave_the_window_opaque_and_no_more() 
     let ([.., once], [.., twice]) = (picture.pixel(50, MIDDLE), picture.pixel(200, MIDDLE));
     assert!((once - 0.5).abs() < 1e-3, "half: {once}");
     assert!((twice - 0.75).abs() < 1e-3, "three quarters: {twice}");
+}
+
+#[test]
+fn each_look_is_dark_in_dark_mode_and_light_in_light_mode_whatever_is_under_it() {
+    for look in BACKDROPS {
+        for (dark, right) in [(true, 0.0..0.5), (false, 0.5..1.01)] {
+            let picture = draw(&black_and_white(), backdrop::for_look(look, dark).unwrap());
+            let (left, bright) = (picture.luma(110, MIDDLE), picture.luma(290, MIDDLE));
+            assert!(
+                right.contains(&left) && right.contains(&bright),
+                "{look:?}, dark {dark}: {left} on black, {bright} on white"
+            );
+            assert!(
+                bright > left,
+                "{look:?}, dark {dark}: it shows which is which"
+            );
+        }
+    }
 }

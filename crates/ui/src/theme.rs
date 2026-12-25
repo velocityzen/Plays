@@ -14,14 +14,15 @@ pub enum ThemeMode {
     Light,
 }
 
-/// How panels over the video (its controls, notes, menus and console) show
-/// the picture through them.
+/// How panels (the controls over a video, its notes and console, menus and
+/// sheets) show what's under them, darkened in dark mode, lightened in
+/// light mode.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelLook {
-    /// See-through black.
+    /// See-through black, or white in light mode.
     Plain,
-    /// The picture blurred and darkened.
+    /// The picture blurred.
     #[default]
     Frosted,
     /// Glass: the picture a little frosted, under a clear, polished edge
@@ -194,11 +195,18 @@ pub fn refresh_system_colors(cx: &mut App) {
 
 #[derive(Clone)]
 pub struct Theme {
+    /// Whether it's dark mode's.
+    pub dark: bool,
     pub font: SharedString,
     pub background: Hsla,
     pub surface: Hsla,
     pub surface_hover: Hsla,
     pub surface_active: Hsla,
+    /// Laid over what's under something with no fill of its own, on a panel
+    /// or not, while it's hovered.
+    pub hover: Hsla,
+    /// As `hover`, while it's pressed or on.
+    pub active: Hsla,
     pub border: Hsla,
     pub text: Hsla,
     pub text_muted: Hsla,
@@ -254,11 +262,14 @@ impl Theme {
             background.blend(text.opacity(0.04))
         };
         Self {
+            dark,
             font,
             background,
             surface,
             surface_hover: surface.blend(text.opacity(0.07)),
             surface_active: surface.blend(text.opacity(0.12)),
+            hover: text.opacity(0.12),
+            active: text.opacity(0.18),
             border,
             text,
             text_muted,
@@ -273,7 +284,8 @@ impl Theme {
     }
 }
 
-/// Colors for controls drawn on top of video, which is dark in both themes.
+/// Colors for what's drawn right on the picture, on no panel, which is dark
+/// in both themes: a block's header, and the outline of one that floats.
 pub mod overlay {
     use gpui::{Hsla, hsla};
 
@@ -287,21 +299,6 @@ pub mod overlay {
     pub fn hover() -> Hsla {
         hsla(0.0, 0.0, 1.0, 0.16)
     }
-    /// A primary button's frosted fill over video, at rest and hovered or
-    /// pressed: the accent would fight the picture.
-    pub fn fill() -> Hsla {
-        hsla(0.0, 0.0, 1.0, 0.24)
-    }
-    pub fn fill_hover() -> Hsla {
-        hsla(0.0, 0.0, 1.0, 0.34)
-    }
-    pub fn track() -> Hsla {
-        hsla(0.0, 0.0, 1.0, 0.28)
-    }
-    /// What's loaded of a stream, over a slider's track.
-    pub fn loaded() -> Hsla {
-        hsla(0.0, 0.0, 1.0, 0.5)
-    }
     pub fn scrim() -> Hsla {
         hsla(0.0, 0.0, 0.0, 0.62)
     }
@@ -312,14 +309,11 @@ pub mod overlay {
     pub fn outline() -> Hsla {
         hsla(0.0, 0.0, 1.0, 0.2)
     }
-    /// A notch cut in a slider's track, as where a chapter starts.
-    pub fn notch() -> Hsla {
-        hsla(0.0, 0.0, 0.0, 0.55)
-    }
 }
 
-/// How panels over the video show it through them, by the look Settings
-/// pick (see `gpui::BackdropStyle`).
+/// How panels show what's under them, by the look Settings pick (see
+/// `gpui::BackdropStyle`), in dark mode and light: the same glass, dark or
+/// light enough for the theme's text to read over any picture.
 pub mod backdrop {
     use gpui::{BackdropStyle, Behind, Hsla, hsla, px};
 
@@ -330,7 +324,7 @@ pub mod backdrop {
     /// as it is; its halo no farther than the name is from the top of its
     /// block, so it's drawn whole.
     pub fn front_name(accent: Hsla) -> BackdropStyle {
-        let glow = for_look(PanelLook::Glow).unwrap_or_default();
+        let glow = for_look(PanelLook::Glow, true).unwrap_or_default();
         BackdropStyle {
             edge: glow.edge,
             glow: glow.glow,
@@ -340,35 +334,51 @@ pub mod backdrop {
         }
     }
 
+    /// What a plain panel is filled with: see-through, but too little to
+    /// read what's under it, which nothing blurs.
+    pub fn plain(dark: bool) -> Hsla {
+        hsla(0., 0., if dark { 0. } else { 1. }, 0.86)
+    }
+
     /// The backdrop for a look; none for plain, whose panels are
-    /// `overlay::scrim()`. Over a see-through window each has the system do
+    /// `plain`. Over a see-through window each has the system do
     /// to what's behind it what it does to the picture, as near as the
     /// system can: Frosted and Tint blur it, and Glass and Glow lay the
     /// system's glass over it, which bends it along its edge, or blur it
     /// where the system has no glass.
-    pub fn for_look(look: PanelLook) -> Option<BackdropStyle> {
+    pub fn for_look(look: PanelLook, dark: bool) -> Option<BackdropStyle> {
+        // Dimmed and tinted black in dark mode; in light mode as bright as
+        // it is, and tinted white.
+        let shaded = |brightness: f32, black: f32, white: f32| {
+            let (brightness, tint) = if dark {
+                (brightness, hsla(0., 0., 0., black))
+            } else {
+                (1., hsla(0., 0., 1., white))
+            };
+            BackdropStyle {
+                brightness,
+                tint,
+                ..Default::default()
+            }
+        };
         let glass = BackdropStyle {
             blur: px(3.),
             saturation: 1.25,
-            brightness: 0.6,
-            tint: hsla(0., 0., 0., 0.12),
             refraction: px(5.),
             edge: px(6.),
             rim: 0.55,
             behind: Behind::Glass,
-            ..Default::default()
+            ..shaded(0.6, 0.28, 0.7)
         };
         let style = match look {
             PanelLook::Plain => return None,
             PanelLook::Frosted => BackdropStyle {
                 blur: px(24.),
                 saturation: 1.4,
-                brightness: 0.55,
-                tint: hsla(0., 0., 0., 0.15),
                 edge: px(10.),
                 rim: 0.12,
                 behind: Behind::Blurred,
-                ..Default::default()
+                ..shaded(0.55, 0.25, 0.78)
             },
             PanelLook::Glass => glass,
             // Glass, its edge brighter, glowing.
@@ -383,10 +393,8 @@ pub mod backdrop {
             PanelLook::Tint => BackdropStyle {
                 average: 1.,
                 saturation: 1.5,
-                brightness: 0.45,
-                tint: hsla(0., 0., 0., 0.1),
                 behind: Behind::Blurred,
-                ..Default::default()
+                ..shaded(0.45, 0.1, 0.75)
             },
         };
         Some(style)
@@ -445,9 +453,9 @@ pub mod text {
 pub mod radius {
     use gpui::{Pixels, px};
 
-    /// Panels over the picture: the controls' are small; notes, the
-    /// console and the track reel are medium.
-    pub const OVERLAY: [Pixels; 3] = [px(16.), px(24.), px(32.)];
+    /// Panels: the controls' are small; notes, the console and the track
+    /// reel are medium.
+    pub const PANEL: [Pixels; 3] = [px(16.), px(24.), px(32.)];
     /// Sheets, such as Open URL's.
     pub const SHEET: Pixels = px(12.);
     /// Cards: a group of settings, the subtitle preview.
@@ -474,14 +482,15 @@ pub mod radius {
 pub mod panel {
     use gpui::{Pixels, px};
 
-    /// Panels over the picture, by size: the controls' is small, the
-    /// console medium.
-    pub const OVERLAY_PADDING: [Pixels; 3] = [px(8.), px(12.), px(16.)];
+    /// The hairline round a panel; its padding is inside it.
+    pub const BORDER: Pixels = px(1.);
+    /// Panels, by size: the controls' is small, the console medium.
+    pub const PADDING: [Pixels; 3] = [px(7.), px(11.), px(15.)];
     /// Above and below a note's line; across, it has its size's padding.
-    pub const NOTE_PADDING_Y: Pixels = px(4.);
+    pub const NOTE_PADDING_Y: Pixels = px(3.);
     /// Either side of a tooltip's line: a small note's padding is less than
     /// its pill's rounding, which would crowd the text into the curve.
-    pub const TOOLTIP_PADDING_X: Pixels = px(14.);
+    pub const TOOLTIP_PADDING_X: Pixels = px(13.);
     /// Between notes shown at once: the one that an update is ready, and
     /// one on what a shortcut did.
     pub const NOTES_GAP: Pixels = px(8.);

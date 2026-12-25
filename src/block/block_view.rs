@@ -480,10 +480,10 @@ impl BlockView {
 
         let bars = self.render_bars(block, &reveal, info.as_deref(), &theme, window, cx);
         let osd = self.render_osd(block, overlays, window, cx);
-        let console = self.render_console(block, cx);
+        let console = self.render_console(block, &theme, cx);
         let skip = (block.skip_now(cx))
             .filter(|_| overlays > 0.)
-            .map(|skip| self.render_skip(block, skip, overlays, cx));
+            .map(|skip| self.render_skip(block, skip, overlays, &theme, cx));
 
         let surface = self.render_surface(block, window, cx);
 

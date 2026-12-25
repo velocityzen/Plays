@@ -388,11 +388,7 @@ fn font_menu(
         })
         .on_key_down(cx.listener(font_keys))
         .child(list);
-    Panel::new()
-        .id("font-menu")
-        .occlude()
-        .w(FONT_MENU_WIDTH)
-        .child(keys)
+    Panel::menu().id("font-menu").w(FONT_MENU_WIDTH).child(keys)
 }
 
 /// ↓ and ↑ go through the fonts, from the one picked, and Return or Space

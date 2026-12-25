@@ -133,7 +133,7 @@ fn skips_the_intro_and_past_the_credits_to_the_next_episode(cx: &mut TestAppCont
         testing::find(&mut cx, "skip-note"),
         testing::find(&mut cx, "skip"),
     );
-    let inset = panel::NOTE_PADDING_Y;
+    let inset = panel::BORDER + panel::NOTE_PADDING_Y;
     assert_eq!(button.origin, note.origin + point(inset, inset));
     assert_eq!(button.size.width, note.size.width - inset * 2.);
     assert_eq!(button.size.height, note.size.height - inset * 2.);

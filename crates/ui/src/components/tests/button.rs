@@ -168,7 +168,7 @@ fn with_no_room_under_it_its_tooltip_is_over_it_inside_the_window(cx: &mut TestA
 /// only as the window draws it again.
 fn lit(cx: &mut VisualTestContext, button: Bounds<Pixels>) -> bool {
     cx.update(|window, cx| {
-        let hover = Background::from(Theme::get(window, cx).surface_hover);
+        let hover = Background::from(Theme::get(window, cx).hover);
         window
             .painted_quads()
             .iter()
@@ -267,7 +267,7 @@ impl Render for Counted {
 /// Whether the window, as it last drew itself, showed `button` pressed in.
 fn pressed_in(cx: &mut VisualTestContext, button: Bounds<Pixels>) -> bool {
     cx.update(|window, cx| {
-        let active = Background::from(Theme::get(window, cx).surface_active);
+        let active = Background::from(Theme::get(window, cx).active);
         window
             .painted_quads()
             .iter()

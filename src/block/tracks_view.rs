@@ -28,7 +28,7 @@ impl BlockControlsView {
         theme: &Theme,
         cx: &Context<BlockView>,
     ) -> AnyElement {
-        let mut menu = Panel::new().occlude().flex();
+        let mut menu = Panel::menu().flex();
         let mut first = true;
         for kind in [TrackKind::Video, TrackKind::Audio, TrackKind::Subtitle] {
             let heading = track_heading(kind);

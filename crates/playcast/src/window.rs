@@ -739,8 +739,7 @@ impl PlayCast {
                     cx.notify();
                 }))
         });
-        Panel::new()
-            .occlude()
+        Panel::menu()
             .small()
             .w(DEVICE_MENU_WIDTH)
             .max_h(menu::MAX_HEIGHT)

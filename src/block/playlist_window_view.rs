@@ -159,17 +159,10 @@ struct DraggedName(SharedString);
 impl Render for DraggedName {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        div()
-            .debug_selector(|| "dragged-playlist-row".into())
-            .px_3()
-            .py_1()
-            .rounded_md()
-            .bg(theme.surface)
-            .shadow_lg()
-            .font_family(theme.font.clone())
-            .text_sm()
-            .text_color(theme.text)
-            .child(self.0.clone())
+        // Drawn over the window, apart from its rows, so in its font.
+        Panel::note(self.0.clone())
+            .id("dragged-playlist-row")
+            .font_family(theme.font)
     }
 }
 
@@ -873,8 +866,7 @@ impl PlaylistWindowView {
                 })
                 .child(row)
         });
-        Panel::new()
-            .occlude()
+        Panel::menu()
             .w(MENU_WIDTH)
             .child(div().py(menu::PADDING).children(rows))
             .into_any_element()
