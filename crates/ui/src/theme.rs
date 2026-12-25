@@ -420,7 +420,11 @@ pub mod backdrop {
                 ..shaded(0.45, 0.1, 0.75)
             },
         };
-        Some(style)
+        Some(BackdropStyle {
+            // The light along the edge stands out on black: half is enough.
+            rim: if dark { style.rim / 2. } else { style.rim },
+            ..style
+        })
     }
 }
 
@@ -503,10 +507,17 @@ pub mod radius {
 /// A menu's rows keep their own room, so that its lists scroll and its
 /// columns divide from edge to edge.
 pub mod panel {
-    use gpui::{Pixels, px};
+    use gpui::{Hsla, Pixels, hsla, px};
 
     /// The hairline round a panel; its padding is inside it.
     pub const BORDER: Pixels = px(1.);
+
+    /// The hairline's color: fainter than the lines between things
+    /// (`Theme::border`), as the look's own light along the edge adds to it.
+    pub fn line(dark: bool) -> Hsla {
+        hsla(0., 0., if dark { 1. } else { 0. }, 0.04)
+    }
+
     /// Panels, by size: the controls' is small, the console medium.
     pub const PADDING: [Pixels; 3] = [px(7.), px(11.), px(15.)];
     /// Above and below a note's line; across, it has its size's padding.

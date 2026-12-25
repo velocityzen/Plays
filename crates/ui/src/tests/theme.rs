@@ -24,6 +24,18 @@ fn glow_is_glass_whose_edge_glows() {
 }
 
 #[test]
+fn the_light_along_a_panels_edge_is_half_as_strong_on_black() {
+    for look in [PanelLook::Frosted, PanelLook::Glass, PanelLook::Glow] {
+        let rim = |dark| backdrop::for_look(look, dark).unwrap().rim;
+        assert!(rim(true) > 0., "{look:?} has one in dark mode too");
+        assert_eq!(rim(true) * 2., rim(false), "{look:?}");
+    }
+    for dark in [true, false] {
+        assert_eq!(backdrop::for_look(PanelLook::Tint, dark).unwrap().rim, 0.);
+    }
+}
+
+#[test]
 fn panels_have_whats_behind_a_see_through_window_blurred_or_under_glass_by_their_look() {
     for dark in [true, false] {
         let behind = |look| backdrop::for_look(look, dark).map(|style| style.behind);

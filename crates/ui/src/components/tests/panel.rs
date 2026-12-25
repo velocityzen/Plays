@@ -1,6 +1,7 @@
 //! What a scrollable panel too short for what's in it scrolls, how each
 //! look draws under it, where a see-through window has what's behind it
-//! blurred, the color of a note's text, and how a sheet's card is laid out.
+//! blurred, the line round it, the color of a note's text, and how a
+//! sheet's card is laid out.
 
 use gpui::prelude::*;
 use gpui::{
@@ -10,7 +11,7 @@ use gpui::{
 
 use super::{ComponentSize, Panel};
 use crate::testing::{click, find, set_up};
-use crate::theme::{Look, PanelLook, Theme, ThemeMode, backdrop, radius, sheet};
+use crate::theme::{Look, PanelLook, Theme, ThemeMode, backdrop, panel, radius, sheet};
 
 const ROWS: usize = 10;
 const ROW: Pixels = px(30.);
@@ -405,6 +406,34 @@ fn every_kind_of_panel_has_the_one_look_in_dark_mode_and_light(cx: &mut TestAppC
             let at = find(cx, kind);
             let quads = cx.update(|window, _| window.painted_quads());
             assert!(quads.contains(&(at, plain)), "{mode:?}: {kind} is plain");
+        }
+    }
+}
+
+/// The line round a panel is its own, fainter than the system's separators
+/// (a tenth of black or white on macOS), white on black and black on white.
+#[gpui::test]
+fn every_kind_of_panel_has_the_one_faint_line_round_it_whatever_its_look(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let (_, cx) = cx.add_window_view(|_, _| EachKind::default());
+    for (mode, dark) in [(ThemeMode::Dark, true), (ThemeMode::Light, false)] {
+        let line = panel::line(dark);
+        assert!(line.a > 0. && line.a < 0.1, "{mode:?}");
+        assert_eq!(line.l, if dark { 1. } else { 0. }, "{mode:?}");
+        for panels in [PanelLook::Glow, PanelLook::Tint, PanelLook::Plain] {
+            look(cx, mode, panels);
+            let borders = cx.update(|window, _| window.painted_borders());
+            for kind in KINDS {
+                let at = find(cx, kind);
+                let mut drawn: Vec<_> = (borders.iter())
+                    .filter(|(bounds, ..)| *bounds == at)
+                    .map(|(_, widths, color, _)| (*widths, *color))
+                    .collect();
+                // Drawn a side at a time.
+                drawn.dedup();
+                let expected = (gpui::Edges::all(panel::BORDER), line);
+                assert_eq!(drawn, [expected], "{mode:?}, {panels:?}: {kind}");
+            }
         }
     }
 }

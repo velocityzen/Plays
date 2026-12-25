@@ -149,7 +149,7 @@ impl RenderOnce for Panel {
             .superellipse(size.pick(self.corners))
             .p(size.pick(self.padding))
             .border(panel::BORDER)
-            .border_color(theme.border)
+            .border_color(panel::line(theme.dark))
             .shadow_lg()
             .text_color(theme.text);
         let mut panel = match backdrop::for_look(Look::get(cx).panels, theme.dark) {
