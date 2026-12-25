@@ -9,12 +9,21 @@ use crate::{Bounds, ContentMask, Hsla, Pixels, Rgba, ScaledPixels};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum VisualizerShader {
     /// A speaker seen from the front, in the middle, as wide as fits: two
-    /// thin rings, blurred a little, which move out with `level`, from 0 to
-    /// 1: its basket's rim, a point wide, and inside it its cone's edge,
-    /// two points wide, which moves twice as far.
+    /// thin rings that glow, blurred a little, which move out with `level`:
+    /// its basket's rim, a point wide and half as bright, and inside it its
+    /// cone's edge, two points wide, which moves twice as far. Less of the
+    /// glow is in the cone, for text there. The color it's painted in is half
+    /// of the rings', over the glow's.
     Speaker {
-        /// How loud it plays, from 0 to 1.
+        /// How loud it plays, from 0 to 1: how far out its rings are, and
+        /// how bright they glow.
         level: f32,
+        /// The glow's colors, from its left to its right, each blended into
+        /// the next.
+        colors: [Rgba; 4],
+        /// How much of the glow fills the cone, fading from its edge to the
+        /// middle, from 0 to 1.
+        fill: f32,
     },
     /// A line across its bounds, two points wide, that glows: a smooth curve
     /// by `heights`. The color it's painted in is half of the line's, over
@@ -49,8 +58,8 @@ pub(crate) enum VisualizerKind {
 
 /// Plays: a quad drawn by a fragment shader of its own, which `kind` names,
 /// in `color`, fed `params` (see `VisualizerShader`), such as a sound's
-/// level, and for a wave its `heights` and `colors`; drawn as is, under
-/// what's drawn on it.
+/// level, the `colors` it glows in, and for a wave its `heights`; drawn as
+/// is, under what's drawn on it.
 #[derive(Clone, Debug, Default)]
 #[repr(C)]
 pub(crate) struct Visualizer {
@@ -86,9 +95,14 @@ impl Visualizer {
             ..Self::default()
         };
         match shader {
-            VisualizerShader::Speaker { level } => Self {
+            VisualizerShader::Speaker {
+                level,
+                colors,
+                fill,
+            } => Self {
                 kind: VisualizerKind::Speaker,
-                params: [level.clamp(0., 1.), scale_factor, 0., 0.],
+                params: [level.clamp(0., 1.), scale_factor, fill.clamp(0., 1.), 0.],
+                colors,
                 ..drawn
             },
             VisualizerShader::Wave {
@@ -113,6 +127,8 @@ impl Visualizer {
         match self.kind {
             VisualizerKind::Speaker => VisualizerShader::Speaker {
                 level: self.params[0],
+                colors: self.colors,
+                fill: self.params[2],
             },
             VisualizerKind::Wave => VisualizerShader::Wave {
                 heights: self.heights,

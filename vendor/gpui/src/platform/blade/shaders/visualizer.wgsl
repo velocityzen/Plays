@@ -52,20 +52,51 @@ fn ring(distance: f32, radius: f32, width: f32, blur: f32) -> f32 {
     return smoothstep(-blur, blur, x + width / 2.0) - smoothstep(-blur, blur, x - width / 2.0);
 }
 
-// A speaker seen from the front, in the middle of `bounds`, as wide as
-// fits: two thin rings, blurred over a point (`scale` device pixels),
-// which move out with `level`, from 0 to 1 (as `VisualizerShader::encode`
-// clamps it): its basket's rim, a point wide, and inside it its cone's
-// edge, two points wide, which moves twice as far. How much of the pixel
-// at `position` it covers.
-fn speaker(position: vec2<f32>, bounds: Bounds, level: f32, scale: f32) -> f32 {
+// How bright a line's glow is `away` points from it: brighter the louder it
+// is, `loud` from 0 to 1.
+fn halo(away: f32, loud: f32) -> f32 {
+    return (0.35 + 0.4 * loud) * exp(-away / 7.0) + (0.1 + 0.25 * loud) * exp(-away / 26.0);
+}
+
+// The color of the glow of the visualizer `id`, `across` of the way from its
+// left to its right, from 0 to 1.
+fn glow(id: u32, across: f32) -> vec3<f32> {
+    let stop = clamp(across, 0.0, 1.0) * 3.0;
+    let left_at = min(i32(stop), 2);
+    let left = b_visualizers[id].colors[left_at];
+    let right = b_visualizers[id].colors[left_at + 1];
+    return mix(vec3<f32>(left.r, left.g, left.b), vec3<f32>(right.r, right.g, right.b), smoothstep(0.0, 1.0, stop - f32(left_at)));
+}
+
+// The rings and the glow of the speaker `id` in the middle of its bounds
+// (see `VisualizerShader::Speaker`), half in `core`: the color at
+// `position`, and how much of the pixel it covers.
+fn speaker(position: vec2<f32>, id: u32, core: vec3<f32>) -> vec4<f32> {
+    let bounds = b_visualizers[id].bounds;
+    let level = b_visualizers[id].params[0];
+    let scale = b_visualizers[id].params[1];
+    let fill = b_visualizers[id].params[2];
     let center = bounds.origin + bounds.size / 2.0;
-    let radius = max(0.46 * min(bounds.size.x, bounds.size.y), 1.0);
+    let across = max(min(bounds.size.x, bounds.size.y), 1.0);
+    let radius = max(0.46 * across, 1.0);
     let distance = length(position - center);
+    let rim = (0.96 + 0.04 * level) * radius;
+    let cone = (0.84 + 0.08 * level) * radius;
+
     let blur = max(scale, 0.5);
-    let rim = ring(distance, (0.96 + 0.04 * level) * radius, scale, blur);
-    let cone = ring(distance, (0.84 + 0.08 * level) * radius, 2.0 * scale, blur);
-    return max(rim, cone);
+    let covered = max(0.5 * ring(distance, rim, scale, blur), ring(distance, cone, 2.0 * scale, blur));
+    // Less of it in the cone, where there's text.
+    var light = halo(abs(distance - cone) / scale, level) + 0.5 * halo(abs(distance - rim) / scale, level);
+    light *= mix(0.5, 1.0, smoothstep(-12.0, 0.0, (distance - cone) / scale));
+    // It's gone at the edges of the bounds, however far out the rim is.
+    let beside = bounds.size / 2.0 - abs(position - center);
+    light *= smoothstep(0.0, 0.04 * across, min(beside.x, beside.y));
+    let inside = select(0.0, fill * pow(distance / cone, 3.0), distance < cone);
+
+    // The rings over the glow, as much of the color as is theirs.
+    let drawn = 1.0 - (1.0 - covered) * (1.0 - min(light, 1.0)) * (1.0 - inside);
+    let color = glow(id, 0.5 + (position.x - center.x) / (2.0 * radius));
+    return vec4<f32>(mix(color, core, 0.5 * covered / max(drawn, 1e-4)), drawn);
 }
 
 // The line and the glow of the wave `id` over its bounds (see
@@ -104,18 +135,13 @@ fn wave(position: vec2<f32>, id: u32, core: vec3<f32>) -> vec4<f32> {
     let away = abs(below) / sqrt(1.0 + leaning * leaning);
 
     let covered = 1.0 - smoothstep(0.6, 1.6, near);
-    var halo = (0.35 + 0.4 * height) * exp(-away / 7.0) + (0.1 + 0.25 * height) * exp(-away / 26.0);
+    var light = halo(away, height);
     // It's gone at the top of the bounds, however high the line is.
-    halo *= smoothstep(0.0, max(headroom, 1.0), position.y - bounds.origin.y);
+    light *= smoothstep(0.0, max(headroom, 1.0), position.y - bounds.origin.y);
     let room = max((bounds.origin.y + bounds.size.y - line) / scale, 1.0);
     let under = select(0.0, fill * pow(max(1.0 - below / room, 0.0), 1.5), below > 0.0);
 
-    let stop = across * 3.0;
-    let left_at = min(i32(stop), 2);
-    let left = b_visualizers[id].colors[left_at];
-    let right = b_visualizers[id].colors[left_at + 1];
-    let glow = mix(vec3<f32>(left.r, left.g, left.b), vec3<f32>(right.r, right.g, right.b), smoothstep(0.0, 1.0, stop - f32(left_at)));
-    return vec4<f32>(mix(glow, core, 0.5 * covered), 1.0 - (1.0 - covered) * (1.0 - min(halo, 1.0)) * (1.0 - under));
+    return vec4<f32>(mix(glow(id, across), core, 0.5 * covered), 1.0 - (1.0 - covered) * (1.0 - min(light, 1.0)) * (1.0 - under));
 }
 
 @fragment
@@ -125,17 +151,15 @@ fn fs_visualizer(input: VisualizerVarying) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0);
     }
 
-    let visualizer = b_visualizers[input.visualizer_id];
-    if (visualizer.kind == VISUALIZER_WAVE) {
-        let drawn = wave(input.position.xy, input.visualizer_id, input.color.rgb);
-        let color = vec4<f32>(drawn.rgb, input.color.a);
-        return blend_color(color, drawn.a * window_shown(input.position.xy));
-    }
-    var coverage = 0.0;
-    switch (visualizer.kind) {
+    var drawn = vec4<f32>(0.0);
+    switch (b_visualizers[input.visualizer_id].kind) {
+        case VISUALIZER_WAVE: {
+            drawn = wave(input.position.xy, input.visualizer_id, input.color.rgb);
+        }
         case VISUALIZER_SPEAKER, default: {
-            coverage = speaker(input.position.xy, visualizer.bounds, visualizer.params[0], visualizer.params[1]);
+            drawn = speaker(input.position.xy, input.visualizer_id, input.color.rgb);
         }
     }
-    return blend_color(input.color, coverage * window_shown(input.position.xy));
+    let color = vec4<f32>(drawn.rgb, input.color.a);
+    return blend_color(color, drawn.a * window_shown(input.position.xy));
 }

@@ -2,7 +2,7 @@
 //! title, who made it, its album and its quality.
 
 use gpui::{
-    Bounds, Pixels, TestAppContext, VisualTestContext, VisualizerShader, black, px, size, white,
+    Bounds, Hsla, Pixels, Rgba, TestAppContext, VisualTestContext, VisualizerShader, px, size,
 };
 
 use super::{drawn_in, open};
@@ -12,7 +12,7 @@ use crate::testing::{self, find, fixture, shows, wait_until};
 use media::spectrum::BANDS;
 use ui::theme::Theme;
 use ui::theme::panel;
-use ui::theme::player::{COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE, SPEAKER_OPACITY};
+use ui::theme::player::{COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE};
 
 #[gpui::test]
 fn a_tagged_song_shows_its_title_artist_album_and_quality(cx: &mut TestAppContext) {
@@ -173,8 +173,8 @@ fn a_sound_with_no_cover_has_a_circle_as_large_as_fits_its_block(cx: &mut TestAp
     assert!(!shows(&mut cx, "sound-cover-art"));
 }
 
-/// A sound plays over a speaker filling its block, in the theme's color for
-/// it, whose cone moves with its level; a video over none.
+/// A sound plays over a speaker filling its block, in the text's color,
+/// whose cone moves with its level; a video over none.
 #[gpui::test]
 fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
@@ -189,13 +189,13 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
     });
     let bounds = find(&mut cx, "block-0");
     let (level, color) =
-        cx.update(|window, cx| (view.read(cx).level(), Theme::get(window, cx).speaker));
+        cx.update(|window, cx| (view.read(cx).level(), Theme::get(window, cx).text));
     assert!(level > 0.1, "{level}");
     let painted = cx.update(|window, _| window.painted_visualizers());
-    assert_eq!(
-        painted,
-        [(bounds, VisualizerShader::Speaker { level }, color)]
-    );
+    let [(at, VisualizerShader::Speaker { level: moved, .. }, painted_in)] = painted[..] else {
+        panic!("{painted:?}");
+    };
+    assert_eq!((at, moved, painted_in), (bounds, level, color));
 
     window
         .update(&mut cx, |player_window, _, cx| {
@@ -215,17 +215,57 @@ fn a_sound_plays_over_a_speaker_moving_with_its_level(cx: &mut TestAppContext) {
     assert_eq!(painted.len(), 1, "for the sound alone: {painted:?}");
 }
 
-/// The speaker is white, and black in the light theme.
+/// The colors a sound's visualizer glows in now.
+fn glow(cx: &mut VisualTestContext) -> [Rgba; 4] {
+    find(cx, "block-0");
+    let painted = cx.update(|window, _| window.painted_visualizers());
+    match painted[0].1 {
+        VisualizerShader::Speaker { colors, .. } | VisualizerShader::Wave { colors, .. } => colors,
+    }
+}
+
+/// How far from gray the most colorful of `colors` is.
+fn most_colorful(colors: [Rgba; 4]) -> f32 {
+    let saturation = |color| Hsla::from(color).s;
+    colors.map(saturation).into_iter().fold(0., f32::max)
+}
+
+/// The speaker glows in its cover's colors, as the wave does, darker in
+/// light mode, to stand out in both.
 #[gpui::test]
-fn a_sounds_speaker_is_white_and_black_in_the_light_theme(cx: &mut TestAppContext) {
+fn a_sounds_visualizers_glow_in_its_covers_colors(cx: &mut TestAppContext) {
+    let (_, mut cx, _) = testing::playing_with_a_cover(cx, "cover-glow");
+    let mut glows = |theme, visualizer| {
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |s| {
+                s.theme = theme;
+                s.music_mode.visualizer = visualizer;
+            })
+        });
+        glow(&mut cx)
+    };
+    let dark = glows(ThemeMode::Dark, Visualizer::Speaker);
+    let light = glows(ThemeMode::Light, Visualizer::Speaker);
+    assert_eq!(dark, glows(ThemeMode::Dark, Visualizer::Wave));
+    assert_eq!(light, glows(ThemeMode::Light, Visualizer::Wave));
+    for (dark, light) in dark.into_iter().zip(light) {
+        assert!(most_colorful([dark; 4]) > 0.4 && most_colorful([light; 4]) > 0.4);
+        assert!(
+            Hsla::from(dark).l > Hsla::from(light).l,
+            "{dark:?} {light:?}"
+        );
+    }
+}
+
+/// With no cover, it glows in gray.
+#[gpui::test]
+fn a_sounds_speaker_with_no_cover_glows_in_gray(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["tone.m4a"], false);
-    for (mode, color) in [(ThemeMode::Dark, white()), (ThemeMode::Light, black())] {
-        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.theme = mode));
-        find(&mut cx, "block-0");
-        let painted = cx.update(|window, _| window.painted_visualizers());
-        let colors: Vec<_> = painted.iter().map(|&(_, _, color)| color).collect();
-        assert_eq!(colors, [color.opacity(SPEAKER_OPACITY)], "{mode:?}");
+    for theme in [ThemeMode::Dark, ThemeMode::Light] {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.theme = theme));
+        let colors = glow(&mut cx);
+        assert!(most_colorful(colors) < 0.1, "{theme:?}: {colors:?}");
     }
 }
 

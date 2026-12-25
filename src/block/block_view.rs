@@ -149,7 +149,7 @@ pub struct BlockView {
     /// The blur of the cover it shows, a sound file's, that fills it, as
     /// Music Mode says.
     pub(super) cover_background: CoverBackground,
-    /// That cover's colors, where a wave shows them.
+    /// That cover's colors, where a visualizer glows in them.
     pub(super) cover_colors: CoverColors,
     /// What it tells a test, and asks of it: in one, how many times it
     /// moved its window and was rendered, and what drawing it panics with.
@@ -695,13 +695,14 @@ impl BlockView {
 
     /// Make the blur of the cover it shows, a sound file's, where Music
     /// Mode says to fill it with one, and let go of the one before once
-    /// the cover changes or none shows; and pick its colors, for a wave.
+    /// the cover changes or none shows; and pick its colors, for a
+    /// visualizer to glow in.
     fn follow_cover(&mut self, cx: &App) {
         let mode = cx.global::<Settings>().music_mode;
         let shown = self.shows_sound(cx);
         let cover = shown.then(|| self.block.read(cx).cover()).flatten();
         let colors = cover.as_deref();
-        (self.cover_colors).follow(colors.filter(|_| mode.visualizer == Visualizer::Wave));
+        (self.cover_colors).follow(colors.filter(|_| mode.visualizer != Visualizer::None));
         let blurred = cover.as_deref().filter(|_| mode.cover_background);
         if let Some(gone) = self.cover_background.follow(blurred) {
             self.graveyard.bury(Picture::Image(gone));

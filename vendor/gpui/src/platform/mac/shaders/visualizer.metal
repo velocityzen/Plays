@@ -42,23 +42,59 @@ float ring(float distance, float radius, float width, float blur) {
          smoothstep(-blur, blur, x - width / 2.);
 }
 
-// A speaker seen from the front, in the middle of `bounds`, as wide as
-// fits: two thin rings, blurred over a point (`scale` device pixels),
-// which move out with `level`, from 0 to 1 (as `VisualizerShader::encode`
-// clamps it): its basket's rim, a point wide, and inside it its cone's
-// edge, two points wide, which moves twice as far. How much of the pixel
-// at `position` it covers.
-float speaker(float2 position, Bounds_ScaledPixels bounds, float level,
-              float scale) {
-  float2 size = float2(bounds.size.width, bounds.size.height);
-  float2 center = float2(bounds.origin.x, bounds.origin.y) + size / 2.;
-  float radius = max(0.46 * min(size.x, size.y), 1.);
+// How bright a line's glow is `away` points from it: brighter the louder it
+// is, `loud` from 0 to 1.
+float halo(float away, float loud) {
+  return (0.35 + 0.4 * loud) * exp(-away / 7.) +
+         (0.1 + 0.25 * loud) * exp(-away / 26.);
+}
+
+// The color of `visualizer`'s glow `across` of the way from its left to its
+// right, from 0 to 1.
+float3 glow(constant Visualizer &visualizer, float across) {
+  float stop = clamp(across, 0., 1.) * 3.;
+  int from = min(int(stop), 2);
+  Rgba left = visualizer.colors[from];
+  Rgba right = visualizer.colors[from + 1];
+  return mix(float3(left.r, left.g, left.b), float3(right.r, right.g, right.b),
+             smoothstep(0., 1., stop - float(from)));
+}
+
+// The rings and the glow of a speaker in the middle of `visualizer`'s bounds
+// (see `VisualizerShader::Speaker`), half in `core`: the color at `position`,
+// and how much of the pixel it covers.
+float4 speaker(float2 position, constant Visualizer &visualizer, float4 core) {
+  float2 size =
+      float2(visualizer.bounds.size.width, visualizer.bounds.size.height);
+  float2 center =
+      float2(visualizer.bounds.origin.x, visualizer.bounds.origin.y) +
+      size / 2.;
+  float level = visualizer.params[0];
+  float scale = visualizer.params[1];
+  float fill = visualizer.params[2];
+  float across = max(min(size.x, size.y), 1.);
+  float radius = max(0.46 * across, 1.);
   float distance = length(position - center);
+  float rim = (0.96 + 0.04 * level) * radius;
+  float cone = (0.84 + 0.08 * level) * radius;
+
   float blur = max(scale, 0.5);
-  float rim = ring(distance, (0.96 + 0.04 * level) * radius, scale, blur);
-  float cone =
-      ring(distance, (0.84 + 0.08 * level) * radius, 2. * scale, blur);
-  return max(rim, cone);
+  float covered = max(0.5 * ring(distance, rim, scale, blur),
+                      ring(distance, cone, 2. * scale, blur));
+  // Less of it in the cone, where there's text.
+  float light = halo(abs(distance - cone) / scale, level) +
+                0.5 * halo(abs(distance - rim) / scale, level);
+  light *= mix(0.5, 1., smoothstep(-12., 0., (distance - cone) / scale));
+  // It's gone at the edges of the bounds, however far out the rim is.
+  float2 beside = size / 2. - abs(position - center);
+  light *= smoothstep(0., 0.04 * across, min(beside.x, beside.y));
+  float inside = distance < cone ? fill * pow(distance / cone, 3.) : 0.;
+
+  // The rings over the glow, as much of the color as is theirs.
+  float drawn = 1. - (1. - covered) * (1. - min(light, 1.)) * (1. - inside);
+  float3 color =
+      glow(visualizer, 0.5 + (position.x - center.x) / (2. * radius));
+  return float4(mix(color, core.rgb, 0.5 * covered / max(drawn, 1e-4)), drawn);
 }
 
 // The line and the glow of a wave over `visualizer`'s bounds (see
@@ -103,22 +139,14 @@ float4 wave(float2 position, constant Visualizer &visualizer, float4 core) {
   float away = abs(below) / sqrt(1. + leaning * leaning);
 
   float covered = 1. - smoothstep(0.6, 1.6, near);
-  float halo = (0.35 + 0.4 * height) * exp(-away / 7.) +
-               (0.1 + 0.25 * height) * exp(-away / 26.);
+  float light = halo(away, height);
   // It's gone at the top of the bounds, however high the line is.
-  halo *= smoothstep(0., max(headroom, 1.), position.y - origin.y);
+  light *= smoothstep(0., max(headroom, 1.), position.y - origin.y);
   float room = max((origin.y + size.y - line) / scale, 1.);
   float under = below > 0. ? fill * pow(max(1. - below / room, 0.), 1.5) : 0.;
 
-  float stop = across * 3.;
-  int from = min(int(stop), 2);
-  Rgba left = visualizer.colors[from];
-  Rgba right = visualizer.colors[from + 1];
-  float3 glow = mix(float3(left.r, left.g, left.b),
-                    float3(right.r, right.g, right.b),
-                    smoothstep(0., 1., stop - float(from)));
-  return float4(mix(glow, core.rgb, 0.5 * covered),
-                1. - (1. - covered) * (1. - min(halo, 1.)) * (1. - under));
+  return float4(mix(glow(visualizer, across), core.rgb, 0.5 * covered),
+                1. - (1. - covered) * (1. - min(light, 1.)) * (1. - under));
 }
 
 fragment float4 visualizer_fragment(
@@ -126,17 +154,15 @@ fragment float4 visualizer_fragment(
     constant Visualizer *visualizers
     [[buffer(VisualizerInputIndex_Visualizers)]]) {
   constant Visualizer &visualizer = visualizers[input.visualizer_id];
-  float coverage;
+  float4 drawn;
   switch (visualizer.kind) {
-  case VisualizerKind_Wave: {
-    float4 drawn = wave(input.position.xy, visualizer, input.color);
-    return float4(drawn.rgb, input.color.a * drawn.a);
-  }
+  case VisualizerKind_Wave:
+    drawn = wave(input.position.xy, visualizer, input.color);
+    break;
   case VisualizerKind_Speaker:
   default:
-    coverage = speaker(input.position.xy, visualizer.bounds,
-                       visualizer.params[0], visualizer.params[1]);
+    drawn = speaker(input.position.xy, visualizer, input.color);
     break;
   }
-  return float4(input.color.rgb, input.color.a * coverage);
+  return float4(drawn.rgb, input.color.a * drawn.a);
 }

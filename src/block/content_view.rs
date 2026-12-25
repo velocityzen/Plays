@@ -184,7 +184,9 @@ impl BlockView {
             )
             .map(|this| match mode.visualizer {
                 Visualizer::None => this,
-                Visualizer::Speaker => this.child(speaker(self.level, theme.speaker)),
+                Visualizer::Speaker => {
+                    this.child(speaker(self.level, self.cover_colors.on(theme), theme))
+                }
                 Visualizer::Wave => {
                     let colors = self.cover_colors.on(theme);
                     this.child((self.wave).render(colors, controls, SOUND_SIDES, theme))

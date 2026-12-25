@@ -1,34 +1,49 @@
-use gpui::{Bounds, Context, TestAppContext, VisualizerShader, Window, div, point, px, red};
+use gpui::{Bounds, Context, Rgba, TestAppContext, VisualizerShader, Window, div, point, px};
 
 use super::*;
+
+const COLORS: Colors = [Rgba {
+    r: 1.,
+    g: 0.,
+    b: 0.,
+    a: 1.,
+}; 4];
 
 /// A speaker at 0.3 in a block drawn half see-through.
 struct Faded;
 
 impl Render for Faded {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::get(window, cx);
         div()
             .size_full()
             .opacity(0.5)
-            .child(speaker(0.3, red().opacity(0.8)))
+            .child(speaker(0.3, COLORS, &theme))
     }
 }
 
-/// It fills what it's in, in its color, as see-through as that and what
-/// it's in together.
+/// It fills what it's in, its rings in the text's color, as see-through as
+/// what it's in, and glows in the colors it's given.
 #[gpui::test]
 fn a_speaker_is_as_see_through_as_what_its_in(cx: &mut TestAppContext) {
+    cx.update(ui::testing::set_up);
     let (_, cx) = cx.add_window_view(|_, _| Faded);
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
-    let (painted, viewport) =
-        cx.update(|window, _| (window.painted_visualizers(), window.viewport_size()));
+    let (painted, viewport, text) = cx.update(|window, cx| {
+        let text = Theme::get(window, cx).text;
+        (window.painted_visualizers(), window.viewport_size(), text)
+    });
     assert_eq!(
         painted,
         [(
             Bounds::new(point(px(0.), px(0.)), viewport),
-            VisualizerShader::Speaker { level: 0.3 },
-            red().opacity(0.4)
+            VisualizerShader::Speaker {
+                level: 0.3,
+                colors: COLORS,
+                fill: SPEAKER_FILL,
+            },
+            text.opacity(0.5)
         )]
     );
 }

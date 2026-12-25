@@ -1,25 +1,43 @@
-use gpui::{
-    Bounds, DevicePixels, Hsla, Rgba, VisualizerShader, black, point, px, rgb, size, white,
-};
+use gpui::{Bounds, DevicePixels, Rgba, VisualizerShader, black, point, px, rgb, size, white};
 
 /// The most the speaker's rim's radius is, in a block whose shorter
 /// side is 200 px.
 const RADIUS: f32 = 0.46 * 200.;
 
-/// A speaker in `color` at `level`, over black, in a block `width` by 200
-/// px: how bright each pixel is, row by row.
+/// A glow with no light of its own.
+const DARK: [Rgba; 4] = [Rgba {
+    r: 0.,
+    g: 0.,
+    b: 0.,
+    a: 1.,
+}; 4];
+
+/// A speaker at `level`, over black, in a block `width` by 200 px, painted
+/// in white, which is half of its rings' color: how bright each pixel is,
+/// row by row.
 struct Speaker {
     width: i32,
     pixels: Vec<[f32; 4]>,
 }
 
 impl Speaker {
-    fn draw(width: i32, level: f32, color: Hsla) -> Self {
+    /// Its rings alone.
+    fn draw(width: i32, level: f32) -> Self {
+        Self::lit(width, level, DARK, 0.)
+    }
+
+    /// With its glow, in `colors`, which fills its cone by `fill`.
+    fn lit(width: i32, level: f32, colors: [Rgba; 4], fill: f32) -> Self {
         let block = Bounds::new(point(px(0.), px(0.)), size(px(width as f32), px(200.)));
+        let shader = VisualizerShader::Speaker {
+            level,
+            colors,
+            fill,
+        };
         let pixels = gpui::render_offscreen(
             size(DevicePixels(width), DevicePixels(200)),
             &[(block, black().into())],
-            &[(block, VisualizerShader::Speaker { level }, color)],
+            &[(block, shader, white())],
             &[],
         );
         Self { width, pixels }
@@ -66,27 +84,26 @@ impl Speaker {
     }
 }
 
-/// Two rings in the middle of its block, as wide as its shorter side
-/// lets them be, as wide across as up: its rim, a pixel's worth of
-/// light, and in it its cone's edge, two pixels' worth; and nothing
-/// else.
+/// Two rings in the middle of its block, as wide as its shorter side lets
+/// them be, as wide across as up: its rim, a pixel wide and half as bright,
+/// and in it its cone's edge, two pixels wide; and nothing else.
 #[test]
 fn a_speaker_is_two_thin_rings_in_the_middle_of_its_block() {
     for width in [200, 320] {
-        let speaker = Speaker::draw(width, 0., white());
+        let speaker = Speaker::draw(width, 0.);
         for (from, to, light, what) in [
-            (0.95, 1.0, 1., "the rim"),
-            (0.8, 0.88, 2., "the cone's edge"),
+            (0.95, 1.0, 0.25, "the rim"),
+            (0.8, 0.88, 1., "the cone's edge"),
             (0., 0.8, 0., "inside"),
             (0.88, 0.94, 0., "between them"),
             (1.0, 1.08, 0., "outside"),
         ] {
             let (across, up) = (speaker.right(from, to), speaker.up(from, to));
             assert!(
-                (across - light).abs() < 0.05,
+                (across - light).abs() < 0.03,
                 "{what} across {width}: {across}"
             );
-            assert!((up - light).abs() < 0.05, "{what} up {width}: {up}");
+            assert!((up - light).abs() < 0.03, "{what} up {width}: {up}");
         }
         assert!(speaker.at(2, 2) < 0.01, "a corner of {width}");
     }
@@ -96,7 +113,7 @@ fn a_speaker_is_two_thin_rings_in_the_middle_of_its_block() {
 /// a sharp line's would, half a pixel either side of a pixel wide one.
 #[test]
 fn a_speakers_rings_are_soft() {
-    let speaker = Speaker::draw(200, 0., white());
+    let speaker = Speaker::draw(200, 0.);
     let (_, rim) = speaker.middle_of(0.95, 1.06);
     let (_, cone) = speaker.middle_of(0.78, 0.94);
     assert!(rim > 0.45, "the rim spreads {rim} px");
@@ -104,60 +121,129 @@ fn a_speakers_rings_are_soft() {
 }
 
 /// With the level, both rings move out, the cone's edge twice as far as
-/// the rim, each as wide as it was.
+/// the rim, each as wide as it was; and no further than at its loudest.
 #[test]
 fn a_speakers_rings_move_out_with_the_level() {
     for (level, rim, cone) in [(0., 0.96, 0.84), (0.5, 0.98, 0.88), (1., 1., 0.92)] {
-        let speaker = Speaker::draw(200, level, white());
+        let speaker = Speaker::draw(200, level);
         let (at, _) = speaker.middle_of(0.95, 1.06);
         assert!((at - rim).abs() < 0.01, "the rim at {level}: {at}");
         let (at, _) = speaker.middle_of(0.78, 0.94);
         assert!((at - cone).abs() < 0.01, "the cone's edge at {level}: {at}");
         let light = speaker.right(0.95, 1.06);
         assert!(
-            (light - 1.).abs() < 0.05,
+            (light - 0.25).abs() < 0.03,
             "the rim's light at {level}: {light}"
         );
         let light = speaker.right(0.78, 0.94);
         assert!(
-            (light - 2.).abs() < 0.05,
+            (light - 1.).abs() < 0.03,
             "the cone's light at {level}: {light}"
         );
     }
-    assert_eq!(
-        Speaker::draw(200, 2., white()).pixels,
-        Speaker::draw(200, 1., white()).pixels
-    );
+    for (wrong, level) in [(2., 1.), (-1., 0.)] {
+        let [wrong, right] = [wrong, level].map(|level| Speaker::draw(200, level).pixels);
+        assert_eq!(wrong, right, "as at {level}");
+    }
 }
 
-/// A few pixels across, where its rings meet, no brighter than its
-/// color: their light doesn't add up.
+/// A few pixels across, where its rings and their glow meet, no brighter
+/// than its color: their light doesn't add up.
 #[test]
-fn a_small_speakers_rings_dont_add_up_where_they_meet() {
+fn a_small_speakers_light_doesnt_add_up() {
     let block = Bounds::new(point(px(0.), px(0.)), size(px(20.), px(20.)));
+    let shader = VisualizerShader::Speaker {
+        level: 1.,
+        colors: [rgb(0xffffff); 4],
+        fill: 1.,
+    };
     let pixels = gpui::render_offscreen(
         size(DevicePixels(20), DevicePixels(20)),
         &[(block, black().into())],
-        &[(
-            block,
-            VisualizerShader::Speaker { level: 0. },
-            white().opacity(0.5),
-        )],
+        &[(block, shader, white().opacity(0.5))],
         &[],
     );
     let brightest = pixels.iter().map(|[r, ..]| *r).fold(0., f32::max);
     assert!(brightest > 0.4 && brightest < 0.51, "{brightest}");
 }
 
-/// Drawn in its color, as see-through as it is.
+/// Its glow is in its colors, from its left to its right however wide its
+/// block is, fades away from its rings, and is gone at its block's edges,
+/// however far out they are.
 #[test]
-fn a_speaker_is_drawn_in_its_color() {
-    let speaker = Speaker::draw(200, 0., white().opacity(0.5));
-    let rim = speaker.right(0.95, 1.0);
-    assert!((rim - 0.5).abs() < 0.03, "{rim}");
-    let red = Speaker::draw(200, 0., gpui::red());
-    let [r, g, b, _] = red.pixels[100 * 200 + 100 + (0.96 * RADIUS) as usize];
-    assert!(r > 0.4 && g < 0.05 && b < 0.05, "{r} {g} {b}");
+fn a_speakers_glow_is_in_its_colors_and_gone_at_the_edges() {
+    let colors = [rgb(0xff0000), rgb(0x00ff00), rgb(0x00ff00), rgb(0x0000ff)];
+    for width in [200, 400] {
+        let speaker = Speaker::lit(width, 1., colors, 0.);
+        let middle = width as usize / 2;
+        let pixel = |x: usize, y: usize| speaker.pixels[y * width as usize + x];
+        // Five pixels inside the cone's edge, at the left, the top and the
+        // right.
+        let inside = (0.92 * RADIUS) as usize - 5;
+        let [r, g, b, _] = pixel(middle - inside, 100);
+        assert!(r > 0.1 && r > 5. * g && r > 5. * b, "left: {r} {g} {b}");
+        let [r, g, b, _] = pixel(middle, 100 - inside);
+        assert!(g > 0.1 && g > 5. * r && g > 5. * b, "top: {r} {g} {b}");
+        let [r, g, b, _] = pixel(middle + inside, 100);
+        assert!(b > 0.1 && b > 5. * r && b > 5. * g, "right: {r} {g} {b}");
+
+        let up = |out: usize| pixel(middle, 100 - out)[1];
+        assert!(up(inside) > up(inside - 20) && up(inside - 20) > up(inside - 50));
+        for x in 0..width as usize {
+            for y in [0, 199] {
+                let dark = pixel(x, y)[..3].iter().all(|&channel| channel < 0.02);
+                assert!(dark, "{x} {y} of {width}: {:?}", pixel(x, y));
+            }
+        }
+    }
+}
+
+/// The louder it plays, the brighter it glows; silent, it still does.
+#[test]
+fn a_speakers_glow_is_brighter_with_the_level() {
+    let glow = |level: f32| {
+        let speaker = Speaker::lit(200, level, [rgb(0xffffff); 4], 0.);
+        let cone = (0.84 + 0.08 * level) * RADIUS;
+        speaker.at(100 + cone as usize - 6, 100)
+    };
+    let [silent, half, loud] = [0., 0.5, 1.].map(glow);
+    assert!(silent > 0.1, "{silent}");
+    assert!(
+        half > silent + 0.05 && loud > half + 0.05,
+        "{silent} {half} {loud}"
+    );
+}
+
+/// Filled, there's light in its cone, less toward its middle, where it's
+/// gone, and no more outside it.
+#[test]
+fn a_speakers_fill_is_in_its_cone() {
+    let [none, some, all, over] =
+        [0., 0.5, 1., 7.].map(|fill| Speaker::lit(200, 0., [rgb(0x808080); 4], fill));
+    let more = |out: f32| {
+        let x = 100 + (out * RADIUS) as usize;
+        some.at(x, 100) - none.at(x, 100)
+    };
+    assert!(more(0.9).abs() < 0.01, "between its rings");
+    assert!(
+        more(0.75) > more(0.5) && more(0.5) > 0.02,
+        "{} {}",
+        more(0.75),
+        more(0.5)
+    );
+    assert!(more(0.05) < 0.01, "in its middle: {}", more(0.05));
+    assert_eq!(all.pixels, over.pixels, "no more than all of it");
+}
+
+/// As a sound's block fills it, and at its loudest, its glow leaves text in
+/// its cone readable: a line of it from the cone's edge, it covers no more
+/// than a quarter of what's there.
+#[test]
+fn a_speakers_glow_is_dim_under_text_in_its_cone() {
+    let speaker = Speaker::lit(200, 1., [rgb(0xffffff); 4], ui::theme::player::SPEAKER_FILL);
+    let edge = (0.92 * RADIUS) as usize;
+    let covered = speaker.at(100 + edge - 15, 100);
+    assert!((0.1..0.25).contains(&covered), "{covered}");
 }
 
 /// A wave 320 by 200 px, over black, in white, its line resting 50 px above

@@ -2,21 +2,28 @@
 //! a shader of its own, fed what's playing.
 
 use gpui::prelude::*;
-use gpui::{Div, Hsla, Pixels, Rgba, VisualizerShader, canvas, div, relative};
+use gpui::{Div, Hsla, Pixels, VisualizerShader, canvas, div, relative};
 use media::player::Player;
 use media::spectrum::{BANDS, Spectrum};
+
+use super::cover_colors::Colors;
 
 use ui::theme::Theme;
 use ui::theme::motion::{ECHO_FALLOFF, ECHO_RISE, LEVEL_FALLOFF, WAVE_RISE};
 use ui::theme::player::{
-    WAVE_ECHO_OPACITY, WAVE_FILL, WAVE_HEADROOM, WAVE_HEIGHT, WAVE_MAX_HEIGHT,
+    SPEAKER_FILL, WAVE_ECHO_OPACITY, WAVE_FILL, WAVE_HEADROOM, WAVE_HEIGHT, WAVE_MAX_HEIGHT,
 };
 
-/// A speaker filling what it's in, in `color`: two thin rings, blurred a
-/// little, its rim and its cone's edge, which move out with `level`, from
-/// 0 to 1.
-pub(super) fn speaker(level: f32, color: Hsla) -> impl IntoElement {
-    visualizer(VisualizerShader::Speaker { level }, color).inset_0()
+/// A speaker filling what it's in: two thin rings, blurred a little, its rim
+/// and its cone's edge, which move out with `level`, from 0 to 1, and glow
+/// in `colors`.
+pub(super) fn speaker(level: f32, colors: Colors, theme: &Theme) -> impl IntoElement {
+    let shader = VisualizerShader::Speaker {
+        level,
+        colors,
+        fill: SPEAKER_FILL,
+    };
+    visualizer(shader, theme.text).inset_0()
 }
 
 /// `shader` filling what it's in, in `color`, to be put somewhere.
@@ -64,7 +71,7 @@ impl Wave {
     /// above the bottom, where their glow falls to.
     pub(super) fn render(
         &self,
-        colors: [Rgba; 4],
+        colors: Colors,
         below: Pixels,
         beside: Pixels,
         theme: &Theme,

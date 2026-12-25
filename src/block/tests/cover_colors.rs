@@ -89,14 +89,14 @@ fn colors_stand_out_in_dark_and_in_light_mode(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let of = |texel: [u8; 4]| cover(100, 100, move |_, _| texel);
     let covers = [of([60, 0, 0, 255]), of([255, 235, 235, 255]), of(RED)];
-    for (dark, [least, most]) in [(true, WAVE_LIGHTNESS), (false, WAVE_LIGHTNESS_LIGHT)] {
+    for (dark, [least, most]) in [(true, GLOW_LIGHTNESS), (false, GLOW_LIGHTNESS_LIGHT)] {
         let theme = theme(dark, &mut cx);
         for cover in &covers {
             let mut colors = CoverColors::default();
             colors.follow(Some(cover));
             for color in colors.on(&theme).map(Hsla::from) {
                 assert!(color.l > least - 0.01 && color.l < most + 0.01, "{color:?}");
-                assert!(color.s > WAVE_SATURATION - 0.01, "{color:?}");
+                assert!(color.s > GLOW_SATURATION - 0.01, "{color:?}");
             }
         }
     }
@@ -108,7 +108,7 @@ fn colors_stand_out_in_dark_and_in_light_mode(cx: &mut TestAppContext) {
 fn colors_follow_the_cover(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let theme = theme(true, &mut cx);
-    let gray = [Rgba::from(hsla(0., 0., WAVE_GRAY, 1.)); 4];
+    let gray = [Rgba::from(hsla(0., 0., GLOW_GRAY, 1.)); 4];
     let mut colors = CoverColors::default();
     let close = |[one, ..]: Colors, [other, ..]: Colors| {
         (one.r - other.r).abs() < 0.01 && (one.b - other.b).abs() < 0.01

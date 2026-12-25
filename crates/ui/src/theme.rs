@@ -226,8 +226,6 @@ pub struct Theme {
     /// What glows in from a window's edges while files are dragged over
     /// it, at the edge.
     pub drop_glow: Hsla,
-    /// The speaker behind a sound file's cover: white, black in light mode.
-    pub speaker: Hsla,
 }
 
 /// How much of the background covers what's blurred behind a window, where
@@ -305,7 +303,6 @@ impl Theme {
             block: background.blend(text.opacity(0.04)),
             drop_highlight: accent.opacity(0.15),
             drop_glow: accent.opacity(0.5),
-            speaker: if dark { white() } else { black() }.opacity(player::SPEAKER_OPACITY),
         }
     }
 }
@@ -834,8 +831,9 @@ pub mod player {
     pub const NO_COVER_ICON_SCALE: f32 = 0.42;
     /// Beside a sound file's cover and lines.
     pub const SOUND_SIDES: Pixels = px(16.);
-    /// The speaker behind a sound file's cover, as an opacity of its color.
-    pub const SPEAKER_OPACITY: f32 = 0.5;
+    /// How much the glow of the speaker behind a sound file's cover fills
+    /// its cone, under the lines there.
+    pub const SPEAKER_FILL: f32 = 0.12;
     /// The wave across a sound file's block, under its lines: the room it
     /// moves in, as a part of the block's and at most, what its glow has
     /// above that, how much the glow fills what's under its line, and how
@@ -845,14 +843,15 @@ pub mod player {
     pub const WAVE_HEADROOM: Pixels = px(32.);
     pub const WAVE_FILL: f32 = 0.4;
     pub const WAVE_ECHO_OPACITY: f32 = 0.45;
-    /// The least and the most lightness of the cover's colors in it, to
-    /// stand out in dark mode and in light mode, and their least saturation.
-    pub const WAVE_LIGHTNESS: [f32; 2] = [0.55, 0.75];
-    pub const WAVE_LIGHTNESS_LIGHT: [f32; 2] = [0.35, 0.5];
-    pub const WAVE_SATURATION: f32 = 0.45;
-    /// How much of the text's color, over the background's, it glows in with
-    /// none of the cover's.
-    pub const WAVE_GRAY: f32 = 0.6;
+    /// The least and the most lightness of the cover's colors that the
+    /// visualizers glow in, to stand out in dark mode and in light mode, and
+    /// their least saturation.
+    pub const GLOW_LIGHTNESS: [f32; 2] = [0.55, 0.75];
+    pub const GLOW_LIGHTNESS_LIGHT: [f32; 2] = [0.35, 0.5];
+    pub const GLOW_SATURATION: f32 = 0.45;
+    /// How much of the text's color, over the background's, they glow in
+    /// with none of the cover's.
+    pub const GLOW_GRAY: f32 = 0.6;
     /// The blur of a sound file's cover that fills its block: its texels
     /// on its long side, drawn scaled up to fill the block, enough that no
     /// line shows where they meet; how far it is blurred, the Gaussian's

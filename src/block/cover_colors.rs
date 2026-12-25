@@ -5,7 +5,7 @@ use gpui::{Hsla, ImageId, RenderImage, Rgba};
 
 use super::cover_background::shrink;
 use ui::theme::Theme;
-use ui::theme::player::{WAVE_GRAY, WAVE_LIGHTNESS, WAVE_LIGHTNESS_LIGHT, WAVE_SATURATION};
+use ui::theme::player::{GLOW_GRAY, GLOW_LIGHTNESS, GLOW_LIGHTNESS_LIGHT, GLOW_SATURATION};
 
 /// The colors picked, from left to right, each blended into the next.
 pub(super) type Colors = [Rgba; 4];
@@ -42,18 +42,18 @@ impl CoverColors {
     /// a gray one.
     pub(super) fn on(&self, theme: &Theme) -> Colors {
         let Some(colors) = self.picked.as_ref().and_then(|(_, colors)| *colors) else {
-            let gray = theme.background.blend(theme.text.opacity(WAVE_GRAY));
+            let gray = theme.background.blend(theme.text.opacity(GLOW_GRAY));
             return [Rgba::from(gray); 4];
         };
         let [least, most] = if theme.dark {
-            WAVE_LIGHTNESS
+            GLOW_LIGHTNESS
         } else {
-            WAVE_LIGHTNESS_LIGHT
+            GLOW_LIGHTNESS_LIGHT
         };
         colors.map(|color| {
             let color = Hsla::from(color);
             Rgba::from(Hsla {
-                s: color.s.max(WAVE_SATURATION),
+                s: color.s.max(GLOW_SATURATION),
                 l: color.l.clamp(least, most),
                 ..color
             })

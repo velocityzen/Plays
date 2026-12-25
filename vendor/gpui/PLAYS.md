@@ -264,16 +264,19 @@ none):
 
 - `Window::paint_visualizer(bounds, VisualizerShader, color)` paints a
   shader drawn whole on the GPU, as a `Visualizer` primitive: its kind,
-  bounds, content mask, color, four parameters (`params`), and a wave's
-  heights and colors, which `Visualizer::new` fills, with the window's scale
+  bounds, content mask, color, four parameters (`params`), its glow's
+  colors and a wave's heights, which `Visualizer::new` fills, with the window's scale
   factor. cbindgen writes the Metal header's copy; asserts in
   `scene/visualizer.rs` keep `bounds` on an 8-byte boundary and its size 264
   bytes, as WGSL lays it out.
-- `VisualizerShader::Speaker { level }`: a loudspeaker seen from the
-  front, as large as fits in the middle of its bounds: two thin rings in
-  the color, blurred over a point, which move out with `level` (0 to 1):
-  the basket's rim, a point wide, and inside it the cone's edge, two
-  points wide, which moves twice as far.
+- `VisualizerShader::Speaker { level, colors, fill }`: a loudspeaker seen
+  from the front, as large as fits in the middle of its bounds: two thin
+  rings, blurred over a point, which move out with `level` (0 to 1): the
+  basket's rim, a point wide and half as bright, and inside it the cone's
+  edge, two points wide, which moves twice as far. They glow as the wave
+  does, brighter with `level`, but half as much in the cone, for text there,
+  which `fill` fills, less to its middle. The color it's painted in is half
+  the rings'.
 - `VisualizerShader::Wave { heights, rest, headroom, colors, fill }`: a
   line across its bounds, two points wide, a cubic B-spline by 32 heights,
   from `rest` above the bottom (0) to `headroom` below the top (1). It
