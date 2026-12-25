@@ -589,7 +589,9 @@ pub mod layout {
     pub const SCREEN_MARGIN: Size<Pixels> = size(px(48.), px(96.));
     /// Tall enough for every pane in the sidebar.
     pub const SETTINGS_WINDOW_SIZE: Size<Pixels> = size(px(720.), px(560.));
-    pub const SETTINGS_WINDOW_MIN_SIZE: Size<Pixels> = size(px(680.), px(420.));
+    /// Wide enough for every row's name to stay on one line in DejaVu Sans,
+    /// the widest font the UI takes on Linux.
+    pub const SETTINGS_WINDOW_MIN_SIZE: Size<Pixels> = size(px(700.), px(420.));
     /// Where the macOS traffic lights go in the other windows without a
     /// title bar: Settings, About and the gallery.
     pub const TRAFFIC_LIGHTS: Point<Pixels> = point(px(14.), px(14.));
