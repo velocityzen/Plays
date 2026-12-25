@@ -1093,7 +1093,7 @@ fn the_window_menu_opens_names_closes_goes_back_to_and_moves_windows() {
 #[test]
 fn the_menus_close_copy_maximize_name_and_move_the_block_in_front() {
     let state = MenuState {
-        blocks: 3,
+        places: 3,
         others: vec![
             ("a1".into(), "Window 1".into()),
             ("c3".into(), "Stage".into()),
@@ -1120,6 +1120,7 @@ fn the_menus_close_copy_maximize_name_and_move_the_block_in_front() {
     let window = window_menu(&state);
     for (title, command) in [
         ("Maximize Block", "block.zoom"),
+        ("Float Block", "block.float.toggle"),
         ("Rename Block…", "block.rename"),
         ("Move Block to New Window", "block.move_to_new_window"),
         ("Go Back One Block", "block.back"),
@@ -1168,7 +1169,7 @@ fn the_menus_close_copy_maximize_name_and_move_the_block_in_front() {
     // A block alone has nowhere else to go in its window; a window alone,
     // no other window; and none in front, nothing to move.
     let alone = window_menu(&MenuState {
-        blocks: 1,
+        places: 1,
         ..state.clone()
     });
     assert!(submenu(&alone, "Move Block To").is_none());
@@ -1178,7 +1179,7 @@ fn the_menus_close_copy_maximize_name_and_move_the_block_in_front() {
         ..state.clone()
     });
     assert!(submenu(&one_window, "Move Block to Window").is_none());
-    let empty = window_menu(&MenuState { blocks: 0, ..state });
+    let empty = window_menu(&MenuState { places: 0, ..state });
     assert!(submenu(&empty, "Move Block to Window").is_none());
 }
 
@@ -1255,7 +1256,7 @@ fn the_menus_know_the_blocks_in_front_and_the_other_windows(cx: &mut TestAppCont
     cx.run_until_parked();
 
     let state = now(&cx);
-    assert_eq!(state.blocks, 1, "the window in front's");
+    assert_eq!(state.places, 1, "the window in front's");
     let others = |names: [(PlayerWindowHandle, &str); 2], cx: &VisualTestContext| {
         names.map(|(window, title)| (name(window, cx), title.to_owned()))
     };

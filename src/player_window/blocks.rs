@@ -33,7 +33,8 @@ impl PlayerWindow {
     }
 
     /// The blocks changed, or where they are: they're in the order they're
-    /// arranged in, and what draws the window follows.
+    /// arranged in, those that float last, and what draws the window
+    /// follows.
     pub(in crate::player_window) fn blocks_changed(&mut self, cx: &mut Context<Self>) {
         self.follow_arrangement();
         cx.notify();
@@ -58,6 +59,7 @@ impl PlayerWindow {
         if let Some(index) = self.place_of(id) {
             let block = self.blocks.remove(index);
             self.arrange_without(id);
+            self.land(id);
             let note = block.read(cx).progress();
             progress::note(note, true, cx);
             Self::let_go_of_block_sound(&block, cx);
@@ -188,6 +190,7 @@ impl PlayerWindow {
         let index = self.place_of(id)?;
         let block = self.blocks.remove(index);
         self.arrange_without(id);
+        self.land(id);
         if self.maximized == Some(id) {
             self.maximized = None;
         }
@@ -236,20 +239,26 @@ impl PlayerWindow {
                 closed: true,
             });
         }
+        self.floating.clear();
         self.maximized = None;
         self.active = None;
         self.blocks_changed(cx);
     }
 
-    /// Put the block `id` at `place` among them, from 0, the blocks between
+    /// Put the block `id` at `place` in the grid, from 0, the blocks between
     /// moving over; past the last is last. Arranged by hand, they fill its
-    /// cells in that order. Shortcuts go to it there.
+    /// cells in that order. One that floats does no longer. Shortcuts go to
+    /// it there.
     pub fn move_block_to(&mut self, id: EntityId, place: usize, cx: &mut Context<Self>) {
         let Some(from) = self.place_of(id) else {
             return;
         };
-        let to = place.min(self.blocks.len() - 1);
-        if from != to {
+        let to = place.min(self.places_for(id) - 1);
+        let floated = self.land(id).is_some();
+        if floated {
+            self.arrange_added(id);
+        }
+        if from != to || floated {
             let block = self.blocks.remove(from);
             self.blocks.insert(to, block);
             let order: Vec<EntityId> = self.blocks.iter().map(Entity::entity_id).collect();
@@ -271,6 +280,12 @@ impl PlayerWindow {
             self.maximized = (self.maximized != Some(id)).then_some(id);
             self.blocks_changed(cx);
         }
+    }
+
+    /// How many places its grid has for its block `id`: one for each block
+    /// in it, and one more if it floats.
+    pub fn places_for(&self, id: EntityId) -> usize {
+        self.blocks.len() - self.floating.len() + usize::from(self.floats(id))
     }
 
     /// How many blocks it has.

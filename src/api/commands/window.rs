@@ -36,15 +36,17 @@ pub const COMMANDS: &[Spec] = &[
         "Inspect Window",
         "Tell all about the window: where it is, how it shows, and its blocks.",
         Scope::Window,
-        "{id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, \
-         height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and \
-         its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each \
-         other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of \
-         blocks one over another, or null for room left. It is none while the blocks are in rows, \
-         as Columns in Settings lays them out. Then where the window is in points, and the id of \
-         the screen that it is on. Then whether it is full screen, shows video only and floats on \
-         top. Last, the panels over the video that it shows in blocks opened in it, from controls, \
-         top_bar, track_switcher and notes.",
+        "{id, label, title, number, front, blocks: [as block.ls], arranged, floating: [{block, x, \
+         y, width, height}], bounds: {x, y, width, height}, screen, full_screen, video_only, \
+         on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. \
+         `arranged` tells how you put the blocks beside each other. Each part is a block's id, \
+         {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null \
+         for room left. It is none while the blocks are in rows, as Columns in Settings lays them \
+         out. `floating` lists the blocks that float over the others, the lowest first: each by \
+         its id, and where it floats, as block.ls tells it. Then where the window is in points, \
+         and the id of the screen that it is on. Then whether it is full screen, shows video only \
+         and floats on top. Last, the panels over the video that it shows in blocks opened in it, \
+         from controls, top_bar, track_switcher and notes.",
         inspect,
     )
     .keywords(&["info", "details", "describe"]),
@@ -784,8 +786,9 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[super::PANELS_SET]),
     EventKind::window(
         "window.layout_changed",
-        "Blocks came into a window, left it, changed places or moved beside each other. Or one \
-         block filled the window or stopped filling it.",
+        "Blocks came into a window, left it, changed places or moved beside each other. Or a block \
+         that floats over the others moved or changed size. Or one block filled the window or \
+         stopped filling it.",
         &[
             EventField::new(
                 "blocks",
@@ -796,10 +799,19 @@ pub const EVENTS: &[EventKind] = &[
                 "How you put the blocks beside each other, as window.inspect tells it, or none \
                  while they are in rows.",
             ),
+            EventField::new(
+                "floating",
+                "The blocks that float over the others, the lowest first, as window.inspect tells \
+                 them.",
+            ),
             EventField::new("maximized", "The id of the block that fills it, or none."),
         ],
     )
-    .causes(&[super::DROPPED]),
+    .causes(&[
+        super::DROPPED,
+        "a click on a floating block, which comes over the others that float",
+        "dragging a floating block, or one of its edges",
+    ]),
 ];
 
 /// Show the command palette over the window, listing the commands that

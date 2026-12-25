@@ -355,6 +355,14 @@ return where
 ```
 
 ```lua
+-- corner.lua: the last block over the others, `width` percent of the
+-- window wide, in its top right corner
+local last = assert(plays.block(#plays.block.ls()))
+last.float.set_size{width = plays.args.width}
+last.float.set_position{x = 100, y = 0}
+```
+
+```lua
 -- where.lua: where each block is, as JSON in the file `to` names, now
 -- and every 5 seconds
 local function save()
@@ -373,6 +381,7 @@ plays.every(5, save)
 
 ```bash
 plays do same-time.lua time=90   # [90.0, 90.0], to the frame
+plays do corner.lua width=25
 plays do where.lua to=where.json
 plays do newest.lua folder=$HOME/Downloads
 ```

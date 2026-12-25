@@ -127,6 +127,7 @@ This page shows the keys that commands have by default, at their places on a Mac
 | --- | --- |
 | ⌥⌘0 | [Match Video Size](commands.md#match-video-size) |
 | ⌥⌘W | [Close Window](commands.md#close-window) |
+| ⌥⌘F | [Float Block](commands.md#float-block) |
 | ⌥⌘C | [Copy File Path](commands.md#copy-file-path) |
 | ⌥⌘↑ | [Focus Block Above](commands.md#focus-block-above) |
 | ⌥⇧⌘↑ | [Move Block Up](commands.md#move-block-up) |

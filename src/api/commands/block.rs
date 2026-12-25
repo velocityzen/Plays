@@ -1,6 +1,6 @@
 //! `block`: the blocks in a window: closing them, going from one to another,
-//! moving them about the grid, putting one beside another, and what shows
-//! over or apart from one.
+//! moving them about the grid, putting one beside another, floating one over
+//! the others, and what shows over or apart from one.
 
 use gpui::{App, Context, Entity};
 use serde::Deserialize;
@@ -14,22 +14,27 @@ use crate::api::registry::{Args, Outcome, Reach, Scope, Spec, on_mac};
 use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
 use crate::block::Block;
-use crate::player_window::{PlayerWindowHandle, Side, Toward, block_label_taken, label_given};
+use crate::player_window::{
+    Frame, PlayerWindowHandle, Side, Toward, block_label_taken, label_given,
+};
 use crate::settings::{OverVideo, Panel};
 
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "block.ls",
         "List Blocks",
-        "List the blocks in the window, in the order of the grid.",
+        "List the blocks in the window, in the order of the grid. Those that float come last.",
         Scope::Window,
-        "[{id, label, title, file, url, playing, opened, error, number, read, front}]: for each \
-         block, its id, its label (or null) and the name of its file. Then the path of the file or \
-         the URL of the stream, and null for the other. The URL has no user, password or query. \
-         Then whether the block plays and whether its file opened. Then why it did not open or why \
-         it stopped playing, or null. If this is null and the file did not open yet, the file is \
-         still opening. Last, its place from 1, its place from 1 as the blocks are read (as \
-         block.focus.number counts them), and whether keys go to it.",
+        "[{id, label, title, file, url, playing, opened, error, number, read, front, floating: {x, \
+         y, width, height} or null}]: for each block, its id, its label (or null) and the name of \
+         its file. Then the path of the file or the URL of the stream, and null for the other. The \
+         URL has no user, password or query. Then whether the block plays and whether its file \
+         opened. Then why it did not open or why it stopped playing, or null. If this is null and \
+         the file did not open yet, the file is still opening. Then its place from 1, its place \
+         from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to \
+         it. Last, where it floats over the other blocks, or null. `x` and `y` are as \
+         block.float.set_position takes them, and `width` and `height` as block.float.set_size \
+         takes them. `height` is null for a block as tall as its picture.",
         |_, target, cx| {
             let window = target::window(target, cx)?;
             Ok(Value::from(target::read(window, cx)?.blocks_listed(cx)))
@@ -102,6 +107,7 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&[
         "block.closed",
         "window.layout_changed",
+        "block.float.off",
         "block.active_changed",
     ])
     .keywords(&["remove", "stop"])
@@ -137,7 +143,12 @@ pub const COMMANDS: &[Spec] = &[
         Scope::Block,
         close_others,
     )
-    .tells(&["block.closed", "window.layout_changed"])
+    .tells(&[
+        "block.closed",
+        "window.layout_changed",
+        "block.float.off",
+        "block.active_changed",
+    ])
     .keywords(&["close all", "others", "keep", "remove"]),
     Spec::window(
         "block.focus.left",
@@ -230,7 +241,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.left",
         "Move Block Left",
-        "Swap the block that keys go to with the one to its left.",
+        "Swap the block that keys go to with the one to its left. If it floats, move it to the \
+         middle of the window, or from there to the left edge.",
         |player_window, _, cx| player_window.move_front_block(Toward::Left, cx),
     )
     .tells(&["window.layout_changed"])
@@ -238,7 +250,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.right",
         "Move Block Right",
-        "Swap the block that keys go to with the one to its right.",
+        "Swap the block that keys go to with the one to its right. If it floats, move it to the \
+         middle of the window, or from there to the right edge.",
         |player_window, _, cx| player_window.move_front_block(Toward::Right, cx),
     )
     .tells(&["window.layout_changed"])
@@ -246,7 +259,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.up",
         "Move Block Up",
-        "Swap the block that keys go to with the one above it.",
+        "Swap the block that keys go to with the one above it. If it floats, move it to the middle \
+         of the window, or from there to the top edge.",
         |player_window, _, cx| player_window.move_front_block(Toward::Up, cx),
     )
     .tells(&["window.layout_changed"])
@@ -254,7 +268,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::window(
         "block.move.down",
         "Move Block Down",
-        "Swap the block that keys go to with the one below it.",
+        "Swap the block that keys go to with the one below it. If it floats, move it to the middle \
+         of the window, or from there to the bottom edge.",
         |player_window, _, cx| player_window.move_front_block(Toward::Down, cx),
     )
     .tells(&["window.layout_changed"])
@@ -289,7 +304,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::custom_with(
         "block.move",
         "Move Block To",
-        "Put the block in another place in its window's grid. The blocks between move over.",
+        "Put the block in another place in its window's grid. The blocks between move over. A block \
+         that floats then floats no longer.",
         Scope::Block,
         &[Arg::required(
             "position",
@@ -298,7 +314,11 @@ pub const COMMANDS: &[Spec] = &[
         )],
         put,
     )
-    .tells(&["window.layout_changed"])
+    .tells(&[
+        "window.layout_changed",
+        "block.float.off",
+        "block.active_changed",
+    ])
     .keywords(&["reorder", "place"])
     .state(position),
     Spec::custom_with(
@@ -309,7 +329,8 @@ pub const COMMANDS: &[Spec] = &[
          on, the window keeps this arrangement: a file that opens in the window splits the cell of \
          the last block along its longer side. After a block leaves, the other blocks take its \
          room. Each block has a cell at least as big as every other block's cell, however often \
-         the blocks move. If the block was the last in its window, that window closes.",
+         the blocks move. A block that floats then floats no longer, and none goes beside one that \
+         floats. If the block was the last in its window, that window closes.",
         Scope::Block,
         &[
             Arg::required(
@@ -328,6 +349,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&[
         "window.layout_changed",
+        "block.float.off",
         "block.moved",
         "block.active_changed",
         "window.closed",
@@ -338,7 +360,8 @@ pub const COMMANDS: &[Spec] = &[
         "block.swap",
         "Swap Block With",
         "Put the block in the place of another block, and that block in its place, in its window \
-         or another window. Dragging the block onto the middle of the other block does the same.",
+         or another window. If one of them floats, the other one floats in its place. Dragging the \
+         block onto the middle of the other block does the same.",
         Scope::Block,
         &[Arg::required(
             "with",
@@ -350,10 +373,99 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&[
         "window.layout_changed",
+        "block.float.on",
+        "block.float.off",
         "block.moved",
         "block.active_changed",
     ])
     .keywords(&["exchange", "trade places", "drag", "reorder"]),
+    Spec::custom(
+        "block.float.toggle",
+        "Float Block",
+        "Float the block over the other blocks in its window, or put it back among them. It starts \
+         in the bottom right corner, or in the next free corner. The other blocks take its room. \
+         If no block is left under the floating ones, the lowest of them fills the window.",
+        Scope::Block,
+        |args, target, cx| turn_float(Switch::Toggle, args, target, cx),
+    )
+    .tells(&["block.float.on", "block.float.off", "window.layout_changed"])
+    .keywords(FLOAT)
+    .keys(&["secondary-alt-f"])
+    .state(|target, cx| Ok(json!(frame(target, cx)?.is_some()))),
+    Spec::custom(
+        "block.float.on",
+        "Start Floating Block",
+        "Float the block over the other blocks in its window, unless it floats already. It starts \
+         in the bottom right corner, or in the next free corner. The other blocks take its room. \
+         If no block is left under the floating ones, the lowest of them fills the window.",
+        Scope::Block,
+        |args, target, cx| turn_float(Switch::On, args, target, cx),
+    )
+    .tells(&["block.float.on", "block.float.off", "window.layout_changed"])
+    .keywords(FLOAT),
+    Spec::custom(
+        "block.float.off",
+        "Stop Floating Block",
+        "Put the block back among the other blocks in its window, unless it is there already. It \
+         goes to the place it had if they did not move since.",
+        Scope::Block,
+        |args, target, cx| turn_float(Switch::Off, args, target, cx),
+    )
+    .tells(&["block.float.off", "window.layout_changed"])
+    .keywords(FLOAT),
+    Spec::custom_with(
+        "block.float.set_size",
+        "Set Floating Block Size",
+        "Set how big the block floats, in percent of its window. A block that does not float starts \
+         to. It is at least 160 points wide and 90 points high.",
+        Scope::Block,
+        &[
+            Arg::required(
+                "width",
+                PERCENT,
+                "How wide, in percent of the window's width.",
+            ),
+            Arg::optional(
+                "height",
+                PERCENT,
+                "How high, in percent of the window's height. Without it, the block is as high as \
+                 its picture is at that width.",
+            ),
+        ],
+        float_size,
+    )
+    .tells(&["block.float.on", "block.float.off", "window.layout_changed"])
+    .keywords(FLOAT)
+    .state(|target, cx| {
+        let frame = frame(target, cx)?;
+        Ok(json!(frame.map(|frame| json!({"width": frame.width, "height": frame.height}))))
+    }),
+    Spec::custom_with(
+        "block.float.set_position",
+        "Set Floating Block Position",
+        "Set where the block floats in its window. A block that does not float starts to. A block \
+         in a corner stays in the corner as the window changes size.",
+        Scope::Block,
+        &[
+            Arg::required(
+                "x",
+                PERCENT,
+                "How far across: 0 is the left edge, 50 the middle and 100 the right edge.",
+            ),
+            Arg::required(
+                "y",
+                PERCENT,
+                "How far down: 0 is the top edge, 50 the middle and 100 the bottom edge.",
+            ),
+        ],
+        float_position,
+    )
+    .tells(&["block.float.on", "block.float.off", "window.layout_changed"])
+    .keywords(FLOAT)
+    .state(|target, cx| {
+        let frame = frame(target, cx)?;
+        Ok(json!(frame.map(|frame| json!({"x": frame.x, "y": frame.y}))))
+    }),
     Spec::custom_with(
         "block.move_to_window",
         "Move Block to Window",
@@ -369,6 +481,7 @@ pub const COMMANDS: &[Spec] = &[
     )
     .tells(&[
         "block.moved",
+        "block.float.off",
         "window.layout_changed",
         "block.active_changed",
         "window.closed",
@@ -386,6 +499,7 @@ pub const COMMANDS: &[Spec] = &[
     .tells(&[
         "window.created",
         "block.moved",
+        "block.float.off",
         "window.layout_changed",
         "block.active_changed",
         "window.closed",
@@ -666,6 +780,22 @@ pub const COMMANDS: &[Spec] = &[
     video::BLOCK_FIT_TOGGLE,
 ];
 
+/// What the commands that float a block are looked for by.
+const FLOAT: &[&str] = &[
+    "overlay",
+    "over",
+    "corner",
+    "pip",
+    "picture in picture",
+    "on top",
+];
+
+/// Of a window, or of the room beside a block in it.
+const PERCENT: Kind = Kind::Number {
+    min: 0.,
+    max: Some(100.),
+};
+
 /// The blocks' events.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
@@ -712,6 +842,21 @@ pub const EVENTS: &[EventKind] = &[
         ],
     )
     .causes(&["a click on a block, or the mouse moving onto a block"]),
+    EventKind::block(
+        "block.float.on",
+        "A block began to float over the other blocks in its window.",
+        &[],
+    )
+    .causes(&["a block that you drop onto the middle of a floating block"]),
+    EventKind::block(
+        "block.float.off",
+        "A block floats no longer. It is among the other blocks in its window, or in another \
+         window.",
+        &[],
+    )
+    .causes(&[
+        "a floating block that you drop beside another one with ⌥ held, or outside its window",
+    ]),
     EventKind::block(
         "block.picture_in_picture.on",
         "A block began to play in a small window that floats above the windows of every app.",
@@ -880,15 +1025,17 @@ fn rename(args: Args, target: &Target, cx: &mut App) -> Outcome {
 }
 
 /// Where the block named, or the one keys go to, is in its window's grid,
-/// from 1.
+/// from 1; null if it floats.
 fn position(target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
-    let at = target::read(window, cx)?
+    let player_window = target::read(window, cx)?;
+    let at = player_window
         .players()
         .iter()
         .position(|other| *other == block)
         .ok_or_else(closed)?;
-    Ok(json!(at + 1))
+    let floats = player_window.floats(Entity::entity_id(&block));
+    Ok(json!((!floats).then_some(at + 1)))
 }
 
 /// Fill the window with the block named, or the one keys go to, or show
@@ -931,12 +1078,12 @@ struct Numbered {
 fn put(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let Place { position } = args.read()?;
     let (window, block) = target::block(target, cx)?;
-    let count = target::read(window, cx)?.block_count();
+    let id = Entity::entity_id(&block);
+    let count = target::read(window, cx)?.places_for(id);
     if position > count {
-        let message = format!("position is at most {count}, as many as the window has blocks");
+        let message = format!("position is at most {count}, as many as the grid has blocks");
         return Err(Error::bad_args(args.command, message));
     }
-    let id = Entity::entity_id(&block);
     window
         .update(cx, |player_window, _, cx| {
             player_window.move_block_to(id, position - 1, cx)
@@ -976,6 +1123,10 @@ fn place(args: Args, target: &Target, cx: &mut App) -> Outcome {
         ));
     }
     let (id, beside) = (Entity::entity_id(&block), Entity::entity_id(&other));
+    if target::read(to, cx)?.floats(beside) {
+        let message = "a block can't go beside one that floats";
+        return Err(Error::bad_args(args.command, message));
+    }
     if from == to {
         return from
             .update(cx, |player_window, _, cx| {
@@ -1031,6 +1182,77 @@ fn swap(args: Args, target: &Target, cx: &mut App) -> Outcome {
         .map_err(|_| closed())?;
     }
     done()
+}
+
+/// Where the block named, or the one keys go to, floats, if it does.
+fn frame(target: &Target, cx: &mut App) -> Result<Option<Frame>, Error> {
+    let (window, block) = target::block(target, cx)?;
+    Ok(target::read(window, cx)?.float_frame(Entity::entity_id(&block)))
+}
+
+/// Float the block named, or the one keys go to, or put it back in the
+/// grid, as `switch` says.
+fn turn_float(switch: Switch, args: Args, target: &Target, cx: &mut App) -> Outcome {
+    let (window, block) = target::block(target, cx)?;
+    let id = Entity::entity_id(&block);
+    let floats = target::read(window, cx)?.floats(id);
+    match (floats, switch.turn(floats)) {
+        (false, true) => float(args, target, |_| {}, cx),
+        (true, false) => {
+            window
+                .update(cx, |player_window, _, cx| player_window.dock_block(id, cx))
+                .map_err(|_| closed())?;
+            done()
+        }
+        _ => done(),
+    }
+}
+
+/// Float the block named, or the one keys go to, where `set` puts it.
+fn float(args: Args, target: &Target, set: impl FnOnce(&mut Frame), cx: &mut App) -> Outcome {
+    let (window, block) = target::block(target, cx)?;
+    let id = Entity::entity_id(&block);
+    let floats = window
+        .update(cx, |player_window, _, cx| {
+            player_window.float_block(id, set, cx)
+        })
+        .map_err(|_| closed())?;
+    if floats {
+        done()
+    } else {
+        let message = "the only block in a window has no other to float over";
+        Err(Error::bad_args(args.command, message))
+    }
+}
+
+#[derive(Deserialize)]
+struct FloatSize {
+    width: f64,
+    #[serde(default)]
+    height: Option<f64>,
+}
+
+/// Float the block as big as `args` say.
+fn float_size(args: Args, target: &Target, cx: &mut App) -> Outcome {
+    let FloatSize { width, height } = args.read()?;
+    float(
+        args,
+        target,
+        |frame| (frame.width, frame.height) = (width, height),
+        cx,
+    )
+}
+
+#[derive(Deserialize)]
+struct FloatPosition {
+    x: f64,
+    y: f64,
+}
+
+/// Float the block where `args` say.
+fn float_position(args: Args, target: &Target, cx: &mut App) -> Outcome {
+    let FloatPosition { x, y } = args.read()?;
+    float(args, target, |frame| (frame.x, frame.y) = (x, y), cx)
 }
 
 #[derive(Deserialize)]
@@ -1123,3 +1345,7 @@ fn switch_panel(switch: Switch, panel: Option<Panel>, block: &mut Block, cx: &mu
 fn shown_in_block(target: &Target, cx: &mut App, panel: fn(OverVideo) -> bool) -> Outcome {
     target::read_block(target, cx, |block, _| json!(panel(block.over_video())))
 }
+
+#[cfg(test)]
+#[path = "tests/block.rs"]
+mod tests;

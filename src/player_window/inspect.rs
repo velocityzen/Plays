@@ -4,9 +4,10 @@
 use gpui::{App, Entity, Window};
 use serde_json::{Map, Value, json};
 
-use crate::api::events::WindowSeen;
+use crate::api::events::{BlockSeen, WindowSeen};
 use crate::block::Block;
 use crate::player_window::PlayerWindow;
+use crate::player_window::float::Frame;
 use crate::screens;
 
 impl PlayerWindow {
@@ -27,7 +28,8 @@ impl PlayerWindow {
     /// All `window.inspect` says of it: its summary; where it is, in
     /// points, and on which screen; whether it's full screen and floats
     /// on top; the panels over the video it shows in blocks opened in it;
-    /// its blocks, as `block.ls` says; and how they were arranged by hand.
+    /// its blocks, as `block.ls` says; how they were arranged by hand; and
+    /// those that float.
     pub fn inspect(
         &self,
         number: usize,
@@ -54,13 +56,14 @@ impl PlayerWindow {
             ("visible".into(), json!(self.over_video.visible())),
             ("blocks".into(), Value::from(self.blocks_listed(cx))),
             ("arranged".into(), json!(self.arranged_told(cx))),
+            ("floating".into(), Value::from(self.floating_told(cx))),
         ]);
         inspected
     }
 
-    /// What `block.ls` says of each block, in the grid's order: its summary,
-    /// its number there and as the blocks are read (each from 1), and
-    /// whether keys go to it.
+    /// What `block.ls` says of each block, in the grid's order, then those
+    /// that float: its summary, its number there and as the blocks are read
+    /// (each from 1), whether keys go to it, and where it floats.
     pub fn blocks_listed(&self, cx: &App) -> Vec<Value> {
         self.blocks
             .iter()
@@ -72,8 +75,8 @@ impl PlayerWindow {
     }
 
     /// What events see of it: its label, full screen, its blocks, how
-    /// they were arranged by hand, the one filling it and the one keys go
-    /// to.
+    /// they were arranged by hand, those that float, the one filling it and
+    /// the one keys go to.
     pub fn seen(&self, window: &Window, cx: &App) -> WindowSeen {
         let id = |view: Entity<Block>| view.read(cx).id();
         let maximized = self
@@ -94,9 +97,13 @@ impl PlayerWindow {
             blocks: self
                 .blocks
                 .iter()
-                .map(|block| block.read(cx).seen())
+                .map(|block| BlockSeen {
+                    floats: self.floats(block.entity_id()),
+                    ..block.read(cx).seen()
+                })
                 .collect(),
             arranged: self.arranged_told(cx),
+            floating: self.floating_told(cx),
             maximized,
             active: self.active_block().map(id),
         }
@@ -113,8 +120,8 @@ impl PlayerWindow {
     }
 
     /// `about` its `block`, with its number in the grid and as the blocks
-    /// are read (each from 1, null if it isn't here), and whether keys go
-    /// to it.
+    /// are read (each from 1, null if it isn't here), whether keys go to
+    /// it, and where it floats, or null.
     fn placed(&self, mut about: Map<String, Value>, block: &Entity<Block>) -> Map<String, Value> {
         let id = block.entity_id();
         let number = |at: Option<usize>| json!(at.map(|at| at + 1));
@@ -123,6 +130,8 @@ impl PlayerWindow {
         about.insert("number".into(), number(self.place_of(id)));
         about.insert("read".into(), number(read));
         about.insert("front".into(), json!(front));
+        let floating = self.float_frame(id).map(Frame::told);
+        about.insert("floating".into(), json!(floating));
         about
     }
 }

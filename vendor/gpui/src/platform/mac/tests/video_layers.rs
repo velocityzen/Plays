@@ -610,3 +610,86 @@ fn the_layers_going_first_take_their_view_out_of_the_content_view() {
         let _: () = msg_send![content_view, release];
     }
 }
+
+/// How far up each video's layer is among the others, those with these
+/// feeds.
+fn depths<const N: usize>(layers: &VideoLayers, feeds: [&Arc<Still>; N]) -> [f64; N] {
+    let state = layers.state.lock();
+    feeds.map(|feed| {
+        let video = Video {
+            feed: feed.clone(),
+            under: None,
+        };
+        let key = video.key();
+        let layer = (state.layers.iter())
+            .find(|layer| layer.key == key)
+            .expect("a layer for each video painted");
+        unsafe { msg_send![&*layer.layer, zPosition] }
+    })
+}
+
+/// A video painted over another shows over it, whichever of them was there
+/// first: the layers go over one another as they're painted, frame by
+/// frame.
+#[test]
+fn videos_painted_over_one_another_have_their_layers_so() {
+    if !alone(
+        module_path!(),
+        "videos_painted_over_one_another_have_their_layers_so",
+    ) {
+        return;
+    }
+    let device = metal::Device::system_default().unwrap();
+    let [wide, small, late] = [90, 128, 200].map(|luma| Arc::new(Still(grey_frame(8, 8, luma))));
+    let all = device_bounds(0., 0., 64., 64.);
+    let corner = device_bounds(32., 32., 32., 32.);
+    let place = |layers: &mut VideoLayers, view: id, order: &[(&Arc<Still>, _)]| {
+        let mut scene = Scene::default();
+        for &(feed, bounds) in order {
+            scene.insert_primitive(painted(bounds, all, feed.0.clone(), feed, None));
+        }
+        scene.finish();
+        drained(|| {
+            layers.place(
+                &scene,
+                view,
+                None,
+                viewport(64, 64),
+                1.,
+                1.,
+                hdr::Primaries::Bt709,
+                false,
+                &device,
+                None,
+            );
+        });
+    };
+    unsafe {
+        let view = content_view(64., 64.);
+        let mut layers = VideoLayers::new();
+        // The small one is there first, alone; then one opens under it.
+        place(&mut layers, view, &[(&small, corner)]);
+        place(&mut layers, view, &[(&wide, all), (&small, corner)]);
+        let [under, over] = depths(&layers, [&wide, &small]);
+        assert!(under < over, "made later, painted under: {under}, {over}");
+
+        // They change places, with nothing else changed, and back.
+        place(&mut layers, view, &[(&small, all), (&wide, corner)]);
+        let [under, over] = depths(&layers, [&small, &wide]);
+        assert!(under < over, "each in the other's place: {under}, {over}");
+
+        // One more over both.
+        let three = [(&small, all), (&wide, corner), (&late, corner)];
+        place(&mut layers, view, &three);
+        let [first, second, third] = depths(&layers, [&small, &wide, &late]);
+        assert!(first < second && second < third);
+
+        // The one in the middle gone, the others stay as painted.
+        place(&mut layers, view, &[(&small, all), (&late, corner)]);
+        let [under, over] = depths(&layers, [&small, &late]);
+        assert!(under < over);
+
+        drained(|| drop(layers));
+        let _: () = msg_send![view, release];
+    }
+}

@@ -183,6 +183,20 @@ fn arranged_by_hand_a_window_is_sized_for_its_videos_as_they_are(cx: &mut gpui::
         side_by_side.width > side_by_side.height,
         "in a row: {side_by_side:?}"
     );
+    // One that floats takes no room of the other's, here or by hand.
+    let float = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, _, cx| {
+                assert!(player_window.float_block(ids[1], |_| {}, cx));
+            })
+            .unwrap();
+    };
+    float(&mut cx);
+    let alone = size(
+        WINDOW_MIN_SIZE.width,
+        AUDIO_WINDOW_SIZE.height + TOOLBAR_SPACE,
+    );
+    assert_eq!(matched(&mut cx), alone);
 
     window
         .update(&mut cx, |player_window, _, cx| {
@@ -194,6 +208,8 @@ fn arranged_by_hand_a_window_is_sized_for_its_videos_as_they_are(cx: &mut gpui::
         stacked.height > stacked.width,
         "one over the other: {stacked:?}"
     );
+    float(&mut cx);
+    assert_eq!(matched(&mut cx), alone);
 }
 
 /// A stream that says nothing, its server taking what's asked and never

@@ -15,6 +15,8 @@ pub(super) mod blocks;
 pub(super) mod command_palette;
 #[path = "fit.rs"]
 pub(super) mod fit;
+#[path = "floating.rs"]
+pub(super) mod floating;
 #[path = "focus.rs"]
 pub(super) mod focus;
 #[path = "inspect.rs"]
@@ -45,6 +47,7 @@ use gpui::{
 
 use super::arrangement::Node;
 use super::fit::Fitting;
+use super::float::Float;
 use super::pairing::Pin;
 use super::place::{Home, Place};
 use super::{PlayerWindowHandle, PlayerWindowView, TITLE};
@@ -88,8 +91,8 @@ pub enum Ask {
 }
 
 /// A window: its blocks, one per open file, in the order its grid shows
-/// them, and how they're arranged. Every window is one of these; a block
-/// can move to another and keep playing.
+/// them, then those that float over it, and how they're arranged. Every
+/// window is one of these; a block can move to another and keep playing.
 pub struct PlayerWindow {
     /// What the API knows it by.
     id: Id,
@@ -108,6 +111,9 @@ pub struct PlayerWindow {
     /// How its blocks were put beside each other by hand, if they were;
     /// else they're in rows as Settings' columns say.
     arranged: Option<Node>,
+    /// Those that float over the others, the lowest first, which come
+    /// after them in `blocks`.
+    floating: Vec<Float>,
     /// How big it is inside, as last drawn: what a block's cell is split
     /// along the longer side of, and blocks are beside each other in.
     room: Size<Pixels>,
@@ -365,6 +371,7 @@ impl PlayerWindow {
             fitting: None,
             blocks: Vec::new(),
             arranged: None,
+            floating: Vec::new(),
             room: window.viewport_size(),
             maximized: None,
             active: None,
@@ -401,12 +408,12 @@ impl PlayerWindow {
         self.label.as_deref()
     }
 
-    /// The blocks, in the order the grid shows them.
+    /// The blocks, in the order the grid shows them, then those that float.
     pub fn players(&self) -> Vec<Entity<Block>> {
         self.blocks.clone()
     }
 
-    /// The blocks, in the order the grid shows them, to read.
+    /// The blocks, as `players` has them, to read.
     pub(super) fn blocks(&self) -> &[Entity<Block>] {
         &self.blocks
     }

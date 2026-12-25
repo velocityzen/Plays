@@ -76,6 +76,9 @@ pub struct BlockLayout {
     /// The only block in its window: there is nowhere to expand it to, and
     /// popping it out would leave the window empty.
     pub alone: bool,
+    /// It floats over the others: its picture and its header drag it about
+    /// the window.
+    pub floating: bool,
     /// In its window's top-left corner, where the macOS traffic lights are.
     pub top_left: bool,
     /// The controls show only while the mouse is over the block, which needs
@@ -182,6 +185,7 @@ impl BlockView {
                 opened: None,
                 maximized: false,
                 alone: true,
+                floating: false,
                 top_left: false,
                 mouse_in_window: true,
                 mouse_idle: false,
@@ -617,7 +621,7 @@ impl BlockView {
                 this.header.hovered = *hovered;
                 cx.notify();
             });
-            self.drag_by_header(header.id("header").on_hover(hovered), window, cx)
+            self.drag_by_header(header.id("header").on_hover(hovered), block, window, cx)
         });
         let controls = controls.map(|controls| {
             controls

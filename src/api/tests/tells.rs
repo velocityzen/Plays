@@ -248,7 +248,10 @@ fn four() -> Invocation {
 /// unless it turns a feature on or off, or its namespace says otherwise.
 fn ways(spec: &Spec, world: &World) -> Vec<Way> {
     let plan = Plan { id: spec.id, world };
-    if let Some(ways) = forced_ways(&plan).or_else(|| switch_ways(&plan)) {
+    let ways = forced_ways(&plan)
+        .or_else(|| float_ways(&plan))
+        .or_else(|| switch_ways(&plan));
+    if let Some(ways) = ways {
         return ways;
     }
     match spec.namespace() {
@@ -287,6 +290,27 @@ fn forced_ways(plan: &Plan) -> Option<Vec<Way>> {
         before.push(command("block.subtitles.forced.on"));
     }
     Some(vec![way(before, vec![plan.it(), plan.it()])])
+}
+
+/// A block floated twice, and the one block left in the grid floated: the
+/// one that floated before fills the window.
+fn float_ways(plan: &Plan) -> Option<Vec<Way>> {
+    let args = match plan.id {
+        "block.float.on" => serde_json::Value::Null,
+        "block.float.set_size" => json!({"width": 40}),
+        "block.float.set_position" => json!({"x": 0, "y": 0}),
+        _ => return None,
+    };
+    let it = || plan.with(args.clone());
+    Some(vec![
+        way(Vec::new(), vec![it(), it()]),
+        way(vec![second_floats()], vec![it().on_block("1")]),
+    ])
+}
+
+/// The second block in the front window floats over the first.
+fn second_floats() -> Invocation {
+    command("block.float.on").on_block("2")
 }
 
 fn window_ways(plan: &Plan) -> Option<Vec<Way>> {
@@ -341,9 +365,34 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
             way(Vec::new(), vec![plan.back()]),
         ],
         "block.rename" => Plan::twice(plan.with(json!({"label": "Low"}))),
-        "block.move" => Plan::twice(plan.with(json!({"position": 2}))),
+        "block.move" => {
+            let last = || plan.with(json!({"position": 2}));
+            vec![
+                way(Vec::new(), vec![last(), last()]),
+                way(vec![second_floats()], vec![last().on_block("2")]),
+            ]
+        }
+        // The last block under a floating one, which fills the window then.
+        "block.close" => vec![
+            way(Vec::new(), vec![plan.it(), plan.it()]),
+            way(vec![second_floats()], vec![plan.on("1")]),
+        ],
+        "block.close_others" => vec![
+            way(Vec::new(), vec![plan.it(), plan.it()]),
+            way(vec![second_floats()], vec![plan.on("2")]),
+        ],
+        "block.move_to_new_window" => vec![
+            way(Vec::new(), vec![plan.it(), plan.it()]),
+            way(vec![second_floats()], vec![plan.on("2")]),
+        ],
         "block.focus.number" => Plan::twice(plan.with(json!({"number": 2}))),
-        "block.move_to_window" => Plan::twice(plan.with(json!({"window": plan.world.back}))),
+        "block.move_to_window" => {
+            let back = || plan.with(json!({"window": plan.world.back}));
+            vec![
+                way(Vec::new(), vec![back(), back()]),
+                way(vec![second_floats()], vec![back().on_block("2")]),
+            ]
+        }
         // The block keys go to below the second, then the back window's
         // beside it, by its label, from the back window brought in front,
         // which closes.
@@ -356,6 +405,13 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
             vec![
                 way(Vec::new(), vec![plan.with(below.clone()), plan.with(below)]),
                 way(vec![named, back], vec![plan.back().with_args(beside)]),
+                way(
+                    vec![second_floats()],
+                    vec![
+                        plan.on("2")
+                            .with_args(json!({"beside": "1", "side": "left"})),
+                    ],
+                ),
             ]
         }
         // The block keys go to with the second, then the back window's
@@ -366,6 +422,7 @@ fn block_ways(plan: &Plan) -> Option<Vec<Way>> {
                 Vec::new(),
                 vec![plan.back().with_args(json!({"with": "2"}))],
             ),
+            way(vec![second_floats()], vec![plan.with(json!({"with": "2"}))]),
         ],
         "block.set_ui" => Plan::twice(plan.with(json!({"visible": ["notes"]}))),
         "block.fit" => Plan::twice(plan.with(json!({"fit": "fill"}))),

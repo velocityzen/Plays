@@ -100,8 +100,10 @@
 <text class="legend" x="194" y="267">S</text>
 <rect class="cap free" x="252" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="258" y="267">D</text>
-<rect class="cap free" x="316" y="252" width="60" height="76" rx="6"/>
+<rect class="cap blocks" x="316" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="322" y="267">F</text>
+<text class="label" x="322" y="280">Float</text>
+<text class="label" x="322" y="290.5">Block</text>
 <rect class="cap free" x="380" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="386" y="267">G</text>
 <rect class="cap free" x="444" y="252" width="60" height="76" rx="6"/>

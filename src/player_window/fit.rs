@@ -134,10 +134,13 @@ impl PlayerWindow {
         if !may || self.blocks.is_empty() {
             return;
         }
-        let count = self.blocks.len();
+        // Those that float are over the others, which have the room.
+        let blocks: Vec<_> = (self.blocks.iter())
+            .filter(|block| !self.floats(block.entity_id()))
+            .collect();
+        let count = blocks.len();
         let columns = cx.global::<Settings>().columns_for(count).clamp(1, count);
-        let cells: Vec<_> = self
-            .blocks
+        let cells: Vec<_> = blocks
             .iter()
             .filter_map(|block| shown_size(block.read(cx)))
             .collect();

@@ -231,6 +231,7 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "number": 1,
         "read": 1,
         "front": true,
+        "floating": null,
         "window": "w1",
         "window_title": "one.mkv",
         "position": 0.0,
@@ -478,6 +479,74 @@ fn a_block_is_picked_by_its_number_as_read_and_a_part_of_its_file_by_tenths() {
         );
         assert_eq!(tenths[5].args["percent"], json!(50));
     }
+}
+
+#[test]
+fn a_floating_block_is_sized_and_placed_from_lists() {
+    let ask = |command: &'static str, state: Value| {
+        let mut told = Told::default().state(command, state);
+        chosen(first(command, Value::Null, &mut told).unwrap())
+    };
+    let size = |state| ask("block.float.set_size", state);
+    let widths = size(json!({"width": 33.2, "height": null}));
+    assert_eq!(labels(&widths), ["20%", "25%", "33%", "50%", "75%"]);
+    assert_eq!(current(&widths), ["33%"]);
+    assert_eq!(json!(widths[1].args), json!({"width": 25}));
+    let tall = size(json!({"width": 33, "height": 20}));
+    assert_eq!(current(&tall), [""; 0], "not as high as its picture");
+
+    let place = |state| ask("block.float.set_position", state);
+    let places = place(json!({"x": 100, "y": 50}));
+    assert_eq!(
+        labels(&places),
+        [
+            "Top Left",
+            "Top",
+            "Top Right",
+            "Left",
+            "Middle",
+            "Right",
+            "Bottom Left",
+            "Bottom",
+            "Bottom Right",
+        ]
+    );
+    assert_eq!(current(&places), ["Right"]);
+    assert_eq!(json!(places[2].args), json!({"x": 100, "y": 0}));
+    assert_eq!(current(&place(json!({"x": 40, "y": 50}))), [""; 0]);
+    for nowhere in [size(Value::Null), place(Value::Null)] {
+        assert_eq!(current(&nowhere), [""; 0], "it doesn't float");
+    }
+}
+
+#[test]
+fn blocks_that_float_have_no_place_among_those_offered() {
+    let ask = |command: &str, front: u64| {
+        let floats = |mut block: Value| {
+            block["floating"] = json!({"x": 100, "y": 100, "width": 33, "height": null});
+            block
+        };
+        let blocks = json!([
+            listed("b1", None, "One", 1, 1, front == 1),
+            listed("b2", None, "Two", 2, 2, front == 2),
+            floats(listed("b3", None, "Three", 3, 3, front == 3)),
+            floats(listed("b4", None, "Four", 4, 4, front == 4)),
+        ]);
+        let mut told = Told::default().query("block.ls", Some("w1"), blocks);
+        chosen(first(command, Value::Null, &mut told).unwrap())
+    };
+    let places = ask("block.move", 1);
+    assert_eq!(labels(&places), ["1", "2"]);
+    assert_eq!(current(&places), ["1"]);
+    let joining = ask("block.move", 3);
+    assert_eq!(labels(&joining), ["1", "2", "3"], "one more with it");
+    assert_eq!(joining[2].detail, None, "no block is there");
+    assert_eq!(joining[2].args["position"], json!(3));
+    assert_eq!(current(&joining), [""; 0]);
+
+    assert_eq!(labels(&ask("block.place", 1)), ["2"]);
+    assert_eq!(labels(&ask("block.place", 3)), ["1", "2"]);
+    assert_eq!(labels(&ask("block.swap", 1)), ["2", "3", "4"]);
 }
 
 /// `command`, on any system, and that it takes `arg`.

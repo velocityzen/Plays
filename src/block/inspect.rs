@@ -153,6 +153,7 @@ impl Block {
     }
 
     /// What events see of it: what it plays, once it has opened, and how.
+    /// Whether it floats is for its window to say.
     pub fn seen(&self) -> BlockSeen {
         let player = self.player();
         let summary = self.summary();
@@ -191,6 +192,7 @@ impl Block {
             chapter: self.chapter().map(|at| at + 1),
             casting: self.casting().map(device_json),
             picture_in_picture: self.in_picture_in_picture(),
+            floats: false,
             looping: self.is_looping(),
             deinterlace: self.deinterlaces(),
             console: self.shows_console(),

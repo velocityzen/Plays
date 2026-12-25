@@ -89,7 +89,7 @@ fn a_result_fits_its_sketch_field_for_field() {
     // A block, as block.ls lists one and more: its fields with them.
     let listed = json!({
         "id": "b1", "label": null, "title": "One", "file": null, "url": null, "playing": false,
-        "opened": true, "error": null, "number": 1, "read": 1, "front": true,
+        "opened": true, "error": null, "number": 1, "read": 1, "front": true, "floating": null,
     });
     let mut more = listed.as_object().unwrap().clone();
     more.insert("window".to_owned(), json!("w1"));

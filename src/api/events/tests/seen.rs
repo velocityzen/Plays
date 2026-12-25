@@ -27,6 +27,7 @@ fn block(id: Id) -> BlockSeen {
         chapter: None,
         casting: None,
         picture_in_picture: false,
+        floats: false,
         looping: false,
         deinterlace: false,
         console: false,
@@ -66,6 +67,7 @@ fn window(id: Id, blocks: Vec<BlockSeen>) -> WindowSeen {
         active: blocks.first().map(|block| block.id),
         maximized: None,
         arranged: None,
+        floating: Vec::new(),
         blocks,
     }
 }
@@ -154,6 +156,7 @@ fn windows_and_blocks_are_told_as_they_open_and_close_once_each() {
             "window_title": "Plays",
             "blocks": [t],
             "arranged": null,
+            "floating": [],
             "maximized": null,
         })
     );
@@ -208,6 +211,7 @@ fn labels_full_screen_video_only_the_layout_and_the_block_keys_go_to_are_told_as
                 json!({
                     "blocks": [u.to_string(), t.to_string()],
                     "arranged": null,
+                    "floating": [],
                     "maximized": u.to_string(),
                 })
             ),
@@ -253,11 +257,54 @@ fn blocks_put_beside_each_other_in_the_same_order_are_told_as_laid_out_anew() {
             json!({
                 "blocks": [t.to_string(), u.to_string()],
                 "arranged": stacked,
+                "floating": [],
                 "maximized": null,
             })
         )]
     );
     assert_eq!(kinds(&changes(&after, &before)), ["window.layout_changed"]);
+}
+
+#[test]
+fn a_block_floating_moving_and_floating_no_longer_is_told() {
+    let (w, t, u) = (Id::next(), Id::next(), Id::next());
+    let before = app(vec![window(w, vec![block(t), block(u)])]);
+    let mut floats = before.clone();
+    let there = json!({"block": u.to_string(), "x": 100.0, "y": 0.0});
+    floats.windows[0].blocks[1].floats = true;
+    floats.windows[0].floating = vec![there.clone()];
+
+    let events = changes(&before, &floats);
+    assert_eq!(
+        said(&events),
+        [
+            (
+                "window.layout_changed",
+                json!({
+                    "blocks": [t.to_string(), u.to_string()],
+                    "arranged": null,
+                    "floating": [there],
+                    "maximized": null,
+                })
+            ),
+            ("block.float.on", json!({})),
+        ]
+    );
+    assert_eq!(events[1].payload["block_id"], u.to_string());
+    let mut moved = floats.clone();
+    moved.windows[0].floating[0]["x"] = json!(50.0);
+    assert_eq!(kinds(&changes(&floats, &moved)), ["window.layout_changed"]);
+    assert_eq!(
+        kinds(&changes(&moved, &before)),
+        ["window.layout_changed", "block.float.off"]
+    );
+    // Closed as it floats, it's told closed alone.
+    let mut one = before;
+    one.windows[0].blocks.pop();
+    assert_eq!(
+        kinds(&changes(&floats, &one)),
+        ["block.closed", "window.layout_changed"]
+    );
 }
 
 #[test]

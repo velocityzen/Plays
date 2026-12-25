@@ -166,6 +166,13 @@ impl Node {
             .map(Node::balanced)
     }
 
+    /// The same with only the blocks `keep` keeps, each taking the room of
+    /// those gone; none with none.
+    pub fn only(self, keep: &impl Fn(EntityId) -> bool) -> Option<Node> {
+        self.kept(&|node| !matches!(node, Node::Block(id) if !keep(*id)))
+            .map(Node::balanced)
+    }
+
     /// The same with only the blocks and room `keep` keeps, tidied.
     fn kept(self, keep: &impl Fn(&Node) -> bool) -> Option<Node> {
         match self {
@@ -340,7 +347,20 @@ impl Node {
     /// order.
     pub fn neighbor(&self, id: EntityId, toward: Toward, room: Size<Pixels>) -> Option<EntityId> {
         let cells = self.cells(room);
-        let (_, from) = cells.iter().find(|(block, _)| *block == id)?;
+        let &(_, from) = cells.iter().find(|(block, _)| *block == id)?;
+        self.beyond(from, toward, room)
+            .filter(|&beside| beside != id)
+    }
+
+    /// The block just past the edge of `from` that's `toward` there, level
+    /// with its middle, in a window `room` big; the first where two meet
+    /// there.
+    pub fn beyond(
+        &self,
+        from: Bounds<Pixels>,
+        toward: Toward,
+        room: Size<Pixels>,
+    ) -> Option<EntityId> {
         let center = from.center();
         // A hair past its edge, where the one beside it is.
         let past = px(1.);
@@ -351,9 +371,8 @@ impl Node {
             Toward::Down => point(center.x, from.bottom() + past),
             Toward::Previous | Toward::Next => return None,
         };
-        cells
-            .iter()
-            .find(|(block, bounds)| *block != id && bounds.contains(&probe))
+        (self.cells(room).iter())
+            .find(|(_, bounds)| bounds.contains(&probe))
             .map(|&(block, _)| block)
     }
 

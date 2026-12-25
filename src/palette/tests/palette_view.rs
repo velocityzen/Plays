@@ -951,6 +951,40 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
 }
 
 #[gpui::test]
+fn each_size_and_place_listed_for_a_floating_block_is_the_one_it_has_once_picked(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"]);
+    let here = aimed_at(window, &cx);
+    for command in ["block.float.set_size", "block.float.set_position"] {
+        let spec = api::find(command).unwrap();
+        let ask = |cx: &VisualTestContext| {
+            TestAppContext::update(cx, |cx| {
+                match asking::next(spec, &[], &Map::new(), &here, cx).map(|q| q.ask) {
+                    Some(Ask::Choose(choices)) => choices,
+                    _ => panic!("{command} asks from a list"),
+                }
+            })
+        };
+        for choice in ask(&cx) {
+            let more = TestAppContext::update(&cx, |cx| {
+                asking::next(spec, &[], &choice.args, &here, cx).is_some()
+            });
+            assert!(!more, "{command} runs once {} is picked", choice.label);
+            let mut picked = api::Invocation::new(command);
+            picked.args = choice.args.clone().into();
+            TestAppContext::update(&cx, |cx| api::run(picked, cx)).unwrap();
+            let now: Vec<String> = (ask(&cx).into_iter())
+                .filter(|choice| choice.current)
+                .map(|choice| choice.label)
+                .collect();
+            assert_eq!(now, [choice.label], "{command}");
+        }
+    }
+}
+
+#[gpui::test]
 fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-subs.mkv"]);

@@ -148,6 +148,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.closed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.closed?, string?
 ---@overload fun(event: "block.label_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.label_changed?, string?
 ---@overload fun(event: "block.active_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.active_changed?, string?
+---@overload fun(event: "block.float.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.float.on?, string?
+---@overload fun(event: "block.float.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.float.off?, string?
 ---@overload fun(event: "block.picture_in_picture.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.picture_in_picture.on?, string?
 ---@overload fun(event: "block.picture_in_picture.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.picture_in_picture.off?, string?
 ---@overload fun(event: "block.console.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.on?, string?
@@ -250,6 +252,8 @@ function plays.mark() end
 ---@overload fun(event: "block.closed", handler: fun(ctx: plays.Context, event: plays.Event.block.closed))
 ---@overload fun(event: "block.label_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.label_changed))
 ---@overload fun(event: "block.active_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.active_changed))
+---@overload fun(event: "block.float.on", handler: fun(ctx: plays.Context, event: plays.Event.block.float.on))
+---@overload fun(event: "block.float.off", handler: fun(ctx: plays.Context, event: plays.Event.block.float.off))
 ---@overload fun(event: "block.picture_in_picture.on", handler: fun(ctx: plays.Context, event: plays.Event.block.picture_in_picture.on))
 ---@overload fun(event: "block.picture_in_picture.off", handler: fun(ctx: plays.Context, event: plays.Event.block.picture_in_picture.off))
 ---@overload fun(event: "block.console.on", handler: fun(ctx: plays.Context, event: plays.Event.block.console.on))
@@ -469,6 +473,11 @@ function plays.exec.start(argv, options) end
 ---| "block.move" # Move Block To
 ---| "block.place" # Put Block Beside
 ---| "block.swap" # Swap Block With
+---| "block.float.toggle" # Float Block
+---| "block.float.on" # Start Floating Block
+---| "block.float.off" # Stop Floating Block
+---| "block.float.set_size" # Set Floating Block Size
+---| "block.float.set_position" # Set Floating Block Position
 ---| "block.move_to_window" # Move Block to Window
 ---| "block.move_to_new_window" # Move Block to New Window
 ---| "block.copy_path" # Copy File Path
@@ -806,12 +815,14 @@ function plays.exec.start(argv, options) end
 ---| "window.track_switcher.off" # A window's blocks, and blocks opened in it, pick without the reel.
 ---| "window.notes.on" # A window's blocks, and blocks opened in it, show notes on what a shortcut changed.
 ---| "window.notes.off" # A window's blocks, and blocks opened in it, show no notes on what a shortcut changed.
----| "window.layout_changed" # Blocks came into a window, left it, changed places or moved beside each other. Or one block filled the window or stopped filling it.
+---| "window.layout_changed" # Blocks came into a window, left it, changed places or moved beside each other. Or a block that floats over the others moved or changed size. Or one block filled the window or stopped filling it.
 ---| "block.created" # A block came into a window, for a file to play in.
 ---| "block.moved" # A block moved to another window. Those who listen to the window that it left also hear this event.
 ---| "block.closed" # A block closed, and the file in it closed too.
 ---| "block.label_changed" # A block got a label, or lost its label.
 ---| "block.active_changed" # Keys now go to another block in a window, or to no block.
+---| "block.float.on" # A block began to float over the other blocks in its window.
+---| "block.float.off" # A block floats no longer. It is among the other blocks in its window, or in another window.
 ---| "block.picture_in_picture.on" # A block began to play in a small window that floats above the windows of every app.
 ---| "block.picture_in_picture.off" # A block plays in its block again, not in the small window.
 ---| "block.console.on" # A block's console showed over its picture. The console tells what its file is and how it plays.
@@ -1798,6 +1809,7 @@ do
   ---@field console plays.block.console
   ---@field controls plays.block.controls
   ---@field fit plays.block.fit
+  ---@field float plays.block.float
   ---@field focus plays.block.focus
   ---@field move plays.block.move
   ---@field notes plays.block.notes
@@ -1814,9 +1826,9 @@ do
 
   ---**List Blocks**
   ---
-  ---List the blocks in the window, in the order of the grid.
+  ---List the blocks in the window, in the order of the grid. Those that float come last.
   ---@param args? plays.OnWindow
-  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, read, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it.
+  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, read, front, floating: {x, y, width, height} or null}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Then its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it. Last, where it floats over the other blocks, or null. `x` and `y` are as block.float.set_position takes them, and `width` and `height` as block.float.set_size takes them. `height` is null for a block as tall as its picture.
   ---@return string? why Why not, if it failed.
   function node.ls(args) end
 
@@ -1886,7 +1898,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. A block that floats then floats no longer, and none goes beside one that floats. If the block was the last in its window, that window closes.
   ---@param args plays.block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1894,7 +1906,7 @@ do
 
   ---**Swap Block With**
   ---
-  ---Put the block in the place of another block, and that block in its place, in its window or another window. Dragging the block onto the middle of the other block does the same.
+  ---Put the block in the place of another block, and that block in its place, in its window or another window. If one of them floats, the other one floats in its place. Dragging the block onto the middle of the other block does the same.
   ---@param args plays.block.swap.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2162,6 +2174,51 @@ do
 end
 
 do
+  ---@class plays.block.float
+  local node = {}
+
+  ---**Float Block**
+  ---
+  ---Float the block over the other blocks in its window, or put it back among them. It starts in the bottom right corner, or in the next free corner. The other blocks take its room. If no block is left under the floating ones, the lowest of them fills the window.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Start Floating Block**
+  ---
+  ---Float the block over the other blocks in its window, unless it floats already. It starts in the bottom right corner, or in the next free corner. The other blocks take its room. If no block is left under the floating ones, the lowest of them fills the window.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Stop Floating Block**
+  ---
+  ---Put the block back among the other blocks in its window, unless it is there already. It goes to the place it had if they did not move since.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
+
+  ---**Set Floating Block Size**
+  ---
+  ---Set how big the block floats, in percent of its window. A block that does not float starts to. It is at least 160 points wide and 90 points high.
+  ---@param args plays.block.float.set_size.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_size(args) end
+
+  ---**Set Floating Block Position**
+  ---
+  ---Set where the block floats in its window. A block that does not float starts to. A block in a corner stays in the corner as the window changes size.
+  ---@param args plays.block.float.set_position.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_position(args) end
+end
+
+do
   ---**Go to Block**
   ---
   ---Put the block in front so that keys go to it, and bring its window to the front.
@@ -2229,14 +2286,14 @@ end
 do
   ---**Move Block To**
   ---
-  ---Put the block in another place in its window's grid. The blocks between move over.
+  ---Put the block in another place in its window's grid. The blocks between move over. A block that floats then floats no longer.
   ---@class plays.block.move
   ---@overload fun(args: plays.block.move.Args): true?, string?
   local node = {}
 
   ---**Move Block Left**
   ---
-  ---Swap the block that keys go to with the one to its left.
+  ---Swap the block that keys go to with the one to its left. If it floats, move it to the middle of the window, or from there to the left edge.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2244,7 +2301,7 @@ do
 
   ---**Move Block Right**
   ---
-  ---Swap the block that keys go to with the one to its right.
+  ---Swap the block that keys go to with the one to its right. If it floats, move it to the middle of the window, or from there to the right edge.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2252,7 +2309,7 @@ do
 
   ---**Move Block Up**
   ---
-  ---Swap the block that keys go to with the one above it.
+  ---Swap the block that keys go to with the one above it. If it floats, move it to the middle of the window, or from there to the top edge.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2260,7 +2317,7 @@ do
 
   ---**Move Block Down**
   ---
-  ---Swap the block that keys go to with the one below it.
+  ---Swap the block that keys go to with the one below it. If it floats, move it to the middle of the window, or from there to the bottom edge.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3282,7 +3339,7 @@ do
   ---
   ---Tell all about the window: where it is, how it shows, and its blocks.
   ---@param args? plays.OnWindow
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, floating: [{block, x, y, width, height}], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. `floating` lists the blocks that float over the others, the lowest first: each by its id, and where it floats, as block.ls tells it. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -4588,6 +4645,48 @@ do
 end
 
 do
+  ---@class plays.Block.float
+  local node = {}
+
+  ---**Float Block**
+  ---
+  ---Float the block over the other blocks in its window, or put it back among them. It starts in the bottom right corner, or in the next free corner. The other blocks take its room. If no block is left under the floating ones, the lowest of them fills the window.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Floating Block**
+  ---
+  ---Float the block over the other blocks in its window, unless it floats already. It starts in the bottom right corner, or in the next free corner. The other blocks take its room. If no block is left under the floating ones, the lowest of them fills the window.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Floating Block**
+  ---
+  ---Put the block back among the other blocks in its window, unless it is there already. It goes to the place it had if they did not move since.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+
+  ---**Set Floating Block Size**
+  ---
+  ---Set how big the block floats, in percent of its window. A block that does not float starts to. It is at least 160 points wide and 90 points high.
+  ---@param args plays.Block.float.set_size.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_size(args) end
+
+  ---**Set Floating Block Position**
+  ---
+  ---Set where the block floats in its window. A block that does not float starts to. A block in a corner stays in the corner as the window changes size.
+  ---@param args plays.Block.float.set_position.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_position(args) end
+end
+
+do
   ---@class plays.Block.notes
   local node = {}
 
@@ -5391,6 +5490,7 @@ do
   ---@field console plays.Block.console
   ---@field controls plays.Block.controls
   ---@field fit plays.Block.fit
+  ---@field float plays.Block.float
   ---@field notes plays.Block.notes
   ---@field output plays.Block.output
   ---@field picture_in_picture plays.Block.picture_in_picture
@@ -5415,6 +5515,8 @@ do
   ---@overload fun(event: "closed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.closed?, string?
   ---@overload fun(event: "label_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.label_changed?, string?
   ---@overload fun(event: "active_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.active_changed?, string?
+  ---@overload fun(event: "float.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.float.on?, string?
+  ---@overload fun(event: "float.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.float.off?, string?
   ---@overload fun(event: "picture_in_picture.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.picture_in_picture.on?, string?
   ---@overload fun(event: "picture_in_picture.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.picture_in_picture.off?, string?
   ---@overload fun(event: "console.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.console.on?, string?
@@ -5503,7 +5605,7 @@ do
 
   ---**Move Block To**
   ---
-  ---Put the block in another place in its window's grid. The blocks between move over.
+  ---Put the block in another place in its window's grid. The blocks between move over. A block that floats then floats no longer.
   ---@param args plays.Block.move.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5511,7 +5613,7 @@ do
 
   ---**Put Block Beside**
   ---
-  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
+  ---Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. A block that floats then floats no longer, and none goes beside one that floats. If the block was the last in its window, that window closes.
   ---@param args plays.Block.place.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5519,7 +5621,7 @@ do
 
   ---**Swap Block With**
   ---
-  ---Put the block in the place of another block, and that block in its place, in its window or another window. Dragging the block onto the middle of the other block does the same.
+  ---Put the block in the place of another block, and that block in its place, in its window or another window. If one of them floats, the other one floats in its place. Dragging the block onto the middle of the other block does the same.
   ---@param args plays.Block.swap.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5569,6 +5671,8 @@ end
 ---| "closed"
 ---| "label_changed"
 ---| "active_changed"
+---| "float.on"
+---| "float.off"
 ---| "picture_in_picture.on"
 ---| "picture_in_picture.off"
 ---| "console.on"
@@ -5730,8 +5834,8 @@ do
 
   ---**List Blocks**
   ---
-  ---List the blocks in the window, in the order of the grid.
-  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, read, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it.
+  ---List the blocks in the window, in the order of the grid. Those that float come last.
+  ---@return plays.block.ls.Item[]? result [{id, label, title, file, url, playing, opened, error, number, read, front, floating: {x, y, width, height} or null}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Then its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it. Last, where it floats over the other blocks, or null. `x` and `y` are as block.float.set_position takes them, and `width` and `height` as block.float.set_size takes them. `height` is null for a block as tall as its picture.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
@@ -5818,28 +5922,28 @@ do
 
   ---**Move Block Left**
   ---
-  ---Swap the block that keys go to with the one to its left.
+  ---Swap the block that keys go to with the one to its left. If it floats, move it to the middle of the window, or from there to the left edge.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.left() end
 
   ---**Move Block Right**
   ---
-  ---Swap the block that keys go to with the one to its right.
+  ---Swap the block that keys go to with the one to its right. If it floats, move it to the middle of the window, or from there to the right edge.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.right() end
 
   ---**Move Block Up**
   ---
-  ---Swap the block that keys go to with the one above it.
+  ---Swap the block that keys go to with the one above it. If it floats, move it to the middle of the window, or from there to the top edge.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.up() end
 
   ---**Move Block Down**
   ---
-  ---Swap the block that keys go to with the one below it.
+  ---Swap the block that keys go to with the one below it. If it floats, move it to the middle of the window, or from there to the bottom edge.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.down() end
@@ -6608,7 +6712,7 @@ do
   ---**Inspect Window**
   ---
   ---Tell all about the window: where it is, how it shows, and its blocks.
-  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
+  ---@return plays.window.inspect.Result? result {id, label, title, number, front, blocks: [as block.ls], arranged, floating: [{block, x, y, width, height}], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. `floating` lists the blocks that float over the others, the lowest first: each by its id, and where it floats, as block.ls tells it. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -6741,6 +6845,13 @@ end
 ---@field front any
 ---@field blocks any
 
+---@class plays.window.inspect.Result.floating
+---@field block any
+---@field x any
+---@field y any
+---@field width any
+---@field height any
+
 ---@class plays.window.inspect.Result.bounds
 ---@field x any
 ---@field y any
@@ -6755,6 +6866,7 @@ end
 ---@field front any
 ---@field blocks plays.block.ls.Item[]
 ---@field arranged any
+---@field floating plays.window.inspect.Result.floating[]
 ---@field bounds plays.window.inspect.Result.bounds
 ---@field screen any
 ---@field full_screen any
@@ -6764,6 +6876,12 @@ end
 
 ---@class plays.window.new.Result
 ---@field window any
+
+---@class plays.block.ls.Item.floating
+---@field x any
+---@field y any
+---@field width any
+---@field height any
 
 ---@class plays.block.ls.Item
 ---@field id any
@@ -6777,6 +6895,7 @@ end
 ---@field number any
 ---@field read any
 ---@field front any
+---@field floating? plays.block.ls.Item.floating
 
 ---@class plays.block.inspect.Result.tracks.subtitles
 ---@field number any
@@ -7019,6 +7138,18 @@ end
 ---@field with string The other block, by its id or label in any window, or by its place from 1 in the window in front.
 
 ---@class plays.block.swap.Args: plays.Block.swap.Args, plays.OnBlock
+
+---@class plays.Block.float.set_size.Args
+---@field width number How wide, in percent of the window's width. From 0 to 100.
+---@field height? number How high, in percent of the window's height. Without it, the block is as high as its picture is at that width. From 0 to 100.
+
+---@class plays.block.float.set_size.Args: plays.Block.float.set_size.Args, plays.OnBlock
+
+---@class plays.Block.float.set_position.Args
+---@field x number How far across: 0 is the left edge, 50 the middle and 100 the right edge. From 0 to 100.
+---@field y number How far down: 0 is the top edge, 50 the middle and 100 the bottom edge. From 0 to 100.
+
+---@class plays.block.float.set_position.Args: plays.Block.float.set_position.Args, plays.OnBlock
 
 ---@class plays.Block.move_to_window.Args
 ---@field window string The id or label of the window, or its number from 1.
@@ -7454,12 +7585,13 @@ end
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 
----Blocks came into a window, left it, changed places or moved beside each other. Or one block filled the window or stopped filling it.
+---Blocks came into a window, left it, changed places or moved beside each other. Or a block that floats over the others moved or changed size. Or one block filled the window or stopped filling it.
 ---@class plays.Event.window.layout_changed
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field blocks any The ids of its blocks, in the order that its grid shows them.
 ---@field arranged any How you put the blocks beside each other, as window.inspect tells it, or none while they are in rows.
+---@field floating any The blocks that float over the others, the lowest first, as window.inspect tells them.
 ---@field maximized any The id of the block that fills it, or none.
 
 ---A block came into a window, for a file to play in.
@@ -7500,6 +7632,20 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id any The id of the block that keys go to, or none.
 ---@field block_title any Its title, as its header shows it, or none without a block.
+
+---A block began to float over the other blocks in its window.
+---@class plays.Event.block.float.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block floats no longer. It is among the other blocks in its window, or in another window.
+---@class plays.Event.block.float.off
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
 
 ---A block began to play in a small window that floats above the windows of every app.
 ---@class plays.Event.block.picture_in_picture.on

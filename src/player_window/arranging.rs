@@ -1,7 +1,8 @@
 //! Arranging the blocks by hand: one put on a side of another, splitting
 //! its cell, from this window or another; two swapping places; and what
 //! the arrangement keeps up with as blocks come and go. Until one is put
-//! beside another, the blocks are in rows as Settings' columns say.
+//! beside another, the blocks are in rows as Settings' columns say. Those
+//! that float over the others (`floating`) are in none.
 
 use gpui::{App, Context, Entity, EntityId, Pixels, Size};
 use serde_json::Value;
@@ -13,15 +14,21 @@ use crate::player_window::{PlayerWindow, PlayerWindowEvent};
 use ui::theme::layout::WINDOW_SIZE;
 
 impl PlayerWindow {
-    /// How its blocks are laid out: as arranged by hand, or in rows as
-    /// Settings' columns say; none with none.
+    /// How its blocks are laid out, but those that float: as arranged by
+    /// hand, or in rows as Settings' columns say; none with none.
     pub(in crate::player_window) fn arrangement(&self, cx: &App) -> Option<Node> {
+        self.arrangement_of(&self.grid_ids(), cx)
+    }
+
+    /// How its blocks are laid out, with `ids` those in the grid.
+    pub(in crate::player_window) fn arrangement_of(
+        &self,
+        ids: &[EntityId],
+        cx: &App,
+    ) -> Option<Node> {
         match &self.arranged {
             Some(arranged) => Some(arranged.clone()),
-            None => {
-                let ids: Vec<EntityId> = self.blocks.iter().map(Entity::entity_id).collect();
-                Node::grid(&ids, columns(ids.len(), cx))
-            }
+            None => Node::grid(ids, columns(ids.len(), cx)),
         }
     }
 
@@ -78,26 +85,28 @@ impl PlayerWindow {
             .and_then(|arranged| arranged.without(id));
     }
 
-    /// The blocks in the order they're arranged in, by hand; with one
-    /// block or none, there's nothing to arrange, and files opened next
-    /// go in rows as Settings' columns say.
+    /// The blocks in the order they're arranged in, by hand, then those
+    /// that float; with one block or none in the grid, there's nothing to
+    /// arrange, and files opened next go in rows as Settings' columns say.
     pub(in crate::player_window) fn follow_arrangement(&mut self) {
-        if self.blocks.len() <= 1 {
+        self.keep_one_in_grid();
+        if self.blocks.len() - self.floating.len() <= 1 {
             self.arranged = None;
         }
-        let Some(arranged) = &self.arranged else {
-            return;
-        };
-        let order = arranged.blocks();
+        let order = self.arranged.as_ref().map(Node::blocks);
+        let floating: Vec<EntityId> = self.floating.iter().map(|float| float.id).collect();
         self.blocks.sort_by_key(|block| {
             let id = block.entity_id();
-            order.iter().position(|&other| other == id)
+            let place =
+                (order.as_ref()).and_then(|order| order.iter().position(|&other| other == id));
+            (floating.contains(&id), place)
         });
     }
 
     /// Put its block `id` on `side` of its block `beside`, splitting that
     /// one's cell, as dropping it there does: both show, neither filling
-    /// the window. Shortcuts go to it there.
+    /// the window, nor floating. Shortcuts go to it there. Not beside one
+    /// that floats, which has no cell.
     pub fn place_block(
         &mut self,
         id: EntityId,
@@ -105,9 +114,11 @@ impl PlayerWindow {
         side: Side,
         cx: &mut Context<Self>,
     ) {
-        if id == beside || self.place_of(id).is_none() || self.place_of(beside).is_none() {
+        let there = self.place_of(id).is_some() && self.place_of(beside).is_some();
+        if id == beside || !there || self.floats(beside) {
             return;
         }
+        self.land(id);
         self.arranged = self
             .arranged_by_hand(cx)
             .and_then(|arranged| arranged.without(id))
@@ -121,7 +132,7 @@ impl PlayerWindow {
     /// Take in a block another window let go of on `side` of its block
     /// `beside`, playing on through its own output, or else through what
     /// this one plays through; keys go to it, and none fills the window.
-    /// Last, beside its last block, where `beside` isn't here.
+    /// Last, beside its last block, where `beside` isn't in its grid.
     pub fn take_block_beside(
         &mut self,
         block: Entity<Block>,
@@ -129,7 +140,7 @@ impl PlayerWindow {
         side: Side,
         cx: &mut Context<Self>,
     ) {
-        if self.place_of(beside).is_none() {
+        if self.place_of(beside).is_none() || self.floats(beside) {
             return self.take_block(block, cx);
         }
         let id = block.entity_id();
@@ -146,7 +157,7 @@ impl PlayerWindow {
     }
 
     /// Swap its blocks `a` and `b`, as dropping one on the other's middle
-    /// does. Shortcuts go to `a`.
+    /// does: where one floats, the other does then. Shortcuts go to `a`.
     pub fn swap_blocks(&mut self, a: EntityId, b: EntityId, cx: &mut Context<Self>) {
         let (Some(from), Some(to)) = (self.place_of(a), self.place_of(b)) else {
             return;
@@ -156,6 +167,7 @@ impl PlayerWindow {
         }
         self.blocks.swap(from, to);
         self.arranged = self.arranged.take().map(|arranged| arranged.swapped(a, b));
+        self.swap_floating(a, b);
         self.active = Some(a);
         self.follow_arrangement();
         self.blocks_changed(cx);
@@ -181,6 +193,7 @@ impl PlayerWindow {
             .arranged
             .take()
             .map(|arranged| arranged.swapped(out, id));
+        self.swap_floating(out, id);
         if self.maximized == Some(out) {
             self.maximized = Some(id);
         }

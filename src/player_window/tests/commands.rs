@@ -424,7 +424,7 @@ fn a_block_is_maximized_and_moved_about_its_grid(cx: &mut TestAppContext) {
         past,
         Err(Error::bad_args(
             "block.move",
-            "position is at most 3, as many as the window has blocks"
+            "position is at most 3, as many as the grid has blocks"
         ))
     );
 

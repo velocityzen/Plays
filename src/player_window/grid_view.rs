@@ -1,7 +1,8 @@
 //! The grid of blocks, as they were arranged, or in rows as Settings say,
 //! or the maximized block alone, each drawn by a `BlockView` of its own. A
 //! block dragged by its picture near the edge of another, in its window or
-//! another, goes on that side of it, and onto its middle, in its place.
+//! another, goes on that side of it, and onto its middle, in its place; one
+//! that floats over the grid, with ⌥ held (`floating_view`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -15,6 +16,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::arrangement::{Axis, Node, Side};
+use super::floating_view::{DraggedEdge, Hold};
 use super::{PlayerWindowHandle, PlayerWindowView};
 use crate::app::front_to_back;
 use crate::block::{Block, BlockLayout, BlockView, BlockViewEvent, DraggedBlock};
@@ -26,8 +28,9 @@ pub(super) struct GridView {
     /// In the order the window has its blocks, then any it has let go of
     /// but not yet said so (`PlayerWindowEvent::LetGo`).
     pub(super) slots: Vec<Slot>,
-    /// Where each block shown is in the window, as last drawn: what a
-    /// block dragged over it is dropped on.
+    /// Where each block shown is in the window, as last drawn, those that
+    /// float last, the highest after the lower: what a block dragged over
+    /// it is dropped on.
     cells: Cells,
     /// Where a block dragged over the window, from it or another, goes
     /// now; none with none over it.
@@ -35,6 +38,8 @@ pub(super) struct GridView {
     /// The other window a block dragged from this one is over, which shows
     /// where it goes.
     over: Option<PlayerWindowHandle>,
+    /// The floating block the mouse moves or resizes.
+    pub(super) hold: Hold,
 }
 
 /// Where each block shown is in a window, as last drawn.
@@ -77,7 +82,7 @@ impl PlayerWindowView {
     /// The window's blocks changed, or where they are, or the mouse: each
     /// is drawn by a view of its own, told where it is and whether the
     /// mouse is in the window. The one in the top-left corner is under the
-    /// traffic lights.
+    /// traffic lights, and so is one that floats there.
     pub(super) fn blocks_changed(&mut self, cx: &mut Context<Self>) {
         let player_window = self.player_window.read(cx);
         let blocks = player_window.blocks().to_vec();
@@ -86,6 +91,9 @@ impl PlayerWindowView {
         let keyboard_focus = player_window.keyboard_focus();
         let opened = player_window.opened();
         let video_only = player_window.video_only();
+        let floating: Vec<EntityId> = (player_window.floating().iter())
+            .map(|float| float.id)
+            .collect();
         let mut old = std::mem::take(&mut self.grid.slots);
         for block in blocks {
             let slot = match old.iter().position(|slot| slot.block == block) {
@@ -99,6 +107,7 @@ impl PlayerWindowView {
 
         let alone = shown == 1;
         let top_left = maximized.or_else(|| self.grid.slots.first().map(|s| s.block.entity_id()));
+        let floating_top_left = self.floating_top_left(cx).filter(|_| maximized.is_none());
         // A ring tells which block the keys went to, among others, but for
         // video only.
         let ring = keyboard_focus && maximized.is_none() && !alone && !video_only;
@@ -110,7 +119,9 @@ impl PlayerWindowView {
                 opened,
                 maximized: maximized == id,
                 alone,
-                top_left: top_left == id,
+                floating: maximized.is_none() && floating.contains(&slot.block.entity_id()),
+                top_left: top_left == id
+                    || (floating_top_left.is_some() && floating_top_left == id),
                 mouse_in_window: self.mouse.inside,
                 mouse_idle: self.mouse.idle,
                 resizing: self.mouse.resizing,
@@ -133,7 +144,7 @@ impl PlayerWindowView {
             }
             BlockViewEvent::Pressed => {
                 this.player_window
-                    .update(cx, |player_window, _| player_window.note_front_block(id));
+                    .update(cx, |player_window, cx| player_window.press_block(id, cx));
             }
             BlockViewEvent::PictureClicked { to_front: true } => this.mouse_moved(cx),
             BlockViewEvent::PictureClicked { to_front: false } => this.picture_clicked(cx),
@@ -184,13 +195,20 @@ impl PlayerWindowView {
             drop_highlight,
         };
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DraggedBlock>, window, cx| {
-                    let dragged = event.drag(cx).0;
-                    this.drag_moved(dragged, event.event.position, window, cx);
+                    let dragged = event.drag(cx).clone();
+                    let (at, alt) = (event.event.position, event.event.modifiers.alt);
+                    this.drag_moved(&dragged, at, alt, window, cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DraggedEdge>, _, cx| {
+                    this.edge_moved(event, cx);
                 }),
             )
             .on_mouse_up_out(
@@ -200,6 +218,9 @@ impl PlayerWindowView {
                 }),
             )
             .children(layout.map(|node| self.render_node(&node, 1., Axis::Column, &drawing, cx)))
+            .when(maximized.is_none(), |grid| {
+                grid.child(self.render_floating(&drawing, cx))
+            })
     }
 
     /// `node`, its `share` of the room along `along`, the way the split it's
@@ -220,7 +241,7 @@ impl PlayerWindowView {
             Axis::Column => part.w_full(),
         };
         match node {
-            Node::Block(id) => self.render_cell(part, *id, drawing, cx),
+            Node::Block(id) => self.render_cell(part, *id, drawing, cx).into_any_element(),
             Node::Gap => part.into_any_element(),
             Node::Split(axis, parts) => part
                 .flex()
@@ -237,13 +258,13 @@ impl PlayerWindowView {
     /// The block `id`'s cell, `part`: what draws it, measured as it's laid
     /// out, and, while another's dragged over it, where that one goes,
     /// lit.
-    fn render_cell(
+    pub(super) fn render_cell(
         &self,
         part: Div,
         id: EntityId,
         drawing: &Drawing,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let lit = match drawing.dropping {
             Some(Dropping::Beside { onto, side }) if onto == id => Some(side),
             _ => None,
@@ -283,32 +304,40 @@ impl PlayerWindowView {
                         .left_0()
                         .size_full()
                         .on_drop(cx.listener(|this, dragged: &DraggedBlock, window, cx| {
-                            let dropping = this.dropping_at(dragged.0, window.mouse_position(), cx);
+                            let dragged = dragged.block;
                             this.show_dropping(None, cx);
-                            this.drop_block(dragged.0, dropping, cx);
+                            // Moved about, it's where it goes.
+                            if !this.moves(dragged, window.modifiers().alt, cx) {
+                                let at = window.mouse_position();
+                                let dropping = this.dropping_at(dragged, at, cx);
+                                this.drop_block(dragged, dropping, cx);
+                            }
                         })),
                 )
             })
-            .into_any_element()
     }
 
     /// Where the block `dragged` goes, let go at `at` in this window: on
     /// the side of the block there that it's near, or in its place; into
-    /// the window, empty. Nowhere over itself, room left or the toolbar.
+    /// the window, empty. Nowhere over itself, room left or the toolbar. A
+    /// block that floats has no side to go on, and is no more in the way
+    /// of what's under it as it's dragged itself.
     pub(super) fn dropping_at(
         &self,
         dragged: EntityId,
         at: Point<Pixels>,
         cx: &App,
     ) -> Option<Dropping> {
-        if self.player_window.read(cx).blocks().is_empty() {
+        let player_window = self.player_window.read(cx);
+        if player_window.blocks().is_empty() {
             return Some(Dropping::Into);
         }
         let cells = self.grid.cells.borrow();
-        let &(onto, bounds) = cells.iter().find(|(_, bounds)| bounds.contains(&at))?;
-        (onto != dragged).then(|| Dropping::Beside {
+        let &(onto, bounds) =
+            (cells.iter().rev()).find(|&&(id, bounds)| id != dragged && bounds.contains(&at))?;
+        Some(Dropping::Beside {
             onto,
-            side: Side::at(at, bounds),
+            side: Side::at(at, bounds).filter(|_| !player_window.floats(onto)),
         })
     }
 
@@ -321,21 +350,32 @@ impl PlayerWindowView {
         }
     }
 
-    /// The block `dragged` from here was moved to `at`: over this window,
-    /// where it goes shows here; over another player window, there.
-    fn drag_moved(
+    /// The block `dragged` from here was moved to `at`, with ⌥ held or not
+    /// (`alt`): over this window, where it goes shows here, or it follows,
+    /// if it floats (`moves`); over another player window, there.
+    pub(super) fn drag_moved(
         &mut self,
-        dragged: EntityId,
+        dragged: &DraggedBlock,
         at: Point<Pixels>,
+        alt: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let moves = self.moves(dragged.block, alt, cx);
+        if moves {
+            self.move_held(dragged, at, cx);
+        } else {
+            self.put_held_back(cx);
+        }
+        let dragged = dragged.block;
         let inside = Bounds::new(Point::default(), window.viewport_size()).contains(&at);
         let screen = window.bounds().origin + at;
         let there = (!inside)
             .then(|| other_window_at(screen, window, cx))
             .flatten();
-        let here = inside.then(|| self.dropping_at(dragged, at, cx)).flatten();
+        let here = (inside && !moves)
+            .then(|| self.dropping_at(dragged, at, cx))
+            .flatten();
         self.show_dropping(here, cx);
         let was = std::mem::replace(&mut self.grid.over, there);
         if let Some(was) = was.filter(|&was| Some(was) != there) {
@@ -359,7 +399,7 @@ impl PlayerWindowView {
         self.show_dropping(None, cx);
         let dragged = window
             .active_drag_value::<DraggedBlock>(cx)
-            .map(|dragged| dragged.0);
+            .map(|dragged| dragged.block);
         let screen = window.bounds().origin + at;
         let Some(there) = self.grid.over.take() else {
             let out = !Bounds::new(Point::default(), window.viewport_size()).contains(&at);
@@ -417,7 +457,7 @@ impl PlayerWindowView {
 }
 
 /// What a grid is drawn with.
-struct Drawing<'a> {
+pub(super) struct Drawing<'a> {
     blocks: &'a [Entity<Block>],
     /// It has several blocks showing, which a block's dropped on.
     droppable: bool,

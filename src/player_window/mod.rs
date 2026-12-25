@@ -4,6 +4,8 @@
 
 mod arrangement;
 mod empty_view;
+mod float;
+mod floating_view;
 mod grid_view;
 mod mouse_view;
 #[allow(clippy::module_inception)]
@@ -22,6 +24,7 @@ use gpui::{AnyWindowHandle, App, AppContext, Context, Entity, Pixels, Window, Wi
 use ui::theme::layout::TOOLBAR_HEIGHT;
 
 pub use arrangement::Side;
+pub use float::Frame;
 pub use focus::Toward;
 pub use naming::{block_label_taken, label_given};
 pub use on_top::float_with_players;
@@ -31,7 +34,7 @@ pub use place::{Place, save_place_on_quit};
 pub use player_window::all;
 pub use player_window::{Ask, PlayerWindow, PlayerWindowEvent};
 use player_window::{
-    blocks, fit, focus, naming, on_top, opening, over_video, pairing, place, sound,
+    blocks, fit, floating, focus, naming, on_top, opening, over_video, pairing, place, sound,
 };
 pub use player_window_view::PlayerWindowView;
 pub use sound::screen_speakers;

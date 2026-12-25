@@ -89,6 +89,7 @@ fn window_ls_and_inspect_say_what_each_window_is(cx: &mut TestAppContext) {
             "front": true,
             "blocks": blocks,
             "arranged": null,
+            "floating": [],
             "bounds": {
                 "x": f32::from(bounds.origin.x),
                 "y": f32::from(bounds.origin.y),
@@ -174,6 +175,7 @@ fn block_ls_says_what_each_block_is(cx: &mut TestAppContext) {
                 "number": 1,
                 "read": 1,
                 "front": true,
+                "floating": null,
             },
             {
                 "id": subs,
@@ -187,6 +189,7 @@ fn block_ls_says_what_each_block_is(cx: &mut TestAppContext) {
                 "number": 2,
                 "read": 2,
                 "front": false,
+                "floating": null,
             },
         ])
     );
@@ -370,7 +373,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "opened": true, "error": null,
         "number": 2,
         "read": 2,
-        "front": false,
+        "front": false, "floating": null,
         "window": id(window, &cx),
         "window_title": "clip-chapters.mkv",
         "position": 1.0,

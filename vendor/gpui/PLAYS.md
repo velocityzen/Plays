@@ -313,7 +313,8 @@ and `build.rs`; macOS's `display_link.rs`; macOS, not Blade):
   Animation transaction without animations. A layer moved, or painted
   otherwise, is drawn there and then; while the window is resized, each
   frame is, presented with the transaction. Layers of videos no longer
-  painted are taken away.
+  painted are taken away. The others go over one another as they're
+  painted (`zPosition`), whichever was made first.
 - The renderer leaves a hole (`Blending::Cut`) where a video with a layer
   that's drawn shows, and draws the others as surfaces. Before a batch of
   backdrops, it draws those videos, over what they're drawn over, under

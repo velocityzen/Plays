@@ -254,6 +254,55 @@ fn beside_a_block_is_the_one_past_its_edge_level_with_its_middle() {
     assert_eq!(from(EntityId::from(9), Toward::Left), None);
 }
 
+/// From a block that floats, in no cell: the one just past its edge.
+#[test]
+fn past_the_edge_of_bounds_is_the_block_level_with_their_middle() {
+    let [a, b, c, ..] = blocks();
+    // a | b
+    //   | c
+    let arranged = Node::Block(a)
+        .with(b, a, Side::Right)
+        .with(c, b, Side::Below);
+    let from = Bounds::new(point(px(200.), px(350.)), size(px(150.), px(200.)));
+    let past = |from, toward| arranged.beyond(from, toward, room());
+    // Over the left half's block, whose right edge is further: that block.
+    assert_eq!(past(from, Toward::Right), Some(a));
+    assert_eq!(past(from, Toward::Left), Some(a));
+    let further = Bounds::new(from.origin, size(px(300.), px(200.)));
+    assert_eq!(
+        past(further, Toward::Right),
+        Some(c),
+        "its middle's below b"
+    );
+    assert_eq!(past(further, Toward::Up), Some(a));
+    let higher = Bounds::new(point(px(300.), px(0.)), size(px(200.), px(100.)));
+    assert_eq!(past(higher, Toward::Right), Some(b));
+    assert_eq!(past(higher, Toward::Up), None, "at the window's edge");
+    let whole = Bounds::new(point(px(0.), px(0.)), room());
+    for toward in [Toward::Left, Toward::Right, Toward::Up, Toward::Down] {
+        assert_eq!(past(whole, toward), None, "{toward:?}");
+    }
+    assert_eq!(past(from, Toward::Next), None, "not by their order");
+}
+
+#[test]
+fn only_some_blocks_take_the_room_of_those_gone() {
+    let [a, b, c, d, e] = blocks();
+    let arranged = Node::Block(a)
+        .with(b, a, Side::Right)
+        .with(c, b, Side::Below)
+        .with(d, a, Side::Below);
+    let only = |ids: &[EntityId]| arranged.clone().only(&|id| ids.contains(&id));
+    assert_eq!(only(&[a, b, c, d, e]), Some(arranged.clone()), "as it was");
+    assert_eq!(
+        told(&only(&[a, c, d]).unwrap()),
+        json!({"row": [{"column": ["a", "d"]}, "c"]})
+    );
+    assert_eq!(told(&only(&[b, c]).unwrap()), json!({"column": ["b", "c"]}));
+    assert_eq!(only(&[d]), Some(Node::Block(d)));
+    assert_eq!(only(&[e]), None);
+}
+
 #[test]
 fn blocks_are_read_row_by_row_from_the_top_each_row_from_the_left() {
     let [a, b, c, d, e] = blocks();

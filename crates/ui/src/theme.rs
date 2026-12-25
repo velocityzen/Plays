@@ -308,6 +308,10 @@ pub mod overlay {
     pub fn scrim_clear() -> Hsla {
         hsla(0.0, 0.0, 0.0, 0.0)
     }
+    /// Round a block that floats over another, which may be as dark.
+    pub fn outline() -> Hsla {
+        hsla(0.0, 0.0, 1.0, 0.2)
+    }
     /// A notch cut in a slider's track, as where a chapter starts.
     pub fn notch() -> Hsla {
         hsla(0.0, 0.0, 0.0, 0.55)
@@ -587,6 +591,25 @@ pub mod layout {
     pub const EMPTY_GAP: Pixels = px(24.);
     /// How wide the open buttons are together at least, each half.
     pub const EMPTY_WIDTH: Pixels = px(320.);
+}
+
+/// A block floating over the others in its window: see `player_window`.
+pub mod float {
+    use gpui::{Pixels, Point, Size, point, px, size};
+
+    /// The smallest it gets.
+    pub const MIN_SIZE: Size<Pixels> = size(px(160.), px(90.));
+    /// The most of its window it takes across and down as it starts to
+    /// float, in percent.
+    pub const SHARE: Size<f64> = size(33., 50.);
+    /// How far in from its edges, and from its corners, the mouse resizes
+    /// it: short of its header's icons.
+    pub const EDGE: Pixels = px(6.);
+    pub const CORNER: Pixels = px(12.);
+    /// Its shadow: black at this opacity, blurred so far, and this far down.
+    pub const SHADOW_OPACITY: f32 = 0.5;
+    pub const SHADOW_BLUR: Pixels = px(16.);
+    pub const SHADOW_OFFSET: Point<Pixels> = point(px(0.), px(4.));
 }
 
 /// The frame of a window whose decorations the app draws, as GNOME has it

@@ -46,6 +46,7 @@ GPU-accelerated UI framework of Zed.
 ### Windows and blocks
 
 - Drag blocks between windows or make it its own
+- Float a block over the others in its window (⌥⌘F): drag it anywhere, resize it by its edges, or drag it with ⌥ to put it back
 - Move between blocks and windows with the keyboard: ⌘1 to ⌘9 go to the blocks of a window, and ⌥⌘1 to ⌥⌘9 to the windows
 - Name blocks and windows
 - Float on top, always or only during playback

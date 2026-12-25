@@ -302,6 +302,26 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_scripts_guides_corner_script_floats_the_last_block_in_the_corner(cx: &mut TestAppContext) {
+    let (path, window, mut cx) = serving("lua-guide-corner", cx);
+    let folder = Folder::new("lua-guide-corner");
+    let (clip, other) = ("tests/fixtures/clip.mp4", "tests/fixtures/clip-one-key.mp4");
+    open(&mut cx, &path, window, &[clip, other], 2);
+    let corner = folder.script(SCRIPTS, "corner.lua");
+    let ran = plays(&mut cx, &path, &["do", &corner, "width=25"]);
+    assert_eq!((ran.status, ran.err.as_str()), (0, ""), "{ran:?}");
+    let floating = "local f = {} for _, b in ipairs(plays.block.ls()) do \
+                    f[b.title] = b.floating or false end return f";
+    assert_eq!(
+        returned(&mut cx, &path, floating),
+        json!({
+            "clip.mp4": false,
+            "clip-one-key.mp4": {"x": 100.0, "y": 0.0, "width": 25.0},
+        })
+    );
+}
+
+#[gpui::test]
 fn the_events_guides_clean_script_hides_the_panels_while_the_window_is_full_screen(
     cx: &mut TestAppContext,
 ) {

@@ -3330,11 +3330,11 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### List Blocks
 
-`block.ls`: List the blocks in the window, in the order of the grid.
+`block.ls`: List the blocks in the window, in the order of the grid. Those that float come last.
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: [{id, label, title, file, url, playing, opened, error, number, read, front}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Last, its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it.
+- Returns: [{id, label, title, file, url, playing, opened, error, number, read, front, floating: {x, y, width, height} or null}]: for each block, its id, its label (or null) and the name of its file. Then the path of the file or the URL of the stream, and null for the other. The URL has no user, password or query. Then whether the block plays and whether its file opened. Then why it did not open or why it stopped playing, or null. If this is null and the file did not open yet, the file is still opening. Then its place from 1, its place from 1 as the blocks are read (as block.focus.number counts them), and whether keys go to it. Last, where it floats over the other blocks, or null. `x` and `y` are as block.float.set_position takes them, and `width` and `height` as block.float.set_size takes them. `height` is null for a block as tall as its picture.
 - Events: none.
 
 #### Inspect Block
@@ -3363,7 +3363,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 - Keys: ⌘W
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.closed`](#blockclosed), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed).
+- Events: [`block.closed`](#blockclosed), [`window.layout_changed`](#windowlayout_changed), [`block.float.off`](#blockfloatoff), [`block.active_changed`](#blockactive_changed).
 
 #### Close All Files
 
@@ -3382,7 +3382,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 - Acts on a block.
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.closed`](#blockclosed), [`window.layout_changed`](#windowlayout_changed).
+- Events: [`block.closed`](#blockclosed), [`window.layout_changed`](#windowlayout_changed), [`block.float.off`](#blockfloatoff), [`block.active_changed`](#blockactive_changed).
 
 #### Focus Block to the Left
 
@@ -3474,7 +3474,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move Block Left
 
-`block.move.left`: Swap the block that keys go to with the one to its left.
+`block.move.left`: Swap the block that keys go to with the one to its left. If it floats, move it to the middle of the window, or from there to the left edge.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘←
@@ -3484,7 +3484,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move Block Right
 
-`block.move.right`: Swap the block that keys go to with the one to its right.
+`block.move.right`: Swap the block that keys go to with the one to its right. If it floats, move it to the middle of the window, or from there to the right edge.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘→
@@ -3494,7 +3494,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move Block Up
 
-`block.move.up`: Swap the block that keys go to with the one above it.
+`block.move.up`: Swap the block that keys go to with the one above it. If it floats, move it to the middle of the window, or from there to the top edge.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘↑
@@ -3504,7 +3504,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move Block Down
 
-`block.move.down`: Swap the block that keys go to with the one below it.
+`block.move.down`: Swap the block that keys go to with the one below it. If it floats, move it to the middle of the window, or from there to the bottom edge.
 
 - Acts on a player window.
 - Keys: ⌥⇧⌘↓
@@ -3534,34 +3534,84 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 #### Move Block To
 
-`block.move`: Put the block in another place in its window's grid. The blocks between move over.
+`block.move`: Put the block in another place in its window's grid. The blocks between move over. A block that floats then floats no longer.
 
 - Acts on a block.
 - Arguments:
   - `position` (a whole number, at least 1): The place to put it, where 1 is the place of the first block.
 - Returns: nothing.
-- Events: [`window.layout_changed`](#windowlayout_changed).
+- Events: [`window.layout_changed`](#windowlayout_changed), [`block.float.off`](#blockfloatoff), [`block.active_changed`](#blockactive_changed).
 
 #### Put Block Beside
 
-`block.place`: Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. If the block was the last in its window, that window closes.
+`block.place`: Put the block on one side of another block, in its window or another window. This splits the cell of that block, as dragging the block near an edge of that block does. From then on, the window keeps this arrangement: a file that opens in the window splits the cell of the last block along its longer side. After a block leaves, the other blocks take its room. Each block has a cell at least as big as every other block's cell, however often the blocks move. A block that floats then floats no longer, and none goes beside one that floats. If the block was the last in its window, that window closes.
 
 - Acts on a block.
 - Arguments:
   - `beside` (text): The block, by its id or label in any window, or by its place from 1 in the window in front.
   - `side` (one of left, right, above, below): The side of that block.
 - Returns: nothing.
-- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
+- Events: [`window.layout_changed`](#windowlayout_changed), [`block.float.off`](#blockfloatoff), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Swap Block With
 
-`block.swap`: Put the block in the place of another block, and that block in its place, in its window or another window. Dragging the block onto the middle of the other block does the same.
+`block.swap`: Put the block in the place of another block, and that block in its place, in its window or another window. If one of them floats, the other one floats in its place. Dragging the block onto the middle of the other block does the same.
 
 - Acts on a block.
 - Arguments:
   - `with` (text): The other block, by its id or label in any window, or by its place from 1 in the window in front.
 - Returns: nothing.
-- Events: [`window.layout_changed`](#windowlayout_changed), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
+- Events: [`window.layout_changed`](#windowlayout_changed), [`block.float.on`](#blockfloaton), [`block.float.off`](#blockfloatoff), [`block.moved`](#blockmoved), [`block.active_changed`](#blockactive_changed).
+
+#### Float Block
+
+`block.float.toggle`: Float the block over the other blocks in its window, or put it back among them. It starts in the bottom right corner, or in the next free corner. The other blocks take its room. If no block is left under the floating ones, the lowest of them fills the window.
+
+- Acts on a block.
+- Keys: ⌥⌘F
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.float.on`](#blockfloaton), [`block.float.off`](#blockfloatoff), [`window.layout_changed`](#windowlayout_changed).
+
+#### Start Floating Block
+
+`block.float.on`: Float the block over the other blocks in its window, unless it floats already. It starts in the bottom right corner, or in the next free corner. The other blocks take its room. If no block is left under the floating ones, the lowest of them fills the window.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.float.on`](#blockfloaton), [`block.float.off`](#blockfloatoff), [`window.layout_changed`](#windowlayout_changed).
+
+#### Stop Floating Block
+
+`block.float.off`: Put the block back among the other blocks in its window, unless it is there already. It goes to the place it had if they did not move since.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.float.off`](#blockfloatoff), [`window.layout_changed`](#windowlayout_changed).
+
+#### Set Floating Block Size
+
+`block.float.set_size`: Set how big the block floats, in percent of its window. A block that does not float starts to. It is at least 160 points wide and 90 points high.
+
+- Acts on a block.
+- Arguments:
+  - `width` (a number from 0 to 100): How wide, in percent of the window's width.
+  - `height` (a number from 0 to 100, optional): How high, in percent of the window's height. Without it, the block is as high as its picture is at that width.
+- Returns: nothing.
+- Events: [`block.float.on`](#blockfloaton), [`block.float.off`](#blockfloatoff), [`window.layout_changed`](#windowlayout_changed).
+
+#### Set Floating Block Position
+
+`block.float.set_position`: Set where the block floats in its window. A block that does not float starts to. A block in a corner stays in the corner as the window changes size.
+
+- Acts on a block.
+- Arguments:
+  - `x` (a number from 0 to 100): How far across: 0 is the left edge, 50 the middle and 100 the right edge.
+  - `y` (a number from 0 to 100): How far down: 0 is the top edge, 50 the middle and 100 the bottom edge.
+- Returns: nothing.
+- Events: [`block.float.on`](#blockfloaton), [`block.float.off`](#blockfloatoff), [`window.layout_changed`](#windowlayout_changed).
 
 #### Move Block to Window
 
@@ -3571,7 +3621,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 - Arguments:
   - `window` (text): The id or label of the window, or its number from 1.
 - Returns: nothing.
-- Events: [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
+- Events: [`block.moved`](#blockmoved), [`block.float.off`](#blockfloatoff), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Move Block to New Window
 
@@ -3580,7 +3630,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 - Acts on a block.
 - Arguments: none.
 - Returns: {window}: the new window's id.
-- Events: [`window.created`](#windowcreated), [`block.moved`](#blockmoved), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
+- Events: [`window.created`](#windowcreated), [`block.moved`](#blockmoved), [`block.float.off`](#blockfloatoff), [`window.layout_changed`](#windowlayout_changed), [`block.active_changed`](#blockactive_changed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed).
 
 #### Copy File Path
 
@@ -3800,7 +3850,25 @@ Keys now go to another block in a window, or to no block.
   - `window_id`, `window_title`: the values for its window.
   - `block_id`: The id of the block that keys go to, or none.
   - `block_title`: Its title, as its header shows it, or none without a block.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.focus.number`](#focus-block-by-number), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block, or the mouse moving onto a block.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.focus`](#go-to-block), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.focus.left`](#focus-block-to-the-left), [`block.focus.right`](#focus-block-to-the-right), [`block.focus.up`](#focus-block-above), [`block.focus.down`](#focus-block-below), [`block.focus.previous`](#focus-previous-block), [`block.focus.next`](#focus-next-block), [`block.focus.number`](#focus-block-by-number), [`block.back`](#go-back-one-block), [`block.recent`](#go-to-recent-block), [`block.move`](#move-block-to), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a click on a block, or the mouse moving onto a block.
+
+#### block.float.on
+
+A block began to float over the other blocks in its window.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.swap`](#swap-block-with), [`block.float.toggle`](#float-block), [`block.float.on`](#start-floating-block), [`block.float.set_size`](#set-floating-block-size), [`block.float.set_position`](#set-floating-block-position), or a block that you drop onto the middle of a floating block.
+
+#### block.float.off
+
+A block floats no longer. It is among the other blocks in its window, or in another window.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.close`](#close-block), [`block.close_others`](#close-other-files), [`block.move`](#move-block-to), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.float.toggle`](#float-block), [`block.float.on`](#start-floating-block), [`block.float.off`](#stop-floating-block), [`block.float.set_size`](#set-floating-block-size), [`block.float.set_position`](#set-floating-block-position), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or a floating block that you drop beside another one with ⌥ held, or outside its window.
 
 #### block.playlist.changed
 
@@ -3851,7 +3919,7 @@ A block's playlist window closed, and the block stays open.
 
 - Acts on a player window.
 - Arguments: none.
-- Returns: {id, label, title, number, front, blocks: [as block.ls], arranged, bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
+- Returns: {id, label, title, number, front, blocks: [as block.ls], arranged, floating: [{block, x, y, width, height}], bounds: {x, y, width, height}, screen, full_screen, video_only, on_top, visible}: the fields of window.ls, and its blocks as block.ls lists them. `arranged` tells how you put the blocks beside each other. Each part is a block's id, {row: [...]} of blocks side by side, {column: [...]} of blocks one over another, or null for room left. It is none while the blocks are in rows, as Columns in Settings lays them out. `floating` lists the blocks that float over the others, the lowest first: each by its id, and where it floats, as block.ls tells it. Then where the window is in points, and the id of the screen that it is on. Then whether it is full screen, shows video only and floats on top. Last, the panels over the video that it shows in blocks opened in it, from controls, top_bar, track_switcher and notes.
 - Events: none.
 
 #### New Window
@@ -4280,15 +4348,16 @@ Player windows stopped floating above other apps' windows while a file in them p
 
 #### window.layout_changed
 
-Blocks came into a window, left it, changed places or moved beside each other. Or one block filled the window or stopped filling it.
+Blocks came into a window, left it, changed places or moved beside each other. Or a block that floats over the others moved or changed size. Or one block filled the window or stopped filling it.
 
 - Heard by listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`: the values for its window.
   - `blocks`: The ids of its blocks, in the order that its grid shows them.
   - `arranged`: How you put the blocks beside each other, as window.inspect tells it, or none while they are in rows.
+  - `floating`: The blocks that float over the others, the lowest first, as window.inspect tells them.
   - `maximized`: The id of the block that fills it, or none.
-- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), or files that you drop on a window or pick after `window.open_files` or `window.open_url` asks for them.
+- Caused by: [`app.open`](#open-paths-or-urls), [`block.close`](#close-block), [`block.close_all`](#close-all-files), [`block.close_others`](#close-other-files), [`block.move.left`](#move-block-left), [`block.move.right`](#move-block-right), [`block.move.up`](#move-block-up), [`block.move.down`](#move-block-down), [`block.zoom`](#maximize-block), [`block.move`](#move-block-to), [`block.place`](#put-block-beside), [`block.swap`](#swap-block-with), [`block.float.toggle`](#float-block), [`block.float.on`](#start-floating-block), [`block.float.off`](#stop-floating-block), [`block.float.set_size`](#set-floating-block-size), [`block.float.set_position`](#set-floating-block-position), [`block.move_to_window`](#move-block-to-window), [`block.move_to_new_window`](#move-block-to-new-window), files that you drop on a window or pick after `window.open_files` or `window.open_url` asks for them, a click on a floating block, which comes over the others that float, or dragging a floating block, or one of its edges.
 
 ## Casting
 

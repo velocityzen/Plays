@@ -204,7 +204,10 @@ impl VideoLayers {
             }
             // One not drawn where it's placed may show a frame drawn where
             // it was, the window drawing the video over it.
-            unsafe { layer.hide(!layer.shown) };
+            unsafe {
+                layer.hide(!layer.shown);
+                layer.put_over(layers.len());
+            }
             layers.push(layer);
         }
         for gone in state.layers.drain(..) {
@@ -362,6 +365,18 @@ impl VideoLayer {
             let _: () = msg_send![&*self.layer, setContentsScale: f64::from(placed.scale)];
             let _: () = msg_send![&*self.layer, setFrame: frame];
             let _: () = msg_send![&*self.layer, setDrawableSize: pixels];
+        }
+    }
+
+    /// Put it over the `under` layers painted before it, and under those
+    /// painted after, whichever was made first.
+    unsafe fn put_over(&self, under: usize) {
+        let depth = under as f64;
+        unsafe {
+            let is: f64 = msg_send![&*self.layer, zPosition];
+            if is != depth {
+                let _: () = msg_send![&*self.layer, setZPosition: depth];
+            }
         }
     }
 

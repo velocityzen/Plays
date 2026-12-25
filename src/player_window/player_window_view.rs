@@ -255,6 +255,7 @@ impl Render for PlayerWindowView {
             // Its shortcuts are for players, which it has none of, empty.
             .when(!empty, |this| this.key_context("PlayerWindow"))
             .track_focus(&focus_handle)
+            .on_modifiers_changed(cx.listener(Self::drag_modifiers_changed))
             .size_full()
             .flex()
             .flex_col()

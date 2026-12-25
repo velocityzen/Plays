@@ -46,11 +46,14 @@ pub struct WindowSeen {
     /// The panels its blocks show over their videos, as those opened in it
     /// start out.
     pub over_video: OverVideo,
-    /// Its blocks, in the order its grid shows them.
+    /// Its blocks, in the order its grid shows them, then those that float.
     pub blocks: Vec<BlockSeen>,
     /// How they were put beside each other by hand, as `window.inspect`
     /// tells it; none while they're in rows as Settings' columns say.
     pub arranged: Option<Value>,
+    /// Those that float over the others, the lowest first, and where each
+    /// is, as `window.inspect` tells them.
+    pub floating: Vec<Value>,
     /// The block filling the grid, if one does.
     pub maximized: Option<Id>,
     /// The block keys go to.
@@ -100,6 +103,8 @@ pub struct BlockSeen {
     /// The device it casts to.
     pub casting: Option<Value>,
     pub picture_in_picture: bool,
+    /// It floats over the others in its window, which says so.
+    pub floats: bool,
     /// It plays its file again from the start at its end.
     pub looping: bool,
     /// It deinterlaces its video, a frame each field.
@@ -291,6 +296,7 @@ fn window_changes(
         full_screen: false,
         blocks: Vec::new(),
         arranged: None,
+        floating: Vec::new(),
         maximized: None,
         active: None,
         ..window.clone()
@@ -376,6 +382,7 @@ fn layout_changes(before: &WindowSeen, window: &WindowSeen, events: &mut Vec<Eve
     let blocks = ids(window);
     if ids(before) != blocks
         || before.arranged != window.arranged
+        || before.floating != window.floating
         || before.maximized != window.maximized
     {
         let blocks: Vec<String> = blocks.iter().map(Id::to_string).collect();
@@ -385,6 +392,7 @@ fn layout_changes(before: &WindowSeen, window: &WindowSeen, events: &mut Vec<Eve
             json!({
                 "blocks": blocks,
                 "arranged": window.arranged,
+                "floating": window.floating,
                 "maximized": window.maximized.map(|id| id.to_string()),
             }),
         ));
@@ -426,8 +434,10 @@ fn block_changes(
         let playlist_window = ["block.playlist.window.on", "block.playlist.window.off"];
         let looping = ["block.playback.loop.on", "block.playback.loop.off"];
         let deinterlace = ["block.video.deinterlace.on", "block.video.deinterlace.off"];
+        let float = ["block.float.on", "block.float.off"];
         let switches = panels_switched(old.over_video, block.over_video, &BLOCK_PANELS)
             .into_iter()
+            .chain(switched(old.floats, block.floats, float))
             .chain(switched(old.console, block.console, console))
             .chain(switched(
                 old.console_window,

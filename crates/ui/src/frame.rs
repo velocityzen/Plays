@@ -243,7 +243,7 @@ pub fn name(edge: ResizeEdge) -> &'static str {
 }
 
 /// The pointer over a handle: the way it resizes.
-fn cursor(edge: ResizeEdge) -> CursorStyle {
+pub fn cursor(edge: ResizeEdge) -> CursorStyle {
     match edge {
         ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
         ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,

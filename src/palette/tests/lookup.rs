@@ -52,6 +52,7 @@ pub fn listed(
         "number": number,
         "read": read,
         "front": front,
+        "floating": null,
     })
 }
 

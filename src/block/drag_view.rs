@@ -1,9 +1,12 @@
 //! Dragging a block by its picture: onto another block in its window, to
-//! take that one's place, or out of it, into a window of its own; or, as
-//! the only block there or maximized, the window with it, as its title bar
-//! does. Dragging the window by a block's header, as by its title bar,
-//! from its buttons too, or on macOS by the block's top without one. Not
-//! in full screen, where the window stays put.
+//! take that one's place, or out of it, into a window of its own; or, one
+//! that floats, about its window, by its header too; or, as the only block
+//! there or maximized, the window with it, as its title bar does. Dragging
+//! the window by a block's header, as by its title bar, from its buttons
+//! too, or on macOS by the block's top without one. Not in full screen,
+//! where the window stays put.
+
+use std::cell::Cell;
 
 use gpui::prelude::*;
 use gpui::{
@@ -17,8 +20,19 @@ use ui::components::Panel;
 use ui::theme::layout::{DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET, WINDOW_DRAG_HEIGHT};
 use ui::theme::overlay;
 
-/// A block being dragged onto another's place: which one.
-pub struct DraggedBlock(pub EntityId);
+/// A block being dragged: onto another's place, or about its window.
+#[derive(Clone)]
+pub struct DraggedBlock {
+    pub block: EntityId,
+    pressed: Cell<Point<Pixels>>,
+}
+
+impl DraggedBlock {
+    /// How far across and down the block it was pressed.
+    pub fn pressed(&self) -> Point<Pixels> {
+        self.pressed.get()
+    }
+}
 
 /// What follows the mouse while a block is dragged: its title, beside the
 /// pointer.
@@ -27,10 +41,15 @@ struct DraggedTitle {
     /// Where the picture was pressed: gpui draws a drag from there, as far
     /// from the mouse as the picture's corner was.
     pressed: Point<Pixels>,
+    /// The block follows the mouse itself, but with ⌥ held.
+    floating: bool,
 }
 
 impl Render for DraggedTitle {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if self.floating && !window.modifiers().alt {
+            return div();
+        }
         // After the pointer, or before it where the window would cut it off.
         let after = window.mouse_position().x + DRAG_TITLE_OFFSET.x + DRAG_TITLE_MAX_WIDTH
             <= window.viewport_size().width;
@@ -75,14 +94,7 @@ impl BlockView {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         if !self.layout.alone && !self.layout.maximized {
-            let title = block.title().clone();
-            let dragged = DraggedBlock(self.block.entity_id());
-            return surface.on_drag(dragged, move |_, pressed, _, cx| {
-                cx.new(|_| DraggedTitle {
-                    title: title.clone(),
-                    pressed,
-                })
-            });
+            return self.drag_block(surface, block);
         }
         if window.is_fullscreen() {
             return surface;
@@ -105,18 +117,43 @@ impl BlockView {
             }))
     }
 
+    /// Let `part`, at its top left, drag the block.
+    fn drag_block(&self, part: Stateful<Div>, block: &Block) -> Stateful<Div> {
+        let title = block.title().clone();
+        let floating = self.layout.floating;
+        let dragged = DraggedBlock {
+            block: self.block.entity_id(),
+            pressed: Cell::default(),
+        };
+        part.on_drag(dragged, move |dragged, pressed, _, cx| {
+            dragged.pressed.set(pressed);
+            cx.new(|_| DraggedTitle {
+                title: title.clone(),
+                pressed,
+                floating,
+            })
+        })
+    }
+
     /// Let a press on its header, `header`, dragged, move the window, as
     /// one on a title bar does: in the window's top `WINDOW_DRAG_HEIGHT`,
     /// lower than the macOS title bar goes, or anywhere on it with no
     /// other block showing, as the picture does. A press on one of its
     /// buttons too, which then doesn't click. A press on the header is
-    /// never the picture's under it, to drag or expand the block.
+    /// never the picture's under it, to drag or expand the block. One that
+    /// floats is moved by it instead, wherever it is, but by its buttons.
     pub(super) fn drag_by_header(
         &self,
         header: Stateful<Div>,
+        block: &Block,
         window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        if self.layout.floating {
+            return self
+                .drag_block(header, block)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        }
         let moves = !window.is_fullscreen();
         let anywhere = self.layout.alone || self.layout.maximized;
         header
@@ -156,7 +193,7 @@ impl BlockView {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let among_others = !self.layout.alone && !self.layout.maximized;
+        let among_others = !self.layout.alone && !self.layout.maximized && !self.layout.floating;
         let shown = !header_drawn && among_others && !window.is_fullscreen();
         (cfg!(target_os = "macos") && shown).then(|| {
             div()

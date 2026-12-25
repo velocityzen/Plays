@@ -1,9 +1,10 @@
 //! Going from block to block, and moving blocks about the grid, from the
 //! keyboard: to the block beside, above or below the one in front, or the
-//! one before or after it in the window's order. The block focused so shows
-//! a ring until the mouse moves, as the block under the mouse is in front
-//! from then on; or, where Settings have the block clicked in front, until
-//! a click.
+//! one before or after it in the window's order. One that floats over the
+//! others moves about the window, and is gone to in that order, or by its
+//! number, after those in the grid. The block focused so shows a ring until
+//! the mouse moves, as the block under the mouse is in front from then on;
+//! or, where Settings have the block clicked in front, until a click.
 
 use gpui::{App, Context, EntityId};
 
@@ -33,16 +34,16 @@ impl PlayerWindow {
     /// Put the block `toward` the one in front in front. While one is
     /// maximized, that one is shown instead.
     pub fn focus_block(&mut self, toward: Toward, cx: &mut Context<Self>) {
-        let Some((_, to)) = self.step(toward, cx) else {
-            return;
-        };
-        let id = self.blocks[to].entity_id();
-        self.bring_block(id, cx);
+        if let Some(to) = self.step(toward, cx) {
+            let id = self.blocks[to].entity_id();
+            self.bring_block(id, cx);
+        }
     }
 
     /// Put block `number`, from 1, in front, counted as the blocks are read:
-    /// row by row from the top, each row from the left. While one is
-    /// maximized, that one is shown instead. False if there are fewer.
+    /// row by row from the top, each row from the left, then those that
+    /// float. While one is maximized, that one is shown instead. False if
+    /// there are fewer.
     pub fn focus_block_number(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
         let read = self.reading_order();
         let Some(&id) = number.checked_sub(1).and_then(|at| read.get(at)) else {
@@ -54,11 +55,15 @@ impl PlayerWindow {
 
     /// The blocks as they're read: row by row from the top, each row from
     /// the left; in rows as Settings' columns lay them out, their order.
+    /// Then those that float.
     pub(in crate::player_window) fn reading_order(&self) -> Vec<EntityId> {
-        match &self.arranged {
-            Some(arranged) => arranged.reading_order(self.room()),
-            None => self.block_ids(),
-        }
+        let blocks = self.block_ids();
+        let Some(arranged) = &self.arranged else {
+            return blocks;
+        };
+        let mut read = arranged.reading_order(self.room());
+        read.extend(blocks.into_iter().filter(|&id| self.floats(id)));
+        read
     }
 
     /// Put the block clicked or put in front from the keyboard last, before
@@ -110,8 +115,9 @@ impl PlayerWindow {
         self.close_order.recent(None, |id| blocks.contains(&id))
     }
 
-    /// Put the block `id` in front from the keyboard, with a ring; while
-    /// one is maximized, that one is shown instead.
+    /// Put the block `id` in front from the keyboard, with a ring, over
+    /// those that float if it does; while one is maximized, that one is
+    /// shown instead.
     pub fn bring_block(&mut self, id: EntityId, cx: &mut Context<Self>) {
         if self.maximized.is_some() {
             self.maximized = Some(id);
@@ -120,6 +126,7 @@ impl PlayerWindow {
         self.keyboard_focus = true;
         self.opened = None;
         self.note_front_block(id);
+        self.raise(id);
         self.blocks_changed(cx);
     }
 
@@ -140,44 +147,57 @@ impl PlayerWindow {
         }
     }
 
-    fn block_ids(&self) -> Vec<EntityId> {
+    pub(in crate::player_window) fn block_ids(&self) -> Vec<EntityId> {
         self.blocks.iter().map(|block| block.entity_id()).collect()
     }
 
-    /// Swap the block in front with the one `toward` it, staying in front.
-    /// Not while one is maximized, where it wouldn't be seen.
+    /// Swap the block in front with the one `toward` it, staying in front;
+    /// one that floats goes to the next of nine places there instead: the
+    /// corners, the middles of the sides and the middle. Not while one is
+    /// maximized, where it wouldn't be seen.
     pub fn move_front_block(&mut self, toward: Toward, cx: &mut Context<Self>) {
+        let Some(id) = self.active_block().map(|block| block.entity_id()) else {
+            return;
+        };
         if self.maximized.is_some() {
             return;
         }
-        let Some((from, to)) = self.step(toward, cx) else {
-            return;
-        };
-        let (id, other) = (self.blocks[from].entity_id(), self.blocks[to].entity_id());
-        self.blocks.swap(from, to);
-        self.arranged = self
-            .arranged
-            .take()
-            .map(|arranged| arranged.swapped(id, other));
+        if self.floats(id) {
+            self.step_float(id, toward);
+        } else {
+            let Some((from, to)) = self.place_of(id).zip(self.step(toward, cx)) else {
+                return;
+            };
+            let other = self.blocks[to].entity_id();
+            self.blocks.swap(from, to);
+            self.arranged = self
+                .arranged
+                .take()
+                .map(|arranged| arranged.swapped(id, other));
+        }
         self.active = Some(id);
         self.keyboard_focus = true;
         self.blocks_changed(cx);
     }
 
-    /// Where the block in front is, and the block `toward` it, if there's one
-    /// there: arranged by hand, as they're laid out.
-    fn step(&self, toward: Toward, cx: &App) -> Option<(usize, usize)> {
+    /// Where the block `toward` the one in front is, if there's one there:
+    /// in the grid, or before or after it in their order, those that float
+    /// last. Arranged by hand, as they're laid out.
+    fn step(&self, toward: Toward, cx: &App) -> Option<usize> {
         let front = self.active_block()?.entity_id();
         let from = self.place_of(front)?;
-        let count = self.blocks.len();
-        let to = match (&self.arranged, toward) {
-            (Some(arranged), Toward::Left | Toward::Right | Toward::Up | Toward::Down) => {
-                let beside = arranged.neighbor(front, toward, self.room())?;
-                self.place_of(beside)?
+        match (&self.arranged, toward) {
+            (_, Toward::Previous | Toward::Next) => {
+                let count = self.blocks.len();
+                neighbor(from, count, count, toward)
             }
-            _ => neighbor(from, count, columns(count, cx), toward)?,
-        };
-        Some((from, to))
+            _ if self.floats(front) => self.place_of(self.beside_float(front, toward, cx)?),
+            (Some(arranged), _) => self.place_of(arranged.neighbor(front, toward, self.room())?),
+            (None, _) => {
+                let count = self.places_for(front);
+                neighbor(from, count, columns(count, cx), toward)
+            }
+        }
     }
 }
 

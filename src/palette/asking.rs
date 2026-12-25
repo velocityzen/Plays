@@ -191,7 +191,7 @@ type List = fn(&Spec, &Map<String, Value>, &mut On) -> Option<Vec<Choice>>;
 
 /// The arguments with choices of their own: each as the command it's of
 /// is asked as, the argument, what the field says, and what lists them.
-const LISTED: [(&str, &str, &str, List); 27] = [
+const LISTED: [(&str, &str, &str, List); 29] = [
     (
         "block.audio.select_track",
         "number",
@@ -255,6 +255,12 @@ const LISTED: [(&str, &str, &str, List); 27] = [
     ("block.move", "position", "Where", |_, _, on| {
         Some(block_places(on))
     }),
+    ("block.float.set_size", "width", "Width", |spec, _, on| {
+        Some(float_sizes(spec, on))
+    }),
+    ("block.float.set_position", "x", "Where", |spec, _, on| {
+        Some(float_places(spec, on))
+    }),
     ("block.focus.number", "number", "Block", |_, _, on| {
         Some(blocks_as_read(on))
     }),
@@ -262,10 +268,10 @@ const LISTED: [(&str, &str, &str, List); 27] = [
         Some(other_windows(on))
     }),
     ("block.place", "beside", "Beside", |_, _, on| {
-        Some(other_blocks("beside", on))
+        Some(other_blocks("beside", |block| !floats(block), on))
     }),
     ("block.swap", "with", "With", |_, _, on| {
-        Some(other_blocks("with", on))
+        Some(other_blocks("with", |_| true, on))
     }),
     ("cast.to", "device", "Device", |_, _, on| Some(devices(on))),
     ("cast.pair", "device", "Device", |_, _, on| {
@@ -464,24 +470,73 @@ fn window_places(on: &mut On) -> Vec<Choice> {
         .collect()
 }
 
-/// Each block's place in the window, by the block there now, the one keys
-/// go to picked.
+/// Whether `block`, as `block.ls` lists it, floats over the others.
+fn floats(block: &Value) -> bool {
+    !block["floating"].is_null()
+}
+
+/// Each place in the window's grid, by the block there now, the one keys go
+/// to picked; and after them, for one that floats, the place it would add.
 fn block_places(on: &mut On) -> Vec<Choice> {
     let blocks = on.query("block.ls");
-    blocks
-        .as_array()
+    let blocks = blocks.as_array().into_iter().flatten();
+    let joins = (blocks.clone()).any(|block| block["front"] == true && floats(block));
+    let grid = blocks.filter(|block| !floats(block));
+    let after = joins.then(|| {
+        let last = (grid.clone()).filter_map(|block| block["number"].as_u64());
+        let place = last.max().unwrap_or_default() + 1;
+        Choice::new(place.to_string(), json!({ "position": place }))
+    });
+    grid.filter_map(|block| {
+        let number = block["number"].as_u64()?;
+        let name = text(&block["label"]).or_else(|| text(&block["title"]));
+        Some(
+            Choice::new(number.to_string(), json!({ "position": number }))
+                .detail(name.map(str::to_owned))
+                .current(block["front"] == true),
+        )
+    })
+    .chain(after)
+    .collect()
+}
+
+/// How wide a floating block gets, in percent of its window, as high as its
+/// picture; the width it has now picked.
+fn float_sizes(spec: &Spec, on: &mut On) -> Vec<Choice> {
+    let now = on.state(spec.id);
+    let wide = now["width"].as_f64().filter(|_| now["height"].is_null());
+    [20, 25, 33, 50, 75]
         .into_iter()
-        .flatten()
-        .filter_map(|block| {
-            let number = block["number"].as_u64()?;
-            let name = text(&block["label"]).or_else(|| text(&block["title"]));
-            Some(
-                Choice::new(number.to_string(), json!({ "position": number }))
-                    .detail(name.map(str::to_owned))
-                    .current(block["front"] == true),
-            )
+        .map(|width| {
+            Choice::new(format!("{width}%"), json!({ "width": width }))
+                .current(wide.is_some_and(|wide| (wide - f64::from(width)).abs() < 0.5))
         })
         .collect()
+}
+
+/// Where a floating block goes, by the edges and the middle of its window;
+/// the place it has now picked.
+fn float_places(spec: &Spec, on: &mut On) -> Vec<Choice> {
+    let now = on.state(spec.id);
+    let at = |axis: &str, place: i32| {
+        (now[axis].as_f64()).is_some_and(|now| (now - f64::from(place)).abs() < 0.5)
+    };
+    [
+        ("Top Left", 0, 0),
+        ("Top", 50, 0),
+        ("Top Right", 100, 0),
+        ("Left", 0, 50),
+        ("Middle", 50, 50),
+        ("Right", 100, 50),
+        ("Bottom Left", 0, 100),
+        ("Bottom", 50, 100),
+        ("Bottom Right", 100, 100),
+    ]
+    .into_iter()
+    .map(|(label, x, y)| {
+        Choice::new(label, json!({ "x": x, "y": y })).current(at("x", x) && at("y", y))
+    })
+    .collect()
 }
 
 /// Each block by its number as the blocks are read, in that order, the
@@ -505,14 +560,15 @@ fn blocks_as_read(on: &mut On) -> Vec<Choice> {
     read.into_iter().map(|(_, choice)| choice).collect()
 }
 
-/// The blocks in the window but the one keys go to, each named by `arg`.
-fn other_blocks(arg: &str, on: &mut On) -> Vec<Choice> {
+/// The blocks in the window but the one keys go to, of those that
+/// `fit`, each named by `arg`.
+fn other_blocks(arg: &str, fit: fn(&Value) -> bool, on: &mut On) -> Vec<Choice> {
     let blocks = on.query("block.ls");
     blocks
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|block| block["front"] != true)
+        .filter(|block| block["front"] != true && fit(block))
         .filter_map(|block| {
             let id = text(&block["id"])?;
             let number = block["number"].as_u64()?;

@@ -506,6 +506,7 @@ fn window_menu(state: &MenuState) -> Menu {
             "window.close_others",
             "",
             "block.zoom",
+            "block.float.toggle",
             "block.rename",
             "block.move_to_new_window",
         ],
@@ -564,13 +565,13 @@ fn number_menu(state: &MenuState) -> Option<Menu> {
     })
 }
 
-/// A place for each block in the window in front, the block in front's
-/// checked, to put it there instead; none for a block alone.
+/// A place for each block in the grid of the window in front, the block in
+/// front's checked, to put it there instead; none for a block alone there.
 fn place_menu(state: &MenuState) -> Option<Menu> {
     let front = state.state("block.move").as_u64();
-    (state.blocks > 1).then(|| Menu {
+    (state.places > 1).then(|| Menu {
         name: title("block.move").into(),
-        items: (1..=state.blocks)
+        items: (1..=state.places)
             .map(|place| {
                 let checked = front == u64::try_from(place).ok();
                 MenuItem::action(place.to_string(), block::move_to(place)).checked(checked)
@@ -582,7 +583,7 @@ fn place_menu(state: &MenuState) -> Option<Menu> {
 /// Each other player window, by its label or number, to move the block in
 /// front to; none without one or the other.
 fn other_window_menu(state: &MenuState) -> Option<Menu> {
-    (state.blocks > 0 && !state.others.is_empty()).then(|| Menu {
+    (state.places > 0 && !state.others.is_empty()).then(|| Menu {
         name: title("block.move_to_window").into(),
         items: state
             .others
@@ -676,8 +677,9 @@ pub(super) struct MenuState {
     pictured: bool,
     /// How many player windows are open, each a number to move one to.
     windows: usize,
-    /// How many blocks the window in front has, each a place to put one.
-    blocks: usize,
+    /// How many places the grid of the window in front has for the block in
+    /// front; none with no block.
+    places: usize,
     /// The other player windows, to move the block in front to: the API's
     /// name for each, and its label, else its number, to show.
     others: Vec<(String, String)>,
@@ -697,7 +699,7 @@ const TRACK_KINDS: [TrackKind; 3] = [TrackKind::Video, TrackKind::Audio, TrackKi
 impl MenuState {
     fn now(cx: &mut App) -> Self {
         let window = front_window(cx);
-        let (front, casting, follows, has_audio, chapters, (tracks, pictured), blocks) = window
+        let (front, casting, follows, has_audio, chapters, (tracks, pictured), places) = window
             .and_then(|handle| {
                 handle
                     .update(cx, |player_window, window, cx| {
@@ -711,7 +713,8 @@ impl MenuState {
                                 TRACK_KINDS.map(|kind| player_window.active_tracks(kind, cx)),
                                 player_window.active_has_video(cx),
                             ),
-                            player_window.block_count(),
+                            (player_window.active_player())
+                                .map_or(0, |block| player_window.places_for(block.entity_id())),
                         )
                     })
                     .ok()
@@ -753,7 +756,7 @@ impl MenuState {
             tracks,
             pictured,
             windows: player_windows(cx).len(),
-            blocks,
+            places,
             others,
             states,
             recent_files: recents::FILES.list(cx),
