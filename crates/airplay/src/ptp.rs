@@ -449,10 +449,6 @@ pub struct Following {
 }
 
 impl Following {
-    pub fn peer(&self) -> IpAddr {
-        self.peer
-    }
-
     /// Its master, once heard: waited for till `within` past `read`, a
     /// time read off the follower's clock before the speaker was told
     /// we follow it.

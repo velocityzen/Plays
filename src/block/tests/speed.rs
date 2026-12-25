@@ -33,28 +33,10 @@ fn the_speed_reel_takes_in_a_speed_between() {
 /// own, says why, and tells the device nothing of it.
 #[gpui::test]
 fn cast_to_a_tv_a_block_keeps_its_speed_and_says_why(cx: &mut gpui::TestAppContext) {
-    use std::sync::Arc;
-
     use crate::block::osd::Osd;
-    use crate::cast::fake::{Call, FakeTarget};
-    use crate::cast::{Casting, Shows};
-    use crate::testing::{self, fixture};
+    use crate::cast::fake::Call;
 
-    let (window, mut cx) = testing::start(cx);
-    let fake = FakeTarget::default();
-    let tv = fake.add("Living Room", Shows::Video);
-    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
-    window
-        .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![fixture("clip.mp4")], cx)
-        })
-        .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
-        .unwrap();
-    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
-    testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    let (_window, mut cx, block, fake, tv) = crate::testing::casting_a_clip(cx);
     block.update(&mut cx, |block, cx| block.change_speed(true, cx));
     cx.run_until_parked();
     let (speed, noted) = block.read_with(&cx, |block, _| {

@@ -34,7 +34,6 @@ use core_foundation::base::{CFRelease, CFType, CFTypeRef, OSStatus, TCFType, kCF
 use core_foundation::boolean::CFBoolean;
 use core_foundation::data::CFData;
 use core_foundation::dictionary::CFDictionary;
-use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_video::buffer::{
     CVBufferHasAttachment, CVBufferPropagateAttachments, CVBufferSetAttachment, TCVBuffer,
@@ -720,11 +719,19 @@ fn upload_format(full_range: bool) -> u32 {
     }
 }
 
-/// What makes a pixel buffer a surface Metal uses without a copy: an
-/// IOSurface behind it.
-fn surface_attributes() -> [(CFString, CFType); 2] {
+/// Buffers of `width` x `height` pixels in pixel format `format`, backed by
+/// IOSurfaces, so Metal can use them without a copy.
+fn pixel_buffer_pool(width: u32, height: u32, format: u32) -> Result<CVPixelBufferPool> {
+    filters::pixel_buffer_pool((format, width as usize, height as usize))
+        .map_err(|err| anyhow!(err))
+}
+
+/// A buffer of `width` x `height` pixels in pixel format `format`, backed
+/// by an IOSurface, as a pool's are, but of its own: let go of as it's
+/// dropped.
+fn pixel_buffer(width: u32, height: u32, format: u32) -> Result<CVPixelBuffer> {
     let no_properties = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
-    [
+    let attributes = CFDictionary::from_CFType_pairs(&[
         (
             CFString::from(CVPixelBufferKeys::IOSurfaceProperties),
             no_properties.as_CFType(),
@@ -733,37 +740,7 @@ fn surface_attributes() -> [(CFString, CFType); 2] {
             CFString::from(CVPixelBufferKeys::MetalCompatibility),
             CFBoolean::true_value().as_CFType(),
         ),
-    ]
-}
-
-/// Buffers of `width` x `height` pixels in pixel format `format`, backed by
-/// IOSurfaces, so Metal can use them without a copy.
-fn pixel_buffer_pool(width: u32, height: u32, format: u32) -> Result<CVPixelBufferPool> {
-    let number = |n: i64| CFNumber::from(n).as_CFType();
-    let mut attributes = vec![
-        (
-            CFString::from(CVPixelBufferKeys::PixelFormatType),
-            number(format.into()),
-        ),
-        (
-            CFString::from(CVPixelBufferKeys::Width),
-            number(width.into()),
-        ),
-        (
-            CFString::from(CVPixelBufferKeys::Height),
-            number(height.into()),
-        ),
-    ];
-    attributes.extend(surface_attributes());
-    CVPixelBufferPool::new(None, Some(&CFDictionary::from_CFType_pairs(&attributes)))
-        .map_err(|status| anyhow!("couldn't create a pixel buffer pool (error {status})"))
-}
-
-/// A buffer of `width` x `height` pixels in pixel format `format`, backed
-/// by an IOSurface, as a pool's are, but of its own: let go of as it's
-/// dropped.
-fn pixel_buffer(width: u32, height: u32, format: u32) -> Result<CVPixelBuffer> {
-    let attributes = CFDictionary::from_CFType_pairs(&surface_attributes());
+    ]);
     CVPixelBuffer::new(format, width as usize, height as usize, Some(&attributes))
         .map_err(|status| anyhow!("couldn't create a pixel buffer (error {status})"))
 }

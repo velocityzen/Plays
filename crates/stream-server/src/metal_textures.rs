@@ -32,13 +32,13 @@ impl Textures {
     }
 
     /// `buffer`'s `plane`, or its one plane if none, as a texture of
-    /// `format`.
+    /// `format`, or why it has none.
     pub fn of(
         &self,
         buffer: &CVPixelBuffer,
         plane: Option<usize>,
         format: MTLPixelFormat,
-    ) -> Result<CVMetalTexture, CVReturn> {
+    ) -> Result<CVMetalTexture, String> {
         let (width, height, index) = match plane {
             Some(index) => (
                 buffer.get_width_of_plane(index),
@@ -47,14 +47,16 @@ impl Textures {
             ),
             None => (buffer.get_width(), buffer.get_height(), 0),
         };
-        self.cache.create_texture_from_image(
-            buffer.as_concrete_TypeRef(),
-            Some(&self.usage),
-            format,
-            width,
-            height,
-            index,
-        )
+        self.cache
+            .create_texture_from_image(
+                buffer.as_concrete_TypeRef(),
+                Some(&self.usage),
+                format,
+                width,
+                height,
+                index,
+            )
+            .map_err(|status| format!("a frame's plane has no texture (error {status})"))
     }
 
     /// Let go of those no longer held.

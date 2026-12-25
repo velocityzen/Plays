@@ -59,16 +59,6 @@ pub enum NotInstalled {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
-    /// Whether trying again later may work: the network, or the server.
-    pub fn is_transient(&self) -> bool {
-        matches!(
-            self,
-            Self::Network { .. }
-                | Self::Http { status: 500.., .. }
-                | Self::Http { status: 429, .. }
-        )
-    }
-
     pub(crate) fn update(why: impl Into<String>) -> Self {
         Self::Update(why.into())
     }

@@ -311,21 +311,7 @@ fn casting_keeps_the_player_here_awake_and_it_rests_again_once_the_cast_ends(
 fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
     cx: &mut TestAppContext,
 ) {
-    let (window, mut cx) = testing::start(cx);
-    let fake = FakeTarget::default();
-    let tv = fake.add("Living Room", Shows::Video);
-    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
-    window
-        .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![fixture("clip.mp4")], cx)
-        })
-        .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
-        .unwrap();
-    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
-    testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    let (window, mut cx, block, fake, tv) = testing::casting_a_clip(cx);
     let seeks = |fake: &FakeTarget| -> Vec<f64> {
         let screen = fake.screen(&tv);
         let calls = &screen.lock().calls;
@@ -366,21 +352,7 @@ fn while_it_casts_a_drag_moves_nothing_till_its_let_go_then_the_device_seeks(
 
 #[gpui::test]
 fn while_it_casts_each_skip_seeks_the_device_and_nothing_here(cx: &mut TestAppContext) {
-    let (window, mut cx) = testing::start(cx);
-    let fake = FakeTarget::default();
-    let tv = fake.add("Living Room", Shows::Video);
-    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
-    window
-        .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![fixture("clip.mp4")], cx)
-        })
-        .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
-    let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
-        .unwrap();
-    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
-    testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    let (_window, mut cx, block, fake, tv) = testing::casting_a_clip(cx);
     let last_seek = |fake: &FakeTarget| {
         let screen = fake.screen(&tv);
         let calls = &screen.lock().calls;

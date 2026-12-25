@@ -88,12 +88,12 @@ fn shows_cues_timed_for_another_frame_rate_at_its_speed_then_the_delay() {
     // As timed again, and none or less, or no number, taken as that.
     for speed in [1.0, 0.0, -1.0, f64::NAN, f64::INFINITY] {
         queue.set_speed(speed);
-        assert_eq!(queue.speed(), 1.0, "{speed}");
+        assert_eq!(queue.speed, 1.0, "{speed}");
     }
     queue.clear();
     queue.set_speed(0.5);
     queue.clear();
-    assert_eq!(queue.speed(), 0.5, "clearing for another track keeps it");
+    assert_eq!(queue.speed, 0.5, "clearing for another track keeps it");
 }
 
 #[test]
@@ -501,12 +501,6 @@ fn a_scroll_moves_a_unit_each_delay_in_whole_pixels_of_its_layout() {
     // As far as a delay goes.
     let most = (1000.0 / (f64::from(i32::MAX) * 0.5)) as f32;
     assert_eq!(shift(i32::MAX, Some(320.0), None, 1000), most);
-}
-
-#[test]
-fn left_and_right_are_across_up_and_down_not() {
-    assert!(ScrollDirection::Left.is_across() && ScrollDirection::Right.is_across());
-    assert!(!ScrollDirection::Up.is_across() && !ScrollDirection::Down.is_across());
 }
 
 #[test]

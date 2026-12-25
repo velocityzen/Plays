@@ -1164,19 +1164,3 @@ fn moving_the_cursor_keeps_the_row_picked(cx: &mut TestAppContext) {
     assert_eq!(read(window, &cx, Palette::picked), rows.get(1).cloned());
     assert_eq!(listed(window, &cx), rows);
 }
-
-/// Without a test's hooks, a palette's view counts no render. A test's
-/// counts each.
-#[test]
-fn without_a_tests_hooks_a_palette_counts_no_render() {
-    use super::Hooks as _;
-    use super::hooks::Hooked;
-    use crate::hooks::Unhooked;
-
-    assert_eq!(size_of::<Unhooked>(), 0);
-    Unhooked.rendering();
-    let mut hooks = Hooked::default();
-    hooks.rendering();
-    hooks.rendering();
-    assert_eq!(hooks.renders, 2);
-}

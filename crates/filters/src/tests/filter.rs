@@ -487,7 +487,7 @@ fn lets_go_of_the_frame_held_once_reset_or_asked_otherwise() {
     assert_eq!(filter.finish().len(), 2, "asked as before");
     filter.push(&frame, 0.0);
     filter.set(deinterlacing(Deblock::Light));
-    assert_eq!(filter.filters(), deinterlacing(Deblock::Light));
+    assert_eq!(filter.filters, deinterlacing(Deblock::Light));
     assert!(filter.finish().is_empty(), "asked otherwise");
 }
 

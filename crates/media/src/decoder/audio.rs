@@ -84,10 +84,6 @@ impl AudioDecoder {
         codec_name(self.decoder.id())
     }
 
-    fn output_rate(&self) -> u32 {
-        self.source.sample_rate()
-    }
-
     /// How fast it plays, which it decodes ahead for.
     fn speed(&self) -> f64 {
         f64::from(self.source.speed.load())
@@ -154,7 +150,7 @@ impl AudioDecoder {
     }
 
     fn process(&mut self, session: &Session) -> Result<()> {
-        let out_rate = self.output_rate();
+        let out_rate = self.source.sample_rate();
         let in_rate = self.decoded.rate();
         if in_rate < LEAST_RATE {
             bail!("sound with {in_rate} samples a second, too few to play");

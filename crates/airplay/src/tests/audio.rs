@@ -1144,10 +1144,11 @@ fn a_homepod_is_told_what_plays_as_media_remote_does() {
 /// The commands a speaker told as MediaRemote does was told it may ask
 /// for: each by its number, and whether a time bar's drag asks for it.
 fn offered(shown: &Shown) -> Vec<(u64, bool)> {
-    assert_eq!(shown.message_type(), Some("updateMRSupportedCommands"));
     let Shown::MediaRemote(message) = shown else {
         panic!("{shown:?}");
     };
+    let kind = message.get("type").and_then(Value::as_string);
+    assert_eq!(kind, Some("updateMRSupportedCommands"));
     let params = message.get("params").and_then(Value::as_dictionary);
     let commands = params
         .and_then(|params| params.get("mrSupportedCommandsFromSender"))

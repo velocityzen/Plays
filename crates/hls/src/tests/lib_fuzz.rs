@@ -74,7 +74,7 @@ fn broken_playlists_are_read_or_refused(tc: TestCase) {
     if let Some(master) = &master {
         assert!(master.variants.is_empty() || is_master(&text));
         for rendition in &master.renditions {
-            let _ = (rendition.kind(), rendition.name(), rendition.language());
+            let _ = (rendition.kind(), rendition.group());
         }
     }
     let imported = master.as_ref().map(|master| &master.variables);

@@ -16,10 +16,10 @@ const TAGS: [Tag; 9] = [
     Tag::Flags,
 ];
 
-/// A message as anyone on the network might send it: TLV8 at any step,
-/// with the tags pairing reads and values of any length, often those of
-/// its keys and proofs; or any bytes.
-fn message(tc: &TestCase) -> Vec<u8> {
+/// A message as anyone on the network might send or answer it: TLV8 at any
+/// step, with the tags pairing reads and values of any length, often those
+/// of its keys and proofs; or any bytes.
+pub(crate) fn message(tc: &TestCase) -> Vec<u8> {
     if tc.draw(gs::weighted_booleans(0.1)) {
         return tc.draw(gs::binary().max_size(64));
     }

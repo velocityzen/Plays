@@ -38,12 +38,6 @@ fn a_reel_with_ends_stops_at_them() {
     assert_eq!(label(&last, -2), Some("1"));
 }
 
-#[test]
-fn rolls_back_or_on() {
-    assert_eq!(Roll::going(true), Roll::Back);
-    assert_eq!(Roll::going(false), Roll::Forward);
-}
-
 /// The block `window` opens `name` in, once it's open.
 fn opened(
     window: crate::player_window::PlayerWindowHandle,

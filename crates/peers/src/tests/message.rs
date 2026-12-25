@@ -517,19 +517,6 @@ fn subtitles_of_a_class_as_the_file_names_it_are_taken() {
     }
 }
 
-#[test]
-fn only_playing_to_the_end_leaves_the_cast_going() {
-    assert!(!Event::Ended.is_over());
-    for event in [
-        Event::Stopped,
-        Event::Replaced,
-        Event::Failed("no".into()),
-        Event::Gone,
-    ] {
-        assert!(event.is_over(), "{event:?}");
-    }
-}
-
 /// A speed and a frame step have words of their own. Told nothing of
 /// how fast, a receiver plays at its own speed, and says so where it
 /// says nothing of its own.

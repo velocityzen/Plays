@@ -446,7 +446,7 @@ fn controller_of(key: &[u8], inner: &Tlv) -> Option<Controller> {
 
 #[cfg(test)]
 #[path = "tests/accessory_fuzz.rs"]
-mod fuzz;
+pub(crate) mod fuzz;
 #[cfg(test)]
 #[path = "tests/accessory_properties.rs"]
 mod properties;

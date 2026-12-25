@@ -323,31 +323,6 @@ fn a_window_closes_with_its_last_block_moved_to_another_whether_plays_quits_or_n
     assert!(is_open(other, &mut cx));
 }
 
-/// Without a test's hooks, a window's view counts no tick and no move of
-/// its window.
-#[test]
-fn without_a_tests_hooks_a_window_view_counts_nothing() {
-    use super::Hooks as _;
-    use crate::hooks::Unhooked;
-
-    assert_eq!(size_of::<Unhooked>(), 0);
-    let mut hooks = Unhooked;
-    hooks.ticked();
-    hooks.moved_window();
-}
-
-/// A test's window view counts each tick and each move of its window.
-#[test]
-fn a_tests_window_view_counts_each_tick_and_move() {
-    use super::Hooks as _;
-
-    let mut hooks = super::hooks::Hooked::default();
-    hooks.ticked();
-    hooks.ticked();
-    hooks.moved_window();
-    assert_eq!((hooks.ticks, hooks.window_moves), (2, 1));
-}
-
 #[gpui::test]
 fn a_window_showing_video_only_keeps_its_margin_and_handles_but_draws_no_frame(
     cx: &mut TestAppContext,

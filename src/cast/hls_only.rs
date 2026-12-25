@@ -37,17 +37,8 @@ impl HlsOnly {
     /// TV `id` couldn't play a file as it is: it's given HLS from now on.
     pub fn add(&self, id: &str) {
         let mut ids = self.ids.lock();
-        if !ids.insert(id.to_owned()) {
-            return;
-        }
-        let Some(path) = &self.file else {
-            return;
-        };
-        let result = serde_json::to_string_pretty(&*ids)
-            .map_err(std::io::Error::from)
-            .and_then(|json| files::write_whole(path, json.as_bytes()));
-        if let Err(err) = result {
-            log::warn!("could not save {}: {err}", path.display());
+        if ids.insert(id.to_owned()) {
+            files::save_json(self.file.as_deref(), &*ids, None);
         }
     }
 }

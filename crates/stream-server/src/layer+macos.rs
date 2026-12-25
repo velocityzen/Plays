@@ -11,14 +11,10 @@
 
 use std::sync::Arc;
 
-use core_foundation::base::{CFType, TCFType};
-use core_foundation::boolean::CFBoolean;
-use core_foundation::dictionary::CFDictionary;
-use core_foundation::number::CFNumber;
-use core_foundation::string::CFString;
+use core_foundation::base::TCFType;
 use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture};
 use core_video::pixel_buffer::{
-    CVPixelBuffer, CVPixelBufferKeys, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    CVPixelBuffer, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
 };
 use core_video::pixel_buffer_pool::CVPixelBufferPool;
@@ -56,32 +52,8 @@ impl Frames {
             Pixel::P010LE => (kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, true),
             _ => return Err(Error::Encode(format!("no pixel buffers of {format:?}"))),
         };
-        let number = |n: i64| CFNumber::from(n).as_CFType();
-        let no_properties = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
-        let attributes = CFDictionary::from_CFType_pairs(&[
-            (
-                CFString::from(CVPixelBufferKeys::PixelFormatType),
-                number(code.into()),
-            ),
-            (
-                CFString::from(CVPixelBufferKeys::Width),
-                number(width.into()),
-            ),
-            (
-                CFString::from(CVPixelBufferKeys::Height),
-                number(height.into()),
-            ),
-            (
-                CFString::from(CVPixelBufferKeys::IOSurfaceProperties),
-                no_properties.as_CFType(),
-            ),
-            (
-                CFString::from(CVPixelBufferKeys::MetalCompatibility),
-                CFBoolean::true_value().as_CFType(),
-            ),
-        ]);
-        let pool = CVPixelBufferPool::new(None, Some(&attributes))
-            .map_err(|status| Error::Encode(format!("no pixel buffer pool (error {status})")))?;
+        let pool = filters::pixel_buffer_pool((code, width as usize, height as usize))
+            .map_err(Error::Encode)?;
         Ok(Self { pool, ten_bit })
     }
 
@@ -653,8 +625,8 @@ impl Gpu {
             [MTLPixelFormat::R8Uint, MTLPixelFormat::RG8Uint]
         };
         let planes = [
-            self.texture(frame, 0, formats[0])?,
-            self.texture(frame, 1, formats[1])?,
+            self.textures.of(frame, Some(0), formats[0])?,
+            self.textures.of(frame, Some(1), formats[1])?,
         ];
         // The chroma samples covering what's drawn.
         let first = (left / 2, top / 2);
@@ -685,19 +657,6 @@ impl Gpu {
             planes,
             textures: self.textures.clone(),
         }))
-    }
-
-    /// `buffer`'s `plane`, as a texture of `format` the blend reads and
-    /// writes.
-    fn texture(
-        &self,
-        buffer: &CVPixelBuffer,
-        plane: usize,
-        format: MTLPixelFormat,
-    ) -> Result<CVMetalTexture, String> {
-        self.textures
-            .of(buffer, Some(plane), format)
-            .map_err(|status| format!("a frame's plane has no texture (error {status})"))
     }
 
     /// Encode a pass with `encode`, run it, and wait for it.

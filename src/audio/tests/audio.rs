@@ -378,17 +378,6 @@ fn without_windows_the_engine_asks_nothing_of_them(cx: &mut TestAppContext) {
     });
 }
 
-/// Without a test's hooks, connecting a Bluetooth device tells nothing,
-/// and neither waits nor fails.
-#[test]
-fn without_a_tests_hooks_connecting_a_device_tells_nothing() {
-    use crate::hooks::Unhooked;
-
-    assert_eq!(size_of::<Unhooked>(), 0);
-    <Unhooked as Hooks>::bringing();
-    <Unhooked as Hooks>::brought();
-}
-
 /// A test's hooks count each Bluetooth device being connected, and say a
 /// change as each is.
 #[test]

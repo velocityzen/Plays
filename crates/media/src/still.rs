@@ -10,7 +10,7 @@
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use ffmpeg::software::scaling;
 use ffmpeg::util::format::Pixel;
-use ffmpeg::{Packet, Rational, codec, frame};
+use ffmpeg::{Packet, Rational, frame};
 use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 
@@ -279,36 +279,19 @@ struct Layer {
 impl Layer {
     /// The enhancement layer of `input`'s video `stream`, if it has one.
     fn of(input: &ffmpeg::format::context::Input, stream: usize) -> Option<Self> {
-        type StreamOf = (usize, codec::Parameters, Rational, Rational);
-        let streams: Vec<StreamOf> = input
-            .streams()
-            .map(|s| (s.index(), s.parameters(), s.time_base(), s.avg_frame_rate()))
-            .collect();
-        fn view((index, parameters, time_base, _): &StreamOf) -> enhancement::Stream<'_> {
-            enhancement::Stream {
-                index: *index,
-                parameters,
-                time_base: *time_base,
-            }
-        }
-        let views: Vec<_> = streams.iter().map(view).collect();
-        let (_, _, to, rate) = streams.iter().find(|s| s.0 == stream)?;
+        let video = input.stream(stream)?;
+        let rate = video.avg_frame_rate();
         let frame_duration = if rate.numerator() > 0 && rate.denominator() > 0 {
             f64::from(rate.invert())
         } else {
             1.0 / 25.0
         };
-        let base = streams.iter().find(|s| s.0 == stream)?;
-        let threads = thread_count(&base.1, Threading::Playback, false);
-        let layers = Layers::of(view(base), frame_duration, &views, threads)?;
-        let from = layers
-            .stream
-            .and_then(|index| streams.iter().find(|s| s.0 == index))
-            .map_or(*to, |s| s.2);
+        let threads = thread_count(&video.parameters(), Threading::Playback, false);
+        let (layers, from) = Layers::of_input(input, stream, frame_duration, threads)?;
         Some(Self {
             layers,
             from,
-            to: *to,
+            to: video.time_base(),
         })
     }
 }

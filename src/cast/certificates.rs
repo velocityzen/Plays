@@ -94,21 +94,7 @@ impl Certificates {
     }
 
     fn save(&self, kept: &Kept) {
-        let Some(path) = &self.file else {
-            return;
-        };
-        let result = serde_json::to_string_pretty(kept)
-            .map_err(std::io::Error::from)
-            .and_then(|json| match &self.saver {
-                Some(saver) => {
-                    saver.write_soon(path.clone(), json.into_bytes());
-                    Ok(())
-                }
-                None => files::write_whole(path, json.as_bytes()),
-            });
-        if let Err(err) = result {
-            log::warn!("could not save {}: {err}", path.display());
-        }
+        files::save_json(self.file.as_deref(), kept, self.saver.as_ref());
     }
 }
 

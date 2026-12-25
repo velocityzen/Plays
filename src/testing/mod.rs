@@ -25,7 +25,7 @@ pub use values::{json, key, keys_in};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::{Child, Output};
-use std::sync::{Once, OnceLock};
+use std::sync::{Arc, Once, OnceLock};
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -33,6 +33,8 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use crate::app;
 use crate::app::about::AboutView;
 use crate::block::{Block, BlockView};
+use crate::cast::fake::FakeTarget;
+use crate::cast::{Casting, Device, Shows};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings_window::SettingsView;
@@ -151,6 +153,35 @@ pub fn start(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext)
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     (window, visual)
+}
+
+/// A window with clip.mp4 cast to a video device of a fake target's, once
+/// it's told to play it; its block, the target and the device.
+pub fn casting_a_clip(
+    cx: &mut TestAppContext,
+) -> (
+    PlayerWindowHandle,
+    VisualTestContext,
+    Entity<Block>,
+    FakeTarget,
+    Device,
+) {
+    let (window, mut cx) = start(cx);
+    let fake = FakeTarget::default();
+    let tv = fake.add("Living Room", Shows::Video);
+    cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    wait_until(&mut cx, |cx| all_started(window, 1, cx));
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .unwrap();
+    block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
+    wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
+    (window, cx, block, fake, tv)
 }
 
 /// A window playing a sound with a cover beside it, made in `folder`

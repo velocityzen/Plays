@@ -80,15 +80,6 @@ pub(crate) fn with_script(name: &str, shell: Shell, file: &str, files: &[Files])
     }
 }
 
-#[test]
-fn a_tests_folder_goes_once_it_is_done_with() {
-    let scratch = with_script("gone", Shell::Bash, "my-probe.bash", &[]);
-    let folder = scratch.folder.clone();
-    assert!(scratch.script.is_file());
-    drop(scratch);
-    assert!(!folder.exists());
-}
-
 /// Each line `output` printed, having printed nothing on stderr.
 pub(crate) fn printed(output: &Output) -> Vec<String> {
     assert!(

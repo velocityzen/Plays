@@ -975,27 +975,6 @@ fn a_block_tells_once_each_change_to_its_record(cx: &mut TestAppContext) {
     }
 }
 
-/// Without a test's hooks, a block's tick never fails.
-#[test]
-fn without_a_tests_hooks_a_block_ticks_without_failing() {
-    use super::{Hooks as _, Unhooked};
-
-    assert_eq!(size_of::<Unhooked>(), 0);
-    Unhooked.ticking();
-}
-
-/// A test's block ticks till the test sets it to fail, and then fails.
-#[test]
-#[should_panic(expected = "set to fail")]
-fn a_tests_block_fails_its_tick_as_told() {
-    use super::Hooks as _;
-
-    let mut hooks = super::hooks::Hooked::default();
-    hooks.ticking();
-    hooks.panic_while_ticking = Some("set to fail");
-    hooks.ticking();
-}
-
 /// A block that plays to its end tells so, for another Plays casting here
 /// to be told at once (`crate::receiving`), and then tells nothing more
 /// while nothing changes.

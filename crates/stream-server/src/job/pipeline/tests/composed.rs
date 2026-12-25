@@ -1,5 +1,5 @@
 use enhancement::testing::{Layout, profile_7_media};
-use ffmpeg::ffi;
+use ffmpeg::{codec, ffi};
 
 use super::*;
 

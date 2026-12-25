@@ -226,7 +226,6 @@ fn a_speaker_is_let_go_of_once_no_stream_follows_it() {
     let master = Master::new();
     let ptp = follower(&clock, &master);
     let (first, second) = (ptp.follow(here()), ptp.follow(here()));
-    assert_eq!(first.peer(), here());
     drop(first);
     assert!(lock(&ptp.shared.state).peers.contains_key(&here()));
     drop(second);

@@ -116,13 +116,6 @@ pub struct Feed {
     pub releases: Vec<Release>,
 }
 
-impl Feed {
-    /// The latest release.
-    pub fn latest(&self) -> &Release {
-        &self.releases[0]
-    }
-}
-
 /// The platform updates are picked by: the OS and the processor, as Rust
 /// names them, such as `macos-aarch64` or `linux-x86_64`.
 pub fn platform() -> String {

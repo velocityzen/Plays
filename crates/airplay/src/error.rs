@@ -84,6 +84,15 @@ impl From<pairing::Error> for Error {
     }
 }
 
+impl From<network::mdns::Error> for Error {
+    fn from(err: network::mdns::Error) -> Self {
+        match err {
+            network::mdns::Error::Mdns(err) => Self::protocol(err.to_string()),
+            network::mdns::Error::Io(err) => Self::Io(err),
+        }
+    }
+}
+
 impl From<io::Error> for Error {
     fn from(err: io::Error) -> Self {
         Self::Io(err)

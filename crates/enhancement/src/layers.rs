@@ -9,6 +9,7 @@
 use std::collections::VecDeque;
 use std::ptr;
 
+use ffmpeg::format::context::Input;
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::{Packet, Rational, codec, ffi, frame};
 use ffmpeg_next as ffmpeg;
@@ -74,6 +75,32 @@ impl Layers {
             })
             .ok()
             .flatten()
+    }
+
+    /// As `of`, of `input`'s video `stream`; and the time base of the
+    /// packets it's in, a track's of its own or the video's.
+    pub fn of_input(
+        input: &Input,
+        stream: usize,
+        frame_duration: f64,
+        threads: usize,
+    ) -> Option<(Self, Rational)> {
+        let streams: Vec<_> = input
+            .streams()
+            .map(|s| (s.index(), s.parameters(), s.time_base()))
+            .collect();
+        let views: Vec<_> = streams
+            .iter()
+            .map(|(index, parameters, time_base)| Stream {
+                index: *index,
+                parameters,
+                time_base: *time_base,
+            })
+            .collect();
+        let find = |index| views.iter().find(|view| view.index == index).copied();
+        let layers = Self::of(find(stream)?, frame_duration, &views, threads)?;
+        let from = find(layers.stream.unwrap_or(stream))?.time_base;
+        Some((layers, from))
     }
 
     fn open(

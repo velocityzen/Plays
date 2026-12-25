@@ -1,3 +1,4 @@
+use super::Advertised as _;
 use super::*;
 use crate::room::{MOST_AT_ONE, MOST_KEPT};
 
@@ -489,7 +490,7 @@ fn an_advert_renamed_is_found_by_its_new_name() {
     found(&mut events, &id, |found| matches!(found, Found::Added(_)));
     let (study, kitchen) = (format!("Study {id}"), format!("Kitchen {id}"));
     advert.rename(&kitchen).unwrap();
-    assert_eq!(advert.service().instance, kitchen);
+    assert_eq!(advert.service.instance, kitchen);
     // The new name is found, and the one before is gone, in either order.
     let (mut added, mut removed) = (false, false);
     found(&mut events, &id, |found| {
@@ -513,7 +514,7 @@ fn a_txt_record_refused_leaves_the_one_before() {
         advert.set_txt(&[("id", &long)]),
         Err(AdvertError::Txt(_))
     ));
-    assert_eq!(advert.service().txt, [("id".to_owned(), "1".to_owned())]);
+    assert_eq!(advert.service.txt, [("id".to_owned(), "1".to_owned())]);
     assert!(matches!(
         Advert::start(&host(), advertised(&unique("hall"), &[("id", &long)])),
         Err(AdvertError::Txt(_))

@@ -81,11 +81,6 @@ impl Found {
     pub fn size(&self) -> u64 {
         self.delta.as_ref().unwrap_or(&self.whole).1.size
     }
-
-    /// Whether there's a delta to it from the running version.
-    pub fn has_delta(&self) -> bool {
-        self.delta.is_some()
-    }
 }
 
 /// How far a download has come.
@@ -99,7 +94,6 @@ pub struct Progress {
 #[derive(Debug)]
 pub struct Staged {
     install: Install,
-    version: Version,
     downloads: PathBuf,
 }
 
@@ -107,10 +101,6 @@ impl Updater {
     pub fn new(config: Config) -> Self {
         let client = Client::new(&format!("{}/{}", config.app, config.version));
         Self { config, client }
-    }
-
-    pub fn config(&self) -> &Config {
-        &self.config
     }
 
     /// Read the feed, as far as the running version, and check it: the
@@ -176,7 +166,7 @@ impl Updater {
         install.clean();
         if let Some(delta) = &found.delta {
             match self.fetch_and_apply(found, delta, true, install, progress, cancel) {
-                Ok(()) => return self.staged(found, install),
+                Ok(()) => return self.staged(install),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(err) => log::warn!(
                     "the delta to {} didn't apply, so downloading it whole: {err}",
@@ -185,7 +175,7 @@ impl Updater {
             }
         }
         self.fetch_and_apply(found, &found.whole, false, install, progress, cancel)?;
-        self.staged(found, install)
+        self.staged(install)
     }
 
     /// Download `file` from `url` and apply it beside `install`: as a
@@ -226,25 +216,16 @@ impl Updater {
 
     /// The update put together beside `install`, once its code signature
     /// holds.
-    fn staged(&self, found: &Found, install: &Install) -> Result<Staged> {
+    fn staged(&self, install: &Install) -> Result<Staged> {
         checked(install)?;
         Ok(Staged {
             install: install.clone(),
-            version: found.version.clone(),
             downloads: self.config.downloads.clone(),
         })
     }
 }
 
 impl Staged {
-    pub fn version(&self) -> &Version {
-        &self.version
-    }
-
-    pub fn install_path(&self) -> &Path {
-        self.install.path()
-    }
-
     /// Swap it in for the install: the app runs it once it starts again,
     /// from the same place. Its code signature is checked again first, as
     /// what's staged may have changed since: put together hours before,
@@ -255,11 +236,6 @@ impl Staged {
         self.install.swap(&self.install.staging())?;
         forget(&self.downloads);
         Ok(())
-    }
-
-    /// Throw it away.
-    pub fn discard(self) {
-        self.install.clean();
     }
 }
 

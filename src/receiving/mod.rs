@@ -21,12 +21,12 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use gpui::{App, AppContext, Global, Task, WindowHandle};
-use network::mdns::Service;
+use network::mdns::{Advertised, Service};
 use peers::{Capabilities, Codec, Identity, Incoming};
 
 #[cfg(test)]
 pub use advert::nowhere;
-pub use advert::{Advertise, Advertised, on_the_network};
+pub use advert::{Advertise, on_the_network};
 pub use kept::Kept;
 pub use pin_view::PinView;
 pub use received::ReceivedCast;

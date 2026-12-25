@@ -16,7 +16,7 @@ use chromecast::{
 };
 use network::clock::Clock;
 use network::lock;
-use network::mdns::{Advert, AdvertError, Service};
+use network::mdns::{Advert, AdvertError, Advertised, Service};
 use url::Url;
 
 use crate::device::Kind;
@@ -24,7 +24,6 @@ use crate::fetch::Client;
 use crate::kept::{CastIdentity, Settings};
 use crate::loader::{self, Loader};
 use crate::player::Player;
-use crate::plays::Advertised;
 use crate::session::{Given, Item, Session, Shown};
 use crate::speed::Network;
 

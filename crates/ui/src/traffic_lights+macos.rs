@@ -3,11 +3,9 @@ use std::time::Duration;
 use gpui::Window;
 #[cfg(feature = "smoke")]
 use gpui::{Pixels, Point, point, px};
-use objc2::rc::Retained;
-use objc2_app_kit::{
-    NSAnimatablePropertyContainer, NSAnimationContext, NSView, NSWindow, NSWindowButton,
-};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSAnimationContext, NSWindowButton};
+
+use crate::appkit::ns_window;
 
 const BUTTONS: [NSWindowButton; 3] = [
     NSWindowButton::CloseButton,
@@ -51,17 +49,4 @@ pub fn placed(window: &Window) -> Option<(Point<Pixels>, bool)> {
     let top = ns_window.frame().size.height - frame.origin.y - frame.size.height;
     let top_left = point(px(frame.origin.x as f32), px(top as f32));
     Some((top_left, button.alphaValue() > 0.))
-}
-
-/// `window`'s own NSWindow.
-fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
-    // gpui's own `Window::window_handle` returns something else.
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return None;
-    };
-    // SAFETY: AppKit's handle is to the window's NSView, alive as long as
-    // `window`, on the main thread, where gpui renders.
-    let view = unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) };
-    view.and_then(|view| view.window())
 }

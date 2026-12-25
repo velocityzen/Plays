@@ -147,7 +147,7 @@ fn a_download_stopped_leaves_nothing() {
 }
 
 #[test]
-fn an_http_error_says_its_status_and_whether_to_try_again() {
+fn an_http_error_says_its_status() {
     let (server, scratch) = (Server::new(), Scratch::new());
     let file = file_of(b"plays");
     let downloaded = download(&server, &scratch, &file, false).1;
@@ -155,14 +155,6 @@ fn an_http_error_says_its_status_and_whether_to_try_again() {
         matches!(&downloaded, Err(Error::Http { status: 404, .. })),
         "{downloaded:?}"
     );
-    assert!(!downloaded.unwrap_err().is_transient());
-    server.set("a.update", Answer::Status(503));
-    let downloaded = download(&server, &scratch, &file, false).1;
-    assert!(
-        matches!(&downloaded, Err(Error::Http { status: 503, .. })),
-        "{downloaded:?}"
-    );
-    assert!(downloaded.unwrap_err().is_transient());
 }
 
 #[test]
@@ -172,7 +164,7 @@ fn a_server_not_there_is_the_network() {
         server.url("feed.jsonl")
     };
     let opened = client().open(&url);
-    assert!(matches!(&opened, Err(err @ Error::Network { .. }) if err.is_transient()));
+    assert!(matches!(&opened, Err(Error::Network { .. })));
 }
 
 #[test]

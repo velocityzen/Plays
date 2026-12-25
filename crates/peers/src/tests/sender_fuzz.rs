@@ -38,7 +38,7 @@ fn whatever_a_receiver_says_ends_a_cast_once(tc: TestCase) {
         all.push(event);
     }
     let (last, before) = all.split_last().expect("how it ended");
-    assert!(last.is_over(), "{all:?}");
+    assert!(*last != Event::Ended, "{all:?}");
     assert!(before.iter().all(|event| *event == Event::Ended), "{all:?}");
     assert!(matches!(sender.status(), Err(Error::Ended)));
 }

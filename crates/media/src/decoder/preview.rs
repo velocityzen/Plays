@@ -17,14 +17,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
-use ffmpeg::Packet;
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 use parking_lot::{Condvar, Mutex};
 
 use super::convert_pixels;
-use super::demux::packet_time;
+use super::demux::{next_packet_of, packet_time};
 use super::hooks::{PreviewHooked, PreviewHooks as _, changed};
 use super::pool;
 use super::prefetch;
@@ -610,7 +609,7 @@ impl Work {
                 }
                 Some(_) => return,
             }
-            let Some(packet) = self.next_packet() else {
+            let Some(packet) = next_packet_of(&mut self.input, self.stream) else {
                 self.decoder.finish(&session);
                 match self.take() {
                     Some(frame) => {
@@ -656,7 +655,7 @@ impl Work {
             if control.changed(changes).is_some() {
                 return false;
             }
-            match self.next_packet() {
+            match next_packet_of(&mut self.input, self.stream) {
                 Some(packet) if packet.is_key() => break packet,
                 Some(_) => {}
                 None => {
@@ -730,18 +729,6 @@ impl Work {
     /// The next frame decoded, if one's come out.
     fn take(&self) -> Option<VideoFrame> {
         self.shared.frames()?.pop_front()
-    }
-
-    /// The next packet of its stream; none at the end, or on an error.
-    fn next_packet(&mut self) -> Option<Packet> {
-        loop {
-            let mut packet = Packet::empty();
-            match packet.read(&mut self.input) {
-                Ok(()) if packet.stream() == self.stream => return Some(packet),
-                Ok(()) => {}
-                Err(_) => return None,
-            }
-        }
     }
 }
 

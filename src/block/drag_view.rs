@@ -99,22 +99,27 @@ impl BlockView {
         if window.is_fullscreen() {
             return surface;
         }
-        surface
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    this.window_press = Some(event.position);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.window_press = None),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
-                if move_window_once_dragged(&mut this.window_press, event, window) {
-                    this.hooks.moved_window();
-                }
-            }))
+        let pressed = surface.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.window_press = Some(event.position);
+            }),
+        );
+        Self::moves_window(pressed, cx)
+    }
+
+    /// Let a press on `part`, noted as `window_press`, move the window once
+    /// it's dragged.
+    fn moves_window(part: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        part.on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseUpEvent, _, _| this.window_press = None),
+        )
+        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
+            if move_window_once_dragged(&mut this.window_press, event, window) {
+                this.hooks.moved_window();
+            }
+        }))
     }
 
     /// Let `part`, at its top left, drag the block.
@@ -166,18 +171,7 @@ impl BlockView {
                     cx.stop_propagation();
                 }),
             )
-            .when(moves, |header| {
-                header
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _: &MouseUpEvent, _, _| this.window_press = None),
-                    )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
-                        if move_window_once_dragged(&mut this.window_press, event, window) {
-                            this.hooks.moved_window();
-                        }
-                    }))
-            })
+            .when(moves, |header| Self::moves_window(header, cx))
     }
 }
 
@@ -196,7 +190,7 @@ impl BlockView {
         let among_others = !self.layout.alone && !self.layout.maximized && !self.layout.floating;
         let shown = !header_drawn && among_others && !window.is_fullscreen();
         (cfg!(target_os = "macos") && shown).then(|| {
-            div()
+            let strip = div()
                 .id("window-strip")
                 .debug_selector(|| "window-strip".into())
                 .absolute()
@@ -212,16 +206,8 @@ impl BlockView {
                             cx.stop_propagation();
                         }
                     }),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseUpEvent, _, _| this.window_press = None),
-                )
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
-                    if move_window_once_dragged(&mut this.window_press, event, window) {
-                        this.hooks.moved_window();
-                    }
-                }))
+                );
+            Self::moves_window(strip, cx)
         })
     }
 }

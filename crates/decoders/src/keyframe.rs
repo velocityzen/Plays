@@ -52,12 +52,7 @@ impl Keyframes {
     /// slice, of its base layer. Not a packet with no slice, or one that
     /// can't be read.
     pub fn starts_afresh(&self, packet: &[u8]) -> bool {
-        units(packet, self.framing)
-            .and_then(|units| units.iter().find_map(|unit| self.slice(unit)))
-            .is_some_and(|kind| match self.codec {
-                Codec::H264 => kind == IDR,
-                Codec::Hevc => IRAP.contains(&kind),
-            })
+        self.starts_with(packet, IRAP)
     }
 
     /// Whether the picture in `packet` closes off those before it: none
@@ -66,11 +61,17 @@ impl Keyframes {
     /// it should from there. An H.264 IDR, or an HEVC IDR or BLA; by the
     /// kind of its first slice, of its base layer.
     pub fn closes(&self, packet: &[u8]) -> bool {
+        self.starts_with(packet, CLOSED)
+    }
+
+    /// Whether the first slice in `packet`, of its base layer, is an H.264
+    /// IDR's, or of one of HEVC's kinds `hevc`.
+    fn starts_with(&self, packet: &[u8], hevc: std::ops::RangeInclusive<u8>) -> bool {
         units(packet, self.framing)
             .and_then(|units| units.iter().find_map(|unit| self.slice(unit)))
             .is_some_and(|kind| match self.codec {
                 Codec::H264 => kind == IDR,
-                Codec::Hevc => CLOSED.contains(&kind),
+                Codec::Hevc => hevc.contains(&kind),
             })
     }
 

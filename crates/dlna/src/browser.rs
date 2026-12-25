@@ -508,42 +508,6 @@ pub(crate) fn group_listener(any: IpAddr, port: u16) -> io::Result<UdpSocket> {
     Ok(socket.into())
 }
 
-/// When to search again: `SEARCH_AGAIN` after the first, then
-/// `SEARCH_EVERY` after the last.
-struct Searches {
-    first: Instant,
-    /// Whether the one soon after the first has been.
-    again: bool,
-    last: Instant,
-}
-
-impl Searches {
-    /// The first at `at`.
-    fn new(at: Instant) -> Self {
-        Self {
-            first: at,
-            again: false,
-            last: at,
-        }
-    }
-
-    /// Whether to search again at `now`; if so, it's searched then.
-    fn due(&mut self, now: Instant) -> bool {
-        let due =
-            (!self.again && now >= self.first + SEARCH_AGAIN) || now >= self.last + SEARCH_EVERY;
-        if due {
-            self.again = true;
-            self.last = now;
-        }
-        due
-    }
-
-    /// Searched at `now`, as asked.
-    fn searched(&mut self, now: Instant) {
-        self.last = now;
-    }
-}
-
 enum Input {
     /// A message, and the address it came from.
     Heard(Message, IpAddr),
@@ -553,7 +517,6 @@ enum Input {
         location: String,
         device: Box<Result<Device>>,
     },
-    Search,
     Stop,
 }
 
@@ -730,7 +693,7 @@ impl Browsing {
     /// clock while nothing's sent; until told to stop.
     fn run(mut self, inputs: &clock::Receiver<Input>) {
         let mut now = self.now();
-        let mut searches = Searches::new(now);
+        let mut search_at = now + SEARCH_AGAIN;
         self.search();
         loop {
             // A `TICK` from when it last looked, so a clock a test steps
@@ -747,10 +710,6 @@ impl Browsing {
                         self.tell(found);
                     }
                 }
-                Ok(Input::Search) => {
-                    searches.searched(self.now());
-                    self.search();
-                }
                 Ok(Input::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -759,7 +718,8 @@ impl Browsing {
             for found in expired {
                 self.tell(found);
             }
-            if searches.due(now) {
+            if now >= search_at {
+                search_at = now + SEARCH_EVERY;
                 self.search();
             }
         }
@@ -956,11 +916,6 @@ impl Browser {
     /// The renderers found so far, by name.
     pub fn devices(&self) -> Vec<Device> {
         lock(&self.directory).devices()
-    }
-
-    /// Search again now, as for a list being opened.
-    pub fn search(&self) {
-        let _ = self.inputs.send(Input::Search);
     }
 }
 

@@ -1,19 +1,7 @@
 use gpui::{App, Pixels, Size, Window, px, size};
-use objc2::rc::Retained;
-use objc2_app_kit::{NSAnimatablePropertyContainer, NSView, NSWindow};
+use objc2_app_kit::{NSAnimatablePropertyContainer, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
-    // gpui's own `Window::window_handle` returns something else.
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return None;
-    };
-    // SAFETY: AppKit's handle is to the window's NSView, alive as long as
-    // `window`, on the main thread.
-    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?.window()
-}
+use ui::appkit::ns_window;
 
 /// The screen's frame less the menu bar and the Dock, as the
 /// window's content.

@@ -972,10 +972,6 @@ impl Session {
         ))
     }
 
-    pub fn device(&self) -> &Device {
-        &self.inner.device
-    }
-
     /// Ask where it is now, and this often from then on, as for a picture
     /// that follows its sound; `None` goes back to once a second.
     pub fn poll_every(&self, every: Option<Duration>) {

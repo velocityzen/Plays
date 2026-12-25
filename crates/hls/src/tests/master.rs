@@ -70,8 +70,8 @@ fn it_lists_each_rendition_with_its_playlist_made_whole() {
             (
                 r.kind(),
                 r.group(),
-                r.name(),
-                r.language(),
+                r.attributes.get("NAME"),
+                r.attributes.get("LANGUAGE"),
                 r.url.as_ref().map(Url::as_str),
             )
         })

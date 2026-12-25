@@ -554,13 +554,6 @@ pub enum Event {
     Forgotten,
 }
 
-impl Event {
-    /// Whether the cast is over.
-    pub fn is_over(&self) -> bool {
-        !matches!(self, Self::Ended)
-    }
-}
-
 /// A request: its number, and what's asked.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Request<C> {

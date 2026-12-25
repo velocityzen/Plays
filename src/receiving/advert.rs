@@ -4,26 +4,7 @@
 
 use std::rc::Rc;
 
-use network::mdns::{Advert, AdvertError, Service};
-
-/// An advert, till it's let go of, which withdraws it.
-pub trait Advertised {
-    /// Shown as `instance` from now on.
-    fn rename(&mut self, instance: &str) -> Result<(), AdvertError>;
-
-    /// Its TXT record `txt` from now on.
-    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError>;
-}
-
-impl Advertised for Advert {
-    fn rename(&mut self, instance: &str) -> Result<(), AdvertError> {
-        Advert::rename(self, instance)
-    }
-
-    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
-        Advert::set_txt(self, txt)
-    }
-}
+use network::mdns::{Advert, AdvertError, Advertised, Service};
 
 /// Advertise a service, its addresses going by a host name.
 pub type Advertise = Rc<dyn Fn(&str, Service) -> Result<Box<dyn Advertised>, AdvertError>>;

@@ -1,12 +1,11 @@
 //! A text field, adapted from gpui's input example: selection with mouse
 //! and keyboard, clipboard, IME composition, and scrolling so the cursor
 //! stays visible in long URLs. A field of one line takes no line breaks:
-//! lines pasted in it go in a space apart. A field of several
-//! (`multi_line`) breaks its text into lines at each one, which Return
-//! types, and Up and Down move between them. A field can go from one to the
-//! other as it's typed in (`set_rows`). A field for a password hides it, a
-//! dot for each character, and keeps it off the clipboard and out of what's
-//! undone.
+//! lines pasted in it go in a space apart. A field of several breaks its
+//! text into lines at each one, which Return types, and Up and Down move
+//! between them. A field can go from one to the other as it's typed in
+//! (`set_rows`). A field for a password hides it, a dot for each character,
+//! and keeps it off the clipboard and out of what's undone.
 
 mod history;
 mod words;
@@ -273,13 +272,6 @@ impl TextInput {
     /// Its text hidden, as a password's is.
     pub fn masked(mut self) -> Self {
         self.masked = true;
-        self
-    }
-
-    /// Of several lines, `rows` of them showing at once, its text broken
-    /// into lines at each line break.
-    pub fn multi_line(mut self, rows: usize) -> Self {
-        self.rows = rows.max(2);
         self
     }
 

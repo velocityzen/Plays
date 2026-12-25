@@ -8,9 +8,9 @@
 use std::collections::VecDeque;
 use std::thread;
 
-use enhancement::{Composing, Found, Layers, Stream};
+use enhancement::{Composing, Found, Layers};
 use ffmpeg::format::context::Input;
-use ffmpeg::{Packet, Rational, codec, frame};
+use ffmpeg::{Packet, Rational, frame};
 use ffmpeg_next as ffmpeg;
 
 use crate::job::EPSILON;
@@ -22,9 +22,9 @@ const MOST_WAITING: usize = 16;
 pub(super) struct Composed {
     layers: Layers,
     composing: Composing,
-    /// The time base of the enhancement layer's own track, where it has
-    /// one, which its packets are moved out of into the base layer's.
-    layer_time_base: Option<Rational>,
+    /// The time base of the enhancement layer's packets, which they are
+    /// moved out of into the base layer's where it has a track of its own.
+    layer_time_base: Rational,
     time_base: Rational,
     /// The base layer's frames, in order, waiting for theirs.
     waiting: VecDeque<frame::Video>,
@@ -40,32 +40,15 @@ impl Composed {
         let frame_duration = frame_rate
             .filter(|rate| rate.numerator() > 0 && rate.denominator() > 0)
             .map_or(1.0 / 25.0, |rate| f64::from(rate.invert()));
-        let streams: Vec<(usize, codec::Parameters, Rational)> = input
-            .streams()
-            .map(|s| (s.index(), s.parameters(), s.time_base()))
-            .collect();
-        let views: Vec<Stream> = streams
-            .iter()
-            .map(|(index, parameters, time_base)| Stream {
-                index: *index,
-                parameters,
-                time_base: *time_base,
-            })
-            .collect();
-        let base = *views.iter().find(|view| view.index == stream)?;
         // Most often a quarter of the base layer: as many threads as one
         // HD video takes.
         let threads = thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 6));
-        let layers = Layers::of(base, frame_duration, &views, threads)?;
-        let layer_time_base = layers
-            .stream
-            .and_then(|index| views.iter().find(|view| view.index == index))
-            .map(|view| view.time_base);
+        let (layers, layer_time_base) = Layers::of_input(input, stream, frame_duration, threads)?;
         Some(Self {
             layers,
             composing: Composing::default(),
             layer_time_base,
-            time_base: base.time_base,
+            time_base: input.stream(stream)?.time_base(),
             waiting: VecDeque::new(),
             failed: false,
         })
@@ -77,9 +60,7 @@ impl Composed {
         match self.layers.stream {
             Some(layer) if layer == index => {
                 let mut packet = packet.clone();
-                if let Some(from) = self.layer_time_base {
-                    packet.rescale_ts(from, self.time_base);
-                }
+                packet.rescale_ts(self.layer_time_base, self.time_base);
                 self.layers.hold(&packet);
             }
             None if index == video => self.layers.hold(packet),

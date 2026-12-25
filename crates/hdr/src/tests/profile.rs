@@ -18,18 +18,6 @@ fn each_curve_is_named_by_its_key_in_settings_too() {
 }
 
 #[test]
-fn next_goes_through_every_curve_and_back() {
-    let mut curve = ToneCurve::Bt2390;
-    let mut seen = Vec::new();
-    for _ in ToneCurve::ALL {
-        seen.push(curve);
-        curve = curve.next();
-    }
-    assert_eq!(seen, ToneCurve::ALL);
-    assert_eq!(curve, ToneCurve::Bt2390);
-}
-
-#[test]
 fn a_video_follows_its_own_curves_then_bt2390_at_first() {
     assert_eq!(
         ToneMapping::default(),

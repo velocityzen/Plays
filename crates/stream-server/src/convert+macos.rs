@@ -161,7 +161,7 @@ impl Gpu {
                 let formats = formats(source);
                 let mut textures = Vec::new();
                 for (plane, format) in formats.into_iter().enumerate() {
-                    let texture = self.buffer_texture(buffer, plane, format)?;
+                    let texture = self.textures.of(buffer, Some(plane), format)?;
                     textures.push(texture_of(&texture).to_owned());
                     held.push(texture);
                 }
@@ -175,7 +175,7 @@ impl Gpu {
             [MTLPixelFormat::R8Uint, MTLPixelFormat::RG8Uint]
         };
         for (plane, format) in outputs.into_iter().enumerate() {
-            held.push(self.buffer_texture(out, plane, format)?);
+            held.push(self.textures.of(out, Some(plane), format)?);
         }
         let mut convert = *convert;
         let layer = layer.filter(|layer| self.reads(layer));
@@ -271,18 +271,6 @@ impl Gpu {
         texture.replace_region(region, 0, squeeze.table().as_ptr().cast(), row);
         self.gamut = Some((Arc::clone(squeeze), texture.clone()));
         texture
-    }
-
-    /// `buffer`'s `plane`, as a texture of `format`.
-    fn buffer_texture(
-        &self,
-        buffer: &CVPixelBuffer,
-        plane: usize,
-        format: MTLPixelFormat,
-    ) -> Result<CVMetalTexture, String> {
-        self.textures
-            .of(buffer, Some(plane), format)
-            .map_err(|status| format!("a frame's plane has no texture (error {status})"))
     }
 
     /// `frame`'s planes, which lie as `layout` says, copied into textures:

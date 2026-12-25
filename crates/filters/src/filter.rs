@@ -19,7 +19,7 @@ use crate::layout;
 use crate::{Deblock, Filters};
 use os::{Gpu, Planes};
 #[cfg(target_os = "macos")]
-pub use os::{buffer_layout, pixel_buffer};
+pub use os::{buffer_layout, pixel_buffer, pixel_buffer_pool};
 
 /// A frame filtered, and when it shows.
 pub struct Filtered {
@@ -69,10 +69,6 @@ impl Filter {
             held: None,
             warned: false,
         }
-    }
-
-    pub fn filters(&self) -> Filters {
-        self.filters
     }
 
     /// Filter frames as `filters` says from now on, those held let go of,

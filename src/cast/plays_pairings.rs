@@ -14,7 +14,7 @@ use pairing::hex::{hex, unhex};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use super::pairings::Keys;
+use super::pairings::{Keys, let_go_of};
 use super::spawner::Spawner;
 use crate::files::{self, Folder, Saver};
 
@@ -136,14 +136,14 @@ impl PlaysPairings {
         if let Some(earlier) = replaced.and_then(|receiver| receiver.key)
             && earlier != key
         {
-            self.let_go_of(earlier);
+            let_go_of(earlier, "plays", self.keys.as_ref(), self.spawner);
         }
     }
 
     /// Forget the Plays `id`, which then asks for a PIN again.
     pub fn forget(&self, id: &str) {
         if let Some(key) = self.take(id).and_then(|receiver| receiver.key) {
-            self.let_go_of(key);
+            let_go_of(key, "plays", self.keys.as_ref(), self.spawner);
         }
     }
 
@@ -194,38 +194,8 @@ impl PlaysPairings {
         receivers
     }
 
-    /// What's kept in the keychain as `key` deleted, off the UI thread, as
-    /// the keychain may ask the user first, where the spawner says.
-    fn let_go_of(&self, key: String) {
-        let Some(keys) = self.keys.clone() else {
-            return;
-        };
-        let deleting = self.spawner.spawn("plays", "keys", move || {
-            if let Err(err) = keys.delete(&key) {
-                log::warn!("plays: can't delete a pairing from the keychain: {err}");
-            }
-        });
-        if let Err(err) = deleting {
-            log::warn!("plays: can't delete a pairing from the keychain: {err}");
-        }
-    }
-
     fn save(&self, kept: &Kept) {
-        let Some(path) = &self.file else {
-            return;
-        };
-        let result = serde_json::to_string_pretty(kept)
-            .map_err(std::io::Error::from)
-            .and_then(|json| match &self.saver {
-                Some(saver) => {
-                    saver.write_soon(path.clone(), json.into_bytes());
-                    Ok(())
-                }
-                None => files::write_whole(path, json.as_bytes()),
-            });
-        if let Err(err) = result {
-            log::warn!("could not save {}: {err}", path.display());
-        }
+        files::save_json(self.file.as_deref(), kept, self.saver.as_ref());
     }
 }
 

@@ -29,5 +29,5 @@ fn any_list_reads_and_reads_again_alike(tc: TestCase) {
     let list = tc.draw(gs::text().max_size(40));
     let attributes = Attributes::parse(&list);
     let again = Attributes::parse(&attributes.to_string());
-    assert_eq!(again.iter().count(), attributes.iter().count(), "{list:?}");
+    assert_eq!(again.0.len(), attributes.0.len(), "{list:?}");
 }

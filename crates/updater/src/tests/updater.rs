@@ -202,7 +202,7 @@ fn an_update_downloads_as_a_delta_and_swaps_in() {
     assert_eq!(found.version, version("0.2.0"));
     assert_eq!(versions(&found), ["0.2.0"]);
     assert_eq!(found.releases[0].notes, "## 0.2.0\n\n- Plays more.");
-    assert!(found.has_delta());
+    assert!(found.delta.is_some());
     let delta = setup.file("delta.update").size;
     assert_eq!(found.size(), delta);
     assert!(delta * 10 < setup.file("whole.update").size);
@@ -220,8 +220,6 @@ fn an_update_downloads_as_a_delta_and_swaps_in() {
         setup.server.asked(),
         ["feed.jsonl", "feed.jsonl", "delta.update"]
     );
-    assert_eq!(staged.version(), &version("0.2.0"));
-    assert_eq!(staged.install_path(), setup.scratch.join("bin/plays"));
     assert_eq!(setup.installed(), setup.old, "not until it's installed");
 
     staged.install().unwrap();
@@ -268,7 +266,7 @@ fn with_no_delta_from_the_running_version_the_whole_update_comes() {
     let setup = Setup::new();
     let found = setup.updater("0.0.9").check().unwrap().unwrap();
     assert_eq!(versions(&found), ["0.2.0", "0.1.0"]);
-    assert!(!found.has_delta());
+    assert!(found.delta.is_none());
     assert_eq!(found.size(), setup.file("whole.update").size);
     setup.download("0.0.9", false).1.unwrap().install().unwrap();
     assert_eq!(setup.installed(), setup.new);
@@ -286,31 +284,25 @@ fn a_feed_older_than_one_read_before_isnt_taken() {
     let setup = Setup::new();
     let updater = setup.updater("0.1.0");
     assert!(updater.check().unwrap().is_some());
-    let newest = fs::read_to_string(&updater.config().newest).unwrap();
+    let newest = fs::read_to_string(&updater.config.newest).unwrap();
     assert!(updater.check().unwrap().is_some(), "the same again");
     fs::write(
-        &updater.config().newest,
+        &updater.config.newest,
         (newest.parse::<u64>().unwrap() + 1).to_string(),
     )
     .unwrap();
     assert!(matches!(updater.check(), Err(Error::Older)));
     fs::write(
-        &updater.config().newest,
+        &updater.config.newest,
         (newest.parse::<u64>().unwrap() - 1).to_string(),
     )
     .unwrap();
     assert!(updater.check().unwrap().is_some());
-    assert_eq!(
-        fs::read_to_string(&updater.config().newest).unwrap(),
-        newest
-    );
+    assert_eq!(fs::read_to_string(&updater.config.newest).unwrap(), newest);
     // Up to date, it's still kept.
-    fs::remove_file(&updater.config().newest).unwrap();
+    fs::remove_file(&updater.config.newest).unwrap();
     assert_eq!(setup.updater("0.3.0").check().unwrap(), None);
-    assert_eq!(
-        fs::read_to_string(&updater.config().newest).unwrap(),
-        newest
-    );
+    assert_eq!(fs::read_to_string(&updater.config.newest).unwrap(), newest);
 }
 
 #[test]
@@ -354,7 +346,7 @@ fn a_release_for_other_platforms_alone_is_passed_over() {
         ["0.2.0"],
         "0.2.1's notes aren't this OS's"
     );
-    assert!(found.has_delta());
+    assert!(found.delta.is_some());
     let (_, staged) = setup.download("0.1.0", false);
     staged.unwrap().install().unwrap();
     assert_eq!(setup.installed(), setup.new);
@@ -377,7 +369,7 @@ fn a_feed_not_served_says_how_it_was_answered() {
     let setup = Setup::new();
     setup.server.set("feed.jsonl", Answer::Status(502));
     let checked = setup.updater("0.1.0").check();
-    assert!(matches!(&checked, Err(err @ Error::Http { status: 502, .. }) if err.is_transient()));
+    assert!(matches!(&checked, Err(Error::Http { status: 502, .. })));
 }
 
 #[test]
@@ -403,18 +395,10 @@ fn a_download_stopped_stages_nothing_and_downloads_nothing_else() {
 }
 
 #[test]
-fn an_update_thrown_away_leaves_the_install_as_it_was() {
-    let setup = Setup::new();
-    let staged = setup.download("0.1.0", false).1.unwrap();
-    staged.discard();
-    assert_eq!(setup.installed(), setup.old);
-    assert_eq!(setup.leftovers().0, ["plays"]);
-}
-
-#[test]
 fn an_update_downloaded_again_is_taken_from_the_downloads() {
     let setup = Setup::new();
-    setup.download("0.1.0", false).1.unwrap().discard();
+    let staged = setup.download("0.1.0", false).1.unwrap();
+    staged.install.clean();
     setup.download("0.1.0", false).1.unwrap().install().unwrap();
     assert_eq!(setup.installed(), setup.new);
     let asked = setup.server.asked();
@@ -493,7 +477,6 @@ pub(crate) fn signed_staged(scratch: &Scratch) -> Staged {
     assert!(signed.status.success(), "{said}");
     Staged {
         install,
-        version: version("0.2.0"),
         downloads: scratch.join("downloads"),
     }
 }
@@ -505,7 +488,7 @@ pub(crate) fn signed_staged(scratch: &Scratch) -> Staged {
 fn a_signed_update_is_checked_again_and_swapped_in() {
     let scratch = Scratch::new();
     let staged = signed_staged(&scratch);
-    let installed = staged.install_path().join("Contents/MacOS/plays");
+    let installed = staged.install.path().join("Contents/MacOS/plays");
     let new = fs::read(staged.install.staging().join("Contents/MacOS/plays")).unwrap();
     staged.install().unwrap();
     assert!(fs::read(installed).unwrap() == new, "the update installed");
@@ -531,7 +514,7 @@ fn an_update_changed_once_staged_isnt_swapped_in() {
             bytes.push(0);
             fs::write(&exe, bytes).unwrap();
         }
-        let installed = staged.install_path().join("Contents/MacOS/plays");
+        let installed = staged.install.path().join("Contents/MacOS/plays");
         let swapped = staged.install();
         assert!(
             matches!(swapped, Err(Error::CodeSignature(_))),

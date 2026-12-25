@@ -79,10 +79,7 @@ impl Upscaling {
     /// The next of `ALL` (`back`, the one before), the first after the
     /// last.
     pub fn step(self, back: bool) -> Self {
-        let at = Self::ALL.iter().position(|each| *each == self).unwrap_or(0);
-        let count = Self::ALL.len();
-        let next = if back { at + count - 1 } else { at + 1 };
-        Self::ALL[next % count]
+        step(Self::ALL, self, back)
     }
 
     /// As gpui draws it.
@@ -93,6 +90,12 @@ impl Upscaling {
             Self::Nearest => gpui::Upscaling::Nearest,
         }
     }
+}
+
+/// The one of `all` after `at` (`back`, before it), the first after the last.
+fn step<T: Copy + PartialEq>(all: [T; 3], at: T, back: bool) -> T {
+    let at = all.iter().position(|each| *each == at).unwrap_or(0);
+    all[(at + if back { all.len() - 1 } else { 1 }) % all.len()]
 }
 
 /// How hard the edges are smoothed of the 8 × 8 blocks older codecs leave
@@ -129,10 +132,7 @@ impl Deblocking {
     /// The next of `ALL` (`back`, the one before), the first after the
     /// last.
     pub fn step(self, back: bool) -> Self {
-        let at = Self::ALL.iter().position(|each| *each == self).unwrap_or(0);
-        let count = Self::ALL.len();
-        let next = if back { at + count - 1 } else { at + 1 };
-        Self::ALL[next % count]
+        step(Self::ALL, self, back)
     }
 
     /// As frames are filtered by it.

@@ -4,19 +4,17 @@
 //! then drawn at the size of the pixels with the glyphs gpui draws on
 //! screen, clipped lines only within or outside their rectangles, and as
 //! much as their drawings cover each pixel or don't, turned lines drawn
-//! apart and warped where they show; bitmaps are stretched over where the
-//! stream places them.
+//! apart and warped where they show.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui::{
-    Blur, BlurKernel, Bounds, ContentTransform, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph,
-    Pixels, Projection, Rgba, TextSystem, point, px, size,
+    Blur, BlurKernel, Bounds, FontId, GlyphId, GlyphRaster, Hsla, LineGlyph, Pixels, Projection,
+    Rgba, TextSystem, point, px, size,
 };
 
 use crate::ass::{Edge, coverage_mask};
-use crate::bitmap::Image;
 use crate::render::layout::TextMark;
 use crate::render::paint::{CueLayout, picture_marks};
 use crate::render::theme::TEXT_HEIGHT;
@@ -246,62 +244,6 @@ fn blend_kept(
             target.blend_span(x + start, y, signal, &alphas[start..end]);
         }
         start = end;
-    }
-}
-
-/// Draw a BGRA image (straight alpha) stretched over `rect`, in fractions
-/// of the target, sampled the way `sampling` says (as `Framing::place`
-/// gives it for a turned picture).
-pub fn draw_image(
-    target: &mut impl Target,
-    image: &Image,
-    rect: [f32; 4],
-    sampling: ContentTransform,
-) {
-    let bytes = image.bgra();
-    let (image_width, image_height) = image.size();
-    let (image_width, image_height) = (image_width as usize, image_height as usize);
-    if image_width == 0 || image_height == 0 || bytes.len() < image_width * image_height * 4 {
-        return;
-    }
-    let (target_width, target_height) = target.size();
-    let [x, y, width, height] = rect;
-    let (left, top) = (x * target_width as f32, y * target_height as f32);
-    let (width, height) = (width * target_width as f32, height * target_height as f32);
-    if width <= 0.0 || height <= 0.0 {
-        return;
-    }
-    let ContentTransform {
-        origin,
-        across,
-        down,
-    } = sampling;
-    let columns = span(left, width, target_width);
-    for row in span(top, height, target_height) {
-        let v = (row as f32 + 0.5 - top) / height;
-        for column in columns.clone() {
-            let u = (column as f32 + 0.5 - left) / width;
-            let sx = origin[0] + u * across[0] + v * down[0];
-            let sy = origin[1] + u * across[1] + v * down[1];
-            let [b, g, r, a] = bilinear(
-                sx * image_width as f32 - 0.5,
-                sy * image_height as f32 - 0.5,
-                image_width,
-                image_height,
-                |x, y| {
-                    // Premultiplied while blending neighbours, so clear
-                    // pixels' colors don't bleed in.
-                    let pixel = &bytes[(y * image_width + x) * 4..][..4];
-                    let a = f32::from(pixel[3]) / 255.0;
-                    let c = |i: usize| f32::from(pixel[i]) / 255.0 * a;
-                    [c(0), c(1), c(2), a]
-                },
-            );
-            if a > 0.0 {
-                let signal = target.signal([r / a, g / a, b / a]);
-                target.blend(column, row, signal, a);
-            }
-        }
     }
 }
 
@@ -1711,28 +1653,6 @@ fn span(start: f32, length: f32, limit: usize) -> std::ops::Range<usize> {
 fn offset(origin: i32, step: usize, limit: usize) -> Option<usize> {
     let at = i64::from(origin) + step as i64;
     usize::try_from(at).ok().filter(|&at| at < limit)
-}
-
-/// A picture `width` x `height` read at a point between pixels, `pixel`
-/// giving each pixel; the edges extend outwards.
-pub fn bilinear<const N: usize>(
-    x: f32,
-    y: f32,
-    width: usize,
-    height: usize,
-    pixel: impl Fn(usize, usize) -> [f32; N],
-) -> [f32; N] {
-    let x = x.clamp(0.0, (width - 1) as f32);
-    let y = y.clamp(0.0, (height - 1) as f32);
-    let (x0, y0) = (x.floor() as usize, y.floor() as usize);
-    let (x1, y1) = ((x0 + 1).min(width - 1), (y0 + 1).min(height - 1));
-    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let [a, b, c, d] = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| pixel(x, y));
-    std::array::from_fn(|i| {
-        let top = a[i] + (b[i] - a[i]) * fx;
-        let bottom = c[i] + (d[i] - c[i]) * fx;
-        top + (bottom - top) * fy
-    })
 }
 
 /// A glyph at a size, and where it falls within a pixel, in quarters.

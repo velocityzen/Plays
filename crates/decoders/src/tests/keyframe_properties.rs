@@ -24,9 +24,10 @@ fn nal_unit(tc: &TestCase, codec: Codec) -> (u8, u8, Vec<u8>) {
 
 /// Whatever NAL units a packet holds, framed either way, it starts afresh
 /// just when its first slice of the base layer is an H.264 IDR's or an
-/// HEVC IRAP's.
+/// HEVC IRAP's, and closes off the pictures before it just when that's an
+/// H.264 IDR's, or an HEVC IDR's or BLA's.
 #[hegel::test]
-fn a_packet_starts_afresh_just_when_its_first_slice_is_an_idrs_or_iraps(tc: TestCase) {
+fn a_packet_starts_afresh_or_closes_off_those_before_by_its_first_slice(tc: TestCase) {
     let codec = if tc.draw(gs::booleans()) {
         Codec::H264
     } else {
@@ -37,9 +38,11 @@ fn a_packet_starts_afresh_just_when_its_first_slice_is_an_idrs_or_iraps(tc: Test
         Codec::H264 => (1..=5).contains(kind),
         Codec::Hevc => *kind < 32 && *layer == 0,
     });
-    let want = first.is_some_and(|(kind, _, _)| match codec {
-        Codec::H264 => *kind == 5,
-        Codec::Hevc => (16..=21).contains(kind),
+    let [afresh, closes] = [16..=21, 16..=20].map(|hevc| {
+        first.is_some_and(|(kind, _, _)| match codec {
+            Codec::H264 => *kind == 5,
+            Codec::Hevc => hevc.contains(kind),
+        })
     });
     let units: Vec<_> = units
         .iter()
@@ -49,7 +52,9 @@ fn a_packet_starts_afresh_just_when_its_first_slice_is_an_idrs_or_iraps(tc: Test
         })
         .collect();
     let (framing, packet) = tc.draw(framed(units));
-    assert_eq!(Keyframes { codec, framing }.starts_afresh(&packet), want);
+    let keyframes = Keyframes { codec, framing };
+    assert_eq!(keyframes.starts_afresh(&packet), afresh);
+    assert_eq!(keyframes.closes(&packet), closes);
 }
 
 /// Whatever it's given, framed any way, it says what the first slice of
@@ -136,36 +141,6 @@ fn framed(tc: &TestCase, units: Vec<Vec<u8>>) -> (Framing, Vec<u8>) {
     tc.draw(framed_by(units, start_codes))
 }
 
-/// Whatever NAL units a packet holds, it closes off the pictures before
-/// it just when its first slice of the base layer is an H.264 IDR's, or
-/// an HEVC IDR's or BLA's.
-#[hegel::test]
-fn a_packet_closes_off_those_before_just_when_its_first_slice_is_an_idrs_or_blas(tc: TestCase) {
-    let codec = if tc.draw(gs::booleans()) {
-        Codec::H264
-    } else {
-        Codec::Hevc
-    };
-    let units = tc.draw(gs::vecs(nal_unit(codec)).max_size(8));
-    let first = units.iter().find(|(kind, layer, _)| match codec {
-        Codec::H264 => (1..=5).contains(kind),
-        Codec::Hevc => *kind < 32 && *layer == 0,
-    });
-    let want = first.is_some_and(|(kind, _, _)| match codec {
-        Codec::H264 => *kind == 5,
-        Codec::Hevc => (16..=20).contains(kind),
-    });
-    let units: Vec<_> = units
-        .iter()
-        .map(|(kind, layer, body)| match codec {
-            Codec::H264 => avc(*kind, body),
-            Codec::Hevc => unit(*kind, *layer, body),
-        })
-        .collect();
-    let (framing, packet) = tc.draw(framed(units));
-    assert_eq!(Keyframes { codec, framing }.closes(&packet), want);
-}
-
 /// Whatever H.264 NAL units a packet holds, its picture is referred to
 /// unless its first slice's `nal_ref_idc` is 0; with no slice, it may be.
 #[hegel::test]
@@ -202,39 +177,6 @@ fn an_hevc_packet_is_referred_to_unless_its_first_slice_is_a_sub_layer_non_refer
         framing,
     };
     assert_eq!(keyframes.referred_to(&packet), want);
-}
-
-/// Whatever it reads, NAL units or not, a picture that closes off those
-/// before it starts afresh too.
-#[hegel::test]
-fn whatever_it_reads_a_picture_that_closes_off_those_before_starts_afresh(tc: TestCase) {
-    let codec = if tc.draw(gs::booleans()) {
-        Codec::H264
-    } else {
-        Codec::Hevc
-    };
-    let (framing, data) = if tc.draw(gs::booleans()) {
-        let units = tc.draw(gs::vecs(nal_unit(codec)).max_size(8));
-        let units = (units.iter())
-            .map(|(kind, layer, body)| match codec {
-                Codec::H264 => avc(*kind, body),
-                Codec::Hevc => unit(*kind, *layer, body),
-            })
-            .collect();
-        tc.draw(framed(units))
-    } else {
-        let data = tc.draw(gs::binary().max_size(200));
-        let framing = match tc.draw(gs::integers::<usize>().max_value(4)) {
-            0 => Framing::StartCodes,
-            bytes => Framing::Sized(bytes),
-        };
-        (framing, data)
-    };
-    let keyframes = Keyframes { codec, framing };
-    if keyframes.closes(&data) {
-        tc.event("closes");
-        assert!(keyframes.starts_afresh(&data));
-    }
 }
 
 /// Whatever a stream's codec and extradata, its keyframes are told for

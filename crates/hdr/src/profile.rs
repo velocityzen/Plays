@@ -81,15 +81,6 @@ impl ToneCurve {
         Self::ALL.into_iter().find(|curve| curve.key() == key)
     }
 
-    /// The one after it, the first after the last.
-    pub fn next(self) -> Self {
-        let at = Self::ALL
-            .iter()
-            .position(|&curve| curve == self)
-            .unwrap_or(0);
-        Self::ALL[(at + 1) % Self::ALL.len()]
-    }
-
     /// Fitted under `headroom` over SDR white, for a video whose peak is
     /// `peak_nits` where that's known.
     pub fn fitted(self, headroom: f32, peak_nits: Option<f32>) -> Fit {

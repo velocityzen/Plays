@@ -2,38 +2,8 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
+use crate::accessory::fuzz::message;
 use crate::accessory::{Accessory, Controller, Identity, Outcome, Verifying};
-
-const TAGS: [Tag; 9] = [
-    Tag::Method,
-    Tag::Identifier,
-    Tag::Salt,
-    Tag::PublicKey,
-    Tag::Proof,
-    Tag::EncryptedData,
-    Tag::Error,
-    Tag::Signature,
-    Tag::Flags,
-];
-
-/// A message as anyone on the network might answer: TLV8 at any step,
-/// with the tags pairing reads and values of any length, often those of
-/// its keys and proofs; or any bytes.
-fn message(tc: &TestCase) -> Vec<u8> {
-    if tc.draw(gs::weighted_booleans(0.1)) {
-        return tc.draw(gs::binary().max_size(64));
-    }
-    let mut tlv = Tlv::new().byte(Tag::State, tc.draw(gs::integers::<u8>().max_value(7)));
-    for _ in 0..tc.draw(gs::integers::<usize>().max_value(4)) {
-        let tag = TAGS[tc.draw(gs::integers::<usize>().max_value(TAGS.len() - 1))];
-        let length = tc.draw(hegel::one_of!(
-            gs::sampled_from(vec![0usize, 1, 16, 32, 64, 384]),
-            gs::integers::<usize>().max_value(400),
-        ));
-        tlv = tlv.with(tag, tc.draw(gs::binary().min_size(length).max_size(length)));
-    }
-    tlv.encode()
-}
 
 /// An accessory that takes `pin` however often it's tried.
 fn accessory(id: &str, pin: &str) -> Accessory {

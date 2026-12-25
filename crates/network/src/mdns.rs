@@ -521,6 +521,18 @@ pub struct Advert {
     fullname: String,
 }
 
+/// An advert, a service's or a test's stand-in for one, till it's let go
+/// of, which withdraws it.
+pub trait Advertised {
+    /// Shown as `instance` from now on: those browsing are told the one
+    /// before is gone, and of this.
+    fn rename(&mut self, instance: &str) -> Result<(), AdvertError>;
+
+    /// Its TXT record from now on, which those browsing are told of. One
+    /// it can't carry is refused, and the one before stays.
+    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError>;
+}
+
 impl Advert {
     /// Advertise `service`, its addresses going by `host`. A TXT record
     /// it can't carry is refused.
@@ -535,14 +547,10 @@ impl Advert {
             fullname,
         })
     }
+}
 
-    pub fn service(&self) -> &Service {
-        &self.service
-    }
-
-    /// Its TXT record from now on, which those browsing are told of. One
-    /// it can't carry is refused, and the one before stays.
-    pub fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
+impl Advertised for Advert {
+    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
         let txt = checked(txt)?;
         if txt != self.service.txt {
             let service = Service {
@@ -555,9 +563,7 @@ impl Advert {
         Ok(())
     }
 
-    /// Shown as `instance` from now on: those browsing are told the one
-    /// before is gone, and of this.
-    pub fn rename(&mut self, instance: &str) -> Result<(), AdvertError> {
+    fn rename(&mut self, instance: &str) -> Result<(), AdvertError> {
         if instance == self.service.instance {
             return Ok(());
         }

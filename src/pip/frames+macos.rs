@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use core_foundation::base::{
-    CFAllocatorRef, CFRelease, CFType, CFTypeRef, OSStatus, TCFType, kCFAllocatorDefault,
+    CFAllocatorRef, CFRelease, CFTypeRef, OSStatus, TCFType, kCFAllocatorDefault,
 };
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
@@ -26,7 +26,7 @@ use core_video::image_buffer::{
     kCVImageBufferYCbCrMatrix_ITU_R_2020,
 };
 use core_video::pixel_buffer::{
-    CVPixelBuffer, CVPixelBufferKeys, CVPixelBufferRef, kCVPixelFormatType_32BGRA,
+    CVPixelBuffer, CVPixelBufferRef, kCVPixelFormatType_32BGRA,
     kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
     kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
     kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
@@ -433,33 +433,7 @@ impl Buffers {
     ) -> Result<CVPixelBuffer> {
         let key = (format, width, height);
         if self.pool.as_ref().is_none_or(|(_, k)| *k != key) {
-            let number = |n: i64| CFNumber::from(n).as_CFType();
-            let no_properties = CFDictionary::<CFString, CFType>::from_CFType_pairs(&[]);
-            let attributes = CFDictionary::from_CFType_pairs(&[
-                (
-                    CFString::from(CVPixelBufferKeys::PixelFormatType),
-                    number(format.into()),
-                ),
-                (
-                    CFString::from(CVPixelBufferKeys::Width),
-                    number(width as i64),
-                ),
-                (
-                    CFString::from(CVPixelBufferKeys::Height),
-                    number(height as i64),
-                ),
-                (
-                    CFString::from(CVPixelBufferKeys::IOSurfaceProperties),
-                    no_properties.as_CFType(),
-                ),
-                // Metal reads and writes them (`compose`).
-                (
-                    CFString::from(CVPixelBufferKeys::MetalCompatibility),
-                    CFBoolean::true_value().as_CFType(),
-                ),
-            ]);
-            let pool = CVPixelBufferPool::new(None, Some(&attributes))
-                .map_err(|status| anyhow!("couldn't make a pixel buffer pool (error {status})"))?;
+            let pool = filters::pixel_buffer_pool(key).map_err(|err| anyhow!(err))?;
             self.pool = Some((pool, key));
         }
         let (pool, _) = self.pool.as_ref().expect("made above");

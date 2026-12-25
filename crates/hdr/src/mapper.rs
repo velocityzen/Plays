@@ -732,10 +732,10 @@ fn fitted(
         return shot_curved(light, shot, detail);
     }
     if let Some(curve) = &curve.table {
-        return curved(light, curve);
+        return looked_up(light, |brightest| curve.tone(brightest));
     }
     if let Some(table) = &own.table {
-        return looked_up(light, table);
+        return looked_up(light, |brightest| table.tone(brightest));
     }
     let knee = own.knee;
     let room = 1.0 - knee;
@@ -775,36 +775,17 @@ fn eased(light: &Block, knee: f32, eased: impl Fn(f32) -> f32) -> [[i32; BLOCK];
     steps
 }
 
-/// As `fitted`, by a mapper's own curve: the brightest channel looked up
-/// in its table, the others scaled with it.
+/// As `fitted`, by a mapper's own curve or HDR10+'s for the scene: the
+/// brightest channel looked up in its table by `tone`, the others scaled
+/// with it.
 #[inline(always)]
-fn looked_up(light: &Block, table: &LightTable) -> [[i32; BLOCK]; 3] {
+fn looked_up(light: &Block, tone: impl Fn(f32) -> f32) -> [[i32; BLOCK]; 3] {
     let mut steps = [[0i32; BLOCK]; 3];
     for i in 0..BLOCK {
         let rgb = bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]);
         let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
         let scale = if brightest > 0.0 {
-            table.tone(brightest) / brightest
-        } else {
-            1.0
-        };
-        for (steps, c) in steps.iter_mut().zip(rgb) {
-            steps[i] = nearest(unit(c * scale) * ENCODE_STEPS as f32);
-        }
-    }
-    steps
-}
-
-/// As `fitted`, by HDR10+'s curve for the scene: the brightest channel
-/// looked up in its table, the others scaled with it.
-#[inline(always)]
-fn curved(light: &Block, curve: &CurveTable) -> [[i32; BLOCK]; 3] {
-    let mut steps = [[0i32; BLOCK]; 3];
-    for i in 0..BLOCK {
-        let rgb = bt2020_to_bt709([light[0][i], light[1][i], light[2][i]]);
-        let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
-        let scale = if brightest > 0.0 {
-            curve.tone(brightest) / brightest
+            tone(brightest) / brightest
         } else {
             1.0
         };

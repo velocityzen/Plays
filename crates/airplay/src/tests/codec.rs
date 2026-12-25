@@ -67,7 +67,7 @@ fn each_is_named_as_airplay_names_it() {
     }
     let best = Format::ALL[0];
     assert_eq!(
-        (best.codec(), best.rate(), best.bits(), best.channels()),
+        (best.codec(), best.rate(), best.bits, best.channels()),
         (Codec::Alac, 48_000, 24, 2)
     );
     assert_eq!(

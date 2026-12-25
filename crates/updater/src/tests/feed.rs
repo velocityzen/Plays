@@ -136,7 +136,10 @@ fn has_the_releases_newer_than_the_running_one_newest_first() {
     let feed = read_text(&text, &keys(&key), "0.3.0").unwrap().unwrap();
     assert_eq!(versions(&feed), ["0.4.0", "0.3.1"]);
     assert_eq!(feed.header.latest, version("0.4.0"));
-    assert_eq!(feed.latest().notes, "## 0.4.0\n\n- Plays **plays** more.");
+    assert_eq!(
+        feed.releases[0].notes,
+        "## 0.4.0\n\n- Plays **plays** more."
+    );
 }
 
 #[test]

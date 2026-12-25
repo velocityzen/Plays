@@ -253,7 +253,6 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
     "CATransaction",
     "CATransform3D",
 ] }
-raw-window-handle = "0.6"
 
 # The desktop portal's Inhibit, to keep the screen awake while a video
 # plays; the same version and features gpui uses.

@@ -36,13 +36,6 @@ impl Attributes {
             .map(|(_, value)| value.as_str())
     }
 
-    /// Each attribute's name and its value as written, in order.
-    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-    }
-
     /// `name` set to the quoted string `value`: where it was, or last.
     pub fn set_quoted(&mut self, name: &str, value: &str) {
         let quoted = format!("\"{value}\"");

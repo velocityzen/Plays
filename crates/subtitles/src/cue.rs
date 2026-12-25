@@ -1004,11 +1004,6 @@ impl Default for CueQueue {
 }
 
 impl CueQueue {
-    /// What cues' times are multiplied by to show.
-    pub fn speed(&self) -> f64 {
-        self.speed
-    }
-
     /// Multiply cues' times by `speed` to show them, one that isn't more
     /// than 0, or isn't a number, taken as 1.
     pub fn set_speed(&mut self, speed: f64) {

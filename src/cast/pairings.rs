@@ -293,7 +293,7 @@ impl Pairings {
         if let Some(earlier) = replaced.and_then(|paired| paired.key)
             && earlier != key
         {
-            self.let_go_of(earlier);
+            let_go_of(earlier, "airplay", self.keys.as_ref(), self.spawner);
         }
     }
 
@@ -310,29 +310,10 @@ impl Pairings {
             removed
         };
         if let Some(key) = removed.and_then(|paired| paired.key) {
-            self.let_go_of(key);
+            let_go_of(key, "airplay", self.keys.as_ref(), self.spawner);
         }
     }
 
-    /// What's kept in the keychain as `key` deleted, off the UI thread, as
-    /// the keychain may ask the user first, where the spawner says. Each
-    /// pairing's key is its own, so one kept since isn't deleted in its
-    /// place.
-    fn let_go_of(&self, key: String) {
-        let Some(keys) = self.keys.clone() else {
-            return;
-        };
-        let deleting = self.spawner.spawn("airplay", "keys", move || {
-            if let Err(err) = keys.delete(&key) {
-                log::warn!("airplay: can't delete a pairing from the keychain: {err}");
-            }
-        });
-        if let Err(err) = deleting {
-            log::warn!("airplay: can't delete a pairing from the keychain: {err}");
-        }
-    }
-
-    /// The receivers paired with, by name: id and name.
     /// What the receiver `id` asks for again once forgotten: its password,
     /// if that's what's kept for it, or the PIN it shows.
     pub fn asks(&self, id: &str) -> Asks {
@@ -342,6 +323,7 @@ impl Pairings {
         }
     }
 
+    /// The receivers paired with, by name: id and name.
     pub fn paired(&self) -> Vec<(String, String)> {
         let kept = self.kept.lock();
         let mut paired: Vec<(String, String)> = kept
@@ -354,21 +336,33 @@ impl Pairings {
     }
 
     fn save(&self, kept: &Kept) {
-        let Some(path) = &self.file else {
-            return;
-        };
-        let result = serde_json::to_string_pretty(kept)
-            .map_err(std::io::Error::from)
-            .and_then(|json| match &self.saver {
-                Some(saver) => {
-                    saver.write_soon(path.clone(), json.into_bytes());
-                    Ok(())
-                }
-                None => files::write_whole(path, json.as_bytes()),
-            });
-        if let Err(err) = result {
-            log::warn!("could not save {}: {err}", path.display());
+        files::save_json(self.file.as_deref(), kept, self.saver.as_ref());
+    }
+}
+
+/// What's kept in the keychain as `key` deleted, off the UI thread, as the
+/// keychain may ask the user first, where `spawner` says; `what` is paired
+/// with, for the log. Each pairing's key is its own, so one kept since
+/// isn't deleted in its place.
+pub(super) fn let_go_of(
+    key: String,
+    what: &'static str,
+    keys: Option<&Arc<dyn Keys>>,
+    spawner: Spawner,
+) {
+    let Some(keys) = keys.cloned() else {
+        return;
+    };
+    let failed = move |err: &dyn std::fmt::Display| {
+        log::warn!("{what}: can't delete a pairing from the keychain: {err}");
+    };
+    let deleting = spawner.spawn(what, "keys", move || {
+        if let Err(err) = keys.delete(&key) {
+            failed(&err);
         }
+    });
+    if let Err(err) = deleting {
+        failed(&err);
     }
 }
 

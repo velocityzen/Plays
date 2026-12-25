@@ -121,11 +121,6 @@ pub struct Key {
 }
 
 impl Key {
-    /// `AES-128`, `SAMPLE-AES` or another.
-    pub fn method(&self) -> &str {
-        self.attributes.get("METHOD").unwrap_or_default()
-    }
-
     /// Its tag, as written, its address made whole.
     pub fn tag(&self) -> String {
         format!("#EXT-X-KEY:{}", self.attributes)

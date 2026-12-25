@@ -611,6 +611,17 @@ pub(super) fn next_packet(input: &mut Input) -> Result<Packet, ffmpeg::Error> {
     packet.read(input).map(|()| packet)
 }
 
+/// The next packet of `input`'s `stream`; none at the end, or on an error.
+pub(super) fn next_packet_of(input: &mut Input, stream: usize) -> Option<Packet> {
+    loop {
+        let mut packet = Packet::empty();
+        packet.read(input).ok()?;
+        if packet.stream() == stream {
+            return Some(packet);
+        }
+    }
+}
+
 /// The demux thread: reads packets of `feed` until the queues are full
 /// enough, and carries out seeks.
 pub(super) fn demux(feed: impl Feed, demuxer: &Demuxer, name: &str) {

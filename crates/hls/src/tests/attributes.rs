@@ -14,8 +14,6 @@ fn written_again_they_read_as_they_were() {
     let list = "BANDWIDTH=1280000,CODECS=\"avc1.4d401f,mp4a.40.2\",RESOLUTION=1280x720";
     let attributes = Attributes::parse(list);
     assert_eq!(attributes.to_string(), list);
-    let names: Vec<&str> = attributes.iter().map(|(name, _)| name).collect();
-    assert_eq!(names, ["BANDWIDTH", "CODECS", "RESOLUTION"]);
 }
 
 #[test]

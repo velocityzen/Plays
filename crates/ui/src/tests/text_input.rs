@@ -439,11 +439,9 @@ fn drawn_input(
         bind_keys(cx);
     });
     let (input, cx) = cx.add_window_view(|_, cx| {
-        let input = TextInput::new("", cx);
-        match rows {
-            Some(rows) => input.multi_line(rows),
-            None => input,
-        }
+        let mut input = TextInput::new("", cx);
+        input.set_rows(rows.unwrap_or(1), cx);
+        input
     });
     cx.update(|window, cx| window.focus(&input.focus_handle(cx)));
     draw(cx);
@@ -593,11 +591,9 @@ fn ups_past(cx: &mut TestAppContext, rows: Option<usize>) -> usize {
     });
     let (holder, cx) = cx.add_window_view(|_, cx| {
         let input = cx.new(|cx| {
-            let input = TextInput::new("", cx);
-            match rows {
-                Some(rows) => input.multi_line(rows),
-                None => input,
-            }
+            let mut input = TextInput::new("", cx);
+            input.set_rows(rows.unwrap_or(1), cx);
+            input
         });
         Holder { input, ups: 0 }
     });

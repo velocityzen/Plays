@@ -2,12 +2,12 @@
 //! picture: what a cast is planned by, before any of it is sent.
 
 use ffmpeg::format::context::Input;
-use ffmpeg::{Packet, Rational, codec, frame};
+use ffmpeg::{Packet, Rational, frame};
 use ffmpeg_next as ffmpeg;
 
 use decoders::Opening;
 
-use crate::{Composer, Found, Layers, Stream};
+use crate::{Composer, Found, Layers};
 
 /// Packets read at most for the first picture of both layers.
 const MOST_READ: usize = 256;
@@ -32,26 +32,11 @@ pub fn adds_to(input: &mut Input, stream: usize) -> bool {
 /// The first picture of `input`'s video `stream`, and of its enhancement
 /// layer, each decoded alone.
 fn first_pictures(input: &mut Input, stream: usize) -> Option<(frame::Video, frame::Video)> {
-    let streams: Vec<(usize, codec::Parameters, Rational)> = input
-        .streams()
-        .map(|s| (s.index(), s.parameters(), s.time_base()))
-        .collect();
-    let views: Vec<Stream> = streams
-        .iter()
-        .map(|(index, parameters, time_base)| Stream {
-            index: *index,
-            parameters,
-            time_base: *time_base,
-        })
-        .collect();
-    let base = *views.iter().find(|view| view.index == stream)?;
-    let mut layers = Layers::of(base, 1.0 / 24.0, &views, 1)?;
-    let layer_time_base = layers
-        .stream
-        .and_then(|index| views.iter().find(|view| view.index == index))
-        .map(|view| view.time_base);
+    let (mut layers, from) = Layers::of_input(input, stream, 1.0 / 24.0, 1)?;
+    let video = input.stream(stream)?;
+    let time_base = video.time_base();
     let (mut decoder, _) = decoders::open(
-        base.parameters,
+        &video.parameters(),
         Opening {
             hardware: false,
             threads: &|_| 1,
@@ -60,28 +45,21 @@ fn first_pictures(input: &mut Input, stream: usize) -> Option<(frame::Video, fra
     )
     .ok()?;
     input.seek(0, ..).ok()?;
-    let read = read_first(
-        input,
-        stream,
-        &mut decoder,
-        &mut layers,
-        layer_time_base,
-        base.time_base,
-    );
+    let read = read_first(input, stream, &mut decoder, &mut layers, from, time_base);
     let _ = input.seek(0, ..);
     read
 }
 
 /// The first picture of the video `stream` of `input`, decoded alone by
 /// `decoder`, and of its enhancement layer, from `layers`; the layer's
-/// packets in `layer_time_base` where it has a track of its own, moved into
-/// the video's `time_base`.
+/// packets moved out of the time base `from` into the video's `time_base`,
+/// where it has a track of its own.
 fn read_first(
     input: &mut Input,
     stream: usize,
     decoder: &mut ffmpeg::decoder::Video,
     layers: &mut Layers,
-    layer_time_base: Option<Rational>,
+    from: Rational,
     time_base: Rational,
 ) -> Option<(frame::Video, frame::Video)> {
     let mut first: Option<frame::Video> = None;
@@ -102,9 +80,7 @@ fn read_first(
                 layers.hold(&packet);
             }
         } else if Some(index) == layers.stream {
-            if let Some(from) = layer_time_base {
-                packet.rescale_ts(from, time_base);
-            }
+            packet.rescale_ts(from, time_base);
             layers.hold(&packet);
         }
         let Some(picture) = &first else {

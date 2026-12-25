@@ -465,9 +465,9 @@ fn set_bytes<T: bytemuck::Pod>(encoder: &ComputeCommandEncoderRef, index: u64, v
     encoder.set_bytes(index, bytes.len() as u64, bytes.as_ptr().cast());
 }
 
-/// A pool of IOSurface pixel buffers Metal reads and writes, of the
-/// format and size `key` says.
-fn pixel_buffer_pool(
+/// A pool of IOSurface pixel buffers Metal reads and writes, of a format,
+/// width and height.
+pub fn pixel_buffer_pool(
     (format, width, height): (u32, usize, usize),
 ) -> Result<CVPixelBufferPool, String> {
     let number = |n: i64| CFNumber::from(n).as_CFType();

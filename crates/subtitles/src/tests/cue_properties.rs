@@ -346,7 +346,7 @@ fn the_cues_showing_are_those_whose_time_it_is(tc: TestCase) {
                 } else {
                     1.0
                 };
-                assert_eq!(queue.speed(), model.speed);
+                assert_eq!(queue.speed, model.speed);
             }
             Step::Show(time) => {
                 let shown: String = queue

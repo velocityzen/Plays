@@ -141,14 +141,6 @@ impl Rendition {
     pub fn group(&self) -> Option<&str> {
         self.attributes.get("GROUP-ID")
     }
-
-    pub fn name(&self) -> Option<&str> {
-        self.attributes.get("NAME")
-    }
-
-    pub fn language(&self) -> Option<&str> {
-        self.attributes.get("LANGUAGE")
-    }
 }
 
 /// Whether `text` is a master playlist, as it lists variants, rather than

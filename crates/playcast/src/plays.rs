@@ -18,7 +18,7 @@ use futures::executor::block_on;
 use network::clock::Clock;
 use network::events::Receiver as Heard;
 use network::lock;
-use network::mdns::{Advert, AdvertError, Service};
+use network::mdns::{Advert, AdvertError, Advertised, Service};
 use peers::{
     Asked, Capabilities, Command, Connection, Controller, Event, Incoming, Load, Receiver, State,
     Status, Tells,
@@ -45,25 +45,6 @@ pub const ONLY_HTTP: &str = "PlayCast plays only HTTP and HTTPS URLs";
 
 /// Why it refuses to play anything more: it's let go of.
 const CLOSING: &str = "PlayCast is closing";
-
-/// An advert, till it's let go of, which withdraws it.
-pub trait Advertised {
-    /// Shown as `instance` from now on.
-    fn rename(&mut self, instance: &str) -> Result<(), AdvertError>;
-
-    /// Its TXT record `txt` from now on.
-    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError>;
-}
-
-impl Advertised for Advert {
-    fn rename(&mut self, instance: &str) -> Result<(), AdvertError> {
-        Advert::rename(self, instance)
-    }
-
-    fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError> {
-        Advert::set_txt(self, txt)
-    }
-}
 
 /// A receiving Plays, on the network till it's dropped.
 pub struct Plays {

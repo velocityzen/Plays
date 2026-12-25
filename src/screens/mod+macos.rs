@@ -3,9 +3,9 @@ use std::ffi::c_void;
 use gpui::{App, Bounds, Pixels, Point, Window, px};
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSEvent, NSScreen, NSView, NSWindow};
+use objc2_app_kit::{NSEvent, NSScreen, NSWindow};
 use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, ns_string};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use ui::appkit::ns_window;
 
 /// The `CGDirectDisplayID` of the screen with the mouse, asked on the
 /// main thread only, as `names` is.
@@ -109,18 +109,6 @@ pub(crate) fn number(screen: &NSScreen) -> Option<u32> {
         .deviceDescription()
         .objectForKey(ns_string!("NSScreenNumber"))?;
     Some(number.downcast::<NSNumber>().ok()?.unsignedIntValue())
-}
-
-/// The NSWindow of `window`.
-fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
-    // gpui's own `Window::window_handle` returns something else.
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return None;
-    };
-    // SAFETY: AppKit's handle is to the window's NSView, alive as long as
-    // `window`, on the main thread.
-    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }?.window()
 }
 
 /// The NSScreen of screen `id`.

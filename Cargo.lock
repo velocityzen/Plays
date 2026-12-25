@@ -5250,7 +5250,6 @@ dependencies = [
  "peers",
  "plist",
  "png",
- "raw-window-handle",
  "serde",
  "serde_json",
  "socket2",

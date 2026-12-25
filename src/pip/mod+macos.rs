@@ -54,7 +54,7 @@ use objc2_core_media::{
 use objc2_foundation::{NSError, NSProcessInfo};
 use objc2_quartz_core::{CALayer, CATransaction, CATransform3DIdentity};
 use parking_lot::Mutex;
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use ui::appkit::ns_view;
 
 use super::{PipEvent, Playback, Subtitles};
 use delegate::Delegate;
@@ -624,17 +624,6 @@ impl Drop for Pip {
         self.delegate.forget();
         self.layer.removeFromSuperlayer();
     }
-}
-
-/// The window's content view.
-fn ns_view(window: &Window) -> Option<Retained<NSView>> {
-    // gpui's own `Window::window_handle` returns something else.
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return None;
-    };
-    // SAFETY: AppKit's handle is to the window's view, an NSView.
-    unsafe { Retained::retain(handle.ns_view.as_ptr().cast::<NSView>()) }
 }
 
 /// The view `layer` is the layer of, if it's a view's.

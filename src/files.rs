@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use gpui::{App, BackgroundExecutor, Global};
 use parking_lot::Mutex;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// The folder the app keeps its files in: `plays` in the system's config
@@ -341,6 +342,26 @@ pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> T {
         keep_aside(path, &bytes, &err.to_string());
         T::default()
     })
+}
+
+/// Save `value` as the app's JSON file at `path`, where it's kept in one:
+/// soon, by `saver`, or else now, on this thread.
+pub fn save_json(path: Option<&Path>, value: &impl Serialize, saver: Option<&Saver>) {
+    let Some(path) = path else {
+        return;
+    };
+    let saved = serde_json::to_string_pretty(value)
+        .map_err(io::Error::from)
+        .and_then(|json| match saver {
+            Some(saver) => {
+                saver.write_soon(path.to_owned(), json.into_bytes());
+                Ok(())
+            }
+            None => write_whole(path, json.as_bytes()),
+        });
+    if let Err(err) = saved {
+        log::warn!("could not save {}: {err}", path.display());
+    }
 }
 
 /// `bytes`, read from the app's file at `path` and not taken whole, as

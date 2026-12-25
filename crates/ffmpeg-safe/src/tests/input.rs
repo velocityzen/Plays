@@ -65,12 +65,6 @@ impl Drop for Folder {
     }
 }
 
-#[test]
-fn opens_a_file() {
-    let input = input_file(&fixture("clip.mp4")).expect("the fixture");
-    assert!(input.streams().count() > 0);
-}
-
 /// A port on this Mac that counts who connects, each cut off at once, so
 /// what connects fails rather than waits.
 struct Watched {

@@ -2114,11 +2114,6 @@ fn with_a_menu_bar_the_menus_follow_the_app(cx: &mut TestAppContext) {
     assert_eq!(shown, json!(2));
 }
 
-#[test]
-fn the_system_has_a_menu_bar_on_macos_alone() {
-    assert_eq!(MenuBar::SYSTEM, MenuBar(cfg!(target_os = "macos")));
-}
-
 /// A window with two blocks playing clip.mp4, the first in front, each
 /// knowing all its file holds, clip.srt beside it too, and with what's
 /// due decoded: so all they say of their file has been told.

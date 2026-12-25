@@ -3,6 +3,9 @@
 //! gallery. The app's features draw with it; it names none of them, and is
 //! told what it needs as values, such as how the app looks (`theme::Look`).
 
+#[cfg(target_os = "macos")]
+#[path = "appkit+macos.rs"]
+pub mod appkit;
 pub mod components;
 pub mod double_click;
 pub mod fade;

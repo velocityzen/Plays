@@ -195,11 +195,6 @@ impl Format {
         self.rate
     }
 
-    /// Bits a sample: coded from, for a lossy codec.
-    pub fn bits(self) -> u8 {
-        self.bits
-    }
-
     pub fn channels(self) -> u8 {
         self.channels
     }

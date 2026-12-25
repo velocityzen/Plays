@@ -11,9 +11,9 @@
 
 use std::ffi::c_void;
 
-use anyhow::{Context as _, Result, anyhow, ensure};
+use anyhow::{Result, anyhow, ensure};
 use core_foundation::base::TCFType;
-use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture};
+use core_video::metal_texture::CVMetalTextureGetTexture;
 use core_video::pixel_buffer::CVPixelBuffer;
 use metal::foreign_types::ForeignTypeRef;
 use metal::{
@@ -222,7 +222,10 @@ impl Composer {
         let mut held = Vec::new();
         for (buffer, first) in [(from, 0), (into, 2)] {
             for (index, &(plane, format)) in planes.iter().enumerate() {
-                held.push((first + index, self.texture(buffer, plane, format)?));
+                let texture = self.textures.of(buffer, plane, format);
+                let texture = texture
+                    .map_err(|err| anyhow!("Picture in Picture's frames need IOSurfaces: {err}"))?;
+                held.push((first + index, texture));
             }
         }
         let reshaping = work.reshaping.map(Reshaping::shader_params);
@@ -323,20 +326,6 @@ impl Composer {
         let planes = vec![(Some(0), planes[0]), (Some(1), planes[1])];
         let grid = (width.div_ceil(2), height.div_ceil(2));
         (params, planes, &self.ycbcr, grid)
-    }
-
-    /// `buffer`'s `plane` (or its one plane, if `None`), as a texture of
-    /// `format` the pass reads and writes.
-    fn texture(
-        &self,
-        buffer: &CVPixelBuffer,
-        plane: Option<usize>,
-        format: MTLPixelFormat,
-    ) -> Result<CVMetalTexture> {
-        self.textures
-            .of(buffer, plane, format)
-            .map_err(|status| anyhow!("a frame's surface has no texture (error {status})"))
-            .context("Picture in Picture's frames need IOSurfaces")
     }
 }
 

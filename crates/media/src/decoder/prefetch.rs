@@ -16,7 +16,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
-use super::demux::packet_time;
+use super::demux::{next_packet_of, packet_time};
 use super::hooks::{PrefetchHooked, PrefetchHooks as _, changed};
 use super::pool;
 use super::video::{Keeping, Threading, VideoDecoder};
@@ -509,7 +509,7 @@ impl Work {
             if gone() {
                 return Went::Stopped;
             }
-            let Some(packet) = self.next_packet() else {
+            let Some(packet) = next_packet_of(&mut self.input, self.stream) else {
                 self.finish(&session);
                 return Went::Done;
             };
@@ -602,25 +602,13 @@ impl Work {
             if gone() {
                 return None;
             }
-            match self.next_packet() {
+            match next_packet_of(&mut self.input, self.stream) {
                 Some(packet) if packet.is_key() => {
                     let key = packet_time(&packet, self.time_base).map(|time| time - start);
                     return Some(key.map(|key| (packet, key)));
                 }
                 Some(_) => {}
                 None => return Some(None),
-            }
-        }
-    }
-
-    /// The next packet of its stream; none at the end, or on an error.
-    fn next_packet(&mut self) -> Option<Packet> {
-        loop {
-            let mut packet = Packet::empty();
-            match packet.read(&mut self.input) {
-                Ok(()) if packet.stream() == self.stream => return Some(packet),
-                Ok(()) => {}
-                Err(_) => return None,
             }
         }
     }

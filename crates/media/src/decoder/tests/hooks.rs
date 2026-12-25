@@ -74,26 +74,6 @@ fn without_a_tests_hooks_a_file_named_to_fail_or_held_is_demuxed_as_any_other() 
     unhooked.known(&Source::File(path));
 }
 
-#[test]
-fn without_a_tests_hooks_previewing_keeps_none_of_their_fields_and_nothing_slows_it() {
-    let unhooked = Unhooked;
-    // On a time that never moves on, it would wait for ever if it took
-    // any of it.
-    let time = Time::stepped(Instant::now());
-    PreviewHooks::decoding(&unhooked, &time);
-    unhooked.shown(1, &Previewed::Nothing);
-    unhooked.read(Some(1.0));
-    unhooked.seeking();
-}
-
-#[test]
-fn without_a_tests_hooks_prefetching_is_never_held() {
-    let unhooked = Unhooked;
-    PrefetchHooks::decoding(&unhooked);
-    PrefetchHooks::idle(&unhooked, Some(1));
-    unhooked.wanting();
-}
-
 #[cfg(target_os = "macos")]
 #[test]
 fn without_a_tests_hooks_a_conversion_gives_what_it_gave() {

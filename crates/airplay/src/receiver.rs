@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use network::clock::Clock;
 use network::lock;
-use network::mdns::{self, Announced, Service};
+use network::mdns::{Announced, Service};
 use pairing::hex::hex;
 use pairing::{Accessory, Controller, Outcome, Verifying};
 use plist::{Dictionary, Value};
@@ -26,7 +26,7 @@ use crate::connection::Link;
 use crate::credentials::TRANSIENT_PIN;
 use crate::crypto;
 use crate::digest;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::message::{Message, Reader};
 use crate::now_playing;
 use crate::property_list;
@@ -343,14 +343,6 @@ impl Shown {
         };
         let (_, text) = items.iter().find(|(found, _)| found == tag)?;
         Some(text)
-    }
-
-    /// A MediaRemote message's type.
-    pub fn message_type(&self) -> Option<&str> {
-        let Self::MediaRemote(message) = self else {
-            return None;
-        };
-        message.get("type")?.as_string()
     }
 
     /// A MediaRemote message's now playing info, and whether it takes the
@@ -929,7 +921,7 @@ impl Receiver {
     /// is dropped.
     pub fn announce(&self, name: &str, model: &str, features: &str) -> Result<Announced> {
         let services = self.services(name, model, features);
-        Announced::start(&self.host(), &services).map_err(announcing)
+        Ok(Announced::start(&self.host(), &services)?)
     }
 
     /// As `announce`, with mDNS on `port`: a test's.
@@ -942,7 +934,7 @@ impl Receiver {
         features: &str,
     ) -> Result<Announced> {
         let services = self.services(name, model, features);
-        Announced::start_on(port, &self.host(), &services).map_err(announcing)
+        Ok(Announced::start_on(port, &self.host(), &services)?)
     }
 
     /// The name its addresses go by: its own, as its id makes it.
@@ -1035,14 +1027,6 @@ impl Receiver {
 impl Drop for Receiver {
     fn drop(&mut self) {
         self.stop();
-    }
-}
-
-/// Why announcing failed, as this crate says it.
-fn announcing(err: mdns::Error) -> Error {
-    match err {
-        mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
-        mdns::Error::Io(err) => Error::Io(err),
     }
 }
 

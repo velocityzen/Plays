@@ -791,35 +791,13 @@ fn a_byebye_heard_from_elsewhere_is_let_be() {
     assert_eq!(told.try_recv().ok(), Some(Found::Removed(device("TV"))));
 }
 
-/// It searches again `SEARCH_AGAIN` after the first, not before, whatever
-/// was asked for meanwhile; then `SEARCH_EVERY` after the last, asked for
-/// or not.
-#[test]
-fn searches_come_soon_after_the_first_then_now_and_then() {
-    let start = Instant::now();
-    let just = Duration::from_nanos(1);
-    let mut searches = Searches::new(start);
-    searches.searched(start + Duration::from_millis(1));
-    assert!(!searches.due(start + SEARCH_AGAIN - just), "not yet");
-    assert!(searches.due(start + SEARCH_AGAIN));
-    assert!(!searches.due(start + SEARCH_AGAIN), "once");
-    let last = start + SEARCH_AGAIN;
-    assert!(!searches.due(last + SEARCH_EVERY - just));
-    assert!(searches.due(last + SEARCH_EVERY));
-    // One asked for puts the next off.
-    let asked = last + SEARCH_EVERY + Duration::from_secs(60);
-    searches.searched(asked);
-    assert!(!searches.due(last + SEARCH_EVERY * 2), "put off");
-    assert!(searches.due(asked + SEARCH_EVERY));
-}
-
 /// Its clock times its searches: one as it starts, the next once the
-/// clock's stepped as far as each waits, and one at once when asked.
+/// clock's stepped as far as each waits.
 #[test]
-fn a_browser_searches_by_its_clock_and_when_asked() {
+fn a_browser_searches_by_its_clock() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (browser, _found) = Browser::start_at_by(fake.search_at(), clock.clone()).unwrap();
+    let (_browser, _found) = Browser::start_at_by(fake.search_at(), clock.clone()).unwrap();
     let searched = |count| {
         assert!(fake.wait_for(|state| state.searches >= count));
         assert_eq!(fake.state().searches, count);
@@ -829,6 +807,4 @@ fn a_browser_searches_by_its_clock_and_when_asked() {
     searched(2);
     clock.step(SEARCH_EVERY);
     searched(3);
-    browser.search();
-    searched(4);
 }

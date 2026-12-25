@@ -23,7 +23,7 @@ mod layout;
 
 pub use filter::{Filter, Filtered};
 #[cfg(target_os = "macos")]
-pub use filter::{buffer_layout, pixel_buffer};
+pub use filter::{buffer_layout, pixel_buffer, pixel_buffer_pool};
 pub use layout::{Layout, Plane};
 
 /// What's done to frames.

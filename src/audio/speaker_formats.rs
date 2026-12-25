@@ -73,19 +73,7 @@ impl SpeakerFormats {
             Some(name) => kept.insert(id.to_owned(), name),
             None => kept.remove(id),
         };
-        self.save(&kept);
-    }
-
-    fn save(&self, kept: &BTreeMap<String, String>) {
-        let Some(path) = &self.file else {
-            return;
-        };
-        let result = serde_json::to_string_pretty(kept)
-            .map_err(std::io::Error::from)
-            .and_then(|json| files::write_whole(path, json.as_bytes()));
-        if let Err(err) = result {
-            log::warn!("could not save {}: {err}", path.display());
-        }
+        files::save_json(self.file.as_deref(), &*kept, None);
     }
 }
 

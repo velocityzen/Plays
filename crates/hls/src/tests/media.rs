@@ -120,13 +120,6 @@ fn each_segment_has_the_key_it_is_encrypted_with_its_address_made_whole() {
             Some(other.into())
         ]
     );
-    let methods: Vec<&str> = list
-        .segments
-        .iter()
-        .filter_map(|s| s.key.as_deref())
-        .map(Key::method)
-        .collect();
-    assert_eq!(methods, ["AES-128", "AES-128", "SAMPLE-AES"]);
 }
 
 #[test]

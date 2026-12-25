@@ -9,7 +9,7 @@ use network::events::Receiver;
 use network::mdns::{self, Protocol};
 
 use crate::device::{Device, Record, normalize_id};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 /// A change in what's found: a receiver added, or its name, address or
 /// what it says it does changed, or gone.
@@ -79,20 +79,14 @@ pub struct Browser(mdns::Browser<AirPlay>);
 impl Browser {
     /// Start looking; what's found comes over the channel too.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
-        let (browser, found) = mdns::Browser::start().map_err(|err| match err {
-            mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
-            mdns::Error::Io(err) => Error::Io(err),
-        })?;
+        let (browser, found) = mdns::Browser::start()?;
         Ok((Self(browser), found))
     }
 
     /// As `start`, with mDNS on `port`: a test's.
     #[cfg(test)]
     pub(crate) fn start_on(port: u16) -> Result<(Self, Receiver<Found>)> {
-        let (browser, found) = mdns::Browser::start_on(port).map_err(|err| match err {
-            mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
-            mdns::Error::Io(err) => Error::Io(err),
-        })?;
+        let (browser, found) = mdns::Browser::start_on(port)?;
         Ok((Self(browser), found))
     }
 

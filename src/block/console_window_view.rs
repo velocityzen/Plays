@@ -93,10 +93,6 @@ impl ConsoleWindowView {
         block::send(self.id, command, args, cx);
         cx.notify();
     }
-
-    fn send_run(&self, Run(invocation): Run, cx: &mut Context<Self>) {
-        self.send(&invocation.command, invocation.args, cx);
-    }
 }
 
 impl Render for ConsoleWindowView {
@@ -405,8 +401,11 @@ impl ConsoleWindowView {
             .chain(CROPS.map(|ratio| (Some(ratio), ratio.name)))
             .collect();
         let view = cx.entity().downgrade();
-        let run = move |run: Run, cx: &mut App| {
-            view.update(cx, |this, cx| this.send_run(run, cx)).ok();
+        let run = move |Run(invocation): Run, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.send(&invocation.command, invocation.args, cx)
+            })
+            .ok();
         };
         let (fit, aspect, crop) = (run.clone(), run.clone(), run);
         [
