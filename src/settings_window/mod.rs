@@ -13,7 +13,6 @@ mod default_player_view;
 mod file;
 mod file_view;
 mod form;
-mod hotkeys_view;
 mod languages;
 mod languages_view;
 mod music_view;
@@ -23,8 +22,10 @@ mod plays_on_plays_view;
 mod screenshots_view;
 mod search;
 mod settings_view;
+mod shortcuts_view;
 mod subtitles_view;
 mod video_view;
+mod windows_view;
 
 pub use about_view::NAME as ABOUT;
 pub use default_player_view::NAME as DEFAULT_PLAYER;
@@ -83,8 +84,9 @@ trait Pane {
 }
 
 /// The panes, in the sidebar's order.
-const PANES: [&dyn Pane; 13] = [
+const PANES: [&dyn Pane; 14] = [
     &appearance_view::AppearancePane,
+    &windows_view::WindowsPane,
     &playback_view::PlaybackPane,
     &subtitles_view::SubtitlesPane,
     &video_view::VideoPane,
@@ -93,7 +95,7 @@ const PANES: [&dyn Pane; 13] = [
     &casting_view::CastingPane,
     &plays_on_plays_view::PlaysOnPlaysPane,
     &screenshots_view::ScreenshotsPane,
-    &hotkeys_view::HotkeysPane,
+    &shortcuts_view::ShortcutsPane,
     &default_player_view::DefaultPlayerPane,
     &command_line_view::CommandLinePane,
     &about_view::AboutPane,

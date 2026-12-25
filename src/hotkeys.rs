@@ -239,7 +239,7 @@ pub fn is_default(command: &str, key: &str) -> bool {
     api::find(command).is_some_and(|spec| default_keys(spec).iter().any(|k| k == key))
 }
 
-/// Give `command` the keys `pressed`, saved as Settings → Hotkeys and the
+/// Give `command` the keys `pressed`, saved as Settings → Shortcuts and the
 /// palette record them, through the API (`app.settings.set`): its keys now,
 /// and, where they were another command's, a note saying whose.
 pub fn record(command: &str, pressed: &Keystroke, cx: &mut App) -> (Vec<String>, Option<String>) {

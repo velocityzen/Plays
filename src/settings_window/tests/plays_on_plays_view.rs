@@ -59,7 +59,7 @@ fn casting(cx: &mut VisualTestContext) -> crate::settings::CastingSettings {
 #[gpui::test]
 fn its_switches_set_receiving_and_looking_and_it_shows_what_it_tells(cx: &mut TestAppContext) {
     let (_, mut settings) = pane(cx);
-    assert!(text_in(&mut settings, "plays-told").contains("Told once other Plays can cast here."));
+    assert!(text_in(&mut settings, "plays-told").contains("Shown once other Plays can cast here"));
 
     click(&mut settings, "plays-receive");
     assert!(casting(&mut settings).receive);
@@ -73,7 +73,7 @@ fn its_switches_set_receiving_and_looking_and_it_shows_what_it_tells(cx: &mut Te
     click(&mut settings, "plays-receive");
     assert!(!casting(&mut settings).receive);
     settings.run_until_parked();
-    assert!(text_in(&mut settings, "plays-told").contains("Told once"));
+    assert!(text_in(&mut settings, "plays-told").contains("Shown once"));
 
     assert!(casting(&mut settings).looks_with(Protocol::Plays));
     testing::scroll_to(&mut settings, "look-with-Plays");
@@ -331,7 +331,7 @@ fn on_macos_it_says_that_the_firewall_asks_once(cx: &mut TestAppContext) {
     let (_, mut settings) = pane(cx);
     let mac = cfg!(target_os = "macos");
     let said = text_in(&mut settings, "plays-receive-row");
-    assert!(said.contains("Other Plays on this network"), "{said:?}");
+    assert!(said.contains("PIN"), "{said:?}");
     assert_eq!(said.contains("incoming connections"), mac, "{said:?}");
 
     press(&mut settings, "secondary-f");

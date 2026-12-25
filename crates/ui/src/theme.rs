@@ -1029,8 +1029,9 @@ pub mod settings {
     pub const SUBTITLES_COLOR: u32 = light::ORANGE;
     pub const CASTING_COLOR: u32 = light::MINT;
     pub const SCREENSHOTS_COLOR: u32 = light::PURPLE;
-    pub const HOTKEYS_COLOR: u32 = light::INDIGO;
+    pub const SHORTCUTS_COLOR: u32 = light::INDIGO;
     pub const APPEARANCE_COLOR: u32 = light::GRAY;
+    pub const WINDOWS_COLOR: u32 = light::RED;
     /// As Plays' own icon is.
     pub const DEFAULT_PLAYER_COLOR: u32 = 0xfc0a6e;
     /// As PlayCast's own icon is.
@@ -1046,7 +1047,7 @@ pub mod settings {
     /// `layout::TRAFFIC_LIGHTS`) are centered in on macOS.
     pub const TITLE_HEIGHT: Pixels = px(42.);
     /// The room between a pane's groups, and under what stays over them
-    /// as they scroll (Hotkeys' search, Subtitles' preview).
+    /// as they scroll (Subtitles' preview).
     pub const PANE_GAP: Pixels = px(20.);
     /// A slider with its value next to it, and the value's width.
     pub const SLIDER_WIDTH: Pixels = px(200.);

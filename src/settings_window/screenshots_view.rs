@@ -55,7 +55,7 @@ impl Pane for ScreenshotsPane {
         if jpeg {
             saving.push(row_for(
                 &setting::SCREENSHOTS_JPEG_QUALITY,
-                Some("Higher keeps more detail in bigger files.".into()),
+                None,
                 quality_slider(view, shots.jpeg_quality()),
             ));
         }
@@ -66,7 +66,7 @@ impl Pane for ScreenshotsPane {
                 vec![
                     row_for(
                         &setting::SCREENSHOTS_SUBTITLES,
-                        Some("Draw in the subtitles showing.".into()),
+                        None,
                         Switch::new("screenshot-subtitles", shots.subtitles)
                             .on_toggle(|&on, _, cx| set(&setting::SCREENSHOTS_SUBTITLES, on, cx)),
                     ),
@@ -74,12 +74,9 @@ impl Pane for ScreenshotsPane {
                         &setting::SCREENSHOTS_HDR,
                         Some(
                             if jpeg {
-                                "JPEGs are always SDR: HDR10, HLG and Dolby Vision are saved as \
-                                 an SDR screen shows them."
+                                "JPEGs are always SDR"
                             } else {
-                                "SDR saves HDR10, HLG and Dolby Vision as an SDR screen shows \
-                                 them. HDR keeps them as they are, in a 16-bit PNG that only \
-                                 HDR-aware apps show right."
+                                "HDR saves a 16-bit PNG that only some apps show right"
                             }
                             .into(),
                         ),
@@ -90,7 +87,8 @@ impl Pane for ScreenshotsPane {
                         )
                         .disabled(jpeg)
                         .on_select(|&v, _, cx| set(&setting::SCREENSHOTS_HDR, v, cx)),
-                    ),
+                    )
+                    .found_by(["HDR10", "HLG", "Dolby Vision"]),
                 ],
             ),
         ]

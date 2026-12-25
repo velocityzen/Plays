@@ -190,8 +190,8 @@ fn how_the_time_shows_is_picked(cx: &mut TestAppContext) {
     assert_eq!(shown(&mut settings), TimeShown::default(), "as it was");
     let titled = testing::painted(&mut settings)
         .iter()
-        .any(|(text, _)| text == "Duration");
-    assert!(titled, "the row titled Duration");
+        .any(|(text, _)| text == "Show duration as");
+    assert!(titled, "the row titled Show duration as");
     let width = settings.update(|window, _| window.viewport_size().width);
     let last = testing::find(&mut settings, "time-precision-Frames");
     assert!(last.right() <= width, "{last:?} in {width:?}");

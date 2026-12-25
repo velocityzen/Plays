@@ -61,13 +61,13 @@ fn a_device_found_by_two_protocols_is_listed_with_each() {
 #[test]
 fn devices_found_say_what_they_show() {
     assert_eq!(shows(Shows::Video), "Video");
-    assert_eq!(shows(Shows::Sound), "Sound only");
+    assert_eq!(shows(Shows::Sound), "Audio only");
 }
 
-/// A TV paired with says it asks for its PIN again once forgotten; one
-/// given its password, its password.
+/// Those paired with are listed by name, one given its password as one
+/// that showed its PIN.
 #[gpui::test]
-fn a_tv_kept_says_what_it_asks_for_again_once_forgotten(cx: &mut gpui::TestAppContext) {
+fn the_tvs_paired_with_are_listed_by_name(cx: &mut gpui::TestAppContext) {
     use ::airplay::fake::{FakeReceiver, Kind};
     use ::airplay::{Credentials, PinPairing};
 
@@ -99,16 +99,7 @@ fn a_tv_kept_says_what_it_asks_for_again_once_forgotten(cx: &mut gpui::TestAppCo
                 .collect::<Vec<_>>()
         })
         .unwrap();
-    assert_eq!(
-        rows,
-        [
-            [
-                "Bedroom",
-                "AirPlay: asks for its password again once forgotten"
-            ],
-            ["Den", "AirPlay: asks for its PIN again once forgotten"],
-        ]
-    );
+    assert_eq!(rows, [["Bedroom", "AirPlay"], ["Den", "AirPlay"]]);
 }
 
 #[gpui::test]

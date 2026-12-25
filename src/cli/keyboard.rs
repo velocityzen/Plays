@@ -304,7 +304,7 @@ fn pages() -> Result<Vec<(String, String)>, String> {
         "# Keyboard\n\n\
          This page shows the keys that commands have by default, at their places on a Mac \
          keyboard. `plays actions --keyboard docs` draws them. You can change the keys in \
-         Settings → Hotkeys. There is a drawing for the keys alone, and a drawing for each \
+         Settings → Shortcuts. There is a drawing for the keys alone, and a drawing for each \
          of ⌘, ⌥ and ⌃ held with them. Each key tells what it does, and what it does with ⇧ \
          too. The table under each drawing lists its keys. A key without ⌘ or ⌃ is the key \
          at that place on the drawing, whatever the keyboard layout is. Keys with ⌘ or ⌃ \

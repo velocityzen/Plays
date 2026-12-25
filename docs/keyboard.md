@@ -1,6 +1,6 @@
 # Keyboard
 
-This page shows the keys that commands have by default, at their places on a Mac keyboard. `plays actions --keyboard docs` draws them. You can change the keys in Settings → Hotkeys. There is a drawing for the keys alone, and a drawing for each of ⌘, ⌥ and ⌃ held with them. Each key tells what it does, and what it does with ⇧ too. The table under each drawing lists its keys. A key without ⌘ or ⌃ is the key at that place on the drawing, whatever the keyboard layout is. Keys with ⌘ or ⌃ follow the layout, as in other apps. On Linux, Ctrl stands for ⌘, and Alt stands for ⌥. On Linux, the key for full screen is F11, not ⌃⌘F. Linux has no picture in picture, and macOS before 26 has none either.
+This page shows the keys that commands have by default, at their places on a Mac keyboard. `plays actions --keyboard docs` draws them. You can change the keys in Settings → Shortcuts. There is a drawing for the keys alone, and a drawing for each of ⌘, ⌥ and ⌃ held with them. Each key tells what it does, and what it does with ⇧ too. The table under each drawing lists its keys. A key without ⌘ or ⌃ is the key at that place on the drawing, whatever the keyboard layout is. Keys with ⌘ or ⌃ follow the layout, as in other apps. On Linux, Ctrl stands for ⌘, and Alt stands for ⌥. On Linux, the key for full screen is F11, not ⌃⌘F. Linux has no picture in picture, and macOS before 26 has none either.
 
 ## Alone, and with ⇧
 

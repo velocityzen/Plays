@@ -1,4 +1,4 @@
-//! Locking a window to its media, as Settings → Appearance has it: each
+//! Locking a window to its media, as Settings → Windows has it: each
 //! block's cell is as its picture is, the window keeps the shape that gives
 //! its grid as the user resizes it, and takes its new one as its media
 //! changes, about as big as it was. One with no video in it is any size.

@@ -1,4 +1,4 @@
-//! The shortcuts on the Hotkeys pane, as the settings file has them.
+//! The shortcuts on the Shortcuts pane, as the settings file has them.
 
 use std::collections::BTreeMap;
 

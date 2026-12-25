@@ -74,7 +74,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "app.settings.keymap",
         "List Shortcuts",
-        "List each command that keys can run, with the keys that run it now, as Settings → Hotkeys \
+        "List each command that keys can run, with the keys that run it now, as Settings → Shortcuts \
          shows them.",
         Scope::App,
         "[{command, title, keys, shown}]: the id and title of each command, its keys as the \

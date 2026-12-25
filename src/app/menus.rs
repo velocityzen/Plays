@@ -24,12 +24,10 @@ use crate::cast::{Casting, Device, Protocol, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
-use crate::settings::fields::{DEBLOCKINGS, FITS, UPSCALINGS};
+use crate::settings::fields::{DEBLOCKINGS, FITS, TONE_MAPPINGS, UPSCALINGS};
 use crate::settings::{AudioDevice, Settings};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
-use media::hdr::ToneCurve;
 use media::output::DeviceInfo;
-use media::picture::Tone;
 use media::tempo::{SPEEDS, speed_text};
 use media::tracks::TrackKind;
 
@@ -940,15 +938,8 @@ fn deblocking_menu(deblocking: &Value, state: &MenuState) -> Menu {
 fn tone_menu(tone: &Value, state: &MenuState) -> Menu {
     Menu {
         name: title("block.video.set_tone_mapping").into(),
-        items: Tone::all()
-            .map(|each| {
-                let name = match each {
-                    Tone::Auto => "Auto",
-                    Tone::Curve(ToneCurve::Bt2390) => "BT.2390",
-                    Tone::Curve(ToneCurve::DolbyStatic) => "Dolby Static",
-                    Tone::Curve(ToneCurve::DolbyStatic203) => "Dolby Static, 203 Nits",
-                    Tone::Curve(ToneCurve::Reinhard) => "Reinhard",
-                };
+        items: (TONE_MAPPINGS.into_iter())
+            .map(|(each, name)| {
                 MenuItem::action(name, video::set_tone_mapping(each))
                     .checked(tone.as_str() == Some(each.key()))
             })

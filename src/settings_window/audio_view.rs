@@ -1,6 +1,6 @@
-//! Audio: the volume of everything, the output it plays through, whether
-//! a window sent to a screen plays through its speakers, and each
-//! screen's say, and the languages to play files' audio in.
+//! Audio: the volume of everything and of new files, the output it plays
+//! through, whether a window sent to a screen plays through its speakers,
+//! and each screen's say, and the languages to play files' audio in.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
@@ -46,65 +46,18 @@ impl Pane for AudioPane {
         _: &mut Window,
         cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
-        let output = &s.audio_output;
-        let mut rows = vec![
-            row_for(
-                &setting::MASTER_VOLUME,
-                None,
-                percent_slider(
-                    view,
-                    "master-volume",
-                    &setting::MASTER_VOLUME,
-                    s.master_volume(),
-                ),
-            ),
-            row_for(
-                &setting::AUDIO_OUTPUT_DEVICE,
-                None,
-                device_picker(view, s, theme, cx),
-            ),
-        ];
-        if let Some(device) = &output.device {
-            rows.push(row_for(
-                &setting::AUDIO_OUTPUT_WAIT_FOR_DEVICE,
-                Some(
-                    format!(
-                        "While {} isn't connected, play nothing rather than through the \
-                         system's output.",
-                        device.name
-                    )
-                    .into(),
-                ),
-                Switch::new("wait-for-device", output.wait_for_device)
-                    .on_toggle(|&on, _, cx| set(&setting::AUDIO_OUTPUT_WAIT_FOR_DEVICE, on, cx)),
-            ));
-        }
-        let standing_in = match AudioEngine::route(cx) {
-            Some(Route::Device {
-                missing: Some(name),
-                ..
-            }) => Some(format!("Until {name} is connected.").into()),
-            _ => None,
-        };
-        rows.push(row(
-            "Playing through",
-            standing_in,
-            div()
-                .text_sm()
-                .text_color(theme.text_muted)
-                .max_w(OUTPUT_MAX_WIDTH)
-                .truncate()
-                .child(AudioEngine::device_description(cx)),
-        ));
-        rows.push(row_for(
+        let screens = std::iter::once(row_for(
             &setting::SOUND_FOLLOWS_SCREEN,
             None,
             Switch::new("sound-follows-screen", s.sound_follows_screen)
                 .on_toggle(|&on, _, cx| set(&setting::SOUND_FOLLOWS_SCREEN, on, cx)),
-        ));
+        ))
+        .chain(screen_rows(s, cx))
+        .collect();
         vec![
-            group(None, rows),
-            group(Some("Each screen's speakers"), screen_rows(s, cx)),
+            group(Some("Volume"), volume_rows(view, s)),
+            group(Some("Output"), output_rows(view, s, theme, cx)),
+            group(Some("Screens"), screens),
             languages_group(view, List::Audio, s, theme, cx),
         ]
     }
@@ -112,6 +65,74 @@ impl Pane for AudioPane {
     fn leave(&self, view: &mut SettingsView) {
         view.language_menu = None;
     }
+}
+
+/// The volume of everything, and the one files open with.
+fn volume_rows(view: &mut SettingsView, s: &Settings) -> Vec<Row> {
+    vec![
+        row_for(
+            &setting::MASTER_VOLUME,
+            None,
+            percent_slider(
+                view,
+                "master-volume",
+                &setting::MASTER_VOLUME,
+                s.master_volume(),
+            ),
+        ),
+        row_for(
+            &setting::DEFAULT_VOLUME,
+            None,
+            percent_slider(
+                view,
+                "default-volume",
+                &setting::DEFAULT_VOLUME,
+                s.default_volume(),
+            ),
+        ),
+    ]
+}
+
+/// The output picked, whether Plays waits for it, and the one it plays
+/// through now.
+fn output_rows(
+    view: &SettingsView,
+    s: &Settings,
+    theme: &Theme,
+    cx: &mut Context<SettingsView>,
+) -> Vec<Row> {
+    let output = &s.audio_output;
+    let picker = row_for(
+        &setting::AUDIO_OUTPUT_DEVICE,
+        None,
+        device_picker(view, s, theme, cx),
+    );
+    let wait = output.device.as_ref().map(|device| {
+        row_for(
+            &setting::AUDIO_OUTPUT_WAIT_FOR_DEVICE,
+            Some(format!("Nothing plays while {} isn't connected", device.name).into()),
+            Switch::new("wait-for-device", output.wait_for_device)
+                .on_toggle(|&on, _, cx| set(&setting::AUDIO_OUTPUT_WAIT_FOR_DEVICE, on, cx)),
+        )
+    });
+    let standing_in = match AudioEngine::route(cx) {
+        Some(Route::Device {
+            missing: Some(name),
+            ..
+        }) => Some(format!("Until {name} is connected").into()),
+        _ => None,
+    };
+    let through = row(
+        "Playing through",
+        standing_in,
+        div()
+            .text_sm()
+            .text_color(theme.text_muted)
+            .max_w(OUTPUT_MAX_WIDTH)
+            .truncate()
+            .child(AudioEngine::device_description(cx)),
+    );
+    [picker].into_iter().chain(wait).chain([through]).collect()
 }
 
 /// A row for each screen connected, and each one set otherwise that
@@ -124,14 +145,14 @@ fn screen_rows(s: &Settings, cx: &App) -> Vec<Row> {
             continue;
         }
         let hint = match screen_speakers(&screen, cx) {
-            Some(speakers) => format!("Its speakers: {speakers}."),
-            None => "No speakers of its own.".to_owned(),
+            Some(speakers) => format!("Its speakers: {speakers}"),
+            None => "No speakers of its own".to_owned(),
         };
         listed.push((screen.name, hint));
     }
     for (name, &choice) in &s.screen_speakers {
         if choice != ScreenSpeakers::Default && !listed.iter().any(|(listed, _)| listed == name) {
-            listed.push((name.clone(), "Not connected.".to_owned()));
+            listed.push((name.clone(), "Not connected".to_owned()));
         }
     }
     listed

@@ -1387,7 +1387,7 @@ do
 
   ---**List Shortcuts**
   ---
-  ---List each command that keys can run, with the keys that run it now, as Settings → Hotkeys shows them.
+  ---List each command that keys can run, with the keys that run it now, as Settings → Shortcuts shows them.
   ---@return plays.app.settings.keymap.Item[]? result [{command, title, keys, shown}]: the id and title of each command, its keys as the settings file keeps them, and its keys as the menus show them. For a command with no keys, both lists are empty.
   ---@return string? why Why not, if it failed.
   function node.keymap() end

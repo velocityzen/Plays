@@ -11,7 +11,6 @@ use gpui::{App, Context, SharedString, Window, div};
 use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::audio::{AudioEngine, airplay_id, forget_receiver};
-use crate::cast::target::Asks;
 use crate::cast::{AppPairings, Casting, Device, Looking, Protocol, Shows};
 use crate::player_window::all;
 use crate::settings::fields::setting;
@@ -108,30 +107,23 @@ impl Pane for CastingPane {
             let (label, hint) = if looking {
                 (
                     "None yet",
-                    "TVs and speakers on this network show here as they're found.",
+                    "TVs and speakers on this network show here as they're found",
                 )
             } else {
-                (
-                    "Not looking",
-                    "Turn a protocol on to find TVs and speakers.",
-                )
+                ("Not looking", "Turn a protocol on to find TVs and speakers")
             };
             found.push(row(label, Some(hint.into()), div()));
         }
 
         let subtitles = row_for(
             &setting::CASTING_DRAW_TEXT_SUBTITLES,
-            Some(
-                "Subtitles look just as they do in Plays, but the video has to be re-encoded \
-                 to draw them. ASS and SSA subtitles, those sent to a DLNA TV, and any on video \
-                 that's re-encoded anyway are always drawn in."
-                    .into(),
-            ),
+            Some("They look as they do in Plays, but the video is re-encoded".into()),
             div().debug_selector(|| "draw-text-subtitles".into()).child(
                 Switch::new("draw-text-subtitles", s.casting.draw_text_subtitles)
                     .on_toggle(|&on, _, cx| set(&setting::CASTING_DRAW_TEXT_SUBTITLES, on, cx)),
             ),
-        );
+        )
+        .found_by(["burn in"]);
         let mut groups = vec![
             group(Some("Look for devices with"), switches),
             group(Some("Found"), found),
@@ -171,10 +163,6 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
         .paired()
         .into_iter()
         .map(|(id, name)| {
-            let hint = match pairings.asks(&id) {
-                Asks::Pin => "AirPlay: asks for its PIN again once forgotten",
-                Asks::Password => "AirPlay: asks for its password again once forgotten",
-            };
             // Tests find its button by the TV's name: "forget-{name}",
             // which only test builds make.
             let forget = div().debug_selector(|| format!("forget-{name}")).child(
@@ -186,7 +174,7 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
                     }),
                 ),
             );
-            row(name, Some(hint.into()), forget)
+            row(name, Some(Protocol::AirPlay.name().into()), forget)
         })
         .collect()
 }
@@ -239,7 +227,7 @@ fn found_devices(devices: &[Device], outputs: &[DeviceInfo], airplay_looks: bool
 fn shows(shows: Shows) -> &'static str {
     match shows {
         Shows::Video => "Video",
-        Shows::Sound => "Sound only",
+        Shows::Sound => "Audio only",
     }
 }
 

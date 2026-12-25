@@ -215,7 +215,7 @@ fn render_time_menu(theme: &Theme, cx: &Context<BlockView>) -> AnyElement {
     });
     let ends = menu_row(
         "time-ends".to_owned(),
-        "When it ends",
+        setting::TIME_ENDS.title.as_ref(),
         shown.ends,
         cx,
         move |cx| set(setting::TIME_ENDS.key.as_ref(), json!(!shown.ends), cx),

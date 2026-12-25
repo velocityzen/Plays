@@ -58,7 +58,7 @@ fn near(at: Point<Pixels>, expected: Point<Pixels>) {
 /// A way of using the window, as someone at the screen would.
 type Use = fn(&mut VisualTestContext);
 
-/// Change the settings as Settings → Appearance would.
+/// Change the settings as Settings → Windows would.
 fn set(cx: &mut VisualTestContext, change: impl FnOnce(&mut Settings)) {
     cx.update(|_, cx| Settings::update(cx, Save::Later, change));
     cx.run_until_parked();

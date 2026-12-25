@@ -1,4 +1,4 @@
-//! The Hotkeys pane's commands found by Settings' search, and their keys
+//! The Shortcuts pane's commands found by Settings' search, and their keys
 //! recorded, as someone at the screen would (see `crate::testing`).
 
 use gpui::{Bounds, TestAppContext, VisualTestContext, px, size};
@@ -6,11 +6,11 @@ use gpui::{Bounds, TestAppContext, VisualTestContext, px, size};
 use crate::hotkeys;
 use crate::testing::{self, click, open_settings, press, ringed, shows, tab_to};
 
-/// The Settings window at Hotkeys, tall enough to show every command.
-fn hotkeys_pane(cx: &mut TestAppContext) -> VisualTestContext {
+/// The Settings window at Shortcuts, tall enough to show every command.
+fn shortcuts_pane(cx: &mut TestAppContext) -> VisualTestContext {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
-    click(&mut settings, "pane-Hotkeys");
+    click(&mut settings, "pane-Shortcuts");
     let tall = Bounds::new(
         settings.update(|window, _| window.bounds()).origin,
         size(px(900.), px(15_000.)),
@@ -44,7 +44,7 @@ fn clear(cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppContext) {
-    let mut settings = hotkeys_pane(cx);
+    let mut settings = shortcuts_pane(cx);
     let loops = [
         "block.playback.loop.toggle",
         "block.playback.loop.on",
@@ -57,8 +57,8 @@ fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppConte
     }
     assert!(!listed(&mut settings, "window.open_files"));
     assert!(
-        !shows(&mut settings, "restore-hotkeys"),
-        "nor the defaults' row"
+        !shows(&mut settings, "reset-shortcuts"),
+        "nor the row that resets them"
     );
     clear(&mut settings);
 
@@ -94,7 +94,7 @@ fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppConte
     search(&mut settings, "qqqzzz");
     assert!(!listed(&mut settings, "window.open_files"));
     clear(&mut settings);
-    assert!(shows(&mut settings, "restore-hotkeys"), "Escape clears it");
+    assert!(shows(&mut settings, "reset-shortcuts"), "Escape clears it");
     for spec in hotkeys::commands() {
         assert!(
             listed(&mut settings, spec.id),
@@ -106,7 +106,7 @@ fn the_search_finds_commands_by_name_group_keyword_or_keys(cx: &mut TestAppConte
 
 #[gpui::test]
 fn the_search_stays_while_keys_are_recorded(cx: &mut TestAppContext) {
-    let mut settings = hotkeys_pane(cx);
+    let mut settings = shortcuts_pane(cx);
     let keys = |command: &'static str, cx: &mut VisualTestContext| {
         cx.update(|_, cx| hotkeys::keys(command, cx))
     };
@@ -138,7 +138,7 @@ fn the_search_stays_while_keys_are_recorded(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn return_on_a_commands_add_chip_records_its_keys_which_stay_on_the_chip(cx: &mut TestAppContext) {
-    let mut settings = hotkeys_pane(cx);
+    let mut settings = shortcuts_pane(cx);
     let command = "block.playback.loop.on";
     let recording = "hotkey-recording-block.playback.loop.on";
     let keys = |cx: &mut VisualTestContext| cx.update(|_, cx| hotkeys::keys(command, cx));

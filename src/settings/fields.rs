@@ -64,8 +64,8 @@ pub const CONTROLS_SIZES: [(ControlsSize, &str); 2] = [
 
 pub const FILE_NAMES: [(FileNames, &str); 3] = [
     (FileNames::Off, "Off"),
-    (FileNames::NoExtension, "File Name Only"),
-    (FileNames::Full, "Full File Name"),
+    (FileNames::NoExtension, "File name only"),
+    (FileNames::Full, "Full file name"),
 ];
 
 pub const TIME_PRECISIONS: [(TimePrecision, &str); 3] = [
@@ -158,12 +158,12 @@ pub const VISUALIZERS: [(Visualizer, &str); 3] = [
     (Visualizer::Wave, "Wave"),
 ];
 
-/// Plays' tone curves, by short names.
+/// Each way HDR is tone mapped, as the menus call it too.
 pub const TONE_MAPPINGS: [(Tone, &str); 5] = [
     (Tone::Auto, "Auto"),
     (Tone::Curve(ToneCurve::Bt2390), "BT.2390"),
-    (Tone::Curve(ToneCurve::DolbyStatic), "Dolby"),
-    (Tone::Curve(ToneCurve::DolbyStatic203), "Dolby 203"),
+    (Tone::Curve(ToneCurve::DolbyStatic), "Dolby Static"),
+    (Tone::Curve(ToneCurve::DolbyStatic203), "Dolby Static 203"),
     (Tone::Curve(ToneCurve::Reinhard), "Reinhard"),
 ];
 
@@ -333,14 +333,83 @@ macro_rules! settings {
         }
 
         /// Every setting but whether each protocol looks for devices, which
-        /// `all` adds for the protocols there are, in the order the
-        /// Settings window has them.
+        /// `all` puts among them for the protocols there are, in the order
+        /// the Settings window has them.
         static FIELDS: &[&Field] = &[$(&setting::$name),*];
     };
 }
 
 // `super::` where a setting's choices have its name.
 settings! {
+    THEME = ("theme", "Theme", "Appearance", Kind::Choice(|| choices(&THEMES))),
+    ICON_COLOR = ("icon_color", "Icon color", "Appearance", Kind::Choice(|| choices(&ICON_COLORS))),
+    PANELS = ("panels", "Panel style", "Appearance", Kind::Choice(|| choices(&super::PANELS))),
+    OVER_VIDEO_CONTROLS = ("over_video.controls", "Show controls", "Appearance", Kind::Toggle),
+    CONTROLS = (
+        "controls",
+        "Controls appear",
+        "Appearance",
+        Kind::Choice(|| choices(&super::CONTROLS)),
+    ),
+    CONTROLS_SIZE = (
+        "controls_size",
+        "Controls size",
+        "Appearance",
+        Kind::Choice(|| choices(&CONTROLS_SIZES)),
+    ),
+    OVER_VIDEO_TOP_BAR = ("over_video.top_bar", "Show top bar", "Appearance", Kind::Toggle),
+    FILE_NAMES = (
+        "file_names",
+        "File names",
+        "Appearance",
+        Kind::Choice(|| choices(&super::FILE_NAMES)),
+    ),
+    FILE_DETAILS = ("file_details", "File details", "Appearance", Kind::Toggle),
+    OVER_VIDEO_TRACK_SWITCHER = (
+        "over_video.track_switcher",
+        "Show switcher",
+        "Appearance",
+        Kind::Toggle,
+    ),
+    OVER_VIDEO_NOTES = ("over_video.notes", "Show notes", "Appearance", Kind::Toggle),
+    COLUMNS = ("columns", "Columns", "Windows", Kind::Choice(|| choices(&super::COLUMNS))),
+    LOCK_TO_MEDIA = ("lock_to_media", "Lock window to media size", "Windows", Kind::Toggle),
+    FLOAT_ON_TOP = ("float_on_top", "Float on top", "Windows", Kind::Choice(|| choices(&FLOATING))),
+    BLOCK_FOCUS = (
+        "block_focus",
+        "Block focus",
+        "Windows",
+        Kind::Choice(|| choices(&BLOCK_FOCUSES)),
+    ),
+    MARK_BLOCK_IN_FRONT = ("mark_block_in_front", "Mark focused block", "Windows", Kind::Toggle),
+    FULL_SCREEN = (
+        "full_screen",
+        "Full screen mode",
+        "Windows",
+        Kind::Choice(|| choices(&FULL_SCREENS)),
+    ),
+    BLACK_OUT_SCREENS = ("black_out_screens", "Black out other screens", "Windows", Kind::Toggle),
+    EMPTY_WINDOW_AT_LAUNCH = (
+        "empty_window_at_launch",
+        "Open an empty window at launch",
+        "Windows",
+        Kind::Toggle,
+    ),
+    QUIT_WITH_LAST_WINDOW = (
+        "quit_with_last_window",
+        "Quit when the last window closes",
+        "Windows",
+        Kind::Toggle,
+    ),
+    MENU_BAR_ICON = ("menu_bar_icon", "Show menu bar icon", "Windows", Kind::Toggle),
+    HIDE_FROM_DOCK = ("hide_from_dock", "Hide from the Dock", "Windows", Kind::Toggle),
+    SCREENSAVER = ("screensaver", "Screensaver", "Windows", Kind::Toggle),
+    SCREENSAVER_MINUTES = (
+        "screensaver_minutes",
+        "Screensaver starts after",
+        "Windows",
+        Kind::Choice(|| choices(&super::SCREENSAVER_MINUTES)),
+    ),
     AUTOPLAY = ("autoplay", "Play files when opened", "Playback", Kind::Toggle),
     SEVERAL_FILES = (
         "several_files",
@@ -348,22 +417,16 @@ settings! {
         "Playback",
         Kind::Choice(|| choices(&super::SEVERAL_FILES)),
     ),
-    OPEN_IN_NEW_WINDOW = (
-        "open_in_new_window",
-        "Open in a new window",
-        "Playback",
-        Kind::Toggle,
-    ),
+    OPEN_IN_NEW_WINDOW = ("open_in_new_window", "Open in a new window", "Playback", Kind::Toggle),
+    RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
+    LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
     PLAY_NEXT_EPISODE = ("play_next_episode", "Play the next episode", "Playback", Kind::Toggle),
     NEXT_EPISODE_COUNTDOWN = (
         "next_episode_countdown",
-        "Count down to the next episode",
+        "Show next episode countdown",
         "Playback",
         Kind::Toggle,
     ),
-    LOOP_BY_DEFAULT = ("loop_by_default", "Loop new files", "Playback", Kind::Toggle),
-    RESUME_FILES = ("resume_files", "Resume files where they were left", "Playback", Kind::Toggle),
-    DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Playback", PERCENT),
     SEEK_STEP_SECONDS = (
         "seek_step_seconds",
         "Seek step",
@@ -380,104 +443,39 @@ settings! {
     CHAPTER_MARKS = ("chapter_marks", "Show chapters", "Playback", Kind::Toggle),
     TIME_PRECISION = (
         "time.precision",
-        "Precision",
+        "Time precision",
         "Playback",
         Kind::Choice(|| choices(&TIME_PRECISIONS)),
     ),
     TIME_DURATION = (
         "time.duration",
-        "Duration",
+        "Show duration as",
         "Playback",
         Kind::Choice(|| choices(&TIME_DURATIONS)),
     ),
-    TIME_ENDS = ("time.ends", "When it ends", "Playback", Kind::Toggle),
+    TIME_ENDS = ("time.ends", "Show end time", "Playback", Kind::Toggle),
     PLAYLIST_ROWS_FORMAT = (
         "playlist_rows.format",
-        "Show files by",
+        "Show playlist files by",
         "Playback",
         Kind::Choice(|| choices(&ROW_FORMATS)),
     ),
-    PLAYLIST_ROWS_PATTERN = ("playlist_rows.pattern", "Pattern", "Playback", Kind::Pattern),
-    GAPLESS = ("gapless", "Play sound files without gaps", "Playback", Kind::Toggle),
+    PLAYLIST_ROWS_PATTERN = (
+        "playlist_rows.pattern",
+        "Playlist pattern",
+        "Playback",
+        Kind::Pattern,
+    ),
+    GAPLESS = ("gapless", "Play audio files without gaps", "Playback", Kind::Toggle),
     RESUME_IN_PLAYLISTS = (
         "resume_in_playlists",
         "Resume files in a playlist",
         "Playback",
         Kind::Toggle,
     ),
-    MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
-    AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output", "Audio", Kind::Output),
-    AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
-        "audio_output.wait_for_device",
-        "Wait for it",
-        "Audio",
-        Kind::Toggle,
-    ),
-    SOUND_FOLLOWS_SCREEN = (
-        "sound_follows_screen",
-        "Play on the screen's speakers",
-        "Audio",
-        Kind::Toggle,
-    ),
-    SCREEN_SPEAKERS = ("screen_speakers", "Each screen's speakers", "Audio", Kind::Screens),
-    LANGUAGES_AUDIO = ("languages.audio", "Audio languages", "Audio", Kind::Languages),
-    MUSIC_MODE_VISUALIZER = (
-        "music_mode.visualizer",
-        "Visualizer",
-        "Music",
-        Kind::Choice(|| choices(&VISUALIZERS)),
-    ),
-    MUSIC_MODE_SHOW_QUALITY = ("music_mode.show_quality", "Show quality", "Music", Kind::Toggle),
-    MUSIC_MODE_COVER_BACKGROUND = (
-        "music_mode.cover_background",
-        "Cover background",
-        "Music",
-        Kind::Toggle,
-    ),
-    VIDEO_FIT = ("video_fit", "Scaling", "Video", Kind::Choice(|| choices(&FITS))),
-    UPSCALING = (
-        "upscaling",
-        "Upscaling",
-        "Video",
-        Kind::Choice(|| choices(&UPSCALINGS)),
-    ),
-    DEINTERLACE = ("deinterlace", "Deinterlace", "Video", Kind::Toggle),
-    DEBLOCKING = (
-        "deblocking",
-        "Deblocking",
-        "Video",
-        Kind::Choice(|| choices(&DEBLOCKINGS)),
-    ),
-    SDR_GAMMA = ("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
-    HDR_GAMMA = ("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),
-    TONE_MAPPING = (
-        "tone_mapping",
-        "Tone mapping",
-        "Video",
-        Kind::Choice(|| choices(&TONE_MAPPINGS)),
-    ),
-    TRANSPARENCY = (
-        "transparency",
-        "Transparency",
-        "Video",
-        Kind::Choice(|| choices(&TRANSPARENCIES)),
-    ),
-    TRANSPARENCY_COLOR = (
-        "transparency_color",
-        "Transparency color",
-        "Video",
-        Kind::Choice(|| choices(&TRANSPARENCY_COLORS)),
-    ),
-    MAX_RESOLUTION = (
-        "max_resolution",
-        "Resolution limit",
-        "Video",
-        Kind::Choice(|| choices(&RESOLUTIONS)),
-    ),
-    HARDWARE_DECODING = ("hardware_decoding", "Hardware decoding", "Video", Kind::Toggle),
     SUBTITLES_FILE_STYLES = (
         "subtitles.file_styles",
-        "File's own styles",
+        "Use the file's styles",
         "Subtitles",
         Kind::Toggle,
     ),
@@ -504,7 +502,7 @@ settings! {
     ),
     SUBTITLES_BACKGROUND_OPACITY = (
         "subtitles.background_opacity",
-        "Background",
+        "Background opacity",
         "Subtitles",
         PERCENT,
     ),
@@ -517,7 +515,7 @@ settings! {
     SUBTITLES_AREA = ("subtitles.area", "Place on", "Subtitles", Kind::Choice(|| choices(&AREAS))),
     SUBTITLES_POSITION = (
         "subtitles.position",
-        "Height",
+        "Height above bottom",
         "Subtitles",
         range(&SUBTITLE_POSITION_RANGE),
     ),
@@ -527,6 +525,85 @@ settings! {
         "Subtitles",
         Kind::Languages,
     ),
+    VIDEO_FIT = ("video_fit", "Fit or fill", "Video", Kind::Choice(|| choices(&FITS))),
+    UPSCALING = ("upscaling", "Upscaling", "Video", Kind::Choice(|| choices(&UPSCALINGS))),
+    DEINTERLACE = ("deinterlace", "Deinterlace", "Video", Kind::Toggle),
+    DEBLOCKING = ("deblocking", "Deblocking", "Video", Kind::Choice(|| choices(&DEBLOCKINGS))),
+    TRANSPARENCY = (
+        "transparency",
+        "Transparency",
+        "Video",
+        Kind::Choice(|| choices(&TRANSPARENCIES)),
+    ),
+    TRANSPARENCY_COLOR = (
+        "transparency_color",
+        "Transparency color",
+        "Video",
+        Kind::Choice(|| choices(&TRANSPARENCY_COLORS)),
+    ),
+    TONE_MAPPING = (
+        "tone_mapping",
+        "Tone mapping",
+        "Video",
+        Kind::Choice(|| choices(&TONE_MAPPINGS)),
+    ),
+    SDR_GAMMA = ("sdr_gamma", "SDR gamma", "Video", range(&GAMMA_RANGE)),
+    HDR_GAMMA = ("hdr_gamma", "HDR gamma", "Video", range(&GAMMA_RANGE)),
+    MAX_RESOLUTION = (
+        "max_resolution",
+        "Resolution limit",
+        "Video",
+        Kind::Choice(|| choices(&RESOLUTIONS)),
+    ),
+    HARDWARE_DECODING = ("hardware_decoding", "Hardware decoding", "Video", Kind::Toggle),
+    MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
+    DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Audio", PERCENT),
+    AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output device", "Audio", Kind::Output),
+    AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
+        "audio_output.wait_for_device",
+        "Wait for output device",
+        "Audio",
+        Kind::Toggle,
+    ),
+    SOUND_FOLLOWS_SCREEN = (
+        "sound_follows_screen",
+        "Play on the screen's speakers",
+        "Audio",
+        Kind::Toggle,
+    ),
+    SCREEN_SPEAKERS = ("screen_speakers", "Each screen's speakers", "Audio", Kind::Screens),
+    LANGUAGES_AUDIO = ("languages.audio", "Audio languages", "Audio", Kind::Languages),
+    MUSIC_MODE_VISUALIZER = (
+        "music_mode.visualizer",
+        "Visualizer",
+        "Music",
+        Kind::Choice(|| choices(&VISUALIZERS)),
+    ),
+    MUSIC_MODE_SHOW_QUALITY = (
+        "music_mode.show_quality",
+        "Show audio quality",
+        "Music",
+        Kind::Toggle,
+    ),
+    MUSIC_MODE_COVER_BACKGROUND = (
+        "music_mode.cover_background",
+        "Cover background",
+        "Music",
+        Kind::Toggle,
+    ),
+    CASTING_DRAW_TEXT_SUBTITLES = (
+        "casting.draw_text_subtitles",
+        "Always draw text subtitles into the video",
+        "Casting",
+        Kind::Toggle,
+    ),
+    CASTING_RECEIVE = (
+        "casting.receive",
+        "Let other Plays cast here",
+        "Plays on Plays",
+        Kind::Toggle,
+    ),
+    CASTING_RECEIVE_NAME = ("casting.receive_name", "Name", "Plays on Plays", Kind::Name),
     SCREENSHOTS_FOLDER = ("screenshots.folder", "Folder", "Screenshots", Kind::Folder),
     SCREENSHOTS_FORMAT = (
         "screenshots.format",
@@ -543,136 +620,19 @@ settings! {
             max: *JPEG_QUALITY_RANGE.end() as f64,
         },
     ),
-    SCREENSHOTS_SUBTITLES = ("screenshots.subtitles", "Subtitles", "Screenshots", Kind::Toggle),
+    SCREENSHOTS_SUBTITLES = (
+        "screenshots.subtitles",
+        "Include subtitles",
+        "Screenshots",
+        Kind::Toggle,
+    ),
     SCREENSHOTS_HDR = (
         "screenshots.hdr",
         "HDR video",
         "Screenshots",
         Kind::Choice(|| choices(&HDRS)),
     ),
-    HOTKEYS = ("hotkeys", "Shortcuts", "Hotkeys", Kind::Keys),
-    THEME = ("theme", "Theme", "Appearance", Kind::Choice(|| choices(&THEMES))),
-    ICON_COLOR = (
-        "icon_color",
-        "Icon color",
-        "Appearance",
-        Kind::Choice(|| choices(&ICON_COLORS)),
-    ),
-    COLUMNS = ("columns", "Columns", "Appearance", Kind::Choice(|| choices(&super::COLUMNS))),
-    LOCK_TO_MEDIA = ("lock_to_media", "Lock window to media size", "Appearance", Kind::Toggle),
-    BLOCK_FOCUS = (
-        "block_focus",
-        "Block focus",
-        "Appearance",
-        Kind::Choice(|| choices(&BLOCK_FOCUSES)),
-    ),
-    MARK_BLOCK_IN_FRONT = (
-        "mark_block_in_front",
-        "Mark block in front",
-        "Appearance",
-        Kind::Toggle
-    ),
-    CONTROLS = (
-        "controls",
-        "Player controls",
-        "Appearance",
-        Kind::Choice(|| choices(&super::CONTROLS)),
-    ),
-    CONTROLS_SIZE = (
-        "controls_size",
-        "Player controls size",
-        "Appearance",
-        Kind::Choice(|| choices(&CONTROLS_SIZES)),
-    ),
-    PANELS = (
-        "panels",
-        "Panels",
-        "Appearance",
-        Kind::Choice(|| choices(&super::PANELS)),
-    ),
-    FILE_NAMES = (
-        "file_names",
-        "File names",
-        "Appearance",
-        Kind::Choice(|| choices(&super::FILE_NAMES)),
-    ),
-    FILE_DETAILS = ("file_details", "File details", "Appearance", Kind::Toggle),
-    OVER_VIDEO_CONTROLS = ("over_video.controls", "Show controls", "Appearance", Kind::Toggle),
-    OVER_VIDEO_TOP_BAR = ("over_video.top_bar", "Show the top bar", "Appearance", Kind::Toggle),
-    OVER_VIDEO_TRACK_SWITCHER = (
-        "over_video.track_switcher",
-        "Show the switcher",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    OVER_VIDEO_NOTES = ("over_video.notes", "Show notes", "Appearance", Kind::Toggle),
-    FLOAT_ON_TOP = (
-        "float_on_top",
-        "Float on top",
-        "Appearance",
-        Kind::Choice(|| choices(&FLOATING)),
-    ),
-    FULL_SCREEN = (
-        "full_screen",
-        "Full screen",
-        "Appearance",
-        Kind::Choice(|| choices(&FULL_SCREENS)),
-    ),
-    BLACK_OUT_SCREENS = (
-        "black_out_screens",
-        "Black out other screens",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    EMPTY_WINDOW_AT_LAUNCH = (
-        "empty_window_at_launch",
-        "Open an empty window at launch",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    QUIT_WITH_LAST_WINDOW = (
-        "quit_with_last_window",
-        "Quit when the last window closes",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    MENU_BAR_ICON = (
-        "menu_bar_icon",
-        "Keep in the menu bar",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    HIDE_FROM_DOCK = (
-        "hide_from_dock",
-        "Hide from the Dock",
-        "Appearance",
-        Kind::Toggle,
-    ),
-    SCREENSAVER = ("screensaver", "Screensaver", "Appearance", Kind::Toggle),
-    SCREENSAVER_MINUTES = (
-        "screensaver_minutes",
-        "Start after",
-        "Appearance",
-        Kind::Choice(|| choices(&super::SCREENSAVER_MINUTES)),
-    ),
-    CASTING_DRAW_TEXT_SUBTITLES = (
-        "casting.draw_text_subtitles",
-        "Always draw text subtitles into the video",
-        "Casting",
-        Kind::Toggle,
-    ),
-    CASTING_RECEIVE = (
-        "casting.receive",
-        "Let other Plays cast here",
-        "Plays on Plays",
-        Kind::Toggle,
-    ),
-    CASTING_RECEIVE_NAME = (
-        "casting.receive_name",
-        "Name",
-        "Plays on Plays",
-        Kind::Name,
-    ),
+    HOTKEYS = ("hotkeys", "Shortcuts", "Shortcuts", Kind::Keys),
     COMMAND_LINE_CONTROL = (
         "command_line_control",
         "Allow control from the command line",
@@ -699,7 +659,11 @@ pub fn look_with(protocol: Protocol) -> String {
 pub fn looking_with(protocol: Protocol) -> Field {
     Field {
         key: look_with(protocol).into(),
-        title: protocol.name().into(),
+        title: match protocol {
+            Protocol::Plays => "Look for other Plays",
+            _ => protocol.name(),
+        }
+        .into(),
         pane: match protocol {
             Protocol::Plays => "Plays on Plays",
             _ => "Casting",
@@ -708,14 +672,26 @@ pub fn looking_with(protocol: Protocol) -> Field {
     }
 }
 
-/// Every setting, with whether each of `protocols` looks for devices.
+/// Every setting, in the order the Settings window has them, with whether
+/// each of `protocols` looks for devices: first on Casting, but other
+/// Plays' last on their own pane.
 pub fn all(protocols: &[Protocol]) -> Vec<Field> {
-    let looking = protocols.iter().map(|&protocol| looking_with(protocol));
-    FIELDS
-        .iter()
-        .map(|&field| field.clone())
-        .chain(looking)
-        .collect()
+    let looking = |plays: bool| {
+        (protocols.iter())
+            .filter(move |&&protocol| (protocol == Protocol::Plays) == plays)
+            .map(|&protocol| looking_with(protocol))
+    };
+    let mut all = Vec::with_capacity(FIELDS.len() + protocols.len());
+    for &field in FIELDS {
+        if field.key == setting::CASTING_DRAW_TEXT_SUBTITLES.key {
+            all.extend(looking(false));
+        }
+        all.push(field.clone());
+        if field.key == setting::CASTING_RECEIVE_NAME.key {
+            all.extend(looking(true));
+        }
+    }
+    all
 }
 
 /// The setting `key` names, of those `all` gives for `protocols`.

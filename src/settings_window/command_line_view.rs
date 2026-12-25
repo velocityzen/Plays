@@ -41,11 +41,7 @@ impl Pane for CommandLinePane {
     ) -> Vec<Group> {
         let mut rows = vec![row_for(
             &setting::COMMAND_LINE_CONTROL,
-            Some(
-                "Lets plays in a terminal, and scripts, run any command, list the \
-                 windows and blocks, and hear what changes"
-                    .into(),
-            ),
+            Some("Lets scripts, and plays in a terminal, run any command".into()),
             Switch::new("command-line-control", s.command_line_control)
                 .on_toggle(|&on, _, cx| set(&setting::COMMAND_LINE_CONTROL, on, cx)),
         )];
@@ -72,7 +68,7 @@ impl Pane for CommandLinePane {
         if api::find("cli.install").is_some() {
             rows.push(row(
                 "Command line tool",
-                Some("Links plays into /usr/local/bin, where a terminal finds it.".into()),
+                Some("Links plays into /usr/local/bin".into()),
                 Button::new("install-cli", "Install")
                     .on_click(|_, _, cx| api::dispatch(Invocation::new("cli.install"), cx)),
             ));

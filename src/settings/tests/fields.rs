@@ -39,20 +39,59 @@ fn every_setting_the_file_keeps_has_a_key() {
     let mut keys: Vec<String> = all(&[]).into_iter().map(|f| f.key.into_owned()).collect();
     keys.sort();
     assert_eq!(keys, kept);
+}
 
-    let protocols = all(&[Protocol::Chromecast, Protocol::Dlna, Protocol::Plays]);
-    let looking: Vec<(&str, &str, &str)> = protocols[protocols.len() - 3..]
-        .iter()
-        .map(|field| (field.key.as_ref(), field.title.as_ref(), field.pane))
-        .collect();
+#[test]
+fn looking_with_each_protocol_is_listed_where_settings_shows_it() {
+    let listed = all(&[Protocol::Chromecast, Protocol::Plays, Protocol::Dlna]);
+    let on = |pane: &str| -> Vec<(String, String)> {
+        (listed.iter())
+            .filter(|field| field.pane == pane)
+            .map(|field| (field.key.to_string(), field.title.to_string()))
+            .collect()
+    };
+    let row = |key: &str, title: &str| (key.to_owned(), title.to_owned());
     assert_eq!(
-        looking,
+        on("Casting"),
         [
-            ("casting.look_with.Chromecast", "Chromecast", "Casting"),
-            ("casting.look_with.DLNA", "DLNA", "Casting"),
-            ("casting.look_with.Plays", "Plays", "Plays on Plays"),
+            row("casting.look_with.Chromecast", "Chromecast"),
+            row("casting.look_with.DLNA", "DLNA"),
+            row(
+                "casting.draw_text_subtitles",
+                "Always draw text subtitles into the video"
+            ),
         ]
     );
+    assert_eq!(
+        on("Plays on Plays").last(),
+        Some(&row("casting.look_with.Plays", "Look for other Plays"))
+    );
+    let without = all(&[]);
+    assert_eq!(without.len() + 3, listed.len(), "each once");
+    assert!(
+        without
+            .iter()
+            .all(|field| !field.key.starts_with(LOOK_WITH))
+    );
+}
+
+/// The palette lists settings by title alone, with their pane beside it.
+#[test]
+fn no_two_settings_have_the_same_title() {
+    let mut titles: Vec<_> = all(&[Protocol::Chromecast, Protocol::Plays, Protocol::Dlna])
+        .into_iter()
+        .map(|field| field.title)
+        .collect();
+    titles.sort();
+    let twice = titles.windows(2).find(|pair| pair[0] == pair[1]);
+    assert_eq!(twice, None);
+}
+
+/// The menu bar lists these too, so none can be missing.
+#[test]
+fn every_way_to_tone_map_is_offered_by_name_in_turn() {
+    let offered: Vec<Tone> = TONE_MAPPINGS.iter().map(|(tone, _)| *tone).collect();
+    assert_eq!(offered, Tone::all().collect::<Vec<_>>());
 }
 
 #[test]

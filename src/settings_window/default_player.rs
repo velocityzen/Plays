@@ -52,10 +52,9 @@ impl State {
             (None, true, _) => "Setting…".to_owned(),
             (None, false, Some(made)) => made.clone(),
             (None, false, None) if mac => {
-                "Pick formats below for Plays to open. macOS asks you to confirm each one."
-                    .to_owned()
+                "macOS asks you to confirm each format picked below".to_owned()
             }
-            (None, false, None) => "Pick formats below for Plays to open.".to_owned(),
+            (None, false, None) => "Pick formats below".to_owned(),
         }
     }
 

@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::SettingsView;
-use super::form::{Group, Row, group, row, set};
+use super::form::{Group, Row, group, row_for, set};
 use super::languages::{List, added, down, moved, offered, removed, up};
 use crate::settings::Settings;
 use media::tracks::language_name;
@@ -88,10 +88,9 @@ pub(super) fn languages_group(
     cx: &mut Context<SettingsView>,
 ) -> Group {
     let chosen = list.of(s);
-    let (label, hint) = list.says();
-    let mut rows = vec![row(
-        label,
-        Some(hint.into()),
+    let mut rows = vec![row_for(
+        list.field(),
+        Some(list.hint().into()),
         add_language(view, list, chosen, theme, cx),
     )];
     rows.extend((0..chosen.len()).map(|at| language_row(list, chosen, at, theme, cx)));

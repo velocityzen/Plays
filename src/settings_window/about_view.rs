@@ -14,7 +14,7 @@ use gpui::prelude::*;
 use gpui::{Context, Div, FontWeight, SharedString, Window, div};
 use serde::Deserialize;
 
-use super::form::{Group, Row, group, row, set};
+use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::app::about::{self, LICENSE};
 use crate::app::updates::{self, Found, State};
@@ -292,14 +292,12 @@ fn credit(library: &'static Credit, texts: &'static [String]) -> Entry {
                  another FFmpeg."
                     .into(),
             ),
-            ..entry.hint("Opens and decodes files and streams.")
+            ..entry.hint("Opens and decodes files and streams")
         },
-        "dav1d" => entry.hint("Decodes AV1 video, in FFmpeg."),
-        "GPUI" => entry.hint("Draws the windows. Made by the Zed team at Zed Industries."),
-        "Lua" => entry.hint("Runs the scripts plays do runs."),
-        "dash.js" => {
-            entry.hint("Picks the version of a stream to fetch, its rules ported to Rust.")
-        }
+        "dav1d" => entry.hint("Decodes AV1 video, in FFmpeg"),
+        "GPUI" => entry.hint("Draws the windows, by the Zed team at Zed Industries"),
+        "Lua" => entry.hint("Runs the scripts plays do runs"),
+        "dash.js" => entry.hint("Picks the version of a stream to fetch, its rules ported to Rust"),
         _ => entry,
     }
 }
@@ -351,7 +349,7 @@ fn said(state: &State) -> (String, Option<String>) {
         ),
         State::Idle => (
             format!("Plays {version}"),
-            Some("Not checked for updates yet.".into()),
+            Some("Not checked for updates yet".into()),
         ),
         State::Checking => ("Checking for updates…".into(), None),
         State::UpToDate => (format!("Plays {version} is up to date"), None),
@@ -361,11 +359,11 @@ fn said(state: &State) -> (String, Option<String>) {
         ),
         State::Ready(found) => (
             format!("Plays {} is ready to install", found.version),
-            Some("It's installed as Plays restarts, or when it quits.".into()),
+            Some("It's installed as Plays restarts, or when it quits".into()),
         ),
         State::Installed(found) => (
             format!("Plays {} is installed", found.version),
-            Some("It runs once Plays starts again.".into()),
+            Some("It runs once Plays starts again".into()),
         ),
         State::Failed(why) => ("Plays couldn't update".into(), Some(capitalized(why))),
     }
@@ -403,13 +401,9 @@ fn status_row(state: &State, moves: bool) -> Row {
 
 /// Whether Plays checks by itself.
 fn automatic_row(s: &Settings, state: &State) -> Row {
-    row(
-        "Check for updates automatically",
-        Some(
-            "A minute after Plays starts, then once a day. An update found downloads by \
-             itself."
-                .into(),
-        ),
+    row_for(
+        &setting::CHECK_FOR_UPDATES,
+        Some("Once a day, and downloads the update it finds".into()),
         Switch::new("check-for-updates", s.check_for_updates)
             .disabled(matches!(state, State::Off(_)))
             .on_toggle(|&on, _, cx| set(&setting::CHECK_FOR_UPDATES, on, cx)),

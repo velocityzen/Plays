@@ -1,4 +1,4 @@
-//! Plays' icon in the system's menu bar (macOS), as Settings → Appearance
+//! Plays' icon in the system's menu bar (macOS), as Settings → Windows
 //! has it (`Settings::in_menu_bar`), and its menu: what the block in front
 //! plays, its controls, and what opens a window or a file. It's set with the
 //! app's menus, as what it shows changes (`menus::look_again`). With the

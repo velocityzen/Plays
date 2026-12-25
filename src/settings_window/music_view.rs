@@ -41,7 +41,7 @@ impl Pane for MusicPane {
             vec![
                 row_for(
                     &setting::MUSIC_MODE_VISUALIZER,
-                    Some("The speaker moves with the level, the wave with the pitches".into()),
+                    None,
                     select(
                         view,
                         "visualizer",
@@ -53,19 +53,17 @@ impl Pane for MusicPane {
                 ),
                 row_for(
                     &setting::MUSIC_MODE_SHOW_QUALITY,
-                    Some(
-                        "Its codec, bits, sample rate, channels and bit rate, under its tags"
-                            .into(),
-                    ),
+                    Some("Codec, bits, sample rate, channels and bit rate".into()),
                     Switch::new("show-quality", mode.show_quality)
                         .on_toggle(|&on, _, cx| set(&setting::MUSIC_MODE_SHOW_QUALITY, on, cx)),
                 ),
                 row_for(
                     &setting::MUSIC_MODE_COVER_BACKGROUND,
-                    Some("A blur of the cover's colors fills the block under the cover".into()),
+                    None,
                     Switch::new("cover-background", mode.cover_background)
                         .on_toggle(|&on, _, cx| set(&setting::MUSIC_MODE_COVER_BACKGROUND, on, cx)),
-                ),
+                )
+                .found_by(["blur"]),
             ],
         )]
     }

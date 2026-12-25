@@ -539,7 +539,7 @@ fn playback_ways(plan: &Plan) -> Option<Vec<Way>> {
     })
 }
 
-/// Keys for the play button, as Settings → Hotkeys sets them.
+/// Keys for the play button, as Settings → Shortcuts sets them.
 fn hotkeys() -> serde_json::Value {
     json!({"key": "hotkeys", "value": {"block.playback.play_pause": ["ctrl-p"]}})
 }

@@ -1,4 +1,4 @@
-//! Hotkeys: every command that takes keys, a group for each namespace,
+//! Shortcuts: every command that takes keys, a group for each namespace,
 //! found by its title, its keywords and its keys, as saved (`cmd-o`) and
 //! shown (`⌘O`). Click + and press keys to add one.
 
@@ -13,10 +13,10 @@ use crate::settings::Settings;
 use crate::settings::fields::setting;
 use ui::components::{Button, ComponentSize, ControlFrame, Icon, Sizable};
 use ui::focus;
-use ui::theme::settings::{HOTKEY_KEYS_MAX_WIDTH, HOTKEYS_COLOR};
+use ui::theme::settings::{HOTKEY_KEYS_MAX_WIDTH, SHORTCUTS_COLOR};
 use ui::theme::{Theme, radius};
 
-pub(super) struct HotkeysPane;
+pub(super) struct ShortcutsPane;
 
 /// Waiting for keys to add as a shortcut, and what the last ones did.
 #[derive(Default)]
@@ -35,9 +35,9 @@ impl Recording {
     }
 }
 
-impl Pane for HotkeysPane {
+impl Pane for ShortcutsPane {
     fn name(&self) -> &'static str {
-        "Hotkeys"
+        "Shortcuts"
     }
 
     fn icon(&self) -> &'static str {
@@ -45,10 +45,11 @@ impl Pane for HotkeysPane {
     }
 
     fn color(&self) -> u32 {
-        HOTKEYS_COLOR
+        SHORTCUTS_COLOR
     }
 
-    /// The defaults' row, then a group of commands for each namespace.
+    /// The row that resets them all, then a group of commands for each
+    /// namespace.
     fn content(
         &self,
         view: &mut SettingsView,
@@ -59,15 +60,15 @@ impl Pane for HotkeysPane {
     ) -> Vec<Group> {
         let mut groups = vec![group(
             None,
-            vec![row(
-                "Default shortcuts",
-                Some(
-                    "Shortcuts go to the block last clicked. Click + and press keys to add one."
-                        .into(),
-                ),
-                Button::new("restore-hotkeys", "Restore")
-                    .on_click(|_, _, cx| reset(&setting::HOTKEYS, cx)),
-            )],
+            vec![
+                row(
+                    "Reset all shortcuts",
+                    Some("To add a shortcut to a command, click + and press its keys".into()),
+                    Button::new("reset-shortcuts", "Reset")
+                        .on_click(|_, _, cx| reset(&setting::HOTKEYS, cx)),
+                )
+                .found_by(["hotkeys", "default"]),
+            ],
         )];
         let now = Hotkeys::of(s);
         for (namespace, title) in NAMESPACES {
@@ -210,5 +211,5 @@ fn key_chips(
 }
 
 #[cfg(test)]
-#[path = "tests/hotkeys_view.rs"]
+#[path = "tests/shortcuts_view.rs"]
 mod tests;

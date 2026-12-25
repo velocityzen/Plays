@@ -93,6 +93,7 @@ fn each_kind_of_control_sets_its_setting_by_command(cx: &mut TestAppContext) {
 
     click(&mut window, "pane-Appearance");
     click(&mut window, "theme-Dark");
+    click(&mut window, "pane-Windows");
     click(&mut window, "columns-2");
     assert_eq!(
         recorded(&mut window),
@@ -113,8 +114,8 @@ fn each_kind_of_control_sets_its_setting_by_command(cx: &mut TestAppContext) {
         .casting
         .looks_with(Protocol::Fake)));
 
-    click(&mut window, "pane-Hotkeys");
-    click(&mut window, "restore-hotkeys");
+    click(&mut window, "pane-Shortcuts");
+    click(&mut window, "reset-shortcuts");
     assert_eq!(
         recorded(&mut window),
         [Invocation::new("app.settings.reset").with_args(json!({"key": "hotkeys"}))]
@@ -261,10 +262,7 @@ fn lists_every_setting_with_what_it_takes(cx: &mut TestAppContext) {
         2,
         "Settings and how they start out, once each"
     );
-    assert_eq!(
-        listed[0]["key"], "autoplay",
-        "in the order Settings has them"
-    );
+    assert_eq!(listed[0]["key"], "theme", "in the order Settings has them");
     assert_eq!(
         entry(&listed, "theme"),
         json!({
@@ -392,7 +390,7 @@ fn a_reload_picks_up_the_file(cx: &mut TestAppContext) {
     crate::files::write_whole(&file, text.as_bytes()).unwrap();
     assert_eq!(
         run(&mut cx, "app.settings.reload", Value::Null),
-        Ok(json!(["subtitles.size", "theme", "columns"])),
+        Ok(json!(["theme", "columns", "subtitles.size"])),
         "the settings it changed"
     );
     assert_eq!(
@@ -490,8 +488,8 @@ fn copies_the_version_and_what_a_bug_report_needs(cx: &mut TestAppContext) {
     expected.pop();
     expected.extend([
         "Settings changed:".to_owned(),
-        "  subtitles.size: 1.5".to_owned(),
         "  theme: \"dark\"".to_owned(),
+        "  subtitles.size: 1.5".to_owned(),
     ]);
     assert_eq!(
         run(&mut cx, "app.copy_debug_info", Value::Null),

@@ -54,6 +54,7 @@ icons!(
     "terminal",
     "video",
     "volume",
+    "window",
     "window-max",
     "window-min",
 );

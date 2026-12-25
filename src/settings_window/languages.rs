@@ -38,17 +38,11 @@ impl List {
         }
     }
 
-    /// What the first row says, and its hint.
-    pub fn says(self) -> (&'static str, &'static str) {
+    /// What the first row's hint says.
+    pub fn hint(self) -> &'static str {
         match self {
-            Self::Audio => (
-                "Play audio in",
-                "The first of these a file has, else its own.",
-            ),
-            Self::Subtitles => (
-                "Show subtitles in",
-                "The first of these a file has, else those beside it or its own.",
-            ),
+            Self::Audio => "The first of these a file has, else its own",
+            Self::Subtitles => "The first of these a file has, else those beside it or its own",
         }
     }
 }

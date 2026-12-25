@@ -1,5 +1,5 @@
 //! The empty window's screensaver. Left alone in front for a while
-//! (Settings → Appearance), the window fades its buttons out and its logo
+//! (Settings → Windows), the window fades its buttons out and its logo
 //! sets off across it, bouncing off its edges and taking the next color at
 //! each, as old DVD players' did. Used again (the mouse moved, pressed or
 //! scrolled in it, a key pressed, the window brought to the front or sent

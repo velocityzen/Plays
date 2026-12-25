@@ -25,7 +25,10 @@ use crate::cast::target::{Device, Error, Session};
 use crate::cast::{AppPairings, Casting, Looker, Looking, Protocol, Shows, Target};
 use crate::files::Folder;
 use crate::screens;
-use crate::settings::{AudioDevice, MusicMode, PanelLook, Save, Settings, Visualizer, fields};
+use crate::settings::{
+    AudioDevice, MusicMode, PanelLook, RowFormat, Save, ScreenshotFormat, Settings, Transparency,
+    Visualizer, fields,
+};
 use crate::settings_window::place::forget_settings_place;
 use crate::testing::{
     self, Gate, click, find, open_about, open_settings, press, ringed, shows, tab_to, wait_until,
@@ -249,7 +252,6 @@ fn volumes_past_full_in_the_file_show_at_full(cx: &mut TestAppContext) {
     let mut settings = open_settings(&mut cx);
     click(&mut settings, "pane-Audio");
     assert_eq!(shown_by(&mut settings, "master-volume"), "100%");
-    click(&mut settings, "pane-Playback");
     assert_eq!(shown_by(&mut settings, "default-volume"), "100%");
 }
 
@@ -260,7 +262,7 @@ fn picking_how_much_of_a_live_stream_is_recorded_sets_it(cx: &mut TestAppContext
     let recorded =
         |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().live_recording());
     click(&mut settings, "pane-Playback");
-    testing::scroll_to(&mut settings, "live-recording-Off");
+    testing::scroll_to(&mut settings, "live-recording");
     assert_eq!(recorded(&mut settings), 2 << 30, "the default");
     for (choice, bytes) in [
         ("live-recording-Off", 0),
@@ -270,6 +272,7 @@ fn picking_how_much_of_a_live_stream_is_recorded_sets_it(cx: &mut TestAppContext
         ("live-recording-8 GB", 8 << 30),
         ("live-recording-2 GB", 2 << 30),
     ] {
+        click(&mut settings, "live-recording");
         click(&mut settings, choice);
         assert_eq!(recorded(&mut settings), bytes, "{choice}");
     }
@@ -334,44 +337,81 @@ fn music_mode_picks_the_visualizer_whether_the_quality_shows_and_the_cover_blur(
     assert!(mode(&mut settings).cover_background);
 }
 
-#[gpui::test]
-fn every_setting_shows_on_the_pane_it_names(cx: &mut TestAppContext) {
-    let (_, mut cx) = testing::start(cx);
+/// Each setting shows on its pane as the palette and the commands call it,
+/// where they list it: down the panes, and down each. Its name is on one
+/// line, however narrow the window.
+#[test]
+fn every_setting_shows_on_its_pane_by_its_title_in_the_order_listed() {
+    let (_, mut cx) = testing::start(&mut TestAppContext::with_native_text());
+    let fake = Arc::new(FakeTarget::default());
+    cx.update(|_, cx| {
+        cx.set_global(Casting::local(vec![fake]));
+        // Those that show only as others are set.
+        Settings::update(cx, Save::Later, |s| {
+            s.quit_with_last_window = false;
+            s.menu_bar_icon = true;
+            s.playlist_rows.format = RowFormat::Custom;
+            s.transparency = Transparency::Color;
+            s.screenshots.format = ScreenshotFormat::Jpeg;
+            s.audio_output.device = Some(AudioDevice {
+                id: "studio".to_owned(),
+                name: "Studio".to_owned(),
+            });
+        });
+    });
     let mut settings = open_settings(&mut cx);
-    // Tall enough for every pane's rows.
-    settings.simulate_resize(size(px(720.), px(4000.)));
-    let mut titles: Vec<(&str, Vec<_>)> = Vec::new();
+    // Tall enough for every pane's rows, as narrow as it goes.
+    settings.simulate_resize(size(SETTINGS_WINDOW_MIN_SIZE.width, px(4000.)));
+    let fields = fields::all(&[Protocol::Fake, Protocol::Plays]);
+    let mut listed = Vec::new();
+    // How tall the first one's name is, "Theme": a wrapped one is taller.
+    let mut line = None;
     for pane in super::PANES {
         // A tag lasts as long as the test.
         let tag = Box::leak(format!("pane-{}", pane.name()).into_boxed_str());
         click(&mut settings, tag);
-        // What the pane draws, right of the sidebar, which names them all.
-        let painted = testing::painted(&mut settings)
+        // Its rows' names, at their start, not what they're set to.
+        let labels = SIDEBAR_WIDTH..SIDEBAR_WIDTH + px(60.);
+        let painted: Vec<_> = testing::painted(&mut settings)
             .into_iter()
-            .filter(|(_, bounds)| bounds.origin.x >= SIDEBAR_WIDTH)
-            .map(|(text, _)| text);
-        titles.push((pane.name(), painted.collect()));
-    }
-    let mut seen = 0;
-    for field in fields::all(&[Protocol::Chromecast, Protocol::Dlna]) {
-        let on: Vec<&str> = titles
-            .iter()
-            .filter(|(_, painted)| painted.iter().any(|text| text.as_ref() == field.title))
-            .map(|(pane, _)| *pane)
+            .filter(|(_, bounds)| labels.contains(&bounds.left()))
             .collect();
-        // Those shown only as others are set, or a list's, are passed over.
-        if on.is_empty() {
-            continue;
+        let mut above = px(0.);
+        for field in fields.iter().filter(|field| field.pane == pane.name()) {
+            listed.push(field.key.clone());
+            // Each screen's are by its own name.
+            if field.key == fields::setting::SCREEN_SPEAKERS.key {
+                continue;
+            }
+            // What only macOS has.
+            let mac = [
+                &fields::setting::FULL_SCREEN,
+                &fields::setting::MENU_BAR_ICON,
+                &fields::setting::HIDE_FROM_DOCK,
+            ];
+            if !cfg!(target_os = "macos") && mac.iter().any(|mac| mac.key == field.key) {
+                continue;
+            }
+            let at = (painted.iter())
+                .find(|(text, _)| text.as_ref() == field.title)
+                .map(|(_, bounds)| *bounds);
+            let at = at.unwrap_or_else(|| panic!("{:?} isn't on {}", field.title, field.pane));
+            let line = *line.get_or_insert(at.size.height);
+            // A pane that is one setting has its name for a title.
+            if field.title != pane.name() {
+                assert_eq!(at.size.height, line, "{:?} is on one line", field.title);
+            }
+            let at = at.top();
+            assert!(
+                at > above,
+                "{:?} is listed under what's over it",
+                field.title
+            );
+            above = at;
         }
-        seen += 1;
-        assert!(
-            on.contains(&field.pane),
-            "{} shows on {on:?}, not on {:?}",
-            field.key,
-            field.pane
-        );
     }
-    assert!(seen >= 40, "most show: {seen}");
+    let all: Vec<_> = fields.into_iter().map(|field| field.key).collect();
+    assert_eq!(listed, all, "pane by pane, as the sidebar has them");
 }
 
 #[test]
@@ -391,9 +431,9 @@ fn every_setting_is_on_a_pane_the_sidebar_has() {
 fn the_screensaver_turns_off_and_waits_as_long_as_picked(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
-    click(&mut settings, "pane-Appearance");
+    click(&mut settings, "pane-Windows");
     // At the foot of the pane.
-    testing::scroll_to(&mut settings, "screensaver-minutes-10 min");
+    testing::scroll_to(&mut settings, "screensaver-minutes");
     let saver = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let s = cx.global::<Settings>();
@@ -402,16 +442,18 @@ fn the_screensaver_turns_off_and_waits_as_long_as_picked(cx: &mut TestAppContext
     };
     assert_eq!(saver(&mut settings), (true, 5), "on, after 5 minutes");
 
+    click(&mut settings, "screensaver-minutes");
     click(&mut settings, "screensaver-minutes-10 min");
     assert_eq!(saver(&mut settings), (true, 10));
     click(&mut settings, "screensaver");
     assert_eq!(saver(&mut settings), (false, 10));
     assert!(
-        !shows(&mut settings, "screensaver-minutes-10 min"),
+        !shows(&mut settings, "screensaver-minutes"),
         "off, it waits for nothing"
     );
     click(&mut settings, "screensaver");
-    testing::scroll_to(&mut settings, "screensaver-minutes-1 min");
+    testing::scroll_to(&mut settings, "screensaver-minutes");
+    click(&mut settings, "screensaver-minutes");
     click(&mut settings, "screensaver-minutes-1 min");
     assert_eq!(saver(&mut settings), (true, 1));
 }
@@ -510,12 +552,12 @@ fn languages_are_added_moved_and_taken_off_in_audio_and_subtitles(cx: &mut TestA
         // the next shows, and stays shut there and back.
         click(&mut settings, add);
         assert!(shows(&mut settings, afrikaans), "{pane}: open");
-        click(&mut settings, "pane-Hotkeys");
+        click(&mut settings, "pane-Shortcuts");
         assert!(!shows(&mut settings, afrikaans), "{pane}: shut");
-        click(&mut settings, "pane-Hotkeys");
+        click(&mut settings, "pane-Shortcuts");
         assert!(
-            shows(&mut settings, "restore-hotkeys"),
-            "{pane}: Hotkeys shows"
+            shows(&mut settings, "reset-shortcuts"),
+            "{pane}: Shortcuts shows"
         );
         click(&mut settings, pane);
         assert!(!shows(&mut settings, afrikaans), "{pane}: shut since");
@@ -952,7 +994,7 @@ fn about_credits_what_plays_is_built_with_each_opening_to_its_license(cx: &mut T
 fn hotkeys_lists_every_command_that_takes_keys_and_records_any_key(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
-    click(&mut settings, "pane-Hotkeys");
+    click(&mut settings, "pane-Shortcuts");
     // Tall enough to show them all.
     let at = bounds_of(&mut settings).origin;
     drag_to(&mut settings, Bounds::new(at, size(px(900.), px(30_000.))));
@@ -1139,14 +1181,14 @@ fn keys_go_from_pane_to_pane_in_the_sidebar_and_from_anywhere(cx: &mut TestAppCo
     let mut settings = open_settings(&mut cx);
     let last = super::PANES.len() - 1;
     // Clicked, the pane shows, the keys on the window.
-    click(&mut settings, "pane-Playback");
+    click(&mut settings, "pane-Windows");
 
     press(&mut settings, "tab");
     assert!(searching(&mut settings), "the search first");
     press(&mut settings, "tab");
     assert_eq!(
-        ringed(&mut settings, &["pane-Playback"]),
-        Some("pane-Playback"),
+        ringed(&mut settings, &["pane-Windows"]),
+        Some("pane-Windows"),
         "the sidebar first, at the pane showing"
     );
     press(&mut settings, "up");
@@ -1246,21 +1288,29 @@ fn the_search_lists_the_panes_it_finds_settings_in_each_narrowed_to_them(cx: &mu
     assert_eq!(listed(&mut settings), all);
 
     search(&mut settings, "SCREENSAVER");
-    assert!(listed(&mut settings).contains(&"Appearance"));
+    assert!(listed(&mut settings).contains(&"Windows"));
     assert!(
         !listed(&mut settings).contains(&"Casting"),
         "nor panes with none"
     );
-    assert_eq!(showing(&mut settings), "Appearance");
+    assert_eq!(showing(&mut settings), "Windows");
     assert!(
         shows(&mut settings, "screensaver"),
         "by its title, whatever the case"
     );
-    assert!(!shows(&mut settings, "theme"), "nor the rows without it");
+    assert!(
+        !shows(&mut settings, "black-out"),
+        "nor the rows without it"
+    );
 
-    search(&mut settings, "mouse rests");
-    assert!(shows(&mut settings, "black-out"), "by its hint");
+    search(&mut settings, "black bars");
+    assert!(shows(&mut settings, "lock-to-media"), "by its hint");
     assert!(!shows(&mut settings, "screensaver"));
+    search(&mut settings, "gpu");
+    assert!(
+        shows(&mut settings, "hardware"),
+        "by what it doesn't say but is known by"
+    );
     search(&mut settings, "light");
     assert!(shows(&mut settings, "theme"), "by a choice's name");
 
@@ -1334,11 +1384,11 @@ fn the_pane_showing_stays_while_the_search_finds_something_in_it_or_the_first_fo
 
     // Edited, the pane found shows from its top.
     press(&mut settings, "escape");
-    click(&mut settings, "pane-Hotkeys");
+    click(&mut settings, "pane-Shortcuts");
     scroll_down(&mut settings);
     assert!(first_group(&mut settings).1 > px(0.));
     search(&mut settings, "o");
-    assert_eq!(showing(&mut settings), "Hotkeys");
+    assert_eq!(showing(&mut settings), "Shortcuts");
     assert_eq!(first_group(&mut settings).1, px(0.), "at its top");
 }
 

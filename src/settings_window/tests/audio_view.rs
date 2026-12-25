@@ -49,9 +49,9 @@ fn each_screen_is_listed_to_pick_what_its_speakers_do(cx: &mut TestAppContext) {
         .map(|(text, _)| text.to_string())
         .collect();
     for hint in [
-        "No speakers of its own.",
-        "Its speakers: LG TV.",
-        "Not connected.",
+        "No speakers of its own",
+        "Its speakers: LG TV",
+        "Not connected",
     ] {
         assert!(hints.iter().any(|text| text == hint), "{hint}");
     }

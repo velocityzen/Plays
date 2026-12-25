@@ -6,7 +6,7 @@
 //!
 //! While it waits for keys, the palette has the focus and its key context
 //! has `Recording`, so keys that work anywhere or in a player stay out of
-//! the way, as in Settings → Hotkeys, whose saving it shares
+//! the way, as in Settings → Shortcuts, whose saving it shares
 //! (`hotkeys::record`).
 
 use gpui::prelude::*;

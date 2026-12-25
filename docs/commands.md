@@ -21,7 +21,7 @@ This page lists every command that Plays has and every event that it sends, grou
 
 ## Commands
 
-To run a command in a terminal, use `plays do ID [KEY=VALUE…]`. To name the window or the block that the command acts on, use `-w` and `-b`. If a command has keys, the keys also run it. You can change the keys in Settings → Hotkeys. The keys on this page are the macOS keys. On other systems, Ctrl stands for ⌘, and Alt stands for ⌥. A command for a window, or for every window, does to each block in it what the command for a block does. The title of such a command ends in Window, or in Every Window. Each command lists its arguments, which you give as `KEY=VALUE`. You can give a path from the folder where you run the command, or from `~`. Each command also lists what it returns, as `plays api call` prints it, and the events that it causes.
+To run a command in a terminal, use `plays do ID [KEY=VALUE…]`. To name the window or the block that the command acts on, use `-w` and `-b`. If a command has keys, the keys also run it. You can change the keys in Settings → Shortcuts. The keys on this page are the macOS keys. On other systems, Ctrl stands for ⌘, and Alt stands for ⌥. A command for a window, or for every window, does to each block in it what the command for a block does. The title of such a command ends in Window, or in Every Window. Each command lists its arguments, which you give as `KEY=VALUE`. You can give a path from the folder where you run the command, or from `~`. Each command also lists what it returns, as `plays api call` prints it, and the events that it causes.
 
 ## Events
 
@@ -4320,7 +4320,7 @@ Player windows began to float above other apps' windows.
 
 - Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
+- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), or a change to floating on top in Settings → Windows, importing a settings file, or resetting every setting.
 
 #### window.float_on_top.off
 
@@ -4328,7 +4328,7 @@ Player windows stopped floating above other apps' windows.
 
 - Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.off`](#stop-floating-on-top), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
+- Caused by: [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.off`](#stop-floating-on-top), or a change to floating on top in Settings → Windows, importing a settings file, or resetting every setting.
 
 #### window.float_on_top_while_playing.on
 
@@ -4336,7 +4336,7 @@ Player windows began to float above other apps' windows while a file in them pla
 
 - Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
+- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), or a change to floating on top in Settings → Windows, importing a settings file, or resetting every setting.
 
 #### window.float_on_top_while_playing.off
 
@@ -4344,7 +4344,7 @@ Player windows stopped floating above other apps' windows while a file in them p
 
 - Heard by listeners to the events of the app.
 - Payload: none.
-- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), or a change to floating on top in Settings → Appearance, importing a settings file, or resetting every setting.
+- Caused by: [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), or a change to floating on top in Settings → Windows, importing a settings file, or resetting every setting.
 
 #### window.layout_changed
 
@@ -4591,7 +4591,7 @@ The sound of the app now goes somewhere else.
 
 #### List Shortcuts
 
-`app.settings.keymap`: List each command that keys can run, with the keys that run it now, as Settings → Hotkeys shows them.
+`app.settings.keymap`: List each command that keys can run, with the keys that run it now, as Settings → Shortcuts shows them.
 
 - Acts on the app.
 - Arguments: none.

@@ -16,7 +16,7 @@ use gpui::{
 use super::form::{Group, TypedField};
 use super::place::{note_settings_place, save_settings_place, settings_place};
 use super::search::{Finder, narrow};
-use super::{PANES, default_player, file_view, hotkeys_view, languages_view, subtitles_view};
+use super::{PANES, default_player, file_view, languages_view, shortcuts_view, subtitles_view};
 use crate::api::socket::NotListening;
 use crate::cast::{AppPlaysPairings, Casting};
 use crate::player_window::float_with_players;
@@ -68,7 +68,7 @@ pub struct SettingsView {
     /// Whether the settings file's menu is open.
     pub(super) file_menu: MenuFade,
     pub(super) default_player: default_player::State,
-    pub(super) recording: hotkeys_view::Recording,
+    pub(super) recording: shortcuts_view::Recording,
     /// Where the pane showing is scrolled to.
     scroll: ScrollHandle,
     /// Where the sidebar's panes are scrolled to, in a window too short
@@ -189,7 +189,7 @@ impl SettingsView {
             row_pattern: None,
             file_menu: MenuFade::default(),
             default_player: default_player::State::default(),
-            recording: hotkeys_view::Recording::default(),
+            recording: shortcuts_view::Recording::default(),
             scroll: ScrollHandle::new(),
             sidebar_scroll: ScrollHandle::new(),
             pane_changed: false,

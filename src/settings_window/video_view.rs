@@ -1,10 +1,10 @@
-//! Video: how the picture fills its block, its gamma and tone mapping,
-//! what shows where it's see-through, and decoding, deinterlacing and
-//! deblocking.
+//! Video: how the picture fills its block, deinterlacing and deblocking,
+//! what shows where it's see-through, its tone mapping and gamma, and
+//! decoding.
 
 use gpui::{AnyElement, Context, Window};
 
-use super::form::{Group, group, labeled_slider, row, row_for, set, slide, swatches};
+use super::form::{Group, Row, group, labeled_slider, row_for, select, set, slide, swatches};
 use super::{Pane, SettingsView};
 use crate::settings::fields::{Field, setting};
 use crate::settings::{GAMMA_RANGE, Settings, TRANSPARENCY_COLORS, Transparency, fields};
@@ -33,101 +33,122 @@ impl Pane for VideoPane {
         s: &Settings,
         _: &Theme,
         _: &mut Window,
-        _: &mut Context<SettingsView>,
+        cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
-        let [sdr_gamma, hdr_gamma] = s.gamma();
         vec![
-            group(
-                Some("Picture"),
-                vec![
-                    row_for(
-                        &setting::VIDEO_FIT,
-                        None,
-                        Segmented::new("fit", &fields::FITS, s.video_fit)
-                            .on_select(|&v, _, cx| set(&setting::VIDEO_FIT, v, cx)),
-                    ),
-                    row_for(
-                        &setting::UPSCALING,
-                        Some("How video drawn bigger than it is fills the pixels between its own: Sharp and Nearest keep pixel art in blocks.".into()),
-                        Segmented::new("upscaling", &fields::UPSCALINGS, s.upscaling)
-                            .on_select(|&v, _, cx| set(&setting::UPSCALING, v, cx)),
-                    ),
-                    row_for(
-                        &setting::SDR_GAMMA,
-                        None,
-                        gamma_slider(view, "sdr-gamma", &setting::SDR_GAMMA, sdr_gamma),
-                    ),
-                    row_for(
-                        &setting::HDR_GAMMA,
-                        Some("Gamma for HDR10, HLG and Dolby Vision video.".into()),
-                        gamma_slider(view, "hdr-gamma", &setting::HDR_GAMMA, hdr_gamma),
-                    ),
-                    row_for(
-                        &setting::TONE_MAPPING,
-                        None,
-                        Segmented::new("tone-mapping", &fields::TONE_MAPPINGS, s.tone_mapping)
-                            .on_select(|&v, _, cx| set(&setting::TONE_MAPPING, v, cx)),
-                    ),
-                    row_for(
-                        &setting::TRANSPARENCY,
-                        Some("What shows where video is see-through, as ProRes 4444 can be".into()),
-                        Segmented::new("transparency", &fields::TRANSPARENCIES, s.transparency)
-                            .on_select(|&v, _, cx| set(&setting::TRANSPARENCY, v, cx)),
-                    ),
-                ]
-                .into_iter()
-                .chain((s.transparency == Transparency::Color).then(|| {
-                    row(
-                        "Color",
-                        None,
-                        swatches(
-                            "transparency-color",
-                            &setting::TRANSPARENCY_COLOR,
-                            &TRANSPARENCY_COLORS,
-                            s.transparency_color,
-                        ),
-                    )
-                }))
-                .collect(),
-            ),
-            group(
-                Some("Decoding"),
-                vec![
-                    row_for(
-                        &setting::MAX_RESOLUTION,
-                        Some("Lower limits save CPU and memory with many videos".into()),
-                        Segmented::new("max-resolution", &fields::RESOLUTIONS, s.max_resolution)
-                            .on_select(|&v, _, cx| set(&setting::MAX_RESOLUTION, v, cx)),
-                    ),
-                    row_for(
-                        &setting::HARDWARE_DECODING,
-                        Some(
-                            if cfg!(target_os = "macos") {
-                                "Decode on the GPU with VideoToolbox when it supports the video"
-                            } else {
-                                "Decode on the GPU with VA-API, NVDEC or VDPAU when one supports the video"
-                            }
-                            .into(),
-                        ),
-                        Switch::new("hardware", s.hardware_decoding)
-                            .on_toggle(|&on, _, cx| set(&setting::HARDWARE_DECODING, on, cx)),
-                    ),
-                    row_for(
-                        &setting::DEINTERLACE,
-                        Some("Video made for TV shown a frame each field, as it moves, without combed lines".into()),
-                        Switch::new("deinterlace", s.deinterlace)
-                            .on_toggle(|&on, _, cx| set(&setting::DEINTERLACE, on, cx)),
-                    ),
-                    row_for(
-                        &setting::DEBLOCKING,
-                        Some("Smooths the edges of the blocks older video shows at low bitrates".into()),
-                        Segmented::new("deblocking", &fields::DEBLOCKINGS, s.deblocking)
-                            .on_select(|&v, _, cx| set(&setting::DEBLOCKING, v, cx)),
-                    ),
-                ],
-            ),
+            group(Some("Picture"), picture_rows(s)),
+            group(Some("HDR and gamma"), color_rows(view, s, cx)),
+            group(Some("Decoding"), decoding_rows(s)),
         ]
     }
+}
+
+/// How the picture fills its block, what's done to it on the way, and what
+/// shows where it's see-through.
+fn picture_rows(s: &Settings) -> Vec<Row> {
+    let color = (s.transparency == Transparency::Color).then(|| {
+        row_for(
+            &setting::TRANSPARENCY_COLOR,
+            None,
+            swatches(
+                "transparency-color",
+                &setting::TRANSPARENCY_COLOR,
+                &TRANSPARENCY_COLORS,
+                s.transparency_color,
+            ),
+        )
+    });
+    [
+        row_for(
+            &setting::VIDEO_FIT,
+            None,
+            Segmented::new("fit", &fields::FITS, s.video_fit)
+                .on_select(|&v, _, cx| set(&setting::VIDEO_FIT, v, cx)),
+        )
+        .found_by(["scaling"]),
+        row_for(
+            &setting::UPSCALING,
+            Some("Sharp and Nearest keep pixel art in blocks".into()),
+            Segmented::new("upscaling", &fields::UPSCALINGS, s.upscaling)
+                .on_select(|&v, _, cx| set(&setting::UPSCALING, v, cx)),
+        ),
+        row_for(
+            &setting::DEINTERLACE,
+            Some("Removes the combed lines from video made for TV".into()),
+            Switch::new("deinterlace", s.deinterlace)
+                .on_toggle(|&on, _, cx| set(&setting::DEINTERLACE, on, cx)),
+        ),
+        row_for(
+            &setting::DEBLOCKING,
+            Some("Smooths the blocks that show in older video at low bitrates".into()),
+            Segmented::new("deblocking", &fields::DEBLOCKINGS, s.deblocking)
+                .on_select(|&v, _, cx| set(&setting::DEBLOCKING, v, cx)),
+        ),
+        row_for(
+            &setting::TRANSPARENCY,
+            Some("What shows where video is see-through".into()),
+            Segmented::new("transparency", &fields::TRANSPARENCIES, s.transparency)
+                .on_select(|&v, _, cx| set(&setting::TRANSPARENCY, v, cx)),
+        )
+        .found_by(["ProRes 4444", "alpha"]),
+    ]
+    .into_iter()
+    .chain(color)
+    .collect()
+}
+
+/// How HDR is tone mapped, and the gamma of each.
+fn color_rows(view: &mut SettingsView, s: &Settings, cx: &mut Context<SettingsView>) -> Vec<Row> {
+    let [sdr_gamma, hdr_gamma] = s.gamma();
+    vec![
+        row_for(
+            &setting::TONE_MAPPING,
+            None,
+            select(
+                view,
+                "tone-mapping",
+                &setting::TONE_MAPPING,
+                &fields::TONE_MAPPINGS,
+                s.tone_mapping,
+                cx,
+            ),
+        ),
+        row_for(
+            &setting::SDR_GAMMA,
+            None,
+            gamma_slider(view, "sdr-gamma", &setting::SDR_GAMMA, sdr_gamma),
+        ),
+        row_for(
+            &setting::HDR_GAMMA,
+            None,
+            gamma_slider(view, "hdr-gamma", &setting::HDR_GAMMA, hdr_gamma),
+        )
+        .found_by(["HDR10", "HLG", "Dolby Vision"]),
+    ]
+}
+
+/// How much is decoded, and by what.
+fn decoding_rows(s: &Settings) -> Vec<Row> {
+    let decoders: &[&str] = if cfg!(target_os = "macos") {
+        &["GPU", "VideoToolbox"]
+    } else {
+        &["GPU", "VA-API", "NVDEC", "VDPAU"]
+    };
+    vec![
+        row_for(
+            &setting::MAX_RESOLUTION,
+            Some("Lower limits save CPU and memory with many videos".into()),
+            Segmented::new("max-resolution", &fields::RESOLUTIONS, s.max_resolution)
+                .on_select(|&v, _, cx| set(&setting::MAX_RESOLUTION, v, cx)),
+        ),
+        row_for(
+            &setting::HARDWARE_DECODING,
+            None,
+            Switch::new("hardware", s.hardware_decoding)
+                .on_toggle(|&on, _, cx| set(&setting::HARDWARE_DECODING, on, cx)),
+        )
+        .found_by(decoders.iter().copied()),
+    ]
 }
 
 /// A gamma slider. Gamma is spread evenly by its logarithm, so 1 sits in the

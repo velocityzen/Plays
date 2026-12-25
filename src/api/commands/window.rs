@@ -986,7 +986,7 @@ fn close(_: Args, target: &Target, cx: &mut App) -> Outcome {
 
 /// What floats player windows on top, or stops them, other than a
 /// command: events' cause.
-const FLOAT_SET: &str = "a change to floating on top in Settings → Appearance, importing a \
+const FLOAT_SET: &str = "a change to floating on top in Settings → Windows, importing a \
                          settings file, or resetting every setting";
 
 /// Show `player_window`'s video only, or what it's set to show again, as

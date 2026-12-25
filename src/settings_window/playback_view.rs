@@ -1,12 +1,12 @@
-//! Playback: what files do when they open, several at once too, how far
-//! seeking goes, and the seek bar: its frame preview, chapters and the
-//! time under it; and playlists: what their rows say of their files, and
-//! how those play.
+//! Playback: what files do when they open, several at once too, the next
+//! episode, how far seeking goes, and the seek bar: its frame preview,
+//! chapters and the time under it; and playlists: what their rows say of
+//! their files, and how those play.
 
 use gpui::prelude::*;
 use gpui::{Context, KeyDownEvent, SharedString, Window, div};
 
-use super::form::{Group, Row, TypedField, group, percent_slider, row_for, select, set};
+use super::form::{Group, Row, TypedField, group, row_for, select, set};
 use super::{Pane, SettingsView};
 use crate::pattern::{self, Pattern};
 use crate::progress::{self, KEEP_DAYS};
@@ -43,89 +43,9 @@ impl Pane for PlaybackPane {
         let mut playlist = playlist_rows(view, s, window, cx);
         playlist.extend([gapless_row(s), resume_in_playlists_row(s)]);
         vec![
-            group(
-                None,
-                vec![
-                    row_for(
-                        &setting::AUTOPLAY,
-                        None,
-                        Switch::new("autoplay", s.autoplay)
-                            .on_toggle(|&on, _, cx| set(&setting::AUTOPLAY, on, cx)),
-                    ),
-                    row_for(
-                        &setting::SEVERAL_FILES,
-                        None,
-                        Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
-                            .on_select(|&v, _, cx| set(&setting::SEVERAL_FILES, v, cx)),
-                    ),
-                    row_for(
-                        &setting::OPEN_IN_NEW_WINDOW,
-                        Some(
-                            "Each time, unless the window in front is empty. Files dropped on \
-                             a window play in that window"
-                                .into(),
-                        ),
-                        Switch::new("open-in-new-window", s.open_in_new_window)
-                            .on_toggle(|&on, _, cx| set(&setting::OPEN_IN_NEW_WINDOW, on, cx)),
-                    ),
-                    row_for(
-                        &setting::PLAY_NEXT_EPISODE,
-                        Some(
-                            "A video's, once it ends: the file in its folder numbered one more"
-                                .into(),
-                        ),
-                        Switch::new("next-episode", s.play_next_episode)
-                            .on_toggle(|&on, _, cx| set(&setting::PLAY_NEXT_EPISODE, on, cx)),
-                    ),
-                    row_for(
-                        &setting::NEXT_EPISODE_COUNTDOWN,
-                        Some(
-                            "Over a video's last seconds, before its next episode or the next \
-                             file in its playlist plays"
-                                .into(),
-                        ),
-                        Switch::new("countdown", s.next_episode_countdown)
-                            .on_toggle(|&on, _, cx| set(&setting::NEXT_EPISODE_COUNTDOWN, on, cx)),
-                    ),
-                    row_for(
-                        &setting::LOOP_BY_DEFAULT,
-                        None,
-                        Switch::new("loop", s.loop_by_default)
-                            .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
-                    ),
-                    resume_row(s),
-                    row_for(
-                        &setting::DEFAULT_VOLUME,
-                        None,
-                        percent_slider(
-                            view,
-                            "default-volume",
-                            &setting::DEFAULT_VOLUME,
-                            s.default_volume(),
-                        ),
-                    ),
-                    row_for(
-                        &setting::SEEK_STEP_SECONDS,
-                        None,
-                        Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
-                            .on_select(|&v, _, cx| set(&setting::SEEK_STEP_SECONDS, v, cx)),
-                    ),
-                    row_for(
-                        &setting::LIVE_RECORDING_MEGABYTES,
-                        Some(
-                            "As much as is kept to seek back and pause in: in the cache \
-                             folder, gone as the stream closes"
-                                .into(),
-                        ),
-                        Segmented::new(
-                            "live-recording",
-                            &fields::LIVE_RECORDINGS,
-                            s.live_recording_megabytes,
-                        )
-                        .on_select(|&v, _, cx| set(&setting::LIVE_RECORDING_MEGABYTES, v, cx)),
-                    ),
-                ],
-            ),
+            group(Some("Opening files"), opening_rows(s)),
+            group(Some("Next episode"), next_episode_rows(s)),
+            group(Some("Seeking"), seeking_rows(view, s, cx)),
             group(Some("Seek bar"), seek_bar_rows(s)),
             group(Some("Playlist"), playlist),
         ]
@@ -144,6 +64,82 @@ impl Pane for PlaybackPane {
     }
 }
 
+/// What files do as they open, several at once too.
+fn opening_rows(s: &Settings) -> Vec<Row> {
+    vec![
+        row_for(
+            &setting::AUTOPLAY,
+            None,
+            Switch::new("autoplay", s.autoplay)
+                .on_toggle(|&on, _, cx| set(&setting::AUTOPLAY, on, cx)),
+        ),
+        row_for(
+            &setting::SEVERAL_FILES,
+            None,
+            Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
+                .on_select(|&v, _, cx| set(&setting::SEVERAL_FILES, v, cx)),
+        ),
+        row_for(
+            &setting::OPEN_IN_NEW_WINDOW,
+            None,
+            Switch::new("open-in-new-window", s.open_in_new_window)
+                .on_toggle(|&on, _, cx| set(&setting::OPEN_IN_NEW_WINDOW, on, cx)),
+        ),
+        resume_row(s),
+        row_for(
+            &setting::LOOP_BY_DEFAULT,
+            None,
+            Switch::new("loop", s.loop_by_default)
+                .on_toggle(|&on, _, cx| set(&setting::LOOP_BY_DEFAULT, on, cx)),
+        ),
+    ]
+}
+
+/// Whether the next episode plays once a video ends, and the countdown to
+/// it, or to the next file in a playlist.
+fn next_episode_rows(s: &Settings) -> Vec<Row> {
+    vec![
+        row_for(
+            &setting::PLAY_NEXT_EPISODE,
+            Some("Once a video ends, the file in its folder with the next number".into()),
+            Switch::new("next-episode", s.play_next_episode)
+                .on_toggle(|&on, _, cx| set(&setting::PLAY_NEXT_EPISODE, on, cx)),
+        ),
+        row_for(
+            &setting::NEXT_EPISODE_COUNTDOWN,
+            None,
+            Switch::new("countdown", s.next_episode_countdown)
+                .on_toggle(|&on, _, cx| set(&setting::NEXT_EPISODE_COUNTDOWN, on, cx)),
+        )
+        .found_by(["playlist"]),
+    ]
+}
+
+/// How far seeking goes, and how much of a live stream is kept for it.
+fn seeking_rows(view: &SettingsView, s: &Settings, cx: &mut Context<SettingsView>) -> Vec<Row> {
+    vec![
+        row_for(
+            &setting::SEEK_STEP_SECONDS,
+            None,
+            Segmented::new("seek-step", &fields::SEEK_STEPS, s.seek_step_seconds)
+                .on_select(|&v, _, cx| set(&setting::SEEK_STEP_SECONDS, v, cx)),
+        ),
+        row_for(
+            &setting::LIVE_RECORDING_MEGABYTES,
+            Some("How much is kept to pause and seek back in, until the stream closes".into()),
+            select(
+                view,
+                "live-recording",
+                &setting::LIVE_RECORDING_MEGABYTES,
+                &fields::LIVE_RECORDINGS,
+                s.live_recording_megabytes,
+                cx,
+            ),
+        )
+        .found_by(["cache"]),
+    ]
+}
+
 /// What the rows of a playlist's window say of their files, with how one
 /// shows; and, for Custom, the field its pattern is typed in.
 fn playlist_rows(
@@ -157,12 +153,7 @@ fn playlist_rows(
     let format = row_for(
         &setting::PLAYLIST_ROWS_FORMAT,
         Some(match custom {
-            true => format!(
-                "In the pattern, {} stand for what a file's tags say. What they don't say is \
-                 left out",
-                pattern::tags()
-            )
-            .into(),
+            true => format!("The pattern can have {}", pattern::tags()).into(),
             false => such_as(rows.pattern()),
         }),
         select(
@@ -228,59 +219,53 @@ fn seek_bar_rows(s: &Settings) -> Vec<Row> {
     vec![
         row_for(
             &setting::SEEK_PREVIEW,
-            Some("A picture of the frame under the pointer, over its time".into()),
+            None,
             Switch::new("seek-preview", s.seek_preview)
                 .on_toggle(|&on, _, cx| set(&setting::SEEK_PREVIEW, on, cx)),
         ),
         row_for(
             &setting::CHAPTER_MARKS,
-            Some("Where each starts, and the name of the one under the pointer".into()),
+            None,
             Switch::new("chapter-marks", s.chapter_marks)
                 .on_toggle(|&on, _, cx| set(&setting::CHAPTER_MARKS, on, cx)),
         ),
         row_for(
             &setting::TIME_PRECISION,
-            Some(
-                "Of the time under it: frames as timecode, for a video; sound shows milliseconds"
-                    .into(),
-            ),
+            None,
             Segmented::new("time-precision", &fields::TIME_PRECISIONS, time.precision)
                 .on_select(|&v, _, cx| set(&setting::TIME_PRECISION, v, cx)),
-        ),
+        )
+        .found_by(["timecode"]),
         row_for(
             &setting::TIME_DURATION,
-            Some("After where it is: how long it is, or how long is left".into()),
+            None,
             Segmented::new("time-duration", &fields::TIME_DURATIONS, time.duration)
                 .on_select(|&v, _, cx| set(&setting::TIME_DURATION, v, cx)),
         ),
         row_for(
             &setting::TIME_ENDS,
-            Some("The time of day it ends, at the speed it plays".into()),
+            None,
             Switch::new("time-ends", time.ends)
                 .on_toggle(|&on, _, cx| set(&setting::TIME_ENDS, on, cx)),
         ),
     ]
 }
 
-/// Whether sound files run straight into the next.
+/// Whether audio files run straight into the next.
 fn gapless_row(s: &Settings) -> Row {
     row_for(
         &setting::GAPLESS,
-        Some("Each runs straight into the next, as an album's tracks do".into()),
+        None,
         Switch::new("gapless", s.gapless).on_toggle(|&on, _, cx| set(&setting::GAPLESS, on, cx)),
     )
+    .found_by(["gapless", "album"])
 }
 
 /// Whether files resume where they were left.
 fn resume_row(s: &Settings) -> Row {
     row_for(
         &setting::RESUME_FILES,
-        Some(
-            format!(
-                "Each opens where it was and as it was set, for {KEEP_DAYS} days since it last played"
-            )
-            .into(),
-        ),
+        Some(format!("For {KEEP_DAYS} days after they last play").into()),
         Switch::new("resume", s.resume_files).on_toggle(|&on, _, cx| {
             set(&setting::RESUME_FILES, on, cx);
             // Stopping keeps no places behind.
@@ -295,11 +280,7 @@ fn resume_row(s: &Settings) -> Row {
 fn resume_in_playlists_row(s: &Settings) -> Row {
     row_for(
         &setting::RESUME_IN_PLAYLISTS,
-        Some(
-            "Off, each file in a playlist opens from its beginning, as if it had \
-             never played"
-                .into(),
-        ),
+        None,
         Switch::new("resume-in-playlists", s.resume_in_playlists)
             .disabled(!s.resume_files)
             .on_toggle(|&on, _, cx| set(&setting::RESUME_IN_PLAYLISTS, on, cx)),

@@ -1,4 +1,4 @@
-//! Settings → Appearance → Black out other screens: while a player window
+//! Settings → Windows → Black out other screens: while a player window
 //! is full screen, every other screen is covered in black, for
 //! projectors, TVs and dark rooms. The covers go as soon as full screen
 //! ends or another app is in front. Moving the mouse on a covered screen,

@@ -28,9 +28,9 @@ fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_lua_and_dash_js_each_with_its_li
     );
     assert_eq!(
         ffmpeg.hint,
-        Some("Opens and decodes files and streams.".into())
+        Some("Opens and decodes files and streams".into())
     );
-    assert_eq!(dav1d.hint, Some("Decodes AV1 video, in FFmpeg.".into()));
+    assert_eq!(dav1d.hint, Some("Decodes AV1 video, in FFmpeg".into()));
     assert!(dav1d.note.is_none() && gpui.note.is_none());
     assert!(
         gpui.hint
@@ -47,7 +47,7 @@ fn it_credits_ffmpeg_dav1d_gpui_by_the_zed_team_lua_and_dash_js_each_with_its_li
     assert_eq!(gpui.license.as_ref(), "Apache-2.0");
     assert_eq!(
         (lua.license.as_ref(), lua.hint.as_ref().map(AsRef::as_ref)),
-        ("MIT", Some("Runs the scripts plays do runs."))
+        ("MIT", Some("Runs the scripts plays do runs"))
     );
     assert!(
         lua.texts

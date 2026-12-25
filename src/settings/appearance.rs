@@ -1,5 +1,5 @@
-//! The settings on the Appearance pane: the icon, the blocks and what
-//! shows over them, and how windows float and go full screen.
+//! The settings on the Appearance and Windows panes: the icon, the blocks
+//! and what shows over them, and how windows float and go full screen.
 
 use serde::{Deserialize, Serialize};
 

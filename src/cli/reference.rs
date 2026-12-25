@@ -277,7 +277,7 @@ pub fn reference() -> String {
         "\n## Commands\n\n\
          To run a command in a terminal, use `plays do ID [KEY=VALUE…]`. To name the window \
          or the block that the command acts on, use `-w` and `-b`. If a command has keys, \
-         the keys also run it. You can change the keys in Settings → Hotkeys. The keys on \
+         the keys also run it. You can change the keys in Settings → Shortcuts. The keys on \
          this page are the macOS keys. On other systems, Ctrl stands for ⌘, and Alt stands \
          for ⌥. A command for a window, or for every window, does to each block in it what \
          the command for a block does. The title of such a command ends in Window, or in \

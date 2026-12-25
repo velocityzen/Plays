@@ -235,29 +235,6 @@ fn a_password_is_kept_in_the_keychain_and_goes_with_the_receiver() {
     assert_eq!(read.credentials("TV1"), Some(password));
 }
 
-/// What each receiver asks for, its PIN or its password, is kept with it
-/// in the file, so it's known without the keychain, after a restart too.
-#[test]
-fn what_a_receiver_asks_for_is_kept_with_it() {
-    let folder = Folder::for_test("airplay-pairings-asks");
-    let keys = Arc::new(TestKeys::default());
-    let pairings = Pairings::load(&folder, Some(keys.clone()));
-    pairings.keep("TV1", "Den", Said::default(), &credentials());
-    pairings.keep(
-        "TV2",
-        "Bedroom",
-        Said::default(),
-        &Credentials::password("aaa"),
-    );
-    let asks = |pairings: &Pairings| ["TV1", "TV2", "TV3"].map(|id| pairings.asks(id));
-    assert_eq!(asks(&pairings), [Asks::Pin, Asks::Password, Asks::Pin]);
-    let again = Pairings::load(&folder, Some(TestKeys::refusing()));
-    assert_eq!(asks(&again), [Asks::Pin, Asks::Password, Asks::Pin]);
-
-    again.keep("TV2", "Bedroom", Said::default(), &credentials());
-    assert_eq!(again.asks("TV2"), Asks::Pin, "paired with since");
-}
-
 /// A receiver forgotten, or paired with again, lets go of what the
 /// keychain kept for it, not of what's kept since.
 #[test]

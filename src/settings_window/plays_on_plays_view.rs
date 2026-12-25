@@ -45,7 +45,7 @@ impl Pane for PlaysOnPlaysPane {
     ) -> Vec<Group> {
         let receive = row_for(
             &setting::CASTING_RECEIVE,
-            Some(receive_hint().into()),
+            Some(RECEIVE_HINT.into()),
             div().debug_selector(|| "plays-receive".into()).child(
                 Switch::new("plays-receive", s.casting.receive)
                     .on_toggle(|&on, _, cx| set(&setting::CASTING_RECEIVE, on, cx)),
@@ -60,20 +60,24 @@ impl Pane for PlaysOnPlaysPane {
         });
         let name = row_for(
             &setting::CASTING_RECEIVE_NAME,
-            Some("What other Plays call this one; empty, this computer's name.".into()),
+            None,
             div()
                 .debug_selector(|| "plays-receive-name".into())
                 .w_48()
                 .child(name_field(view, s, window, cx)),
         );
-        let told = match (Receiving::told(cx), Receiving::failed(cx)) {
-            (Some(told), _) => plays::said(&told),
-            (None, Some(why)) => format!(
-                "Other Plays can't cast here, because {why}. To try again, turn that off and on."
+        let (label, said) = match (Receiving::told(cx), Receiving::failed(cx)) {
+            (Some(told), _) => ("Supports", plays::said(&told)),
+            (None, Some(why)) => (
+                "Other Plays can't cast here",
+                format!("{}. To try again, turn that off and on", capitalized(why)),
             ),
-            (None, None) => "Told once other Plays can cast here.".to_owned(),
+            (None, None) => (
+                "Supports",
+                "Shown once other Plays can cast here".to_owned(),
+            ),
         };
-        let told = row("This Plays:", Some(told.into()), div()).wrapped(|row| {
+        let told = row(label, Some(said.into()), div()).wrapped(|row| {
             div()
                 .debug_selector(|| "plays-told".into())
                 .child(row)
@@ -103,21 +107,13 @@ impl Pane for PlaysOnPlaysPane {
     }
 }
 
-/// What letting other Plays cast here does; on macOS, with what the
-/// firewall asks the first time.
-fn receive_hint() -> String {
-    let hint = "Other Plays on this network find this one and cast to it, each in a window \
-                of its own named after it. The first cast from each asks for the PIN this one \
-                shows.";
-    if cfg!(target_os = "macos") {
-        format!(
-            "{hint} The first time, macOS asks whether Plays may accept incoming \
-             connections: Allow, or other Plays can't cast here."
-        )
-    } else {
-        hint.to_owned()
-    }
-}
+/// What letting other Plays cast here asks for the first time: on macOS,
+/// its firewall too.
+const RECEIVE_HINT: &str = if cfg!(target_os = "macos") {
+    "Each asks for a PIN first, and macOS asks you to allow incoming connections"
+} else {
+    "Each asks for a PIN first"
+};
 
 /// The name's field, made the first time the pane shows; empty, it shows
 /// this computer's.
@@ -158,11 +154,7 @@ fn senders(cx: &mut Context<SettingsView>) -> Vec<Row> {
                     }),
                 ),
             );
-            row(
-                name,
-                Some("Casts here; once forgotten, it's told, and asks for a PIN again".into()),
-                forget,
-            )
+            row(name, Some("Casts here".into()), forget)
         })
         .collect()
 }
@@ -173,18 +165,19 @@ fn looking(s: &Settings, cx: &mut Context<SettingsView>) -> Row {
     let looking = Casting::protocols(cx)
         .into_iter()
         .find_map(|(found, looking)| (found == protocol).then_some(looking));
-    let hint = match looking {
-        Some(Looking::Failed(why)) => capitalized(&why),
-        _ => protocol.finds().to_owned(),
+    let failed = match looking {
+        Some(Looking::Failed(why)) => Some(capitalized(&why).into()),
+        _ => None,
     };
     row(
-        "Look for other Plays",
-        Some(hint.into()),
+        fields::looking_with(protocol).title.into_owned(),
+        failed,
         div().debug_selector(|| "look-with-Plays".into()).child(
             Switch::new("look-with-Plays", s.casting.looks_with(protocol))
                 .on_toggle(move |&on, _, cx| set(&fields::looking_with(protocol), on, cx)),
         ),
     )
+    .found_by([protocol.finds()])
 }
 
 /// The other Plays found, each with what it says it can do.
@@ -198,13 +191,13 @@ fn found(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> Vec<Row
         let (label, hint, tag) = if s.casting.looks_with(Protocol::Plays) {
             (
                 "None yet",
-                "Other Plays on this network show here as they're found.",
+                "Other Plays on this network show here as they're found",
                 "plays-none-yet",
             )
         } else {
             (
                 "Not looking",
-                "Turn Look for other Plays on to find them.",
+                "Turn Look for other Plays on to find them",
                 "plays-not-looking",
             )
         };
@@ -256,11 +249,7 @@ fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
                 Button::new(SharedString::from(format!("forget-plays-{id}")), "Forget")
                     .on_click(cx.listener(move |_, _, _, cx| plays::forget(&id, cx))),
             );
-            row(
-                name,
-                Some("Paired with; once forgotten, it forgets this Plays too, and asks for its PIN again".into()),
-                forget,
-            )
+            row(name, Some("Paired".into()), forget)
         })
         .collect()
 }

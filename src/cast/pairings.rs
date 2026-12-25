@@ -18,7 +18,6 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::spawner::Spawner;
-use super::target::Asks;
 use crate::files::{self, Folder, Saver};
 
 const FILE: &str = "airplay.json";
@@ -311,15 +310,6 @@ impl Pairings {
         };
         if let Some(key) = removed.and_then(|paired| paired.key) {
             let_go_of(key, "airplay", self.keys.as_ref(), self.spawner);
-        }
-    }
-
-    /// What the receiver `id` asks for again once forgotten: its password,
-    /// if that's what's kept for it, or the PIN it shows.
-    pub fn asks(&self, id: &str) -> Asks {
-        match self.kept.lock().receivers.get(id) {
-            Some(paired) if paired.password => Asks::Password,
-            _ => Asks::Pin,
         }
     }
 

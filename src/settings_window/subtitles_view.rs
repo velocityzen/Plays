@@ -105,14 +105,11 @@ fn text_group(
         vec![
             row_for(
                 &setting::SUBTITLES_FILE_STYLES,
-                Some(
-                    "Subtitles in the fonts, sizes, colors and places their files give \
-                     them, scaled by the size below"
-                        .into(),
-                ),
+                Some("The size below still scales them".into()),
                 Switch::new("subtitle-file-styles", style.file_styles)
                     .on_toggle(|&on, _, cx| set(&setting::SUBTITLES_FILE_STYLES, on, cx)),
-            ),
+            )
+            .found_by(["ASS", "SSA", "fonts", "colors"]),
             row_for(
                 &setting::SUBTITLES_FONT,
                 None,
@@ -173,7 +170,7 @@ fn edges_group(view: &mut SettingsView, style: &SubtitleStyle) -> Group {
             ),
             row_for(
                 &setting::SUBTITLES_BACKGROUND_OPACITY,
-                Some("A box behind each line".into()),
+                None,
                 percent_slider(
                     view,
                     "subtitle-background",
@@ -202,22 +199,13 @@ fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> Group {
         vec![
             row_for(
                 &setting::SUBTITLES_AREA,
-                Some(
-                    "Block lets subtitles sit in the black bars around a letterboxed \
-                     picture"
-                        .into(),
-                ),
+                Some("Block also uses the black bars around the picture".into()),
                 Segmented::new("subtitle-area", &fields::AREAS, style.area)
                     .on_select(|&v, _, cx| set(&setting::SUBTITLES_AREA, v, cx)),
             ),
             row_for(
                 &setting::SUBTITLES_POSITION,
-                Some(
-                    "Above the bottom. Subtitles placed lower, and bitmaps, rise to it, and \
-                     all move up while the controls show. ASS and SSA in their own styles go \
-                     where their files say."
-                        .into(),
-                ),
+                None,
                 range_slider(
                     view,
                     "subtitle-position",

@@ -64,7 +64,7 @@ pub const EVENTS: [(&str, &[EventKind]); 11] = [
 const DROPPED: &str = "files that you drop on a window or pick after `window.open_files` or \
      `window.open_url` asks for them";
 
-/// The namespaces, in the order Settings → Hotkeys lists their commands,
+/// The namespaces, in the order Settings → Shortcuts lists their commands,
 /// each with its title there.
 pub const NAMESPACES: [(&str, &str); 20] = [
     ("block.playback", "Playback"),
