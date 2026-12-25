@@ -242,3 +242,71 @@ fn a_region_blurred_gets_a_blur_and_one_under_glass_the_systems_glass() {
         let _: () = msg_send![content, release];
     }
 }
+
+#[test]
+fn the_systems_material_fills_the_window_under_all_in_it_dark_or_light_till_taken_away() {
+    if !alone(
+        module_path!(),
+        "the_systems_material_fills_the_window_under_all_in_it_dark_or_light_till_taken_away",
+    ) {
+        return;
+    }
+    unsafe {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(300., 200.));
+        let content: id = msg_send![class!(NSView), alloc];
+        let content = NSView::initWithFrame_(content, frame);
+        let drawn: id = msg_send![class!(NSView), alloc];
+        let drawn = NSView::initWithFrame_(drawn, frame);
+        let _: () = msg_send![content, addSubview: drawn];
+        // A panel's blur, there before it.
+        let mut blurs = Vec::new();
+        place_behind_views(
+            &mut blurs,
+            &[&region(Corners::default())],
+            content,
+            drawn,
+            200.,
+            &|| new_blurred_view(),
+        );
+        let subviews = || -> Vec<id> {
+            let views: id = msg_send![content, subviews];
+            (0..NSArray::count(views))
+                .map(|at| NSArray::objectAtIndex(views, at))
+                .collect()
+        };
+        let mut material = None;
+        place_material(&mut material, None, content);
+        assert_eq!((material, subviews()), (None, vec![blurs[0], drawn]));
+
+        let mut first = None;
+        for (dark, name) in [
+            (true, NSAppearanceNameDarkAqua),
+            (false, NSAppearanceNameAqua),
+            (true, NSAppearanceNameDarkAqua),
+        ] {
+            place_material(&mut material, Some(dark), content);
+            let view = material.expect("a view");
+            assert_eq!(*first.get_or_insert(view), view, "the same one");
+            assert_eq!(subviews(), [view, blurs[0], drawn], "under all else");
+            let appearance: id = msg_send![view, appearance];
+            let named: id = msg_send![appearance, name];
+            let is: BOOL = msg_send![named, isEqualToString: name];
+            assert_eq!(is, YES, "dark: {dark}");
+        }
+        let view = first.expect("a view");
+        let (kind, state): (NSInteger, NSInteger) =
+            (msg_send![view, material], msg_send![view, state]);
+        // `NSVisualEffectMaterialUnderWindowBackground`, and
+        // `NSVisualEffectStateFollowsWindowActiveState`.
+        assert_eq!((kind, state), (21, 0));
+        // It grows with the window.
+        NSView::setFrameSize(content, NSSize::new(500., 400.));
+        let frame: NSRect = msg_send![view, frame];
+        assert_eq!((frame.size.width, frame.size.height), (500., 400.));
+
+        place_material(&mut material, None, content);
+        assert_eq!((material, subviews()), (None, vec![blurs[0], drawn]));
+        let _: () = msg_send![drawn, release];
+        let _: () = msg_send![content, release];
+    }
+}

@@ -1046,6 +1046,10 @@ impl PlatformWindow for WaylandWindow {
         update_blur(&mut state);
     }
 
+    fn blurs_behind(&self) -> bool {
+        self.borrow().globals.blur_manager.is_some()
+    }
+
     fn draw(&self, scene: &Scene) {
         let mut state = self.borrow_mut();
         // Plays: clipped to its corners as it's tiled now.

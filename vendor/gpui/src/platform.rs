@@ -578,6 +578,10 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// can, from the frame drawn next. The window asks again whenever they
     /// change.
     fn set_behind_regions(&self, _regions: &[BehindRegion]) {}
+    /// Plays: see `Window::blurs_behind`.
+    fn blurs_behind(&self) -> bool {
+        false
+    }
     fn completed_frame(&self) {}
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas>;
 
@@ -1448,6 +1452,15 @@ pub enum WindowBackgroundAppearance {
     ///
     /// Not always supported.
     Blurred,
+    /// Plays: the system's own material for windows, which shows what's
+    /// behind it blurred: macOS's, `dark` or light, with a color of its
+    /// own, solid while the window isn't in front or the system is set to
+    /// reduce transparency. On Linux, what's behind the window is blurred
+    /// in its shape, where `Window::blurs_behind` says the system does.
+    Material {
+        /// Whether it's the dark one.
+        dark: bool,
+    },
 }
 
 /// The options that can be configured for a file dialog prompt

@@ -240,8 +240,16 @@ X11's windows; Windows draws none):
   `_KDE_NET_WM_BLUR_BEHIND_REGION` to those at least half opaque, glass
   blurred, as rows stepping round their corners (`BehindRegion::rects`).
   Elsewhere nothing blurs, and no glass shows.
+- `WindowBackgroundAppearance::Material { dark }` puts the window on the
+  system's material: on macOS an `NSVisualEffectView` of the under-window
+  material under all else in it (`set_material`), its look following
+  `dark`; on Linux all of its shape is a region to blur (`whole_window`).
+  `Window::blurs_behind` says whether the system blurs at all: macOS does,
+  Wayland where there's an `org_kde_kwin_blur_manager`, X11 where the root
+  window has `_KDE_NET_WM_BLUR_BEHIND_REGION`.
 - Test support: `Window::painted_backdrops` lists the backdrops the last
   frame drew, `VisualTestContext::behind_regions` the regions last passed,
+  `VisualTestContext::set_blurs_behind` picks what `blurs_behind` says,
   and `gpui::render_offscreen` (macOS) draws quads and backdrops off screen
   with the Metal renderer and reads the pixels back.
   `Window::painted_backdrop_clips` lists each one's shape, where it draws,

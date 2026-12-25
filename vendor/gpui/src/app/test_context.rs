@@ -985,6 +985,12 @@ impl VisualTestContext {
         self.test_window(self.window).behind_regions()
     }
 
+    /// Plays: have the window say the system blurs what's behind it, as it
+    /// does till this, or doesn't (`Window::blurs_behind`).
+    pub fn set_blurs_behind(&self, blurs: bool) {
+        self.test_window(self.window).set_blurs_behind(blurs);
+    }
+
     /// Plays: whether the window was minimized, as
     /// `Window::minimize_window` asked.
     pub fn is_minimized(&self) -> bool {

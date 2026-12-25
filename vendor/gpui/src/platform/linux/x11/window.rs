@@ -1636,6 +1636,18 @@ impl PlatformWindow for X11Window {
         self.0.callbacks.borrow_mut().appearance_changed = Some(callback);
     }
 
+    /// KWin says so by a property of the root window, while its blur
+    /// effect is on.
+    fn blurs_behind(&self) -> bool {
+        let state = self.0.state.borrow();
+        let listed = (self.0.xcb.list_properties(state.x_root_window))
+            .ok()
+            .and_then(|listed| listed.reply().ok());
+        listed.is_some_and(|listed| {
+            (listed.atoms).contains(&state.atoms._KDE_NET_WM_BLUR_BEHIND_REGION)
+        })
+    }
+
     fn set_behind_regions(&self, regions: &[BehindRegion]) {
         let mut state = self.0.state.borrow_mut();
         // Other window managers don't read it.

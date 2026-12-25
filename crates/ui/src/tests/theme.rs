@@ -184,3 +184,18 @@ fn the_ui_font_is_installed() {
     });
     assert!(found, "{picked} isn't installed");
 }
+
+#[test]
+fn over_the_systems_material_a_window_has_no_color_on_macos_and_elsewhere_lets_a_blur_through() {
+    for dark in [true, false] {
+        let theme = Theme::new("".into(), Palette::standard(dark), dark);
+        let over = theme.over_material();
+        if cfg!(target_os = "macos") {
+            assert_eq!(over.a, 0.);
+        } else {
+            assert_eq!(gpui::Hsla { a: 1., ..over }, theme.background);
+            // Enough of it for the text to read over any picture.
+            assert!(over.a >= 0.75 && over.a < 1., "{over:?}");
+        }
+    }
+}

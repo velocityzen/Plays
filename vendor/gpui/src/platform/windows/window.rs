@@ -767,7 +767,7 @@ impl PlatformWindow for WindowsWindow {
                 // Use ACCENT_ENABLE_TRANSPARENTGRADIENT for transparent background
                 set_window_composition_attribute(hwnd, None, 2);
             }
-            WindowBackgroundAppearance::Blurred => {
+            WindowBackgroundAppearance::Blurred | WindowBackgroundAppearance::Material { .. } => {
                 // Enable acrylic blur
                 // ACCENT_ENABLE_ACRYLICBLURBEHIND
                 set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);

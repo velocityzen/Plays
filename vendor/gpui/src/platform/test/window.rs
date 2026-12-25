@@ -54,6 +54,8 @@ pub(crate) struct TestWindowState {
     // Plays: where it was last asked to blur what's behind it or lay glass
     // over it.
     behind_regions: Vec<crate::BehindRegion>,
+    // Plays: whether it says the system blurs what's behind it.
+    blurs_behind: bool,
     // Plays: what draws each frame, stepped by a test as a display would;
     // whether the last step left it idle, till it's woken; and how many
     // times it's been woken while idle.
@@ -119,6 +121,7 @@ impl TestWindow {
             appearance: WindowAppearance::Light,
             appearance_changed_callback: None,
             behind_regions: Vec::new(),
+            blurs_behind: true,
             request_frame_callback: None,
             idle: Rc::default(),
             wakes: Rc::default(),
@@ -164,6 +167,11 @@ impl TestWindow {
     /// lay glass over it.
     pub fn behind_regions(&self) -> Vec<crate::BehindRegion> {
         self.0.lock().behind_regions.clone()
+    }
+
+    /// Plays: have the system blur what's behind the window, or not.
+    pub fn set_blurs_behind(&self, blurs: bool) {
+        self.0.lock().blurs_behind = blurs;
     }
 
     /// Plays: whether the window was minimized.
@@ -507,6 +515,10 @@ impl PlatformWindow for TestWindow {
 
     fn set_behind_regions(&self, regions: &[crate::BehindRegion]) {
         self.0.lock().behind_regions = regions.to_vec();
+    }
+
+    fn blurs_behind(&self) -> bool {
+        self.0.lock().blurs_behind
     }
 
     fn sprite_atlas(&self) -> sync::Arc<dyn crate::PlatformAtlas> {

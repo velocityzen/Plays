@@ -13,7 +13,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, Background, Context, Div, Entity, ExternalPaths, Hsla, KeyDownEvent,
     Subscription, Window, WindowBackgroundAppearance, black, div, linear_color_stop,
-    linear_gradient,
+    linear_gradient, transparent_black,
 };
 use serde_json::Value;
 
@@ -29,6 +29,7 @@ use crate::block::{Graveyard, update_note};
 use crate::hooks::Unhooked;
 use crate::settings::Settings;
 use media::nudge::Nudge;
+use ui::components::ButtonVariant;
 use ui::fade::{Fade, Fades};
 use ui::frame::{framed, handles_only};
 use ui::motion;
@@ -50,9 +51,6 @@ pub struct PlayerWindowView {
     pub(super) mouse: Mouse,
     /// Whether the traffic lights show, as last set.
     pub(super) traffic_lights_shown: bool,
-    /// Whether what's behind the window shows where a block clears it to,
-    /// as last set.
-    see_through: bool,
     /// How far the glow in from its edges is, as files are dragged over
     /// it.
     drop_glow: Fade,
@@ -93,7 +91,6 @@ impl PlayerWindowView {
             empty: EmptyView::new(now),
             mouse: Mouse::new(window.viewport_size(), now),
             traffic_lights_shown: true,
-            see_through: false,
             drop_glow: Fade::default(),
             sheets: Sheets::default(),
             hooks: Hooked::default(),
@@ -101,20 +98,26 @@ impl PlayerWindowView {
         }
     }
 
-    /// Let what's behind the window show through it, where a block clears
-    /// it to, while one does: it's opaque otherwise, which the system draws
+    /// Let what's behind the window show through it: empty, on the
+    /// system's material, `dark` or light, where the system blurs it, but
+    /// in full screen, with nothing behind it; else where a block clears it
+    /// to, while one does. It's opaque otherwise, which the system draws
     /// faster.
-    fn update_see_through(&mut self, window: &mut Window, cx: &App) {
+    fn update_background(&mut self, dark: bool, window: &mut Window, cx: &App) {
         let empty = self.player_window.read(cx).blocks().is_empty();
-        let see_through =
-            !empty && (self.grid.slots.iter()).any(|slot| slot.view.read(cx).see_through());
-        if see_through != self.see_through {
-            self.see_through = see_through;
-            window.set_background_appearance(if see_through {
-                WindowBackgroundAppearance::Transparent
+        let background = if empty {
+            if !window.is_fullscreen() && window.blurs_behind() {
+                WindowBackgroundAppearance::Material { dark }
             } else {
                 WindowBackgroundAppearance::Opaque
-            });
+            }
+        } else if (self.grid.slots.iter()).any(|slot| slot.view.read(cx).see_through()) {
+            WindowBackgroundAppearance::Transparent
+        } else {
+            WindowBackgroundAppearance::Opaque
+        };
+        if background != window.background_appearance() {
+            window.set_background_appearance(background);
         }
     }
 
@@ -218,8 +221,8 @@ impl Render for PlayerWindowView {
             .update(cx, |player_window, cx| player_window.drawn(window, cx));
         self.tend_screensaver(window, cx);
         self.update_traffic_lights(window, cx);
-        self.update_see_through(window, cx);
         let theme = Theme::get(window, cx);
+        self.update_background(theme.dark, window, cx);
         let drop_highlight = theme.drop_highlight;
         let entity = self.player_window.clone();
         let empty = entity.read(cx).blocks().is_empty();
@@ -284,8 +287,11 @@ impl Render for PlayerWindowView {
             .size_full()
             // Black between blocks, but clear while one shows what's
             // behind the window.
-            .when(!self.see_through, |this| {
-                this.bg(if empty { theme.background } else { black() })
+            .bg(match window.background_appearance() {
+                WindowBackgroundAppearance::Material { .. } => theme.over_material(),
+                WindowBackgroundAppearance::Opaque if empty => theme.background,
+                WindowBackgroundAppearance::Opaque => black(),
+                _ => transparent_black(),
             })
             .text_color(theme.text)
             .font_family(theme.font.clone())
@@ -318,6 +324,23 @@ impl Render for PlayerWindowView {
         } else {
             framed(root, true, window, &theme)
         }
+    }
+}
+
+/// Whether `window` is on the system's material, as it's drawn now.
+pub(super) fn on_material(window: &Window) -> bool {
+    matches!(
+        window.background_appearance(),
+        WindowBackgroundAppearance::Material { .. }
+    )
+}
+
+/// How a button right on `window` looks: see-through as it is.
+pub(super) fn button_on(window: &Window) -> ButtonVariant {
+    if on_material(window) {
+        ButtonVariant::Clear
+    } else {
+        ButtonVariant::Normal
     }
 }
 

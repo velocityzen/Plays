@@ -2,15 +2,16 @@ use std::time::Duration;
 
 use gpui::{
     ExternalPaths, FileDropEvent, ResizeEdge, TestAppContext, Tiling, VisualTestContext,
-    WindowAppearance, point, px,
+    WindowAppearance, WindowBackgroundAppearance, point, px,
 };
 
 use super::super::tests::{in_front, next_frame, open, run_on_block, settle};
 use super::{TICK_OFTEN, Ticking};
 use crate::player_window::{PlayerWindow, PlayerWindowHandle, TOOLBAR_SPACE};
-use crate::settings::{Save, Settings};
+use crate::settings::{Save, Settings, ThemeMode};
 use crate::testing::{self, click, press, view_of, wait_until};
 use crate::time::Seconds;
+use ui::theme::Theme;
 use ui::theme::frame::{CORNER, EDGE};
 use ui::theme::layout::WINDOW_SIZE;
 
@@ -394,4 +395,64 @@ fn a_handle_takes_the_press_from_the_empty_window_under_it(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(moves(&mut cx), 1, "past the corner, it moves");
     assert_eq!(cx.resized_from(), [ResizeEdge::TopLeft]);
+}
+
+/// What the window is drawn on, as it was drawn last.
+fn background(cx: &mut VisualTestContext) -> WindowBackgroundAppearance {
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.update(|window, _| window.background_appearance())
+}
+
+/// Whether the window fills all of itself with `color`.
+fn filled(color: gpui::Hsla, cx: &mut VisualTestContext) -> bool {
+    let (viewport, quads) = cx.update(|window, _| (window.viewport_size(), window.painted_quads()));
+    quads.iter().any(|(bounds, background)| {
+        bounds.size == viewport && *background == gpui::Background::from(color)
+    })
+}
+
+#[gpui::test]
+fn an_empty_window_is_on_the_systems_material_dark_or_light_as_its_theme(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    for (theme, dark) in [(ThemeMode::Dark, true), (ThemeMode::Light, false)] {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.theme = theme));
+        let on = background(&mut cx);
+        assert_eq!(
+            on,
+            WindowBackgroundAppearance::Material { dark },
+            "{theme:?}"
+        );
+        let theme = cx.update(|window, cx| Theme::get(window, cx));
+        assert!(!filled(theme.background, &mut cx), "it shows");
+    }
+
+    // With a file in it, it's opaque and black, and empty again, it's not.
+    open(window, &mut cx, &["clip.mp4"], false);
+    assert_eq!(background(&mut cx), WindowBackgroundAppearance::Opaque);
+    assert!(filled(gpui::black(), &mut cx));
+    close_block(window, 0, &mut cx);
+    let on = background(&mut cx);
+    assert_eq!(on, WindowBackgroundAppearance::Material { dark: false });
+}
+
+#[gpui::test]
+fn an_empty_window_is_opaque_in_full_screen_and_where_the_system_blurs_nothing(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx) = testing::start(cx);
+    let theme = cx.update(|window, cx| Theme::get(window, cx));
+    let on_material =
+        |cx: &mut _| matches!(background(cx), WindowBackgroundAppearance::Material { .. });
+    assert!(on_material(&mut cx));
+
+    cx.update(|window, _| window.toggle_fullscreen());
+    assert_eq!(background(&mut cx), WindowBackgroundAppearance::Opaque);
+    assert!(filled(theme.background, &mut cx), "in full screen");
+    cx.update(|window, _| window.toggle_fullscreen());
+    assert!(on_material(&mut cx), "back");
+
+    cx.set_blurs_behind(false);
+    assert_eq!(background(&mut cx), WindowBackgroundAppearance::Opaque);
+    assert!(filled(theme.background, &mut cx), "with no blur");
 }

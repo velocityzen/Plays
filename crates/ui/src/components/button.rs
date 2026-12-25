@@ -18,6 +18,8 @@ pub enum ButtonVariant {
     /// The surface color with a hairline border.
     #[default]
     Normal,
+    /// Normal, but see-through, for a window that is.
+    Clear,
     /// Filled with the accent color, for the main action of a sheet.
     Primary,
     /// Tinted with the accent color, for an action that matters less than
@@ -257,6 +259,12 @@ impl Look {
                 hover: theme.surface_hover,
                 active: theme.surface_active,
                 selected: theme.surface_active,
+            },
+            ButtonVariant::Clear => Self {
+                background: theme.field,
+                border: theme.border,
+                selected: theme.active,
+                ..bare(theme.text, theme.text_muted)
             },
             ButtonVariant::Primary => filled(theme.accent),
             ButtonVariant::Danger => filled(theme.danger),

@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     Behind, BehindRegion, ContentMask, Context, IntoElement, Render, Styled, TestAppContext,
-    VisualTestContext, canvas, hsla,
+    Tiling, VisualTestContext, canvas, hsla,
 };
 
 /// The backdrop's element: 100 by 60 pixels, at 20 across and 30 down.
@@ -127,4 +127,94 @@ fn a_see_through_window_asks_for_what_its_backdrops_ask_behind_it_and_an_opaque_
     assert_eq!(see_through.behind_regions(), []);
     let opaque = drawn(false, cx);
     assert_eq!(opaque.behind_regions(), []);
+}
+
+/// On the system's material, a window has what's behind it blurred under
+/// the backdrops that ask, and but on macOS, which has a view for it, under
+/// all of it, first. Opaque again, it has nothing blurred.
+#[crate::test]
+fn a_window_on_the_systems_material_is_blurred_whole_under_its_backdrops(cx: &mut TestAppContext) {
+    let mut cx = drawn(true, cx);
+    let asked = cx.behind_regions();
+    assert_eq!(asked.len(), 1);
+    let turn = |to, cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window.set_background_appearance(to);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        cx.behind_regions()
+    };
+    for dark in [true, false] {
+        let regions = turn(WindowBackgroundAppearance::Material { dark }, &mut cx);
+        let (last, whole) = regions.split_last().expect("some");
+        assert_eq!(last, &asked[0]);
+        let size = cx.update(|window, _| window.viewport_size());
+        if cfg!(target_os = "macos") {
+            assert_eq!(whole, []);
+        } else {
+            let bounds = Bounds::new(Point::default(), size);
+            assert_eq!(
+                whole.iter().map(|each| each.bounds).collect::<Vec<_>>(),
+                [bounds]
+            );
+        }
+    }
+    assert_eq!(turn(WindowBackgroundAppearance::Opaque, &mut cx), []);
+}
+
+/// All of a window is what's inside the margin the app draws its
+/// decorations in, but by its tiled sides, whose corners are square.
+#[test]
+fn all_of_a_window_is_its_shape_inside_the_decorations_the_app_draws() {
+    let whole = |decorations| {
+        let region = whole_window(size(px(300.), px(200.)), decorations, px(10.), px(12.));
+        assert_eq!((region.behind, region.opacity), (Behind::Blurred, 1.));
+        let radii = region.corner_radii;
+        (
+            region.bounds,
+            [
+                radii.top_left,
+                radii.top_right,
+                radii.bottom_right,
+                radii.bottom_left,
+            ]
+            .map(|radius| radius.0),
+        )
+    };
+    let at = |left, top, width, height| {
+        Bounds::new(point(px(left), px(top)), size(px(width), px(height)))
+    };
+    assert_eq!(
+        whole(Decorations::Server),
+        (at(0., 0., 300., 200.), [0.; 4]),
+        "the system's decorations are around it"
+    );
+    let tiling = Tiling::default();
+    assert_eq!(
+        whole(Decorations::Client { tiling }),
+        (at(10., 10., 280., 180.), [12.; 4])
+    );
+    let left = Tiling {
+        left: true,
+        ..tiling
+    };
+    assert_eq!(
+        whole(Decorations::Client { tiling: left }),
+        (at(0., 10., 290., 180.), [0., 12., 12., 0.])
+    );
+    let tiling = Tiling::tiled();
+    assert_eq!(
+        whole(Decorations::Client { tiling }),
+        (at(0., 0., 300., 200.), [0.; 4])
+    );
+}
+
+#[crate::test]
+fn a_window_says_whether_the_system_blurs_whats_behind_it(cx: &mut TestAppContext) {
+    let mut cx = drawn(true, cx);
+    for blurs in [true, false] {
+        cx.set_blurs_behind(blurs);
+        assert_eq!(cx.update(|window, _| window.blurs_behind()), blurs);
+    }
 }

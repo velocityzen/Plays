@@ -35,8 +35,9 @@ const SIZES: [(ComponentSize, &str); 3] = [
 ];
 
 /// The button variants with a label.
-const VARIANTS: [(ButtonVariant, &str); 6] = [
+const VARIANTS: [(ButtonVariant, &str); 7] = [
     (ButtonVariant::Normal, "Normal"),
+    (ButtonVariant::Clear, "Clear"),
     (ButtonVariant::Primary, "Primary"),
     (ButtonVariant::Secondary, "Secondary"),
     (ButtonVariant::Danger, "Danger"),

@@ -8,10 +8,11 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, Window, div};
 use serde_json::Value;
 
+use super::player_window_view::{button_on, on_material};
 use super::{PlayerWindowView, all};
 use crate::api::{self, Invocation, Run};
 use crate::block::Block;
-use ui::components::Button;
+use ui::components::{Button, ButtonVariant};
 use ui::frame::{self, buttons_room, drawn_by_app, moves_window};
 use ui::theme::Theme;
 use ui::theme::layout::{COMPACT_WIDTH, TOOLBAR_HEIGHT, TOOLBAR_REVEAL};
@@ -41,6 +42,7 @@ impl PlayerWindowView {
             || all::playing_elsewhere(window.window_handle().window_id(), cx);
         let compact = window.viewport_size().width < COMPACT_WIDTH;
         let status = status(player_window.blocks(), cx);
+        let variant = button_on(window);
 
         div()
             .flex()
@@ -52,9 +54,10 @@ impl PlayerWindowView {
             .when(client_decorated, |this| this.pr(buttons_room(true, window)))
             .border_b_1()
             .border_color(theme.border)
-            .bg(theme.surface)
+            .when(!on_material(window), |this| this.bg(theme.surface))
             .child(tool(
                 compact,
+                variant,
                 "open",
                 "plus",
                 "Open…",
@@ -62,6 +65,7 @@ impl PlayerWindowView {
             ))
             .child(tool(
                 compact,
+                variant,
                 "open-url",
                 "link",
                 "Open URL…",
@@ -70,6 +74,7 @@ impl PlayerWindowView {
             .when(count > 0, |this| {
                 this.child(tool(
                     compact,
+                    variant,
                     "play-pause-all",
                     if playing { "pause" } else { "play" },
                     if playing { "Pause all" } else { "Play all" },
@@ -77,6 +82,7 @@ impl PlayerWindowView {
                 ))
                 .child(tool(
                     compact,
+                    variant,
                     "restart-all",
                     "replay",
                     "Restart all",
@@ -84,6 +90,7 @@ impl PlayerWindowView {
                 ))
                 .child(tool(
                     compact,
+                    variant,
                     "close-all",
                     "close",
                     "Close all",
@@ -172,6 +179,7 @@ pub(super) fn shows_over_video(shown: bool, y: Pixels) -> bool {
 /// A toolbar button. Narrow windows show just its icon so the toolbar still fits.
 fn tool(
     compact: bool,
+    variant: ButtonVariant,
     id: &'static str,
     icon: &'static str,
     label: &'static str,
@@ -181,6 +189,7 @@ fn tool(
         Button::icon(id, icon).on_click(on_click).into_any_element()
     } else {
         Button::new(id, label)
+            .variant(variant)
             .icon_left(icon)
             .on_click(on_click)
             .into_any_element()

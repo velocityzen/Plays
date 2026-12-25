@@ -12,7 +12,7 @@ use gpui::{
 
 use serde_json::Value;
 
-use super::player_window_view::Hooks as _;
+use super::player_window_view::{Hooks as _, button_on};
 use super::screensaver::{Screensaver, measure, note_home, note_room};
 use super::{CONTENT_GROUP, PlayerWindowView, toolbar_space};
 use crate::assets::LOGO;
@@ -95,6 +95,7 @@ impl PlayerWindowView {
         // Two columns alike, each as wide as the wider button, as one whose
         // shortcut is spelled out, Ctrl+Shift+O, needs. A press on them is
         // their own, not the window's. Faded out, they take none.
+        let variant = button_on(window);
         let buttons = div()
             .opacity(frame.buttons)
             .when(frame.buttons <= 0., Styled::invisible)
@@ -105,6 +106,7 @@ impl PlayerWindowView {
             .gap_2()
             .child(
                 Button::new("open-empty", "Open")
+                    .variant(variant)
                     .wide()
                     .shortcut(open_shortcut)
                     .justify_center()
@@ -114,6 +116,7 @@ impl PlayerWindowView {
             )
             .child(
                 Button::new("open-url-empty", "Open URL")
+                    .variant(variant)
                     .wide()
                     .shortcut(url_shortcut)
                     .justify_center()

@@ -1,4 +1,6 @@
-use gpui::{App, Global, Hsla, SharedString, Window, WindowAppearance, black, rgb, white};
+use gpui::{
+    App, Global, Hsla, SharedString, Window, WindowAppearance, black, rgb, transparent_black, white,
+};
 use serde::{Deserialize, Serialize};
 
 use super::fonts::installed_fonts;
@@ -228,7 +230,23 @@ pub struct Theme {
     pub speaker: Hsla,
 }
 
+/// How much of the background covers what's blurred behind a window, where
+/// the system's material has no color of its own.
+const OVER_MATERIAL: f32 = 0.8;
+
 impl Theme {
+    /// What a window on the system's material
+    /// (`WindowBackgroundAppearance::Material`) is filled with: nothing on
+    /// macOS, whose material has a color, and elsewhere the background,
+    /// see-through, over the blur.
+    pub fn over_material(&self) -> Hsla {
+        if cfg!(target_os = "macos") {
+            transparent_black()
+        } else {
+            self.background.opacity(OVER_MATERIAL)
+        }
+    }
+
     pub fn get(window: &Window, cx: &App) -> Self {
         let dark = match Look::get(cx).mode {
             ThemeMode::Dark => true,

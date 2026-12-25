@@ -1,10 +1,14 @@
 //! Plays: views under a see-through window's content where what's behind
 //! the window is blurred or under the system's glass, as its backdrops ask
-//! (`Behind`, `PlatformWindow::set_behind_regions`).
+//! (`Behind`, `PlatformWindow::set_behind_regions`), and one of the
+//! system's material under all of it (`WindowBackgroundAppearance::Material`).
 
 use cocoa::{
-    appkit::{NSView, NSWindow, NSWindowOrderingMode},
-    base::id,
+    appkit::{
+        NSView, NSViewHeightSizable, NSViewWidthSizable, NSVisualEffectMaterial,
+        NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowOrderingMode,
+    },
+    base::{id, nil},
     foundation::{NSInteger, NSPoint, NSRect, NSSize, NSUInteger},
 };
 use objc::{
@@ -14,7 +18,13 @@ use objc::{
 };
 
 use super::{BLURRED_VIEW_CLASS, MacWindowState};
-use crate::{Behind, BehindRegion, platform::mac::ns_string};
+use crate::{
+    Behind, BehindRegion,
+    platform::mac::{
+        ns_string,
+        window_appearance::{NSAppearanceNameAqua, NSAppearanceNameDarkAqua},
+    },
+};
 
 impl MacWindowState {
     /// Place a view under the content for each of `regions`.
@@ -36,6 +46,51 @@ impl MacWindowState {
             );
             let _: () = msg_send![class!(CATransaction), commit];
         }
+    }
+
+    /// Have the system's material, dark or light, under the window's
+    /// content, or none.
+    pub(super) fn set_material(&mut self, dark: Option<bool>) {
+        unsafe {
+            let content_view = self.native_window.contentView();
+            place_material(&mut self.material_view, dark, content_view);
+        }
+    }
+}
+
+/// The system's material for windows filling `content_view`, `dark` or
+/// light, under all else in it, kept in `material`; none, any there was
+/// taken away, where `dark` is none.
+unsafe fn place_material(material: &mut Option<id>, dark: Option<bool>, content_view: id) {
+    unsafe {
+        let Some(dark) = dark else {
+            if let Some(view) = material.take() {
+                NSView::removeFromSuperview(view);
+            }
+            return;
+        };
+        let view = *material.get_or_insert_with(|| {
+            let view: id = msg_send![class!(NSVisualEffectView), alloc];
+            let view = NSView::initWithFrame_(view, NSView::bounds(content_view));
+            view.setMaterial_(NSVisualEffectMaterial::UnderWindowBackground);
+            view.setState_(NSVisualEffectState::FollowsWindowActiveState);
+            view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
+            let _: () = msg_send![
+                content_view,
+                addSubview: view
+                positioned: NSWindowOrderingMode::NSWindowBelow
+                relativeTo: nil
+            ];
+            let _: () = msg_send![view, release];
+            view
+        });
+        let name = if dark {
+            NSAppearanceNameDarkAqua
+        } else {
+            NSAppearanceNameAqua
+        };
+        let appearance: id = msg_send![class!(NSAppearance), appearanceNamed: name];
+        let _: () = msg_send![view, setAppearance: appearance];
     }
 }
 

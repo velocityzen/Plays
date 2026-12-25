@@ -433,6 +433,9 @@ struct MacWindowState {
     native_window: id,
     native_view: NonNull<Object>,
     blurred_view: Option<id>,
+    // Plays: the system's material, under all else in the window
+    // (`WindowBackgroundAppearance::Material`), held by the content view.
+    material_view: Option<id>,
     display_link: Option<DisplayLink>,
     renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
@@ -810,6 +813,7 @@ impl MacWindow {
                 native_window,
                 native_view: NonNull::new_unchecked(native_view),
                 blurred_view: None,
+                material_view: None,
                 display_link: None,
                 renderer: renderer::new_renderer(
                     renderer_context,
@@ -1397,6 +1401,10 @@ impl PlatformWindow for MacWindow {
 
         let opaque = background_appearance == WindowBackgroundAppearance::Opaque;
         this.renderer.update_transparency(!opaque);
+        this.set_material(match background_appearance {
+            WindowBackgroundAppearance::Material { dark } => Some(dark),
+            _ => None,
+        });
 
         unsafe {
             this.native_window.setOpaque_(opaque as BOOL);
@@ -1717,7 +1725,7 @@ impl PlatformWindow for MacWindow {
             let shown = this.video_layers.place(
                 scene,
                 unsafe { this.native_window.contentView() },
-                this.blurred_view,
+                this.blurred_view.or(this.material_view),
                 viewport,
                 this.scale_factor(),
                 this.renderer.edr_headroom(),
@@ -1735,6 +1743,10 @@ impl PlatformWindow for MacWindow {
 
     fn set_behind_regions(&self, regions: &[BehindRegion]) {
         self.0.lock().set_behind_regions(regions);
+    }
+
+    fn blurs_behind(&self) -> bool {
+        true
     }
 
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
