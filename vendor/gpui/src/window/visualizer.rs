@@ -22,15 +22,13 @@ impl Window {
         let scale_factor = self.scale_factor();
         let content_mask = self.content_mask();
         let opacity = self.element_opacity();
-        let (kind, params) = shader.encode(scale_factor);
-        self.next_frame.scene.insert_primitive(Visualizer {
-            order: 0,
-            kind,
-            bounds: bounds.scale(scale_factor),
-            content_mask: content_mask.scale(scale_factor),
-            color: color.opacity(opacity),
-            params,
-        });
+        self.next_frame.scene.insert_primitive(Visualizer::new(
+            shader,
+            bounds,
+            content_mask,
+            color.opacity(opacity),
+            scale_factor,
+        ));
     }
 
     /// Plays: the visualizers the window drew last, for tests: each one's
@@ -55,8 +53,7 @@ impl Window {
                         px(bounds.size.height.0 / scale_factor),
                     ),
                 );
-                let shader = VisualizerShader::decode(visualizer.kind, visualizer.params);
-                (bounds, shader, visualizer.color)
+                (bounds, visualizer.shader(), visualizer.color)
             })
             .collect()
     }

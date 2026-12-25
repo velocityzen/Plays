@@ -2,6 +2,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::thread;
 
+use super::super::spectrum::{BANDS, Spectrum};
 use super::*;
 
 /// The system's allocator, counting what a thread watching allocates
@@ -542,6 +543,39 @@ fn what_is_queued_follows_the_mixer_to_another_rate() {
     assert_eq!(queue.chunks.back().unwrap().rate, 24_000);
 }
 
+/// The bands of what a mixer last played of `source`.
+fn bands_of(source: &AudioSource) -> [f32; BANDS] {
+    Spectrum::default().bands(&source.heard, source.sample_rate(), 1.0)
+}
+
+#[test]
+fn what_a_mixer_plays_is_kept_to_look_at_at_any_speed() {
+    for speed in [1.0, 2.0] {
+        let mixer = Mixer::detached(48_000);
+        let source = queued_in(&mixer, 0, true);
+        source.speed.store(speed);
+        let sine = |at: usize| 0.1 * (at as f32 * std::f32::consts::TAU / 48.0).sin();
+        source.push(AudioChunk {
+            pts: 0.0,
+            samples: (0..24_000).flat_map(|at| [sine(at); 2]).collect(),
+            pos: 0,
+            rate: 48_000,
+        });
+        assert_eq!(bands_of(&source), [0.0; BANDS], "none played yet");
+        let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
+        // Its volume, and the master one, are not in what's kept.
+        source.volume.store(0.0);
+        mixer.set_master_volume(0.0);
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        assert!(mix.iter().all(|&sample| sample == 0.0));
+        let bands = bands_of(&source);
+        assert!(
+            bands.iter().any(|&band| band > 0.3),
+            "at {speed}: {bands:?}"
+        );
+    }
+}
+
 #[test]
 fn sound_heard_elsewhere_is_let_go_as_the_clock_passes_it_unheard() {
     let mixer = Mixer::detached(48_000);
@@ -562,6 +596,7 @@ fn sound_heard_elsewhere_is_let_go_as_the_clock_passes_it_unheard() {
 
     assert!(mix.iter().all(|&sample| sample == 0.0), "unheard");
     assert_eq!(source.peak.load(), 0.0);
+    assert_eq!(bands_of(&source), [0.0; BANDS]);
     assert_eq!(clock.now(), 0.25, "the clock goes by the sound elsewhere");
     let queue = source.queue.lock();
     assert_eq!(queue.buffered_frames, 36_000, "what played went");

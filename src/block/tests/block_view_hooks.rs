@@ -2,6 +2,8 @@
 //! and was rendered, what drawing it panics with, and what a test reads
 //! and sets of it.
 
+use media::spectrum::BANDS;
+
 use super::*;
 
 /// A test's hooks.
@@ -46,6 +48,14 @@ impl BlockView {
     /// played that loud: tests have no speaker to measure it at.
     pub fn set_level(&mut self, level: f32) {
         self.level = level;
+    }
+
+    /// Its wave moves toward `bands` for `frames`, as if they had just
+    /// played.
+    pub fn set_wave(&mut self, bands: [f32; BANDS], frames: usize) {
+        for _ in 0..frames {
+            self.wave.move_to(&bands);
+        }
     }
 
     /// How far up the block its subtitles keep clear of, for the controls

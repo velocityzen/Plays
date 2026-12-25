@@ -2,7 +2,11 @@ use super::*;
 
 /// A cover `width` by `height`, each texel `texel` at its column and row,
 /// blue, green, red and alpha, as gpui keeps them.
-pub(super) fn cover(width: u32, height: u32, texel: impl Fn(u32, u32) -> [u8; 4]) -> RenderImage {
+pub(in crate::block) fn cover(
+    width: u32,
+    height: u32,
+    texel: impl Fn(u32, u32) -> [u8; 4],
+) -> RenderImage {
     let bytes = (0..height)
         .flat_map(|y| (0..width).map(move |x| (x, y)))
         .flat_map(|(x, y)| texel(x, y))

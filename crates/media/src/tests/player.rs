@@ -2159,6 +2159,28 @@ fn mixed(mixer: &Mixer, time: &Time, frames: usize) -> Vec<f32> {
 }
 
 #[test]
+fn a_players_bands_move_as_it_plays_and_rest_muted_or_paused() {
+    let (mixer, time) = (Mixer::patient(48_000), time_of_its_own());
+    let mut player = queued_whole("tune.flac", &mixer, &time);
+    let mut spectrum = Spectrum::default();
+    assert_eq!(player.bands(&mut spectrum), [0.0; BANDS], "yet to play");
+    player.play();
+    mixed(&mixer, &time, 4096);
+    let bands = player.bands(&mut spectrum);
+    assert!(bands.iter().any(|&band| band > 0.2), "{bands:?}");
+
+    player.set_muted(true);
+    mixed(&mixer, &time, 512);
+    assert_eq!(player.bands(&mut spectrum), [0.0; BANDS], "muted");
+    player.set_muted(false);
+    mixed(&mixer, &time, 512);
+    assert!(player.bands(&mut spectrum).iter().any(|&band| band > 0.2));
+    player.pause();
+    mixed(&mixer, &time, 512);
+    assert_eq!(player.bands(&mut spectrum), [0.0; BANDS], "paused");
+}
+
+#[test]
 fn a_players_sound_runs_straight_into_the_next_players_with_no_gap() {
     let (mixer, time) = (Mixer::patient(48_000), time_of_its_own());
     let first = queued_whole("tune.flac", &mixer, &time);

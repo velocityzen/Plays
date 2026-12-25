@@ -130,15 +130,14 @@ pub fn render_offscreen(
         scene.pop_blur();
     }
     for (bounds, shader, color) in visualizers {
-        let (kind, params) = shader.encode(1.);
-        scene.insert_primitive(crate::Visualizer {
-            order: 0,
-            kind,
-            bounds: bounds.scale(1.),
-            content_mask: content_mask.scale(1.),
-            color: *color,
-            params,
-        });
+        let content_mask = content_mask.clone();
+        scene.insert_primitive(crate::Visualizer::new(
+            *shader,
+            *bounds,
+            content_mask,
+            *color,
+            1.,
+        ));
     }
     for (bounds, corners, style) in backdrops {
         scene.insert_primitive(Backdrop::new(

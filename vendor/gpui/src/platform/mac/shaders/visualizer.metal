@@ -61,13 +61,77 @@ float speaker(float2 position, Bounds_ScaledPixels bounds, float level,
   return max(rim, cone);
 }
 
+// The line and the glow of a wave over `visualizer`'s bounds (see
+// `VisualizerShader::Wave`), half in `core`: the color at `position`, and
+// how much of the pixel it covers.
+float4 wave(float2 position, constant Visualizer &visualizer, float4 core) {
+  float2 origin =
+      float2(visualizer.bounds.origin.x, visualizer.bounds.origin.y);
+  float2 size =
+      float2(visualizer.bounds.size.width, visualizer.bounds.size.height);
+  float fill = visualizer.params[0];
+  float scale = visualizer.params[1];
+  float rest = visualizer.params[2] * scale;
+  float headroom = visualizer.params[3] * scale;
+  float across = clamp((position.x - origin.x) / max(size.x, 1.), 0., 1.);
+
+  // A cubic B-spline through the heights, and how steep it is there.
+  float along = across * 31.;
+  int at = min(int(along), 30);
+  float t = along - float(at);
+  float a = visualizer.heights[max(at - 1, 0)];
+  float b = visualizer.heights[at];
+  float c = visualizer.heights[at + 1];
+  float d = visualizer.heights[min(at + 2, 31)];
+  float s = 1. - t;
+  float height = (s * s * s * a + (3. * t * t * t - 6. * t * t + 4.) * b +
+                  (3. * s * s * s - 6. * s * s + 4.) * c + t * t * t * d) /
+                 6.;
+  float slope = (-s * s * a + (3. * t * t - 4. * t) * b +
+                 (4. * s - 3. * s * s) * c + t * t * d) /
+                2.;
+
+  // How far below the line the pixel is, in points, straight down, and from
+  // the nearest of it: where it's steep that's nearer, but the further away,
+  // the less that says.
+  float rise = max(size.y - rest - headroom, 0.);
+  float line = origin.y + size.y - rest - rise * height;
+  float steep = slope * rise * 31. / max(size.x, 1.);
+  float below = (position.y - line) / scale;
+  float near = abs(below) / sqrt(1. + steep * steep);
+  float leaning = steep / (1. + abs(below) / 6.);
+  float away = abs(below) / sqrt(1. + leaning * leaning);
+
+  float covered = 1. - smoothstep(0.6, 1.6, near);
+  float halo = (0.35 + 0.4 * height) * exp(-away / 7.) +
+               (0.1 + 0.25 * height) * exp(-away / 26.);
+  // It's gone at the top of the bounds, however high the line is.
+  halo *= smoothstep(0., max(headroom, 1.), position.y - origin.y);
+  float room = max((origin.y + size.y - line) / scale, 1.);
+  float under = below > 0. ? fill * pow(max(1. - below / room, 0.), 1.5) : 0.;
+
+  float stop = across * 3.;
+  int from = min(int(stop), 2);
+  Rgba left = visualizer.colors[from];
+  Rgba right = visualizer.colors[from + 1];
+  float3 glow = mix(float3(left.r, left.g, left.b),
+                    float3(right.r, right.g, right.b),
+                    smoothstep(0., 1., stop - float(from)));
+  return float4(mix(glow, core.rgb, 0.5 * covered),
+                1. - (1. - covered) * (1. - min(halo, 1.)) * (1. - under));
+}
+
 fragment float4 visualizer_fragment(
     VisualizerFragmentInput input [[stage_in]],
     constant Visualizer *visualizers
     [[buffer(VisualizerInputIndex_Visualizers)]]) {
-  Visualizer visualizer = visualizers[input.visualizer_id];
+  constant Visualizer &visualizer = visualizers[input.visualizer_id];
   float coverage;
   switch (visualizer.kind) {
+  case VisualizerKind_Wave: {
+    float4 drawn = wave(input.position.xy, visualizer, input.color);
+    return float4(drawn.rgb, input.color.a * drawn.a);
+  }
   case VisualizerKind_Speaker:
   default:
     coverage = speaker(input.position.xy, visualizer.bounds,

@@ -31,4 +31,7 @@ pub enum Visualizer {
     None,
     /// A speaker whose cone moves with the level.
     Speaker,
+    /// A line across the bottom, in the cover's colors, that moves with the
+    /// sound's pitches.
+    Wave,
 }

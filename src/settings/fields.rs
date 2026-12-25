@@ -152,8 +152,11 @@ pub const TRANSPARENCIES: [(Transparency, &str); 3] = [
     (Transparency::SeeThrough, "See-through"),
 ];
 
-pub const VISUALIZERS: [(Visualizer, &str); 2] =
-    [(Visualizer::None, "None"), (Visualizer::Speaker, "Speaker")];
+pub const VISUALIZERS: [(Visualizer, &str); 3] = [
+    (Visualizer::None, "None"),
+    (Visualizer::Speaker, "Speaker"),
+    (Visualizer::Wave, "Wave"),
+];
 
 /// Plays' tone curves, by short names.
 pub const TONE_MAPPINGS: [(Tone, &str); 5] = [

@@ -19,14 +19,16 @@ use subtitles::{CueContent, Showing};
 use super::block::{Block, BlockEvent, PictureInPicture};
 use super::controls_view::{self, BlockControlsView};
 use super::cover_background::CoverBackground;
+use super::cover_colors::CoverColors;
 use super::graveyard::Graveyard;
 use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
 use super::swipe_view::{Swipe, watch_swipes};
+use super::visualizer::Wave;
 use crate::api::Run;
 use crate::hooks::Unhooked;
 use crate::settings::{
-    BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency,
+    BlockFocus, ControlsVisibility, OverVideo, Settings, SubtitleStyle, Transparency, Visualizer,
 };
 use media::Picture;
 use media::decoder::MediaInfo;
@@ -103,6 +105,8 @@ pub struct BlockView {
     /// The sound's level, from 0 to 1, falling from where it was as the
     /// speaker shows it.
     pub(super) level: f32,
+    /// The wave its pitches make, where that shows.
+    pub(super) wave: Wave,
     /// The frame handed to gpui in the last render (and so maybe in use on the GPU).
     drawn: Option<PictureId>,
     /// The subtitles handed to gpui in the last render.
@@ -145,6 +149,8 @@ pub struct BlockView {
     /// The blur of the cover it shows, a sound file's, that fills it, as
     /// Music Mode says.
     pub(super) cover_background: CoverBackground,
+    /// That cover's colors, where a wave shows them.
+    pub(super) cover_colors: CoverColors,
     /// What it tells a test, and asks of it: in one, how many times it
     /// moved its window and was rendered, and what drawing it panics with.
     pub(crate) hooks: Hooked,
@@ -175,6 +181,7 @@ impl BlockView {
             window,
             graveyard,
             level: 0.0,
+            wave: Wave::default(),
             drawn: None,
             cues: Showing::default(),
             picture_bounds: Rc::default(),
@@ -204,6 +211,7 @@ impl BlockView {
             drawing_failed: None,
             see_through: false,
             cover_background: CoverBackground::default(),
+            cover_colors: CoverColors::default(),
             hooks: Hooked::default(),
             _block: [observed, heard],
         }
@@ -237,6 +245,7 @@ impl BlockView {
                 }
                 self.drawn = None;
                 self.level = 0.0;
+                self.wave = Wave::default();
                 self.controls.tracks_menu.close_now();
                 cx.notify();
             }
@@ -668,20 +677,33 @@ impl BlockView {
         } else {
             self.level * LEVEL_FALLOFF + level * (1. - LEVEL_FALLOFF)
         };
-        if tick.animate || self.level > 0.005 {
+        if self.shows_sound(cx) && cx.global::<Settings>().music_mode.visualizer == Visualizer::Wave
+        {
+            let player = self.block.read(cx).player();
+            self.wave.follow(player);
+        }
+        if tick.animate || self.level > 0.005 || self.wave.moves() {
             window.request_animation_frame();
         }
     }
 
+    /// Whether it shows a sound file, or one with only a cover.
+    fn shows_sound(&self, cx: &App) -> bool {
+        let info = self.block.read(cx).shown_info();
+        info.is_some_and(|(info, _)| !info.has_video)
+    }
+
     /// Make the blur of the cover it shows, a sound file's, where Music
     /// Mode says to fill it with one, and let go of the one before once
-    /// the cover changes or none shows.
+    /// the cover changes or none shows; and pick its colors, for a wave.
     fn follow_cover(&mut self, cx: &App) {
-        let block = self.block.read(cx);
-        let shows = cx.global::<Settings>().music_mode.cover_background
-            && (block.shown_info()).is_some_and(|(info, _)| !info.has_video);
-        let cover = shows.then(|| block.cover()).flatten();
-        if let Some(gone) = self.cover_background.follow(cover.as_deref()) {
+        let mode = cx.global::<Settings>().music_mode;
+        let shown = self.shows_sound(cx);
+        let cover = shown.then(|| self.block.read(cx).cover()).flatten();
+        let colors = cover.as_deref();
+        (self.cover_colors).follow(colors.filter(|_| mode.visualizer == Visualizer::Wave));
+        let blurred = cover.as_deref().filter(|_| mode.cover_background);
+        if let Some(gone) = self.cover_background.follow(blurred) {
             self.graveyard.bury(Picture::Image(gone));
         }
     }

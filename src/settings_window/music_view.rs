@@ -41,7 +41,7 @@ impl Pane for MusicPane {
             vec![
                 row_for(
                     &setting::MUSIC_MODE_VISUALIZER,
-                    None,
+                    Some("The speaker moves with the level, the wave with the pitches".into()),
                     Segmented::new("visualizer", &fields::VISUALIZERS, mode.visualizer)
                         .on_select(|&v, _, cx| set(&setting::MUSIC_MODE_VISUALIZER, v, cx)),
                 ),

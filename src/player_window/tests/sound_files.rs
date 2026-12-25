@@ -6,9 +6,10 @@ use gpui::{
 };
 
 use super::{drawn_in, open};
-use crate::settings::{Save, Settings, ThemeMode, Visualizer};
+use crate::settings::{ControlsVisibility, Save, Settings, ThemeMode, Visualizer};
 use crate::testing::view_of;
 use crate::testing::{self, find, fixture, shows, wait_until};
+use media::spectrum::BANDS;
 use ui::theme::Theme;
 use ui::theme::panel;
 use ui::theme::player::{COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE, SPEAKER_OPACITY};
@@ -264,4 +265,79 @@ fn settings_take_a_sounds_speaker_and_quality_away(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(visualizers(&mut cx), 1);
+}
+
+/// The waves the window draws, each its bounds and shader.
+fn waves(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, VisualizerShader)> {
+    find(cx, "block-0");
+    let painted = cx.update(|window, _| window.painted_visualizers());
+    painted
+        .into_iter()
+        .map(|(bounds, shader, _)| (bounds, shader))
+        .collect()
+}
+
+/// As Settings say, a sound plays over a wave and its echo, from edge to
+/// edge under its lines, down to the bottom of its block. At its highest
+/// its line is under the lowest of them, and at rest above the controls.
+#[gpui::test]
+fn a_sound_plays_over_a_wave_between_its_lines_and_the_controls(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.music_mode.visualizer = Visualizer::Wave;
+            s.controls = ControlsVisibility::Always;
+        });
+    });
+    open(window, &mut cx, &["tune.flac"], false);
+    for (width, height) in [(900., 640.), (320., 700.), (1600., 420.), (360., 240.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        let block = find(&mut cx, "block-0");
+        let [echo, line] = waves(&mut cx).try_into().unwrap();
+        for (bounds, shader) in [echo, line] {
+            assert_eq!(
+                (bounds.left(), bounds.right()),
+                (block.left(), block.right())
+            );
+            assert_eq!(bounds.bottom(), block.bottom(), "{width}×{height}");
+            let VisualizerShader::Wave { rest, headroom, .. } = shader else {
+                panic!("{shader:?}");
+            };
+            assert!(bounds.bottom() - rest <= find(&mut cx, "controls-panel").top());
+            let lowest = find(&mut cx, "sound-quality").bottom();
+            assert!(bounds.top() + headroom >= lowest, "{width}×{height}");
+        }
+    }
+}
+
+/// It moves as its bands do, its echo behind it, and a video has none.
+#[gpui::test]
+fn a_sounds_wave_moves_with_its_bands(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |s| {
+            s.music_mode.visualizer = Visualizer::Wave;
+        });
+    });
+    open(window, &mut cx, &["tone.m4a", "clip.mp4"], false);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
+        .unwrap();
+    let view = view_of(window, &block, &cx);
+    let heights = |cx: &mut VisualTestContext| {
+        waves(cx).into_iter().map(|(_, shader)| match shader {
+            VisualizerShader::Wave { heights, .. } => heights,
+            shader => panic!("{shader:?}"),
+        })
+    };
+    let all: Vec<_> = heights(&mut cx).collect();
+    assert_eq!(all, [[0.; BANDS]; 2], "the sound's alone, paused, at rest");
+
+    view.update(&mut cx, |view, cx| {
+        view.set_wave(std::array::from_fn(|band| band as f32 / BANDS as f32), 5);
+        cx.notify();
+    });
+    let [echo, line]: [[f32; BANDS]; 2] = heights(&mut cx).collect::<Vec<_>>().try_into().unwrap();
+    assert!(line.is_sorted() && line[BANDS - 1] > 0.3, "{line:?}");
+    assert!(echo[BANDS - 1] > 0. && echo[BANDS - 1] < line[BANDS - 1]);
 }

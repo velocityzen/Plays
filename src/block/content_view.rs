@@ -27,7 +27,7 @@ use ui::components::{ComponentSize, Icon};
 use ui::theme::panel;
 use ui::theme::player::{
     CHECKER_GREYS, CHECKER_SQUARE, COVER_BACKGROUND_SCRIM, COVER_MIN_SIZE, ERROR_MAX_WIDTH,
-    NO_COVER_ICON_SCALE, NO_COVER_SCALE, PIP_ICON,
+    NO_COVER_ICON_SCALE, NO_COVER_SCALE, PIP_ICON, SOUND_SIDES,
 };
 use ui::theme::{Theme, radius};
 
@@ -118,8 +118,8 @@ impl BlockView {
     /// Audio-only files get their cover art (or a circle standing in for
     /// it), their tags, or else `title`, and their quality if `mode` says,
     /// over the visualizer it picks: a speaker whose cone moves with the
-    /// level, or none; and over a blur of the cover, if `mode` says and
-    /// there is one.
+    /// level, a wave in the cover's colors that moves with its pitches, or
+    /// none; and over a blur of the cover, if `mode` says and there is one.
     fn render_audio(
         &self,
         block: &Block,
@@ -143,51 +143,63 @@ impl BlockView {
                 .text_color(theme.text_muted)
                 .child(SharedString::from(text))
         };
-        div()
-            .size_full()
+        let controls = controls_view::height(info.live);
+        let lines = div()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
+            .gap_0p5()
+            .max_w_full()
+            .child(
+                div()
+                    .debug_selector(|| "sound-title".into())
+                    .max_w_full()
+                    .truncate()
+                    .text_sm()
+                    .text_color(theme.text)
+                    .child(title),
+            )
+            .children(artist.map(|artist| line("sound-artist", artist).text_color(theme.text)))
+            .children(album.map(|album| line("sound-album", album)))
+            .children(
+                quality
+                    .filter(|_| mode.show_quality)
+                    .map(|quality| line("sound-quality", quality)),
+            );
+        // From the bottom up, so that the wave, at the bottom, is drawn
+        // under the lines its glow reaches. In a small block it's the wave's
+        // room that goes first.
+        div()
+            .size_full()
+            .flex()
+            .flex_col_reverse()
             .gap_3()
-            .px_4()
+            .px(SOUND_SIDES)
             .pt(panel::TOP)
-            .pb(controls_view::height(info.live))
+            .pb(controls)
             .children(
                 (self.cover_background.shown())
                     .filter(|_| mode.cover_background)
                     .map(|image| render_cover_background(image, theme)),
             )
-            .children(match mode.visualizer {
-                Visualizer::Speaker => Some(speaker(self.level, theme.speaker)),
-                Visualizer::None => None,
+            .map(|this| match mode.visualizer {
+                Visualizer::None => this,
+                Visualizer::Speaker => this.child(speaker(self.level, theme.speaker)),
+                Visualizer::Wave => {
+                    let colors = self.cover_colors.on(theme);
+                    this.child((self.wave).render(colors, controls, SOUND_SIDES, theme))
+                }
             })
-            .child(render_cover(block, theme))
             .child(
                 div()
                     .flex()
+                    .flex_1()
                     .flex_col()
                     .items_center()
-                    .gap_0p5()
-                    .max_w_full()
-                    .child(
-                        div()
-                            .debug_selector(|| "sound-title".into())
-                            .max_w_full()
-                            .truncate()
-                            .text_sm()
-                            .text_color(theme.text)
-                            .child(title),
-                    )
-                    .children(
-                        artist.map(|artist| line("sound-artist", artist).text_color(theme.text)),
-                    )
-                    .children(album.map(|album| line("sound-album", album)))
-                    .children(
-                        quality
-                            .filter(|_| mode.show_quality)
-                            .map(|quality| line("sound-quality", quality)),
-                    ),
+                    .justify_center()
+                    .gap_3()
+                    .child(render_cover(block, theme))
+                    .child(lines),
             )
             .into_any_element()
     }

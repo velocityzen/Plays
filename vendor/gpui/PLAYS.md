@@ -264,18 +264,23 @@ none):
 
 - `Window::paint_visualizer(bounds, VisualizerShader, color)` paints a
   shader drawn whole on the GPU, as a `Visualizer` primitive: its kind,
-  bounds, content mask, color and four parameters (`params`), which
-  `VisualizerShader::encode` fills, with the window's scale factor.
-  cbindgen writes the Metal header's
-  copy; asserts in `scene/visualizer.rs` keep `bounds` on an 8-byte
-  boundary and its size 72 bytes, as WGSL lays it out.
+  bounds, content mask, color, four parameters (`params`), and a wave's
+  heights and colors, which `Visualizer::new` fills, with the window's scale
+  factor. cbindgen writes the Metal header's copy; asserts in
+  `scene/visualizer.rs` keep `bounds` on an 8-byte boundary and its size 264
+  bytes, as WGSL lays it out.
 - `VisualizerShader::Speaker { level }`: a loudspeaker seen from the
   front, as large as fits in the middle of its bounds: two thin rings in
   the color, blurred over a point, which move out with `level` (0 to 1):
   the basket's rim, a point wide, and inside it the cone's edge, two
   points wide, which moves twice as far.
+- `VisualizerShader::Wave { heights, rest, headroom, colors, fill }`: a
+  line across its bounds, two points wide, a cubic B-spline by 32 heights,
+  from `rest` above the bottom (0) to `headroom` below the top (1). It
+  glows in four colors blended from the left to the right edge, and fills
+  what's under it by `fill`. The color it's painted in is half the line's.
 - `fs_visualizer` (WGSL) and `visualizer_fragment` (Metal) pick the shader
-  by kind; the color's alpha is the rings' coverage times its own.
+  by kind; the color's alpha is what the shader covers times its own.
 - Test support: `Window::painted_visualizers` lists the visualizers the
   last frame drew, and `gpui::render_offscreen` draws them too, over its
   quads.

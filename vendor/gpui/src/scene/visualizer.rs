@@ -2,7 +2,7 @@
 //! whole on the GPU (see `Window::paint_visualizer`).
 
 use super::{DrawOrder, Primitive};
-use crate::{Bounds, ContentMask, Hsla, ScaledPixels};
+use crate::{Bounds, ContentMask, Hsla, Pixels, Rgba, ScaledPixels};
 
 /// Plays: which fragment shader draws a visualizer, and what it's fed (see
 /// `Window::paint_visualizer`).
@@ -16,27 +16,25 @@ pub enum VisualizerShader {
         /// How loud it plays, from 0 to 1.
         level: f32,
     },
-}
-
-impl VisualizerShader {
-    /// Its number in the shaders, and the parameters they read, drawn at
-    /// `scale_factor` device pixels a point.
-    pub(crate) fn encode(self, scale_factor: f32) -> (VisualizerKind, [f32; 4]) {
-        match self {
-            Self::Speaker { level } => (
-                VisualizerKind::Speaker,
-                [level.clamp(0., 1.), scale_factor, 0., 0.],
-            ),
-        }
-    }
-
-    /// The visualizer `kind` and `params` came from.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn decode(kind: VisualizerKind, params: [f32; 4]) -> Self {
-        match kind {
-            VisualizerKind::Speaker => Self::Speaker { level: params[0] },
-        }
-    }
+    /// A line across its bounds, two points wide, that glows: a smooth curve
+    /// by `heights`. The color it's painted in is half of the line's, over
+    /// the glow's.
+    Wave {
+        /// How far up it is at each of as many places, from the left to the
+        /// right edge, from 0, at rest, to 1.
+        heights: [f32; 32],
+        /// How far above the bottom it is at rest.
+        rest: Pixels,
+        /// How far below the top it is at 1: room for its glow, which is
+        /// gone at the top.
+        headroom: Pixels,
+        /// The glow's colors, from the left to the right edge, each blended
+        /// into the next.
+        colors: [Rgba; 4],
+        /// How much of the glow fills what's under the line, fading down to
+        /// the bottom, from 0 to 1.
+        fill: f32,
+    },
 }
 
 /// Plays: which fragment shader draws a `Visualizer`, as the shaders number
@@ -46,11 +44,13 @@ impl VisualizerShader {
 pub(crate) enum VisualizerKind {
     #[default]
     Speaker = 0,
+    Wave = 1,
 }
 
 /// Plays: a quad drawn by a fragment shader of its own, which `kind` names,
 /// in `color`, fed `params` (see `VisualizerShader`), such as a sound's
-/// level; drawn as is, under what's drawn on it.
+/// level, and for a wave its `heights` and `colors`; drawn as is, under
+/// what's drawn on it.
 #[derive(Clone, Debug, Default)]
 #[repr(C)]
 pub(crate) struct Visualizer {
@@ -60,12 +60,70 @@ pub(crate) struct Visualizer {
     pub content_mask: ContentMask<ScaledPixels>,
     pub color: Hsla,
     pub params: [f32; 4],
+    pub heights: [f32; 32],
+    pub colors: [Rgba; 4],
 }
 
 // WGSL puts `bounds` on an 8-byte boundary, and so its size on a multiple
-// of 8: 72 bytes, as blade checks on Linux.
+// of 8: 264 bytes, as blade checks on Linux.
 const _: () = assert!(std::mem::offset_of!(Visualizer, bounds) % 8 == 0);
-const _: () = assert!(std::mem::size_of::<Visualizer>() == 72);
+const _: () = assert!(std::mem::size_of::<Visualizer>() == 264);
+
+impl Visualizer {
+    /// `shader` over `bounds`, in `color`, at `scale_factor` device pixels a
+    /// point.
+    pub(crate) fn new(
+        shader: VisualizerShader,
+        bounds: Bounds<Pixels>,
+        content_mask: ContentMask<Pixels>,
+        color: Hsla,
+        scale_factor: f32,
+    ) -> Self {
+        let drawn = Self {
+            bounds: bounds.scale(scale_factor),
+            content_mask: content_mask.scale(scale_factor),
+            color,
+            ..Self::default()
+        };
+        match shader {
+            VisualizerShader::Speaker { level } => Self {
+                kind: VisualizerKind::Speaker,
+                params: [level.clamp(0., 1.), scale_factor, 0., 0.],
+                ..drawn
+            },
+            VisualizerShader::Wave {
+                heights,
+                rest,
+                headroom,
+                colors,
+                fill,
+            } => Self {
+                kind: VisualizerKind::Wave,
+                params: [fill.clamp(0., 1.), scale_factor, rest.0, headroom.0],
+                heights: heights.map(|height| height.clamp(0., 1.)),
+                colors,
+                ..drawn
+            },
+        }
+    }
+
+    /// The shader it was made with.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn shader(&self) -> VisualizerShader {
+        match self.kind {
+            VisualizerKind::Speaker => VisualizerShader::Speaker {
+                level: self.params[0],
+            },
+            VisualizerKind::Wave => VisualizerShader::Wave {
+                heights: self.heights,
+                rest: Pixels(self.params[2]),
+                headroom: Pixels(self.params[3]),
+                colors: self.colors,
+                fill: self.params[0],
+            },
+        }
+    }
+}
 
 impl From<Visualizer> for Primitive {
     fn from(visualizer: Visualizer) -> Self {

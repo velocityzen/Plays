@@ -32,6 +32,7 @@ pub mod raw;
 mod samples;
 pub mod source;
 pub mod speaker_encoders;
+pub mod spectrum;
 pub mod speech;
 pub mod still;
 pub mod subtitles;

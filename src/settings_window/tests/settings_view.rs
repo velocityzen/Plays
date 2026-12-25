@@ -316,6 +316,8 @@ fn music_mode_picks_the_visualizer_whether_the_quality_shows_and_the_cover_blur(
 
     click(&mut settings, "visualizer-None");
     assert_eq!(mode(&mut settings).visualizer, Visualizer::None);
+    click(&mut settings, "visualizer-Wave");
+    assert_eq!(mode(&mut settings).visualizer, Visualizer::Wave);
     click(&mut settings, "visualizer-Speaker");
     assert_eq!(mode(&mut settings).visualizer, Visualizer::Speaker);
     click(&mut settings, "show-quality");

@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
+use super::spectrum::Heard;
 use super::tempo::Stretch;
 use test_hooks::{Unhooked, changed};
 
@@ -259,8 +260,9 @@ impl AudioQueue {
     }
 
     /// Add what's next into `mix` (interleaved stereo) at `gain`, as it
-    /// is; how many frames it added, and the loudest sample.
-    fn play_into(&mut self, mix: &mut [f32], gain: f32) -> (usize, f32) {
+    /// is, `heard` keeping it; how many frames it added, and the loudest
+    /// sample.
+    fn play_into(&mut self, mix: &mut [f32], gain: f32, heard: &Heard) -> (usize, f32) {
         let frames = mix.len() / SOURCE_CHANNELS;
         let mut peak = 0.0f32;
         let mut written = 0;
@@ -273,6 +275,7 @@ impl AudioQueue {
                 &chunk.samples[chunk.pos * SOURCE_CHANNELS..(chunk.pos + n) * SOURCE_CHANNELS];
             let dst = &mut mix[written * SOURCE_CHANNELS..(written + n) * SOURCE_CHANNELS];
             peak = add(dst, src, gain).max(peak);
+            heard.keep(src);
             chunk.pos += n;
             written += n;
             self.buffered_frames -= n;
@@ -281,7 +284,13 @@ impl AudioQueue {
     }
 
     /// As `play_into`, but at `speed`, through the stretch.
-    fn stretch_into(&mut self, mix: &mut [f32], gain: f32, speed: f64) -> (usize, f32) {
+    fn stretch_into(
+        &mut self,
+        mix: &mut [f32],
+        gain: f32,
+        speed: f64,
+        heard: &Heard,
+    ) -> (usize, f32) {
         let frames = mix.len() / SOURCE_CHANNELS;
         let mut peak = 0.0f32;
         let mut written = 0;
@@ -292,7 +301,9 @@ impl AudioQueue {
             let ready = self.stretch.ready();
             let n = (ready.len() / SOURCE_CHANNELS).min(frames - written);
             let dst = &mut mix[written * SOURCE_CHANNELS..(written + n) * SOURCE_CHANNELS];
-            peak = add(dst, &ready[..n * SOURCE_CHANNELS], gain).max(peak);
+            let ready = &ready[..n * SOURCE_CHANNELS];
+            peak = add(dst, ready, gain).max(peak);
+            heard.keep(ready);
             self.stretch.take(n);
             written += n;
         }
@@ -387,6 +398,8 @@ pub struct AudioSource {
     pub delay: AtomicF32,
     /// Peak level of the last callback, for the level meter.
     pub peak: AtomicF32,
+    /// The last of its sound played, before any volume, for its spectrum.
+    pub heard: Heard,
     /// Its sound plays on a device a cast sends it to, which keeps the
     /// clock: what is queued here goes unheard as the clock passes it.
     pub elsewhere: AtomicBool,
@@ -424,6 +437,7 @@ impl AudioSource {
             speed: AtomicF32::new(1.0),
             delay: AtomicF32::new(0.0),
             peak: AtomicF32::new(0.0),
+            heard: Heard::default(),
             elsewhere: AtomicBool::new(false),
             then: Mutex::new(None),
             run_into: AtomicBool::new(false),
@@ -455,6 +469,15 @@ impl AudioSource {
         self.playing.store(true, Ordering::Relaxed);
         self.unrung.store(true, Ordering::Relaxed);
         self.ring_if_due();
+    }
+
+    /// How loud it plays: its volume, or 0 muted.
+    pub fn gain(&self) -> f32 {
+        if self.muted.load(Ordering::Relaxed) {
+            0.0
+        } else {
+            self.volume.load()
+        }
     }
 
     /// Ring its decoder, if the mixer started it and is yet to.
@@ -807,6 +830,7 @@ impl Mixer {
                 // `delay` seconds later.
                 source.clock.sync(pts - latency * speed + delay, now);
             }
+            source.heard.heard_in(latency, queue.rate);
             let written = play(source, queue, mix, master);
             // Its file's sound ran out partway through: what it runs into
             // is heard from there. Or right at the end, nothing left: what
@@ -833,19 +857,15 @@ impl Mixer {
 /// `master` one, at its speed: how many frames it added. The meter shows
 /// its own level, before the master volume.
 fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f32) -> usize {
-    let level_gain = if source.muted.load(Ordering::Relaxed) {
-        0.0
-    } else {
-        source.volume.load()
-    };
+    let level_gain = source.gain();
     let gain = level_gain * master;
     let speed = f64::from(source.speed.load());
     // Once a stretch has some, it plays on through it, at its own speed
     // too, so what it holds is heard.
     let (written, peak) = if speed != 1.0 || queue.stretch.is_active() {
-        queue.stretch_into(mix, gain, speed)
+        queue.stretch_into(mix, gain, speed, &source.heard)
     } else {
-        queue.play_into(mix, gain)
+        queue.play_into(mix, gain, &source.heard)
     };
     source.publish(queue);
     source.peak.store(peak * level_gain);

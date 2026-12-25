@@ -25,6 +25,10 @@ const LUMA: [f32; 3] = [0.0722, 0.7152, 0.2126];
 /// scaled up, which darkens them.
 pub(super) const BORDER: u32 = 1;
 
+/// A cover's texels, row by row, each blue, green and red, times its alpha,
+/// and its alpha, from 0 to 1; and how many there are across and down.
+pub(super) type Texels = (Vec<[f32; 4]>, (u32, u32));
+
 /// The background made of a block's cover, kept while that cover shows.
 #[derive(Default)]
 pub(super) struct CoverBackground {
@@ -66,18 +70,7 @@ impl CoverBackground {
 /// is the background. It has a `BORDER` around it. None for a cover with no
 /// pixels, or none that shows.
 pub(super) fn blur(cover: &RenderImage) -> Option<RenderImage> {
-    let size = cover.size(0);
-    let width = u32::try_from(size.width.0).ok().filter(|&w| w > 0)?;
-    let height = u32::try_from(size.height.0).ok().filter(|&h| h > 0)?;
-    let bytes = cover.as_bytes(0)?;
-    let (across, down) = shrunk(width, height);
-    let mut texels = Vec::with_capacity(across as usize * down as usize);
-    for y in 0..down {
-        let rows = span(y, down, height);
-        for x in 0..across {
-            texels.push(average(bytes, width, &span(x, across, width), &rows));
-        }
-    }
+    let (texels, (across, down)) = shrink(cover)?;
     if texels.iter().all(|texel| texel[3] <= 0.) {
         return None;
     }
@@ -93,6 +86,24 @@ pub(super) fn blur(cover: &RenderImage) -> Option<RenderImage> {
         .collect();
     let image = RgbaImage::from_raw(wide, tall, bytes)?;
     Some(RenderImage::new(vec![Frame::new(image)]))
+}
+
+/// `cover` shrunk to `COVER_BACKGROUND_SIDE` texels on its long side, or as
+/// many as it has. None for a cover with no pixels.
+pub(super) fn shrink(cover: &RenderImage) -> Option<Texels> {
+    let size = cover.size(0);
+    let width = u32::try_from(size.width.0).ok().filter(|&w| w > 0)?;
+    let height = u32::try_from(size.height.0).ok().filter(|&h| h > 0)?;
+    let bytes = cover.as_bytes(0)?;
+    let (across, down) = shrunk(width, height);
+    let mut texels = Vec::with_capacity(across as usize * down as usize);
+    for y in 0..down {
+        let rows = span(y, down, height);
+        for x in 0..across {
+            texels.push(average(bytes, width, &span(x, across, width), &rows));
+        }
+    }
+    Some((texels, (across, down)))
 }
 
 /// Where a background `image` big, with its border, is drawn to fill
@@ -222,7 +233,7 @@ fn colorful([b, g, r, a]: [f32; 4]) -> [u8; 4] {
 
 #[cfg(test)]
 #[path = "tests/cover_background.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "tests/cover_background_properties.rs"]

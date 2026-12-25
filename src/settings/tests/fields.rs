@@ -308,12 +308,10 @@ fn takes_what_the_window_offers() {
     assert!(Settings::default().quit_with_last_window);
     assert!(!set("quit_with_last_window", json!(false)).quit_with_last_window);
     assert_eq!(set("master_volume", json!(0.25)).master_volume, 0.25);
-    assert_eq!(
-        set("music_mode.visualizer", json!("none"))
-            .music_mode
-            .visualizer,
-        Visualizer::None
-    );
+    for (name, visualizer) in [("none", Visualizer::None), ("wave", Visualizer::Wave)] {
+        let set = set("music_mode.visualizer", json!(name)).music_mode;
+        assert_eq!(set.visualizer, visualizer);
+    }
     assert!(
         !set("music_mode.show_quality", json!(false))
             .music_mode

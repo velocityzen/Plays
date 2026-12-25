@@ -555,6 +555,11 @@ pub mod motion {
     /// How much of the sound's level the speaker shows is kept each frame
     /// as the sound gets quieter; it rises at once.
     pub const LEVEL_FALLOFF: f32 = 0.88;
+    /// How much of the way up a sound's wave goes each frame, falling as the
+    /// speaker does; and its echo, and how much of it is kept as it falls.
+    pub const WAVE_RISE: f32 = 0.45;
+    pub const ECHO_RISE: f32 = 0.12;
+    pub const ECHO_FALLOFF: f32 = 0.95;
 }
 
 /// Windows and how blocks fill them.
@@ -824,8 +829,27 @@ pub mod player {
     /// the cover would have, and its icon, as a part of the circle.
     pub const NO_COVER_SCALE: f32 = 0.6;
     pub const NO_COVER_ICON_SCALE: f32 = 0.42;
+    /// Beside a sound file's cover and lines.
+    pub const SOUND_SIDES: Pixels = px(16.);
     /// The speaker behind a sound file's cover, as an opacity of its color.
     pub const SPEAKER_OPACITY: f32 = 0.5;
+    /// The wave across a sound file's block, under its lines: the room it
+    /// moves in, as a part of the block's and at most, what its glow has
+    /// above that, how much the glow fills what's under its line, and how
+    /// much of its echo shows.
+    pub const WAVE_HEIGHT: f32 = 0.2;
+    pub const WAVE_MAX_HEIGHT: Pixels = px(140.);
+    pub const WAVE_HEADROOM: Pixels = px(32.);
+    pub const WAVE_FILL: f32 = 0.4;
+    pub const WAVE_ECHO_OPACITY: f32 = 0.45;
+    /// The least and the most lightness of the cover's colors in it, to
+    /// stand out in dark mode and in light mode, and their least saturation.
+    pub const WAVE_LIGHTNESS: [f32; 2] = [0.55, 0.75];
+    pub const WAVE_LIGHTNESS_LIGHT: [f32; 2] = [0.35, 0.5];
+    pub const WAVE_SATURATION: f32 = 0.45;
+    /// How much of the text's color, over the background's, it glows in with
+    /// none of the cover's.
+    pub const WAVE_GRAY: f32 = 0.6;
     /// The blur of a sound file's cover that fills its block: its texels
     /// on its long side, drawn scaled up to fill the block, enough that no
     /// line shows where they meet; how far it is blurred, the Gaussian's

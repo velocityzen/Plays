@@ -23,6 +23,7 @@ use super::nudge::Nudge;
 use super::picking::Wanted;
 use super::picture::{Look, Picture, SharedTone};
 use super::source::Source;
+use super::spectrum::{BANDS, Spectrum};
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::{Track, TrackKind};
 use crate::time::Seconds;
@@ -661,6 +662,15 @@ impl Player {
     /// Current audio level, 0..1.
     pub fn level(&self) -> f32 {
         self.shared.audio().map_or(0.0, |a| a.peak.load())
+    }
+
+    /// How loud each band of its sound is as it's heard now, from the lowest
+    /// pitches to the highest, 0..1, made by `spectrum`: 0 where none plays.
+    pub fn bands(&self, spectrum: &mut Spectrum) -> [f32; BANDS] {
+        let playing = self.shared.audio().filter(|audio| audio.peak.load() > 0.0);
+        playing.map_or([0.0; BANDS], |audio| {
+            spectrum.bands(&audio.heard, audio.sample_rate(), audio.gain())
+        })
     }
 
     /// It played through to its end and stopped there, not looping:
