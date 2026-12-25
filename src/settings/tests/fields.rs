@@ -432,7 +432,7 @@ fn turns_the_rest_away_saying_what_it_takes() {
     );
     assert_eq!(
         set("several_files", json!("shuffled")),
-        r#"several_files is one of "together", "playlist", "windows""#
+        r#"several_files is one of "playlist", "together", "windows""#
     );
     assert_eq!(
         set("subtitles.size", json!(3.0)),

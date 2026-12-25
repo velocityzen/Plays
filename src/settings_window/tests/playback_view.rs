@@ -40,7 +40,7 @@ fn turning_the_countdown_to_the_next_episode_off_and_on_sets_it(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn several_files_open_together_in_turn_or_in_a_window_each_as_picked(cx: &mut TestAppContext) {
+fn several_files_open_as_a_playlist_blocks_or_windows_as_picked(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);
     let picked =
@@ -48,13 +48,13 @@ fn several_files_open_together_in_turn_or_in_a_window_each_as_picked(cx: &mut Te
     click(&mut settings, "pane-Playback");
     assert_eq!(picked(&mut settings), SeveralFiles::Together, "by default");
     let width = settings.update(|window, _| window.viewport_size().width);
-    let last = testing::find(&mut settings, "several-files-A window each");
+    let last = testing::find(&mut settings, "several-files-Windows");
     assert!(last.right() <= width, "{last:?} in {width:?}");
-    click(&mut settings, "several-files-A window each");
+    click(&mut settings, "several-files-Windows");
     assert_eq!(picked(&mut settings), SeveralFiles::Windows);
-    click(&mut settings, "several-files-As playlist");
+    click(&mut settings, "several-files-Playlist");
     assert_eq!(picked(&mut settings), SeveralFiles::Playlist);
-    click(&mut settings, "several-files-Together");
+    click(&mut settings, "several-files-Blocks");
     assert_eq!(picked(&mut settings), SeveralFiles::Together);
 }
 
@@ -164,7 +164,8 @@ fn a_playlists_settings_are_in_its_group_under_the_seek_bars(cx: &mut TestAppCon
     settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(4000.)));
     click(&mut settings, "pane-Playback");
     let title = (testing::painted(&mut settings).iter())
-        .find(|(text, _)| text == "Playlist")
+        // Under the choice of the same name.
+        .rfind(|(text, _)| text == "Playlist")
         .map(|(_, at)| at.bottom())
         .expect("its group's title");
     for row in ["resume", "time-ends"] {

@@ -55,12 +55,7 @@ impl Pane for PlaybackPane {
                     ),
                     row_for(
                         &setting::SEVERAL_FILES,
-                        Some(
-                            "Opened or dropped at once, or a folder's: a block each, all \
-                             playing, one block with them as its playlist, or a window each. \
-                             More than 32 always open as a playlist"
-                                .into(),
-                        ),
+                        None,
                         Segmented::new("several-files", &fields::SEVERAL_FILES, s.several_files)
                             .on_select(|&v, _, cx| set(&setting::SEVERAL_FILES, v, cx)),
                     ),

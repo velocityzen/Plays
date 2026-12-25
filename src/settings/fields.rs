@@ -99,9 +99,9 @@ pub const FULL_SCREENS: [(FullScreen, &str); 2] = [
 ];
 
 pub const SEVERAL_FILES: [(SeveralFiles, &str); 3] = [
-    (SeveralFiles::Together, "Together"),
-    (SeveralFiles::Playlist, "As playlist"),
-    (SeveralFiles::Windows, "A window each"),
+    (SeveralFiles::Playlist, "Playlist"),
+    (SeveralFiles::Together, "Blocks"),
+    (SeveralFiles::Windows, "Windows"),
 ];
 
 pub const ROW_FORMATS: [(RowFormat, &str); 5] = [
@@ -344,7 +344,7 @@ settings! {
     AUTOPLAY = ("autoplay", "Play files when opened", "Playback", Kind::Toggle),
     SEVERAL_FILES = (
         "several_files",
-        "Play several files",
+        "Play several files as",
         "Playback",
         Kind::Choice(|| choices(&super::SEVERAL_FILES)),
     ),
