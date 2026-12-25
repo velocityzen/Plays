@@ -1,19 +1,11 @@
 //! A test's hooks into fades: those it sets are kept, and none are taken
 //! till it does.
 
-use std::time::Duration;
-
 use gpui::{App, Global};
 
 use super::{Fades, Hooks};
 
 impl Global for Fades {}
-
-impl Fades {
-    /// At once, as tests have them, but for those of fading, and as they
-    /// are till set.
-    pub const NONE: Self = Self::both(Duration::ZERO);
-}
 
 /// A test's hooks.
 pub struct Hooked;

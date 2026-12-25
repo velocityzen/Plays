@@ -176,3 +176,24 @@ fn the_time_under_the_seek_bar_is_set_in_playback_not_here(cx: &mut TestAppConte
     let titled = |title: &str| painted.iter().any(|(text, _)| text == title);
     assert!(!titled("Duration") && !titled("When it ends"));
 }
+
+/// Where the system is set to reduce motion, the screensaver's row says
+/// why it doesn't start, as long as that's set; its switch still switches.
+#[gpui::test]
+fn the_screensavers_row_says_when_motion_reduced_keeps_it_from_starting(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-Appearance");
+    let says = |cx: &mut VisualTestContext| {
+        testing::scroll_to(cx, "screensaver");
+        (testing::painted(cx).iter()).any(|(text, _)| text.contains("reduce motion"))
+    };
+    assert!(!says(&mut settings));
+    settings.update(|_, cx| motion::reduce(true, cx));
+    assert!(says(&mut settings));
+    click(&mut settings, "screensaver");
+    assert!(!settings.update(|_, cx| cx.global::<Settings>().screensaver));
+    assert!(says(&mut settings));
+    settings.update(|_, cx| motion::reduce(false, cx));
+    assert!(!says(&mut settings), "set no longer");
+}

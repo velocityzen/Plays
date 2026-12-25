@@ -34,6 +34,7 @@ use crate::settings_window::SettingsView;
 use crate::time::Seconds;
 use media::Source;
 use media::tracks::TrackKind;
+use ui::motion;
 #[cfg(target_os = "macos")]
 use ui::theme::layout::PLAYER_TRAFFIC_LIGHTS;
 use ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
@@ -469,8 +470,12 @@ async fn first_open(cx: &mut AsyncApp) -> Result<(), String> {
             ms(opened.held_up)
         ));
     }
-    // On Linux gpui resizes it at once.
-    if cfg!(target_os = "macos") && opened.shown > opened.resized {
+    // On Linux gpui resizes it at once, as macOS does with motion reduced.
+    let reduced = cx
+        .update(|cx| motion::reduced(cx))
+        .map_err(|_| "the app went away")?;
+    let animated = cfg!(target_os = "macos") && !reduced;
+    if animated && opened.shown > opened.resized {
         return Err(format!(
             "its first picture showed {:.0} ms after opening, once the window had resized, at \
              {:.0} ms",

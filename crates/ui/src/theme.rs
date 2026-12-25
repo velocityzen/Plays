@@ -510,7 +510,8 @@ pub mod panel {
     pub const TOP: Pixels = px(44.);
 }
 
-/// How long things take.
+/// How long things take, where the system isn't set to reduce motion
+/// (`ui::motion`).
 pub mod motion {
     use std::time::Duration;
 

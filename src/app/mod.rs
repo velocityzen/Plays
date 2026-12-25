@@ -50,6 +50,7 @@ use crate::settings::Settings;
 use media::nudge::Nudge;
 use media::{Source, picture};
 use ui::fade::Fades;
+use ui::motion;
 use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
 /// With `settings` from the app's folder: `opened` brings the URLs the
@@ -70,6 +71,7 @@ pub fn run(
         cast::protocols,
         receiving::on_the_network,
     );
+    motion::follow_system(cx);
     awake::watch(cx);
     media::pressure::watch();
     icon::follow(cx);

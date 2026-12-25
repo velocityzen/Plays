@@ -1,6 +1,7 @@
 //! Notes over a block on what a shortcut did: a line of text, or a reel of
 //! tracks or tone mappings rolling to the one picked. They show for a
-//! moment, a reel longer, then fade out.
+//! moment, a reel longer, then fade out; where motion is reduced, reels
+//! don't roll and notes go at once.
 //! Over the block keys go to, the note that an update is ready stays above
 //! them until it's dismissed, or Plays restarts to install it.
 
@@ -14,7 +15,8 @@ use super::block_view::BlockView;
 use super::osd::{Osd, Reel, ReelRow, Roll};
 use crate::app::updates::{self, Notice};
 use ui::components::{Button, ComponentSize, MenuRow, Panel, Sizable};
-use ui::theme::motion::QUICK;
+use ui::fade::faded;
+use ui::motion;
 use ui::theme::player::REEL_FADED;
 use ui::theme::{menu, panel};
 
@@ -37,14 +39,14 @@ impl BlockView {
         } else {
             None
         };
-        let now = ui::now(cx);
+        let (now, quick) = (ui::now(cx), motion::quick(cx));
         let osd = block.osd().and_then(|(osd, shown)| {
             let shown = now.saturating_duration_since(shown);
             let left = osd.lasts().checked_sub(shown)?;
-            let fade = (left.as_secs_f32() / QUICK.as_secs_f32()).min(1.0);
+            let fade = faded(0., true, left, quick);
             let note = match osd {
                 Osd::Text(text) => Panel::note(text.clone()).into_any_element(),
-                Osd::Reel(reel) => render_reel(reel, shown),
+                Osd::Reel(reel) => render_reel(reel, shown, quick),
             };
             Some((note, fade))
         });
@@ -134,14 +136,14 @@ pub(super) fn note_button(button: Button) -> Button {
 }
 
 /// The reel `shown` after a track or tone mapping was picked: it rolls a
-/// row, up from the one before in the middle to the one picked (down from
+/// row over `quick`, up from the one before in the middle to the one picked (down from
 /// the one after, going back), which then has the one before above it and
 /// the next below, faded. It's as wide as its widest row, so none is cut
 /// short, unless the block is narrower.
-fn render_reel(reel: &Reel, shown: Duration) -> AnyElement {
+fn render_reel(reel: &Reel, shown: Duration, quick: Duration) -> AnyElement {
     let count = reel.rows.len();
     let row_height = ComponentSize::Medium.pick(menu::ROW_HEIGHT);
-    let t = (shown.as_secs_f32() / QUICK.as_secs_f32()).min(1.0);
+    let t = faded(0., true, shown, quick);
     let rolled = 1.0 - (1.0 - t).powi(3);
     let (from, rows): (f32, &[isize]) = match reel.roll {
         _ if count < 2 => (0.0, &[0]),

@@ -15,6 +15,7 @@ pub mod frame;
 #[cfg(debug_assertions)]
 pub mod gallery;
 pub mod markdown;
+pub mod motion;
 pub mod sentence;
 mod system_colors;
 #[cfg(any(test, feature = "testing"))]

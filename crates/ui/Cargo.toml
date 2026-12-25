@@ -15,6 +15,8 @@ testing = ["gpui/test-support", "test-hooks/testing"]
 smoke = []
 
 [dependencies]
+# Changes to the system's settings, as they come.
+futures = "0.3"
 gpui = { workspace = true }
 log = { workspace = true }
 # Markdown, as the About window's and updates' notes are written.
@@ -25,13 +27,15 @@ test-hooks = { workspace = true }
 unicode-segmentation = "1"
 url = { workspace = true }
 
-# The system's colors, the double-click speed, and the window's own
-# buttons, from AppKit.
+# The system's colors, the double-click speed, whether to reduce motion, and
+# the window's own buttons, from AppKit.
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "objc2-core-foundation",
+    "NSAccessibility",
     "NSAnimation",
     "NSAnimationContext",
     "NSAppearance",
@@ -43,8 +47,21 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSResponder",
     "NSView",
     "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "NSNotification",
+    "NSOperation",
+    "NSString",
 ] }
 raw-window-handle = "0.6"
+
+# Whether to reduce motion, from the desktop portal's settings; the same
+# version and features gpui uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

@@ -60,6 +60,7 @@ fn main() {
         // It's the window: closed, it's gone.
         cx.on_window_closed(|cx| cx.quit()).detach();
         window::set_up(cx);
+        ui::motion::follow_system(cx);
         window::open(window::Setup::app(logged), cx);
         cx.activate(true);
     });

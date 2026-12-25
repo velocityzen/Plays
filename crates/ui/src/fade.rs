@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use gpui::App;
 
+use super::motion;
 use super::theme::motion::{FADE_IN, FADE_OUT};
 use test_hooks::Unhooked;
 
@@ -24,6 +25,10 @@ impl Fades {
         fade_in: FADE_IN,
         fade_out: FADE_OUT,
     };
+    /// At once: where motion is reduced (`motion`), and in tests, but for
+    /// those of fading.
+    pub const NONE: Self = Self::both(Duration::ZERO);
+
     /// As long each way.
     pub const fn both(over: Duration) -> Self {
         Self {
@@ -36,12 +41,22 @@ impl Fades {
     /// any but `UI`, so only they keep what's set for `get`.
     pub fn set(self, cx: &mut App) {
         Hooked::set(self, cx);
-        cx.set_tooltip_fades(self.fade_in, self.fade_out);
+        Self::get(cx).fade_tooltips(cx);
     }
 
-    /// The app's panels, menus and tooltips', as set.
+    /// The app's panels, menus and tooltips', as set; `NONE` where motion
+    /// is reduced.
     pub fn get(cx: &App) -> Self {
-        Hooked::get(cx)
+        if motion::reduced(cx) {
+            Self::NONE
+        } else {
+            Hooked::get(cx)
+        }
+    }
+
+    /// Have gpui fade its tooltips so.
+    pub(crate) fn fade_tooltips(self, cx: &mut App) {
+        cx.set_tooltip_fades(self.fade_in, self.fade_out);
     }
 }
 

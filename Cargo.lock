@@ -7538,11 +7538,15 @@ dependencies = [
 name = "ui"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
+ "block2",
+ "futures",
  "gpui",
  "hegeltest",
  "log",
  "objc2",
  "objc2-app-kit",
+ "objc2-foundation",
  "pulldown-cmark",
  "raw-window-handle",
  "serde",

@@ -1675,6 +1675,23 @@ fn files_dragged_over_blocks_glow_in_from_the_edges_till_dragged_out(cx: &mut Te
     assert_eq!(blocks(&mut cx), before);
 }
 
+/// Where the system is set to reduce motion, the glow is all the way in, or
+/// gone, at once, and the window asks for no frames.
+#[gpui::test]
+fn with_motion_reduced_files_dragged_over_a_window_glow_at_once(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    cx.update(|_, cx| ui::motion::reduce(true, cx));
+    let full = full_glow(&mut cx);
+    let paths = ExternalPaths::for_test([fixture("clip.mp4")]);
+    let position = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    assert_eq!(glow(&mut cx), full, "all the way in");
+    assert!(!next_frame(&mut cx));
+    cx.simulate_event(FileDropEvent::Exited);
+    assert!(!lit_up(&mut cx), "gone");
+    assert!(!next_frame(&mut cx));
+}
+
 /// Files dragged over an empty window glow in from its edges too, as over
 /// blocks, where it lit up as a whole: one look for a drop. The window
 /// asks for frames only as it fades, as nothing else in it moves.

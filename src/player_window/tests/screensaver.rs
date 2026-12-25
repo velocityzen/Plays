@@ -15,6 +15,7 @@ use crate::player_window::tests::open;
 use crate::settings::{Save, Settings};
 use crate::settings_window::SettingsView;
 use crate::testing::{self, click, find, hover, press, shows};
+use ui::motion;
 use ui::theme::screensaver::{RETURN, SPEED};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -275,6 +276,35 @@ fn it_waits_while_a_url_is_typed_a_file_is_open_or_another_window_is_in_front(
     assert!(!bouncing(window, &cx), "a file open");
 }
 
+/// Where the system is set to reduce motion, the logo doesn't set off; and
+/// out as that's set, it's back in its place at once, where it flew back.
+/// Set no longer, the window rests from then.
+#[gpui::test]
+fn with_motion_reduced_the_logo_stays_in_its_place(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let home = logo(&mut cx);
+    let reduce = |cx: &mut VisualTestContext, reduce: bool| {
+        cx.update(|_, cx| motion::reduce(reduce, cx));
+        cx.run_until_parked();
+    };
+    reduce(&mut cx, true);
+    wait(&mut cx, 30 * MINUTE);
+    assert!(!bouncing(window, &cx));
+    assert_eq!(logo(&mut cx), home, "it never set off");
+
+    reduce(&mut cx, false);
+    wait(&mut cx, 5 * MINUTE - SECOND);
+    assert!(!bouncing(window, &cx), "it counts from then");
+    wait(&mut cx, 2 * SECOND);
+    assert!(bouncing(window, &cx));
+    assert_ne!(logo(&mut cx), home);
+    reduce(&mut cx, true);
+    assert_eq!(logo(&mut cx), home, "back at once");
+    assert!(traffic_lights(window, &cx));
+    click(&mut cx, "open-url-empty");
+    assert!(shows(&mut cx, "text-input"), "with its buttons");
+}
+
 /// Open the Settings window in front of the player window.
 fn settings_in_front(cx: &mut VisualTestContext) {
     cx.update(|_, cx| SettingsView::open_window(cx));
@@ -418,7 +448,7 @@ fn used_the_logo_flies_back_quickly_and_the_buttons_fade_in() {
     let there = back(&mut saver, RETURN.as_secs_f64());
     assert_eq!((there.logo_at, there.buttons), (Some(home), 1.));
 
-    saver.settle(woke + RETURN);
+    saver.settle(RETURN, woke + RETURN);
     assert_eq!(saver.frame(LOGO, woke + RETURN).logo_at, None);
     assert_eq!(
         saver.rest(seconds(60.), woke + RETURN),
@@ -457,7 +487,7 @@ fn a_click_picks_the_next_color_and_it_bounces_on_from_it() {
     // and sets off again in it, taking the sixth, then the first.
     saver.used(start + seconds(10.));
     assert_eq!(at(&mut saver, 10.), Some(color(4)));
-    saver.settle(start + seconds(10.) + RETURN);
+    saver.settle(RETURN, start + seconds(10.) + RETURN);
     assert_eq!(at(&mut saver, 11.), Some(color(4)));
     assert_eq!(saver.rest(seconds(0.), start + seconds(11.)), None);
     let again = |saver: &mut Screensaver, s: f64| at(saver, 11. + s);

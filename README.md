@@ -103,6 +103,7 @@ GPU-accelerated UI framework of Zed.
 - The `plays` command line
 - Settings in a JSON file that you can export, import and reset
 - A Settings window that you can use with the keyboard only
+- No animations while the system is set to reduce motion
 - Plays as the default player
 - The app icon in one of ten colors
 - Updates itself

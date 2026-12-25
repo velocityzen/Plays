@@ -31,9 +31,9 @@ use crate::settings::Settings;
 use media::nudge::Nudge;
 use ui::fade::{Fade, Fades};
 use ui::frame::{framed, handles_only};
+use ui::motion;
 use ui::theme::Theme;
 use ui::theme::layout::DROP_GLOW;
-use ui::theme::motion::QUICK;
 use ui::theme::panel;
 
 /// Draws a player window, its root view.
@@ -233,7 +233,7 @@ impl Render for PlayerWindowView {
         }
         let now = ui::now(cx);
         // Quick, both ways.
-        let fades = Fades::both(QUICK);
+        let fades = Fades::both(motion::quick(cx));
         self.drop_glow.show(dropping, now, fades);
         let glow = self.drop_glow.at(now);
         if self.drop_glow.fading(now) {

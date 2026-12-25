@@ -6,7 +6,8 @@
 //! behind), the logo flies back to its place and the buttons fade back in.
 //! It keeps the color it had then. Clicked in its place, the logo takes
 //! the next of those colors, and after the last its own again; it bounces
-//! on from the one it has.
+//! on from the one it has. Where the system is set to reduce motion, it
+//! doesn't set off.
 //!
 //! Where the logo is follows from the time alone, read from gpui's
 //! executor, so tests on its fake clock see it where it would be.
@@ -21,6 +22,7 @@ use gpui::{
 
 use super::PlayerWindowView;
 use crate::settings::Settings;
+use ui::motion;
 use ui::theme::screensaver::{COLOR_OPACITY, COLORS, FADE, RETURN, SPEED};
 
 /// Whether the logo rests in its place, bounces about, or flies back.
@@ -128,11 +130,11 @@ impl Screensaver {
         }
     }
 
-    /// The logo back in its place, once it has flown there: the window
-    /// rests anew.
-    fn settle(&mut self, now: Instant) {
+    /// The logo back in its place, once it has flown there, `over` that
+    /// long: the window rests anew.
+    fn settle(&mut self, over: Duration, now: Instant) {
         if let State::Returning { since, .. } = self.state
-            && now.saturating_duration_since(since) >= RETURN
+            && now.saturating_duration_since(since) >= over
         {
             self.state = State::Resting;
             self.watch = None;
@@ -234,22 +236,28 @@ impl PlayerWindowView {
     }
 
     /// Whether the window may rest: it is empty and in front, no URL is
-    /// being typed into it, and the screensaver is on. Each of those
-    /// changing draws it.
+    /// being typed into it, the screensaver is on, and motion isn't
+    /// reduced. Each of those changing draws it.
     fn may_rest(&self, window: &Window, cx: &App) -> bool {
         self.player_window.read(cx).blocks().is_empty()
             && !self.sheets.open_url_up(cx)
             && window.is_window_active()
             && cx.global::<Settings>().screensaver
+            && !motion::reduced(cx)
     }
 
     /// As it's drawn: wait for the window to rest, while it may.
     pub(super) fn tend_screensaver(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = ui::now(cx);
         let may = self.may_rest(window, cx);
+        let back = if motion::reduced(cx) {
+            Duration::ZERO
+        } else {
+            RETURN
+        };
         let saver = &mut self.empty.screensaver;
         saver.allow(may, now);
-        saver.settle(now);
+        saver.settle(back, now);
         if may && saver.state == State::Resting && saver.watch.is_none() {
             saver.watch = Some(watch_rest(window, cx));
         }

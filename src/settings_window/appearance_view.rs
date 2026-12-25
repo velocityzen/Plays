@@ -2,13 +2,14 @@
 //! blocks, which panels show over the video, and the empty window's
 //! screensaver.
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 use super::form::{Group, Row, group, row, row_for, set, swatches_of};
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
 use ui::components::{Segmented, Switch};
+use ui::motion;
 use ui::theme::Theme;
 use ui::theme::settings::APPEARANCE_COLOR;
 
@@ -40,7 +41,7 @@ impl Pane for AppearancePane {
         s: &Settings,
         _: &Theme,
         _: &mut Window,
-        _: &mut Context<SettingsView>,
+        cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
         vec![
             group(
@@ -139,7 +140,7 @@ impl Pane for AppearancePane {
                 .collect(),
             ),
             group(Some("Over the video"), over_video_rows(s)),
-            group(Some("Empty window"), screensaver_rows(s)),
+            group(Some("Empty window"), screensaver_rows(s, cx)),
         ]
     }
 }
@@ -185,11 +186,13 @@ fn over_video_rows(s: &Settings) -> Vec<Row> {
     .collect()
 }
 
-/// The screensaver on or off and, on, how long the window rests first.
-fn screensaver_rows(s: &Settings) -> Vec<Row> {
+/// The screensaver on or off and, on, how long the window rests first;
+/// and, motion reduced, why it doesn't start.
+fn screensaver_rows(s: &Settings, cx: &App) -> Vec<Row> {
     let switch = row_for(
         &setting::SCREENSAVER,
-        None,
+        motion::reduced(cx)
+            .then(|| "It doesn't start while the system is set to reduce motion".into()),
         Switch::new("screensaver", s.screensaver)
             .on_toggle(|&on, _, cx| set(&setting::SCREENSAVER, on, cx)),
     );

@@ -2,6 +2,7 @@ use gpui::{App, Pixels, Size, Window, px, size};
 use objc2_app_kit::{NSAnimatablePropertyContainer, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use ui::appkit::ns_window;
+use ui::motion;
 
 /// The screen's frame less the menu bar and the Dock, as the
 /// window's content.
@@ -20,7 +21,8 @@ pub fn room(window: &Window) -> Option<Size<Pixels>> {
 
 /// Whether it could: centered where the window was, then moved
 /// back inside the screen's visible part, animated while the main thread
-/// goes on, so its videos' frames show as they come while it grows.
+/// goes on, so its videos' frames show as they come while it grows; or,
+/// where motion is reduced, at once.
 ///
 /// AppKit tells gpui each size on the way, which gpui can't take while
 /// the window is being updated (it would keep laying the window out at
@@ -33,19 +35,20 @@ pub fn set_content_size(window: &Window, content: Size<Pixels>, cx: &App) -> boo
     if visible(&ns_window).is_none() {
         return false;
     }
-    // Kept until it's animated, on the main thread, where foreground
+    let animated = !motion::reduced(cx);
+    // Kept until it's resized, on the main thread, where foreground
     // tasks run.
     cx.foreground_executor()
-        .spawn(async move { animate_to(&ns_window, content) })
+        .spawn(async move { resize_to(&ns_window, content, animated) })
         .detach();
     true
 }
 
-/// Animate `ns_window` to `content`, centered where it was, inside the
-/// screen's visible part: through its animator, which steps it from the
-/// main run loop, where `setFrame:display:animate:` held the main thread
-/// till it was done, and the frames shown with it.
-fn animate_to(ns_window: &NSWindow, content: Size<Pixels>) {
+/// Resize `ns_window` to `content`, centered where it was, inside the
+/// screen's visible part: `animated`, through its animator, which steps it
+/// from the main run loop, where `setFrame:display:animate:` held the main
+/// thread till it was done, and the frames shown with it.
+fn resize_to(ns_window: &NSWindow, content: Size<Pixels>, animated: bool) {
     let Some(visible) = visible(ns_window) else {
         return;
     };
@@ -55,7 +58,11 @@ fn animate_to(ns_window: &NSWindow, content: Size<Pixels>) {
     );
     let size = ns_window.frameRectForContentRect(wanted).size;
     let frame = fitted(ns_window.frame(), size, visible);
-    ns_window.animator().setFrame_display(frame, true);
+    if animated {
+        ns_window.animator().setFrame_display(frame, true);
+    } else {
+        ns_window.setFrame_display(frame, true);
+    }
 }
 
 /// A window's frame `size` at most, centered on its frame `old`, then
