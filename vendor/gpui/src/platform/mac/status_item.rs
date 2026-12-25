@@ -6,6 +6,7 @@ use cocoa::{
     foundation::{NSInteger, NSSize},
 };
 use objc::{class, msg_send, rc::StrongPtr, sel, sel_impl};
+use std::time::{Duration, Instant};
 
 use super::ns_string;
 use crate::app::status_item::STATUS_ICON_SIZE;
@@ -69,6 +70,43 @@ impl Drop for NativeStatusItem {
             let _: () = msg_send![bar, removeStatusItem: *self.item];
         }
     }
+}
+
+/// How far apart a click on the icon takes the app from the front and opens
+/// the icon's menu, at most, whichever the app hears of first.
+const CLICK: Duration = Duration::from_millis(250);
+
+/// Whether a click on the icon took the app from the front, to take it back.
+/// An app out of the Dock has no menu bar: the one there is the app's behind
+/// it, which macOS brings to the front at any click in it, on the icon too.
+#[derive(Default)]
+pub(super) struct Front {
+    /// When the app last went from the front.
+    left: Option<Instant>,
+    /// When the icon's menu last opened with the app still in front.
+    opened: Option<Instant>,
+}
+
+impl Front {
+    /// The icon's menu opened at `now`, with the app in front (`active`) or
+    /// not. Whether to take the front back.
+    pub(super) fn menu_opened(&mut self, active: bool, now: Instant) -> bool {
+        let clicked = one_click(self.left.take(), now);
+        self.opened = active.then_some(now);
+        !active && clicked
+    }
+
+    /// The app went from the front at `now`. Whether to take it back.
+    pub(super) fn left(&mut self, now: Instant) -> bool {
+        let clicked = one_click(self.opened.take(), now);
+        self.left = (!clicked).then_some(now);
+        clicked
+    }
+}
+
+/// Whether what was `before` came of the same click as what is `now`.
+fn one_click(before: Option<Instant>, now: Instant) -> bool {
+    before.is_some_and(|before| now.duration_since(before) < CLICK)
 }
 
 /// An image the menu bar colors itself, `mask` how much of each pixel it

@@ -8,7 +8,7 @@ use super::{
 // Plays
 use super::editing_keys;
 use super::menu_actions::{MenuActions, MenuKind, Tags};
-use super::status_item::NativeStatusItem;
+use super::status_item::{Front, NativeStatusItem};
 use crate::{
     Action, AnyWindowHandle, BackgroundExecutor, ClipboardEntry, ClipboardItem, ClipboardString,
     CursorStyle, ForegroundExecutor, Image, ImageFormat, KeyContext, Keymap, MacDispatcher,
@@ -67,6 +67,7 @@ use std::{
     rc::Rc,
     slice, str,
     sync::{Arc, OnceLock},
+    time::Instant,
 };
 use strum::IntoEnumIterator;
 use util::ResultExt;
@@ -177,6 +178,11 @@ unsafe fn build_classes() {
                 sel!(onDisplaysChange:),
                 on_displays_change as extern "C" fn(&mut Object, Sel, id),
             );
+            // Plays: another app came to the front.
+            decl.add_method(
+                sel!(applicationDidResignActive:),
+                did_resign_active as extern "C" fn(&mut Object, Sel, id),
+            );
             // Plays: the menu bar opened or closed.
             decl.add_method(
                 sel!(onMenuDidBeginTracking:),
@@ -226,6 +232,8 @@ pub(crate) struct MacPlatformState {
     /// and close.
     status_item: Option<NativeStatusItem>,
     status_menu_tracking: Option<Box<dyn FnMut(bool)>>,
+    /// Plays: whether a click on that icon took the app from the front.
+    front: Front,
     menus: Option<Vec<OwnedMenu>>,
     keyboard_mapper: Rc<MacKeyboardMapper>,
     /// Plays: whether open and save dialogs float above other apps'
@@ -275,6 +283,7 @@ impl MacPlatform {
             dock_menu: None,
             status_item: None,
             status_menu_tracking: None,
+            front: Front::default(),
             on_keyboard_layout_change: None,
             on_displays_change: None,
             menus: None,
@@ -1669,6 +1678,30 @@ extern "C" fn on_displays_change(this: &mut Object, _: Sel, _: id) {
     }
 }
 
+/// Plays: AppKit says another app came to the front.
+extern "C" fn did_resign_active(this: &mut Object, _: Sel, _: id) {
+    let platform = unsafe { get_mac_platform(this) };
+    let taken = platform.0.lock().front.left(Instant::now());
+    unsafe { take_front_back(taken) };
+}
+
+/// Plays: bring the app and its windows to the front again, where a click on
+/// its icon in the menu bar has `taken` it from there, out of the Dock (see
+/// `Front`).
+unsafe fn take_front_back(taken: bool) {
+    unsafe {
+        let app: id = msg_send![APP_CLASS, sharedApplication];
+        let policy: NSInteger = msg_send![app, activationPolicy];
+        if !taken || policy != NSApplicationActivationPolicyAccessory as NSInteger {
+            return;
+        }
+        let current: id = msg_send![class!(NSRunningApplication), currentApplication];
+        // `NSApplicationActivateAllWindows` and
+        // `NSApplicationActivateIgnoringOtherApps`.
+        let _: BOOL = msg_send![current, activateWithOptions: 3 as NSUInteger];
+    }
+}
+
 /// Plays: AppKit says the menu bar opened.
 extern "C" fn on_menu_did_begin_tracking(this: &mut Object, _: Sel, notification: id) {
     menu_tracking(this, notification, true);
@@ -1691,6 +1724,12 @@ fn menu_tracking(this: &mut Object, notification: id, open: bool) {
         }
         let platform = get_mac_platform(this);
         if (platform.0.lock().status_item.as_ref()).is_some_and(|item| item.opens(menu)) {
+            if open {
+                let active: BOOL = msg_send![app, isActive];
+                let now = Instant::now();
+                let taken = (platform.0.lock().front).menu_opened(active == YES, now);
+                take_front_back(taken);
+            }
             let callback = platform.0.lock().status_menu_tracking.take();
             if let Some(mut callback) = callback {
                 callback(open);

@@ -703,8 +703,11 @@ picked runs by the actions the menu was made with
 of the Dock and puts it back (`setActivationPolicy:`). macOS puts an app
 behind the next one as it leaves, so one in front is activated again; and
 lets its windows go full screen only where they ask to, as every one that can
-be resized does (`src/platform/mac/window/on_top.rs`). Other platforms do
-nothing. Test support: `TestAppContext::status_item`, `status_icon`,
+be resized does (`src/platform/mac/window/on_top.rs`). The menu bar is then
+the app's behind it, which macOS brings to the front at a click on the
+icon; the app takes the front back (`Front` in
+`src/platform/mac/status_item.rs`, `applicationDidResignActive:`). Other
+platforms do nothing. Test support: `TestAppContext::status_item`, `status_icon`,
 `simulate_status_menu` and `in_dock`.
 
 `src/platform/mac/editing_keys.rs` and `src/platform/mac/platform.rs`:

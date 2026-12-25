@@ -32,3 +32,44 @@ fn a_mask_of_another_size_makes_no_icon() {
         assert!(template_image(&vec![255; STATUS_ICON_SIZE]).is_none());
     }
 }
+
+const SOON: Duration = Duration::from_millis(20);
+
+/// A click on the icon takes an app out of the Dock from the front: just
+/// before its menu opens, or just after. It comes back once either way.
+#[test]
+fn a_click_on_the_icon_gives_the_front_back_to_the_app() {
+    let now = Instant::now();
+    let mut front = Front::default();
+    assert!(!front.left(now), "its menu is yet to open");
+    assert!(front.menu_opened(false, now + SOON));
+    assert!(!front.left(now + SOON * 2), "once");
+
+    let mut front = Front::default();
+    assert!(!front.menu_opened(true, now), "it's in front");
+    assert!(front.left(now + SOON));
+    assert!(!front.left(now + SOON * 2), "once");
+}
+
+/// An app that was behind another stays there as its icon's menu opens, and
+/// one that a click elsewhere takes from the front doesn't come back, its
+/// menu open or not.
+#[test]
+fn an_app_left_for_another_stays_behind_it() {
+    let now = Instant::now();
+    let mut front = Front::default();
+    assert!(!front.menu_opened(false, now), "never in front");
+    assert!(!front.left(now));
+    assert!(
+        !front.menu_opened(false, now + CLICK),
+        "left before the click"
+    );
+    assert!(
+        !front.menu_opened(false, now + CLICK),
+        "nor at the next one"
+    );
+
+    let mut front = Front::default();
+    assert!(!front.menu_opened(true, now));
+    assert!(!front.left(now + CLICK), "left after the click");
+}
