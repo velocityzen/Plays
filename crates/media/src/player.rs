@@ -11,8 +11,8 @@ use subtitles::Showing;
 use super::audio::Mixer;
 use super::clock::Time;
 use super::decoder::{
-    self, Around, Command, DecodeOptions, MediaInfo, Prefetch, Preview, Previewing, SeekMode,
-    Shared, VideoFrame,
+    self, Around, Command, DecodeOptions, FIRST_SERIAL, MediaInfo, Partway, Prefetch, Preview,
+    Previewing, SeekMode, Shared, VideoFrame,
 };
 use super::filtering::SharedFilters;
 use super::fitting::Speed;
@@ -204,10 +204,10 @@ enum Live {
         /// where the stream is now.
         paused: bool,
     },
-    /// Seeked back from its live edge.
+    /// Seeked back from its live edge, or opened behind it.
     Behind {
-        /// Where the edge was as it was seeked back, and when: the edge
-        /// moves on with the time.
+        /// Where the edge was then, and when: the edge moves on with the
+        /// time.
         edge: (f64, Instant),
     },
 }
@@ -418,9 +418,11 @@ impl Player {
         self.shared.info()
     }
 
-    /// Whether it is known yet what the file holds.
+    /// Whether it is known yet what the file holds, and it's where it
+    /// starts: a stream may ask to start partway, where the next `tick`
+    /// takes it.
     pub fn is_known(&self) -> bool {
-        self.shared.info().is_some()
+        self.shared.info().is_some() && !self.shared.starts_partway()
     }
 
     /// Whether the subtitles it opens with are picked: once the subtitle
@@ -1314,6 +1316,7 @@ impl Player {
             }
             return tick;
         }
+        self.start_partway();
         let serial = self.shared.serial();
         // Read before the frames due are taken: a frame queued before its
         // stream was said to end is taken with them, so a seek doesn't
@@ -1386,6 +1389,22 @@ impl Player {
         self.on_screen.lock().running = self.is_set_to_play() && !self.phase.is_waiting();
         tick.animate = self.is_set_to_play() || self.phase.is_waiting() || self.moving.moves_on();
         tick
+    }
+
+    /// Go where the stream asks to start, once it's open: unless it was
+    /// sought as it opened, as to where it was left. A live one is there,
+    /// its time starting where it opened, behind its live edge.
+    fn start_partway(&mut self) {
+        match self.shared.take_partway() {
+            Some(Partway::At(time)) if self.shared.serial() == FIRST_SERIAL => {
+                self.seek(Seconds(time));
+            }
+            Some(Partway::Behind(behind)) => {
+                let edge = (behind, self.shared.time().now());
+                self.live = Live::Behind { edge };
+            }
+            _ => {}
+        }
     }
 
     /// The frame due now, if one is, shown in place of the one shown: the

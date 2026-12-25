@@ -71,6 +71,7 @@ pub use open::{Listed, OpenedAgain, Place, open_again, open_input};
 pub(super) use open::{best_video, chapters};
 pub use prefetch::{Around, Prefetch};
 pub use preview::{Preview, Previewed, Previewing, Thumbnail};
+pub(crate) use shared::FIRST_SERIAL;
 use shared::Found;
 #[cfg(any(test, feature = "testing"))]
 pub use shared::hooks::{HELD_COVERS, HELD_KNOWN};
@@ -308,6 +309,16 @@ fn guarded(shared: &Shared, source: &impl Display, body: impl FnOnce() -> Result
     shared.fail(failed);
 }
 
+/// Where a stream asks to start, but at its first segment, or a live one's
+/// third from the end.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Partway {
+    /// This many seconds into one that ends, opened at its start.
+    At(f64),
+    /// This many seconds behind the live edge, where it's opened.
+    Behind(f64),
+}
+
 /// How a seek lands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SeekMode {
@@ -534,6 +545,7 @@ fn run(
     info.seeks_back |= recorder.is_some();
     // Where it starts, before it's known: its previews need both.
     shared.set_start_offset(start_offset);
+    shared.set_partway((switching.as_ref()).and_then(|switching| switching.partway));
     shared.set_info(info);
     shared.hooks().known(source);
     if let Some(audio) = &mut decoders.audio {

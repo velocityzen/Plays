@@ -110,6 +110,70 @@ fn a_live_stream_starts_three_segments_from_the_end() {
     assert_eq!(cut_in(6.0, 6).start(), 0, "one that ends: the first");
 }
 
+/// Where `list` starts as `EXT-X-START` asks for `offset`, exactly there
+/// if `precise`.
+fn asked(list: &MediaPlaylist, offset: f64, precise: bool) -> Option<f64> {
+    list.asked_start(Some(Start { offset, precise }))
+}
+
+#[test]
+fn it_starts_at_the_segment_playing_where_it_asks_or_exactly_there() {
+    let list = cut_in(6.0, 4);
+    for (offset, segment, exact) in [
+        (0.0, 0.0, 0.0),
+        (6.0, 6.0, 6.0),
+        (13.5, 12.0, 13.5),
+        (-1.0, 18.0, 23.0),
+        (-24.0, 0.0, 0.0),
+    ] {
+        assert_eq!(asked(&list, offset, false), Some(segment), "at {offset}");
+        assert_eq!(asked(&list, offset, true), Some(exact), "exactly {offset}");
+    }
+}
+
+#[test]
+fn asked_to_start_past_either_end_it_starts_at_its_first_segment_or_its_last() {
+    let list = cut_in(6.0, 4);
+    for precise in [false, true] {
+        for offset in [24.0, 1000.0, f64::MAX] {
+            assert_eq!(asked(&list, offset, precise), Some(18.0), "{offset}");
+        }
+        for offset in [-24.5, -1000.0, f64::MIN] {
+            assert_eq!(asked(&list, offset, precise), Some(0.0), "{offset}");
+        }
+    }
+}
+
+#[test]
+fn it_starts_nowhere_of_its_own_unless_asked_or_with_no_segments() {
+    assert_eq!(cut_in(6.0, 4).asked_start(None), None);
+    assert_eq!(asked(&cut_in(6.0, 0), 3.0, true), None);
+}
+
+#[test]
+fn a_live_stream_starts_at_a_segment_no_nearer_its_end_than_the_third_from_it() {
+    let mut list = live(10, 5, 6.0);
+    for (offset, segment) in [
+        (0.0, 0.0),
+        (7.0, 6.0),
+        (-20.0, 6.0),
+        (-1000.0, 0.0),
+        (-1.0, 12.0),
+        (29.0, 12.0),
+        (1000.0, 12.0),
+    ] {
+        assert_eq!(asked(&list, offset, false), Some(segment), "at {offset}");
+        assert_eq!(asked(&list, offset, true), Some(segment), "never exactly");
+    }
+    // Read again two segments on, its offsets are from its first then.
+    let mut on = live(12, 5, 6.0);
+    on.place(&list);
+    assert_eq!(asked(&on, 7.0, false), Some(18.0));
+    assert_eq!(asked(&on, -20.0, false), Some(18.0));
+    list.segments.truncate(2);
+    assert_eq!(asked(&list, -1.0, false), Some(0.0), "all there is");
+}
+
 #[test]
 fn a_live_list_read_again_keeps_the_timeline_of_the_one_before() {
     let before = live(10, 4, 6.0);

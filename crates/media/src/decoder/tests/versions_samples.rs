@@ -259,7 +259,7 @@ impl Rig {
     /// `ladder`, opened as it fetches.
     fn open(&self, ladder: Ladder) -> Versions {
         let (input, switching) =
-            Switching::open_with(Arc::clone(&self.fetching), ladder, None).unwrap();
+            Switching::open_with(Arc::clone(&self.fetching), ladder, None, false).unwrap();
         Versions::new(input, switching)
     }
 
@@ -513,6 +513,7 @@ fn gears() -> Option<Ladder> {
         start: 0,
         renditions: Vec::new(),
         variables: hls::Variables::default(),
+        asks: None,
         reach: Reach::Network,
     })
 }

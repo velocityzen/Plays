@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use crate::MediaPlaylist;
+use crate::{MediaPlaylist, Start};
 
 /// How many segments from the end of a live stream's playlist it starts,
 /// as FFmpeg starts one.
@@ -75,6 +75,26 @@ impl MediaPlaylist {
         } else {
             self.segments.len().saturating_sub(LIVE_START)
         }
+    }
+
+    /// Where it asks to start, on its timeline, as its master playlist
+    /// says, `master`, or else itself (RFC 8216, 4.3.5): where the segment
+    /// playing there starts, or exactly there if it asks for that and ends.
+    /// Past either end, at its first segment or its last. A live stream
+    /// starts no nearer its end than at `start`.
+    pub fn asked_start(&self, master: Option<Start>) -> Option<f64> {
+        let Start { offset, precise } = master.or(self.start)?;
+        let (first, last) = (self.segments.first()?, self.segments.last()?);
+        let end = last.start + last.duration;
+        let at = offset + if offset < 0.0 { end } else { first.start };
+        if precise && self.ended && (first.start..end).contains(&at) {
+            return Some(at);
+        }
+        let mut segment = self.at(at);
+        if !self.ended {
+            segment = segment.min(self.start());
+        }
+        Some(self.segments[segment].start)
     }
 
     /// Moved onto the timeline of `by`, read before of it or of another

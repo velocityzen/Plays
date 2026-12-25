@@ -7,7 +7,7 @@ use std::sync::Arc;
 use url::Url;
 
 use crate::variables::Replaced;
-use crate::{Attributes, Error, Master, Variables, join, lines};
+use crate::{Attributes, Error, Variables, join, lines};
 
 /// The tags that say what the whole playlist is, rather than what one
 /// segment is.
@@ -268,13 +268,6 @@ impl MediaPlaylist {
     /// How long what it lists plays, in seconds.
     pub fn duration(&self) -> f64 {
         self.segments.iter().map(|segment| segment.duration).sum()
-    }
-
-    /// Where it says to start playing, as listed by `master`: where the
-    /// master playlist says, as that applies to each of its media
-    /// playlists, else where it says itself (RFC 8216, 4.3.5.2).
-    pub fn start_offset(&self, master: Option<&Master>) -> Option<Start> {
-        master.and_then(|master| master.start).or(self.start)
     }
 }
 

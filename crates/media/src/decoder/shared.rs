@@ -12,14 +12,17 @@ use gpui::RenderImage;
 use parking_lot::{Condvar, MappedMutexGuard, Mutex, MutexGuard};
 use subtitles::CueQueue;
 
-use super::MediaInfo;
 use super::hooks::{Hooked, Hooks, changed};
+use super::{MediaInfo, Partway};
 use crate::audio::{AudioSource, Rung};
 use crate::clock::{Clock, Time, Wake};
 use crate::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
 use crate::nudge::Nudge;
 use crate::picture::Picture;
 use crate::tracks::{Track, TrackKind};
+
+/// The seek generation it opens with, before any seek.
+pub(crate) const FIRST_SERIAL: u64 = 1;
 
 pub struct VideoFrame {
     pub pts: f64,
@@ -238,6 +241,8 @@ pub struct Shared {
     /// Where a skip landed (serial, time) when that isn't where it was
     /// asked to, for the clock.
     landed: Mutex<Option<(u64, f64)>>,
+    /// Where the stream asks to start, till the player goes there.
+    partway: Mutex<Option<Partway>>,
     /// Rung for the decode thread: by the player when it sends a command
     /// or takes a frame, by the demux thread when it reads, and by a
     /// stepped time as it steps.
@@ -345,7 +350,7 @@ impl Shared {
         let waiting: Arc<dyn Wake> = wake.clone();
         time.wakes(Arc::downgrade(&waiting));
         let clock = Arc::new(Clock::on(time));
-        let serial = Arc::new(AtomicU64::new(1));
+        let serial = Arc::new(AtomicU64::new(FIRST_SERIAL));
         // The mixer checks what it plays against the serial itself, so the
         // sound has this same one.
         let audio = sample_rate.map(|rate| {
@@ -372,6 +377,7 @@ impl Shared {
             seek_waits: AtomicBool::new(false),
             picture_waits: AtomicBool::new(false),
             landed: Mutex::new(None),
+            partway: Mutex::new(None),
             wake,
             picks: Default::default(),
             next_track: AtomicUsize::new(0),
@@ -1026,6 +1032,21 @@ impl Shared {
     /// was asked to.
     pub(super) fn set_landed(&self, serial: u64, time: f64) {
         *self.landed.lock() = Some((serial, time));
+    }
+
+    /// Say where the stream asks to start, before what it holds is known.
+    pub(super) fn set_partway(&self, partway: Option<Partway>) {
+        *self.partway.lock() = partway;
+    }
+
+    /// Whether the player is yet to go where the stream asks to start.
+    pub fn starts_partway(&self) -> bool {
+        self.partway.lock().is_some()
+    }
+
+    /// Where the stream asks to start, for the player to go there: once.
+    pub(crate) fn take_partway(&self) -> Option<Partway> {
+        self.partway.lock().take()
     }
 
     /// Wake the decode thread: by the player when it sends a command or

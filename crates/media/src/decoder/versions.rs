@@ -18,6 +18,9 @@
 //! matched by their numbers, as FFmpeg matches them. It starts, and goes
 //! live again, three segments from the end, as FFmpeg's does, and its
 //! inputs say no length, as FFmpeg's own does.
+//!
+//! Played, a stream starts where it asks to (`EXT-X-START`): a live one is
+//! opened there, and the player seeks there in one that ends (`Partway`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -37,7 +40,7 @@ use super::ladder::{Ladder, Reach};
 use super::open::{Listed as ListedSegments, Place};
 use super::segments::{Control, Ending, Fetching, HELD, Listed, Reading, serve, wait_until};
 use super::splice::{Splice, Stream};
-use super::{AV_TIME_BASE, Shared};
+use super::{AV_TIME_BASE, Partway, Shared};
 use crate::clock::Time;
 use crate::source::Source;
 
@@ -124,6 +127,8 @@ pub(super) struct Switching {
     fetching: Arc<Fetching>,
     ladder: Ladder,
     playlists: Playlists,
+    /// Where the stream asks to start, if it's played and does.
+    pub partway: Option<Partway>,
 }
 
 impl Switching {
@@ -146,7 +151,7 @@ impl Switching {
             downloads: None,
             name: source.name(),
         });
-        Self::open_with(fetching, ladder, None)
+        Self::open_with(fetching, ladder, None, true)
     }
 
     /// The version of `ladder` to start at, opened for `source` alone, as
@@ -176,15 +181,17 @@ impl Switching {
             downloads: downloads.filter(|_| ladder.reach == Reach::Network),
             name: source.name(),
         });
-        Self::open_with(fetching, ladder, from)
+        Self::open_with(fetching, ladder, from, false)
     }
 
     /// The version of `ladder` to start at, opened as `fetching` fetches,
-    /// from `from` if it's said and the stream ends.
+    /// from `from` if it's said and the stream ends; or where a live stream
+    /// asks to start, if it's `played`.
     pub fn open_with(
         fetching: Arc<Fetching>,
         ladder: Ladder,
         from: Option<Place>,
+        played: bool,
     ) -> Result<(Input, Self)> {
         let mut playlists = Playlists {
             variables: ladder.variables.clone(),
@@ -195,7 +202,18 @@ impl Switching {
         let chosen = ladder.versions.get(version).context("no such version")?;
         let list = playlists.get(&fetching, &chosen.playlist, None)?;
         let from = from.filter(|_| list.ended);
-        let at = list.sequence_of(from.map_or(list.start(), |from| list.at(from.picture)));
+        let mut first = from.map_or(list.start(), |from| list.at(from.picture));
+        let usual = list.segments[list.start()].start;
+        let partway = (played.then(|| list.asked_start(ladder.asks)).flatten())
+            .filter(|asked| *asked != usual)
+            .map(|asked| {
+                if list.ended {
+                    return Partway::At(asked);
+                }
+                first = list.at(asked);
+                Partway::Behind(usual - asked)
+            });
+        let at = list.sequence_of(first);
         let mut renditions = Vec::new();
         for url in &ladder.renditions {
             let rendition = playlists.get(&fetching, url, None)?;
@@ -220,6 +238,7 @@ impl Switching {
             fetching,
             ladder,
             playlists,
+            partway,
         };
         Ok((input, switching))
     }

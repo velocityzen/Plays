@@ -243,6 +243,8 @@ pub(super) struct Ladder {
     pub renditions: Vec<String>,
     /// What its master playlist defines, for its media playlists to import.
     pub variables: hls::Variables,
+    /// Where its master playlist asks to start, if it does.
+    pub asks: Option<hls::Start>,
     /// What its playlists reach.
     pub reach: Reach,
 }
@@ -307,6 +309,7 @@ pub(super) fn ladders(
                 .map(|url| reach.reaches(url).then(|| url.to_string()))
                 .collect::<Option<_>>()?,
             variables: master.variables.clone(),
+            asks: master.start,
             reach,
         })
     };

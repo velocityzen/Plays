@@ -136,8 +136,13 @@ fn heard_in(sound: &[[f32; 2]]) -> usize {
 /// A live HLS playlist of the stream's second-long segments `first` to
 /// `last`, as a server has it at some moment.
 fn live(folder: &Path, first: usize, last: usize) {
+    live_saying(folder, first, last, "");
+}
+
+/// As `live`, its playlist also saying `tags`, a line each.
+fn live_saying(folder: &Path, first: usize, last: usize, tags: &str) {
     let mut text = format!(
-        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:{first}\n{tags}"
     );
     for n in first..=last {
         text.push_str(&format!("#EXTINF:1.0,\nsegment{n}.ts\n"));
@@ -148,6 +153,11 @@ fn live(folder: &Path, first: usize, last: usize) {
 /// A folder of the stream's segments, served, its live playlist listing
 /// `first` to `last`; and a player playing it, once it has started.
 fn playing_live(test: &str, first: usize, last: usize) -> (PathBuf, Player) {
+    playing_live_saying(test, first, last, "")
+}
+
+/// A folder of the stream's segments.
+fn segments(test: &str) -> PathBuf {
     let made = stream_media().join("hls");
     let folder = test_folder(test);
     fs::create_dir_all(&folder).unwrap();
@@ -155,7 +165,13 @@ fn playing_live(test: &str, first: usize, last: usize) -> (PathBuf, Player) {
         let segment = format!("segment{n}.ts");
         fs::copy(made.join(&segment), folder.join(&segment)).unwrap();
     }
-    live(&folder, first, last);
+    folder
+}
+
+/// As `playing_live`, its playlist also saying `tags`, a line each.
+fn playing_live_saying(test: &str, first: usize, last: usize, tags: &str) -> (PathBuf, Player) {
+    let folder = segments(test);
+    live_saying(&folder, first, last, tags);
     let addr = http::serve(folder.clone(), None);
     let source = Source::parse_url(&format!("http://{addr}/live.m3u8")).unwrap();
     let mut player = Player::open(source, None, stepped(true, false));
@@ -287,6 +303,115 @@ fn a_live_stream_sent_live_from_behind_is_at_its_edge_again() {
     landed(&mut player);
     player.go_live();
     assert!(!player.is_buffering(), "it's live already");
+}
+
+#[test]
+fn a_live_stream_that_asks_to_start_back_from_its_edge_opens_there_and_goes_on_to_live() {
+    let start = "#EXT-X-START:TIME-OFFSET=0\n";
+    let (_folder, mut player) = playing_live_saying("live-start", 0, 3, start);
+    let opened = player.frame_pts().unwrap();
+    assert!(opened.abs() < 0.1, "its time starts there, not {opened}");
+    let behind = player.behind_live().unwrap();
+    assert!(
+        (behind - 1.0).abs() < 0.1,
+        "in the first of four segments, {behind} behind"
+    );
+
+    player.go_live();
+    assert!(player.is_buffering(), "it opens the stream again");
+    let live = landed(&mut player);
+    assert!(
+        (live - 1.0).abs() < 0.1,
+        "three segments from the end, not {live}"
+    );
+    assert!(player.behind_live().unwrap() < 0.1, "live");
+}
+
+#[test]
+fn a_live_stream_that_asks_to_start_too_near_its_edge_opens_at_it() {
+    for offset in ["-0.5", "3.9", "1000", "soon"] {
+        let start = format!("#EXT-X-START:TIME-OFFSET={offset},PRECISE=YES\n");
+        let test = format!("live-start-near{offset}");
+        let (_folder, mut player) = playing_live_saying(&test, 0, 3, &start);
+        assert!(player.behind_live().unwrap() < 0.1, "{offset}: live");
+        player.go_live();
+        assert!(!player.is_buffering(), "{offset}: it's live already");
+        // The first segment is before where it opened.
+        player.seek(Seconds(-100.0));
+        let first = landed(&mut player);
+        assert!((first + 1.0).abs() < 0.1, "{offset}: at {first}");
+    }
+}
+
+/// A stream of the stream's four second-long segments, that ends, on disk,
+/// asking to start as `start` says; and a player opening it.
+fn opening_asking(test: &str, start: &str) -> Player {
+    let folder = segments(test);
+    live_saying(&folder, 0, 3, &format!("#EXT-X-START:{start}\n"));
+    let list = folder.join("live.m3u8");
+    let text = fs::read_to_string(&list).unwrap() + "#EXT-X-ENDLIST\n";
+    fs::write(&list, text).unwrap();
+    Player::open(Source::File(list), None, stepped(false, false))
+}
+
+#[test]
+fn a_stream_that_ends_starts_where_it_asks_to() {
+    for (name, start, at) in [
+        ("segment", "TIME-OFFSET=2.5", 2.0),
+        ("exact", "TIME-OFFSET=2.5,PRECISE=YES", 2.5),
+        ("from-end", "TIME-OFFSET=-1.5,PRECISE=YES", 2.5),
+        ("past-end", "TIME-OFFSET=1000,PRECISE=YES", 3.0),
+        ("before-start", "TIME-OFFSET=-1000", 0.0),
+        ("unread", "TIME-OFFSET=soon", 0.0),
+    ] {
+        let mut player = opening_asking(&format!("start-{name}"), start);
+        let shown = landed(&mut player);
+        assert!((shown - at).abs() < 0.045, "{start}: at {shown}");
+        assert!((player.position() - at).abs() < 0.045, "{start}");
+        let duration = player.duration().unwrap();
+        assert!((duration - 4.0).abs() < 0.2, "{start}: all of it");
+
+        player.seek(Seconds(0.0));
+        let first = landed(&mut player);
+        assert!(first.abs() < 0.045, "{start}: its start at {first}");
+    }
+}
+
+#[test]
+fn a_stream_starts_where_its_master_playlist_asks_over_its_own() {
+    let folder = segments("start-master");
+    live_saying(&folder, 0, 3, "#EXT-X-START:TIME-OFFSET=3\n");
+    let own = fs::read_to_string(folder.join("live.m3u8")).unwrap();
+    fs::write(folder.join("own.m3u8"), own + "#EXT-X-ENDLIST\n").unwrap();
+    for (start, at) in [("#EXT-X-START:TIME-OFFSET=1.2\n", 1.0), ("", 3.0)] {
+        let master = folder.join("master.m3u8");
+        let variant = "#EXT-X-STREAM-INF:BANDWIDTH=1000000\nown.m3u8\n";
+        fs::write(&master, format!("#EXTM3U\n{start}{variant}")).unwrap();
+        let mut player = Player::open(Source::File(master), None, stepped(false, false));
+        let shown = landed(&mut player);
+        assert!((shown - at).abs() < 0.045, "{start:?}: at {shown}");
+    }
+}
+
+#[test]
+fn a_stream_isnt_known_till_its_where_it_asks_to_start() {
+    let mut player = opening_asking("start-known", "TIME-OFFSET=2.5,PRECISE=YES");
+    waited_till(&player, |player| player.info().is_some());
+    assert!(!player.is_known(), "at {}", player.position());
+    player.tick();
+    assert!(player.is_known());
+    assert!(
+        (player.position() - 2.5).abs() < 1e-9,
+        "where it's to start"
+    );
+}
+
+#[test]
+fn a_stream_sought_as_it_opens_starts_there_not_where_it_asks_to() {
+    let mut player = opening_asking("start-sought", "TIME-OFFSET=2.5");
+    player.seek(Seconds(1.0));
+    let shown = landed(&mut player);
+    assert!((shown - 1.0).abs() < 0.045, "at {shown}");
 }
 
 /// Past `LIVE_NEAR`, as far as a player falls behind live in it.

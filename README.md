@@ -30,7 +30,7 @@ GPU-accelerated UI framework of Zed.
 - A playlist window (⇧P): you can play any file in it, pick several files to drag into order or remove, add files, add or paste URLs and paths, and save the playlist as an `.m3u8`
 - Playlist rows show the title, artist, album, track, disc and year from each file's tags, in a ready format or by your own pattern
 - Gapless: sound files in a playlist play with no gap between them
-- Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream and seek back in it
+- Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream and seek back in it. An HLS stream starts where it asks to
 - Open URL takes many URLs and paths at once, one a line or separated by commas
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - The keys 1 to 9 seek to 10% to 90% of the file

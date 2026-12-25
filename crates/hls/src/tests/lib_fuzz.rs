@@ -86,7 +86,16 @@ fn broken_playlists_are_read_or_refused(tc: TestCase) {
     assert!(start <= list.segments.len());
     let at = tc.draw(gs::sampled_from(vec![-1.0, 0.0, 3.0, 1e300, f64::NAN]));
     assert!(list.at(at) <= list.segments.len());
-    let _ = (list.reload_after(), list.start_offset(master.as_ref()));
+    let _ = list.reload_after();
+    if let Some(asked) = list.asked_start(master.as_ref().and_then(|master| master.start)) {
+        let starts = |segment: &Segment| segment.start == asked;
+        let precise = list.ended && asked < list.duration();
+        assert!(precise || list.segments.iter().any(starts), "at {asked}");
+        assert!(
+            list.ended || asked <= list.segments[start].start,
+            "no nearer its end"
+        );
+    }
     for at in 0..list.segments.len() {
         let sequence = list.sequence_of(at);
         assert!(list.numbered(sequence) <= list.segments.len());

@@ -14,7 +14,7 @@ use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
 use crate::testing::held_open;
 use crate::testing::made::in_own_folder;
-use crate::testing::{Gate, changed, until};
+use crate::testing::{Gate, changed, stream_media, test_folder, until};
 use crate::tests::{play_until, stepped_options, subtitle_text, video_with_subtitle_files};
 use crate::time::Seconds;
 use crate::tracks::TrackKind;
@@ -81,6 +81,28 @@ fn a_playlist_on_disk_reaches_no_network() {
     let why = format!("{:#}", refused.unwrap_err());
     assert!(why.contains("which Plays does not reach from it"), "{why}");
     assert_eq!(connected.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_live_stream_read_but_not_played_opens_at_its_edge_wherever_it_asks_to_start() {
+    ffmpeg_next::init().unwrap();
+    let list = stream_media().join("hls/live.m3u8");
+    let text = fs::read_to_string(&list).unwrap();
+    let asking = text.replacen("#EXTM3U\n", "#EXTM3U\n#EXT-X-START:TIME-OFFSET=0\n", 1);
+    assert_ne!(asking, text);
+    let folder = test_folder("open-start");
+    fs::create_dir_all(&folder).unwrap();
+    for n in 0..4 {
+        let segment = format!("segment{n}.ts");
+        fs::copy(list.with_file_name(&segment), folder.join(&segment)).unwrap();
+    }
+    let asks = folder.join("asks.m3u8");
+    fs::write(&asks, asking).unwrap();
+    let [first, asked] = [list, asks].map(|list| {
+        let mut input = open_input(&Source::File(list), None, || false).unwrap();
+        input.packets().next().unwrap().1.dts()
+    });
+    assert_eq!(asked, first);
 }
 
 /// As Linux may have one: macOS's own disks refuse a name that isn't

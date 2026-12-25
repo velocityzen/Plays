@@ -1,6 +1,7 @@
 use url::Url;
 
 use super::*;
+use crate::Master;
 
 fn base() -> Url {
     Url::parse("http://example.com/v2/prog_index.m3u8").unwrap()
@@ -372,7 +373,6 @@ fn a_media_playlist_says_where_to_start_as_ffmpeg_reads_it() {
         precise: false,
     };
     assert_eq!(list.start, Some(start));
-    assert_eq!(list.start_offset(None), Some(start));
 }
 
 /// FFmpeg 9.1's `hls-parse-media-start-endlist` test: `EXT-X-ENDLIST`
@@ -395,14 +395,15 @@ const HLS_PARSE_MEDIA: &str = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg
 const HLS_PARSE_MEDIA_START: &str = "#EXTM3U\n#EXT-X-START:TIME-OFFSET=4\n#EXT-X-TARGETDURATION:2\n\
     #EXTINF:2,\nseg0.ts\n#EXTINF:2,\nseg1.ts\n#EXTINF:2,\nseg2.ts\n";
 
-/// Where each of the variants of `master` starts, with `first` the first
-/// variant's playlist and `HLS_PARSE_MEDIA` the second's.
+/// Where the segment each of the variants of `master` starts at starts,
+/// with `first` the first variant's playlist and `HLS_PARSE_MEDIA` the
+/// second's, both ended.
 fn starts(master: &str, first: &str) -> Vec<Option<f64>> {
     let master = Master::parse(master, &base()).unwrap();
     assert_eq!(master.variants.len(), 2);
     [first, HLS_PARSE_MEDIA]
-        .map(|text| parse(text).unwrap().start_offset(Some(&master)))
-        .map(|start| start.map(|start| start.offset))
+        .map(|text| parse(&format!("{text}#EXT-X-ENDLIST\n")).unwrap())
+        .map(|list| list.asked_start(master.start))
         .into()
 }
 
@@ -415,7 +416,7 @@ fn where_a_master_playlist_says_to_start_each_variant_starts_as_ffmpeg_reads_it(
     assert_eq!(master.start.map(|start| start.offset), Some(1.5));
     assert_eq!(
         starts(HLS_PARSE_MASTER_START, HLS_PARSE_MEDIA),
-        [Some(1.5), Some(1.5)]
+        [Some(0.0), Some(0.0)]
     );
 }
 
@@ -425,7 +426,7 @@ fn where_a_master_playlist_says_to_start_each_variant_starts_as_ffmpeg_reads_it(
 fn where_a_master_playlist_says_to_start_overrides_its_variants_as_ffmpeg_reads_it() {
     assert_eq!(
         starts(HLS_PARSE_MASTER_START, HLS_PARSE_MEDIA_START),
-        [Some(1.5), Some(1.5)]
+        [Some(0.0), Some(0.0)]
     );
 }
 
