@@ -56,6 +56,10 @@ script/build-ffmpeg
 # The app's own FFmpeg, the one .cargo/config.toml names, even where
 # FFMPEG_DIR names another.
 unset FFMPEG_DIR
+# No path of this computer's, with its user's name, in what others run.
+# Not set in Cargo.toml, as a Cargo older than 1.101, such as nixpkgs',
+# refuses the whole file for it.
+export CARGO_PROFILE_RELEASE_TRIM_PATHS=object
 # The credits in Settings > About: FFmpeg, dav1d and GPUI as the app is
 # built with them now.
 if [ "$playcast" = false ]; then

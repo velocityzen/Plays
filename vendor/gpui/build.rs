@@ -248,8 +248,6 @@ mod macos {
         use std::process::{self, Command};
         let shader_path = "./src/platform/mac/shaders.metal";
         let air_output_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("shaders.air");
-        let metallib_output_path =
-            PathBuf::from(env::var("OUT_DIR").unwrap()).join("shaders.metallib");
         println!("cargo:rerun-if-changed={}", shader_path);
         // Plays: the additions' shaders, which its `#include` lines name.
         println!("cargo:rerun-if-changed=./src/platform/mac/shaders");
@@ -257,6 +255,10 @@ mod macos {
         // after.
         let prelude_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("hdr.metal");
         std::fs::write(&prelude_path, hdr::shaders::METAL).unwrap();
+        // Plays: no path of this computer's in the library, which says where
+        // each shader is from, and how metallib was run.
+        let out_dir = env::var("OUT_DIR").unwrap();
+        let unmapped = [env::var("CARGO_MANIFEST_DIR").unwrap(), out_dir.clone()];
 
         let output = Command::new("xcrun")
             .args([
@@ -272,8 +274,9 @@ mod macos {
                 (header_path.to_str().unwrap()),
                 "-include",
                 (prelude_path.to_str().unwrap()),
-                "-o",
             ])
+            .args(unmapped.map(|path| format!("-ffile-prefix-map={path}=.")))
+            .arg("-o")
             .arg(&air_output_path)
             .output()
             .unwrap();
@@ -287,10 +290,9 @@ mod macos {
         }
 
         let output = Command::new("xcrun")
+            .current_dir(&out_dir)
             .args(["-sdk", "macosx", "metallib"])
-            .arg(air_output_path)
-            .arg("-o")
-            .arg(metallib_output_path)
+            .args(["shaders.air", "-o", "shaders.metallib"])
             .output()
             .unwrap();
 

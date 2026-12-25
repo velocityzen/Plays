@@ -1216,7 +1216,7 @@ fn preimage(inverse: [[f64; 3]; 3], [left, top, right, bottom]: [f32; 4]) -> Opt
 /// shows from; none if that's behind the eye.
 fn shows_from(inverse: [[f64; 3]; 3], [x, y]: [f32; 2]) -> Option<[f32; 2]> {
     let [across, down, w] = inverse.map(|row| dot(row, [f64::from(x), f64::from(y), 1.0]));
-    (w > 0.0).then(|| [(across / w) as f32, (down / w) as f32])
+    (w > 0.0).then_some([(across / w) as f32, (down / w) as f32])
 }
 
 /// Sides `across` and `down` cut to `most` pixels between them at most:

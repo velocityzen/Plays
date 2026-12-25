@@ -159,7 +159,7 @@ impl Fetched {
     /// How fast it came, in bits a second: none for what took no time.
     pub fn throughput(&self) -> Option<f64> {
         let took = self.took.as_secs_f64();
-        (took > 0.0).then(|| self.bytes as f64 * 8.0 / took)
+        (took > 0.0).then_some(self.bytes as f64 * 8.0 / took)
     }
 }
 

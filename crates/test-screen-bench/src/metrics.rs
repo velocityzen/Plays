@@ -461,7 +461,7 @@ pub fn memory(samples: &[Sample]) -> Memory {
 /// The share of pictures that matched a frame; none of none.
 pub fn matched_share(shown: &[Shown]) -> Option<f64> {
     let matched = shown.iter().filter(|shown| shown.frame.is_some()).count();
-    (!shown.is_empty()).then(|| matched as f64 / shown.len() as f64)
+    (!shown.is_empty()).then_some(matched as f64 / shown.len() as f64)
 }
 
 /// When `step` was posted, each time.

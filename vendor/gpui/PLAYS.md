@@ -1037,6 +1037,9 @@ what the next read gets; a new selection drops it. An offer whose read
 failed isn't read again. `read_fd` reads through its own descriptor, which
 a `File` made from its number closed a second time.
 
+`build.rs`: the compiled Metal shaders name their files from the crate's
+folder and `OUT_DIR`, with no path of the computer they were built on.
+
 `src/platform/mac/metal_atlas.rs`: removing an image's tile takes its key
 out of the atlas whether its texture goes or not, as Blade's does. Its key
 was kept while other tiles were on the texture, so an image dropped and
