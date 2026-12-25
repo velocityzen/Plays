@@ -53,6 +53,8 @@ pub struct SettingsView {
     listed: Vec<usize>,
     /// Whether each slider is being dragged, by its id.
     drags: HashMap<&'static str, Rc<Cell<bool>>>,
+    /// The menu of each `form::select` opened, by its id.
+    pub(super) selects: HashMap<&'static str, MenuFade>,
     pub(super) font_menu: subtitles_view::FontMenu,
     /// Whether the menu of audio outputs is open.
     pub(super) device_menu: MenuFade,
@@ -63,8 +65,6 @@ pub struct SettingsView {
     /// The field the pattern of a playlist's rows is typed in, once it
     /// shows.
     pub(super) row_pattern: Option<TypedField>,
-    /// The menu of what those rows say.
-    pub(super) row_format_menu: MenuFade,
     /// Whether the settings file's menu is open.
     pub(super) file_menu: MenuFade,
     pub(super) default_player: default_player::State,
@@ -181,12 +181,12 @@ impl SettingsView {
             search,
             listed: (0..PANES.len()).collect(),
             drags: HashMap::new(),
+            selects: HashMap::new(),
             font_menu: subtitles_view::FontMenu::default(),
             device_menu: MenuFade::default(),
             language_menu: None,
             receive_name: None,
             row_pattern: None,
-            row_format_menu: MenuFade::default(),
             file_menu: MenuFade::default(),
             default_player: default_player::State::default(),
             recording: hotkeys_view::Recording::default(),
@@ -320,6 +320,12 @@ impl SettingsView {
     /// frames.
     pub(super) fn drag(&mut self, id: &'static str) -> Rc<Cell<bool>> {
         self.drags.entry(id).or_default().clone()
+    }
+
+    /// Open the menu of the `form::select` `id`, or close it.
+    pub(super) fn open_select(&mut self, id: &'static str, open: bool, cx: &mut Context<Self>) {
+        self.selects.entry(id).or_default().set_open(open, cx);
+        cx.notify();
     }
 
     /// The search, as tall as a pane's row, its text in the middle, on the

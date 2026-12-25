@@ -177,25 +177,21 @@ impl BlockControlsView {
     }
 }
 
-/// The time on the left, after the `badge` of a live stream.
+/// The time on the left, after the `badge` of a live stream. Its padding is
+/// inside its side of the row, which would be wider than the other by it.
 fn render_time(badge: Option<impl IntoElement>, time_label: String) -> Div {
+    let label = div()
+        .min_w_0()
+        .truncate()
+        .text_xs()
+        .text_figures_even()
+        .child(time_label);
+    let line = div().flex().items_center().gap_1().pl_1();
     div()
         .debug_selector(|| "time".into())
         .flex_1()
         .min_w_0()
-        .flex()
-        .items_center()
-        .gap_1()
-        .pl_1()
-        .children(badge)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_xs()
-                .text_figures_even()
-                .child(time_label),
-        )
+        .child(line.children(badge).child(label))
 }
 
 /// The menu of how the time shows: its precision, how long the file is or

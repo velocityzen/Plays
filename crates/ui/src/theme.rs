@@ -806,6 +806,9 @@ pub mod player {
     /// Between the seek bar and the buttons under it, between those
     /// buttons, and between them and the time.
     pub const CONTROLS_GAP: Pixels = px(2.);
+    /// Between the transport and the buttons after it in compact controls,
+    /// which tells them apart.
+    pub const TRANSPORT_GAP: Pixels = px(16.);
     /// The volume slider's width.
     pub const VOLUME_WIDTH: Pixels = px(72.);
     /// The least room the time under the seek bar takes, enough for
@@ -1046,9 +1049,10 @@ pub mod settings {
     /// The audio output button, which its menu lines up with.
     pub const DEVICE_BUTTON_WIDTH: Pixels = px(220.);
     pub const DEVICE_MENU_WIDTH: Pixels = px(300.);
-    /// What a playlist's rows say, picked in a menu as wide as its button,
-    /// and the field of its pattern.
-    pub const ROW_FORMAT_WIDTH: Pixels = px(200.);
+    /// The button that shows which of a few choices is picked, as wide as
+    /// the menu of them it opens.
+    pub const SELECT_WIDTH: Pixels = px(200.);
+    /// The field of the pattern of a playlist's rows.
     pub const ROW_PATTERN_WIDTH: Pixels = px(280.);
     /// How far below a medium button's top the menu it opens goes: its
     /// height (`controls::HEIGHT`), and a menu's gap (`menu::GAP`). The

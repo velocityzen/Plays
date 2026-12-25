@@ -28,7 +28,9 @@ use media::player::LIVE_NEAR;
 use ui::components::{
     Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
 };
-use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, VOLUME_WIDTH};
+use ui::theme::player::{
+    CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, TRANSPORT_GAP, VOLUME_WIDTH,
+};
 use ui::theme::{Theme, controls, panel};
 
 /// The controls' panel is small: it is short, and has buttons close to its
@@ -50,10 +52,12 @@ pub(super) fn height(live: bool) -> Pixels {
         }
 }
 
-/// How wide the panel is, compact: room for every control, and no more.
+/// How wide the panel is, compact: room for every control, the transport
+/// apart from the rest, and no more.
 fn compact_width() -> Pixels {
     let all: Vec<Control> = by_priority().collect();
-    row_width(&all) + PANEL_SIZE.pick(panel::PADDING) * 2. + panel::BORDER * 2.
+    let apart = (TRANSPORT_GAP - CONTROLS_GAP) * 2.;
+    row_width(&all) + apart + PANEL_SIZE.pick(panel::PADDING) * 2. + panel::BORDER * 2.
 }
 
 /// `controls` at the bottom of their block, in the middle where they are

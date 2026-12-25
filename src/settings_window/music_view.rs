@@ -4,11 +4,11 @@
 
 use gpui::{Context, Window};
 
-use super::form::{Group, group, row_for, set};
+use super::form::{Group, group, row_for, select, set};
 use super::{Pane, SettingsView};
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
-use ui::components::{Segmented, Switch};
+use ui::components::Switch;
 use ui::theme::Theme;
 use ui::theme::settings::MUSIC_MODE_COLOR;
 
@@ -29,11 +29,11 @@ impl Pane for MusicPane {
 
     fn content(
         &self,
-        _: &mut SettingsView,
+        view: &mut SettingsView,
         s: &Settings,
         _: &Theme,
         _: &mut Window,
-        _: &mut Context<SettingsView>,
+        cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
         let mode = s.music_mode;
         vec![group(
@@ -42,8 +42,14 @@ impl Pane for MusicPane {
                 row_for(
                     &setting::MUSIC_MODE_VISUALIZER,
                     Some("The speaker moves with the level, the wave with the pitches".into()),
-                    Segmented::new("visualizer", &fields::VISUALIZERS, mode.visualizer)
-                        .on_select(|&v, _, cx| set(&setting::MUSIC_MODE_VISUALIZER, v, cx)),
+                    select(
+                        view,
+                        "visualizer",
+                        &setting::MUSIC_MODE_VISUALIZER,
+                        &fields::VISUALIZERS,
+                        mode.visualizer,
+                        cx,
+                    ),
                 ),
                 row_for(
                     &setting::MUSIC_MODE_SHOW_QUALITY,

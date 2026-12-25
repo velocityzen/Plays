@@ -6,7 +6,7 @@ use crate::testing::{self, find, fixture, shows};
 use ui::components::ComponentSize;
 use ui::theme::controls::HEIGHT;
 use ui::theme::panel;
-use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
+use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, TRANSPORT_GAP, VOLUME_WIDTH};
 
 #[test]
 fn subtitles_keep_clear_of_the_controls_only_while_they_show() {
@@ -299,4 +299,31 @@ fn the_tracks_button_says_nothing_over_its_menu(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     });
+}
+
+/// With every control there is, so none leaves room.
+#[gpui::test]
+fn compact_the_transport_stands_apart_from_the_buttons_after_it(cx: &mut TestAppContext) {
+    let (_, mut cx, ..) = testing::casting_a_clip(cx);
+    cx.update(|_, cx| {
+        Settings::update(cx, Save::Later, |settings| {
+            settings.controls = ControlsVisibility::Always;
+            settings.controls_size = ControlsSize::Compact;
+        })
+    });
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    let [forward, next, cast] =
+        ["skip-forward", "next", "cast"].map(|button| find(&mut cx, button));
+    assert_eq!(next.left() - forward.right(), CONTROLS_GAP);
+    let gap = cast.left() - next.right();
+    assert_eq!(gap, TRANSPORT_GAP);
+    let [panel, play] = ["controls-panel", "play"].map(|name| find(&mut cx, name));
+    assert_eq!(play.center().x, panel.center().x, "in the middle");
+
+    // Too narrow for that, they stay as close as they were.
+    let least = compact_width() - px(4.) + panel::INSET * 2.;
+    cx.simulate_resize(size(least, px(700.)));
+    assert!(shows(&mut cx, "volume"), "all of them still");
+    let [next, cast] = ["next", "cast"].map(|button| find(&mut cx, button));
+    assert!(cast.left() - next.right() < gap);
 }

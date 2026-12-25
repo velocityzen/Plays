@@ -6,8 +6,8 @@ use std::ops::RangeInclusive;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Context, Entity, Focusable, KeyDownEvent, SharedString, Subscription, Window,
-    div, rgb, transparent_black,
+    AnyElement, App, Context, Corner, Entity, Focusable, KeyDownEvent, SharedString, Subscription,
+    Window, div, point, rgb, transparent_black,
 };
 
 use serde::Serialize;
@@ -17,12 +17,14 @@ use super::SettingsView;
 use crate::api::{self, Invocation};
 use crate::settings::fields::{self, Field, Kind};
 use crate::settings::{Rgb, Save, Settings};
-use ui::components::{FormGroup, FormRow, LabeledSlider, Slide, Slider};
+use ui::components::{
+    Button, FormGroup, FormRow, LabeledSlider, MenuRow, Panel, Popover, Slide, Slider,
+};
 use ui::focus::{self, KeyFocus};
 use ui::text_input::{Edited, TextInput};
 use ui::theme::Theme;
-use ui::theme::controls;
-use ui::theme::settings::SWATCH;
+use ui::theme::settings::{MENU_TOP, SELECT_WIDTH, SWATCH};
+use ui::theme::{controls, menu};
 
 /// Set `field` to `value` with `app.settings.set`, once the event is
 /// handled, as every control does.
@@ -189,6 +191,48 @@ pub(super) fn row_for(
         Kind::Choice(choices) => row.found_by(choices().into_iter().map(|(_, name)| name)),
         _ => row,
     }
+}
+
+/// The button that shows which of `options` `field` is, and opens the menu
+/// of them, as wide as itself.
+pub(super) fn select<T: Copy + PartialEq + Serialize + 'static>(
+    view: &SettingsView,
+    id: &'static str,
+    field: &'static Field,
+    options: &'static [(T, &'static str)],
+    picked: T,
+    cx: &mut Context<SettingsView>,
+) -> AnyElement {
+    let name = (options.iter())
+        .find(|(option, _)| *option == picked)
+        .map_or("", |(_, name)| name);
+    let open = view.selects.get(id).copied().unwrap_or_default();
+    Popover::new(
+        SharedString::from(format!("{id}-backdrop")),
+        Button::new(id, name)
+            .icon_right("chevron-up-down")
+            .w(SELECT_WIDTH)
+            .on_click(cx.listener(move |view, _, _, cx| view.open_select(id, true, cx))),
+    )
+    .anchor(Corner::TopRight, point(SELECT_WIDTH, MENU_TOP))
+    .when(open.drawn(cx), |this| {
+        let rows = options.iter().map(|&(option, name)| {
+            MenuRow::new(SharedString::from(format!("{id}-{name}")), name)
+                .checked(option == picked)
+                .mx_1()
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.open_select(id, false, cx);
+                    set(field, option, cx);
+                }))
+        });
+        let menu = Panel::menu()
+            .w(SELECT_WIDTH)
+            .py(menu::PADDING)
+            .children(rows);
+        this.menu(menu, open)
+    })
+    .on_dismiss(cx.listener(move |view, _, _, cx| view.open_select(id, false, cx)))
+    .into_any_element()
 }
 
 /// A slider over `field`, from none to all, shown as a percentage.

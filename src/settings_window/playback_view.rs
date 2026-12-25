@@ -4,19 +4,18 @@
 //! how those play.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Corner, KeyDownEvent, SharedString, Window, div, point};
+use gpui::{Context, KeyDownEvent, SharedString, Window, div};
 
-use super::form::{Group, Row, TypedField, group, percent_slider, row_for, set};
+use super::form::{Group, Row, TypedField, group, percent_slider, row_for, select, set};
 use super::{Pane, SettingsView};
 use crate::pattern::{self, Pattern};
 use crate::progress::{self, KEEP_DAYS};
 use crate::settings::fields::setting;
 use crate::settings::{RowFormat, Settings, fields};
 use media::{Source, Tags};
-use ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
+use ui::components::{Segmented, Switch};
 use ui::theme::Theme;
-use ui::theme::menu;
-use ui::theme::settings::{MENU_TOP, PLAYBACK_COLOR, ROW_FORMAT_WIDTH, ROW_PATTERN_WIDTH};
+use ui::theme::settings::{PLAYBACK_COLOR, ROW_PATTERN_WIDTH};
 
 pub(super) struct PlaybackPane;
 
@@ -166,7 +165,14 @@ fn playlist_rows(
             .into(),
             false => such_as(rows.pattern()),
         }),
-        format_picker(view, rows.format, cx),
+        select(
+            view,
+            "playlist-rows",
+            &setting::PLAYLIST_ROWS_FORMAT,
+            &fields::ROW_FORMATS,
+            rows.format,
+            cx,
+        ),
     )
     .found_by(["tags", "pattern", "title", "artist", "album"]);
     if !custom {
@@ -185,53 +191,6 @@ fn playlist_rows(
             .child(input),
     );
     vec![format, pattern]
-}
-
-/// The button that shows the format picked and opens the menu of them.
-fn format_picker(
-    view: &SettingsView,
-    picked: RowFormat,
-    cx: &mut Context<SettingsView>,
-) -> AnyElement {
-    let name = (fields::ROW_FORMATS.iter())
-        .find(|(format, _)| *format == picked)
-        .map_or("", |(_, name)| name);
-    Popover::new(
-        "playlist-rows-backdrop",
-        Button::new("playlist-rows", name)
-            .icon_right("chevron-up-down")
-            .w(ROW_FORMAT_WIDTH)
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.row_format_menu.set_open(true, cx);
-                cx.notify();
-            })),
-    )
-    .anchor(Corner::TopRight, point(ROW_FORMAT_WIDTH, MENU_TOP))
-    .when(view.row_format_menu.drawn(cx), |this| {
-        this.menu(format_menu(picked, cx), view.row_format_menu)
-    })
-    .on_dismiss(cx.listener(|view, _, _, cx| {
-        view.row_format_menu.set_open(false, cx);
-        cx.notify();
-    }))
-    .into_any_element()
-}
-
-fn format_menu(picked: RowFormat, cx: &mut Context<SettingsView>) -> impl IntoElement {
-    let rows = fields::ROW_FORMATS.map(|(format, name)| {
-        MenuRow::new(SharedString::from(format!("playlist-rows-{name}")), name)
-            .checked(format == picked)
-            .mx_1()
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.row_format_menu.set_open(false, cx);
-                set(&setting::PLAYLIST_ROWS_FORMAT, format, cx);
-                cx.notify();
-            }))
-    });
-    Panel::menu()
-        .w(ROW_FORMAT_WIDTH)
-        .py(menu::PADDING)
-        .children(rows)
 }
 
 /// A song's file as it shows by `pattern`, to see what it does.

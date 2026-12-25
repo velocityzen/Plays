@@ -5,7 +5,7 @@ use gpui::{TestAppContext, VisualTestContext, div};
 
 use super::{Row, row, row_for};
 use crate::settings::fields::setting;
-use crate::settings::{Rgb, Save, Settings};
+use crate::settings::{Rgb, Save, Settings, Visualizer};
 use crate::testing::{self, click, open_settings, press, tab_to};
 
 #[gpui::test]
@@ -35,6 +35,47 @@ fn arrows_pick_the_color_before_or_after_the_one_picked(cx: &mut TestAppContext)
     });
     press(&mut settings, "right");
     assert_eq!(color(&mut settings), white);
+}
+
+/// The options `select` lists, and the one checked among them.
+#[gpui::test]
+fn a_select_lists_its_options_and_left_alone_changes_nothing(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let picked = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().music_mode);
+    let rows = ["visualizer-None", "visualizer-Speaker", "visualizer-Wave"];
+    let listed =
+        |cx: &mut VisualTestContext| rows.iter().filter(|row| testing::shows(cx, row)).count();
+    click(&mut settings, "pane-Music");
+    let before = picked(&mut settings);
+    assert_eq!(listed(&mut settings), 0, "closed at first");
+    for leave in ["escape", "click"] {
+        click(&mut settings, "visualizer");
+        assert_eq!(listed(&mut settings), rows.len());
+        match leave {
+            "escape" => press(&mut settings, "escape"),
+            _ => click(&mut settings, "pane-Audio"),
+        }
+        assert_eq!(listed(&mut settings), 0, "{leave}");
+        assert_eq!(picked(&mut settings), before, "{leave}");
+        assert!(testing::shows(&mut settings, "visualizer"), "and no more");
+    }
+}
+
+#[gpui::test]
+fn a_select_is_picked_from_by_keyboard(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let picked = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.global::<Settings>().music_mode.visualizer)
+    };
+    click(&mut settings, "pane-Music");
+    tab_to(&mut settings, "visualizer");
+    press(&mut settings, "enter");
+    press(&mut settings, "down");
+    press(&mut settings, "enter");
+    assert_eq!(picked(&mut settings), Visualizer::None, "the first");
+    assert!(!testing::shows(&mut settings, "visualizer-None"));
 }
 
 fn found_by(row: &Row) -> Vec<&str> {
