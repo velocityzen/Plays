@@ -492,6 +492,10 @@ no width known, and kept that size and its whole line once its width was
 known, so a label in a row too narrow for it was clipped where the row
 ended, without its "…". Its runs are cut short on a copy each time, as
 runs cut for one width don't fit the text cut for another.
+Text is painted in the color round it then (`TextLayoutInner::recolor`),
+but for runs in a color of their own. It kept the color round it as it was
+laid out, before what the mouse is over is known, so a text color in a
+`hover` or `group_hover` style did nothing.
 
 `src/text_system/line_layout.rs`: runs that don't cover a line exactly,
 or end inside a character, are fitted to it, with an error logged, before

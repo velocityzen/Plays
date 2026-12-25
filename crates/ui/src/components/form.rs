@@ -116,8 +116,9 @@ impl RenderOnce for FormGroup {
                 let stop = focus::stop(id.clone(), window, cx);
                 let selector = id.to_string();
                 // Dim till the mouse is over it, which lights it as it
-                // does a button. Text takes its color as it's laid out,
-                // before a hover's style, so whether it's over it is kept.
+                // does a button. Its chevron has a color of its own, which
+                // a hover's style doesn't set, so whether it's over it is
+                // kept.
                 let over = window.use_keyed_state(
                     SharedString::from(format!("{selector}-over")),
                     cx,

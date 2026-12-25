@@ -1,6 +1,6 @@
 use crate::{
     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
-    HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
     TextRun, TextStyle, TooltipId, WhiteSpace, Window, WrappedLine, WrappedLineLayout,
     register_tooltip_mouse_handlers, set_tooltip_on_window,
@@ -320,6 +320,22 @@ struct TextLayoutInner {
     truncate_width: Option<Pixels>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
+    /// Plays: the color round the text as `lines` has it.
+    color: Hsla,
+}
+
+impl TextLayoutInner {
+    /// Plays: draw what's in the color round the text in `color` instead,
+    /// and runs in colors of their own as they are.
+    fn recolor(&mut self, color: Hsla) {
+        let was = std::mem::replace(&mut self.color, color);
+        if was != color {
+            (self.lines.iter_mut())
+                .flat_map(|line| &mut line.decoration_runs)
+                .filter(|run| run.color == was)
+                .for_each(|run| run.color = color);
+        }
+    }
 }
 
 impl TextLayout {
@@ -424,6 +440,7 @@ impl TextLayout {
                         truncate_width,
                         size: Some(Size::default()),
                         bounds: None,
+                        color: text_style.color,
                     });
                     return Size::default();
                 };
@@ -443,6 +460,7 @@ impl TextLayout {
                     truncate_width,
                     size: Some(size),
                     bounds: None,
+                    color: text_style.color,
                 });
 
                 size
@@ -460,6 +478,11 @@ impl TextLayout {
     }
 
     fn paint(&self, text: &str, window: &mut Window, cx: &mut App) {
+        // Plays: what the mouse is over isn't known yet as text is laid
+        // out, so a hover's style sets its color only now.
+        if let Some(element_state) = self.0.borrow_mut().as_mut() {
+            element_state.recolor(window.text_style().color);
+        }
         let element_state = self.0.borrow();
         let element_state = element_state
             .as_ref()
@@ -934,3 +957,7 @@ impl IntoElement for InteractiveText {
         self
     }
 }
+
+#[cfg(test)]
+#[path = "tests/text.rs"]
+mod tests;
