@@ -37,6 +37,19 @@ fn a_floating_window_asks_for_mission_control_the_round_and_full_screen() {
     );
 }
 
+/// Asking to go full screen, as every window that can be resized does, for
+/// an app out of the Dock, leaves the rest of its behavior as it is.
+#[test]
+fn a_window_asks_for_full_screen_and_keeps_the_rest() {
+    assert_eq!(full_screen_behavior(DEFAULT), FULL_SCREEN);
+    let behavior = full_screen_behavior(TRANSIENT | ALL_SPACES);
+    assert_eq!(behavior, FULL_SCREEN | TRANSIENT | ALL_SPACES);
+    assert!(in_mission_control(
+        NSNormalWindowLevel,
+        full_screen_behavior(DEFAULT)
+    ));
+}
+
 /// A floating window is neither transient nor stationary any more, and
 /// keeps what else it had.
 #[test]

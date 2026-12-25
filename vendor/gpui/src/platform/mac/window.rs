@@ -921,6 +921,12 @@ impl MacWindow {
                 WindowKind::Normal | WindowKind::Floating => {
                     native_window.setLevel_(NSNormalWindowLevel);
                     native_window.setAcceptsMouseMovedEvents_(YES);
+                    // Plays
+                    if is_resizable {
+                        native_window.setCollectionBehavior_(on_top::full_screen_behavior(
+                            native_window.collectionBehavior(),
+                        ));
+                    }
 
                     if let Some(tabbing_identifier) = tabbing_identifier {
                         let tabbing_id = NSString::alloc(nil).init_str(tabbing_identifier.as_str());

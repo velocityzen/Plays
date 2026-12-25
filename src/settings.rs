@@ -153,8 +153,7 @@ pub struct Settings {
     /// Kept running with no window open, Plays has an icon in the menu bar,
     /// whose menu controls it (macOS): see `in_menu_bar`.
     pub menu_bar_icon: bool,
-    /// With that icon, Plays isn't in the Dock while no window is open
-    /// (macOS): see `leaves_dock`.
+    /// With that icon, Plays isn't in the Dock (macOS): see `leaves_dock`.
     pub hide_from_dock: bool,
     /// An empty window left alone in front for `screensaver_minutes` fades
     /// its buttons out and bounces its logo off its edges.
@@ -319,8 +318,8 @@ impl Settings {
         self.menu_bar_icon && !self.quit_with_last_window
     }
 
-    /// Whether Plays leaves the Dock while no window is open: only with its
-    /// icon in the menu bar, as nothing would show it runs.
+    /// Whether Plays leaves the Dock: only with its icon in the menu bar, as
+    /// nothing would show it runs with no window open.
     pub fn leaves_dock(&self) -> bool {
         self.hide_from_dock && self.in_menu_bar()
     }

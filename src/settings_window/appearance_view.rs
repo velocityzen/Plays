@@ -287,7 +287,7 @@ fn menu_bar_rows(s: &Settings) -> impl Iterator<Item = Row> + use<> {
     let dock = s.in_menu_bar().then(|| {
         row_for(
             &setting::HIDE_FROM_DOCK,
-            Some("While no window is open. With one open, Plays is in the Dock".into()),
+            Some("Plays then has no menu bar of its own, and ⌘⇥ skips it".into()),
             Switch::new("hide-from-dock", s.hide_from_dock)
                 .on_toggle(|&on, _, cx| set(&setting::HIDE_FROM_DOCK, on, cx)),
         )

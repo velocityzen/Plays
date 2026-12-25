@@ -1113,11 +1113,16 @@ impl Platform for MacPlatform {
         }
         unsafe {
             let app: id = msg_send![APP_CLASS, sharedApplication];
+            let active: BOOL = msg_send![app, isActive];
             app.setActivationPolicy_(if in_dock {
                 NSApplicationActivationPolicyRegular
             } else {
                 NSApplicationActivationPolicyAccessory
             });
+            // Out of the Dock, macOS puts the app behind the next one.
+            if active == YES {
+                app.activateIgnoringOtherApps_(YES);
+            }
         }
     }
 

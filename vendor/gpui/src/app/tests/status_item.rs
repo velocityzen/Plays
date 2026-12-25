@@ -1,6 +1,6 @@
 use super::*;
-use crate::{Action, AssetSource, Empty, MenuItem, Result, SharedString, TestAppContext};
-use std::{borrow::Cow, cell::Cell, rc::Rc};
+use crate::{Action, AssetSource, MenuItem, Result, SharedString, TestAppContext};
+use std::borrow::Cow;
 
 actions!(status_item_test, [Play, Pause]);
 
@@ -106,23 +106,4 @@ fn an_app_is_in_the_dock_unless_its_taken_out(cx: &mut TestAppContext) {
     assert!(!cx.in_dock());
     cx.update(|cx| cx.set_in_dock(true));
     assert!(cx.in_dock());
-}
-
-#[crate::test]
-fn a_window_opening_is_heard_once_its_there(cx: &mut TestAppContext) {
-    let heard = Rc::new(Cell::new(0));
-    let hears = cx.update(|cx| {
-        let heard = Rc::clone(&heard);
-        cx.on_window_opened(move |cx| heard.set(heard.get() * 10 + cx.windows().len()))
-    });
-    cx.add_window(|_, _| Empty);
-    let second = cx.add_window(|_, _| Empty);
-    assert_eq!(heard.get(), 12, "each, once it's among the windows");
-    second
-        .update(cx, |_, window, _| window.remove_window())
-        .unwrap();
-    assert_eq!(heard.get(), 12, "not one closing");
-    drop(hears);
-    cx.add_window(|_, _| Empty);
-    assert_eq!(heard.get(), 12, "no longer");
 }

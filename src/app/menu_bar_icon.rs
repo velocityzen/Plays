@@ -2,11 +2,9 @@
 //! has it (`Settings::in_menu_bar`), and its menu: what the block in front
 //! plays, its controls, and what opens a window or a file. It's set with the
 //! app's menus, as what it shows changes (`menus::look_again`). With the
-//! icon, Plays can leave the Dock while no window is open
-//! (`Settings::leaves_dock`).
+//! icon, Plays can leave the Dock (`Settings::leaves_dock`).
 
 use std::cell::Cell;
-use std::rc::Rc;
 
 use gpui::{App, MenuItem, StatusItem};
 
@@ -61,8 +59,7 @@ impl Playing {
 pub(super) fn register(cx: &mut App) {
     cx.on_action(|Forward(invocation): &Forward, cx| {
         api::dispatch(invocation.clone(), cx);
-        // Once it's done, so that a window it opens has Plays in the Dock,
-        // and its menu bar there, as it comes to the front.
+        // Once it's done, so that a window it opens comes to the front.
         cx.defer(|cx| cx.activate(true));
     });
 }
@@ -132,19 +129,16 @@ fn shortened(title: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// Take Plays out of the Dock while no window is open, as Settings say, and
-/// put it back as one opens, from now on.
+/// Take Plays out of the Dock as Settings say, and put it back, from now on.
 pub(super) fn follow_dock(cx: &mut App) {
-    let in_dock = Rc::new(Cell::new(true));
+    let in_dock = Cell::new(true);
     let look = move |cx: &mut App| {
-        let now = !cx.global::<Settings>().leaves_dock() || !cx.windows().is_empty();
+        let now = !cx.global::<Settings>().leaves_dock();
         if in_dock.replace(now) != now {
             cx.set_in_dock(now);
         }
     };
     look(cx);
-    cx.on_window_opened(look.clone()).detach();
-    cx.on_window_closed(look.clone()).detach();
     cx.observe_global::<Settings>(look).detach();
 }
 

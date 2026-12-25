@@ -231,32 +231,34 @@ fn any_title_fits_on_a_line_of_the_menu(tc: TestCase) {
 }
 
 #[gpui::test]
-fn plays_leaves_the_dock_only_while_no_window_is_open(cx: &mut TestAppContext) {
+fn plays_leaves_the_dock_at_once_with_or_without_windows(cx: &mut TestAppContext) {
     cx.update(set_up_for_tests);
     cx.update(follow_dock);
     let open = |cx: &mut TestAppContext| {
         cx.update(|cx| PlayerWindow::open_window(WINDOW_SIZE, cx).unwrap());
     };
     open(cx);
+    // Settings' window, where it's set.
+    cx.update(SettingsView::open_window);
     keep_in_menu_bar(cx);
+    assert!(cx.in_dock(), "till it's set");
     set(cx, |s| s.hide_from_dock = true);
-    assert!(cx.in_dock(), "a window is open");
+    assert!(!cx.in_dock(), "windows are open");
     close_windows(cx);
     assert!(!cx.in_dock());
     open(cx);
-    assert!(cx.in_dock(), "one opened");
-    // Settings' window has the menu bar too.
-    cx.update(SettingsView::open_window);
-    let player = player_windows(cx)[0];
-    player
-        .update(cx, |_, window, _| window.remove_window())
-        .unwrap();
-    assert!(cx.in_dock());
-    close_windows(cx);
-    assert!(!cx.in_dock());
-
+    assert!(!cx.in_dock(), "one opened");
     set(cx, |s| s.hide_from_dock = false);
-    assert!(cx.in_dock(), "at once");
+    assert!(cx.in_dock());
+}
+
+#[gpui::test]
+fn plays_launches_out_of_the_dock_where_its_set_so(cx: &mut TestAppContext) {
+    cx.update(set_up_for_tests);
+    keep_in_menu_bar(cx);
+    set(cx, |s| s.hide_from_dock = true);
+    cx.update(follow_dock);
+    assert!(!cx.in_dock());
 }
 
 /// With no icon in the menu bar, nothing would show that Plays runs.

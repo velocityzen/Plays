@@ -27,9 +27,9 @@ fn the_logo_is_built_in() {
     assert!(logo.starts_with(b"<svg"), "assets/icon.svg");
 }
 
-/// The menu bar gives it a square to fill.
+/// Every line of the logo, in the square the menu bar gives it.
 #[test]
-fn the_menu_bars_icon_is_built_in_and_square() {
+fn the_menu_bars_icon_is_the_whole_logo() {
     let icon = Assets.load(MENU_BAR_ICON).unwrap().expect("the icon");
     let icon = std::str::from_utf8(&icon).unwrap();
     assert!(icon.starts_with("<svg"), "assets/menu-bar.svg");
@@ -40,6 +40,9 @@ fn the_menu_bars_icon_is_built_in_and_square() {
     let sides: Vec<&str> = of("viewBox").split(' ').collect();
     assert_eq!(sides[2], sides[3], "{sides:?}");
     assert_eq!(of("width"), of("height"));
+    let logo = Assets.load(LOGO).unwrap().unwrap();
+    let lines = |svg: &str| svg[svg.find("<g").unwrap()..].trim().to_owned();
+    assert_eq!(lines(icon), lines(std::str::from_utf8(&logo).unwrap()));
 }
 
 /// Some versions of macOS cut an icon's layer at the bounds of its paths,

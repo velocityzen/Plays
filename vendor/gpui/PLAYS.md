@@ -697,11 +697,12 @@ app's icon in the system's menu bar and the menu it opens
 while its menu is open, it changes a turn after the menu closes, as the item
 picked runs by the actions the menu was made with
 (`Platform::on_status_menu_tracking`). `App::set_in_dock` takes the app out
-of the Dock and puts it back (`setActivationPolicy:`). Other platforms do
-nothing. `App::on_window_opened`, in `src/app.rs`, tells of each window
-opened, as `App::on_window_closed` of each closed. Test support:
-`TestAppContext::status_item`, `status_icon`, `simulate_status_menu` and
-`in_dock`.
+of the Dock and puts it back (`setActivationPolicy:`). macOS puts an app
+behind the next one as it leaves, so one in front is activated again; and
+lets its windows go full screen only where they ask to, as every one that can
+be resized does (`src/platform/mac/window/on_top.rs`). Other platforms do
+nothing. Test support: `TestAppContext::status_item`, `status_icon`,
+`simulate_status_menu` and `in_dock`.
 
 `src/platform/mac/editing_keys.rs` and `src/platform/mac/platform.rs`:
 ⌘A, ⌘C, ⌘V and ⌘X select all, copy, paste and cut in macOS's own text

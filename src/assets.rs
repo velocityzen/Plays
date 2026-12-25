@@ -68,8 +68,7 @@ const APP_GLYPH: (&str, &[u8]) = (
 pub const LOGO: &str = "logo.svg";
 const LOGO_SVG: (&str, &[u8]) = (LOGO, include_bytes!("../assets/icon.svg"));
 
-/// Plays' icon in the system's menu bar: the logo, its lines as heavy as
-/// that size needs.
+/// Plays' icon in the system's menu bar: the logo, with no room around it.
 pub const MENU_BAR_ICON: &str = "menu-bar.svg";
 const MENU_BAR_SVG: (&str, &[u8]) = (MENU_BAR_ICON, include_bytes!("../assets/menu-bar.svg"));
 

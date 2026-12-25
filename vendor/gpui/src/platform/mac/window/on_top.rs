@@ -36,9 +36,18 @@ pub(super) fn floating_behavior(
         | NSWindowCollectionBehavior::NSWindowCollectionBehaviorManaged
         | NSWindowCollectionBehavior::NSWindowCollectionBehaviorParticipatesInCycle;
     if resizable {
-        behavior |= NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenPrimary;
+        behavior = full_screen_behavior(behavior);
     }
     behavior
+}
+
+/// The collection behavior of a window that asks to go full screen, from the
+/// one it has. macOS lets one at the normal level go without asking, but not
+/// where the app is out of the Dock (`App::set_in_dock`).
+pub(super) fn full_screen_behavior(
+    behavior: NSWindowCollectionBehavior,
+) -> NSWindowCollectionBehavior {
+    behavior | NSWindowCollectionBehavior::NSWindowCollectionBehaviorFullScreenPrimary
 }
 
 /// Whether Mission Control shows a window at `level` with `behavior`, and
