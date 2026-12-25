@@ -865,13 +865,13 @@ fn add_urls_can_be_clicked_again_as_its_sheet_fades_out(cx: &mut TestAppContext)
     assert!(asks(&mut playlist), "another");
     playlist.simulate_input("https://a.example/one.mp4");
     testing::press(&mut playlist, "enter");
+    playlist.executor().advance_clock(testing::SLOWLY);
+    assert!(!testing::shows(&mut playlist, "addresses-sheet"), "gone");
     assert_eq!(
         rows(&mut playlist),
         ["1 clip.mp4", "2 a.example/one.mp4"],
         "added once"
     );
-    playlist.executor().advance_clock(testing::SLOWLY);
-    assert!(!testing::shows(&mut playlist, "addresses-sheet"), "gone");
 }
 
 #[gpui::test]

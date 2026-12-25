@@ -206,7 +206,7 @@ pub(super) fn wants_pin(window: PlayerWindowHandle, cx: &mut VisualTestContext) 
     window
         .view()
         .read_with(cx, |view, cx| {
-            view.pairing()
+            view.pairing(cx)
                 .is_some_and(|sheet| sheet.read(cx).wants_pin())
         })
         .unwrap()
@@ -217,7 +217,7 @@ pub(super) fn sheet_says(window: PlayerWindowHandle, cx: &mut VisualTestContext)
     window
         .view()
         .read_with(cx, |view, cx| {
-            view.pairing()
+            view.pairing(cx)
                 .map(|sheet| sheet.read(cx).says())
                 .unwrap_or_default()
         })
@@ -307,7 +307,7 @@ fn sheet_hides(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> bool {
     window
         .view()
         .read_with(cx, |view, cx| {
-            view.pairing()
+            view.pairing(cx)
                 .is_some_and(|sheet| sheet.read(cx).input().read(cx).is_masked())
         })
         .unwrap()

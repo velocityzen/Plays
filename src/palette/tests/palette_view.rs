@@ -32,7 +32,7 @@ pub(in crate::palette) fn palette(
 ) -> Option<Entity<PaletteView>> {
     window
         .view()
-        .read_with(cx, |view, _| view.palette())
+        .read_with(cx, |view, cx| view.palette(cx))
         .unwrap()
 }
 
@@ -1148,6 +1148,30 @@ fn a_block_goes_beside_or_swaps_with_one_of_the_others_on_a_side_picked(cx: &mut
             json!("below")
         ]
     );
+}
+
+/// Return pressed twice before it's drawn again: the command picked runs at
+/// once, and only once, as the palette fades out.
+#[gpui::test]
+fn what_is_picked_runs_once_as_it_fades_out(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open_palette(&mut cx);
+    cx.simulate_input("Open URL");
+    cx.run_until_parked();
+    let picks = palette(window, &cx).expect("the palette is up");
+    testing::fade_over(&mut cx, testing::SLOWLY);
+    cx.update(|_, cx| api::hooks::intercept(cx));
+    picks.update(&mut cx, |palette, cx| {
+        palette.pick(cx);
+        palette.pick(cx);
+        palette.pick_added(cx);
+    });
+    cx.run_until_parked();
+    let sent = cx.update(|_, cx| api::hooks::recorded(cx));
+    let commands: Vec<_> = sent.iter().map(|sent| &*sent.command).collect();
+    assert_eq!(commands, ["window.open_url"]);
+    assert!(shows(&mut cx, "palette"), "on its way out");
+    assert!(testing::takes_keys(window, &mut cx));
 }
 
 /// Moving the cursor in the field, or selecting in it, keeps the row picked.

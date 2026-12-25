@@ -396,7 +396,9 @@ fn a_tv_asks_for_its_pin_once_and_cancelled_isnt_asked_again(cx: &mut TestAppCon
     let sheet = |cx: &mut VisualTestContext| {
         window
             .view()
-            .read_with(cx, |view, _| view.pairing().map(|sheet| sheet.entity_id()))
+            .read_with(cx, |view, cx| {
+                view.pairing(cx).map(|sheet| sheet.entity_id())
+            })
             .unwrap()
     };
     let asking = sheet(&mut cx);
@@ -441,7 +443,9 @@ fn a_tv_cast_to_asking_for_its_pin_takes_the_place_of_a_speakers_sheet(cx: &mut 
     let sheet = |cx: &mut VisualTestContext| {
         window
             .view()
-            .read_with(cx, |view, _| view.pairing().map(|sheet| sheet.entity_id()))
+            .read_with(cx, |view, cx| {
+                view.pairing(cx).map(|sheet| sheet.entity_id())
+            })
             .unwrap()
     };
     let speakers = sheet(&mut cx);

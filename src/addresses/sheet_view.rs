@@ -1,17 +1,13 @@
 //! The form that takes addresses (`AddressForm`) in a modal sheet over a
 //! window: over a player window, to open what they name, and over a
 //! playlist window, to add it to the playlist. A click outside it cancels,
-//! as Escape does. It fades in as it opens, and out once it's done with,
-//! as the app's menus do (`Fades`).
+//! as Escape does.
 
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Window, black, div,
-};
+use gpui::{Context, Entity, EventEmitter, Pixels, Subscription, Window, div};
 
 use super::form_view::{AddressEvent, AddressForm};
-use ui::components::{Icon, Panel};
-use ui::fade::{Fade, Fades};
+use ui::components::{Icon, Panel, Sheet};
 use ui::theme::addresses::{MARGIN, TOP, TOP_LEAST};
 use ui::theme::text::TextStyle;
 use ui::theme::{Theme, dialog, radius};
@@ -52,13 +48,11 @@ impl Purpose {
     }
 }
 
-/// Up till it's answered or cancelled, which it says once; then it fades
-/// out, taking nothing, till its window lets go of it (`gone`).
+/// Up till it's answered or cancelled, which it says once.
 pub struct AddressSheet {
     purpose: Purpose,
     pub(super) form: Entity<AddressForm>,
-    /// Whether it's up, and how far in it is.
-    shown: Fade,
+    sheet: Sheet,
     _form_events: Subscription,
 }
 
@@ -66,10 +60,11 @@ impl EventEmitter<AddressEvent> for AddressSheet {}
 
 impl AddressSheet {
     /// A sheet whose field holds `text`, if any, and says why it won't do,
-    /// if so.
+    /// if so, in the place of the one as far in as `before`, if any.
     pub fn new(
         purpose: Purpose,
         text: Option<&str>,
+        before: Option<Sheet>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -83,35 +78,25 @@ impl AddressSheet {
         let form_events = cx.subscribe(&form, |this, _, event: &AddressEvent, cx| {
             this.done(event.clone(), cx);
         });
-        let mut shown = Fade::default();
-        shown.show(true, ui::now(cx), Fades::get(cx));
         Self {
             purpose,
             form,
-            shown,
+            sheet: Sheet::open(before, cx),
             _form_events: form_events,
         }
     }
 
-    /// Whether it's up: neither answered nor cancelled yet.
-    pub fn is_up(&self) -> bool {
-        self.shown.shown()
+    /// Whether it's up, and how far in it is.
+    pub fn sheet(&self) -> Sheet {
+        self.sheet
     }
 
-    /// Whether it's done with and all the way out, with nothing to draw.
-    pub fn gone(&self, cx: &App) -> bool {
-        !self.is_up() && !self.shown.fading(ui::now(cx))
-    }
-
-    /// Answered or cancelled, as `event` says: say so, and fade out. Only
-    /// the first counts, as a second click can come before it's drawn again.
+    /// Answered or cancelled, as `event` says: say so, and fade out.
     fn done(&mut self, event: AddressEvent, cx: &mut Context<Self>) {
-        if !self.is_up() {
-            return;
+        if self.sheet.close(cx) {
+            cx.emit(event);
+            cx.notify();
         }
-        self.shown.show(false, ui::now(cx), Fades::get(cx));
-        cx.emit(event);
-        cx.notify();
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -129,15 +114,8 @@ impl Render for AddressSheet {
         let theme = Theme::get(window, cx);
         let height = window.viewport_size().height;
         let top = top(height);
-        let now = ui::now(cx);
-        let up = self.is_up();
-        if self.shown.fading(now) {
-            window.request_animation_frame();
-        }
 
-        // It takes the mouse, so clicks inside it don't dismiss it.
         let card = Panel::new()
-            .occlude()
             .superellipse(radius::DIALOG)
             .w(dialog::WIDTH)
             .max_w_full()
@@ -162,35 +140,15 @@ impl Render for AddressSheet {
                     .text_color(theme.text_muted)
                     .child(self.purpose.about()),
             )
-            .child(self.form.clone())
-            // On its way out, it's covered, so it takes nothing.
-            .when(!up, |this| {
-                this.child(div().absolute().top_0().left_0().size_full().occlude())
-            });
+            .child(self.form.clone());
 
-        div()
+        let over = div()
             .id("addresses")
             .debug_selector(|| "addresses-sheet".into())
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            // Otherwise the card stretches to the bottom of the window.
-            .items_start()
             .pt(top)
-            .px(MARGIN)
-            .bg(black().opacity(dialog::BACKDROP))
-            .opacity(self.shown.at(now))
-            // On its way out, clicks around it reach what's under it.
-            .when(up, |this| {
-                this.occlude().on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.done(AddressEvent::Dismiss, cx)),
-                )
-            })
-            .child(card)
+            .px(MARGIN);
+        let dismiss = cx.listener(|this, _, _, cx| this.done(AddressEvent::Dismiss, cx));
+        self.sheet.draw(over, card, dismiss, window, cx)
     }
 }
 

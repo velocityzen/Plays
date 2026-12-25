@@ -117,7 +117,7 @@ impl Palette {
                 background: rgb(0x1e1e1e).into(),
                 text: white().opacity(0.85),
                 text_muted: white().opacity(0.55),
-                border: white().opacity(0.05),
+                border: white().opacity(0.025),
                 accent: rgb(system::dark::BLUE).into(),
                 danger: rgb(system::dark::RED).into(),
             }
@@ -126,7 +126,7 @@ impl Palette {
                 background: rgb(0xececec).into(),
                 text: black().opacity(0.85),
                 text_muted: black().opacity(0.5),
-                border: black().opacity(0.05),
+                border: black().opacity(0.025),
                 accent: rgb(system::light::BLUE).into(),
                 danger: rgb(system::light::RED).into(),
             }
@@ -507,9 +507,8 @@ pub mod motion {
     /// in from a window's edges fading all the way in as files are dragged
     /// over it, or out as they leave.
     pub const QUICK: Duration = Duration::from_millis(200);
-    /// How long panels, menus, tooltips, the sheets that ask for addresses
-    /// and the traffic lights take to fade in as they show
-    /// (`ui::fade::Fades::UI`).
+    /// How long panels, menus, tooltips, sheets and the traffic lights take
+    /// to fade in as they show (`ui::fade::Fades::UI`).
     pub const FADE_IN: Duration = Duration::from_millis(100);
     /// How long they take to fade out as they hide: longer, so they go
     /// gently.

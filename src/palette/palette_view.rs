@@ -9,9 +9,8 @@ use std::path::{Path, PathBuf};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, HighlightStyle, Hsla, KeyBinding, MouseButton, ScrollStrategy, SharedString,
-    Stateful, StyledText, Subscription, UniformListScrollHandle, Window, actions, black, div,
-    uniform_list, white,
+    FontWeight, HighlightStyle, Hsla, KeyBinding, ScrollStrategy, SharedString, Stateful,
+    StyledText, Subscription, UniformListScrollHandle, Window, actions, div, uniform_list, white,
 };
 use serde_json::{Map, Value};
 
@@ -29,7 +28,7 @@ use crate::hotkeys;
 use crate::recents;
 use crate::settings::Settings;
 use crate::settings::fields;
-use ui::components::{Button, ComponentSize, Icon, Panel, Sizable};
+use ui::components::{Button, ComponentSize, Icon, Panel, Sheet, Sizable};
 use ui::fonts::installed_fonts;
 use ui::text_input::{Edited, TextInput};
 use ui::theme::controls;
@@ -146,6 +145,7 @@ pub struct PaletteView {
     /// that picked a command is handled.
     waiting: bool,
     pub(super) scroll: UniformListScrollHandle,
+    sheet: Sheet,
     /// What a test counts of it: nothing outside tests.
     pub(crate) hooks: Hooked,
     _input_changed: Subscription,
@@ -154,10 +154,12 @@ pub struct PaletteView {
 impl EventEmitter<PaletteEvent> for PaletteView {}
 
 impl PaletteView {
-    /// A palette listing `listing`, whose commands act on `window`.
+    /// A palette listing `listing`, whose commands act on `window`, in the
+    /// place of the one as far in as `before`, if any.
     pub fn new(
         window_target: Target,
         listing: Listing,
+        before: Option<Sheet>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -174,8 +176,23 @@ impl PaletteView {
             focus_handle: cx.focus_handle(),
             waiting: false,
             scroll: UniformListScrollHandle::new(),
+            sheet: Sheet::open(before, cx),
             hooks: Hooked::default(),
             _input_changed: input_changed,
+        }
+    }
+
+    /// Whether it's up, and how far in it is.
+    pub fn sheet(&self) -> Sheet {
+        self.sheet
+    }
+
+    /// Something to run was picked, or it's dismissed, as `event` says: say
+    /// so, and fade out.
+    fn done(&mut self, event: PaletteEvent, cx: &mut Context<Self>) {
+        if self.sheet.close(cx) {
+            cx.emit(event);
+            cx.notify();
         }
     }
 
@@ -232,7 +249,7 @@ impl PaletteView {
     /// what it takes next, or go to the place; remove the key, while keys
     /// are changing.
     fn pick(&mut self, cx: &mut Context<Self>) {
-        if self.waiting {
+        if self.waiting || !self.sheet.is_up() {
             return;
         }
         let typed = self.input.read(cx).text().to_owned();
@@ -243,7 +260,7 @@ impl PaletteView {
     /// As `pick`, but ⌘'s: a file picked is added to this window
     /// (`Palette::pick_added`).
     fn pick_added(&mut self, cx: &mut Context<Self>) {
-        if self.waiting {
+        if self.waiting || !self.sheet.is_up() {
             return;
         }
         let typed = self.input.read(cx).text().to_owned();
@@ -255,7 +272,7 @@ impl PaletteView {
     fn picked(&mut self, picked: Pick, cx: &mut Context<Self>) {
         match picked {
             Pick::Nothing => cx.notify(),
-            Pick::Go(invocation) => cx.emit(PaletteEvent::Run(invocation)),
+            Pick::Go(invocation) => self.done(PaletteEvent::Run(invocation), cx),
             Pick::GoOn { spec, args, asked } => self.go_on(spec, args, asked, cx),
             Pick::Remove(key) => self.remove_key(&key, cx),
         }
@@ -315,7 +332,8 @@ impl PaletteView {
     /// those run lately.
     fn run(&mut self, spec: &'static Spec, args: Map<String, Value>, cx: &mut Context<Self>) {
         recents::COMMANDS.note(spec.id, cx);
-        cx.emit(PaletteEvent::Run(self.palette.invocation(spec, args)));
+        let invocation = self.palette.invocation(spec, args);
+        self.done(PaletteEvent::Run(invocation), cx);
     }
 
     /// Back to the commands, while keys are changing; else close.
@@ -323,7 +341,7 @@ impl PaletteView {
         if self.palette.changing.is_some() {
             self.stop_changing(window, cx);
         } else {
-            cx.emit(PaletteEvent::Dismiss);
+            self.done(PaletteEvent::Dismiss, cx);
         }
     }
 
@@ -799,7 +817,6 @@ impl Render for PaletteView {
         let footer = self.footer(&theme, typing, cx);
 
         let card = Panel::new()
-            .occlude()
             .superellipse(RADIUS)
             .w(PALETTE_WIDTH)
             .max_w_full()
@@ -823,35 +840,26 @@ impl Render for PaletteView {
             })
             .child(footer);
 
-        div()
+        let over = div()
             .id("palette")
             .debug_selector(|| "palette".into())
             .key_context(if recording { RECORDING } else { CONTEXT })
-            .track_focus(&self.focus_handle)
+            // On its way out, a click around it leaves the keys where they
+            // are.
+            .when(self.sheet.is_up(), |this| {
+                this.track_focus(&self.focus_handle)
+            })
             .on_key_down(cx.listener(Self::record))
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::select_next))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::secondary_confirm))
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            // Otherwise the card stretches to the bottom of the window.
-            .items_start()
             .pt(dialog::TOP)
             .px(MARGIN)
-            .pb(MARGIN)
-            .bg(black().opacity(dialog::BACKDROP))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(PaletteEvent::Dismiss)),
-            )
-            .child(card)
+            .pb(MARGIN);
+        let dismiss = cx.listener(|this, _, _, cx| this.done(PaletteEvent::Dismiss, cx));
+        self.sheet.draw(over, card, dismiss, window, cx)
     }
 }
 

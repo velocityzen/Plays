@@ -87,7 +87,7 @@ fn the_palette_over_a_playing_block_isnt_drawn_again_for_its_frames(cx: &mut Tes
     cx.run_until_parked();
     let palette = window
         .view()
-        .read_with(&cx, |view, _| view.palette())
+        .read_with(&cx, |view, cx| view.palette(cx))
         .unwrap()
         .expect("the palette is up");
     next_frame(&mut cx);

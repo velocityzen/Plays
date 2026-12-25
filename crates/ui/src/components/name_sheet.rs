@@ -2,15 +2,15 @@
 //! the name it has, if any, to type over. Return names it, a blank name
 //! taking the name away; Escape, Cancel or a click outside leaves it as it
 //! was. What it names says whether the name will do, the sheet showing why
-//! not and staying up.
+//! not and staying up, or closes it.
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, KeyBinding, MouseButton, SharedString,
-    Subscription, Window, actions, black, div,
+    App, Context, Entity, EventEmitter, Focusable, KeyBinding, SharedString, Subscription, Window,
+    actions, div,
 };
 
-use super::{Button, Panel, Sizable};
+use super::{Button, Panel, Sheet, Sizable};
 use crate::text_input::{Edited, TextInput};
 use crate::theme::text::TextStyle;
 use crate::theme::{Theme, dialog, radius};
@@ -39,17 +39,20 @@ pub struct NameSheet {
     title: SharedString,
     input: Entity<TextInput>,
     error: Option<SharedString>,
+    sheet: Sheet,
     _input_changed: Subscription,
 }
 
 impl EventEmitter<NameEvent> for NameSheet {}
 
 impl NameSheet {
-    /// A sheet titled `title`, its field holding `name`, all selected.
+    /// A sheet titled `title`, its field holding `name`, all selected, in
+    /// the place of the one as far in as `before`, if any.
     pub fn new(
         id: &'static str,
         title: impl Into<SharedString>,
         name: Option<&str>,
+        before: Option<Sheet>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -69,8 +72,20 @@ impl NameSheet {
             title: title.into(),
             input,
             error: None,
+            sheet: Sheet::open(before, cx),
             _input_changed: input_changed,
         }
+    }
+
+    /// Whether it's up, and how far in it is.
+    pub fn sheet(&self) -> Sheet {
+        self.sheet
+    }
+
+    /// Done with, as the name typed will do or it's dismissed: fade out.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.sheet.close(cx);
+        cx.notify();
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -83,8 +98,20 @@ impl NameSheet {
         cx.notify();
     }
 
+    /// Say `event`, while it's up: a second click can come before it's
+    /// drawn again, closed.
+    fn say(&self, event: NameEvent, cx: &mut Context<Self>) {
+        if self.sheet.is_up() {
+            cx.emit(event);
+        }
+    }
+
+    fn dismiss(&self, cx: &mut Context<Self>) {
+        self.say(NameEvent::Dismiss, cx);
+    }
+
     fn submit(&mut self, cx: &mut Context<Self>) {
-        cx.emit(NameEvent::Name(self.input.read(cx).text().to_owned()));
+        self.say(NameEvent::Name(self.input.read(cx).text().to_owned()), cx);
     }
 
     fn confirm(&mut self, _: &Confirm, _: &mut Window, cx: &mut Context<Self>) {
@@ -92,7 +119,7 @@ impl NameSheet {
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(NameEvent::Dismiss);
+        self.dismiss(cx);
     }
 }
 
@@ -101,9 +128,7 @@ impl Render for NameSheet {
         let theme = Theme::get(window, cx);
         let id = self.id;
 
-        // It takes the mouse, so clicks inside it don't dismiss it.
         let card = Panel::new()
-            .occlude()
             .superellipse(radius::DIALOG)
             .w(dialog::WIDTH)
             .max_w_full()
@@ -135,7 +160,7 @@ impl Render for NameSheet {
                     .gap_2()
                     .child(
                         Button::new("name-cancel", "Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(NameEvent::Dismiss))),
+                            .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))),
                     )
                     .child(
                         Button::new("name-confirm", "Rename")
@@ -144,28 +169,19 @@ impl Render for NameSheet {
                     ),
             );
 
-        div()
+        let over = div()
             .id(id)
             .debug_selector(move || id.to_owned())
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .justify_center()
-            // Otherwise the card stretches to the bottom of the window.
-            .items_start()
             .pt(dialog::TOP)
-            .px_4()
-            .bg(black().opacity(dialog::BACKDROP))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(NameEvent::Dismiss)),
-            )
-            .child(card)
+            .px_4();
+        let dismiss = cx.listener(|this, _, _, cx| this.dismiss(cx));
+        self.sheet.draw(over, card, dismiss, window, cx)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/name_sheet.rs"]
+mod tests;

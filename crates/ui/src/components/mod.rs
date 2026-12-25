@@ -3,8 +3,9 @@
 //! builder methods, which picks its colors from the theme when drawn.
 //! Every one but a form's parts comes in three sizes ([`Sizable`]): small,
 //! medium (the default) and large, with its numbers for each in `theme`.
-//! The name sheet (`name_sheet`), a modal sheet with one field, is a view
-//! of its own, which a window holds.
+//! A modal sheet's view keeps a [`Sheet`] and draws its card with it. The
+//! name sheet (`name_sheet`), which has one field, is a view of its own,
+//! which a window holds.
 
 mod badge;
 mod button;
@@ -17,6 +18,7 @@ pub mod name_sheet;
 mod panel;
 mod popover;
 mod segmented;
+mod sheet;
 mod slider;
 mod switch;
 mod tooltip;
@@ -34,6 +36,7 @@ pub use meter::Meter;
 pub use panel::Panel;
 pub use popover::{Dismiss, MenuFade, Popover};
 pub use segmented::Segmented;
+pub use sheet::Sheet;
 pub use slider::{Slide, Slider, SliderEvent};
 pub use switch::Switch;
 pub use tooltip::Tooltip;
