@@ -51,6 +51,7 @@ GPU-accelerated UI framework of Zed.
 - Lock a window to its media: resized, it keeps the shape of its videos, with no black bars
 - Name blocks and windows
 - Float on top, always or only during playback
+- Keeps running with no window open, as you set: an icon in the menu bar controls it, and it can leave the Dock (macOS)
 - Video only (`H` Hide _all_ of UI): no panel and no window buttons
 - Picture in Picture (macOS 26 and later)
 

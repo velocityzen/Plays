@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use gpui::{App, Global, Menu, MenuItem, SystemMenuType};
 use serde_json::{Value, json};
 
+use super::menu_bar_icon::{self, Playing};
 use super::player_windows;
 use crate::api::commands::{block, output, pick_command, pick_track, playback, video, window};
 use crate::api::{self, Invocation, Run, Source, Spec, Target, front_window};
@@ -23,8 +24,8 @@ use crate::cast::{Casting, Device, Protocol, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
-use crate::settings::AudioDevice;
 use crate::settings::fields::{DEBLOCKINGS, FITS, UPSCALINGS};
+use crate::settings::{AudioDevice, Settings};
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::hdr::ToneCurve;
 use media::output::DeviceInfo;
@@ -58,8 +59,10 @@ pub(super) fn set_menus(cx: &mut App) {
     show(now, cx);
 }
 
-/// Set the menu bar from `state`, which is kept as what it shows.
+/// Set the menu bar, and the menu of Plays' icon there, from `state`, which
+/// is kept as what they show.
 fn show(state: MenuState, cx: &mut App) {
+    cx.set_status_item(menu_bar_icon::item(&state));
     cx.set_global(state);
     let menus = menus(cx);
     cx.set_menus(menus);
@@ -116,7 +119,7 @@ fn item(id: &'static str, state: &MenuState) -> MenuItem {
 
 /// Items for `ids`, a separator for each empty one; none for a command
 /// this system hasn't, as Picture in Picture before macOS 26.
-fn items(ids: &[&'static str], state: &MenuState) -> Vec<MenuItem> {
+pub(super) fn items(ids: &[&'static str], state: &MenuState) -> Vec<MenuItem> {
     ids.iter()
         .filter_map(|&id| match id {
             "" => Some(MenuItem::separator()),
@@ -202,7 +205,7 @@ fn file_menu(state: &MenuState) -> Menu {
 /// window in front (`OpenRecent`), each by its name, with where it is
 /// (`recents::shown`) where two share one; and Clear Recent Files. None
 /// without any.
-fn recent_menu(state: &MenuState) -> Option<Menu> {
+pub(super) fn recent_menu(state: &MenuState) -> Option<Menu> {
     let files = &state.recent_files;
     let named: Vec<(String, Option<String>)> =
         files.iter().map(|file| recents::shown(file)).collect();
@@ -604,6 +607,7 @@ pub struct OpenRecent(pub String);
 /// Open the recent files clicked in File → Open Recent.
 pub(super) fn register(cx: &mut App) {
     cx.on_action(open_recent);
+    menu_bar_icon::register(cx);
 }
 
 fn open_recent(open: &OpenRecent, cx: &mut App) {
@@ -621,6 +625,8 @@ fn open_recent(open: &OpenRecent, cx: &mut App) {
             .with_args(args)
             .from(Source::Action);
         api::dispatch(invocation, cx);
+        // Picked in the menu of Plays' icon, another app is in front.
+        cx.defer(|cx| cx.activate(true));
     });
 }
 
@@ -689,6 +695,10 @@ pub(super) struct MenuState {
     /// The addresses of the files and streams played lately, the latest
     /// first.
     recent_files: Vec<String>,
+    /// Whether Plays has its icon in the menu bar, and what the block in
+    /// front plays, for the icon's menu alone.
+    pub(super) menu_bar_icon: bool,
+    pub(super) playing: Option<Playing>,
 }
 
 impl Global for MenuState {}
@@ -735,6 +745,12 @@ impl MenuState {
         let (devices, speakers) = Casting::devices_for(cx, has_audio)
             .into_iter()
             .partition(|device| device.shows == Shows::Video);
+        let menu_bar_icon = cx.global::<Settings>().in_menu_bar();
+        let playing = window.filter(|_| menu_bar_icon).and_then(|window| {
+            let window = window.read(cx).ok()?;
+            let block = window.active_player()?;
+            Some(Playing::of(window.id().to_string(), block.read(cx)))
+        });
         let states = api::all()
             .filter(|spec| spec.state.is_some())
             .map(|spec| {
@@ -760,6 +776,8 @@ impl MenuState {
             others,
             states,
             recent_files: recents::FILES.list(cx),
+            menu_bar_icon,
+            playing,
         }
     }
 

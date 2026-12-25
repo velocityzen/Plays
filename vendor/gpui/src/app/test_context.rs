@@ -400,6 +400,35 @@ impl TestAppContext {
         self.test_platform.simulate_app_menu(open);
     }
 
+    /// Plays: the app's icon in the system's menu bar as it shows, whether
+    /// or not another waits for its menu to close.
+    pub fn status_item(&self) -> Option<crate::StatusItem> {
+        let shown = self.test_platform.status_item.borrow();
+        shown.as_ref().map(|(item, _)| item.clone())
+    }
+
+    /// Plays: that icon as it's drawn: how much of each pixel it covers, row
+    /// by row; none where it can't be.
+    pub fn status_icon(&self) -> Vec<u8> {
+        let shown = self.test_platform.status_item.borrow();
+        shown
+            .as_ref()
+            .map(|(_, icon)| icon.clone())
+            .unwrap_or_default()
+    }
+
+    /// Plays: opens the menu of the app's icon in the system's menu bar
+    /// (`true`), or closes it, as a user would. The app hears it, as from a
+    /// system.
+    pub fn simulate_status_menu(&self, open: bool) {
+        self.test_platform.simulate_status_menu(open);
+    }
+
+    /// Plays: whether the app is in the Dock.
+    pub fn in_dock(&self) -> bool {
+        self.test_platform.in_dock.get()
+    }
+
     /// Plays: whether the menu bar would run `action` for its key
     /// equivalent, pressed now in the window in front, as macOS asks
     /// before it does.
@@ -953,7 +982,8 @@ impl VisualTestContext {
     /// Plays: the system's look changed to `appearance`, and the window
     /// told so, as when it goes dark at sunset.
     pub fn simulate_appearance(&self, appearance: crate::WindowAppearance) {
-        self.test_window(self.window).simulate_appearance(appearance);
+        self.test_window(self.window)
+            .simulate_appearance(appearance);
     }
 
     /// Plays: the edges the window was resized from, in order, as

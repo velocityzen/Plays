@@ -68,11 +68,16 @@ const APP_GLYPH: (&str, &[u8]) = (
 pub const LOGO: &str = "logo.svg";
 const LOGO_SVG: (&str, &[u8]) = (LOGO, include_bytes!("../assets/icon.svg"));
 
+/// Plays' icon in the system's menu bar: the logo, its lines as heavy as
+/// that size needs.
+pub const MENU_BAR_ICON: &str = "menu-bar.svg";
+const MENU_BAR_SVG: (&str, &[u8]) = (MENU_BAR_ICON, include_bytes!("../assets/menu-bar.svg"));
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ICONS
             .iter()
-            .chain([&APP_GLYPH, &LOGO_SVG])
+            .chain([&APP_GLYPH, &LOGO_SVG, &MENU_BAR_SVG])
             .find(|(name, _)| *name == path)
             .map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }

@@ -686,7 +686,22 @@ the menus set, for `App::get_menus`, and
 `src/platform/mac/menu_actions.rs` and `src/platform/mac/platform.rs`: the
 actions of the menu bar's items and the Dock menu's are kept apart, each
 let go of as its menu is set again (`MenuActions::anew`), where one list
-took every menu bar ever set. The Dock menu's items are tagged from -1 down.
+took every menu bar ever set. The Dock menu's items are tagged from -1 down,
+and the status item's from 2³².
+
+`src/app/status_item.rs`, `src/platform/mac/status_item.rs`, in place of a
+file of gpui's that nothing built, and `src/platform/mac/platform.rs`: the
+app's icon in the system's menu bar and the menu it opens
+(`App::set_status_item`, `StatusItem` in `src/platform/app_menu.rs`), an
+`NSStatusItem` whose icon is an SVG asset drawn as a template image. Set
+while its menu is open, it changes a turn after the menu closes, as the item
+picked runs by the actions the menu was made with
+(`Platform::on_status_menu_tracking`). `App::set_in_dock` takes the app out
+of the Dock and puts it back (`setActivationPolicy:`). Other platforms do
+nothing. `App::on_window_opened`, in `src/app.rs`, tells of each window
+opened, as `App::on_window_closed` of each closed. Test support:
+`TestAppContext::status_item`, `status_icon`, `simulate_status_menu` and
+`in_dock`.
 
 `src/platform/mac/editing_keys.rs` and `src/platform/mac/platform.rs`:
 ⌘A, ⌘C, ⌘V and ⌘X select all, copy, paste and cut in macOS's own text

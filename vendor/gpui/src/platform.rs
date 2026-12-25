@@ -72,8 +72,17 @@ pub use app_menu::*;
 pub use keyboard::*;
 pub use keystroke::*;
 
+#[cfg(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    all(target_os = "macos", feature = "macos-blade")
+))]
+pub(crate) use blade::BladeOffscreen as PlatformOffscreen;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) use linux::*;
+/// Plays: what an `OffscreenRenderer` draws with.
+#[cfg(all(target_os = "macos", not(feature = "macos-blade")))]
+pub(crate) use mac::metal_renderer::MetalOffscreen as PlatformOffscreen;
 #[cfg(target_os = "macos")]
 pub(crate) use mac::*;
 pub use semantic_version::SemanticVersion;
@@ -81,15 +90,6 @@ pub use semantic_version::SemanticVersion;
 pub(crate) use test::*;
 #[cfg(target_os = "windows")]
 pub(crate) use windows::*;
-/// Plays: what an `OffscreenRenderer` draws with.
-#[cfg(all(target_os = "macos", not(feature = "macos-blade")))]
-pub(crate) use mac::metal_renderer::MetalOffscreen as PlatformOffscreen;
-#[cfg(any(
-    target_os = "linux",
-    target_os = "freebsd",
-    all(target_os = "macos", feature = "macos-blade")
-))]
-pub(crate) use blade::BladeOffscreen as PlatformOffscreen;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
@@ -251,6 +251,15 @@ pub(crate) trait Platform: 'static {
 
     fn set_dock_menu(&self, menu: Vec<MenuItem>, keymap: &Keymap);
     fn perform_dock_menu_action(&self, _action: usize) {}
+    /// Plays: shows `item` in the system's menu bar, or none, its icon drawn
+    /// `STATUS_ICON_SIZE` pixels wide and high: how much of each pixel it
+    /// covers, row by row. On macOS.
+    fn set_status_item(&self, _item: Option<(StatusItem, Vec<u8>)>) {}
+    /// Plays: `callback` hears the status item's menu open (`true`) and
+    /// close.
+    fn on_status_menu_tracking(&self, _callback: Box<dyn FnMut(bool)>) {}
+    /// Plays: shows the app in the Dock, with its menu bar, or not. On macOS.
+    fn set_in_dock(&self, _in_dock: bool) {}
     fn add_recent_document(&self, _path: &Path) {}
     fn update_jump_list(
         &self,

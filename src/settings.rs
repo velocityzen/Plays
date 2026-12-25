@@ -150,6 +150,12 @@ pub struct Settings {
     /// with no window open, and a window closes with the last file closed
     /// in it.
     pub quit_with_last_window: bool,
+    /// Kept running with no window open, Plays has an icon in the menu bar,
+    /// whose menu controls it (macOS): see `in_menu_bar`.
+    pub menu_bar_icon: bool,
+    /// With that icon, Plays isn't in the Dock while no window is open
+    /// (macOS): see `leaves_dock`.
+    pub hide_from_dock: bool,
     /// An empty window left alone in front for `screensaver_minutes` fades
     /// its buttons out and bounces its logo off its edges.
     pub screensaver: bool,
@@ -228,6 +234,8 @@ impl Default for Settings {
             black_out_screens: false,
             empty_window_at_launch: true,
             quit_with_last_window: true,
+            menu_bar_icon: false,
+            hide_from_dock: false,
             screensaver: true,
             screensaver_minutes: 5,
             sdr_gamma: 1.0,
@@ -303,6 +311,18 @@ impl Settings {
             deinterlace: self.deinterlace,
             deblock: self.deblocking.filtered(),
         }
+    }
+
+    /// Whether Plays has its icon in the menu bar: only where it keeps
+    /// running with no window open.
+    pub fn in_menu_bar(&self) -> bool {
+        self.menu_bar_icon && !self.quit_with_last_window
+    }
+
+    /// Whether Plays leaves the Dock while no window is open: only with its
+    /// icon in the menu bar, as nothing would show it runs.
+    pub fn leaves_dock(&self) -> bool {
+        self.hide_from_dock && self.in_menu_bar()
     }
 
     /// Gamma for SDR and HDR video, within `GAMMA_RANGE` whatever the file

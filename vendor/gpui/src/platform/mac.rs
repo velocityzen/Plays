@@ -40,6 +40,8 @@ mod alone;
 mod editing_keys;
 mod menu_actions;
 mod platform;
+// Plays
+mod status_item;
 mod window;
 mod window_appearance;
 

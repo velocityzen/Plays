@@ -42,3 +42,27 @@ fn the_menu_bar_and_the_dock_menu_each_keep_their_own_as_the_other_is_set_again(
     assert_eq!(named(&actions, -1), Some("menu_actions_test::Quit"));
     assert_eq!(named(&actions, -2), None);
 }
+
+#[test]
+fn a_status_items_menu_keeps_its_own_as_the_others_are_set_again() {
+    let mut actions = MenuActions::default();
+    let mut status = actions.anew(MenuKind::Status);
+    let tags = [Play.boxed_clone(), Pause.boxed_clone()].map(|a| status.tag(a));
+    actions.anew(MenuKind::Bar).tag(Open.boxed_clone());
+    actions.anew(MenuKind::Dock).tag(Close.boxed_clone());
+    assert_eq!(
+        tags.map(|tag| named(&actions, tag)),
+        [
+            Some("menu_actions_test::Play"),
+            Some("menu_actions_test::Pause")
+        ]
+    );
+    assert_eq!(named(&actions, 0), Some("menu_actions_test::Open"));
+    assert_eq!(named(&actions, -1), Some("menu_actions_test::Close"));
+
+    let again = actions.anew(MenuKind::Status).tag(Quit.boxed_clone());
+    assert_eq!(again, tags[0], "tagged from the start again");
+    assert_eq!(named(&actions, again), Some("menu_actions_test::Quit"));
+    assert_eq!(named(&actions, tags[1]), None, "the old ones gone");
+    assert_eq!(named(&actions, 0), Some("menu_actions_test::Open"));
+}

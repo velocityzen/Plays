@@ -133,6 +133,21 @@ impl PartialEq for MenuItem {
     }
 }
 
+/// Plays: the app's icon in the system's menu bar, beside the clock, and the
+/// menu it opens (see [`App::set_status_item`]).
+#[derive(Clone, PartialEq)]
+pub struct StatusItem {
+    /// The path of the icon's SVG asset, a square. The menu bar shows it in
+    /// its own color, so only how much of each pixel it covers counts.
+    pub icon: SharedString,
+
+    /// What it's called, as VoiceOver says it.
+    pub name: SharedString,
+
+    /// The items in its menu, which shows none of their keys.
+    pub items: Vec<MenuItem>,
+}
+
 impl MenuItem {
     /// Creates a new menu item that is a separator
     pub fn separator() -> Self {
@@ -337,6 +352,14 @@ pub(crate) fn init_app_menus(platform: &dyn Platform, cx: &App) {
         let cx = cx.to_async();
         move |open| {
             cx.update(|cx| cx.app_menu_tracking(open)).log_err();
+        }
+    }));
+
+    // Plays: so does the status item's menu.
+    platform.on_status_menu_tracking(Box::new({
+        let cx = cx.to_async();
+        move |open| {
+            cx.update(|cx| cx.status_menu_tracking(open)).log_err();
         }
     }));
 

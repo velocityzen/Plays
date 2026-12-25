@@ -9,6 +9,7 @@ pub mod default_player;
 mod history;
 mod icon;
 mod keymap;
+mod menu_bar_icon;
 mod menus;
 mod now_playing;
 #[cfg(feature = "smoke")]
@@ -91,6 +92,7 @@ pub fn run(
     keep_progress(cx);
     stop_casts_on_quit(cx);
     quit_with_last_window(cx);
+    menu_bar_icon::follow_dock(cx);
     cx.activate(true);
 }
 

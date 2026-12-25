@@ -1,24 +1,29 @@
-//! Plays: the actions of the menu bar's items and the Dock menu's, which
-//! their tags look up. Each menu's are let go of as it's set again, where
+//! Plays: the actions of the menu bar's items, the Dock menu's and the
+//! status item's, which their tags look up. Each menu's are let go of as it's set again, where
 //! one list took every menu bar ever set, as Plays sets it whenever what it
 //! shows changes.
 
 use crate::Action;
 use cocoa::foundation::NSInteger;
 
-/// Which menu: the menu bar, or the Dock's.
+/// Which menu: the menu bar, the Dock's, or the status item's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum MenuKind {
     Bar,
     Dock,
+    Status,
 }
 
-/// The actions of the menu bar's items, tagged from 0, and the Dock menu's,
-/// tagged from -1 down.
+/// The tag of the first of the status item's items.
+const STATUS: NSInteger = 1 << 32;
+
+/// The actions of the menu bar's items, tagged from 0, the Dock menu's,
+/// tagged from -1 down, and the status item's, tagged from `STATUS`.
 #[derive(Default)]
 pub(crate) struct MenuActions {
     bar: Vec<Box<dyn Action>>,
     dock: Vec<Box<dyn Action>>,
+    status: Vec<Box<dyn Action>>,
 }
 
 impl MenuActions {
@@ -28,6 +33,7 @@ impl MenuActions {
         let actions = match kind {
             MenuKind::Bar => &mut self.bar,
             MenuKind::Dock => &mut self.dock,
+            MenuKind::Status => &mut self.status,
         };
         actions.clear();
         Tags { actions, kind }
@@ -35,7 +41,9 @@ impl MenuActions {
 
     /// The action of the item tagged `tag`.
     pub(crate) fn get(&self, tag: NSInteger) -> Option<&dyn Action> {
-        let action = if tag >= 0 {
+        let action = if tag >= STATUS {
+            self.status.get(usize::try_from(tag - STATUS).ok()?)
+        } else if tag >= 0 {
             self.bar.get(usize::try_from(tag).ok()?)
         } else {
             self.dock.get(usize::try_from(-(tag + 1)).ok()?)
@@ -58,6 +66,7 @@ impl Tags<'_> {
         match self.kind {
             MenuKind::Bar => index,
             MenuKind::Dock => -index - 1,
+            MenuKind::Status => STATUS + index,
         }
     }
 }

@@ -27,6 +27,21 @@ fn the_logo_is_built_in() {
     assert!(logo.starts_with(b"<svg"), "assets/icon.svg");
 }
 
+/// The menu bar gives it a square to fill.
+#[test]
+fn the_menu_bars_icon_is_built_in_and_square() {
+    let icon = Assets.load(MENU_BAR_ICON).unwrap().expect("the icon");
+    let icon = std::str::from_utf8(&icon).unwrap();
+    assert!(icon.starts_with("<svg"), "assets/menu-bar.svg");
+    let of = |name: &str| {
+        let (_, rest) = icon.split_once(&format!(" {name}=\"")).unwrap();
+        rest.split_once('"').unwrap().0
+    };
+    let sides: Vec<&str> = of("viewBox").split(' ').collect();
+    assert_eq!(sides[2], sides[3], "{sides:?}");
+    assert_eq!(of("width"), of("height"));
+}
+
 /// Some versions of macOS cut an icon's layer at the bounds of its paths,
 /// which leave out a stroke's width: a line there loses half of it.
 #[test]

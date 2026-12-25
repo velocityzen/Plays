@@ -57,6 +57,8 @@ mod drag_value;
 mod entity_map;
 // Plays: see `App::is_menu_action_enabled`.
 mod menus;
+// Plays
+pub(crate) mod status_item;
 #[cfg(any(test, feature = "test-support"))]
 mod test_context;
 
@@ -574,6 +576,8 @@ pub struct App {
     /// and the keymap's version then, whose keys they show: the same
     /// aren't set again.
     menus_set: Option<(Vec<Menu>, KeymapVersion)>,
+    /// Plays: the app's icon in the system's menu bar.
+    status_item: status_item::Shown,
     pending_effects: VecDeque<Effect>,
     pub(crate) pending_notifications: FxHashSet<EntityId>,
     pub(crate) pending_global_notifications: FxHashSet<TypeId>,
@@ -591,6 +595,8 @@ pub struct App {
     pub(crate) restart_observers: SubscriberSet<(), Handler>,
     pub(crate) restart_path: Option<PathBuf>,
     pub(crate) window_closed_observers: SubscriberSet<(), WindowClosedHandler>,
+    /// Plays: what hears a window open.
+    window_opened_observers: SubscriberSet<(), Handler>,
     pub(crate) layout_id_buffer: Vec<LayoutId>, // We recycle this memory across layout requests.
     pub(crate) propagate_event: bool,
     pub(crate) prompt_builder: Option<PromptBuilder>,
@@ -658,6 +664,7 @@ impl App {
                 app_menu_open: false,
                 pending_menus: None,
                 menus_set: None,
+                status_item: Default::default(),
                 pending_effects: VecDeque::new(),
                 pending_notifications: FxHashSet::default(),
                 pending_global_notifications: FxHashSet::default(),
@@ -675,6 +682,7 @@ impl App {
                 restart_observers: SubscriberSet::new(),
                 restart_path: None,
                 window_closed_observers: SubscriberSet::new(),
+                window_opened_observers: SubscriberSet::new(),
                 layout_id_buffer: Default::default(),
                 propagate_event: true,
                 prompt_builder: Some(PromptBuilder::Default),
@@ -993,6 +1001,8 @@ impl App {
 
                     cx.window_handles.insert(id, window.handle);
                     cx.windows.get_mut(id).unwrap().replace(Box::new(window));
+                    // Plays
+                    (cx.window_opened_observers.clone()).retain(&(), |callback| callback(cx));
                     Ok(handle)
                 }
                 Err(e) => {
@@ -1842,6 +1852,18 @@ impl App {
     /// The window is no longer accessible at the point this callback is invoked.
     pub fn on_window_closed(&self, mut on_closed: impl FnMut(&mut App) + 'static) -> Subscription {
         let (subscription, activate) = self.window_closed_observers.insert((), Box::new(on_closed));
+        activate();
+        subscription
+    }
+
+    /// Plays: register a callback to be invoked when a window opens, which
+    /// is accessible by then.
+    pub fn on_window_opened(&self, mut on_opened: impl FnMut(&mut App) + 'static) -> Subscription {
+        let on_opened = Box::new(move |cx: &mut App| {
+            on_opened(cx);
+            true
+        });
+        let (subscription, activate) = self.window_opened_observers.insert((), on_opened);
         activate();
         subscription
     }

@@ -8,19 +8,23 @@ use super::{
 // Plays
 use super::editing_keys;
 use super::menu_actions::{MenuActions, MenuKind, Tags};
+use super::status_item::NativeStatusItem;
 use crate::{
     Action, AnyWindowHandle, BackgroundExecutor, ClipboardEntry, ClipboardItem, ClipboardString,
     CursorStyle, ForegroundExecutor, Image, ImageFormat, KeyContext, Keymap, MacDispatcher,
     MacDisplay, MacWindow, Menu, MenuItem, OsMenu, OwnedMenu, PathPromptOptions, Platform,
     PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, Result, SemanticVersion, SystemMenuType, Task, WindowAppearance, WindowParams,
-    hash,
+    PlatformWindow, Result, SemanticVersion, StatusItem, SystemMenuType, Task, WindowAppearance,
+    WindowParams, hash,
 };
 use anyhow::{Context as _, anyhow};
 use block::ConcreteBlock;
 use cocoa::{
     appkit::{
-        NSApplication, NSApplicationActivationPolicy::NSApplicationActivationPolicyRegular,
+        NSApplication,
+        NSApplicationActivationPolicy::{
+            NSApplicationActivationPolicyAccessory, NSApplicationActivationPolicyRegular,
+        },
         NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSModalResponse,
         NSOpenPanel, NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeRTF, NSPasteboardTypeRTFD,
         NSPasteboardTypeString, NSPasteboardTypeTIFF, NSSavePanel, NSWindow,
@@ -46,6 +50,7 @@ use objc::{
     class,
     declare::ClassDecl,
     msg_send,
+    rc::StrongPtr,
     runtime::{Class, Object, Sel},
     sel, sel_impl,
 };
@@ -217,6 +222,10 @@ pub(crate) struct MacPlatformState {
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
     finish_launching: Option<Box<dyn FnOnce()>>,
     dock_menu: Option<id>,
+    /// Plays: the app's icon in the menu bar, and what hears its menu open
+    /// and close.
+    status_item: Option<NativeStatusItem>,
+    status_menu_tracking: Option<Box<dyn FnMut(bool)>>,
     menus: Option<Vec<OwnedMenu>>,
     keyboard_mapper: Rc<MacKeyboardMapper>,
     /// Plays: whether open and save dialogs float above other apps'
@@ -264,6 +273,8 @@ impl MacPlatform {
             open_urls: None,
             finish_launching: None,
             dock_menu: None,
+            status_item: None,
+            status_menu_tracking: None,
             on_keyboard_layout_change: None,
             on_displays_change: None,
             menus: None,
@@ -1061,6 +1072,55 @@ impl Platform for MacPlatform {
         }
     }
 
+    fn set_status_item(&self, item: Option<(StatusItem, Vec<u8>)>) {
+        let Some((item, icon)) = item else {
+            let taken = self.0.lock().status_item.take();
+            self.0.lock().menu_actions.anew(MenuKind::Status);
+            drop(taken);
+            return;
+        };
+        unsafe {
+            let app: id = msg_send![APP_CLASS, sharedApplication];
+            let menu = {
+                let mut state = self.0.lock();
+                let actions = &mut state.menu_actions.anew(MenuKind::Status);
+                // No keys: they'd say what keys do in Plays, which seldom
+                // has them while this is open.
+                let keys = Keymap::default();
+                self.create_dock_menu(item.items, NSWindow::delegate(app), actions, &keys)
+            };
+            let menu = StrongPtr::new(menu);
+            // AppKit is told with the lock let go of, as it may ask back.
+            let shown = self.0.lock().status_item.take();
+            let shown = match shown {
+                Some(mut shown) => {
+                    shown.set_menu(menu);
+                    shown
+                }
+                None => NativeStatusItem::new(&item.name, &icon, menu),
+            };
+            self.0.lock().status_item = Some(shown);
+        }
+    }
+
+    fn on_status_menu_tracking(&self, callback: Box<dyn FnMut(bool)>) {
+        self.0.lock().status_menu_tracking = Some(callback);
+    }
+
+    fn set_in_dock(&self, in_dock: bool) {
+        if self.0.lock().headless {
+            return;
+        }
+        unsafe {
+            let app: id = msg_send![APP_CLASS, sharedApplication];
+            app.setActivationPolicy_(if in_dock {
+                NSApplicationActivationPolicyRegular
+            } else {
+                NSApplicationActivationPolicyAccessory
+            });
+        }
+    }
+
     fn add_recent_document(&self, path: &Path) {
         if let Some(path_str) = path.to_str() {
             unsafe {
@@ -1614,17 +1674,28 @@ extern "C" fn on_menu_did_end_tracking(this: &mut Object, _: Sel, notification: 
     menu_tracking(this, notification, false);
 }
 
-/// Plays: tells the app the menu bar opened or closed, where `notification`
-/// is the main menu's, not a pop-up's.
+/// Plays: tells the app the menu bar opened or closed, or the status item's
+/// menu, where `notification` is either's, not a pop-up's.
 fn menu_tracking(this: &mut Object, notification: id, open: bool) {
     unsafe {
         let menu: id = msg_send![notification, object];
         let app: id = msg_send![APP_CLASS, sharedApplication];
         let main_menu: id = msg_send![app, mainMenu];
-        if menu.is_null() || menu != main_menu {
+        if menu.is_null() {
             return;
         }
         let platform = get_mac_platform(this);
+        if (platform.0.lock().status_item.as_ref()).is_some_and(|item| item.opens(menu)) {
+            let callback = platform.0.lock().status_menu_tracking.take();
+            if let Some(mut callback) = callback {
+                callback(open);
+                (platform.0.lock().status_menu_tracking).get_or_insert(callback);
+            }
+            return;
+        }
+        if menu != main_menu {
+            return;
+        }
         platform.0.lock().app_menu_open = open;
         let callback = platform.0.lock().app_menu_tracking.take();
         if let Some(mut callback) = callback {

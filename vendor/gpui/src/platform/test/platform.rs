@@ -51,6 +51,11 @@ pub(crate) struct TestPlatform {
     menus: RefCell<Option<Vec<OwnedMenu>>>,
     pub(crate) menus_set: Cell<usize>,
     app_menu_tracking: RefCell<Option<Box<dyn FnMut(bool)>>>,
+    /// Plays: the app's icon in the system's menu bar, what hears its menu
+    /// open and close, and whether the app is in the Dock.
+    pub(crate) status_item: RefCell<Option<(crate::StatusItem, Vec<u8>)>>,
+    status_menu_tracking: RefCell<Option<Box<dyn FnMut(bool)>>>,
+    pub(crate) in_dock: Cell<bool>,
     /// Plays: what says whether a menu item runs for its key.
     validate_app_menu_key: RefCell<Option<Box<dyn FnMut(&dyn crate::Action) -> bool>>>,
     pub text_system: Arc<dyn PlatformTextSystem>,
@@ -155,6 +160,9 @@ impl TestPlatform {
             prompts_on_top: Default::default(),
             menus: Default::default(),
             menus_set: Default::default(),
+            status_item: Default::default(),
+            status_menu_tracking: Default::default(),
+            in_dock: Cell::new(true),
             app_menu_tracking: Default::default(),
             validate_app_menu_key: Default::default(),
             #[cfg(target_os = "windows")]
@@ -287,6 +295,16 @@ impl TestPlatform {
         if let Some(mut callback) = callback {
             callback(open);
             self.app_menu_tracking.borrow_mut().get_or_insert(callback);
+        }
+    }
+
+    /// Plays: opens the status item's menu (`true`), or closes it, as a user
+    /// would.
+    pub(crate) fn simulate_status_menu(&self, open: bool) {
+        let callback = self.status_menu_tracking.borrow_mut().take();
+        if let Some(mut callback) = callback {
+            callback(open);
+            (self.status_menu_tracking.borrow_mut()).get_or_insert(callback);
         }
     }
 
@@ -489,6 +507,18 @@ impl Platform for TestPlatform {
         *self.app_menu_tracking.borrow_mut() = Some(callback);
     }
     fn set_dock_menu(&self, _menu: Vec<crate::MenuItem>, _keymap: &Keymap) {}
+
+    fn set_status_item(&self, item: Option<(crate::StatusItem, Vec<u8>)>) {
+        *self.status_item.borrow_mut() = item;
+    }
+
+    fn on_status_menu_tracking(&self, callback: Box<dyn FnMut(bool)>) {
+        *self.status_menu_tracking.borrow_mut() = Some(callback);
+    }
+
+    fn set_in_dock(&self, in_dock: bool) {
+        self.in_dock.set(in_dock);
+    }
 
     fn add_recent_document(&self, _paths: &Path) {}
 

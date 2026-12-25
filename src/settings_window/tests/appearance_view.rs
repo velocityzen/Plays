@@ -177,6 +177,53 @@ fn an_empty_window_at_launch_and_quitting_with_the_last_are_turned_off_and_on(
     assert_eq!(on(&mut settings), (true, true));
 }
 
+/// The icon in the menu bar is offered only where Plays keeps running with
+/// no window open, and leaving the Dock only with the icon. Both are kept
+/// for when they're offered again.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn the_menu_bar_icon_and_hiding_from_the_dock_are_offered_as_they_apply(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let offered = |cx: &mut VisualTestContext| {
+        ["menu-bar-icon", "hide-from-dock"].map(|row| testing::shows(cx, row))
+    };
+    // Tall enough for every row.
+    settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(4000.)));
+    click(&mut settings, "pane-Appearance");
+    assert_eq!(offered(&mut settings), [false, false]);
+    click(&mut settings, "quit-with-last-window");
+    assert_eq!(offered(&mut settings), [true, false]);
+    click(&mut settings, "menu-bar-icon");
+    assert_eq!(offered(&mut settings), [true, true]);
+    click(&mut settings, "hide-from-dock");
+    let leaves = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let s = cx.global::<Settings>();
+            (s.in_menu_bar(), s.leaves_dock())
+        })
+    };
+    assert_eq!(leaves(&mut settings), (true, true));
+
+    click(&mut settings, "quit-with-last-window");
+    assert_eq!(offered(&mut settings), [false, false]);
+    assert_eq!(leaves(&mut settings), (false, false));
+    click(&mut settings, "quit-with-last-window");
+    assert_eq!(leaves(&mut settings), (true, true), "as they were");
+}
+
+/// Elsewhere there's no menu bar to have an icon in, nor a Dock to leave.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn no_menu_bar_icon_is_offered_where_theres_no_menu_bar(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(4000.)));
+    click(&mut settings, "pane-Appearance");
+    click(&mut settings, "quit-with-last-window");
+    assert!(!testing::shows(&mut settings, "menu-bar-icon"));
+}
+
 #[gpui::test]
 fn the_time_under_the_seek_bar_is_set_in_playback_not_here(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);

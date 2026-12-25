@@ -636,6 +636,18 @@ settings! {
         "Appearance",
         Kind::Toggle,
     ),
+    MENU_BAR_ICON = (
+        "menu_bar_icon",
+        "Keep in the menu bar",
+        "Appearance",
+        Kind::Toggle,
+    ),
+    HIDE_FROM_DOCK = (
+        "hide_from_dock",
+        "Hide from the Dock",
+        "Appearance",
+        Kind::Toggle,
+    ),
     SCREENSAVER = ("screensaver", "Screensaver", "Appearance", Kind::Toggle),
     SCREENSAVER_MINUTES = (
         "screensaver_minutes",

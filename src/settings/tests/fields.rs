@@ -274,6 +274,25 @@ fn takes_how_wide_the_controls_are() {
 }
 
 #[test]
+fn the_menu_bar_icon_and_leaving_the_dock_are_off_until_set() {
+    let settings = Settings::default();
+    assert!(!settings.menu_bar_icon && !settings.hide_from_dock);
+    let set = |key: &str, value: Value| {
+        with(&settings, &find(key, &[]).unwrap(), value, &[]).map(|set| {
+            let Settings {
+                menu_bar_icon,
+                hide_from_dock,
+                ..
+            } = set;
+            (menu_bar_icon, hide_from_dock)
+        })
+    };
+    assert_eq!(set("menu_bar_icon", json!(true)).unwrap(), (true, false));
+    assert_eq!(set("hide_from_dock", json!(true)).unwrap(), (false, true));
+    assert!(set("hide_from_dock", json!("always")).is_err());
+}
+
+#[test]
 fn takes_what_the_window_offers() {
     let settings = Settings::default();
     let fonts = ["Menlo".to_owned()];

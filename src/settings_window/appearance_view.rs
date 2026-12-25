@@ -128,6 +128,12 @@ impl Pane for AppearancePane {
                 )])
                 .chain(cfg!(target_os = "macos").then(|| full_screen_row(s)))
                 .chain([black_out_row(s), launch_row(s), quit_row(s)])
+                .chain(
+                    cfg!(target_os = "macos")
+                        .then(|| menu_bar_rows(s))
+                        .into_iter()
+                        .flatten(),
+                )
                 .collect(),
             ),
             group(Some("Over the video"), over_video_rows(s)),
@@ -265,6 +271,28 @@ fn quit_row(s: &Settings) -> Row {
         Switch::new("quit-with-last-window", s.quit_with_last_window)
             .on_toggle(|&on, _, cx| set(&setting::QUIT_WITH_LAST_WINDOW, on, cx)),
     )
+}
+
+/// Running on with no window open, the icon in the menu bar; and, with it,
+/// leaving the Dock.
+fn menu_bar_rows(s: &Settings) -> impl Iterator<Item = Row> + use<> {
+    let icon = (!s.quit_with_last_window).then(|| {
+        row_for(
+            &setting::MENU_BAR_ICON,
+            Some("An icon whose menu controls what plays, while Plays runs".into()),
+            Switch::new("menu-bar-icon", s.menu_bar_icon)
+                .on_toggle(|&on, _, cx| set(&setting::MENU_BAR_ICON, on, cx)),
+        )
+    });
+    let dock = s.in_menu_bar().then(|| {
+        row_for(
+            &setting::HIDE_FROM_DOCK,
+            Some("While no window is open. With one open, Plays is in the Dock".into()),
+            Switch::new("hide-from-dock", s.hide_from_dock)
+                .on_toggle(|&on, _, cx| set(&setting::HIDE_FROM_DOCK, on, cx)),
+        )
+    });
+    icon.into_iter().chain(dock)
 }
 
 /// Full screen in a Space of its own, as macOS has it, or over the screen
