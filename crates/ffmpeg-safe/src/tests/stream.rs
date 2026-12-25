@@ -7,7 +7,7 @@ use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
 use super::{
     Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,
-    frame_rate, is_subtitles, language, set_codec_tag,
+    frame_rate, is_subtitles, language, reordered, set_codec_tag,
 };
 use crate::input_file;
 
@@ -120,6 +120,25 @@ fn a_frame_rate_is_its_average_else_its_guess_if_plausible() {
     assert_eq!(rate((0, 0), (90_000, 1)), None, "too fast");
     assert_eq!(rate((1, 2), (30, 1)), None, "too slow, and not guessed");
     assert_eq!(rate((0, 0), (0, 0)), None);
+}
+
+#[test]
+fn a_streams_pictures_are_reordered_by_as_many_as_ffmpeg_found() {
+    let found = |delay: i32| {
+        let (input, index) = video(|stream| {
+            // SAFETY: a plain number of an open stream's parameters.
+            unsafe { (*(*stream).codecpar).video_delay = delay };
+        });
+        reordered(&input.stream(index).unwrap())
+    };
+    assert_eq!([0, 1, 16].map(found), [0, 1, 16]);
+    assert_eq!(found(-1), 0);
+    // B-frames, one of them shown by another, and none.
+    for (name, by) in [("clip.mp4", 2), ("clip-no-duration.mkv", 0)] {
+        let input = input_file(&fixture(name)).unwrap();
+        let video = input.streams().best(media::Type::Video).unwrap();
+        assert_eq!(reordered(&video), by, "{name}");
+    }
 }
 
 #[test]

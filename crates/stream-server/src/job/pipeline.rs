@@ -4,6 +4,7 @@
 //! that re-encode it.
 
 mod composed;
+mod decode_times;
 mod work;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -30,6 +31,7 @@ use crate::media::{MediaInfo, Place, StreamKind};
 use crate::mux::Muxer;
 use crate::segments::{Domain, NEAR, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
+use decode_times::DecodeTimes;
 use work::{Decode, PACKETS_AHEAD, Stopped, VideoWork, Work, audio_work, video_work};
 
 /// Reads that fail partway, for the tests: a source's location, and how
@@ -84,6 +86,9 @@ pub(super) struct Pipeline {
     input: Input,
     /// Its first packets, read to see where it starts.
     ahead: VecDeque<Packet>,
+    /// Gives the video's packets the decoding times they lack, where its
+    /// pictures are reordered.
+    decode_times: Option<DecodeTimes>,
     /// The video decoded, where a version re-encodes it.
     decode: Option<Decode>,
     /// Each version made, in the order they were added; `None` once
@@ -101,8 +106,9 @@ pub(super) struct Pipeline {
 }
 
 /// Each output stream's latest packet, held until the next one says how
-/// long it lasts, when it doesn't say itself: an MP4 fragment's last
-/// sample needs it, or the next fragment starts early.
+/// long it lasts, when it doesn't say itself, or says longer, as times
+/// rounded to a millisecond do: an MP4 fragment's last sample needs it, or
+/// the next fragment starts early, or its first frame shows early.
 struct Lengths {
     held: Vec<Option<Out>>,
     /// Each stream's last length known, for its very last packet.
@@ -122,12 +128,12 @@ impl Lengths {
         let output = out.output;
         let previous = self.held[output].replace(out).map(|mut previous| {
             let next = self.held[output].as_ref().expect("just held");
-            if previous.packet.duration() <= 0
-                && let (Some(this), Some(next)) = (
-                    previous.packet.dts().or(previous.packet.pts()),
-                    next.packet.dts().or(next.packet.pts()),
-                )
-                && next > this
+            let length = previous.packet.duration();
+            if let (Some(this), Some(next)) = (
+                previous.packet.dts().or(previous.packet.pts()),
+                next.packet.dts().or(next.packet.pts()),
+            ) && next > this
+                && (length <= 0 || length > next - this)
             {
                 previous.packet.set_duration(next - this);
             }
@@ -194,6 +200,7 @@ impl Pipeline {
             .collect();
         let (input, ahead) = open_at(media, &start, (video, &keep), &stop)?;
         let mut pipeline = Self {
+            decode_times: DecodeTimes::of(&input, video),
             input,
             ahead,
             decode: None,
@@ -382,7 +389,7 @@ impl Pipeline {
         match read {
             Ok(()) => {}
             Err(ffmpeg::Error::Eof) => {
-                self.process(None, outs)?;
+                self.drain(outs)?;
                 return Ok(false);
             }
             Err(ffmpeg::Error::Exit) => return Err(Error::Source("stopped".into())),
@@ -394,7 +401,7 @@ impl Pipeline {
                 Broken::Ends => {
                     // As FFmpeg's own tools do: what was read plays, to here.
                     log::warn!("reading the media stopped: {err}");
-                    self.process(None, outs)?;
+                    self.drain(outs)?;
                     return Ok(false);
                 }
                 Broken::Fails => {
@@ -402,6 +409,27 @@ impl Pipeline {
                 }
             },
         }
+        let ready = match &mut self.decode_times {
+            Some(times) => times.pass(packet),
+            None => vec![packet],
+        };
+        for packet in ready {
+            self.take(packet, outs)?;
+        }
+        Ok(true)
+    }
+
+    /// Turn what's left of the source into output packets, at its end.
+    fn drain(&mut self, outs: &mut Vec<Out>) -> Result<(), Error> {
+        let held = (self.decode_times.as_mut()).map_or_else(Vec::new, DecodeTimes::rest);
+        for packet in held {
+            self.take(packet, outs)?;
+        }
+        self.process(None, outs)
+    }
+
+    /// Turn a packet of the source into output packets.
+    fn take(&mut self, packet: Packet, outs: &mut Vec<Out>) -> Result<(), Error> {
         let index = packet.stream();
         if let Some(stream) = self.input.stream(index)
             && let Some(time) = packet.dts().or(packet.pts())
@@ -423,8 +451,7 @@ impl Pipeline {
         {
             composed.read(&packet, index, decode.input);
         }
-        self.process(Some((index, packet)), outs)?;
-        Ok(true)
+        self.process(Some((index, packet)), outs)
     }
 
     /// Turn a packet of stream `index` into each version's output

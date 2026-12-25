@@ -47,6 +47,16 @@ fn gives_packets_their_lengths_from_the_next() {
             (1, 1024, 1024),
         ]
     );
+    // One that says it lasts past the next, as times rounded do, lasts till
+    // it; one with nothing till the next for a while, as long as it says.
+    let mut rounded = Lengths::new(1);
+    let passed: Vec<i64> = [(0, 42), (42, 42), (83, 42), (200, 42), (200, 42), (190, 42)]
+        .into_iter()
+        .filter_map(|(dts, duration)| rounded.pass(packet(0, dts, duration)))
+        .map(|out| out.packet.duration())
+        .collect();
+    // Those not after the one before say nothing of it.
+    assert_eq!(passed, [42, 41, 42, 42, 42]);
     // A last packet with none takes the one before's.
     let mut alone = Lengths::new(1);
     assert!(alone.pass(packet(0, 0, 0)).is_none());
@@ -266,6 +276,30 @@ fn a_stream_opened_past_where_a_job_starts_is_sought_instead() {
     media.opener = one;
     assert_eq!(read_from(&media, &Start::Time(1.0))[0], 0);
     assert_eq!(lock(&places).len(), 1, "sought to its only one");
+}
+
+/// A file that ends, or stops being read, while its first pictures wait for
+/// one whose decoding time is known gives them all the same, each with one.
+#[test]
+fn pictures_that_wait_as_reading_ends_are_passed_on() {
+    let mut media = crate::job::tests::copied_in("clip-chapters.mkv", 2.0);
+    // One of its own, whose reads alone fail.
+    let copy = std::env::temp_dir().join(format!("stream-server-ends-{}.mkv", std::process::id()));
+    std::fs::copy(fixture("clip-chapters.mkv"), &copy).unwrap();
+    media.source = crate::media::Source::File(copy.clone());
+    lock(&BREAKS).push((media.source.location(), 1));
+    let keys = Keys::At(Vec::new(), 0);
+    let stop = Arc::default();
+    let mut pipeline = Pipeline::open(&media, Start::Beginning, keys, Domain::Pts, stop).unwrap();
+    let mut outs = Vec::new();
+    while pipeline.step(&mut outs, Broken::Ends).unwrap() {
+        assert!(outs.is_empty(), "it waits");
+    }
+    std::fs::remove_file(&copy).ok();
+    let times: Vec<_> = (outs.iter())
+        .map(|out| (out.packet.pts(), out.packet.dts()))
+        .collect();
+    assert_eq!(times, [(Some(0), Some(-80))]);
 }
 
 /// Opened between two keyframes, a stream isn't read from there, though the

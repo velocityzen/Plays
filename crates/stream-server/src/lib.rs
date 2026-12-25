@@ -25,6 +25,7 @@
 //! ```
 
 mod adjust;
+mod avcc;
 #[cfg(any(not(target_os = "macos"), test, feature = "testing"))]
 mod blend;
 mod certificate;

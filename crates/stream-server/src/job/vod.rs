@@ -1063,6 +1063,10 @@ fn failed(state: &VodState, mine: Option<u64>) -> Option<Error> {
 mod tests;
 
 #[cfg(test)]
+#[path = "tests/vod_samples.rs"]
+mod samples;
+
+#[cfg(test)]
 #[path = "tests/vod_hardware.rs"]
 mod hardware;
 

@@ -84,6 +84,14 @@ pub fn frame_rate(stream: &Stream) -> Option<Rational> {
         .filter(|rate| (1.0..=480.0).contains(&f64::from(*rate)))
 }
 
+/// How many of `stream`'s pictures are decoded before one shown before
+/// them, at most, as FFmpeg found: none where they're shown as they come.
+pub fn reordered(stream: &Stream) -> usize {
+    // SAFETY: a stream's parameters are there while its context is open.
+    let delay = unsafe { (*(*stream.as_ptr()).codecpar).video_delay };
+    usize::try_from(delay).unwrap_or_default()
+}
+
 /// A stream's language, as its tags say, unless they say it has none
 /// (`zxx`) or it's unknown (`und`).
 pub fn language(metadata: &DictionaryRef<'_>) -> Option<String> {

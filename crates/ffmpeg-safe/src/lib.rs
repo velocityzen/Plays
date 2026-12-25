@@ -42,7 +42,7 @@ pub use side_data::{
 };
 pub use stream::{
     Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,
-    frame_rate, is_subtitles, language, set_codec_tag,
+    frame_rate, is_subtitles, language, reordered, set_codec_tag,
 };
 pub use subtitle::{
     SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, encoding_of,

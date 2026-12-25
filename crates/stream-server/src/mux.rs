@@ -13,6 +13,7 @@ use ffmpeg::{Dictionary, Packet, Rational, codec};
 use ffmpeg_next as ffmpeg;
 
 use crate::Error;
+use crate::avcc::ParameterSets;
 use crate::profile::{AudioCodec, Segments};
 
 /// How much later than the source every output timestamp is, in seconds.
@@ -73,6 +74,9 @@ pub(crate) struct Muxer {
     /// When each stream's last packet written is decoded, in its output
     /// time base.
     decoded: Vec<Option<i64>>,
+    /// What each stream's keyframes are given in MPEG-TS, where they need
+    /// it.
+    parameter_sets: Vec<Option<ParameterSets>>,
     /// Where the context's `pb` writes, from `Box::into_raw`.
     sink: *mut Sink,
     /// Whether MP4's init segment is yet to be written. It is written with
@@ -236,6 +240,13 @@ impl Muxer {
                 kind,
                 input_time_bases: streams.iter().map(|stream| stream.time_base).collect(),
                 decoded: vec![None; streams.len()],
+                parameter_sets: (streams.iter())
+                    .map(|stream| {
+                        (kind == Format::Ts)
+                            .then(|| ParameterSets::of(&stream.parameters))
+                            .flatten()
+                    })
+                    .collect(),
                 sink: Box::into_raw(Box::default()),
                 init_unwritten: kind == Format::Fmp4,
                 init: None,
@@ -338,6 +349,12 @@ impl Muxer {
         else {
             return Err(Error::Mux(format!("writing a packet: no stream {index}")));
         };
+        if packet.is_key()
+            && let Some(sets) = &self.parameter_sets[index]
+            && let Some(given) = sets.given(&packet)
+        {
+            packet = given;
+        }
         packet.rescale_ts(input, output);
         let offset = (OFFSET * f64::from(output.denominator()) / f64::from(output.numerator()))
             .round() as i64;
