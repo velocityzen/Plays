@@ -202,7 +202,7 @@ fn asks_for_urls(cx: &mut VisualTestContext) -> bool {
     let open = playlists(cx);
     assert_eq!(open.len(), 1, "one open");
     open[0]
-        .read_with(cx, |view, _| view.asks_for_urls())
+        .read_with(cx, |view, cx| view.asks_for_urls(cx))
         .unwrap()
 }
 

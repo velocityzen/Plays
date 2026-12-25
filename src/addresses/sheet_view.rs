@@ -1,13 +1,17 @@
 //! The form that takes addresses (`AddressForm`) in a modal sheet over a
 //! window: over a player window, to open what they name, and over a
 //! playlist window, to add it to the playlist. A click outside it cancels,
-//! as Escape does.
+//! as Escape does. It fades in as it opens, and out once it's done with,
+//! as the app's menus do (`Fades`).
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Window, black, div};
+use gpui::{
+    App, Context, Entity, EventEmitter, MouseButton, Pixels, Subscription, Window, black, div,
+};
 
 use super::form_view::{AddressEvent, AddressForm};
 use ui::components::{Icon, Panel};
+use ui::fade::{Fade, Fades};
 use ui::theme::addresses::{MARGIN, TOP, TOP_LEAST};
 use ui::theme::text::TextStyle;
 use ui::theme::{Theme, dialog, radius};
@@ -48,9 +52,13 @@ impl Purpose {
     }
 }
 
+/// Up till it's answered or cancelled, which it says once; then it fades
+/// out, taking nothing, till its window lets go of it (`gone`).
 pub struct AddressSheet {
     purpose: Purpose,
     pub(super) form: Entity<AddressForm>,
+    /// Whether it's up, and how far in it is.
+    shown: Fade,
     _form_events: Subscription,
 }
 
@@ -72,14 +80,38 @@ impl AddressSheet {
             }
             form.focus(window, cx);
         });
-        let form_events = cx.subscribe(&form, |_, _, event: &AddressEvent, cx| {
-            cx.emit(event.clone());
+        let form_events = cx.subscribe(&form, |this, _, event: &AddressEvent, cx| {
+            this.done(event.clone(), cx);
         });
+        let mut shown = Fade::default();
+        shown.show(true, ui::now(cx), Fades::get(cx));
         Self {
             purpose,
             form,
+            shown,
             _form_events: form_events,
         }
+    }
+
+    /// Whether it's up: neither answered nor cancelled yet.
+    pub fn is_up(&self) -> bool {
+        self.shown.shown()
+    }
+
+    /// Whether it's done with and all the way out, with nothing to draw.
+    pub fn gone(&self, cx: &App) -> bool {
+        !self.is_up() && !self.shown.fading(ui::now(cx))
+    }
+
+    /// Answered or cancelled, as `event` says: say so, and fade out. Only
+    /// the first counts, as a second click can come before it's drawn again.
+    fn done(&mut self, event: AddressEvent, cx: &mut Context<Self>) {
+        if !self.is_up() {
+            return;
+        }
+        self.shown.show(false, ui::now(cx), Fades::get(cx));
+        cx.emit(event);
+        cx.notify();
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -97,6 +129,11 @@ impl Render for AddressSheet {
         let theme = Theme::get(window, cx);
         let height = window.viewport_size().height;
         let top = top(height);
+        let now = ui::now(cx);
+        let up = self.is_up();
+        if self.shown.fading(now) {
+            window.request_animation_frame();
+        }
 
         // It takes the mouse, so clicks inside it don't dismiss it.
         let card = Panel::new()
@@ -125,7 +162,11 @@ impl Render for AddressSheet {
                     .text_color(theme.text_muted)
                     .child(self.purpose.about()),
             )
-            .child(self.form.clone());
+            .child(self.form.clone())
+            // On its way out, it's covered, so it takes nothing.
+            .when(!up, |this| {
+                this.child(div().absolute().top_0().left_0().size_full().occlude())
+            });
 
         div()
             .id("addresses")
@@ -141,11 +182,14 @@ impl Render for AddressSheet {
             .pt(top)
             .px(MARGIN)
             .bg(black().opacity(dialog::BACKDROP))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(AddressEvent::Dismiss)),
-            )
+            .opacity(self.shown.at(now))
+            // On its way out, clicks around it reach what's under it.
+            .when(up, |this| {
+                this.occlude().on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.done(AddressEvent::Dismiss, cx)),
+                )
+            })
             .child(card)
     }
 }

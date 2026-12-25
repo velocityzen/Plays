@@ -11,7 +11,8 @@ use crate::api::{self, Invocation};
 use crate::pip;
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{
-    self, click, double_click, drag, drag_from, find, hover, press, shows, wait_until,
+    self, A_MOMENT, SLOWLY, click, double_click, drag, drag_from, find, hover, press, shows,
+    wait_until,
 };
 
 /// A stream's URL, at an address kept for examples, with the user and
@@ -299,4 +300,46 @@ fn open_url_is_a_dialog_over_an_empty_window_too(cx: &mut TestAppContext) {
     );
     assert!(!shows(&mut cx, "addresses-sheet"));
     assert!(testing::takes_keys(window, &mut cx));
+}
+
+/// Cancelled, Open URL fades out over a window that has the keys back, and
+/// asked for meanwhile it comes anew, without what was typed.
+#[gpui::test]
+fn open_url_can_be_asked_for_again_as_it_fades_out(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let ask = |cx: &mut VisualTestContext| {
+        window
+            .update(cx, |player_window, _, cx| player_window.show_open_url(cx))
+            .unwrap();
+    };
+    ask(&mut cx);
+    cx.simulate_input("typed");
+    testing::fade_over(&mut cx, SLOWLY);
+    press(&mut cx, "escape");
+    cx.executor().advance_clock(A_MOMENT);
+    assert!(shows(&mut cx, "addresses-sheet"), "on its way out");
+    assert!(
+        testing::takes_keys(window, &mut cx),
+        "the window has them back already"
+    );
+    click(&mut cx, "text-input");
+    assert!(
+        testing::takes_keys(window, &mut cx),
+        "its field takes none now"
+    );
+
+    ask(&mut cx);
+    assert!(!testing::takes_keys(window, &mut cx), "up again");
+    cx.simulate_input(URL);
+    cx.update(|_, cx| api::hooks::intercept(cx));
+    press(&mut cx, "enter");
+    assert_eq!(
+        sent(&mut cx),
+        [Invocation::new("app.open")
+            .with_args(json!({"urls": [URL]}))
+            .in_window(window_name(window, &cx))]
+    );
+
+    cx.executor().advance_clock(SLOWLY);
+    assert!(!shows(&mut cx, "addresses-sheet"), "gone once out");
 }

@@ -245,7 +245,7 @@ impl Render for PlayerWindowView {
         } else {
             self.render_grid(drop_highlight, cx).into_any_element()
         };
-        let sheets = self.sheets_up();
+        let sheets = self.sheets_up(cx);
 
         // The dialog sits next to the window's content rather than inside
         // it, so its single-key shortcuts (space, j, k, l, m) don't fire

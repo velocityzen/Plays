@@ -134,7 +134,7 @@ pub struct PlaylistWindowView {
     scroll: UniformListScrollHandle,
     /// Its list's, which takes the keys once it's in front.
     focus_handle: FocusHandle,
-    /// The sheet asking for URLs to add, while it's up.
+    /// The sheet asking for URLs to add, while it's up or fading out.
     add_urls: Option<(Entity<AddressSheet>, Subscription)>,
     /// Draws it again as its block's playlist changes.
     _changes: [Subscription; 2],
@@ -246,7 +246,9 @@ impl PlaylistWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((sheet, _)) = &self.add_urls {
+        if let Some((sheet, _)) = &self.add_urls
+            && sheet.read(cx).is_up()
+        {
             sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
             return;
         }
@@ -256,7 +258,6 @@ impl PlaylistWindowView {
             if let AddressEvent::Confirm(sources) = event {
                 this.add_sources(sources, cx);
             }
-            this.add_urls = None;
             window.focus(&this.focus_handle);
             cx.notify();
         });
@@ -266,8 +267,8 @@ impl PlaylistWindowView {
 
     /// Whether it asks for URLs to add.
     #[cfg(test)]
-    pub(super) fn asks_for_urls(&self) -> bool {
-        self.add_urls.is_some()
+    pub(super) fn asks_for_urls(&self, cx: &App) -> bool {
+        (self.add_urls.as_ref()).is_some_and(|(sheet, _)| sheet.read(cx).is_up())
     }
 
     /// Where the rows picked are among its rows.
@@ -586,6 +587,7 @@ impl Render for PlaylistWindowView {
         .pt(under_top + LIST_PADDING)
         .pb(LIST_PADDING);
         let footer = self.render_footer(count, &theme, cx);
+        (self.add_urls).take_if(|(sheet, _)| sheet.read(cx).gone(cx));
         let sheet = self.add_urls.as_ref().map(|(sheet, _)| sheet.clone());
         let menu = Popover::new("playlist-menu-backdrop", div())
             .anchor_in_window(Corner::TopLeft, self.menu_at)

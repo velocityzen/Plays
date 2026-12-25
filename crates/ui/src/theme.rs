@@ -507,8 +507,9 @@ pub mod motion {
     /// in from a window's edges fading all the way in as files are dragged
     /// over it, or out as they leave.
     pub const QUICK: Duration = Duration::from_millis(200);
-    /// How long panels, menus, tooltips and the traffic lights take to fade
-    /// in as they show (`ui::fade::Fades::UI`).
+    /// How long panels, menus, tooltips, the sheets that ask for addresses
+    /// and the traffic lights take to fade in as they show
+    /// (`ui::fade::Fades::UI`).
     pub const FADE_IN: Duration = Duration::from_millis(100);
     /// How long they take to fade out as they hide: longer, so they go
     /// gently.

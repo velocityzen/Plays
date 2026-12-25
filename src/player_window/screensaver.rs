@@ -238,7 +238,7 @@ impl PlayerWindowView {
     /// changing draws it.
     fn may_rest(&self, window: &Window, cx: &App) -> bool {
         self.player_window.read(cx).blocks().is_empty()
-            && !self.sheets.open_url_up()
+            && !self.sheets.open_url_up(cx)
             && window.is_window_active()
             && cx.global::<Settings>().screensaver
     }

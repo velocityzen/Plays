@@ -5,7 +5,7 @@
 //! `PlayerWindow`; once one is done with, the window takes the keys back.
 
 use gpui::prelude::*;
-use gpui::{AnyView, Context, Entity, EntityId, StyleRefinement, Subscription, Window};
+use gpui::{AnyView, App, Context, Entity, EntityId, StyleRefinement, Subscription, Window};
 use serde_json::json;
 
 use super::pairing::{Pin, Then};
@@ -23,7 +23,7 @@ use ui::sentence::capitalized;
 /// The sheets over a window, each up till it's answered or dismissed.
 #[derive(Default)]
 pub(super) struct Sheets {
-    /// "Open URL".
+    /// "Open URL", kept as it fades out too.
     open_url: Option<(Entity<AddressSheet>, Subscription)>,
     /// What to call the window, or one of its blocks.
     naming: Option<(Entity<NameSheet>, Subscription)>,
@@ -35,8 +35,8 @@ pub(super) struct Sheets {
 
 impl Sheets {
     /// Whether Open URL is up.
-    pub(super) fn open_url_up(&self) -> bool {
-        self.open_url.is_some()
+    pub(super) fn open_url_up(&self, cx: &App) -> bool {
+        (self.open_url.as_ref()).is_some_and(|(sheet, _)| sheet.read(cx).is_up())
     }
 }
 
@@ -68,7 +68,8 @@ impl PlayerWindowView {
     /// The sheets open over the window: Open URL, its name, the palette,
     /// a TV's PIN. Each covers the window, cached: drawn again only once it
     /// changes, not each time a block plays a frame.
-    pub(super) fn sheets_up(&self) -> Vec<AnyView> {
+    pub(super) fn sheets_up(&mut self, cx: &App) -> Vec<AnyView> {
+        (self.sheets.open_url).take_if(|(sheet, _)| sheet.read(cx).gone(cx));
         let open_url = self.sheets.open_url.as_ref().map(|(dialog, _)| dialog);
         let naming = self.sheets.naming.as_ref().map(|(sheet, _)| sheet);
         let palette = self.sheets.palette.as_ref().map(|(palette, _)| palette);
@@ -129,7 +130,9 @@ impl PlayerWindowView {
 
     /// Show Open URL's sheet, or focus the one up already.
     fn show_open_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((dialog, _)) = &self.sheets.open_url {
+        if let Some((dialog, _)) = &self.sheets.open_url
+            && dialog.read(cx).is_up()
+        {
             dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
             return;
         }
@@ -139,7 +142,6 @@ impl PlayerWindowView {
                 let urls: Vec<String> = sources.iter().map(Source::address).collect();
                 this.send("app.open", json!({"urls": urls}), cx);
             }
-            this.sheets.open_url = None;
             this.take_keys_back(window, cx);
         });
         self.sheets.open_url = Some((dialog, subscription));

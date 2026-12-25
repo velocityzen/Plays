@@ -842,6 +842,38 @@ fn add_url_asks_for_streams_and_adds_them_after_the_rest(cx: &mut TestAppContext
     assert_eq!(rows(&mut playlist).len(), 4);
 }
 
+/// Clicks around the sheet reach the window as it fades out: its button
+/// brings another, which goes too once it's out.
+#[gpui::test]
+fn add_urls_can_be_clicked_again_as_its_sheet_fades_out(cx: &mut TestAppContext) {
+    let (_cx, _block, mut playlist) = playlist_of(cx, &["clip.mp4"]);
+    let asks = |playlist: &mut VisualTestContext| {
+        let view = playlist.window_handle().downcast::<PlaylistWindowView>();
+        (view.expect("the playlist window"))
+            .read_with(playlist, |view, cx| view.asks_for_urls(cx))
+            .unwrap()
+    };
+    click(&mut playlist, "playlist-add-urls");
+    assert!(asks(&mut playlist));
+    testing::fade_over(&mut playlist, testing::SLOWLY);
+    testing::press(&mut playlist, "escape");
+    playlist.executor().advance_clock(testing::A_MOMENT);
+    assert!(testing::shows(&mut playlist, "addresses-sheet"));
+    assert!(!asks(&mut playlist), "on its way out");
+
+    click(&mut playlist, "playlist-add-urls");
+    assert!(asks(&mut playlist), "another");
+    playlist.simulate_input("https://a.example/one.mp4");
+    testing::press(&mut playlist, "enter");
+    assert_eq!(
+        rows(&mut playlist),
+        ["1 clip.mp4", "2 a.example/one.mp4"],
+        "added once"
+    );
+    playlist.executor().advance_clock(testing::SLOWLY);
+    assert!(!testing::shows(&mut playlist, "addresses-sheet"), "gone");
+}
+
 #[gpui::test]
 fn the_urls_pasted_on_it_are_added_and_shown_to_put_right_where_one_wont_do(
     cx: &mut TestAppContext,
