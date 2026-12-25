@@ -262,6 +262,18 @@ fn takes_which_block_has_the_focus_and_how_much_of_a_files_name_shows() {
 }
 
 #[test]
+fn takes_how_wide_the_controls_are() {
+    let settings = Settings::default();
+    assert_eq!(settings.controls_size, ControlsSize::Full, "as they start");
+    let field = find("controls_size", &[]).unwrap();
+    let compact = with(&settings, &field, json!("compact"), &[]).unwrap();
+    assert_eq!(compact.controls_size, ControlsSize::Compact);
+    let full = with(&compact, &field, json!("full"), &[]).unwrap();
+    assert_eq!(full.controls_size, ControlsSize::Full);
+    assert!(with(&settings, &field, json!("tiny"), &[]).is_err());
+}
+
+#[test]
 fn takes_what_the_window_offers() {
     let settings = Settings::default();
     let fonts = ["Menlo".to_owned()];

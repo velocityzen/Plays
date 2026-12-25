@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
-    EntityId, EventEmitter, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    Pixels, Point, Stateful, Subscription, Window, black, canvas, div,
+    AnyElement, AnyWindowHandle, App, Bounds, ClickEvent, Context, CursorStyle, DispatchPhase, Div,
+    Entity, EntityId, EventEmitter, HitboxBehavior, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Point, Stateful, Subscription, Window, black, canvas, div,
 };
 use subtitles::{CueContent, Showing};
 
@@ -599,7 +599,7 @@ impl BlockView {
         theme: &Theme,
         window: &Window,
         cx: &Context<Self>,
-    ) -> Vec<Stateful<Div>> {
+    ) -> Vec<AnyElement> {
         if !reveal.drawn {
             self.header.hovered = false;
             self.controls.hovered = false;
@@ -622,10 +622,12 @@ impl BlockView {
                 cx.notify();
             });
             self.drag_by_header(header.id("header").on_hover(hovered), block, window, cx)
+                .into_any_element()
         });
         let controls = controls.map(|controls| {
-            controls
+            let controls = controls
                 .id("controls")
+                .debug_selector(|| "controls-panel".into())
                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                     this.controls.hovered = *hovered;
                     // Ready to play, or seek, from the frame shown.
@@ -634,7 +636,8 @@ impl BlockView {
                     }
                     cx.notify();
                 }))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            controls_view::at_the_bottom(controls).into_any_element()
         });
         header.into_iter().chain(controls).collect()
     }

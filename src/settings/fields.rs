@@ -16,11 +16,12 @@ use media::picture::Tone;
 use media::tracks;
 
 use super::{
-    BlockFocus, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen, GAMMA_RANGE,
-    IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, Protocol, RowFormat, SUBTITLE_COLORS,
-    SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers, ScreenshotFormat, ScreenshotHdr,
-    Settings, SeveralFiles, SubtitleArea, SubtitleEdge, SubtitleWeight, TRANSPARENCY_COLORS,
-    ThemeMode, TimeDuration, TimePrecision, Transparency, Upscaling, VideoFit, Visualizer,
+    BlockFocus, ControlsSize, ControlsVisibility, Deblocking, FileNames, FloatOnTop, FullScreen,
+    GAMMA_RANGE, IconColor, JPEG_QUALITY_RANGE, MaxResolution, PanelLook, Protocol, RowFormat,
+    SUBTITLE_COLORS, SUBTITLE_POSITION_RANGE, SUBTITLE_SIZE_RANGE, ScreenSpeakers,
+    ScreenshotFormat, ScreenshotHdr, Settings, SeveralFiles, SubtitleArea, SubtitleEdge,
+    SubtitleWeight, TRANSPARENCY_COLORS, ThemeMode, TimeDuration, TimePrecision, Transparency,
+    Upscaling, VideoFit, Visualizer,
 };
 
 pub const THEMES: [(ThemeMode, &str); 3] = [
@@ -54,6 +55,11 @@ pub const BLOCK_FOCUSES: [(BlockFocus, &str); 2] = [
 pub const CONTROLS: [(ControlsVisibility, &str); 2] = [
     (ControlsVisibility::OnHover, "On hover"),
     (ControlsVisibility::Always, "Always"),
+];
+
+pub const CONTROLS_SIZES: [(ControlsSize, &str); 2] = [
+    (ControlsSize::Full, "Full width"),
+    (ControlsSize::Compact, "Compact"),
 ];
 
 pub const FILE_NAMES: [(FileNames, &str); 3] = [
@@ -568,6 +574,12 @@ settings! {
         "Player controls",
         "Appearance",
         Kind::Choice(|| choices(&super::CONTROLS)),
+    ),
+    CONTROLS_SIZE = (
+        "controls_size",
+        "Player controls size",
+        "Appearance",
+        Kind::Choice(|| choices(&CONTROLS_SIZES)),
     ),
     PANELS = (
         "panels",

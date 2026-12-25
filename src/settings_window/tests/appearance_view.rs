@@ -1,7 +1,7 @@
 use gpui::{Background, TestAppContext, VisualTestContext, rgb};
 
 use super::*;
-use crate::settings::{BlockFocus, FileNames, IconColor};
+use crate::settings::{BlockFocus, ControlsSize, FileNames, IconColor};
 use crate::testing::{self, click, open_settings};
 
 #[gpui::test]
@@ -94,6 +94,25 @@ fn the_block_focus_is_picked(cx: &mut TestAppContext) {
     assert_eq!(focus(&mut settings), BlockFocus::Clicked);
     click(&mut settings, "block-focus-Follow cursor");
     assert_eq!(focus(&mut settings), BlockFocus::UnderMouse);
+}
+
+#[gpui::test]
+fn how_wide_the_controls_are_is_picked(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let size =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().controls_size);
+    click(&mut settings, "pane-Appearance");
+    let titled = testing::painted(&mut settings)
+        .iter()
+        .any(|(text, _)| text == "Player controls size");
+    assert!(titled, "the row titled Player controls size");
+    assert_eq!(size(&mut settings), ControlsSize::Full, "as it was");
+    testing::scroll_to(&mut settings, "controls-size-Compact");
+    click(&mut settings, "controls-size-Compact");
+    assert_eq!(size(&mut settings), ControlsSize::Compact);
+    click(&mut settings, "controls-size-Full width");
+    assert_eq!(size(&mut settings), ControlsSize::Full);
 }
 
 #[gpui::test]

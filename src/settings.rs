@@ -27,7 +27,8 @@ mod screenshots;
 mod video;
 
 pub use self::appearance::{
-    BlockFocus, ControlsVisibility, FileNames, FloatOnTop, FullScreen, IconColor, OverVideo, Panel,
+    BlockFocus, ControlsSize, ControlsVisibility, FileNames, FloatOnTop, FullScreen, IconColor,
+    OverVideo, Panel,
 };
 pub use self::audio::{AudioDevice, AudioOutputSettings, ScreenSpeakers};
 pub use self::casting::{CastingSettings, Protocol};
@@ -127,6 +128,7 @@ pub struct Settings {
     /// in the accent color while its top bar shows.
     pub mark_block_in_front: bool,
     pub controls: ControlsVisibility,
+    pub controls_size: ControlsSize,
     pub file_names: FileNames,
     /// What the file is, beside its name in a block's top bar: its
     /// picture's size, frame rate and codecs.
@@ -214,6 +216,7 @@ impl Default for Settings {
             block_focus: BlockFocus::UnderMouse,
             mark_block_in_front: false,
             controls: ControlsVisibility::OnHover,
+            controls_size: ControlsSize::Full,
             file_names: FileNames::Full,
             file_details: true,
             time: TimeShown::default(),

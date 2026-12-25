@@ -103,6 +103,12 @@ impl Pane for AppearancePane {
                             .on_select(|&v, _, cx| set(&setting::CONTROLS, v, cx)),
                     ),
                     row_for(
+                        &setting::CONTROLS_SIZE,
+                        Some("Compact, they sit in the middle, at the bottom".into()),
+                        Segmented::new("controls-size", &fields::CONTROLS_SIZES, s.controls_size)
+                            .on_select(|&v, _, cx| set(&setting::CONTROLS_SIZE, v, cx)),
+                    ),
+                    row_for(
                         &setting::PANELS,
                         Some(
                             "How the controls, notes, menus and sheets show what's under them"
@@ -111,30 +117,15 @@ impl Pane for AppearancePane {
                         Segmented::new("panels", &fields::PANELS, s.panels)
                             .on_select(|&v, _, cx| set(&setting::PANELS, v, cx)),
                     ),
-                    row_for(
-                        &setting::FILE_NAMES,
-                        Some(
-                            "In each block's top bar. Short of room, the details go first, \
-                             then the extension, then the name"
-                                .into(),
-                        ),
-                        Segmented::new("file-names", &fields::FILE_NAMES, s.file_names)
-                            .on_select(|&v, _, cx| set(&setting::FILE_NAMES, v, cx)),
-                    ),
-                    row_for(
-                        &setting::FILE_DETAILS,
-                        Some("The picture's size, frame rate and codecs, beside the name".into()),
-                        Switch::new("file-details", s.file_details)
-                            .on_toggle(|&on, _, cx| set(&setting::FILE_DETAILS, on, cx)),
-                    ),
-                    row_for(
-                        &setting::FLOAT_ON_TOP,
-                        None,
-                        Segmented::new("float-on-top", &fields::FLOATING, s.float_on_top)
-                            .on_select(|&v, _, cx| set(&setting::FLOAT_ON_TOP, v, cx)),
-                    ),
                 ]
                 .into_iter()
+                .chain(file_name_rows(s))
+                .chain([row_for(
+                    &setting::FLOAT_ON_TOP,
+                    None,
+                    Segmented::new("float-on-top", &fields::FLOATING, s.float_on_top)
+                        .on_select(|&v, _, cx| set(&setting::FLOAT_ON_TOP, v, cx)),
+                )])
                 .chain(cfg!(target_os = "macos").then(|| full_screen_row(s)))
                 .chain([black_out_row(s), launch_row(s), quit_row(s)])
                 .collect(),
@@ -143,6 +134,28 @@ impl Pane for AppearancePane {
             group(Some("Empty window"), screensaver_rows(s, cx)),
         ]
     }
+}
+
+/// How much of a file's name shows in its block's top bar, and its details.
+fn file_name_rows(s: &Settings) -> [Row; 2] {
+    [
+        row_for(
+            &setting::FILE_NAMES,
+            Some(
+                "In each block's top bar. Short of room, the details go first, then the \
+                 extension, then the name"
+                    .into(),
+            ),
+            Segmented::new("file-names", &fields::FILE_NAMES, s.file_names)
+                .on_select(|&v, _, cx| set(&setting::FILE_NAMES, v, cx)),
+        ),
+        row_for(
+            &setting::FILE_DETAILS,
+            Some("The picture's size, frame rate and codecs, beside the name".into()),
+            Switch::new("file-details", s.file_details)
+                .on_toggle(|&on, _, cx| set(&setting::FILE_DETAILS, on, cx)),
+        ),
+    ]
 }
 
 /// Each panel over the video on or off: its name, what it is, and its

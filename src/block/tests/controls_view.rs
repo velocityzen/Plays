@@ -1,10 +1,11 @@
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 
-use super::{Control, PRIORITY, by_priority, clearance, fitting, height, row_width};
-use crate::settings::{Save, Settings};
-use crate::testing::{self, fixture, shows};
+use super::{Control, PRIORITY, by_priority, clearance, compact_width, fitting, height, row_width};
+use crate::settings::{ControlsSize, ControlsVisibility, Save, Settings};
+use crate::testing::{self, find, fixture, shows};
 use ui::components::ComponentSize;
 use ui::theme::controls::HEIGHT;
+use ui::theme::panel;
 use ui::theme::player::{CONTROLS_GAP, TIME_MIN_WIDTH, VOLUME_WIDTH};
 
 #[test]
@@ -165,6 +166,72 @@ fn a_narrow_block_shows_the_controls_wanted_most(cx: &mut TestAppContext) {
     assert_eq!(shown(&mut cx), ["play"], "play alone");
     cx.simulate_resize(size(px(900.), px(600.)));
     assert_eq!(shown(&mut cx).len(), 10, "and back");
+}
+
+#[gpui::test]
+fn compact_the_controls_sit_in_the_middle_with_all_of_them_showing(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    let set = |cx: &mut VisualTestContext, size| {
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |settings| {
+                settings.controls = ControlsVisibility::Always;
+                settings.controls_size = size;
+            })
+        });
+        cx.run_until_parked();
+    };
+    let places = |cx: &mut VisualTestContext| (find(cx, "controls-panel"), find(cx, "block-0"));
+
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    set(&mut cx, ControlsSize::Full);
+    let (full, block) = places(&mut cx);
+    assert_eq!(full.left(), block.left() + panel::INSET);
+    assert_eq!(full.right(), block.right() - panel::INSET);
+
+    set(&mut cx, ControlsSize::Compact);
+    let (compact, block) = places(&mut cx);
+    assert_eq!(compact.size.width, compact_width());
+    assert!(
+        (compact.center().x - block.center().x).abs() < px(1.),
+        "in the middle: {compact:?} in {block:?}"
+    );
+    assert_eq!(
+        (compact.top(), compact.bottom()),
+        (full.top(), full.bottom()),
+        "as high"
+    );
+    assert_eq!(shown(&mut cx).len(), 10, "every control");
+
+    // Beside them is the picture's, not theirs.
+    let view = (window.view())
+        .read_with(&cx, |view, _| view.views()[0].clone())
+        .unwrap();
+    let over_them = |cx: &mut VisualTestContext, x| {
+        cx.simulate_mouse_move(point(x, compact.center().y), None, Modifiers::default());
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| view.controls.hovered)
+    };
+    assert!(over_them(&mut cx, compact.left() + px(3.)));
+    assert!(!over_them(&mut cx, compact.left() - px(3.)));
+    assert!(over_them(&mut cx, compact.right() - px(3.)));
+    assert!(!over_them(&mut cx, compact.right() + px(3.)));
+
+    // A block with no room for it has them as wide as it is, fewer of them.
+    cx.simulate_resize(size(px(340.), px(400.)));
+    let (compact, block) = places(&mut cx);
+    assert_eq!(compact.left(), block.left() + panel::INSET);
+    assert_eq!(compact.right(), block.right() - panel::INSET);
+    assert_eq!(shown(&mut cx).len(), 7);
+
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    set(&mut cx, ControlsSize::Full);
+    assert_eq!(places(&mut cx).0, full, "and back");
 }
 
 #[gpui::test]

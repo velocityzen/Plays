@@ -81,6 +81,16 @@ pub enum ControlsVisibility {
     OnHover,
 }
 
+/// How wide the controls' panel is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlsSize {
+    /// As its block.
+    Full,
+    /// As its buttons need, in the middle of the block.
+    Compact,
+}
+
 /// Which panels show over the video, each turned off to keep the picture
 /// clear of it. Notes on what's wrong show whatever these say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

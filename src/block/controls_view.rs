@@ -19,7 +19,7 @@ use super::graveyard::Graveyard;
 use super::seek_picture::SeekPicture;
 use super::time_view::{Place, behind_label, seek_tip, time_label};
 use super::tracks::has_track_choice;
-use crate::settings::Settings;
+use crate::settings::{ControlsSize, Settings};
 use crate::time::Seconds;
 use crate::{api, hotkeys};
 use media::chapters::{self, Chapter};
@@ -48,6 +48,25 @@ pub(super) fn height(live: bool) -> Pixels {
         } else {
             ComponentSize::Medium.pick(controls::SLIDER_HEIGHT) + CONTROLS_GAP
         }
+}
+
+/// How wide the panel is, compact: room for every control, and no more.
+fn compact_width() -> Pixels {
+    let all: Vec<Control> = by_priority().collect();
+    row_width(&all) + PANEL_SIZE.pick(panel::PADDING) * 2. + panel::BORDER * 2.
+}
+
+/// `controls` at the bottom of their block, in the middle where they are
+/// narrower. What is beside them is the block's: it takes no mouse.
+pub(super) fn at_the_bottom(controls: impl IntoElement) -> Div {
+    div()
+        .absolute()
+        .bottom(panel::INSET)
+        .left(panel::INSET)
+        .right(panel::INSET)
+        .flex()
+        .justify_center()
+        .child(controls)
 }
 
 /// How far up the block subtitles keep clear of, for the controls: none
@@ -276,15 +295,12 @@ impl BlockControlsView {
 
         // The controls float on a panel over the bottom of the block. Its
         // corners are less round than other panels', as it is short and
-        // buttons sit close to them.
+        // buttons sit close to them. Compact, it is no wider than it needs.
+        let compact = cx.global::<Settings>().controls_size == ControlsSize::Compact;
         reveal
-            .apply(
-                div()
-                    .absolute()
-                    .bottom(panel::INSET)
-                    .left(panel::INSET)
-                    .right(panel::INSET),
-            )
+            .apply(div())
+            .w_full()
+            .when(compact, |this| this.max_w(compact_width()))
             .child(
                 Panel::new()
                     .with_size(PANEL_SIZE)
