@@ -297,8 +297,8 @@ fn the_systems_material_fills_the_window_under_all_in_it_dark_or_light_till_take
         let (kind, state): (NSInteger, NSInteger) =
             (msg_send![view, material], msg_send![view, state]);
         // `NSVisualEffectMaterialUnderWindowBackground`, and
-        // `NSVisualEffectStateFollowsWindowActiveState`.
-        assert_eq!((kind, state), (21, 0));
+        // `NSVisualEffectStateActive`, whichever window is in front.
+        assert_eq!((kind, state), (21, 1));
         // It grows with the window.
         NSView::setFrameSize(content, NSSize::new(500., 400.));
         let frame: NSRect = msg_send![view, frame];

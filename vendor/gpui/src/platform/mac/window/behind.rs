@@ -73,7 +73,9 @@ unsafe fn place_material(material: &mut Option<id>, dark: Option<bool>, content_
             let view: id = msg_send![class!(NSVisualEffectView), alloc];
             let view = NSView::initWithFrame_(view, NSView::bounds(content_view));
             view.setMaterial_(NSVisualEffectMaterial::UnderWindowBackground);
-            view.setState_(NSVisualEffectState::FollowsWindowActiveState);
+            // As see-through with another window in front, such as the
+            // app's own settings.
+            view.setState_(NSVisualEffectState::Active);
             view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable);
             let _: () = msg_send![
                 content_view,

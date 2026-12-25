@@ -242,7 +242,8 @@ X11's windows; Windows draws none):
   Elsewhere nothing blurs, and no glass shows.
 - `WindowBackgroundAppearance::Material { dark }` puts the window on the
   system's material: on macOS an `NSVisualEffectView` of the under-window
-  material under all else in it (`set_material`), its look following
+  material under all else in it (`set_material`), as see-through behind
+  another window as in front (`NSVisualEffectStateActive`), its look following
   `dark`; on Linux all of its shape is a region to blur (`whole_window`).
   `Window::blurs_behind` says whether the system blurs at all: macOS does,
   Wayland where there's an `org_kde_kwin_blur_manager`, X11 where the root
