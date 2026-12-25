@@ -91,7 +91,7 @@ fn cases() -> [Case; 6] {
         Case {
             ask: Box::new(pin),
             sheet: "pairing",
-            held: |sheets| (sheets.pairing.as_ref()).map(|pairing| pairing.dialog.entity_id()),
+            held: |sheets| (sheets.pairing.as_ref()).map(|pairing| pairing.sheet.entity_id()),
         },
     ]
 }

@@ -10,7 +10,7 @@ use super::form_view::{AddressEvent, AddressForm};
 use ui::components::{Icon, Panel, Sheet};
 use ui::theme::addresses::{MARGIN, TOP, TOP_LEAST};
 use ui::theme::text::TextStyle;
-use ui::theme::{Theme, dialog, radius};
+use ui::theme::{Theme, sheet};
 
 /// What a sheet's addresses are for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +106,7 @@ impl AddressSheet {
 
 /// How far below the top of a window `height` high the sheet sits.
 fn top(height: Pixels) -> Pixels {
-    (height * TOP).clamp(TOP_LEAST, dialog::TOP)
+    (height * TOP).clamp(TOP_LEAST, sheet::TOP)
 }
 
 impl Render for AddressSheet {
@@ -115,15 +115,8 @@ impl Render for AddressSheet {
         let height = window.viewport_size().height;
         let top = top(height);
 
-        let card = Panel::new()
-            .superellipse(radius::DIALOG)
-            .w(dialog::WIDTH)
-            .max_w_full()
+        let card = Panel::sheet()
             .max_h(height - top - MARGIN)
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
             .child(
                 div()
                     .flex()

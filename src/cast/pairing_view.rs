@@ -15,7 +15,7 @@ use super::target::Asks;
 use ui::components::{Button, Icon, Panel, Sheet, Sizable};
 use ui::text_input::TextInput;
 use ui::theme::text::TextStyle;
-use ui::theme::{Theme, dialog, radius};
+use ui::theme::{Theme, sheet};
 
 /// How often the sheet looks at how pairing goes.
 const PAIRING_POLL: Duration = Duration::from_millis(100);
@@ -38,7 +38,7 @@ pub enum PairingEvent {
     Dismiss,
 }
 
-pub struct PairingDialog {
+pub struct PairingSheet {
     /// What it pairs with is called.
     name: String,
     /// What it asks for.
@@ -55,9 +55,9 @@ pub struct PairingDialog {
     _follow: Task<()>,
 }
 
-impl EventEmitter<PairingEvent> for PairingDialog {}
+impl EventEmitter<PairingEvent> for PairingSheet {}
 
-impl PairingDialog {
+impl PairingSheet {
     /// Pair with what's called `name`, which `asks` for a PIN or its
     /// password, starting with `start`, in the place of the sheet as far in
     /// as `before`, if any.
@@ -174,7 +174,7 @@ impl PairingDialog {
     }
 }
 
-impl Render for PairingDialog {
+impl Render for PairingSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
         let showing = matches!(self.step, Step::Showing { .. });
@@ -231,17 +231,12 @@ impl Render for PairingDialog {
             )
             .when(field, |this| this.child(self.input.clone()))
             .child(buttons);
-        let card = Panel::new()
-            .superellipse(radius::DIALOG)
-            .w(dialog::WIDTH)
-            .max_w_full()
-            .p_4()
-            .child(body);
+        let card = Panel::sheet().child(body);
 
         let over = div()
             .id("pairing")
             .debug_selector(|| "pairing".into())
-            .pt(dialog::TOP)
+            .pt(sheet::TOP)
             .px_4();
         let dismiss = cx.listener(|this, _, _, cx| this.done(PairingEvent::Dismiss, cx));
         self.sheet.draw(over, card, dismiss, window, cx)

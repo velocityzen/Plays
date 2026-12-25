@@ -3,9 +3,9 @@
 //! builder methods, which picks its colors from the theme when drawn.
 //! Every one but a form's parts comes in three sizes ([`Sizable`]): small,
 //! medium (the default) and large, with its numbers for each in `theme`.
-//! A modal sheet's view keeps a [`Sheet`] and draws its card with it. The
-//! name sheet (`name_sheet`), which has one field, is a view of its own,
-//! which a window holds.
+//! A modal sheet's view keeps a [`Sheet`] and draws its card
+//! ([`Panel::sheet`]) with it. The name sheet (`name_sheet`), which has one
+//! field, is a view of its own, which a window holds.
 
 mod badge;
 mod button;

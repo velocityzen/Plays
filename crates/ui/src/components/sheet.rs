@@ -6,7 +6,7 @@ use gpui::{App, Div, MouseButton, MouseDownEvent, Stateful, Window, black, div};
 use super::Panel;
 use crate as ui;
 use crate::fade::{Fade, Fades};
-use crate::theme::dialog;
+use crate::theme::sheet;
 
 /// A modal sheet over a window, for the view that says what's on its card
 /// to keep and draw with: whether it's up, and how far in it is, as it
@@ -74,7 +74,7 @@ impl Sheet {
             .justify_center()
             // Otherwise the card stretches to the bottom of the window.
             .items_start()
-            .bg(black().opacity(dialog::BACKDROP))
+            .bg(black().opacity(sheet::BACKDROP))
             .opacity(self.at(now))
             .when(up, |this| {
                 this.occlude().on_mouse_down(MouseButton::Left, on_dismiss)

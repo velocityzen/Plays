@@ -10,7 +10,7 @@ use super::Sheet;
 use crate as ui;
 use crate::components::{Button, Panel};
 use crate::testing::{A_MOMENT, SLOWLY, click, draw, fade_over, set_up, shows};
-use crate::theme::dialog;
+use crate::theme::sheet;
 
 /// A sheet with a button, over something that counts the clicks reaching
 /// it. It keeps the sheet once gone, as a window wouldn't.
@@ -23,14 +23,12 @@ struct Sheeted {
 
 impl Render for Sheeted {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let card = Panel::new()
-            .p_4()
-            .child(
-                Button::new("on-card", "On the card").on_click(cx.listener(|this, _, _, _| {
-                    this.clicked += 1;
-                })),
-            );
-        let over = div().id("sheet").pt(dialog::TOP);
+        let card = Panel::sheet().child(Button::new("on-card", "On the card").on_click(
+            cx.listener(|this, _, _, _| {
+                this.clicked += 1;
+            }),
+        ));
+        let over = div().id("sheet").pt(sheet::TOP);
         let dismiss = cx.listener(|this, _, _, cx| {
             this.dismissed += 1;
             this.sheet.close(cx);
@@ -92,7 +90,7 @@ fn drawn_in(cx: &mut VisualTestContext, view: &Entity<Sheeted>) -> f32 {
     draw(cx);
     cx.update(|window, cx| {
         let shown = view.read(cx).sheet.at(ui::now(cx));
-        let dark = Background::from(black().opacity(dialog::BACKDROP).opacity(shown));
+        let dark = Background::from(black().opacity(sheet::BACKDROP).opacity(shown));
         let whole = Bounds::new(Point::default(), window.viewport_size());
         assert!(window.painted_quads().contains(&(whole, dark)), "{shown}");
         shown

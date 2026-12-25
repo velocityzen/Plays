@@ -4,15 +4,16 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, Refineable, SharedString, StyleRefinement, Window, div};
 
 use super::{ComponentSize, Sizable};
-use crate::theme::{Look, Theme, backdrop, overlay, panel, radius};
+use crate::theme::{Look, Theme, backdrop, overlay, panel, radius, sheet};
 
 /// A floating panel to put anything in. By default it is a menu's: the
 /// theme's surface color with a hairline border, rounded corners and a
 /// shadow, and no padding, as a menu's rows keep their own room.
 /// [`overlay`](Self::overlay) makes it a panel on the picture instead,
-/// padded, and [`note`](Self::note) is such a panel. Its size sets its
-/// corners, its text and, over the picture, its padding. Size, lay out and
-/// fill it like a `div`; styles set on it win over its own.
+/// padded, and [`note`](Self::note) is such a panel;
+/// [`sheet`](Self::sheet) is a sheet's card. Its size sets its corners, its
+/// text and, over the picture, its padding. Size, lay out and fill it like
+/// a `div`; styles set on it win over its own.
 /// [`scrollable`](Self::scrollable) makes what's in it scroll where it's
 /// taller than the panel.
 #[derive(IntoElement)]
@@ -62,6 +63,21 @@ impl Panel {
             .child(text)
     }
 
+    /// The card of a sheet ([`Sheet`](super::Sheet)): a menu's look with a
+    /// sheet's corners and width, narrower where there's less room, and
+    /// padded, what's in it one under the other.
+    #[track_caller]
+    pub fn sheet() -> Self {
+        Self::new()
+            .superellipse(radius::SHEET)
+            .w(sheet::WIDTH)
+            .max_w_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+    }
+
     /// For drawing over video, which is dark in both themes: light text
     /// and well-rounded superellipse corners, no border or shadow, over the
     /// picture as Settings' panel look shows it (see-through black when
@@ -90,7 +106,7 @@ impl Panel {
     }
 
     /// Take the mouse, so clicks and hovers don't reach what is under it:
-    /// for menus and dialogs, but not for notes, which would stop the block
+    /// for menus and sheets, but not for notes, which would stop the block
     /// under them counting as hovered.
     pub fn occlude(mut self) -> Self {
         self.occlude = true;

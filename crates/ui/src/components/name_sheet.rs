@@ -13,7 +13,7 @@ use gpui::{
 use super::{Button, Panel, Sheet, Sizable};
 use crate::text_input::{Edited, TextInput};
 use crate::theme::text::TextStyle;
-use crate::theme::{Theme, dialog, radius};
+use crate::theme::{Theme, sheet};
 
 actions!(name_sheet, [Confirm, Cancel]);
 
@@ -128,14 +128,7 @@ impl Render for NameSheet {
         let theme = Theme::get(window, cx);
         let id = self.id;
 
-        let card = Panel::new()
-            .superellipse(radius::DIALOG)
-            .w(dialog::WIDTH)
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_4()
+        let card = Panel::sheet()
             .child(div().text_title().child(self.title.clone()))
             .child(
                 div()
@@ -175,7 +168,7 @@ impl Render for NameSheet {
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
-            .pt(dialog::TOP)
+            .pt(sheet::TOP)
             .px_4();
         let dismiss = cx.listener(|this, _, _, cx| this.dismiss(cx));
         self.sheet.draw(over, card, dismiss, window, cx)

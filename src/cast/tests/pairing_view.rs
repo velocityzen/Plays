@@ -38,7 +38,7 @@ impl Pairing for Counted {
 
 /// A sheet, its field focused, for the PIN a TV shows, fading slowly.
 struct Asking {
-    sheet: Entity<PairingDialog>,
+    sheet: Entity<PairingSheet>,
     /// How many pairings go on.
     going: Arc<AtomicUsize>,
     /// What it said as it was done with.
@@ -68,8 +68,8 @@ fn ask(cx: &mut TestAppContext) -> (Asking, &mut VisualTestContext) {
         let going = Arc::clone(&going);
         Arc::new(move || Ok(Box::new(Counted::new(Arc::clone(&going)))))
     };
-    let (sheet, cx) = cx
-        .add_window_view(|_, cx| PairingDialog::new("Fake TV".into(), Asks::Pin, start, None, cx));
+    let (sheet, cx) =
+        cx.add_window_view(|_, cx| PairingSheet::new("Fake TV".into(), Asks::Pin, start, None, cx));
     let events = Rc::new(RefCell::new(Vec::new()));
     let said = Rc::clone(&events);
     cx.update(|_, cx| {

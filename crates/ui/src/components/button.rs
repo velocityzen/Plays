@@ -18,7 +18,7 @@ pub enum ButtonVariant {
     /// The surface color with a hairline border.
     #[default]
     Normal,
-    /// Filled with the accent color, for the main action of a dialog.
+    /// Filled with the accent color, for the main action of a sheet.
     Primary,
     /// Tinted with the accent color, for an action that matters less than
     /// a primary one but more than the rest.

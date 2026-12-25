@@ -406,7 +406,7 @@ pub mod text {
             self.text_xl().font_weight(FontWeight::BOLD)
         }
 
-        /// A pane's or a dialog's title.
+        /// A pane's or a sheet's title.
         fn text_title(self) -> Self {
             self.text_base().font_weight(FontWeight::BOLD)
         }
@@ -448,8 +448,8 @@ pub mod radius {
     /// Panels over the picture: the controls' are small; notes, the
     /// console and the track reel are medium.
     pub const OVERLAY: [Pixels; 3] = [px(16.), px(24.), px(32.)];
-    /// Dialogs, such as Open URL's.
-    pub const DIALOG: Pixels = px(12.);
+    /// Sheets, such as Open URL's.
+    pub const SHEET: Pixels = px(12.);
     /// Cards: a group of settings, the subtitle preview.
     pub const CARD: [Pixels; 3] = [px(8.), px(10.), px(12.)];
     /// Buttons, text fields and hotkey chips; the subtitle preview's
@@ -1026,7 +1026,7 @@ pub mod palette {
     use gpui::{Pixels, px};
 
     pub const WIDTH: Pixels = px(600.);
-    /// Its corners, rounder than a dialog's, around a field and rows
+    /// Its corners, rounder than a sheet's, around a field and rows
     /// rounded too.
     pub const RADIUS: Pixels = px(16.);
     /// The search field: filled, with the magnifier before what's typed.
@@ -1058,7 +1058,7 @@ pub mod addresses {
     pub const EXPAND_INSET: Pixels = px(6.);
     pub const EXPAND_ROOM: Pixels = px(34.);
     /// How far below its window's top the sheet sits, as a part of the
-    /// window's height: no further than other dialogs (`dialog::TOP`), and
+    /// window's height: no further than other sheets (`sheet::TOP`), and
     /// under the traffic lights.
     pub const TOP: f32 = 0.15;
     pub const TOP_LEAST: Pixels = px(44.);
@@ -1067,8 +1067,8 @@ pub mod addresses {
     pub const MARGIN: Pixels = px(12.);
 }
 
-/// Dialogs over a window.
-pub mod dialog {
+/// Sheets over a window.
+pub mod sheet {
     use gpui::{Pixels, px};
 
     pub const WIDTH: Pixels = px(520.);

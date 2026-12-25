@@ -39,7 +39,7 @@ use ui::theme::palette::{
 };
 use ui::theme::radius;
 use ui::theme::text::TextStyle;
-use ui::theme::{Theme, dialog};
+use ui::theme::{Theme, sheet};
 
 actions!(
     palette,
@@ -816,15 +816,15 @@ impl Render for PaletteView {
         let list = self.list(&theme, typing, empty, cx);
         let footer = self.footer(&theme, typing, cx);
 
-        let card = Panel::new()
+        let card = Panel::sheet()
             .superellipse(RADIUS)
             .w(PALETTE_WIDTH)
-            .max_w_full()
             // No taller than the window has room for: the list gives
             // way, and scrolls.
             .max_h_full()
-            .flex()
-            .flex_col()
+            // Its header, list and footer keep their own room.
+            .gap_0()
+            .p_0()
             .child(header)
             .child(list)
             .when_some(note, |this, (note, color, selector)| {
@@ -855,7 +855,7 @@ impl Render for PaletteView {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::secondary_confirm))
-            .pt(dialog::TOP)
+            .pt(sheet::TOP)
             .px(MARGIN)
             .pb(MARGIN);
         let dismiss = cx.listener(|this, _, _, cx| this.done(PaletteEvent::Dismiss, cx));

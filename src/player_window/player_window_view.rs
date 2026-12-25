@@ -247,7 +247,7 @@ impl Render for PlayerWindowView {
         };
         let sheets = self.sheets_up(cx);
 
-        // The dialog sits next to the window's content rather than inside
+        // The sheets sit next to the window's content rather than inside
         // it, so its single-key shortcuts (space, j, k, l, m) don't fire
         // while typing a URL.
         let main = div()

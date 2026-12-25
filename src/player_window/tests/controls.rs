@@ -143,9 +143,7 @@ fn each_of_a_blocks_controls_sends_its_command_to_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_block_popped_out_or_dropped_on_another_and_the_url_dialog_send_theirs(
-    cx: &mut TestAppContext,
-) {
+fn a_block_popped_out_or_dropped_on_another_and_the_url_sheet_send_theirs(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], false);
     let (first, second) = (block_name(window, 0, &cx), block_name(window, 1, &cx));
@@ -240,7 +238,7 @@ fn an_empty_windows_buttons_and_open_url_send_theirs_to_it(cx: &mut TestAppConte
     click(&mut cx, "open-url-empty");
     assert_eq!(sent(&mut cx), [in_window("window.open_url", Value::Null)]);
 
-    // What's typed in its dialog opens in the window.
+    // What's typed in its sheet opens in the window.
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.show_open_url(cx)
@@ -267,11 +265,11 @@ fn an_empty_windows_buttons_and_open_url_send_theirs_to_it(cx: &mut TestAppConte
     );
 }
 
-/// Over an empty window, Open URL is the dialog a playing one shows, what's
+/// Over an empty window, Open URL is the sheet a playing one shows, what's
 /// under it as it was. Cancelled, what was typed is gone; a file opened
 /// another way leaves it up, with what's typed and the keys.
 #[gpui::test]
-fn open_url_is_a_dialog_over_an_empty_window_too(cx: &mut TestAppContext) {
+fn open_url_is_a_sheet_over_an_empty_window_too(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     let (start, rest) = URL.split_at(8);
     let under = ["logo", "open-empty", "open-url-empty"];

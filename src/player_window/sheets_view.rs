@@ -15,7 +15,7 @@ use crate::addresses::{AddressEvent, AddressSheet, Purpose};
 use crate::api::{self, Run, Target};
 use crate::audio::AudioEngine;
 use crate::block::cast_to;
-use crate::cast::pairing_view::{PairingDialog, PairingEvent};
+use crate::cast::pairing_view::{PairingEvent, PairingSheet};
 use crate::palette::{Listing, PaletteEvent, PaletteView};
 use media::Source;
 use ui::components::name_sheet::{NameEvent, NameSheet};
@@ -46,13 +46,13 @@ impl Sheets {
         (self.open_url).take_if(|(sheet, _)| sheet.read(cx).sheet().gone(cx));
         (self.naming).take_if(|(sheet, _)| sheet.read(cx).sheet().gone(cx));
         (self.palette).take_if(|(palette, _)| palette.read(cx).sheet().gone(cx));
-        (self.pairing).take_if(|pairing| pairing.dialog.read(cx).sheet().gone(cx));
+        (self.pairing).take_if(|pairing| pairing.sheet.read(cx).sheet().gone(cx));
     }
 }
 
 /// The sheet asking for a PIN, and what's done once paired.
 struct Pairing {
-    dialog: Entity<PairingDialog>,
+    sheet: Entity<PairingSheet>,
     /// None once it's done with.
     then: Option<Then>,
     _events: Subscription,
@@ -81,10 +81,10 @@ impl PlayerWindowView {
     /// changes, not each time a block plays a frame.
     pub(super) fn sheets_up(&mut self, cx: &App) -> Vec<AnyView> {
         self.sheets.drop_gone(cx);
-        let open_url = self.sheets.open_url.as_ref().map(|(dialog, _)| dialog);
+        let open_url = self.sheets.open_url.as_ref().map(|(sheet, _)| sheet);
         let naming = self.sheets.naming.as_ref().map(|(sheet, _)| sheet);
         let palette = self.sheets.palette.as_ref().map(|(palette, _)| palette);
-        let pairing = self.sheets.pairing.as_ref().map(|pairing| &pairing.dialog);
+        let pairing = self.sheets.pairing.as_ref().map(|pairing| &pairing.sheet);
         open_url
             .map(|view| view.clone().into())
             .into_iter()
@@ -141,22 +141,22 @@ impl PlayerWindowView {
 
     /// Show Open URL's sheet, or focus the one up already.
     fn show_open_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((dialog, _)) = &self.sheets.open_url
-            && dialog.read(cx).sheet().is_up()
+        if let Some((sheet, _)) = &self.sheets.open_url
+            && sheet.read(cx).sheet().is_up()
         {
-            dialog.update(cx, |dialog, cx| dialog.focus(window, cx));
+            sheet.update(cx, |sheet, cx| sheet.focus(window, cx));
             return;
         }
-        let before = (self.sheets.open_url.as_ref()).map(|(dialog, _)| dialog.read(cx).sheet());
-        let dialog = cx.new(|cx| AddressSheet::new(Purpose::Open, None, before, window, cx));
-        let subscription = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
+        let before = (self.sheets.open_url.as_ref()).map(|(sheet, _)| sheet.read(cx).sheet());
+        let sheet = cx.new(|cx| AddressSheet::new(Purpose::Open, None, before, window, cx));
+        let subscription = cx.subscribe_in(&sheet, window, |this, _, event, window, cx| {
             if let AddressEvent::Confirm(sources) = event {
                 let urls: Vec<String> = sources.iter().map(Source::address).collect();
                 this.send("app.open", json!({"urls": urls}), cx);
             }
             this.take_keys_back(window, cx);
         });
-        self.sheets.open_url = Some((dialog, subscription));
+        self.sheets.open_url = Some((sheet, subscription));
         cx.notify();
     }
 
@@ -244,12 +244,12 @@ impl PlayerWindowView {
     /// Ask for the PIN `pin` names: in place of the sheet asking for
     /// another TV's, but not of one asking for any while a speaker asks.
     fn ask_for_pin(&mut self, pin: Pin, window: &mut Window, cx: &mut Context<Self>) {
-        let before = (self.sheets.pairing.as_ref()).map(|pairing| pairing.dialog.read(cx).sheet());
+        let before = (self.sheets.pairing.as_ref()).map(|pairing| pairing.sheet.read(cx).sheet());
         if before.is_some_and(|sheet| sheet.is_up()) && matches!(pin.then, Then::Play(_)) {
             return;
         }
-        let dialog = cx.new(|cx| PairingDialog::new(pin.name, pin.asks, pin.start, before, cx));
-        let events = cx.subscribe_in(&dialog, window, |this, _, event, window, cx| {
+        let sheet = cx.new(|cx| PairingSheet::new(pin.name, pin.asks, pin.start, before, cx));
+        let events = cx.subscribe_in(&sheet, window, |this, _, event, window, cx| {
             let Some(then) = (this.sheets.pairing.as_mut()).and_then(|it| it.then.take()) else {
                 return;
             };
@@ -271,7 +271,7 @@ impl PlayerWindowView {
             this.take_keys_back(window, cx);
         });
         self.sheets.pairing = Some(Pairing {
-            dialog,
+            sheet,
             then: Some(pin.then),
             _events: events,
         });
@@ -280,10 +280,10 @@ impl PlayerWindowView {
 
     /// The sheet asking for a PIN, while it's up.
     #[cfg(test)]
-    pub(crate) fn pairing(&self, cx: &App) -> Option<Entity<PairingDialog>> {
+    pub(crate) fn pairing(&self, cx: &App) -> Option<Entity<PairingSheet>> {
         (self.sheets.pairing.as_ref())
-            .map(|pairing| pairing.dialog.clone())
-            .filter(|dialog| dialog.read(cx).sheet().is_up())
+            .map(|pairing| pairing.sheet.clone())
+            .filter(|sheet| sheet.read(cx).sheet().is_up())
     }
 }
 

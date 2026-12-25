@@ -1,6 +1,6 @@
 //! What a scrollable panel too short for what's in it scrolls, how each
 //! look draws under it, where a see-through window has what's behind it
-//! blurred, and the color of a note's text.
+//! blurred, the color of a note's text, and how a sheet's card is laid out.
 
 use gpui::prelude::*;
 use gpui::{
@@ -10,7 +10,7 @@ use gpui::{
 
 use super::{ComponentSize, Panel};
 use crate::testing::{find, set_up};
-use crate::theme::{Look, PanelLook, overlay, radius};
+use crate::theme::{Look, PanelLook, overlay, radius, sheet};
 
 const ROWS: usize = 10;
 const ROW: Pixels = px(30.);
@@ -283,4 +283,69 @@ fn a_notes_text_is_light_however_its_sized(cx: &mut TestAppContext) {
         at.size.height
     };
     assert!(height("Small") < height("Usual"), "sized as it's told");
+}
+
+/// A sheet's card, `own` styles set on it, with two rows on it, where
+/// there's `room` across for it.
+struct OnACard {
+    room: Pixels,
+    own: fn(Panel) -> Panel,
+}
+
+impl Render for OnACard {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let rows = ["first", "second"].map(|row| div().debug_selector(|| row.into()).h(ROW));
+        let card = Panel::sheet().id("card").children(rows);
+        div().w(self.room).child((self.own)(card))
+    }
+}
+
+/// The room between a sheet's card's edge and what's on it: its border and
+/// its padding.
+const CARD_ROOM: Pixels = px(17.);
+
+fn open_card(
+    cx: &mut TestAppContext,
+    room: Pixels,
+    own: fn(Panel) -> Panel,
+) -> &mut VisualTestContext {
+    cx.update(set_up);
+    let (_, cx) = cx.add_window_view(move |_, _| OnACard { room, own });
+    cx.run_until_parked();
+    cx
+}
+
+#[gpui::test]
+fn a_sheets_card_is_as_wide_as_sheets_are_whats_on_it_apart(cx: &mut TestAppContext) {
+    let cx = open_card(cx, sheet::WIDTH * 2., |card| card);
+    let (card, first, second) = (find(cx, "card"), find(cx, "first"), find(cx, "second"));
+    assert_eq!(card.size.width, sheet::WIDTH);
+    assert_eq!(first.origin, card.origin + point(CARD_ROOM, CARD_ROOM));
+    assert_eq!(first.right(), card.right() - CARD_ROOM);
+    assert!(second.top() > first.bottom(), "{second:?} under {first:?}");
+    assert_eq!(second.left(), first.left());
+    assert_eq!(second.bottom(), card.bottom() - CARD_ROOM);
+}
+
+#[gpui::test]
+fn a_sheets_card_narrows_to_the_room_there_is(cx: &mut TestAppContext) {
+    let room = sheet::WIDTH / 2.;
+    let cx = open_card(cx, room, |card| card);
+    let (card, first) = (find(cx, "card"), find(cx, "first"));
+    assert_eq!(card.size.width, room);
+    assert_eq!(first.right(), card.right() - CARD_ROOM, "still padded");
+}
+
+/// As the palette's is.
+#[gpui::test]
+fn styles_set_on_a_sheets_card_win_over_its_own(cx: &mut TestAppContext) {
+    let wide = sheet::WIDTH + px(80.);
+    let cx = open_card(cx, sheet::WIDTH * 2., |card| {
+        card.w(sheet::WIDTH + px(80.)).gap_0().p_0()
+    });
+    let (card, first, second) = (find(cx, "card"), find(cx, "first"), find(cx, "second"));
+    let border = px(1.);
+    assert_eq!(card.size.width, wide);
+    assert_eq!(first.origin, card.origin + point(border, border));
+    assert_eq!(second.top(), first.bottom());
 }
