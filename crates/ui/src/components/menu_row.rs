@@ -101,7 +101,7 @@ impl Styled for MenuRow {
 impl RenderOnce for MenuRow {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = Theme::get(window, cx);
-        let (muted, accent) = (theme.text_muted, theme.accent);
+        let (muted, selection) = (theme.text_muted, theme.selection);
         let size = self.size;
         let clickable = self.on_click.is_some();
         // Tests find a row by its id.
@@ -153,7 +153,7 @@ impl RenderOnce for MenuRow {
             .when_some(self.on_click, |this, handler| {
                 this.group(GROUP)
                     .cursor_pointer()
-                    .hover(move |style| style.bg(accent).text_color(white()))
+                    .hover(move |style| style.bg(selection).text_color(white()))
                     .on_click(handler)
             })
             .when(lit, |this| {
@@ -161,10 +161,14 @@ impl RenderOnce for MenuRow {
                 // that only test builds make.
                 let mark = cfg!(any(test, feature = "testing"))
                     .then(|| div().debug_selector(|| "lit".into()).absolute().inset_0());
-                this.bg(accent).text_color(white()).children(mark)
+                this.bg(selection).text_color(white()).children(mark)
             })
             .key_focus(stop.as_ref(), None, window, cx);
         row.style().refine(&self.style);
         row
     }
 }
+
+#[cfg(test)]
+#[path = "tests/menu_row.rs"]
+mod tests;

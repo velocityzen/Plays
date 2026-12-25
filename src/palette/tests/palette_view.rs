@@ -1,7 +1,10 @@
 //! The palette, opened with its keys over a player window and driven
 //! from the keyboard, as someone at the screen would (see `crate::testing`).
 
-use gpui::{Bounds, Entity, Modifiers, Pixels, Rems, TestAppContext, VisualTestContext, point, px};
+use gpui::{
+    Background, Bounds, Entity, Modifiers, Pixels, Rems, TestAppContext, VisualTestContext, point,
+    px,
+};
 use serde_json::{Map, Value, json};
 
 use super::PaletteView;
@@ -17,8 +20,8 @@ use crate::recents;
 use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, press, shows, wait_until};
 use ui::theme::layout::{WINDOW_MIN_SIZE, WINDOW_SIZE};
-use ui::theme::menu;
 use ui::theme::palette::{FIELD_HEIGHT, MARGIN, ROW_HEIGHT};
+use ui::theme::{Theme, menu};
 
 /// Open the palette over the window in front with its keys.
 pub(in crate::palette) fn open_palette(cx: &mut VisualTestContext) {
@@ -640,6 +643,35 @@ fn pointing_at_a_row_picks_it_and_the_arrows_go_on_from_there(cx: &mut TestAppCo
         listed.get(debug - 1).cloned(),
         "the mouse not moving, the arrows go on from it"
     );
+}
+
+#[gpui::test]
+fn its_field_and_the_row_picked_are_in_colors_of_their_own_that_show_whats_under(
+    cx: &mut TestAppContext,
+) {
+    let (window, mut cx) = testing::start(cx);
+    open_palette(&mut cx);
+    type_in(&mut cx, "copy");
+    let theme = cx.update(|window, cx| Theme::get(window, cx));
+    assert!(theme.field.a < theme.hover.a && theme.selection.a < theme.accent.a);
+    let filled = |cx: &mut VisualTestContext, id: String, color| {
+        let at = testing::find(cx, Box::leak(id.into_boxed_str()));
+        cx.update(|window, _| window.painted_quads())
+            .contains(&(at, Background::from(color)))
+    };
+    assert!(filled(&mut cx, "palette-field".into(), theme.field));
+    let ids = listed(window, &cx);
+    for picked in 0..2 {
+        for (at, id) in ids.iter().take(2).enumerate() {
+            let row = format!("palette-row-{id}");
+            assert_eq!(
+                filled(&mut cx, row, theme.selection),
+                at == picked,
+                "{id}, row {picked} picked"
+            );
+        }
+        press_and_wait(&mut cx, "down");
+    }
 }
 
 #[gpui::test]

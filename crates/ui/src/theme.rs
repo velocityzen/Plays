@@ -207,6 +207,12 @@ pub struct Theme {
     pub hover: Hsla,
     /// As `hover`, while it's pressed or on.
     pub active: Hsla,
+    /// The palette's search field, faint, as the panel shows through it.
+    pub field: Hsla,
+    /// The row picked in the palette, or lit in a menu, its text white: the
+    /// accent, the panel showing through it. Less so in light mode, where
+    /// it gets paler, not darker, and white must still read on it.
+    pub selection: Hsla,
     pub border: Hsla,
     pub text: Hsla,
     pub text_muted: Hsla,
@@ -270,6 +276,8 @@ impl Theme {
             surface_active: surface.blend(text.opacity(0.12)),
             hover: text.opacity(0.12),
             active: text.opacity(0.18),
+            field: text.opacity(0.06),
+            selection: accent.opacity(if dark { 0.7 } else { 0.85 }),
             border,
             text,
             text_muted,

@@ -441,7 +441,7 @@ impl PaletteView {
             .h(FIELD_HEIGHT)
             .px_3()
             .superellipse(FIELD_RADIUS)
-            .bg(theme.hover)
+            .bg(theme.field)
             .child(
                 div()
                     .debug_selector(|| "palette-search-icon".into())
@@ -681,7 +681,7 @@ impl PaletteView {
             }
         };
         let group = group.filter(|_| !palette.headed());
-        let accent = theme.accent;
+        let selection = theme.selection;
         let selector = id.clone();
         let line = Self::line()
             .id(id)
@@ -689,7 +689,7 @@ impl PaletteView {
             .items_center()
             .superellipse(radius::ROW)
             .cursor_pointer()
-            .when(selected, |this| this.bg(accent).text_color(white()))
+            .when(selected, |this| this.bg(selection).text_color(white()))
             // What's pointed at is picked: what Return runs.
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if this.palette.point_at(ix) {

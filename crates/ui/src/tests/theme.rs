@@ -35,20 +35,36 @@ fn panels_have_whats_behind_a_see_through_window_blurred_or_under_glass_by_their
     }
 }
 
-/// How much brighter one gray is than another, as WCAG 2 has it: 1 for the
-/// same, up to 21.
-fn contrast(a: f32, b: f32) -> f32 {
-    let light = |gray: f32| match gray {
-        ..=0.04045 => gray / 12.92,
-        _ => ((gray + 0.055) / 1.055).powf(2.4),
+const LOOKS: [PanelLook; 5] = [
+    PanelLook::Plain,
+    PanelLook::Frosted,
+    PanelLook::Glass,
+    PanelLook::Glow,
+    PanelLook::Tint,
+];
+
+/// How much brighter one color is than another, as WCAG 2 has it: 1 for
+/// the same, up to 21.
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let light = |part: f32| match part {
+        ..=0.04045 => part / 12.92,
+        _ => ((part + 0.055) / 1.055).powf(2.4),
+    };
+    let light = |color: Hsla| {
+        let color = color.to_rgb();
+        0.2126 * light(color.r) + 0.7152 * light(color.g) + 0.0722 * light(color.b)
     };
     let (a, b) = (light(a), light(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
-/// `color` laid over a gray, `under`.
-fn over(color: Hsla, under: f32) -> f32 {
-    under * (1. - color.a) + color.l * color.a
+/// A panel drawn so, over a picture of one gray, `picture`.
+fn panel(look: PanelLook, dark: bool, picture: f32) -> Hsla {
+    let (brightness, tint) = backdrop::for_look(look, dark)
+        .map_or((1., backdrop::plain(dark)), |style| {
+            (style.brightness, style.tint)
+        });
+    gpui::hsla(0., 0., picture * brightness, 1.).blend(tint)
 }
 
 /// A menu in a window is over the window's own text.
@@ -56,9 +72,9 @@ fn over(color: Hsla, under: f32) -> f32 {
 fn a_windows_text_shows_through_a_plain_panel_too_faint_to_read() {
     for dark in [true, false] {
         let palette = Palette::standard(dark);
-        let window = palette.background.l;
-        let through = |under| over(backdrop::plain(dark), under);
-        let faint = contrast(through(over(palette.text, window)), through(window));
+        let window = palette.background;
+        let through = |under: Hsla| under.blend(backdrop::plain(dark));
+        let faint = contrast(through(window.blend(palette.text)), through(window));
         assert!((1.01..1.5).contains(&faint), "dark {dark}: {faint}");
     }
 }
@@ -70,28 +86,36 @@ fn text_reads_on_every_look_over_any_picture() {
     for dark in [true, false] {
         let picture = if dark { 1. } else { 0. };
         let palette = Palette::standard(dark);
-        for look in [
-            PanelLook::Plain,
-            PanelLook::Frosted,
-            PanelLook::Glass,
-            PanelLook::Glow,
-            PanelLook::Tint,
-        ] {
-            let (brightness, tint) = backdrop::for_look(look, dark)
-                .map_or((1., backdrop::plain(dark)), |style| {
-                    (style.brightness, style.tint)
-                });
-            let panel = over(tint, picture * brightness);
+        for look in LOOKS {
+            let panel = panel(look, dark, picture);
             for (what, color, least) in [
                 ("text", palette.text, 4.),
                 ("muted text", palette.text_muted, 2.5),
             ] {
-                let contrast = contrast(over(color, panel), panel);
+                let contrast = contrast(panel.blend(color), panel);
                 assert!(
                     contrast >= least,
                     "{look:?}, dark {dark}: {what} at {contrast} on {panel}"
                 );
             }
+        }
+    }
+}
+
+/// The row picked is see-through, over any picture, and white reads on it
+/// as on no less than a large control must have it, 3 to 1.
+#[test]
+fn white_reads_on_a_see_through_selection_on_every_look_over_any_picture() {
+    for dark in [true, false] {
+        let theme = Theme::new("".into(), Palette::standard(dark), dark);
+        assert!(theme.selection.a < theme.accent.a, "dark {dark}");
+        for (look, picture) in LOOKS.into_iter().flat_map(|look| [(look, 0.), (look, 1.)]) {
+            let row = panel(look, dark, picture).blend(theme.selection);
+            let contrast = contrast(gpui::white(), row);
+            assert!(
+                contrast >= 3.,
+                "{look:?}, dark {dark}, over {picture}: {contrast}"
+            );
         }
     }
 }
