@@ -45,7 +45,7 @@ impl PlayerWindow {
     /// float. While one is maximized, that one is shown instead. False if
     /// there are fewer.
     pub fn focus_block_number(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
-        let read = self.reading_order();
+        let read = self.reading_order(cx);
         let Some(&id) = number.checked_sub(1).and_then(|at| read.get(at)) else {
             return false;
         };
@@ -56,12 +56,12 @@ impl PlayerWindow {
     /// The blocks as they're read: row by row from the top, each row from
     /// the left; in rows as Settings' columns lay them out, their order.
     /// Then those that float.
-    pub(in crate::player_window) fn reading_order(&self) -> Vec<EntityId> {
+    pub(in crate::player_window) fn reading_order(&self, cx: &App) -> Vec<EntityId> {
         let blocks = self.block_ids();
         let Some(arranged) = &self.arranged else {
             return blocks;
         };
-        let mut read = arranged.reading_order(self.room());
+        let mut read = self.fitted(arranged.clone(), cx).reading_order(self.room());
         read.extend(blocks.into_iter().filter(|&id| self.floats(id)));
         read
     }
@@ -192,7 +192,10 @@ impl PlayerWindow {
                 neighbor(from, count, count, toward)
             }
             _ if self.floats(front) => self.place_of(self.beside_float(front, toward, cx)?),
-            (Some(arranged), _) => self.place_of(arranged.neighbor(front, toward, self.room())?),
+            (Some(arranged), _) => {
+                let shown = self.fitted(arranged.clone(), cx);
+                self.place_of(shown.neighbor(front, toward, self.room())?)
+            }
             (None, _) => {
                 let count = self.places_for(front);
                 neighbor(from, count, columns(count, cx), toward)

@@ -30,6 +30,8 @@ pub(crate) struct TestWindowState {
     input_handler: Option<PlatformInputHandler>,
     is_fullscreen: bool,
     fullscreen_style: crate::FullscreenStyle,
+    // Plays: the shape it holds as the user resizes it.
+    shape_hold: crate::ShapeHold,
     // Plays.
     on_top: bool,
     // Plays: zoomed by `zoom`, unzoomed by it again.
@@ -105,6 +107,7 @@ impl TestWindow {
             input_handler: None,
             is_fullscreen: false,
             fullscreen_style: Default::default(),
+            shape_hold: Default::default(),
             on_top: false,
             zoomed: false,
             decorations: crate::Decorations::Server,
@@ -204,6 +207,21 @@ impl TestWindow {
         drop(lock);
         callback(size, scale_factor);
         self.0.lock().resize_callback = Some(callback);
+    }
+
+    /// Plays: resized by the user, who drags it to each of `sizes` and lets
+    /// go, as a system asks: in the shape it holds, inside its inset.
+    pub fn simulate_drag_resize(&mut self, sizes: &[Size<Pixels>]) {
+        for &to in sizes {
+            let mut lock = self.0.lock();
+            let inset = lock.client_inset.unwrap_or_default() * 2.;
+            let inset = crate::size(inset, inset);
+            let now = lock.bounds.size - inset;
+            let held = lock.shape_hold.resized(now, to - inset, None) + inset;
+            drop(lock);
+            self.simulate_resize(held);
+        }
+        self.0.lock().shape_hold.let_go();
     }
 
     pub(crate) fn simulate_active_status_change(&self, active: bool) {
@@ -381,6 +399,11 @@ impl PlatformWindow for TestWindow {
     // Plays.
     fn is_on_top(&self) -> bool {
         self.0.lock().on_top
+    }
+
+    // Plays.
+    fn hold_shape(&self, shape: Option<crate::HeldShape>) {
+        self.0.lock().shape_hold.hold(shape);
     }
 
     // Plays.

@@ -921,6 +921,13 @@ impl VisualTestContext {
         self.simulate_window_resize(self.window, size)
     }
 
+    /// Plays: the user drags the window's edge or corner, to each of
+    /// `sizes`, and lets go: the window takes them in the shape it holds
+    /// (`Window::hold_shape`).
+    pub fn simulate_drag_resize(&self, sizes: &[Size<Pixels>]) {
+        self.test_window(self.window).simulate_drag_resize(sizes);
+    }
+
     /// Plays: who draws the window's decorations from now on, as Wayland
     /// tells it, drawn again: the app (`Decorations::Client`) on GNOME.
     pub fn simulate_decorations(&mut self, decorations: crate::Decorations) {

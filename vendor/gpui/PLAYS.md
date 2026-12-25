@@ -799,6 +799,22 @@ puts it back in the Space it came from at the end, and one moved to
 another display before that was in neither. The test window keeps the
 style.
 
+`src/window/held_shape.rs`, hooked into `src/window.rs`,
+`src/platform.rs` and every platform's window: `Window::hold_shape` has a
+window hold a `HeldShape` as the user resizes it: past a base that stays as
+big, such as a toolbar's height, a ratio of width to height, and a least
+size. A side that's dragged leads and the other follows; a corner goes to
+the size nearest the pointer (`ShapeHold`). On macOS the window delegate's
+`windowWillResize:toSize:` gives each size, no bigger than the screen's
+visible part, but only while the user drags
+(`src/platform/mac/window/shaping.rs`). On Wayland a configure's size is
+taken in the shape (`shaped_size`), as is the one that ends the resize,
+which compositors send with the size they last asked for; not one that
+tiles the window. X11 leaves it to the window manager, by the size hints'
+aspect and base size (`shaped_hints`, in
+`src/platform/linux/x11/window/shaping.rs`). A test window is dragged with
+`VisualTestContext::simulate_drag_resize`.
+
 `src/platform.rs`, `src/window.rs`, and the X11, Wayland and test
 platforms: on X11 a display is a RandR monitor rather than an X screen,
 which spans every monitor (`X11Display::all`, in

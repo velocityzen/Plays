@@ -7,6 +7,7 @@ mod empty_view;
 mod float;
 mod floating_view;
 mod grid_view;
+mod lock;
 mod mouse_view;
 #[allow(clippy::module_inception)]
 mod player_window;

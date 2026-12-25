@@ -548,6 +548,8 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
             self.toggle_fullscreen();
         }
     }
+    /// Plays: the shape the window holds as the user resizes it, if any.
+    fn hold_shape(&self, _shape: Option<crate::HeldShape>) {}
     /// Plays: move the window to `bounds`, at that size, in the terms of
     /// `bounds()`; where the system lets apps place windows.
     fn set_frame(&self, _bounds: Bounds<Pixels>) {}

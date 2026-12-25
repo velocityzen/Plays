@@ -196,6 +196,28 @@ fn fits_or_covers() {
 }
 
 #[test]
+fn a_block_sized_for_its_picture_in_whole_pixels_is_filled() {
+    let picture = (1920.0, 1080.0);
+    let in_block = |width: f32, height: f32, cover: bool| {
+        let block = Bounds {
+            origin: point(px(10.), px(20.)),
+            size: size(px(width), px(height)),
+        };
+        (fit(block, picture, cover), block)
+    };
+    // 853 1/3 wide it would be, and 480 tall.
+    for (width, height) in [(853., 480.), (854., 480.), (853., 479.5)] {
+        for cover in [false, true] {
+            let (shown, block) = in_block(width, height, cover);
+            assert_eq!(shown, block, "{width} by {height}");
+        }
+    }
+    // Bars there's room for show.
+    let (shown, block) = in_block(853., 490., false);
+    assert!(shown.size.height < block.size.height - px(9.));
+}
+
+#[test]
 fn goes_round_the_ratios_either_way_through_none() {
     let next = |ratio| step_ratio(ratio, &CROPS, false);
     let back = |ratio| step_ratio(ratio, &CROPS, true);

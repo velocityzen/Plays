@@ -38,6 +38,9 @@ use super::{X11Display, XINPUT_ALL_DEVICE_GROUPS, XINPUT_ALL_DEVICES};
 // Plays: see `fullscreen_frame`.
 mod placing;
 use placing::{fullscreen_frame, move_resize_data};
+// Plays: see `Window::hold_shape`.
+mod shaping;
+use shaping::shaped_hints;
 
 x11rb::atom_manager! {
     pub XcbAtoms: AtomsCookie {
@@ -287,6 +290,8 @@ pub struct X11WindowState {
     // Plays: where the window was when asked to go full screen, as the
     // window manager says it is full screen only after it has moved it.
     fullscreen_restore: Option<Bounds<Pixels>>,
+    // Plays: the shape its size hints ask the window manager to hold.
+    shape_hold: crate::ShapeHold,
     client_side_decorations_supported: bool,
     decorations: WindowDecorations,
     edge_constraints: Option<EdgeConstraints>,
@@ -711,6 +716,7 @@ impl X11WindowState {
                 hovered: false,
                 fullscreen: false,
                 fullscreen_restore: None,
+                shape_hold: Default::default(),
                 maximized_vertical: false,
                 maximized_horizontal: false,
                 hidden: false,
@@ -1545,6 +1551,29 @@ impl PlatformWindow for X11Window {
         )
         .log_err();
         xcb_flush(&self.0.xcb);
+    }
+
+    // Plays: as its size hints ask, which are sent again only as the shape
+    // changes.
+    fn hold_shape(&self, shape: Option<crate::HeldShape>) {
+        let mut state = self.0.state.borrow_mut();
+        if !state.shape_hold.hold(shape) {
+            return;
+        }
+        let scale_factor = state.scale_factor;
+        drop(state);
+        let (xcb, x_window) = (&self.0.xcb, self.0.x_window);
+        maybe!({
+            let hints = WmSizeHints::get_normal_hints(xcb, x_window)?.reply()?;
+            let hints = shaped_hints(hints.unwrap_or_default(), shape, scale_factor);
+            check_reply(
+                || "X11 change of WM_SIZE_HINTS failed.",
+                hints.set_normal_hints(xcb, x_window),
+            )?;
+            anyhow::Ok(())
+        })
+        .log_err();
+        xcb_flush(xcb);
     }
 
     // Plays.

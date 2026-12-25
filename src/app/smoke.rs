@@ -150,10 +150,13 @@ pub enum Scenario {
     /// A player window's traffic lights where it puts them as they fade
     /// out and in again; macOS only.
     TrafficLights,
+    /// A window locked to its media, its sides and a corner dragged, keeping
+    /// its video's shape; macOS only.
+    Locked,
 }
 
 impl Scenario {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -173,6 +176,7 @@ impl Scenario {
         Self::AddDialogs,
         Self::Resume,
         Self::TrafficLights,
+        Self::Locked,
     ];
 
     pub fn name(self) -> &'static str {
@@ -196,6 +200,7 @@ impl Scenario {
             Self::AddDialogs => "add-dialogs",
             Self::Resume => "resume",
             Self::TrafficLights => "traffic-lights",
+            Self::Locked => "locked",
         }
     }
 
@@ -276,6 +281,7 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
             | Scenario::HeldUp
             | Scenario::AddDialogs
             | Scenario::TrafficLights
+            | Scenario::Locked
     ) && !cfg!(target_os = "macos")
     {
         println!("smoke {}: skipped, macOS only", scenario.name());
@@ -406,12 +412,15 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::AddDialogs => add_dialogs(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::TrafficLights => traffic_lights(cx).await,
+            #[cfg(target_os = "macos")]
+            Scenario::Locked => locked(cx).await,
             #[cfg(not(target_os = "macos"))]
             Scenario::HelpMenu
             | Scenario::EditingKeys
             | Scenario::HeldUp
             | Scenario::AddDialogs
-            | Scenario::TrafficLights => Ok(()),
+            | Scenario::TrafficLights
+            | Scenario::Locked => Ok(()),
         };
         finish(scenario, started, result)
     })
@@ -1018,6 +1027,54 @@ fn traffic_lights_placed(cx: &mut App) -> Option<(Point<Pixels>, bool)> {
         .update(cx, |_, window, _| traffic_lights::placed(window))
         .ok()
         .flatten()
+}
+
+/// A window locked to its media keeps its 4:3 video's shape, whichever side
+/// or corner of it is dragged: AppKit asks how big it goes to only as it
+/// follows the mouse.
+#[cfg(target_os = "macos")]
+async fn locked(cx: &mut AsyncApp) -> Result<(), String> {
+    cx.update(|cx| {
+        Settings::update(cx, Save::Later, |settings| settings.lock_to_media = true);
+    })
+    .map_err(|_| "the app went away")?;
+    open(cx, &["clip.mp4"]).await?;
+    let mut before = settle(cx).await?;
+    for (side, from, by) in [
+        ("right side", (1., 0.5), (240., 0.)),
+        ("bottom", (0.5, 0.), (0., -90.)),
+        ("left side", (0., 0.5), (90., 0.)),
+        ("bottom right corner", (1., 0.), (120., -30.)),
+    ] {
+        cx.update(|cx| {
+            in_front(cx)?
+                .update(cx, |_, window, _| system::drag(window, from, by))
+                .map_err(|_| "the window went away".to_string())
+        })
+        .map_err(|_| "the app went away")??;
+        wait_for(
+            cx,
+            &format!("the window to be resized by its {side}"),
+            |cx| {
+                in_front(cx)
+                    .and_then(|window| {
+                        window
+                            .update(cx, |_, window, _| window.bounds().size != before)
+                            .map_err(|_| "the window went away".to_string())
+                    })
+                    .unwrap_or(false)
+            },
+        )
+        .await?;
+        let after = settle(cx).await?;
+        if (after.width - after.height * (4. / 3.)).abs() > px(1.) {
+            return Err(format!(
+                "dragged by its {side}, the window is {after:?}, not 4:3"
+            ));
+        }
+        before = after;
+    }
+    Ok(())
 }
 
 /// Each dialog that adds to a block, a file of tracks or files to its

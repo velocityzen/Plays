@@ -116,6 +116,25 @@ fn marking_the_block_in_front_is_turned_on_and_off(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn locking_windows_to_their_media_is_turned_on_and_off(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let locked =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().lock_to_media);
+    click(&mut settings, "pane-Appearance");
+    let titled = testing::painted(&mut settings)
+        .iter()
+        .any(|(text, _)| text == "Lock window to media size");
+    assert!(titled, "the row titled Lock window to media size");
+    assert!(!locked(&mut settings), "off till it's turned on");
+    testing::scroll_to(&mut settings, "lock-to-media");
+    click(&mut settings, "lock-to-media");
+    assert!(locked(&mut settings));
+    click(&mut settings, "lock-to-media");
+    assert!(!locked(&mut settings), "and off again");
+}
+
+#[gpui::test]
 fn an_empty_window_at_launch_and_quitting_with_the_last_are_turned_off_and_on(
     cx: &mut TestAppContext,
 ) {

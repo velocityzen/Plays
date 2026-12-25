@@ -184,7 +184,8 @@ impl PlayerWindow {
         let frame = self.float_frame(id)?;
         let room = self.room();
         let bounds = frame.bounds(shape(self.block(id)?.read(cx)), room);
-        self.arrangement(cx)?.beyond(bounds, toward, room)
+        self.fitted(self.arrangement(cx)?, cx)
+            .beyond(bounds, toward, room)
     }
 
     /// The blocks floating, the lowest first, as `window.inspect` and

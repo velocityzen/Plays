@@ -48,6 +48,7 @@ GPU-accelerated UI framework of Zed.
 - Drag blocks between windows or make it its own
 - Float a block over the others in its window (⌥⌘F): drag it anywhere, resize it by its edges, or drag it with ⌥ to put it back
 - Move between blocks and windows with the keyboard: ⌘1 to ⌘9 go to the blocks of a window, and ⌥⌘1 to ⌥⌘9 to the windows
+- Lock a window to its media: resized, it keeps the shape of its videos, with no black bars
 - Name blocks and windows
 - Float on top, always or only during playback
 - Video only (`H` Hide _all_ of UI): no panel and no window buttons

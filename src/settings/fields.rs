@@ -550,6 +550,7 @@ settings! {
         Kind::Choice(|| choices(&ICON_COLORS)),
     ),
     COLUMNS = ("columns", "Columns", "Appearance", Kind::Choice(|| choices(&super::COLUMNS))),
+    LOCK_TO_MEDIA = ("lock_to_media", "Lock window to media size", "Appearance", Kind::Toggle),
     BLOCK_FOCUS = (
         "block_focus",
         "Block focus",

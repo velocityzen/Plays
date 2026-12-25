@@ -118,6 +118,10 @@ pub struct Settings {
     pub languages: Languages,
     /// 0 picks a column count automatically.
     pub columns: u32,
+    /// Player windows keep the shape of their media as they're resized,
+    /// each block's cell as its video is, and take the new one as that
+    /// changes.
+    pub lock_to_media: bool,
     pub block_focus: BlockFocus,
     /// In a window of several blocks, the name of the one in front glows
     /// in the accent color while its top bar shows.
@@ -206,6 +210,7 @@ impl Default for Settings {
             hardware_decoding: true,
             languages: Languages::default(),
             columns: 0,
+            lock_to_media: false,
             block_focus: BlockFocus::UnderMouse,
             mark_block_in_front: false,
             controls: ControlsVisibility::OnHover,

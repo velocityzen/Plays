@@ -1,5 +1,8 @@
 // Plays: see `Behind`.
 mod behind;
+// Plays: see `Window::hold_shape`.
+mod shaping;
+use shaping::{window_did_end_live_resize, window_will_resize};
 // Plays: see `floating_behavior`.
 mod on_top;
 pub(super) use on_top::NSFloatingWindowLevel;
@@ -317,6 +320,15 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
             sel!(windowDidResize:),
             window_did_resize as extern "C" fn(&Object, Sel, id),
         );
+        // Plays.
+        decl.add_method(
+            sel!(windowWillResize:toSize:),
+            window_will_resize as extern "C" fn(&Object, Sel, id, NSSize) -> NSSize,
+        );
+        decl.add_method(
+            sel!(windowDidEndLiveResize:),
+            window_did_end_live_resize as extern "C" fn(&Object, Sel, id),
+        );
         decl.add_method(
             sel!(windowDidChangeOcclusionState:),
             window_did_change_occlusion_state as extern "C" fn(&Object, Sel, id),
@@ -449,6 +461,8 @@ struct MacWindowState {
     // it covers its display.
     fullscreen_style: crate::FullscreenStyle,
     covering: Option<Covering>,
+    // Plays: the shape it holds as the user resizes it.
+    shape_hold: crate::ShapeHold,
     // Plays: leaving the Space of its own, still full screen until it's
     // back in the one it came from: a window moved to another display
     // meanwhile is put back in that one's, where it isn't.
@@ -830,6 +844,7 @@ impl MacWindow {
                 on_top: false,
                 fullscreen_style: Default::default(),
                 covering: None,
+                shape_hold: Default::default(),
                 leaving_fullscreen: false,
                 frame_left_out: false,
                 idle: false,
@@ -1500,6 +1515,11 @@ impl PlatformWindow for MacWindow {
                 }
             })
             .detach();
+    }
+
+    // Plays.
+    fn hold_shape(&self, shape: Option<crate::HeldShape>) {
+        self.0.lock().shape_hold.hold(shape);
     }
 
     // Plays.

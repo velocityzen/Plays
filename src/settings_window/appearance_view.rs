@@ -75,6 +75,12 @@ impl Pane for AppearancePane {
                             .on_select(|&v, _, cx| set(&setting::COLUMNS, v, cx)),
                     ),
                     row_for(
+                        &setting::LOCK_TO_MEDIA,
+                        Some("Resized, it keeps its videos' shapes, with no black bars".into()),
+                        Switch::new("lock-to-media", s.lock_to_media)
+                            .on_toggle(|&on, _, cx| set(&setting::LOCK_TO_MEDIA, on, cx)),
+                    ),
+                    row_for(
                         &setting::BLOCK_FOCUS,
                         None,
                         Segmented::new("block-focus", &fields::BLOCK_FOCUSES, s.block_focus)

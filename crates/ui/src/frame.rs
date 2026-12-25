@@ -150,6 +150,11 @@ pub fn around(content: Size<Pixels>, decorations: Decorations) -> Size<Pixels> {
     )
 }
 
+/// How big what's in a window `outside` big is, inside its frame's margins.
+pub fn inside(outside: Size<Pixels>, decorations: Decorations) -> Size<Pixels> {
+    outside - around(Size::default(), decorations)
+}
+
 /// The margin on each side of a window: `EDGE` on each that isn't tiled
 /// where the app draws its decorations, none where the system does.
 pub fn margins(decorations: Decorations) -> Edges<Pixels> {

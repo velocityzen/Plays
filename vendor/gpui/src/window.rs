@@ -64,6 +64,10 @@ mod client_decorations;
 mod clip_shape;
 // Plays: see `ContentTransform`.
 mod content_transform;
+// Plays: see `HeldShape`.
+mod held_shape;
+pub use held_shape::HeldShape;
+pub(crate) use held_shape::ShapeHold;
 // Plays: see `Window::paint_hole`.
 mod hole;
 // Plays: see `Window::set_fullscreen_style`.

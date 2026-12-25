@@ -252,13 +252,19 @@ fn sampling(orientation: Orientation, (fx, fy): (f32, f32)) -> ContentTransform 
 }
 
 /// A picture of `picture` size fitted in `bounds` (letterboxed) or
-/// covering them (overflowing), centered.
+/// covering them (overflowing), centered. Where that leaves less than a
+/// pixel over, as in a window sized for it, which is sized in whole ones,
+/// it fills them.
 pub fn fit(bounds: Bounds<Pixels>, (width, height): (f32, f32), cover: bool) -> Bounds<Pixels> {
     if width <= 0.0 || height <= 0.0 {
         return bounds;
     }
-    let scale_x = f32::from(bounds.size.width) / width;
-    let scale_y = f32::from(bounds.size.height) / height;
+    let (across, down) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let over = (across - down * width / height).abs();
+    if over.min((down - across * height / width).abs()) < 1.0 {
+        return bounds;
+    }
+    let (scale_x, scale_y) = (across / width, down / height);
     let scale = if cover {
         scale_x.max(scale_y)
     } else {

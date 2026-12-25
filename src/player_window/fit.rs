@@ -1,5 +1,6 @@
 //! Sizing a window to the videos opened in it: each at its own size, in the
-//! grid's rows or as they were arranged, but no bigger than the screen. As files open, however long
+//! grid's rows or as they were arranged, or in cells shaped as they are
+//! (`locking`), but no bigger than the screen. As files open, however long
 //! that takes (a network drive can take a while), and not if the window
 //! was resized meanwhile; after that the window is the user's to size, or
 //! to have sized so again with Video → Match Video Size.
@@ -92,6 +93,9 @@ impl PlayerWindow {
                         } else {
                             this.fit_window(window, Sizing::Opening, cx);
                         }
+                        // Locked to its media, it keeps their shape from
+                        // now on.
+                        this.follow_lock(window, cx);
                         true
                     })
                 });
@@ -134,6 +138,9 @@ impl PlayerWindow {
         if !may || self.blocks.is_empty() {
             return;
         }
+        if self.fit_locked(window, cx) {
+            return;
+        }
         // Those that float are over the others, which have the room.
         let blocks: Vec<_> = (self.blocks.iter())
             .filter(|block| !self.floats(block.entity_id()))
@@ -170,7 +177,7 @@ impl PlayerWindow {
 
 /// How big a block's video shows, turned and adjusted, at a point a pixel;
 /// an audio file's block takes the size its own window would have.
-fn shown_size(view: &Block) -> Option<Size<Pixels>> {
+pub(in crate::player_window) fn shown_size(view: &Block) -> Option<Size<Pixels>> {
     if let Some(framing) = view.framing() {
         let (width, height) = framing.size;
         return Some(size(px(width), px(height)));
@@ -255,7 +262,7 @@ fn needs(node: &Node, cell: Size<Pixels>) -> Size<Pixels> {
 }
 
 /// The screen the window is on, and putting the window on it.
-mod screen {
+pub(in crate::player_window) mod screen {
     use gpui::{App, Pixels, Size, Window, size};
 
     use super::SCREEN_MARGIN;

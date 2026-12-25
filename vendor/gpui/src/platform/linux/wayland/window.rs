@@ -123,6 +123,8 @@ pub struct WaylandWindowState {
     client_inset: Option<Pixels>,
     /// Plays: see `Window::set_client_corner_radius`.
     client_corner_radius: Pixels,
+    /// Plays: see `Window::hold_shape`.
+    shape_hold: crate::ShapeHold,
 }
 
 #[derive(Clone)]
@@ -200,6 +202,7 @@ impl WaylandWindowState {
             window_controls: WindowControls::default(),
             client_inset: None,
             client_corner_radius: px(0.0),
+            shape_hold: Default::default(),
         })
     }
 
@@ -412,6 +415,10 @@ impl WaylandWindowStatePtr {
                             state.window_bounds.size,
                             state.inset(),
                         );
+                        // Plays: in the shape it holds.
+                        let (now, inset) = (state.bounds.size, state.inset());
+                        configure.size =
+                            shaped_size(&mut state.shape_hold, &configure, now, inset);
                         if let Some(size) = configure.size {
                             state.window_bounds = Bounds {
                                 origin: Point::default(),
@@ -1116,6 +1123,11 @@ impl PlatformWindow for WaylandWindow {
         self.borrow_mut().client_corner_radius = radius;
     }
 
+    // Plays.
+    fn hold_shape(&self, shape: Option<crate::HeldShape>) {
+        self.borrow_mut().shape_hold.hold(shape);
+    }
+
     fn set_client_inset(&self, inset: Pixels) {
         let mut state = self.borrow_mut();
         if Some(inset) != state.client_inset {
@@ -1270,6 +1282,30 @@ fn floating_size(
     } else {
         compute_outer_size(inset, configure.size, configure.tiling)
     }
+}
+
+// Plays: the size a configure gives a window that is neither full screen nor
+// maximized, `now` big, in the shape it holds, its inset around it. Not one
+// the compositor tiles, whose size is given. Compositors end a resize with a
+// configure for the size they last asked for, not the one it took: that one
+// is held as the resize was.
+fn shaped_size(
+    hold: &mut crate::ShapeHold,
+    configure: &InProgressConfigure,
+    now: Size<Pixels>,
+    inset: Pixels,
+) -> Option<Size<Pixels>> {
+    let inset = size(inset * 2., inset * 2.);
+    let shaped = match configure.size {
+        Some(to) if !configure.tiling.is_tiled() => {
+            Some(hold.resized(now - inset, to - inset, None) + inset)
+        }
+        given => given,
+    };
+    if !configure.resizing {
+        hold.let_go();
+    }
+    shaped
 }
 
 // Plays: the window's geometry in a surface of `size`, in the surface's own

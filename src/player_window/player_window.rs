@@ -21,6 +21,8 @@ pub(super) mod floating;
 pub(super) mod focus;
 #[path = "inspect.rs"]
 pub(super) mod inspect;
+#[path = "locking.rs"]
+pub(super) mod locking;
 #[path = "naming.rs"]
 pub(super) mod naming;
 #[path = "on_top.rs"]
@@ -45,6 +47,7 @@ use gpui::{
     Pixels, SharedString, Size, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 
+use self::locking::Lock;
 use super::arrangement::Node;
 use super::fit::Fitting;
 use super::float::Float;
@@ -114,6 +117,8 @@ pub struct PlayerWindow {
     /// Those that float over the others, the lowest first, which come
     /// after them in `blocks`.
     floating: Vec<Float>,
+    /// What it keeps, locked to its media.
+    lock: Lock,
     /// How big it is inside, as last drawn: what a block's cell is split
     /// along the longer side of, and blocks are beside each other in.
     room: Size<Pixels>,
@@ -291,10 +296,11 @@ impl PlayerWindow {
         }
     }
 
-    /// What it keeps up with as it's drawn: floating on top, its title and
-    /// moving to another screen.
+    /// What it keeps up with as it's drawn: the shape of its media, floating
+    /// on top, its title and moving to another screen.
     pub(super) fn drawn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.room = window.viewport_size();
+        self.follow_lock(window, cx);
         self.update_on_top(window, cx);
         self.update_title(window, cx);
         self.finish_moving(window, cx);
@@ -372,6 +378,7 @@ impl PlayerWindow {
             blocks: Vec::new(),
             arranged: None,
             floating: Vec::new(),
+            lock: Lock::default(),
             room: window.viewport_size(),
             maximized: None,
             active: None,

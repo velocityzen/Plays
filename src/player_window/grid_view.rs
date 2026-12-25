@@ -58,7 +58,7 @@ pub(super) enum Dropping {
 pub(super) struct Slot {
     pub(super) block: Entity<Block>,
     pub(super) view: Entity<BlockView>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl GridView {
@@ -150,14 +150,23 @@ impl PlayerWindowView {
             BlockViewEvent::PictureClicked { to_front: false } => this.picture_clicked(cx),
             // Whether the window lets what's behind it show changes.
             BlockViewEvent::SeeThrough => cx.notify(),
-            // For the menus, which hear it themselves.
-            BlockViewEvent::Changed => {}
+            // For the menus, which hear it themselves, and the shape of a
+            // window locked to its media.
+            BlockViewEvent::Changed => this.picture_changed(cx),
         });
+        // As its picture is turned or cropped, say.
+        let observed = cx.observe(&block, |this, _, cx| this.picture_changed(cx));
         Slot {
             block,
             view,
-            _subscription: subscription,
+            _subscriptions: [subscription, observed],
         }
+    }
+
+    /// A block's picture may be another shape than it was.
+    fn picture_changed(&mut self, cx: &mut Context<Self>) {
+        self.player_window
+            .update(cx, |player_window, cx| player_window.picture_changed(cx));
     }
 
     /// The window let go of `block`: closed (`closed`), so what it drew
@@ -183,10 +192,7 @@ impl PlayerWindowView {
         let maximized = player_window
             .maximized()
             .filter(|&id| blocks.iter().any(|block| block.entity_id() == id));
-        let layout = match maximized {
-            Some(id) => Some(Node::Block(id)),
-            None => player_window.arrangement(cx),
-        };
+        let layout = player_window.layout(cx);
         self.grid.cells.borrow_mut().clear();
         let drawing = Drawing {
             blocks,

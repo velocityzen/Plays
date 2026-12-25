@@ -100,9 +100,11 @@ fn margins_and_rounding_go_by_the_sides_tiled() {
                 content.height + margins.top + margins.bottom
             )
         );
+        assert_eq!(inside(around(content, decorations), decorations), content);
     }
     assert_eq!(margins(Decorations::Server), Edges::default());
     assert_eq!(around(content, Decorations::Server), content);
+    assert_eq!(inside(content, Decorations::Server), content);
 }
 
 #[gpui::test]

@@ -100,3 +100,63 @@ fn a_windows_geometry_is_within_its_inset_in_the_surfaces_own_pixels() {
         "never empty"
     );
 }
+
+/// Twice as wide as it's tall.
+const TWICE: crate::HeldShape = crate::HeldShape {
+    ratio: 2.,
+    base: size(px(0.), px(0.)),
+    min: size(px(100.), px(50.)),
+};
+
+/// How big a window `now` big, inside its inset, goes with `configure`.
+fn shaped(
+    hold: &mut crate::ShapeHold,
+    configure: &InProgressConfigure,
+    now: Size<Pixels>,
+) -> Option<Size<Pixels>> {
+    let configure = InProgressConfigure {
+        size: configure.size.map(outer),
+        ..*configure
+    };
+    let inset = crate::size(INSET * 2., INSET * 2.);
+    shaped_size(hold, &configure, outer(now), INSET).map(|size| size - inset)
+}
+
+/// Dragged, a window is in the shape it holds inside its inset, and stays
+/// so as the compositor ends the resize with the size it last asked for.
+#[test]
+fn a_window_dragged_is_in_its_shape_once_let_go_too() {
+    let mut hold = crate::ShapeHold::default();
+    hold.hold(Some(TWICE));
+    let now = size(px(400.), px(200.));
+    let asked = size(px(600.), px(200.));
+    let dragging = InProgressConfigure {
+        resizing: true,
+        ..floating(Some(asked))
+    };
+    let held = size(px(600.), px(300.));
+    assert_eq!(shaped(&mut hold, &dragging, now), Some(held));
+    assert_eq!(shaped(&mut hold, &floating(Some(asked)), held), Some(held));
+    // Asked again, as it's put in front, it stays.
+    assert_eq!(shaped(&mut hold, &floating(Some(held)), held), Some(held));
+}
+
+/// A window tiled takes the size the compositor gives it, and one given
+/// none stays as it is.
+#[test]
+fn a_window_tiled_or_given_no_size_isnt_shaped() {
+    let mut hold = crate::ShapeHold::default();
+    hold.hold(Some(TWICE));
+    let now = size(px(400.), px(200.));
+    let half = size(px(960.), px(1080.));
+    let tiled = InProgressConfigure {
+        size: Some(half),
+        tiling: Tiling {
+            left: true,
+            ..Tiling::default()
+        },
+        ..floating(None)
+    };
+    assert_eq!(shaped_size(&mut hold, &tiled, now, INSET), Some(half));
+    assert_eq!(shaped(&mut hold, &floating(None), now), None);
+}

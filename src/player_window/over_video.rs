@@ -30,6 +30,11 @@ impl PlayerWindow {
         if self.video_only == on {
             return;
         }
+        // Locked to its media, its grid stays as big.
+        if TOOLBAR_SPACE > Pixels::ZERO && self.keep_grid(|this| this.video_only = on, window, cx) {
+            cx.notify();
+            return;
+        }
         self.video_only = on;
         let now = window.bounds().size;
         let height = if on {
@@ -84,7 +89,7 @@ impl PlayerWindow {
 
 /// Whether the window's size is its own to change: not full screen,
 /// maximized or tiled.
-fn free(window: &Window) -> bool {
+pub(in crate::player_window) fn free(window: &Window) -> bool {
     let tiled = matches!(
         window.window_decorations(),
         Decorations::Client { tiling } if tiling != Tiling::default()

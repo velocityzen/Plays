@@ -1,8 +1,9 @@
 //! What a smoke run asks macOS itself: whether an open or save dialog is
 //! up, in front of the app's windows and floating, as the window server
-//! has them; which menu is Help; and what keys do in a text field of its
-//! own.
+//! has them; which menu is Help; what keys do in a text field of its own;
+//! and a window's sides dragged.
 
+use gpui::Window;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, class, msg_send};
@@ -11,6 +12,8 @@ use objc2_app_kit::{
     NSNormalWindowLevel, NSResponder, NSWindow, NSWindowNumberListOptions, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
+
+use ui::appkit::ns_window;
 
 /// The open or save dialog up, if one is.
 fn dialog() -> Option<Retained<NSWindow>> {
@@ -60,6 +63,42 @@ pub fn cancel_dialog() {
         // main thread.
         let () = unsafe { msg_send![&*dialog, cancel: None::<&AnyObject>] };
     }
+}
+
+/// Press the mouse on `window` at `from`, from 0 to 1 across and up it, drag
+/// it `by` points, and let go: as events the app gets, not the pointer.
+pub fn drag(window: &Window, from: (f64, f64), by: (f64, f64)) {
+    /// How many moves it takes.
+    const MOVES: u32 = 12;
+    let Some((mtm, window)) = MainThreadMarker::new().zip(ns_window(window)) else {
+        return;
+    };
+    let frame = window.frame().size;
+    // A point inside, where its side is taken hold of.
+    let along = |at: f64, long: f64| (at * long).clamp(1., long - 1.);
+    let (x, y) = (along(from.0, frame.width), along(from.1, frame.height));
+    let send = |kind: NSEventType, moves: u32| {
+        let part = f64::from(moves) / f64::from(MOVES);
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            NSPoint::new(x + by.0 * part, y + by.1 * part),
+            NSEventModifierFlags::empty(),
+            0.,
+            window.windowNumber(),
+            None,
+            0,
+            1,
+            1.,
+        );
+        if let Some(event) = event {
+            NSApplication::sharedApplication(mtm).postEvent_atStart(&event, false);
+        }
+    };
+    send(NSEventType::LeftMouseDown, 0);
+    for moves in 1..=MOVES {
+        send(NSEventType::LeftMouseDragged, moves);
+    }
+    send(NSEventType::LeftMouseUp, MOVES);
 }
 
 /// A window of macOS's own, its text field being typed in, as the Help
