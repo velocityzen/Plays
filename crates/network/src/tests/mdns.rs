@@ -1,6 +1,7 @@
 use super::Advertised as _;
 use super::*;
 use crate::room::{MOST_AT_ONE, MOST_KEPT};
+use mdns_sd::UnregisterStatus;
 
 /// Devices that are a name, made from one record of the first type, or
 /// one of the second if there's none of the first.
@@ -538,6 +539,27 @@ fn an_advert_renamed_has_its_addresses_at_another_host() {
     advert.set_txt(&[("dec", "hevc")]).unwrap();
     assert_eq!(found_at(&kitchen, "hevc"), renamed);
     let _ = daemon.shutdown();
+}
+
+/// Renamed, whether to another name or to the same in another case, an
+/// advert has the new name and only that.
+#[test]
+fn an_advert_renamed_is_advertised_as_that_alone() {
+    let id = unique("alone");
+    let study = format!("Study {id}");
+    for name in [format!("STUDY {id}"), format!("Kitchen {id}")] {
+        let mut advert = Advert::start(&host(), advertised(&study, &[("id", &id)])).unwrap();
+        advert.rename(&name).unwrap();
+        assert_eq!(advert.service.instance, name);
+        // What's advertised can be withdrawn, once.
+        let withdrawn = |fullname: &str| {
+            let said = advert.daemon.unregister(fullname).unwrap().recv();
+            matches!(said, Ok(UnregisterStatus::OK))
+        };
+        assert!(withdrawn(&advert.fullname), "{name} is advertised");
+        let before = service_info(&host(), &advertised(&study, &[]), Probe::First).unwrap();
+        assert!(!withdrawn(before.get_fullname()), "{study} is not");
+    }
 }
 
 /// Each name has a host of its own, which it has again once gone back to,

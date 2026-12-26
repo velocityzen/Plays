@@ -572,8 +572,10 @@ impl Advertised for Advert {
             instance: instance.to_owned(),
             ..self.service.clone()
         };
-        let fullname = register(&self.daemon, &self.host, &service, Probe::First)?;
+        // First, as a name in another case is the same one to mDNS: after,
+        // it would be the new one that's withdrawn.
         withdraw(&self.daemon, &self.fullname);
+        let fullname = register(&self.daemon, &self.host, &service, Probe::First)?;
         self.service = service;
         self.fullname = fullname;
         Ok(())
