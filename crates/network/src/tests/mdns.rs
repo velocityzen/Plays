@@ -503,6 +503,57 @@ fn an_advert_renamed_is_found_by_its_new_name() {
     });
 }
 
+/// Renamed, an advert has its addresses at another host: the name before,
+/// gone, takes its host's with it. A new TXT record leaves the host.
+#[test]
+fn an_advert_renamed_has_its_addresses_at_another_host() {
+    if !on_a_network() {
+        return;
+    }
+    // Straight from mDNS, as a record has no host.
+    let daemon = ServiceDaemon::new().unwrap();
+    let id = unique("hosts");
+    let (study, kitchen) = (format!("Study {id}"), format!("Kitchen {id}"));
+    let events = daemon.browse(&advertised(&study, &[]).kind).unwrap();
+    let found_at = |instance: &str, dec: &str| {
+        events
+            .iter()
+            .find_map(|event| match event {
+                ServiceEvent::ServiceResolved(service)
+                    if instance_name_unescaped(&service.fullname) == instance
+                        && service.txt_properties.get_property_val_str("dec") == Some(dec) =>
+                {
+                    Some(service.host.clone())
+                }
+                _ => None,
+            })
+            .expect("browsing goes on")
+    };
+
+    let mut advert = Advert::start(&host(), advertised(&study, &[("dec", "h264")])).unwrap();
+    let before = found_at(&study, "h264");
+    advert.rename(&kitchen).unwrap();
+    let renamed = found_at(&kitchen, "h264");
+    assert_ne!(renamed, before);
+    advert.set_txt(&[("dec", "hevc")]).unwrap();
+    assert_eq!(found_at(&kitchen, "hevc"), renamed);
+    let _ = daemon.shutdown();
+}
+
+/// Each name has a host of its own, which it has again once gone back to,
+/// in whatever case.
+#[test]
+fn a_name_has_a_host_of_its_own_and_always_the_same() {
+    let study = host_of("plays-3f2a.local.", "Study");
+    assert!(study.starts_with("plays-3f2a-"), "{study}");
+    assert!(study.ends_with(".local."), "{study}");
+    assert_eq!(study.matches('.').count(), 2, "{study}");
+    assert_ne!(study, host_of("plays-3f2a.local.", "Kitchen"));
+    assert_ne!(study, host_of("plays-77aa.local.", "Study"));
+    assert_eq!(study, host_of("plays-3f2a.local.", "Study"));
+    assert_eq!(study, host_of("plays-3f2a.local.", "STUDY"));
+}
+
 /// A TXT record it can't carry is refused, and the one before stays; the
 /// same one again isn't sent.
 #[test]

@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -513,7 +514,7 @@ const MOST_IN_A_TXT_ENTRY: usize = 255;
 /// till it's let go of, which withdraws it.
 pub struct Advert {
     daemon: ServiceDaemon,
-    /// The name its addresses go by, as `plays-3f2a.local.`: its own, as
+    /// What its hosts are named after, as `plays-3f2a.local.`: its own, as
     /// an advert withdrawn withdraws its host's addresses.
     host: String,
     service: Service,
@@ -534,8 +535,8 @@ pub trait Advertised {
 }
 
 impl Advert {
-    /// Advertise `service`, its addresses going by `host`. A TXT record
-    /// it can't carry is refused.
+    /// Advertise `service`, its addresses going by a name of their own
+    /// after `host`. A TXT record it can't carry is refused.
     pub fn start(host: &str, service: Service) -> Result<Self, AdvertError> {
         checked(&service.txt)?;
         let daemon = ServiceDaemon::new().map_err(AdvertError::Mdns)?;
@@ -640,8 +641,8 @@ enum Probe {
     Held,
 }
 
-/// Advertise `service` on `daemon`, its addresses going by `host`, or
-/// again with another TXT record: what it's advertised as.
+/// Advertise `service` on `daemon`, its addresses going by a name after
+/// `host`, or again with another TXT record: what it's advertised as.
 fn register(
     daemon: &ServiceDaemon,
     host: &str,
@@ -654,13 +655,27 @@ fn register(
     Ok(fullname)
 }
 
+/// The name the addresses of `instance` go by, as
+/// `plays-3f2a-5d41402abc4b2a76.local.` after `plays-3f2a.local.`. Each
+/// instance has its own, as one withdrawn takes its host's addresses with
+/// it, which would leave the one it's renamed to without. It's always the
+/// same one, or an instance renamed back would hear the goodbye to its host
+/// from before, and take it for another's.
+fn host_of(host: &str, instance: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    // Names are the same whatever their case.
+    instance.to_lowercase().hash(&mut hasher);
+    let (name, domain) = host.split_once('.').unwrap_or((host, ""));
+    format!("{name}-{:016x}.{domain}", hasher.finish())
+}
+
 /// What mDNS advertises `service` as, at each of this computer's
-/// addresses, which go by `host`.
+/// addresses, which go by a name after `host`.
 fn service_info(host: &str, service: &Service, probe: Probe) -> Result<ServiceInfo, AdvertError> {
     let mut info = ServiceInfo::new(
         &service.kind,
         &service.instance,
-        host,
+        &host_of(host, &service.instance),
         "",
         service.port,
         service.txt.as_slice(),
