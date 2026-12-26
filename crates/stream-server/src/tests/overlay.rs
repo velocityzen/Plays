@@ -136,9 +136,14 @@ fn a_pgs_canvas_is_fitted_to_the_frames_height_and_others_stretch_over_it() {
     near(across((1920, 1080), None, (960, 400)), WHOLE);
 }
 
-/// `bytes` written to a file of its own, named `name`.
+/// `bytes` written to a file named `name` in a folder of the test's own,
+/// which runs in a thread of its own.
 fn written(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-    let folder = std::env::temp_dir().join(format!("stream-server-overlay-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!(
+        "stream-server-overlay-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(name);
     std::fs::write(&path, bytes).unwrap();
