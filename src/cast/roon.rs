@@ -3,10 +3,10 @@
 //! which is asked for as it's picked; from then on, its zones are: an
 //! output each, or a few grouped.
 //!
-//! A server fetches what it's given, and takes no sound without its
-//! length: a file goes as it is where Roon plays its kind, else as a WAV.
-//! It plays what it's given at once, so what's to wait, paused, isn't
-//! given to it yet.
+//! A server fetches what it's given, and decodes it itself, so every song
+//! goes as the file it is, bit for bit, and as a WAV only once refused. It
+//! takes no sound without its length, and plays what it's given at once,
+//! so what's to wait, paused, isn't given to it yet.
 //!
 //! An output has no volume but its own, so the block's scales that, never
 //! past the most Roon is set to let it go to.
@@ -45,29 +45,16 @@ fn extension() -> Extension {
     }
 }
 
-/// What Roon plays, given as a file with its length: what it plays none
-/// of, or refuses, goes as a WAV.
+/// Every song goes as the file it is, bit for bit, as the server decodes
+/// it itself. One it refuses goes as a WAV.
 fn profile() -> Profile {
     Profile {
-        files: vec![
-            Container::Flac,
-            Container::Mp4,
-            Container::Wav,
-            Container::Mp3,
-        ],
+        as_it_is: true,
+        files: Vec::new(),
         hls: None,
-        stream: false,
         sound_stream: vec![Container::Wav],
-        fetches_urls: false,
-        video: Vec::new(),
-        audio: vec![
-            AudioCodec::Pcm,
-            AudioCodec::Flac,
-            AudioCodec::Alac,
-            AudioCodec::Aac,
-            AudioCodec::Mp3,
-        ],
-        max_channels: 2,
+        audio: vec![AudioCodec::Pcm],
+        max_channels: 8,
         ..Profile::default()
     }
 }
@@ -263,11 +250,11 @@ impl Target for RoonTarget {
         })?;
         Ok(Box::new(RoonSession {
             core: Core::new(session, events),
-            profile: profile(),
             song: None,
             given: Given::Yet { from: 0.0 },
             next: None,
             went_on: false,
+            refused: false,
             block: 1.0,
             loudness: HashMap::new(),
         }))
@@ -304,7 +291,7 @@ struct Song {
     media: Media,
     /// How long it is, in seconds.
     duration: Option<f64>,
-    /// A file as it is, not a WAV made of it.
+    /// The file as it is, not a WAV made of it.
     file: bool,
 }
 
@@ -345,14 +332,14 @@ struct Next {
 
 struct RoonSession {
     core: Core<::roon::Session>,
-    /// What the server is given: no file as it is any more, once it
-    /// refused one.
-    profile: Profile,
     song: Option<Song>,
     given: Given,
     next: Option<Next>,
     /// Whether it went on to what was next, not yet said.
     went_on: bool,
+    /// Whether it refused the song as the file it is, and is yet to be
+    /// given it as a WAV.
+    refused: bool,
     /// The block's volume.
     block: f32,
     /// Each output's volume, by its id, as the block's scales it.
@@ -409,14 +396,14 @@ impl RoonSession {
         Ok(())
     }
 
-    /// Why the song it refused, `from` seconds in, isn't played: a file as
-    /// it is, it's to be given it as a WAV, as all from now on.
-    fn refused(&mut self, from: f64) -> Error {
-        if !self.song.as_ref().is_some_and(|song| song.file) {
+    /// Why the song it refused, `from` seconds in, isn't played: as the
+    /// file it is, it's to be given it as a WAV.
+    fn refuse(&mut self, from: f64) -> Error {
+        self.refused = self.song.as_ref().is_some_and(|song| song.file);
+        if !self.refused {
             return Error::Unplayable;
         }
-        log::info!("roon: it can't play a file as it is: WAV from now on");
-        self.profile.files.clear();
+        log::info!("roon: it can't play the file as it is: a WAV of it instead");
         Error::FileRefused {
             from,
             playing: self.given != Given::ToPause,
@@ -442,7 +429,10 @@ fn turned(outputs: &[Output]) -> impl Iterator<Item = (&Output, Scale)> {
 
 impl Session for RoonSession {
     fn profile(&self) -> Profile {
-        self.profile.clone()
+        Profile {
+            as_it_is: !self.refused,
+            ..profile()
+        }
     }
 
     fn shows_cover(&self) -> bool {
@@ -457,6 +447,8 @@ impl Session for RoonSession {
             self.mute(true)?;
         }
         self.song = Some(Song::of(load));
+        // The next one goes as the file it is again.
+        self.refused = false;
         if load.autoplay {
             self.give(load.start)?;
         } else {
@@ -589,7 +581,7 @@ impl Session for RoonSession {
         }
         let duration = status.length.or(duration);
         let state = match status.state {
-            TrackState::Failed => return Err(self.refused(status.position)),
+            TrackState::Failed => return Err(self.refuse(status.position)),
             TrackState::Playing if status.at.is_some() => State::Playing,
             // Getting going, or yet to say from where.
             TrackState::Loading | TrackState::Playing => State::Buffering,

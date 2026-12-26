@@ -407,6 +407,11 @@ pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Err
     if request.profile.player {
         return to_a_player(media, request);
     }
+    if request.profile.as_it_is
+        && let Some(plan) = untouched(media, request)
+    {
+        return Ok(plan);
+    }
     let draw = bitmaps(media, request.subtitles.as_ref()).is_some()
         || draws_text(media, request)
         || misshapen(media, request);
@@ -589,6 +594,28 @@ fn to_a_player(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> 
         Source::Stream { .. } => Delivery::Direct,
     };
     Ok(sent_as_it_is(media, delivery, video, audio))
+}
+
+/// The plan for a device sent all as it is (`Profile::as_it_is`), whatever
+/// is to be done to it: it plays the sound it would of the file. None where
+/// that isn't the sound picked, where a stream comes as a playlist, and
+/// where its URL would tell the device a password.
+fn untouched(media: &MediaInfo, request: &CastRequest) -> Option<Plan> {
+    let (video, audio) = (media.first(Track::Video), media.first(Track::Audio));
+    let picked = pick(media, request.audio, Track::Audio).ok().flatten();
+    if picked.is_none() || picked != audio {
+        return None;
+    }
+    let delivery = match &request.source {
+        Source::File(_) => Delivery::File,
+        Source::Stream { url, .. }
+            if names_a_user(url) || media.container == crate::Container::Hls =>
+        {
+            return None;
+        }
+        Source::Stream { .. } => Delivery::Direct,
+    };
+    Some(sent_as_it_is(media, delivery, video, audio))
 }
 
 /// The plan for `media` sent by `delivery` as it is, its `video` and

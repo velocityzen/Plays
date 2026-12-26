@@ -249,7 +249,7 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | DLNA speaker                                                    | ✅    | ⬜    |
 | DLNA TV                                                         | ✅    | ⬜    |
 | Another Plays, cast to and casting here                         | ✅    | ⬜    |
-| Output of a Roon Server                                         | ⬜    | ⬜    |
+| Output of a Roon Server                                         | ✅    | ⬜    |
 | A TV's speakers, for a window sent to it                        | ⬜    | —     |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅    | —     |
 | A monitor's HDMI output with no speakers, set to Never          | ✅    | —     |

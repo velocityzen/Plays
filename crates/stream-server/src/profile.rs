@@ -118,6 +118,11 @@ pub struct Profile {
     /// and picture changes itself. It's sent the file, or the stream's
     /// URL, as it is, whatever is asked, never re-encoded or repackaged.
     pub player: bool,
+    /// It's sent every file as it is, whatever is in it and is to be done
+    /// to it, or the URL of a stream: but not where another sound is picked
+    /// than the first, for a playlist, or a URL with a password. That's made
+    /// for it as the rest says, and so is what it refuses, with this off.
+    pub as_it_is: bool,
 }
 
 /// Full HD's picture, 1080p: what nearly every TV and streaming stick
@@ -149,6 +154,7 @@ impl Default for Profile {
             max_channels: 2,
             fills: None,
             player: false,
+            as_it_is: false,
         }
     }
 }

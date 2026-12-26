@@ -34,11 +34,15 @@ asks the server to list Plays. Then the menu shows its zones.
 | What to play            | `audioinput:1/play` with `media_url`, `slot` `play`, and `seek_position_ms` to start partway | ✅     |
 | Playing and pausing     | `transport:2/control` with `play` and `pause`                                                | ✅     |
 | Seeking                 | `transport:2/seek`, `absolute`                                                               | ✅     |
-| The next song           | `play` with `slot` `queue`. The server goes on by itself                                     | ✅     |
+| The next song           | `play` with `slot` `queue`                                                                   | ✅     |
 | Where it is             | `Time`, about once a second, in whole seconds                                                | ✅     |
 | How it ended            | `EndedNaturally`, `OnToNext`, `MediaError`, `StoppedUser`                                    | ✅     |
 | Next and previous       | Asked of the session from Roon                                                               | ⬜     |
 | Grouping, moving a zone | `transport:2/group_outputs`, `transfer_zone`                                                 | ⬜     |
+
+The server goes on to the next song by itself if both songs have the same
+sample rate and bit depth. If it does not go on, Plays gives it the next song
+again when the first one ends, with a short pause between them.
 
 A server plays what it gets at once. So while a block is paused, Plays does
 not give the song. While Roon plays something else on the zone, Plays does
@@ -46,13 +50,17 @@ not pause it or seek in it.
 
 ## Media
 
-| Feature              | How                                                            | Plays |
-| -------------------- | -------------------------------------------------------------- | ----- |
-| A file, unchanged    | FLAC, WAV, MP3, and AAC or ALAC in MP4, of one or two channels | ✅     |
-| Any other sound      | WAV, made as it goes, in 16 or 24 bits, mixed down to stereo   | ✅     |
-| A file it refuses    | It is given again as a WAV, and so is every file after it      | ✅     |
-| Seeking in either    | HTTP `Range`                                                   | ✅     |
-| Sound with no length | The server refuses it, so live radio does not go               | —     |
+| Feature              | How                                                                                | Plays |
+| -------------------- | ---------------------------------------------------------------------------------- | ----- |
+| A file, unchanged    | Every song, in any format, stereo or surround                                      | ✅     |
+| A file it refuses    | Plays gives it again as a WAV of 16 or 24 bits. The next song goes as its own file | ✅     |
+| Another sound track  | A WAV, because the server plays the first track of a file                          | ✅     |
+| Seeking in either    | HTTP `Range`                                                                       | ✅     |
+| Sound with no length | The server refuses it, so live radio does not go                                   | —     |
+
+Roon 2.76 plays FLAC, WAV, AIFF, MP3, Ogg Vorbis, Opus, and AAC or ALAC in
+MP4. It refuses FLAC in Ogg or Matroska, ALAC with chapters, AAC with ADTS
+headers, and WMA.
 
 ## Volume and metadata
 

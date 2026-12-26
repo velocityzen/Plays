@@ -2,15 +2,17 @@
 //! as on the network, as someone at the screen would. The stream server is
 //! the real one, serving this computer only.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{TestAppContext, VisualTestContext};
+use gpui::{Entity, TestAppContext, VisualTestContext};
 use roon::Clock;
 use roon::fake::{FakeServer, TOKEN};
 
 use super::casting::{block, get, wait};
 use super::open;
+use crate::block::Block;
 use crate::cast::roon::RoonTarget;
 use crate::cast::{AppRoonServers, Casting, Phase, RoonServers};
 use crate::player_window::PlayerWindowHandle;
@@ -69,6 +71,31 @@ fn cast(cx: &mut VisualTestContext, fake: &FakeServer) -> String {
     fake.state().playing.as_ref().unwrap().url.clone()
 }
 
+/// Have `file` play once what plays in `view` ends: where it is.
+fn add(view: &Entity<Block>, cx: &mut VisualTestContext, file: &str) -> PathBuf {
+    let next = testing::fixture(file);
+    let added = view.update(cx, |view, cx| {
+        view.add_to_playlist(vec![media::Source::File(next.clone())], None, cx)
+    });
+    cx.run_until_parked();
+    drop(added);
+    next
+}
+
+/// Have what `fake` plays near its end, and wait for it to be given what's
+/// to play next: its URL.
+fn given_next(cx: &mut VisualTestContext, fake: &FakeServer, target: &RoonTarget) -> String {
+    fake.plays();
+    let length = fake.state().length;
+    fake.is_at(length / 1000 - 10);
+    wait(cx, "Roon to be given the next", |_| {
+        // It has heard all that Plays said once Plays hears it again.
+        target.catch_up();
+        fake.state().next.is_some()
+    });
+    fake.state().next.as_ref().unwrap().url.clone()
+}
+
 /// Until Plays is enabled in Roon, the menu has the server, which says
 /// how to; from then on, its outputs.
 #[gpui::test]
@@ -118,12 +145,15 @@ fn a_song_roon_plays_goes_as_it_is_and_plays_there(cx: &mut TestAppContext) {
     assert_eq!(fake.state().asked("control")[0]["control"], "pause");
 }
 
+/// As a WAV of the length the file says, and the song after it goes as the
+/// file it is again.
 #[gpui::test]
 fn a_song_roon_refuses_goes_again_as_a_wav(cx: &mut TestAppContext) {
     let fake = FakeServer::start();
-    let (window, mut cx, target) = start(cx, &fake, "tune.flac", true);
+    let (window, mut cx, target) = start(cx, &fake, "western-tags.mkv", true);
     let view = block(window, &cx);
-    assert!(cast(&mut cx, &fake).ends_with(".flac"));
+    let next = add(&view, &mut cx, "tune.flac");
+    assert!(cast(&mut cx, &fake).ends_with(".mkv"));
     let served = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| match view.picture_cast()?.1 {
             Phase::On { serves, .. } => Some(serves),
@@ -131,31 +161,63 @@ fn a_song_roon_refuses_goes_again_as_a_wav(cx: &mut TestAppContext) {
         })
     };
     wait(&mut cx, "it to be cast", |cx| served(cx).is_some());
-    let file = served(&mut cx);
+    assert_eq!(served(&mut cx).as_deref(), Some("as is"));
     fake.finish("MediaError");
     target.catch_up();
     wait(&mut cx, "it to be served otherwise", |cx| {
-        served(cx).is_some_and(|serves| Some(serves) != file)
+        served(cx).is_some_and(|serves| serves != "as is")
     });
     assert!(fake.wait_for(|state| state.playing.is_some()));
     let url = fake.state().playing.as_ref().unwrap().url.clone();
-    assert!(url.ends_with("sound.wav"), "{url}");
-    assert_eq!(&get(&url).1[..4], b"RIFF");
-}
-
-/// Roon takes no sound without its length, so what it doesn't play goes
-/// as a WAV of the length the file says.
-#[gpui::test]
-fn a_song_roon_doesnt_play_goes_as_a_wav_of_its_length(cx: &mut TestAppContext) {
-    let fake = FakeServer::start();
-    let (_, mut cx, _) = start(cx, &fake, "western-tags.mkv", true);
-    let url = cast(&mut cx, &fake);
     assert!(url.ends_with("sound.wav"), "{url}");
     let (status, body) = get(&url);
     assert_eq!(status, 200);
     assert_eq!(&body[..4], b"RIFF");
     let said = u32::from_le_bytes(body[4..8].try_into().unwrap());
     assert_eq!(said as usize + 8, body.len(), "all it said there'd be");
+
+    let url = given_next(&mut cx, &fake, &target);
+    assert!(get(&url).1 == std::fs::read(&next).unwrap(), "as it is");
+}
+
+/// Roon goes on by itself only to a song of the same rate and depth: to
+/// another, Plays goes on, and has Roon play it.
+#[gpui::test]
+fn a_next_song_roon_doesnt_go_on_to_is_played_there_all_the_same(cx: &mut TestAppContext) {
+    let fake = FakeServer::start();
+    let (window, mut cx, target) = start(cx, &fake, "tune.flac", true);
+    let view = block(window, &cx);
+    let next = add(&view, &mut cx, "tone.m4a");
+    let first = cast(&mut cx, &fake);
+    given_next(&mut cx, &fake, &target);
+    fake.go_no_further();
+    target.catch_up();
+    wait(&mut cx, "the block to go on", |cx| {
+        view.read_with(cx, |view, _| view.file() == Some(&next))
+    });
+    wait(&mut cx, "Roon to be given it to play", |_| {
+        target.catch_up();
+        fake.state().playing.is_some()
+    });
+    let given = fake.state().playing.as_ref().unwrap().url.clone();
+    assert_ne!(given, first);
+    assert!(get(&given).1 == std::fs::read(&next).unwrap(), "the next");
+}
+
+/// Whatever it is, bit for bit, as the server decodes it itself.
+#[gpui::test]
+fn every_song_goes_as_the_file_it_is(cx: &mut TestAppContext) {
+    for file in ["western-tags.mkv", "western-tags.wav", "tone.m4a"] {
+        let fake = FakeServer::start();
+        let (_, mut cx, _) = start(cx, &fake, file, true);
+        let url = cast(&mut cx, &fake);
+        let (status, body) = get(&url);
+        assert_eq!(status, 200);
+        assert!(
+            body == std::fs::read(testing::fixture(file)).unwrap(),
+            "{file}"
+        );
+    }
 }
 
 /// Roon's outputs are for music, so a video with nothing else to be cast

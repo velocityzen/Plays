@@ -509,6 +509,96 @@ fn a_player_is_sent_the_file_as_it_is_whatever_is_asked() {
     );
 }
 
+/// The profile of a device sent all as it is, which plays none of what is
+/// made for it but WAV.
+fn all_as_it_is() -> Profile {
+    Profile {
+        as_it_is: true,
+        files: Vec::new(),
+        hls: None,
+        sound_stream: vec![Container::Wav],
+        audio: vec![AudioCodec::Pcm],
+        max_channels: 1,
+        ..Profile::default()
+    }
+}
+
+/// A song of `streams` sounds, of no codec or container known.
+fn song(streams: usize) -> MediaInfo {
+    let mut media = with_pictures(VideoCodec::Other);
+    media.container = Container::Other;
+    let mut sound = media.streams.swap_remove(1);
+    if let StreamKind::Audio(audio) = &mut sound.kind {
+        audio.codec = AudioCodec::Other;
+    }
+    media.streams = (0..streams)
+        .map(|index| crate::media::StreamInfo {
+            index,
+            ..sound.clone()
+        })
+        .collect();
+    media
+}
+
+/// Whatever is in the file, and is to be done to it.
+#[test]
+fn a_device_sent_all_as_it_is_gets_the_file_untouched() {
+    let asked = CastRequest {
+        audio_delay: 0.5,
+        ..CastRequest::new(Source::File("song.xyz".into()), all_as_it_is())
+    };
+    for audio in [Pick::Best, Pick::Stream(0)] {
+        let asked = CastRequest {
+            audio,
+            ..asked.clone()
+        };
+        let sent = plan(&song(2), &asked).unwrap();
+        assert_eq!(sent.delivery, Delivery::File);
+        assert_eq!(sent.describe(), "as is");
+        assert_eq!(sent.audio_delay, 0.0);
+    }
+}
+
+/// It can't be told of another sound of the file: that's made for it.
+#[test]
+fn a_device_sent_all_as_it_is_gets_another_sound_picked_made_for_it() {
+    let asked = |audio| CastRequest {
+        audio,
+        ..CastRequest::new(Source::File("song.xyz".into()), all_as_it_is())
+    };
+    let sent = plan(&song(2), &asked(Pick::Stream(1))).unwrap();
+    assert_eq!(sent.delivery, Delivery::Sound(Container::Wav));
+    assert_eq!(sent.audio_stream(), Some(1));
+    let none = plan(&song(2), &asked(Pick::Off));
+    assert!(matches!(none, Err(Error::Unsupported(_))), "{none:?}");
+    let empty = plan(&song(0), &asked(Pick::Best));
+    assert!(matches!(empty, Err(Error::Unsupported(_))), "{empty:?}");
+}
+
+/// The URL of a stream, unless that names a password, or is of a playlist.
+#[test]
+fn a_device_sent_all_as_it_is_fetches_a_stream_that_is_one_file_itself() {
+    let delivery = |url: &str, container| {
+        let source = Source::Stream {
+            url: url.into(),
+            live: false,
+        };
+        let media = MediaInfo {
+            container,
+            ..song(1)
+        };
+        plan(&media, &CastRequest::new(source, all_as_it_is()))
+            .unwrap()
+            .delivery
+    };
+    let made = Delivery::Sound(Container::Wav);
+    let song = "https://example.com/song.xyz";
+    assert_eq!(delivery(song, Container::Other), Delivery::Direct);
+    let told = "https://me:secret@example.com/song.xyz";
+    assert_eq!(delivery(told, Container::Other), made);
+    assert_eq!(delivery(song, Container::Hls), made);
+}
+
 /// Another device, not a player of its own, isn't sent the file of what
 /// it can't play.
 #[test]

@@ -398,7 +398,19 @@ impl FakeServer {
             state.finish(playing.request, "OnToNext");
         }
         if let Some(playing) = &state.playing {
+            // Its length comes a moment later.
+            state.say(playing.request, "Playing", Value::Null);
             state.say_of(playing, "Playing");
+        }
+    }
+
+    /// What it plays comes to its end, and what it was given to play next
+    /// with it, unplayed: as where that's of another rate or depth.
+    pub fn go_no_further(&self) {
+        let mut state = self.state();
+        let over = [state.playing.take(), state.next.take()];
+        for given in over.into_iter().flatten() {
+            state.finish(given.request, "EndedNaturally");
         }
     }
 

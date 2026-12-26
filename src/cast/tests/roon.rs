@@ -418,42 +418,45 @@ fn whats_next_is_changed_or_let_go_of() {
     assert!(fake.state().next.is_none());
 }
 
-/// A file it refuses is to go as a WAV, and so are all after it; a WAV it
-/// refuses as well isn't played.
+/// A file it refuses is to go as a WAV, and what's played after it as the
+/// file it is again; a WAV it refuses as well isn't played.
 #[test]
 fn a_file_roon_refuses_is_to_go_as_a_wav() {
     let fake = FakeServer::start();
     let target = let_in(&fake);
     let mut session = session_on(&target);
-    let mut refused = |load: &Load, paused: bool| {
+    assert!(session.profile().as_it_is, "first of all");
+    let refused = |session: &mut dyn Session, load: &Load, paused: bool| {
         session.load(load).unwrap();
+        assert!(session.profile().as_it_is, "what's next");
         assert!(fake.wait_for(|state| state.playing.is_some()));
         if paused {
             session.pause().unwrap();
         }
         fake.finish("MediaError");
         target.catch_up();
-        (session.status().err(), session.profile())
+        session.status().err()
     };
     let file = Load {
         start: 12.0,
-        ..song("one.mp3")
+        ..song("one.oga")
     };
-    for paused in [false, true] {
-        let (why, profile) = refused(&file, paused);
-        let again = Error::FileRefused {
-            from: 12.0,
-            playing: !paused,
-        };
-        assert_eq!(why, Some(again));
-        assert_eq!(profile.files, []);
-        assert_eq!(profile.sound_stream, [Container::Wav]);
-    }
     let made = Load {
         file: false,
         ..song("sound.wav")
     };
-    assert_eq!(refused(&made, false).0, Some(Error::Unplayable));
+    for paused in [false, true] {
+        let again = Error::FileRefused {
+            from: 12.0,
+            playing: !paused,
+        };
+        assert_eq!(refused(&mut *session, &file, paused), Some(again));
+        let profile = session.profile();
+        assert!(!profile.as_it_is);
+        assert_eq!(profile.sound_stream, [Container::Wav]);
+        let over = refused(&mut *session, &made, paused);
+        assert_eq!(over, Some(Error::Unplayable));
+    }
 }
 
 #[test]

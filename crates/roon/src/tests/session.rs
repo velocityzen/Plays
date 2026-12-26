@@ -199,6 +199,22 @@ fn its_length_said_once_is_kept() {
     assert_eq!(session.status().unwrap().length, Some(60.0));
 }
 
+#[test]
+fn a_next_it_doesnt_go_on_to_can_be_played_then() {
+    let fake = FakeServer::enabled();
+    let (session, mut events) = on(&fake);
+    let first = playing(&fake, &session, &mut events);
+    let media = song("http://here/2");
+    session.set_next(Some(&media)).unwrap();
+    assert!(fake.wait_for(|state| state.next.is_some()));
+    fake.go_no_further();
+    does(&mut events, first, State::Ended);
+    let again = session.play(&media, 0.0).unwrap();
+    assert!(fake.wait_for(|state| state.playing.is_some()));
+    fake.plays();
+    does(&mut events, again, State::Playing);
+}
+
 /// The next may be heard to play before the one before to end.
 #[test]
 fn it_goes_on_to_a_next_that_plays_already() {

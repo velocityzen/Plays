@@ -1039,9 +1039,11 @@ impl Worker {
     /// block has it play what's next then.
     fn serve_next(&mut self, next: Option<Request>) -> Result<(), Error> {
         let served = (&*self.server, &self.stop);
+        // As it says now: not as for one it refused.
+        let profile = self.session.profile();
         let next = next
             .filter(|_| self.session.takes_next())
-            .map(|next| Item::serve(&*self.session, &self.profile, served, self.address, next))
+            .map(|next| Item::serve(&*self.session, &profile, served, self.address, next))
             .transpose()
             .inspect_err(|err| log::info!("casting: can't serve what's next: {err}"))
             .ok()
