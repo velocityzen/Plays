@@ -126,57 +126,65 @@ fn a_receiver_that_goes_ends_what_waits_for_it() {
     assert!(matches!(sender.status(), Err(Error::Ended)));
 }
 
-/// A session past its hello, nothing of it read yet, with what's to read
-/// it and what it tells; and where the receiver writes.
-fn unread() -> (
-    Sender,
-    Sealed<TcpStream>,
-    Receiver<Event>,
-    Sealed<TcpStream>,
-) {
+/// A session past its hello, whose thread waits till it's let on (or the
+/// gate is let go of), then does `reads`; the gate, what the session
+/// tells, and where the receiver writes.
+fn held(
+    reads: impl FnOnce(&Inner, Sealed<TcpStream>) -> Event + Send + 'static,
+) -> (Sender, mpsc::Sender<()>, Receiver<Event>, Sealed<TcpStream>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (theirs, _) = listener.accept().unwrap();
     let keys = wire::keys(&[6; 32]);
     let reading = Sealed::new(stream.try_clone().unwrap(), keys);
     let (events, heard) = events::events();
-    let inner = Inner {
+    let inner = Arc::new(Inner {
         writer: Mutex::new(Sealed::new(stream.try_clone().unwrap(), keys)),
         stream,
-        next: AtomicU64::new(1),
-        waiting: Mutex::default(),
+        state: Mutex::default(),
         events,
-        ended: AtomicBool::new(false),
-        stopping: AtomicBool::new(false),
+    });
+    let (gate, open) = mpsc::channel();
+    let (reader, over) = (Arc::clone(&inner), Arc::clone(&inner));
+    let work = move || {
+        let _ = open.recv();
+        reads(&reader, reading)
     };
+    let ended = move |ended| over.ended(ended);
+    let started = (lock(&inner.state).reads).start("reads".into(), work, ended);
     let sender = Sender {
-        inner: Arc::new(inner),
-        reader: None,
+        inner,
+        reader: Some(started.unwrap()),
     };
-    (sender, reading, heard, Sealed::new(theirs, keys.swapped()))
+    (sender, gate, heard, Sealed::new(theirs, keys.swapped()))
 }
 
-/// How it ended is told before what waits for an answer hears that it did:
-/// asked why then, it's there.
-#[test]
-fn how_it_ended_is_told_before_that_it_did() {
-    let (sender, reading, mut heard, mut theirs) = unread();
-    write_line(&mut theirs, &Said::Forgot).unwrap();
-    let inner = &sender.inner;
-    let (answer, answered) = mpsc::channel();
-    // Held, nothing that waits is let go of.
-    let mut waiting = lock(&inner.waiting);
-    waiting.insert(1, answer);
+/// What `sender` says of a status asked for before `then` is done, and
+/// how the cast ended, as told by the time it says so.
+fn asked_before(
+    sender: &Sender,
+    heard: &mut Receiver<Event>,
+    then: impl FnOnce(),
+) -> (Result<Status>, Option<Event>) {
     thread::scope(|scope| {
-        scope.spawn(|| read(inner, reading));
-        while !inner.ended.load(Ordering::Acquire) {
+        let asking = scope.spawn(|| (sender.status(), heard.try_recv().ok()));
+        while lock(&sender.inner.state).waiting.is_empty() && !asking.is_finished() {
             thread::yield_now();
         }
-        let told = heard.try_recv().ok();
-        drop(waiting);
-        assert_eq!(told, Some(Event::Forgotten));
-    });
-    assert!(answered.recv().is_err(), "let go of");
+        then();
+        asking.join().unwrap()
+    })
+}
+
+/// By the time what waits for an answer hears that the cast is over, how
+/// it ended is told.
+#[test]
+fn how_it_ended_is_told_by_the_time_that_it_did_is() {
+    let (sender, gate, mut heard, mut theirs) = held(read);
+    write_line(&mut theirs, &Said::Forgot).unwrap();
+    let (status, told) = asked_before(&sender, &mut heard, || gate.send(()).unwrap());
+    assert!(matches!(status, Err(Error::Ended)), "{status:?}");
+    assert_eq!(told, Some(Event::Forgotten));
 }
 
 /// Asked something as the receiver closed the connection, with what it said
@@ -184,20 +192,50 @@ fn how_it_ended_is_told_before_that_it_did() {
 /// to.
 #[test]
 fn what_cant_be_asked_any_more_waits_for_how_it_ended() {
-    let (sender, reading, mut heard, mut theirs) = unread();
+    let (sender, gate, mut heard, mut theirs) = held(read);
     write_line(&mut theirs, &Said::Forgot).unwrap();
     // As once the receiver closed it.
     sender.inner.stream.shutdown(Shutdown::Write).unwrap();
-    let (status, told) = thread::scope(|scope| {
-        let asking = scope.spawn(|| (sender.status(), heard.try_recv().ok()));
-        while lock(&sender.inner.waiting).is_empty() && !asking.is_finished() {
-            thread::yield_now();
-        }
-        read(&sender.inner, reading);
-        asking.join().unwrap()
-    });
+    let (status, told) = asked_before(&sender, &mut heard, || gate.send(()).unwrap());
     assert!(matches!(status, Err(Error::Ended)), "{status:?}");
     assert_eq!(told, Some(Event::Forgotten));
+}
+
+/// Asked something once its thread read the last it will, but didn't say
+/// so yet, a request hears that it's over as the thread does, however that
+/// ends: it isn't left to wait till its time is up. One asked after hears
+/// so at once.
+#[test]
+fn what_is_asked_as_the_cast_ends_hears_that_it_did() {
+    for panics in [false, true] {
+        let (sender, gate, mut heard, _theirs) = held(move |_, reading| {
+            drop(reading);
+            assert!(!panics, "a test has it panic");
+            Event::Replaced
+        });
+        let (status, told) = asked_before(&sender, &mut heard, || gate.send(()).unwrap());
+        assert!(matches!(status, Err(Error::Ended)), "{status:?}");
+        let how = if panics { Event::Gone } else { Event::Replaced };
+        assert_eq!(told, Some(how));
+        let after = sender.status();
+        assert!(matches!(after, Err(Error::Ended)), "{after:?}");
+        assert!(lock(&sender.inner.state).waiting.is_empty());
+        assert!(heard.try_recv().is_err(), "told once");
+    }
+}
+
+/// Ended by our hand, the end is no news, and what waits hears of it all
+/// the same.
+#[test]
+fn a_cast_we_end_tells_nothing_of_it() {
+    let (sender, gate, mut heard, _theirs) = held(read);
+    lock(&sender.inner.state).stopping = true;
+    let (status, told) = asked_before(&sender, &mut heard, || {
+        sender.inner.stream.shutdown(Shutdown::Both).unwrap();
+        gate.send(()).unwrap();
+    });
+    assert!(matches!(status, Err(Error::Ended)), "{status:?}");
+    assert_eq!(told, None);
 }
 
 #[test]

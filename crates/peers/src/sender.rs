@@ -7,10 +7,9 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use network::events::{Events, Receiver};
@@ -19,6 +18,7 @@ use pairing::channel::Sealed;
 use pairing::tlv8::{Tag, Tlv};
 use pairing::{Paired, Setup, Verify};
 use serde::Serialize;
+use threads::{Ended, Runs};
 
 use crate::error::{Error, Result};
 use crate::message::{
@@ -124,14 +124,22 @@ struct Inner {
     /// To shut down, which ends the reading thread.
     stream: TcpStream,
     writer: Mutex<Sealed<TcpStream>>,
-    next: AtomicU64,
-    /// Requests waiting for their answers.
-    waiting: Mutex<HashMap<u64, mpsc::Sender<Said>>>,
+    state: Mutex<State>,
     events: Events<Event>,
-    /// Set once nothing more is read, before those waiting are let go of.
-    ended: AtomicBool,
+}
+
+/// What those who ask and the thread that reads the answers go by.
+#[derive(Default)]
+struct State {
+    /// The number of the last request.
+    last: u64,
+    /// Requests waiting for their answers: none once nothing reads them.
+    waiting: HashMap<u64, mpsc::Sender<Said>>,
+    /// Whether a thread reads what the receiver says. None does once the
+    /// cast is over.
+    reads: Runs,
     /// Whether we are ending it, so it ending isn't news.
-    stopping: AtomicBool,
+    stopping: bool,
 }
 
 /// A session with a receiver paired with.
@@ -164,16 +172,10 @@ impl Sender {
         let inner = Arc::new(Inner {
             writer: Mutex::new(Sealed::new(stream.try_clone()?, keys)),
             stream,
-            next: AtomicU64::new(1),
-            waiting: Mutex::default(),
+            state: Mutex::default(),
             events,
-            ended: AtomicBool::new(false),
-            stopping: AtomicBool::new(false),
         });
-        let reader = thread::Builder::new().name("plays sender".into()).spawn({
-            let inner = Arc::clone(&inner);
-            move || read(&inner, reading)
-        })?;
+        let reader = inner.start(reading)?;
         let sender = Self {
             inner,
             reader: Some(reader),
@@ -246,7 +248,7 @@ impl Sender {
     /// Stop playing there, which ends the cast.
     pub fn stop(mut self) {
         // The receiver lets the connection go as it stops: no news here.
-        self.inner.stopping.store(true, Ordering::Relaxed);
+        lock(&self.inner.state).stopping = true;
         let _ = self.tell(Command::Stop);
         self.close();
     }
@@ -259,14 +261,8 @@ impl Sender {
     /// the cast is over, how it ended was told by now.
     fn ask(&self, command: impl Serialize) -> Result<Said> {
         let inner = &self.inner;
-        let id = inner.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = mpsc::channel();
-        lock(&inner.waiting).insert(id, answer);
-        // Over before it waited: its answer won't come.
-        if inner.ended.load(Ordering::Acquire) {
-            lock(&inner.waiting).remove(&id);
-            return Err(Error::Ended);
-        }
+        let id = lock(&inner.state).waits(answer).ok_or(Error::Ended)?;
         let sent = write_line(&mut *lock(&inner.writer), &Request { id, command });
         let sent = match sent {
             // Closed there: how it ended is among what's yet to be read.
@@ -274,7 +270,7 @@ impl Sender {
             sent => sent,
         };
         let said = sent.map(|()| answered.recv_timeout(ANSWER));
-        lock(&inner.waiting).remove(&id);
+        lock(&inner.state).waiting.remove(&id);
         match said? {
             Ok(Said::Refused { why, .. }) => Err(Error::Refused(why)),
             Ok(said) => Ok(said),
@@ -284,7 +280,7 @@ impl Sender {
     }
 
     fn close(&mut self) {
-        self.inner.stopping.store(true, Ordering::Relaxed);
+        lock(&self.inner.state).stopping = true;
         let _ = self.inner.stream.shutdown(Shutdown::Both);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
@@ -309,17 +305,60 @@ fn verify(stream: &mut TcpStream, paired: &Paired) -> Result<[u8; 32]> {
     Ok(verify.m4(&m4)?)
 }
 
+impl State {
+    /// Have the next request wait for its `answer`: its number, or none
+    /// where nothing reads answers any more.
+    fn waits(&mut self, answer: mpsc::Sender<Said>) -> Option<u64> {
+        self.reads.any().then(|| {
+            self.last += 1;
+            self.waiting.insert(self.last, answer);
+            self.last
+        })
+    }
+}
+
+impl Inner {
+    /// Start the thread that reads what the receiver says over `reading`.
+    fn start(self: &Arc<Self>, reading: Sealed<TcpStream>) -> io::Result<JoinHandle<()>> {
+        let (inner, over) = (Arc::clone(self), Arc::clone(self));
+        lock(&self.state).reads.start(
+            "plays sender".into(),
+            move || read(&inner, reading),
+            move |ended| over.ended(ended),
+        )
+    }
+
+    /// Nothing reads what the receiver says any more. How the cast ended is
+    /// told, unless we ended it, in the same step as those waiting are let
+    /// go of and no other may wait: whoever is told that it's over finds
+    /// out how.
+    fn ended(&self, ended: Ended<Event>) {
+        let mut state = lock(&self.state);
+        state.reads.end(&ended);
+        let over = ended.how().unwrap_or_else(|said| {
+            log::error!("reading what a Plays cast to says stopped: {said}");
+            Event::Gone
+        });
+        if !state.stopping {
+            self.events.last(over);
+        }
+        state.waiting.clear();
+        drop(state);
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
 /// Read what the receiver says till the connection ends: answers to those
-/// waiting, and what happens over the channel, the last how it ended.
-fn read(inner: &Inner, reading: Sealed<TcpStream>) {
+/// waiting, and what happens over the channel. How it ended.
+fn read(inner: &Inner, reading: Sealed<TcpStream>) -> Event {
     let mut lines = Lines::new(reading);
-    let over = loop {
+    loop {
         let line = match lines.next() {
             Ok(Some(line)) => line,
-            Ok(None) => break Event::Gone,
+            Ok(None) => return Event::Gone,
             Err(err) => {
                 log::info!("a cast to a Plays ended: {err}");
-                break Event::Gone;
+                return Event::Gone;
             }
         };
         let said = match heard(&line) {
@@ -327,11 +366,11 @@ fn read(inner: &Inner, reading: Sealed<TcpStream>) {
             Ok(None) => continue,
             Err(why) => {
                 log::warn!("a Plays cast to said what isn't Plays: {why}");
-                break Event::Gone;
+                return Event::Gone;
             }
         };
         if let Some(re) = said.answers() {
-            if let Some(waiting) = lock(&inner.waiting).remove(&re) {
+            if let Some(waiting) = lock(&inner.state).waiting.remove(&re) {
                 let _ = waiting.send(said);
             }
             continue;
@@ -340,20 +379,13 @@ fn read(inner: &Inner, reading: Sealed<TcpStream>) {
             Said::Ended => {
                 inner.events.send(Event::Ended);
             }
-            Said::Stopped => break Event::Stopped,
-            Said::Replaced => break Event::Replaced,
-            Said::Failed { why } => break Event::Failed(why),
-            Said::Forgot => break Event::Forgotten,
+            Said::Stopped => return Event::Stopped,
+            Said::Replaced => return Event::Replaced,
+            Said::Failed { why } => return Event::Failed(why),
+            Said::Forgot => return Event::Forgotten,
             Said::Done { .. } | Said::Status { .. } | Said::Refused { .. } => {}
         }
-    };
-    // How it ended before that it did, which those waiting hear then.
-    if !inner.stopping.load(Ordering::Relaxed) {
-        inner.events.last(over);
     }
-    inner.ended.store(true, Ordering::Release);
-    lock(&inner.waiting).clear();
-    let _ = inner.stream.shutdown(Shutdown::Both);
 }
 
 /// Whether writing failed with `err` as the other side closed the
