@@ -7,7 +7,7 @@
 //! decode, should it come back.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread;
 use std::time::Instant;
@@ -360,41 +360,18 @@ fn finish(
 /// What makes the versions of a file a job makes: `make_versions`.
 type MakeVersions = fn(&Cuts, &Arc<AtomicBool>, &mut [Making<'_>]) -> Result<(), Error>;
 
-/// What a job makes of one version: how far, and whether it's still
-/// wanted.
-pub(crate) struct Branch {
+/// What a job makes of one version, as the code that makes it sees it,
+/// which looks at it all the time, under no lock: the version's state says
+/// how far, and lets go of it (`Vod::let_go`).
+#[derive(Default)]
+struct Branch {
     /// Its version no longer wants it, or it's ended.
     stop: AtomicBool,
-    /// The segment it ends before, where it's made past where the device
-    /// moved from its version to another; `usize::MAX`, none, where the
-    /// device plays it, which the job is kept a few segments ahead of.
-    until: AtomicUsize,
 }
 
 impl Branch {
-    fn played() -> Self {
-        Self::until(usize::MAX)
-    }
-
-    fn until(until: usize) -> Self {
-        Self {
-            stop: AtomicBool::new(false),
-            until: AtomicUsize::new(until),
-        }
-    }
-
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
-    }
-
-    /// The segment it ends before, if it ends before the media does.
-    fn ends_at(&self) -> Option<usize> {
-        Some(self.until.load(Ordering::Relaxed)).filter(|until| *until != usize::MAX)
-    }
-
-    /// End it before segment `until`, if it ends later.
-    fn end_before(&self, until: usize) {
-        self.until.fetch_min(until, Ordering::Relaxed);
     }
 }
 
@@ -458,6 +435,8 @@ pub(crate) struct Vod {
 struct VodState {
     init: Option<Arc<Vec<u8>>>,
     segments: BTreeMap<usize, Arc<Vec<u8>>>,
+    /// The job that makes it, if one does: what else is said of one that's
+    /// let go of, or comes to its end, is said by `Vod::let_go`.
     job: Option<Running>,
     /// The last segment asked for.
     wanted: usize,
@@ -485,6 +464,10 @@ struct Running {
     #[cfg(test)]
     from: usize,
     next: usize,
+    /// The segment it ends before, where it's made past where the device
+    /// moved from this version to another; none, where the device plays
+    /// it, which the job is kept a few segments ahead of.
+    until: Option<usize>,
     branch: Arc<Branch>,
     job: Arc<Job>,
 }
@@ -493,6 +476,18 @@ impl Running {
     /// Whether it makes `segment` next or a little after.
     fn makes(&self, segment: usize) -> bool {
         self.next <= segment && segment <= self.next + REACH
+    }
+
+    /// End it before segment `until`, if it ends later.
+    fn end_before(&mut self, until: usize) {
+        self.until = Some(self.until.map_or(until, |now| now.min(until)));
+    }
+}
+
+impl VodState {
+    /// Job `id`, while it makes this version.
+    fn running(&mut self, id: u64) -> Option<&mut Running> {
+        self.job.as_mut().filter(|job| job.id == id)
     }
 }
 
@@ -670,7 +665,7 @@ impl Vod {
         state.asking -= 1;
         if state.asking == 0 && state.resting {
             state.resting = false;
-            self.stop(&mut state);
+            self.let_go(&mut state);
         }
         answer
     }
@@ -679,8 +674,8 @@ impl Vod {
     fn play(state: &mut VodState) {
         state.resting = false;
         state.overlap = None;
-        if let Some(job) = &state.job {
-            job.branch.until.store(usize::MAX, Ordering::Relaxed);
+        if let Some(job) = &mut state.job {
+            job.until = None;
         }
     }
 
@@ -736,13 +731,21 @@ impl Vod {
         }
     }
 
+    /// The device moves from version `left` to version `played`, which it
+    /// plays from `segment`. The one it plays is told first, as the job of
+    /// the one it left may make both: let go on by that one before, the
+    /// job could come to the end of the one played, as it was to be made
+    /// till then, before the device's request for `segment` is taken.
+    pub fn moved(left: &Self, played: &Self, segment: usize) {
+        let carried = played.moved_to(segment);
+        left.moved_from(segment, carried);
+    }
+
     /// The device moves to this version, which it plays from `segment`.
     /// True where that's made, or its job makes it next or a little after:
     /// asking for it starts no job, and the job is kept ahead of the device
-    /// from now on. Told before the version moved from is, whose job may
-    /// make this one too: let go on by that one first, it could end this
-    /// one before the device's request for `segment` is taken.
-    pub fn moved_to(&self, segment: usize) -> bool {
+    /// from now on.
+    fn moved_to(&self, segment: usize) -> bool {
         let mut state = lock(&self.state);
         let carried = state.segments.contains_key(&segment)
             || state.job.as_ref().is_some_and(|job| job.makes(segment));
@@ -765,7 +768,7 @@ impl Vod {
         if state.asking > 0 {
             state.resting = true;
         } else {
-            self.stop(&mut state);
+            self.let_go(&mut state);
         }
     }
 
@@ -774,24 +777,27 @@ impl Vod {
     /// it come back. Its job makes them, where it goes on, as `keep` says
     /// the other's does, or a request waits on it; else the next job of
     /// the other does, from the same decode, and its own stops.
-    pub fn moved_from(&self, segment: usize, keep: bool) {
+    fn moved_from(&self, segment: usize, keep: bool) {
         let mut state = lock(&self.state);
         let until = segment + OVERLAP;
-        match &state.job {
-            Some(job) if keep || state.asking > 0 => {
-                job.branch.end_before(until);
+        let asked = state.asking > 0;
+        match &mut state.job {
+            Some(job) if keep || asked => {
+                job.end_before(until);
                 state.resting = false;
                 self.changed.notify_all();
             }
             _ => {
-                self.stop(&mut state);
+                self.let_go(&mut state);
                 state.overlap = Some((segment, until));
             }
         }
     }
 
-    /// Stop its job, if one runs.
-    fn stop(&self, state: &mut VodState) {
+    /// The job that makes this version, if one does, makes it no more, as
+    /// it failed, isn't wanted or came to its end: said here alone, to all
+    /// who go by it at once.
+    fn let_go(&self, state: &mut VodState) {
         if let Some(job) = state.job.take() {
             job.job.let_go(&job.branch, &self.cuts);
             self.changed.notify_all();
@@ -819,13 +825,14 @@ impl Vod {
         }
         state.jobs += 1;
         let id = state.jobs;
-        let branch = Arc::new(Branch::until(until));
+        let branch = Arc::<Branch>::default();
         lock(&job.branches).push(Arc::clone(&branch));
         state.job = Some(Running {
             id,
             #[cfg(test)]
             from: first,
             next: first,
+            until: Some(until),
             branch: Arc::clone(&branch),
             job: Arc::clone(job),
         });
@@ -846,7 +853,7 @@ impl Vod {
         self.cuts.close();
         let mut state = lock(&self.state);
         state.closed = true;
-        self.stop(&mut state);
+        self.let_go(&mut state);
         state.segments.clear();
         self.changed.notify_all();
     }
@@ -861,8 +868,7 @@ impl Vod {
     #[cfg(test)]
     pub(crate) fn makes_past(&self, segment: usize) -> bool {
         let state = lock(&self.state);
-        (state.job.as_ref())
-            .is_some_and(|job| job.branch.ends_at().is_none_or(|until| until > segment))
+        (state.job.as_ref()).is_some_and(|job| job.until.is_none_or(|until| until > segment))
     }
 
     /// Once no job makes its segments.
@@ -896,19 +902,18 @@ impl Vod {
     /// Start a job making segments from `from`, stopping the one before;
     /// with it, the versions the device moved from.
     fn start(self: &Arc<Self>, state: &mut VodState, from: usize) -> u64 {
-        if let Some(job) = state.job.take() {
-            job.job.let_go(&job.branch, &self.cuts);
-        }
+        self.let_go(state);
         state.overlap = None;
         state.jobs += 1;
         let id = state.jobs;
-        let branch = Arc::new(Branch::played());
+        let branch = Arc::<Branch>::default();
         let job = Job::new(&branch);
         state.job = Some(Running {
             id,
             #[cfg(test)]
             from,
             next: from,
+            until: None,
             branch: Arc::clone(&branch),
             job: Arc::clone(&job),
         });
@@ -917,7 +922,7 @@ impl Vod {
             .name("stream-server segments".into())
             .spawn(move || vod.run(id, from, &branch, &job));
         if let Err(err) = spawned {
-            state.job = None;
+            self.let_go(state);
             state.failure = Some((id, format!("can't start making segments: {err}")));
         }
         self.changed.notify_all();
@@ -932,11 +937,9 @@ impl Vod {
             .filter_map(|other| other.board(from, job))
             .collect();
         let result = sync::unwound("making segments", || {
-            let mut first = |product: Product| self.store(id, branch, product);
+            let mut first = |product: Product| self.store(id, product);
             let mut delivers: Vec<_> = (riders.iter())
-                .map(|rider| {
-                    move |product: Product| rider.vod.store(rider.id, &rider.branch, product)
-                })
+                .map(|rider| move |product: Product| rider.vod.store(rider.id, product))
                 .collect();
             let mut makings = vec![Making {
                 media: &self.media,
@@ -955,37 +958,35 @@ impl Vod {
             (self.make)(&self.cuts, &job.stop, &mut makings)
         });
         let failed = result.err().map(|err| err.to_string());
-        self.ended(id, from, branch, failed.clone());
+        self.ended(id, from, failed.clone());
         for rider in &riders {
-            (rider.vod).ended(rider.id, rider.from, &rider.branch, failed.clone());
+            (rider.vod).ended(rider.id, rider.from, failed.clone());
         }
     }
 
-    /// Job `id`'s `branch`, from `from`, no longer makes segments; where
-    /// it failed, why, unless it was told to stop.
-    fn ended(&self, id: u64, from: usize, branch: &Branch, failed: Option<String>) {
+    /// Job `id`, which made segments from `from`, is over; where it
+    /// failed, why, unless it was let go of before.
+    fn ended(&self, id: u64, from: usize, failed: Option<String>) {
         let mut state = lock(&self.state);
-        if let Some(why) = failed
-            && !branch.stopped()
-        {
+        if state.running(id).is_none() {
+            return;
+        }
+        if let Some(why) = failed {
             log::warn!("making segments from {from} failed: {why}");
             state.failure = Some((id, why));
         }
-        branch.stop.store(true, Ordering::Relaxed);
-        if state.job.as_ref().is_some_and(|job| job.id == id) {
-            state.job = None;
-        }
-        self.changed.notify_all();
+        self.let_go(&mut state);
     }
 
-    /// Keep what job `id`'s `branch` made; then, with a segment, wait while
-    /// the job is far enough ahead, where the device plays it, or end it
-    /// at its last. False when the branch is to stop.
-    fn store(&self, id: u64, branch: &Branch, product: Product) -> bool {
+    /// Keep what job `id` made of this version; then, with a segment, wait
+    /// while the job is far enough ahead, where the device plays it, or let
+    /// go of the job at its last. False when the job is to make no more of
+    /// it.
+    fn store(&self, id: u64, product: Product) -> bool {
         let mut state = lock(&self.state);
-        if branch.stopped() || state.closed {
+        let Some(job) = state.running(id) else {
             return false;
-        }
+        };
         match product {
             Product::Init(bytes) => {
                 state.init.get_or_insert_with(|| Arc::new(bytes));
@@ -993,36 +994,23 @@ impl Vod {
             Product::Failed(err) => {
                 log::debug!("a version isn't made with the one the device plays: {err}");
                 state.failure = Some((id, err.to_string()));
-                branch.stop.store(true, Ordering::Relaxed);
-                if state.job.as_ref().is_some_and(|job| job.id == id) {
-                    state.job = None;
-                }
+                self.let_go(&mut state);
             }
             Product::Segment(segment, bytes) => {
+                job.next = segment + 1;
+                let until = job.until;
                 state.segments.insert(segment, Arc::new(bytes));
-                if let Some(job) = state.job.as_mut().filter(|job| job.id == id) {
-                    job.next = segment + 1;
-                }
                 let low = state.wanted.saturating_sub(BEHIND);
                 let ahead = state.wanted + AHEAD + REACH + 1;
-                let high = branch.ends_at().map_or(ahead, |until| ahead.max(until - 1));
+                let high = until.map_or(ahead, |until| ahead.max(until - 1));
                 state
                     .segments
                     .retain(|kept, _| (low..=high).contains(kept) || *kept == segment);
                 self.within_budget(&mut state, segment);
                 self.changed.notify_all();
-                loop {
-                    if branch.stopped() || state.closed {
-                        break;
-                    }
-                    match branch.ends_at() {
-                        Some(until) if segment + 1 >= until => {
-                            branch.stop.store(true, Ordering::Relaxed);
-                            if state.job.as_ref().is_some_and(|job| job.id == id) {
-                                state.job = None;
-                            }
-                            break;
-                        }
+                while let Some(until) = state.running(id).map(|job| job.until) {
+                    match until {
+                        Some(until) if segment + 1 >= until => self.let_go(&mut state),
                         Some(_) => break,
                         None if segment < state.wanted + AHEAD => break,
                         None => {
@@ -1034,7 +1022,7 @@ impl Vod {
             }
         }
         self.changed.notify_all();
-        !branch.stopped() && !state.closed
+        state.running(id).is_some()
     }
 }
 

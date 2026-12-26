@@ -589,6 +589,60 @@ fn idles(cuts: &Cuts, stop: &Arc<AtomicBool>, _: &mut [Making<'_>]) -> Result<()
     Ok(())
 }
 
+/// However a job is over, its version is left alike: with no job, the
+/// code that makes it told so, the job stopped, as it makes no other, and
+/// what it still makes not kept. Why is said only where it failed by
+/// itself, and the next request starts a job.
+#[test]
+fn however_a_job_is_over_its_version_is_left_alike() {
+    type Over = fn(&Vod, u64);
+    let failed = || Error::Mux("out of frames".into());
+    let last = || Product::Segment(OVERLAP - 1, vec![0]);
+    let ways: [(&str, bool, Over); 5] = [
+        ("failed", true, |vod, id| {
+            vod.ended(id, 0, Some("out of frames".into()));
+        }),
+        ("not made with another", true, |vod, id| {
+            let err = Error::Mux("out of frames".into());
+            assert!(!vod.store(id, Product::Failed(err)));
+        }),
+        ("told to stop", false, |vod, _| vod.rest()),
+        ("came to the media's end", false, |vod, id| {
+            vod.ended(id, 0, None);
+        }),
+        ("came to where it's made till", false, |vod, id| {
+            vod.moved_from(0, true);
+            let last = Product::Segment(OVERLAP - 1, vec![0]);
+            assert!(!vod.store(id, last));
+        }),
+    ];
+    for (way, fails, over) in ways {
+        let (vod, _) = timed(idles);
+        let id = vod.start(&mut lock(&vod.state), 0);
+        let (branch, job) = {
+            let state = lock(&vod.state);
+            let running = state.job.as_ref().unwrap();
+            (Arc::clone(&running.branch), Arc::clone(&running.job))
+        };
+        assert!(!branch.stopped() && !job.stop.load(Ordering::Relaxed));
+        over(&vod, id);
+        assert!(!vod.running(), "{way}");
+        assert!(branch.stopped(), "{way}");
+        assert!(job.stop.load(Ordering::Relaxed), "{way}");
+        let why = lock(&vod.state).failure.clone();
+        assert_eq!(why.is_some_and(|(of, _)| of == id), fails, "{way}");
+        // Word of it that comes late changes nothing.
+        vod.ended(id, 0, Some("stopped".into()));
+        assert!(!vod.store(id, last()) && !vod.store(id, Product::Failed(failed())));
+        assert_eq!(lock(&vod.state).failure.is_some(), fails, "{way}");
+        let next = vod.start(&mut lock(&vod.state), 0);
+        vod.ended(id, 0, Some("stopped".into()));
+        assert!(vod.running(), "{way}: the next one's");
+        assert_ne!(next, id);
+        vod.close();
+    }
+}
+
 /// Once `vod` has started `jobs` jobs.
 fn started(vod: &Vod, jobs: u64) {
     let mut state = lock(&vod.state);
@@ -912,7 +966,7 @@ fn moved_at_2(versions: &[Arc<Vod>]) {
     };
     first.segment(0).unwrap();
     assert_eq!(settled(first), (vec![0, 1, 2, 3], Some(0)));
-    first.moved_from(2, second.moved_to(2));
+    Vod::moved(first, second, 2);
     assert!(!first.running(), "its own job stops");
     second.segment(2).unwrap();
     assert_eq!(settled(second), (vec![2, 3, 4, 5], Some(2)));
@@ -951,7 +1005,7 @@ fn coming_back_to_the_version_moved_from_while_its_made_starts_no_job() {
     let [first, second] = &versions;
     // Back at 5, which the job makes next for it, and is kept ahead of
     // the device before its request comes.
-    second.moved_from(5, first.moved_to(5));
+    Vod::moved(second, first, 5);
     assert_eq!(settled(first), ((1..=8).collect::<Vec<_>>(), Some(4)));
     assert!(!first.segment(5).unwrap().is_empty());
     assert_eq!(jobs(first), (Some(4), 2), "none started");
@@ -1001,7 +1055,7 @@ fn the_version_moved_from_is_made_from_past_where_the_device_moved() {
     first.segment(0).unwrap();
     settled(first);
     // The device seeks there as it moves.
-    first.moved_from(5, second.moved_to(5));
+    Vod::moved(first, second, 5);
     second.segment(5).unwrap();
     assert_eq!(settled(second).0, [5, 6, 7, 8]);
     assert_eq!(jobs(first), (Some(6), 2));
@@ -1052,11 +1106,11 @@ fn coming_back_further_on_has_what_was_made_there() {
     let [first, second] = &versions;
     first.segment(0).unwrap();
     settled(first);
-    first.moved_from(5, second.moved_to(5));
+    Vod::moved(first, second, 5);
     second.segment(5).unwrap();
     settled(second);
     assert_eq!(kept(first), [0, 1, 2, 3, 6, 7]);
-    second.moved_from(7, first.moved_to(7));
+    Vod::moved(second, first, 7);
     assert_eq!(settled(first), (vec![3, 6, 7, 8, 9], None), "to the end");
     assert!(!first.segment(7).unwrap().is_empty());
     assert_eq!(jobs(first), (None, 2), "none started");
@@ -1079,7 +1133,7 @@ fn letting_go_of_the_version_moved_from_leaves_the_job_of_the_one_played() {
     assert_eq!(kept(first), [0, 1, 2, 3, 4], "no further");
 
     // Let go of before a job makes it, none does.
-    second.moved_from(7, first.moved_to(7));
+    Vod::moved(second, first, 7);
     second.rest();
     assert!(!first.segment(7).unwrap().is_empty());
     assert_eq!(jobs(second).1, 1);
@@ -1128,13 +1182,13 @@ fn only_the_version_moved_from_with_segments_to_make_is_made_with_another() {
     first.segment(1).unwrap();
     assert_eq!(settled(first).0, [0, 1, 2, 3, 4]);
     // Its segments past 0, till 0 + OVERLAP, are made.
-    first.moved_from(0, second.moved_to(0));
+    Vod::moved(first, second, 0);
     third.rest();
     second.segment(0).unwrap();
     assert_eq!(jobs(first), (None, 1));
     assert_eq!(jobs(third), (None, 0), "never played");
 
-    second.moved_from(1, third.moved_to(1));
+    Vod::moved(second, third, 1);
     first.rest();
     third.segment(1).unwrap();
     assert_eq!(jobs(first), (None, 1));
