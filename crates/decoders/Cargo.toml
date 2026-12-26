@@ -23,6 +23,8 @@ log = { workspace = true }
 parking_lot = { workspace = true }
 # The texts a subtitle track's packets are read into.
 subtitles = { workspace = true }
+# What a panic said.
+threads = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # VA-API's profiles, looked up in libva as FFmpeg loaded it.

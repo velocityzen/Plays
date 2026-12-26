@@ -15,7 +15,7 @@ use ffmpeg::{Discard, Packet, frame};
 use ffmpeg_next as ffmpeg;
 use parking_lot::{Condvar, Mutex};
 
-use crate::{Decoder, panic_message, thread_name};
+use crate::{Decoder, thread_name};
 
 /// What the decoder's given: a packet, of which only the frames others
 /// refer to are decoded where it's `left_out`; or the end of the packets
@@ -161,7 +161,7 @@ impl Decoding {
                 if let Err(panic) = ran
                     && !control.state.lock().stop
                 {
-                    let why = panic_message(&*panic);
+                    let why = threads::panic_message(&*panic);
                     log::error!("{own_name}: the video decoder stopped: {why}");
                     watch.failed(why);
                 }

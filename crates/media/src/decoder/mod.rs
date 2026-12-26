@@ -296,10 +296,7 @@ fn guarded(shared: &Shared, source: &impl Display, body: impl FnOnce() -> Result
     let failed = match panic::catch_unwind(AssertUnwindSafe(body)) {
         Ok(Ok(())) => return,
         Ok(Err(err)) => format!("{err:#}"),
-        Err(panic) => format!(
-            "the decoder stopped: {}",
-            ::decoders::panic_message(&*panic)
-        ),
+        Err(panic) => format!("the decoder stopped: {}", threads::panic_message(&*panic)),
     };
     if shared.stopped() {
         // Closed meanwhile; nobody is looking.

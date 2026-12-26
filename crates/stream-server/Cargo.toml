@@ -41,6 +41,8 @@ rayon = { workspace = true }
 # The listener, whose connections close for the device however they're
 # let go of.
 network = { workspace = true }
+# How a job's thread says that it ended, and what a panic said.
+threads = { workspace = true }
 # The certificate another Plays is served media over TLS with, and TLS.
 base64 = "0.23"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }

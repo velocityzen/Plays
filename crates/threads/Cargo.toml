@@ -1,0 +1,10 @@
+[package]
+name = "threads"
+version = "0.1.0"
+edition = "2024"
+description = "Threads that work on state they share: a thread says that it ended by itself, as the last thing it does"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true

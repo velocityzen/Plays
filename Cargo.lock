@@ -1702,6 +1702,7 @@ dependencies = [
  "parking_lot",
  "subtitles",
  "test-skipped",
+ "threads",
 ]
 
 [[package]]
@@ -4178,6 +4179,7 @@ dependencies = [
  "subtitles",
  "test-hooks",
  "test-skipped",
+ "threads",
  "url",
 ]
 
@@ -5257,6 +5259,7 @@ dependencies = [
  "subtitles",
  "test-hooks",
  "test-skipped",
+ "threads",
  "ui",
  "unicode-segmentation",
  "updater",
@@ -6774,6 +6777,7 @@ dependencies = [
  "rustls",
  "subtitles",
  "test-skipped",
+ "threads",
 ]
 
 [[package]]
@@ -7197,6 +7201,10 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "threads"
+version = "0.1.0"
 
 [[package]]
 name = "tiff"

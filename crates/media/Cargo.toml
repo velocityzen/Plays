@@ -68,6 +68,8 @@ stream-server = { path = "../stream-server", optional = true }
 subtitles = { workspace = true, features = ["gpui"] }
 # Where code tells a test what it does, nothing outside tests.
 test-hooks = { workspace = true }
+# How a thread says that it ended, and what a panic said.
+threads = { workspace = true }
 # Where people speak in a sound, which subtitles are fitted to.
 earshot = "2"
 url = { workspace = true }

@@ -7,20 +7,6 @@ use super::*;
 #[path = "lib+macos.rs"]
 mod macos;
 
-#[test]
-fn a_panic_says_its_message_or_that_it_gave_none() {
-    // What `panic!` gives, with a message and with one formatted, and
-    // what `panic_any` can.
-    let payloads: [(Box<dyn Any + Send>, &str); 3] = [
-        (Box::new("out of frames"), "out of frames"),
-        (Box::new(format!("{} frames", 3)), "3 frames"),
-        (Box::new(42_u32), "for no reason it gave"),
-    ];
-    for (payload, said) in payloads {
-        assert_eq!(panic_message(&*payload), said);
-    }
-}
-
 /// Whatever a file or a device is called, a thread can be named for it.
 #[test]
 fn a_thread_is_named_for_a_name_but_its_zeros() {

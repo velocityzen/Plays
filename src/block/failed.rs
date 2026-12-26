@@ -85,7 +85,7 @@ impl BlockView {
     /// Stop the block and say why: drawing or ticking it panicked with
     /// `panic`.
     fn fail(&mut self, panic: &(dyn Any + Send), cx: &mut Context<Self>) {
-        let why = format!("it couldn't be drawn: {}", decoders::panic_message(panic));
+        let why = format!("it couldn't be drawn: {}", threads::panic_message(panic));
         self.drawing_failed = Some(self.block.read(cx).playback.openings());
         self.block.update(cx, |block, _| {
             log::error!("{}: {why}", block.title);

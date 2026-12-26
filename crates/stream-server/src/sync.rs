@@ -13,7 +13,7 @@ use crate::Error;
 /// and lets go of it.
 pub(crate) fn unwound<T>(what: &str, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
     panic::catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| {
-        let said = decoders::panic_message(&*panic);
+        let said = threads::panic_message(&*panic);
         Err(Error::Source(format!("{what} stopped: {said}")))
     })
 }

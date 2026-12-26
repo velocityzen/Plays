@@ -28,7 +28,6 @@
 //! AV1 decoder decodes only on the GPU, and is taken instead where the GPU
 //! can.
 
-use std::any::Any;
 use std::collections::HashMap;
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
@@ -287,15 +286,6 @@ fn holds_room_for(target: &frame::Video, source: &frame::Video) -> bool {
 /// one so named panics.
 pub fn thread_name(what: &str, name: &str) -> String {
     format!("{what} {}", name.replace('\0', ""))
-}
-
-/// What a caught `panic` said: its message, where it has one.
-pub fn panic_message(panic: &(dyn Any + Send)) -> &str {
-    panic
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("for no reason it gave")
 }
 
 #[cfg(test)]

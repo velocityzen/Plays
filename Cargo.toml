@@ -62,6 +62,7 @@ pairing = { path = "crates/pairing" }
 peers = { path = "crates/peers" }
 test-skipped = { path = "crates/test-skipped" }
 test-hooks = { path = "crates/test-hooks" }
+threads = { path = "crates/threads" }
 subtitles = { path = "crates/subtitles" }
 ui = { path = "crates/ui" }
 media = { path = "crates/media" }
@@ -122,6 +123,8 @@ subtitles = { workspace = true, features = ["gpui"] }
 # Where code tells a test what it does (`src/hooks.rs`), nothing outside
 # tests.
 test-hooks = { workspace = true }
+# How a thread says that it ended, and what a panic said.
+threads = { workspace = true }
 # The app's components, theme, text field, Markdown and windows' frame.
 ui = { workspace = true }
 # The playback engine: decoding, the audio mixer and its outputs, clocks.
