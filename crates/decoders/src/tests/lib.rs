@@ -55,6 +55,34 @@ fn takes_ffmpegs_own_av1_decoder_where_the_gpu_decodes_av1() {
     }
 }
 
+/// In a process of its own, told to do without the GPU, no device is there
+/// to decode on, though one opens here otherwise.
+#[test]
+fn told_to_do_without_the_gpu_nothing_decodes_there() {
+    if std::env::var_os(NO_GPU_DECODING).is_none() {
+        let tests = module_path!().split_once("::").unwrap().1;
+        let name = format!("{tests}::told_to_do_without_the_gpu_nothing_decodes_there");
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env(NO_GPU_DECODING, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout);
+        assert!(ran.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "{said}");
+        return;
+    }
+    assert!(KINDS.iter().all(|&kind| device(kind).is_none()));
+    for id in [
+        codec::Id::H264,
+        codec::Id::HEVC,
+        codec::Id::VP9,
+        codec::Id::AV1,
+    ] {
+        assert!(!hardware_decodes(id), "{id:?}");
+    }
+}
+
 /// Whether a buffer `own` made was let go.
 pub(super) static LET_GO: AtomicBool = AtomicBool::new(false);
 

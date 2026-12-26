@@ -10,8 +10,8 @@ publish = false
 workspace = true
 
 [features]
-# `testing`: whether the GPU refused a stream, for the tests of what
-# decodes with this.
+# `testing`: whether the GPU refused a stream, and doing without one, for
+# the tests of what decodes with this.
 testing = []
 
 [dependencies]

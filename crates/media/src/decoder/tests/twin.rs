@@ -3,7 +3,7 @@ use crate::decoder::video::tests::video;
 use crate::decoder::video::{Threading, setup_of};
 use crate::testing::fixture;
 #[cfg(target_os = "macos")]
-use crate::testing::until;
+use crate::testing::{gpu_decodes, until};
 
 /// A twin decoding `clip`'s picture, with the player it decodes for and
 /// the clip's packets.
@@ -35,6 +35,9 @@ fn where_it_cant_decode_on_the_gpu_its_gone_taking_nothing() {
 #[cfg(target_os = "macos")]
 #[test]
 fn one_that_panics_fails_its_player_saying_why() {
+    if !gpu_decodes() {
+        return;
+    }
     let (twin, shared, packets) = twin_of("clip-ip.mkv");
     shared.panic_twin();
     assert!(twin.give(Job::Packet {
@@ -51,6 +54,9 @@ fn one_that_panics_fails_its_player_saying_why() {
 fn it_is_at_work_while_it_decodes_or_has_room_for_a_packet_given() {
     use crate::decoder::tests::stepped_shared;
 
+    if !gpu_decodes() {
+        return;
+    }
     let (stream, packets) = video(&fixture("clip-ip.mkv"));
     let (shared, time) = stepped_shared();
     let each = std::time::Duration::from_millis(10);

@@ -15,7 +15,8 @@
 #
 # With --ci, as CI runs it: the tests needing hardware or files in ignore/,
 # in their code files' `hardware` and `samples` modules, left out and said
-# how many, and Cargo.lock as committed.
+# how many, the rest decoding nothing on a GPU, as a virtual machine's
+# fails now and then, and Cargo.lock as committed.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ci=false
@@ -76,6 +77,7 @@ if [ -z "${PLAYS_REQUIRE+set}" ]; then
 fi
 echo "== requiring ${PLAYS_REQUIRE:-nothing} (PLAYS_REQUIRE)"
 if $ci; then
+    export PLAYS_NO_GPU_DECODING=1
     check cargo test --workspace --no-fail-fast -- --skip hardware:: --skip samples::
     left=$(cargo test --workspace -q -- --list 2>/dev/null |
         grep -cE "(hardware|samples)::.*: test$" || true)

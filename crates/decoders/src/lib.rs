@@ -93,7 +93,17 @@ unsafe impl Send for Device {}
 /// isn't retried (and doesn't log an error) for every file.
 static DEVICES: OnceLock<Mutex<HashMap<u32, Option<Device>>>> = OnceLock::new();
 
+/// Set, tests find no device: for a GPU that opens and then fails on frames
+/// now and then, as VideoToolbox does in the virtual machine that GitHub
+/// runs macOS tests in.
+#[cfg(any(test, feature = "testing"))]
+const NO_GPU_DECODING: &str = "PLAYS_NO_GPU_DECODING";
+
 fn device(kind: Kind) -> Option<*mut ffi::AVBufferRef> {
+    #[cfg(any(test, feature = "testing"))]
+    if std::env::var_os(NO_GPU_DECODING).is_some() {
+        return None;
+    }
     let mut devices = DEVICES
         .get_or_init(Default::default)
         .lock()

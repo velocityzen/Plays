@@ -5,7 +5,7 @@ use super::twin::{PACKETS_AHEAD, Twin};
 use super::*;
 
 use crate::decoder::tests::{giving_apart, stepped_shared, stepping};
-use crate::testing::until;
+use crate::testing::{gpu_decodes, until};
 
 /// Ten frames of HEVC with alpha, as VideoToolbox makes it: a second
 /// layer, its parameter sets in the `hvcC` and its slices in every packet.
@@ -203,6 +203,9 @@ fn a_seek_onto_an_idr_keeps_the_decoder_and_onto_an_open_gops_keyframe_opens_ano
     // SAFETY: only read, while the decoder's held.
     let context = |decoder: &VideoDecoder| unsafe { decoder.decoder.as_ptr() };
     for hardware in [true, false] {
+        if hardware && !gpu_decodes() {
+            continue;
+        }
         let mut decoder = VideoDecoder::new(&stream, None, hardware).unwrap();
         assert_eq!(decoder.decoder.hardware().is_some(), hardware);
         shown_after(&mut decoder, gop(1), None);
@@ -595,6 +598,9 @@ fn a_second_decoder_is_at_work_from_its_first_packet() {
 /// sees that it was refused; and not where none is.
 #[test]
 fn a_stream_the_gpu_declines_is_seen_refused_in_its_own_decoder_and_in_its_second() {
+    if !gpu_decodes() {
+        return;
+    }
     let wide = media(
         "wide-h264.mp4",
         &[

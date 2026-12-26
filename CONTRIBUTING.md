@@ -151,6 +151,8 @@ cargo run -p airplay --example airplay -- list
   `multicast`, `keychain`, `energy`. Unset, `script/check` on macOS requires
   `encoder,gpu,fallback,fonts,unprivileged,energy`, and `assets` where
   `ignore/` exists; CI requires what each runner has.
+- With `PLAYS_NO_GPU_DECODING` set, as `script/check --ci` sets it, tests
+  decode nothing on the GPU.
 - GPU tests run on lavapipe (`mesa-vulkan-drivers`); where a driver can't
   import DMA-BUFs (Venus), `VK_DRIVER_FILES` names lavapipe's. Wayland
   tests use the compositor `WAYLAND_DISPLAY` names, such as headless Sway

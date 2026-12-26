@@ -3117,7 +3117,7 @@ fn decodes_on_the_gpu_when_available() {
     assert_eq!(info.video_size, Some((640, 360)));
     if !cfg!(target_os = "macos") {
         eprintln!("hardware decoding: {:?}", info.hardware);
-    } else if !test_skipped::gpu_refused(player.refused()) {
+    } else if crate::testing::gpu_decodes() && !test_skipped::gpu_refused(player.refused()) {
         assert_eq!(info.hardware, Some("VideoToolbox"));
     }
     // Seeking flushes the hardware decoder and still lands on the right frame.

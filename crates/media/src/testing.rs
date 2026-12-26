@@ -68,6 +68,19 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
+/// Whether the system says a GPU here decodes H.264: where none does, as
+/// where tests are told to do without one, said, the test going unchecked.
+pub fn gpu_decodes() -> bool {
+    let says = decoders::hardware_decodes(ffmpeg_next::codec::Id::H264);
+    if !says {
+        test_skipped::skip(
+            test_skipped::Need::Gpu,
+            "nothing here decodes H.264 on a GPU",
+        );
+    }
+    says
+}
+
 /// Part `part` of Apple's HLS stream in `ignore/hls/apple-bipbop-fmp4`
 /// (`a1`, 30 s of its sound, or `s1/en`, its English subtitles), copied
 /// to the test's folder, with its playlist written again as
