@@ -98,8 +98,9 @@ fn run(from: i64, to: i64) -> Vec<Option<i64>> {
 pub(super) fn settled(decoding: &Decoding) -> (usize, usize) {
     let control = &decoding.control;
     let mut state = control.state.lock();
-    while !state.gone
-        && (state.busy || !(state.jobs.is_empty() || state.frames_out() >= control.most_ahead))
+    while state.stage == Stage::Decoding
+        || (state.stage != Stage::Gone
+            && !(state.jobs.is_empty() || state.frames_out() >= control.most_ahead))
     {
         control.changed.wait(&mut state);
     }

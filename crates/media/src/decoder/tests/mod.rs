@@ -576,7 +576,7 @@ fn read_through(shared: &Arc<Shared>) -> (Decoders, Demuxer, bool) {
     for (_, packet) in input.packets() {
         demuxer.packets.lock().read(packet);
     }
-    demuxer.packets.lock().eof = true;
+    demuxer.packets.lock().at_end();
     (decoders, demuxer, on_gpu)
 }
 
@@ -705,7 +705,7 @@ fn with_frames_of_its_runs_still_to_come_its_decode_thread_doesnt_say_its_video_
         return;
     }
     // Every packet read, and more to come.
-    demuxer.packets.lock().eof = false;
+    demuxer.packets.lock().read_on();
     let mut session = landed(&shared, &demuxer);
     run_fast(&shared);
     let each_taking = || shared.takers();

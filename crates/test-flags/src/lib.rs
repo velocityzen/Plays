@@ -17,6 +17,14 @@ use std::path::Path;
 
 use test_timers::{List, blanked, files, is_test_file};
 
+pub mod booleans;
+
+/// What a state is kept under.
+const LOCKS: [&str; 3] = ["Mutex", "RwLock", "Watched"];
+
+/// What's found in a file: each by its line and its name.
+type Found = Vec<(usize, String)>;
+
 /// The list of the files that still have flags beside a lock.
 pub const LIST: List = List {
     path: "crates/test-flags/allowed",
@@ -26,12 +34,11 @@ pub const LIST: List = List {
 
 /// The flags in a file's text, each by its line, counted from 1, and its
 /// name: those kept beside a lock, where it starts threads.
-pub fn flags(text: &str) -> Vec<(usize, String)> {
+pub fn flags(text: &str) -> Found {
     let code = blanked(text);
     let starts = ["thread::Builder", "thread::spawn", "threads::start", "Runs"];
-    let locks = ["Mutex", "RwLock", "Watched"];
     if !starts.iter().any(|start| names(&code, start))
-        || !locks.iter().any(|lock| names(&code, lock))
+        || !LOCKS.iter().any(|lock| names(&code, lock))
     {
         return Vec::new();
     }
@@ -41,7 +48,7 @@ pub fn flags(text: &str) -> Vec<(usize, String)> {
     let made = (atomics(&code).filter_map(|at| variable(&code, at)))
         .filter(|(_, name)| !fields.contains(name));
     let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
-    let mut flags: Vec<(usize, String)> = (kept.iter().copied().chain(made))
+    let mut flags: Found = (kept.iter().copied().chain(made))
         .filter(|(_, name)| !tells_to_stop(name) && !only_counts(&compact, name))
         .map(|(at, name)| (code[..at].matches('\n').count() + 1, name.to_owned()))
         .collect();
@@ -53,11 +60,19 @@ fn is_ident(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// Where `code` has `name` as a whole name.
+fn places(code: &str, name: &str) -> impl Iterator<Item = usize> {
+    let whole = |at: usize| {
+        !code[..at].ends_with(is_ident) && !code[at + name.len()..].starts_with(is_ident)
+    };
+    (code.match_indices(name))
+        .map(|(at, _)| at)
+        .filter(move |&at| whole(at))
+}
+
 /// Whether `code` has `name` as a whole name.
 fn names(code: &str, name: &str) -> bool {
-    (code.match_indices(name)).any(|(at, _)| {
-        !code[..at].ends_with(is_ident) && !code[at + name.len()..].starts_with(is_ident)
-    })
+    places(code, name).next().is_some()
 }
 
 /// Where each atomic's type is named in `code`, as `AtomicBool`.
@@ -93,7 +108,7 @@ fn last_name(code: &str) -> Option<(usize, &str)> {
     (at < code.len()).then(|| (at, &code[at..]))
 }
 
-/// The field, static or typed variable the atomic's type at `at` is of, as
+/// The field, static or typed variable the type named at `at` is of, as
 /// `ended: Arc<AtomicBool>`, and where it is: not a function's parameter,
 /// which is one kept elsewhere, nor one only tests have. One in a struct
 /// with no names for its fields goes by the struct's.
@@ -180,11 +195,17 @@ pub fn is_read(path: &str) -> bool {
 
 /// The flags beside a lock in each file in `src/` and `crates/` under
 /// `root`, by its path from there; files with none left out.
-pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Vec<(usize, String)>>> {
+pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Found>> {
+    scan_for(root, flags)
+}
+
+/// What `find` finds in each file read under `root`, files with none left
+/// out.
+fn scan_for(root: &Path, find: fn(&str) -> Found) -> io::Result<BTreeMap<String, Found>> {
     Ok(files(root, is_read)?
         .into_iter()
-        .map(|(path, text)| (path, flags(&text)))
-        .filter(|(_, flags)| !flags.is_empty())
+        .map(|(path, text)| (path, find(&text)))
+        .filter(|(_, found)| !found.is_empty())
         .collect())
 }
 

@@ -33,13 +33,21 @@ pub(crate) struct Stream {
 #[derive(Default)]
 struct Queue {
     chunks: VecDeque<Vec<u8>>,
-    /// No more are coming.
-    made: bool,
-    /// The device's connection let go of them.
-    dropped: bool,
+    stage: Stage,
     /// How many times it waited for room, for the tests to see.
     #[cfg(test)]
     waits: usize,
+}
+
+/// How far a stream is, by its two halves.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Stage {
+    #[default]
+    Making,
+    /// The device's connection let go of it, what makes it not yet.
+    HungUp,
+    /// What makes it let go of it: no more chunks are coming.
+    Made,
 }
 
 impl Default for Stream {
@@ -73,7 +81,7 @@ impl Stream {
 
     /// Whether what makes it has let go of it, ended or stopped.
     pub fn made(&self) -> bool {
-        lock(&self.queue).made
+        lock(&self.queue).stage == Stage::Made
     }
 }
 
@@ -84,7 +92,7 @@ impl Chunks {
     /// None at all, as of a stream not made.
     pub fn none() -> Self {
         let stream = Stream::holding(0);
-        lock(&stream.queue).made = true;
+        lock(&stream.queue).stage = Stage::Made;
         Self(Arc::new(stream))
     }
 }
@@ -100,7 +108,7 @@ impl Iterator for Chunks {
                 self.0.changed.notify_all();
                 return Some(chunk);
             }
-            if queue.made {
+            if queue.stage == Stage::Made {
                 return None;
             }
             queue = sync::wait(&self.0.changed, queue);
@@ -110,7 +118,11 @@ impl Iterator for Chunks {
 
 impl Drop for Chunks {
     fn drop(&mut self) {
-        lock(&self.0.queue).dropped = true;
+        let mut queue = lock(&self.0.queue);
+        if queue.stage == Stage::Making {
+            queue.stage = Stage::HungUp;
+        }
+        drop(queue);
         self.0.changed.notify_all();
     }
 }
@@ -120,7 +132,7 @@ struct Sending(Arc<Stream>);
 
 impl Drop for Sending {
     fn drop(&mut self) {
-        lock(&self.0.queue).made = true;
+        lock(&self.0.queue).stage = Stage::Made;
         self.0.changed.notify_all();
     }
 }
@@ -197,7 +209,7 @@ fn send_chunk(sending: &Sending, bytes: Vec<u8>) -> bool {
     let stream = &sending.0;
     let mut queue = lock(&stream.queue);
     loop {
-        if queue.dropped {
+        if queue.stage == Stage::HungUp {
             return false;
         }
         if queue.chunks.len() < stream.held {

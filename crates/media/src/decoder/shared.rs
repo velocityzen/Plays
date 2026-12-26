@@ -56,10 +56,7 @@ const PICTURES_REST_AFTER: Duration = Duration::from_secs(60);
 /// frames it queued and the packets read for it let go of till its next
 /// seek; and what keeps it from resting.
 struct Rest {
-    resting: bool,
-    /// The player wanted it awake, to play or step on, since the decode
-    /// thread last looked.
-    stirred: bool,
+    stage: Stage,
     /// It never rests: its block casts.
     awake: bool,
     /// How long it has nothing to do, paused, before it rests; and how
@@ -68,6 +65,18 @@ struct Rest {
     pictures_after: Duration,
     /// How long waking it may take, at most, for tests.
     wake_most: Duration,
+}
+
+/// Whether a decode thread rests.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Stage {
+    #[default]
+    Awake,
+    /// Awake, and the player wanted it so, to play or step on, since the
+    /// thread last looked.
+    Stirred,
+    /// Till its next seek.
+    Resting,
 }
 
 /// Wakes the decode thread when what it waits for may have come: a
@@ -386,8 +395,7 @@ impl Shared {
             start_offset: AtomicU64::new(f64::NAN.to_bits()),
             refreshes: Mutex::default(),
             rest: Mutex::new(Rest {
-                resting: false,
-                stirred: false,
+                stage: Stage::default(),
                 awake: false,
                 after: REST_AFTER,
                 pictures_after: PICTURES_REST_AFTER,
@@ -440,7 +448,7 @@ impl Shared {
     /// Whether the decode thread rests, its video decoder let go of till
     /// its next seek.
     pub fn is_resting(&self) -> bool {
-        self.rest.lock().resting
+        self.rest.lock().stage == Stage::Resting
     }
 
     /// Have the decode thread keep its video decoder, to play or step on
@@ -448,8 +456,11 @@ impl Shared {
     /// seek. One that was about to rest doesn't.
     pub fn stir(&self) -> bool {
         let mut rest = self.rest.lock();
-        rest.stirred = true;
-        rest.resting
+        let resting = rest.stage == Stage::Resting;
+        if !resting {
+            rest.stage = Stage::Stirred;
+        }
+        resting
     }
 
     /// Never rest from now on, `awake`, as while its block casts; or rest
@@ -474,7 +485,11 @@ impl Shared {
     ) -> bool {
         let mut rest = self.rest.lock();
         let slow = waking.is_none_or(|waking| waking * 2 > lasting || waking > rest.wake_most);
-        if std::mem::take(&mut rest.stirred) || busy || slow || rest.awake || rest.resting {
+        let was = rest.stage;
+        if was == Stage::Stirred {
+            rest.stage = Stage::Awake;
+        }
+        if was != Stage::Awake || busy || slow || rest.awake {
             *still = None;
             return false;
         }
@@ -483,7 +498,7 @@ impl Shared {
             return false;
         }
         *still = None;
-        rest.resting = true;
+        rest.stage = Stage::Resting;
         true
     }
 
@@ -493,7 +508,7 @@ impl Shared {
     /// once, till it's busy again. `since` is how it's been.
     pub(super) fn idle_long(&self, since: &mut Idle, idle: bool, now: Instant) -> bool {
         let rest = self.rest.lock();
-        if !idle || rest.resting {
+        if !idle || rest.stage == Stage::Resting {
             *since = Idle::Busy;
             return false;
         }
@@ -527,7 +542,7 @@ impl Shared {
 
     /// On the decode thread: it's awake again, its video decoder open.
     pub(super) fn woke(&self) {
-        self.rest.lock().resting = false;
+        self.rest.lock().stage = Stage::Awake;
     }
 
     /// When the last frame queued shows, if one is.

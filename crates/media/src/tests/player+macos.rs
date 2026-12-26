@@ -4,6 +4,7 @@ use gpui::RenderImage;
 
 use super::*;
 use crate::decoder::VideoFrame as Queued;
+use crate::player::Moves;
 use crate::tests::decoded_first_frame;
 use crate::videotoolbox::Converter;
 
@@ -30,7 +31,7 @@ fn feed_of(frames: Vec<Queued>) -> (Arc<Shared>, PlayerFeed) {
     shared.clock().set(frames[0].pts);
     shared.queue(frames);
     let on_screen = Arc::new(Mutex::new(OnScreen {
-        running: true,
+        moves: Moves::On,
         ..OnScreen::default()
     }));
     let feed = PlayerFeed::new(shared.clone(), on_screen);

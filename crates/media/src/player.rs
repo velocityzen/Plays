@@ -682,7 +682,7 @@ impl Player {
     pub fn play(&mut self) {
         self.nudge();
         self.moving.play();
-        self.on_screen.lock().stepping = false;
+        self.on_screen.lock().moves.end_step();
         let resting = self.shared.stir();
         if self.phase.has_ended() {
             self.seek(Seconds(0.0));
@@ -792,7 +792,7 @@ impl Player {
         if let Some(audio) = self.shared.audio() {
             audio.pass_over(time);
         }
-        self.on_screen.lock().stepping = true;
+        self.on_screen.lock().moves = Moves::Stepped;
         // The sound passed over makes room to decode more.
         self.shared.ring();
     }
@@ -847,7 +847,7 @@ impl Player {
 
     /// Seek to `time` as `mode` says, with what moves it noted already.
     fn go_to(&mut self, time: f64, mode: SeekMode) {
-        self.on_screen.lock().stepping = false;
+        self.on_screen.lock().moves.end_step();
         let (time, mode) = if self.is_live() {
             if !self.seeks_back() || mode == SeekMode::Scrub {
                 return;
@@ -1396,7 +1396,8 @@ impl Player {
             Prefetch::spawn(self.source.clone(), cache, self.decoding, look)
         });
         // Moved on as it now plays, between ticks.
-        self.on_screen.lock().running = self.is_set_to_play() && !self.phase.is_waiting();
+        let running = self.is_set_to_play() && !self.phase.is_waiting();
+        self.on_screen.lock().moves.run(running);
         tick.animate = self.is_set_to_play() || self.phase.is_waiting() || self.moving.moves_on();
         tick
     }
@@ -1425,7 +1426,7 @@ impl Player {
         // Freed once the queue's let go of: the decode thread waits on it.
         let mut passed = Vec::new();
         let mut on_screen = self.on_screen.lock();
-        on_screen.running = running;
+        on_screen.moves.run(running);
         let Ticked {
             retired,
             shown,
@@ -1554,13 +1555,9 @@ impl Drop for Player {
 #[derive(Default)]
 pub(super) struct OnScreen {
     current: Option<VideoFrame>,
-    /// Frames move on as they come due.
-    running: bool,
+    moves: Moves,
     /// The last seek is a scrub: whatever it has decoded shows.
     scrubbing: bool,
-    /// A frame step went on, paused: frames move on to the clock's time
-    /// all the same, to the last by then alone (`take_step`).
-    stepping: bool,
     /// The frame the last tick left on screen, taken off since, which the
     /// window may have drawn: for the next tick to retire.
     retired: Option<Picture>,
@@ -1570,6 +1567,37 @@ pub(super) struct OnScreen {
     /// Frames shown between ticks: when, how late, and how many were
     /// passed over for each.
     shown: Vec<(Instant, f64, u32)>,
+}
+
+/// How the frame on screen moves on.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Moves {
+    /// It stays.
+    #[default]
+    Still,
+    /// To each frame as it comes due.
+    On,
+    /// Paused, to the clock's time all the same, as a frame step went on:
+    /// to the last by then alone (`take_step`).
+    Stepped,
+}
+
+impl Moves {
+    /// It plays (`running`), or doesn't: a step paused stands.
+    fn run(&mut self, running: bool) {
+        match (running, *self) {
+            (true, _) => *self = Self::On,
+            (false, Self::On) => *self = Self::Still,
+            (false, Self::Still | Self::Stepped) => {}
+        }
+    }
+
+    /// A step is over.
+    fn end_step(&mut self) {
+        if *self == Self::Stepped {
+            *self = Self::Still;
+        }
+    }
 }
 
 /// What moving on to the frame due did.
@@ -1604,11 +1632,11 @@ impl OnScreen {
         let Some(mut frames) = shared.frames() else {
             return Moved::default();
         };
-        let now = self.running.then(|| match shows_at {
+        let now = (self.moves == Moves::On).then(|| match shows_at {
             Some(at) => shared.clock().at(at),
             None => shared.clock().now(),
         });
-        let (next, popped) = if self.stepping && !self.running && !stale {
+        let (next, popped) = if self.moves == Moves::Stepped && !stale {
             let ended = shared.video_ended();
             take_step(&mut frames, shared.clock().now(), ended, passed)
         } else {

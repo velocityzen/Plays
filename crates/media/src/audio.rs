@@ -124,6 +124,18 @@ fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
     out
 }
 
+/// Whether more sound is coming for a seek, past what's queued.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Coming {
+    #[default]
+    More,
+    /// None for now: what the stretch holds is heard to its end.
+    NoneForNow,
+    /// None for good: its file's sound ends with what's queued, heard to
+    /// its end, and what it runs into is heard straight after.
+    NoneForGood,
+}
+
 pub struct AudioQueue {
     /// What was decoded, in order. Chunks played through stay at the front
     /// until the decoder lets go of them, so the mixer frees nothing.
@@ -136,12 +148,7 @@ pub struct AudioQueue {
     pub rate: u32,
     /// What's heard faster or slower goes through, at the queue's rate.
     stretch: Stretch,
-    /// Nothing more is coming for the seek, for now or for good: what the
-    /// stretch holds is heard to its end.
-    ended: bool,
-    /// Nothing more is coming for good: its file's sound ends with what's
-    /// queued, and what it runs into is heard straight after.
-    finished: bool,
+    coming: Coming,
     /// Sound before this goes unheard as it's queued, as a frame step
     /// moved the clock past it with no seek.
     passed_to: Option<f64>,
@@ -157,8 +164,7 @@ impl AudioQueue {
             buffered_frames: 0,
             rate,
             stretch: Stretch::new(rate),
-            ended: false,
-            finished: false,
+            coming: Coming::default(),
             passed_to: None,
             until: None,
         }
@@ -170,8 +176,7 @@ impl AudioQueue {
         self.buffered_frames = 0;
         self.serial = serial;
         self.stretch.reset();
-        self.ended = false;
-        self.finished = false;
+        self.coming = Coming::More;
         self.passed_to = None;
         self.until = None;
         std::mem::replace(&mut self.chunks, fresh)
@@ -246,7 +251,8 @@ impl AudioQueue {
     /// Seconds still waiting to be played: what's queued, and what the
     /// stretch holds that it plays, all of it once nothing more is coming.
     pub fn buffered_seconds(&self) -> f64 {
-        self.buffered_frames as f64 / f64::from(self.rate) + self.stretch.queued(self.ended)
+        self.buffered_frames as f64 / f64::from(self.rate)
+            + self.stretch.queued(self.coming != Coming::More)
     }
 
     /// Media time of the next frame that will be heard.
@@ -316,7 +322,7 @@ impl AudioQueue {
     fn next_window(&mut self, speed: f64) -> bool {
         if !self.stretch.is_finishing() {
             self.feed_stretch();
-            if self.ended && self.stretch.wants() > 0 {
+            if self.coming != Coming::More && self.stretch.wants() > 0 {
                 self.stretch.finish();
             }
         }
@@ -525,7 +531,7 @@ impl AudioSource {
     /// while more is to come and it's heard here. Past its sound's end, the
     /// picture may play on.
     fn bound_clock(&self, queue: &AudioQueue) {
-        let bound = !queue.ended && !self.elsewhere.load(Ordering::Relaxed);
+        let bound = queue.coming == Coming::More && !self.elsewhere.load(Ordering::Relaxed);
         let until = queue.until.filter(|_| bound);
         let delay = f64::from(self.delay.load());
         self.clock.run_until(until.map(|until| until + delay));
@@ -585,7 +591,9 @@ impl AudioSource {
     pub fn end(&self, serial: u64) {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
-            queue.ended = true;
+            if queue.coming == Coming::More {
+                queue.coming = Coming::NoneForNow;
+            }
             self.changed(&queue);
         }
     }
@@ -595,8 +603,7 @@ impl AudioSource {
     pub fn finish(&self, serial: u64) {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
-            queue.ended = true;
-            queue.finished = true;
+            queue.coming = Coming::NoneForGood;
             self.changed(&queue);
         }
     }
@@ -837,7 +844,7 @@ impl Mixer {
             // it runs into is heard from the next mix on, run into now, as
             // its player, which sees it ran out, may stop it before then.
             let ran_out = written < mix.len() / SOURCE_CHANNELS || queue.buffered_seconds() == 0.0;
-            if ran_out && queue.finished {
+            if ran_out && queue.coming == Coming::NoneForGood {
                 run_on(
                     source,
                     queue.serial,

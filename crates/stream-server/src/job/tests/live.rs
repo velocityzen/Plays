@@ -34,7 +34,7 @@ fn a_live_job_that_panics_fails_what_waits_on_it_at_once() {
     };
     assert!(err.to_string().ends_with("made to panic"), "{err}");
     assert!(live.init().is_err());
-    assert!(!lock(&live.state).running, "let go of");
+    assert!(!live.running(), "let go of");
 }
 
 /// Each segment `media` is cut into live, each holding `most` bytes of
@@ -134,7 +134,7 @@ fn asking_whats_made_of_a_live_stream_starts_nothing_and_moves_nothing() {
     assert!(live.made_init().is_none());
     {
         let state = lock(&live.state);
-        assert!(!state.running && state.failure.is_none(), "none started");
+        assert_eq!(state.stage, Stage::Idle, "none started");
     }
     let bytes = Arc::new(vec![1, 2, 3]);
     lock(&live.state).segments.push_back(LiveSegment {
@@ -146,7 +146,7 @@ fn asking_whats_made_of_a_live_stream_starts_nothing_and_moves_nothing() {
     assert!(live.made(5).is_none());
     let state = lock(&live.state);
     assert_eq!(state.wanted, 0, "where it's asked for, as it was");
-    assert!(!state.running);
+    assert_eq!(state.stage, Stage::Idle);
 }
 
 /// A segment of nothing.

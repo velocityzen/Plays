@@ -1,0 +1,9 @@
+# The files with booleans side by side in what a lock guards, each with how
+# many. crates/test-flags/src/booleans.rs says which are counted. One is
+# listed only where each says something of its own, so that any mix of them
+# can be: what says how far one thing is, is one enum.
+
+# What's still to be asked of the device, and how what it does was heard.
+crates/dlna/src/session.rs 3
+# What the device can do, whether it has moved on, and what the block wants.
+src/cast/link.rs 3

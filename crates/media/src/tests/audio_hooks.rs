@@ -100,7 +100,7 @@ impl AudioSource {
     /// player wants to hear, or all there is.
     pub(super) fn has_queued(&self, queue: &AudioQueue, seconds: f64) -> bool {
         queue.serial == self.serial.load(Ordering::Acquire)
-            && (queue.buffered_seconds() >= seconds || queue.ended)
+            && (queue.buffered_seconds() >= seconds || queue.coming != Coming::More)
     }
 }
 

@@ -73,11 +73,10 @@ impl Dlna {
             cast: Mutex::new(Cast {
                 given: None,
                 next: None,
-                ended: false,
+                stage: Stage::On,
                 player: None,
                 volume: VOLUME,
                 muted: false,
-                over: false,
             }),
             subscribed: Mutex::default(),
             random: Mutex::new(fastrand::Rng::new()),
@@ -164,15 +163,22 @@ struct Cast {
     given: Option<Media>,
     /// What it goes on to by itself once that ends.
     next: Option<Media>,
-    /// Whether that ended with nothing next: it's stopped till it's told
-    /// to play, whatever it's given next.
-    ended: bool,
+    stage: Stage,
     player: Option<Player>,
     /// 0 to 100.
     volume: u32,
     muted: bool,
-    /// Whether it's let go of, and plays nothing more.
-    over: bool,
+}
+
+/// Whether it plays what it's given.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    On,
+    /// What it was given ended with nothing next: it's stopped till it's
+    /// told to play, whatever it's given next.
+    Ended,
+    /// It's let go of, and plays nothing more.
+    Over,
 }
 
 /// What it was given to play.
@@ -215,7 +221,7 @@ impl Emulated {
     /// Have `given` to play once it's told to, in place of what plays, and
     /// nothing after it.
     fn set(&self, cast: &mut Cast, given: Option<Media>) -> Result<(), Fault> {
-        if cast.over {
+        if cast.stage == Stage::Over {
             return Err(Fault::TransitionNotAvailable);
         }
         cast.player = None;
@@ -229,11 +235,11 @@ impl Emulated {
     /// next, it's stopped there.
     fn go_on(self: &Arc<Self>) {
         let mut cast = lock(&self.cast);
-        if cast.ended || !ended(&self.session.get(), self.clock.now()) {
+        if cast.stage != Stage::On || !ended(&self.session.get(), self.clock.now()) {
             return;
         }
         let Some(next) = cast.next.take() else {
-            cast.ended = true;
+            cast.stage = Stage::Ended;
             return;
         };
         log::info!("goes on to {}", next.said);
@@ -253,7 +259,7 @@ impl Emulated {
         }
         // What ended or failed, let go of.
         cast.player = None;
-        cast.ended = false;
+        cast.stage = Stage::On;
         let players = self.session.change(|session| {
             session.stop();
             session.queue = vec![Item {
@@ -382,7 +388,7 @@ impl Emulated {
     /// Play nothing, now or from now on.
     fn stop(&self) {
         let mut cast = lock(&self.cast);
-        cast.over = true;
+        cast.stage = Stage::Over;
         cast.player = None;
         cast.given = None;
         cast.next = None;
@@ -468,7 +474,7 @@ fn said(cast: &Cast, session: &Session, now: Instant) -> receiver::Playback {
         next_url,
         next_metadata,
         // It goes on by itself.
-        state: match cast.next.is_some() && !cast.ended && ended(session, now) {
+        state: match cast.next.is_some() && cast.stage == Stage::On && ended(session, now) {
             true => TransportState::Transitioning,
             false => state(session, now),
         },

@@ -3,6 +3,7 @@
 //! the slower of the two takes, not as both do. A frame at a time, queued
 //! in the order given; one of a seek since let go of, unmade.
 
+use std::mem;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
@@ -71,14 +72,40 @@ struct Control {
 
 #[derive(Default)]
 struct Slot {
-    job: Option<Job>,
-    /// A frame's given whose picture isn't queued, nor let go of.
-    busy: bool,
-    stop: bool,
-    /// The thread's ended, by a panic.
-    gone: bool,
+    work: Work,
+    stage: Stage,
     /// How many threads wait for the picture being made, for tests.
     waiting: Count,
+}
+
+/// What it has of the frame given last.
+#[derive(Default)]
+enum Work {
+    /// Nothing: its picture is queued, or let go of.
+    #[default]
+    None,
+    /// The frame, which the thread has yet to take.
+    Given(Job),
+    /// Its picture, being made.
+    Making,
+}
+
+/// How far the thread is.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Stage {
+    #[default]
+    Runs,
+    /// Let go of: it ends once it queued what it has.
+    Stopping,
+    /// It ended, by a panic where it wasn't let go of.
+    Gone,
+}
+
+impl Slot {
+    /// Whether a frame's given whose picture isn't queued, nor let go of.
+    fn busy(&self) -> bool {
+        !matches!(self.work, Work::None)
+    }
 }
 
 impl Converting {
@@ -125,11 +152,10 @@ impl Converting {
     pub(super) fn convert(&self, job: Job) -> bool {
         let mut slot = self.control.slot.lock();
         self.control.made(&mut slot);
-        if slot.gone {
+        if slot.stage == Stage::Gone {
             return false;
         }
-        slot.busy = true;
-        slot.job = Some(job);
+        slot.work = Work::Given(job);
         self.control.changed.notify_all();
         true
     }
@@ -144,14 +170,18 @@ impl Converting {
     /// How many frames are given whose pictures aren't queued yet: none or
     /// one.
     pub(super) fn in_flight(&self) -> usize {
-        let slot = self.control.slot.lock();
-        usize::from(slot.busy && !slot.gone)
+        usize::from(self.control.slot.lock().busy())
     }
 }
 
 impl Drop for Converting {
     fn drop(&mut self) {
-        self.control.slot.lock().stop = true;
+        {
+            let mut slot = self.control.slot.lock();
+            if slot.stage == Stage::Runs {
+                slot.stage = Stage::Stopping;
+            }
+        }
         self.control.changed.notify_all();
         changed();
         if let Some(thread) = self.thread.take() {
@@ -164,12 +194,12 @@ impl Control {
     /// Once the picture of the frame given last, if any, is queued or let
     /// go of, or the thread's gone.
     fn made(&self, slot: &mut parking_lot::MutexGuard<Slot>) {
-        let waits = slot.busy && !slot.gone;
+        let waits = slot.busy();
         if waits {
             slot.waiting.up();
             changed();
         }
-        while slot.busy && !slot.gone {
+        while slot.busy() {
             self.changed.wait(slot);
         }
         if waits {
@@ -181,10 +211,11 @@ impl Control {
     fn next(&self) -> Option<Job> {
         let mut slot = self.slot.lock();
         loop {
-            if let Some(job) = slot.job.take() {
+            if let Work::Given(job) = mem::replace(&mut slot.work, Work::None) {
+                slot.work = Work::Making;
                 return Some(job);
             }
-            if slot.stop {
+            if slot.stage == Stage::Stopping {
                 return None;
             }
             self.changed.wait(&mut slot);
@@ -193,7 +224,7 @@ impl Control {
 
     /// The frame taken last is queued, or let go of.
     fn done(&self) {
-        self.slot.lock().busy = false;
+        self.slot.lock().work = Work::None;
         self.changed.notify_all();
         changed();
     }
@@ -206,9 +237,8 @@ struct Gone<'a>(&'a Control);
 impl Drop for Gone<'_> {
     fn drop(&mut self) {
         let mut slot = self.0.slot.lock();
-        slot.gone = true;
-        slot.busy = false;
-        slot.job = None;
+        slot.stage = Stage::Gone;
+        slot.work = Work::None;
         self.0.changed.notify_all();
         changed();
     }

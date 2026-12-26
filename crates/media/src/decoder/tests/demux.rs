@@ -75,9 +75,9 @@ fn queued_of(reads: Vec<Result<Packet, ffmpeg::Error>>) -> usize {
         scope.spawn(|| demux(Reads(reads.into()), &demuxer, "test"));
         read_all(&demuxer);
         let mut packets = demuxer.packets.lock();
-        packets.stopped = true;
+        assert_eq!(packets.reading, Reading::AtEnd, "it finds the end");
+        packets.reading = Reading::Stopped;
         demuxer.wake.notify_all();
-        assert!(packets.eof, "it finds the end");
         packets
             .audio
             .as_ref()
@@ -123,9 +123,9 @@ fn the_demux_thread_is_seen_waiting_once_it_has_read_what_it_may_not_as_it_reads
         gate.open();
         read_all(&demuxer);
         let mut packets = demuxer.packets.lock();
-        assert!(packets.eof);
+        assert_eq!(packets.reading, Reading::AtEnd);
         assert_eq!(packets.audio.as_ref().unwrap().packets.len(), 2);
-        packets.stopped = true;
+        packets.reading = Reading::Stopped;
         demuxer.wake.notify_all();
     });
     // Woken to stop.
@@ -146,7 +146,7 @@ fn having_read_as_far_ahead_as_it_may_the_demux_thread_rings_the_decode_thread()
         read_all(&demuxer);
         let seen = (demuxer.shared.rang(), demuxer.pop(TrackKind::Video, 0));
         let mut packets = demuxer.packets.lock();
-        packets.stopped = true;
+        packets.reading = Reading::Stopped;
         demuxer.wake.notify_all();
         seen
     });
@@ -249,9 +249,9 @@ fn the_demux_thread_reads_as_far_ahead_as_the_sound_is_moved() {
             scope.spawn(|| demux(Reads(reads.collect()), &demuxer, "test"));
             read_all(&demuxer);
             let mut packets = demuxer.packets.lock();
-            packets.stopped = true;
+            assert_eq!(packets.reading, Reading::On, "waits with more to read");
+            packets.reading = Reading::Stopped;
             demuxer.wake.notify_all();
-            assert!(!packets.eof, "waits with more to read");
             packets.video.as_ref().unwrap().packets.len()
         })
     };
@@ -839,7 +839,7 @@ struct Stops<'a>(&'a Demuxer);
 
 impl Drop for Stops<'_> {
     fn drop(&mut self) {
-        self.0.packets.lock().stopped = true;
+        self.0.packets.lock().reading = Reading::Stopped;
         self.0.wake.notify_all();
     }
 }
@@ -1306,14 +1306,14 @@ fn a_demux_thread_has_work_while_it_has_a_seek_or_room_to_read_a_file_on() {
         assert!(matches!(file.pop(TrackKind::Video, 0), Next::Packet(_)));
     }
     assert!(file.has_work(), "room to read more");
-    file.packets.lock().eof = true;
+    file.packets.lock().at_end();
     assert!(!file.has_work(), "read to its end");
     file.packets.lock().rewind = Some(0);
     assert!(file.has_work(), "a rewind");
     file.packets.lock().rewind = None;
     file.packets.lock().seek = Some(seek);
     assert!(file.has_work(), "a seek");
-    file.packets.lock().stopped = true;
+    file.packets.lock().reading = Reading::Stopped;
     assert!(!file.has_work(), "stopped");
 
     let stream = Demuxer {

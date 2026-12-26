@@ -83,19 +83,29 @@ struct State {
     jobs: VecDeque<Job>,
     /// Decoded, not yet taken.
     out: VecDeque<Out>,
-    /// Decoding a job taken off `jobs`.
-    busy: bool,
-    /// Its decoder's open.
-    opened: bool,
-    stop: bool,
-    /// The thread's ended: its decoder couldn't be opened, left the GPU
-    /// where it decodes there alone, or panicked.
-    gone: bool,
+    stage: Stage,
     /// How many times what it was given was let go of, for the thread to
     /// let go of the job it's decoding.
     generation: u64,
     /// How many jobs the thread took and did, and whether it's gone.
     changes: u64,
+}
+
+/// How far the thread is.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Stage {
+    /// It opens its decoder.
+    #[default]
+    Opening,
+    /// Its decoder's open, and it waits for a job, or for room.
+    Ready,
+    /// Decoding a job taken off `jobs`.
+    Decoding,
+    /// Let go of: it ends once it did the job it's at.
+    Stopping,
+    /// It ended: let go of, or its decoder couldn't be opened, left the
+    /// GPU where it decodes there alone, or panicked.
+    Gone,
 }
 
 impl State {
@@ -107,7 +117,8 @@ impl State {
 
     /// Whether everything given is out and taken, or the thread's gone.
     fn idle(&self) -> bool {
-        self.gone || (self.jobs.is_empty() && !self.busy && self.out.is_empty())
+        self.stage == Stage::Gone
+            || (self.jobs.is_empty() && self.stage != Stage::Decoding && self.out.is_empty())
     }
 }
 
@@ -121,8 +132,13 @@ impl Seen {
     /// fewer frames out than it decodes ahead.
     pub fn at_work(&self) -> bool {
         let state = self.0.state.lock();
-        let can_take = !state.jobs.is_empty() && state.frames_out() < self.0.most_ahead;
-        !state.gone && !state.stop && (state.busy || can_take)
+        match state.stage {
+            Stage::Opening | Stage::Ready => {
+                !state.jobs.is_empty() && state.frames_out() < self.0.most_ahead
+            }
+            Stage::Decoding => true,
+            Stage::Stopping | Stage::Gone => false,
+        }
     }
 
     /// How many jobs the thread took and did, and whether it's gone: what
@@ -159,7 +175,7 @@ impl Decoding {
                     run(control, &own_name, open, options, &*watch);
                 }));
                 if let Err(panic) = ran
-                    && !control.state.lock().stop
+                    && control.state.lock().stage != Stage::Stopping
                 {
                     let why = threads::panic_message(&*panic);
                     log::error!("{own_name}: the video decoder stopped: {why}");
@@ -175,7 +191,7 @@ impl Decoding {
     /// Give it `job`: whether it's taken, not where it's gone.
     pub fn give(&self, job: Job) -> bool {
         let mut state = self.control.state.lock();
-        if state.gone {
+        if state.stage == Stage::Gone {
             return false;
         }
         state.jobs.push_back(job);
@@ -212,10 +228,10 @@ impl Decoding {
     /// Wait till its decoder's open: false where the thread's gone instead.
     pub fn opened(&self) -> bool {
         let mut state = self.control.state.lock();
-        while !state.opened && !state.gone {
+        while state.stage == Stage::Opening {
             self.control.changed.wait(&mut state);
         }
-        state.opened && !state.gone
+        state.stage != Stage::Gone
     }
 
     /// How many packets it's given that it hasn't started decoding.
@@ -251,7 +267,7 @@ impl Decoding {
 
     /// Whether the thread's ended.
     pub fn gone(&self) -> bool {
-        self.control.state.lock().gone
+        self.control.state.lock().stage == Stage::Gone
     }
 
     /// What another thread sees of it.
@@ -264,7 +280,9 @@ impl Drop for Decoding {
     fn drop(&mut self) {
         {
             let mut state = self.control.state.lock();
-            state.stop = true;
+            if state.stage != Stage::Gone {
+                state.stage = Stage::Stopping;
+            }
             state.jobs.clear();
             state.out.clear();
         }
@@ -282,13 +300,13 @@ impl Control {
     fn next(&self) -> Option<(Job, u64)> {
         let mut state = self.state.lock();
         loop {
-            if state.stop {
+            if state.stage == Stage::Stopping {
                 return None;
             }
             if state.frames_out() < self.most_ahead
                 && let Some(job) = state.jobs.pop_front()
             {
-                state.busy = true;
+                state.stage = Stage::Decoding;
                 state.changes += 1;
                 return Some((job, state.generation));
             }
@@ -300,7 +318,9 @@ impl Control {
     /// goes where nothing given was let go of since.
     fn done(&self, generation: u64, out: Vec<Out>) {
         let mut state = self.state.lock();
-        state.busy = false;
+        if state.stage == Stage::Decoding {
+            state.stage = Stage::Ready;
+        }
         if state.generation == generation {
             state.out.extend(out);
         }
@@ -310,7 +330,9 @@ impl Control {
 
     fn opened(&self) -> u64 {
         let mut state = self.state.lock();
-        state.opened = true;
+        if state.stage == Stage::Opening {
+            state.stage = Stage::Ready;
+        }
         self.changed.notify_all();
         state.generation
     }
@@ -323,8 +345,7 @@ impl Drop for Gone<'_> {
     fn drop(&mut self) {
         {
             let mut state = self.0.state.lock();
-            state.gone = true;
-            state.busy = false;
+            state.stage = Stage::Gone;
             state.jobs.clear();
             state.changes += 1;
         }

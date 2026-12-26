@@ -162,6 +162,9 @@ cargo run -p airplay --example airplay -- list
   `crates/threads`. `crates/test-flags` fails where a file that starts
   threads has more atomics beside a lock than its `allowed` lists, or
   fewer; one named `stop` or `stopping` and a count only added to are fine.
+- How far one thing is, is one enum of the states there are, not booleans
+  side by side. `crates/test-flags` fails where a state under a lock has
+  more of them than its `booleans` lists, or fewer.
 - `script/stress` runs the tests 5 times, or as many as asked, under load
   from stress-ng, and names each test that failed and in how many runs,
   as the Stress workflow does each week on Linux. Cargo's options after

@@ -1737,7 +1737,7 @@ fn on_screen_of(times: &[f64]) -> (Shared, OnScreen) {
     shared.queue(times.iter().map(|&pts| frame_at(pts)));
     shared.clock().set(times[0]);
     let on_screen = OnScreen {
-        running: true,
+        moves: Moves::On,
         ..OnScreen::default()
     };
     (shared, on_screen)
@@ -1773,7 +1773,7 @@ fn playing_by_refreshes() -> (Shared, OnScreen, Instant, f64) {
     let start = shared.time().now();
     let origin = shared.clock().at(start);
     let on_screen = OnScreen {
-        running: true,
+        moves: Moves::On,
         ..OnScreen::default()
     };
     (shared, on_screen, start, origin)
@@ -1961,7 +1961,7 @@ fn nothing_moves_on_between_ticks_paused_or_for_a_seek_not_yet_queued() {
     let (shared, mut on_screen) = on_screen_of(&[0.0, 0.04, 0.08]);
     let now = shared.time().now();
     on_screen.tick(&shared, &mut Vec::new(), now);
-    on_screen.running = false;
+    on_screen.moves = Moves::Still;
     moved_between_ticks(&shared, &mut on_screen, 0.09, now);
     assert_eq!(on_screen_at(&on_screen), Some(0.0), "paused, nothing's due");
     assert!(on_screen.retired.is_none() && on_screen.shown.is_empty());
@@ -1977,7 +1977,7 @@ fn nothing_moves_on_between_ticks_paused_or_for_a_seek_not_yet_queued() {
 
     // A seek whose queue isn't started yet: the frame from before it stays.
     on_screen.scrubbing = false;
-    on_screen.running = true;
+    on_screen.moves = Moves::On;
     shared.new_serial();
     let mut passed = Vec::new();
     let moved = on_screen.move_on(&shared, &mut passed, None);
@@ -2033,7 +2033,7 @@ fn frames_shown_between_ticks_are_noted_so_far_only_however_long_the_ticks_are_h
 fn frames_move_on_between_ticks_from_the_tick_playback_starts_in_till_the_one_it_stops_in() {
     let fixture = crate::testing::fixture("clip.mp4");
     let mut player = Player::open(Source::File(fixture), None, stepped(true, false));
-    let running = |player: &Player| player.on_screen.lock().running;
+    let running = |player: &Player| player.on_screen.lock().moves == Moves::On;
     assert!(!running(&player), "still opening");
     ticked_till(&mut player, |player| !player.is_buffering());
     assert_eq!(player.error(), None);

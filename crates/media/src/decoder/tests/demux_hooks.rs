@@ -8,7 +8,7 @@ use ffmpeg::Packet;
 use ffmpeg_next as ffmpeg;
 use parking_lot::Mutex;
 
-use super::{Demuxer, FILE_READ_AHEAD, Feed, Landing, PacketQueue, Packets};
+use super::{Demuxer, FILE_READ_AHEAD, Feed, Landing, PacketQueue, Packets, Reading};
 use crate::testing::Gate;
 
 /// Where a test holds the next seek a demux thread carries out, if it
@@ -129,7 +129,7 @@ impl Demuxer {
     /// that no race with its thread decides it.
     pub(in crate::decoder) fn has_work(&self) -> bool {
         let packets = self.packets.lock();
-        if packets.stopped || self.shared.stopped() {
+        if packets.reading == Reading::Stopped || self.shared.stopped() {
             return false;
         }
         let reads_a_file = self.limits == FILE_READ_AHEAD;
@@ -142,7 +142,7 @@ impl Demuxer {
     /// till its demux thread lands it, or stops.
     pub(in crate::decoder) fn seeking(&self) -> bool {
         let packets = self.packets.lock();
-        packets.seek.is_some() && !packets.stopped
+        packets.seek.is_some() && packets.reading != Reading::Stopped
     }
 }
 

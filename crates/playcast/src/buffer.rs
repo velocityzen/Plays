@@ -99,29 +99,36 @@ pub enum Decoded {
 
 #[derive(Default)]
 struct Kept {
-    kind: Option<File>,
-    segments: bool,
+    kind: Option<Kind>,
     /// By where they start, in microseconds.
     by_start: BTreeMap<i64, Arc<Segment>>,
     /// A file's bytes, by where each run of them starts; none touching.
     bytes: BTreeMap<u64, VecDeque<u8>>,
-    /// Whether a stream came to its end.
-    ended: bool,
+    stage: Stage,
     /// How long a file lasts, as its decoder found.
     duration: Option<f64>,
     /// Where the decoder waits to read a file.
     wanted: Option<u64>,
-    /// Whether a decoder decodes it, how far, and where its last read of a
-    /// file ended.
-    decodes: bool,
-    decoded: Decoded,
+    /// How far a decoder decodes it, where one does, and where its last
+    /// read of a file ended.
+    decoded: Option<Decoded>,
     read_to: u64,
     /// Where its last reads started, `RECENT` at most, since the last seek.
     recent: VecDeque<u64>,
     /// The cues' WebVTT, by their index in the subtitles' playlist.
     cues: BTreeMap<usize, Arc<str>>,
     sought: Option<Sought>,
-    stopped: bool,
+}
+
+/// Whether more comes to keep.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Stage {
+    #[default]
+    Coming,
+    /// What came was a stream, which ended.
+    Ended,
+    /// What plays was stopped: nothing is waited for.
+    Stopped,
 }
 
 /// Told of a seek, a stop, what the decoder wants, and once it gives.
@@ -184,14 +191,14 @@ impl Buffer {
     /// A segment that came.
     pub fn put_segment(&self, segment: Segment) {
         self.change(|kept| {
-            kept.segments = true;
+            kept.kind.get_or_insert(Kind::Segments);
             kept.by_start.insert(key(segment.start), Arc::new(segment));
         });
     }
 
     /// What it plays is a file.
     pub fn found_file(&self, file: File) {
-        self.change(|kept| kept.kind = Some(file));
+        self.change(|kept| kept.kind = Some(Kind::File(file)));
     }
 
     /// Bytes of a file that came, from `from`.
@@ -242,7 +249,11 @@ impl Buffer {
 
     /// A stream that came to its end.
     pub fn stream_ended(&self) {
-        self.change(|kept| kept.ended = true);
+        self.change(|kept| {
+            if kept.stage == Stage::Coming {
+                kept.stage = Stage::Ended;
+            }
+        });
     }
 
     /// The WebVTT of cue `index`, as it came.
@@ -285,41 +296,35 @@ impl Buffer {
         let runs = (kept.bytes.iter())
             .map(|(&at, run)| (at, at + run.len() as u64))
             .collect();
-        (runs, kept.decoded)
+        (runs, kept.decoded.unwrap_or_default())
     }
 
     /// Whether a decoder decodes what plays, from now on.
     pub fn set_decodes(&self, decodes: bool) {
         {
             let mut kept = self.kept();
-            kept.decodes = decodes;
-            kept.decoded = if decodes {
-                Decoded::Nothing
-            } else {
-                Decoded::Unknown
-            };
+            kept.decoded = decodes.then_some(Decoded::Nothing);
         }
         self.tell();
     }
 
     /// How far what plays is decoded, since the last seek.
     pub fn decoded(&self) -> Decoded {
-        self.kept().decoded
+        self.kept().decoded.unwrap_or_default()
     }
 
     /// Its decoder gave what plays to `time`, for the seek `seeks`.
     pub fn gave(&self, seeks: u64, time: f64) {
         let mut kept = self.kept();
-        if !kept.decodes || sought(&kept) != seeks {
+        let Some(before) = kept.decoded.filter(|_| sought(&kept) == seeks) else {
             return;
-        }
-        let before = kept.decoded;
+        };
         let time = match before {
             Decoded::To(place) => place.time.max(time),
             Decoded::Nothing | Decoded::Unknown => time,
         };
         let byte = kept.read_to;
-        kept.decoded = Decoded::To(Place { time, byte });
+        kept.decoded = Some(Decoded::To(Place { time, byte }));
         drop(kept);
         if before == Decoded::Nothing {
             self.tell();
@@ -330,10 +335,10 @@ impl Buffer {
     /// gave nothing of it, there's nothing to wait for.
     pub fn went_on(&self, seeks: u64) {
         let mut kept = self.kept();
-        if kept.decoded != Decoded::Nothing || sought(&kept) != seeks {
+        if kept.decoded != Some(Decoded::Nothing) || sought(&kept) != seeks {
             return;
         }
-        kept.decoded = Decoded::Unknown;
+        kept.decoded = Some(Decoded::Unknown);
         drop(kept);
         self.tell();
     }
@@ -360,7 +365,7 @@ impl Buffer {
     pub fn wait_segment_from(&self, at: f64, seeks: u64) -> Option<Arc<Segment>> {
         let mut kept = self.kept();
         loop {
-            if kept.stopped || sought(&kept) != seeks {
+            if kept.stage == Stage::Stopped || sought(&kept) != seeks {
                 return None;
             }
             if let Some(segment) = segment_from(&kept, at) {
@@ -390,7 +395,7 @@ impl Buffer {
     pub fn wait_read(&self, at: u64, into: &mut [u8], seeks: u64) -> Read {
         let mut kept = self.kept();
         loop {
-            if kept.stopped || sought(&kept) != seeks {
+            if kept.stage == Stage::Stopped || sought(&kept) != seeks {
                 return Read::Interrupted;
             }
             let wanted = kept.wanted;
@@ -419,8 +424,8 @@ impl Buffer {
             kept.sought = Some(Sought { seeks, to });
             kept.wanted = None;
             kept.recent.clear();
-            if kept.decodes {
-                kept.decoded = Decoded::Nothing;
+            if kept.decoded.is_some() {
+                kept.decoded = Some(Decoded::Nothing);
             }
         });
         self.tell();
@@ -432,7 +437,7 @@ impl Buffer {
 
     /// Stop: whoever waits lets go, and nothing more is waited for.
     pub fn stop(&self) {
-        self.change(|kept| kept.stopped = true);
+        self.change(|kept| kept.stage = Stage::Stopped);
         self.tell();
     }
 
@@ -440,7 +445,7 @@ impl Buffer {
     pub fn wait_sought(&self, seeks: u64) -> bool {
         let mut kept = self.kept();
         loop {
-            if kept.stopped {
+            if kept.stage == Stage::Stopped {
                 return false;
             }
             if sought(&kept) != seeks {
@@ -454,20 +459,18 @@ impl Buffer {
     pub fn wait_kind(&self) -> Option<Kind> {
         let mut kept = self.kept();
         loop {
-            if kept.stopped {
+            if kept.stage == Stage::Stopped {
                 return None;
             }
-            match (kept.kind, kept.segments) {
-                (Some(file), _) => return Some(Kind::File(file)),
-                (None, true) => return Some(Kind::Segments),
-                (None, false) => {}
+            if kept.kind.is_some() {
+                return kept.kind;
             }
             kept = self.came.wait(kept).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
     pub fn stopped(&self) -> bool {
-        self.kept().stopped
+        self.kept().stage == Stage::Stopped
     }
 }
 
@@ -523,10 +526,14 @@ fn read(kept: &Kept, at: u64, into: &mut [u8]) -> Option<Read> {
             return Some(Read::Bytes(count));
         }
     }
-    let file = kept.kind?;
+    let Some(Kind::File(file)) = kept.kind else {
+        return None;
+    };
     match file.whole {
         Some(whole) if at >= whole => Some(Read::End),
-        None if kept.ended && kept.bytes.range(at..).next().is_none() => Some(Read::End),
+        None if kept.stage == Stage::Ended && kept.bytes.range(at..).next().is_none() => {
+            Some(Read::End)
+        }
         _ => None,
     }
 }

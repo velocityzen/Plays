@@ -51,7 +51,7 @@ fn frames_moved_on_by_ticks_and_between_them_show_in_order_each_handed_back_once
     }
     shared.clock().set(0.0);
     let mut on_screen = OnScreen {
-        running,
+        moves: if running { Moves::On } else { Moves::Still },
         ..OnScreen::default()
     };
     let on = |on_screen: &OnScreen| on_screen.current().map(|frame| frame.picture.id());

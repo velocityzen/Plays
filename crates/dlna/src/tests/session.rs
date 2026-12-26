@@ -355,9 +355,15 @@ fn that_it_plays_is_yet_to_be_said_only_so_long() {
     let mut state = State::default();
     state.tells_to_play(told);
     state.tells(told + EVENT_WITHIN - Duration::from_millis(1));
-    assert_eq!((state.plays_before, state.play_due), (1, false));
+    assert_eq!(
+        (state.plays_before, state.told_to_play),
+        (1, Told::Past(told))
+    );
     state.tells(told + EVENT_WITHIN);
-    assert_eq!((state.plays_before, state.play_due), (0, false));
+    assert_eq!(
+        (state.plays_before, state.told_to_play),
+        (0, Told::Past(told))
+    );
 }
 
 /// What a TV is told, does by itself, and says of that.

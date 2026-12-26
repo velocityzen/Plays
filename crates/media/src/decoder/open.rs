@@ -20,7 +20,7 @@ use super::audio::AudioDecoder;
 use super::captions::VideoCaptions;
 use super::decoders::Decoders;
 use super::demux::{
-    Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
+    Cover, Demuxer, FILE_READ_AHEAD, Feed, Opened, PacketQueue, Packets, STREAM_READ_AHEAD, demux,
 };
 use super::downloads::Downloads;
 use super::hooks::Hooks as _;
@@ -650,9 +650,7 @@ pub(super) fn start_demuxer(
                 .filter(|s| ffmpeg_safe::is_subtitles(&s.parameters))
                 .map(|s| PacketQueue::new(s.index, f64::from(s.time_base)))
                 .collect(),
-            cover_index: cover.map(|c| c.index),
-            cover: None,
-            cover_seen: false,
+            cover: cover.map(|c| (c.index, Cover::Awaited)),
             bytes: 0,
             ..Packets::new(serial)
         }),

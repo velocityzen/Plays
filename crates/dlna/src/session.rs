@@ -119,10 +119,7 @@ struct State {
     /// told, and no event has said the same since: those that come may be
     /// from before.
     asked: bool,
-    /// When it was last told to play, and whether an event of that is yet
-    /// to come.
-    told_to_play: Option<Instant>,
-    play_due: bool,
+    told_to_play: Told,
     /// How many events that it plays are yet to come of what it was told
     /// before that.
     plays_before: u32,
@@ -149,6 +146,29 @@ struct State {
     over: Option<Over>,
 }
 
+/// Whether it was told to play, and when it was last.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Told {
+    #[default]
+    Never,
+    /// An event that it plays is yet to come of that.
+    Due(Instant),
+    /// None is: it came, or something was told it since.
+    Past(Instant),
+}
+
+impl Told {
+    /// The event that's yet to come, if one is, isn't waited for any more:
+    /// whether one was.
+    fn take_due(&mut self) -> bool {
+        let Self::Due(told) = *self else {
+            return false;
+        };
+        *self = Self::Past(told);
+        true
+    }
+}
+
 /// How a session came to its end.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Over {
@@ -171,11 +191,14 @@ impl State {
     /// It's given something, or told to pause or to play, `now`: an event
     /// that it plays, where one is yet to come, is from before.
     fn tells(&mut self, now: Instant) {
-        self.plays_before += u32::from(std::mem::take(&mut self.play_due));
+        self.plays_before += u32::from(self.told_to_play.take_due());
         // Some never come, as where it was given something else before it
         // got to play.
-        let late = |told| now.duration_since(told) >= EVENT_WITHIN;
-        if self.told_to_play.is_none_or(late) {
+        let recent = match self.told_to_play {
+            Told::Never => false,
+            Told::Due(told) | Told::Past(told) => now.duration_since(told) < EVENT_WITHIN,
+        };
+        if !recent {
             self.plays_before = 0;
         }
     }
@@ -183,8 +206,7 @@ impl State {
     /// It's told to play, `now`.
     fn tells_to_play(&mut self, now: Instant) {
         self.tells(now);
-        self.told_to_play = Some(now);
-        self.play_due = true;
+        self.told_to_play = Told::Due(now);
     }
 
     /// Whether `uri` is something it wasn't given here, once it has been
@@ -210,8 +232,7 @@ impl State {
     fn doubts(&mut self, event: &TransportState, before: bool) -> bool {
         self.told += 1;
         let plays = *event == TransportState::Playing;
-        let as_told =
-            plays && !before && self.plays_before == 0 && std::mem::take(&mut self.play_due);
+        let as_told = plays && !before && self.plays_before == 0 && self.told_to_play.take_due();
         if plays && !as_told {
             self.plays_before = self.plays_before.saturating_sub(1);
         }

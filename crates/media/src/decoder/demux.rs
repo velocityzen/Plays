@@ -2,6 +2,7 @@
 //! thread, which reads packets ahead into them and carries out seeks.
 
 use std::collections::VecDeque;
+use std::mem;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -165,6 +166,27 @@ impl PacketQueue {
     }
 }
 
+/// A file's cover, the first packet of a stream of its own.
+pub(super) enum Cover {
+    /// It's yet to be read.
+    Awaited,
+    Read(Packet),
+    /// The decode thread took it.
+    Taken,
+}
+
+/// How the demux thread's reading goes.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(super) enum Reading {
+    #[default]
+    On,
+    /// It came to the file's end: there's no more to read till a seek or a
+    /// rewind.
+    AtEnd,
+    /// For good, as its decode thread ended.
+    Stopped,
+}
+
 pub(super) struct Packets {
     pub(super) video: Option<PacketQueue>,
     pub(super) audio: Option<PacketQueue>,
@@ -174,13 +196,12 @@ pub(super) struct Packets {
     /// The latest packets of each subtitle stream, kept for when it's
     /// picked; the one playing takes its packets from `subtitle` instead.
     pub(super) spare: Vec<PacketQueue>,
-    pub(super) cover_index: Option<usize>,
-    pub(super) cover: Option<Packet>,
-    pub(super) cover_seen: bool,
+    /// The stream of its cover, where it has one, and the cover.
+    pub(super) cover: Option<(usize, Cover)>,
     pub(super) bytes: usize,
     /// The seek generation the queued packets belong to.
     pub(super) serial: u64,
-    pub(super) eof: bool,
+    pub(super) reading: Reading,
     /// A seek for the demux thread.
     pub(super) seek: Option<Seek>,
     /// For the demux thread: back to the picture's keyframe before this
@@ -200,7 +221,6 @@ pub(super) struct Packets {
     /// was asked to: the keyframe's time on the file's timeline. Taken by
     /// the decode thread.
     pub(super) landed: Option<Option<f64>>,
-    pub(super) stopped: bool,
     /// Whether the demux thread waits for something to do, for tests.
     pub(super) waiting: Count,
 }
@@ -213,19 +233,16 @@ impl Packets {
             audio: None,
             subtitle: None,
             spare: Vec::new(),
-            cover_index: None,
             cover: None,
-            cover_seen: false,
             bytes: 0,
             serial,
-            eof: false,
+            reading: Reading::On,
             seek: None,
             rewind: None,
             read_to: Vec::new(),
             passing: Vec::new(),
             scrubbing: false,
             landed: None,
-            stopped: false,
             waiting: Count::default(),
         }
     }
@@ -257,7 +274,7 @@ impl Packets {
     /// wait for to give their last frames.
     fn wants_more(&self, limits: ReadAhead, delay: f64) -> bool {
         let count: usize = self.queues().map(|q| q.packets.len()).sum();
-        if self.eof || count >= MAX_QUEUED_PACKETS {
+        if self.reading == Reading::AtEnd || count >= MAX_QUEUED_PACKETS {
             return false;
         }
         let playing = || self.read_for().filter(|q| !q.ended);
@@ -277,7 +294,7 @@ impl Packets {
 
     /// Seconds that can be played from queued packets alone.
     fn read_ahead(&self) -> f64 {
-        if self.eof {
+        if self.reading == Reading::AtEnd {
             return f64::INFINITY;
         }
         self.queues()
@@ -312,13 +329,12 @@ impl Packets {
             queue.packets.push_back(packet);
             return waited;
         }
-        if self.cover_index == Some(index) {
-            if !self.cover_seen {
-                self.cover_seen = true;
-                self.cover = Some(packet);
-                return true;
+        if let Some((_, cover)) = self.cover.as_mut().filter(|(of, _)| *of == index) {
+            let awaited = matches!(cover, Cover::Awaited);
+            if awaited {
+                *cover = Cover::Read(packet);
             }
-            return false;
+            return awaited;
         }
         // Kept from a little before the next packet to decode, or this one.
         let Some(start) = packet.pts().or(packet.dts()) else {
@@ -379,7 +395,21 @@ impl Packets {
             queue.ended = false;
         }
         self.bytes = 0;
-        self.eof = false;
+        self.read_on();
+    }
+
+    /// Nothing more is to be read till a seek or a rewind.
+    pub(super) fn at_end(&mut self) {
+        if self.reading == Reading::On {
+            self.reading = Reading::AtEnd;
+        }
+    }
+
+    /// There may be more to read again.
+    pub(super) fn read_on(&mut self) {
+        if self.reading == Reading::AtEnd {
+            self.reading = Reading::On;
+        }
     }
 }
 
@@ -439,7 +469,7 @@ impl Demuxer {
                 self.wake.notify_one();
                 Next::Packet(packet)
             }
-            None if packets.eof => Next::End,
+            None if packets.reading == Reading::AtEnd => Next::End,
             None if !packets.wants_more(self.limits, self.delay()) => Next::Later,
             None => Next::Wait,
         }
@@ -500,14 +530,22 @@ impl Demuxer {
         }
         if packets.seek.is_none() {
             packets.rewind = Some(target);
-            packets.eof = false;
+            packets.read_on();
         }
         self.publish(&packets);
         self.wake.notify_one();
     }
 
     pub(super) fn take_cover(&self) -> Option<Packet> {
-        self.packets.lock().cover.take()
+        let mut packets = self.packets.lock();
+        let (_, cover) = packets.cover.as_mut()?;
+        match mem::replace(cover, Cover::Taken) {
+            Cover::Read(packet) => Some(packet),
+            was => {
+                *cover = was;
+                None
+            }
+        }
     }
 
     /// Give what is queued, and read next, the serial of a scrub that
@@ -546,7 +584,7 @@ impl Demuxer {
     }
 
     fn stop(&self) {
-        self.packets.lock().stopped = true;
+        self.packets.lock().reading = Reading::Stopped;
         self.wake.notify_one();
     }
 }
@@ -665,12 +703,12 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
                 match landing.error {
                     None => {}
                     Some(_) if stopping() => return,
-                    Some(ffmpeg::Error::Eof) => packets.eof = true,
+                    Some(ffmpeg::Error::Eof) => packets.at_end(),
                     // Read past, as below.
                     Some(ffmpeg::Error::InvalidData) => {}
                     Some(err) => {
                         log::warn!("{name}: read error, treating it as the end: {err}");
-                        packets.eof = true;
+                        packets.at_end();
                     }
                 }
                 demuxer.publish(&packets);
@@ -697,7 +735,7 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
                 continue;
             }
             Err(ffmpeg::Error::Eof) => {
-                packets.eof = true;
+                packets.at_end();
                 true
             }
             Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
@@ -708,7 +746,7 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
             Err(_) if stopping() => return,
             Err(err) => {
                 log::warn!("{name}: read error, treating it as the end: {err}");
-                packets.eof = true;
+                packets.at_end();
                 true
             }
         };
@@ -735,7 +773,7 @@ fn wanted(feed: &mut impl Feed, demuxer: &Demuxer, name: &str) -> Wanted {
     loop {
         let mut packets = demuxer.packets.lock();
         loop {
-            if packets.stopped || demuxer.shared.stopped() {
+            if packets.reading == Reading::Stopped || demuxer.shared.stopped() {
                 return Wanted::Stop;
             }
             if packets.seek.is_some()

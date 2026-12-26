@@ -444,18 +444,27 @@ struct VodState {
     jobs: u64,
     /// The last job that failed, and why.
     failure: Option<(u64, String)>,
-    closed: bool,
+    stage: Stage,
     /// How many requests wait for a segment or the init segment.
     asking: usize,
-    /// Whether the device plays another version, the job kept till no
-    /// request waits on it.
-    resting: bool,
     /// Where the device moved from it to another version, and the segment
     /// it's made till for it, by the next job of another version.
     overlap: Option<(usize, usize)>,
     /// How many times a request has waited, for the tests to see.
     #[cfg(test)]
     waits: usize,
+}
+
+/// Whether a version is made as it's asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Stage {
+    #[default]
+    Open,
+    /// The device plays another version: its job is kept till no request
+    /// waits on it.
+    Resting,
+    /// For good: nothing more is made.
+    Closed,
 }
 
 struct Running {
@@ -470,6 +479,17 @@ struct Running {
     until: Option<usize>,
     branch: Arc<Branch>,
     job: Arc<Job>,
+}
+
+impl VodState {
+    /// It rests no more, where it did: whether so.
+    fn wake(&mut self) -> bool {
+        let rested = self.stage == Stage::Resting;
+        if rested {
+            self.stage = Stage::Open;
+        }
+        rested
+    }
 }
 
 impl Running {
@@ -611,7 +631,7 @@ impl Vod {
             if let Some(init) = &state.init {
                 return Ok(Arc::clone(init));
             }
-            if state.closed {
+            if state.stage == Stage::Closed {
                 return Err(Error::Source("the cast has ended".into()));
             }
             if state.job.is_none() {
@@ -663,8 +683,7 @@ impl Vod {
         let answer = ask();
         let mut state = lock(&self.state);
         state.asking -= 1;
-        if state.asking == 0 && state.resting {
-            state.resting = false;
+        if state.asking == 0 && state.wake() {
             self.let_go(&mut state);
         }
         answer
@@ -672,7 +691,7 @@ impl Vod {
 
     /// The device plays this version: its job is kept ahead of it.
     fn play(state: &mut VodState) {
-        state.resting = false;
+        state.wake();
         state.overlap = None;
         if let Some(job) = &mut state.job {
             job.until = None;
@@ -690,7 +709,7 @@ impl Vod {
             if let Some(bytes) = state.segments.get(&segment) {
                 return Ok(Arc::clone(bytes));
             }
-            if state.closed {
+            if state.stage == Stage::Closed {
                 return Err(Error::Source("the cast has ended".into()));
             }
             // Not one the job made already, which isn't kept or it'd be
@@ -765,8 +784,8 @@ impl Vod {
     pub fn rest(&self) {
         let mut state = lock(&self.state);
         state.overlap = None;
-        if state.asking > 0 {
-            state.resting = true;
+        if state.asking > 0 && state.stage != Stage::Closed {
+            state.stage = Stage::Resting;
         } else {
             self.let_go(&mut state);
         }
@@ -784,7 +803,7 @@ impl Vod {
         match &mut state.job {
             Some(job) if keep || asked => {
                 job.end_before(until);
-                state.resting = false;
+                state.wake();
                 self.changed.notify_all();
             }
             _ => {
@@ -812,7 +831,7 @@ impl Vod {
     fn board(self: &Arc<Self>, from: usize, job: &Arc<Job>) -> Option<Rider> {
         let mut state = lock(&self.state);
         let (moved, until) = state.overlap.take()?;
-        if state.closed || state.job.is_some() {
+        if state.stage == Stage::Closed || state.job.is_some() {
             return None;
         }
         // Not where it moved, which the version moved to has first.
@@ -852,7 +871,7 @@ impl Vod {
     pub fn close(&self) {
         self.cuts.close();
         let mut state = lock(&self.state);
-        state.closed = true;
+        state.stage = Stage::Closed;
         self.let_go(&mut state);
         state.segments.clear();
         self.changed.notify_all();

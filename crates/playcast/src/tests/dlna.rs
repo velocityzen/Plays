@@ -565,11 +565,10 @@ fn what_plays_is_said_as_a_tv_says_it() {
     let mut cast = Cast {
         given: None,
         next: None,
-        ended: false,
+        stage: Stage::On,
         player: None,
         volume: 30,
         muted: true,
-        over: false,
     };
     let mut session = Session::default();
     let nothing = said(&cast, &session, now);
@@ -638,9 +637,9 @@ fn what_plays_is_said_as_a_tv_says_it() {
     assert_eq!(at_end.next_url, "http://192.0.2.1/film.mp4");
     assert_eq!(at_end.next_metadata, "<DIDL-Lite/>");
     // Nor where that came once it had ended.
-    cast.ended = true;
+    cast.stage = Stage::Ended;
     assert_eq!(said(&cast, &session, now).state, stopped);
-    cast.ended = false;
+    cast.stage = Stage::On;
     session.playback = Some(failed);
     assert_eq!(said(&cast, &session, now).state, stopped);
 }

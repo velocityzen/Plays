@@ -50,18 +50,39 @@ struct LiveState {
     next_sequence: usize,
     /// One past the last segment asked for.
     wanted: usize,
-    running: bool,
-    ended: bool,
-    failure: Option<String>,
-    closed: bool,
+    stage: Stage,
     stop: Arc<AtomicBool>,
     /// How many times a request has waited, for the tests to see.
     #[cfg(test)]
     waits: usize,
-    /// Whether a paced job waits for the device to ask for more, having
-    /// made `AHEAD` past the last it asked for, for the tests to see.
-    #[cfg(test)]
-    holding: bool,
+}
+
+/// How far the job of a live stream is.
+#[derive(Default, PartialEq, Eq, Debug)]
+enum Stage {
+    /// None has started: the first request starts it.
+    #[default]
+    Idle,
+    Making,
+    /// Paced, it waits for the device to ask for more, having made `AHEAD`
+    /// past the last it asked for.
+    Holding,
+    Ended,
+    /// It ended, and why.
+    Failed(String),
+    /// Let go of: nothing more is made, nor kept.
+    Closed,
+}
+
+impl Stage {
+    /// Whether nothing more is to come.
+    fn is_over(&self) -> bool {
+        matches!(self, Self::Ended | Self::Failed(_) | Self::Closed)
+    }
+
+    fn is_running(&self) -> bool {
+        matches!(self, Self::Making | Self::Holding)
+    }
 }
 
 pub(crate) struct LiveSegment {
@@ -104,9 +125,9 @@ impl Live {
         let mut state = lock(&self.state);
         self.run_if_idle(&mut state);
         loop {
-            if state.segments.len() >= 2 || state.ended {
+            if state.segments.len() >= 2 || state.stage.is_over() {
                 if state.segments.is_empty()
-                    && let Some(why) = &state.failure
+                    && let Stage::Failed(why) = &state.stage
                 {
                     return Err(Error::Source(why.clone()));
                 }
@@ -118,7 +139,7 @@ impl Live {
                         .skip(first)
                         .map(|segment| (segment.sequence, segment.duration))
                         .collect(),
-                    ended: state.ended,
+                    ended: state.stage.is_over(),
                 });
             }
             state = self.wait(state, deadline)?;
@@ -133,13 +154,10 @@ impl Live {
             if let Some(init) = &state.init {
                 return Ok(Arc::clone(init));
             }
-            if state.ended {
-                return Err(Error::Source(
-                    state
-                        .failure
-                        .clone()
-                        .unwrap_or_else(|| "the stream ended".into()),
-                ));
+            match &state.stage {
+                Stage::Failed(why) => return Err(Error::Source(why.clone())),
+                stage if stage.is_over() => return Err(Error::Source("the stream ended".into())),
+                _ => {}
             }
             state = self.wait(state, deadline)?;
         }
@@ -153,7 +171,7 @@ impl Live {
 
     /// Whether its job makes segments now.
     pub fn running(&self) -> bool {
-        lock(&self.state).running
+        lock(&self.state).stage.is_running()
     }
 
     /// Segment `sequence`, if it's made and kept: asking so, as a HEAD
@@ -178,7 +196,7 @@ impl Live {
             }
             if sequence < state.next_sequence
                 || sequence > state.next_sequence + REACH
-                || state.ended
+                || state.stage.is_over()
             {
                 return Err(Error::Source(format!("segment {sequence} isn't there")));
             }
@@ -188,8 +206,7 @@ impl Live {
 
     pub fn close(&self) {
         let mut state = lock(&self.state);
-        state.closed = true;
-        state.ended = true;
+        state.stage = Stage::Closed;
         state.stop.store(true, Ordering::Relaxed);
         state.segments.clear();
         self.changed.notify_all();
@@ -226,29 +243,28 @@ impl Live {
     pub(crate) fn until_holding(&self) -> Option<usize> {
         // Not as it held before more was asked for, which it has yet to
         // wake to.
-        let holding =
-            |state: &LiveState| state.holding && state.next_sequence >= state.wanted + AHEAD;
+        let holding = |state: &LiveState| {
+            state.stage == Stage::Holding && state.next_sequence >= state.wanted + AHEAD
+        };
         let mut state = lock(&self.state);
-        while !holding(&state) && !state.ended {
+        while !holding(&state) && !state.stage.is_over() {
             state = sync::wait(&self.changed, state);
         }
-        (!state.ended).then_some(state.next_sequence)
+        (!state.stage.is_over()).then_some(state.next_sequence)
     }
 
     fn run_if_idle(self: &Arc<Self>, state: &mut LiveState) {
-        if state.running || state.ended {
+        if state.stage != Stage::Idle {
             return;
         }
-        state.running = true;
+        state.stage = Stage::Making;
         let live = Arc::clone(self);
         let stop = Arc::clone(&state.stop);
         let spawned = thread::Builder::new()
             .name("stream-server live".into())
             .spawn(move || live.run(&stop));
         if let Err(err) = spawned {
-            state.running = false;
-            state.ended = true;
-            state.failure = Some(format!("can't start the stream: {err}"));
+            state.stage = Stage::Failed(format!("can't start the stream: {err}"));
         }
     }
 
@@ -257,14 +273,14 @@ impl Live {
             (self.make)(&self.media, stop, &mut |product| self.store(product))
         });
         let mut state = lock(&self.state);
-        if let Err(err) = result
-            && !stop.load(Ordering::Relaxed)
-        {
-            log::warn!("the live stream failed: {err}");
-            state.failure = Some(err.to_string());
-        }
-        state.running = false;
-        state.ended = true;
+        state.stage = match (&state.stage, result) {
+            (Stage::Closed, _) => Stage::Closed,
+            (_, Ok(())) => Stage::Ended,
+            (_, Err(err)) => {
+                log::warn!("the live stream failed: {err}");
+                Stage::Failed(err.to_string())
+            }
+        };
         self.changed.notify_all();
     }
 
@@ -272,7 +288,7 @@ impl Live {
     /// go on. Closed, it keeps nothing more, and stops.
     fn store(&self, product: LiveProduct) -> bool {
         let mut state = lock(&self.state);
-        if state.closed {
+        if state.stage == Stage::Closed {
             return false;
         }
         match product {
@@ -289,22 +305,23 @@ impl Live {
                     state.segments.pop_front();
                 }
                 self.changed.notify_all();
-                while self.paced && !state.closed && state.next_sequence >= state.wanted + AHEAD {
-                    #[cfg(test)]
-                    if !state.holding {
-                        state.holding = true;
+                while self.paced
+                    && state.stage.is_running()
+                    && state.next_sequence >= state.wanted + AHEAD
+                {
+                    if state.stage == Stage::Making {
+                        state.stage = Stage::Holding;
                         self.changed.notify_all();
                     }
                     state = sync::wait(&self.changed, state);
                 }
-                #[cfg(test)]
-                {
-                    state.holding = false;
+                if state.stage == Stage::Holding {
+                    state.stage = Stage::Making;
                 }
             }
         }
         self.changed.notify_all();
-        !state.closed
+        state.stage != Stage::Closed
     }
 }
 
