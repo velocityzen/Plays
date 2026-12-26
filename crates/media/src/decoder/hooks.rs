@@ -166,6 +166,9 @@ pub(super) trait PreviewHooks {
 
     /// It seeks.
     fn seeking(&self) {}
+
+    /// Its thread did all it had to, and is to say that it ended.
+    fn ending(&self) {}
 }
 
 /// What a player's prefetching tells a test as it goes, and asks of it.

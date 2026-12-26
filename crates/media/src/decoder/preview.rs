@@ -13,7 +13,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
@@ -21,6 +20,7 @@ use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
 use gpui::RenderImage;
 use parking_lot::{Condvar, Mutex};
+use threads::{Ended, Runs};
 
 use super::convert_pixels;
 use super::demux::{next_packet_of, packet_time};
@@ -104,8 +104,6 @@ struct Control {
     state: Mutex<State>,
     changed: Condvar,
     stop: AtomicBool,
-    /// Whether its decoder is open.
-    open: AtomicBool,
     /// What a test slows in it and counts.
     hooks: PreviewHooked,
 }
@@ -132,7 +130,9 @@ struct State {
     result: Option<(u64, Previewed)>,
     kept: Kept,
     /// Whether its thread runs.
-    running: bool,
+    runs: Runs,
+    /// Whether its thread's decoder is open.
+    open: bool,
 }
 
 impl State {
@@ -191,11 +191,11 @@ impl Preview {
                 last,
                 result: None,
                 kept: Kept::default(),
-                running: false,
+                runs: Runs::default(),
+                open: false,
             }),
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
-            open: AtomicBool::new(false),
             hooks: PreviewHooked::default(),
         });
         let waiting: Arc<dyn Wake> = control.clone();
@@ -218,8 +218,8 @@ impl Preview {
     /// Whether its thread runs, and whether its decoder is open.
     #[cfg(debug_assertions)]
     pub fn activity(&self) -> (bool, bool) {
-        let running = self.control.state.lock().running;
-        (running, self.control.open.load(Ordering::Relaxed))
+        let state = self.control.state.lock();
+        (state.runs.any(), state.open)
     }
 }
 
@@ -259,11 +259,8 @@ impl Previewing {
                 .map(|kept| (changes, Previewed::Exact(kept)));
             control.changed.notify_all();
         }
-        if !state.running && !state.answered() {
-            state.running = control.spawn();
-            if !state.running {
-                state.result = Some((state.changes, Previewed::Nothing));
-            }
+        if !state.runs.any() && !state.answered() {
+            control.start(&mut state);
         }
         match &state.result {
             Some((at, previewed)) if *at == state.changes => previewed.clone(),
@@ -277,18 +274,37 @@ impl Control {
         self.stop.load(Ordering::Relaxed)
     }
 
-    /// Start its thread: whether it started.
-    fn spawn(self: &Arc<Self>) -> bool {
-        let control = self.clone();
-        let spawned = thread::Builder::new()
-            .name(::decoders::thread_name("preview", &self.source.name()))
-            .spawn(move || {
-                control.tone.follow();
-                Previewer::new(control).run();
-            });
-        spawned
-            .inspect_err(|err| log::warn!("couldn't start previewing: {err}"))
-            .is_ok()
+    /// Start its thread, for the spot asked for: nothing shows for it if
+    /// the thread doesn't start.
+    fn start(self: &Arc<Self>, state: &mut State) {
+        let (control, after) = (self.clone(), self.clone());
+        let name = ::decoders::thread_name("preview", &self.source.name());
+        let work = move || {
+            control.tone.follow();
+            Previewer::new(control).run();
+        };
+        if let Err(err) = (state.runs).start(name, work, move |ended| after.ended(ended)) {
+            log::warn!("couldn't start previewing: {err}");
+            state.result = Some((state.changes, Previewed::Nothing));
+        }
+    }
+
+    /// Its thread is over, and its decoder closed. Another is started for
+    /// a spot asked for since it last looked for one; nothing shows for
+    /// one it panicked over.
+    fn ended(self: &Arc<Self>, ended: Ended<()>) {
+        self.hooks.ending();
+        let mut state = self.state.lock();
+        state.runs.end(&ended);
+        state.open = false;
+        if let Err(said) = ended.how() {
+            log::error!("{}: previewing stopped: {said}", self.source.name());
+            state.result = Some((state.changes, Previewed::Nothing));
+        } else if !self.stopped() && state.asked.is_some() && !state.answered() {
+            self.start(&mut state);
+        }
+        drop(state);
+        changed();
     }
 
     /// The spot asked for now, if it's another than the one counted
@@ -440,34 +456,26 @@ impl Previewer {
             let work = self.work.as_mut().expect("opened for it");
             work.preview(ask, changes, &self.control, &self.name);
         }
-        changed();
     }
 
     /// The spot to show next, with its count: none once it stops, or
     /// nothing's been asked for a while. Its decoder is let go of once
-    /// nothing's been asked for a little while, and before it says its
-    /// thread is done, as another may start then, with one of its own.
+    /// nothing's been asked for a little while.
     fn next(&mut self) -> Option<(Ask, u64)> {
         let control = self.control.clone();
         loop {
             {
                 let mut state = control.state.lock();
                 loop {
-                    let stopped = control.stopped();
-                    if !stopped
-                        && let Some(ask) = state.asked
+                    if control.stopped() {
+                        return None;
+                    }
+                    if let Some(ask) = state.asked
                         && !state.answered()
                     {
                         return Some((ask, state.changes));
                     }
                     let idle = control.time.now().saturating_duration_since(state.last);
-                    if self.work.is_some() && (stopped || idle >= control.idle.decoder) {
-                        break;
-                    }
-                    if stopped {
-                        state.running = false;
-                        return None;
-                    }
                     if idle >= control.idle.pictures {
                         // Kept till it's let go of where it looks in the
                         // cache: the file's pictures, while it's open.
@@ -476,8 +484,10 @@ impl Previewer {
                         }
                         state.result = None;
                         state.asked = None;
-                        state.running = false;
                         return None;
+                    }
+                    if self.work.is_some() && idle >= control.idle.decoder {
+                        break;
                     }
                     let until = if self.work.is_some() {
                         control.idle.decoder
@@ -487,11 +497,16 @@ impl Previewer {
                     control.changed.wait_for(&mut state, until - idle);
                 }
             }
-            // Let go of outside the lock, as closing a decoder takes a while.
-            self.work = None;
-            control.open.store(false, Ordering::Relaxed);
-            changed();
+            self.let_go();
         }
+    }
+
+    /// Let go of its decoder, if it has one, outside the state's lock, as
+    /// closing one takes a while.
+    fn let_go(&mut self) {
+        self.work = None;
+        self.control.state.lock().open = false;
+        changed();
     }
 
     /// Show the spot `ask` counted `changes` from the frame the file's
@@ -531,7 +546,7 @@ impl Previewer {
         if self.work.as_ref().is_some_and(|w| w.stream == stream) {
             return Ok(());
         }
-        self.work = None;
+        self.let_go();
         let control = self.control.clone();
         let options = control.options;
         let stopping = control.clone();
@@ -560,7 +575,7 @@ impl Previewer {
             shared,
             goes_on: false,
         });
-        control.open.store(true, Ordering::Relaxed);
+        control.state.lock().open = true;
         changed();
         Ok(())
     }

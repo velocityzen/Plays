@@ -3,7 +3,8 @@
 //! that keeps a thread's previews out of the frame cache.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -11,6 +12,7 @@ use parking_lot::Mutex;
 use super::{Previewed, Previewing};
 use crate::clock::Time;
 use crate::decoder::hooks::PreviewHooks;
+use crate::testing::Gate;
 
 thread_local! {
     /// Whether previews this thread makes from now on look in the frame
@@ -47,6 +49,11 @@ pub(in crate::decoder) struct PreviewHooked {
     taking: Mutex<Option<Instant>>,
     /// The latest time it's read a packet of, in seconds.
     furthest: Mutex<f64>,
+    /// Whether it panics over the next packet it decodes.
+    panics: AtomicBool,
+    /// Where its thread is held once it did all it had to, before it says
+    /// that it ended.
+    ending: Mutex<Option<Arc<Gate>>>,
 }
 
 impl PreviewHooks for PreviewHooked {
@@ -65,8 +72,13 @@ impl PreviewHooks for PreviewHooked {
         }
     }
 
-    /// Take the time a test slowed it by over a packet, if any.
+    /// Take the time a test slowed it by over a packet, if any, or panic
+    /// over it, once, where a test has it.
     fn decoding(&self, time: &Time) {
+        assert!(
+            !self.panics.swap(false, Ordering::Relaxed),
+            "a test has it panic"
+        );
         let slowed = *self.slowed.lock();
         if slowed.is_zero() {
             return;
@@ -81,17 +93,24 @@ impl PreviewHooks for PreviewHooked {
     fn seeking(&self) {
         self.seeks.fetch_add(1, Ordering::Relaxed);
     }
+
+    fn ending(&self) {
+        let gate = self.ending.lock().clone();
+        if let Some(gate) = gate {
+            gate.pass();
+        }
+    }
 }
 
 impl Previewing {
     /// Whether its decoder is open.
     pub fn holds_decoder(&self) -> bool {
-        self.control.open.load(Ordering::Relaxed)
+        self.control.state.lock().open
     }
 
     /// Whether its thread runs.
     pub fn is_running(&self) -> bool {
-        self.control.state.lock().running
+        self.control.state.lock().runs.any()
     }
 
     /// How many pictures it keeps.
@@ -125,6 +144,19 @@ impl Previewing {
     #[cfg(test)]
     pub(super) fn slow(&self, each: Duration) {
         *self.control.hooks.slowed.lock() = each;
+    }
+
+    /// Panic over the next packet it decodes to a spot.
+    #[cfg(test)]
+    pub(super) fn panic_once(&self) {
+        self.control.hooks.panics.store(true, Ordering::Relaxed);
+    }
+
+    /// Hold its thread at `gate` from now on, once it did all it had to
+    /// and before it says that it ended.
+    #[cfg(test)]
+    pub(super) fn hold_its_end(&self, gate: &Arc<Gate>) {
+        *self.control.hooks.ending.lock() = Some(Arc::clone(gate));
     }
 
     /// Whether it takes the time it's slowed by over a packet now, and

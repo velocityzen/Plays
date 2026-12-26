@@ -3,7 +3,7 @@ use std::path::Path;
 use super::*;
 use crate::frame_cache::{FrameCache, Place};
 use crate::testing::made::{damaged, damaged_within};
-use crate::testing::{fixture, until};
+use crate::testing::{Gate, fixture, until};
 use ::hdr::ToneCurve;
 
 fn options(hardware: bool) -> DecodeOptions {
@@ -353,26 +353,73 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
     assert!(previewing.is_running() && previewing.kept() == 1);
 }
 
-/// By when its thread is done, idle or stopped, it holds no decoder, as
-/// another thread may start then, with one of its own.
+/// A spot asked for once its thread found nothing more to do, but didn't
+/// say yet that it ended, shows: by a thread started for it as that one
+/// ends, with a decoder of its own.
 #[test]
-fn it_lets_go_of_its_decoder_before_its_thread_is_done() {
-    for stops in [false, true] {
-        let time = Time::stepped(Instant::now());
-        let path = fixture("clip.mp4");
-        let (preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
-        // Its thread's work, done on the test's.
-        let mut previewer = Previewer::new(previewing.control.clone());
-        previewer.open(0).unwrap();
-        assert!(previewing.holds_decoder());
-        if stops {
-            drop(preview);
-        } else {
-            time.step(IDLE.pictures);
-        }
-        assert!(previewer.next().is_none(), "done");
-        assert!(previewer.work.is_none() && !previewing.holds_decoder());
-    }
+fn a_spot_asked_for_as_its_thread_ends_shows() {
+    let time = Time::stepped(Instant::now());
+    let path = fixture("clip.mp4");
+    let (_preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
+    let gate = Arc::new(Gate::default());
+    previewing.hold_its_end(&gate);
+    exact(&previewing, 0.5);
+    time.step(IDLE.pictures);
+    gate.wait_reached(1);
+    assert!(previewing.is_running(), "till it says it ended");
+    assert!(matches!(previewing.at(1.5), Previewed::Coming));
+    gate.open();
+    // Not asked for again meanwhile, which would start one too.
+    until(|| match previewing.shown().last() {
+        Some((_, Previewed::Exact(exact))) => frame(exact) == 37,
+        _ => false,
+    });
+    assert!(previewing.is_running() && previewing.holds_decoder());
+    assert_eq!(gate.reached(), 1, "the one started since goes on");
+}
+
+/// Let go of as its thread ends, a spot asked for before that starts none.
+#[test]
+fn let_go_of_as_its_thread_ends_none_is_started_after_it() {
+    let time = Time::stepped(Instant::now());
+    let path = fixture("clip.mp4");
+    let (preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
+    let gate = Arc::new(Gate::default());
+    previewing.hold_its_end(&gate);
+    exact(&previewing, 0.5);
+    time.step(IDLE.pictures);
+    gate.wait_reached(1);
+    assert!(matches!(previewing.at(1.5), Previewed::Coming));
+    drop(preview);
+    gate.open();
+    until(|| !previewing.is_running());
+    assert!(!previewing.holds_decoder());
+    assert_eq!(gate.reached(), 1);
+}
+
+/// Nothing shows for a spot its thread panics over, and the next spot has
+/// a thread and a decoder again.
+#[test]
+fn a_panic_over_a_spot_shows_nothing_for_it_alone() {
+    let (_preview, previewing) = previewing("clip.mp4", 2.0, false);
+    previewing.panic_once();
+    let shown = settled(&previewing, 0.5);
+    assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
+    assert!(!previewing.is_running() && !previewing.holds_decoder());
+    assert_eq!(frame(&exact(&previewing, 1.5)), 37);
+}
+
+/// With no decoder for another stream, the one for the stream before is
+/// let go of all the same, and is said to be.
+#[test]
+fn a_stream_with_nothing_to_decode_leaves_no_decoder_open() {
+    let (preview, previewing) = previewing("clip.mp4", 2.0, false);
+    exact(&previewing, 0.5);
+    assert!(previewing.holds_decoder());
+    let none = preview.of(9, 0, 0.0, Some(2.0));
+    let shown = settled(&none, 0.5);
+    assert!(matches!(shown, Previewed::Nothing), "{shown:?}");
+    assert!(!none.holds_decoder());
 }
 
 #[test]
