@@ -18,7 +18,6 @@ use core_video::pixel_buffer::{
 use hdr::{ActiveArea, ShotCurve, Trim, nits_to_pq, srgb_decode};
 
 use super::super::OffscreenSurfaces;
-use super::*;
 use crate::{Bounds, DevicePixels, Pixels, point, px, size};
 
 /// The surfaces' sides, in pixels.

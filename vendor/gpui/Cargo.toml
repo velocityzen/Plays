@@ -52,6 +52,7 @@ macos-blade = [
     "blade-macros",
     "blade-util",
     "bytemuck",
+    "dep:naga",
     "objc2",
     "objc2-metal",
 ]
@@ -573,9 +574,11 @@ version = "0.71"
 version = "0.28.0"
 default-features = false
 
+# Plays: only for `macos-blade`, whose shaders the build script checks.
 [target.'cfg(target_os = "macos")'.build-dependencies.naga]
 version = "25.0"
 features = ["wgsl-in"]
+optional = true
 
 # Plays: as on Linux.
 [target.'cfg(target_os = "windows")'.dependencies.flume]
