@@ -860,9 +860,7 @@ impl Shared {
 
     /// Go on to the first of what's queued: whether there was one, and its
     /// owner took it.
-    fn go_on(&self) -> bool {
-        let mut running = lock(&self.running);
-        let running = &mut *running;
+    fn go_on(&self, running: &mut Running) -> bool {
         let Some(playing) = &mut running.loaded else {
             return false;
         };
@@ -921,6 +919,23 @@ impl Shared {
             let needed = by.is_some_and(|by| by != sender.id);
             sender.say_media(&transport, EVERYONE, &status, needed);
         }
+    }
+
+    /// Have `change` change what's loaded, or what its owner does with it,
+    /// and senders told in the same step: what one asks is done before or
+    /// after, not between them, where it could undo the change unsaid.
+    #[cfg(any(test, feature = "fake"))]
+    fn change_and_tell<T>(&self, change: impl FnOnce(&mut Running) -> T) -> T {
+        let mut running = lock(&self.running);
+        let changed = change(&mut running);
+        let app = running.app.as_ref().map(|app| app.transport.clone());
+        if let Some((transport, status)) = app.zip(running.status(self.owner.playback())) {
+            let status = media_status(&0.into(), Some(status));
+            for sender in self.linked(&transport) {
+                sender.say_media(&transport, EVERYONE, &status, false);
+            }
+        }
+        changed
     }
 
     /// Tell every sender connected to the app at `transport` that it
@@ -1068,7 +1083,7 @@ impl Receiver {
     /// its owner told to load it: false if nothing's queued, or it can't.
     /// Not to be called with a lock of the owner's held.
     pub fn go_on(&self) -> bool {
-        let went_on = self.shared.go_on();
+        let went_on = self.shared.go_on(&mut lock(&self.shared.running));
         if went_on {
             self.changed();
         }
@@ -1082,6 +1097,29 @@ impl Receiver {
         self.shared.have_told(Tell::Told(told));
         // Stopped, it tells no one.
         let _ = all_told.recv();
+    }
+
+    /// Have `change` change what its owner does with what's loaded, by
+    /// itself, and senders told in the same step: back once they were.
+    #[cfg(any(test, feature = "fake"))]
+    pub(crate) fn change_and_tell(&self, change: impl FnOnce()) {
+        self.shared.change_and_tell(|_| change());
+        self.told();
+    }
+
+    /// As `go_on`, in a media session of its own if `anew`, and senders told
+    /// in the same step: back once they were.
+    #[cfg(any(test, feature = "fake"))]
+    pub(crate) fn go_on_and_tell(&self, anew: bool) -> bool {
+        let went_on = self.shared.change_and_tell(|running| {
+            if anew && let Some(loaded) = &mut running.loaded {
+                running.media_sessions += 1;
+                loaded.media_session = running.media_sessions;
+            }
+            self.shared.go_on(running)
+        });
+        self.told();
+        went_on
     }
 
     /// Say `payload` to every sender connected to `from`.
@@ -1110,24 +1148,15 @@ impl Receiver {
         self.shared.receiver_status(&0.into())
     }
 
-    /// What's loaded is in another media session from now on.
-    #[cfg(any(test, feature = "fake"))]
-    pub(crate) fn renumber(&self) {
-        let mut running = lock(&self.shared.running);
-        let running = &mut *running;
-        if let Some(loaded) = &mut running.loaded {
-            running.media_sessions += 1;
-            loaded.media_session = running.media_sessions;
-        }
-    }
-
-    /// Load `media`, as another sender has it do.
+    /// Load `media`, as another sender has it do, and senders told in the
+    /// same step: back once they were.
     #[cfg(any(test, feature = "fake"))]
     pub(crate) fn load(&self, media: Value) {
         let payload = json!({"type": "LOAD", "media": media});
-        let answer = self.shared.load(&mut lock(&self.shared.running), &payload);
+        let load = |running: &mut Running| self.shared.load(running, &payload);
+        let answer = self.shared.change_and_tell(load);
         assert_eq!(kind(&answer.payload), "MEDIA_STATUS");
-        self.changed();
+        self.told();
     }
 
     /// Go off the network: every connection closed, and no more taken, its

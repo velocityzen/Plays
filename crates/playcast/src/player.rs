@@ -35,9 +35,14 @@ enum Command {
     Stop,
 }
 
+/// A command, and when it was given: it goes by that, however late the
+/// player's thread takes it.
+type Told = (Instant, Command);
+
 /// A player, playing till it's dropped.
 pub struct Player {
-    commands: Sender<Command>,
+    commands: Sender<Told>,
+    clock: Clock,
     buffer: Arc<Buffer>,
     screen: Arc<Screen>,
 }
@@ -55,23 +60,26 @@ impl Player {
     ) -> Self {
         let (commands, told) = clock::channel(&clock);
         let telling = commands.clone();
+        let telling_at = clock.clone();
         network.tell(Box::new(move |set| {
-            telling.send(Command::Network(set)).is_ok()
+            let told = (telling_at.now(), Command::Network(set));
+            telling.send(told).is_ok()
         }));
         let buffer = loader.buffer();
         let screen = Screen::new(Arc::clone(&buffer));
-        let waking = commands.clone();
+        let (waking, waking_at) = (commands.clone(), clock.clone());
         buffer.when_told(Box::new(move || {
-            let _ = waking.send(Command::Wake);
+            let _ = waking.send((waking_at.now(), Command::Wake));
         }));
         decoder::start(Arc::clone(&buffer), Arc::clone(&screen), rate);
-        let shows = Arc::clone(&screen);
+        let (shows, goes_by) = (Arc::clone(&screen), clock.clone());
         thread::Builder::new()
             .name("player".into())
-            .spawn(move || run(loader, &shows, &clock, &told, show))
+            .spawn(move || run(loader, &shows, &goes_by, &told, show))
             .expect("a thread for the player");
         Self {
             commands,
+            clock,
             buffer,
             screen,
         }
@@ -105,11 +113,15 @@ impl Player {
     }
 
     pub fn seek(&self, to: f64) {
-        let _ = self.commands.send(Command::Seek(to));
+        self.tell(Command::Seek(to));
     }
 
     pub fn set_rate(&self, rate: f64) {
-        let _ = self.commands.send(Command::Rate(rate));
+        self.tell(Command::Rate(rate));
+    }
+
+    fn tell(&self, command: Command) {
+        let _ = self.commands.send((self.clock.now(), command));
     }
 }
 
@@ -118,7 +130,7 @@ impl Drop for Player {
     /// it's set to.
     fn drop(&mut self) {
         self.buffer.stop();
-        let _ = self.commands.send(Command::Stop);
+        self.tell(Command::Stop);
     }
 }
 
@@ -126,12 +138,33 @@ fn run(
     mut loader: Loader,
     screen: &Screen,
     clock: &Clock,
-    commands: &Receiver<Command>,
+    commands: &Receiver<Told>,
     mut show: impl FnMut(Playback) -> bool,
 ) {
     let mut shown: Option<(Playback, Instant)> = None;
+    // What it was told as it waited.
+    let mut waited: Option<Told> = None;
     loop {
+        // Read before it looks at what it was told: what was told by then
+        // is done before it plays on to then.
         let now = clock.now();
+        loop {
+            let (at, command) = match waited.take().map_or_else(|| commands.try_recv(), Ok) {
+                Ok(told) => told,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return,
+            };
+            match command {
+                Command::Seek(to) => loader.seek(at, to),
+                Command::Rate(rate) => loader.set_rate(at, rate),
+                Command::Network(set) => loader.set_network(at, set),
+                // Nothing it tells the sender changes.
+                Command::Wake => continue,
+                Command::Stop => return,
+            }
+            // Shown at once: it's what a sender waits to see.
+            shown = None;
+        }
         let next = loader.turn(now);
         let playback = loader.playback();
         let moving = playback.moving();
@@ -146,40 +179,19 @@ fn run(
             }
             shown = Some((playback, now));
         }
-        let mut command = match next {
-            Next::Now => match commands.try_recv() {
-                Ok(command) => Some(command),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => return,
-            },
+        waited = match next {
+            Next::Now => None,
             Next::At(at) => match commands.recv_within_from(now, at.saturating_duration_since(now))
             {
-                Ok(command) => Some(command),
+                Ok(told) => Some(told),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
             },
             Next::Told => match commands.recv_within(Duration::MAX) {
-                Ok(command) => Some(command),
+                Ok(told) => Some(told),
                 Err(_) => return,
             },
         };
-        while let Some(told) = command {
-            let now = clock.now();
-            match told {
-                Command::Seek(to) => loader.seek(now, to),
-                Command::Rate(rate) => loader.set_rate(now, rate),
-                Command::Network(set) => loader.set_network(now, set),
-                // Nothing it tells the sender changes.
-                Command::Wake => {
-                    command = commands.try_recv().ok();
-                    continue;
-                }
-                Command::Stop => return,
-            }
-            // Shown at once: it's what a sender waits to see.
-            shown = None;
-            command = commands.try_recv().ok();
-        }
     }
 }
 

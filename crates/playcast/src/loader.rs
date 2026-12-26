@@ -572,7 +572,6 @@ impl Loader {
             None => to.max(0.0),
         };
         self.playhead.position = to;
-        self.playhead.since = now;
         self.playhead.waiting = true;
         self.buffer.seek(to);
         match &mut self.source {
@@ -667,6 +666,8 @@ impl Loader {
     /// Play on to `now`: wait where what's loaded runs out, short of the
     /// end, and play on once enough more is loaded, and decoded from there.
     fn go_on(&mut self, now: Instant) {
+        // Never back: it may be told something as its turn begins.
+        let now = now.max(self.playhead.since);
         self.take_duration();
         self.place_file();
         let end = self.play_end();

@@ -822,4 +822,4 @@ mod fuzz;
 mod properties;
 #[cfg(test)]
 #[path = "tests/receiver.rs"]
-mod tests;
+pub(crate) mod tests;

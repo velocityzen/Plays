@@ -338,16 +338,11 @@ impl Fake {
 
     /// Told its PTP peers: its clock says its time to them, unless it's
     /// silent or there's nowhere to.
-    fn told_peers(&self, request: &Received) {
-        let peers = peers_in(request);
-        let port = {
-            let mut state = self.state();
-            state.peers.clone_from(&peers);
-            state.ptp_port.filter(|_| !state.ptp_silent)
-        };
-        let mut peers = peers;
+    fn told_peers(&self, state: &mut State, request: &Received) {
+        let mut peers = peers_in(request);
+        state.peers.clone_from(&peers);
         peers.dedup();
-        if let Some(port) = port {
+        if let Some(port) = state.ptp_port.filter(|_| !state.ptp_silent) {
             self.master.lead(&peers, port);
         }
     }
@@ -397,12 +392,10 @@ impl Owner for Fake {
                     Heard::Connected => state.connections += 1,
                     Heard::Closed => state.closed += 1,
                     Heard::Request(request) => {
-                        let peers = matches!(request.method.as_str(), "SETPEERS" | "SETPEERSX");
-                        state.requests.push(request.clone());
-                        if peers {
-                            drop(state);
-                            self.told_peers(&request);
+                        if matches!(request.method.as_str(), "SETPEERS" | "SETPEERSX") {
+                            self.told_peers(&mut state, &request);
                         }
+                        state.requests.push(request);
                     }
                     Heard::Volume(db) => state.volume_db = db,
                     Heard::Clock { answer, .. } => {

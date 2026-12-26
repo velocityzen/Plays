@@ -120,6 +120,15 @@ impl State {
             .collect()
     }
 
+    /// What it plays comes to its end.
+    fn finish(&mut self) {
+        if let Some(playing) = &mut self.playing {
+            playing.state = "IDLE";
+            playing.idle_reason = Some("FINISHED");
+            playing.position = playing.media["duration"].as_f64().unwrap_or(0.0);
+        }
+    }
+
     fn told(&mut self, told: Told) -> Result<(), Refused> {
         match told {
             Told::Load(_) if self.refuse_load => return Err(Refused),
@@ -300,33 +309,26 @@ impl FakeDevice {
     /// What it plays comes to its end, which senders are told once this
     /// returns.
     pub fn finish(&self) {
-        if let Some(playing) = &mut self.state().playing {
-            playing.state = "IDLE";
-            playing.idle_reason = Some("FINISHED");
-            playing.position = playing.media["duration"].as_f64().unwrap_or(0.0);
-        }
-        self.receiver.changed();
-        self.receiver.told();
+        self.receiver.change_and_tell(|| self.state().finish());
     }
 
     /// What it plays comes to its end, and it goes on to what it was given
     /// to play next, which senders are told once this returns.
     pub fn go_on(&self) {
-        assert!(self.receiver.go_on(), "something to go on to");
-        self.receiver.told();
+        let went_on = self.receiver.go_on_and_tell(false);
+        assert!(went_on, "something to go on to");
     }
 
     /// As `go_on`, in a media session of its own.
     pub fn go_on_anew(&self) {
-        self.receiver.renumber();
-        self.go_on();
+        let went_on = self.receiver.go_on_and_tell(true);
+        assert!(went_on, "something to go on to");
     }
 
     /// Another sender plays something else in the app.
     pub fn replace(&self) {
         self.receiver
             .load(json!({"contentId": "http://192.0.2.9/other.mp4", "duration": 30.0}));
-        self.receiver.told();
     }
 
     /// The app closes, as with the remote's home button, which the app's

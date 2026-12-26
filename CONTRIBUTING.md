@@ -158,6 +158,9 @@ cargo run -p airplay --example airplay -- list
 - A test waits for a state, not for time. `crates/test-timers` fails where
   a test file has more sleeps, `.elapsed()`, timeouts or deadlines than
   its `allowed` lists, or fewer.
+- A fake device changes what it does and tells of it in one step
+  (`change_and_tell`). A test that needs an order between two threads
+  holds one of them till then; one that does not takes either order.
 - What a thread does is kept under the lock of what it works on, with
   `crates/threads`. `crates/test-flags` fails where a file that starts
   threads has more atomics beside a lock than its `allowed` lists, or

@@ -146,3 +146,26 @@ fn a_session_set_up_after_one_ended_keeps_its_event_connection() {
     assert!(fake.wait_for(|state| state.event_reply == Some(200)));
     next.stop();
 }
+
+/// What it's told of its peers is there as soon as it's seen to be told.
+#[test]
+fn the_peers_it_is_told_are_there_once_the_request_is() {
+    let fake = FakeReceiver::start(Kind::Speaker);
+    let here = IpAddr::from(Ipv4Addr::LOCALHOST);
+    let mut peers = Vec::new();
+    Value::Array(vec![here.to_string().into(); 2])
+        .to_writer_binary(&mut peers)
+        .unwrap();
+    let request = Received {
+        method: "SETPEERS".into(),
+        uri: "/peer-list-changed".into(),
+        headers: Vec::new(),
+        body: peers,
+        sealed: true,
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| fake.fake.heard(Heard::Request(request)));
+        let told = (fake.fake.state).wait_until(|state| !state.requests.is_empty());
+        assert_eq!(told.peers, [here; 2]);
+    });
+}

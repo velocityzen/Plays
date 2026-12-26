@@ -231,9 +231,7 @@ fn play(mut commands: Heard<Asked>, played: &Watched<Played>) {
         let mut now = played.lock();
         match &asked.command {
             Command::Status => {
-                let status = now.status;
-                drop(now);
-                asked.status(status);
+                asked.status(now.status);
                 continue;
             }
             Command::Load(load) => {
@@ -261,7 +259,8 @@ fn play(mut commands: Heard<Asked>, played: &Watched<Played>) {
             | Command::Stop => {}
         }
         now.commands.push(asked.command.clone());
-        drop(now);
+        // Before the state is let go of: once it is, a test tells the
+        // sender what comes of it, which comes after the answer.
         asked.done();
     }
     played.lock().connected -= 1;

@@ -13,13 +13,13 @@ use crate::wire::{Kind, MOST_LINE, expect, keys, write_frame};
 
 /// A connection to the receiver at `address` verified as `paired`,
 /// sealed, before it's said anything: to say what a sender wouldn't.
-pub(super) struct Raw {
+pub(crate) struct Raw {
     lines: Lines<Sealed<TcpStream>>,
     writer: Sealed<TcpStream>,
 }
 
 impl Raw {
-    pub(super) fn connect(address: SocketAddr, paired: &pairing::Paired) -> Self {
+    pub(crate) fn connect(address: SocketAddr, paired: &pairing::Paired) -> Self {
         let mut stream = TcpStream::connect(address).unwrap();
         let mut verify = Verify::new(paired);
         write_frame(&mut stream, Kind::Verify, &verify.m1()).unwrap();
@@ -38,25 +38,25 @@ impl Raw {
     }
 
     /// Say who it is, as a sender does first.
-    pub(super) fn hello(&mut self) {
+    pub(crate) fn hello(&mut self) {
         self.send(b"{\"id\":0,\"do\":\"hello\",\"name\":\"Raw\",\"version\":\"0\"}\n")
             .unwrap();
         assert_eq!(self.said(), Some(Said::Done { re: 0 }));
     }
 
-    pub(super) fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+    pub(crate) fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.writer.write_all(bytes)
     }
 
     /// What it said next: `None` once the connection ends.
-    pub(super) fn said(&mut self) -> Option<Said> {
+    pub(crate) fn said(&mut self) -> Option<Said> {
         let line = self.lines.next().ok()??;
         Some(serde_json::from_slice(&line).unwrap())
     }
 
     /// Whether the receiver ends the connection, all it says till then
     /// let go of.
-    pub(super) fn ends(&mut self) -> bool {
+    pub(crate) fn ends(&mut self) -> bool {
         while self.said().is_some() {}
         true
     }

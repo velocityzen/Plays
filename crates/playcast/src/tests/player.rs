@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 
 use url::Url;
 
@@ -30,7 +30,16 @@ fn start(
     network: &Network,
     shown: impl Fn() -> bool + Send + 'static,
 ) -> (Player, mpsc::Receiver<Playback>) {
-    let clock = Clock::system();
+    start_at(Clock::system(), url, network, shown)
+}
+
+/// As `start`, at `clock`'s time.
+fn start_at(
+    clock: Clock,
+    url: Url,
+    network: &Network,
+    shown: impl Fn() -> bool + Send + 'static,
+) -> (Player, mpsc::Receiver<Playback>) {
     let loader = Loader::new(
         Client::default(),
         url,
@@ -71,6 +80,55 @@ fn a_player_does_what_it_is_told_and_stops_once_dropped() {
     drop(player);
     // It stops, and lets go of what it shows to: what it showed ends.
     showing.iter().for_each(drop);
+}
+
+/// Says that its thread is there, and waits to be let go on.
+type Hold = (mpsc::Sender<()>, mpsc::Receiver<()>);
+
+/// What it's told goes by when it was told, though its thread is at
+/// something else till the time has moved on.
+#[test]
+fn what_a_player_is_told_goes_by_when_it_was_told() {
+    let served = stream();
+    let network = Network::new(Speed::Unlimited);
+    let clock = Clock::stepped(Instant::now());
+    // Where its thread waits as it next shows what it does, once told so.
+    let held: Arc<Mutex<Option<Hold>>> = Arc::default();
+    let holds = Arc::clone(&held);
+    let (player, showing) = start_at(
+        clock.clone(),
+        served.url("video.m3u8"),
+        &network,
+        move || {
+            let hold = holds.lock().unwrap().take();
+            if let Some((there, go)) = hold {
+                there.send(()).unwrap();
+                go.recv().unwrap();
+            }
+            true
+        },
+    );
+    until(&showing, |playback| {
+        playback.to_end && !playback.playhead.waiting
+    })
+    .expect("all of it loaded");
+    let second = Duration::from_secs(1);
+    let told = |rate: f64| {
+        let ((there, comes), (go, waits)) = (mpsc::channel(), mpsc::channel());
+        *held.lock().unwrap() = Some((there, waits));
+        // Has it show what it does.
+        network.set_cut(!network.get().cut);
+        comes.recv().unwrap();
+        player.set_rate(rate);
+        clock.step(second);
+        go.send(()).unwrap();
+        let playback = until(&showing, |playback| playback.playhead.rate == rate);
+        playback.expect("shown").position(clock.now())
+    };
+    assert_eq!(told(0.0), 0.0, "paused before the time moved on");
+    assert_eq!(told(1.0), 1.0, "played before it did");
+    assert_eq!(told(2.0), 3.0, "faster before it did");
+    assert_eq!(told(0.0), 3.0, "paused again");
 }
 
 /// A player no longer shown stops, though it's not dropped.
