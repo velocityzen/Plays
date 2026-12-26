@@ -23,7 +23,13 @@ pub fn reduced(cx: &App) -> bool {
 
 /// How long a quick change takes: `QUICK`, or no time.
 pub fn quick(cx: &App) -> Duration {
-    if reduced(cx) { Duration::ZERO } else { QUICK }
+    taking(QUICK, cx)
+}
+
+/// How long a change takes that takes `over` where the UI moves: that, or
+/// no time.
+pub fn taking(over: Duration, cx: &App) -> Duration {
+    if reduced(cx) { Duration::ZERO } else { over }
 }
 
 /// Have the UI change at once, or move again, from now on: gpui's tooltips

@@ -1,16 +1,17 @@
 //! What a block draws, in a window of the test's own.
 
+use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Entity, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, Pixels, Point,
-    RenderImage, TestAppContext, VisualTestContext, point, px,
+    Background, Entity, ImageId, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseUpEvent, Pixels, Point, RenderImage, TestAppContext, VisualTestContext, point, px,
 };
 
 use crate::api::{self, Invocation};
-use crate::block::BlockView;
+use crate::block::{Block, BlockView};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{
     BlockFocus, ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit,
@@ -22,8 +23,9 @@ use crate::time::Seconds;
 use media::Source;
 use media::testing::{http, stream_media};
 use ui::double_click;
+use ui::theme::Theme;
 use ui::theme::layout::WINDOW_SIZE;
-use ui::theme::motion::MOUSE_IDLE;
+use ui::theme::motion::{COVER_TURN, MOUSE_IDLE};
 
 /// Parts of the header and of the controls.
 const BARS: [&str; 4] = ["block-title", "maximize", "seek", "volume"];
@@ -1017,16 +1019,17 @@ fn view_of_block(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<B
 }
 
 /// The blur of the cover `view` shows, as the window draws it now.
-fn cover_blur(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> Option<gpui::ImageId> {
+fn cover_blur(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> Option<ImageId> {
     find(cx, "block-0");
-    view.read_with(cx, |view, _| {
-        view.cover_background.shown().map(|image| image.id)
+    cx.update(|_, cx| {
+        let shown = view.read(cx).cover_background.shown(ui::now(cx));
+        shown.last().map(|(image, _)| image.id)
     })
 }
 
 /// Whether `view` let go of `image`: buried, or dropped from the atlas
 /// already.
-fn let_go_of(view: &Entity<BlockView>, image: gpui::ImageId, cx: &VisualTestContext) -> bool {
+fn let_go_of(view: &Entity<BlockView>, image: ImageId, cx: &VisualTestContext) -> bool {
     view.read_with(cx, |view, _| {
         view.graveyard.buried().contains(&image) || view.graveyard.dropped().contains(&image)
     })
@@ -1066,7 +1069,8 @@ fn a_block_moved_away_or_closed_lets_go_of_its_cover_blur(cx: &mut TestAppContex
     let blurred = cover_blur(&view, &mut cx).expect("blurred");
     view.update(&mut cx, |view, cx| view.moved_away(cx));
     assert!(let_go_of(&view, blurred, &cx), "moved");
-    assert!(view.read_with(&cx, |view, _| view.cover_background.shown().is_none()));
+    let shown = cx.update(|_, cx| view.read(cx).cover_background.shown(ui::now(cx)));
+    assert!(shown.is_empty());
 
     // Drawn here again, it's blurred again.
     let blurred = cover_blur(&view, &mut cx).expect("blurred");
@@ -1079,4 +1083,266 @@ fn a_video_has_no_cover_blur(cx: &mut TestAppContext) {
     let (window, mut cx) = playing(cx);
     let view = view_of_block(window, &cx);
     assert_eq!(cover_blur(&view, &mut cx), None);
+}
+
+/// The window's block goes on to `path`, and once it's known whether that
+/// has a cover, it's drawn: its cover, if any.
+fn go_on_to(
+    block: &Entity<Block>,
+    path: PathBuf,
+    cx: &mut VisualTestContext,
+) -> Option<Arc<RenderImage>> {
+    block.update(cx, |block, cx| block.play_instead(path.clone(), cx));
+    testing::wait_until(cx, |cx| {
+        block.read_with(cx, |block, _| {
+            let player = block.player();
+            player.is_known() && player.cover_known()
+        })
+    });
+    find(cx, "block-0");
+    block.read_with(cx, |block, _| block.player().cover())
+}
+
+/// What a sound's block draws in one frame.
+#[derive(Debug, PartialEq)]
+struct CoverFrame {
+    /// The cover that faces; none for the circle that stands in for one.
+    faces: Option<ImageId>,
+    /// How far it's turned, and whether it's drawn in perspective.
+    turned: f32,
+    projected: bool,
+    /// How many blurs of covers fill it.
+    blurs: usize,
+}
+
+/// The frame drawn now.
+fn cover_frame(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> CoverFrame {
+    find(cx, "block-0");
+    cx.update(|window, cx| {
+        let (view, now) = (view.read(cx), ui::now(cx));
+        let (faces, turned) = view.cover_turn.at(now).expect("a sound's");
+        CoverFrame {
+            faces: faces.as_ref().map(|cover| cover.id),
+            turned,
+            projected: !window.painted_projections().is_empty(),
+            blurs: view.cover_background.shown(now).len(),
+        }
+    })
+}
+
+/// Each frame from now till nothing of the cover moves, the last the one at
+/// rest.
+fn frames_till_at_rest(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> Vec<CoverFrame> {
+    let mut frames = vec![cover_frame(view, cx)];
+    let moves = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).cover_turn.turning(ui::now(cx)))
+    };
+    while moves(cx) {
+        assert!(frames.len() < 100, "it never ends: {:?}", frames.last());
+        testing::step_clock(cx, Duration::from_millis(16));
+        frames.push(cover_frame(view, cx));
+    }
+    frames
+}
+
+/// Two sound files' covers in green and yellow, as no other here has.
+const GREENS: [[u8; 3]; 2] = [[30, 200, 40], [200, 200, 30]];
+
+/// Going on to a file with another cover turns the one before over into it,
+/// in perspective, a little more each frame, while its blur fades in over
+/// the one before's; then the first cover and its blur are let go of, not
+/// sooner, and the next's stay.
+#[gpui::test]
+fn a_sounds_cover_turns_over_into_the_next_files(cx: &mut TestAppContext) {
+    let (window, mut cx, block) = testing::playing_with_a_cover(cx, "cover-turn-1");
+    let view = view_of_block(window, &cx);
+    let first = block.read_with(&cx, |block, _| block.cover().unwrap().id);
+    let first_blur = cover_blur(&view, &mut cx).expect("blurred");
+    let at_rest = |cover| CoverFrame {
+        faces: Some(cover),
+        turned: 0.,
+        projected: false,
+        blurs: 1,
+    };
+    assert_eq!(cover_frame(&view, &mut cx), at_rest(first), "at once");
+
+    let next = testing::sound_with_a_cover_of("cover-turn-2", GREENS);
+    let next = go_on_to(&block, next, &mut cx).expect("its cover").id;
+    let next_blur = cover_blur(&view, &mut cx).expect("blurred");
+    for drawn in [first, first_blur, next, next_blur] {
+        assert!(!let_go_of(&view, drawn, &cx), "still drawn");
+    }
+    let frames = frames_till_at_rest(&view, &mut cx);
+    let (last, moving) = frames.split_last().unwrap();
+    assert_eq!(last, &at_rest(next));
+    assert!(moving.len() > 20, "{}", moving.len());
+    // From facing, over edge on, to facing again: as one turn of π.
+    let mut before = -1.;
+    for frame in moving {
+        let over = match frame.faces {
+            Some(faces) if faces == first => frame.turned,
+            faces => {
+                assert_eq!(faces, Some(next));
+                frame.turned + PI
+            }
+        };
+        assert!(over > before, "{before} {frame:?}");
+        assert_eq!(frame.projected, frame.turned != 0., "{frame:?}");
+        assert_eq!(frame.blurs, 2, "{frame:?}");
+        before = over;
+    }
+    for (image, gone) in [
+        (first, true),
+        (first_blur, true),
+        (next, false),
+        (next_blur, false),
+    ] {
+        assert_eq!(let_go_of(&view, image, &cx), gone);
+    }
+}
+
+/// Paused, its window draws each frame of the turn, and stands still once
+/// the next cover faces.
+#[gpui::test]
+fn a_paused_sounds_cover_turns_all_the_way_with_nothing_else_moving(cx: &mut TestAppContext) {
+    let (window, mut cx, block) = testing::playing_with_a_cover(cx, "cover-paused-1");
+    let view = view_of_block(window, &cx);
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.autoplay = false));
+    pause(window, &mut cx);
+    let first = cover_frame(&view, &mut cx).faces.unwrap();
+    assert!(stands_still(&mut cx), "never stood still paused");
+    let next = testing::sound_with_a_cover_of("cover-paused-2", GREENS);
+    go_on_to(&block, next, &mut cx);
+    assert!(!block.read_with(&cx, |block, _| block.is_playing()));
+    let frame = Duration::from_millis(8);
+    for at in 1..COVER_TURN.as_millis() / frame.as_millis() {
+        cx.executor().advance_clock(frame);
+        assert!(!cx.simulate_step(), "stood still at frame {at}");
+    }
+    assert!(!let_go_of(&view, first, &cx), "drawn till the end");
+    assert!(stands_still(&mut cx), "never stood still again");
+    assert!(let_go_of(&view, first, &cx));
+}
+
+/// A file with the same picture, as those of an album in folders of their
+/// own have, takes its place with no turn.
+#[gpui::test]
+fn a_sounds_cover_does_not_turn_into_the_same_picture(cx: &mut TestAppContext) {
+    let (window, mut cx, block) = testing::playing_with_a_cover(cx, "same-cover-1");
+    let view = view_of_block(window, &cx);
+    let first = cover_frame(&view, &mut cx).faces;
+    let next = testing::sound_with_a_cover("same-cover-2");
+    let next = go_on_to(&block, next, &mut cx).map(|cover| cover.id);
+    assert_ne!(next, first, "read anew");
+    let frame = cover_frame(&view, &mut cx);
+    assert_eq!((frame.faces, frame.projected), (next, false));
+    assert!(let_go_of(&view, first.unwrap(), &cx));
+}
+
+/// The circle that stands in for a cover is drawn as see-through as
+/// `opacity` says.
+fn assert_circle_shows(cx: &mut VisualTestContext, opacity: f32) {
+    let circle = find(cx, "sound-no-cover");
+    let (quads, color) =
+        cx.update(|window, cx| (window.painted_quads(), Theme::get(window, cx).surface_hover));
+    let drawn: Vec<_> = (quads.into_iter())
+        .filter(|(bounds, _)| *bounds == circle)
+        .map(|(_, background)| background)
+        .collect();
+    assert_eq!(drawn, [Background::from(color).opacity(opacity)]);
+}
+
+/// Before a file with no cover it turns over into the circle that stands in
+/// for one, its blur fading out; from the circle, into the next cover.
+#[gpui::test]
+fn a_sounds_cover_turns_over_into_none_and_back(cx: &mut TestAppContext) {
+    let (window, mut cx, block) = testing::playing_with_a_cover(cx, "cover-to-none");
+    let view = view_of_block(window, &cx);
+    let first = cover_frame(&view, &mut cx).faces;
+    let faces = |frames: &[CoverFrame]| {
+        let mut faces: Vec<_> = frames.iter().map(|frame| frame.faces).collect();
+        faces.dedup();
+        faces
+    };
+
+    assert!(go_on_to(&block, fixture("tone.m4a"), &mut cx).is_none());
+    assert!(shows(&mut cx, "sound-cover-art"), "the first's, turning");
+    assert!(!shows(&mut cx, "sound-no-cover"), "not yet");
+    let frames = frames_till_at_rest(&view, &mut cx);
+    assert_eq!(faces(&frames), [first, None]);
+    assert_eq!(frames.last().unwrap().blurs, 0);
+    assert!(shows(&mut cx, "sound-no-cover") && !shows(&mut cx, "sound-cover-art"));
+    assert_circle_shows(&mut cx, 1.);
+
+    let next = testing::sound_with_a_cover_of("cover-from-none", GREENS);
+    let next = go_on_to(&block, next, &mut cx).map(|cover| cover.id);
+    testing::step_clock(&mut cx, COVER_TURN * 3 / 8);
+    let frame = cover_frame(&view, &mut cx);
+    assert_eq!(frame.faces, None, "till it's edge on");
+    assert!(frame.turned > 0.1 && !frame.projected, "{frame:?}");
+    assert_circle_shows(&mut cx, frame.turned.cos());
+    assert_eq!(faces(&frames_till_at_rest(&view, &mut cx)), [None, next]);
+    assert!(shows(&mut cx, "sound-cover-art") && !shows(&mut cx, "sound-no-cover"));
+}
+
+/// Where motion is reduced, the next cover and its blur show at once, and
+/// those before are let go of.
+#[gpui::test]
+fn with_motion_reduced_a_sounds_cover_changes_at_once(cx: &mut TestAppContext) {
+    let (window, mut cx, block) = testing::playing_with_a_cover(cx, "cover-reduced-1");
+    let view = view_of_block(window, &cx);
+    cx.update(|_, cx| ui::motion::reduce(true, cx));
+    let first = cover_frame(&view, &mut cx).faces.unwrap();
+    let first_blur = cover_blur(&view, &mut cx).unwrap();
+    let next = testing::sound_with_a_cover_of("cover-reduced-2", GREENS);
+    let next = go_on_to(&block, next, &mut cx).map(|cover| cover.id);
+    let at_rest = CoverFrame {
+        faces: next,
+        turned: 0.,
+        projected: false,
+        blurs: 1,
+    };
+    assert_eq!(cover_frame(&view, &mut cx), at_rest);
+    assert!(let_go_of(&view, first, &cx) && let_go_of(&view, first_blur, &cx));
+}
+
+/// A block moved to another window, or closed, as its cover turns lets go
+/// of both covers and both blurs.
+#[gpui::test]
+fn a_block_gone_as_its_cover_turns_lets_go_of_both(cx: &mut TestAppContext) {
+    let (window, mut cx, block) = testing::playing_with_a_cover(cx, "cover-turn-gone-1");
+    let view = view_of_block(window, &cx);
+    for way in ["moved", "closed"] {
+        assert_eq!(cover_frame(&view, &mut cx).blurs, 1, "the one before");
+        let colors = if way == "moved" {
+            GREENS
+        } else {
+            [[9; 3], [250; 3]]
+        };
+        let next = testing::sound_with_a_cover_of(&format!("cover-turn-{way}"), colors);
+        go_on_to(&block, next, &mut cx);
+        testing::step_clock(&mut cx, COVER_TURN / 4);
+        let frame = cover_frame(&view, &mut cx);
+        assert!(frame.projected && frame.blurs == 2, "{way}: {frame:?}");
+        let drawn: Vec<ImageId> = view.read_with(&cx, |view, cx| {
+            let blurs = view.cover_background.shown(ui::now(cx)).into_iter();
+            let covers = view.cover_turn.pictures().into_iter();
+            covers
+                .chain(blurs.map(|(blur, _)| blur))
+                .map(|image| image.id)
+                .collect()
+        });
+        assert_eq!(drawn.len(), 4, "{way}");
+        view.update(&mut cx, |view, cx| {
+            match way {
+                "moved" => view.moved_away(cx),
+                _ => view.release_pictures(cx),
+            }
+            assert!(view.cover_turn.pictures().is_empty(), "{way}");
+            assert!(view.cover_background.shown(ui::now(cx)).is_empty(), "{way}");
+        });
+        for image in drawn {
+            assert!(let_go_of(&view, image, &cx), "{way}: {image:?}");
+        }
+    }
 }

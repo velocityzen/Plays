@@ -28,6 +28,9 @@
 // Plays: see `render_offscreen`.
 mod render_offscreen;
 pub use render_offscreen::*;
+// Plays: an image each renderer's tests draw.
+#[cfg(test)]
+pub(crate) mod turned_image;
 
 use crate::{Entity, Subscription, TestAppContext, TestDispatcher};
 use futures::StreamExt as _;

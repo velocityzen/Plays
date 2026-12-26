@@ -26,3 +26,15 @@ Projected project(float2 position, uint projection,
                            clip_bounds.origin.y + clip_bounds.size.height - position.y);
   return Projected{float4(shown * w, 0., w), distance};
 }
+
+// Plays: how far a pixel is outside a sprite with `corner_radii` that's
+// drawn through a projection, in device pixels, from how far it is in the
+// sprite's own plane: by how fast that changes from pixel to pixel. One
+// with no corner rounded is its tile's shape, to its edges.
+float projected_distance(float distance, Corners_ScaledPixels corner_radii) {
+  if (corner_radii.top_left == 0. && corner_radii.top_right == 0. &&
+      corner_radii.bottom_right == 0. && corner_radii.bottom_left == 0.) {
+    return -1.;
+  }
+  return distance / max(length(float2(dfdx(distance), dfdy(distance))), 1e-6);
+}

@@ -117,6 +117,60 @@ impl Fade {
     }
 }
 
+/// What shows one after another in one place: each fades in over what
+/// showed before it, which goes once it's covered.
+#[derive(Debug)]
+pub struct Crossfade<T> {
+    /// From the bottom up, the last the one that shows from now on.
+    layers: Vec<(T, Fade)>,
+}
+
+impl<T> Default for Crossfade<T> {
+    /// Nothing shows.
+    fn default() -> Self {
+        Self { layers: Vec::new() }
+    }
+}
+
+impl<T> Crossfade<T> {
+    /// Show `next` from `now` on, all the way in after `over`; at once,
+    /// where nothing shows.
+    pub fn show(&mut self, next: T, now: Instant, over: Duration) {
+        let mut fade = Fade::new(self.layers.is_empty());
+        fade.show(true, now, Fades::both(over));
+        self.layers.push((next, fade));
+    }
+
+    /// What shows from now on, if anything does.
+    pub fn last(&self) -> Option<&T> {
+        self.layers.last().map(|(last, _)| last)
+    }
+
+    /// What shows at `now`, from the bottom up, each with how far in it is.
+    pub fn at(&self, now: Instant) -> impl DoubleEndedIterator<Item = (&T, f32)> {
+        self.layers
+            .iter()
+            .map(move |(shown, fade)| (shown, fade.at(now)))
+    }
+
+    /// Whether the last is still on its way in at `now`.
+    pub fn fading(&self, now: Instant) -> bool {
+        self.layers.last().is_some_and(|(_, fade)| fade.fading(now))
+    }
+
+    /// Take what's covered at `now`, by one over it that's all the way in.
+    pub fn take_covered(&mut self, now: Instant) -> Vec<T> {
+        let covered = (self.layers.iter()).rposition(|(_, fade)| !fade.fading(now));
+        let gone = self.layers.drain(..covered.unwrap_or(0));
+        gone.map(|(gone, _)| gone).collect()
+    }
+
+    /// Take all of it: nothing shows.
+    pub fn take(&mut self) -> Vec<T> {
+        self.layers.drain(..).map(|(gone, _)| gone).collect()
+    }
+}
+
 /// How far in something is that set off from `from` toward in (`shown`)
 /// or out `elapsed` ago: the whole way takes `over`, and part of it that
 /// part; none, at once.

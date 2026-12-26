@@ -301,56 +301,139 @@ fn a_background_covers_its_block_with_its_border_outside() {
     assert!((drawn.size.width / drawn.size.height - 98. / 66.).abs() < 1e-4);
 }
 
-#[test]
-fn a_cover_is_blurred_once_while_it_shows() {
-    let shown = cover(16, 16, |_, _| [10, 200, 30, 255]);
-    let mut background = CoverBackground::default();
-    assert!(background.shown().is_none());
-    assert!(background.follow(Some(&shown)).is_none(), "none before it");
-    let made = background.shown().expect("blurred");
-    assert!(background.follow(Some(&shown)).is_none());
-    assert!(Arc::ptr_eq(&made, &background.shown().unwrap()), "kept");
+/// How long a background takes to fade in, and halfway there.
+const OVER: Duration = Duration::from_millis(100);
+const HALFWAY: Duration = Duration::from_millis(50);
+
+const GREEN: [u8; 4] = [10, 200, 30, 255];
+const BLUE: [u8; 4] = [200, 10, 30, 255];
+/// Half see-through.
+const SHEER: [u8; 4] = [10, 200, 30, 128];
+
+/// A cover all of `texel`.
+fn all_of(texel: [u8; 4]) -> RenderImage {
+    cover(16, 16, move |_, _| texel)
+}
+
+/// The backgrounds that show at `now`, and how much of each.
+fn ids(background: &CoverBackground, now: Instant) -> Vec<(ImageId, f32)> {
+    let shown = background.shown(now);
+    shown.iter().map(|(image, by)| (image.id, *by)).collect()
+}
+
+/// The background that shows alone at `now`.
+fn only(background: &CoverBackground, now: Instant) -> Arc<RenderImage> {
+    match &background.shown(now)[..] {
+        [(image, 1.)] => Arc::clone(image),
+        shown => panic!("{} show", shown.len()),
+    }
 }
 
 #[test]
-fn another_cover_or_none_lets_go_of_the_one_before() {
-    let (first, second) = (
-        cover(16, 16, |_, _| [10, 200, 30, 255]),
-        cover(16, 16, |_, _| [200, 10, 30, 255]),
-    );
+fn a_cover_is_blurred_once_while_it_shows() {
+    let (shown, now) = (all_of(GREEN), Instant::now());
     let mut background = CoverBackground::default();
-    background.follow(Some(&first));
-    let before = background.shown().unwrap();
-    let gone = background.follow(Some(&second)).expect("let go of");
-    assert!(Arc::ptr_eq(&gone, &before));
-    let now = background.shown().unwrap();
-    assert_ne!(now.id, before.id, "the second's");
-    assert!(Arc::ptr_eq(&background.follow(None).unwrap(), &now));
-    assert!(background.shown().is_none());
-    assert!(background.follow(None).is_none(), "none to let go of");
+    assert!(background.shown(now).is_empty());
+    let gone = background.follow(Some(&shown), now, OVER);
+    assert!(gone.is_empty(), "none before it");
+    assert!(!background.fading(now), "at once");
+    let made = only(&background, now);
+    assert!(background.follow(Some(&shown), now, OVER).is_empty());
+    assert!(Arc::ptr_eq(&made, &only(&background, now)), "kept");
+}
+
+/// With no time to take, as where motion is reduced, it changes at once.
+#[test]
+fn another_cover_or_none_lets_go_of_the_one_before() {
+    let (first, second) = (all_of(GREEN), all_of(BLUE));
+    let (now, at_once) = (Instant::now(), Duration::ZERO);
+    let mut background = CoverBackground::default();
+    background.follow(Some(&first), now, at_once);
+    let before = only(&background, now);
+    let gone = background.follow(Some(&second), now, at_once);
+    assert!(gone.len() == 1 && Arc::ptr_eq(&gone[0], &before));
+    let after = only(&background, now);
+    assert_ne!(after.id, before.id, "the second's");
+    let gone = background.follow(None, now, at_once);
+    assert!(gone.len() == 1 && Arc::ptr_eq(&gone[0], &after));
+    assert!(background.shown(now).is_empty());
+    let gone = background.follow(None, now, at_once);
+    assert!(gone.is_empty(), "none to let go of");
+}
+
+/// The next cover's background fades in over the one before, which shows
+/// whole under it, so that the block's color doesn't come through, and is
+/// let go of once it's covered.
+#[test]
+fn a_background_fades_in_over_the_one_before() {
+    let (first, second, start) = (all_of(GREEN), all_of(BLUE), Instant::now());
+    let mut background = CoverBackground::default();
+    background.follow(Some(&first), start, OVER);
+    let before = only(&background, start).id;
+    background.follow(Some(&second), start, OVER);
+    let halfway = start + HALFWAY;
+    let gone = background.follow(Some(&second), halfway, OVER);
+    assert!(gone.is_empty() && background.fading(halfway));
+    let [(under, whole), (over, by)] = ids(&background, halfway)[..] else {
+        panic!("not both");
+    };
+    assert_eq!((under, whole), (before, 1.));
+    assert!((by - 0.5).abs() < 1e-3, "{by}");
+    let gone = background.follow(Some(&second), start + OVER, OVER);
+    assert_eq!(
+        gone.iter().map(|gone| gone.id).collect::<Vec<_>>(),
+        [before]
+    );
+    assert_eq!(only(&background, start + OVER).id, over);
+    assert!(!background.fading(start + OVER));
+}
+
+/// Before no cover, or one that lets through what is under it, the one
+/// before fades out, as nothing would cover it at the end.
+#[test]
+fn a_background_with_nothing_opaque_over_it_fades_out() {
+    let (first, sheer, start) = (all_of(GREEN), all_of(SHEER), Instant::now());
+    for (next, layers) in [(None, 1), (Some(&sheer), 2)] {
+        let mut background = CoverBackground::default();
+        background.follow(Some(&first), start, OVER);
+        let before = only(&background, start).id;
+        background.follow(next, start, OVER);
+        let shown = ids(&background, start + HALFWAY);
+        assert_eq!((shown.len(), shown[0].0), (layers, before));
+        assert!((shown[0].1 - 0.5).abs() < 1e-3, "{shown:?}");
+        let gone = background.follow(next, start + OVER, OVER);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(ids(&background, start + OVER).len(), layers - 1);
+    }
 }
 
 #[test]
 fn a_clear_cover_shows_none_and_leaves_none_to_let_go_of() {
-    let (clear, shown) = (
-        cover(16, 16, |_, _| [0; 4]),
-        cover(16, 16, |_, _| [10, 200, 30, 255]),
-    );
+    let (clear, shown) = (all_of([0; 4]), all_of(GREEN));
+    let (now, at_once) = (Instant::now(), Duration::ZERO);
     let mut background = CoverBackground::default();
-    assert!(background.follow(Some(&clear)).is_none());
-    assert!(background.shown().is_none());
-    assert!(background.follow(Some(&shown)).is_none());
-    assert!(background.shown().is_some());
+    assert!(background.follow(Some(&clear), now, at_once).is_empty());
+    assert!(background.shown(now).is_empty());
+    assert!(background.follow(Some(&shown), now, at_once).is_empty());
+    assert!(!background.shown(now).is_empty());
 }
 
+/// Taken, it shows none, and all it drew is let go of, both of two midway;
+/// what it follows next shows at once.
 #[test]
 fn taken_it_shows_none() {
-    let shown = cover(16, 16, |_, _| [10, 200, 30, 255]);
+    let (first, second, start) = (all_of(GREEN), all_of(BLUE), Instant::now());
     let mut background = CoverBackground::default();
-    assert!(background.take().is_none());
-    background.follow(Some(&shown));
-    let made = background.shown().unwrap();
-    assert!(Arc::ptr_eq(&background.take().unwrap(), &made));
-    assert!(background.shown().is_none());
-    assert!(background.take().is_none());
+    assert!(background.take().is_empty());
+    background.follow(Some(&first), start, OVER);
+    background.follow(Some(&second), start, OVER);
+    let drawn = background.shown(start + HALFWAY);
+    let taken = background.take();
+    assert_eq!((drawn.len(), taken.len()), (2, 2));
+    for ((drawn, _), taken) in drawn.iter().zip(&taken) {
+        assert!(Arc::ptr_eq(drawn, taken));
+    }
+    assert!(background.shown(start).is_empty() && background.take().is_empty());
+    background.follow(Some(&first), start, OVER);
+    assert!(!background.fading(start));
 }

@@ -1,9 +1,12 @@
 //! The colors of a sound file's cover: the few it has the most of, apart
 //! from each other, for the visualizer in front of it.
 
+use std::time::{Duration, Instant};
+
 use gpui::{Hsla, ImageId, RenderImage, Rgba};
 
 use super::cover_background::shrink;
+use ui::fade::Crossfade;
 use ui::theme::Theme;
 use ui::theme::player::{GLOW_GRAY, GLOW_LIGHTNESS, GLOW_LIGHTNESS_LIGHT, GLOW_SATURATION};
 
@@ -21,44 +24,68 @@ const LEAST: f32 = 0.004;
 /// most of, to be picked.
 const ENOUGH: f32 = 0.12;
 
-/// The colors of a block's cover, kept while that cover shows.
+/// The colors of a block's cover, kept while that cover shows, and then
+/// till they've faded into the next one's.
 #[derive(Default)]
 pub(super) struct CoverColors {
-    /// The cover they're of, and its colors: none for a gray one.
-    picked: Option<(ImageId, Option<Colors>)>,
+    /// The covers they're of, none for no cover, and the colors of each:
+    /// none for a gray one, or no cover.
+    picked: Crossfade<(Option<ImageId>, Option<Colors>)>,
 }
 
 impl CoverColors {
-    /// Have the colors of `cover` from now on, or none for none. They're
-    /// picked once for each cover.
-    pub(super) fn follow(&mut self, cover: Option<&RenderImage>) {
-        if self.picked.as_ref().map(|(id, _)| *id) != cover.map(|cover| cover.id) {
-            self.picked = cover.map(|cover| (cover.id, pick(cover)));
+    /// Have the colors of `cover` from `now` on, or gray for no cover,
+    /// fading into them from what they are now for `over`; at once, from
+    /// none. They're picked once for each cover.
+    pub(super) fn follow(&mut self, cover: Option<&RenderImage>, now: Instant, over: Duration) {
+        let id = cover.map(|cover| cover.id);
+        if self.picked.last().is_none_or(|&(of, _)| of != id) {
+            self.picked.show((id, cover.and_then(pick)), now, over);
         }
+        self.picked.take_covered(now);
     }
 
-    /// The colors of the cover, as they show on `theme`: as light, or in
-    /// light mode as dark, as it takes to stand out. Gray, with no cover or
-    /// a gray one.
-    pub(super) fn on(&self, theme: &Theme) -> Colors {
-        let Some(colors) = self.picked.as_ref().and_then(|(_, colors)| *colors) else {
-            let gray = theme.background.blend(theme.text.opacity(GLOW_GRAY));
-            return [Rgba::from(gray); 4];
-        };
-        let [least, most] = if theme.dark {
-            GLOW_LIGHTNESS
-        } else {
-            GLOW_LIGHTNESS_LIGHT
-        };
-        colors.map(|color| {
-            let color = Hsla::from(color);
-            Rgba::from(Hsla {
-                s: color.s.max(GLOW_SATURATION),
-                l: color.l.clamp(least, most),
-                ..color
-            })
+    /// Have none from now on, till it follows a cover again.
+    pub(super) fn clear(&mut self) {
+        self.picked.take();
+    }
+
+    /// Whether they still fade at `now`.
+    pub(super) fn fading(&self, now: Instant) -> bool {
+        self.picked.fading(now)
+    }
+
+    /// The colors of the cover at `now`, as they show on `theme`, part of
+    /// the way from those of the one before as they fade.
+    pub(super) fn on(&self, theme: &Theme, now: Instant) -> Colors {
+        let picked = self.picked.at(now);
+        picked.fold(shown_on(theme, None), |under, (&(_, colors), by)| {
+            let over = shown_on(theme, colors);
+            [0, 1, 2, 3].map(|stop| blended(under[stop], over[stop], by))
         })
     }
+}
+
+/// `colors` as they show on `theme`: as light, or in light mode as dark, as
+/// it takes to stand out. Gray, for none.
+fn shown_on(theme: &Theme, colors: Option<Colors>) -> Colors {
+    let Some(colors) = colors else {
+        let gray = theme.background.blend(theme.text.opacity(GLOW_GRAY));
+        return [Rgba::from(gray); 4];
+    };
+    let [least, most] = if theme.dark {
+        GLOW_LIGHTNESS
+    } else {
+        GLOW_LIGHTNESS_LIGHT
+    };
+    colors.map(|color| {
+        let color = Hsla::from(color);
+        Rgba::from(Hsla {
+            s: color.s.max(GLOW_SATURATION),
+            l: color.l.clamp(least, most),
+            ..color
+        })
+    })
 }
 
 /// What a cover has of one hue: how much, and the sum of its colors and of

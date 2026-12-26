@@ -52,6 +52,12 @@ pub fn fixture(name: &str) -> PathBuf {
 /// cover.png beside it, wider than tall: red on its left half and blue on
 /// its right.
 pub fn sound_with_a_cover(folder: &str) -> PathBuf {
+    sound_with_a_cover_of(folder, [[220, 40, 40], [40, 40, 220]])
+}
+
+/// `sound_with_a_cover`, its cover's halves, left and right, of those
+/// colors, red, green and blue.
+pub fn sound_with_a_cover_of(folder: &str, [left, right]: [[u8; 3]; 2]) -> PathBuf {
     let folder = crate::files::test_folder(folder);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("tone.m4a");
@@ -64,13 +70,7 @@ pub fn sound_with_a_cover(folder: &str) -> PathBuf {
     let mut writer = encoder.write_header().unwrap();
     let texels: Vec<u8> = (0..height)
         .flat_map(|_| 0..width)
-        .flat_map(|x| {
-            if x < width / 2 {
-                [220, 40, 40]
-            } else {
-                [40, 40, 220]
-            }
-        })
+        .flat_map(|x| if x < width / 2 { left } else { right })
         .collect();
     writer.write_image_data(&texels).unwrap();
     path

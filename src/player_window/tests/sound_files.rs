@@ -11,6 +11,7 @@ use crate::testing::view_of;
 use crate::testing::{self, find, fixture, shows, wait_until};
 use media::spectrum::BANDS;
 use ui::theme::Theme;
+use ui::theme::motion::COVER_TURN;
 use ui::theme::panel;
 use ui::theme::player::{COVER_MIN_SIZE, NO_COVER_ICON_SCALE, NO_COVER_SCALE};
 
@@ -255,6 +256,72 @@ fn a_sounds_visualizers_glow_in_its_covers_colors(cx: &mut TestAppContext) {
             "{dark:?} {light:?}"
         );
     }
+}
+
+/// Going on to a file with another cover, it fades from the colors of the
+/// one before to the next's, a little more each frame, and stays in them.
+#[gpui::test]
+fn a_sounds_visualizers_fade_to_the_next_covers_colors(cx: &mut TestAppContext) {
+    let far = |one: [Rgba; 4], other: [Rgba; 4]| -> f32 {
+        let apart = |(one, other): (Rgba, Rgba)| {
+            (one.r - other.r).abs() + (one.g - other.g).abs() + (one.b - other.b).abs()
+        };
+        one.into_iter().zip(other).map(apart).sum()
+    };
+    let (_, mut cx, block) = testing::playing_with_a_cover(cx, "cover-colors-1");
+    let greens = [[30, 200, 40], [20, 160, 60]];
+    let next = testing::sound_with_a_cover_of("cover-colors-2", greens);
+    let from = glow(&mut cx);
+    block.update(&mut cx, |block, cx| block.play_instead(next, cx));
+    wait_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.player().cover_known())
+    });
+    let mut before = glow(&mut cx);
+    assert!(far(from, before) < 0.01, "{from:?} {before:?}");
+    let mut gone = 0.;
+    for _ in 0..10 {
+        testing::step_clock(&mut cx, COVER_TURN / 10);
+        let now = glow(&mut cx);
+        let step = far(before, now);
+        assert!(step > 0. && far(from, now) > gone, "{before:?} {now:?}");
+        (before, gone) = (now, far(from, now));
+    }
+    for color in before {
+        assert!(color.g > color.r && color.g > color.b, "{color:?}");
+    }
+    testing::step_clock(&mut cx, COVER_TURN);
+    assert_eq!(glow(&mut cx), before, "there");
+}
+
+/// A visualizer picked once the next cover shows glows in its colors at
+/// once, not in those of a cover long gone.
+#[gpui::test]
+fn a_visualizer_turned_on_glows_at_once_in_the_colors_of_the_cover_that_shows(
+    cx: &mut TestAppContext,
+) {
+    let (_, mut cx, block) = testing::playing_with_a_cover(cx, "cover-colors-off-1");
+    let pick = |visualizer, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |s| s.music_mode.visualizer = visualizer)
+        });
+    };
+    let [first, ..] = glow(&mut cx);
+    assert!(first.g < first.r.max(first.b), "{first:?}");
+    pick(Visualizer::None, &mut cx);
+    assert_eq!(visualizers(&mut cx), 0);
+    let greens = [[30, 200, 40], [20, 160, 60]];
+    let next = testing::sound_with_a_cover_of("cover-colors-off-2", greens);
+    block.update(&mut cx, |block, cx| block.play_instead(next, cx));
+    wait_until(&mut cx, |cx| {
+        block.read_with(cx, |block, _| block.player().cover_known())
+    });
+    pick(Visualizer::Speaker, &mut cx);
+    let glows = glow(&mut cx);
+    for color in glows {
+        assert!(color.g > color.r && color.g > color.b, "{color:?}");
+    }
+    testing::step_clock(&mut cx, COVER_TURN);
+    assert_eq!(glow(&mut cx), glows, "and stays in them");
 }
 
 /// With no cover, it glows in gray.

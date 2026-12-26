@@ -25,6 +25,15 @@ const AT_ONCE: (Fades, (Duration, Duration), Duration) = (
     Duration::ZERO,
 );
 
+/// A change takes the time it takes, or none while motion is reduced.
+#[gpui::test]
+fn a_change_takes_its_time_or_none(cx: &mut TestAppContext) {
+    let second = Duration::from_secs(1);
+    assert_eq!(cx.update(|cx| taking(second, cx)), second);
+    cx.update(|cx| reduce(true, cx));
+    assert_eq!(cx.update(|cx| taking(second, cx)), Duration::ZERO);
+}
+
 /// The UI moves till it's told not to, then changes at once, whatever
 /// fades are set meanwhile, till it's told it can move again: as set.
 #[gpui::test]

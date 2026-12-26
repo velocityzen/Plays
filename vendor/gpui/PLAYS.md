@@ -428,7 +428,9 @@ sprites as they are):
   and a pad. Replayed views take their projections with them.
 - The sprite vertex shaders run each corner through its projection
   (`project`) and give it W, so the tile is sampled in perspective; clip
-  distances aren't. A sprite drawn through one isn't rounded.
+  distances aren't. An image with rounded corners is rounded in its own
+  plane, so they turn with it, and its edges are smoothed over a screen
+  pixel (`projected_distance`); one with none is its tile's shape.
 - A sprite, and a layer painted within a projection, are ordered by
   where they show (`ProjectionMatrix::bounds`); a line's glyphs are
   painted wherever its layer is, as they may show elsewhere

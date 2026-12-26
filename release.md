@@ -11,6 +11,7 @@
 ### Music and playlists
 
 - Wave, a third visualizer, is a glowing line that moves with the music, in the colors of the cover
+- When the next track has another cover, the cover turns over to show it, and the colors around it fade to the new ones
 - The playlist window can show each file by its title, artist and album, or by a pattern of your own
 
 ### And more

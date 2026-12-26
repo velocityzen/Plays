@@ -35,3 +35,16 @@ fn project(position: vec2<f32>, projection: u32, clip_bounds: Bounds) -> Project
     out.clip_distances = distance_from_clip_rect_impl(shown, clip_bounds);
     return out;
 }
+
+// Plays: how far a pixel is outside a sprite with `corner_radii` that's
+// drawn through a projection, in device pixels, from how far it is in the
+// sprite's own plane, `distance`, and how fast that changes from pixel to
+// pixel, `slope`. One with no corner rounded is its tile's shape, to its
+// edges.
+fn projected_distance(distance: f32, slope: f32, corner_radii: Corners) -> f32 {
+    if (corner_radii.top_left == 0.0 && corner_radii.top_right == 0.0 &&
+        corner_radii.bottom_right == 0.0 && corner_radii.bottom_left == 0.0) {
+        return -1.0;
+    }
+    return distance / max(slope, 1e-6);
+}

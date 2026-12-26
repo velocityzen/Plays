@@ -55,6 +55,58 @@ fn a_blur_of_a_sounds_cover_fills_its_block(cx: &mut gpui::TestAppContext) {
     assert!(shows(&mut cx, "sound-cover-background"));
 }
 
+/// How much of each image the window draws now, from the bottom up.
+fn images_opacities(cx: &mut gpui::VisualTestContext) -> Vec<f32> {
+    crate::testing::find(cx, "block-0");
+    let painted = cx.update(|window, _| window.painted_scene());
+    let opacities = painted
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("opacity: "));
+    opacities
+        .map(|opacity| opacity.trim_end_matches(',').parse().unwrap())
+        .collect()
+}
+
+/// As one cover's blur fades into the next's, the next's is drawn over the
+/// one before's, as much of it as the time says, under the cover; and
+/// before no cover, the last one's fades out.
+#[gpui::test]
+fn the_blurs_of_covers_are_drawn_as_far_in_as_they_are(cx: &mut gpui::TestAppContext) {
+    use crate::testing::{self, fixture, step_clock, wait_until};
+    use ui::theme::motion::COVER_TURN;
+
+    let (_, mut cx, block) = testing::playing_with_a_cover(cx, "cover-blurs-1");
+    assert_eq!(
+        images_opacities(&mut cx),
+        [1., 1.],
+        "the blur and the cover"
+    );
+    let next = testing::sound_with_a_cover_of("cover-blurs-2", [[20, 200, 30]; 2]);
+    let near = |drawn: Vec<f32>, expected: &[f32]| {
+        assert_eq!(drawn.len(), expected.len(), "{drawn:?}");
+        for (drawn, expected) in drawn.iter().zip(expected) {
+            assert!((drawn - expected).abs() < 1e-3, "{drawn} {expected}");
+        }
+    };
+    let quarters: [(_, [&[f32]; 3]); 2] = [
+        (next, [&[1., 0.25, 1.], &[1., 0.75, 1.], &[1., 1.]]),
+        (fixture("tone.m4a"), [&[0.75, 1.], &[0.25], &[]]),
+    ];
+    for (path, [first, third, done]) in quarters {
+        block.update(&mut cx, |block, cx| block.play_instead(path, cx));
+        wait_until(&mut cx, |cx| {
+            block.read_with(cx, |block, _| block.player().cover_known())
+        });
+        images_opacities(&mut cx);
+        step_clock(&mut cx, COVER_TURN / 4);
+        near(images_opacities(&mut cx), first);
+        step_clock(&mut cx, COVER_TURN / 2);
+        near(images_opacities(&mut cx), third);
+        step_clock(&mut cx, COVER_TURN / 4);
+        near(images_opacities(&mut cx), done);
+    }
+}
+
 #[gpui::test]
 fn a_sound_with_no_cover_has_no_blur_of_one(cx: &mut gpui::TestAppContext) {
     let (window, mut cx) = crate::testing::start(cx);

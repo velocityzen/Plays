@@ -20,6 +20,7 @@ use super::block::{Block, BlockEvent, PictureInPicture};
 use super::controls_view::{self, BlockControlsView};
 use super::cover_background::CoverBackground;
 use super::cover_colors::CoverColors;
+use super::cover_turn::CoverTurn;
 use super::graveyard::Graveyard;
 use super::header_view::BlockHeaderView;
 use super::pip::PipSession;
@@ -37,7 +38,7 @@ use media::picture::PictureId;
 use ui::components::Panel;
 use ui::fade::{Fade, Fades};
 use ui::theme::Theme;
-use ui::theme::motion::LEVEL_FALLOFF;
+use ui::theme::motion::{COVER_TURN, LEVEL_FALLOFF};
 
 /// What a block's view tells its window. What its controls do, they run
 /// as commands (`send`).
@@ -146,6 +147,8 @@ pub struct BlockView {
     /// It shows what's behind the window where its video is see-through,
     /// as last drawn.
     see_through: bool,
+    /// The cover it shows, a sound file's, as it turns over into the next.
+    pub(super) cover_turn: CoverTurn,
     /// The blur of the cover it shows, a sound file's, that fills it, as
     /// Music Mode says.
     pub(super) cover_background: CoverBackground,
@@ -210,6 +213,7 @@ impl BlockView {
             pressed_to_front: false,
             drawing_failed: None,
             see_through: false,
+            cover_turn: CoverTurn::default(),
             cover_background: CoverBackground::default(),
             cover_colors: CoverColors::default(),
             hooks: Hooked::default(),
@@ -330,10 +334,10 @@ impl BlockView {
         let player = block.player();
         let covers = [player.cover(), block.held_cover().cloned()];
         let covers = covers.into_iter().flatten().map(Picture::Image);
-        let background = self.cover_background.take().map(Picture::Image);
-        for picture in player.frame().into_iter().chain(covers).chain(background) {
+        for picture in player.frame().into_iter().chain(covers) {
             self.graveyard.bury(picture);
         }
+        self.let_go_of_covers();
         for cue in std::mem::take(&mut self.cues).iter() {
             self.bury_cue(cue);
         }
@@ -344,10 +348,10 @@ impl BlockView {
     pub fn release_pictures(&mut self, cx: &mut Context<Self>) {
         self.close_picture_in_picture(cx);
         let pictures = self.block.update(cx, |block, _| block.take_pictures());
-        let background = self.cover_background.take().map(Picture::Image);
-        for picture in pictures.into_iter().chain(background) {
+        for picture in pictures {
             self.graveyard.bury(picture);
         }
+        self.let_go_of_covers();
         for cue in std::mem::take(&mut self.cues).iter() {
             self.bury_cue(cue);
         }
@@ -452,7 +456,7 @@ impl BlockView {
         self.take_tick(window, cx);
         self.controls.seek_picture.settle(&self.graveyard);
         self.note_see_through(cx);
-        self.follow_cover(cx);
+        self.follow_cover(window, cx);
         // Bars hidden aren't drawn, so the mouse isn't over them, and no
         // menu is open from them.
         let shown = self.over_video(self.block.read(cx));
@@ -693,18 +697,59 @@ impl BlockView {
         info.is_some_and(|(info, _)| !info.has_video)
     }
 
-    /// Make the blur of the cover it shows, a sound file's, where Music
-    /// Mode says to fill it with one, and let go of the one before once
-    /// the cover changes or none shows; and pick its colors, for a
-    /// visualizer to glow in.
-    fn follow_cover(&mut self, cx: &App) {
+    /// Show the cover of the sound file it plays, turning over into it from
+    /// the one before; and as it turns, fade from that one's blur to the
+    /// blur of this one, where Music Mode says to fill the block with it,
+    /// and from its colors to this one's, for a visualizer to glow in. What
+    /// shows stays till it's known whether the file has a cover; with no
+    /// sound file, it all goes. It asks for the next frame while any of it
+    /// moves.
+    fn follow_cover(&mut self, window: &Window, cx: &App) {
+        if !self.shows_sound(cx) {
+            self.let_go_of_covers();
+            return;
+        }
         let mode = cx.global::<Settings>().music_mode;
-        let shown = self.shows_sound(cx);
-        let cover = shown.then(|| self.block.read(cx).cover()).flatten();
-        let colors = cover.as_deref();
-        (self.cover_colors).follow(colors.filter(|_| mode.visualizer != Visualizer::None));
-        let blurred = cover.as_deref().filter(|_| mode.cover_background);
-        if let Some(gone) = self.cover_background.follow(blurred) {
+        if mode.visualizer == Visualizer::None {
+            self.cover_colors.clear();
+        }
+        let mut gone = Vec::new();
+        if !mode.cover_background {
+            gone.extend(self.cover_background.take());
+        }
+        let (now, over) = (ui::now(cx), ui::motion::taking(COVER_TURN, cx));
+        let block = self.block.read(cx);
+        let cover = block.cover();
+        if cover.is_some() || block.player().cover_known() {
+            if mode.visualizer != Visualizer::None {
+                self.cover_colors.follow(cover.as_deref(), now, over);
+            }
+            if mode.cover_background {
+                gone.extend((self.cover_background).follow(cover.as_deref(), now, over));
+            }
+            gone.extend(self.cover_turn.follow(cover, now, over));
+        }
+        for gone in gone {
+            self.graveyard.bury(Picture::Image(gone));
+        }
+        // The block has let go of the one it turns over from.
+        for drawn in self.cover_turn.pictures() {
+            self.graveyard.unbury(drawn.id);
+        }
+        if self.cover_turn.turning(now)
+            || self.cover_colors.fading(now)
+            || self.cover_background.fading(now)
+        {
+            window.request_animation_frame();
+        }
+    }
+
+    /// Show no cover, nor its blur or its colors, and let go of what it drew
+    /// of them.
+    fn let_go_of_covers(&mut self) {
+        self.cover_colors.clear();
+        let covers = self.cover_turn.take();
+        for gone in covers.into_iter().chain(self.cover_background.take()) {
             self.graveyard.bury(Picture::Image(gone));
         }
     }

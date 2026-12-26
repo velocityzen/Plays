@@ -89,12 +89,13 @@ fn colors_stand_out_in_dark_and_in_light_mode(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let of = |texel: [u8; 4]| cover(100, 100, move |_, _| texel);
     let covers = [of([60, 0, 0, 255]), of([255, 235, 235, 255]), of(RED)];
+    let now = Instant::now();
     for (dark, [least, most]) in [(true, GLOW_LIGHTNESS), (false, GLOW_LIGHTNESS_LIGHT)] {
         let theme = theme(dark, &mut cx);
         for cover in &covers {
             let mut colors = CoverColors::default();
-            colors.follow(Some(cover));
-            for color in colors.on(&theme).map(Hsla::from) {
+            colors.follow(Some(cover), now, Duration::ZERO);
+            for color in colors.on(&theme, now).map(Hsla::from) {
                 assert!(color.l > least - 0.01 && color.l < most + 0.01, "{color:?}");
                 assert!(color.s > GLOW_SATURATION - 0.01, "{color:?}");
             }
@@ -110,15 +111,80 @@ fn colors_follow_the_cover(cx: &mut TestAppContext) {
     let theme = theme(true, &mut cx);
     let gray = [Rgba::from(hsla(0., 0., GLOW_GRAY, 1.)); 4];
     let mut colors = CoverColors::default();
-    let close = |[one, ..]: Colors, [other, ..]: Colors| {
-        (one.r - other.r).abs() < 0.01 && (one.b - other.b).abs() < 0.01
-    };
-    assert!(close(colors.on(&theme), gray), "{:?}", colors.on(&theme));
-    colors.follow(Some(&cover(50, 50, |_, _| GRAY)));
-    assert!(close(colors.on(&theme), gray));
-    colors.follow(Some(&cover(50, 50, |_, _| RED)));
-    let [red, ..] = colors.on(&theme);
+    let (now, at_once) = (Instant::now(), Duration::ZERO);
+    let shown = colors.on(&theme, now);
+    assert!(close(shown, gray), "{shown:?}");
+    colors.follow(Some(&cover(50, 50, |_, _| GRAY)), now, at_once);
+    assert!(close(colors.on(&theme, now), gray));
+    colors.follow(Some(&cover(50, 50, |_, _| RED)), now, at_once);
+    let [red, ..] = colors.on(&theme, now);
     assert!(red.r > 0.8 && red.b < 0.4, "{red:?}");
-    colors.follow(None);
-    assert!(close(colors.on(&theme), gray), "its cover gone");
+    colors.follow(None, now, at_once);
+    assert!(close(colors.on(&theme, now), gray), "its cover gone");
+}
+
+/// Whether both start with the same color, but for rounding.
+fn close([one, ..]: Colors, [other, ..]: Colors) -> bool {
+    (one.r - other.r).abs() < 0.01 && (one.b - other.b).abs() < 0.01
+}
+
+/// The first cover's colors show at once; the next one's fade in from them,
+/// as far as the time says, and no further while it stays.
+#[gpui::test]
+fn colors_fade_from_one_covers_to_the_nexts(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let theme = theme(true, &mut cx);
+    let ms = Duration::from_millis;
+    let (start, over) = (Instant::now(), ms(100));
+    let [red, blue] = [RED, BLUE].map(|texel| cover(50, 50, move |_, _| texel));
+    let mut colors = CoverColors::default();
+    colors.follow(Some(&red), start, over);
+    let from = colors.on(&theme, start);
+    assert!(
+        from[0].r > 0.8 && !colors.fading(start),
+        "at once: {from:?}"
+    );
+
+    colors.follow(Some(&blue), start, over);
+    assert!(colors.fading(start));
+    assert!(close(colors.on(&theme, start), from), "from where it was");
+    let to = colors.on(&theme, start + over);
+    assert!(to[0].b > 0.8 && to[0].r < 0.5, "{to:?}");
+    for part in [25, 50, 75] {
+        let now = start + ms(part);
+        colors.follow(Some(&blue), now, over);
+        let expected = blended(from[0], to[0], part as f32 / 100.);
+        let shown = colors.on(&theme, now);
+        assert!(close(shown, [expected; 4]), "{part}: {shown:?}");
+    }
+    colors.follow(Some(&blue), start + over, over);
+    assert!(!colors.fading(start + over));
+    assert!(close(colors.on(&theme, start + over), to));
+}
+
+/// A cover that comes midway fades in from the colors shown then, with no
+/// jump; cleared, they're gray at once, and the next cover's show at once.
+#[gpui::test]
+fn colors_changed_midway_or_cleared_go_on_from_what_shows(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let theme = theme(true, &mut cx);
+    let (start, over) = (Instant::now(), Duration::from_millis(100));
+    let midway = start + over / 2;
+    let [red, blue, green] = [RED, BLUE, GREEN].map(|texel| cover(50, 50, move |_, _| texel));
+    let mut colors = CoverColors::default();
+    colors.follow(Some(&red), start, over);
+    colors.follow(Some(&blue), start, over);
+    let shown = colors.on(&theme, midway);
+    colors.follow(Some(&green), midway, over);
+    assert!(close(colors.on(&theme, midway), shown), "no jump");
+    let done = midway + over;
+    colors.follow(Some(&green), done, over);
+    let [last, ..] = colors.on(&theme, done);
+    assert!(last.g > last.r && last.g > last.b, "{last:?}");
+
+    colors.clear();
+    let gray = [Rgba::from(hsla(0., 0., GLOW_GRAY, 1.)); 4];
+    assert!(!colors.fading(done) && close(colors.on(&theme, done), gray));
+    colors.follow(Some(&red), done, over);
+    assert!(!colors.fading(done) && colors.on(&theme, done)[0].r > 0.8);
 }

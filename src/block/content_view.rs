@@ -6,6 +6,7 @@ use gpui::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gpui::{
     AnyElement, App, Background, Bounds, ContentTransform, Corners, ObjectFit, Pixels, RenderImage,
@@ -16,6 +17,7 @@ use super::block::Block;
 use super::block_view::BlockView;
 use super::controls_view;
 use super::cover_background;
+use super::cover_turn::{self, Side};
 use super::sound::SoundLines;
 use super::visualizer::speaker;
 use crate::settings::{MusicMode, Rgb, Settings, Transparency, Visualizer};
@@ -101,7 +103,7 @@ impl BlockView {
         match block.shown_info() {
             Some((info, title)) if !info.has_video => {
                 let mode = cx.global::<Settings>().music_mode;
-                self.render_audio(block, theme, &info, title, mode)
+                self.render_audio(block, theme, &info, title, mode, ui::now(cx))
             }
             _ => div()
                 .text_sm()
@@ -120,6 +122,8 @@ impl BlockView {
     /// over the visualizer it picks: a speaker whose cone moves with the
     /// level, a wave in the cover's colors that moves with its pitches, or
     /// none; and over a blur of the cover, if `mode` says and there is one.
+    /// The cover, its colors and its blur are as far into the next file's as
+    /// they are at `now`.
     fn render_audio(
         &self,
         block: &Block,
@@ -127,6 +131,7 @@ impl BlockView {
         info: &MediaInfo,
         title: &SharedString,
         mode: MusicMode,
+        now: Instant,
     ) -> AnyElement {
         let SoundLines {
             title,
@@ -166,6 +171,7 @@ impl BlockView {
                     .filter(|_| mode.show_quality)
                     .map(|quality| line("sound-quality", quality)),
             );
+        let background = self.cover_background.shown(now);
         // From the bottom up, so that the wave, at the bottom, is drawn
         // under the lines its glow reaches. In a small block it's the wave's
         // room that goes first.
@@ -177,18 +183,17 @@ impl BlockView {
             .px(SOUND_SIDES)
             .pt(panel::TOP)
             .pb(controls)
-            .children(
-                (self.cover_background.shown())
-                    .filter(|_| mode.cover_background)
-                    .map(|image| render_cover_background(image, theme)),
-            )
+            .when(!background.is_empty(), |this| {
+                this.child(render_cover_background(background, theme))
+            })
             .map(|this| match mode.visualizer {
                 Visualizer::None => this,
                 Visualizer::Speaker => {
-                    this.child(speaker(self.level, self.cover_colors.on(theme), theme))
+                    let colors = self.cover_colors.on(theme, now);
+                    this.child(speaker(self.level, colors, theme))
                 }
                 Visualizer::Wave => {
-                    let colors = self.cover_colors.on(theme);
+                    let colors = self.cover_colors.on(theme, now);
                     this.child((self.wave).render(colors, controls, SOUND_SIDES, theme))
                 }
             })
@@ -200,7 +205,7 @@ impl BlockView {
                     .items_center()
                     .justify_center()
                     .gap_3()
-                    .child(render_cover(block, theme))
+                    .child(render_cover(self.cover_turn.at(now), theme))
                     .child(lines),
             )
             .into_any_element()
@@ -209,23 +214,28 @@ impl BlockView {
 
 /// The blur of a sound file's cover, filling its block behind the rest,
 /// its border cut off past the edges, under a little of the block's color,
-/// so that the text on it stays readable.
-fn render_cover_background(image: Arc<RenderImage>, theme: &Theme) -> impl IntoElement {
+/// so that the text on it stays readable; or, as it fades into the next
+/// one's, each of `images`, from the bottom up, as much of it as it says.
+fn render_cover_background(
+    images: Vec<(Arc<RenderImage>, f32)>,
+    theme: &Theme,
+) -> impl IntoElement {
+    let layer = |(image, opacity): (Arc<RenderImage>, f32)| {
+        let drawn = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let drawn = cover_background::drawn_at(bounds, image.size(0));
+                let _ = window.paint_image(drawn, Corners::default(), image, 0, false);
+            },
+        );
+        (div().absolute().inset_0().opacity(opacity)).child(drawn.size_full())
+    };
     div()
         .debug_selector(|| "sound-cover-background".into())
         .absolute()
         .inset_0()
         .overflow_hidden()
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, (), window, _| {
-                    let drawn = cover_background::drawn_at(bounds, image.size(0));
-                    let _ = window.paint_image(drawn, Corners::default(), image, 0, false);
-                },
-            )
-            .size_full(),
-        )
+        .children(images.into_iter().map(layer))
         .child(
             div()
                 .absolute()
@@ -234,38 +244,43 @@ fn render_cover_background(image: Arc<RenderImage>, theme: &Theme) -> impl IntoE
         )
 }
 
-/// `block`'s cover art, or a circle standing in for it once it's known
+/// A block's cover art, or a circle standing in for it once it's known
 /// there's none, square, and as large as fits with the rest under it,
-/// between where the header and the controls go.
-fn render_cover(block: &Block, theme: &Theme) -> impl IntoElement {
-    let artwork = match block.cover() {
-        Some(cover) => Some(
-            img(cover)
+/// between where the header and the controls go. It's the side `facing`, as
+/// far turned as that says (`CoverTurn::at`), where any does; the circle
+/// fades in place of turning.
+fn render_cover(facing: Option<(&Side, f32)>, theme: &Theme) -> impl IntoElement {
+    let artwork = facing.map(|(side, turned)| match side {
+        Some(cover) => {
+            let cover = img(cover.clone())
                 .debug_selector(|| "sound-cover-art".into())
                 .size_full()
                 .object_fit(ObjectFit::Contain)
                 .superellipse(ComponentSize::Medium.pick(radius::MENU))
-                .into_any_element(),
-        ),
-        None if !block.player().cover_known() => None,
-        None => Some(
-            div()
-                .debug_selector(|| "sound-no-cover".into())
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(relative(NO_COVER_SCALE))
-                .rounded_full()
-                .bg(theme.surface_hover)
-                .child(
-                    Icon::new("music")
-                        .size(relative(NO_COVER_ICON_SCALE))
-                        .color(theme.accent)
-                        .debug_selector("sound-no-cover-icon"),
-                )
-                .into_any_element(),
-        ),
-    };
+                .into_any_element();
+            if turned == 0. {
+                cover
+            } else {
+                render_turned(cover, turned)
+            }
+        }
+        None => div()
+            .debug_selector(|| "sound-no-cover".into())
+            .opacity(turned.cos())
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(relative(NO_COVER_SCALE))
+            .rounded_full()
+            .bg(theme.surface_hover)
+            .child(
+                Icon::new("music")
+                    .size(relative(NO_COVER_ICON_SCALE))
+                    .color(theme.accent)
+                    .debug_selector("sound-no-cover-icon"),
+            )
+            .into_any_element(),
+    });
     // It grows into the room the rest leaves, no wider than the block.
     // Square: its least and most widths make its least and most heights,
     // and something as wide as it is tall in it makes it as wide.
@@ -287,6 +302,22 @@ fn render_cover(block: &Block, theme: &Theme) -> impl IntoElement {
                 .justify_center()
                 .children(artwork),
         )
+}
+
+/// `cover`, filling its room, `turned` about its vertical axis, in radians.
+fn render_turned(mut cover: AnyElement, turned: f32) -> AnyElement {
+    canvas(
+        move |room, window, cx| {
+            cover.prepaint_as_root(room.origin, room.size.into(), window, cx);
+            cover
+        },
+        move |room, mut cover, window, cx| {
+            let projection = cover_turn::projection(room, turned);
+            window.with_projection(projection, |window| cover.paint(window, cx));
+        },
+    )
+    .size_full()
+    .into_any_element()
 }
 
 /// `element` as wide as it is tall.

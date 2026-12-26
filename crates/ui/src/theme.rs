@@ -568,6 +568,9 @@ pub mod motion {
     pub const WAVE_RISE: f32 = 0.45;
     pub const ECHO_RISE: f32 = 0.12;
     pub const ECHO_FALLOFF: f32 = 0.95;
+    /// How long a sound file's cover takes to turn over into the next
+    /// file's, and its colors to fade into that one's.
+    pub const COVER_TURN: Duration = Duration::from_millis(700);
 }
 
 /// Windows and how blocks fill them.
@@ -838,6 +841,9 @@ pub mod player {
     /// The least cover art is wide, square, as its block shrinks; it grows
     /// with the block as far as there's room.
     pub const COVER_MIN_SIZE: Pixels = px(64.);
+    /// How far off the cover is seen from as it turns over, in times the
+    /// width of its room: the nearer, the more its far edge shrinks.
+    pub const COVER_TURN_DISTANCE: f32 = 2.5;
     /// The circle standing in for missing cover art, as a part of the room
     /// the cover would have, and its icon, as a part of the circle.
     pub const NO_COVER_SCALE: f32 = 0.6;

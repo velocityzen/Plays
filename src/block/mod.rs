@@ -17,6 +17,7 @@ mod content_view;
 mod controls_view;
 mod cover_background;
 mod cover_colors;
+mod cover_turn;
 mod drag_view;
 mod graveyard;
 mod header_view;

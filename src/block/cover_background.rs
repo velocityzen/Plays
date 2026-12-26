@@ -3,10 +3,12 @@
 //! made small, once for each cover, and drawn scaled up.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{Bounds, DevicePixels, ImageId, Pixels, RenderImage, Size, point, px, size};
 use image::{Frame, RgbaImage};
 
+use ui::fade::Crossfade;
 use ui::theme::player::{
     COVER_BACKGROUND_BLUR, COVER_BACKGROUND_SATURATION, COVER_BACKGROUND_SIDE,
 };
@@ -29,36 +31,87 @@ pub(super) const BORDER: u32 = 1;
 /// and its alpha, from 0 to 1; and how many there are across and down.
 pub(super) type Texels = (Vec<[f32; 4]>, (u32, u32));
 
-/// The background made of a block's cover, kept while that cover shows.
+/// The background made of a block's cover, kept while that cover shows, and
+/// then till the next one's has faded in over it.
 #[derive(Default)]
 pub(super) struct CoverBackground {
-    /// The cover it was made of, and what was made of it: none for a cover
-    /// with nothing that shows.
-    made: Option<(ImageId, Option<Arc<RenderImage>>)>,
+    made: Crossfade<Made>,
+}
+
+/// A background.
+struct Made {
+    /// The cover it was made of; none for no cover.
+    of: Option<ImageId>,
+    /// None for no cover, or one with nothing that shows.
+    image: Option<Arc<RenderImage>>,
+    /// Nothing under it shows.
+    opaque: bool,
+}
+
+impl Made {
+    fn of(cover: Option<&RenderImage>) -> Self {
+        let image = cover.and_then(blur).map(Arc::new);
+        let bytes = image.as_ref().and_then(|image| image.as_bytes(0));
+        Self {
+            of: cover.map(|cover| cover.id),
+            opaque: bytes.is_some_and(|bytes| {
+                let (texels, _) = bytes.as_chunks::<4>();
+                texels.iter().all(|[.., alpha]| *alpha == 255)
+            }),
+            image,
+        }
+    }
 }
 
 impl CoverBackground {
-    /// Show the background of `cover` from now on, or none for none. It is
-    /// made once for each cover. Returns the one made before, to let go
-    /// of, where `cover` is another.
-    pub(super) fn follow(&mut self, cover: Option<&RenderImage>) -> Option<Arc<RenderImage>> {
-        if self.made.as_ref().map(|(id, _)| *id) == cover.map(|cover| cover.id) {
-            return None;
+    /// Show the background of `cover` from `now` on, or none for no cover,
+    /// fading in over what shows now for `over`; at once, where it has
+    /// followed none. It is made once for each cover. Returns those that no
+    /// longer show, to let go of.
+    pub(super) fn follow(
+        &mut self,
+        cover: Option<&RenderImage>,
+        now: Instant,
+        over: Duration,
+    ) -> Vec<Arc<RenderImage>> {
+        let id = cover.map(|cover| cover.id);
+        if self.made.last().is_none_or(|made| made.of != id) {
+            self.made.show(Made::of(cover), now, over);
         }
-        let made = cover.map(|cover| (cover.id, blur(cover).map(Arc::new)));
-        std::mem::replace(&mut self.made, made).and_then(|(_, image)| image)
+        images(self.made.take_covered(now))
     }
 
-    /// The background shown now, if any.
-    pub(super) fn shown(&self) -> Option<Arc<RenderImage>> {
-        self.made.as_ref().and_then(|(_, image)| image.clone())
+    /// The backgrounds that show at `now`, from the bottom up, and how much
+    /// of each: what is under one that lets it through, or under none,
+    /// fades out as that fades in.
+    pub(super) fn shown(&self, now: Instant) -> Vec<(Arc<RenderImage>, f32)> {
+        let mut left = 1.;
+        let mut shown = Vec::new();
+        for (made, by) in self.made.at(now).rev() {
+            shown.extend(made.image.clone().map(|image| (image, by * left)));
+            if !made.opaque {
+                left *= 1. - by;
+            }
+        }
+        shown.reverse();
+        shown
     }
 
-    /// Take the background shown, to let go of. None shows till it follows
-    /// a cover again.
-    pub(super) fn take(&mut self) -> Option<Arc<RenderImage>> {
-        self.made.take().and_then(|(_, image)| image)
+    /// Whether they still fade at `now`.
+    pub(super) fn fading(&self, now: Instant) -> bool {
+        self.made.fading(now)
     }
+
+    /// Take the backgrounds that show, to let go of. None shows till it
+    /// follows a cover again.
+    pub(super) fn take(&mut self) -> Vec<Arc<RenderImage>> {
+        images(self.made.take())
+    }
+}
+
+/// The pictures of `made`, of those that have one.
+fn images(made: Vec<Made>) -> Vec<Arc<RenderImage>> {
+    made.into_iter().filter_map(|made| made.image).collect()
 }
 
 /// `cover` blurred into a background. It is shrunk to

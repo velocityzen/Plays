@@ -157,3 +157,17 @@ fn a_path_is_drawn_where_it_fills() {
         assert!(near, "{at}: {pixel:?}");
     }
 }
+
+/// An image drawn through a projection has its corners rounded in its own
+/// plane, its edge smooth; with none rounded, it's drawn whole.
+#[test]
+fn an_image_turned_in_perspective_keeps_its_round_corners() {
+    use crate::test::turned_image;
+
+    for radius in [30., 0.] {
+        let mut offscreen = offscreen();
+        let scene = turned_image::scene(&*offscreen.sprite_atlas(), radius);
+        offscreen.render(&scene, turned_image::FRAME).unwrap();
+        turned_image::check(&read(&offscreen), radius);
+    }
+}

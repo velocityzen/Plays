@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use gpui::TestAppContext;
 
-use super::{Fade, Fades, faded};
+use super::{Crossfade, Fade, Fades, faded};
 use crate::theme::motion::{FADE_IN, FADE_OUT};
 
 fn near(a: f32, b: f32) -> bool {
@@ -112,4 +112,59 @@ fn without_a_tests_hooks_other_fades_are_a_mistake(cx: &mut TestAppContext) {
     use test_hooks::Unhooked;
 
     cx.update(|cx| <Unhooked as Hooks>::set(Fades::NONE, cx));
+}
+
+/// What `crossfade` shows at `now`, from the bottom up, and how far in each
+/// is, in hundredths.
+fn shown(crossfade: &Crossfade<char>, now: Instant) -> Vec<(char, i32)> {
+    let hundredths = |by: f32| (by * 100.).round() as i32;
+    let at = crossfade.at(now);
+    at.map(|(&shown, by)| (shown, hundredths(by))).collect()
+}
+
+/// The first shows at once; each after it fades in over the one before,
+/// which goes once it's covered.
+#[test]
+fn one_fades_in_over_the_other_which_goes_once_covered() {
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    let mut crossfade = Crossfade::default();
+    assert_eq!((shown(&crossfade, start), crossfade.last()), (vec![], None));
+    assert!(!crossfade.fading(start));
+    crossfade.show('a', start, ms(100));
+    assert_eq!(shown(&crossfade, start), [('a', 100)], "at once");
+    assert!(!crossfade.fading(start));
+
+    crossfade.show('b', start, ms(100));
+    assert_eq!(crossfade.last(), Some(&'b'));
+    assert_eq!(shown(&crossfade, start + ms(25)), [('a', 100), ('b', 25)]);
+    assert!(crossfade.fading(start + ms(25)));
+    assert!(crossfade.take_covered(start + ms(25)).is_empty());
+    assert!(!crossfade.fading(start + ms(100)));
+    assert_eq!(crossfade.take_covered(start + ms(100)), ['a']);
+    assert_eq!(shown(&crossfade, start + ms(100)), [('b', 100)]);
+    assert_eq!(crossfade.take(), ['b']);
+    assert_eq!(crossfade.last(), None);
+}
+
+/// Another shown before the last is all the way in fades in over both, as
+/// far as they were, so nothing jumps; with no time, it covers them at once.
+#[test]
+fn another_midway_fades_in_over_both_as_they_are() {
+    let ms = Duration::from_millis;
+    let start = Instant::now();
+    let mut crossfade = Crossfade::default();
+    crossfade.show('a', start, ms(100));
+    crossfade.show('b', start, ms(100));
+    crossfade.show('c', start + ms(50), ms(100));
+    let midway = start + ms(50);
+    assert_eq!(shown(&crossfade, midway), [('a', 100), ('b', 50), ('c', 0)]);
+    let covered = start + ms(100);
+    assert_eq!(crossfade.take_covered(covered), ['a'], "under b, all in");
+    assert_eq!(shown(&crossfade, covered), [('b', 100), ('c', 50)]);
+
+    crossfade.show('d', covered, Duration::ZERO);
+    assert!(!crossfade.fading(covered));
+    assert_eq!(crossfade.take_covered(covered), ['b', 'c']);
+    assert_eq!(shown(&crossfade, covered), [('d', 100)]);
 }

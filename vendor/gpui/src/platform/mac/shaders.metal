@@ -34,6 +34,7 @@ Projected project(float2 position, uint projection,
                   constant ProjectionMatrix *projections,
                   Bounds_ScaledPixels clip_bounds,
                   constant Size_DevicePixels *viewport_size);
+float projected_distance(float distance, Corners_ScaledPixels corner_radii);
 float clip_filled(float left);
 float2 upscaled_position(float2 position, float2 texels, float2 moved,
                          uint upscaling);
@@ -771,6 +772,8 @@ fragment float4 monochrome_sprite_most_fragment(
 struct PolychromeSpriteVertexOutput {
   float4 position [[position]];
   float2 tile_position;
+  // Plays: where it is in the sprite's own plane, before its projection.
+  float2 plane_position;
   uint sprite_id [[flat]];
   float clip_distance [[clip_distance]][4];
 };
@@ -778,6 +781,7 @@ struct PolychromeSpriteVertexOutput {
 struct PolychromeSpriteFragmentInput {
   float4 position [[position]];
   float2 tile_position;
+  float2 plane_position;
   uint sprite_id [[flat]];
 };
 
@@ -809,6 +813,7 @@ vertex PolychromeSpriteVertexOutput polychrome_sprite_vertex(
   return PolychromeSpriteVertexOutput{
       device_position,
       tile_position,
+      position,
       sprite_id,
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
@@ -825,11 +830,14 @@ float4 polychrome_sprite_color(PolychromeSpriteFragmentInput input,
   float2 tile_position =
       upscaled_in(atlas_texture, input.tile_position, sprite.upscaling);
   float4 sample = atlas_texture.sample(atlas_texture_sampler, tile_position);
-  // Plays: one drawn through a projection is its tile's shape, unrounded.
-  float distance = sprite.projection != 0
-      ? -1.0
-      : quad_sdf_smoothed(input.position.xy, sprite.bounds,
-                          sprite.corner_radii, sprite.corner_smoothing);
+  // Plays: one drawn through a projection is rounded in its own plane.
+  bool projected = sprite.projection != 0;
+  float distance = quad_sdf_smoothed(
+      projected ? input.plane_position : input.position.xy, sprite.bounds,
+      sprite.corner_radii, sprite.corner_smoothing);
+  if (projected) {
+    distance = projected_distance(distance, sprite.corner_radii);
+  }
 
   float4 color = sample;
   if (sprite.grayscale) {

@@ -1275,6 +1275,8 @@ struct PolySpriteVarying {
     @location(1) @interpolate(flat) sprite_id: u32,
     // Plays: as far inside its clip as it shows, in perspective or not.
     @location(3) @interpolate(linear) clip_distances: vec4<f32>,
+    // Plays: where it is in the sprite's own plane, before its projection.
+    @location(4) plane_position: vec2<f32>,
 }
 
 @vertex
@@ -1291,6 +1293,7 @@ fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     out.tile_position = to_tile_position(content_position(unit_vertex, sprite.content), sprite.tile);
     out.sprite_id = instance_id;
     out.clip_distances = projected.clip_distances;
+    out.plane_position = position;
     return out;
 }
 
@@ -1302,16 +1305,17 @@ fn fs_poly_sprite(input: PolySpriteVarying) -> @location(0) vec4<f32> {
     let tile_position = upscaled_position(input.tile_position, atlas_size,
         fwidth(input.tile_position), sprite.upscaling);
     let sample = textureSample(t_sprite, s_sprite, tile_position);
+    // Plays: one drawn through a projection is rounded in its own plane.
+    let at = select(input.position.xy, input.plane_position, sprite.projection != 0u);
+    var distance = quad_sdf_smoothed(at, sprite.bounds,
+                                     sprite.corner_radii, sprite.corner_smoothing);
+    let slope = length(vec2<f32>(dpdx(distance), dpdy(distance)));
     // Alpha clip after using the derivatives.
     if (any(input.clip_distances < vec4<f32>(0.0))) {
         return vec4<f32>(0.0);
     }
-
-    // Plays: one drawn through a projection is its tile's shape, unrounded.
-    var distance = -1.0;
-    if (sprite.projection == 0u) {
-        distance = quad_sdf_smoothed(input.position.xy, sprite.bounds,
-                                     sprite.corner_radii, sprite.corner_smoothing);
+    if (sprite.projection != 0u) {
+        distance = projected_distance(distance, slope, sprite.corner_radii);
     }
 
     var color = sample;
