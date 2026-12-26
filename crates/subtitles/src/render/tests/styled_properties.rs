@@ -38,6 +38,13 @@ fn run_either_way(tc: &TestCase) -> (String, u8) {
     (tc.draw(gs::from_regex(letters).fullmatch(true)), spacing)
 }
 
+/// Whether a font can have `letters`, right after `before`, in the glyph of
+/// those: `ff`, `fi`, `fl`, `ffi` and `ffl` are one glyph in some, whatever
+/// runs their letters are of.
+fn joins(before: &str, letters: &str) -> bool {
+    before.ends_with('f') && letters.chars().all(|letter| "fil".contains(letter))
+}
+
 /// Where each glyph among `marks` starts across its line, and where it is in
 /// its text's bytes.
 fn glyphs_of(marks: &[TextMark], glyphs: &mut Vec<(usize, f32)>) {
@@ -95,11 +102,17 @@ fn runs_go_from_left_to_right_whatever_letters_they_are_of(tc: TestCase) {
     cx.quit();
     let mut glyphs = Vec::new();
     glyphs_of(&marks, &mut glyphs);
-    // Each run's from as far as the one before it went.
+    // Each run's from as far as the one before it went, but one whose
+    // letters are all in the glyph of those.
+    let all: String = runs.iter().map(|(letters, _)| letters.as_str()).collect();
     let (mut from, mut furthest) = (0, 0.0_f32);
     for (letters, _) in &runs {
         let to = from + letters.len();
         let ours = || glyphs.iter().filter(|(at, _)| (from..to).contains(at));
+        if ours().next().is_none() && joins(&all[..from], letters) {
+            from = to;
+            continue;
+        }
         let first = ours().map(|&(_, x)| x).fold(f32::INFINITY, f32::min);
         assert!(first.is_finite(), "no glyphs of {letters:?}");
         assert!(

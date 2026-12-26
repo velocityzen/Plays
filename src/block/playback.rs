@@ -198,6 +198,13 @@ impl Playback {
         Some((&next.source, next.player.as_ref()?, next.cued))
     }
 
+    /// The file opened ahead that was let go of, seen to have a picture.
+    #[cfg(test)]
+    pub fn next_let_go(&self) -> Option<&Source> {
+        let next = self.next.as_ref()?;
+        next.player.is_none().then_some(&next.source)
+    }
+
     /// Its player, for a test to have it fail.
     #[cfg(test)]
     pub fn next_player(&mut self) -> Option<&mut Player> {

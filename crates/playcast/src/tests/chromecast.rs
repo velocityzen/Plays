@@ -115,6 +115,14 @@ fn told(events: &mut Events<Event>, state: PlayerState) -> f64 {
     }
 }
 
+/// Whether all of what plays is loaded, and its player plays at `rate`.
+fn rated(rate: f64) -> impl Fn(&Session) -> bool {
+    move |session| {
+        let playback = session.playback.as_ref();
+        loaded(session) && playback.is_some_and(|playback| playback.playhead.rate == rate)
+    }
+}
+
 const FINISHED: PlayerState = PlayerState::Idle(Some(IdleReason::Finished));
 
 /// A sender finds the device picked, by its name and model, as one that
@@ -219,8 +227,12 @@ fn it_goes_on_to_what_is_queued() {
     assert!(on.is_some());
     clock.step(Duration::from_secs(1));
     assert_eq!(sender.status().unwrap().unwrap().position, 2.0);
+    // Each done before the time moves on: its player hears of it on a
+    // thread of its own.
     sender.pause().unwrap();
+    casting.until(rated(0.0));
     sender.play().unwrap();
+    casting.until(rated(1.0));
     clock.step(Duration::from_secs(2));
     assert_eq!(told(&mut events, FINISHED), 4.0);
 }
@@ -294,12 +306,6 @@ fn pause_play_and_seek_go_to_what_plays() {
     let status = sender.status().unwrap().unwrap();
     assert_eq!((status.state, status.position), (PlayerState::Paused, 0.0));
 
-    let rated = |rate: f64| {
-        move |session: &Session| {
-            let playback = session.playback.as_ref();
-            loaded(session) && playback.is_some_and(|playback| playback.playhead.rate == rate)
-        }
-    };
     sender.play().unwrap();
     let shown = casting.until(rated(1.0));
     assert_eq!((shown.rate, shown.players), (1.0, 1), "the same player");

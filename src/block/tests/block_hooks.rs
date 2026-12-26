@@ -51,4 +51,9 @@ impl Block {
     pub fn opened_ahead(&self) -> Option<(&Source, &Player, bool)> {
         self.playback.next()
     }
+
+    /// The file opened ahead, let go of since as it has a picture.
+    pub fn let_go_ahead(&self) -> Option<&Source> {
+        self.playback.next_let_go()
+    }
 }

@@ -178,7 +178,7 @@ pub fn paired_with(fake: &Fake) -> Paired {
 fn hear(mut incoming: Heard<Incoming>, played: &Arc<Watched<Played>>, tells: &Mutex<Vec<Tells>>) {
     let mut serving = Vec::new();
     while let Some(heard) = events::wait(&mut incoming) {
-        let connection = {
+        let commands = {
             let mut now = played.lock();
             match heard {
                 Incoming::Pin { pin, from } => {
@@ -199,18 +199,21 @@ fn hear(mut incoming: Heard<Incoming>, played: &Arc<Watched<Played>>, tells: &Mu
                     continue;
                 }
                 Incoming::Connected(connection) => {
-                    now.senders.push(connection.name.clone());
+                    let Connection {
+                        name,
+                        commands,
+                        tells: told,
+                        ..
+                    } = connection;
+                    // Before it's counted: once it is, a test tells it
+                    // events.
+                    lock(tells).push(told);
+                    now.senders.push(name);
                     now.connected += 1;
-                    connection
+                    commands
                 }
             }
         };
-        let Connection {
-            commands,
-            tells: told,
-            ..
-        } = connection;
-        lock(tells).push(told);
         let played = Arc::clone(played);
         let thread = thread::Builder::new()
             .name("fake plays connection".into())

@@ -556,10 +556,18 @@ fn a_tv_that_wont_seek_while_stopped_goes_there_once_it_plays(cx: &mut TestAppCo
         );
         asked(&tv, "GetPositionInfo") >= polls + 2
     });
-    // Of the clip's two seconds.
-    tv.state().position = 1.5;
+    // It plays on, as a TV does, within these of the clip's two seconds:
+    // the block sees it play once it's somewhere else than before. The bar
+    // moves on by itself between what the TV says, and so past them.
+    let plays = 1.5..1.9;
+    tv.state().position = plays.start;
     wait(&mut cx, "the bar to move on with the TV", |cx| {
-        view.read_with(cx, |view, _| view.position()) > 1.5
+        let mut state = tv.state();
+        state.position = Some(state.position + 0.001)
+            .filter(|position| plays.contains(position))
+            .unwrap_or(plays.start);
+        drop(state);
+        view.read_with(cx, |view, _| view.position()) > plays.end
     });
 }
 

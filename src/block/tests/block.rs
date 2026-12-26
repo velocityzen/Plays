@@ -862,11 +862,13 @@ fn a_sound_file_runs_into_the_next_only_as_settings_and_the_block_say(cx: &mut T
     close_front(&mut cx);
     gapless(true, &mut cx);
 
-    // Nor into a video, let go of once it's seen to be one.
+    // Nor into a video, opened ahead and let go of once it's seen to be
+    // one, which can be before the test looks.
     let block = open_in(window, &["tune.flac", "clip.mp4"], &mut cx);
-    assert!(ahead(&block, &mut cx).is_some(), "opened ahead");
-    let let_go = ticked_until(&block, &mut cx, |view| view.opened_ahead().is_none());
-    assert!(let_go, "then let go of");
+    let video = Source::File(fixture("clip.mp4"));
+    let let_go = ticked_until(&block, &mut cx, |view| view.let_go_ahead() == Some(&video));
+    assert!(let_go, "opened ahead, then let go of");
+    assert_eq!(ahead(&block, &mut cx), None);
     assert!(!played_on_to(&block, "clip.mp4", &mut cx));
     close_front(&mut cx);
 

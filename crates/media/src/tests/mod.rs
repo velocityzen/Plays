@@ -132,12 +132,12 @@ fn a_paused_player_lets_its_decoder_sleep() {
         player.frame_pts().is_some()
     });
     assert!(!player.is_resting(), "not paused a while yet");
-    // The picture and sound queues fill, however long the machine takes:
-    // nothing more comes of its decoder looking again.
+    // The picture and sound queues fill, however long the machine takes to
+    // read the file and decode it: nothing more comes of its decoder
+    // looking again with all read that's to be.
     loop {
         let queued = (player.queued().len(), player.shared().queued_audio());
-        player.decoder_looked_again();
-        player.tick();
+        looked_again(&mut player);
         if (player.queued().len(), player.shared().queued_audio()) == queued {
             break;
         }

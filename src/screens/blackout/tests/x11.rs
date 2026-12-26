@@ -23,7 +23,13 @@ struct Server {
 impl Server {
     /// Started and ready, or `None` where Xvfb can't start, said so.
     fn start() -> Option<Self> {
+        Self::start_on(None)
+    }
+
+    /// As `start`, on `display`, or on the lowest one free.
+    fn start_on(display: Option<&str>) -> Option<Self> {
         let started = Command::new("Xvfb")
+            .args(display)
             .args(["-displayfd", "1", "-screen", "0", "1600x1000x24"])
             .args(["-nolisten", "tcp"])
             .stdin(Stdio::null())
@@ -255,11 +261,15 @@ fn with_no_x_server_nothing_is_covered_and_it_says_why() {
     let why = connect(Some("nowhere")).err().unwrap();
     assert!(why.contains("no X server at nowhere"), "{why}");
 
-    // A display where an X server was, but is no more.
-    let Some(server) = Server::start() else {
+    // A display where an X server was, but is no more. It's one of this
+    // run's own: the lowest one free would go to the next server started,
+    // by a test beside this one.
+    let gone = format!(":{}", 1000 + std::process::id() % 20_000);
+    let Some(server) = Server::start_on(Some(&gone)) else {
         return;
     };
-    let gone = server.display.clone();
+    assert_eq!(server.display, gone);
+    drop(server.connect());
     drop(server);
     let why = connect(Some(&gone)).err().unwrap();
     assert!(why.contains(&format!("no X server at {gone}")), "{why}");
