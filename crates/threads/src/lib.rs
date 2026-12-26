@@ -36,13 +36,7 @@ impl Runs {
         work: impl FnOnce() -> R + Send + 'static,
         ended: impl FnOnce(Ended<R>) + Send + 'static,
     ) -> io::Result<JoinHandle<()>> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let thread = thread::Builder::new().name(name).spawn(move || {
-            // Taken by the call, so gone once it's back.
-            let how = panic::catch_unwind(AssertUnwindSafe(work));
-            ended(Ended { id, how });
-        })?;
+        let (id, thread) = spawn(name, work, ended)?;
         self.0 = Some(id);
         Ok(thread)
     }
@@ -59,8 +53,35 @@ impl Runs {
     }
 }
 
-/// That a thread `Runs` started is over: made there alone, once all its
-/// work held is let go of.
+/// Start `work` on a thread called `name`, as `Runs::start` does, for a
+/// state that says itself how far its one thread is: `ended` is to lock
+/// it, and say there that it's over.
+pub fn start<R: 'static>(
+    name: String,
+    work: impl FnOnce() -> R + Send + 'static,
+    ended: impl FnOnce(Ended<R>) + Send + 'static,
+) -> io::Result<JoinHandle<()>> {
+    spawn(name, work, ended).map(|(_, thread)| thread)
+}
+
+/// The thread, and its number, which no other has.
+fn spawn<R: 'static>(
+    name: String,
+    work: impl FnOnce() -> R + Send + 'static,
+    ended: impl FnOnce(Ended<R>) + Send + 'static,
+) -> io::Result<(u64, JoinHandle<()>)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let thread = thread::Builder::new().name(name).spawn(move || {
+        // Taken by the call, so gone once it's back.
+        let how = panic::catch_unwind(AssertUnwindSafe(work));
+        ended(Ended { id, how });
+    })?;
+    Ok((id, thread))
+}
+
+/// That a thread started here is over: made here alone, once all its work
+/// held is let go of.
 pub struct Ended<R> {
     id: u64,
     how: thread::Result<R>,

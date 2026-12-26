@@ -10,7 +10,6 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -122,9 +121,6 @@ pub(crate) struct Control {
     clock: Clock,
     /// Told as the session stops, which its threads end on.
     stop: Arc<Stop>,
-    /// Whether the session's threads saw the receiver go, or end the
-    /// session.
-    gone: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     /// To unblock the event thread.
     event_stream: Option<TcpStream>,
@@ -191,7 +187,6 @@ impl Control {
             )?],
             clock,
             stop,
-            gone: Arc::default(),
             event_stream: None,
             events,
             asking: None,
@@ -226,15 +221,15 @@ impl Control {
     }
 
     /// Whether the receiver went away or ended the session, as far as the
-    /// session's threads saw.
+    /// session's threads saw: told so, the last of its events, by then.
     pub fn gone(&self) -> bool {
-        self.gone.load(Ordering::Relaxed)
+        self.events.ended()
     }
 
     /// Take the receiver as gone, as when it takes no more of what it's
     /// sent on another connection: it isn't asked to end the session.
     pub fn lost(&self) {
-        went(&self.gone, &self.events);
+        self.events.last(Event::Gone);
     }
 
     /// The session's URI, for its RTSP requests.
@@ -348,15 +343,13 @@ impl Control {
         };
         let keys = self.secret.as_deref().map(channel::events);
         self.event_stream = Some(stream.try_clone()?);
-        let (stop, gone) = (Arc::clone(&self.stop), Arc::clone(&self.gone));
-        let events = self.events.clone();
+        let (stop, events) = (Arc::clone(&self.stop), self.events.clone());
         let answers = self.answer_to.take();
         let clock = self.clock.clone();
         let attached = clock.now();
         self.threads.push(spawn("airplay events", move || {
             let listening = Listening {
                 stop: &stop,
-                gone: &gone,
                 events: &events,
                 answers: answers.as_ref(),
                 clock: &clock,
@@ -404,8 +397,7 @@ impl Control {
     /// Waiting for the next, the thread ends as soon as the session stops.
     pub fn keep_alive(&mut self, ask: fn() -> Request) -> Result<()> {
         let connection = Arc::clone(&self.connection);
-        let (stop, gone) = (Arc::clone(&self.stop), Arc::clone(&self.gone));
-        let events = self.events.clone();
+        let (stop, events) = (Arc::clone(&self.stop), self.events.clone());
         let clock = self.clock.clone();
         let mut due = clock.now() + FEEDBACK;
         self.threads.push(spawn("airplay keepalive", move || {
@@ -415,7 +407,8 @@ impl Control {
                 if let Err(err) = sent {
                     if !stop.stopped() {
                         log::info!("airplay: the receiver stopped answering: {err}");
-                        went(&gone, &events);
+                        // Told once, though the event connection may find it too.
+                        events.last(Event::Gone);
                     }
                     break;
                 }
@@ -474,13 +467,6 @@ impl Drop for Control {
             let _ = thread.join();
         }
     }
-}
-
-/// Say the receiver went away or ended the session, once, as both the
-/// keepalive and the event connection may find it.
-fn went(gone: &AtomicBool, events: &Events<Event>) {
-    gone.store(true, Ordering::Relaxed);
-    events.last(Event::Gone);
 }
 
 fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> Result<JoinHandle<()>> {
@@ -559,7 +545,6 @@ pub(crate) fn command_in(body: &[u8]) -> Option<Dictionary> {
 /// the receiver went, and answers to commands.
 struct Listening<'a> {
     stop: &'a Stop,
-    gone: &'a AtomicBool,
     events: &'a Events<Event>,
     answers: Option<&'a clock::SyncSender<Dictionary>>,
     /// What the session goes by, and when the event connection was made:
@@ -619,7 +604,7 @@ fn answer_events(mut stream: impl Read + Write, listening: &Listening<'_>) {
     }
     if !listening.stop.stopped() {
         log::info!("airplay: the receiver closed the event connection");
-        went(listening.gone, listening.events);
+        listening.events.last(Event::Gone);
     }
 }
 

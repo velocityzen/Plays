@@ -151,7 +151,7 @@ fn held(
         reads(&reader, reading)
     };
     let ended = move |ended| over.ended(ended);
-    let started = (lock(&inner.state).reads).start("reads".into(), work, ended);
+    let started = threads::start("reads".into(), work, ended);
     let sender = Sender {
         inner,
         reader: Some(started.unwrap()),
@@ -229,7 +229,7 @@ fn what_is_asked_as_the_cast_ends_hears_that_it_did() {
 #[test]
 fn a_cast_we_end_tells_nothing_of_it() {
     let (sender, gate, mut heard, _theirs) = held(read);
-    lock(&sender.inner.state).stopping = true;
+    lock(&sender.inner.state).end();
     let (status, told) = asked_before(&sender, &mut heard, || {
         sender.inner.stream.shutdown(Shutdown::Both).unwrap();
         gate.send(()).unwrap();

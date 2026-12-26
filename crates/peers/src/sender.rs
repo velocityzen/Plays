@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::io;
+use std::mem;
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
@@ -18,7 +19,7 @@ use pairing::channel::Sealed;
 use pairing::tlv8::{Tag, Tlv};
 use pairing::{Paired, Setup, Verify};
 use serde::Serialize;
-use threads::{Ended, Runs};
+use threads::Ended;
 
 use crate::error::{Error, Result};
 use crate::message::{
@@ -135,11 +136,20 @@ struct State {
     last: u64,
     /// Requests waiting for their answers: none once nothing reads them.
     waiting: HashMap<u64, mpsc::Sender<Said>>,
-    /// Whether a thread reads what the receiver says. None does once the
-    /// cast is over.
-    reads: Runs,
-    /// Whether we are ending it, so it ending isn't news.
-    stopping: bool,
+    stage: Stage,
+}
+
+/// How far a cast is.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Stage {
+    /// A thread reads what the receiver says: requests wait for their
+    /// answers.
+    #[default]
+    On,
+    /// As `On`, but we are ending it, so it ending isn't news.
+    Ending,
+    /// Nothing reads it any more: said by the thread's end alone.
+    Over,
 }
 
 /// A session with a receiver paired with.
@@ -248,7 +258,7 @@ impl Sender {
     /// Stop playing there, which ends the cast.
     pub fn stop(mut self) {
         // The receiver lets the connection go as it stops: no news here.
-        lock(&self.inner.state).stopping = true;
+        lock(&self.inner.state).end();
         let _ = self.tell(Command::Stop);
         self.close();
     }
@@ -280,7 +290,7 @@ impl Sender {
     }
 
     fn close(&mut self) {
-        lock(&self.inner.state).stopping = true;
+        lock(&self.inner.state).end();
         let _ = self.inner.stream.shutdown(Shutdown::Both);
         if let Some(reader) = self.reader.take() {
             let _ = reader.join();
@@ -306,10 +316,17 @@ fn verify(stream: &mut TcpStream, paired: &Paired) -> Result<[u8; 32]> {
 }
 
 impl State {
+    /// We are ending the cast, unless it's over.
+    fn end(&mut self) {
+        if self.stage == Stage::On {
+            self.stage = Stage::Ending;
+        }
+    }
+
     /// Have the next request wait for its `answer`: its number, or none
     /// where nothing reads answers any more.
     fn waits(&mut self, answer: mpsc::Sender<Said>) -> Option<u64> {
-        self.reads.any().then(|| {
+        (self.stage != Stage::Over).then(|| {
             self.last += 1;
             self.waiting.insert(self.last, answer);
             self.last
@@ -321,7 +338,7 @@ impl Inner {
     /// Start the thread that reads what the receiver says over `reading`.
     fn start(self: &Arc<Self>, reading: Sealed<TcpStream>) -> io::Result<JoinHandle<()>> {
         let (inner, over) = (Arc::clone(self), Arc::clone(self));
-        lock(&self.state).reads.start(
+        threads::start(
             "plays sender".into(),
             move || read(&inner, reading),
             move |ended| over.ended(ended),
@@ -334,12 +351,12 @@ impl Inner {
     /// out how.
     fn ended(&self, ended: Ended<Event>) {
         let mut state = lock(&self.state);
-        state.reads.end(&ended);
+        let news = mem::replace(&mut state.stage, Stage::Over) == Stage::On;
         let over = ended.how().unwrap_or_else(|said| {
             log::error!("reading what a Plays cast to says stopped: {said}");
             Event::Gone
         });
-        if !state.stopping {
+        if news {
             self.events.last(over);
         }
         state.waiting.clear();

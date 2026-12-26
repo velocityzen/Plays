@@ -259,7 +259,8 @@ pub(crate) struct Shared {
     turn: Mutex<()>,
     subscriptions: Mutex<Vec<Subscription>>,
     events: clock::Sender<Sending>,
-    stopped: AtomicBool,
+    /// Set as it stops, for its threads to end.
+    stopping: AtomicBool,
 }
 
 /// What a request is answered with.
@@ -352,8 +353,8 @@ fn transport_status(playback: &Playback) -> &'static str {
 }
 
 impl Shared {
-    pub(crate) fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::Relaxed)
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
     }
 
     /// Where its description is, at `ip`: without the zone, which is this
@@ -719,7 +720,7 @@ impl Shared {
             // None to lapse: the first event of the next to subscribe comes.
             let within = next.map_or(Duration::MAX, |next| next.saturating_duration_since(now));
             let event = events.recv_within_from(now, within);
-            if self.stopped() {
+            if self.stopping() {
                 return;
             }
             match event {
@@ -795,7 +796,7 @@ impl Receiver {
             turn: Mutex::default(),
             subscriptions: Mutex::default(),
             events,
-            stopped: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
         });
         let sending = Arc::clone(&shared);
         thread::Builder::new()
@@ -872,7 +873,7 @@ impl Receiver {
     /// Go off the network: it takes no more senders, and sends no more
     /// events. What's asked already is answered.
     pub fn stop(&self) {
-        if self.shared.stopped.swap(true, Ordering::Relaxed) {
+        if self.shared.stopping.swap(true, Ordering::Relaxed) {
             return;
         }
         let woken = self.stopper.stop();

@@ -138,6 +138,8 @@ struct State {
     /// still until one does: its events may never reach us, as when a
     /// firewall stops them.
     heard: Vec<Evented>,
+    /// How often it's asked where it is, where that's not every `POLL`.
+    poll_every: Option<Duration>,
     /// Whether a thread hears its events, and whether one asks it where
     /// it is.
     hears: Runs,
@@ -232,8 +234,6 @@ struct Inner {
     events: Events<Event>,
     /// Where its events come, without the service's own part.
     callback: String,
-    /// How often it's asked where it is, in milliseconds.
-    poll_every: AtomicU64,
     /// Wakes the polling thread, which stops once it's gone.
     polling: Mutex<Option<clock::Sender<()>>>,
     /// When it's asked where it is, and when what it says was heard, go by
@@ -523,10 +523,10 @@ impl Inner {
     /// before it was sent somewhere or while it was, may be where it was.
     fn poll(&self, polls: u32) -> Result<Option<Ended>> {
         let mark = self.mark();
-        let often = self.poll_every.load(Ordering::Relaxed) < POLL.as_millis() as u64;
-        let (doubted, told) = {
+        let (doubted, told, often) = {
             let mut state = self.state();
-            (state.doubted.take(), state.told)
+            let often = state.poll_every.is_some_and(|every| every < POLL);
+            (state.doubted.take(), state.told, often)
         };
         let answer = if doubted.is_none()
             && (self.evented(Evented::AvTransport) || (often && !polls.is_multiple_of(STATE_EVERY)))
@@ -928,7 +928,7 @@ fn listen(inner: &Inner, mut listener: Listener, addresses: &[IpAddr]) {
 fn poll(inner: &Inner, wake: &clock::Receiver<()>) -> Option<Ended> {
     let mut unanswered = 0;
     for polls in 0u32.. {
-        let every = Duration::from_millis(inner.poll_every.load(Ordering::Relaxed));
+        let every = inner.state().poll_every.unwrap_or(POLL);
         match wake.recv_within(every) {
             Ok(()) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return None,
@@ -998,7 +998,6 @@ impl Session {
             state: Mutex::default(),
             events,
             callback: callback(listening, &token()),
-            poll_every: AtomicU64::new(POLL.as_millis() as u64),
             polling: Mutex::new(Some(polling)),
             clock,
         });
@@ -1040,10 +1039,8 @@ impl Session {
     /// Ask where it is now, and this often from then on, as for a picture
     /// that follows its sound; `None` goes back to once a second.
     pub fn poll_every(&self, every: Option<Duration>) {
-        let every = every.unwrap_or(POLL).max(Duration::from_millis(10));
-        self.inner
-            .poll_every
-            .store(every.as_millis() as u64, Ordering::Relaxed);
+        let every = every.map(|every| every.max(Duration::from_millis(10)));
+        self.inner.state().poll_every = every;
         self.inner.wake();
     }
 

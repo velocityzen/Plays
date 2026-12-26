@@ -31,7 +31,7 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -170,16 +170,16 @@ impl Socket {
 
 /// The clients connected, counted by the thread taking them.
 #[derive(Default)]
-struct Seats(AtomicUsize);
+struct Seats(Mutex<usize>);
 
 impl Seats {
     /// A client's seat, unless `MOST_CLIENTS` have one.
     fn take(self: &Arc<Self>) -> Option<Seat> {
-        let free = |taken: usize| (taken < MOST_CLIENTS).then_some(taken + 1);
-        self.0
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, free)
-            .ok()?;
-        Some(Seat(Arc::clone(self)))
+        let mut taken = self.0.lock();
+        (*taken < MOST_CLIENTS).then(|| {
+            *taken += 1;
+            Seat(Arc::clone(self))
+        })
     }
 }
 
@@ -188,7 +188,7 @@ struct Seat(Arc<Seats>);
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        self.0.0.fetch_sub(1, Ordering::SeqCst);
+        *self.0.0.lock() -= 1;
     }
 }
 

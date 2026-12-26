@@ -61,8 +61,6 @@ struct Control {
     wanted: Mutex<Wanted>,
     changed: Condvar,
     stop: AtomicBool,
-    /// Whether it decodes now.
-    busy: AtomicBool,
     /// What a test holds in it and counts.
     hooks: PrefetchHooked,
 }
@@ -72,6 +70,8 @@ struct Wanted {
     around: Option<Around>,
     /// Counts each change of what's wanted.
     changes: u64,
+    /// Whether it decodes now.
+    busy: bool,
 }
 
 impl Prefetch {
@@ -88,7 +88,6 @@ impl Prefetch {
             wanted: Mutex::new(Wanted::default()),
             changed: Condvar::new(),
             stop: AtomicBool::new(false),
-            busy: AtomicBool::new(false),
             hooks: PrefetchHooked::default(),
         });
         let thread_control = control.clone();
@@ -121,7 +120,7 @@ impl Prefetch {
     /// Whether it's decoding now.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn is_busy(&self) -> bool {
-        self.control.busy.load(Ordering::Relaxed)
+        self.control.wanted.lock().busy
     }
 }
 
@@ -322,9 +321,9 @@ impl Prefetcher {
                 self.idle(changes);
                 continue;
             }
-            self.control.busy.store(true, Ordering::Relaxed);
+            self.control.wanted.lock().busy = true;
             let went = self.carry_out(task, plan, changes);
-            self.control.busy.store(false, Ordering::Relaxed);
+            self.control.wanted.lock().busy = false;
             if went != Went::Stopped {
                 self.control.hooks.carried_out(around);
             }

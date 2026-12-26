@@ -26,6 +26,7 @@ fn a_flag_beside_a_lock_is_counted_where_a_thread_is_started() {
     for thread in [
         "thread::spawn(run)",
         "std::thread::Builder::new()",
+        "threads::start(name, work, ended)",
         "state.runs = Runs::default()",
     ] {
         for lock in [

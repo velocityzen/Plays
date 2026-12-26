@@ -1,16 +1,19 @@
 //! A session's own ways with a device: launching the app as it starts,
 //! statuses it can't read, and what was loaded before ours.
 
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use network::clock::Clock;
-use network::events::{Receiver, wait_for};
+use network::events::{self, Receiver, wait_for};
+use network::sync::Stop;
 use serde_json::{Value, json};
 
-use super::{ASK_AGAIN, HEARTBEAT_EVERY, LAUNCH, MOST_BEFORE};
+use super::{ANSWER, ASK_AGAIN, HEARTBEAT_EVERY, Inner, LAUNCH, MOST_BEFORE, read};
+use crate::channel::{Channel, Incoming};
 use crate::fake::{FakeDevice, Kind, State};
-use crate::proto::{HEARTBEAT, MEDIA, RECEIVER};
+use crate::proto::{HEARTBEAT, MEDIA, PLATFORM, RECEIVER};
 use crate::tests::{casting, ended, film};
 use crate::*;
 
@@ -187,4 +190,97 @@ fn a_device_is_known_again_as_it_makes_another_certificate() {
 
     refused(&FakeDevice::start(Kind::Tv), identity);
     refused(&FakeDevice::proven(Kind::Tv), Fingerprint([7; 32]));
+}
+
+/// A cast to a device that answers nothing, whose thread waits till it's
+/// let on, then does `reads`; the gate, and what the cast tells.
+fn held(
+    reads: impl FnOnce(&Inner, Incoming) -> Ended + Send + 'static,
+) -> (FakeDevice, Arc<Inner>, mpsc::Sender<()>, Receiver<Event>) {
+    let fake = FakeDevice::start(Kind::Tv);
+    fake.state().silent = true;
+    let clock = Clock::system();
+    let (channel, incoming, _) =
+        Channel::connect_timed_by(&fake.device().addresses, &clock).unwrap();
+    let (events, heard) = events::events();
+    let inner = Arc::new(Inner {
+        channel,
+        next_request: 1.into(),
+        state: Mutex::default(),
+        events,
+        heard: Mutex::new(clock.now()),
+        clock,
+        over: Stop::default(),
+    });
+    let (gate, open) = mpsc::channel();
+    let (reader, over) = (Arc::clone(&inner), Arc::clone(&inner));
+    let work = move || {
+        let _ = open.recv();
+        reads(&reader, incoming)
+    };
+    let ended = move |ended| over.ended(ended);
+    drop(threads::start("reads".into(), work, ended).unwrap());
+    (fake, inner, gate, heard)
+}
+
+fn status(inner: &Inner) -> Result<Value> {
+    let get = json!({"type": "GET_STATUS"});
+    inner.request(RECEIVER, PLATFORM, get, ANSWER)
+}
+
+/// What a request made before `then` is done comes to, and how the cast
+/// ended, as told by the time it hears that it did.
+fn asked_before(
+    inner: &Inner,
+    heard: &mut Receiver<Event>,
+    then: impl FnOnce(),
+) -> (Result<Value>, Option<Event>) {
+    thread::scope(|scope| {
+        let asking = scope.spawn(|| (status(inner), heard.try_recv().ok()));
+        while inner.state().waiting.is_empty() && !asking.is_finished() {
+            thread::yield_now();
+        }
+        then();
+        asking.join().unwrap()
+    })
+}
+
+/// By the time what waits for an answer hears that the cast is over, how
+/// it ended is told: as the device goes, by its word, and by a fault of
+/// ours. Asked after, it says so at once, and nothing more is told.
+#[test]
+fn how_a_cast_ended_is_told_by_the_time_that_it_did_is() {
+    let goes = held(read);
+    let replaced = held(|_, _| Ended::Replaced);
+    let fails = held(|_, _| panic!("a test has it panic"));
+    for ((fake, inner, gate, mut heard), why) in [
+        (goes, Ended::Gone),
+        (replaced, Ended::Replaced),
+        (fails, Ended::Gone),
+    ] {
+        let (answer, told) = asked_before(&inner, &mut heard, || {
+            fake.go_away();
+            gate.send(()).unwrap();
+        });
+        assert!(matches!(answer, Err(Error::Ended)), "{why:?}: {answer:?}");
+        assert_eq!(told, Some(Event::Ended(why)));
+        let after = status(&inner);
+        assert!(matches!(after, Err(Error::Ended)), "{why:?}: {after:?}");
+        assert!(inner.state().waiting.is_empty(), "{why:?}");
+        assert!(heard.try_recv().is_err(), "{why:?}: told once");
+    }
+}
+
+/// Ended by our hand, the end is no news, and what waits hears of it all
+/// the same.
+#[test]
+fn a_cast_we_end_tells_nothing_of_it() {
+    let (fake, inner, gate, mut heard) = held(read);
+    assert!(inner.state().end(), "on till then");
+    let (answer, told) = asked_before(&inner, &mut heard, || {
+        fake.go_away();
+        gate.send(()).unwrap();
+    });
+    assert!(matches!(answer, Err(Error::Ended)), "{answer:?}");
+    assert_eq!(told, None);
 }

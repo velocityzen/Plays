@@ -256,6 +256,9 @@ struct Shared {
     duration: Option<f64>,
     /// What last went wrong, for the block to say.
     failure: Option<String>,
+    /// Whether the device is to be left as it is once the link goes, as the
+    /// block says (`Link::pass_on`).
+    passing_on: bool,
 }
 
 /// What the block last asked for: where the device should be, and whether
@@ -270,10 +273,7 @@ pub struct Link {
     device: Device,
     commands: UnboundedSender<Asking>,
     /// Set as the link goes, so the media isn't read on for it.
-    cancel: Arc<AtomicBool>,
-    /// Set for the device to be left as it is once the link goes
-    /// (`pass_on`).
-    passing_on: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     /// Commands sent so far.
     sent: u64,
@@ -310,23 +310,22 @@ impl Link {
             done: 0,
             duration: None,
             failure: None,
+            passing_on: false,
         }));
         let asked = Asked {
             position: request.start,
             playing: request.autoplay,
         };
-        let cancel = Arc::new(AtomicBool::new(false));
-        let passing_on = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
         let spawned = {
             let device = device.clone();
             let shared = Arc::clone(&shared);
-            let served = (server, Arc::clone(&cancel));
-            let passing = Arc::clone(&passing_on);
+            let served = (server, Arc::clone(&stop));
             let name = decoders::thread_name("cast to", &device.name);
             let looping = executor.clone();
             Hooked::apart(name, executor, async move {
                 let link = (&*target, &device, served);
-                run(link, request, (receiver, passing), shared, &looping).await;
+                run(link, request, receiver, shared, &looping).await;
             })
         };
         let task = spawned
@@ -337,8 +336,7 @@ impl Link {
         Self {
             device,
             commands,
-            cancel,
-            passing_on,
+            stop,
             shared,
             sent: 0,
             asked,
@@ -358,7 +356,7 @@ impl Link {
     /// each file of a block in one place plays it there
     /// (`Session::pass_on`). Others stop, as they would.
     pub fn pass_on(&self) {
-        self.passing_on.store(true, Ordering::Relaxed);
+        self.shared.lock().passing_on = true;
     }
 
     pub fn device(&self) -> &Device {
@@ -596,7 +594,7 @@ impl Link {
 impl Drop for Link {
     /// Its task goes on to stop the device, as the commands end.
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Relaxed);
         if let Some(task) = self.task.take() {
             task.detach();
         }
@@ -650,12 +648,12 @@ trait Hooks {
 /// Cast to a device of a target, served from a server given up on as its
 /// flag is set (`link`): do what the block asks as it asks, and else a
 /// round each poll of `executor`'s time, until the block lets go, which
-/// stops the device unless the block passes it on (`passing_on`), or the
+/// stops the device unless the block passes it on (`Link::pass_on`), or the
 /// device goes away.
 async fn run(
     (target, device, served): (&dyn Target, &Device, (Arc<Server>, Arc<AtomicBool>)),
     request: Request,
-    (mut commands, passing_on): (UnboundedReceiver<Asking>, Arc<AtomicBool>),
+    mut commands: UnboundedReceiver<Asking>,
     shared: Arc<Mutex<Shared>>,
     executor: &BackgroundExecutor,
 ) {
@@ -673,7 +671,7 @@ async fn run(
         let mut batch = Vec::new();
         match select(commands.next(), pin!(poll)).await {
             Either::Left((Some(command), _)) => batch.push(command),
-            Either::Left((None, _)) if passing_on.load(Ordering::Relaxed) => {
+            Either::Left((None, _)) if shared.lock().passing_on => {
                 return worker.pass_on();
             }
             Either::Left((None, _)) => return worker.stop(),
@@ -738,12 +736,12 @@ struct Item {
 
 impl Item {
     /// `request`, served by `server` for the device at `address`, whose
-    /// `session` plays as `profile` says; unless `cancel` is set
+    /// `session` plays as `profile` says; unless `stop` is set
     /// meanwhile.
     fn serve(
         session: &dyn Session,
         profile: &Profile,
-        (server, cancel): (&Server, &Arc<AtomicBool>),
+        (server, stop): (&Server, &Arc<AtomicBool>),
         address: SocketAddr,
         request: Request,
     ) -> Result<Self, Error> {
@@ -762,7 +760,7 @@ impl Item {
             ..CastRequest::new(request.source, profile.clone())
         });
         let cast = server
-            .add_unless(cast_request.clone(), address, cancel)
+            .add_unless(cast_request.clone(), address, stop)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let load = Load {
             tags: request.tags,
@@ -809,7 +807,7 @@ struct Worker {
     profile: Profile,
     server: Arc<Server>,
     /// Set as the link goes: the media isn't read on for it.
-    cancel: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
     address: SocketAddr,
     /// What the device plays, and what it's to go on to by itself.
     item: Item,
@@ -846,7 +844,7 @@ impl Worker {
     fn made(
         target: &dyn Target,
         device: &Device,
-        (server, cancel): (Arc<Server>, Arc<AtomicBool>),
+        (server, stop): (Arc<Server>, Arc<AtomicBool>),
         request: Request,
         shared: Arc<Mutex<Shared>>,
     ) -> Result<Self, Error> {
@@ -855,13 +853,13 @@ impl Worker {
         let (video, audio) = (request.video, request.audio);
         let (changes, speed) = (request.changes, request.speed);
         let looping = request.looping;
-        let served = (&*server, &cancel);
+        let served = (&*server, &stop);
         let item = Item::serve(&*session, &profile, served, device.address, request)?;
         let mut worker = Self {
             session,
             profile,
             server,
-            cancel,
+            stop,
             address: device.address,
             item,
             next: None,
@@ -888,7 +886,7 @@ impl Worker {
     /// Have the device play the cast, unless the link was let go of while
     /// it was made, which takes a while: it isn't served then.
     fn begin(mut self, device: &Device) -> Result<Self, Error> {
-        if self.cancel.load(Ordering::Relaxed) {
+        if self.stop.load(Ordering::Relaxed) {
             self.server.remove(&self.item.cast);
             return Err(Error::Failed("called off before it played".into()));
         }
@@ -1040,7 +1038,7 @@ impl Worker {
     /// nothing. It plays on where that can't be done, which isn't said: the
     /// block has it play what's next then.
     fn serve_next(&mut self, next: Option<Request>) -> Result<(), Error> {
-        let served = (&*self.server, &self.cancel);
+        let served = (&*self.server, &self.stop);
         let next = next
             .filter(|_| self.session.takes_next())
             .map(|next| Item::serve(&*self.session, &self.profile, served, self.address, next))
@@ -1281,7 +1279,7 @@ impl Worker {
     ) -> Result<(), Error> {
         let cast = self
             .server
-            .add_unless(request.clone(), self.address, &self.cancel)
+            .add_unless(request.clone(), self.address, &self.stop)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let old = std::mem::replace(&mut self.item.cast, cast);
         self.item.request = request;

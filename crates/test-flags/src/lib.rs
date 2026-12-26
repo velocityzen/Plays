@@ -28,7 +28,7 @@ pub const LIST: List = List {
 /// name: those kept beside a lock, where it starts threads.
 pub fn flags(text: &str) -> Vec<(usize, String)> {
     let code = blanked(text);
-    let starts = ["thread::Builder", "thread::spawn", "Runs"];
+    let starts = ["thread::Builder", "thread::spawn", "threads::start", "Runs"];
     let locks = ["Mutex", "RwLock", "Watched"];
     if !starts.iter().any(|start| names(&code, start))
         || !locks.iter().any(|lock| names(&code, lock))

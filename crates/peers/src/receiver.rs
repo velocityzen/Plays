@@ -12,7 +12,6 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, Write as _};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -315,14 +314,7 @@ type Verified = Option<(String, Writer)>;
 
 struct Shared {
     accessory: Mutex<Accessory>,
-    /// The pair-setup that has the PIN.
-    pairing: Mutex<Option<Asking>>,
-    /// The wrong PINs since a pairing was last done (`MOST_WRONG_PINS`),
-    /// counted with `pairing` held.
-    wrong: AtomicU32,
-    /// What pairings that came to nothing have the next wait for, looked at
-    /// with `pairing` held.
-    waits: Mutex<Waits>,
+    pairing: Mutex<Pairing>,
     connections: Arc<Connections<Verified>>,
     incoming: Events<Incoming>,
     /// How long the app has to answer a request: `ANSWER`, but in tests.
@@ -370,9 +362,7 @@ impl Receiver {
         let (incoming, heard) = network::events::events();
         let shared = Arc::new(Shared {
             accessory: Mutex::new(Accessory::new(identity, paired)),
-            pairing: Mutex::new(None),
-            wrong: AtomicU32::new(0),
-            waits: Mutex::default(),
+            pairing: Mutex::default(),
             connections: Connections::new(LIMITS),
             incoming,
             answer_within: Mutex::new(ANSWER),
@@ -435,11 +425,12 @@ impl Receiver {
     pub fn refuse_pairing(&self) -> bool {
         let number = {
             let mut pairing = lock(&self.shared.pairing);
-            let Some(asking) = pairing.as_mut().filter(|asking| !asking.cancelled) else {
+            let Pairing { asking, waits, .. } = &mut *pairing;
+            let Some(asking) = asking.as_mut().filter(|asking| !asking.cancelled) else {
                 return false;
             };
             asking.cancelled = true;
-            lock(&self.shared.waits).cancelled(asking.from, self.shared.clock.now());
+            waits.cancelled(asking.from, self.shared.clock.now());
             asking.number
         };
         if let Some(open) = self.shared.connections.open().get(&number) {
@@ -464,7 +455,7 @@ fn converse(shared: &Shared, taken: &Taken<Verified>) -> Result<()> {
                 let reply = shared.setup(number, taken.from, &message)?;
                 write_frame(&mut plain, Kind::Setup, &reply)?;
                 let typed = typing;
-                typing = holder(lock(&shared.pairing).as_ref()) == Some(number);
+                typing = holder(lock(&shared.pairing).asking.as_ref()) == Some(number);
                 if typing != typed {
                     plain.start(if typing { TYPING } else { UNVERIFIED });
                 }
@@ -542,6 +533,17 @@ fn longer(first: Duration, times: u32) -> Duration {
         .min(MOST_WAIT)
 }
 
+/// The senders pairing.
+#[derive(Default)]
+struct Pairing {
+    /// The pair-setup that has the PIN.
+    asking: Option<Asking>,
+    /// The wrong PINs since a pairing was last done (`MOST_WRONG_PINS`).
+    wrong: u32,
+    /// What those that came to nothing have the next wait for.
+    waits: Waits,
+}
+
 /// The connection of the pairing that has the PIN, if one has.
 fn holder(pairing: Option<&Asking>) -> Option<u64> {
     pairing.map(|asking| asking.number)
@@ -565,16 +567,18 @@ impl Shared {
         let step = tlv.state();
         let mut pairing = lock(&self.pairing);
         let next = step.unwrap_or_default().saturating_add(1);
-        if (pairing.as_ref()).is_some_and(|asking| asking.number == number && asking.cancelled) {
+        if (pairing.asking.as_ref())
+            .is_some_and(|asking| asking.number == number && asking.cancelled)
+        {
             return Ok(refuse(next, AUTHENTICATION));
         }
-        match (step, holder(pairing.as_ref())) {
+        match (step, holder(pairing.asking.as_ref())) {
             (Some(1), Some(holder)) if holder != number => return Ok(refuse(2, BUSY)),
             (Some(1), Some(_)) => {}
-            (Some(1), None) if self.wrong.load(Ordering::Relaxed) >= MOST_WRONG_PINS => {
+            (Some(1), None) if pairing.wrong >= MOST_WRONG_PINS => {
                 return Ok(refuse(2, MAX_TRIES));
             }
-            (Some(1), None) if lock(&self.waits).hold(from, self.clock.now()) => {
+            (Some(1), None) if pairing.waits.hold(from, self.clock.now()) => {
                 log::info!("{from} is shown no PIN yet, as pairings came to nothing");
                 return Ok(refuse(2, BACKOFF));
             }
@@ -582,7 +586,7 @@ impl Shared {
                 let pin = format!("{:04}", rand::random_range(0..10_000));
                 lock(&self.accessory).offer_pin(&pin);
                 let name = said_name(&tlv);
-                *pairing = Some(Asking {
+                pairing.asking = Some(Asking {
                     number,
                     from,
                     name: name.clone(),
@@ -600,18 +604,18 @@ impl Shared {
             // Tried, right or wrong: the PIN is spent.
             self.incoming.send(Incoming::PinDone);
             if Tlv::decode(&reply)?.get(Tag::Error).is_some() {
-                *pairing = None;
-                self.wrong.fetch_add(1, Ordering::Relaxed);
+                pairing.asking = None;
+                pairing.wrong += 1;
             }
         }
         let asked = if step == Some(5) {
-            pairing.take()
+            pairing.asking.take()
         } else {
             None
         };
         if let Outcome::Paired(sender) = outcome {
-            self.wrong.store(0, Ordering::Relaxed);
-            *lock(&self.waits) = Waits::default();
+            pairing.wrong = 0;
+            pairing.waits = Waits::default();
             let name = asked.and_then(|asking| asking.name);
             self.incoming.send(Incoming::Paired { sender, name });
         }
@@ -621,13 +625,13 @@ impl Shared {
     /// Connection `number` ended: a PIN it had is shown no more.
     fn release(&self, number: u64) {
         let mut pairing = lock(&self.pairing);
-        if let Some(asking) = pairing.take_if(|asking| asking.number == number) {
+        if let Some(asking) = pairing.asking.take_if(|asking| asking.number == number) {
             let mut accessory = lock(&self.accessory);
             let shown = accessory.has_pin();
             accessory.withdraw_pin();
             if shown {
                 if !asking.cancelled {
-                    lock(&self.waits).left(asking.from, self.clock.now());
+                    pairing.waits.left(asking.from, self.clock.now());
                 }
                 self.incoming.send(Incoming::PinDone);
             }

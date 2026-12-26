@@ -215,3 +215,18 @@ fn a_live_job_that_never_holds_is_waited_for_till_it_ends() {
     assert_eq!(live.until_holding(), None, "not paced");
     assert_eq!(lock(&live.state).next_sequence, 2 * AHEAD);
 }
+
+/// Closed, it keeps nothing a job hands over after, as one that was making
+/// it as it closed does, and has the job stop.
+#[test]
+fn a_closed_live_job_keeps_nothing_more() {
+    let (media, _) = tone_in(None);
+    let live = Live::made_by(Arc::new(media), made::<0>);
+    assert!(live.store(nothing()), "open, it goes on");
+    live.close();
+    assert!(!live.store(nothing()));
+    assert!(!live.store(LiveProduct::Init(vec![1])));
+    let state = lock(&live.state);
+    assert!(state.segments.is_empty() && state.init.is_none());
+    assert_eq!(state.next_sequence, 1);
+}

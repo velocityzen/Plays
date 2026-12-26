@@ -69,7 +69,6 @@ fn unpolled_by(device: Device, token: &str, clock: Clock) -> (Arc<Inner>, Receiv
         state: Mutex::default(),
         events,
         callback: format!("http://127.0.0.1:1/{token}"),
-        poll_every: AtomicU64::new(POLL.as_millis() as u64),
         polling: Mutex::default(),
         clock,
     };
@@ -226,7 +225,7 @@ fn one_that_refuses_to_say_where_it_is_plays_all_the_same() {
     device.av_transport.control = refuses;
     let (inner, _events) = unpolled_of(device, &token());
     // Asked often, it's asked what it does only now and then.
-    inner.poll_every.store(1, Ordering::Relaxed);
+    inner.state().poll_every = Some(Duration::from_millis(1));
     let plays = || {
         let status = inner.state().status.clone();
         (

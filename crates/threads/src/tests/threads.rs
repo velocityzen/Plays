@@ -170,3 +170,31 @@ fn whats_asked_for_as_a_thread_ends_is_done() {
     assert_eq!(shared.lock().unwrap().done, [1, 2]);
     gated.through.send(()).unwrap();
 }
+
+/// Started for a state that says itself how far its thread is, one tells
+/// it its end the same way, once all its work held is let go of.
+#[test]
+fn a_thread_a_state_speaks_for_itself_tells_it_its_end() {
+    for panics in [false, true] {
+        let taken = Arc::new(());
+        let held = Arc::downgrade(&taken);
+        let work = move || {
+            assert!(!panics, "out of frames");
+            Arc::strong_count(&taken)
+        };
+        let (tells, told) = mpsc::channel();
+        let ended = move |ended: Ended<usize>| {
+            let name = thread::current().name().map(str::to_owned);
+            tells
+                .send((held.upgrade().is_none(), name, ended.how()))
+                .unwrap();
+        };
+        start("works".into(), work, ended).unwrap().join().unwrap();
+        let how = if panics {
+            Err("out of frames".to_owned())
+        } else {
+            Ok(1)
+        };
+        assert_eq!(told.recv().unwrap(), (true, Some("works".into()), how));
+    }
+}

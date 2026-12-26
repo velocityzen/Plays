@@ -270,6 +270,7 @@ fn connecting() -> Arc<Mutex<Shared>> {
         done: 0,
         duration: None,
         failure: None,
+        passing_on: false,
     }))
 }
 

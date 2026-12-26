@@ -6,7 +6,8 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::mem;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -120,6 +121,22 @@ struct State {
     volume: Option<Volume>,
     /// What's playing, as it was last told.
     told: Option<MediaStatus>,
+    /// Requests waiting for their answers: none once nothing reads them.
+    waiting: HashMap<u32, mpsc::Sender<Value>>,
+    stage: Stage,
+}
+
+/// How far a cast is.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+enum Stage {
+    /// A thread reads what the device says: requests wait for their
+    /// answers.
+    #[default]
+    On,
+    /// As `On`, but we are ending it, so it ending isn't news.
+    Ending,
+    /// Nothing reads it any more: said by the thread's end alone.
+    Over,
 }
 
 impl State {
@@ -165,17 +182,31 @@ impl State {
             .find(|item| MediaStatus::url_of(&item["media"]).as_ref() == Some(&next.url))
             .and_then(|item| item["itemId"].as_u64());
     }
+
+    /// Have request `id` wait for its `answer`: whether it does, as nothing
+    /// may read answers any more.
+    fn waits(&mut self, id: u32, answer: mpsc::Sender<Value>) -> bool {
+        let read = self.stage != Stage::Over;
+        if read {
+            self.waiting.insert(id, answer);
+        }
+        read
+    }
+
+    /// We are ending the cast: whether it was still on.
+    fn end(&mut self) -> bool {
+        let on = self.stage != Stage::Over;
+        if on {
+            self.stage = Stage::Ending;
+        }
+        on
+    }
 }
 
 struct Inner {
     channel: Channel,
     next_request: AtomicU32,
-    /// Requests waiting for their answers.
-    waiting: Mutex<HashMap<u32, mpsc::Sender<Value>>>,
     state: Mutex<State>,
-    ended: AtomicBool,
-    /// Whether we are ending it, so it ending isn't news.
-    stopping: AtomicBool,
     events: Events<Event>,
     /// What the launch, the heartbeat and the silence go by.
     clock: Clock,
@@ -213,19 +244,17 @@ impl Inner {
         let what = kind(&payload).to_owned();
         payload["requestId"] = id.into();
         let (answer, answered) = mpsc::channel();
-        lock(&self.waiting).insert(id, answer);
-        if self.ended.load(Ordering::Relaxed) {
-            lock(&self.waiting).remove(&id);
+        if !self.state().waits(id, answer) {
             return Err(Error::Ended);
         }
         if let Err(err) = self.send(namespace, destination, &payload) {
-            lock(&self.waiting).remove(&id);
+            self.state().waiting.remove(&id);
             return Err(err.into());
         }
         let reply = match answered.recv_timeout(timeout) {
             Ok(reply) => reply,
             Err(RecvTimeoutError::Timeout) => {
-                lock(&self.waiting).remove(&id);
+                self.state().waiting.remove(&id);
                 return Err(Error::Timeout(what));
             }
             Err(RecvTimeoutError::Disconnected) => return Err(Error::Ended),
@@ -280,7 +309,7 @@ impl Inner {
         let id = payload["requestId"]
             .as_u64()
             .and_then(|id| u32::try_from(id).ok());
-        if let Some(answer) = id.and_then(|id| lock(&self.waiting).remove(&id)) {
+        if let Some(answer) = id.and_then(|id| self.state().waiting.remove(&id)) {
             let _ = answer.send(payload);
         }
         ended
@@ -346,20 +375,38 @@ impl Inner {
         None
     }
 
-    /// The cast is over: the waiting requests too, the heartbeat, and the
+    /// Read what the device says over `incoming` on a thread of its own,
+    /// till the cast is over.
+    fn start_reading(self: &Arc<Self>, incoming: Incoming) -> io::Result<JoinHandle<()>> {
+        let (inner, over) = (Arc::clone(self), Arc::clone(self));
+        threads::start(
+            "chromecast session".into(),
+            move || read(&inner, incoming),
+            move |ended| over.ended(ended),
+        )
+    }
+
+    /// Nothing reads what the device says any more, so the cast is over.
+    /// Why is told, unless we ended it, in the same step as the waiting
+    /// requests are let go of and no other may wait: whoever is told that
+    /// it's over finds out why. Then the heartbeat ends, and the
     /// connection.
-    fn end(&self, why: Option<Ended>) {
-        self.ended.store(true, Ordering::Relaxed);
-        lock(&self.waiting).clear();
-        self.over.stop();
-        self.clock.wake();
-        if let Some(why) = why
-            && !self.stopping.load(Ordering::Relaxed)
-        {
+    fn ended(&self, ended: threads::Ended<Ended>) {
+        let mut state = self.state();
+        let news = mem::replace(&mut state.stage, Stage::Over) == Stage::On;
+        let why = ended.how().unwrap_or_else(|said| {
+            log::error!("chromecast: reading what the device says stopped: {said}");
+            Ended::Gone
+        });
+        if news {
             log::info!("chromecast: the cast ended: {why:?}");
             // However much it said that isn't read yet.
             self.events.last(Event::Ended(why));
         }
+        state.waiting.clear();
+        drop(state);
+        self.over.stop();
+        self.clock.wake();
         self.channel.close();
     }
 
@@ -373,24 +420,23 @@ impl Inner {
 
 /// Read what the device says until the cast is over, each read waiting as
 /// long as it takes: a thread of its own keeps the heartbeat
-/// (`keep_heartbeat`).
-fn read(inner: &Inner, mut incoming: Incoming) {
-    let ended = loop {
+/// (`keep_heartbeat`). Why it's over.
+fn read(inner: &Inner, mut incoming: Incoming) -> Ended {
+    loop {
         match incoming.next() {
             Ok(Some(message)) => {
                 inner.heard();
                 if let Some(ended) = inner.handle(&message) {
-                    break Some(ended);
+                    return ended;
                 }
             }
-            Ok(None) => break Some(Ended::Gone),
+            Ok(None) => return Ended::Gone,
             Err(err) => {
                 log::debug!("chromecast: {err}");
-                break Some(Ended::Gone);
+                return Ended::Gone;
             }
         }
-    };
-    inner.end(ended);
+    }
 }
 
 /// Ping the device every `HEARTBEAT_EVERY` from `pinged`, by the clock,
@@ -465,20 +511,14 @@ impl Session {
         let inner = Arc::new(Inner {
             channel,
             next_request: AtomicU32::new(1),
-            waiting: Mutex::default(),
             state: Mutex::default(),
-            ended: AtomicBool::new(false),
-            stopping: AtomicBool::new(false),
             events,
             heard: Mutex::new(clock.now()),
             clock,
             over: Stop::default(),
         });
         inner.send(CONNECTION, PLATFORM, &json!({"type": "CONNECT"}))?;
-        let reading = Arc::clone(&inner);
-        let reader = thread::Builder::new()
-            .name("chromecast session".into())
-            .spawn(move || read(&reading, incoming))?;
+        let reader = inner.start_reading(incoming)?;
         let mut session = Self {
             inner,
             reader: Some(reader),
@@ -709,11 +749,12 @@ impl Session {
 
     /// End the cast: the app closed on the device, and the connection.
     pub fn stop(self) {
-        self.inner.stopping.store(true, Ordering::Relaxed);
-        let app = self.inner.state().app_session.clone();
-        if let Some(app) = app
-            && !self.inner.ended.load(Ordering::Relaxed)
-        {
+        let app = {
+            let mut state = self.inner.state();
+            let on = state.end();
+            state.app_session.clone().filter(|_| on)
+        };
+        if let Some(app) = app {
             let stop = json!({"type": "STOP", "sessionId": app});
             if let Err(err) = self.inner.request(RECEIVER, PLATFORM, stop, ANSWER) {
                 log::debug!("chromecast: stop: {err}");
@@ -726,8 +767,11 @@ impl Session {
 impl Drop for Session {
     /// Leave the device as it is, and close the connection.
     fn drop(&mut self) {
-        self.inner.stopping.store(true, Ordering::Relaxed);
-        let transport = self.inner.state().transport.clone();
+        let transport = {
+            let mut state = self.inner.state();
+            state.end();
+            state.transport.clone()
+        };
         let close = json!({"type": "CLOSE"});
         if let Some(transport) = transport {
             let _ = self.inner.send(CONNECTION, &transport, &close);

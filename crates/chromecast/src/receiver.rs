@@ -354,7 +354,8 @@ struct Shared {
     senders: Mutex<Vec<Arc<Sender>>>,
     connected: AtomicU64,
     telling: clock::Sender<Tell>,
-    stopped: AtomicBool,
+    /// Set as it stops, for its threads to end.
+    stopping: AtomicBool,
 }
 
 /// What a command is answered with, and what else comes of it.
@@ -445,8 +446,8 @@ fn media_status(request: &Value, status: Option<Value>) -> Value {
 }
 
 impl Shared {
-    fn stopped(&self) -> bool {
-        self.stopped.load(Ordering::Relaxed)
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
     }
 
     /// Have the telling thread do `tell`, while there's one.
@@ -508,7 +509,7 @@ impl Shared {
             at: at.ip(),
         });
         // Closed as it stops, which ends the reading.
-        if self.stopped() {
+        if self.stopping() {
             sender.channel.close();
         }
         self.read(&sender, incoming);
@@ -1004,7 +1005,7 @@ impl Receiver {
             senders: Mutex::default(),
             connected: AtomicU64::new(1),
             telling,
-            stopped: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
         });
         let sharing = Arc::clone(&shared);
         thread::Builder::new()
@@ -1132,7 +1133,7 @@ impl Receiver {
     /// Go off the network: every connection closed, and no more taken, its
     /// listener closed once this returns.
     pub fn stop(&self) {
-        if self.shared.stopped.swap(true, Ordering::Relaxed) {
+        if self.shared.stopping.swap(true, Ordering::Relaxed) {
             return;
         }
         let senders = lock(&self.shared.senders).clone();
@@ -1160,7 +1161,7 @@ impl Drop for Receiver {
 fn accept(shared: &Arc<Shared>, listener: &TcpListener) {
     loop {
         let taken = listener.accept();
-        if shared.stopped() {
+        if shared.stopping() {
             return;
         }
         let (tcp, at) = match taken {

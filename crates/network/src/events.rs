@@ -47,11 +47,18 @@ impl<T> Events<T> {
     /// them ended, which isn't to be lost. None are sent after it: whether
     /// it was, and not another before it, nor nothing reads them.
     pub fn last(&self, event: T) -> bool {
-        let Some(sender) = lock(&self.0).take() else {
+        // Held till it's sent: once they ended (`ended`), it's there.
+        let mut sender = lock(&self.0);
+        let Some(sender) = sender.take() else {
             return false;
         };
         // A sender of its own has room for one, however many wait.
         sender.clone().try_send(event).is_ok()
+    }
+
+    /// Whether the last was sent, there to be read by then.
+    pub fn ended(&self) -> bool {
+        lock(&self.0).is_none()
     }
 }
 

@@ -268,8 +268,13 @@ impl Live {
         self.changed.notify_all();
     }
 
+    /// Keep what the job made, for the device to ask for: whether it's to
+    /// go on. Closed, it keeps nothing more, and stops.
     fn store(&self, product: LiveProduct) -> bool {
         let mut state = lock(&self.state);
+        if state.closed {
+            return false;
+        }
         match product {
             LiveProduct::Init(bytes) => state.init = Some(Arc::new(bytes)),
             LiveProduct::Segment { duration, bytes } => {

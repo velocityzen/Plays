@@ -1,4 +1,6 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::task::Waker;
 use std::thread;
 
 use super::*;
@@ -50,7 +52,9 @@ fn the_last_gets_there_however_many_wait_and_ends_them() {
     for n in 0..MOST_WAITING * 2 {
         events.send(n);
     }
+    assert!(!events.ended());
     assert!(other.last(usize::MAX));
+    assert!(events.ended() && other.ended(), "for every clone");
     assert!(!events.send(1), "none after the last");
     assert!(!other.last(2), "nor another last");
     let read = read(&mut receiver);
@@ -82,6 +86,32 @@ fn with_nothing_reading_none_are_sent() {
     drop(receiver);
     assert!(!events.send(1));
     assert!(!events.last(2));
+    assert!(events.ended(), "over all the same");
+}
+
+/// Whether the events were held as what waits for them was woken.
+struct Held(Events<u32>, AtomicBool);
+
+impl Wake for Held {
+    fn wake(self: Arc<Self>) {
+        self.1
+            .store(self.0.0.try_lock().is_err(), Ordering::Relaxed);
+    }
+}
+
+/// The last is there by the time they're said to have ended: what asks
+/// whether they have waits till it's sent.
+#[test]
+fn the_last_is_there_by_the_time_they_ended() {
+    let (events, mut receiver) = events();
+    let held = Arc::new(Held(events.clone(), AtomicBool::new(false)));
+    let waker = Waker::from(Arc::clone(&held));
+    let mut next = receiver.recv();
+    let waiting = Pin::new(&mut next).poll(&mut Context::from_waker(&waker));
+    assert!(waiting.is_pending());
+    assert!(events.last(1));
+    assert!(held.1.load(Ordering::Relaxed), "held as it's sent");
+    assert_eq!(read(&mut receiver), [1]);
 }
 
 /// A thread waiting for the next is woken as another sends it.

@@ -666,7 +666,8 @@ struct Shared {
     digest: Mutex<String>,
     /// Whether it shows a new PIN each time it's asked to, none given.
     new_pins: bool,
-    gone: AtomicBool,
+    /// Set as it goes away, for its threads to end.
+    stopping: AtomicBool,
     /// Its connections, to close when it goes away, by the number each
     /// was kept as; and the next number.
     streams: Mutex<HashMap<u64, TcpStream>>,
@@ -698,7 +699,7 @@ impl Shared {
         let mut waiting = lock(&self.waiting);
         waiting.push(waits);
         self.waiting_changed.notify_all();
-        if self.gone() {
+        if self.stopping() {
             waits.wake();
         }
     }
@@ -717,7 +718,7 @@ impl Shared {
         if let Ok(stream) = stream.try_clone() {
             lock(&self.streams).insert(number, stream);
         }
-        if self.gone() {
+        if self.stopping() {
             let _ = stream.shutdown(Shutdown::Both);
         }
         number
@@ -731,8 +732,8 @@ impl Shared {
         }
     }
 
-    fn gone(&self) -> bool {
-        self.gone.load(Ordering::Relaxed)
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::Relaxed)
     }
 }
 
@@ -787,7 +788,7 @@ impl Receiver {
             accessory: Mutex::new(accessory),
             digest: Mutex::new(digest),
             new_pins,
-            gone: AtomicBool::new(false),
+            stopping: AtomicBool::new(false),
             streams: Mutex::default(),
             kept: AtomicU64::new(0),
             events: Mutex::default(),
@@ -805,7 +806,7 @@ impl Receiver {
             .name("airplay receiver".into())
             .spawn(move || {
                 for stream in listener.incoming() {
-                    if accepting.gone() {
+                    if accepting.stopping() {
                         break;
                     }
                     let Ok(stream) = stream else {
@@ -901,7 +902,7 @@ impl Receiver {
 
     /// Go off the network: every connection closed, and no more taken.
     pub fn stop(&self) {
-        if self.shared.gone.swap(true, Ordering::Relaxed) {
+        if self.shared.stopping.swap(true, Ordering::Relaxed) {
             return;
         }
         for (_, stream) in lock(&self.shared.streams).drain() {
@@ -1599,7 +1600,7 @@ fn talk_back(shared: &Arc<Shared>, keys: Option<Keys>, ends: Ends) -> io::Result
             return;
         };
         shared.owner.taking_events();
-        if shared.gone() {
+        if shared.stopping() {
             return;
         }
         {
@@ -1758,7 +1759,7 @@ fn take_sound(
         // Room for a packet of 24-bit stereo, which is past a usual MTU.
         let mut buffer = [0; 4096];
         while let Ok(n) = data.recv(&mut buffer) {
-            if on_data.gone() {
+            if on_data.stopping() {
                 break;
             }
             let at = on_data.clock.now();
@@ -1775,7 +1776,7 @@ fn take_sound(
         // Room for a packet of 24-bit stereo, which is past a usual MTU.
         let mut buffer = [0; 4096];
         while let Ok(n) = control.recv(&mut buffer) {
-            if on_control.gone() {
+            if on_control.stopping() {
                 break;
             }
             let packet = &buffer[..n];
@@ -1809,7 +1810,7 @@ fn take_buffered(shared: &Arc<Shared>, encryption: Encryption, ends: Ends) -> io
         };
         let number = on_data.keep(&stream);
         while let Some(packet) = framed(&mut stream) {
-            if on_data.gone() {
+            if on_data.stopping() {
                 break;
             }
             if let Some((_, _, ssrc)) = receiver::buffered(&packet)
