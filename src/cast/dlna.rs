@@ -30,13 +30,14 @@ use std::time::Instant;
 
 use ::airplay::Screen;
 use ::dlna::{
-    Browser, Capability, Ended, Event, Fault, Found, Kind, Media, Picture, TransportState, Volume,
+    Browser, Capability, Ended, Event, Fault, Found, Kind, Media, Picture, TransportState,
 };
 use futures::StreamExt as _;
 use futures::channel::mpsc::Receiver;
 use parking_lot::Mutex;
 use stream_server::{AudioCodec, Container, FULL_HD, Hdr, Profile, UHD, VideoCodec};
 
+use super::loudness::Loudness;
 use super::session::{Core, Remote};
 use super::target::{
     Device, Error, FOLLOW_POLL, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
@@ -592,50 +593,6 @@ impl Remote for ::dlna::Session {
     }
 }
 
-/// The block's volume on a renderer that has only its own: the block's
-/// scales the renderer's.
-#[derive(Clone, Copy, Debug)]
-struct Loudness {
-    /// The renderer's volume at the block's full one, 0 to 1.
-    full: f32,
-    /// The block's volume, as last set.
-    block: f32,
-    /// The renderer's, as last set or heard.
-    level: f32,
-    muted: bool,
-}
-
-impl Loudness {
-    fn new(heard: Volume, block: f32) -> Self {
-        Self {
-            full: Self::full_at(heard.level, block),
-            block,
-            level: heard.level,
-            muted: heard.muted,
-        }
-    }
-
-    /// The renderer's volume at the block's full one, where it is at `level`
-    /// with the block at `block`.
-    fn full_at(level: f32, block: f32) -> f32 {
-        if block > 0.01 {
-            (level / block).min(1.0)
-        } else {
-            level
-        }
-    }
-
-    /// Its volume, turned on the renderer: the block's now scales from
-    /// there.
-    fn heard(&mut self, heard: Volume) {
-        if (heard.level - self.level).abs() > 0.005 {
-            self.full = Self::full_at(heard.level, self.block);
-            self.level = heard.level;
-        }
-        self.muted = heard.muted;
-    }
-}
-
 /// What a renderer is given to play next.
 struct Next {
     media: Media,
@@ -724,7 +681,7 @@ impl DlnaSession {
                 }
                 Event::Volume(volume) => {
                     if let Some(Some(loudness)) = &mut self.loudness {
-                        loudness.heard(volume);
+                        loudness.heard(volume.level, volume.muted);
                     }
                 }
                 Event::Ended(_) => {}
@@ -902,22 +859,19 @@ impl Session for DlnaSession {
         let media = self.media_of(load);
         if self.loudness.is_none() {
             let session = self.core.remote()?;
-            let loudness = session
+            let mut loudness = session
                 .volume()
                 .inspect_err(|err| log::info!("dlna: no volume to set: {err}"))
                 .ok()
-                .map(|heard| Loudness::new(heard, load.volume));
-            if let Some(loudness) = loudness
+                .map(|heard| Loudness::new(heard.level, heard.muted, load.volume));
+            if let Some(loudness) = &mut loudness
                 && load.muted
-                && !loudness.muted
+                && loudness.mute(true)
             {
                 let muted = session.set_muted(true);
                 muted.map_err(|err| self.core.failed(err))?;
             }
-            self.loudness = Some(loudness.map(|loudness| Loudness {
-                muted: loudness.muted || load.muted,
-                ..loudness
-            }));
+            self.loudness = Some(loudness);
         }
         self.starts_at_url = load.starts_at_url;
         self.give(media, load.autoplay, load.start)?;
@@ -1001,22 +955,19 @@ impl Session for DlnaSession {
 
     fn set_volume(&mut self, volume: f32, muted: bool) -> Result<(), Error> {
         self.hear();
-        let Some(Some(mut loudness)) = self.loudness else {
+        let Some(Some(loudness)) = &mut self.loudness else {
             return Ok(());
         };
         let session = self.core.remote()?;
         let mut done = Ok(());
-        if muted != loudness.muted {
+        if loudness.mute(muted) {
             done = session.set_muted(muted);
-            loudness.muted = muted;
         }
-        if done.is_ok() && (volume - loudness.block).abs() > f32::EPSILON {
-            let level = (loudness.full * volume).clamp(0.0, 1.0);
+        if done.is_ok()
+            && let Some(level) = loudness.set(volume, |level| level)
+        {
             done = session.set_volume(level);
-            loudness.block = volume;
-            loudness.level = level;
         }
-        self.loudness = Some(Some(loudness));
         done.map_err(|err| self.core.failed(err))
     }
 

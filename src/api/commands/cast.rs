@@ -21,8 +21,8 @@ const DEVICE: &[Arg] = &[
     Arg::optional(
         "kind",
         Kind::Text,
-        "How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that \
-         two devices share.",
+        "How Plays reaches the device, such as Chromecast, AirPlay, DLNA or Roon. Give it for an \
+         id that two devices share.",
     ),
 ];
 
@@ -34,9 +34,10 @@ pub const COMMANDS: &[Spec] = &[
          reaches them.",
         Scope::App,
         "{Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, \
-         shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each \
-         protocol, in order of name. The shows field is video for a TV and sound for a speaker. \
-         Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by \
+         shows, capabilities?: {decodes, hdr, screen, channels}}], Roon?: […]}: the devices found \
+         for each protocol, in order of name. The shows field is video for a TV, sound for a \
+         speaker, and music for an output of a Roon Server, which plays songs but not the sound \
+         of a video. Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by \
          each kind, as \"ProRes 422 HQ\"), the HDR its screen shows (PQ, HLG), its largest \
          screen as [width, height] and its sound's channels, the last two null where it does not \
          say. A protocol with no devices found is not there.",
@@ -51,13 +52,15 @@ pub const COMMANDS: &[Spec] = &[
         "airplay",
         "dlna",
         "plays",
+        "roon",
         "speaker",
     ]),
     Spec::block_with(
         "cast.to",
         "Play On",
         "Play the block on a TV or speaker that Plays found on the network, from its current \
-         position. A paused block starts to play there, and one that ended plays from its start.",
+         position. A paused block starts to play there, and one that ended plays from its start. \
+         A Roon Server that Plays is not enabled in asks its user to enable Plays first.",
         DEVICE,
         |args, block, _, cx| {
             let device = find(args, block.casting(), cx)?;
@@ -72,6 +75,7 @@ pub const COMMANDS: &[Spec] = &[
         "chromecast",
         "airplay",
         "dlna",
+        "roon",
         "speaker",
         "stream",
     ])
@@ -224,6 +228,7 @@ pub fn found(cx: &App) -> Value {
                     let shows = match device.shows {
                         Shows::Video => "video",
                         Shows::Sound => "sound",
+                        Shows::Music => "music",
                     };
                     let mut listed = json!({"id": device.id, "name": device.name, "shows": shows});
                     if let Some(capabilities) = Casting::capabilities(cx, device) {

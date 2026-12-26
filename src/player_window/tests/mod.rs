@@ -8,6 +8,7 @@ mod casting_to_airplay;
 mod casting_to_chromecast;
 mod casting_to_chromecast_hardware;
 mod casting_to_dlna;
+mod casting_to_roon;
 mod commands;
 mod controls;
 mod cues;

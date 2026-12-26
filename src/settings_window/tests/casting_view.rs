@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::*;
 use crate::cast::pairings::Said;
 
@@ -62,12 +64,13 @@ fn a_device_found_by_two_protocols_is_listed_with_each() {
 fn devices_found_say_what_they_show() {
     assert_eq!(shows(Shows::Video), "Video");
     assert_eq!(shows(Shows::Sound), "Audio only");
+    assert_eq!(shows(Shows::Music), "Music only");
 }
 
 /// Those paired with are listed by name, one given its password as one
-/// that showed its PIN.
+/// that showed its PIN, and a Roon Server among them.
 #[gpui::test]
-fn the_tvs_paired_with_are_listed_by_name(cx: &mut gpui::TestAppContext) {
+fn those_paired_with_are_listed_by_name(cx: &mut gpui::TestAppContext) {
     use ::airplay::fake::{FakeReceiver, Kind};
     use ::airplay::{Credentials, PinPairing};
 
@@ -84,6 +87,8 @@ fn the_tvs_paired_with_are_listed_by_name(cx: &mut gpui::TestAppContext) {
         Said::default(),
         &Credentials::password("aaa"),
     );
+    let servers = cx.update(|_, cx| Arc::clone(&cx.global::<AppRoonServers>().0));
+    servers.keep("id", "Core", "token");
     let settings = crate::testing::open_settings(&mut cx);
     let view = settings
         .windows()
@@ -99,7 +104,10 @@ fn the_tvs_paired_with_are_listed_by_name(cx: &mut gpui::TestAppContext) {
                 .collect::<Vec<_>>()
         })
         .unwrap();
-    assert_eq!(rows, [["Bedroom", "AirPlay"], ["Den", "AirPlay"]]);
+    assert_eq!(
+        rows,
+        [["Bedroom", "AirPlay"], ["Core", "Roon"], ["Den", "AirPlay"]]
+    );
 }
 
 #[gpui::test]

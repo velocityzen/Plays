@@ -38,8 +38,8 @@ pub(crate) use windows::{
 use crate::api::{self, Invocation, Target};
 use crate::audio::{self, AudioEngine};
 use crate::cast::{
-    self, AppPairings, AppPlaysPairings, Casting, Certificates, HlsOnly, Known, Looker, Pairings,
-    PlaysPairings,
+    self, AppPairings, AppPlaysPairings, AppRoonServers, Casting, Certificates, HlsOnly, Known,
+    Looker, Pairings, PlaysPairings, RoonServers,
 };
 use crate::files::{self, Folder};
 use crate::player_window::PlayerWindowHandle;
@@ -170,6 +170,10 @@ fn set_up(
     let plays = PlaysPairings::load(&folder, keys);
     let plays = Arc::new(plays.saved_by(files::Saver::of(cx)));
     cx.set_global(AppPlaysPairings(Arc::clone(&plays)));
+    let keys = cast::pairings::system_keys(cast::roon_servers::SERVICE);
+    let roon = RoonServers::load(&folder, keys);
+    let roon = Arc::new(roon.saved_by(files::Saver::of(cx)));
+    cx.set_global(AppRoonServers(Arc::clone(&roon)));
     audio(cx);
     serve_audio(cx);
     let certificates = Certificates::load(&folder).saved_by(files::Saver::of(cx));
@@ -177,6 +181,7 @@ fn set_up(
         pairings,
         certificates: Arc::new(certificates),
         plays,
+        roon,
         hls_only: Arc::new(HlsOnly::load(&folder)),
     };
     cx.set_global(Casting::new(protocols(known)));

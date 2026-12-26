@@ -20,7 +20,7 @@ use crate::audio::AudioEngine;
 use crate::audio::output_kind;
 use crate::audio::outputs::{self, Output, SYSTEM_DEFAULT};
 use crate::block::cast_to;
-use crate::cast::{Casting, Device, Protocol, Shows};
+use crate::cast::{Casting, Device, Holds, Protocol, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::recents;
 use crate::screens::{self, Screen};
@@ -707,7 +707,7 @@ const TRACK_KINDS: [TrackKind; 3] = [TrackKind::Video, TrackKind::Audio, TrackKi
 impl MenuState {
     fn now(cx: &mut App) -> Self {
         let window = front_window(cx);
-        let (front, casting, follows, has_audio, chapters, (tracks, pictured), places) = window
+        let (front, casting, follows, holds, chapters, (tracks, pictured), places) = window
             .and_then(|handle| {
                 handle
                     .update(cx, |player_window, window, cx| {
@@ -715,7 +715,7 @@ impl MenuState {
                             screens::of(window, cx),
                             player_window.active_casting(cx),
                             player_window.screen_sound().cloned(),
-                            player_window.active_has_audio(cx),
+                            player_window.active_holds(cx),
                             player_window.active_chapters(cx).0,
                             (
                                 TRACK_KINDS.map(|kind| player_window.active_tracks(kind, cx)),
@@ -727,7 +727,15 @@ impl MenuState {
                     })
                     .ok()
             })
-            .unwrap_or((None, None, None, true, Vec::new(), Default::default(), 0));
+            .unwrap_or((
+                None,
+                None,
+                None,
+                Holds::Any,
+                Vec::new(),
+                Default::default(),
+                0,
+            ));
         let others = player_windows(cx)
             .into_iter()
             .enumerate()
@@ -740,7 +748,7 @@ impl MenuState {
                 Some((player_window.id().to_string(), title))
             })
             .collect();
-        let (devices, speakers) = Casting::devices_for(cx, has_audio)
+        let (devices, speakers) = Casting::devices_for(cx, holds)
             .into_iter()
             .partition(|device| device.shows == Shows::Video);
         let menu_bar_icon = cx.global::<Settings>().in_menu_bar();

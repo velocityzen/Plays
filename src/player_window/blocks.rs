@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::api::{self, Invocation};
 use crate::app::Awake;
 use crate::block::Block;
-use crate::cast::Device;
+use crate::cast::{Device, Holds};
 use crate::player_window::{PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TOOLBAR_SPACE};
 use crate::progress::{self, Note};
 use crate::screens;
@@ -365,16 +365,13 @@ impl PlayerWindow {
         self.shortcut_block()?.read(cx).casting().cloned()
     }
 
-    /// Whether the block shortcuts go to has sound, or isn't yet known to
-    /// have none; with no block, whether one would.
-    pub fn active_has_audio(&self, cx: &App) -> bool {
-        self.shortcut_block().is_none_or(|block| {
-            block
-                .read(cx)
-                .player()
-                .info()
-                .is_none_or(|info| info.has_audio)
-        })
+    /// What the file of the block shortcuts go to holds, as far as it's
+    /// known; with no block, anything.
+    pub fn active_holds(&self, cx: &App) -> Holds {
+        let info = self
+            .shortcut_block()
+            .and_then(|block| block.read(cx).player().info());
+        Holds::of(info.as_deref())
     }
 
     /// Whether the block shortcuts go to is known to have a picture.

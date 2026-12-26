@@ -208,7 +208,7 @@ fn bash_completes_subcommands_commands_ids_setting_keys_and_shells() {
     );
     assert_eq!(
         offers(&["plays", "settings", "set", "casting.look_with."]).len(),
-        4
+        5
     );
     assert_eq!(offers(&["plays", "completions", "f"]), ["fish"]);
 }
@@ -270,7 +270,7 @@ fn fish_completes_commands_ids_setting_keys_and_shells_and_still_files() {
         offers("plays settings set casting.look_with.")
             .unwrap()
             .len(),
-        4
+        5
     );
 
     let mut shells = offers("plays completions ").unwrap();
@@ -401,7 +401,7 @@ fn nushell_completes_commands_ids_setting_keys_shells_and_files() {
         offers("plays settings set casting.look_with.")
             .unwrap()
             .len(),
-        4
+        5
     );
     assert_eq!(
         offers("plays completions n"),

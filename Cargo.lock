@@ -5255,6 +5255,7 @@ dependencies = [
  "peers",
  "plist",
  "png",
+ "roon",
  "serde",
  "serde_json",
  "socket2",

@@ -3193,13 +3193,13 @@ do
   ---**List Devices**
   ---
   ---List the TVs and speakers that Plays found on the network to play on, by how Plays reaches them.
-  ---@return plays.cast.ls.Result? result {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, shows, capabilities?: {decodes, hdr, screen, channels}}]}: the devices found for each protocol, in order of name. The shows field is video for a TV and sound for a speaker. Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by each kind, as "ProRes 422 HQ"), the HDR its screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, the last two null where it does not say. A protocol with no devices found is not there.
+  ---@return plays.cast.ls.Result? result {Chromecast?: [{id, name, shows}], AirPlay?: […], DLNA?: […], Plays?: [{id, name, shows, capabilities?: {decodes, hdr, screen, channels}}], Roon?: […]}: the devices found for each protocol, in order of name. The shows field is video for a TV, sound for a speaker, and music for an output of a Roon Server, which plays songs but not the sound of a video. Another Plays has capabilities too: the video codecs its hardware decodes (ProRes by each kind, as "ProRes 422 HQ"), the HDR its screen shows (PQ, HLG), its largest screen as [width, height] and its sound's channels, the last two null where it does not say. A protocol with no devices found is not there.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 
   ---**Play On**
   ---
-  ---Play the block on a TV or speaker that Plays found on the network, from its current position. A paused block starts to play there, and one that ended plays from its start.
+  ---Play the block on a TV or speaker that Plays found on the network, from its current position. A paused block starts to play there, and one that ended plays from its start. A Roon Server that Plays is not enabled in asks its user to enable Plays first.
   ---@param args plays.cast.to.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4519,7 +4519,7 @@ do
 
   ---**Play On**
   ---
-  ---Play the block on a TV or speaker that Plays found on the network, from its current position. A paused block starts to play there, and one that ended plays from its start.
+  ---Play the block on a TV or speaker that Plays found on the network, from its current position. A paused block starts to play there, and one that ended plays from its start. A Roon Server that Plays is not enabled in asks its user to enable Plays first.
   ---@param args plays.Block.cast.to.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -7029,6 +7029,7 @@ end
 ---@field AirPlay? plays.cast.ls.Result.Chromecast[]
 ---@field DLNA? plays.cast.ls.Result.Chromecast[]
 ---@field Plays? plays.cast.ls.Result.Plays[]
+---@field Roon? plays.cast.ls.Result.Plays[]
 
 ---@class plays.output.ls.Result.outputs
 ---@field id any
@@ -7397,19 +7398,19 @@ end
 
 ---@class plays.Block.cast.to.Args
 ---@field device string The id of the device.
----@field kind? string How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
+---@field kind? string How Plays reaches the device, such as Chromecast, AirPlay, DLNA or Roon. Give it for an id that two devices share.
 
 ---@class plays.cast.to.Args: plays.Block.cast.to.Args, plays.OnBlock
 
 ---@class plays.Block.cast.pair.Args
 ---@field device string The id of the device.
----@field kind? string How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
+---@field kind? string How Plays reaches the device, such as Chromecast, AirPlay, DLNA or Roon. Give it for an id that two devices share.
 
 ---@class plays.cast.pair.Args: plays.Block.cast.pair.Args, plays.OnBlock
 
 ---@class plays.Block.cast.trust.Args
 ---@field device string The id of the device.
----@field kind? string How Plays reaches the device, such as Chromecast, AirPlay or DLNA. Give it for an id that two devices share.
+---@field kind? string How Plays reaches the device, such as Chromecast, AirPlay, DLNA or Roon. Give it for an id that two devices share.
 
 ---@class plays.cast.trust.Args: plays.Block.cast.trust.Args, plays.OnBlock
 

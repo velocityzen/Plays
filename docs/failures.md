@@ -43,6 +43,17 @@ Plays does not do yet but that are possible, see
   another device. If devices of one protocol share a name, Plays shows their
   addresses.
 
+## Roon
+
+- Roon plays a URL only if the server says how long the sound is. Live
+  radio has no length, so Plays does not offer Roon for it.
+- Plays offers Roon for music only. The delay of an output is not known, so
+  a picture here cannot follow it.
+- A Roon Server lets a new extension in only when its user enables it, in
+  Settings → Extensions in Roon.
+- The connection to a Roon Server has no encryption. The token that lets
+  Plays in goes over it as it is.
+
 ## Any cast device
 
 - Speed and frame steps do not apply while a block casts. The device plays

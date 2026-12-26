@@ -15,11 +15,14 @@ pub mod dlna;
 pub mod fake;
 pub mod hls_only;
 mod link;
+mod loudness;
 pub mod pairing;
 pub mod pairing_view;
 pub mod pairings;
 pub mod plays;
 pub mod plays_pairings;
+pub mod roon;
+pub mod roon_servers;
 mod session;
 pub mod spawner;
 pub mod target;
@@ -38,8 +41,9 @@ pub use hls_only::HlsOnly;
 pub use link::{Changes, Link, Phase, Request, SubtitleChoice};
 pub use pairings::{AppPairings, Pairings};
 pub use plays_pairings::{AppPlaysPairings, PlaysPairings};
+pub use roon_servers::{AppRoonServers, RoonServers};
 pub use spawner::Spawner;
-pub use target::{Device, Error, Protocol, Shows, Target};
+pub use target::{Device, Error, Holds, Protocol, Shows, Target};
 
 use crate::hooks::changed;
 use crate::settings::Settings;
@@ -99,13 +103,14 @@ impl Looker {
 }
 
 /// What Plays keeps of the devices it casts to: AirPlay receivers'
-/// pairings, the certificates Cast devices showed, and the other Plays
-/// paired with.
+/// pairings, the certificates Cast devices showed, the other Plays paired
+/// with, and the Roon Servers it's enabled in.
 #[derive(Clone)]
 pub struct Known {
     pub pairings: Arc<Pairings>,
     pub certificates: Arc<Certificates>,
     pub plays: Arc<PlaysPairings>,
+    pub roon: Arc<RoonServers>,
     /// The AirPlay TVs given HLS alone.
     pub hls_only: Arc<HlsOnly>,
 }
@@ -116,6 +121,7 @@ pub fn protocols(known: Known) -> Vec<Looker> {
         pairings,
         certificates,
         plays,
+        roon,
         hls_only,
     } = known;
     vec![
@@ -138,6 +144,11 @@ pub fn protocols(known: Known) -> Vec<Looker> {
         Looker::new(Protocol::Plays, move || {
             let target = plays::PlaysTarget::start(Arc::clone(&plays))
                 .map_err(|err| format!("can't look for other Plays: {err}"))?;
+            Ok(Arc::new(target))
+        }),
+        Looker::new(Protocol::Roon, move || {
+            let target = roon::RoonTarget::start(Arc::clone(&roon))
+                .map_err(|err| format!("can't look for Roon Servers: {err}"))?;
             Ok(Arc::new(target))
         }),
     ]
@@ -280,12 +291,13 @@ impl Casting {
             .map_or(&[], |casting| casting.devices.as_slice())
     }
 
-    /// The devices a block can cast to: those that show video, and for a
-    /// block with sound, speakers too, which a video sends its sound to.
-    pub fn devices_for(cx: &App, has_audio: bool) -> Vec<Device> {
+    /// The devices a block whose file `holds` this can cast to: those that
+    /// show video, for one with sound speakers too, which a video sends its
+    /// sound to, and for a song, music players.
+    pub fn devices_for(cx: &App, holds: Holds) -> Vec<Device> {
         Self::devices(cx)
             .iter()
-            .filter(|device| device.shows == Shows::Video || has_audio)
+            .filter(|device| device.shows.takes(holds))
             .cloned()
             .collect()
     }

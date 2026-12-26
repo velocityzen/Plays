@@ -1,0 +1,616 @@
+//! The outputs of Roon Servers, through the `roon` crate, for music alone.
+//! A server found is a device itself until the user enables Plays in Roon,
+//! which is asked for as it's picked; from then on, its zones are: an
+//! output each, or a few grouped.
+//!
+//! A server fetches what it's given, and takes no sound without its
+//! length: a file goes as it is where Roon plays its kind, else as a WAV.
+//! It plays what it's given at once, so what's to wait, paused, isn't
+//! given to it yet.
+//!
+//! An output has no volume but its own, so the block's scales that, never
+//! past the most Roon is set to let it go to.
+
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use ::roon::{Browser, Client, Clock, Extension, Found, Media, Output, Scale, Server, Standing};
+use ::roon::{Event, State as TrackState, Track};
+use futures::{Stream, StreamExt as _};
+use parking_lot::Mutex;
+use stream_server::{AudioCodec, Container, Profile};
+
+use super::loudness::Loudness;
+use super::roon_servers::RoonServers;
+use super::session::{Core, Remote};
+use super::spawner::Spawner;
+use super::target::{
+    Device, Error, Load, Protocol, Session, Shows, State, Status, Subtitles, Target,
+};
+use crate::time::Seconds;
+
+/// How long a server picked is waited for, to ask it to let Plays in.
+const ASKED_WITHIN: Duration = Duration::from_secs(5);
+
+/// Plays as Roon lists it, in its Settings, Extensions.
+fn extension() -> Extension {
+    Extension {
+        id: "com.2dubs.plays".into(),
+        name: "Plays".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        publisher: "Plays".into(),
+    }
+}
+
+/// What Roon plays, given as a file with its length: what it plays none
+/// of, or refuses, goes as a WAV.
+fn profile() -> Profile {
+    Profile {
+        files: vec![
+            Container::Flac,
+            Container::Mp4,
+            Container::Wav,
+            Container::Mp3,
+        ],
+        hls: None,
+        stream: false,
+        sound_stream: vec![Container::Wav],
+        fetches_urls: false,
+        video: Vec::new(),
+        audio: vec![
+            AudioCodec::Pcm,
+            AudioCodec::Flac,
+            AudioCodec::Alac,
+            AudioCodec::Aac,
+            AudioCodec::Mp3,
+        ],
+        max_channels: 2,
+        ..Profile::default()
+    }
+}
+
+/// The servers connected to, by their ids: those Plays is enabled in, and
+/// those asked to let it in.
+struct Clients {
+    connected: Mutex<HashMap<String, Client>>,
+    servers: Arc<RoonServers>,
+    clock: Clock,
+}
+
+impl Clients {
+    /// Connect to `server`, unless it's connected to where it is.
+    fn connect(&self, server: &Server) -> Result<Client, Error> {
+        // Read first, as the keychain may ask the user.
+        let token = self.servers.token(&server.id);
+        let mut connected = self.connected.lock();
+        if let Some(client) = connected.get(&server.id)
+            && client.server().address == server.address
+        {
+            return Ok(client.clone());
+        }
+        let (servers, id, name) = (
+            Arc::clone(&self.servers),
+            server.id.clone(),
+            server.name.clone(),
+        );
+        let keep = move |token: &str| servers.keep(&id, &name, token);
+        let clock = self.clock.clone();
+        let client = Client::start_by(server.clone(), extension(), token, keep, clock)
+            .map_err(|err| Error::Failed(err.to_string()))?;
+        let before = connected.insert(server.id.clone(), client.clone());
+        drop(connected);
+        let_go(before);
+        Ok(client)
+    }
+
+    /// Take a server as found, changed or gone.
+    fn take(&self, found: Found) {
+        match found {
+            Found::Added(server) | Found::Changed(server) => {
+                if self.servers.knows(&server.id)
+                    && let Err(err) = self.connect(&server)
+                {
+                    log::warn!("roon: can't connect to {}: {err}", server.name);
+                }
+            }
+            Found::Removed(server) => {
+                // One that only didn't answer a search is there still.
+                let mut connected = self.connected.lock();
+                let gone = (connected.get(&server.id))
+                    .is_some_and(|client| client.standing() == Standing::Away);
+                let gone = gone.then(|| connected.remove(&server.id)).flatten();
+                drop(connected);
+                let_go(gone);
+            }
+        }
+    }
+
+    /// The clients of the servers that aren't forgotten; the others are let
+    /// go of.
+    fn known(&self) -> Vec<Client> {
+        let mut connected = self.connected.lock();
+        let forgotten: Vec<Client> = connected
+            .extract_if(|id, client| {
+                client.standing() == Standing::Enabled && !self.servers.knows(id)
+            })
+            .map(|(_, client)| client)
+            .collect();
+        let known = connected.values().cloned().collect();
+        drop(connected);
+        let_go(forgotten);
+        known
+    }
+}
+
+/// Let go of `clients` away from the windows, as each waits for its thread
+/// to end.
+fn let_go(clients: impl IntoIterator<Item = Client>) {
+    let clients: Vec<Client> = clients.into_iter().collect();
+    if clients.is_empty() {
+        return;
+    }
+    let spawned = Spawner::Threads.spawn("cast", "roon", move || drop(clients));
+    if let Err(err) = spawned {
+        log::warn!("roon: no thread to disconnect on: {err}");
+    }
+}
+
+pub struct RoonTarget {
+    browser: Browser,
+    clients: Arc<Clients>,
+}
+
+impl RoonTarget {
+    /// Look for servers on every network this computer is on, let in as
+    /// `servers` keep.
+    pub fn start(servers: Arc<RoonServers>) -> ::roon::Result<Self> {
+        let (browser, found) = Browser::start()?;
+        Ok(Self::with(browser, found, servers, Clock::system()))
+    }
+
+    fn with(
+        browser: Browser,
+        mut found: impl Stream<Item = Found> + Send + Unpin + 'static,
+        servers: Arc<RoonServers>,
+        clock: Clock,
+    ) -> Self {
+        let clients = Arc::new(Clients {
+            connected: Mutex::default(),
+            servers,
+            clock,
+        });
+        let connecting = Arc::clone(&clients);
+        // The keychain may ask the user for a server's token, so that's
+        // done apart, as each is found, until the browser goes.
+        let spawned = thread::Builder::new()
+            .name("roon servers".into())
+            .spawn(move || {
+                futures::executor::block_on(async {
+                    while let Some(found) = found.next().await {
+                        connecting.take(found);
+                    }
+                });
+            });
+        if let Err(err) = spawned {
+            log::warn!("roon: can't connect to servers as they're found: {err}");
+        }
+        Self { browser, clients }
+    }
+
+    /// Have the server `id` ask the user to enable Plays, which can't play
+    /// there yet.
+    fn ask_to_enable(&self, id: &str) -> Error {
+        let servers = self.browser.servers();
+        let Some(server) = servers.iter().find(|server| server.id == id) else {
+            return Error::Gone;
+        };
+        let asked = (self.clients.connect(server)).and_then(|client| {
+            client.asked(ASKED_WITHIN).map_err(|err| match err {
+                ::roon::Error::Unreachable => Error::Gone,
+                err => Error::Failed(err.to_string()),
+            })
+        });
+        match asked {
+            Ok(()) => Error::NotEnabled,
+            Err(err) => err,
+        }
+    }
+}
+
+impl Target for RoonTarget {
+    fn kind(&self) -> Protocol {
+        Protocol::Roon
+    }
+
+    fn devices(&self) -> Vec<Device> {
+        let device = |id: String, name: String, server: &Server| Device {
+            kind: Protocol::Roon,
+            id,
+            name,
+            shows: Shows::Music,
+            address: server.address,
+        };
+        let clients = self.clients.known();
+        let standing = |server: &Server| {
+            let of = |client: &&Client| client.server().id == server.id;
+            clients.iter().find(of).map(Client::standing)
+        };
+        // One that Plays isn't enabled in, to be asked.
+        let mut devices: Vec<Device> = (self.browser.servers().iter())
+            .filter(|server| matches!(standing(server), None | Some(Standing::Asking)))
+            .map(|server| device(server.id.clone(), server.name.clone(), server))
+            .collect();
+        for client in &clients {
+            if client.standing() == Standing::Enabled {
+                let zones = client.zones().into_iter();
+                devices.extend(zones.map(|zone| device(zone.id, zone.name, client.server())));
+            }
+        }
+        devices
+    }
+
+    fn connect(&self, device: &Device) -> Result<Box<dyn Session>, Error> {
+        let mut clients = self.clients.known().into_iter();
+        let Some(client) = clients.find(|client| client.zone(&device.id).is_some()) else {
+            return Err(self.ask_to_enable(&device.id));
+        };
+        let (session, events) = client.session(&device.id).map_err(|err| match err {
+            ::roon::Error::Unreachable => Error::Gone,
+            err => Error::Failed(err.to_string()),
+        })?;
+        Ok(Box::new(RoonSession {
+            core: Core::new(session, events),
+            profile: profile(),
+            song: None,
+            given: Given::Yet { from: 0.0 },
+            next: None,
+            went_on: false,
+            block: 1.0,
+            loudness: HashMap::new(),
+        }))
+    }
+}
+
+impl Remote for ::roon::Session {
+    type Event = Event;
+    type Error = ::roon::Error;
+
+    fn ended(event: &Event) -> Option<Error> {
+        match event {
+            Event::Ended(::roon::Ended::Gone) => Some(Error::Gone),
+            Event::Ended(::roon::Ended::Stopped) => Some(Error::Stopped),
+            Event::Status(_) => None,
+        }
+    }
+
+    fn failed(err: ::roon::Error) -> Option<Error> {
+        match err {
+            ::roon::Error::Ended => None,
+            err => Some(Error::Failed(err.to_string())),
+        }
+    }
+
+    fn end(self) {
+        self.stop();
+    }
+}
+
+/// A song for a server to play.
+#[derive(Clone)]
+struct Song {
+    media: Media,
+    /// How long it is, in seconds.
+    duration: Option<f64>,
+    /// A file as it is, not a WAV made of it.
+    file: bool,
+}
+
+impl Song {
+    fn of(load: &Load) -> Self {
+        Self {
+            media: Media {
+                url: load.url.clone(),
+                title: load.tags.title.clone().unwrap_or_default(),
+                artist: load.tags.by().map(str::to_owned),
+                album: load.tags.album.clone(),
+                cover: load.cover.as_ref().map(|cover| cover.url.clone()),
+            },
+            duration: load.duration,
+            file: load.file,
+        }
+    }
+}
+
+/// Whether the server has the song.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Given {
+    /// Not yet: it waits here, paused, to be played from there.
+    Yet { from: f64 },
+    /// It does, to play.
+    ToPlay,
+    /// It does, and is to pause it once it plays, as it can't before.
+    ToPause,
+}
+
+/// What the server is to go on to.
+struct Next {
+    song: Song,
+    /// Once it has it: it's given it once it plays what's before, as that
+    /// is given in place of all it had.
+    track: Option<Track>,
+}
+
+struct RoonSession {
+    core: Core<::roon::Session>,
+    /// What the server is given: no file as it is any more, once it
+    /// refused one.
+    profile: Profile,
+    song: Option<Song>,
+    given: Given,
+    next: Option<Next>,
+    /// Whether it went on to what was next, not yet said.
+    went_on: bool,
+    /// The block's volume.
+    block: f32,
+    /// Each output's volume, by its id, as the block's scales it.
+    loudness: HashMap<String, Loudness>,
+}
+
+impl RoonSession {
+    /// Take in what the server said since last asked: whether it went on
+    /// to what's next, and each output's volume. Where it is with the song
+    /// now, if it was given one.
+    fn hear(&mut self) -> Option<::roon::Status> {
+        while self.core.heard().is_some() {}
+        let remote = self.core.remote().ok()?;
+        let status = remote.status();
+        for (output, scale) in turned(&remote.outputs()) {
+            let (level, muted) = (scale.level(), output.volume.is_some_and(|v| v.muted));
+            match self.loudness.entry(output.id.clone()) {
+                Entry::Occupied(mut kept) => kept.get_mut().heard(level, muted),
+                Entry::Vacant(new) => {
+                    new.insert(Loudness::new(level, muted, self.block));
+                }
+            }
+        }
+        let track = status.map(|status| status.track);
+        let plays = |next: &mut Next| next.track.is_some() && next.track == track;
+        if let Some(next) = self.next.take_if(plays) {
+            self.song = Some(next.song);
+            self.given = Given::ToPlay;
+            self.went_on = true;
+        }
+        status
+    }
+
+    /// Have the server play the song from `from`, in place of all it had.
+    fn give(&mut self, from: f64) -> Result<(), Error> {
+        let Some(song) = self.song.clone() else {
+            return Ok(());
+        };
+        self.core.tell(|session| session.play(&song.media, from))?;
+        self.given = Given::ToPlay;
+        if let Some(next) = &mut self.next {
+            next.track = None;
+        }
+        Ok(())
+    }
+
+    /// Give the server what's next, if it hasn't that.
+    fn give_next(&mut self) -> Result<(), Error> {
+        let Some(next) = self.next.as_mut().filter(|next| next.track.is_none()) else {
+            return Ok(());
+        };
+        let media = &next.song.media;
+        next.track = self.core.tell(|session| session.set_next(Some(media)))?;
+        Ok(())
+    }
+
+    /// Why the song it refused, `from` seconds in, isn't played: a file as
+    /// it is, it's to be given it as a WAV, as all from now on.
+    fn refused(&mut self, from: f64) -> Error {
+        if !self.song.as_ref().is_some_and(|song| song.file) {
+            return Error::Unplayable;
+        }
+        log::info!("roon: it can't play a file as it is: WAV from now on");
+        self.profile.files.clear();
+        Error::FileRefused {
+            from,
+            playing: self.given != Given::ToPause,
+        }
+    }
+
+    fn mute(&mut self, muted: bool) -> Result<(), Error> {
+        for output in self.core.remote()?.outputs() {
+            if let Some(loudness) = self.loudness.get_mut(&output.id)
+                && loudness.mute(muted)
+            {
+                (self.core).tell(|session| session.set_muted(&output.id, muted))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The `outputs` whose volume Roon can set, each with where it is.
+fn turned(outputs: &[Output]) -> impl Iterator<Item = (&Output, Scale)> {
+    (outputs.iter()).filter_map(|output| Some((output, output.volume?.scale?)))
+}
+
+impl Session for RoonSession {
+    fn profile(&self) -> Profile {
+        self.profile.clone()
+    }
+
+    fn shows_cover(&self) -> bool {
+        true
+    }
+
+    fn load(&mut self, load: &Load) -> Result<(), Error> {
+        self.block = load.volume;
+        self.hear();
+        // Only ever muted by it, as the volume is left as it is.
+        if load.muted {
+            self.mute(true)?;
+        }
+        self.song = Some(Song::of(load));
+        if load.autoplay {
+            self.give(load.start)?;
+        } else {
+            // What it played before, if anything.
+            self.core.tell(|session| session.pause())?;
+            self.given = Given::Yet { from: load.start };
+        }
+        // Where it went on just before, that's over too.
+        self.went_on = false;
+        Ok(())
+    }
+
+    fn play(&mut self) -> Result<(), Error> {
+        let status = self.hear();
+        if let Given::Yet { from } = self.given {
+            return self.give(from);
+        }
+        self.given = Given::ToPlay;
+        match status.map(|status| status.state) {
+            Some(TrackState::Ended) => self.give(0.0),
+            Some(TrackState::Paused) => self.core.tell(|session| session.resume()).map(drop),
+            _ => Ok(()),
+        }
+    }
+
+    fn pause(&mut self) -> Result<(), Error> {
+        let status = self.hear();
+        if self.given == Given::ToPlay
+            && status.is_some_and(|status| status.state == TrackState::Loading)
+        {
+            self.given = Given::ToPause;
+        }
+        self.core.tell(|session| session.pause()).map(drop)
+    }
+
+    fn seek(&mut self, Seconds(time): Seconds) -> Result<(), Error> {
+        let status = self.hear();
+        let given = self.given;
+        match status.map(|status| status.state) {
+            _ if matches!(given, Given::Yet { .. }) => self.given = Given::Yet { from: time },
+            Some(TrackState::Playing | TrackState::Paused)
+                if self.core.tell(|session| session.seek(time))? => {}
+            Some(TrackState::Loading) => {
+                self.give(time)?;
+                self.given = given;
+            }
+            // Played to the end: it's given it again to play it from there.
+            _ => self.given = Given::Yet { from: time },
+        }
+        Ok(())
+    }
+
+    fn set_volume(&mut self, volume: f32, muted: bool) -> Result<(), Error> {
+        self.hear();
+        self.mute(muted)?;
+        self.block = volume;
+        let outputs = self.core.remote()?.outputs();
+        for (output, scale) in turned(&outputs) {
+            let to = |level: f32| Scale {
+                value: scale.at(level),
+                ..scale
+            };
+            if let Some(loudness) = self.loudness.get_mut(&output.id)
+                && let Some(level) = loudness.set(volume, |level| to(level).level())
+            {
+                let value = to(level).value;
+                (self.core).tell(|session| session.set_volume(&output.id, value))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// It's given no video to show them with.
+    fn set_subtitles(&mut self, _subtitles: Option<&Subtitles>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn takes_next(&self) -> bool {
+        true
+    }
+
+    fn set_next(&mut self, next: Option<&Load>) -> Result<(), Error> {
+        self.hear();
+        let next = next.map(|load| Next {
+            song: Song::of(load),
+            track: None,
+        });
+        let before = std::mem::replace(&mut self.next, next);
+        if before.is_some_and(|before| before.track.is_some()) {
+            self.core.tell(|session| session.set_next(None))?;
+        }
+        Ok(())
+    }
+
+    fn went_on(&mut self) -> bool {
+        self.hear();
+        std::mem::take(&mut self.went_on)
+    }
+
+    fn stop(&mut self) -> Result<(), Error> {
+        self.core.stop();
+        Ok(())
+    }
+
+    fn status(&mut self) -> Result<Status, Error> {
+        let status = self.hear();
+        if let Some(over) = self.core.over() {
+            return Err(over);
+        }
+        let duration = self.song.as_ref().and_then(|song| song.duration);
+        let paused = |from: f64| Status {
+            state: State::Paused,
+            position: Seconds(from),
+            at: None,
+            duration: duration.map(Seconds),
+            loaded: None,
+            speed: 1.0,
+        };
+        let status = match (self.given, status) {
+            (Given::Yet { from }, _) => return Ok(paused(from)),
+            (_, None) => return Ok(paused(0.0)),
+            (_, Some(status)) => status,
+        };
+        if status.state == TrackState::Playing {
+            if self.given == Given::ToPause {
+                self.core.tell(|session| session.pause())?;
+                self.given = Given::ToPlay;
+            }
+            self.give_next()?;
+        }
+        let duration = status.length.or(duration);
+        let state = match status.state {
+            TrackState::Failed => return Err(self.refused(status.position)),
+            TrackState::Playing if status.at.is_some() => State::Playing,
+            // Getting going, or yet to say from where.
+            TrackState::Loading | TrackState::Playing => State::Buffering,
+            TrackState::Paused => State::Paused,
+            TrackState::Ended => State::Ended,
+        };
+        Ok(Status {
+            state,
+            position: Seconds(status.position),
+            at: status.at,
+            duration: duration.map(Seconds),
+            loaded: None,
+            speed: 1.0,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "tests/roon_hooks.rs"]
+mod hooks;
+
+#[cfg(test)]
+#[path = "tests/roon.rs"]
+mod tests;

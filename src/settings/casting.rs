@@ -14,6 +14,7 @@ pub enum Protocol {
     Dlna,
     /// Other copies of Plays.
     Plays,
+    Roon,
     /// For tests: `fake`'s devices.
     #[cfg(test)]
     Fake,
@@ -27,6 +28,7 @@ impl Protocol {
             Self::Chromecast => "Chromecast",
             Self::Dlna => "DLNA",
             Self::Plays => "Plays",
+            Self::Roon => "Roon",
             #[cfg(test)]
             Self::Fake => "Fake",
         }
@@ -39,6 +41,7 @@ impl Protocol {
             Self::Chromecast => "Chromecasts, Google TVs and Nest speakers",
             Self::Dlna => "TVs and speakers that play from the network",
             Self::Plays => "Plays on other computers",
+            Self::Roon => "Outputs of a Roon Server, for music",
             #[cfg(test)]
             Self::Fake => "fake devices",
         }

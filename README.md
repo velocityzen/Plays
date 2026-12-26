@@ -89,6 +89,7 @@ GPU-accelerated UI framework of Zed.
 
 - Chromecast, Google TV, Nest, DLNA, Apple TV and TVs with AirPlay
 - Another Plays on the network, sent each file as it is, over TLS.
+- The outputs of a Roon Server, for music
 - Plays sends files as they are, repackaged or re-encoded, as the device needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for other devices
 - Over HLS, lighter versions of the video for the device to pick from.
@@ -215,7 +216,7 @@ mkdir ($nu.user-autoload-dirs | first); plays completions nushell | save -f ($nu
 
 These are things that Plays does not do yet but that are possible.
 For what platforms, devices and protocols do not allow, see [docs/failures.md](docs/failures.md).
-For the parts of each casting protocol that Plays supports, see [docs/airplay.md](docs/airplay.md), [docs/googlecast.md](docs/googlecast.md) and [docs/dlna.md](docs/dlna.md).
+For the parts of each casting protocol that Plays supports, see [docs/airplay.md](docs/airplay.md), [docs/googlecast.md](docs/googlecast.md), [docs/dlna.md](docs/dlna.md) and [docs/roon.md](docs/roon.md).
 
 - On Linux, Plays tone maps HDR to SDR. It does not send HDR to an HDR screen there yet.
 - On Linux, Plays copies frames decoded on the GPU back from the GPU to draw them. If you play many large videos, lower Settings → Video → Resolution limit.
@@ -248,6 +249,7 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | DLNA speaker                                                    | ✅    | ⬜    |
 | DLNA TV                                                         | ✅    | ⬜    |
 | Another Plays, cast to and casting here                         | ✅    | ⬜    |
+| Output of a Roon Server                                         | ⬜    | ⬜    |
 | A TV's speakers, for a window sent to it                        | ⬜    | —     |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅    | —     |
 | A monitor's HDMI output with no speakers, set to Never          | ✅    | —     |

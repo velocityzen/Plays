@@ -22,7 +22,7 @@ use crate::api::Run;
 use crate::audio::{Held, hold_receiver, output_kind};
 use crate::cast::target::FOLLOW_POLL;
 use crate::cast::{
-    Casting, Changes, Device, Error, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
+    Casting, Changes, Device, Error, Holds, Link, Phase, Protocol, Request, Shows, SubtitleChoice,
 };
 use crate::progress::Note;
 use crate::settings::{Deblocking, Settings};
@@ -121,6 +121,11 @@ impl Block {
                     if let Some(next) = this.playback.next_cast.take() {
                         let start = this.playback.local().position();
                         this.start_cast(next.device, start, next.autoplay, false, cx);
+                        // Not there, so here: a music player goes on to no
+                        // video.
+                        if this.playback.cast.is_none() && next.autoplay {
+                            this.playback.play();
+                        }
                     }
                     true
                 });
@@ -147,6 +152,14 @@ impl Block {
                 self.end_cast(cx);
             }
             Some(device) if self.casting().is_some_and(|cast| cast.is(&device)) => {}
+            // A music player takes only songs, so what it is comes first.
+            Some(device)
+                if device.shows == Shows::Music
+                    && !self.playback.local().is_known()
+                    && self.playback.local().error().is_none() =>
+            {
+                self.cast_once_known(device, true, cx);
+            }
             Some(device) => {
                 let start = if self.has_ended() {
                     0.0
@@ -175,11 +188,15 @@ impl Block {
             return;
         }
         let info = self.playback.local().info();
-        if device.shows == Shows::Sound && info.as_ref().is_some_and(|info| !info.has_audio) {
-            self.note(
-                format!("{} plays only sound, and this has none", device.name),
-                cx,
-            );
+        if let Some(info) = &info
+            && !device.shows.takes(Holds::of(Some(info)))
+        {
+            let why = match device.shows {
+                _ if !info.has_audio => "only sound, and this has none",
+                _ if info.has_video => "only music, and this is a video",
+                _ => "only music that ends, and this is live",
+            };
+            self.note(format!("{} plays {why}", device.name), cx);
             return;
         }
         let picture_here =
@@ -254,7 +271,7 @@ impl Block {
             return;
         }
         let goes = match self.casting().map(|device| device.shows) {
-            Some(Shows::Sound) => info.has_audio && !info.has_video,
+            Some(Shows::Sound | Shows::Music) => info.has_audio && !info.has_video,
             _ => true,
         };
         if player.error().is_some() || info.live || !goes {

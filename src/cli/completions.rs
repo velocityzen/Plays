@@ -19,7 +19,7 @@ use clap::{Command, CommandFactory};
 use super::args::{Cli, Shell};
 use super::lua;
 use crate::api;
-use crate::cast::{self, Certificates, Known, Pairings, PlaysPairings, Protocol};
+use crate::cast::{self, Certificates, Known, Pairings, PlaysPairings, Protocol, RoonServers};
 use crate::files::Folder;
 use crate::settings::fields;
 
@@ -95,6 +95,7 @@ fn protocols() -> Vec<Protocol> {
         pairings: Arc::new(Pairings::load(&folder, None)),
         certificates: Arc::new(Certificates::load(&folder)),
         plays: Arc::new(PlaysPairings::load(&folder, None)),
+        roon: Arc::new(RoonServers::load(&folder, None)),
         hls_only: Arc::default(),
     };
     cast::protocols(known)

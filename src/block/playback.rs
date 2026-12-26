@@ -853,7 +853,7 @@ impl Block {
 
     /// The device its picture plays on, and how far casting to it has
     /// got: none while its picture plays here.
-    pub(in crate::block) fn picture_cast(&self) -> Option<(&Device, Phase)> {
+    pub(crate) fn picture_cast(&self) -> Option<(&Device, Phase)> {
         let cast = self.playback.cast.as_ref()?;
         (!cast.picture_here).then(|| (cast.link.device(), cast.link.phase()))
     }

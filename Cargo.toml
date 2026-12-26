@@ -130,6 +130,7 @@ ui = { workspace = true }
 # The playback engine: decoding, the audio mixer and its outputs, clocks.
 media = { workspace = true }
 dlna = { path = "crates/dlna" }
+roon = { path = "crates/roon" }
 chromecast = { path = "crates/chromecast" }
 airplay = { path = "crates/airplay" }
 # Other Plays, cast to and cast from; what pairing with them leaves,
@@ -297,6 +298,7 @@ unicode-segmentation = "1"
 gpui = { workspace = true, features = ["test-support"] }
 # Their fake devices, for casting to them headless.
 dlna = { path = "crates/dlna", features = ["fake"] }
+roon = { path = "crates/roon", features = ["fake"] }
 chromecast = { path = "crates/chromecast", features = ["fake"] }
 airplay = { path = "crates/airplay", features = ["fake"] }
 peers = { workspace = true, features = ["fake"] }

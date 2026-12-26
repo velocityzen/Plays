@@ -12,7 +12,7 @@ use super::casting::{block, get, wait};
 use super::open;
 use crate::block::{Block, CAST_POLL};
 use crate::cast::dlna::DlnaTarget;
-use crate::cast::{Casting, Shows};
+use crate::cast::{Casting, Holds, Shows};
 use crate::player_window::PlayerWindowHandle;
 use crate::testing::{self, click, press, shows};
 use crate::time::Seconds;
@@ -212,11 +212,12 @@ fn the_renderers_protocol_info_decides_how_its_served(cx: &mut TestAppContext) {
 fn a_speaker_is_offered_for_anything_with_sound_and_gets_a_file_of_it(cx: &mut TestAppContext) {
     let speaker = FakeRenderer::start(Kind::Speaker);
     let (_, mut cx) = start(cx, &speaker, "tone.m4a", false);
-    let offered = |cx: &mut VisualTestContext, has_audio| {
-        cx.update(|_, cx| Casting::devices_for(cx, has_audio).len())
+    let offered = |cx: &mut VisualTestContext, holds| {
+        cx.update(|_, cx| Casting::devices_for(cx, holds).len())
     };
-    assert_eq!(offered(&mut cx, true), 1);
-    assert_eq!(offered(&mut cx, false), 0);
+    assert_eq!(offered(&mut cx, Holds::Any), 1);
+    assert_eq!(offered(&mut cx, Holds::Music), 1);
+    assert_eq!(offered(&mut cx, Holds::Picture), 0);
     let shown = cx.update(|_, cx| Casting::devices(cx)[0].shows);
     assert_eq!(shown, Shows::Sound, "from its protocol info");
 

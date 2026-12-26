@@ -1,9 +1,7 @@
 //! Casting: the protocols that look for TVs and speakers to cast to, the
 //! devices they have found, with what each shows, the AirPlay TVs paired
-//! with, and how subtitles go. Other Plays have a pane of their own
+//! with and the Roon Servers Plays is enabled in, and how subtitles go. Other Plays have a pane of their own
 //! (`plays_on_plays_view`).
-
-use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{App, Context, SharedString, Window, div};
@@ -11,7 +9,7 @@ use gpui::{App, Context, SharedString, Window, div};
 use super::form::{Group, Row, group, row, row_for, set};
 use super::{Pane, SettingsView};
 use crate::audio::{AudioEngine, airplay_id, forget_receiver};
-use crate::cast::{AppPairings, Casting, Device, Looking, Protocol, Shows};
+use crate::cast::{AppPairings, AppRoonServers, Casting, Device, Looking, Protocol, Shows};
 use crate::player_window::all;
 use crate::settings::fields::setting;
 use crate::settings::{Settings, fields};
@@ -137,44 +135,60 @@ impl Pane for CastingPane {
     }
 }
 
-/// The blocks cast to AirPlay receiver `id` play here again.
-fn cast_here(id: &str, cx: &mut App) {
+/// The blocks cast to a device that `is` one forgotten play here again.
+fn cast_here(is: impl Fn(&Device) -> bool, cx: &mut App) {
     for view in all::views(cx) {
         view.update(cx, |view, cx| {
-            let cast = view.casting();
-            if cast.is_some_and(|device| device.kind == Protocol::AirPlay && device.id == id) {
+            if view.casting().is_some_and(&is) {
                 view.cast_to(None, cx);
             }
         });
     }
 }
 
-/// The AirPlay TVs paired with, each of which can be forgotten, to ask for
-/// its PIN, or its password, again and be played through no longer
-/// (`forget_receiver`), nor cast to (`cast_here`).
+/// Forget the AirPlay TV or the Roon Server `id`, neither played through
+/// (`forget_receiver`) nor cast to any more.
+fn forget(kind: Protocol, id: &str, cx: &mut App) {
+    if kind == Protocol::Roon {
+        if let Some(kept) = cx.try_global::<AppRoonServers>() {
+            kept.0.forget(id);
+        }
+        // Its outputs have ids of their own; a house has one server.
+        cast_here(|device| device.kind == kind, cx);
+        Casting::refresh(cx);
+    } else {
+        forget_receiver(id, cx);
+        cast_here(|device| device.kind == kind && device.id == id, cx);
+    }
+}
+
+/// The AirPlay TVs paired with and the Roon Servers Plays is enabled in, by
+/// name, each of which can be forgotten, to ask for its PIN, its password
+/// or to be let in again.
 fn paired(cx: &mut Context<SettingsView>) -> Vec<Row> {
-    let Some(pairings) = cx
-        .try_global::<AppPairings>()
-        .map(|kept| Arc::clone(&kept.0))
-    else {
-        return Vec::new();
+    let tvs = (cx.try_global::<AppPairings>()).map(|kept| kept.0.paired());
+    let servers = (cx.try_global::<AppRoonServers>()).map(|kept| kept.0.servers());
+    let of = |kind: Protocol, kept: Option<Vec<(String, String)>>| {
+        (kept.into_iter().flatten()).map(move |(id, name)| (name, kind, id))
     };
-    pairings
-        .paired()
+    let mut paired: Vec<_> = of(Protocol::AirPlay, tvs)
+        .chain(of(Protocol::Roon, servers))
+        .collect();
+    paired.sort_by_cached_key(|(name, kind, id)| (name.to_lowercase(), *kind, id.clone()));
+    paired
         .into_iter()
-        .map(|(id, name)| {
-            // Tests find its button by the TV's name: "forget-{name}",
-            // which only test builds make.
-            let forget = div().debug_selector(|| format!("forget-{name}")).child(
+        .map(|(name, kind, id)| {
+            // Tests find its button by its name: "forget-{name}", which
+            // only test builds make.
+            let button = div().debug_selector(|| format!("forget-{name}")).child(
                 Button::new(SharedString::from(format!("forget-{id}")), "Forget").on_click(
                     cx.listener(move |_, _, _, cx| {
-                        forget_receiver(&id, cx);
-                        cast_here(&id, cx);
+                        forget(kind, &id, cx);
                         cx.notify();
                     }),
                 ),
             );
-            row(name, Some(Protocol::AirPlay.name().into()), forget)
+            row(name, Some(kind.name().into()), button)
         })
         .collect()
 }
@@ -228,6 +242,7 @@ fn shows(shows: Shows) -> &'static str {
     match shows {
         Shows::Video => "Video",
         Shows::Sound => "Audio only",
+        Shows::Music => "Music only",
     }
 }
 

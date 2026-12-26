@@ -1,9 +1,11 @@
 use super::*;
 
-const PROTOCOLS: [Protocol; 4] = [
+const PROTOCOLS: [Protocol; 6] = [
     Protocol::AirPlay,
     Protocol::Chromecast,
     Protocol::Dlna,
+    Protocol::Plays,
+    Protocol::Roon,
     Protocol::Fake,
 ];
 
@@ -15,6 +17,33 @@ fn each_protocol_is_kept_in_the_file_by_its_name() {
             protocol.name(),
             "the key of whether it looks is its name"
         );
+    }
+}
+
+/// A music player is offered a song alone, and a speaker anything with
+/// sound; what's not known yet isn't taken for a song.
+#[test]
+fn what_a_file_holds_decides_which_devices_take_it() {
+    let file = |has_audio, has_video, live| MediaInfo {
+        has_audio,
+        has_video,
+        live,
+        ..MediaInfo::default()
+    };
+    let song = file(true, false, false);
+    let clip = file(true, true, false);
+    let silent = file(false, true, false);
+    let radio = file(true, false, true);
+    for (info, holds, [video, sound, music]) in [
+        (Some(&song), Holds::Music, [true, true, true]),
+        (Some(&clip), Holds::Any, [true, true, false]),
+        (Some(&silent), Holds::Picture, [true, false, false]),
+        (Some(&radio), Holds::Any, [true, true, false]),
+        (None, Holds::Any, [true, true, false]),
+    ] {
+        assert_eq!(Holds::of(info), holds);
+        let takes = [Shows::Video, Shows::Sound, Shows::Music].map(|shows| shows.takes(holds));
+        assert_eq!(takes, [video, sound, music], "{holds:?}");
     }
 }
 

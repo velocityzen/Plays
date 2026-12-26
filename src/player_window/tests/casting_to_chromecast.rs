@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::casting::{block, get, wait};
 use super::open;
 use crate::cast::chromecast::ChromecastTarget;
-use crate::cast::{Casting, Certificates, Shows};
+use crate::cast::{Casting, Certificates, Holds, Shows};
 use crate::files::Folder;
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Rgb, Settings, SubtitleEdge};
@@ -159,11 +159,12 @@ fn picking_a_tv_casts_the_front_block_there_from_where_it_is_with_styled_subtitl
 fn a_speaker_is_offered_for_anything_with_sound_and_gets_a_file_of_it(cx: &mut TestAppContext) {
     let speaker = FakeDevice::start(Kind::Speaker);
     let (_, mut cx) = start(cx, &speaker, "tone.m4a", false);
-    let offered = |cx: &mut VisualTestContext, has_audio| {
-        cx.update(|_, cx| Casting::devices_for(cx, has_audio).len())
+    let offered = |cx: &mut VisualTestContext, holds| {
+        cx.update(|_, cx| Casting::devices_for(cx, holds).len())
     };
-    assert_eq!(offered(&mut cx, true), 1);
-    assert_eq!(offered(&mut cx, false), 0);
+    assert_eq!(offered(&mut cx, Holds::Any), 1);
+    assert_eq!(offered(&mut cx, Holds::Music), 1);
+    assert_eq!(offered(&mut cx, Holds::Picture), 0);
     let shown = cx.update(|_, cx| Casting::devices(cx)[0].shows);
     assert_eq!(shown, Shows::Sound);
 

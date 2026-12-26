@@ -17,7 +17,7 @@ use super::controls_view::BlockControlsView;
 use crate::api::commands::{output, window as windows};
 use crate::audio::outputs::{self, SYSTEM_DEFAULT};
 use crate::audio::{AudioEngine, airplay_id, output_kind};
-use crate::cast::{Casting, Device, Phase, Protocol, Shows};
+use crate::cast::{Casting, Device, Holds, Phase, Protocol, Shows};
 use crate::screens::{self, Screen};
 use crate::settings::{AudioDevice, Settings};
 use media::decoder::MediaInfo;
@@ -133,7 +133,7 @@ fn choices(block: &Block, info: Option<&MediaInfo>, window: &Window, cx: &App) -
     // Until the file says, it may well have sound.
     let has_audio = info.is_none_or(|info| info.has_audio);
     let has_video = info.is_some_and(|info| info.has_video);
-    let devices = outputs::devices(Casting::devices_for(cx, has_audio), block.casting());
+    let devices = outputs::devices(Casting::devices_for(cx, Holds::of(info)), block.casting());
     // Numbered among them all, in both lists.
     let (video, sound) = devices
         .into_iter()

@@ -615,25 +615,28 @@ fn a_mime_goes_by_the_name_the_renderer_lists() {
     assert_eq!(named_as("video/mp2t", None), "video/mp2t");
 }
 
+/// A muted block mutes the TV as it's cast there; turned on its remote, the
+/// TV's volume is what the block's scales from then on.
 #[test]
-fn the_blocks_volume_scales_the_renderers() {
-    let at = |level, muted| Volume { level, muted };
-    let mut loudness = Loudness::new(at(0.3, false), 0.5);
-    assert!((loudness.full - 0.6).abs() < 1e-6);
-    assert!(
-        (Loudness::new(at(0.8, false), 0.5).full - 1.0).abs() < 1e-6,
-        "never louder than it goes"
-    );
-    assert!(
-        (Loudness::new(at(0.3, false), 0.0).full - 0.3).abs() < 1e-6,
-        "a silent block leaves the renderer where it is"
-    );
+fn the_blocks_volume_scales_the_tvs_as_its_turned() {
+    let tv = FakeRenderer::start(Renderer::Tv);
+    let mut session = session_with(&tv);
+    let muted = Load {
+        muted: true,
+        ..clip(0.0, true)
+    };
+    session.load(&muted).unwrap();
+    assert_eq!(tv.state().received("SetMute").len(), 1);
+    session.set_volume(1.0, true).unwrap();
+    assert_eq!(tv.state().received("SetMute").len(), 1, "it is already");
+    session.set_volume(0.5, false).unwrap();
+    assert_eq!(tv.state().received("SetMute").len(), 2);
+    assert_eq!(tv.state().volume, 10, "half of its 20");
 
-    loudness.heard(at(0.4, true));
-    assert!((loudness.full - 0.8).abs() < 1e-6, "turned on its remote");
-    assert!(loudness.muted);
-    loudness.heard(at(0.401, false));
-    assert!((loudness.full - 0.8).abs() < 1e-6, "as it was set");
+    tv.turn_volume(30);
+    playing(&mut *session);
+    session.set_volume(0.25, false).unwrap();
+    assert_eq!(tv.state().volume, 15, "half of that");
 }
 
 /// The first device `target` finds, once it's learned what it plays.

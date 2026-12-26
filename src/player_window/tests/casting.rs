@@ -17,7 +17,7 @@ use crate::block::CAST_POLL;
 use crate::block::{Block, Direction};
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::{Load, State};
-use crate::cast::{Casting, Device, Protocol, Shows};
+use crate::cast::{Casting, Device, Holds, Protocol, Shows};
 use crate::pip::{self, PipEvent};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::player_window_view::Ticking;
@@ -25,8 +25,9 @@ use crate::settings::{Save, Settings};
 use crate::testing::view_of;
 use crate::testing::{self, click, find, hover, painted, press, shows};
 use crate::time::Seconds;
+use media::Source;
 use media::testing::made::in_own_folder;
-use media::testing::{Gate, held_cover, held_open};
+use media::testing::{Gate, held_cover, held_open, http};
 use media::tracks::TrackKind;
 
 #[cfg(target_os = "macos")]
@@ -1236,20 +1237,23 @@ fn a_speaker_gets_the_sound_as_it_is_whatever_the_delay_here(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn speakers_are_offered_for_anything_with_sound(cx: &mut TestAppContext) {
+fn speakers_are_offered_for_anything_with_sound_music_players_for_songs(cx: &mut TestAppContext) {
     let (window, mut cx, fake, tv) = start(cx, "tone.m4a", false);
     let speaker = speaker(&fake, "Kitchen");
+    fake.add("Attic", Shows::Music);
     cx.update(|_, cx| Casting::refresh(cx));
-    let offered = |cx: &mut VisualTestContext, has_audio| {
+    let offered = |cx: &mut VisualTestContext, holds| {
         cx.update(|_, cx| {
-            Casting::devices_for(cx, has_audio)
+            Casting::devices_for(cx, holds)
                 .into_iter()
                 .map(|device| device.name)
                 .collect::<Vec<_>>()
         })
     };
-    assert_eq!(offered(&mut cx, true), ["Kitchen", "Living Room"]);
-    assert_eq!(offered(&mut cx, false), ["Living Room"]);
+    let music = offered(&mut cx, Holds::Music);
+    assert_eq!(music, ["Attic", "Kitchen", "Living Room"]);
+    assert_eq!(offered(&mut cx, Holds::Any), ["Kitchen", "Living Room"]);
+    assert_eq!(offered(&mut cx, Holds::Picture), ["Living Room"]);
 
     let load = cast(window, &mut cx, &fake, &speaker);
     assert_eq!(load.mime, "audio/mp4");
@@ -1268,6 +1272,101 @@ fn a_video_without_sound_doesnt_go_to_a_speaker(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(&cx, |view, _| view.casting().cloned()), None);
     cx.run_until_parked();
     assert!(calls(&fake, &speaker).is_empty());
+}
+
+/// A music player isn't in the menu for a video, nor cast to by a command,
+/// which says why; the TV it's cast to plays it on.
+#[gpui::test]
+fn a_video_doesnt_go_to_a_music_player(cx: &mut TestAppContext) {
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", true);
+    let attic = fake.add("Attic", Shows::Music);
+    cx.update(|_, cx| Casting::refresh(cx));
+    let view = block(window, &cx);
+    click(&mut cx, "cast");
+    assert!(shows(&mut cx, "cast-0"), "the TV");
+    assert!(!shows(&mut cx, "cast-1"), "it alone");
+    press(&mut cx, "escape");
+
+    cast(window, &mut cx, &fake, &tv);
+    let to = Invocation::new("cast.to").with_args(json!({"device": attic.id}));
+    TestAppContext::update(&cx, |cx| api::run(to, cx)).unwrap();
+    view.read_with(&cx, |view, _| {
+        assert_eq!(view.casting(), Some(&tv));
+        assert_eq!(
+            view.noted().as_deref(),
+            Some("Attic plays only music, and this is a video")
+        );
+    });
+    cx.run_until_parked();
+    assert!(calls(&fake, &attic).is_empty());
+}
+
+/// Picked before it's known what the file holds, a music player waits for
+/// that: it plays a song, and a video plays on here.
+#[gpui::test]
+fn a_file_not_yet_known_goes_to_a_music_player_once_it_proves_a_song(cx: &mut TestAppContext) {
+    for (file, goes) in [("tone.m4a", true), ("clip.mp4", false)] {
+        let (window, mut cx) = testing::start(cx);
+        let fake = FakeTarget::default();
+        let attic = fake.add("Attic", Shows::Music);
+        cx.update(|_, cx| cx.set_global(Casting::local(vec![Arc::new(fake.clone())])));
+        let (gate, body) = (Arc::new(Gate::default()), testing::fixture(file));
+        let (held, folder) = (Arc::clone(&gate), body.parent().unwrap().to_owned());
+        let at = http::serve_made(folder, move |_| {
+            held.pass();
+            std::fs::read(&body).ok()
+        });
+        let source = Source::Url(format!("http://{at}/{file}"));
+        window
+            .update(&mut cx, |player_window, _, cx| {
+                player_window.open_sources(vec![source], cx)
+            })
+            .unwrap();
+        cx.run_until_parked();
+        gate.wait_reached(1);
+        let view = block(window, &cx);
+        let to = attic.clone();
+        view.update(&mut cx, |view, cx| view.cast_to(Some(to), cx));
+        cx.run_until_parked();
+        assert!(calls(&fake, &attic).is_empty(), "{file}: not yet");
+        gate.open();
+        wait(&mut cx, "it to go there, or stay here", |cx| {
+            !loads(&fake, &attic).is_empty()
+                || view.read_with(cx, |view, _| view.casting().is_none())
+        });
+        assert_eq!(!loads(&fake, &attic).is_empty(), goes, "{file}");
+        assert!(plays(&view, &cx), "{file}: there or here");
+    }
+}
+
+/// With a music player, a video next in the playlist plays here.
+#[gpui::test]
+fn a_music_player_goes_on_to_no_video(cx: &mut TestAppContext) {
+    let mp4 = std::fs::read(testing::fixture("clip.mp4")).unwrap();
+    let song = in_own_folder(
+        &testing::fixture("tune.flac"),
+        "a-video-after-a-song",
+        &[("video.mp4", mp4)],
+    );
+    let video = song.with_file_name("video.mp4");
+    let (window, mut cx, fake, _) = start(cx, song.to_str().unwrap(), true);
+    let attic = fake.add("Attic", Shows::Music);
+    let view = block(window, &cx);
+    cast(window, &mut cx, &fake, &attic);
+    open_neighbor(&view, &mut cx, 1);
+    wait(&mut cx, "the cast to end", |cx| {
+        view.read_with(cx, |view, _| view.casting().is_none())
+    });
+    view.read_with(&cx, |view, _| {
+        assert_eq!(view.file(), Some(video.as_path()));
+        assert!(view.player().is_playing(), "here");
+        let said = view.noted();
+        assert_eq!(
+            said.as_deref(),
+            Some("Attic plays only music, and this is a video")
+        );
+    });
+    assert_eq!(loads(&fake, &attic).len(), 1);
 }
 
 #[gpui::test]

@@ -16,6 +16,7 @@ pub use crate::settings::Protocol;
 use crate::settings::SubtitleStyle;
 use crate::time::Seconds;
 use media::Tags;
+use media::decoder::MediaInfo;
 
 /// How often a device is asked where it is while a picture here follows
 /// its sound.
@@ -37,6 +38,40 @@ pub enum Shows {
     Video,
     /// Sound only: a speaker.
     Sound,
+    /// Songs only: a music player, given no video's sound.
+    Music,
+}
+
+impl Shows {
+    /// Whether it's offered a file that holds what `holds` says.
+    pub fn takes(self, holds: Holds) -> bool {
+        match self {
+            Self::Video => true,
+            Self::Sound => holds != Holds::Picture,
+            Self::Music => holds == Holds::Music,
+        }
+    }
+}
+
+/// What a file holds, as far as it's known, for which devices play it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Holds {
+    /// Sound alone, that ends: a song.
+    Music,
+    /// A picture with no sound.
+    Picture,
+    /// Both, sound with no end, or what's not known yet.
+    Any,
+}
+
+impl Holds {
+    pub fn of(info: Option<&MediaInfo>) -> Self {
+        match info {
+            Some(info) if !info.has_audio => Self::Picture,
+            Some(info) if !info.has_video && !info.live => Self::Music,
+            _ => Self::Any,
+        }
+    }
 }
 
 /// A device found on the network.
@@ -135,6 +170,8 @@ pub enum Error {
     NeedsPin,
     /// It asks for its password first (`Target::pair`).
     NeedsPassword,
+    /// The user is to let Plays in there first: a Roon Server.
+    NotEnabled,
     /// It shows another certificate than when Plays last played on it, so
     /// it may be something else posing as it: not played on till the user
     /// trusts it (`Target::trust`).
@@ -157,6 +194,9 @@ impl fmt::Display for Error {
             Self::FileRefused { .. } => f.write_str("it can't play the file as it is"),
             Self::NeedsPin => f.write_str("it needs to be paired with the PIN it shows"),
             Self::NeedsPassword => f.write_str("it asks for its password"),
+            Self::NotEnabled => {
+                f.write_str("enable Plays in Roon first, in its Settings → Extensions")
+            }
             Self::Changed => {
                 f.write_str("it shows another certificate than when Plays last played on it")
             }
