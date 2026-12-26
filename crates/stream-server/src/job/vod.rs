@@ -663,14 +663,7 @@ impl Vod {
         {
             let mut state = lock(&self.state);
             state.asking += 1;
-            state.resting = false;
-            state.overlap = None;
-            if let Some(job) = &state.job
-                && job.branch.ends_at().is_some()
-            {
-                job.branch.until.store(usize::MAX, Ordering::Relaxed);
-                self.changed.notify_all();
-            }
+            Self::play(&mut state);
         }
         let answer = ask();
         let mut state = lock(&self.state);
@@ -680,6 +673,15 @@ impl Vod {
             self.stop(&mut state);
         }
         answer
+    }
+
+    /// The device plays this version: its job is kept ahead of it.
+    fn play(state: &mut VodState) {
+        state.resting = false;
+        state.overlap = None;
+        if let Some(job) = &state.job {
+            job.branch.until.store(usize::MAX, Ordering::Relaxed);
+        }
     }
 
     fn wait_for(self: &Arc<Self>, segment: usize) -> Result<Arc<Vec<u8>>, Error> {
@@ -734,12 +736,22 @@ impl Vod {
         }
     }
 
-    /// Whether `segment` is made, or its job makes it next or a little
-    /// after: asking for it starts no job.
-    pub fn carries(&self, segment: usize) -> bool {
-        let state = lock(&self.state);
-        state.segments.contains_key(&segment)
-            || state.job.as_ref().is_some_and(|job| job.makes(segment))
+    /// The device moves to this version, which it plays from `segment`.
+    /// True where that's made, or its job makes it next or a little after:
+    /// asking for it starts no job, and the job is kept ahead of the device
+    /// from now on. Told before the version moved from is, whose job may
+    /// make this one too: let go on by that one first, it could end this
+    /// one before the device's request for `segment` is taken.
+    pub fn moved_to(&self, segment: usize) -> bool {
+        let mut state = lock(&self.state);
+        let carried = state.segments.contains_key(&segment)
+            || state.job.as_ref().is_some_and(|job| job.makes(segment));
+        if carried {
+            state.wanted = segment;
+            Self::play(&mut state);
+            self.changed.notify_all();
+        }
+        carried
     }
 
     /// Stop making segments, as the device plays another version, and

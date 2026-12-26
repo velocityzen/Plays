@@ -1366,6 +1366,22 @@ fn coming_back_to_the_version_moved_from_has_the_other_made_on() {
     state.close();
 }
 
+/// In MP4, it's so from the request for its init segment on.
+#[test]
+fn coming_back_in_mp4_has_the_other_made_on_from_the_init_segment() {
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0);
+    let cast = streamed(&server);
+    let (state, versions) = two_of_its_sound(&cast, Segments::Fmp4, quarters(true), true);
+    let status = |name: &str| state.respond_vod(&versions, name, false).status;
+    for name in ["init.mp4", "0.m4s", "1/init.mp4", "1/1.m4s", "init.mp4"] {
+        assert_eq!(status(name), 200, "{name}");
+    }
+    assert!(versions[1].running(), "made on");
+    let till = 1 + crate::job::OVERLAP;
+    assert!(versions[1].makes_past(till - 1) && !versions[1].makes_past(till));
+    state.close();
+}
+
 /// A version the device moved on from, to a third, is no longer made
 /// with the one it moved to; the one it moved from last is.
 #[test]

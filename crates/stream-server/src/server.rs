@@ -962,7 +962,7 @@ impl CastState {
                 {
                     let segment = versions[played].wanted();
                     vod.start_near(segment);
-                    versions[played].moved_from(segment, vod.carries(segment));
+                    versions[played].moved_from(segment, vod.moved_to(segment));
                 }
                 answer(vod.init(), "video/mp4")
             }
@@ -995,7 +995,7 @@ impl CastState {
                 continue;
             }
             if before == Some(other) {
-                vod.moved_from(segment, versions[version].carries(segment));
+                vod.moved_from(segment, versions[version].moved_to(segment));
             } else if *left != Some(other) {
                 vod.rest();
             }

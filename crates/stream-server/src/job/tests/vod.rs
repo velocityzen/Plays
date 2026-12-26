@@ -912,7 +912,7 @@ fn moved_at_2(versions: &[Arc<Vod>]) {
     };
     first.segment(0).unwrap();
     assert_eq!(settled(first), (vec![0, 1, 2, 3], Some(0)));
-    first.moved_from(2, second.carries(2));
+    first.moved_from(2, second.moved_to(2));
     assert!(!first.running(), "its own job stops");
     second.segment(2).unwrap();
     assert_eq!(settled(second), (vec![2, 3, 4, 5], Some(2)));
@@ -949,10 +949,11 @@ fn coming_back_to_the_version_moved_from_while_its_made_starts_no_job() {
     let versions: [_; 2] = cast_of();
     moved_at_2(&versions);
     let [first, second] = &versions;
-    // Back at 5, which the job makes next for it.
-    second.moved_from(5, first.carries(5));
-    assert!(!first.segment(5).unwrap().is_empty());
+    // Back at 5, which the job makes next for it, and is kept ahead of
+    // the device before its request comes.
+    second.moved_from(5, first.moved_to(5));
     assert_eq!(settled(first), ((1..=8).collect::<Vec<_>>(), Some(4)));
+    assert!(!first.segment(5).unwrap().is_empty());
     assert_eq!(jobs(first), (Some(4), 2), "none started");
     assert_eq!(kept(second), (2..=8).collect::<Vec<_>>(), "as far");
     assert!(second.makes_past(4 + OVERLAP) && !second.makes_past(5 + OVERLAP));
@@ -977,7 +978,9 @@ fn coming_back_past_what_was_made_of_the_version_moved_from_starts_a_job() {
     second.segment(4).unwrap();
     settled(second);
     first.idle();
-    second.moved_from(8, first.carries(8));
+    assert!(!first.moved_to(8));
+    assert_eq!(first.wanted(), 0, "as it was");
+    second.moved_from(8, false);
     assert!(!first.segment(8).unwrap().is_empty());
     assert_eq!(jobs(first).1, 3, "one of its own");
     second.idle();
@@ -998,7 +1001,7 @@ fn the_version_moved_from_is_made_from_past_where_the_device_moved() {
     first.segment(0).unwrap();
     settled(first);
     // The device seeks there as it moves.
-    first.moved_from(5, second.carries(5));
+    first.moved_from(5, second.moved_to(5));
     second.segment(5).unwrap();
     assert_eq!(settled(second).0, [5, 6, 7, 8]);
     assert_eq!(jobs(first), (Some(6), 2));
@@ -1028,6 +1031,40 @@ fn a_job_let_go_of_as_it_waits_for_the_scan_stops_waiting() {
     vod.close();
 }
 
+/// A job waiting far enough ahead of the device goes on as the device
+/// moves further on, before its request comes.
+#[test]
+fn a_waiting_job_goes_on_as_the_device_moves_further_on() {
+    let vod = within(100 * SIZE);
+    vod.segment(0).unwrap();
+    assert_eq!(settled(&vod), (vec![0, 1, 2, 3], Some(0)));
+    assert!(vod.moved_to(2));
+    assert_eq!(settled(&vod), (vec![0, 1, 2, 3, 4, 5], Some(0)));
+    vod.close();
+}
+
+/// What's made of the version moved from, further ahead of where the
+/// device last played it than is kept, is still there as the device comes
+/// back to it and the job goes on before the device's request comes.
+#[test]
+fn coming_back_further_on_has_what_was_made_there() {
+    let versions: [_; 2] = cast_of();
+    let [first, second] = &versions;
+    first.segment(0).unwrap();
+    settled(first);
+    first.moved_from(5, second.moved_to(5));
+    second.segment(5).unwrap();
+    settled(second);
+    assert_eq!(kept(first), [0, 1, 2, 3, 6, 7]);
+    second.moved_from(7, first.moved_to(7));
+    assert_eq!(settled(first), (vec![3, 6, 7, 8, 9], None), "to the end");
+    assert!(!first.segment(7).unwrap().is_empty());
+    assert_eq!(jobs(first), (None, 2), "none started");
+    for vod in versions {
+        vod.close();
+    }
+}
+
 /// The version moved from, let go of as the device moves on, is no longer
 /// made, and the job goes on making the one the device plays.
 #[test]
@@ -1042,7 +1079,7 @@ fn letting_go_of_the_version_moved_from_leaves_the_job_of_the_one_played() {
     assert_eq!(kept(first), [0, 1, 2, 3, 4], "no further");
 
     // Let go of before a job makes it, none does.
-    second.moved_from(7, first.carries(7));
+    second.moved_from(7, first.moved_to(7));
     second.rest();
     assert!(!first.segment(7).unwrap().is_empty());
     assert_eq!(jobs(second).1, 1);
@@ -1091,13 +1128,13 @@ fn only_the_version_moved_from_with_segments_to_make_is_made_with_another() {
     first.segment(1).unwrap();
     assert_eq!(settled(first).0, [0, 1, 2, 3, 4]);
     // Its segments past 0, till 0 + OVERLAP, are made.
-    first.moved_from(0, second.carries(0));
+    first.moved_from(0, second.moved_to(0));
     third.rest();
     second.segment(0).unwrap();
     assert_eq!(jobs(first), (None, 1));
     assert_eq!(jobs(third), (None, 0), "never played");
 
-    second.moved_from(1, third.carries(1));
+    second.moved_from(1, third.moved_to(1));
     first.rest();
     third.segment(1).unwrap();
     assert_eq!(jobs(first), (None, 1));
