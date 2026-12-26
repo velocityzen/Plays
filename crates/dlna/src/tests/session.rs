@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::thread;
 
 use network::sync::Watched;
 
@@ -68,7 +69,6 @@ fn unpolled_by(device: Device, token: &str, clock: Clock) -> (Arc<Inner>, Receiv
         state: Mutex::default(),
         events,
         callback: format!("http://127.0.0.1:1/{token}"),
-        ended: AtomicBool::new(false),
         poll_every: AtomicU64::new(POLL.as_millis() as u64),
         polling: Mutex::default(),
         clock,
@@ -102,7 +102,7 @@ fn an_answer_an_event_came_before_is_asked_again_at_once() {
     let (polling, wake) = clock::channel(&Clock::system());
     *lock(&inner.polling) = Some(polling);
     let told = inner.state().told;
-    assert!(!inner.doubts(&TransportState::Stopped, false));
+    assert!(!inner.state().doubts(&TransportState::Stopped, false));
     let mut state = inner.state();
     assert!(!inner.answered(&mut state, &TransportState::Playing, None, told));
     assert!(state.doubted.is_some());
@@ -282,7 +282,7 @@ fn where_it_was_before_it_played_isnt_where_it_plays() {
     .unwrap();
     let (fake, inner, wake) = polled_as("PAUSED_PLAYBACK", |inner| {
         inner.clock.step(Duration::from_millis(1));
-        inner.changed(Evented::AvTransport, &plays);
+        inner.changed(&mut inner.state(), Evented::AvTransport, &plays);
         inner.clock.step(Duration::from_millis(200));
     });
     let status = inner.state().status.clone();
@@ -314,7 +314,7 @@ fn an_event_that_comes_as_its_asked_where_it_is_stays() {
         ("PLAYING", TransportState::Playing),
     ] {
         let (fake, inner, wake) = polled_as("PLAYING", |inner| {
-            inner.changed(Evented::AvTransport, &stopped);
+            inner.changed(&mut inner.state(), Evented::AvTransport, &stopped);
         });
         assert_eq!(inner.state().status.state, TransportState::Stopped);
         assert_eq!(wake.try_recv(), Ok(()), "asked again at once");
@@ -437,7 +437,7 @@ impl Steps {
         let Some(said) = self.to_say.pop_front() else {
             return;
         };
-        if self.inner.doubts(&said, false) {
+        if self.inner.state().doubts(&said, false) {
             return self.ask();
         }
         self.inner.update(|status| {
@@ -598,39 +598,138 @@ fn what_it_took_that_changes_nothing_is_no_news() {
     assert_eq!((state.told, state.asked, &state.doubted), (0, false, &None));
 }
 
+/// `inner`, whose events come under `token`, hears `events`, each of a
+/// service, as the renderer sends them one after another, then stops
+/// listening.
+fn hears(inner: &Arc<Inner>, token: &str, events: &[(&str, String)]) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let (listener, closing) = Listener::new(listener).unwrap();
+    let listening = (inner.start_hearing(listener, vec![at.ip()])).unwrap();
+    for (of, body) in events {
+        let mut event = TcpStream::connect(at).unwrap();
+        write!(
+            event,
+            "NOTIFY /{token}/{of} HTTP/1.1\r\nNT: upnp:event\r\n\
+             NTS: upnp:propchange\r\nSID: uuid:x\r\nSEQ: 0\r\n\
+             Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        // It has it once it's answered, and takes it in before it stops.
+        let mut answer = String::new();
+        event.read_to_string(&mut answer).unwrap();
+        assert!(answer.contains(" 200 "), "{answer}");
+    }
+    assert!(closing.stop());
+    listening.join().unwrap();
+}
+
 /// The events listener stops once the session closes, with nothing
 /// connecting to it: when the Mac changes network, the address it
-/// listens at goes, and nothing can.
+/// listens at goes, and nothing can. It heard its events till then.
 #[test]
 fn the_events_listener_stops_without_being_woken() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let token = token();
     let (inner, mut heard) = unpolled(&fake, &token);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    // An event heard: it's listening.
     let body = fake.state().last_change(Offered::RenderingControl);
-    let mut event = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-    write!(
-        event,
-        "NOTIFY /{token}/RenderingControl HTTP/1.1\r\nNT: upnp:event\r\n\
-         NTS: upnp:propchange\r\nSID: uuid:x\r\nSEQ: 0\r\n\
-         Content-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .unwrap();
-    let (listener, closing) = Listener::new(listener).unwrap();
-    let renderer = [IpAddr::from([127, 0, 0, 1])];
-    let listening = thread::spawn(move || listen(&inner, listener, &renderer));
+    hears(&inner, &token, &[("RenderingControl", body)]);
     let quiet = Volume {
         level: 0.2,
         muted: false,
     };
-    assert_eq!(
-        network::events::wait(&mut heard),
-        Some(Event::Volume(quiet))
-    );
-    assert!(closing.stop());
-    listening.join().unwrap();
+    assert_eq!(heard.try_recv().ok(), Some(Event::Volume(quiet)));
+}
+
+/// What's heard, answered or taken once the session is over changes
+/// nothing of how it was, and isn't told, whether it ended by itself or by
+/// our hand. An answer it waits for as it ends is one of them.
+#[test]
+fn what_comes_once_a_session_is_over_changes_nothing() {
+    for over in [Over::Closed, Over::Ended(Ended::Replaced)] {
+        let (fake, inner, _wake) = polled_in("STOPPED", "", |inner| {
+            inner.state().over = Some(over);
+        });
+        let was = inner.state().status.clone();
+        assert_eq!(was.position, None, "answered once it was over");
+        assert_eq!(was.state, TransportState::Stopped);
+
+        let (inner, mut heard) = unpolled(&fake, "t");
+        inner.state().over = Some(over);
+        fake.state().transport = "PLAYING".into();
+        let events = [
+            ("AVTransport", Offered::AvTransport),
+            ("RenderingControl", Offered::RenderingControl),
+        ]
+        .map(|(of, service)| (of, fake.state().last_change(service)));
+        hears(&inner, "t", &events);
+        inner.took(TransportState::Playing, |_| true);
+        inner.given_again();
+        inner.update_volume(|volume| volume.level = 1.0);
+        let state = inner.state();
+        assert_eq!(state.status, Status::default());
+        assert!(state.volume.is_none() && state.heard.is_empty());
+        assert_eq!((state.told, &state.doubted), (0, &None));
+        drop(state);
+        assert!(heard.try_recv().is_err(), "nothing told");
+        let asked = inner.transport_state(BRIEF);
+        assert!(matches!(asked, Err(Error::Ended)), "{asked:?}");
+    }
+}
+
+/// However its polling ends, the session is over in the same step: told so
+/// once, as gone where it panicked. Closed by our hand before, that it
+/// ended isn't news.
+#[test]
+fn a_session_is_over_as_its_polling_is() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let ends = |closed: bool, work: fn() -> Option<Ended>| {
+        let (inner, mut heard) = unpolled(&fake, "t");
+        inner.state().over = closed.then_some(Over::Closed);
+        let over = Arc::clone(&inner);
+        let ended = move |ended| over.polled(ended);
+        let polling = (inner.state().polls).start("polls".into(), work, ended);
+        polling.unwrap().join().unwrap();
+        assert!(!inner.state().polls.any());
+        let over = inner.state().over;
+        (over.is_some(), heard.try_recv().ok())
+    };
+    let replaced = || Some(Ended::Replaced);
+    let panics = || panic!("made to panic");
+    let told = |why| (true, Some(Event::Ended(why)));
+    assert_eq!(ends(false, replaced), told(Ended::Replaced));
+    assert_eq!(ends(false, panics), told(Ended::Gone));
+    assert_eq!(ends(true, replaced), (true, None));
+    assert_eq!(ends(true, panics), (true, None));
+}
+
+/// What its events say isn't asked, but where nothing hears them any more.
+#[test]
+fn what_events_say_is_asked_once_nothing_hears_them() {
+    let fake = FakeRenderer::start(Renderer::Tv);
+    let (inner, _heard) = unpolled(&fake, "t");
+    let (gate, open) = std::sync::mpsc::channel::<()>();
+    let over = Arc::clone(&inner);
+    let hearing = {
+        let mut state = inner.state();
+        state.heard.push(Evented::AvTransport);
+        state.subscriptions.push(Subscription {
+            of: Evented::AvTransport,
+            sid: "uuid:x".into(),
+            renew_at: Instant::now(),
+            url: Url::parse("http://127.0.0.1:1/").unwrap(),
+        });
+        let work = move || open.recv().is_ok();
+        let ended = move |ended| {
+            over.state().hears.end(&ended);
+        };
+        state.hears.start("hears".into(), work, ended).unwrap()
+    };
+    assert!(inner.evented(Evented::AvTransport));
+    drop(gate);
+    hearing.join().unwrap();
+    assert!(!inner.evented(Evented::AvTransport));
 }
 
 /// A subscription being renewed as the session ends is ended too, once

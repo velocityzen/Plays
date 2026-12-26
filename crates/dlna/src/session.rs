@@ -7,17 +7,19 @@
 //! and when what it says was heard, go by the session's clock, which a test
 //! steps.
 
+use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
 use network::listening::{Listener, Stopper};
 use network::lock;
+use threads::Runs;
 
 use crate::device::{Device, Service};
 use crate::error::{Error, Result};
@@ -136,8 +138,22 @@ struct State {
     /// still until one does: its events may never reach us, as when a
     /// firewall stops them.
     heard: Vec<Evented>,
-    /// Why it ended, once it has.
-    ended: Option<Ended>,
+    /// Whether a thread hears its events, and whether one asks it where
+    /// it is.
+    hears: Runs,
+    polls: Runs,
+    /// How it came to its end, once it has: what's heard of it from then
+    /// on changes nothing (`Inner::live`), and it's asked nothing more.
+    over: Option<Over>,
+}
+
+/// How a session came to its end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Over {
+    /// By our hand, which isn't news.
+    Closed,
+    /// By itself, which is told.
+    Ended(Ended),
 }
 
 impl State {
@@ -168,6 +184,46 @@ impl State {
         self.told_to_play = Some(now);
         self.play_due = true;
     }
+
+    /// Whether `uri` is something it wasn't given here, once it has been
+    /// given something.
+    fn foreign(&self, uri: &str) -> bool {
+        let uri = uri.trim();
+        !uri.is_empty() && !self.loaded.is_empty() && !self.loaded.iter().any(|ours| ours == uri)
+    }
+
+    /// `uri`, where it's one it was given here.
+    fn ours(&self, uri: &str) -> Option<String> {
+        let uri = uri.trim();
+        let given = self.loaded.iter().any(|ours| ours == uri);
+        given.then(|| uri.to_owned())
+    }
+
+    /// An event said it's doing `event`: whether that's to be asked about,
+    /// as it said something else when asked, which may be newer. Once it was
+    /// given something again, that it stopped or plays always is, as it does
+    /// both each time and may say so late. But that it plays what it was
+    /// told to last is news, though that may be over once it's asked; not
+    /// where it's of what it was given `before` that.
+    fn doubts(&mut self, event: &TransportState, before: bool) -> bool {
+        self.told += 1;
+        let plays = *event == TransportState::Playing;
+        let as_told =
+            plays && !before && self.plays_before == 0 && std::mem::take(&mut self.play_due);
+        if plays && !as_told {
+            self.plays_before = self.plays_before.saturating_sub(1);
+        }
+        let again = self.loaded.len() > 1
+            && (plays || matches!(event, TransportState::Stopped | TransportState::NoMedia));
+        let news = *event != self.status.state && !as_told;
+        let doubted = before || (news && (self.asked || again));
+        if doubted {
+            self.doubted = Some(event.clone());
+        } else {
+            self.asked = false;
+        }
+        doubted
+    }
 }
 
 struct Inner {
@@ -176,8 +232,6 @@ struct Inner {
     events: Events<Event>,
     /// Where its events come, without the service's own part.
     callback: String,
-    /// Once it's over, by our hand or not; what ends it after isn't news.
-    ended: AtomicBool,
     /// How often it's asked where it is, in milliseconds.
     poll_every: AtomicU64,
     /// Wakes the polling thread, which stops once it's gone.
@@ -231,6 +285,12 @@ impl Inner {
         lock(&self.state)
     }
 
+    /// Its state, for what's heard of it to change, unless it's over: how
+    /// it was then stays, whatever is heard late.
+    fn live(&self) -> Option<MutexGuard<'_, State>> {
+        Some(self.state()).filter(|state| state.over.is_none())
+    }
+
     /// The time now, on the session's clock.
     fn now(&self) -> Instant {
         self.clock.now()
@@ -257,7 +317,7 @@ impl Inner {
         args: &[(&str, &str)],
         timeout: Duration,
     ) -> Result<Answer> {
-        if self.ended.load(Ordering::Relaxed) {
+        if self.live().is_none() {
             return Err(Error::Ended);
         }
         let mut all = vec![("InstanceID", "0")];
@@ -313,7 +373,9 @@ impl Inner {
 
     /// Change what it's doing, telling of it if that's news.
     fn update(&self, change: impl FnOnce(&mut Status)) {
-        self.update_in(&mut self.state(), change);
+        if let Some(mut state) = self.live() {
+            self.update_in(&mut state, change);
+        }
     }
 
     /// As `update`, in its `state`.
@@ -330,18 +392,20 @@ impl Inner {
     /// still come, and some take it and don't do it, so it's asked on the
     /// next poll.
     fn took(&self, now: TransportState, changes: impl FnOnce(&TransportState) -> bool) {
-        let mut state = self.state();
-        if !changes(&state.status.state) {
-            return;
+        if let Some(mut state) = self.live()
+            && changes(&state.status.state)
+        {
+            self.does_since(&mut state, now);
         }
-        self.does_since(&mut state, now);
     }
 
     /// It took something to play, given something before: what it was heard
     /// doing was with that. If it played, it's to get going again, till
     /// it's heard what it does.
     fn given_again(&self) {
-        let mut state = self.state();
+        let Some(mut state) = self.live() else {
+            return;
+        };
         state.tells(self.now());
         let now = match state.status.state.clone() {
             TransportState::Playing => TransportState::Transitioning,
@@ -366,7 +430,13 @@ impl Inner {
 
     /// Change its volume, telling of it if that's news.
     fn update_volume(&self, change: impl FnOnce(&mut Volume)) {
-        let mut state = self.state();
+        if let Some(mut state) = self.live() {
+            self.update_volume_in(&mut state, change);
+        }
+    }
+
+    /// As `update_volume`, in its `state`.
+    fn update_volume_in(&self, state: &mut State, change: impl FnOnce(&mut Volume)) {
         let mut volume = state.volume.unwrap_or(Volume {
             level: 0.0,
             muted: false,
@@ -376,21 +446,6 @@ impl Inner {
             state.volume = Some(volume);
             self.events.send(Event::Volume(volume));
         }
-    }
-
-    /// Whether `uri` is something it wasn't given here, once it has been
-    /// given something.
-    fn foreign(&self, uri: &str) -> bool {
-        let uri = uri.trim();
-        let state = self.state();
-        !uri.is_empty() && !state.loaded.is_empty() && !state.loaded.iter().any(|ours| ours == uri)
-    }
-
-    /// `uri`, where it's one it was given here.
-    fn ours(&self, uri: &str) -> Option<String> {
-        let uri = uri.trim();
-        let given = self.state().loaded.iter().any(|ours| ours == uri);
-        given.then(|| uri.to_owned())
     }
 
     /// Where sends are: none while one is under way.
@@ -433,7 +488,8 @@ impl Inner {
         let current = self.call(&self.device.av_transport, "GetMediaInfo", &[], POLL_ANSWER);
         match current {
             Ok(media) => {
-                self.foreign(media.get("CurrentURI").unwrap_or_default())
+                self.state()
+                    .foreign(media.get("CurrentURI").unwrap_or_default())
                     && self.mark() == Some(mark)
             }
             Err(err) => {
@@ -445,7 +501,8 @@ impl Inner {
 
     fn evented(&self, of: Evented) -> bool {
         let state = self.state();
-        state.heard.contains(&of)
+        state.hears.any()
+            && state.heard.contains(&of)
             && state
                 .subscriptions
                 .iter()
@@ -500,16 +557,19 @@ impl Inner {
             }
         };
         let since_sent = mark.is_some() && self.mark() == mark;
-        let suspect = std::mem::take(&mut self.state().suspect)
+        let suspected = std::mem::take(&mut self.state().suspect);
+        let suspect = suspected
             || position
                 .track_uri
                 .as_deref()
-                .is_some_and(|uri| self.foreign(uri));
+                .is_some_and(|uri| self.state().foreign(uri));
         if suspect && self.replaced() {
             return Ok(Some(Ended::Replaced));
         }
-        let playing = (position.track_uri.as_deref()).and_then(|uri| self.ours(uri));
-        let mut state = self.state();
+        let Some(mut state) = self.live() else {
+            return Ok(None);
+        };
+        let playing = (position.track_uri.as_deref()).and_then(|uri| state.ours(uri));
         if !since_sent {
             state.unplaced = true;
             self.place_again(&mut state);
@@ -576,35 +636,8 @@ impl Inner {
         false
     }
 
-    /// An event said it's doing `event`: whether that's to be asked about,
-    /// as it said something else when asked, which may be newer. Once it was
-    /// given something again, that it stopped or plays always is, as it does
-    /// both each time and may say so late. But that it plays what it was
-    /// told to last is news, though that may be over once it's asked; not
-    /// where it's of what it was given `before` that.
-    fn doubts(&self, event: &TransportState, before: bool) -> bool {
-        let mut state = self.state();
-        state.told += 1;
-        let plays = *event == TransportState::Playing;
-        let as_told =
-            plays && !before && state.plays_before == 0 && std::mem::take(&mut state.play_due);
-        if plays && !as_told {
-            state.plays_before = state.plays_before.saturating_sub(1);
-        }
-        let again = state.loaded.len() > 1
-            && (plays || matches!(event, TransportState::Stopped | TransportState::NoMedia));
-        let news = *event != state.status.state && !as_told;
-        let doubted = before || (news && (state.asked || again));
-        if doubted {
-            state.doubted = Some(event.clone());
-        } else {
-            state.asked = false;
-        }
-        doubted
-    }
-
-    /// An event's LastChange, from `of`.
-    fn changed(&self, of: Evented, last_change: &Element) {
+    /// An event's LastChange, from `of`, taken in its `state`.
+    fn changed(&self, state: &mut State, of: Evented, last_change: &Element) {
         let instance = last_change
             .children("InstanceID")
             .find(|instance| instance.attribute("val") == Some("0"))
@@ -627,13 +660,11 @@ impl Inner {
                 let uri = value("AVTransportURI").or(value("CurrentTrackURI"));
                 // Asked about on the next poll rather than here, as the
                 // renderer may be waiting to send this thread another event.
-                if uri.is_some_and(|uri| self.foreign(uri)) {
-                    self.state().suspect = true;
-                }
-                let playing = uri.and_then(|uri| self.ours(uri));
-                let before = (playing.as_ref()).is_some_and(|url| self.state().is_before(url));
-                let state = value("TransportState").map(TransportState::parse);
-                let doubted = (state.as_ref()).is_some_and(|state| self.doubts(state, before));
+                state.suspect |= uri.is_some_and(|uri| state.foreign(uri));
+                let playing = uri.and_then(|uri| state.ours(uri));
+                let before = (playing.as_ref()).is_some_and(|url| state.is_before(url));
+                let does = value("TransportState").map(TransportState::parse);
+                let doubted = (does.as_ref()).is_some_and(|does| state.doubts(does, before));
                 if doubted || before {
                     return self.wake();
                 }
@@ -643,13 +674,13 @@ impl Inner {
                     .filter(|duration| *duration > 0.0);
                 let position = value("RelativeTimePosition").and_then(media::seconds);
                 let now = self.now();
-                self.update(|status| {
+                self.update_in(state, |status| {
                     if let Some(url) = playing {
                         status.playing(&url, now);
                     }
                     // Asked where it is now, which events seldom say: by the
                     // time that it plays is heard of, it's being asked.
-                    if state.is_some_and(|state| status.doing(state, now)) {
+                    if does.is_some_and(|does| status.doing(does, now)) {
                         self.wake();
                     }
                     if duration.is_some() {
@@ -664,7 +695,7 @@ impl Inner {
                 let level = value("Volume").and_then(|level| level.parse::<f32>().ok());
                 let muted = value("Mute").map(|muted| muted == "1" || muted == "true");
                 if level.is_some() || muted.is_some() {
-                    self.update_volume(|volume| {
+                    self.update_volume_in(state, |volume| {
                         if let Some(level) = level {
                             volume.level = (level / 100.0).clamp(0.0, 1.0);
                         }
@@ -677,7 +708,8 @@ impl Inner {
         }
     }
 
-    /// A NOTIFY from the renderer.
+    /// A NOTIFY from the renderer, taken in one step, unless the session
+    /// is over.
     fn event(&self, of: Evented, message: &Message) {
         let Ok(body) = Element::parse(&message.text()) else {
             return;
@@ -688,14 +720,15 @@ impl Inner {
         else {
             return;
         };
-        {
-            let mut state = self.state();
-            if !state.heard.contains(&of) {
-                state.heard.push(of);
-            }
+        let last_change = Element::parse(last_change.text());
+        let Some(mut state) = self.live() else {
+            return;
+        };
+        if !state.heard.contains(&of) {
+            state.heard.push(of);
         }
-        match Element::parse(last_change.text()) {
-            Ok(last_change) => self.changed(of, &last_change),
+        match last_change {
+            Ok(last_change) => self.changed(&mut state, of, &last_change),
             Err(err) => log::debug!("dlna: an event's LastChange: {err}"),
         }
     }
@@ -766,10 +799,13 @@ impl Inner {
             due
         };
         for mut subscription in due {
-            if self.ended.load(Ordering::Relaxed) {
-                // Left for the session's end to end.
-                self.state().subscriptions.push(subscription);
-                continue;
+            {
+                let mut state = self.state();
+                if state.over.is_some() {
+                    // Left for the session's end to end.
+                    state.subscriptions.push(subscription);
+                    continue;
+                }
             }
             let renewed = self.renew(&mut subscription).or_else(|err| {
                 log::debug!("dlna: renewing: {err}");
@@ -800,14 +836,54 @@ impl Inner {
         }
     }
 
-    fn end(&self, why: Ended) {
-        if self.ended.swap(true, Ordering::Relaxed) {
-            return;
+    /// Hear its events from `listener` on a thread of its own, from its
+    /// `addresses` alone.
+    fn start_hearing(
+        self: &Arc<Self>,
+        listener: Listener,
+        addresses: Vec<IpAddr>,
+    ) -> io::Result<JoinHandle<()>> {
+        let (inner, over) = (Arc::clone(self), Arc::clone(self));
+        self.state().hears.start(
+            "dlna events".into(),
+            move || listen(&inner, listener, &addresses),
+            // Nothing hears them now: what they'd say is asked instead.
+            move |ended| {
+                over.state().hears.end(&ended);
+                if let Err(said) = ended.how() {
+                    log::error!("dlna: hearing events stopped: {said}");
+                }
+            },
+        )
+    }
+
+    /// Ask it where it is on a thread of its own, woken by `wake`.
+    fn start_polling(self: &Arc<Self>, wake: clock::Receiver<()>) -> io::Result<JoinHandle<()>> {
+        let (inner, over) = (Arc::clone(self), Arc::clone(self));
+        self.state().polls.start(
+            "dlna poll".into(),
+            move || poll(&inner, &wake),
+            move |ended| over.polled(ended),
+        )
+    }
+
+    /// Nothing asks where it is any more: the session is over, where it
+    /// isn't by our hand already.
+    fn polled(&self, ended: threads::Ended<Option<Ended>>) {
+        let mut state = self.state();
+        state.polls.end(&ended);
+        let why = ended.how().unwrap_or_else(|said| {
+            log::error!("dlna: polling stopped: {said}");
+            Some(Ended::Gone)
+        });
+        if let Some(why) = why
+            && state.over.is_none()
+        {
+            state.over = Some(Over::Ended(why));
+            log::info!("dlna: the session ended: {why:?}");
+            // However much it said that isn't read yet.
+            self.events.last(Event::Ended(why));
         }
-        self.state().ended = Some(why);
-        log::info!("dlna: the session ended: {why:?}");
-        // However much it said that isn't read yet.
-        self.events.last(Event::Ended(why));
     }
 }
 
@@ -840,9 +916,7 @@ fn listen(inner: &Inner, mut listener: Listener, addresses: &[IpAddr]) {
         let status = if of.is_some() { 200 } else { 412 };
         let _ = http::respond(&stream, status, &[], &[]);
         drop(stream);
-        if let Some(of) = of
-            && !inner.ended.load(Ordering::Relaxed)
-        {
+        if let Some(of) = of {
             inner.event(of, &message);
         }
     }
@@ -850,28 +924,26 @@ fn listen(inner: &Inner, mut listener: Listener, addresses: &[IpAddr]) {
 
 /// Ask where it is every `POLL` on the session's clock, or as often as
 /// asked, and at once when woken, until the waker goes or the session's
-/// over.
-fn poll(inner: &Inner, wake: &clock::Receiver<()>) {
+/// over: how it ended, where what it says or doesn't is its end.
+fn poll(inner: &Inner, wake: &clock::Receiver<()>) -> Option<Ended> {
     let mut unanswered = 0;
     for polls in 0u32.. {
         let every = Duration::from_millis(inner.poll_every.load(Ordering::Relaxed));
         match wake.recv_within(every) {
             Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => return None,
         }
-        if inner.ended.load(Ordering::Relaxed) {
-            return;
-        }
+        drop(inner.live()?);
         inner.renew_due();
         match inner.poll(polls) {
             Ok(None) => unanswered = 0,
-            Ok(Some(ended)) => return inner.end(ended),
+            Ok(ended @ Some(_)) => return ended,
             Err(err) if err.is_unreachable() => {
                 log::debug!("dlna: polling: {err}");
                 unanswered += 1;
                 if unanswered >= GONE_AFTER {
                     log::info!("dlna: the renderer stopped answering");
-                    return inner.end(Ended::Gone);
+                    return Some(Ended::Gone);
                 }
             }
             Err(err) => {
@@ -880,6 +952,7 @@ fn poll(inner: &Inner, wake: &clock::Receiver<()>) {
             }
         }
     }
+    None
 }
 
 /// A session with a renderer.
@@ -925,15 +998,11 @@ impl Session {
             state: Mutex::default(),
             events,
             callback: callback(listening, &token()),
-            ended: AtomicBool::new(false),
             poll_every: AtomicU64::new(POLL.as_millis() as u64),
             polling: Mutex::new(Some(polling)),
             clock,
         });
-        let listened = Arc::clone(&inner);
-        let listener = thread::Builder::new()
-            .name("dlna events".into())
-            .spawn(move || listen(&listened, listener, &addresses))?;
+        let listener = inner.start_hearing(listener, addresses)?;
         let services = [
             (Evented::AvTransport, Some(&device.av_transport)),
             (Evented::RenderingControl, device.rendering_control.as_ref()),
@@ -947,11 +1016,7 @@ impl Session {
                 Err(err) => log::info!("dlna: no events from {}, polling: {err}", of.path()),
             }
         }
-        let polled = Arc::clone(&inner);
-        let poller = thread::Builder::new()
-            .name("dlna poll".into())
-            .spawn(move || poll(&polled, &wake));
-        let poller = match poller {
+        let poller = match inner.start_polling(wake) {
             Ok(poller) => poller,
             Err(err) => {
                 if closing.stop() {
@@ -1134,7 +1199,7 @@ impl Session {
 impl Drop for Session {
     /// Leave the renderer as it is, unsubscribed.
     fn drop(&mut self) {
-        self.inner.ended.store(true, Ordering::Relaxed);
+        self.inner.state().over.get_or_insert(Over::Closed);
         let woken = self.closing.stop();
         drop(lock(&self.inner.polling).take());
         // A renewal under way puts its subscription back when answered, so
@@ -1143,7 +1208,7 @@ impl Drop for Session {
             let _ = poller.join();
         }
         // One gone can't be told.
-        if self.inner.state().ended != Some(Ended::Gone) {
+        if self.inner.state().over != Some(Over::Ended(Ended::Gone)) {
             self.inner.unsubscribe();
         }
         if let Some(listener) = self.listener.take()
