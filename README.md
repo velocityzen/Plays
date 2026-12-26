@@ -242,12 +242,12 @@ no check yet (⬜), or a case that does not apply on that system (—):
 | Apple TV 3                                                      | ✅    | ⬜    |
 | TV of another make with AirPlay                                 | ✅    | ⬜    |
 | Streaming box of another make with AirPlay, such as a Roku      | ✅    | ⬜    |
-| Chromecast                                                      | ⬜    | ⬜    |
+| Chromecast                                                      | ✅    | ⬜    |
 | Google TV                                                       | ⬜    | ⬜    |
 | Nest speaker or display                                         | ⬜    | ⬜    |
 | DLNA speaker                                                    | ✅    | ⬜    |
 | DLNA TV                                                         | ✅    | ⬜    |
-| Another Plays, cast to and casting here                         | ⬜    | ⬜    |
+| Another Plays, cast to and casting here                         | ✅    | ⬜    |
 | A TV's speakers, for a window sent to it                        | ⬜    | —     |
 | A Studio Display's speakers, for a window sent or dragged to it | ✅    | —     |
 | A monitor's HDMI output with no speakers, set to Never          | ✅    | —     |
