@@ -5,4 +5,5 @@
 # How long the output takes, one number, read as sound is asked for: that
 # thread takes no lock.
 crates/media/src/output.rs 1
-src/cli/lua/stopping.rs 3
+# Where the signal handler writes: a handler takes no lock.
+src/cli/lua/stopping.rs 1

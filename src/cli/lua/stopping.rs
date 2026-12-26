@@ -10,9 +10,9 @@ use std::cell::RefCell;
 use std::ffi::CStr;
 use std::io::{self, PipeReader, Read};
 use std::os::fd::IntoRawFd;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use libc::c_int;
 use mlua::{Function, Lua, ffi};
@@ -35,22 +35,70 @@ pub const INTERRUPTED_STATUS: u8 = 130;
 /// How many instructions Lua runs between looks at whether Ctrl-C came.
 const LOOK_EVERY: c_int = 1000;
 
-/// Whether Ctrl-C was caught: what runs stops where it is.
-static CAUGHT: AtomicBool = AtomicBool::new(false);
-
-/// How many scripts have a function to run as they stop: with none,
-/// Ctrl-C ends the process at once.
-static WANTED: AtomicUsize = AtomicUsize::new(0);
+/// The scripts of the process that catch Ctrl-C.
+static SCRIPTS: Scripts = Scripts::new();
 
 /// The pipe's end the signal handler writes to.
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 
-/// Where what waits for events, or for programs, is woken: each script's
-/// inbox, by the script's number.
-static WAITING: Mutex<Vec<(u64, Sender<Came>)>> = Mutex::new(Vec::new());
-
 /// The number the next script catching Ctrl-C has.
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Scripts with a function to run as they stop, for which Ctrl-C is
+/// caught: with none, it ends the process at once.
+struct Scripts {
+    /// Where what waits for events, or for programs, is woken: each
+    /// script's inbox, by the script's number.
+    waiting: Mutex<Vec<(u64, Sender<Came>)>>,
+    /// Whether Ctrl-C was caught: what runs stops where it is. Set with
+    /// `waiting` held, so never for a script let go of.
+    stopping: AtomicBool,
+}
+
+impl Scripts {
+    const fn new() -> Self {
+        Self {
+            waiting: Mutex::new(Vec::new()),
+            stopping: AtomicBool::new(false),
+        }
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, Vec<(u64, Sender<Came>)>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ctrl-C came, taken as `handled` says: the scripts told to stop, what
+    /// waits woken. False with none to stop.
+    fn stop(&self, handled: impl FnOnce()) -> bool {
+        let waiting = self.waiting();
+        handled();
+        if waiting.is_empty() {
+            return false;
+        }
+        self.stopping.store(true, Ordering::SeqCst);
+        for (_, inbox) in waiting.iter() {
+            inbox.send(Came::Interrupted).ok();
+        }
+        true
+    }
+
+    /// Ctrl-C is caught for script `number` no more: one caught by then
+    /// told it to stop, and none does after.
+    fn let_go(&self, number: u64) {
+        self.waiting().retain(|(of, _)| *of != number);
+    }
+
+    /// Whether what runs is to stop.
+    fn stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
+    /// What runs from now on isn't to stop: a script's function, once the
+    /// script was let go of.
+    fn calm(&self) {
+        self.stopping.store(false, Ordering::SeqCst);
+    }
+}
 
 /// The function a script runs as it stops, if it gave one, and whether
 /// Ctrl-C is caught for it.
@@ -90,9 +138,7 @@ impl OnStop {
     /// Ctrl-C ends the process at once again, but for other scripts'.
     fn let_go(&self) {
         if let Some(number) = self.catching.take() {
-            WANTED.fetch_sub(1, Ordering::SeqCst);
-            let mut waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
-            waiting.retain(|(of, _)| *of != number);
+            SCRIPTS.let_go(number);
         }
     }
 }
@@ -105,7 +151,7 @@ impl Drop for OnStop {
 
 /// Whether Ctrl-C was caught, and what runs is to stop.
 pub fn caught() -> bool {
-    CAUGHT.load(Ordering::SeqCst)
+    SCRIPTS.stopping()
 }
 
 /// Fine, unless Ctrl-C was caught: then failing, so what runs stops
@@ -119,9 +165,9 @@ pub fn unless_caught() -> mlua::Result<()> {
 }
 
 /// As the function run on stopping begins: it waits and sleeps as it says,
-/// though Ctrl-C was caught.
+/// though Ctrl-C was caught. Taking the function let go of the script.
 pub fn calm(lua: &Lua) {
-    CAUGHT.store(false, Ordering::SeqCst);
+    SCRIPTS.calm();
     lua.remove_hook();
 }
 
@@ -141,11 +187,9 @@ fn catch(lua: &Lua, inbox: Sender<Came>) -> mlua::Result<u64> {
         })?;
     }
     let number = NEXT.fetch_add(1, Ordering::SeqCst);
-    WAITING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push((number, inbox));
-    WANTED.fetch_add(1, Ordering::SeqCst);
+    let mut waiting = SCRIPTS.waiting();
+    waiting.push((number, inbox));
+    // With them held, as one that came before is handled (`heard`).
     handle(caught_signal as *const () as libc::sighandler_t);
     Ok(number)
 }
@@ -185,17 +229,10 @@ fn heard(mut reader: PipeReader) {
     let mut byte = [0];
     while reader.read_exact(&mut byte).is_ok() {
         // The next ends the process at once.
-        handle(libc::SIG_DFL);
-        if WANTED.load(Ordering::SeqCst) == 0 {
+        if !SCRIPTS.stop(|| handle(libc::SIG_DFL)) {
             // SAFETY: raise(3) takes any signal number; SIGINT, handled as
             // by default now, ends the process as Ctrl-C does.
             unsafe { libc::raise(libc::SIGINT) };
-            continue;
-        }
-        CAUGHT.store(true, Ordering::SeqCst);
-        let waiting = WAITING.lock().unwrap_or_else(PoisonError::into_inner);
-        for (_, inbox) in waiting.iter() {
-            inbox.send(Came::Interrupted).ok();
         }
     }
 }

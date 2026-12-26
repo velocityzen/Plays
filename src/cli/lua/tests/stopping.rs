@@ -3,11 +3,13 @@
 //! goes. Ctrl-C is in `cli::tests`, the script a process of its own.
 
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use gpui::TestAppContext;
 use serde_json::{Value, json};
 
+use super::{Came, Scripts};
 use crate::api::socket::clock::Clock;
 use crate::api::socket::tests::serving;
 use crate::cli::tests::{listening, plays, plays_timed, plays_while};
@@ -135,4 +137,33 @@ fn the_function_doesnt_run_as_plays_goes(cx: &mut TestAppContext) {
         cx.quit();
     });
     assert_eq!(ran.out, "", "{ran:?}");
+}
+
+/// A script ending by itself just as Ctrl-C is heard was told to stop
+/// before it was let go of, or isn't told at all: its function, which runs
+/// after, isn't stopped.
+#[test]
+fn a_script_ending_as_ctrl_c_is_heard_isnt_told_to_stop_after() {
+    let scripts = Scripts::new();
+    let (inbox, came) = mpsc::channel();
+    scripts.waiting().push((1, inbox));
+    let ends = || {
+        scripts.let_go(1);
+        scripts.calm();
+    };
+    // In the middle of it, if the script gets to.
+    let heard = scripts.stop(|| {
+        if scripts.waiting.try_lock().is_ok() {
+            ends();
+        }
+    });
+    assert!(heard);
+    assert!(matches!(came.try_recv(), Ok(Came::Interrupted)));
+    assert!(scripts.stopping());
+    ends();
+    assert!(!scripts.stopping());
+
+    // Heard after, there's none to stop: Ctrl-C ends the process.
+    assert!(!scripts.stop(|| {}));
+    assert!(!scripts.stopping());
 }
