@@ -124,6 +124,7 @@ cargo test plays_through_the_devices_here -- --ignored --nocapture
 cargo run -p chromecast --example chromecast -- list
 cargo run -p dlna --example dlna -- list
 cargo run -p airplay --example airplay -- list
+cargo run -p roon --example roon -- list
 ```
 
 - `script/check`: formatting, clippy in debug and release builds, the

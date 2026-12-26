@@ -1,0 +1,36 @@
+[package]
+name = "roon"
+version = "0.1.0"
+edition = "2024"
+description = "Finds a Roon Server, says which outputs it has, and has one play a URL, driving it while it does"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+# A pretend server on this computer, for tests here and in what uses the
+# crate, and clients and browsers timed by a clock the test steps.
+fake = ["network/testing"]
+
+[dependencies]
+# A WebSocket's key, and the answer to it.
+base64 = "0.23"
+if-addrs = { workspace = true }
+log = { workspace = true }
+network = { workspace = true }
+rand = "0.9"
+serde_json = { workspace = true }
+sha1 = "0.10"
+# Multicast on a chosen interface.
+socket2 = { workspace = true, features = ["all"] }
+# How a client's threads say that they ended.
+threads = { workspace = true }
+
+[dev-dependencies]
+# The property and fuzz tests; `HEGEL_DEFAULT_PROFILE=fuzz` runs the
+# fuzz tests, of what a server might send, long.
+hegeltest = { workspace = true }
+# A clock the tests step, and waiting on what changes.
+network = { workspace = true, features = ["testing"] }

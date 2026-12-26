@@ -39,6 +39,17 @@ fn heads_have_headers_whatever_their_case() {
 }
 
 #[test]
+fn what_came_past_the_last_message_is_left_for_what_follows_it() {
+    let wire = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n\r\n\x82\x01a";
+    let mut reader = Reader::default();
+    let mut stream = &wire[..];
+    let said = reader.read(&mut stream, false).unwrap().unwrap();
+    assert_eq!(said.head.status(), Some(101));
+    assert_eq!(reader.left(), b"\x82\x01a");
+    assert!(Reader::default().left().is_empty());
+}
+
+#[test]
 fn messages_one_after_another_keep_what_came_past_each() {
     let wire = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Length: 5\r\n\r\nhello\
                      POST /feedback RTSP/1.0\r\nCSeq: 2\r\n\r\n";

@@ -137,6 +137,12 @@ impl Reader {
         Ok(Some(Message { head, body }))
     }
 
+    /// What was read past the last message: for a connection that goes on
+    /// as something else after it, as one that's now a WebSocket.
+    pub fn left(mut self) -> Vec<u8> {
+        self.buffer.split_off(self.at)
+    }
+
     /// The head, to the blank line after its headers; blank lines before
     /// its start line are skipped. `None` if the stream ends before it.
     fn head(&mut self, stream: &mut impl Read) -> io::Result<Option<Head>> {
