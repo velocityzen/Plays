@@ -56,6 +56,8 @@ pub(crate) struct TestPlatform {
     pub(crate) status_item: RefCell<Option<(crate::StatusItem, Vec<u8>)>>,
     status_menu_tracking: RefCell<Option<Box<dyn FnMut(bool)>>>,
     pub(crate) in_dock: Cell<bool>,
+    /// Plays: what the Dock menu lists, as last set.
+    pub(crate) dock_menu: RefCell<Vec<crate::MenuItem>>,
     /// Plays: what says whether a menu item runs for its key.
     validate_app_menu_key: RefCell<Option<Box<dyn FnMut(&dyn crate::Action) -> bool>>>,
     pub text_system: Arc<dyn PlatformTextSystem>,
@@ -163,6 +165,7 @@ impl TestPlatform {
             status_item: Default::default(),
             status_menu_tracking: Default::default(),
             in_dock: Cell::new(true),
+            dock_menu: Default::default(),
             app_menu_tracking: Default::default(),
             validate_app_menu_key: Default::default(),
             #[cfg(target_os = "windows")]
@@ -506,7 +509,11 @@ impl Platform for TestPlatform {
     fn on_app_menu_tracking(&self, callback: Box<dyn FnMut(bool)>) {
         *self.app_menu_tracking.borrow_mut() = Some(callback);
     }
-    fn set_dock_menu(&self, _menu: Vec<crate::MenuItem>, _keymap: &Keymap) {}
+
+    // Plays: kept, for tests to read.
+    fn set_dock_menu(&self, menu: Vec<crate::MenuItem>, _keymap: &Keymap) {
+        *self.dock_menu.borrow_mut() = menu;
+    }
 
     fn set_status_item(&self, item: Option<(crate::StatusItem, Vec<u8>)>) {
         *self.status_item.borrow_mut() = item;

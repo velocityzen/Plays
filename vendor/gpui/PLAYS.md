@@ -693,7 +693,11 @@ the menus set, for `App::get_menus`, and
 actions of the menu bar's items and the Dock menu's are kept apart, each
 let go of as its menu is set again (`MenuActions::anew`), where one list
 took every menu bar ever set. The Dock menu's items are tagged from -1 down,
-and the status item's from 2³².
+and the status item's from 2³². The Dock menu is made as the Dock asks for
+it (`applicationDockMenu:`), of what `App::set_dock_menu` last gave it, and
+shows no keys. macOS doesn't tell the app that it's open, and an item picked
+in it ran what the menu set since had at its place, or hung the app where
+that had none. Test support: `TestAppContext::dock_menu`.
 
 `src/app/status_item.rs`, `src/platform/mac/status_item.rs`, in place of a
 file of gpui's that nothing built, and `src/platform/mac/platform.rs`: the

@@ -36,7 +36,7 @@ use cocoa::{
     },
 };
 use core_foundation::{
-    base::{CFRelease, CFType, CFTypeRef, OSStatus, TCFType},
+    base::{CFType, CFTypeRef, OSStatus, TCFType},
     boolean::CFBoolean,
     data::CFData,
     dictionary::{CFDictionary, CFDictionaryRef, CFMutableDictionary},
@@ -227,7 +227,8 @@ pub(crate) struct MacPlatformState {
     menu_actions: MenuActions,
     open_urls: Option<Box<dyn FnMut(Vec<String>)>>,
     finish_launching: Option<Box<dyn FnOnce()>>,
-    dock_menu: Option<id>,
+    /// Plays: what the Dock menu lists, made a menu as the Dock asks for it.
+    dock_items: Vec<MenuItem>,
     /// Plays: the app's icon in the menu bar, and what hears its menu open
     /// and close.
     status_item: Option<NativeStatusItem>,
@@ -248,6 +249,23 @@ impl Default for MacPlatform {
 }
 
 impl MacPlatform {
+    /// Plays: the Dock menu, made anew as the Dock opens it, of what it was
+    /// last set to, `delegate` the app's; null where that's nothing. What's
+    /// picked in it runs as it showed, though it's set again while it's open:
+    /// macOS doesn't tell the app that it opens or closes.
+    unsafe fn dock_menu(&self, delegate: id) -> id {
+        let mut state = self.0.lock();
+        let items = state.dock_items.clone();
+        if items.is_empty() {
+            return nil;
+        }
+        let actions = &mut state.menu_actions.anew(MenuKind::Dock);
+        unsafe {
+            self.create_dock_menu(items, delegate, actions, &Keymap::default())
+                .autorelease()
+        }
+    }
+
     pub(crate) fn new(headless: bool) -> Self {
         let dispatcher = Arc::new(MacDispatcher);
 
@@ -280,7 +298,7 @@ impl MacPlatform {
             menu_actions: Default::default(),
             open_urls: None,
             finish_launching: None,
-            dock_menu: None,
+            dock_items: Vec::new(),
             status_item: None,
             status_menu_tracking: None,
             front: Front::default(),
@@ -1069,16 +1087,10 @@ impl Platform for MacPlatform {
         self.0.lock().menus.clone()
     }
 
-    fn set_dock_menu(&self, menu: Vec<MenuItem>, keymap: &Keymap) {
-        unsafe {
-            let app: id = msg_send![APP_CLASS, sharedApplication];
-            let mut state = self.0.lock();
-            let actions = &mut state.menu_actions.anew(MenuKind::Dock);
-            let new = self.create_dock_menu(menu, NSWindow::delegate(app), actions, keymap);
-            if let Some(old) = state.dock_menu.replace(new) {
-                CFRelease(old as _)
-            }
-        }
+    // Plays: only kept, for `dock_menu` to make a menu of. It shows no keys,
+    // as the status item's.
+    fn set_dock_menu(&self, menu: Vec<MenuItem>, _keymap: &Keymap) {
+        self.0.lock().dock_items = menu;
     }
 
     fn set_status_item(&self, item: Option<(StatusItem, Vec<u8>)>) {
@@ -1872,15 +1884,8 @@ extern "C" fn menu_will_open(this: &mut Object, _: Sel, _: id) {
 }
 
 extern "C" fn handle_dock_menu(this: &mut Object, _: Sel, _: id) -> id {
-    unsafe {
-        let platform = get_mac_platform(this);
-        let mut state = platform.0.lock();
-        if let Some(id) = state.dock_menu {
-            id
-        } else {
-            nil
-        }
-    }
+    let delegate: id = this;
+    unsafe { get_mac_platform(&mut *delegate).dock_menu(delegate) }
 }
 
 unsafe fn ns_string(string: &str) -> id {

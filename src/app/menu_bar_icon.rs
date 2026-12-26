@@ -1,8 +1,9 @@
 //! Plays' icon in the system's menu bar (macOS), as Settings → Windows
 //! has it (`Settings::in_menu_bar`), and its menu: what the block in front
-//! plays, its controls, and what opens a window or a file. It's set with the
-//! app's menus, as what it shows changes (`menus::look_again`). With the
-//! icon, Plays can leave the Dock (`Settings::leaves_dock`).
+//! plays, its controls, and what opens a window or a file. The menu of
+//! Plays' icon in the Dock lists the same. Both are set with the app's
+//! menus, as what they show changes (`menus::look_again`). With the icon,
+//! Plays can leave the Dock (`Settings::leaves_dock`).
 
 use std::cell::Cell;
 
@@ -19,12 +20,12 @@ use crate::settings::Settings;
 const TITLE_LENGTH: usize = 40;
 
 /// Run a command, and bring Plays to the front to show what it did: the
-/// menu of its icon opens over other apps.
+/// menus of its icons open over other apps.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = plays, no_json)]
 struct Forward(Invocation);
 
-/// What the block in front plays, as the icon's menu shows it.
+/// What the block in front plays, as the menus of Plays' icons show it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Playing {
     /// The API's name for its window.
@@ -64,12 +65,24 @@ pub(super) fn register(cx: &mut App) {
     });
 }
 
-/// The icon and its menu, as `state` has things; none where Settings have
-/// none.
+/// The icon in the menu bar and its menu, as `state` has things: the Dock
+/// menu's items, and Quit. None where Settings have none.
 pub(super) fn item(state: &MenuState) -> Option<StatusItem> {
     if !state.menu_bar_icon {
         return None;
     }
+    let mut menu = dock_menu(state);
+    menu.extend(items(&["app.quit"], state));
+    Some(StatusItem {
+        icon: assets::MENU_BAR_ICON.into(),
+        name: "Plays".into(),
+        items: menu,
+    })
+}
+
+/// The menu of Plays' icon in the Dock, as `state` has things. macOS adds
+/// Quit to it, with the windows and Hide.
+pub(super) fn dock_menu(state: &MenuState) -> Vec<MenuItem> {
     let forward = |command: &str| {
         let title = api::find(command).map_or(command, |spec| spec.title);
         let invocation = Invocation::new(command).from(Source::Action);
@@ -87,12 +100,7 @@ pub(super) fn item(state: &MenuState) -> Option<StatusItem> {
         MenuItem::separator(),
         forward("app.settings.open"),
     ]);
-    menu.extend(items(&["app.quit"], state));
-    Some(StatusItem {
-        icon: assets::MENU_BAR_ICON.into(),
-        name: "Plays".into(),
-        items: menu,
-    })
+    menu
 }
 
 /// What plays, which goes to its window, and its controls.

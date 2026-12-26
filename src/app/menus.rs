@@ -57,10 +57,11 @@ pub(super) fn set_menus(cx: &mut App) {
     show(now, cx);
 }
 
-/// Set the menu bar, and the menu of Plays' icon there, from `state`, which
-/// is kept as what they show.
+/// Set the menu bar, and the menus of Plays' icons there and in the Dock,
+/// from `state`, which is kept as what they show.
 fn show(state: MenuState, cx: &mut App) {
     cx.set_status_item(menu_bar_icon::item(&state));
+    cx.set_dock_menu(menu_bar_icon::dock_menu(&state));
     cx.set_global(state);
     let menus = menus(cx);
     cx.set_menus(menus);
@@ -623,7 +624,7 @@ fn open_recent(open: &OpenRecent, cx: &mut App) {
             .with_args(args)
             .from(Source::Action);
         api::dispatch(invocation, cx);
-        // Picked in the menu of Plays' icon, another app is in front.
+        // Picked in the menu of one of Plays' icons, another app is in front.
         cx.defer(|cx| cx.activate(true));
     });
 }
@@ -693,9 +694,10 @@ pub(super) struct MenuState {
     /// The addresses of the files and streams played lately, the latest
     /// first.
     recent_files: Vec<String>,
-    /// Whether Plays has its icon in the menu bar, and what the block in
-    /// front plays, for the icon's menu alone.
+    /// Whether Plays has its icon in the menu bar.
     pub(super) menu_bar_icon: bool,
+    /// What the block in front plays, for the menus of Plays' icons there
+    /// and in the Dock.
     pub(super) playing: Option<Playing>,
 }
 
@@ -751,8 +753,7 @@ impl MenuState {
         let (devices, speakers) = Casting::devices_for(cx, holds)
             .into_iter()
             .partition(|device| device.shows == Shows::Video);
-        let menu_bar_icon = cx.global::<Settings>().in_menu_bar();
-        let playing = window.filter(|_| menu_bar_icon).and_then(|window| {
+        let playing = window.and_then(|window| {
             let window = window.read(cx).ok()?;
             let block = window.active_player()?;
             Some(Playing::of(window.id().to_string(), block.read(cx)))
@@ -782,7 +783,7 @@ impl MenuState {
             others,
             states,
             recent_files: recents::FILES.list(cx),
-            menu_bar_icon,
+            menu_bar_icon: cx.global::<Settings>().in_menu_bar(),
             playing,
         }
     }

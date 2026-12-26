@@ -1,14 +1,14 @@
 //! What a smoke run asks macOS itself: whether an open or save dialog is
 //! up, in front of the app's windows and floating, as the window server
-//! has them; which menu is Help; what keys do in a text field of its own;
-//! and a window's sides dragged.
+//! has them; which menu is Help; the Dock's menu; what keys do in a text
+//! field of its own; and a window's sides dragged.
 
 use gpui::Window;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType,
+    NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSMenu,
     NSNormalWindowLevel, NSResponder, NSWindow, NSWindowNumberListOptions, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString};
@@ -54,6 +54,42 @@ pub fn help_menu() -> Option<String> {
     let mtm = MainThreadMarker::new()?;
     let menu = NSApplication::sharedApplication(mtm).helpMenu()?;
     Some(menu.title().to_string())
+}
+
+/// The menu the app gives the Dock as it opens it, which macOS adds its own
+/// rows to.
+pub struct DockMenu(Retained<NSMenu>);
+
+impl DockMenu {
+    /// It, asked for as the Dock's opened; none where the app gives none.
+    pub fn asked() -> Option<Self> {
+        let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
+        let delegate = app.delegate()?;
+        // SAFETY: the app's delegate answers it, with a menu or none, on the
+        // main thread.
+        let menu: Option<Retained<NSMenu>> =
+            unsafe { msg_send![&*delegate, applicationDockMenu: &*app] };
+        menu.map(Self)
+    }
+
+    /// The title of the item at `index`, from 0, if it has one there.
+    pub fn title(&self, index: isize) -> Option<String> {
+        Some(self.0.itemAtIndex(index)?.title().to_string())
+    }
+
+    /// Each item's title, and whether it can be picked, as macOS asks the
+    /// app. Not in an update of the app, which is asked in one.
+    pub fn listed(&self) -> Vec<(String, bool)> {
+        self.0.update();
+        (self.0.itemArray().iter())
+            .map(|item| (item.title().to_string(), item.isEnabled()))
+            .collect()
+    }
+
+    /// Pick the item at `index`, from 0. Not in an update of the app.
+    pub fn pick(&self, index: isize) {
+        self.0.performActionForItemAtIndex(index);
+    }
 }
 
 /// Close the open or save dialog, as its Cancel button does.

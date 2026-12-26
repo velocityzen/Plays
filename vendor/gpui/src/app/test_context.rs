@@ -424,6 +424,11 @@ impl TestAppContext {
         self.test_platform.simulate_status_menu(open);
     }
 
+    /// Plays: what the menu of the app's icon in the Dock lists.
+    pub fn dock_menu(&self) -> Vec<crate::MenuItem> {
+        self.test_platform.dock_menu.borrow().clone()
+    }
+
     /// Plays: whether the app is in the Dock.
     pub fn in_dock(&self) -> bool {
         self.test_platform.in_dock.get()

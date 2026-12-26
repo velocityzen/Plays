@@ -7,6 +7,7 @@
 - Floating blocks (⌥⌘F) lift any block over the others in its window. Drag it to move it, or drag an edge to change its size
 - Lock window to media size, in Settings → Windows, keeps the shape of your videos as you resize. No black bars show
 - A menu bar icon (macOS), in Settings → Windows, shows what plays, with Play, Pause, Previous, Next, Mute and Open. You can also hide Plays from the Dock
+- A right click on the Dock icon (macOS) shows the same controls as the menu bar icon
 
 ### Music and playlists
 

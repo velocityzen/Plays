@@ -1,7 +1,7 @@
 //! Menu bars built of the items `set_menus` builds, which it sets on the
 //! main thread only, AppKit says, so not in a test; and without a
 //! `MacPlatform`, two of which made at once abort in macOS's keyboard
-//! layouts.
+//! layouts. And the Dock menu, of the one in a process of its own.
 
 use std::sync::Mutex;
 
@@ -97,4 +97,63 @@ fn a_menu_bar_without_services_leaves_it_for_the_next_with_it() {
     assert_eq!(the_apps(), first, "the app keeps it");
     let again = bar(true);
     assert_eq!(services_in(again), first, "the same, not another");
+}
+
+crate::actions!(dock_menu_test, [Play, Pause, Quit]);
+
+/// The title, the action's name and the key of each item in `menu`.
+fn listed(platform: &MacPlatform, menu: id) -> Vec<(String, &'static str, String)> {
+    let text = |text: id| unsafe {
+        CStr::from_ptr(text.UTF8String() as *mut c_char)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let count: NSInteger = unsafe { msg_send![menu, numberOfItems] };
+    (0..count)
+        .map(|index| unsafe {
+            let item: id = msg_send![menu, itemAtIndex: index];
+            let tag: NSInteger = msg_send![item, tag];
+            let state = platform.0.lock();
+            let action = state.menu_actions.get(tag).map_or("none", |a| a.name());
+            let (title, key) = (msg_send![item, title], msg_send![item, keyEquivalent]);
+            (text(title), action, text(key))
+        })
+        .collect()
+}
+
+/// The Dock is given the menu as last set, made as it asks. One it has open
+/// runs what it shows, whatever the menu is set to meanwhile.
+#[test]
+fn the_dock_menu_runs_what_it_showed_as_the_dock_asked_for_it() {
+    if !alone(
+        module_path!(),
+        "the_dock_menu_runs_what_it_showed_as_the_dock_asked_for_it",
+    ) {
+        return;
+    }
+    let platform = MacPlatform::new(true);
+    let keymap = Keymap::new(vec![crate::KeyBinding::new("space", Play, None)]);
+    let set = |items| platform.set_dock_menu(items, &keymap);
+    let asked = || unsafe { platform.dock_menu(nil) };
+    let row = |title: &str, action| (title.to_string(), action, String::new());
+    assert!(asked().is_null(), "macOS's own rows alone till it's set");
+
+    set(vec![MenuItem::action("Play", Play)]);
+    let open = asked();
+    let playing = [row("Play", "dock_menu_test::Play")];
+    assert_eq!(listed(&platform, open), playing, "with no key");
+    set(vec![
+        MenuItem::action("Quit", Quit),
+        MenuItem::action("Pause", Pause),
+    ]);
+    assert_eq!(listed(&platform, open), playing, "still open");
+    assert_eq!(
+        listed(&platform, asked()),
+        [
+            row("Quit", "dock_menu_test::Quit"),
+            row("Pause", "dock_menu_test::Pause")
+        ]
+    );
+    set(Vec::new());
+    assert!(asked().is_null());
 }

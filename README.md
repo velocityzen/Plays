@@ -52,6 +52,7 @@ GPU-accelerated UI framework of Zed.
 - Name blocks and windows
 - Float on top, always or only during playback
 - Keeps running with no window open, as you set: an icon in the menu bar controls it, and it can leave the Dock (macOS)
+- The menu of the Dock icon has the same controls as the menu bar icon (macOS)
 - Video only (`H` Hide _all_ of UI): no panel and no window buttons
 - Picture in Picture (macOS 26 and later)
 

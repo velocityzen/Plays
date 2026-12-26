@@ -136,6 +136,9 @@ pub enum Scenario {
     /// The Help menu, which macOS puts its own search of the menus' items
     /// in; macOS only.
     HelpMenu,
+    /// The Dock menu given to macOS as the Dock asks for it, and what's
+    /// picked in it done; macOS only.
+    DockMenu,
     /// ⌘A selecting all that's typed in a text field of macOS's own, as the
     /// Help menu's search is, which no Edit menu gives it; macOS only.
     EditingKeys,
@@ -157,7 +160,7 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -172,6 +175,7 @@ impl Scenario {
         Self::Cli,
         Self::NextEpisode,
         Self::HelpMenu,
+        Self::DockMenu,
         Self::EditingKeys,
         Self::HeldUp,
         Self::AddDialogs,
@@ -196,6 +200,7 @@ impl Scenario {
             Self::Cli => "cli",
             Self::NextEpisode => "next-episode",
             Self::HelpMenu => "help-menu",
+            Self::DockMenu => "dock-menu",
             Self::EditingKeys => "editing-keys",
             Self::HeldUp => "held-up",
             Self::AddDialogs => "add-dialogs",
@@ -278,6 +283,7 @@ pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
     if matches!(
         scenario,
         Scenario::HelpMenu
+            | Scenario::DockMenu
             | Scenario::EditingKeys
             | Scenario::HeldUp
             | Scenario::AddDialogs
@@ -406,6 +412,8 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             #[cfg(target_os = "macos")]
             Scenario::HelpMenu => help_menu(cx).await,
             #[cfg(target_os = "macos")]
+            Scenario::DockMenu => dock_menu(cx).await,
+            #[cfg(target_os = "macos")]
             Scenario::EditingKeys => editing_keys(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::HeldUp => held_up(cx).await,
@@ -417,6 +425,7 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::Locked => locked(cx).await,
             #[cfg(not(target_os = "macos"))]
             Scenario::HelpMenu
+            | Scenario::DockMenu
             | Scenario::EditingKeys
             | Scenario::HeldUp
             | Scenario::AddDialogs
@@ -933,6 +942,32 @@ async fn help_menu(cx: &mut AsyncApp) -> Result<(), String> {
         system::help_menu().as_deref() == Some("Help")
     })
     .await
+}
+
+/// The Dock is given a menu of what plays, whose items macOS finds can run,
+/// and Pause, then Play picked in it do so, the menu following. Asked for
+/// and picked outside the app's updates, as macOS does.
+#[cfg(target_os = "macos")]
+async fn dock_menu(cx: &mut AsyncApp) -> Result<(), String> {
+    open(cx, &["clip.mp4"]).await?;
+    settle(cx).await?;
+    check_playing(cx).await?;
+    for (pick, then) in [("Pause", "Play"), ("Play", "Pause")] {
+        let menu = system::DockMenu::asked().ok_or("the Dock is given no menu")?;
+        let listed = menu.listed();
+        let first: Vec<_> = (listed.iter().take(2))
+            .map(|(title, enabled)| (title.as_str(), *enabled))
+            .collect();
+        if first != [("clip.mp4", true), (pick, true)] {
+            return Err(format!("the Dock menu lists {listed:?}"));
+        }
+        menu.pick(1);
+        wait_for(cx, &format!("the Dock menu to list {then}"), |_| {
+            system::DockMenu::asked().is_some_and(|menu| menu.title(1).as_deref() == Some(then))
+        })
+        .await?;
+    }
+    check_playing(cx).await
 }
 
 /// The picture moves on while the main thread is held up, as it is while
