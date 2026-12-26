@@ -440,30 +440,34 @@ impl Previewer {
             let work = self.work.as_mut().expect("opened for it");
             work.preview(ask, changes, &self.control, &self.name);
         }
-        self.work = None;
-        self.control.open.store(false, Ordering::Relaxed);
         changed();
     }
 
     /// The spot to show next, with its count: none once it stops, or
     /// nothing's been asked for a while. Its decoder is let go of once
-    /// nothing's been asked for a little while.
+    /// nothing's been asked for a little while, and before it says its
+    /// thread is done, as another may start then, with one of its own.
     fn next(&mut self) -> Option<(Ask, u64)> {
         let control = self.control.clone();
         loop {
             {
                 let mut state = control.state.lock();
                 loop {
-                    if control.stopped() {
-                        state.running = false;
-                        return None;
-                    }
-                    if let Some(ask) = state.asked
+                    let stopped = control.stopped();
+                    if !stopped
+                        && let Some(ask) = state.asked
                         && !state.answered()
                     {
                         return Some((ask, state.changes));
                     }
                     let idle = control.time.now().saturating_duration_since(state.last);
+                    if self.work.is_some() && (stopped || idle >= control.idle.decoder) {
+                        break;
+                    }
+                    if stopped {
+                        state.running = false;
+                        return None;
+                    }
                     if idle >= control.idle.pictures {
                         // Kept till it's let go of where it looks in the
                         // cache: the file's pictures, while it's open.
@@ -474,9 +478,6 @@ impl Previewer {
                         state.asked = None;
                         state.running = false;
                         return None;
-                    }
-                    if self.work.is_some() && idle >= control.idle.decoder {
-                        break;
                     }
                     let until = if self.work.is_some() {
                         control.idle.decoder

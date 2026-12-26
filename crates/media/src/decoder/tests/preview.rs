@@ -353,6 +353,28 @@ fn idle_it_lets_go_of_its_decoder_then_of_its_pictures_and_thread() {
     assert!(previewing.is_running() && previewing.kept() == 1);
 }
 
+/// By when its thread is done, idle or stopped, it holds no decoder, as
+/// another thread may start then, with one of its own.
+#[test]
+fn it_lets_go_of_its_decoder_before_its_thread_is_done() {
+    for stops in [false, true] {
+        let time = Time::stepped(Instant::now());
+        let path = fixture("clip.mp4");
+        let (preview, previewing) = previewing_with(&path, 2.0, false, (IDLE, time.clone()));
+        // Its thread's work, done on the test's.
+        let mut previewer = Previewer::new(previewing.control.clone());
+        previewer.open(0).unwrap();
+        assert!(previewing.holds_decoder());
+        if stops {
+            drop(preview);
+        } else {
+            time.step(IDLE.pictures);
+        }
+        assert!(previewer.next().is_none(), "done");
+        assert!(previewer.work.is_none() && !previewing.holds_decoder());
+    }
+}
+
 #[test]
 fn let_go_of_it_stops_and_lets_go_of_its_decoder() {
     let (preview, previewing) = previewing("clip-one-key.mp4", 6.0, false);
