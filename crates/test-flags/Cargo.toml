@@ -1,0 +1,14 @@
+[package]
+name = "test-flags"
+version = "0.1.0"
+edition = "2024"
+description = "The flags kept beside a lock where threads are started: each counted, so that no file gains one"
+license = "MIT"
+publish = false
+
+# How code is read, and a list of what's on its way out.
+[dependencies]
+test-timers = { path = "../test-timers" }
+
+[lints]
+workspace = true

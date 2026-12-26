@@ -7124,6 +7124,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "test-flags"
+version = "0.1.0"
+dependencies = [
+ "test-timers",
+]
+
+[[package]]
 name = "test-hooks"
 version = "0.1.0"
 dependencies = [

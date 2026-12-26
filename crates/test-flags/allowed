@@ -1,0 +1,15 @@
+# The files that start threads and still keep flags beside a lock, each
+# with how many. A count only goes down, and a line goes once its file has
+# none. crates/test-flags/src/lib.rs says what such a flag is.
+crates/airplay/src/receiver.rs 1
+crates/airplay/src/session.rs 1
+crates/chromecast/src/receiver.rs 1
+crates/chromecast/src/session.rs 1
+crates/dlna/src/receiver.rs 1
+crates/dlna/src/session.rs 1
+crates/media/src/decoder/prefetch.rs 1
+crates/media/src/output.rs 1
+crates/peers/src/receiver.rs 1
+src/api/socket/server.rs 1
+src/cast/link.rs 3
+src/cli/lua/stopping.rs 3

@@ -250,18 +250,18 @@ fn a_file_that_loses_timers_fails_until_its_line_says_so() {
 fn the_list_is_a_path_and_a_count_a_line() {
     let list = "# Comment\n\nsrc/a/tests/a.rs 2\ncrates/b/src/fake.rs 13\n";
     assert_eq!(
-        allowed(list),
+        LIST.allowed(list),
         Ok(BTreeMap::from([
             ("src/a/tests/a.rs".to_owned(), 2),
             ("crates/b/src/fake.rs".to_owned(), 13),
         ]))
     );
     assert_eq!(
-        allowed("src/a/tests/a.rs 2\nsrc/b/tests/b.rs\n"),
+        LIST.allowed("src/a/tests/a.rs 2\nsrc/b/tests/b.rs\n"),
         Err("crates/test-timers/allowed:2: not `path count`: src/b/tests/b.rs".to_owned())
     );
     assert_eq!(
-        allowed("src/a/tests/a.rs two"),
+        LIST.allowed("src/a/tests/a.rs two"),
         Err("crates/test-timers/allowed:1: not `path count`: src/a/tests/a.rs two".to_owned())
     );
 }
@@ -270,7 +270,7 @@ fn the_list_is_a_path_and_a_count_a_line() {
 fn no_test_file_has_more_timers_than_listed_nor_fewer() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let found = scan(&root).unwrap();
-    let allowed = allowed(include_str!("../../allowed")).unwrap();
+    let allowed = LIST.allowed(include_str!("../../allowed")).unwrap();
     let problems = problems(&found, &allowed);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

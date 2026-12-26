@@ -10,8 +10,24 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-/// The list of the files that still have timers, from the workspace.
-pub const LIST: &str = "crates/test-timers/allowed";
+/// The list of the files that still have timers.
+pub const LIST: List = List {
+    path: "crates/test-timers/allowed",
+    what: "timers",
+    why: "a test waits for a state, not for time",
+};
+
+/// A list of the files that still have some of what's to go, each with how
+/// many: none gains one, and the list goes down as they go.
+#[derive(Clone, Copy, Debug)]
+pub struct List {
+    /// Where it is, from the workspace.
+    pub path: &'static str,
+    /// What the files have.
+    pub what: &'static str,
+    /// Why no file is to gain one.
+    pub why: &'static str,
+}
 
 /// How a test waits on the clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +79,7 @@ pub fn timers(text: &str) -> Vec<Timer> {
 
 /// `text` with its comments, strings and characters made spaces, so that
 /// only code is left, on the lines it was on.
-fn blanked(text: &str) -> String {
+pub fn blanked(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut code = String::with_capacity(text.len());
     let mut at = 0;
@@ -314,17 +330,28 @@ pub fn is_test_file(path: &str) -> bool {
 /// The timers in each test file in `src/` and `crates/` under `root`, by
 /// its path from there; files with none left out.
 pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Vec<Timer>>> {
+    Ok(files(root, is_test_file)?
+        .into_iter()
+        .map(|(path, text)| (path, timers(&text)))
+        .filter(|(_, timers)| !timers.is_empty())
+        .collect())
+}
+
+/// The text of each file in `src/` and `crates/` under `root` that's
+/// `wanted`, by its path from there.
+pub fn files(root: &Path, wanted: fn(&str) -> bool) -> io::Result<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     for folder in ["src", "crates"] {
-        scan_into(root, folder, &mut found)?;
+        files_into(root, folder, wanted, &mut found)?;
     }
     Ok(found)
 }
 
-fn scan_into(
+fn files_into(
     root: &Path,
     folder: &str,
-    found: &mut BTreeMap<String, Vec<Timer>>,
+    wanted: fn(&str) -> bool,
+    found: &mut BTreeMap<String, String>,
 ) -> io::Result<()> {
     for entry in fs::read_dir(root.join(folder))? {
         let entry = entry?;
@@ -333,71 +360,91 @@ fn scan_into(
         let path = format!("{folder}/{name}");
         if entry.file_type()?.is_dir() {
             if name != "target" && !name.starts_with('.') {
-                scan_into(root, &path, found)?;
+                files_into(root, &path, wanted, found)?;
             }
-        } else if is_test_file(&path) {
-            let timers = timers(&fs::read_to_string(entry.path())?);
-            if !timers.is_empty() {
-                found.insert(path, timers);
-            }
+        } else if wanted(&path) {
+            let text = fs::read_to_string(entry.path())?;
+            found.insert(path, text);
         }
     }
     Ok(())
 }
 
-/// The list's files, each with how many timers it may have: a line each,
-/// `path count`; blank lines and `#` comments skipped.
-pub fn allowed(list: &str) -> Result<BTreeMap<String, usize>, String> {
-    let mut allowed = BTreeMap::new();
-    for (index, line) in list.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let entry = line
-            .split_once(' ')
-            .and_then(|(path, count)| Some((path.to_owned(), count.trim().parse().ok()?)));
-        let Some((path, count)) = entry else {
-            return Err(format!("{LIST}:{}: not `path count`: {line}", index + 1));
-        };
-        allowed.insert(path, count);
-    }
-    Ok(allowed)
-}
-
-/// What's wrong with the timers found, against the list: a file with
-/// more timers than it lists, each timer named; one with fewer, or none,
-/// whose line is to change.
+/// What's wrong with the timers found, against those `allowed`.
 pub fn problems(
     found: &BTreeMap<String, Vec<Timer>>,
     allowed: &BTreeMap<String, usize>,
 ) -> Vec<String> {
-    let mut problems = Vec::new();
-    for (path, timers) in found {
-        let listed = allowed.get(path).copied().unwrap_or(0);
-        let count = timers.len();
-        if count > listed {
-            let named: String = timers
+    let found = (found.iter())
+        .map(|(path, timers)| {
+            let named = timers
                 .iter()
-                .map(|timer| format!("\n  {path}:{}: {:?}", timer.line, timer.kind))
-                .collect();
-            problems.push(format!(
-                "{path}: {count} timers, where {LIST} allows {listed}: a test waits for a state, not for time{named}"
-            ));
-        } else if count < listed {
-            problems.push(format!(
-                "{path}: {count} timers, where {LIST} allows {listed}: write {count}"
-            ));
+                .map(|timer| (timer.line, format!("{:?}", timer.kind)));
+            (path.clone(), named.collect())
+        })
+        .collect();
+    LIST.problems(&found, allowed)
+}
+
+impl List {
+    /// The files of the list whose text is `list`, each with how many it
+    /// may have: a line each, `path count`; blank lines and `#` comments
+    /// skipped.
+    pub fn allowed(&self, list: &str) -> Result<BTreeMap<String, usize>, String> {
+        let mut allowed = BTreeMap::new();
+        for (index, line) in list.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let entry = line
+                .split_once(' ')
+                .and_then(|(path, count)| Some((path.to_owned(), count.trim().parse().ok()?)));
+            let Some((path, count)) = entry else {
+                let at = self.path;
+                return Err(format!("{at}:{}: not `path count`: {line}", index + 1));
+            };
+            allowed.insert(path, count);
         }
+        Ok(allowed)
     }
-    for (path, listed) in allowed {
-        if !found.contains_key(path) {
-            problems.push(format!(
-                "{path}: no timers, where {LIST} allows {listed}: take its line out"
-            ));
+
+    /// What's wrong with what's `found` in each file, each by its line and
+    /// its name, against how many are `allowed`: a file with more than it
+    /// lists, each named; one with fewer, or none, whose line is to change.
+    pub fn problems(
+        &self,
+        found: &BTreeMap<String, Vec<(usize, String)>>,
+        allowed: &BTreeMap<String, usize>,
+    ) -> Vec<String> {
+        let Self {
+            path: list,
+            what,
+            why,
+        } = self;
+        let mut problems = Vec::new();
+        for (path, each) in found {
+            let listed = allowed.get(path).copied().unwrap_or(0);
+            let count = each.len();
+            let wrong = format!("{path}: {count} {what}, where {list} allows {listed}");
+            if count > listed {
+                let named: String = (each.iter())
+                    .map(|(line, name)| format!("\n  {path}:{line}: {name}"))
+                    .collect();
+                problems.push(format!("{wrong}: {why}{named}"));
+            } else if count < listed {
+                problems.push(format!("{wrong}: write {count}"));
+            }
         }
+        for (path, listed) in allowed {
+            if !found.contains_key(path) {
+                problems.push(format!(
+                    "{path}: no {what}, where {list} allows {listed}: take its line out"
+                ));
+            }
+        }
+        problems
     }
-    problems
 }
 
 #[cfg(test)]

@@ -158,6 +158,10 @@ cargo run -p airplay --example airplay -- list
 - A test waits for a state, not for time. `crates/test-timers` fails where
   a test file has more sleeps, `.elapsed()`, timeouts or deadlines than
   its `allowed` lists, or fewer.
+- What a thread does is kept under the lock of what it works on, with
+  `crates/threads`. `crates/test-flags` fails where a file that starts
+  threads has more atomics beside a lock than its `allowed` lists, or
+  fewer; one named `stop` or `stopping` and a count only added to are fine.
 - `script/stress` runs the tests 5 times, or as many as asked, under load
   from stress-ng, and names each test that failed and in how many runs,
   as the Stress workflow does each week on Linux. Cargo's options after
