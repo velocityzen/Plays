@@ -58,7 +58,7 @@ impl Default for Stream {
 
 impl Stream {
     /// One holding `held` chunks at most.
-    fn holding(held: usize) -> Self {
+    pub(super) fn holding(held: usize) -> Self {
         Self {
             stop: Arc::default(),
             queue: Mutex::default(),
@@ -128,7 +128,19 @@ impl Drop for Chunks {
 }
 
 /// The making half of a stream: dropped, the stream ends.
-struct Sending(Arc<Stream>);
+pub(super) struct Sending(Arc<Stream>);
+
+impl Sending {
+    /// Whether it's been told to stop.
+    pub(super) fn stopped(&self) -> bool {
+        self.0.stopped()
+    }
+
+    /// What's set once it is, as what reads the media looks at.
+    pub(super) fn stopping(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0.stop)
+    }
+}
 
 impl Drop for Sending {
     fn drop(&mut self) {
@@ -158,7 +170,7 @@ pub(crate) fn stream(media: Arc<Media>, start: f64, stream: Arc<Stream>) -> Chun
 }
 
 /// The two halves of `stream`.
-fn channel(stream: Arc<Stream>) -> (Sending, Chunks) {
+pub(super) fn channel(stream: Arc<Stream>) -> (Sending, Chunks) {
     (Sending(Arc::clone(&stream)), Chunks(stream))
 }
 
@@ -205,7 +217,7 @@ fn make_stream(media: &Media, start: f64, sending: &Sending) -> Result<(), Error
 /// Send `bytes` to the device, waiting while it hasn't taken what it was
 /// sent before: false if it hangs up or the stream is stopped first, as a
 /// device that never reads again would keep it waiting.
-fn send_chunk(sending: &Sending, bytes: Vec<u8>) -> bool {
+pub(super) fn send_chunk(sending: &Sending, bytes: Vec<u8>) -> bool {
     let stream = &sending.0;
     let mut queue = lock(&stream.queue);
     loop {

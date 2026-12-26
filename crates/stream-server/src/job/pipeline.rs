@@ -28,7 +28,7 @@ use super::{Broken, EPSILON, Keys, Mark, Media, Out, Start};
 use crate::Error;
 use crate::encode::{AudioEncoder, VideoEncoder};
 use crate::media::{MediaInfo, Place, StreamKind};
-use crate::mux::Muxer;
+use crate::mux::{Format, Muxer};
 use crate::segments::{Domain, NEAR, set_discard_all_but};
 use crate::subtitles::SubtitleSource;
 use decode_times::DecodeTimes;
@@ -52,7 +52,8 @@ struct Track {
 /// What a job makes of one version of the video: its tracks, written
 /// through its muxer.
 struct Version {
-    muxer: Muxer,
+    /// None for a WAV, whose job writes it.
+    muxer: Option<Muxer>,
     tracks: Vec<Track>,
     lengths: Lengths,
     /// Each output stream's latest time, for packets that have none.
@@ -307,8 +308,14 @@ impl Pipeline {
             });
             outputs.push(out);
         }
-        let mut muxer = Muxer::new(media.plan.format(), &outputs)?;
-        muxer.write_header()?;
+        let muxer = match media.plan.format() {
+            Format::Wav => None,
+            format => {
+                let mut muxer = Muxer::new(format, &outputs)?;
+                muxer.write_header()?;
+                Some(muxer)
+            }
+        };
         let count = outputs.len();
         Ok(Version {
             muxer,
@@ -322,7 +329,7 @@ impl Pipeline {
     pub(super) fn muxer(&mut self, version: usize) -> Result<&mut Muxer, Error> {
         (self.versions.get_mut(version))
             .and_then(Option::as_mut)
-            .map(|version| &mut version.muxer)
+            .and_then(|version| version.muxer.as_mut())
             .ok_or_else(|| Error::Mux(format!("version {version} is no longer made")))
     }
 

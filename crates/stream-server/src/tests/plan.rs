@@ -70,6 +70,7 @@ pub(super) fn with_pictures(codec: VideoCodec) -> MediaInfo {
         channels: 2,
         sample_rate: 48_000,
         bit_rate: None,
+        deep: false,
     };
     MediaInfo {
         container: Container::Matroska,

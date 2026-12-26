@@ -1464,7 +1464,7 @@ fn load_for(cast: &Cast) -> Load {
         muted: false,
         subtitles: None,
         picture_here: false,
-        starts_at_url: matches!(cast.plan().delivery, Delivery::Sound(_)),
+        starts_at_url: cast.plan().delivery.starts_at_url(),
         played: None,
         cast_id: String::new(),
     }

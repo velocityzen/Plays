@@ -305,6 +305,8 @@ pub struct AudioInfo {
     pub sample_rate: u32,
     /// Bits a second, where its stream says.
     pub bit_rate: Option<u64>,
+    /// Whether its samples are more than 16 bits deep, as its stream says.
+    pub deep: bool,
 }
 
 /// The bits a second the master playlist of an HLS stream says that its
@@ -576,12 +578,13 @@ fn bit_depth(format: i32) -> u8 {
 fn audio_info(parameters: &ffmpeg::codec::Parameters) -> AudioInfo {
     // SAFETY: the parameters belong to an open stream. They are read
     // through the pointer, never a reference, as `video_info` says.
-    let (channels, sample_rate, bit_rate) = unsafe {
+    let (channels, sample_rate, bit_rate, bits) = unsafe {
         let raw = parameters.as_ptr();
         (
             (*raw).ch_layout.nb_channels.max(0) as u16,
             (*raw).sample_rate.max(0) as u32,
             (*raw).bit_rate,
+            (*raw).bits_per_raw_sample.max((*raw).bits_per_coded_sample),
         )
     };
     AudioInfo {
@@ -589,6 +592,12 @@ fn audio_info(parameters: &ffmpeg::codec::Parameters) -> AudioInfo {
         channels,
         sample_rate,
         bit_rate: u64::try_from(bit_rate).ok().filter(|rate| *rate > 0),
+        // DSD's one bit, at a rate far higher, is worth more than 16.
+        deep: bits > 16
+            || matches!(
+                parameters.id(),
+                Id::DSD_LSBF | Id::DSD_MSBF | Id::DSD_LSBF_PLANAR | Id::DSD_MSBF_PLANAR
+            ),
     }
 }
 

@@ -86,14 +86,22 @@ pub(crate) enum Body {
     /// Of no known length, sent until the stream ends; the connection
     /// closes after it.
     Stream(Chunks),
+    /// Of a known length, but made as it's sent, from where it's asked for.
+    Made {
+        len: u64,
+        make: Make,
+    },
 }
+
+/// Makes so many bytes from one on, of what's made as it's sent.
+pub(crate) type Make = Box<dyn FnOnce(u64, u64) -> Chunks + Send>;
 
 impl Body {
     fn len(&self) -> Option<u64> {
         match self {
             Self::Empty => Some(0),
             Self::Bytes(bytes) => Some(bytes.len() as u64),
-            Self::File { len, .. } => Some(*len),
+            Self::File { len, .. } | Self::Made { len, .. } => Some(*len),
             Self::Stream(_) => None,
         }
     }
@@ -555,6 +563,17 @@ fn write_response(
         Body::Stream(chunks) => {
             for chunk in chunks {
                 writer.write_all(&chunk)?;
+            }
+        }
+        Body::Made { make, .. } => {
+            let mut left = count;
+            for chunk in make(offset, count) {
+                writer.write_all(&chunk)?;
+                left = left.saturating_sub(chunk.len() as u64);
+            }
+            if left > 0 {
+                // It couldn't be made; the length sent was a lie.
+                return Ok(false);
             }
         }
     }

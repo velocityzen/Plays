@@ -7,12 +7,14 @@
 //! there. Each segment is cut the same way whichever job makes it, so
 //! segments from different jobs fit together. A live stream has one job
 //! from where it is now, keeping the last few segments. A progressive
-//! stream is made for each request, from where it asks.
+//! stream, or a WAV of the sound alone, is made for each request, from
+//! where it asks.
 
 mod live;
 mod pipeline;
 mod stream;
 mod vod;
+mod wav;
 
 use std::sync::{Condvar, MutexGuard};
 use std::time::{Duration, Instant};
@@ -29,6 +31,7 @@ pub(crate) use live::{Live, LiveWindow};
 pub(crate) use pipeline::BREAKS;
 pub(crate) use stream::{Chunks, Stream, stream};
 pub(crate) use vod::Vod;
+pub(crate) use wav::wav;
 
 use crate::Error;
 use crate::media::{MediaInfo, Opener, Source};

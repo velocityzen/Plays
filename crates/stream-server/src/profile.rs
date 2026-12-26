@@ -85,8 +85,9 @@ pub struct Profile {
     pub stream: bool,
     /// Containers it takes a progressive stream of the sound alone in, as
     /// internet radio sends it, the one to re-encode to first: AAC (with
-    /// ADTS headers) or FLAC. A video's sound reaches a speaker that
-    /// otherwise takes only files this way.
+    /// ADTS headers) or FLAC; or, for one that takes no sound without its
+    /// length, WAV. A video's sound reaches a speaker that otherwise takes
+    /// only files this way.
     pub sound_stream: Vec<Container>,
     /// Fetches http(s) URLs itself, so a stream that fits is handed over as is.
     pub fetches_urls: bool,

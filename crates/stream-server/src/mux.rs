@@ -25,13 +25,15 @@ const SEEK_CUR: c_int = 1;
 const SEEK_END: c_int = 2;
 
 /// What the muxer writes: HLS's segments, or the sound alone as internet
-/// radio sends it, AAC with ADTS headers or FLAC.
+/// radio sends it, AAC with ADTS headers or FLAC; or a WAV's samples,
+/// which its job puts in their places after its header.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Format {
     Fmp4,
     Ts,
     Adts,
     Flac,
+    Wav,
 }
 
 impl From<Segments> for Format {
@@ -51,6 +53,7 @@ impl Format {
             Self::Ts => Segments::Ts.carries_audio(codec),
             Self::Adts => codec == AudioCodec::Aac,
             Self::Flac => codec == AudioCodec::Flac,
+            Self::Wav => codec == AudioCodec::Pcm,
         }
     }
 }
@@ -220,6 +223,8 @@ impl Muxer {
             Format::Ts => "mpegts",
             Format::Adts => "adts",
             Format::Flac => "flac",
+            // FFmpeg goes back to say how long one is, which its job knows.
+            Format::Wav => return Err(Error::Mux("a WAV is written by its job".into())),
         })
         .expect("no NUL");
         let mut context = ptr::null_mut();
@@ -307,7 +312,7 @@ impl Muxer {
                 );
                 options.set("use_editlist", "0");
             }
-            Format::Ts | Format::Adts | Format::Flac => {}
+            Format::Ts | Format::Adts | Format::Flac | Format::Wav => {}
         }
         // SAFETY: the context is set up with its streams and a buffer.
         unsafe {

@@ -757,6 +757,9 @@ pub(crate) struct AudioSettings {
     pub global_header: bool,
 }
 
+/// How many samples of PCM are handed over at once.
+const PCM_FRAME: usize = 4096;
+
 /// How far the sound may drift from its times, in seconds, before silence
 /// is put in or sound dropped to bring it back: about a frame of AAC.
 const MAX_DRIFT: f64 = 0.02;
@@ -767,10 +770,17 @@ const MAX_DRIFT: f64 = 0.02;
 /// which is gigabytes.
 const MOST_SILENCE: f64 = 10.0;
 
+/// What makes packets of the sound's samples.
+enum Encoding {
+    Codec(ffmpeg::encoder::Audio),
+    /// None: they're put as they are, 16 bits of each or, of 32, the top 24.
+    Pcm,
+}
+
 /// An audio encoder, resampling what it is given to its format and
 /// handing it over a frame of its size at a time.
 pub(crate) struct AudioEncoder {
-    encoder: ffmpeg::encoder::Audio,
+    encoding: Encoding,
     format: Sample,
     layout: ChannelLayout,
     rate: u32,
@@ -798,6 +808,9 @@ impl Drop for AudioEncoder {
 
 impl AudioEncoder {
     pub fn open(settings: &AudioSettings) -> Result<Self, Error> {
+        if settings.codec == AudioCodec::Pcm {
+            return Self::for_pcm(settings);
+        }
         let name = match settings.codec {
             AudioCodec::Aac => "aac",
             AudioCodec::Ac3 => "ac3",
@@ -829,6 +842,29 @@ impl AudioEncoder {
             .open_as(codec)
             .map_err(|err| Error::Encode(format!("{name}: {err}")))?;
         let frame_size = (encoder.frame_size() as usize).max(1);
+        Self::with(settings, Encoding::Codec(encoder), format, frame_size)
+    }
+
+    /// One whose packets are the samples themselves, little-endian, which
+    /// FFmpeg isn't needed for.
+    fn for_pcm(settings: &AudioSettings) -> Result<Self, Error> {
+        let samples = u64::from(settings.channels) * u64::from(settings.sample_rate);
+        let deep = settings.bit_rate / samples.max(1) > 16;
+        let packed = ffmpeg::format::sample::Type::Packed;
+        let format = if deep {
+            Sample::I32(packed)
+        } else {
+            Sample::I16(packed)
+        };
+        Self::with(settings, Encoding::Pcm, format, PCM_FRAME)
+    }
+
+    fn with(
+        settings: &AudioSettings,
+        encoding: Encoding,
+        format: Sample,
+        frame_size: usize,
+    ) -> Result<Self, Error> {
         // SAFETY: a new FIFO, freed on drop.
         let fifo = unsafe {
             ffi::av_audio_fifo_alloc(
@@ -841,9 +877,9 @@ impl AudioEncoder {
             return Err(Error::Encode("no memory for audio".into()));
         }
         Ok(Self {
-            encoder,
+            encoding,
             format,
-            layout,
+            layout: ChannelLayout::default(i32::from(settings.channels)),
             rate: settings.sample_rate,
             frame_size,
             resampler: None,
@@ -855,7 +891,11 @@ impl AudioEncoder {
     }
 
     pub fn parameters(&self) -> codec::Parameters {
-        codec::Parameters::from(&self.encoder)
+        match &self.encoding {
+            Encoding::Codec(encoder) => codec::Parameters::from(encoder),
+            // No muxer writes a WAV.
+            Encoding::Pcm => codec::Parameters::new(),
+        }
     }
 
     pub fn time_base(&self) -> Rational {
@@ -1008,12 +1048,21 @@ impl AudioEncoder {
         let pts = self.next_pts.unwrap_or(0);
         frame.set_pts(Some(pts));
         self.next_pts = Some(pts + self.frame_size as i64);
-        self.encoder
+        let encoder = match &mut self.encoding {
+            Encoding::Codec(encoder) => encoder,
+            Encoding::Pcm => {
+                let mut packet = Packet::copy(&pcm_of(&frame));
+                packet.set_pts(Some(pts));
+                self.made.push_back(packet);
+                return Ok(());
+            }
+        };
+        encoder
             .send_frame(&frame)
             .map_err(|err| Error::Encode(format!("encoding sound: {err}")))?;
         // It takes no more until what it made is taken.
         let mut packet = Packet::empty();
-        while self.encoder.receive_packet(&mut packet).is_ok() {
+        while encoder.receive_packet(&mut packet).is_ok() {
             self.made
                 .push_back(std::mem::replace(&mut packet, Packet::empty()));
         }
@@ -1028,9 +1077,12 @@ impl AudioEncoder {
         if left > 0 && self.next_pts.is_some() {
             self.encode_frame(left)?;
         }
-        self.encoder
-            .send_eof()
-            .map_err(|err| Error::Encode(format!("encoding sound: {err}")))
+        match &mut self.encoding {
+            Encoding::Codec(encoder) => encoder
+                .send_eof()
+                .map_err(|err| Error::Encode(format!("encoding sound: {err}"))),
+            Encoding::Pcm => Ok(()),
+        }
     }
 
     pub fn receive(&mut self, packet: &mut Packet) -> bool {
@@ -1039,8 +1091,33 @@ impl AudioEncoder {
                 *packet = made;
                 true
             }
-            None => self.encoder.receive_packet(packet).is_ok(),
+            None => match &mut self.encoding {
+                Encoding::Codec(encoder) => encoder.receive_packet(packet).is_ok(),
+                Encoding::Pcm => false,
+            },
         }
+    }
+}
+
+/// The samples of `frame`, packed 16-bit or 32-bit ones, as `Encoding::Pcm`
+/// puts them.
+fn pcm_of(frame: &frame::Audio) -> Vec<u8> {
+    let count = frame.samples() * usize::from(frame.channels());
+    let deep = matches!(frame.format(), Sample::I32(_));
+    let bytes = &frame.data(0)[..count * if deep { 4 } else { 2 }];
+    if deep {
+        let (samples, _) = bytes.as_chunks();
+        let of = |sample: &[u8; 4]| i32::from_ne_bytes(*sample).to_le_bytes();
+        samples
+            .iter()
+            .flat_map(|sample| of(sample).into_iter().skip(1))
+            .collect()
+    } else {
+        let (samples, _) = bytes.as_chunks();
+        samples
+            .iter()
+            .flat_map(|sample| i16::from_ne_bytes(*sample).to_le_bytes())
+            .collect()
     }
 }
 

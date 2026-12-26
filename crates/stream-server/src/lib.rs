@@ -56,6 +56,7 @@ pub mod testing;
 mod text;
 #[cfg(all(target_os = "linux", any(test, feature = "vulkan")))]
 mod vulkan;
+mod wav;
 
 #[cfg(test)]
 #[path = "tests/stream_server.rs"]

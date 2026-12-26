@@ -27,6 +27,7 @@ use crate::mux::Format;
 use crate::profile::{AudioCodec, Container, Hdr, Profile, Segments, VideoCodec};
 use crate::server::CastRequest;
 use crate::subtitles::SubtitleSource;
+use crate::wav::Pcm;
 
 /// Which stream of a kind to play.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -50,9 +51,19 @@ pub enum Delivery {
     Hls(Segments),
     /// A progressive MPEG-TS stream, from where the device asks.
     Stream,
-    /// The sound alone, a progressive stream in this container (AAC or
-    /// FLAC), from where the device asks.
+    /// The sound alone, made as it's sent in this container: a progressive
+    /// stream (AAC or FLAC), from where the device asks; or a file of a
+    /// length known before it's made (WAV), with Range requests.
     Sound(Container),
+}
+
+impl Delivery {
+    /// Whether it starts where `start=` in its URL says, and can't be
+    /// fetched from elsewhere in it: a progressive stream of the sound
+    /// alone.
+    pub fn starts_at_url(self) -> bool {
+        matches!(self, Self::Sound(container) if container != Container::Wav)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -323,17 +334,21 @@ fn sound_format(container: Container) -> Option<Format> {
     match container {
         Container::Aac => Some(Format::Adts),
         Container::Flac => Some(Format::Flac),
+        Container::Wav => Some(Format::Wav),
         _ => None,
     }
 }
 
 /// The container a speaker gets the sound alone in: one that carries it
-/// as it is, else the first it takes that sound can be re-encoded for.
+/// as it is, else the first it takes that sound can be re-encoded for. A
+/// WAV says how long it is first, so sound with no end has none.
 fn sound_container(
     media: &MediaInfo,
     audio: Option<usize>,
-    profile: &Profile,
+    request: &CastRequest,
 ) -> Option<Container> {
+    let profile = &request.profile;
+    let ends = media.duration.is_some() && !request.source.is_live();
     let codec = audio
         .and_then(|index| media.audio(index))
         .map(|audio| audio.codec);
@@ -341,7 +356,8 @@ fn sound_container(
         .sound_stream
         .iter()
         .copied()
-        .filter(|container| sound_format(*container).is_some());
+        .filter(|container| sound_format(*container).is_some())
+        .filter(|container| *container != Container::Wav || ends);
     made.clone()
         .find(|container| {
             codec.is_some_and(|codec| {
@@ -467,7 +483,7 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
         return Ok(plan);
     }
 
-    let delivery = delivery(media, profile, video, audio)?;
+    let delivery = delivery(media, request, video, audio)?;
     let segments = match delivery {
         Delivery::Hls(segments) => segments,
         _ => Segments::Ts,
@@ -613,16 +629,16 @@ fn sent_as_it_is(
 /// alone in a file it plays.
 fn delivery(
     media: &MediaInfo,
-    profile: &Profile,
+    request: &CastRequest,
     video: Option<usize>,
     audio: Option<usize>,
 ) -> Result<Delivery, Error> {
-    Ok(match (profile.hls, profile.stream) {
+    Ok(match (request.profile.hls, request.profile.stream) {
         (Some(segments), _) => Delivery::Hls(segments),
         (None, true) => Delivery::Stream,
         (None, false)
             if let Some(container) =
-                sound_container(media, audio, profile).filter(|_| video.is_none()) =>
+                sound_container(media, audio, request).filter(|_| video.is_none()) =>
         {
             Delivery::Sound(container)
         }
@@ -1220,18 +1236,21 @@ fn plan_audio(
     let info = media
         .audio(stream)
         .ok_or_else(|| Error::Unsupported(format!("stream {stream} isn't sound")))?;
+    // A WAV's is always made anew, as PCM comes in many kinds.
     if profile.audio.contains(&info.codec)
         && info.channels <= profile.max_channels
         && format.carries_audio(info.codec)
+        && format != Format::Wav
     {
         return Ok(AudioPlan::Copy {
             stream,
             codec: info.codec,
         });
     }
-    // What this computer encodes: FLAC only for a stream of it.
+    // What this computer encodes: FLAC and PCM only for a stream of it.
     let encodes = |codec: AudioCodec| match format {
         Format::Flac => codec == AudioCodec::Flac,
+        Format::Wav => codec == AudioCodec::Pcm,
         _ => matches!(codec, AudioCodec::Aac | AudioCodec::Ac3 | AudioCodec::Eac3),
     };
     let to = profile
@@ -1247,6 +1266,19 @@ fn plan_audio(
         _ => 8,
     };
     let channels = info.channels.clamp(1, profile.max_channels.clamp(1, most));
+    if to == AudioCodec::Pcm {
+        let duration = media.duration.unwrap_or_default();
+        let pcm = Pcm::fitting(channels, info.sample_rate, info.deep, duration)
+            .ok_or_else(|| Error::Unsupported("the sound is too long for a WAV".into()))?;
+        return Ok(AudioPlan::Encode {
+            stream,
+            from: info.codec,
+            to,
+            channels: pcm.channels,
+            sample_rate: pcm.rate,
+            bit_rate: pcm.bit_rate(),
+        });
+    }
     let sample_rate = match (to, info.sample_rate) {
         (_, rate @ (44_100 | 48_000)) => rate,
         _ => 48_000,

@@ -31,6 +31,7 @@ use crate::playlist::{self, SubtitlesRendition, Variant};
 use crate::profile::{Container, HLS_MIME, Profile, Segments};
 use crate::subtitles::{self, Cue, Reading, SubtitleSource};
 use crate::text::{DrawnText, TextDrawing};
+use crate::wav::Wav;
 use crate::{Error, hvcc, segments};
 
 /// How long segments are, about, in seconds.
@@ -542,6 +543,7 @@ impl Cast {
             Output::Vod(_) | Output::Live(_) => format!("{}master.m3u8", state.base()),
             Output::Stream => format!("{}stream.ts", state.base()),
             Output::Sound(container) => format!("{}{}", state.base(), sound_name(*container)),
+            Output::Wav(_) => format!("{}{WAV_NAME}", state.base()),
         }
     }
 
@@ -651,7 +653,12 @@ enum Output {
     Stream,
     /// The sound alone, AAC with ADTS headers or FLAC.
     Sound(Container),
+    /// The sound alone, a WAV made as it's sent.
+    Wav(Wav),
 }
+
+/// A WAV's name in its URL.
+const WAV_NAME: &str = "sound.wav";
 
 /// A stream of sound's name in its URL, which speakers may go by.
 fn sound_name(container: Container) -> &'static str {
@@ -789,6 +796,7 @@ impl CastState {
             Output::Vod(_) | Output::Live(_) => HLS_MIME,
             Output::Stream => "video/mp2t",
             Output::Sound(container) => container.mime(false),
+            Output::Wav(_) => Container::Wav.mime(false),
         }
     }
 
@@ -797,6 +805,7 @@ impl CastState {
     fn features(&self) -> String {
         match self.output {
             Output::File(_) => format!("DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS={DLNA_FLAGS}"),
+            Output::Wav(_) => format!("DLNA.ORG_OP=01;DLNA.ORG_CI=1;DLNA.ORG_FLAGS={DLNA_FLAGS}"),
             Output::Stream | Output::Sound(_) => {
                 format!("DLNA.ORG_OP=10;DLNA.ORG_CI=1;DLNA.ORG_FLAGS={DLNA_FLAGS}")
             }
@@ -862,7 +871,7 @@ impl CastState {
         }));
     }
 
-    fn respond(&self, name: &str, request: &Request) -> Response {
+    fn respond(self: &Arc<Self>, name: &str, request: &Request) -> Response {
         if let Some(response) = self.respond_subtitles(name) {
             return response;
         }
@@ -901,8 +910,25 @@ impl CastState {
             Output::Sound(container) if name == sound_name(*container) => {
                 self.respond_stream(request)
             }
+            Output::Wav(wav) if name == WAV_NAME => {
+                self.media_response(self.wav_response(*wav), request)
+            }
             _ => Response::status(404),
         }
+    }
+
+    /// `wav`, made from where it's asked for once it's sent.
+    fn wav_response(self: &Arc<Self>, wav: Wav) -> Response {
+        let state = Arc::clone(self);
+        let make = move |from, count| {
+            let media = Arc::clone(&state.media);
+            job::wav(media, wav, (from, count), state.new_stream())
+        };
+        let body = Body::Made {
+            len: wav.len(),
+            make: Box::new(make),
+        };
+        Response::new(200, body).with("Content-Type", self.mime())
     }
 
     /// The headers DLNA TVs look for on media.
@@ -1396,7 +1422,9 @@ fn output(
         )),
         (Delivery::Hls(_), None) => Output::Live(Live::new(Arc::clone(media))),
         (Delivery::Stream, _) => Output::Stream,
-        (Delivery::Sound(container), _) => Output::Sound(container),
+        (Delivery::Sound(container), _) => Wav::of(&media.plan, &media.info)
+            .filter(|_| container == Container::Wav)
+            .map_or(Output::Sound(container), Output::Wav),
     }
 }
 

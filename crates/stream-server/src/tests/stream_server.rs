@@ -1159,6 +1159,151 @@ fn streams_a_videos_sound_alone_to_a_speaker_taking_only_files() {
     ));
 }
 
+/// A speaker that takes no sound without its length, and WAV made for it.
+fn takes_wav() -> Profile {
+    Profile {
+        files: vec![Container::Mp3],
+        hls: None,
+        sound_stream: vec![Container::Wav],
+        audio: vec![AudioCodec::Mp3, AudioCodec::Pcm],
+        ..Profile::default()
+    }
+}
+
+/// `name`'s sound alone to a speaker taking a WAV made of it.
+fn sound_in_wav(server: &Server, name: &str) -> crate::Cast {
+    let mut request = CastRequest::new(Source::File(fixture(name)), takes_wav());
+    request.video = Pick::Off;
+    server.add(request, LOCALHOST).expect("the sound casts")
+}
+
+/// Bytes `from` to `to` of what's at `url`.
+fn range(url: &str, from: usize, to: usize) -> Reply {
+    let range = format!("bytes={from}-{}", to - 1);
+    request("GET", url, &[("Range", &range)])
+}
+
+/// The samples of 16-bit sound.
+fn samples(bytes: &[u8]) -> Vec<i16> {
+    let (pairs, _) = bytes.as_chunks();
+    pairs.iter().map(|pair| i16::from_le_bytes(*pair)).collect()
+}
+
+/// How loud `samples` are, on average.
+fn loudness(samples: &[i16]) -> f64 {
+    let sum: f64 = samples.iter().map(|s| f64::from(*s).powi(2)).sum();
+    (sum / samples.len().max(1) as f64).sqrt()
+}
+
+#[test]
+fn serves_sound_as_a_wav_that_says_how_long_it_is() {
+    let server = server();
+    let cast = sound_in_wav(&server, "tune.flac");
+    assert_eq!(cast.plan().delivery, Delivery::Sound(Container::Wav));
+    assert!(!cast.plan().delivery.starts_at_url());
+    assert!(cast.url().ends_with("/sound.wav"));
+    assert_eq!(cast.mime(), "audio/wav");
+    let features = "DLNA.ORG_OP=01;DLNA.ORG_CI=1";
+    assert!(cast.protocol_info().contains(features));
+
+    // 0.3 s of 24 bits at 96 kHz, as the FLAC is.
+    let data = 28_800 * 3;
+    let whole = get(&cast.url());
+    assert_eq!(whole.status, 200);
+    assert_eq!(whole.header("Content-Type"), Some("audio/wav"));
+    assert_eq!(whole.header("Accept-Ranges"), Some("bytes"));
+    let length = (68 + data).to_string();
+    assert_eq!(whole.header("Content-Length"), Some(length.as_str()));
+    assert_eq!(whole.body.len(), 68 + data);
+    let (_, audio) = probe(&whole.body, "wav");
+    assert_eq!(audio.unwrap().codec, Id::PCM_S24LE);
+    assert!(whole.body[68..].iter().any(|byte| *byte != 0), "sound");
+
+    let head = request("HEAD", &cast.url(), &[]);
+    assert_eq!(head.status, 200);
+    assert_eq!(head.header("Content-Length"), Some(length.as_str()));
+    assert!(head.body.is_empty());
+    assert_eq!(get(&sibling(&cast.url(), "sound.flac")).status, 404);
+}
+
+/// Bytes from anywhere are those the whole has there, wherever a sample
+/// or the header is cut.
+#[test]
+fn a_wav_is_the_same_from_any_of_its_bytes() {
+    let server = server();
+    let cast = sound_in_wav(&server, "tune.flac");
+    let whole = get(&cast.url()).body;
+    let end = whole.len();
+    for (from, to) in [
+        (0, 2),
+        (10, 68),
+        (60, 100),
+        (69, 5_000),
+        (40_001, 80_002),
+        // Past the quarter second it's decoded from before.
+        (end - 7_000, end),
+        (end - 1, end),
+    ] {
+        let part = range(&cast.url(), from, to);
+        assert_eq!(part.status, 206, "{from} to {to}");
+        let said = format!("bytes {from}-{}/{end}", to - 1);
+        assert_eq!(part.header("Content-Range"), Some(said.as_str()));
+        assert!(part.body == whole[from..to], "{from} to {to} differ");
+    }
+    let open = request("GET", &cast.url(), &[("Range", "bytes=50000-")]);
+    assert!(open.body == whole[50_000..]);
+    let past = format!("bytes={end}-");
+    let past = request("GET", &cast.url(), &[("Range", &past)]);
+    assert_eq!(past.status, 416);
+}
+
+/// Sound that lost some, whose every frame is made of the one before,
+/// comes from the middle as it does from the start.
+#[test]
+fn a_wav_of_compressed_sound_goes_on_the_same_from_the_middle() {
+    let server = server();
+    let cast = sound_in_wav(&server, "clip.mp4");
+    let whole = get(&cast.url()).body;
+    // Two seconds of 16 bits at 48 kHz, on one channel.
+    assert_eq!(whole.len(), 44 + 2 * 96_000);
+    let from = 44 + 96_000 + 1_234;
+    let part = range(&cast.url(), from, whole.len()).body;
+    let (part, whole) = (samples(&part), samples(&whole[from..]));
+    assert!(loudness(&whole) > 100.0, "the tone");
+    let furthest = part.iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).max();
+    // The noise it's coded with differs; a sample out of place, by 250.
+    assert!(furthest.unwrap() < 32, "off by {furthest:?}");
+    assert_eq!(part.len(), whole.len());
+}
+
+/// A gap in the sound is silence as long, and what's after it at its time.
+#[test]
+fn a_wav_keeps_the_sound_in_its_places() {
+    let server = server();
+    let cast = sound_in_wav(&server, "clip-sound-gap.mkv");
+    let whole = samples(&get(&cast.url()).body[44..]);
+    // 2.008 s at 48 kHz, though the sound itself ends before.
+    assert_eq!(whole.len(), 96_384);
+    let times: Vec<f64> = whole.chunks(480).map(loudness).collect();
+    // The tone stops at 0.62 s and is back at 1.01, a cut in each.
+    assert!(times[..61].iter().all(|loud| *loud > 2_000.0));
+    assert!(times[62..101].iter().all(|loud| *loud < 1.0));
+    assert!(times[102..200].iter().all(|loud| *loud > 2_000.0));
+}
+
+#[test]
+fn sound_with_no_end_goes_in_no_wav() {
+    let server = server();
+    let source = Source::Stream {
+        url: streamed("clip-sound-ac3.mkv"),
+        live: true,
+    };
+    let mut request = CastRequest::new(source, takes_wav());
+    request.video = Pick::Off;
+    let refused = server.add(request, LOCALHOST);
+    assert!(matches!(refused, Err(Error::Unsupported(_))), "{refused:?}");
+}
+
 #[test]
 fn serves_a_live_stream_as_it_comes() {
     let server = server();
