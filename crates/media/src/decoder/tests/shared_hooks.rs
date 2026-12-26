@@ -44,6 +44,8 @@ pub(in crate::decoder) struct Hooked {
     idle_waits: AtomicU64,
     /// How many times it slept in its waits, or slept on.
     sleeps: AtomicU64,
+    /// Till when it last slept by the system's clock, or none, till rung.
+    sleeps_till: Mutex<Option<Instant>>,
     /// How long its last wait was to last at most, or none, till rung.
     most: Mutex<Option<Option<Duration>>>,
     /// What a test opens the next time the decode thread's doorbell rings.
@@ -186,7 +188,8 @@ impl Hooks for Hooked {
         crate::testing::changed();
     }
 
-    fn sleeping(&self) {
+    fn sleeping(&self, till: Option<Instant>) {
+        *self.sleeps_till.lock() = till;
         self.sleeps.fetch_add(1, Ordering::Relaxed);
         crate::testing::changed();
     }
@@ -524,6 +527,13 @@ impl Shared {
     #[cfg(test)]
     pub fn sleeps(&self) -> u64 {
         self.hooks().sleeps.load(Ordering::Relaxed)
+    }
+
+    /// Till when the decode thread last slept in its wait by the system's
+    /// clock, or none, till it's rung.
+    #[cfg(test)]
+    pub fn sleeps_till(&self) -> Option<Instant> {
+        *self.hooks().sleeps_till.lock()
     }
 
     /// How long the decode thread's last wait was to last at most, or

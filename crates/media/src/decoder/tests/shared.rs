@@ -812,6 +812,27 @@ fn a_wait_to_last_a_while_is_over_though_its_time_stands_still() {
     assert_eq!(shared.waits(), 1);
 }
 
+/// Woken as it sleeps, as by each test beside it that moves its time on, a
+/// wait sleeps on only till it was to end: were it as long again from each,
+/// one woken often enough would never end.
+#[test]
+fn a_wait_woken_sleeps_on_only_till_it_was_to_end() {
+    let time = Time::stepped(Instant::now());
+    let shared = Shared::on(None, 1.0, time.clone());
+    let mut till = Vec::new();
+    std::thread::scope(|scope| {
+        scope.spawn(|| shared.wait(Some(Duration::from_secs(3600))));
+        for sleeps in 1..=4 {
+            crate::testing::until(|| shared.sleeps() == sleeps);
+            till.push(shared.sleeps_till());
+            time.step(Duration::ZERO);
+        }
+        shared.ring();
+    });
+    assert!(till[0].is_some());
+    assert_eq!(till, [till[0]; 4]);
+}
+
 /// How long a refresh lasts is worked out as each is noted, not each time
 /// it's read, as each frame decoded reads it: and not for one passed over.
 #[test]

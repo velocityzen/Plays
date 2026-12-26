@@ -6,7 +6,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use decoders::Decoder;
 use decoders::decoding::Decoding;
@@ -71,9 +71,10 @@ pub(super) trait Hooks {
     /// most, or till it rings.
     fn waiting(&self, _most: Option<Duration>) {}
 
-    /// The decode thread's wait, not over yet, sleeps: as it starts, and
-    /// again each time its time moves on.
-    fn sleeping(&self) {}
+    /// The decode thread's wait, not over yet, sleeps `till` then by the
+    /// system's clock, or till it's rung: as it starts, and again each
+    /// time its time moves on.
+    fn sleeping(&self, _till: Option<Instant>) {}
 
     /// The decode thread's wait ends.
     fn waited(&self) {}

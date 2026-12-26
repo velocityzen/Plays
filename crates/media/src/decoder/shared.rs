@@ -115,18 +115,17 @@ impl Doorbell {
     /// while nobody waited ends the next wait at once.
     fn wait(&self, most: Option<Duration>, time: &Time) {
         let until = most.and_then(|most| time.now().checked_add(most));
+        // Over by the system's clock too, though a test's time stands
+        // still: an output can take the sound meanwhile. As long from its
+        // start however often it's woken: each test that moves its time on
+        // wakes the decoders of them all.
+        let over = most.and_then(|most| Instant::now().checked_add(most));
         self.hooks.waiting(most);
         let mut rung = self.rung.lock();
-        while !*rung {
-            let left = until.map(|until| until.saturating_duration_since(time.now()));
-            if left.is_some_and(|left| left.is_zero()) {
-                break;
-            }
-            self.hooks.sleeping();
-            match left {
-                // Over by the system's clock too, though a test's time
-                // stands still: an output can take the sound meanwhile.
-                Some(left) if self.bell.wait_for(&mut rung, left).timed_out() => break,
+        while !*rung && until.is_none_or(|until| time.now() < until) {
+            self.hooks.sleeping(over);
+            match over {
+                Some(over) if self.bell.wait_until(&mut rung, over).timed_out() => break,
                 Some(_) => {}
                 None => self.bell.wait(&mut rung),
             }
