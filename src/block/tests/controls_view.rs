@@ -3,6 +3,7 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use super::{Control, PRIORITY, by_priority, clearance, compact_width, fitting, height, row_width};
 use crate::settings::{ControlsSize, ControlsVisibility, Save, Settings};
 use crate::testing::{self, find, fixture, shows};
+use crate::time::Seconds;
 use ui::components::ComponentSize;
 use ui::theme::controls::HEIGHT;
 use ui::theme::panel;
@@ -332,4 +333,32 @@ fn compact_the_transport_stands_apart_from_the_buttons_after_it(cx: &mut TestApp
     assert!(shows(&mut cx, "volume"), "all of them still");
     let [next, cast] = ["next", "cast"].map(|button| find(&mut cx, button));
     assert!(cast.left() - next.right() < gap);
+}
+
+#[gpui::test]
+fn the_seek_bar_marks_the_part_that_repeats(cx: &mut TestAppContext) {
+    let (_, mut cx, block, ..) = testing::casting_a_clip(cx);
+    let set = |a: f64, b: Option<f64>, cx: &mut VisualTestContext| {
+        block.update(cx, |block, cx| {
+            block.clear_ab_loop(cx);
+            block.set_point_a(Some(Seconds(a)), cx).unwrap();
+            if let Some(b) = b {
+                block.set_point_b(Some(Seconds(b)), cx).unwrap();
+            }
+        });
+    };
+    let marks = ["part-start", "part-end", "part"];
+    let marked = |cx: &mut VisualTestContext| marks.map(|mark| shows(cx, mark));
+    assert_eq!(marked(&mut cx), [false; 3]);
+    set(0.5, None, &mut cx);
+    assert_eq!(marked(&mut cx), [true, false, false]);
+    // Of its 2 s.
+    set(0.5, Some(1.0), &mut cx);
+    assert_eq!(marked(&mut cx), [true; 3]);
+    let [seek, start, end] = ["seek", "part-start", "part-end"].map(|name| find(&mut cx, name));
+    let along = (end.center().x - seek.left()) / seek.size.width;
+    assert!((along - 0.5).abs() < 0.01, "halfway: {along}");
+    assert!(start.center().x < end.center().x);
+    block.update(&mut cx, |block, cx| block.clear_ab_loop(cx));
+    assert_eq!(marked(&mut cx), [false; 3]);
 }

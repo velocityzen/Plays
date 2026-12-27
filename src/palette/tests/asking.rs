@@ -246,6 +246,7 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "speed": 1.0,
         "behind_live": null,
         "looping": false,
+        "ab_loop": null,
         "tracks": tracks,
         "picked": picked,
         "forced_subtitles": false,

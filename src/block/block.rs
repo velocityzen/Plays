@@ -47,6 +47,8 @@ use media::{Mixer, Picture, PlayerOptions, Source, Tags};
 
 // The model's own files, which alone reach its fields besides this one:
 // what draws it goes through its methods.
+#[path = "ab_loop.rs"]
+pub(super) mod ab_loop;
 #[path = "adding.rs"]
 pub(super) mod adding;
 #[path = "adjust.rs"]
@@ -147,6 +149,7 @@ struct Shown {
     speed: f64,
     picture_in_picture: bool,
     looping: bool,
+    ab_loop: (Option<f64>, Option<f64>),
     deinterlace: bool,
     console: bool,
     console_window: bool,
@@ -754,7 +757,7 @@ impl Block {
         let player = self.playback.local();
         PlayerOptions {
             autoplay,
-            looping: player.is_looping(),
+            looping: self.is_looping(),
             volume: player.volume(),
             max_short_side: settings.max_resolution.short_side(),
             hardware_decoding: settings.hardware_decoding,
@@ -779,7 +782,7 @@ impl Block {
         if !cx.global::<Settings>().gapless
             || !sound
             || self.casting().is_some()
-            || player.is_looping()
+            || self.is_looping()
             || !self.skip_state(cx).plays_on()
             || self.duration()? - self.position() > AHEAD
         {
@@ -796,7 +799,7 @@ impl Block {
         let cast = self.playback.cast.as_ref()?;
         if !cast.link.takes_next()
             || cast.picture_here
-            || self.playback.local().is_looping()
+            || self.is_looping()
             || !self.skip_state(cx).plays_on()
             || self.duration()? - self.position() > CAST_AHEAD
         {
@@ -990,6 +993,7 @@ impl Block {
             speed: player.speed(),
             picture_in_picture: self.in_picture_in_picture(),
             looping: self.is_looping(),
+            ab_loop: self.ab_loop().points(),
             deinterlace: self.deinterlaces(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),

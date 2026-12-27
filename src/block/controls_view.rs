@@ -290,6 +290,11 @@ impl BlockControlsView {
             Some(d) if cx.global::<Settings>().chapter_marks => chapters::marks(chapters, d),
             _ => Vec::new(),
         };
+        // Nowhere to mark it on a bar of no known length.
+        let part = match (duration, block.ab_loop().points()) {
+            (Some(_), (Some(a), b)) => Some((along(a), b.map(along))),
+            _ => None,
+        };
         let tip = seek_tip(block, duration, cx);
         let over_tip = (!live)
             .then(|| {
@@ -320,6 +325,7 @@ impl BlockControlsView {
                             along(position),
                             loaded,
                             notches,
+                            part,
                             (tip, over_tip),
                             cx,
                         ))
@@ -345,14 +351,15 @@ impl BlockControlsView {
     }
 
     /// The seek bar, brighter where the device it casts to has loaded
-    /// ahead, with a notch where each chapter starts, and the time under
-    /// the mouse, with the name of its chapter, under a picture of the
-    /// frame there.
+    /// ahead, with a notch where each chapter starts, the `part` that
+    /// repeats marked, and the time under the mouse, with the name of its
+    /// chapter, under a picture of the frame there.
     fn render_seek_bar(
         &self,
         progress: f32,
         loaded: Option<Range<f32>>,
         notches: Vec<f32>,
+        part: Option<(f32, Option<f32>)>,
         (tip, over_tip): (
             Option<impl Fn(f32) -> Option<SharedString> + 'static>,
             Option<impl Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>,
@@ -363,6 +370,7 @@ impl BlockControlsView {
             Slider::new("seek", progress, self.seek_drag.clone())
                 .when_some(loaded, Slider::loaded)
                 .notches(notches)
+                .when_some(part, |slider, (start, end)| slider.part(start, end))
                 .when_some(tip, Slider::tip)
                 .when_some(over_tip, Slider::over_tip)
                 .on_change(cx.listener(BlockView::on_seek)),
@@ -407,7 +415,7 @@ impl BlockControlsView {
             "volume"
         };
         let tracks = info.filter(|_| shows(Control::Tracks));
-        let looping = player.is_looping();
+        let looping = block.is_looping();
         div()
             .flex_1()
             .min_w_0()

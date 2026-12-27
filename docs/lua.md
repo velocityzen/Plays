@@ -116,6 +116,8 @@ plays do -e 'print(plays.block.inspect().title)'   # talk.mkv
 plays.block.playback.seek{time = 90}            -- a command, by its id
 plays.call("block.playback.seek", {time = 90})  -- the same
 plays.block.playback.loop.on()                  -- looping, unless it is already
+plays.block.playback.ab_loop.set_a{time = 10}   -- repeat from 0:10
+plays.block.playback.ab_loop.set_b{time = 25}   -- to 0:25
 local block = plays.block.inspect()
 print(block.title, block.position, block.duration)
 ```

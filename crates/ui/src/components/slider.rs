@@ -43,6 +43,8 @@ type ChangeHandler = Rc<dyn Fn(&SliderEvent, &mut Window, &mut App) + 'static>;
 
 /// How far an arrow moves a slider, from 0 to 1.
 const KEY_STEP: f32 = 0.05;
+/// How much brighter a part marked is than the rest of the track.
+const PART_OPACITY: f32 = 0.35;
 type Tip = Box<dyn Fn(f32) -> Option<SharedString> + 'static>;
 type OverTip = Box<dyn Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>;
 
@@ -66,6 +68,8 @@ pub struct Slider {
     notches: Vec<f32>,
     /// How near a notch the mouse lands it on the notch.
     snap: Option<Pixels>,
+    /// Where a part of the track marked starts and ends, from 0 to 1.
+    part: Option<(f32, Option<f32>)>,
     tip: Option<Tip>,
     over_tip: Option<OverTip>,
     size: ComponentSize,
@@ -88,6 +92,7 @@ impl Slider {
             loaded: None,
             notches: Vec::new(),
             snap: None,
+            part: None,
             tip: None,
             over_tip: None,
             size: ComponentSize::Medium,
@@ -127,6 +132,16 @@ impl Slider {
     /// are those of the notch.
     pub fn snap(mut self, within: Pixels) -> Self {
         self.snap = Some(within);
+        self
+    }
+
+    /// Marks a part of the track, such as the part of a video that repeats.
+    ///
+    /// `start` and `end` are from 0 to 1. Each has a mark across the track,
+    /// and the track between them is brighter. Without an `end`, only the mark
+    /// at the start shows.
+    pub fn part(mut self, start: f32, end: Option<f32>) -> Self {
+        self.part = Some((start, end));
         self
     }
 
@@ -252,6 +267,9 @@ impl RenderOnce for Slider {
                             .h(bar)
                             .bg(theme.background)
                     }))
+                    .children(self.part.map(|(start, end)| {
+                        render_part(start, end, (height, bar, inset * 2.), theme.text)
+                    }))
                     .child(
                         div()
                             .debug_selector(|| format!("{selector}-knob"))
@@ -274,6 +292,48 @@ impl RenderOnce for Slider {
             .when(stop.is_some(), |this| this.on_key_down(arrows))
             .key_focus(stop.as_ref(), None, window, cx)
     }
+}
+
+/// The part of a track marked from `start` to `end`, from 0 to 1, in
+/// `color`: a mark across the track at each, as tall as the knob at rest,
+/// and the track between them brighter; the mark at its start alone with no
+/// end. In a slider and a track as high as `sizes` say, and a knob.
+fn render_part(
+    start: f32,
+    end: Option<f32>,
+    sizes: (Pixels, Pixels, Pixels),
+    color: Hsla,
+) -> impl IntoElement {
+    let (height, bar, knob) = sizes;
+    let start = start.clamp(0.0, 1.0);
+    let end = end.map(|end| end.clamp(start, 1.0));
+    let mark = |name: &'static str, at: f32| {
+        div()
+            .debug_selector(move || name.into())
+            .absolute()
+            .top((height - knob) / 2.)
+            .left(relative(at))
+            .ml(-SLIDER_NOTCH / 2.)
+            .w(SLIDER_NOTCH)
+            .h(knob)
+            .rounded_full()
+            .bg(color)
+    };
+    div()
+        .absolute()
+        .size_full()
+        .children(end.map(|end| {
+            div()
+                .debug_selector(|| "part".into())
+                .absolute()
+                .top((height - bar) / 2.)
+                .left(relative(start))
+                .w(relative(end - start))
+                .h(bar)
+                .bg(color.opacity(PART_OPACITY))
+        }))
+        .child(mark("part-start", start))
+        .children(end.map(|end| mark("part-end", end)))
 }
 
 /// What an arrow does to a slider at `value`: moves it a step, ← or ↓

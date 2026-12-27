@@ -15,7 +15,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
-use crate::block::Direction;
+use crate::block::{Direction, Refused};
 use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
 use crate::time::Seconds;
@@ -41,7 +41,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.play",
         "Play",
-        "Play the block, unless it plays already. If it played to its end, play it from the start.",
+        "Play the block, unless it plays already. If it played to its end, play it from the start, \
+         or from A if its A-B loop is set.",
         |block, _, cx| {
             block.play();
             cx.notify();
@@ -395,6 +396,69 @@ pub const COMMANDS: &[Spec] = &[
         blocks.turn_loop(|on| Switch::Off.turn(on), cx)
     }),
     Spec::block(
+        "block.playback.ab_loop.mark",
+        "A-B Loop",
+        "Repeat a part of the file. The first time, set the start of the part (A) where the file \
+         is. The second time, set its end (B) there and repeat the part. The third time, clear \
+         both points. The points are not kept once another file opens in the block. A live stream \
+         shows a note and does not repeat.",
+        |block, _, cx| block.mark_ab_loop(cx),
+    )
+    .tells(&["block.playback.ab_loop_changed"])
+    .keywords(&["repeat", "section", "part", "segment", "practice"])
+    .keys(&["shift-l"])
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.ab_loop().is_set())))
+    .in_window("Set the next point of the A-B loop of every file in {window}, where each file is."),
+    Spec::block_with(
+        "block.playback.ab_loop.set_a",
+        "Set A-B Loop Start",
+        "Set where the part that repeats starts (A). If B is not at least 0.1 seconds after it, \
+         clear B. It fails for a live stream.",
+        POINT,
+        |args, block, _, cx| {
+            let Point { time } = args.read()?;
+            block.set_point_a(time, cx).map_err(refused)?;
+            done()
+        },
+    )
+    .tells(&["block.playback.ab_loop_changed"])
+    .keywords(&["repeat", "section", "part", "segment", "begin", "point a"])
+    .in_window_with(
+        "Set where the part that repeats starts (A) in every file in {window}. A live stream \
+         shows a note and does not repeat.",
+        set_point_a_in_each,
+    ),
+    Spec::block_with(
+        "block.playback.ab_loop.set_b",
+        "Set A-B Loop End",
+        "Set where the part that repeats ends (B). Each time the file plays to B, it goes back to \
+         A, or to the start of the file if A is not set. A seek past B plays on from there, until \
+         the file is before B again. It fails if B is not at least 0.1 seconds after A, and for a \
+         live stream.",
+        POINT,
+        |args, block, _, cx| {
+            let Point { time } = args.read()?;
+            block.set_point_b(time, cx).map_err(refused)?;
+            done()
+        },
+    )
+    .tells(&["block.playback.ab_loop_changed"])
+    .keywords(&["repeat", "section", "part", "segment", "stop", "point b"])
+    .in_window_with(
+        "Set where the part that repeats ends (B) in every file in {window}. A file whose A is not \
+         at least 0.1 seconds before it, or a live stream, shows a note and stays as it is.",
+        set_point_b_in_each,
+    ),
+    Spec::block(
+        "block.playback.ab_loop.clear",
+        "Clear A-B Loop",
+        "Clear both points of the A-B loop. The file plays on from where it is.",
+        |block, _, cx| block.clear_ab_loop(cx),
+    )
+    .tells(&["block.playback.ab_loop_changed"])
+    .keywords(&["repeat", "section", "part", "off", "stop"])
+    .in_window("Clear both points of the A-B loop of every file in {window}."),
+    Spec::block(
         "block.playback.faster",
         "Faster",
         "Play the block at the next higher speed, with its sound at the same pitch.",
@@ -500,6 +564,22 @@ pub const EVENTS: &[EventKind] = &[
         "A block's file now stops at its end.",
         &[],
     ),
+    EventKind::block(
+        "block.playback.ab_loop_changed",
+        "A point of the A-B loop of a block changed. The part from A to B repeats while both \
+         points are set.",
+        &[
+            EventField::new(
+                "a",
+                "Where the part starts, in seconds, or none if A is not set.",
+            ),
+            EventField::new(
+                "b",
+                "Where the part ends, in seconds, or none if B is not set.",
+            ),
+        ],
+    )
+    .causes(&["another file that opens in the block, which clears both points"]),
     EventKind::block(
         "block.playback.opened",
         "A file opened in a block, and it is paused at its start.",
@@ -616,6 +696,17 @@ const TIME: &[Arg] = &[Arg::required(
     "Seconds from the start, where a time past the end means the end.",
 )];
 
+/// A point of the A-B loop.
+const POINT: &[Arg] = &[Arg::optional(
+    "time",
+    Kind::Number {
+        min: 0.0,
+        max: None,
+    },
+    "Seconds from the start, where a time past the end means the end. Without it, the point is \
+     where the file is.",
+)];
+
 /// How far through the file to play from.
 const PERCENT: &[Arg] = &[Arg::required(
     "percent",
@@ -680,6 +771,11 @@ struct Seek {
 }
 
 #[derive(Deserialize)]
+struct Point {
+    time: Option<Seconds>,
+}
+
+#[derive(Deserialize)]
 struct SeekPercent {
     percent: f64,
 }
@@ -705,6 +801,29 @@ fn file(args: Args) -> Result<PathBuf, Error> {
 fn seek_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let Seek { time } = args.read()?;
     blocks.each(cx, |block, cx| block.seek_to(time, cx));
+    done()
+}
+
+/// The error for a point of the A-B loop that wasn't set.
+fn refused(why: Refused) -> Error {
+    Error::failed(why.note())
+}
+
+/// Set A in each, as `args` say. Those that refuse say so in their notes.
+fn set_point_a_in_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
+    let Point { time } = args.read()?;
+    blocks.each(cx, |block, cx| {
+        let _ = block.set_point_a(time, cx);
+    });
+    done()
+}
+
+/// Set B in each, as `args` say. Those that refuse say so in their notes.
+fn set_point_b_in_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
+    let Point { time } = args.read()?;
+    blocks.each(cx, |block, cx| {
+        let _ = block.set_point_b(time, cx);
+    });
     done()
 }
 

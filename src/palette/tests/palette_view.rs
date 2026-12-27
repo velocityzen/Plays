@@ -968,13 +968,19 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
         [
             "window.rename",
             "block.rename",
+            "block.playback.ab_loop.set_a",
+            "block.playback.ab_loop.set_b",
+            "window.playback.ab_loop.set_a",
+            "window.playback.ab_loop.set_b",
+            "app.playback.ab_loop.set_a",
+            "app.playback.ab_loop.set_b",
             "block.playlist.add",
             "block.playlist.copy",
             "block.playlist.save",
             "block.audio.add_file",
             "block.subtitles.add_file"
         ],
-        "these ask for a name, or a file, themselves, or copy all"
+        "these ask for a name, or a file, themselves, copy all, or go by where the file is"
     );
     let open = api::find("app.open").unwrap();
     let urls = serde_json::from_value(json!({"urls": ["/a.mkv"]})).unwrap();

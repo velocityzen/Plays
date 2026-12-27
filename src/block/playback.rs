@@ -19,6 +19,7 @@ use gpui::{App, RenderImage, Task};
 use stream_server::Pick;
 
 use super::Block;
+use super::ab_loop::AbLoop;
 use super::cast::{Cast, NextCast, pick, subtitle_choice};
 use super::sync::Delays;
 use crate::cast::{Changes, Device, Phase, Request};
@@ -82,6 +83,11 @@ pub(in crate::block) struct Playback {
     seeks: u64,
     /// Where the last seek went.
     sought: f64,
+    /// The file starts again at its end, unless a part of it repeats
+    /// (`apply_looping`).
+    looping: bool,
+    /// The part of the file that repeats.
+    ab_loop: AbLoop,
     /// The file that plays on after this one, opened ahead.
     next: Option<Next>,
     /// What its casts go by, the same for each file it plays
@@ -93,6 +99,8 @@ impl Playback {
     /// Opens `source` in a new local player. The block does not cast yet.
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         Self {
+            looping: options.looping,
+            ab_loop: AbLoop::Off,
             player: Player::open(source, mixer, options),
             cast: None,
             next_cast: None,
@@ -108,12 +116,14 @@ impl Playback {
     /// Opens `source` in the local player, in place of the current file.
     ///
     /// If the file was opened ahead, its player takes over from its current
-    /// position. The mixer and the speed stay the same. The cast ends, unless
-    /// the device already plays the new file (`there`). To cast the new file,
-    /// call `Block::cast_once_known`.
+    /// position. The mixer and the speed stay the same. The A-B loop is
+    /// cleared. The cast ends, unless the device already plays the new file
+    /// (`there`). To cast the new file, call `Block::cast_once_known`.
     pub fn reopen(&mut self, source: Source, options: PlayerOptions, there: bool) {
         self.cast.take_if(|_| !there);
         self.next_cast = None;
+        self.looping = options.looping;
+        self.ab_loop = AbLoop::Off;
         if let Some(cast) = &mut self.cast {
             cast.gave_next = false;
         }
@@ -285,6 +295,55 @@ impl Playback {
     fn sought(&mut self, time: f64) {
         self.seeks += 1;
         self.sought = time;
+        self.turn_ab_loop(self.ab_loop.sought(time));
+    }
+
+    /// Returns the A-B loop of the file.
+    pub fn ab_loop(&self) -> AbLoop {
+        self.ab_loop
+    }
+
+    /// Sets the A-B loop of the file.
+    ///
+    /// If the file played to its end, playback stays there. It continues at A
+    /// when it is played again.
+    pub fn set_ab_loop(&mut self, ab_loop: AbLoop) {
+        let ab_loop = match self.played_out() {
+            true => ab_loop.passed(),
+            false => ab_loop,
+        };
+        self.turn_ab_loop(ab_loop);
+    }
+
+    /// Have the part `to` says repeat, the whole file only while it doesn't.
+    fn turn_ab_loop(&mut self, to: AbLoop) {
+        let repeated = self.ab_loop.repeats();
+        self.ab_loop = to;
+        if to.repeats() != repeated {
+            self.apply_looping();
+        }
+    }
+
+    /// Go back to A once it plays to B, here or on the device it casts to.
+    /// Only where its position is to go by: not one from before a seek, nor
+    /// one it waits at.
+    fn repeat_part(&mut self) {
+        let ended = self.played_out();
+        let moves = match &self.cast {
+            Some(cast) => cast.link.is_moving(),
+            None => self.player.is_playing() && !self.player.is_buffering(),
+        };
+        if !moves && !ended {
+            return;
+        }
+        let (ab_loop, back_to) = self.ab_loop.played(self.position(), ended);
+        self.turn_ab_loop(ab_loop);
+        if let Some(a) = back_to {
+            self.go_to(Seconds(a));
+            if ended {
+                self.play();
+            }
+        }
     }
 
     /// Returns the local player, for reading only.
@@ -407,7 +466,16 @@ impl Playback {
     }
 
     /// Starts or resumes playback, here or on the cast device.
+    ///
+    /// After the end, playback starts again from A of the A-B loop, or from
+    /// the beginning if no part is set to repeat.
     pub fn play(&mut self) {
+        if self.played_out()
+            && let (Some(a), Some(_)) = self.ab_loop.points()
+        {
+            self.turn_ab_loop(self.ab_loop.sought(a));
+            self.go_to(Seconds(a));
+        }
         match &mut self.cast {
             Some(cast) => {
                 cast.waited = false;
@@ -460,21 +528,23 @@ impl Playback {
     /// player resumes if it played before the drag.
     pub fn seek(&mut self, time: Seconds) {
         self.sought(time.0);
-        match &mut self.cast {
-            Some(cast) => {
-                cast.link.seek(time);
-                if cast.picture_here {
-                    self.player.seek(time);
-                }
-            }
-            None => {
-                self.player.seek(time);
-                // The seek bar let go: it plays on if it played.
-                if std::mem::take(&mut self.resume_after_scrub) {
-                    self.player.play();
-                }
+        self.go_to(time);
+        // The seek bar let go: it plays on if it played.
+        if self.cast.is_none() && std::mem::take(&mut self.resume_after_scrub) {
+            self.player.play();
+        }
+    }
+
+    /// Go to `time`, here or on the device it casts to, and here with it
+    /// where a picture here follows its sound.
+    fn go_to(&mut self, time: Seconds) {
+        if let Some(cast) = &mut self.cast {
+            cast.link.seek(time);
+            if !cast.picture_here {
+                return;
             }
         }
+        self.player.seek(time);
     }
 
     /// Moves playback by a number of seconds. A negative number moves it back.
@@ -608,8 +678,25 @@ impl Playback {
         }
     }
 
-    /// Sets whether the media repeats, here and on the cast device.
+    /// Returns `true` if the media starts again at its end.
+    pub fn is_looping(&self) -> bool {
+        self.looping
+    }
+
+    /// Sets whether the media starts again at its end, here and on the cast
+    /// device.
+    ///
+    /// While an A-B loop repeats a part, the end does not start the media
+    /// again. Playback goes back to A.
     pub fn set_looping(&mut self, looping: bool) {
+        self.looping = looping;
+        self.apply_looping();
+    }
+
+    /// Have the player and the device start the file again at its end, but
+    /// not while a part of it repeats: that goes back to its own start.
+    fn apply_looping(&mut self) {
+        let looping = self.looping && !self.ab_loop.repeats();
         self.player.set_looping(looping);
         if let Some(cast) = &mut self.cast {
             cast.link.set_looping(looping);
@@ -751,7 +838,7 @@ impl Playback {
     }
 
     /// Advances the local player: its frame queues, the end of the file, and
-    /// looping.
+    /// looping. At B of the A-B loop, playback goes back to A.
     ///
     /// This also happens during a cast, because a picture that follows the
     /// sound of a device plays here. A sound file that was opened ahead
@@ -764,7 +851,9 @@ impl Playback {
         {
             player.tick();
         }
-        self.player.tick()
+        let tick = self.player.tick();
+        self.repeat_part();
+        tick
     }
 
     /// Decodes the current picture again if playback is paused on a converted

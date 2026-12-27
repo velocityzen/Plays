@@ -46,6 +46,7 @@ mod tracks_view;
 mod visualizer;
 
 pub use around::Folders;
+pub use block::ab_loop::Refused;
 pub use block::playback::Direction;
 pub use block::received::PlayedAs;
 pub use block::screenshot;

@@ -116,6 +116,9 @@ pub struct BlockSeen {
     pub floats: bool,
     /// Whether the file starts again at its end.
     pub looping: bool,
+    /// Points A and B of the A-B loop, in seconds. Each is `None` if it is not
+    /// set.
+    pub ab_loop: (Option<f64>, Option<f64>),
     /// Whether the block shows interlaced video as one frame for each field.
     pub deinterlace: bool,
     /// Whether the block shows its console, which lists details of the file
@@ -480,6 +483,10 @@ fn block_changes(
             .chain(switched(old.deinterlace, block.deinterlace, deinterlace));
         for kind in switches {
             tell(kind, json!({}));
+        }
+        if old.ab_loop != block.ab_loop {
+            let (a, b) = block.ab_loop;
+            tell("block.playback.ab_loop_changed", json!({"a": a, "b": b}));
         }
         // A block's own file alone is no playlist to tell of.
         if (old.in_playlist || block.in_playlist) && old.playlist != block.playlist {

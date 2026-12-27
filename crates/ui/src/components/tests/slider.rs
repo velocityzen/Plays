@@ -425,3 +425,55 @@ fn tip(cx: &mut VisualTestContext, id: &'static str) -> Vec<String> {
         .map(|(text, _)| text.to_string())
         .collect()
 }
+
+/// A slider half full, with the part `.0` says marked.
+struct Marked((f32, Option<f32>));
+
+impl Render for Marked {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (start, end) = self.0;
+        div()
+            .size_full()
+            .p_4()
+            .child(Slider::new("bar", 0.5, Rc::default()).part(start, end))
+    }
+}
+
+#[gpui::test]
+fn a_part_is_marked_where_it_starts_and_ends(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let (view, cx) = cx.add_window_view(|_, _| Marked((0.25, Some(0.75))));
+    cx.run_until_parked();
+    let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+    for (name, share) in [("part-start", 0.25), ("part-end", 0.75)] {
+        let at = along(cx, "bar", share, px(0.));
+        let mark = find(cx, name);
+        assert!(near(mark.center().x, at.x), "{name}: {mark:?}, not {at:?}");
+        assert!(near(mark.center().y, at.y), "{name}: {mark:?}, not {at:?}");
+    }
+    let (start, end, part) = (
+        find(cx, "part-start"),
+        find(cx, "part-end"),
+        find(cx, "part"),
+    );
+    assert!(near(part.left(), start.center().x) && near(part.right(), end.center().x));
+
+    // With no end, its start alone.
+    view.update(cx, |view, cx| {
+        view.0 = (0.25, None);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(shows(cx, "part-start"));
+    assert!(!shows(cx, "part-end") && !shows(cx, "part"));
+
+    // Past the track, it's kept on it.
+    view.update(cx, |view, cx| {
+        view.0 = (-1.0, Some(2.0));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let bar = find(cx, "bar");
+    let (start, end) = (find(cx, "part-start"), find(cx, "part-end"));
+    assert!(start.left() >= bar.left() && end.right() <= bar.right());
+}

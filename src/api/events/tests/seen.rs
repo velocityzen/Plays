@@ -29,6 +29,7 @@ fn block(id: Id) -> BlockSeen {
         picture_in_picture: false,
         floats: false,
         looping: false,
+        ab_loop: (None, None),
         deinterlace: false,
         console: false,
         console_window: false,
@@ -921,6 +922,33 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
             "block.video.deinterlace.off"
         ]
     );
+}
+
+#[test]
+fn a_point_of_the_part_that_repeats_changing_is_told_with_both() {
+    let id = Id::next();
+    let with = |ab_loop| BlockSeen {
+        ab_loop,
+        ..opened(block(id))
+    };
+    let none = with((None, None));
+    let starts = with((Some(1.5), None));
+    let repeats = with((Some(1.5), Some(4.0)));
+    let changed =
+        |a: Value, b: Value| [("block.playback.ab_loop_changed", json!({"a": a, "b": b}))];
+    assert_eq!(
+        said(&block_changes(&none, &starts)),
+        changed(json!(1.5), Value::Null)
+    );
+    assert_eq!(
+        said(&block_changes(&starts, &repeats)),
+        changed(json!(1.5), json!(4.0))
+    );
+    assert_eq!(
+        said(&block_changes(&repeats, &none)),
+        changed(Value::Null, Value::Null)
+    );
+    assert_eq!(said(&block_changes(&repeats, &repeats)), []);
 }
 
 #[test]

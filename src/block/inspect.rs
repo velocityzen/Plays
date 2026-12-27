@@ -99,7 +99,11 @@ impl Block {
             "speed": player.speed(),
             // Seconds behind its live edge, for a live stream.
             "behind_live": self.behind_live(),
-            "looping": player.is_looping(),
+            "looping": self.is_looping(),
+            "ab_loop": match self.ab_loop().points() {
+                (None, None) => Value::Null,
+                (a, b) => json!({"a": a, "b": b}),
+            },
             "tracks": KINDS
                 .iter()
                 .map(|&(kind, name)| {
@@ -205,6 +209,7 @@ impl Block {
             picture_in_picture: self.in_picture_in_picture(),
             floats: false,
             looping: self.is_looping(),
+            ab_loop: self.ab_loop().points(),
             deinterlace: self.deinterlaces(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),

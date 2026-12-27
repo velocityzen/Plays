@@ -245,7 +245,7 @@ impl Block {
 
     /// Returns `true` if the file repeats when it ends.
     pub fn is_looping(&self) -> bool {
-        self.playback.local().is_looping()
+        self.playback.is_looping()
     }
 
     /// Sets whether the file repeats when it ends, and shows a note.

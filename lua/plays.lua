@@ -168,6 +168,7 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.notes.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.notes.off?, string?
 ---@overload fun(event: "block.playback.loop.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.loop.on?, string?
 ---@overload fun(event: "block.playback.loop.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.loop.off?, string?
+---@overload fun(event: "block.playback.ab_loop_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.ab_loop_changed?, string?
 ---@overload fun(event: "block.playback.opened", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.opened?, string?
 ---@overload fun(event: "block.playback.open_failed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.open_failed?, string?
 ---@overload fun(event: "block.playback.failed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.failed?, string?
@@ -272,6 +273,7 @@ function plays.mark() end
 ---@overload fun(event: "block.notes.off", handler: fun(ctx: plays.Context, event: plays.Event.block.notes.off))
 ---@overload fun(event: "block.playback.loop.on", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.loop.on))
 ---@overload fun(event: "block.playback.loop.off", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.loop.off))
+---@overload fun(event: "block.playback.ab_loop_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.ab_loop_changed))
 ---@overload fun(event: "block.playback.opened", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.opened))
 ---@overload fun(event: "block.playback.open_failed", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.open_failed))
 ---@overload fun(event: "block.playback.failed", handler: fun(ctx: plays.Context, event: plays.Event.block.playback.failed))
@@ -531,6 +533,10 @@ function plays.exec.start(argv, options) end
 ---| "block.playback.loop.toggle" # Loop
 ---| "block.playback.loop.on" # Start Looping
 ---| "block.playback.loop.off" # Stop Looping
+---| "block.playback.ab_loop.mark" # A-B Loop
+---| "block.playback.ab_loop.set_a" # Set A-B Loop Start
+---| "block.playback.ab_loop.set_b" # Set A-B Loop End
+---| "block.playback.ab_loop.clear" # Clear A-B Loop
 ---| "block.playback.faster" # Faster
 ---| "block.playback.slower" # Slower
 ---| "block.playback.normal_speed" # Normal Speed
@@ -556,6 +562,10 @@ function plays.exec.start(argv, options) end
 ---| "window.playback.loop.toggle" # Loop in Window
 ---| "window.playback.loop.on" # Start Looping in Window
 ---| "window.playback.loop.off" # Stop Looping in Window
+---| "window.playback.ab_loop.mark" # A-B Loop in Window
+---| "window.playback.ab_loop.set_a" # Set A-B Loop Start in Window
+---| "window.playback.ab_loop.set_b" # Set A-B Loop End in Window
+---| "window.playback.ab_loop.clear" # Clear A-B Loop in Window
 ---| "window.playback.faster" # Faster in Window
 ---| "window.playback.slower" # Slower in Window
 ---| "window.playback.normal_speed" # Normal Speed in Window
@@ -580,6 +590,10 @@ function plays.exec.start(argv, options) end
 ---| "app.playback.loop.toggle" # Loop in Every Window
 ---| "app.playback.loop.on" # Start Looping in Every Window
 ---| "app.playback.loop.off" # Stop Looping in Every Window
+---| "app.playback.ab_loop.mark" # A-B Loop in Every Window
+---| "app.playback.ab_loop.set_a" # Set A-B Loop Start in Every Window
+---| "app.playback.ab_loop.set_b" # Set A-B Loop End in Every Window
+---| "app.playback.ab_loop.clear" # Clear A-B Loop in Every Window
 ---| "app.playback.faster" # Faster in Every Window
 ---| "app.playback.slower" # Slower in Every Window
 ---| "app.playback.normal_speed" # Normal Speed in Every Window
@@ -841,6 +855,7 @@ function plays.exec.start(argv, options) end
 ---| "block.notes.off" # A block shows no notes on what a shortcut changed. Notes on what is wrong still show.
 ---| "block.playback.loop.on" # A block's file now plays again from the start at its end.
 ---| "block.playback.loop.off" # A block's file now stops at its end.
+---| "block.playback.ab_loop_changed" # A point of the A-B loop of a block changed. The part from A to B repeats while both points are set.
 ---| "block.playback.opened" # A file opened in a block, and it is paused at its start.
 ---| "block.playback.open_failed" # A file failed to open.
 ---| "block.playback.failed" # A file stopped playing because of an error.
@@ -1177,6 +1192,7 @@ end
 
 do
   ---@class plays.app.playback
+  ---@field ab_loop plays.app.playback.ab_loop
   ---@field loop plays.app.playback.loop
   local node = {}
 
@@ -1331,6 +1347,41 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_speed(args) end
+end
+
+do
+  ---@class plays.app.playback.ab_loop
+  local node = {}
+
+  ---**A-B Loop in Every Window**
+  ---
+  ---Set the next point of the A-B loop of every file in every window, where each file is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.mark() end
+
+  ---**Set A-B Loop Start in Every Window**
+  ---
+  ---Set where the part that repeats starts (A) in every file in every window. A live stream shows a note and does not repeat.
+  ---@param args? plays.app.playback.ab_loop.set_a.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_a(args) end
+
+  ---**Set A-B Loop End in Every Window**
+  ---
+  ---Set where the part that repeats ends (B) in every file in every window. A file whose A is not at least 0.1 seconds before it, or a live stream, shows a note and stays as it is.
+  ---@param args? plays.app.playback.ab_loop.set_b.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_b(args) end
+
+  ---**Clear A-B Loop in Every Window**
+  ---
+  ---Clear both points of the A-B loop of every file in every window.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.clear() end
 end
 
 do
@@ -1836,7 +1887,7 @@ do
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -2384,6 +2435,7 @@ end
 
 do
   ---@class plays.block.playback
+  ---@field ab_loop plays.block.playback.ab_loop
   ---@field loop plays.block.playback.loop
   local node = {}
 
@@ -2397,7 +2449,7 @@ do
 
   ---**Play**
   ---
-  ---Play the block, unless it plays already. If it played to its end, play it from the start.
+  ---Play the block, unless it plays already. If it played to its end, play it from the start, or from A if its A-B loop is set.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2578,6 +2630,43 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.sync_all(args) end
+end
+
+do
+  ---@class plays.block.playback.ab_loop
+  local node = {}
+
+  ---**A-B Loop**
+  ---
+  ---Repeat a part of the file. The first time, set the start of the part (A) where the file is. The second time, set its end (B) there and repeat the part. The third time, clear both points. The points are not kept once another file opens in the block. A live stream shows a note and does not repeat.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.mark(args) end
+
+  ---**Set A-B Loop Start**
+  ---
+  ---Set where the part that repeats starts (A). If B is not at least 0.1 seconds after it, clear B. It fails for a live stream.
+  ---@param args? plays.block.playback.ab_loop.set_a.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_a(args) end
+
+  ---**Set A-B Loop End**
+  ---
+  ---Set where the part that repeats ends (B). Each time the file plays to B, it goes back to A, or to the start of the file if A is not set. A seek past B plays on from there, until the file is before B again. It fails if B is not at least 0.1 seconds after A, and for a live stream.
+  ---@param args? plays.block.playback.ab_loop.set_b.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_b(args) end
+
+  ---**Clear A-B Loop**
+  ---
+  ---Clear both points of the A-B loop. The file plays on from where it is.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.clear(args) end
 end
 
 do
@@ -3757,6 +3846,7 @@ end
 
 do
   ---@class plays.window.playback
+  ---@field ab_loop plays.window.playback.ab_loop
   ---@field loop plays.window.playback.loop
   local node = {}
 
@@ -3927,6 +4017,43 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_speed(args) end
+end
+
+do
+  ---@class plays.window.playback.ab_loop
+  local node = {}
+
+  ---**A-B Loop in Window**
+  ---
+  ---Set the next point of the A-B loop of every file in the window, where each file is.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.mark(args) end
+
+  ---**Set A-B Loop Start in Window**
+  ---
+  ---Set where the part that repeats starts (A) in every file in the window. A live stream shows a note and does not repeat.
+  ---@param args? plays.window.playback.ab_loop.set_a.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_a(args) end
+
+  ---**Set A-B Loop End in Window**
+  ---
+  ---Set where the part that repeats ends (B) in every file in the window. A file whose A is not at least 0.1 seconds before it, or a live stream, shows a note and stays as it is.
+  ---@param args? plays.window.playback.ab_loop.set_b.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_b(args) end
+
+  ---**Clear A-B Loop in Window**
+  ---
+  ---Clear both points of the A-B loop of every file in the window.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.clear(args) end
 end
 
 do
@@ -4753,6 +4880,7 @@ end
 
 do
   ---@class plays.Block.playback
+  ---@field ab_loop plays.Block.playback.ab_loop
   ---@field loop plays.Block.playback.loop
   local node = {}
 
@@ -4765,7 +4893,7 @@ do
 
   ---**Play**
   ---
-  ---Play the block, unless it plays already. If it played to its end, play it from the start.
+  ---Play the block, unless it plays already. If it played to its end, play it from the start, or from A if its A-B loop is set.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.play() end
@@ -4928,6 +5056,41 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.sync_all() end
+end
+
+do
+  ---@class plays.Block.playback.ab_loop
+  local node = {}
+
+  ---**A-B Loop**
+  ---
+  ---Repeat a part of the file. The first time, set the start of the part (A) where the file is. The second time, set its end (B) there and repeat the part. The third time, clear both points. The points are not kept once another file opens in the block. A live stream shows a note and does not repeat.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.mark() end
+
+  ---**Set A-B Loop Start**
+  ---
+  ---Set where the part that repeats starts (A). If B is not at least 0.1 seconds after it, clear B. It fails for a live stream.
+  ---@param args? plays.Block.playback.ab_loop.set_a.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_a(args) end
+
+  ---**Set A-B Loop End**
+  ---
+  ---Set where the part that repeats ends (B). Each time the file plays to B, it goes back to A, or to the start of the file if A is not set. A seek past B plays on from there, until the file is before B again. It fails if B is not at least 0.1 seconds after A, and for a live stream.
+  ---@param args? plays.Block.playback.ab_loop.set_b.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_b(args) end
+
+  ---**Clear A-B Loop**
+  ---
+  ---Clear both points of the A-B loop. The file plays on from where it is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.clear() end
 end
 
 do
@@ -5535,6 +5698,7 @@ do
   ---@overload fun(event: "notes.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.notes.off?, string?
   ---@overload fun(event: "playback.loop.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.loop.on?, string?
   ---@overload fun(event: "playback.loop.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.loop.off?, string?
+  ---@overload fun(event: "playback.ab_loop_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.ab_loop_changed?, string?
   ---@overload fun(event: "playback.opened", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.opened?, string?
   ---@overload fun(event: "playback.open_failed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.open_failed?, string?
   ---@overload fun(event: "playback.failed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.playback.failed?, string?
@@ -5563,7 +5727,7 @@ do
   ---**Inspect Block**
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -5691,6 +5855,7 @@ end
 ---| "notes.off"
 ---| "playback.loop.on"
 ---| "playback.loop.off"
+---| "playback.ab_loop_changed"
 ---| "playback.opened"
 ---| "playback.open_failed"
 ---| "playback.failed"
@@ -6068,6 +6233,7 @@ end
 
 do
   ---@class plays.Window.playback
+  ---@field ab_loop plays.Window.playback.ab_loop
   ---@field loop plays.Window.playback.loop
   local node = {}
 
@@ -6222,6 +6388,41 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.set_speed(args) end
+end
+
+do
+  ---@class plays.Window.playback.ab_loop
+  local node = {}
+
+  ---**A-B Loop in Window**
+  ---
+  ---Set the next point of the A-B loop of every file in the window, where each file is.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.mark() end
+
+  ---**Set A-B Loop Start in Window**
+  ---
+  ---Set where the part that repeats starts (A) in every file in the window. A live stream shows a note and does not repeat.
+  ---@param args? plays.Window.playback.ab_loop.set_a.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_a(args) end
+
+  ---**Set A-B Loop End in Window**
+  ---
+  ---Set where the part that repeats ends (B) in every file in the window. A file whose A is not at least 0.1 seconds before it, or a live stream, shows a note and stays as it is.
+  ---@param args? plays.Window.playback.ab_loop.set_b.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.set_b(args) end
+
+  ---**Clear A-B Loop in Window**
+  ---
+  ---Clear both points of the A-B loop of every file in the window.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.clear() end
 end
 
 do
@@ -6897,6 +7098,10 @@ end
 ---@field front any
 ---@field floating? plays.block.ls.Item.floating
 
+---@class plays.block.inspect.Result.ab_loop
+---@field a any
+---@field b any
+
 ---@class plays.block.inspect.Result.tracks.subtitles
 ---@field number any
 ---@field label any
@@ -6971,6 +7176,7 @@ end
 ---@field speed any
 ---@field behind_live any
 ---@field looping any
+---@field ab_loop? plays.block.inspect.Result.ab_loop
 ---@field tracks plays.block.inspect.Result.tracks
 ---@field picked plays.block.inspect.Result.picked
 ---@field forced_subtitles any
@@ -7187,6 +7393,16 @@ end
 
 ---@class plays.block.playback.play_file.Args: plays.Block.playback.play_file.Args, plays.OnBlock
 
+---@class plays.Block.playback.ab_loop.set_a.Args
+---@field time? number Seconds from the start, where a time past the end means the end. Without it, the point is where the file is. At least 0.
+
+---@class plays.block.playback.ab_loop.set_a.Args: plays.Block.playback.ab_loop.set_a.Args, plays.OnBlock
+
+---@class plays.Block.playback.ab_loop.set_b.Args
+---@field time? number Seconds from the start, where a time past the end means the end. Without it, the point is where the file is. At least 0.
+
+---@class plays.block.playback.ab_loop.set_b.Args: plays.Block.playback.ab_loop.set_b.Args, plays.OnBlock
+
 ---@class plays.Block.playback.set_speed.Args
 ---@field speed number How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast. From 0.25 to 4.
 
@@ -7212,6 +7428,16 @@ end
 
 ---@class plays.window.playback.play_file.Args: plays.Window.playback.play_file.Args, plays.OnWindow
 
+---@class plays.Window.playback.ab_loop.set_a.Args
+---@field time? number Seconds from the start, where a time past the end means the end. Without it, the point is where the file is. At least 0.
+
+---@class plays.window.playback.ab_loop.set_a.Args: plays.Window.playback.ab_loop.set_a.Args, plays.OnWindow
+
+---@class plays.Window.playback.ab_loop.set_b.Args
+---@field time? number Seconds from the start, where a time past the end means the end. Without it, the point is where the file is. At least 0.
+
+---@class plays.window.playback.ab_loop.set_b.Args: plays.Window.playback.ab_loop.set_b.Args, plays.OnWindow
+
 ---@class plays.Window.playback.set_speed.Args
 ---@field speed number How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast. From 0.25 to 4.
 
@@ -7228,6 +7454,12 @@ end
 
 ---@class plays.app.playback.play_file.Args
 ---@field path string The file's full path, or its file:// URL. From where the script runs, or from `~`.
+
+---@class plays.app.playback.ab_loop.set_a.Args
+---@field time? number Seconds from the start, where a time past the end means the end. Without it, the point is where the file is. At least 0.
+
+---@class plays.app.playback.ab_loop.set_b.Args
+---@field time? number Seconds from the start, where a time past the end means the end. Without it, the point is where the file is. At least 0.
 
 ---@class plays.app.playback.set_speed.Args
 ---@field speed number How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast. From 0.25 to 4.
@@ -7773,6 +8005,15 @@ end
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
+
+---A point of the A-B loop of a block changed. The part from A to B repeats while both points are set.
+---@class plays.Event.block.playback.ab_loop_changed
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+---@field a any Where the part starts, in seconds, or none if A is not set.
+---@field b any Where the part ends, in seconds, or none if B is not set.
 
 ---A file opened in a block, and it is paused at its start.
 ---@class plays.Event.block.playback.opened

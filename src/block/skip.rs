@@ -196,10 +196,13 @@ pub fn ring(left: f64) -> f32 {
 }
 
 impl Block {
-    /// What comes after its file: the next in its playlist, if it has one,
-    /// else, if it's a `video`, its next episode in its folder
-    /// (`next_episode`).
+    /// What comes after its file: nothing while a part of it repeats, as it
+    /// doesn't end; else the next in its playlist, if it has one, or, if
+    /// it's a `video`, its next episode in its folder (`next_episode`).
     fn after(&self, video: bool, cx: &App) -> After {
+        if self.ab_loop().repeats() {
+            return After::Nothing;
+        }
         match self.around.playlist() {
             Some(playlist) => After::in_playlist(playlist.beside(1).is_some()),
             None => After::in_folder(

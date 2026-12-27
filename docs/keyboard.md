@@ -36,6 +36,7 @@ This page shows the keys that commands have by default, at their places on a Mac
 | H | [Video Only](commands.md#video-only) |
 | J | [Sync All to This Block](commands.md#sync-all-to-this-block) |
 | L | [Loop](commands.md#loop) |
+| ⇧L | [A-B Loop](commands.md#a-b-loop) |
 | ⇟ | [Next Chapter](commands.md#next-chapter) |
 | Z | [Take Screenshot](commands.md#take-screenshot) |
 | X | [Next Aspect Ratio](commands.md#next-aspect-ratio) |

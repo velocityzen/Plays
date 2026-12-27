@@ -259,7 +259,7 @@ impl Case<'_> {
     /// Block commands run on every block first, so that it has something
     /// to change: what it turns on turned off, and the other way round,
     /// subtitles to show forced events of, a delay, speed or picture to set
-    /// back, something playing to pause, as slowly as it plays, so it's in
+    /// back, a point of the A-B loop to clear, something playing to pause, as slowly as it plays, so it's in
     /// its file still when the last is paused, and a time to go back from.
     fn before(&self) -> Vec<(String, Value)> {
         let step = |name: &str, args: Value| (format!("block.{}.{name}", self.feature), args);
@@ -290,6 +290,7 @@ impl Case<'_> {
                 steps.push(step("set_speed", json!({"speed": MIN_SPEED})));
                 steps.push(step("play", Value::Null));
             }
+            "ab_loop.clear" => steps.push(step("ab_loop.set_a", json!({"time": 1.0}))),
             "reset_picture" => steps.push(step("rotate_right", Value::Null)),
             "restart" | "seek_backward" | "previous_chapter" | "previous_frame" => {
                 steps.push(step("seek", json!({"time": 1.5})));

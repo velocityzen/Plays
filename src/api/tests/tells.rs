@@ -250,7 +250,8 @@ fn ways(spec: &Spec, world: &World) -> Vec<Way> {
     let plan = Plan { id: spec.id, world };
     let ways = forced_ways(&plan)
         .or_else(|| float_ways(&plan))
-        .or_else(|| switch_ways(&plan));
+        .or_else(|| switch_ways(&plan))
+        .or_else(|| ab_loop_ways(&plan));
     if let Some(ways) = ways {
         return ways;
     }
@@ -290,6 +291,20 @@ fn forced_ways(plan: &Plan) -> Option<Vec<Way>> {
         before.push(command("block.subtitles.forced.on"));
     }
     Some(vec![way(before, vec![plan.it(), plan.it()])])
+}
+
+/// The end of the A-B loop set past the start of the file, where each
+/// starts out, and its points cleared once one is set.
+fn ab_loop_ways(plan: &Plan) -> Option<Vec<Way>> {
+    let (scope, name) = plan.id.split_once(".playback.ab_loop.")?;
+    match name {
+        "set_b" => Some(Plan::twice(plan.with(json!({"time": 0.5})))),
+        "clear" => {
+            let mark = command(&format!("{scope}.playback.ab_loop.mark"));
+            Some(vec![way(vec![mark], vec![plan.it(), plan.it()])])
+        }
+        _ => None,
+    }
 }
 
 /// A block floated twice, and the one block left in the grid floated: the
