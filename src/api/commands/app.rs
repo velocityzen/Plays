@@ -19,6 +19,7 @@ use crate::app::about::{self, AboutView};
 use crate::app::updates;
 use crate::audio::AudioEngine;
 use crate::player_window::{Opening, PlayerWindow, PlayerWindowHandle};
+use crate::progress;
 use crate::recents;
 use crate::settings::{Panel, Save, Settings, SeveralFiles};
 use crate::settings_window::{ABOUT, DEFAULT_PLAYER, SettingsView};
@@ -122,6 +123,19 @@ pub const COMMANDS: &[Spec] = &[
         |cx| recents::FILES.clear(cx),
     )
     .keywords(&["recent", "history", "forget", "open recent"]),
+    Spec::app_with(
+        "app.clear_saved_file_settings",
+        "Clear Saved File Settings",
+        "Forget what Plays saved for each file: where you left it, its tracks, its delays, its \
+         picture adjustments, and the files that you added to it. The files themselves do not \
+         change. A file that is open keeps what it has, and Plays saves it again.",
+        &[],
+        |_, cx| Ok(json!(progress::forget_all(cx))),
+    )
+    .keywords(&[
+        "forget", "resume", "position", "progress", "reset", "history",
+    ])
+    .returns("The number of files that Plays forgot."),
     Spec::app(
         "app.about",
         "About Plays",

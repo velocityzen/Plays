@@ -8,6 +8,7 @@ use crate::api::{self, Error, Invocation};
 use crate::app::about::{REPOSITORY, SPONSORS};
 use crate::files::test_folder;
 use crate::player_window::PlayerWindowHandle;
+use crate::progress::{self, Kept, Note};
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
 
@@ -172,4 +173,49 @@ fn opening_stays_in_the_window_with_new_windows_off_or_asked_for_none(cx: &mut T
     );
     assert!(matches!(wrong, Err(Error::BadArgs { .. })), "{wrong:?}");
     assert_eq!(windows(&cx).len(), 2, "nothing opened");
+}
+
+/// What's saved of every file is forgotten, and counted. A file that is open
+/// keeps what it has, and is saved again.
+#[gpui::test]
+fn clearing_the_saved_file_settings_forgets_every_file(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let clear = || Invocation::new("app.clear_saved_file_settings");
+    assert_eq!(run(&mut cx, clear()), Ok(json!(0)), "none saved yet");
+
+    let clip = fixture("clip.mp4");
+    let delayed = |file: &PathBuf| Note {
+        file: file.clone(),
+        position: 0.0,
+        duration: 2.0,
+        kept: Kept {
+            audio_delay: 0.5,
+            ..Kept::default()
+        },
+    };
+    let gone = PathBuf::from("/videos/gone.mkv");
+    let delay = |file: &PathBuf, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| progress::kept(file, false, cx).audio_delay)
+    };
+    cx.update(|_, cx| progress::note([delayed(&clip), delayed(&gone)], false, cx));
+    open(&mut cx, std::slice::from_ref(&clip), Value::Null);
+    // The delay of the open file, once the file is open.
+    let window = windows(&cx)[0];
+    let shown = |cx: &mut TestAppContext| {
+        let note = window.read_with(cx, |player_window, cx| {
+            player_window.all_blocks()[0].read(cx).progress()
+        });
+        note.unwrap().map(|note| note.kept.audio_delay)
+    };
+    testing::wait_until(&mut cx, |cx| shown(cx).is_some());
+    assert_eq!(shown(&mut cx), Some(0.5), "as it was left");
+
+    assert_eq!(run(&mut cx, clear()), Ok(json!(2)));
+    assert_eq!(delay(&clip, &mut cx), 0.0);
+    assert_eq!(delay(&gone, &mut cx), 0.0);
+    assert_eq!(shown(&mut cx), Some(0.5), "the open file goes on as it was");
+
+    run(&mut cx, Invocation::new("block.close")).unwrap();
+    assert_eq!(delay(&clip, &mut cx), 0.5, "saved again as it closed");
+    assert_eq!(delay(&gone, &mut cx), 0.0);
 }

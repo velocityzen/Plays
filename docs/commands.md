@@ -4828,6 +4828,15 @@ The keys that run commands changed.
 - Returns: nothing.
 - Events: none.
 
+#### Clear Saved File Settings
+
+`app.clear_saved_file_settings`: Forget what Plays saved for each file: where you left it, its tracks, its delays, its picture adjustments, and the files that you added to it. The files themselves do not change. A file that is open keeps what it has, and Plays saves it again.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: The number of files that Plays forgot.
+- Events: none.
+
 #### About Plays
 
 `app.about`: Show the version of Plays and what it is made with.

@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::api::Invocation;
+use crate::progress::{Kept, Note};
 use crate::settings::{PlaylistRows, Save, SeveralFiles, TimeDuration, TimePrecision, TimeShown};
 use crate::testing::{self, click, open_settings, press};
 
@@ -105,6 +105,36 @@ fn resuming_in_a_playlist_is_set_only_while_files_resume(cx: &mut TestAppContext
     click(&mut settings, "resume");
     click(&mut settings, "resume-in-playlists");
     assert_eq!(on(&mut settings), (true, false), "set again");
+}
+
+#[gpui::test]
+fn clearing_the_saved_file_settings_asks_first(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let movie = std::path::Path::new("/videos/movie.mkv");
+    let place = |cx: &mut VisualTestContext| cx.update(|_, cx| progress::recall(movie, false, cx));
+    let note = Note {
+        file: movie.to_owned(),
+        position: 600.0,
+        duration: 7200.0,
+        kept: Kept::default(),
+    };
+    cx.update(|_, cx| progress::note([note], false, cx));
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-Playback");
+    testing::scroll_to(&mut settings, "clear-saved-file-settings");
+
+    click(&mut settings, "clear-saved-file-settings");
+    let (question, _) = settings.pending_prompt().expect("it asks");
+    assert!(question.contains("all files"), "{question}");
+    settings.simulate_prompt_answer("Cancel");
+    settings.run_until_parked();
+    assert_eq!(place(&mut settings), Some(600.0), "Cancel leaves them be");
+
+    click(&mut settings, "clear-saved-file-settings");
+    settings.simulate_prompt_answer("Clear");
+    settings.run_until_parked();
+    assert_eq!(place(&mut settings), None);
+    assert!(settings.update(|_, cx| cx.global::<Settings>().resume_files));
 }
 
 #[gpui::test]

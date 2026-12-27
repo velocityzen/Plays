@@ -377,14 +377,19 @@ pub fn kept(file: &Path, in_playlist: bool, cx: &App) -> Kept {
         .unwrap_or_default()
 }
 
-/// Removes the positions of all files, also from the disk. The app calls this
-/// when the user turns the setting off.
-pub fn forget_all(cx: &mut App) {
-    cx.set_global(Progress::default());
+/// Removes everything that is saved for all files, also from the disk, and
+/// returns the number of files that it was saved for.
+///
+/// The app calls this when the user clears it, or turns the setting off. A
+/// file that is open now keeps its position, tracks and adjustments. While the
+/// setting is on, the next save includes them again.
+pub fn forget_all(cx: &mut App) -> usize {
+    let forgotten = std::mem::take(cx.default_global::<Progress>());
     if let Some(path) = Folder::of(cx).file(FILE) {
         files::remove_soon(files::with_suffix(&path, ".bad"), cx);
         files::remove_soon(path, cx);
     }
+    forgotten.files.len()
 }
 
 #[cfg(test)]

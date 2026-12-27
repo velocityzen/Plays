@@ -464,8 +464,9 @@ fn forgetting_every_place_removes_the_file(cx: &mut TestAppContext) {
     cx.update(|cx| {
         // One waiting to be written, too.
         note([at(movie, 900.0, 7200.0)], true, cx);
-        forget_all(cx);
+        assert_eq!(forget_all(cx), 1);
         assert_eq!(recall(movie, false, cx), None);
+        assert_eq!(forget_all(cx), 0, "nothing left");
     });
     cx.run_until_parked();
     assert!(!path.exists());

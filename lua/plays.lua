@@ -372,6 +372,7 @@ function plays.exec.start(argv, options) end
 ---| "app.formats" # List Formats
 ---| "app.open" # Open Paths or URLs
 ---| "app.clear_recent_files" # Clear Recent Files
+---| "app.clear_saved_file_settings" # Clear Saved File Settings
 ---| "app.about" # About Plays
 ---| "app.default_player" # Make Plays the Default Player…
 ---| "app.check_for_updates" # Check for Updates…
@@ -934,6 +935,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.clear_recent_files() end
+
+  ---**Clear Saved File Settings**
+  ---
+  ---Forget what Plays saved for each file: where you left it, its tracks, its delays, its picture adjustments, and the files that you added to it. The files themselves do not change. A file that is open keeps what it has, and Plays saves it again.
+  ---@return any? result The number of files that Plays forgot.
+  ---@return string? why Why not, if it failed.
+  function node.clear_saved_file_settings() end
 
   ---**About Plays**
   ---

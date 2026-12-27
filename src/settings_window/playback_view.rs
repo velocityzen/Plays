@@ -2,16 +2,17 @@
 //! steps, the seek bar, and playlists.
 
 use gpui::prelude::*;
-use gpui::{Context, KeyDownEvent, SharedString, Window, div};
+use gpui::{App, Context, KeyDownEvent, PromptButton, PromptLevel, SharedString, Window, div};
 
-use super::form::{Group, Row, TypedField, group, row_for, select, set};
+use super::form::{Group, Row, TypedField, group, row, row_for, select, set};
 use super::{Pane, SettingsView};
+use crate::api::{self, Invocation};
 use crate::pattern::{self, Pattern};
 use crate::progress::{self, KEEP_DAYS};
 use crate::settings::fields::setting;
 use crate::settings::{RowFormat, Settings, fields};
 use media::{Source, Tags};
-use ui::components::{Segmented, Switch};
+use ui::components::{Button, Segmented, Switch};
 use ui::theme::Theme;
 use ui::theme::settings::{PLAYBACK_COLOR, ROW_PATTERN_WIDTH};
 
@@ -84,6 +85,7 @@ fn opening_rows(s: &Settings) -> Vec<Row> {
                 .on_toggle(|&on, _, cx| set(&setting::OPEN_IN_NEW_WINDOW, on, cx)),
         ),
         resume_row(s),
+        saved_file_settings_row(),
         row_for(
             &setting::LOOP_BY_DEFAULT,
             None,
@@ -272,6 +274,38 @@ fn resume_row(s: &Settings) -> Row {
             }
         }),
     )
+}
+
+/// Forgets what is saved for every file.
+fn saved_file_settings_row() -> Row {
+    row(
+        "Saved file settings",
+        Some("Positions, tracks, delays, picture and added files".into()),
+        Button::new("clear-saved-file-settings", "Clear…")
+            .on_click(|_, window, cx| clear_saved_file_settings(window, cx)),
+    )
+    .found_by(["resume", "forget", "progress"])
+}
+
+/// Forget what is saved for every file, once the user says so.
+fn clear_saved_file_settings(window: &mut Window, cx: &mut App) {
+    let answer = window.prompt(
+        PromptLevel::Warning,
+        "Clear the saved settings of all files?",
+        Some(
+            "Plays forgets where you left each file, its tracks, delays, picture and added files. \
+             The files themselves do not change.",
+        ),
+        &[PromptButton::ok("Clear"), PromptButton::cancel("Cancel")],
+        cx,
+    );
+    cx.spawn(async move |cx| {
+        if answer.await == Ok(0) {
+            let clear = Invocation::new("app.clear_saved_file_settings");
+            cx.update(|cx| api::dispatch(clear, cx)).ok();
+        }
+    })
+    .detach();
 }
 
 /// Whether files in a playlist resume too, as files do.
