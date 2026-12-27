@@ -11,6 +11,7 @@ pub mod default_player;
 mod history;
 mod icon;
 mod keymap;
+mod media_session;
 mod menu_bar_icon;
 mod menus;
 mod now_playing;
@@ -84,6 +85,7 @@ pub fn run(
     awake::watch(cx);
     media::pressure::watch();
     icon::follow(cx);
+    media_session::start(cx);
     updates::start(cx);
     blackout::watch(|window| PlayerWindowHandle::of(window).is_some(), cx);
     screens::watch(cx);

@@ -111,6 +111,17 @@ impl Progress {
 }
 
 impl NowPlaying {
+    /// Returns `true` if both values look the same to someone who sees them.
+    ///
+    /// Everything must be equal, except the position, which goes on by itself
+    /// ([`Progress::goes_as`]).
+    pub fn goes_as(&self, other: &Self) -> bool {
+        self.playing == other.playing
+            && !self.listing_differs(Some(other))
+            && !self.artwork_differs(Some(other))
+            && !self.progress_differs(Some(other))
+    }
+
     /// Whether the title, artist and album differ from `before`'s.
     pub(crate) fn listing_differs(&self, before: Option<&Self>) -> bool {
         before.is_none_or(|before| {

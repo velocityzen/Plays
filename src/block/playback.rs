@@ -88,6 +88,8 @@ pub(in crate::block) struct Playback {
     looping: bool,
     /// The part of the file that repeats.
     ab_loop: AbLoop,
+    /// Counts the times it went back to A.
+    repeats: u64,
     /// The file that plays on after this one, opened ahead.
     next: Option<Next>,
     /// What its casts go by, the same for each file it plays
@@ -101,6 +103,7 @@ impl Playback {
         Self {
             looping: options.looping,
             ab_loop: AbLoop::Off,
+            repeats: 0,
             player: Player::open(source, mixer, options),
             cast: None,
             next_cast: None,
@@ -291,6 +294,13 @@ impl Playback {
         (self.seeks, self.sought)
     }
 
+    /// Returns a number that changes each time playback jumps to another
+    /// position: with a seek, a step, or a loop here or an A-B loop on the
+    /// device.
+    pub fn jumps(&self) -> u64 {
+        self.player.serial() + self.repeats
+    }
+
     /// Note a seek to `time`.
     fn sought(&mut self, time: f64) {
         self.seeks += 1;
@@ -339,6 +349,7 @@ impl Playback {
         let (ab_loop, back_to) = self.ab_loop.played(self.position(), ended);
         self.turn_ab_loop(ab_loop);
         if let Some(a) = back_to {
+            self.repeats += 1;
             self.go_to(Seconds(a));
             if ended {
                 self.play();

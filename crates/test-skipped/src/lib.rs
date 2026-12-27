@@ -35,6 +35,8 @@ pub enum Need {
     Wayland,
     /// The X server Xvfb, which a test starts by itself.
     X11,
+    /// The program `dbus-daemon`, which a test starts by itself.
+    Bus,
     /// A shell, such as fish, Nushell or zsh.
     Shell,
     /// A user without root permissions, because file permissions do not apply
@@ -57,7 +59,7 @@ pub enum Need {
 
 impl Need {
     /// All needs.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Assets,
         Self::Encoder,
         Self::Fonts,
@@ -65,6 +67,7 @@ impl Need {
         Self::Fallback,
         Self::Wayland,
         Self::X11,
+        Self::Bus,
         Self::Shell,
         Self::Unprivileged,
         Self::Network,
@@ -84,6 +87,7 @@ impl Need {
             Self::Fallback => "fallback",
             Self::Wayland => "wayland",
             Self::X11 => "x11",
+            Self::Bus => "bus",
             Self::Shell => "shell",
             Self::Unprivileged => "unprivileged",
             Self::Network => "network",

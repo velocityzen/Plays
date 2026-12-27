@@ -146,6 +146,56 @@ fn progress_told_again_as_it_goes_is_the_same() {
     assert!(!longer.goes_as(&first));
 }
 
+/// What plays on looks the same, and any other change does not.
+#[test]
+fn media_goes_as_before_until_something_else_changes() {
+    let at = Instant::now();
+    let later = at + Duration::from_secs(3);
+    let png = |last: u8| Artwork::of(Arc::from([&b"\x89PNG\r\n\x1a\n"[..], &[last]].concat()));
+    let first = NowPlaying {
+        artwork: png(1),
+        playing: true,
+        progress: Some(progress(10.0, at, 1.0)),
+        ..playing("Title")
+    };
+    let on = NowPlaying {
+        progress: Some(progress(13.0, later, 1.0)),
+        ..first.clone()
+    };
+    assert!(on.goes_as(&first));
+    let changed = [
+        NowPlaying {
+            title: "Another".into(),
+            ..on.clone()
+        },
+        NowPlaying {
+            playing: false,
+            ..on.clone()
+        },
+        NowPlaying {
+            artwork: png(2),
+            ..on.clone()
+        },
+        NowPlaying {
+            artwork: None,
+            ..on.clone()
+        },
+        NowPlaying {
+            progress: Some(progress(40.0, later, 1.0)),
+            ..on.clone()
+        },
+        NowPlaying {
+            progress: None,
+            ..on.clone()
+        },
+    ];
+    for other in changed {
+        assert!(!other.goes_as(&first), "{other:?}");
+        assert!(!first.goes_as(&other), "{other:?}");
+    }
+    assert!(NowPlaying::default().goes_as(&NowPlaying::default()));
+}
+
 #[test]
 fn progress_in_rtp_counts_back_to_the_start_and_on_to_the_end() {
     let at = Instant::now();

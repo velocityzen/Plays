@@ -174,7 +174,7 @@ Requirements:
 If the computer does not have what a test needs, the test says so and passes.
 `script/check` lists these tests. To make them fail, set `PLAYS_REQUIRE` to
 `all`, or to some of these values, with commas between them: `assets`,
-`encoder`, `fonts`, `gpu`, `fallback`, `wayland`, `x11`, `shell`,
+`encoder`, `fonts`, `gpu`, `fallback`, `wayland`, `x11`, `bus`, `shell`,
 `unprivileged`, `network`, `multicast`, `keychain`, `energy`. The default of
 `script/check` on macOS is `encoder,gpu,fallback,fonts,unprivileged,energy`.
 With a folder `ignore/`, `assets` is also in the default. CI requires what each

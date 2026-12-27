@@ -95,21 +95,31 @@ fn run_for(command: Command, position: f64) -> Option<(&'static str, Value)> {
     }
 }
 
-/// What `block` plays, as a speaker shows it: its tags' title, else its
-/// label or its file's name; the artist, else the album artist; the album;
-/// its cover; and how far through it is. None while it casts, opens or has
-/// failed, or what it plays has no sound.
+/// What `block` plays, as a speaker shows it. None while it casts, opens or
+/// has failed, or what it plays has no sound.
 pub(super) fn now_playing(block: &Block) -> Option<NowPlaying> {
-    let player = block.player();
-    if block.casting().is_some() || !player.is_known() || player.error().is_some() {
+    let has_sound = block.player().info().is_some_and(|info| info.has_audio);
+    if block.casting().is_some() || !has_sound {
         return None;
     }
-    let info = player.info().filter(|info| info.has_audio)?;
+    described(block)
+}
+
+/// What `block` plays, here or on the device it casts to: its tags' title,
+/// else its label or its file's name; the artist, else the album artist;
+/// the album; its cover; and how far through it is. None while it opens or
+/// has failed, but where a device plays it all the same.
+pub(super) fn described(block: &Block) -> Option<NowPlaying> {
+    let player = block.player();
+    if block.casting().is_none() && (!player.is_known() || player.error().is_some()) {
+        return None;
+    }
     let named = || {
         let stem = block.header_stem().map(String::from);
         stem.unwrap_or_else(|| block.header_title().to_string())
     };
-    let tags = block.tags(&info);
+    let tags = player.info().map(|info| block.tags(&info));
+    let tags = tags.unwrap_or_default();
     let playing = block.has_started();
     let progress = block
         .duration()
@@ -117,7 +127,7 @@ pub(super) fn now_playing(block: &Block) -> Option<NowPlaying> {
         .map(|duration| Progress {
             position: block.position(),
             at: Instant::now(),
-            speed: if playing { player.speed() } else { 0.0 },
+            speed: if playing { block.speed() } else { 0.0 },
             duration,
         });
     Some(NowPlaying {

@@ -143,6 +143,11 @@ struct Shown {
     ended: bool,
     /// Counts the seeks, and where the last went.
     seeks: (u64, f64),
+    /// Counts the times it went anywhere, also by itself, as a loop does.
+    /// None while the seek bar is dragged.
+    jumps: Option<u64>,
+    /// There's a file before it, and one after it.
+    beside: [bool; 2],
     duration: Option<f64>,
     volume: f32,
     muted: bool,
@@ -244,6 +249,14 @@ impl Block {
     /// block moves to another window.
     pub fn id(&self) -> Id {
         self.id
+    }
+
+    /// Returns how many files were opened in this block after the first one.
+    ///
+    /// The number is different for each file, so it identifies the current
+    /// one.
+    pub fn openings(&self) -> u64 {
+        self.playback.openings()
     }
 
     /// Run `command` on this block, given `args` (null for none), once the
@@ -987,6 +1000,8 @@ impl Block {
             playing: self.has_started(),
             ended: self.has_ended(),
             seeks: self.playback.seeks(),
+            jumps: self.scrub.is_none().then(|| self.playback.jumps()),
+            beside: [-1, 1].map(|direction| self.around.has_beside(direction)),
             duration: self.duration(),
             volume: player.volume(),
             muted: player.is_muted(),

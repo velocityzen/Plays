@@ -69,6 +69,7 @@ fn what_is_required_is_named_by_commas_or_all() {
             "fallback",
             "wayland",
             "x11",
+            "bus",
             "shell",
             "unprivileged",
             "network",

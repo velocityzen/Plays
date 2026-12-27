@@ -40,6 +40,7 @@ GPU-accelerated UI framework of Zed.
 - Hardware decoding: VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on Linux
 - Chapters, and Skip Intro, Skip Credits and Next Episode, Binge Mode
 - Saves your progress and adjustments for files and streams
+- Media keys, the buttons of headphones, and the media controls of the system: Now Playing on macOS, and MPRIS on Linux
 - Sexy Music Mode for audio files
 - Controls for every block in a window, or in every window, at once
 - [Lua scripts](docs/lua.md)

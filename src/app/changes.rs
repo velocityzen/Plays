@@ -9,14 +9,15 @@
 //! - the audio outputs, the cast devices, the settings, the screens and the
 //!   list of recent files
 //!
-//! After a change, three parts check what they show: the menus
-//! (`menus::look_again`), the events (`api::events::look`) and the AirPlay
-//! speakers (`now_playing::look`). Several changes at the same time cause only
-//! one check. There is no regular check without a change.
+//! After a change, four parts check what they show: the menus
+//! (`menus::look_again`), the events (`api::events::look`), the AirPlay
+//! speakers (`now_playing::look`) and the media controls of the system
+//! (`media_session::look`). Several changes at the same time cause only one
+//! check. There is no regular check without a change.
 
 use gpui::{App, Context, Global, Window};
 
-use super::{menus, now_playing};
+use super::{media_session, menus, now_playing};
 use crate::api;
 use crate::audio::AudioEngine;
 use crate::block::{BlockView, BlockViewEvent};
@@ -92,6 +93,7 @@ pub(super) fn changed(cx: &mut App) {
         menus::look_again(cx);
         api::events::look(cx);
         now_playing::look(cx);
+        media_session::look(cx);
     });
 }
 

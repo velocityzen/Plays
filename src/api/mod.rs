@@ -114,6 +114,9 @@ pub enum Source {
     /// An AirPlay speaker: its buttons, its touch surface, Siri on it, or a
     /// remote that controls it.
     Speaker,
+    /// The media keys, the buttons of headphones, or the media controls of the
+    /// system.
+    System,
 }
 
 impl Invocation {
