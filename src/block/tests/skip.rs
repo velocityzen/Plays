@@ -74,6 +74,7 @@ fn video(duration: f64, has: Has, left: f64, after: After) -> State {
         after,
         stays: false,
         countdown: true,
+        loops: false,
     }
 }
 
@@ -245,6 +246,41 @@ fn with_the_countdown_hidden_a_video_goes_on_showing_nothing_but_credits_skip_to
     );
 }
 
+/// It starts again at its end, so nothing counts down to the next file. One
+/// that can't play still gives way to it.
+#[test]
+fn a_video_that_loops_counts_nothing_down_but_credits_to_the_end_skip_to_the_next() {
+    let loops = |has, left| State {
+        loops: true,
+        ..video(LONG, has, left, After::GoesOn)
+    };
+    check(
+        &[
+            (loops(NoCredits, 40.), None),
+            (loops(NoCredits, 12.), None),
+            (loops(NoCredits, 0.5), None),
+            (loops(CreditsThenAScene, 12.), skip_credits(90.)),
+            (loops(CreditsThenAScene, 5.), None),
+            (loops(CreditsToTheEnd, 12.), NEXT),
+            (loops(CreditsNearlyToTheEnd, 12.), NEXT),
+        ],
+        true,
+    );
+    // Called off too, it starts again all the same.
+    let stays = |has, left| State {
+        stays: true,
+        ..loops(has, left)
+    };
+    check(
+        &[
+            (stays(NoCredits, 12.), None),
+            (stays(NoCredits, 0.), None),
+            (stays(CreditsToTheEnd, 12.), NEXT),
+        ],
+        false,
+    );
+}
+
 #[test]
 fn an_intro_is_skipped_past_and_one_running_to_the_end_left_to_play() {
     let with = |chapters: Vec<Chapter>| State {
@@ -378,4 +414,22 @@ fn only_a_video_goes_on_to_its_next_episode_in_its_folder_counting_down_as_setti
         Settings::update(cx, Save::Later, |s| s.next_episode_countdown = false);
     });
     assert!(!counts(&cx), "turned off");
+}
+
+#[gpui::test]
+fn a_block_loops_as_it_is_set_to(cx: &mut TestAppContext) {
+    let (first, _) = testing::episodes();
+    let (window, mut cx) = testing::start(cx);
+    let block = opened(window, &first, &mut cx);
+    let loops = |cx: &TestAppContext| {
+        block.read_with(cx, |view, cx| {
+            let state = view.skip_state(cx);
+            (state.loops, state.after)
+        })
+    };
+    assert_eq!(loops(&cx), (false, After::GoesOn));
+    for on in [true, false] {
+        block.update(&mut cx, |view, cx| view.turn_loop(|_| on, cx));
+        assert_eq!(loops(&cx), (on, After::GoesOn));
+    }
 }

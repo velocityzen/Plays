@@ -115,6 +115,31 @@ fn a_video_counts_down_to_the_next_file_which_its_cross_calls_off(cx: &mut TestA
 }
 
 #[gpui::test]
+fn the_countdown_goes_while_loop_is_on_and_comes_back_after(cx: &mut TestAppContext) {
+    let Some(long) = testing::long_video() else {
+        return;
+    };
+    let (window, mut cx) = testing::start(cx);
+    let block = opened_before(window, &long, &fixture("clip.mp4"), &mut cx);
+    before_the_end(&block, 10., &mut cx);
+    assert!(testing::shows(&mut cx, "skip-countdown"));
+
+    let turn = |on, cx: &mut VisualTestContext| {
+        block.update(cx, |view, cx| view.turn_loop(|_| on, cx));
+        cx.run_until_parked();
+    };
+    turn(true, &mut cx);
+    assert!(!testing::shows(&mut cx, "skip-note"), "it starts again");
+    turn(false, &mut cx);
+    assert!(testing::shows(&mut cx, "skip-countdown"), "it goes on");
+
+    // Looping, it plays through its end, and stays the file that plays.
+    turn(true, &mut cx);
+    assert!(!play_out(&block, &mut cx), "it doesn't end");
+    assert_eq!(file(&block, &cx), long);
+}
+
+#[gpui::test]
 fn the_next_episode_button_plays_it_while_counting_down(cx: &mut TestAppContext) {
     let Some(long) = testing::long_video() else {
         return;

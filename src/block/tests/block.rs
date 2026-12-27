@@ -487,7 +487,8 @@ fn text_subtitles_show_whole(cx: &mut TestAppContext) {
 }
 
 /// A file in a playlist that can't play while it's set to gives way to
-/// the next, which plays, saying so.
+/// the next, which plays, saying so. It does with Loop on too, as it has no
+/// end to start again from.
 #[gpui::test]
 fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
@@ -499,22 +500,29 @@ fn a_file_in_a_playlist_that_cant_play_gives_way_to_the_next(cx: &mut TestAppCon
     let broken = crate::files::test_folder("playlist-cant-play").join("broken.mp4");
     std::fs::create_dir_all(broken.parent().unwrap()).unwrap();
     std::fs::write(&broken, b"not a video, nor anything else").unwrap();
-    window
-        .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![broken, fixture("tone.m4a")], cx);
-        })
-        .unwrap();
-    let block = opened_or_failed(window, &mut cx);
-    testing::wait_until(&mut cx, |cx| {
-        block.update(cx, |view, cx| view.background_tick(cx));
-        block.read_with(cx, |view, _| {
-            view.is_playing() && view.file().and_then(Path::file_name) == Some("tone.m4a".as_ref())
-        })
-    });
-    assert_eq!(
-        block.read_with(&cx, |view, _| view.noted()).as_deref(),
-        Some("Couldn't play broken.mp4")
-    );
+    for loops in [false, true] {
+        let paths = vec![broken.clone(), fixture("tone.m4a")];
+        window
+            .update(&mut cx, |player_window, _, cx| {
+                player_window.open_paths(paths, cx)
+            })
+            .unwrap();
+        let block = opened_or_failed(window, &mut cx);
+        block.update(&mut cx, |view, _| view.set_looping(loops));
+        testing::wait_until(&mut cx, |cx| {
+            block.update(cx, |view, cx| view.background_tick(cx));
+            block.read_with(cx, |view, _| {
+                view.is_playing()
+                    && view.file().and_then(Path::file_name) == Some("tone.m4a".as_ref())
+            })
+        });
+        assert_eq!(
+            block.read_with(&cx, |view, _| view.noted()).as_deref(),
+            Some("Couldn't play broken.mp4"),
+            "loops: {loops}"
+        );
+        close_front(&mut cx);
+    }
 }
 
 /// Open `files` in `window`, as Settings say: the block they open in,

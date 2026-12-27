@@ -3,7 +3,8 @@
 //! The button shows at the lower right over the picture. Skip Intro and Skip
 //! Credits move playback past those chapters. Next Episode, which is only for
 //! video, plays the next file. It shows during credits at the end of the file.
-//! It also shows in the last seconds, with a countdown if Settings say so.
+//! It also shows in the last seconds, with a countdown if Settings say so. It
+//! does not show there while Loop is on, because the file then starts again.
 //!
 //! The decision depends only on the values in [`State`]. The same values
 //! decide whether the next file plays after the end. The button, the command
@@ -110,15 +111,20 @@ pub struct State {
     /// Without the countdown, nothing shows in the last seconds, unless the
     /// user canceled the next file.
     pub countdown: bool,
+    /// Whether the file starts again at its end.
+    ///
+    /// Its last seconds then do not lead to the next file, so nothing shows in
+    /// them. The next file still plays if this one fails.
+    pub loops: bool,
 }
 
 impl State {
     /// Returns what the Skip button shows now, or `None` if it does not show.
     ///
     /// The last seconds of a video come first, if the next file plays by
-    /// itself. Otherwise the button skips the current intro or credits. If the
-    /// credits continue to the end of a video, the button is Next Episode, if
-    /// there is one.
+    /// itself and the video does not loop. Otherwise the button skips the
+    /// current intro or credits. If the credits continue to the end of a video,
+    /// the button is Next Episode, if there is one.
     pub fn skip(&self) -> Option<Skip> {
         if let Some(next) = self.last_seconds() {
             return Some(next);
@@ -136,9 +142,9 @@ impl State {
 
     /// Next Episode over its last seconds, if it's a video going on to the
     /// next file, as `last_seconds` says, counting down only as Settings
-    /// say (`countdown`).
+    /// say (`countdown`). Not while it loops: it starts again instead.
     fn last_seconds(&self) -> Option<Skip> {
-        if !self.video || !self.goes_on() {
+        if !self.video || self.loops || !self.goes_on() {
             return None;
         }
         last_seconds(self.position, self.duration?, self.stays)
@@ -223,6 +229,7 @@ impl Block {
             after: self.after(video, cx),
             stays: self.around.stays(),
             countdown: cx.global::<Settings>().next_episode_countdown,
+            loops: self.is_looping(),
         }
     }
 
