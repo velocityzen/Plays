@@ -172,6 +172,43 @@ fn encodes_png_and_jpeg() {
     assert_eq!((decoded.width(), decoded.height()), (16, 8));
 }
 
+/// An HDR picture is fitted to SDR in a JPEG, which has no HDR: its signal
+/// left as it is would show SDR's white, at 203 nits, as a grey.
+#[test]
+fn fits_hdr_to_sdr_in_jpeg() {
+    for transfer in [Transfer::Pq, Transfer::Hlg] {
+        let white = hdr::sdr_to_hdr([1.0; 3], transfer).map(|c| (c * 65535.0).round() as u16);
+        // Black, SDR's white and the brightest there is, each clear in the
+        // lower half.
+        let mut picture = canvas(48, 16, |x, _| [[0; 3], white, [65535; 3]][x / 16]);
+        picture.hdr = Some(transfer);
+        picture.alpha = Some(
+            (0..48 * 16)
+                .map(|at| if at / 48 < 8 { 65535 } else { 0 })
+                .collect(),
+        );
+        let jpeg = image::load_from_memory(&picture.encode(Encoding::Jpeg(100)).unwrap())
+            .unwrap()
+            .to_rgb8();
+        let grey = |x: u32, y: u32| {
+            let [red, green, blue] = jpeg.get_pixel(x, y).0;
+            assert!(red.abs_diff(green) < 4 && green.abs_diff(blue) < 4);
+            green
+        };
+        assert!(grey(8, 3) < 8, "{transfer:?}: black");
+        let signal = to_8_bits(white[0]);
+        assert!(
+            grey(24, 3) > signal + 20,
+            "{transfer:?}: {} for {signal}",
+            grey(24, 3)
+        );
+        assert!(grey(40, 3) > 247, "{transfer:?}: the brightest");
+        for x in [8, 24, 40] {
+            assert!(grey(x, 12) < 8, "{transfer:?}: clear is black");
+        }
+    }
+}
+
 #[test]
 fn encodes_alpha_in_png_and_lays_jpeg_over_black() {
     // White, clear on the left, opaque on the right.

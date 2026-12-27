@@ -2,12 +2,14 @@
 //! which one a window is on, and what each is named.
 
 use super::*;
+use crate::PlatformDisplay as _;
 
 fn display(id: u32, name: Option<&str>, x: f32, width: f32, primary: bool) -> X11Display {
     X11Display {
         id: DisplayId(id),
         name: name.map(str::to_owned),
         bounds: Bounds::new(point(px(x), px(0.)), size(px(width), px(800.))),
+        pixels: size(DevicePixels(width as i32), DevicePixels(800)),
         uuid: Uuid::nil(),
         primary,
     }
@@ -33,6 +35,27 @@ fn id(display: Option<X11Display>) -> Option<u32> {
 /// The display a window `width` wide, from `x` across, is on.
 fn on(displays: Vec<X11Display>, x: f32, width: f32) -> Option<u32> {
     id(X11Display::of(displays, window(x, width)))
+}
+
+/// A display says the pixels it has, whatever the scale, and its bounds are
+/// them at the scale.
+#[test]
+fn a_display_says_its_pixels_and_has_its_bounds_at_the_scale() {
+    for scale in [1., 1.5, 2.] {
+        let (bounds, pixels) = X11Display::placed((-3840, 0), (3840, 2160), scale);
+        assert_eq!(pixels, size(DevicePixels(3840), DevicePixels(2160)));
+        let at_scale = Bounds::new(
+            point(px(-3840. / scale), px(0.)),
+            size(px(3840. / scale), px(2160. / scale)),
+        );
+        assert_eq!(bounds, at_scale);
+        let display = X11Display {
+            bounds,
+            pixels,
+            ..display(1, None, 0., 0., false)
+        };
+        assert_eq!(display.pixel_size(), Some(pixels), "at {scale}");
+    }
 }
 
 /// The primary display is the primary monitor, or else the first, and

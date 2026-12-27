@@ -248,6 +248,16 @@ fn several_lines_say_which_wont_do_as_they_are_typed(cx: &mut TestAppContext) {
     assert_eq!(note(cx, &form), Some(Note::Refused(why)));
 }
 
+/// A line filled in that's no address is named, its breaks gone, as the
+/// field has one line.
+#[gpui::test]
+fn a_line_filled_in_that_wont_do_is_named(cx: &mut TestAppContext) {
+    let (form, _, cx) = form(cx);
+    form.update(cx, |form, cx| form.fill("\nnope\n", cx));
+    assert_eq!(holds(cx, &form), "nope");
+    assert!(matches!(note(cx, &form), Some(Note::Refused(_))));
+}
+
 #[gpui::test]
 fn nothing_typed_opens_nothing_and_says_so(cx: &mut TestAppContext) {
     let (form, events, cx) = form(cx);

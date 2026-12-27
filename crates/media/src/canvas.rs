@@ -11,8 +11,8 @@
 use anyhow::Result;
 
 use super::framing::Framing;
-use super::hdr::{self, Transfer};
-use super::picture::rows;
+use super::hdr::{self, ToneMapper, Transfer};
+use super::picture::{self, rows};
 use super::still::Still;
 
 /// The file format for a canvas.
@@ -24,8 +24,9 @@ pub enum Encoding {
     /// JPEG with a quality of up to 100. Transparent parts are drawn over
     /// black.
     ///
-    /// The samples of an HDR picture are not converted to SDR, so use PNG for
-    /// HDR.
+    /// An HDR picture is converted to SDR, with the gamma and the tone mapping
+    /// of the thread (see [`with_look`](crate::picture::with_look)). Use PNG to
+    /// keep HDR.
     Jpeg(u8),
 }
 
@@ -210,8 +211,12 @@ impl Canvas {
         })
     }
 
-    /// 8-bit RGB, laid over black where the picture has alpha.
+    /// 8-bit RGB, laid over black where the picture has alpha, an HDR signal
+    /// fitted to SDR.
     fn rgb8(&self) -> Vec<u8> {
+        if let Some(transfer) = self.hdr {
+            return self.fitted_rgb8(transfer);
+        }
         self.pixels
             .iter()
             .enumerate()
@@ -221,6 +226,29 @@ impl Canvas {
                     .as_ref()
                     .map_or(65535, |alpha| u32::from(alpha[at]));
                 pixel.map(|sample| to_8_bits((u32::from(sample) * alpha / 65535) as u16))
+            })
+            .collect()
+    }
+
+    /// As `rgb8`, of a signal of `transfer`.
+    fn fitted_rgb8(&self, transfer: Transfer) -> Vec<u8> {
+        let mut mapper = ToneMapper::new(transfer);
+        mapper.set_gamma(picture::gamma(true));
+        mapper.set_tone_curve(picture::tone_mapping().curve);
+        let rgb48: Vec<u8> = (self.pixels.iter().flatten())
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        let bgra = hdr::tone_mapped(&mut mapper, &rgb48, self.width * 6, self.width, self.height);
+        let (pixels, _) = bgra.as_chunks::<4>();
+        pixels
+            .iter()
+            .enumerate()
+            .flat_map(|(at, &[blue, green, red, _])| {
+                let alpha = self
+                    .alpha
+                    .as_ref()
+                    .map_or(65535, |alpha| u32::from(alpha[at]));
+                [red, green, blue].map(|c| ((u32::from(c) * alpha + 32767) / 65535) as u8)
             })
             .collect()
     }

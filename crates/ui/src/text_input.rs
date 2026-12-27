@@ -386,10 +386,13 @@ impl TextInput {
     /// Replaces the text and selects all of it, so that typing replaces it.
     /// Earlier edits cannot be undone.
     ///
-    /// The field takes the text as it is, so do not pass line breaks to a
-    /// field with one line.
+    /// In a field with one line, a space separates the lines of the text, as
+    /// in a paste.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let text = text.into();
+        let mut text = text.into();
+        if text.contains(['\n', '\r']) {
+            text = self.fit_lines(&text).into();
+        }
         self.history = History::default();
         self.hold(0..text.len(), text, cx);
     }
@@ -713,12 +716,7 @@ impl TextInput {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             // One line only: a URL copied with a trailing newline should
             // still work, and URLs copied a line each stay apart.
-            let text = if self.is_multi_line() {
-                text
-            } else {
-                one_line(&text)
-            };
-            self.insert(&text, cx);
+            self.insert(&self.fit_lines(&text), cx);
         }
     }
 
@@ -756,6 +754,16 @@ impl TextInput {
             text.replace("\r\n", "\n").replace('\r', "\n")
         } else {
             text.replace(['\n', '\r'], "")
+        }
+    }
+
+    /// `text`, of several lines, as it goes in whole: a space apart in a
+    /// field of one line, and as they are in a field of several.
+    fn fit_lines(&self, text: &str) -> String {
+        if self.is_multi_line() {
+            self.fitted(text)
+        } else {
+            one_line(text)
         }
     }
 
@@ -917,17 +925,20 @@ impl EntityInputHandler for TextInput {
         if self.marked_range.is_none() && !new_text.is_empty() && !self.masked {
             self.history.edit(self.held(), None);
         }
+        let composed = self.fitted(new_text);
+        let end = range.start + composed.len();
         self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
+            (self.content[0..range.start].to_owned() + &composed + &self.content[range.end..])
                 .into();
-        self.marked_range =
-            (!new_text.is_empty()).then(|| range.start..range.start + new_text.len());
-        // IME counts the selection within what it's composing.
+        self.marked_range = (!composed.is_empty()).then_some(range.start..end);
+        // IME counts the selection within what it's composing, its line
+        // breaks too, which may not go in.
+        let placed = |offset: usize| range.start + self.fitted(&new_text[..offset]).len();
         self.selected_range = new_selected_range_utf16
             .as_ref()
             .map(|selected| utf8_range(new_text, selected))
-            .map(|selected| range.start + selected.start..range.start + selected.end)
-            .unwrap_or_else(|| range.start + new_text.len()..range.start + new_text.len());
+            .map(|selected| placed(selected.start)..placed(selected.end))
+            .unwrap_or(end..end);
         self.reveal = true;
         cx.emit(Edited);
         cx.notify();

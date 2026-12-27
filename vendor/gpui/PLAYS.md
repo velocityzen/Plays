@@ -895,11 +895,12 @@ and it keeps up with changes after its first `done`: a mode, a scale, a
 place.
 
 `src/platform.rs`, `src/platform/linux/wayland/display.rs`,
-`src/platform/test/display.rs` and `src/app/test_context.rs`:
-`PlatformDisplay::pixel_size` gives a display's size in pixels where its
-bounds aren't that: a Wayland output's mode in use, its bounds being the
-mode at its scale, so a 4K output at a scale of 2 is 3840×2160 in pixels
-and 1920×1080 in bounds. Other platforms give none.
+`src/platform/linux/x11/display.rs`, `src/platform/test/display.rs` and
+`src/app/test_context.rs`: `PlatformDisplay::pixel_size` gives a display's
+size in pixels where its bounds aren't that: a Wayland output's mode in use
+or an X11 monitor's own size, its bounds being that at its scale, so a 4K
+output at a scale of 2 is 3840×2160 in pixels and 1920×1080 in bounds.
+Other platforms give none.
 `TestAppContext::add_display_of` connects a test display that gives one.
 
 `src/app.rs`, `src/platform.rs`, `src/app/test_context.rs` and every

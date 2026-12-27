@@ -486,6 +486,39 @@ fn a_field_of_one_line_takes_no_line_break_typed_or_pasted(cx: &mut TestAppConte
     );
 }
 
+#[gpui::test]
+fn a_field_of_one_line_takes_no_line_break_set_or_composed(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, None);
+    let set = |text: &'static str, cx: &mut VisualTestContext| {
+        edit(cx, &input, |input, _, cx| input.set_text(text, cx));
+        state(cx, &input)
+    };
+    assert_eq!(set("one\ntwo\r\n", cx), ("one two".to_owned(), 0..7));
+    assert_eq!(set(" as it is ", cx), (" as it is ".to_owned(), 0..10));
+
+    edit(cx, &input, |input, _, cx| input.set_text("", cx));
+    compose(cx, &input, "a\né\r\nb", 2..6);
+    assert_eq!(
+        state(cx, &input),
+        ("aéb".to_owned(), 1..4),
+        "what's selected is what was, without the breaks"
+    );
+}
+
+/// The breaks of lines set or composed in a field of several are kept, each
+/// as it's typed there.
+#[gpui::test]
+fn a_field_of_several_lines_keeps_the_breaks_set_or_composed(cx: &mut TestAppContext) {
+    let (input, cx) = drawn_input(cx, Some(3));
+    edit(cx, &input, |input, _, cx| {
+        input.set_text("one\r\n two\r", cx)
+    });
+    assert_eq!(state(cx, &input), ("one\n two\n".to_owned(), 0..9));
+    edit(cx, &input, |input, _, cx| input.set_text("", cx));
+    compose(cx, &input, "a\r\nb", 3..4);
+    assert_eq!(state(cx, &input), ("a\nb".to_owned(), 2..3));
+}
+
 #[test]
 fn lines_made_one_are_trimmed_and_a_space_apart_without_empty_ones() {
     assert_eq!(one_line("https://a.example/x"), "https://a.example/x");

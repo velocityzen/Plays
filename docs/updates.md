@@ -227,9 +227,10 @@ updater sign feed.jsonl --key ~/plays-release-keys/updates.key
   - moves Plays from where it was downloaded to `/Applications`. If it
     cannot write to `/Applications`, it moves Plays to `~/Applications`.
     Across volumes, it copies Plays and removes the download where it can
-  - puts a Plays that is already there in the Trash
   - removes the download quarantine of macOS from it. Without this step,
     macOS runs it from a copy again
+  - puts a Plays that is already there in the Trash, when the new one is
+    ready to take its place. If the move fails, both stay where they were
   - starts it again from its new place
 - When an update is ready, a note says so. The note shows over the block
   that your key presses go to, or at the top of an empty window. It stays

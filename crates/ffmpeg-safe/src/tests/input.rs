@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 
 use ffmpeg_next::format::context::Input;
-use ffmpeg_next::util::error::{EINVAL, ENOENT};
+use ffmpeg_next::util::error::{ECONNREFUSED, EINVAL, ENOENT};
 use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 use super::{
@@ -481,6 +481,29 @@ fn a_path_with_a_zero_in_it_is_refused() {
     }
     let odd = OsStr::from_bytes(b"/media/clip\xff\0.mp4");
     assert_eq!(refused(odd), Error::Other { errno: EINVAL });
+}
+
+/// Whatever a URL's bytes, one that can't be opened is told so.
+#[test]
+fn a_url_with_a_zero_in_it_or_that_isnt_text_is_refused() {
+    let opened = |url: &[u8]| input_stream(Path::new(OsStr::from_bytes(url)), || false).err();
+    for url in [&b"http://127.0.0.1/clip.mp4\0"[..], b"\0"] {
+        assert_eq!(opened(url), Some(Error::Other { errno: EINVAL }));
+    }
+    // To a port nothing listens at.
+    let port = TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut url = format!("http://127.0.0.1:{port}/").into_bytes();
+    url.extend(b"clip\xff.mp4");
+    assert_eq!(
+        opened(&url),
+        Some(Error::Other {
+            errno: ECONNREFUSED
+        })
+    );
 }
 
 #[test]

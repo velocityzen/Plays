@@ -133,12 +133,13 @@ actions!(playcast, [Leave]);
 
 /// Prepares the user interface. Call this function once, before [`open`].
 ///
-/// It sets the font, the system colors and the keys of the text fields as in
-/// Plays. It also lets Return and Escape leave a text field, which applies the
-/// text.
+/// It sets the font, the system colors, the fades and the keys of the text
+/// fields as in Plays. It also lets Return and Escape leave a text field,
+/// which applies the text.
 pub fn set_up(cx: &mut App) {
     cx.set_global(UiFont(pick_ui_font(cx)));
     refresh_system_colors(cx);
+    Fades::UI.set(cx);
     text_input::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("enter", Leave, Some(FIELD)),
@@ -694,6 +695,8 @@ impl PlayCast {
 
     /// Changes the capabilities that the device reports as a Plays, and saves
     /// them.
+    ///
+    /// If the device cannot report them, it logs this and keeps the old ones.
     pub fn set_capabilities(&mut self, capabilities: Capabilities, cx: &mut Context<Self>) {
         if capabilities == self.settings.plays {
             return;
@@ -702,6 +705,9 @@ impl PlayCast {
             && let Err(err) = plays.set_capabilities(capabilities.clone())
         {
             log::warn!("could not say what PlayCast can do: {err}");
+            // Shown as it still says it.
+            cx.notify();
+            return;
         }
         self.settings.plays = capabilities;
         self.keep();

@@ -6,6 +6,7 @@ use gpui::{
     Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, WindowHandle, point,
 };
 
+use network::mdns::{AdvertError, Advertised};
 use ui::testing::{click, draw, fade_over, find, hover, icons, painted, shows};
 
 use super::*;
@@ -25,7 +26,11 @@ fn open_keeping(folder: Option<Folder>, cx: &mut TestAppContext) -> WindowHandle
         sound: false,
         logged: Arc::default(),
     };
-    cx.update(set_up);
+    cx.update(|cx| {
+        set_up(cx);
+        // Shown and hidden at once, but in tests of fading, which set them.
+        Fades::NONE.set(cx);
+    });
     let window = cx.add_window(|window, cx| PlayCast::new(setup, window, cx));
     // In front, as it opens: what leaves a field is told only then.
     window
@@ -66,6 +71,17 @@ fn type_in(
     // Drawn, so it's left: focus moves as the window's drawn.
     window.update(cx, |_, window, _| window.refresh()).unwrap();
     cx.run_until_parked();
+}
+
+/// Its panes and tooltips fade in and out as it starts.
+#[gpui::test]
+fn it_fades_what_shows_and_hides(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        set_up(cx);
+        assert_eq!(Fades::get(cx), Fades::UI);
+        let Fades { fade_in, fade_out } = Fades::UI;
+        assert_eq!(cx.tooltip_fades(), (fade_in, fade_out));
+    });
 }
 
 #[gpui::test]
@@ -1579,6 +1595,57 @@ fn open_as_plays(scratch: &Scratch, cx: &mut TestAppContext) -> WindowHandle<Pla
     };
     settings.write(&scratch.folder()).unwrap();
     open(scratch, cx)
+}
+
+/// An advert that can't be changed.
+struct Fixed;
+
+impl Advertised for Fixed {
+    fn rename(&mut self, _: &str) -> Result<(), AdvertError> {
+        Err(AdvertError::Txt("fixed".into()))
+    }
+
+    fn set_txt(&mut self, _: &[(&str, &str)]) -> Result<(), AdvertError> {
+        Err(AdvertError::Txt("fixed".into()))
+    }
+}
+
+/// What it can do, changed, is kept and said alike. Where it can't be said,
+/// what's kept and shown is what it still says.
+#[gpui::test]
+fn what_it_can_do_is_kept_as_it_is_said(cx: &mut TestAppContext) {
+    let scratch = Scratch::new();
+    let window = open_as_plays(&scratch, cx);
+    let set = |capabilities: &Capabilities, cx: &mut TestAppContext| {
+        window
+            .update(cx, |view, _, cx| {
+                view.set_capabilities(capabilities.clone(), cx);
+                let Ok(Running::Plays(plays)) = &view.device else {
+                    panic!("no Plays");
+                };
+                (view.settings().plays.clone(), plays.service("Den").txt)
+            })
+            .unwrap()
+    };
+    let stereo = Capabilities {
+        channels: Some(2),
+        ..Capabilities::default()
+    };
+    let (kept, said) = set(&stereo, cx);
+    assert_eq!(kept, stereo);
+    assert_eq!(Settings::read(&scratch.folder()).plays, stereo);
+
+    window
+        .update(cx, |view, _, _| {
+            let Ok(Running::Plays(plays)) = &mut view.device else {
+                panic!("no Plays");
+            };
+            plays.announce_with("Den", |_, _| Ok(Box::new(Fixed)))
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(set(&Capabilities::default(), cx), (stereo.clone(), said));
+    assert_eq!(Settings::read(&scratch.folder()).plays, stereo);
 }
 
 /// Picked, a Plays starts in place of the AirPlay device: senders pair

@@ -82,7 +82,7 @@ pub use plane::{alpha_depth, bottom_up, depth, has_alpha, is_420, plane, plane_m
 pub use resampler::Resampler;
 pub use serving::{Reader, Serve, Served, input_stream_serving};
 pub use side_data::{
-    Coded, DisplayMatrix, DolbyVision, Framed, Rpu, add_dovi_metadata, add_hdr_plus,
+    Coded, DisplayMatrix, DolbyVision, Framed, Level, Rpu, add_dovi_metadata, add_hdr_plus,
     add_packet_side_data, coded, frame, has_coded, packet_side_data, put_encoder, put_frame,
     remove_frame, rpu, sys,
 };

@@ -215,7 +215,10 @@ pub fn fit(lines: &[(f64, f64)], speech: &Speech) -> Result<Fit, Unfit> {
     if lines.len() < MIN_LINES {
         return Err(Unfit::FewLines);
     }
-    let scores = &speech.scores;
+    // A score that's no number, as sound that's none may get, is no speech.
+    let scores: Vec<f32> = (speech.scores.iter())
+        .map(|&score| if score.is_finite() { score } else { 0.0 })
+        .collect();
     let spoken = scores.iter().filter(|&&score| score >= SPEECH).count();
     if (spoken as f64) < scores.len() as f64 * MIN_SPEECH || spoken == 0 {
         return Err(Unfit::NoSpeech);
@@ -227,7 +230,7 @@ pub fn fit(lines: &[(f64, f64)], speech: &Speech) -> Result<Fit, Unfit> {
     let mut ahead = Vec::with_capacity(scores.len() + 1);
     ahead.push(0.0);
     let mut sum = 0.0;
-    for &score in scores {
+    for &score in &scores {
         sum += f64::from(score) - mean;
         ahead.push(sum);
     }

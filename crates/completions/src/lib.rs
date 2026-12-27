@@ -55,9 +55,7 @@ pub enum Shell {
 /// An argument that accepts files in addition to its possible values.
 ///
 /// The shell then also offers folders, and the files whose names end with
-/// [`suffix`](Self::suffix). The argument must have possible values. In Zsh,
-/// at least one of them must have a help text, because the entry is ignored
-/// otherwise.
+/// [`suffix`](Self::suffix). The argument must have possible values.
 #[derive(Clone, Copy, Debug)]
 pub struct Files<'a> {
     /// The names of the subcommands that lead to the argument, with the

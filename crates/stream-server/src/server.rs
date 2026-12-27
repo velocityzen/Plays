@@ -201,16 +201,17 @@ impl Server {
     }
 
     /// Where a cast to `device` is listened for, and the address its URLs
-    /// have: where the device reaches this computer, listened at there at
-    /// an unspecified address, else at the server's own.
+    /// have: the server's own, or at an unspecified one where the device
+    /// reaches this computer.
     fn place(&self, device: SocketAddr) -> Result<(SocketAddr, IpAddr), Error> {
         let mut reached = local_address(device, self.address)?;
-        let host = reached.ip();
         if !self.address.ip().is_unspecified() {
-            return Ok((self.address, host));
+            // Alone listened at, though the device may be reached from
+            // another of this computer's.
+            return Ok((self.address, self.address.ip()));
         }
         reached.set_port(self.address.port());
-        Ok((reached, host))
+        Ok((reached, reached.ip()))
     }
 
     /// Start listening at `at`, unless it's listened at, for a cast there

@@ -75,6 +75,69 @@ fn frames(format: Pixel, unit: i32) -> Vec<frame::Video> {
         .collect()
 }
 
+/// A frame like `like` that VideoToolbox decoded, and that FFmpeg can't copy
+/// into memory: its pixel buffer isn't of the format its frames say.
+fn unreadable(like: &frame::Video) -> frame::Video {
+    let (width, height) = (like.width(), like.height());
+    let key = (
+        u32::from_be_bytes(*b"BGRA"),
+        width as usize,
+        height as usize,
+    );
+    let buffer = pixel_buffer_pool(key)
+        .unwrap()
+        .create_pixel_buffer()
+        .unwrap();
+    let mut frame = wrapped(like, &buffer).unwrap();
+    // SAFETY: the frames' context is made here, its fields plain numbers, and
+    // the frame holds the one reference to it. The device it's of is let go
+    // of here, as the context has a reference of its own.
+    unsafe {
+        let mut device =
+            ffi::av_hwdevice_ctx_alloc(ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VIDEOTOOLBOX);
+        assert!(!device.is_null());
+        let frames = ffi::av_hwframe_ctx_alloc(device);
+        ffi::av_buffer_unref(&raw mut device);
+        assert!(!frames.is_null());
+        let context = (*frames).data.cast::<ffi::AVHWFramesContext>();
+        (*context).format = ffi::AVPixelFormat::AV_PIX_FMT_VIDEOTOOLBOX;
+        (*context).sw_format = ffi::AVPixelFormat::AV_PIX_FMT_NV12;
+        (*context).width = width as i32;
+        (*context).height = height as i32;
+        (*frame.as_mut_ptr()).hw_frames_ctx = frames;
+    }
+    assert!(layout::on_hardware(&frame) && !takes(&frame));
+    assert!(layout::in_memory(&frame).is_none());
+    frame
+}
+
+/// A frame that can't be read shows as it is, in its turn, after the frame
+/// held before it, and those after it are filtered as before.
+#[test]
+fn a_frame_that_cant_be_read_shows_as_it_is_in_its_turn() {
+    let frames = frames(Pixel::NV12, 1);
+    let unreadable = unreadable(&frames[1]);
+    let shown = |deinterlace: bool| {
+        let filters = Filters {
+            deinterlace,
+            deblock: Deblock::Light,
+        };
+        let mut filter = Filter::new(filters, 0.04);
+        let mut out = filter.push(&frames[0], 0.0);
+        out.extend(filter.push(&unreadable, 0.04));
+        assert_eq!(out.last().map(|last| last.time), Some(0.04), "at once");
+        out.extend(filter.push(&frames[2], 0.08));
+        out.extend(filter.finish());
+        for frame in out.iter().filter(|frame| frame.time == 0.04) {
+            let buffer = pixel_buffer(&frame.frame).unwrap();
+            assert_eq!(buffer, pixel_buffer(&unreadable).unwrap(), "as it came");
+        }
+        out.iter().map(|frame| frame.time).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(false), [0.0, 0.04, 0.08]);
+    assert_eq!(shown(true), [0.0, 0.02, 0.04, 0.08, 0.1]);
+}
+
 /// Frames VideoToolbox decoded are filtered where they are, on the GPU,
 /// into pixel buffers of their own of the same format, as frames in memory
 /// are; the frames they were made of are left as they were.

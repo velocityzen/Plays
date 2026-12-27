@@ -159,6 +159,28 @@ fn turns_down_sound_with_too_little_speech() {
     assert_eq!(super::fit(&lines, &mumbled), Err(Unfit::NoSpeech));
 }
 
+/// Scores that are no numbers, as of broken sound, are no speech, and the
+/// speech around them is still fitted to.
+#[test]
+fn takes_scores_that_are_no_numbers_for_silence() {
+    let lines = script(100, 9);
+    let fit = Fit {
+        speed: Speed::AsTimed,
+        offset: 3.0,
+    };
+    for broken in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut speech = spoken(&lines, fit);
+        let silence = (speech.scores.iter())
+            .position(|&score| score == 0.0)
+            .unwrap();
+        speech.scores[silence] = broken;
+        found(super::fit(&lines, &speech), fit);
+
+        speech.scores.fill(broken);
+        assert_eq!(super::fit(&lines, &speech), Err(Unfit::NoSpeech));
+    }
+}
+
 #[test]
 fn tries_each_frame_rate_to_each_other_once() {
     let speeds = speeds();

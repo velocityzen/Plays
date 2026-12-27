@@ -487,6 +487,28 @@ fn a_device_on_a_network_is_listened_for_at_the_address_it_reaches() {
     server.remove(&cast);
 }
 
+/// A server at an address of its own is listened to there, and its URLs say
+/// so, though the device is reached from another address of this computer,
+/// as where it's on two networks.
+#[test]
+fn a_server_at_an_address_of_its_own_says_that_one_to_every_device() {
+    let Some(network) = network_address() else {
+        return;
+    };
+    let loopback = IpAddr::from(Ipv4Addr::LOCALHOST);
+    for (own, device) in [(network, loopback), (loopback, network), (network, network)] {
+        let server = Server::segmented((own, 0).into(), 1.0);
+        let cast = server
+            .add(
+                CastRequest::new(Source::File(fixture()), Profile::default()),
+                SocketAddr::new(device, 0),
+            )
+            .unwrap();
+        listened_at_alone(&server, &cast, own);
+        server.remove(&cast);
+    }
+}
+
 /// Something else listening at this computer's own address (loopback), at
 /// the port the server took on a network, as another program may, isn't
 /// taken for the server.

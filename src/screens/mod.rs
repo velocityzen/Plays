@@ -79,8 +79,8 @@ pub fn list(cx: &App) -> Vec<Screen> {
 
 /// Returns the width and the height of `screen` in pixels.
 ///
-/// If the system does not say how many pixels the screen shows, as on X11,
-/// this is the size of its bounds.
+/// If the system does not say how many pixels the screen shows, this is the
+/// size of its bounds.
 pub fn pixels(screen: &Screen, cx: &App) -> (u32, u32) {
     os::pixels(screen.id)
         .or_else(|| display_pixels(screen.id, cx))

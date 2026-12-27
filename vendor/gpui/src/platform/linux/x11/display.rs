@@ -2,7 +2,7 @@ use anyhow::Context as _;
 use uuid::Uuid;
 use x11rb::{connection::Connection as _, xcb_ffi::XCBConnection};
 
-use crate::{Bounds, DisplayId, Pixels, PlatformDisplay, Size, px};
+use crate::{Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Size};
 
 // Plays: see `X11Display::all`.
 mod monitors;
@@ -16,6 +16,7 @@ pub(crate) struct X11Display {
     id: DisplayId,
     name: Option<String>,
     bounds: Bounds<Pixels>,
+    pixels: Size<DevicePixels>,
     uuid: Uuid,
     primary: bool,
 }
@@ -32,16 +33,13 @@ impl X11Display {
             .roots
             .get(x_screen_index)
             .with_context(|| format!("No screen found with index {x_screen_index}"))?;
+        let (width, height) = (screen.width_in_pixels, screen.height_in_pixels);
+        let (bounds, pixels) = Self::placed((0, 0), (width, height), scale_factor);
         Ok(Self {
             id: DisplayId(x_screen_index as u32),
             name: None,
-            bounds: Bounds {
-                origin: Default::default(),
-                size: Size {
-                    width: px(screen.width_in_pixels as f32 / scale_factor),
-                    height: px(screen.height_in_pixels as f32 / scale_factor),
-                },
-            },
+            bounds,
+            pixels,
             uuid: Uuid::from_bytes([0; 16]),
             primary: true,
         })
@@ -59,6 +57,11 @@ impl PlatformDisplay for X11Display {
 
     fn bounds(&self) -> Bounds<Pixels> {
         self.bounds
+    }
+
+    // Plays.
+    fn pixel_size(&self) -> Option<Size<DevicePixels>> {
+        Some(self.pixels)
     }
 
     fn name(&self) -> Option<String> {

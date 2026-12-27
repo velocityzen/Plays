@@ -326,8 +326,9 @@ pub trait PlatformDisplay: Send + Sync + Debug {
     }
 
     /// Plays: its size in pixels where its bounds aren't that: a Wayland
-    /// output's mode in use, its bounds being the mode at its scale. `None`
-    /// where the platform says no more than its bounds.
+    /// output's mode in use or an X11 monitor's own size, its bounds being
+    /// that at its scale. `None` where the platform says no more than its
+    /// bounds.
     fn pixel_size(&self) -> Option<Size<DevicePixels>> {
         None
     }

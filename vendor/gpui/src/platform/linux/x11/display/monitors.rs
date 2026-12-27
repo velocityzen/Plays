@@ -13,7 +13,7 @@ use x11rb::{
 };
 
 use super::X11Display;
-use crate::{Bounds, DisplayId, Pixels, point, px, size};
+use crate::{Bounds, DevicePixels, DisplayId, Pixels, Size, point, px, size};
 
 impl X11Display {
     /// The displays of X screen `x_screen_index`: its monitors, or
@@ -81,15 +81,17 @@ impl X11Display {
                 let product = product
                     .and_then(|cookie| cookie.reply().ok())
                     .and_then(|reply| edid_name(&reply.data));
-                let scaled = |pixels: f32| px(pixels / scale_factor);
+                let (bounds, pixels) = Self::placed(
+                    (monitor.x, monitor.y),
+                    (monitor.width, monitor.height),
+                    scale_factor,
+                );
                 (
                     Self {
                         id: DisplayId(monitor.name),
                         name: product.or_else(|| connector.clone()),
-                        bounds: Bounds::new(
-                            point(scaled(monitor.x.into()), scaled(monitor.y.into())),
-                            size(scaled(monitor.width.into()), scaled(monitor.height.into())),
-                        ),
+                        bounds,
+                        pixels,
                         uuid: Uuid::new_v5(
                             &Uuid::NAMESPACE_DNS,
                             connector.as_deref().unwrap_or_default().as_bytes(),
@@ -104,6 +106,23 @@ impl X11Display {
         Ok(displays.into_iter().map(|(display, _)| display).collect())
     }
 
+    /// The bounds of a display `at` pixels across and down on its screen,
+    /// `across` and down pixels in size, and that size, which its bounds are
+    /// at the scale.
+    pub(super) fn placed(
+        at: (i16, i16),
+        across: (u16, u16),
+        scale_factor: f32,
+    ) -> (Bounds<Pixels>, Size<DevicePixels>) {
+        let scaled = |pixels: f32| px(pixels / scale_factor);
+        let bounds = Bounds::new(
+            point(scaled(at.0.into()), scaled(at.1.into())),
+            size(scaled(across.0.into()), scaled(across.1.into())),
+        );
+        let pixels = size(DevicePixels(across.0.into()), DevicePixels(across.1.into()));
+        (bounds, pixels)
+    }
+
     /// A monitor, not primary, of id `id` at `bounds`, for tests of what
     /// is put on monitors.
     #[cfg(test)]
@@ -112,6 +131,9 @@ impl X11Display {
             id: DisplayId(id),
             name: None,
             bounds,
+            pixels: bounds
+                .size
+                .map(|length| DevicePixels(f32::from(length) as i32)),
             uuid: Uuid::nil(),
             primary: false,
         }

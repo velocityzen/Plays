@@ -104,11 +104,14 @@ impl Filter {
     /// one. An interlaced frame becomes two frames, and a progressive one
     /// stays one frame.
     ///
-    /// If the frame cannot be read from GPU memory, the function logs this
-    /// once and ignores the frame.
+    /// If a frame cannot be read from GPU memory, the function logs this once
+    /// and returns the frame without changes, after the frame that it keeps.
     pub fn push(&mut self, frame: &frame::Video, time: f64) -> Vec<Filtered> {
         let Some(frame) = self.reachable(frame) else {
-            return Vec::new();
+            // As if the video stopped before it and began again after.
+            let mut ready = self.finish();
+            ready.extend(layout::reference(frame).map(|frame| as_is(frame, time)));
+            return ready;
         };
         if !self.filters.any() {
             return vec![as_is(frame, time)];

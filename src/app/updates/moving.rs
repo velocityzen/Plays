@@ -3,7 +3,7 @@
 //! macOS runs a downloaded app from a read-only copy until the user moves the
 //! app. Plays cannot update itself in that copy.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ pub struct Moving {
     /// The downloaded app, not the copy from which macOS runs it.
     pub from: PathBuf,
     /// The folders to try, in order. The app goes to the first one that is
-    /// writable.
+    /// writable. A folder that does not exist is created.
     pub destinations: Vec<PathBuf>,
     /// Moves an app to the Trash. This is for an app that is already at the
     /// destination.
@@ -34,16 +34,24 @@ pub struct Moving {
 impl Moving {
     /// Moves the app into the first writable folder, and returns its new path.
     ///
-    /// An app with the same name in that folder first goes to the Trash. If
-    /// the folder is on another disk, the app is copied and the original is
-    /// then removed, if possible.
+    /// An app with the same name in that folder goes to the Trash, but only
+    /// when the new app is ready to take its place. If the folder is on another
+    /// disk, the app is copied and the original is then removed, if possible.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no folder is writable or the move fails. Both apps
+    /// then stay where they were.
     pub fn move_app(&self) -> io::Result<PathBuf> {
         let name = self
             .from
             .file_name()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it has no name"))?;
         for folder in &self.destinations {
-            fs::create_dir_all(folder)?;
+            if let Err(err) = fs::create_dir_all(folder) {
+                log::warn!("{} can't be made: {err}", folder.display());
+                continue;
+            }
             if writable(folder) {
                 return self.go_into(folder, name);
             }
@@ -54,27 +62,51 @@ impl Moving {
         ))
     }
 
+    /// The app put in `folder` as `name`: first beside it, by a hidden name,
+    /// so an app already there stays till this one is whole and let go of by
+    /// its quarantine.
     fn go_into(&self, folder: &Path, name: &OsStr) -> io::Result<PathBuf> {
         let to = folder.join(name);
-        if fs::symlink_metadata(&to).is_ok() {
-            (self.trash)(&to)?;
-        }
-        match fs::rename(&self.from, &to) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::CrossesDevices => carry(&self.from, &to)?,
+        let mut hidden = OsString::from(".");
+        hidden.push(name);
+        hidden.push(format!(".{}", std::process::id()));
+        let beside = folder.join(hidden);
+        match fs::rename(&self.from, &beside) {
+            Ok(()) => self.take_place(&beside, &to).inspect_err(|_| {
+                if let Err(err) = fs::rename(&beside, &self.from) {
+                    log::error!("the app is left at {}: {err}", beside.display());
+                }
+            })?,
+            Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
+                carry(&self.from, &beside, |app| self.take_place(app, &to))?;
+            }
             Err(err) => return Err(err),
         }
-        unquarantine(&to)?;
         Ok(to)
+    }
+
+    /// `app`, beside `to`, put there, for an app already there, which goes
+    /// to the Trash.
+    fn take_place(&self, app: &Path, to: &Path) -> io::Result<()> {
+        unquarantine(app)?;
+        if fs::symlink_metadata(to).is_ok() {
+            (self.trash)(to)?;
+        }
+        fs::rename(app, to)
     }
 }
 
-/// `from` copied to `to`, as from another disk, and removed where it can
-/// be: not from a disk image, which can't be written to. No part of it is
-/// left at `to` if it can't be copied whole.
-pub(super) fn carry(from: &Path, to: &Path) -> io::Result<()> {
-    if let Err(err) = copy(from, to) {
-        let _ = fs::remove_dir_all(to);
+/// `from` copied to `beside`, as from another disk, then put where it goes
+/// by `place`, and removed where it can be: not from a disk image, which
+/// can't be written to. No part of the copy is left if it can't be copied
+/// whole or put there, and `from` is then kept.
+pub(super) fn carry(
+    from: &Path,
+    beside: &Path,
+    place: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    if let Err(err) = copy(from, beside).and_then(|()| place(beside)) {
+        let _ = fs::remove_dir_all(beside);
         return Err(err);
     }
     if let Err(err) = fs::remove_dir_all(from) {

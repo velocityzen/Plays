@@ -89,6 +89,35 @@ fn plays_moved_is_let_go_of_by_the_quarantine_of_what_was_downloaded() {
     assert!(has(&inside_outside, QUARANTINE), "and what's in it");
 }
 
+/// Where a part of it can't be let go of by its quarantine, macOS would go
+/// on running it from a copy: it stays where it was downloaded, and the one
+/// already in Applications stays there.
+#[test]
+fn plays_isnt_moved_where_its_quarantine_cant_be_removed() {
+    if !permissions_hold_here() {
+        return;
+    }
+    let folder = test_folder("moving-quarantine-kept");
+    let moving = downloaded(&folder);
+    let there = folder.join("Applications/Plays.app");
+    fs::create_dir_all(&there).unwrap();
+    fs::write(there.join("older"), b"").unwrap();
+    set(&moving.from, QUARANTINE);
+    let unread = Path::new("Contents/Resources");
+    let readable = |app: &Path, mode: u32| {
+        fs::set_permissions(app.join(unread), fs::Permissions::from_mode(mode))
+    };
+    readable(&moving.from, 0o000).unwrap();
+    let moved = moving.move_app();
+    // Wherever it is.
+    let _ = readable(&there, 0o750);
+    let _ = readable(&moving.from, 0o750);
+    assert!(moved.is_err());
+    assert_eq!(names(&folder.join("Applications")), ["Plays.app"]);
+    assert!(there.join("older").exists(), "the one there");
+    is_app(&moving.from);
+}
+
 #[test]
 fn extended_attributes_are_copied_with_an_app() {
     let folder = test_folder("moving-copy-attributes");

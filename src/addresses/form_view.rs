@@ -118,8 +118,9 @@ impl AddressForm {
             self.set_expanded(true, cx);
         }
         let text = lines.unwrap_or_else(|| text.to_owned());
-        self.refused = sources(&text).is_err().then(|| text.clone());
         self.input.update(cx, |input, cx| input.set_text(text, cx));
+        let text = self.input.read(cx).text();
+        self.refused = sources(text).is_err().then(|| text.to_owned());
     }
 
     fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {

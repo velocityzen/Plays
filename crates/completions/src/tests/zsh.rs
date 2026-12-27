@@ -2,8 +2,10 @@
 
 use std::fs;
 
-use crate::Shell;
+use clap::{Arg, Command};
+
 use crate::tests::{SCRIPTS, ask, with_script};
+use crate::{Shell, script};
 
 #[test]
 fn zsh_offers_the_files_a_word_takes_besides_its_names() {
@@ -27,4 +29,34 @@ _my-probe__subcmd__play__word() {
         ),
         "{text}"
     );
+}
+
+/// Files are offered besides names that say nothing too, whatever their
+/// word says.
+#[test]
+fn zsh_offers_files_besides_names_that_say_nothing() {
+    let word = |says: &'static str| {
+        Arg::new("word")
+            .help(says)
+            .required(true)
+            .value_parser(["one", "two"])
+    };
+    for says in ["", "A word:(one of two)"] {
+        let mut command = Command::new("my-probe").subcommand(Command::new("play").arg(word(says)));
+        let text = script(Shell::Zsh, &mut command, "my-probe", &[SCRIPTS]);
+        assert!(
+            text.contains(":_my-probe__subcmd__play__word' \\\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "    _alternative \\
+        'names:word:(one two)' \\
+        'files:file:_files -g \"*.lua\"'\n}"
+            ),
+            "{text}"
+        );
+        let folder = std::env::temp_dir();
+        ask("zsh", &folder, &["--no-rcs", "-n", "-c", &text]);
+    }
 }

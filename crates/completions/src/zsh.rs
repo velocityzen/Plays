@@ -26,14 +26,16 @@ pub(crate) fn with_files(script: &mut String, command: &Command, bin: &str, file
     else {
         return;
     };
-    let line = spec..spec + script[spec..].find(" \\\n").unwrap_or_default();
-    let (Some(start), Some(end)) = (
-        script[line.clone()].find(":(("),
-        script[line.clone()].rfind("))'"),
-    ) else {
+    let line = &script[spec..spec + script[spec..].find(" \\\n").unwrap_or_default()];
+    // Its names, `((one\:"what it says"))` where any says something, else
+    // `(one two)`. A colon in what the word says has a backslash before it.
+    let names = line
+        .match_indices(":(")
+        .find(|&(at, _)| !line[..at].ends_with('\\'));
+    let (Some((start, _)), Some(end)) = (names, line.rfind(")'")) else {
         return;
     };
-    let (start, end) = (line.start + start + 1, line.start + end + 2);
+    let (start, end) = (spec + start + 1, spec + end + 1);
     let names = script[start..end].to_owned();
     let function = format!("_{bin}__subcmd__{}__{word}", files.path.join("__subcmd__"));
     script.replace_range(start..end, &function);

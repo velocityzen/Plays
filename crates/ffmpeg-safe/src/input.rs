@@ -14,7 +14,7 @@ use std::ptr;
 use ffmpeg_next::format::context::Input;
 use ffmpeg_next::util::error::{EINVAL, ENOMEM};
 use ffmpeg_next::util::interrupt::{self, Interrupt};
-use ffmpeg_next::{Dictionary, Error, ffi, format};
+use ffmpeg_next::{Dictionary, Error, ffi};
 
 use crate::pinned::pinned;
 use crate::serving::input_stream_serving;
@@ -55,13 +55,30 @@ pub fn input_file_with<P: AsRef<Path> + ?Sized>(
     let path = CString::new(path.as_ref().as_os_str().as_bytes())
         .map_err(|_| Error::Other { errno: EINVAL })?;
     options.set("protocol_whitelist", FILE_PROTOCOLS);
+    open(&path, options, interrupt)
+}
+
+/// The input at `address`, opened with `options`, giving up once `interrupt`
+/// says to.
+fn open(
+    address: &CStr,
+    options: Dictionary<'_>,
+    interrupt: impl FnMut() -> bool + Send + 'static,
+) -> Result<Input, Error> {
     // SAFETY: making a context has no preconditions. Null means it failed.
     let context = unsafe { ffi::avformat_alloc_context() };
     if context.is_null() {
         return Err(Error::Other { errno: ENOMEM });
     }
     // SAFETY: the context was just made, and nothing else has it.
-    unsafe { open_context(context, &path, options, interrupt::new(Box::new(interrupt))) }
+    unsafe {
+        open_context(
+            context,
+            address,
+            options,
+            interrupt::new(Box::new(interrupt)),
+        )
+    }
 }
 
 /// The input `context` is once it has opened `address` with `options` and
@@ -148,11 +165,8 @@ pub fn network_options() -> Dictionary<'static> {
 /// # Errors
 ///
 /// Returns [`Error::Exit`] if `interrupt` returns `true` at the start. Returns
-/// another error if FFmpeg cannot open the stream or find its content.
-///
-/// # Panics
-///
-/// Panics if `url` is not UTF-8 or contains a zero byte.
+/// another error if `url` contains a zero byte, or if FFmpeg cannot open the
+/// stream or find its content.
 pub fn input_stream<P: AsRef<Path> + ?Sized>(
     url: &P,
     mut interrupt: impl FnMut() -> bool + Send + 'static,
@@ -160,12 +174,15 @@ pub fn input_stream<P: AsRef<Path> + ?Sized>(
     if interrupt() {
         return Err(Error::Exit);
     }
-    let address = url.as_ref().to_str();
-    if let Some(address) = address.filter(|address| pinned(address.as_bytes()).is_some()) {
+    let invalid = Error::Other { errno: EINVAL };
+    let address = url.as_ref().as_os_str().as_bytes();
+    if pinned(address).is_some() {
         // Through opens that take the certificate for this URL alone.
+        let address = str::from_utf8(address).map_err(|_| invalid)?;
         return input_stream_serving(address, interrupt, network_options(), Box::new(|_, _| None));
     }
-    format::input_with_interrupt_and_dictionary(url, interrupt, network_options())
+    let address = CString::new(address).map_err(|_| invalid)?;
+    open(&address, network_options(), interrupt)
 }
 
 /// Removes the duration of `input` and of each of its streams, so that it
