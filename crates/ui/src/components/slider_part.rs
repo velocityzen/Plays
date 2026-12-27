@@ -122,14 +122,20 @@ pub(super) fn bright((start, end): Part, text: Hsla) -> Option<(Range<f32>, Hsla
     Some((start..end?.clamp(start, 1.0), text.opacity(PART_OPACITY)))
 }
 
-/// The track along `part`, from 0 to 1, in `color`.
-pub(super) fn render_part(part: Range<f32>, sizes: Sizes, color: Hsla) -> impl IntoElement {
+/// The track `along` a stretch of it, from 0 to 1, in `color`. Tests find it
+/// by its `name`.
+pub(super) fn render_stretch(
+    name: &'static str,
+    along: Range<f32>,
+    sizes: Sizes,
+    color: Hsla,
+) -> impl IntoElement {
     div()
-        .debug_selector(|| "part".into())
+        .debug_selector(move || name.into())
         .absolute()
         .top((sizes.height - sizes.bar) / 2.)
-        .left(relative(part.start))
-        .w(relative(part.end - part.start))
+        .left(relative(along.start))
+        .w(relative(along.end - along.start))
         .h(sizes.bar)
         .bg(color)
 }

@@ -171,11 +171,18 @@ fn a_track_has_its_layers_in_order() {
         [
             layer(20. ..1030., TRACK, true),
             layer(525. ..1030., TRACK, true),
-            layer(20. ..525., FILL, true),
+            layer(225. ..525., FILL, false),
             layer(275. - notch..275. + notch, GAP, false),
             layer(225. ..825., BRIGHT, false),
         ]
     );
+    // With no part, it's filled from its left end.
+    let whole = Track {
+        part: None,
+        ..track
+    };
+    let layers = whole.layers(area(), travel());
+    assert_eq!(layers[2], layer(20. ..525., FILL, true));
     // What it doesn't have isn't drawn.
     let empty = Track {
         track: TRACK,
@@ -185,4 +192,25 @@ fn a_track_has_its_layers_in_order() {
         part: None,
     };
     assert_eq!(empty.layers(area(), travel()).len(), 1);
+}
+
+/// Wherever the knob is, a bent track with a part has no fill left of it,
+/// and none right of the knob.
+#[hegel::test]
+fn a_track_with_a_part_is_filled_only_from_its_start(tc: TestCase) {
+    let (start, end, value) = (share(&tc), share(&tc), share(&tc));
+    let part = start.min(end)..start.max(end);
+    let track = Track {
+        track: TRACK,
+        loaded: None,
+        value: (value, FILL),
+        notches: (Vec::new(), GAP),
+        part: Some((part.clone(), BRIGHT)),
+    };
+    let layers = track.layers(area(), travel());
+    let mut fills = layers.iter().filter(|layer| layer.color == FILL);
+    let filled = fills.next().map(|layer| layer.along.clone());
+    assert!(fills.next().is_none());
+    let (from, to) = (travel().x(part.start), travel().x(value));
+    assert_eq!(filled, (from < to).then_some(from..to));
 }

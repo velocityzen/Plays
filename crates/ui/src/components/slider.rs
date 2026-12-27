@@ -12,7 +12,7 @@ use gpui::{
 
 use super::slider_effects::{SliderEffects, render_effects};
 use super::slider_part::{
-    Part, PartDrag, PartEvent, PartHandler, Sizes, bright, dot_area, render_dots, render_part,
+    Part, PartDrag, PartEvent, PartHandler, Sizes, bright, dot_area, render_dots, render_stretch,
 };
 use super::slider_wave::{Bend, Track, render_bent};
 use super::{ComponentSize, Meter, Panel, Sizable};
@@ -150,14 +150,15 @@ impl Slider {
     /// Marks a part of the track, such as the part of a video that repeats.
     ///
     /// `start` and `end` are from 0 to 1. Each has a dot on the track, unless
-    /// it is `None`. With both, the track between them is brighter.
+    /// it is `None`. With both, the track between them is brighter, and the
+    /// filled part starts at `start`, not at the left end of the track.
     pub fn part(mut self, start: Option<f32>, end: Option<f32>) -> Self {
         self.part = (start, end);
         self
     }
 
-    /// Dims the dots of the [`part`](Self::part), and leaves the track between
-    /// them as it is.
+    /// Dims the dots of the [`part`](Self::part), and draws the track as if
+    /// no part was marked.
     ///
     /// Use it while the part has no effect. The user can still drag the dots.
     pub fn part_dimmed(mut self, dimmed: bool) -> Self {
@@ -361,16 +362,20 @@ fn render_track(
         return vec![render_bent(track, bend, inset, sizes.bar).into_any_element()];
     }
     let (value, fill) = track.value;
+    let from = track.filled_from();
     let (notches, gap) = track.notches;
-    let meter = Meter::new(value)
+    // The meter fills from its left end, so a fill from elsewhere is over it.
+    let meter = Meter::new(if from.is_some() { 0.0 } else { value })
         .track(track.track)
         // Over the track, so as bright again.
         .when_some(track.loaded, |meter, part| meter.loaded(part, track.track))
         .fill(fill)
         .with_size(size);
+    let filled = from.filter(|&from| from < value).map(|from| from..value);
     let over = over_travel(inset)
+        .children(filled.map(|filled| render_stretch("filled", filled, sizes, fill)))
         .children(render_notches(&notches, sizes, gap))
-        .children((track.part).map(|(part, color)| render_part(part, sizes, color)));
+        .children((track.part).map(|(part, color)| render_stretch("part", part, sizes, color)));
     vec![meter.into_any_element(), over.into_any_element()]
 }
 

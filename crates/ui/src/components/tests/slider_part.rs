@@ -3,14 +3,15 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Context, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, Window, div,
-    point, px,
+    Background, Context, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+    Window, div, point, px,
 };
 
 use super::{DRAG_STARTS, Part, PartDrag, PartEnd, PartEvent, taken};
 use crate::components::{ComponentSize, Slide, Slider, SliderEvent};
 use crate::testing::{drag_from, find, hold_from, painted, set_up, shows};
-use crate::theme::controls::{SLIDER_DOT, SLIDER_DOT_DRAGGED, SLIDER_KNOB};
+use crate::theme::Theme;
+use crate::theme::controls::{METER_HEIGHT, SLIDER_DOT, SLIDER_DOT_DRAGGED, SLIDER_KNOB};
 
 /// The furthest left its end goes, while the start is left of that.
 const LEAST_END: f32 = 0.4;
@@ -21,6 +22,7 @@ const LEAST_END: f32 = 0.4;
 struct Parted {
     value: f32,
     part: Part,
+    dimmed: bool,
     drag: PartDrag,
     dragging: Rc<Cell<bool>>,
     /// What the drags of its dots reported, and those of its knob.
@@ -33,6 +35,7 @@ impl Render for Parted {
         div().size_full().flex().items_center().p_4().child(
             Slider::new("bar", self.value, self.dragging.clone())
                 .part(self.part.0, self.part.1)
+                .part_dimmed(self.dimmed)
                 .on_part_change(
                     self.drag.clone(),
                     cx.listener(|this, event: &PartEvent, _, cx| {
@@ -65,6 +68,7 @@ fn open(cx: &mut TestAppContext) -> (gpui::Entity<Parted>, &mut VisualTestContex
     let (view, cx) = cx.add_window_view(|_, _| Parted {
         value: 0.5,
         part: (Some(0.25), Some(0.75)),
+        dimmed: false,
         drag: PartDrag::default(),
         dragging: Rc::default(),
         dots: Vec::new(),
@@ -96,6 +100,21 @@ fn tip(cx: &mut VisualTestContext) -> String {
         .find(|(_, at)| tip.contains(&at.center()))
         .map(|(text, _)| text.to_string())
         .expect("a tip")
+}
+
+/// Where the track is filled, from and to, if it is anywhere.
+fn filled(cx: &mut VisualTestContext) -> Option<(Pixels, Pixels)> {
+    let bar = ComponentSize::Medium.pick(METER_HEIGHT);
+    cx.update(|window, cx| {
+        let fill = Background::from(Theme::get(window, cx).accent);
+        let mut fills = (window.painted_quads().into_iter())
+            .filter(|(at, color)| at.size.height == bar && *color == fill)
+            .map(|(at, _)| (at.left(), at.right()))
+            .filter(|(left, right)| left < right);
+        let filled = fills.next();
+        assert_eq!(fills.next(), None, "in one piece");
+        filled
+    })
 }
 
 #[test]
@@ -138,6 +157,48 @@ fn its_dots_are_round_and_the_one_held_is_larger(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(widths(cx), [rest, rest]);
+}
+
+#[gpui::test]
+fn the_track_is_filled_from_the_start_of_its_part(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let mut fill = |value: f32, part: Part, dimmed: bool| {
+        view.update(cx, |view, cx| {
+            (view.value, view.part, view.dimmed) = (value, part, dimmed);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let knob = find(cx, "bar-knob").center().x;
+        let start = part.0.map(|_| find(cx, "part-start").center().x);
+        (filled(cx), start, knob, find(cx, "bar").left())
+    };
+    let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+
+    // In the part and past it, up to the knob, and nothing left of the part.
+    for value in [0.5, 0.75, 0.9] {
+        for part in [(Some(0.25), Some(0.75)), (Some(0.0), Some(0.75))] {
+            let (filled, start, knob, _) = fill(value, part, false);
+            let (from, to) = filled.expect("filled");
+            assert!(near(from, start.unwrap()), "{value} {part:?}: {from:?}");
+            assert!(near(to, knob), "{value} {part:?}: {to:?}");
+        }
+    }
+    // Before the part and at its start, nothing is filled.
+    for value in [0.0, 0.1, 0.25] {
+        let (filled, ..) = fill(value, (Some(0.25), Some(0.75)), false);
+        assert_eq!(filled, None, "{value}");
+    }
+    // A part that does nothing, or that has one end, leaves the fill alone.
+    for (part, dimmed) in [
+        ((Some(0.25), Some(0.75)), true),
+        ((Some(0.25), None), false),
+        ((None, Some(0.75)), false),
+        ((None, None), false),
+    ] {
+        let (filled, _, _, left) = fill(0.5, part, dimmed);
+        let (from, _) = filled.expect("filled");
+        assert!(near(from, left), "{part:?}, {dimmed}: {from:?}");
+    }
 }
 
 #[gpui::test]

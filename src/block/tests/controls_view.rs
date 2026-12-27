@@ -504,6 +504,39 @@ fn the_seek_handle_snaps_to_both_points(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn while_the_loop_is_on_the_seek_bar_is_filled_from_a(cx: &mut TestAppContext) {
+    let (block, _, mut cx) = with_a_part((1.0, 3.0), 2.0, cx);
+    let from_a = |cx: &mut VisualTestContext| {
+        let [a, knob] = ["part-start", "seek-knob"].map(|name| find(cx, name).center().x);
+        let filled = find(cx, "filled");
+        let near = |edge: Pixels, at: Pixels| (edge - at).abs() <= px(1.);
+        near(filled.left(), a) && near(filled.right(), knob)
+    };
+    let seek = |to: f64, cx: &mut VisualTestContext| {
+        block.update(cx, |block, cx| {
+            block.seek(Seconds(to));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    assert!(from_a(&mut cx));
+    // Past B, the loop is still on.
+    seek(5.0, &mut cx);
+    assert!(from_a(&mut cx));
+    // Before A, nothing is left to fill.
+    seek(0.5, &mut cx);
+    assert!(!shows(&mut cx, "filled"));
+
+    // Off, it's filled from its left end again, with A still marked.
+    seek(2.0, &mut cx);
+    block.update(&mut cx, |block, cx| {
+        block.turn_ab_loop(|_| false, cx).unwrap()
+    });
+    assert!(shows(&mut cx, "part-start"));
+    assert!(!shows(&mut cx, "filled"));
+}
+
+#[gpui::test]
 fn each_time_a_part_repeats_the_seek_bar_shows_it(cx: &mut TestAppContext) {
     let (block, view, mut cx) = with_a_part((1.0, 1.5), 1.0, cx);
     let repeats = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.loop_repeats());

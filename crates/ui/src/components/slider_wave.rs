@@ -115,6 +115,11 @@ struct Layer {
 }
 
 impl Track {
+    /// Where its fill starts, if not at its left end: where its part does.
+    pub(super) fn filled_from(&self) -> Option<f32> {
+        self.part.as_ref().map(|(part, _)| part.start)
+    }
+
     /// What it shows, from the bottom up, on a slider over `area`, whose
     /// knob's center goes along `travel`.
     fn layers(&self, area: Bounds<Pixels>, travel: Travel) -> Vec<Layer> {
@@ -136,7 +141,10 @@ impl Track {
         let (notches, gap) = &self.notches;
         let mut layers = vec![round(&(0. ..1.), self.track)];
         layers.extend(self.loaded.as_ref().map(|loaded| round(loaded, self.track)));
-        layers.push(round(&(0. ..value), fill));
+        layers.push(match self.filled_from() {
+            Some(from) => square(travel.x(from)..travel.x(value), fill),
+            None => round(&(0. ..value), fill),
+        });
         layers.extend(notches.iter().map(|&at| {
             let left = travel.x(at.clamp(0., 1.)) - SLIDER_NOTCH / 2.;
             square(left..left + SLIDER_NOTCH, *gap)
