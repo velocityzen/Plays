@@ -1,6 +1,5 @@
-//! What a stream is, as FFmpeg has it: its codec as FFmpeg's table
-//! describes it, whether it's subtitles or a font attached, how often its
-//! frames come, its language, and its pixels' shape.
+//! The properties of a stream and its codec: the type, the frame rate, the
+//! language, and the size and shape of the picture.
 
 use std::ffi::{CStr, CString};
 
@@ -25,26 +24,27 @@ const FONT_TYPES: [&str; 9] = [
 /// How the names of attachments taken as fonts whatever their type end.
 const FONT_ENDINGS: [&str; 4] = [".ttf", ".ttc", ".otf", ".otc"];
 
-/// What FFmpeg's table of codecs says of one.
+/// The properties of a codec from the codec table of FFmpeg.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Described {
-    /// Its long name, such as "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10".
+pub struct CodecDescription {
+    /// The long name, such as "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10".
     pub long_name: Option<String>,
-    /// Subtitles as text rather than pictures.
+    /// Whether this is a subtitle codec that stores text, and not pictures.
     pub text: bool,
-    /// Each frame stands alone, none made from another's (ProRes's).
+    /// Whether each frame can be decoded without other frames, as in ProRes.
     pub intra_only: bool,
 }
 
-impl Described {
-    /// What the table says of `id`.
+impl CodecDescription {
+    /// Returns the properties of the codec with the id `id`. They have default
+    /// values if FFmpeg does not know the codec.
     pub fn of(id: codec::Id) -> Self {
         // SAFETY: FFmpeg's table lives as long as the program.
         unsafe { Self::of_descriptor(ffi::avcodec_descriptor_get(id.into())) }
     }
 
-    /// What the table says of the codec FFmpeg names `name`, such as
-    /// `subrip`; nothing of a name it has none by.
+    /// Returns the properties of the codec that FFmpeg calls `name`, such as
+    /// `subrip`. They have default values if FFmpeg does not know the name.
     pub fn named(name: &str) -> Self {
         let Ok(name) = CString::new(name) else {
             return Self::default();
@@ -75,8 +75,11 @@ impl Described {
     }
 }
 
-/// How often `stream`'s frames come: their average, else the rate FFmpeg
-/// guesses, from 1 to 480 a second.
+/// Returns the frame rate of a video stream, in frames per second.
+///
+/// This is the average rate, or the rate that FFmpeg estimates if there is no
+/// average. Returns `None` if there is no rate, or if the rate is not between
+/// 1 and 480.
 pub fn frame_rate(stream: &Stream) -> Option<Rational> {
     [stream.avg_frame_rate(), stream.rate()]
         .into_iter()
@@ -84,36 +87,47 @@ pub fn frame_rate(stream: &Stream) -> Option<Rational> {
         .filter(|rate| (1.0..=480.0).contains(&f64::from(*rate)))
 }
 
-/// How many of `stream`'s pictures are decoded before one shown before
-/// them, at most, as FFmpeg found: none where they're shown as they come.
+/// Returns the maximum number of pictures that are decoded before a picture
+/// but shown after it.
+///
+/// The value is 0 if the pictures are shown in the order in which they are
+/// decoded.
 pub fn reordered(stream: &Stream) -> usize {
     // SAFETY: a stream's parameters are there while its context is open.
     let delay = unsafe { (*(*stream.as_ptr()).codecpar).video_delay };
     usize::try_from(delay).unwrap_or_default()
 }
 
-/// A stream's language, as its tags say, unless they say it has none
-/// (`zxx`) or it's unknown (`und`).
+/// Returns the language code from the metadata of a stream.
+///
+/// Returns `None` if there is no code, or if the code means an unknown
+/// language (`und`) or no language (`zxx`).
 pub fn language(metadata: &DictionaryRef<'_>) -> Option<String> {
     tag(metadata, c"language").filter(|code| !matches!(code.as_str(), "und" | "zxx"))
 }
 
-/// The shape of `stream`'s pixels, width over height, where its container
-/// gives one.
+/// Returns the shape of a pixel (width divided by height) from the container
+/// of a stream.
+///
+/// Returns `None` if the container does not specify it.
 pub fn container_aspect(stream: &Stream) -> Option<Rational> {
     // SAFETY: the stream is valid while borrowed, and the field a plain pair
     // of numbers.
     shape(unsafe { (*stream.as_ptr()).sample_aspect_ratio })
 }
 
-/// The shape of the pixels `parameters`' pictures are coded with, where
-/// they give one.
+/// Returns the shape of a pixel (width divided by height) from the codec
+/// parameters of a stream.
+///
+/// Returns `None` if the parameters do not specify it.
 pub fn coded_aspect(parameters: &codec::Parameters) -> Option<Rational> {
     // SAFETY: as above, for the parameters.
     shape(unsafe { (*parameters.as_ptr()).sample_aspect_ratio })
 }
 
-/// The size `parameters`' pictures are coded at, where they give one.
+/// Returns the width and the height of the coded pictures in pixels.
+///
+/// Returns `None` if the parameters do not specify the size.
 pub fn coded_size(parameters: &codec::Parameters) -> Option<(u32, u32)> {
     // SAFETY: as above, for the parameters.
     let (width, height) = unsafe {
@@ -124,23 +138,30 @@ pub fn coded_size(parameters: &codec::Parameters) -> Option<(u32, u32)> {
     (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
-/// The code `parameters`' container gives their codec by (MP4's sample
-/// entry's), as FFmpeg reads it: its first byte lowest.
+/// Returns the code that the container uses for the codec, such as the type of
+/// the sample entry in MP4.
+///
+/// The code has four characters. The first character is the lowest byte. The
+/// value is 0 if the container has no code.
 pub fn codec_tag(parameters: &codec::Parameters) -> u32 {
     // SAFETY: as above, for the parameters.
     unsafe { (*parameters.as_ptr()).codec_tag }
 }
 
-/// Give the decoder `context` its codec by `tag`, as `codec_tag` reads
-/// one, before it opens: where its container gave none (ProRes in MKV).
+/// Sets the codec tag of a decoder, in the form that [`codec_tag`] returns.
+///
+/// Call this before you open the decoder. It is necessary if the container has
+/// no tag but the decoder needs one, as for ProRes in Matroska.
 pub fn set_codec_tag(context: &mut codec::Context, tag: u32) {
     // SAFETY: the context is valid and borrowed mutably, the tag a number.
     unsafe { (*context.as_mut_ptr()).codec_tag = tag };
 }
 
-/// How many times fewer chroma samples than luma `parameters`' pictures
-/// have across, as a power of two (1 for 4:2:2, 0 for 4:4:4), where their
-/// pixel format is one FFmpeg has.
+/// Returns the horizontal chroma subsampling as a power of two.
+///
+/// The value is 1 for 4:2:2 and 4:2:0, where chroma has half the width of
+/// luma, and 0 for 4:4:4. Returns `None` if FFmpeg does not know the pixel
+/// format.
 pub fn chroma_shift(parameters: &codec::Parameters) -> Option<u8> {
     // SAFETY: the format is read as the number it is, and made a pixel
     // format only where FFmpeg has one by that number, whose descriptor
@@ -155,9 +176,10 @@ pub fn chroma_shift(parameters: &codec::Parameters) -> Option<u8> {
     }
 }
 
-/// Whether `parameters` are subtitles': FFmpeg's, or WebVTT's in MP4
-/// (`wvtt`), which FFmpeg reads as data, their decoding left to its
-/// caller.
+/// Returns `true` if a stream contains subtitles.
+///
+/// This includes WebVTT in MP4 (`wvtt`). FFmpeg reports it as data and does
+/// not decode it, so the caller must decode it.
 pub fn is_subtitles(parameters: &codec::Parameters) -> bool {
     match parameters.medium() {
         media::Type::Subtitle => true,
@@ -166,8 +188,10 @@ pub fn is_subtitles(parameters: &codec::Parameters) -> bool {
     }
 }
 
-/// The fonts `input`'s attachments hold, as mpv takes them: those of a
-/// font's media type, or named as fonts are.
+/// Returns the content of each font file that is attached to `input`.
+///
+/// An attachment is a font if it has the media type or the file name extension
+/// of a font. Empty attachments are skipped.
 pub fn attached_fonts(input: &Input) -> Vec<Vec<u8>> {
     input
         .streams()

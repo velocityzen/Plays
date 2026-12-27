@@ -145,7 +145,7 @@ fn noted_once_opened(
 ) -> (Vec<String>, Entity<Block>) {
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     let before = players(cx).len();
@@ -509,10 +509,10 @@ fn files_that_open_together_share_the_listing_of_their_folder(cx: &mut TestAppCo
         })
         .unwrap();
     cx.run_until_parked();
-    let blocks = window.read_with(&cx, |player_window, _| player_window.players().len());
+    let blocks = window.read_with(&cx, |player_window, _| player_window.all_blocks().len());
     assert_eq!(blocks.unwrap(), 5);
     testing::wait_until(&mut cx, |cx| {
-        let blocks = window.read_with(cx, |player_window, _| player_window.players());
+        let blocks = window.read_with(cx, |player_window, _| player_window.all_blocks());
         (blocks.unwrap().iter())
             .all(|block| block.read_with(cx, |block, _| block.knows_neighbors()))
     });

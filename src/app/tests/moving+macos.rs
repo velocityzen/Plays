@@ -80,7 +80,7 @@ fn plays_moved_is_let_go_of_by_the_quarantine_of_what_was_downloaded() {
         c"com.example.kept",
     );
 
-    let to = moving.go().unwrap();
+    let to = moving.move_app().unwrap();
     for at in everything(&to) {
         assert!(!has(&at, QUARANTINE), "{}", at.display());
     }

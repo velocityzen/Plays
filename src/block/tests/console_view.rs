@@ -18,9 +18,11 @@ fn console_on(cx: &mut TestAppContext) -> (VisualTestContext, PlayerWindowHandle
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.update(&mut cx, |view, cx| view.turn_console(|_| true, cx));
     (cx, window, block)

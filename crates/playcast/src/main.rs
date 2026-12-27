@@ -1,7 +1,9 @@
-//! PlayCast: a streaming device emulator to cast to while developing. It
-//! acts as an Apple TV, a TV, a set-top box, a Chromecast or another Plays,
-//! which Plays finds, pairs with and casts to as it does to the real one,
-//! and shows what senders do and what it plays.
+//! PlayCast is an emulator of streaming devices, for the development of Plays.
+//!
+//! It can act as an Apple TV, a TV, a set-top box, a Chromecast or another
+//! Plays. Plays finds the emulated device, pairs with it and casts to it as
+//! with the real device. The PlayCast window shows what the senders do and
+//! what the device plays.
 
 mod airplay;
 mod assets;

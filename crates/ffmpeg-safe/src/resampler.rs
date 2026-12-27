@@ -1,7 +1,7 @@
-//! A resampler that keeps the layout of the sound it takes. ffmpeg-next's
-//! keeps a bare copy of the layout it's given, which, for one in an
-//! uncommon order, points into the `Layout` lent it: this one keeps that
-//! `Layout`, freed only after it.
+//! A resampler that owns the channel layout of its input.
+//!
+//! The resampler of `ffmpeg-next` keeps only a plain copy of the layout, which
+//! can point to memory of the original [`Layout`].
 
 use ffmpeg_next::software::resampling::{self, Delay};
 use ffmpeg_next::util::format::Sample;
@@ -9,7 +9,8 @@ use ffmpeg_next::{ChannelLayout, Dictionary, ffi, frame};
 
 use crate::Layout;
 
-/// Sound resampled from one format, layout and rate to another.
+/// Converts sound from one sample format, channel layout and sample rate to
+/// another.
 pub struct Resampler {
     /// Dropped before the layout it was made with, and never lent out,
     /// as what it keeps of that layout points into it.
@@ -18,8 +19,16 @@ pub struct Resampler {
 }
 
 impl Resampler {
-    /// A resampler of sound in `input`'s format, layout and rate to
-    /// `output`'s, set with `options`.
+    /// Creates a resampler.
+    ///
+    /// `input` and `output` each hold a sample format, a channel layout and a
+    /// sample rate in hertz. `options` holds options of the FFmpeg library
+    /// `libswresample`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg does not support the conversion or one of
+    /// the options.
     pub fn new(
         input: (Sample, Layout, u32),
         output: (Sample, ChannelLayout, u32),
@@ -41,22 +50,32 @@ impl Resampler {
         Ok(Self { context, input })
     }
 
-    /// The format, layout and rate it takes.
+    /// Returns the sample format, the channel layout and the sample rate of
+    /// the input.
     pub fn input(&self) -> &(Sample, Layout, u32) {
         &self.input
     }
 
-    /// The rate it gives.
+    /// Returns the sample rate of the output, in hertz.
     pub fn output_rate(&self) -> u32 {
         self.context.output().rate
     }
 
-    /// What it holds still to give, if anything.
+    /// Returns the amount of sound that the resampler still holds, or `None`
+    /// if it holds nothing.
     pub fn delay(&self) -> Option<Delay> {
         self.context.delay()
     }
 
-    /// `input` resampled into `output`.
+    /// Converts the samples of `input` and writes them to `output`.
+    ///
+    /// If `output` is empty, FFmpeg allocates it. Returns the amount of sound
+    /// that the resampler still holds, or `None` if it holds nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `input` or `output` does not have the format,
+    /// layout and rate that the resampler was created with.
     pub fn run(
         &mut self,
         input: &frame::Audio,
@@ -65,7 +84,16 @@ impl Resampler {
         self.context.run(input, output)
     }
 
-    /// What it holds still, given into `output`.
+    /// Writes sound that the resampler still holds to `output`. Use it after
+    /// the last input.
+    ///
+    /// `output` must have the sample format and the channel layout of the
+    /// output. Returns the amount of sound that the resampler still holds, or
+    /// `None` if it holds nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot write to `output`.
     pub fn flush(
         &mut self,
         output: &mut frame::Audio,
@@ -73,16 +101,19 @@ impl Resampler {
         self.context.flush(output)
     }
 
-    /// Its FFmpeg context, to tell one resampler from another.
+    /// Returns the address of the FFmpeg context. Use it only to compare
+    /// resamplers, because the context belongs to this value.
     pub fn as_ptr(&self) -> *const ffi::SwrContext {
         // SAFETY: only the address is given.
         unsafe { self.context.as_ptr() }
     }
 
-    /// Where the next sound it's given starts, in its units: a second is
-    /// the input's rate times the output's. It pads up to it with silence,
-    /// or drops what overlaps it, as it's set to.
-    pub fn next_pts(&mut self, pts: i64) {
+    /// Sets the time at which the next input starts.
+    ///
+    /// The unit is 1 / (input rate × output rate) seconds. Depending on its
+    /// options, the resampler fills a gap before that time with silence, and
+    /// drops input that overlaps earlier sound.
+    pub fn set_next_pts(&mut self, pts: i64) {
         // SAFETY: the context is open, and any time is one it takes.
         unsafe { ffi::swr_next_pts(self.context.as_mut_ptr(), pts) };
     }

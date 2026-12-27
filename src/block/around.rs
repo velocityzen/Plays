@@ -1,9 +1,14 @@
-//! What plays before and after a block's file: its playlist, if it has
-//! one, else the media files in its folder; and whether it goes on to the
-//! next at its end. Only these methods change them: its playlist is kept
-//! only while it says more than the file alone, each edit of it is
-//! counted for its playlist window, its folder is forgotten while it's
-//! listed again, and going on, called off, is called off for one file.
+//! The files before and after the file of a block, and whether the next file
+//! plays at the end.
+//!
+//! These files come from the playlist if the block has one, and otherwise from
+//! the folder of the file. [`Around`] keeps this state consistent:
+//!
+//! - A playlist stays only while it lists more than the current file.
+//! - Each edit of the playlist is counted, so that the playlist window can
+//!   follow the edits.
+//! - The files of a folder are forgotten while the folder is listed again.
+//! - A request to stay on the current file ends when another file opens.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -20,13 +25,17 @@ use serde_json::Value;
 
 use super::playlist::{Place, Playlist};
 
-/// The folders of files that open at once, each listed once for them all.
+/// The folders of files that open at the same time. Each folder is listed only
+/// once for all of them.
 #[derive(Default)]
 pub struct Folders(HashMap<PathBuf, Shared<Task<Arc<[PathBuf]>>>>);
 
 impl Folders {
-    /// The files before and after `source` in its folder, once that's
-    /// listed, in the background: it may be on a network drive.
+    /// Returns a task that finds the files before and after `source` in its
+    /// folder.
+    ///
+    /// The folder is listed in the background, because it can be on a slow
+    /// network drive. A stream has no folder, so its result is empty.
     pub fn neighbors(&mut self, source: Source, cx: &App) -> Task<Neighbors> {
         let Some(folder) = source.folder() else {
             return Task::ready(Neighbors::default());
@@ -44,6 +53,7 @@ impl Folders {
     }
 }
 
+/// The files before and after the file of a block.
 pub struct Around {
     /// The files opened with this one, to play one after another, as
     /// Settings → Playback can have them, or put together in its
@@ -68,24 +78,27 @@ pub struct Around {
 /// or, without one, the file it plays.
 type Listed = ((u64, Option<Place>), Option<Source>);
 
-/// Where a step to the file before or after goes.
+/// The result of a step to the file before or after.
 #[derive(Debug, PartialEq)]
 pub enum Step {
-    /// To this one in its playlist, which plays it now.
+    /// The file is in the playlist, and the playlist has already moved to it.
     InPlaylist(Source),
-    /// Nowhere: its playlist has none there.
+    /// The playlist has no file in that direction.
     PastPlaylist,
-    /// To this file in its folder.
+    /// The file is in the folder of the current file.
     InFolder(PathBuf),
-    /// Nowhere: its folder has none there.
+    /// The folder has no file in that direction.
     PastFolder,
-    /// Nowhere yet: its folder is still listed.
+    /// The folder is not listed yet.
     Listing,
 }
 
 impl Around {
-    /// Around a file opened with `playlist`, the first of which it is: none
-    /// for fewer than two. Its folder isn't listed yet.
+    /// Creates the state for a file that opened with `playlist`, whose first
+    /// entry is that file.
+    ///
+    /// If `playlist` has fewer than two entries, there is no playlist. The
+    /// folder is not listed yet.
     pub fn new(playlist: Vec<Source>) -> Self {
         Self {
             playlist: Playlist::new(playlist),
@@ -97,24 +110,30 @@ impl Around {
         }
     }
 
+    /// Returns the playlist, or `None` if the block plays only its file.
     pub fn playlist(&self) -> Option<&Playlist> {
         self.playlist.as_ref()
     }
 
-    /// Whether it has a playlist, not just the file it plays.
+    /// Returns `true` if there is a playlist, and not only the current file.
     pub fn has_playlist(&self) -> bool {
         self.playlist.is_some()
     }
 
-    /// What its playlist window's rows change with: each edit of its
-    /// playlist, and where the one playing is in it.
+    /// Returns the number of edits of the playlist, and the place of the
+    /// current file in it.
+    ///
+    /// The rows of the playlist window must be made again when this value
+    /// changes.
     pub fn state(&self) -> (u64, Option<Place>) {
         (self.edits, self.playlist.as_ref().map(Playlist::place))
     }
 
-    /// Its playlist as `list` lists it for the API, or `playing`, the one it
-    /// plays, without one: listed again only once it changes, as each look
-    /// for events asks.
+    /// Returns the playlist as JSON for the API. Without a playlist, the JSON
+    /// describes `playing`.
+    ///
+    /// `list` makes the JSON. It runs only after a change, because each check
+    /// for events asks for this value.
     pub fn listing(&self, playing: &Source, list: impl FnOnce() -> Value) -> Arc<Value> {
         let alone = (!self.has_playlist()).then(|| playing.clone());
         let now = (self.state(), alone);
@@ -128,31 +147,39 @@ impl Around {
         made
     }
 
-    /// Its file's folder is listed again, by `listing`: what it knew of it
-    /// is forgotten till it's listed, and a listing before stops.
+    /// Forgets the files of the folder, and keeps `listing`, the task that
+    /// lists the folder again.
+    ///
+    /// A previous listing stops.
     pub fn list_folder(&mut self, listing: Task<()>) {
         self.neighbors = None;
         self.listing = listing;
     }
 
-    /// Its file's folder, as listed.
-    pub fn listed(&mut self, neighbors: Neighbors) {
+    /// Stores the files that the listing of the folder found.
+    pub fn set_neighbors(&mut self, neighbors: Neighbors) {
         self.neighbors = Some(neighbors);
     }
 
-    /// The media files in its file's folder, by name, once listed.
+    /// Returns the media files in the folder, sorted by name, or `None` until
+    /// the folder is listed.
     pub fn folder_files(&self) -> Option<&[PathBuf]> {
         (self.neighbors.as_ref()).map(|neighbors| neighbors.all.as_slice())
     }
 
-    /// The file in its folder numbered one more than its own, where there's
-    /// one, once listed (`Neighbors::next_episode`).
+    /// Returns the next episode in the folder, which is the file whose name
+    /// has a number that is one higher.
+    ///
+    /// Returns `None` if there is no such file, or until the folder is listed.
     pub fn next_episode(&self) -> Option<&Path> {
         self.neighbors.as_ref()?.next_episode.as_deref()
     }
 
-    /// There's a file before (`-1`) or after (`1`) the one playing: in its
-    /// playlist, if it has one, else in its folder, once listed.
+    /// Returns `true` if there is a file before (`-1`) or after (`1`) the
+    /// current file.
+    ///
+    /// If there is a playlist, the method looks there. Otherwise it looks in
+    /// the folder, and returns `false` until the folder is listed.
     pub fn has_beside(&self, direction: i32) -> bool {
         if let Some(playlist) = &self.playlist {
             return playlist.beside(direction).is_some();
@@ -166,9 +193,10 @@ impl Around {
         })
     }
 
-    /// Step to the file before (`-1`) or after (`1`) the one playing: in
-    /// its playlist, if it has one, which plays it from now on, else in its
-    /// folder.
+    /// Finds the file before (`-1`) or after (`1`) the current file.
+    ///
+    /// If there is a playlist, the file comes from there, and the playlist
+    /// moves to it. Otherwise the file comes from the folder.
     pub fn step(&mut self, direction: i32) -> Step {
         if let Some(playlist) = &mut self.playlist {
             return match playlist.step(direction) {
@@ -190,8 +218,10 @@ impl Around {
         }
     }
 
-    /// What plays after the one playing: the next in its playlist, if it has
-    /// one, else its next episode in its folder.
+    /// Returns the source that plays after the current file.
+    ///
+    /// This is the next entry of the playlist, or without a playlist the next
+    /// episode in the folder.
     pub fn next(&self) -> Option<Source> {
         match &self.playlist {
             Some(playlist) => playlist.beside(1).cloned(),
@@ -199,8 +229,10 @@ impl Around {
         }
     }
 
-    /// Play on from the one playing to what plays after it (`next`): in its
-    /// playlist, it plays that from now on.
+    /// Moves to the source that plays after the current file, and returns it.
+    ///
+    /// The source is the same as for [`next`](Self::next). A playlist moves to
+    /// it.
     pub fn play_on(&mut self) -> Option<Source> {
         match &mut self.playlist {
             Some(playlist) => playlist.step(1),
@@ -208,33 +240,37 @@ impl Around {
         }
     }
 
-    /// `source` plays from now on: in its playlist, it goes on from there;
-    /// not, its playlist ends.
+    /// Tells the playlist that `source` plays now.
+    ///
+    /// If the playlist contains `source`, it continues from there. Otherwise
+    /// the playlist ends.
     pub fn go_to(&mut self, source: &Source) {
         if (self.playlist.as_mut()).is_some_and(|playlist| !playlist.go_to(source)) {
             self.playlist = None;
         }
     }
 
-    /// Its playlist ends, even where it has the file that plays from now
-    /// on, which plays alone.
+    /// Ends the playlist, even if it contains the file that plays next.
     pub fn end_playlist(&mut self) {
         self.playlist = None;
     }
 
-    /// Change its playlist by `edit`, a list of `playing`, the one it
-    /// plays, where it has none, and keep it only while it says more than
-    /// that; what `edit` hands back. Counted, as an edit.
+    /// Changes the playlist with `edit`, and returns the result of `edit`.
+    ///
+    /// If there is no playlist, `edit` gets a new one that lists only
+    /// `playing`. The playlist stays only if it lists more than the current
+    /// file afterward. Each call counts as an edit.
     pub fn edit<T>(&mut self, playing: &Source, edit: impl FnOnce(&mut Playlist) -> T) -> T {
         let mut playlist =
             (self.playlist.take()).unwrap_or_else(|| Playlist::playing(vec![playing.clone()], 0));
         let edited = edit(&mut playlist);
-        self.playlist = (!playlist.says_nothing()).then_some(playlist);
+        self.playlist = (!playlist.is_redundant()).then_some(playlist);
         self.edits += 1;
         edited
     }
 
-    /// Its playlist's files, or `playing`, the one it plays, without one.
+    /// Returns the entries of the playlist, or only `playing` if there is no
+    /// playlist.
     pub fn sources_or(&self, playing: &Source) -> Vec<Source> {
         match &self.playlist {
             Some(playlist) => playlist.sources().to_vec(),
@@ -242,20 +278,21 @@ impl Around {
         }
     }
 
-    /// Whether going on to the next file at the end of this one is called
-    /// off.
+    /// Returns `true` if playback stops at the end of this file and does not
+    /// go on to the next one.
     pub fn stays(&self) -> bool {
         self.stays
     }
 
-    /// Call off going on to the next file at the end of this one.
+    /// Makes playback stop at the end of this file. The next file does not
+    /// play.
     pub fn stay(&mut self) {
         self.stays = true;
     }
 
-    /// Another file opened in place of the one playing: going on is no
-    /// longer called off.
-    pub fn opened(&mut self) {
+    /// Tells the state that another file opened. Playback goes on to the next
+    /// file again.
+    pub fn reset_stay(&mut self) {
         self.stays = false;
     }
 }

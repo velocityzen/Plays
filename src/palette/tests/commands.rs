@@ -131,5 +131,9 @@ fn typing_finds_the_best_first_those_run_lately_before_those_found_as_well() {
         ]
     );
     let rows = order("loop", &[entry("block.playback.loop.toggle")], &[]);
-    assert_eq!(rows[0].at, [0, 1, 2, 3], "the letters found in its title");
+    assert_eq!(
+        rows[0].offsets,
+        [0, 1, 2, 3],
+        "the letters found in its title"
+    );
 }

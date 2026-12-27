@@ -1,6 +1,9 @@
-//! What a player uses of the machine: CPU time, the CPU's energy, memory
-//! and wakeups, from the kernel's accounts of it and of the VideoToolbox
-//! decoder processes started for it, which decode its video.
+//! The resources that a player uses: CPU time, energy of the CPU, memory and
+//! wakeups.
+//!
+//! The numbers come from the kernel. VideoToolbox decodes video in separate
+//! processes, so the numbers include the decoder processes that were started
+//! for the player.
 
 use std::collections::HashSet;
 use std::ffi::{c_int, c_void};
@@ -44,7 +47,7 @@ unsafe extern "C" {
     fn responsibility_get_pid_responsible_for_pid(pid: libc::pid_t) -> libc::pid_t;
 }
 
-/// A player, and the decoders started for it.
+/// A player whose resources are measured, with its decoder processes.
 pub struct Watched {
     pid: i32,
     /// Whom macOS holds responsible for the player: itself, opened as an
@@ -56,7 +59,10 @@ pub struct Watched {
 }
 
 impl Watched {
-    /// The player `pid`, started while the decoders `before` ran.
+    /// Creates a measurement of the player with the process id `pid`.
+    ///
+    /// Call [`decoders`] before the player starts, and pass the result as
+    /// `before`. These decoders belong to other programs, and do not count.
     pub fn new(pid: i32, before: HashSet<i32>) -> Self {
         Self {
             pid,
@@ -65,8 +71,10 @@ impl Watched {
         }
     }
 
-    /// What it and its decoders have used so far, added up; a process
-    /// gone counts for nothing.
+    /// Returns the resources that the player and its decoders have used since
+    /// they started.
+    ///
+    /// A process that ended does not count.
     pub fn usage(&self) -> Usage {
         let mut usage = Usage {
             time: now(),
@@ -101,7 +109,7 @@ fn ours(pid: i32, responsible: i32, watched: &Watched) -> bool {
         && (responsible == watched.pid || responsible == watched.responsible)
 }
 
-/// The decoder processes running now.
+/// Returns the process ids of all running decoder processes of VideoToolbox.
 pub fn decoders() -> HashSet<i32> {
     pids()
         .into_iter()

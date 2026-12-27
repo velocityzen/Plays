@@ -1,9 +1,10 @@
-//! HDR10+'s own tone mapping for a scene (SMPTE ST 2094-40): a curve from
-//! the scene's light, up to its peak, to a display's, made for a display of
-//! a given peak, a straight line from black to a knee and a Bézier curve
-//! from there. Fitted to a screen of another peak as the standard's Annex B
-//! says, as libplacebo fits it. vendor/gpui fits it under the headroom it
-//! draws with, for the shaders' prelude to follow (`SceneCurve::params`).
+//! The tone curve of HDR10+ for a scene (SMPTE ST 2094-40).
+//!
+//! The curve maps the light of the scene to the light of a display. It is a
+//! straight line from black to a knee, and a Bézier curve from there to the
+//! peak. The metadata gives the curve for a display with one peak.
+//! [`SceneCurve::fitted`] adapts it to another screen, as Annex B of the
+//! standard describes. The shaders follow it through [`SceneCurve::params`].
 
 #[cfg(feature = "frames")]
 use ffmpeg_next::{ffi, frame};
@@ -14,45 +15,58 @@ use crate::REFERENCE_WHITE_NITS;
 #[cfg(feature = "frames")]
 use crate::hdr10_plus_peak;
 
-/// The most control points a curve has between its ends.
-pub const MOST_ANCHORS: usize = 15;
+/// The maximum number of control points between the ends of a curve.
+pub const MAX_ANCHORS: usize = 15;
 
 /// Under half of HDR10+'s least step, a knee is at black.
-const LEAST_KNEE: f32 = 0.5 / 4095.0;
+const MIN_KNEE: f32 = 0.5 / 4095.0;
 
 /// Steps in a curve's table, over the scene's light up to its peak.
 #[cfg(feature = "frames")]
 const TABLE_STEPS: usize = 4096;
 
-/// Floats a scene's curve takes in the shaders (`SceneCurve::params`).
+/// The number of values that [`SceneCurve::params`] returns.
 pub const SCENE_PARAMS: usize = 20;
 
-/// HDR10+'s curve for a scene, as its metadata gives it.
+/// The HDR10+ tone curve of a scene, as the metadata gives it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneCurve {
-    /// The peak of the display it was made for, in nits; never over the
-    /// scene's.
+    /// The peak of the display that the curve was made for, in nits.
+    ///
+    /// It is not above the peak of the scene.
     pub target: f32,
-    /// The scene's peak, in nits, where the curve ends.
+    /// The peak of the scene in nits, where the curve ends.
     pub peak: f32,
-    /// Where the straight line ends and the Bézier curve begins: a part of
-    /// the scene's peak (under 1), and of the display's.
+    /// The point where the straight line ends and the Bézier curve starts.
+    ///
+    /// The first value is a share of the scene peak, and is less than 1. The
+    /// second value is a share of the display peak.
     pub knee: [f32; 2],
-    /// The Bézier curve's control points between its ends, each a part of
-    /// the display's peak: `count` of them, the rest 0.
-    pub anchors: [f32; MOST_ANCHORS],
+    /// The control points of the Bézier curve between its ends, as shares of
+    /// the display peak.
+    ///
+    /// Only the first `count` values are in use. The others are 0.
+    pub anchors: [f32; MAX_ANCHORS],
+    /// The number of control points in `anchors`, from 1 to [`MAX_ANCHORS`].
     pub count: usize,
 }
 
 impl SceneCurve {
-    /// A curve made for a display of `target` nits, for a scene whose peak
-    /// is `peak` nits, unless it makes no curve: no anchors or more than
-    /// there can be, a knee at the scene's peak, or peaks that are none.
-    /// The rest is clamped into its range, and a knee at black, or nearer
-    /// it than HDR10+ can say, is black, so black stays black.
+    /// Creates a curve for a display and a scene with these peaks, in nits.
+    ///
+    /// The function limits `target` to `peak`, and the knee and the anchors to
+    /// the range from 0 to 1. If the knee is closer to black than half a step
+    /// of HDR10+, it becomes black.
+    ///
+    /// Returns `None` in these cases:
+    ///
+    /// - There are no anchors, or more than [`MAX_ANCHORS`].
+    /// - The knee is at the scene peak or above it.
+    /// - A peak is not above 0.
+    /// - A value is not finite.
     pub fn new(target: f32, peak: f32, knee: [f32; 2], anchors: &[f32]) -> Option<Self> {
         let count = anchors.len();
-        let fits = (1..=MOST_ANCHORS).contains(&count)
+        let fits = (1..=MAX_ANCHORS).contains(&count)
             && target > 0.0
             && peak > 0.0
             && knee[0] < 1.0
@@ -62,11 +76,11 @@ impl SceneCurve {
                 .chain(anchors)
                 .all(|n| n.is_finite());
         fits.then(|| {
-            let mut points = [0.0; MOST_ANCHORS];
+            let mut points = [0.0; MAX_ANCHORS];
             for (point, anchor) in points.iter_mut().zip(anchors) {
                 *point = anchor.clamp(0.0, 1.0);
             }
-            let knee = if knee[0] >= LEAST_KNEE {
+            let knee = if knee[0] >= MIN_KNEE {
                 knee.map(|k| k.clamp(0.0, 1.0))
             } else {
                 [0.0; 2]
@@ -81,8 +95,12 @@ impl SceneCurve {
         })
     }
 
-    /// `frame`'s, as its HDR10+ gives it for the whole picture, if it gives
-    /// one: the scene's peak as `hdr10_plus_peak`.
+    /// Reads the curve for the whole picture from the HDR10+ metadata of
+    /// `frame`.
+    ///
+    /// The scene peak comes from [`hdr10_plus_peak`]. Returns `None` if the
+    /// frame has no HDR10+ curve, or if its values are not valid for
+    /// [`new`](Self::new).
     #[cfg(feature = "frames")]
     pub fn of(frame: &frame::Video) -> Option<Self> {
         let hdr_plus = ffmpeg_safe::frame::<sys::DynamicHdrPlus>(frame)?;
@@ -90,7 +108,7 @@ impl SceneCurve {
         if hdr_plus.num_windows == 0 || params.tone_mapping_flag != 1 {
             return None;
         }
-        let count = usize::from(params.num_bezier_curve_anchors).min(MOST_ANCHORS);
+        let count = usize::from(params.num_bezier_curve_anchors).min(MAX_ANCHORS);
         let anchors: Vec<f32> = params.bezier_curve_anchors[..count]
             .iter()
             .map(|&anchor| ratio(anchor))
@@ -103,20 +121,22 @@ impl SceneCurve {
         )
     }
 
-    /// Its control points between its ends.
+    /// Returns the control points between the ends of the Bézier curve.
     pub fn anchors(&self) -> &[f32] {
         &self.anchors[..self.count]
     }
 
-    /// Fitted to a screen whose peak is `display` nits, unless the scene
-    /// fits under it as it is: then it's shown as it is.
+    /// Fits the curve to a screen with a peak of `display` nits.
+    ///
+    /// Returns `None` if the peak of the scene is not above that of the
+    /// screen. The scene then needs no change.
     pub fn fitted(&self, display: f32) -> Option<Fitted> {
         if self.peak <= display {
             return None;
         }
         let degree = self.count + 1;
         let (target, n) = (self.target, degree as f32);
-        let mut points = [0.0; MOST_ANCHORS + 2];
+        let mut points = [0.0; MAX_ANCHORS + 2];
         points[1..degree].copy_from_slice(self.anchors());
         points[degree] = 1.0;
         let [mut knee_x, mut knee_y] = self.knee;
@@ -151,10 +171,16 @@ impl SceneCurve {
         })
     }
 
-    /// For the shaders, fitted to a screen whose peak is `display` nits:
-    /// the curve's degree, 0 where the scene fits under the screen as it
-    /// is; the scene's peak relative to SDR white; the knee; then the
-    /// control points after black, the last 1.
+    /// Returns the parameters for the shaders, fitted to a screen with a peak
+    /// of `display` nits.
+    ///
+    /// If the scene fits on the screen without a change, all values are 0.
+    /// Otherwise, the values are in this order, and the rest are 0:
+    ///
+    /// - The degree of the Bézier curve.
+    /// - The peak of the scene relative to SDR white.
+    /// - The two values of the knee.
+    /// - The control points after black. The last one is 1.
     pub fn params(&self, display: f32) -> [f32; SCENE_PARAMS] {
         let mut params = [0.0; SCENE_PARAMS];
         let Some(fitted) = self.fitted(display) else {
@@ -168,10 +194,12 @@ impl SceneCurve {
         params
     }
 
-    /// Put it on `frame` as HDR10+ for the whole picture, the scene's peak
-    /// as its brightest red, green and blue: for a picture read back from
-    /// the GPU, for `of` to find again. False if FFmpeg had no memory for
-    /// it.
+    /// Writes the curve to `frame` as HDR10+ metadata for the whole picture.
+    ///
+    /// Use it for a picture that was read back from the GPU, so that
+    /// [`of`](Self::of) can read the curve again. The peak of the scene
+    /// becomes the maximum of red, green and blue. Returns `false` if FFmpeg
+    /// cannot allocate the metadata.
     #[must_use]
     #[cfg(feature = "frames")]
     pub fn attach(&self, frame: &mut frame::Video) -> bool {
@@ -200,19 +228,27 @@ impl SceneCurve {
     }
 }
 
-/// A scene's curve fitted to a screen: from a part of the scene's peak to
-/// a part of the screen's.
+/// The HDR10+ curve of a scene, fitted to a screen.
+///
+/// It maps a share of the scene peak to a share of the screen peak.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fitted {
+    /// The point where the straight line ends and the Bézier curve starts, as
+    /// shares of the scene peak and the screen peak.
     pub knee: [f32; 2],
-    /// The Bézier curve's: its control points are `points[..=degree]`, the
-    /// first 0 and the last 1.
+    /// The degree of the Bézier curve.
     pub degree: usize,
-    pub points: [f32; MOST_ANCHORS + 2],
+    /// The control points of the Bézier curve, `points[..=degree]`.
+    ///
+    /// The first is 0 and the last is 1.
+    pub points: [f32; MAX_ANCHORS + 2],
 }
 
 impl Fitted {
-    /// Light `x`, a part of the scene's peak, as a part of the screen's.
+    /// Returns the light on the screen for the light `x` of the scene.
+    ///
+    /// `x` is a share of the scene peak, and the result is a share of the
+    /// screen peak. Values of `x` outside 0 to 1 are limited to that range.
     pub fn at(&self, x: f32) -> f32 {
         let x = x.clamp(0.0, 1.0);
         let [knee_x, knee_y] = self.knee;

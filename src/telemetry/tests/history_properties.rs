@@ -72,5 +72,5 @@ fn its_minute_is_every_number_taken_within_a_minute_of_when_it_is_looked_at(tc: 
         .filter(|&&(at, _)| latest - at <= 60_000)
         .map(|&(_, value)| value)
         .reduce(f64::max);
-    assert_eq!(history.most(), most);
+    assert_eq!(history.max(), most);
 }

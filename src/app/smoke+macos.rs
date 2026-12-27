@@ -1,7 +1,8 @@
-//! What a smoke run asks macOS itself: whether an open or save dialog is
-//! up, in front of the app's windows and floating, as the window server
-//! has them; which menu is Help; the Dock's menu; what keys do in a text
-//! field of its own; and a window's sides dragged.
+//! What a smoke run asks macOS directly.
+//!
+//! This covers the open and save dialogs, the Help menu, and the menu of the
+//! Dock. It also covers keys in a native text field, and drags on the edge of
+//! a window.
 
 use gpui::Window;
 use objc2::rc::Retained;
@@ -24,13 +25,16 @@ fn dialog() -> Option<Retained<NSWindow>> {
         .find(|window| window.isKindOfClass(class!(NSSavePanel)) && window.isVisible())
 }
 
-/// Whether an open or save dialog is up.
+/// Returns `true` if an open or save dialog is visible.
 pub fn dialog_up() -> bool {
     dialog().is_some()
 }
 
-/// Whether an open or save dialog is up in front of the app's other
-/// windows, and, with `floating`, above other apps' windows.
+/// Returns `true` if an open or save dialog is in front of all other windows
+/// of the app, at the expected level.
+///
+/// With `floating`, the dialog must be above the windows of other apps.
+/// Without it, the dialog must be at the normal level.
 pub fn dialog_in_front(floating: bool) -> bool {
     let Some((mtm, dialog)) = MainThreadMarker::new().zip(dialog()) else {
         return false;
@@ -48,21 +52,21 @@ pub fn dialog_in_front(floating: bool) -> bool {
     in_front && (dialog.level() > NSNormalWindowLevel) == floating
 }
 
-/// The title of the menu macOS puts its own search in, of the menus'
-/// items, if it was told one.
+/// Returns the title of the menu to which macOS adds its search field, or
+/// `None` if the app did not set one.
 pub fn help_menu() -> Option<String> {
     let mtm = MainThreadMarker::new()?;
     let menu = NSApplication::sharedApplication(mtm).helpMenu()?;
     Some(menu.title().to_string())
 }
 
-/// The menu the app gives the Dock as it opens it, which macOS adds its own
-/// rows to.
+/// The menu that the app gives to the Dock. macOS adds its own items to it.
 pub struct DockMenu(Retained<NSMenu>);
 
 impl DockMenu {
-    /// It, asked for as the Dock's opened; none where the app gives none.
-    pub fn asked() -> Option<Self> {
+    /// Asks the app for its Dock menu, as the Dock does. Returns `None` if the
+    /// app has none.
+    pub fn request() -> Option<Self> {
         let app = NSApplication::sharedApplication(MainThreadMarker::new()?);
         let delegate = app.delegate()?;
         // SAFETY: the app's delegate answers it, with a menu or none, on the
@@ -72,13 +76,16 @@ impl DockMenu {
         menu.map(Self)
     }
 
-    /// The title of the item at `index`, from 0, if it has one there.
+    /// Returns the title of the item at `index`, counted from 0, or `None` if
+    /// there is no such item.
     pub fn title(&self, index: isize) -> Option<String> {
         Some(self.0.itemAtIndex(index)?.title().to_string())
     }
 
-    /// Each item's title, and whether it can be picked, as macOS asks the
-    /// app. Not in an update of the app, which is asked in one.
+    /// Returns the title of each item and whether it is enabled.
+    ///
+    /// Do not call this during an update of the app, because macOS asks the
+    /// app for the state of each item.
     pub fn listed(&self) -> Vec<(String, bool)> {
         self.0.update();
         (self.0.itemArray().iter())
@@ -86,13 +93,14 @@ impl DockMenu {
             .collect()
     }
 
-    /// Pick the item at `index`, from 0. Not in an update of the app.
+    /// Runs the item at `index`, counted from 0. Do not call this during an
+    /// update of the app.
     pub fn pick(&self, index: isize) {
         self.0.performActionForItemAtIndex(index);
     }
 }
 
-/// Close the open or save dialog, as its Cancel button does.
+/// Closes the open or save dialog, like its Cancel button.
 pub fn cancel_dialog() {
     if let Some(dialog) = dialog() {
         // SAFETY: a save panel, and an open panel, answers `cancel:`, on the
@@ -101,10 +109,14 @@ pub fn cancel_dialog() {
     }
 }
 
-/// Press the mouse on `window` at `from`, from 0 to 1 across and up it, drag
-/// it `by` points, and let go: as events the app gets, not the pointer.
+/// Drags the mouse on `window`.
+///
+/// `from` is the start position as a fraction of the window size, from the
+/// bottom left corner, with values from 0 to 1. `by` is the distance in
+/// points. The app receives mouse events, but the pointer on the screen does
+/// not move.
 pub fn drag(window: &Window, from: (f64, f64), by: (f64, f64)) {
-    /// How many moves it takes.
+    /// The number of mouse events between the press and the release.
     const MOVES: u32 = 12;
     let Some((mtm, window)) = MainThreadMarker::new().zip(ns_window(window)) else {
         return;
@@ -137,14 +149,20 @@ pub fn drag(window: &Window, from: (f64, f64), by: (f64, f64)) {
     send(NSEventType::LeftMouseUp, MOVES);
 }
 
-/// A window of macOS's own, its text field being typed in, as the Help
-/// menu's search is: the keys Plays gives macOS's text fields, tried there.
+/// A native window of macOS with a focused text field.
+///
+/// It tests the keys that Plays provides for native text fields, such as the
+/// search field of the Help menu.
 pub struct TextField {
     window: Retained<NSWindow>,
 }
 
 impl TextField {
-    /// One holding `text`, the cursor at its end; none off the main thread.
+    /// Opens a window whose text field contains `text`, with the cursor at the
+    /// end.
+    ///
+    /// Returns `None` outside the main thread, or if the field cannot get the
+    /// focus.
     pub fn open(text: &str) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let at = |x, y, width, height| NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
@@ -191,7 +209,7 @@ impl TextField {
             .then_some(responder)
     }
 
-    /// Where its selection starts, and how long it is, in UTF-16 units.
+    /// Returns the start and the length of the selection, in UTF-16 units.
     pub fn selected(&self) -> Option<(usize, usize)> {
         let editor = self.editor()?;
         // SAFETY: an NSTextView's selection, on the main thread.
@@ -199,7 +217,7 @@ impl TextField {
         Some((range.location, range.length))
     }
 
-    /// Press `key` with `modifiers` held, and let go, as typed in it.
+    /// Sends a press and a release of `key` with `modifiers` to the window.
     pub fn press(&self, key: &str, modifiers: NSEventModifierFlags) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
@@ -224,6 +242,7 @@ impl TextField {
         }
     }
 
+    /// Closes the window.
     pub fn close(self) {
         self.window.close();
     }

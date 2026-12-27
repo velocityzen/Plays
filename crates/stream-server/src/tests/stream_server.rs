@@ -1439,7 +1439,7 @@ fn serves_the_captions_a_videos_packets_carry() {
     let cast = server.add(request_, LOCALHOST).unwrap();
     // Served as text, not drawn in.
     assert_eq!(cast.plan().subtitles, None);
-    assert_eq!(cast.draws(Some(&captions)), None);
+    assert_eq!(cast.drawn_subtitles(Some(&captions)), None);
     assert_eq!(
         get(&cast.webvtt_url().unwrap()).text(),
         "WEBVTT\n\n00:00:00.520 --> 00:00:01.000 line:50%,center position:5% align:left\nHI\n\n\
@@ -1662,7 +1662,7 @@ fn sends_the_file_without_bitmap_subtitles_to_a_device_that_takes_only_files() {
     let cast = dvd_cast(&server, files, true);
     assert_eq!(cast.plan().delivery, Delivery::File);
     assert_eq!(cast.plan().subtitles, None);
-    assert_eq!(cast.draws(Some(&SubtitleSource::Track(2))), None);
+    assert_eq!(cast.drawn_subtitles(Some(&SubtitleSource::Track(2))), None);
     assert_eq!(cast.plan().describe(), "as is");
 }
 

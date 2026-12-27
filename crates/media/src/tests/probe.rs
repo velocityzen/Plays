@@ -5,7 +5,7 @@ use ffmpeg_next::{Rational, codec, ffi};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::testing::made::{kept, made_in, media};
+use crate::testing::made::{made_in, media, media_folder};
 use crate::testing::{everything, http};
 use crate::tests::layered_media;
 
@@ -73,7 +73,7 @@ fn turned() -> PathBuf {
 fn hdr10() -> PathBuf {
     let pq = pq();
     made_in(
-        &kept(),
+        &media_folder(),
         "probe/hdr10.mp4",
         &format!("{PQ:?} in MP4, mastered with BT.2020's primaries, and Dolby Vision 8.1"),
         |out| with_hdr_metadata(&pq, out).map_err(|err| err.to_string()),

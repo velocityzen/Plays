@@ -1346,7 +1346,7 @@ fn a_device_goes_on_to_the_file_its_given_next(cx: &mut TestAppContext) {
     link.seek(Seconds(1.0));
     cx.run_until_parked();
     let clip = server.casts()[0].url();
-    link.give_next(Some(tone()));
+    link.set_next(Some(tone()));
     assert_eq!(link.position(), 1.0, "not waited for");
     assert!(link.phase() != Phase::Connecting);
     cx.run_until_parked();
@@ -1398,7 +1398,7 @@ fn what_is_asked_of_the_file_before_isnt_done_to_the_next(cx: &mut TestAppContex
     let fake = FakeTarget::default();
     let device = fake.add("TV", Shows::Video);
     let (mut link, _server) = linked_on(cx, &device, &fake);
-    link.give_next(Some(tone()));
+    link.set_next(Some(tone()));
     cx.run_until_parked();
     let asked = |link: &mut Link| {
         link.seek(Seconds(0.5));
@@ -1409,7 +1409,7 @@ fn what_is_asked_of_the_file_before_isnt_done_to_the_next(cx: &mut TestAppContex
         });
         link.reload(Pick::Best, Pick::Best);
         link.step(true);
-        link.give_next(Some(tone()));
+        link.set_next(Some(tone()));
         link.pause();
         link.set_volume(0.5, false);
     };
@@ -1460,7 +1460,7 @@ fn what_isnt_next_any_more_isnt_served(cx: &mut TestAppContext) {
     let device = fake.add("TV", Shows::Video);
     let (link, server) = linked_on(cx, &device, &fake);
     let mut give = |next: Option<Request>| {
-        link.give_next(next);
+        link.set_next(next);
         cx.run_until_parked();
         let given = given_next(&fake, &device).map(|next| next.url);
         let mut served: Vec<String> = server.casts().iter().map(Cast::url).collect();
@@ -1493,7 +1493,7 @@ fn what_is_next_goes_with_the_cast(cx: &mut TestAppContext) {
         let fake = FakeTarget::default();
         let device = fake.add("TV", Shows::Video);
         let (link, server) = linked_on(cx, &device, &fake);
-        link.give_next(Some(tone()));
+        link.set_next(Some(tone()));
         cx.run_until_parked();
         assert_eq!(server.casts().len(), 2);
         match how {

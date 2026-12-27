@@ -5,7 +5,7 @@ use hegel::TestCase;
 use hegel::generators as gs;
 
 use super::*;
-use crate::capabilities::{Codec, Hdr, MOST_CHANNELS, MOST_PIXELS};
+use crate::capabilities::{Codec, Hdr, MAX_CHANNELS, MAX_PIXELS};
 
 fn capabilities(tc: &TestCase) -> Capabilities {
     Capabilities {
@@ -18,11 +18,11 @@ fn capabilities(tc: &TestCase) -> Capabilities {
             .into_iter()
             .collect(),
         screen: tc.draw(gs::optional(hegel::tuples!(
-            gs::integers::<u32>().min_value(1).max_value(MOST_PIXELS),
-            gs::integers::<u32>().min_value(1).max_value(MOST_PIXELS),
+            gs::integers::<u32>().min_value(1).max_value(MAX_PIXELS),
+            gs::integers::<u32>().min_value(1).max_value(MAX_PIXELS),
         ))),
         channels: tc.draw(gs::optional(
-            gs::integers::<u16>().min_value(1).max_value(MOST_CHANNELS),
+            gs::integers::<u16>().min_value(1).max_value(MAX_CHANNELS),
         )),
     }
 }
@@ -51,7 +51,7 @@ fn a_plays_is_read_back_from_its_advert(tc: TestCase) {
                 IpAddr::V4(Ipv4Addr::new(192, 168, 1, 20)),
                 7100
             )],
-            version: shown.chars().take(MOST_VERSION).collect(),
+            version: shown.chars().take(MAX_VERSION).collect(),
             protocol: PROTOCOL,
             capabilities,
         })
@@ -145,7 +145,7 @@ fn any_advert_is_a_plays_only_with_an_id_an_address_and_a_protocol(tc: TestCase)
         assert_eq!(Some(&peer.id), txt.get("id"));
         assert_eq!(Some(peer.protocol), protocol);
         assert_eq!(peer.name, network::shown_name(&record.instance));
-        assert!(peer.version.chars().count() <= MOST_VERSION);
+        assert!(peer.version.chars().count() <= MAX_VERSION);
         assert!(!peer.version.chars().any(char::is_control));
     }
 }

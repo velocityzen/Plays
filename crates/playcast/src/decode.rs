@@ -1,14 +1,19 @@
-//! What's fetched, demuxed and decoded with the workspace's FFmpeg: an HLS
-//! segment at a time, or a file as it's read. Video is decoded on the GPU
-//! where it can, as Plays decodes it, and made a picture; sound is
-//! resampled to the speaker's rate, in stereo. Each is placed where it
-//! plays: a segment's by where its playlist places it, so a move between
-//! versions keeps time, and a file's from its start. Segments of a version
-//! that follow one another are decoded as one stream, as a device decodes
-//! them: what refers to the segment before decodes, and what the video
-//! holds back comes out with the next.
+//! Demuxing and decoding of the fetched media, with the FFmpeg libraries of
+//! the workspace.
 //!
-//! A segment that doesn't decode is skipped, and listed.
+//! An HLS stream is decoded one segment at a time, and a file is decoded while
+//! it is read. Video is decoded on the GPU if possible, as in Plays, and
+//! converted to a picture. Sound is converted to stereo at the sample rate of
+//! the speaker.
+//!
+//! Each picture and sound has the time at which it plays. The times of a
+//! segment come from its playlist, so they stay correct after a change of
+//! version. The times of a file count from its start.
+//!
+//! Consecutive segments of one version are decoded as one stream. A segment
+//! can therefore refer to the segment before it, and the last pictures of a
+//! segment come out with the next one. A segment that does not decode is
+//! skipped and listed.
 
 use std::collections::VecDeque;
 use std::io::Cursor;
@@ -21,77 +26,99 @@ use ffmpeg_safe::{Layout, Resampler};
 use crate::buffer::Segment;
 use crate::picture::{Light, Pictures};
 
-/// A picture, and where it plays.
+/// A decoded picture.
 pub struct Picture {
+    /// The time at which the picture plays, in seconds.
     pub time: f64,
-    /// The version of the stream it's of: none for a file.
+    /// The index of the version that the picture comes from, or `None` for a
+    /// file.
     pub version: Option<usize>,
+    /// The width in pixels.
     pub width: u32,
+    /// The height in pixels.
     pub height: u32,
+    /// The pixels, row by row without padding, with 4 bytes each in the order
+    /// blue, green, red, alpha.
     pub bgra: Vec<u8>,
+    /// The dynamic range of the video.
     pub light: Light,
 }
 
-/// Sound, interleaved stereo at `rate`, and where it plays.
+/// A piece of decoded stereo sound.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Sound {
+    /// The time at which the sound starts to play, in seconds.
     pub time: f64,
+    /// The sample rate in Hz.
     pub rate: u32,
+    /// The samples, with the left and the right channel in turn.
     pub samples: Vec<f32>,
 }
 
 impl Sound {
+    /// Returns the number of frames. A frame is one sample for each channel.
     pub fn frames(&self) -> usize {
         self.samples.len() / 2
     }
 
+    /// Returns the time at which the sound ends, in seconds.
     pub fn end(&self) -> f64 {
         self.time + self.frames() as f64 / f64::from(self.rate)
     }
 }
 
-/// Where what's decoded goes; each says whether to go on.
+/// A receiver of decoded pictures and sound.
 pub trait Out {
+    /// Takes a picture. Returns `false` to stop the decoding.
     fn picture(&mut self, picture: Picture) -> bool;
+    /// Takes a piece of sound. Returns `false` to stop the decoding.
     fn sound(&mut self, sound: Sound) -> bool;
-    /// What's decoded from now on.
+    /// Takes the description of the streams that are decoded from now on. The
+    /// default does nothing.
     fn streams(&mut self, _streams: Streams) {}
 }
 
-/// What's decoded, as the window lists it.
+/// The streams that are decoded, as the window lists them.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Streams {
+    /// The video stream, or `None` if there is no video.
     pub video: Option<VideoStream>,
+    /// The sound stream, or `None` if there is no sound.
     pub sound: Option<SoundStream>,
 }
 
-/// Video decoded.
+/// The description of a decoded video stream.
 #[derive(Clone, PartialEq, Debug)]
 pub struct VideoStream {
-    /// FFmpeg's name for its codec.
+    /// The FFmpeg name of the codec.
     pub codec: String,
-    /// The size its pictures are coded at.
+    /// The coded width and height in pixels, or `None` if they are not known.
     pub size: Option<(u32, u32)>,
+    /// The number of frames per second, or `None` if it is not known.
     pub frame_rate: Option<f64>,
 }
 
-/// Sound decoded.
+/// The description of a decoded sound stream.
 #[derive(Clone, PartialEq, Debug)]
 pub struct SoundStream {
-    /// FFmpeg's name for its codec.
+    /// The FFmpeg name of the codec.
     pub codec: String,
+    /// The number of channels before the conversion to stereo.
     pub channels: u16,
+    /// The sample rate in Hz, before the conversion.
     pub rate: u32,
 }
 
-/// A segment that didn't decode, and why.
+/// A segment that did not decode.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Skipped {
+    /// The name of the segment.
     pub name: String,
+    /// The reason, as a text for the window.
     pub why: String,
 }
 
-/// How many skipped segments it lists.
+/// The largest number of skipped segments that [`Decoding::skipped`] returns.
 pub const LISTED: usize = 20;
 
 /// How many threads a decoder in software decodes on.
@@ -131,7 +158,9 @@ enum Went {
     Stopped,
 }
 
-/// Decoders for what plays, kept while its version is.
+/// The decoders of the current media.
+///
+/// The decoders stay in use until the version changes or a segment fails.
 pub struct Decoding {
     /// The rate sound is resampled to.
     rate: u32,
@@ -148,6 +177,8 @@ pub struct Decoding {
 }
 
 impl Decoding {
+    /// Creates the state without decoders. `rate` is the sample rate of the
+    /// output, in Hz.
     pub fn new(rate: u32) -> Self {
         Self {
             rate,
@@ -160,12 +191,13 @@ impl Decoding {
         }
     }
 
-    /// The segments skipped, the last first.
+    /// Returns the skipped segments, with the latest first.
     pub fn skipped(&self) -> &VecDeque<Skipped> {
         &self.skipped
     }
 
-    /// Let go of what's held for where it was: for a seek.
+    /// Discards the data that the decoders hold. Call this method after a
+    /// seek.
     pub fn reset(&mut self) {
         if let Some(video) = &mut self.video {
             video.decoder.reset();
@@ -176,9 +208,13 @@ impl Decoding {
         }
     }
 
-    /// Decode `segment` into `out`, from where a seek went if `from` says,
-    /// else all of it, as it follows the one before: whether to go on. One
-    /// that doesn't decode is skipped.
+    /// Decodes `segment` and sends its pictures and sound to `out`.
+    ///
+    /// After a seek, `from` is the position in seconds where the output
+    /// starts. With `None`, the whole segment is output, as the continuation
+    /// of the previous one. A segment that does not decode is skipped.
+    ///
+    /// Returns `false` if `out` stopped the decoding.
     pub fn segment(&mut self, segment: &Segment, from: Option<f64>, out: &mut dyn Out) -> bool {
         let from = from.unwrap_or(f64::NEG_INFINITY);
         if self.version != Some(segment.version) {
@@ -298,7 +334,7 @@ impl Decoding {
         Ok(())
     }
 
-    /// What its decoders decode.
+    /// Returns the description of the streams that are decoded now.
     pub fn streams(&self) -> Streams {
         Streams {
             video: self.video.as_ref().map(|video| video.said.clone()),
@@ -446,8 +482,12 @@ impl Decoding {
         true
     }
 
-    /// Decode `input`, a file, from `from` on into `out`, till its end or
-    /// till `out` says to stop: whether it came to its end.
+    /// Decodes the file `input` from the time `from`, in seconds, and sends
+    /// its pictures and sound to `out`.
+    ///
+    /// Returns `true` at the end of the file, or `false` if `out` stopped the
+    /// decoding. Returns an error if the file has no video and no sound, or if
+    /// a decoder does not open.
     pub fn file(
         &mut self,
         input: &mut Input,
@@ -494,7 +534,11 @@ impl Decoding {
             .unwrap_or(0.0)
     }
 
-    /// Where `input`, a file, is to be sought to for `to`, in its own time.
+    /// Returns the time to seek to in the file `input` for the playback
+    /// position `to`.
+    ///
+    /// Both times are in seconds. The timestamps of a file do not always start
+    /// at 0, so this method adds its start time.
     pub fn file_time(&self, input: &Input, to: f64) -> f64 {
         to + self.start(input)
     }

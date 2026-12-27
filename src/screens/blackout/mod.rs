@@ -1,16 +1,20 @@
-//! Settings → Windows → Black out other screens: while a player window
-//! is full screen, every other screen is covered in black, for
-//! projectors, TVs and dark rooms. The covers go as soon as full screen
-//! ends or another app is in front. Moving the mouse on a covered screen,
-//! or clicking it, brings it back until the mouse has rested a moment.
+//! Covers the other screens in black while a player window is in full screen.
 //!
-//! The covers are plain black windows of the system's own rather than
-//! gpui's, as nothing is drawn in them and they must never take the focus:
-//! on macOS above the menu bar and Dock, on every Space; on X11 one per
-//! monitor, which gpui counts as a screen, that the window manager leaves
-//! alone; on Wayland, which lets no app place windows, a layer over each
-//! output, where the compositor has layer-shell (Sway, KDE, Hyprland; not
-//! GNOME).
+//! This is for projectors, TVs and dark rooms. The setting is Settings →
+//! Windows → Black out other screens. The covers disappear when full screen
+//! ends or another app comes to the front. If the mouse moves or clicks on a
+//! covered screen, that screen shows again until the mouse rests for 3
+//! seconds.
+//!
+//! The covers are windows of the system and not of gpui, because they are only
+//! black and must never get the focus:
+//!
+//! - On macOS, they are above the menu bar and the Dock, on every Space.
+//! - On X11, there is one for each monitor, and the window manager ignores
+//!   them.
+//! - On Wayland, there is one layer for each output. This needs a compositor
+//!   with the layer-shell protocol, such as Sway, KDE or Hyprland. GNOME does
+//!   not have it.
 
 #[cfg(all(target_os = "macos", not(test)))]
 #[path = "mod+macos.rs"]
@@ -27,16 +31,19 @@ use gpui::{AnyWindowHandle, App, Bounds, Global, Pixels, Point};
 use crate::screens;
 use crate::settings::Settings;
 
-/// What a cover can go over: a screen.
+/// A screen that a cover can go over.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Area {
-    /// The screen it is on, as gpui numbers them.
+    /// The id of the screen in gpui.
     pub screen: u32,
-    /// Where it is on the screen, as gpui has bounds there.
+    /// The bounds of the screen in gpui.
     pub bounds: Bounds<Pixels>,
 }
 
-/// Somewhere on a screen: at a point, where that is known.
+/// A place on a screen.
+///
+/// `at` is the point in the coordinates of gpui, or `None` if only the screen
+/// is known.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Spot {
     pub screen: u32,
@@ -49,8 +56,10 @@ impl Area {
         self.screen == spot.screen && spot.at.is_none_or(|at| self.has_point(at))
     }
 
-    /// Whether `at` is on it. A screen has its left and top edges, and
-    /// leaves its right and bottom ones to its neighbors.
+    /// Returns `true` if the point `at` is on the screen.
+    ///
+    /// The left and the top edges belong to the screen. The right and the
+    /// bottom edges belong to the screens beside it.
     pub fn has_point(&self, at: Point<Pixels>) -> bool {
         let bounds = &self.bounds;
         (bounds.left()..bounds.right()).contains(&at.x)
@@ -58,8 +67,10 @@ impl Area {
     }
 }
 
-/// The screens to cover: every one but those with a window full screen on
-/// them, and the one the mouse is showing; none while no window is.
+/// Returns the screens to cover.
+///
+/// These are all `screens` except those with a window in full screen and the
+/// one that the mouse shows. The list is empty if `full_screen` is empty.
 pub fn to_cover(screens: &[Area], full_screen: &[Spot], shown: Option<Spot>) -> Vec<Area> {
     if full_screen.is_empty() {
         return Vec::new();
@@ -74,17 +85,20 @@ pub fn to_cover(screens: &[Area], full_screen: &[Spot], shown: Option<Spot>) -> 
         .collect()
 }
 
-/// Where the mouse is, as the system says.
+/// The state of the mouse, as the system tells it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Mouse {
-    /// The screen it is on, and where, as gpui has it.
+    /// The screen with the mouse, and the point on it if that is known.
     pub spot: Spot,
-    /// Where it is on the whole desktop, in the system's own terms, to tell
-    /// it moved.
+    /// The position on the desktop in the units of the system. It is only for
+    /// comparison, to notice that the mouse moved.
     pub at: (f64, f64),
-    /// It's in use though it may not move: a button is down; or, on
-    /// Wayland, where a cover sees it only while it's over it, input that
-    /// hasn't rested once the cover went.
+    /// Whether the mouse counts as in use although it does not move, because a
+    /// button is down.
+    ///
+    /// On Wayland, this is also `true` after a cover disappears, until the
+    /// user stops all input. The app cannot see the mouse there without the
+    /// cover.
     pub busy: bool,
 }
 
@@ -124,10 +138,11 @@ struct Blackout {
 
 impl Global for Blackout {}
 
-/// Look, every `POLL` while the setting is on, at what to cover, for the
-/// mouse and windows full screen, those that `plays` says are player
-/// windows; and at once as the screens change: while it's off, nothing
-/// wakes for it.
+/// Starts to cover screens while the setting is on.
+///
+/// While it is on, this looks at the mouse and at the windows in full screen
+/// every 100 milliseconds, and also when the screens change. `plays` returns
+/// `true` for a player window. Other windows in full screen do not count.
 pub fn watch(plays: fn(AnyWindowHandle) -> bool, cx: &mut App) {
     cx.default_global::<Blackout>().plays = Some(plays);
     cx.observe_global::<Settings>(start_watching).detach();
@@ -167,7 +182,8 @@ fn start_watching(cx: &mut App) {
     .detach();
 }
 
-/// Cover the screens to cover now, and only those.
+/// Covers exactly the screens that must be black now, and removes all other
+/// covers.
 pub fn update(cx: &mut App) {
     let (full_screen, scale) =
         if cx.global::<Settings>().black_out_screens && cx.active_window().is_some() {

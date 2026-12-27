@@ -1,11 +1,15 @@
-//! Settings → Playback → Resume files where they were left: where each
-//! file was when it last played, and how it was set to play (`Kept`), kept
-//! for `KEEP_DAYS` days, so it starts there, as it was, when opened again.
-//! A file barely begun, or played nearly to its end, starts over, as it
-//! was set to play. Saved to `progress.json` beside the
-//! settings as blocks close or play another file, every `SAVE_EVERY` while
-//! files are open, and as the app quits: off the UI thread, but as it
-//! quits.
+//! Remembers the position in each file, so that a file continues there when
+//! the user opens it again.
+//!
+//! This is the setting Playback → Resume files where they were left. For each
+//! file, the app also remembers the tracks and the adjustments ([`Kept`]). It
+//! keeps them for [`KEEP_DAYS`] days. If the position is near the start or the
+//! end of the file, the file starts from its beginning, but with the same
+//! tracks and adjustments.
+//!
+//! The file `progress.json` next to the settings stores the positions. The app
+//! writes it when a block closes or plays another file, every [`SAVE_EVERY`]
+//! while files are open, and when the app quits.
 
 use std::collections::HashMap;
 use std::fs;
@@ -23,9 +27,9 @@ use media::fitting::Speed;
 use media::framing::Adjustments;
 use media::picking::Picked;
 
-/// How long a file's place is kept since it last played.
+/// How many days the app remembers a position after the file last played.
 pub const KEEP_DAYS: u64 = 30;
-/// How often the places of the files open are noted and saved.
+/// The time between two automatic saves while files are open.
 pub const SAVE_EVERY: Duration = Duration::from_secs(10);
 /// Before this far in a file is barely begun, or before `MARGIN` of it,
 /// whichever comes first.
@@ -34,8 +38,7 @@ const BEGUN: f64 = 10.0;
 /// over.
 const MARGIN: f64 = 0.05;
 
-/// How a file was set to play: the tracks picked in it, how its picture
-/// was adjusted, its delays, and the files added to it.
+/// The tracks, the adjustments and the added files of a file.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Kept {
@@ -43,16 +46,18 @@ pub struct Kept {
     pub picked: Picked,
     #[serde(with = "picture", skip_serializing_if = "picture::is_plain")]
     pub picture: Adjustments,
-    /// Seconds the sound is heard after the picture, and subtitles show
-    /// after their times (negative: before).
+    /// The delay of the sound, in seconds. If it is negative, the sound comes
+    /// before the picture.
     #[serde(skip_serializing_if = "is_zero")]
     pub audio_delay: f64,
     #[serde(skip_serializing_if = "is_zero")]
     pub subtitle_delay: f64,
-    /// What its subtitles' times are multiplied by before their delay.
+    /// The speed of the subtitles. The times of the subtitles change by this
+    /// factor before the delay is added.
     #[serde(with = "speed", skip_serializing_if = "speed::is_as_timed")]
     pub subtitle_speed: Speed,
-    /// The files added to it, in turn, for their sound or subtitles.
+    /// The files that the user added for their sound or their subtitles, in
+    /// order.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub added: Vec<Added>,
 }
@@ -176,7 +181,7 @@ struct Spot {
     kept: Kept,
 }
 
-/// Where each file was, by its path.
+/// The positions of all files, by path.
 #[derive(Default)]
 pub struct Progress {
     files: HashMap<String, Spot>,
@@ -186,13 +191,13 @@ pub struct Progress {
 
 impl Global for Progress {}
 
-/// A file's place, as a block has it.
+/// The position of a file that a block plays.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub file: PathBuf,
-    /// Where it is, in seconds.
+    /// The position, in seconds.
     pub position: f64,
-    /// How long it is.
+    /// The duration, in seconds.
     pub duration: f64,
     pub kept: Kept,
 }
@@ -248,7 +253,7 @@ fn read(path: &Path) -> HashMap<String, Spot> {
 }
 
 impl Progress {
-    /// The places saved in `folder`, but those too old.
+    /// Reads the positions from `folder`, without those that are too old.
     pub fn load(folder: &Folder) -> Self {
         let files = folder.file(FILE).map(|path| read(&path));
         let files = files.unwrap_or_default();
@@ -319,8 +324,8 @@ impl Progress {
     }
 }
 
-/// Note where files are, as Settings say to, and save the places if
-/// `save`: soon, off the UI thread.
+/// Remembers the positions in `notes`, if the setting is on. If `save` is
+/// `true`, also writes them to the disk soon.
 pub fn note(notes: impl IntoIterator<Item = Note>, save: bool, cx: &mut App) {
     if !cx.global::<Settings>().resume_files {
         return;
@@ -345,8 +350,12 @@ fn resumes(in_playlist: bool, cx: &App) -> bool {
     settings.resume_files && (settings.resume_in_playlists || !in_playlist)
 }
 
-/// Where `file` was, if Settings say to resume it, in a playlist or not
-/// (`in_playlist`), and it played within `KEEP_DAYS`.
+/// Returns the position of `file` in seconds, if the settings allow it to
+/// continue.
+///
+/// `in_playlist` tells whether the file is part of a playlist, because there
+/// is a separate setting for it. Returns `None` if there is no position, or if
+/// it is older than [`KEEP_DAYS`] days.
 pub fn recall(file: &Path, in_playlist: bool, cx: &App) -> Option<f64> {
     if !resumes(in_playlist, cx) {
         return None;
@@ -354,8 +363,11 @@ pub fn recall(file: &Path, in_playlist: bool, cx: &App) -> Option<f64> {
     cx.try_global::<Progress>()?.recall(file, now())
 }
 
-/// How `file` was set to play, if Settings say to resume it, in a
-/// playlist or not (`in_playlist`), and it played within `KEEP_DAYS`.
+/// Returns the tracks and adjustments of `file`, if the settings allow it to
+/// continue.
+///
+/// `in_playlist` tells whether the file is part of a playlist. If there are
+/// none, the result has the default values.
 pub fn kept(file: &Path, in_playlist: bool, cx: &App) -> Kept {
     if !resumes(in_playlist, cx) {
         return Kept::default();
@@ -365,8 +377,8 @@ pub fn kept(file: &Path, in_playlist: bool, cx: &App) -> Kept {
         .unwrap_or_default()
 }
 
-/// Forget every file's place, the saved ones too, and those kept aside, as
-/// Settings stop keeping them.
+/// Removes the positions of all files, also from the disk. The app calls this
+/// when the user turns the setting off.
 pub fn forget_all(cx: &mut App) {
     cx.set_global(Progress::default());
     if let Some(path) = Folder::of(cx).file(FILE) {

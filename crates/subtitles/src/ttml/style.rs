@@ -1,5 +1,5 @@
-//! TTML's styles: what an element's `tts:` attributes, and the styles it
-//! refers to, say of its text and of the region it's in.
+//! The styles of TTML: the `tts:` attributes of an element and the styles that
+//! it refers to.
 
 use std::sync::Arc;
 
@@ -9,39 +9,52 @@ use crate::css;
 use crate::cue::font_number;
 use crate::webvtt::Anchor;
 
-/// What a style says, each where it says it.
+/// The style of an element.
+///
+/// A field is `None` if the element does not set the value.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style {
-    /// Its text's colour, 0xRRGGBB.
+    /// Text color, as `0xRRGGBB`.
     pub color: Option<u32>,
-    /// What's behind its text, 0xRRGGBBAA, none where transparent.
+    /// Background color, as `0xRRGGBBAA`. The inner `None` means transparent.
     pub background: Option<Option<u32>>,
+    /// Whether the text is bold.
     pub bold: Option<bool>,
+    /// Whether the text is italic.
     pub italic: Option<bool>,
+    /// Whether the text is underlined.
     pub underline: Option<bool>,
+    /// Whether the text is struck out.
     pub strikeout: Option<bool>,
-    /// How a paragraph's rows line up across, start as left.
+    /// Horizontal alignment of the rows of a paragraph.
     pub text_align: Option<Align>,
-    /// Whether it's hidden (`tts:visibility`), its place kept.
+    /// Whether the text is hidden but keeps its space (`tts:visibility`).
     pub hidden: Option<bool>,
-    /// Whether it isn't shown at all (`tts:display`), nor what's in it.
+    /// Whether the element and its contents are not shown at all
+    /// (`tts:display`).
     pub display_none: bool,
-    /// Where a region's text sits in it, top to bottom.
+    /// Vertical place of the text in its region.
     pub display_align: Option<Anchor>,
-    /// A region's top left and its size, across and down.
+    /// Left and top of a region.
     pub origin: Option<[Length; 2]>,
+    /// Width and height of a region.
     pub extent: Option<[Length; 2]>,
+    /// Font size of the text.
     pub font_size: Option<FontSize>,
-    /// Its font, of its sheet's (`Sheet::fonts`), else none for a generic
-    /// family: the settings'.
+    /// Number of the font in [`Sheet::fonts`], counted from 1.
+    ///
+    /// The inner `None` means a generic font family, for which the font from
+    /// the settings is used.
     pub font: Option<Option<u8>>,
 }
 
-/// How tall text's letters are: so many times what it's in, or a length
-/// down the root container, its default one cell.
+/// A font size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FontSize {
+    /// A factor on the font size of the parent element, which is one cell by
+    /// default.
     Times(f32),
+    /// A fixed height.
     Is(Length),
 }
 
@@ -84,8 +97,11 @@ impl FontSize {
         }
     }
 
-    /// How many cells tall it is, on a root container `height` pixels
-    /// tall, if that's known, of `rows`.
+    /// Returns the font size in cells of the document grid.
+    ///
+    /// `height` is the height of the root container in pixels, if it is known,
+    /// and `rows` is the number of rows of the grid. Returns `None` if the
+    /// size is in pixels and `height` is not known.
     pub fn cells(self, height: Option<f32>, rows: f32) -> Option<f32> {
         match self {
             Self::Times(size) => Some(size),
@@ -94,12 +110,14 @@ impl FontSize {
     }
 }
 
-/// A length on the root container: a share of it, pixels of its extent,
-/// or cells of its grid.
+/// A length on the root container, which is the area of the whole document.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Length {
+    /// A fraction of the size of the container.
     Share(f32),
+    /// A number of pixels.
     Pixels(f32),
+    /// A number of cells of the grid.
     Cells(f32),
 }
 
@@ -123,9 +141,11 @@ impl Length {
         parts.next().is_none().then_some(pair)
     }
 
-    /// As a share of the root container's `size`, `cells` of which its
-    /// grid has, along the axis it's on; none in pixels where its size
-    /// isn't known.
+    /// Returns the length as a fraction of the size of the container.
+    ///
+    /// `size` is the size of the container in pixels, if it is known, and
+    /// `cells` is the number of cells in the same direction. Returns `None` if
+    /// the length is in pixels and `size` is not known.
     pub fn share(self, size: Option<f32>, cells: f32) -> Option<f32> {
         match self {
             Self::Share(share) => Some(share),
@@ -136,8 +156,9 @@ impl Length {
 }
 
 impl Style {
-    /// What an element's `tts:` attributes say, the fonts they name added
-    /// to `fonts`.
+    /// Reads the `tts:` attributes of an element.
+    ///
+    /// The names of new fonts are added to `fonts`.
     pub fn read(attributes: &Attributes<'_, '_>, fonts: &mut Vec<Arc<str>>) -> Self {
         let mut style = Self::default();
         for (name, value) in attributes.iter() {
@@ -229,7 +250,10 @@ impl Style {
         }
     }
 
-    /// `self`, with what `over` says over it.
+    /// Returns this style with the values of `over` on top of it.
+    ///
+    /// If the font size of `over` is a factor, it multiplies the font size of
+    /// this style.
     #[must_use]
     pub fn and(mut self, over: &Self) -> Self {
         self.color = over.color.or(self.color);
@@ -252,8 +276,9 @@ impl Style {
         self
     }
 
-    /// What of it what's inside it takes: its text's look, but not what's
-    /// behind it, nor a region's place.
+    /// Returns the part of the style that child elements inherit.
+    ///
+    /// The background and the position of a region are not inherited.
     #[must_use]
     pub fn inherited(&self) -> Self {
         Self {
@@ -267,13 +292,14 @@ impl Style {
     }
 }
 
-/// The styles a head's styling sets out, by id, each with those it
-/// refers to applied.
+/// The named styles in the head of a document.
+///
+/// Add all styles with [`Sheet::add`], and then call [`Sheet::resolve`] once.
 #[derive(Debug, Default)]
 pub struct Sheet {
     styles: Vec<(Box<str>, Style, Box<str>)>,
     resolved: Vec<Style>,
-    /// The fonts its document's styles name, each once.
+    /// Names of the fonts in the document, without repeats.
     pub fonts: Vec<Arc<str>>,
 }
 
@@ -289,8 +315,7 @@ enum Visit {
 }
 
 impl Sheet {
-    /// A style element's: its id, what it says, and the styles it refers
-    /// to.
+    /// Adds a `style` element. An element without an `xml:id` is ignored.
     pub fn add(&mut self, attributes: &Attributes<'_, '_>) {
         let Some(id) = attributes.get(Namespace::Xml, "id") else {
             return;
@@ -300,9 +325,10 @@ impl Sheet {
         self.styles.push((id.into(), style, refers.into()));
     }
 
-    /// Each style's references followed, once they're all set out: those
-    /// it refers to, in order, then its own; one it's referred back to
-    /// from is passed over.
+    /// Applies the references between the styles.
+    ///
+    /// The styles that a style refers to apply first, in order, and then its
+    /// own values. References that form a loop are ignored.
     pub fn resolve(&mut self) {
         let count = self.styles.len();
         self.resolved = vec![Style::default(); count];
@@ -339,16 +365,20 @@ impl Sheet {
         self.styles.iter().rposition(|(known, _, _)| &**known == id)
     }
 
-    /// The styles `ids` refer to (an element's `style`), in order, the
-    /// latter over the former.
+    /// Returns the combination of the styles whose IDs are in `ids`, separated
+    /// by spaces.
+    ///
+    /// A later style replaces the values of an earlier one.
     pub fn referred(&self, ids: &str) -> Style {
         ids.split_ascii_whitespace()
             .filter_map(|id| self.resolved.get(self.position(id)?))
             .fold(Style::default(), |style, referred| style.and(referred))
     }
 
-    /// What an element says of its style: those it refers to, then its own
-    /// attributes.
+    /// Returns the style of an element.
+    ///
+    /// It starts with the styles that the element refers to, and then its own
+    /// attributes apply.
     pub fn of(&mut self, attributes: &Attributes<'_, '_>) -> Style {
         let referred = attributes
             .get(Namespace::None, "style")
@@ -383,8 +413,11 @@ fn next_id(ids: &str) -> Option<(&str, &str)> {
     (end > 0).then(|| ids.split_at(end))
 }
 
-/// A TTML colour, 0xRRGGBBAA: `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`,
-/// `rgba(r,g,b,a)` in 0 to 255, or a name.
+/// Reads a TTML color and returns it as `0xRRGGBBAA`.
+///
+/// The forms are `#rrggbb`, `#rrggbbaa`, `rgb(r,g,b)`, `rgba(r,g,b,a)` and a
+/// name. The components are in the range 0 to 255. Returns `None` if the value
+/// is not a color.
 pub fn color(value: &str) -> Option<u32> {
     if let Some(digits) = value.strip_prefix('#') {
         let (rgb, alpha) = css::hex(digits).filter(|_| matches!(digits.len(), 6 | 8))?;

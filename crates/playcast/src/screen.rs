@@ -1,9 +1,14 @@
-//! What a device shows and plays of what it decoded: the pictures and the
-//! sound ahead of where it plays. Its decoder's thread puts them in, and
-//! waits for room; its window takes the picture of the moment, and its
-//! speaker the sound. The picture follows the sound heard, and with none,
-//! where its player says it plays. Its player has it go on, whether its
-//! window draws or not: a window that's covered doesn't.
+//! The decoded pictures and sound that a device shows and plays.
+//!
+//! The screen holds a short time of pictures and sound ahead of the playback
+//! position. The decoder thread adds them, and waits while the screen is full.
+//! The window takes the picture for the current time, and the speaker takes
+//! the sound.
+//!
+//! The picture follows the sound that the speaker plays. Without sound, it
+//! follows the position of the player. The player moves the screen forward
+//! even if the window does not draw, for example because another window covers
+//! it.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -16,16 +21,21 @@ use crate::decode::{Out, Picture, Skipped, Sound, Streams};
 use crate::loader::Moving;
 use crate::picture::Light;
 
-/// How many pictures it holds, the one shown among them.
-pub const MOST_PICTURES: usize = 30;
-/// How much sound it holds ahead, in seconds.
-pub const MOST_SOUND: f64 = 8.0;
-/// How far the sound heard is from where its player says it plays before
-/// the sound goes there, in seconds.
+/// The largest number of pictures that the screen holds, including the one
+/// that it shows.
+pub const MAX_PICTURES: usize = 30;
+/// The sound that the screen holds ahead before the decoder must wait, in
+/// seconds.
+pub const MAX_SOUND_SECONDS: f64 = 8.0;
+/// The largest difference between the sound and the position of the player, in
+/// seconds. After a larger difference, the sound jumps to the position of the
+/// player.
 pub const RESYNC: f64 = 0.2;
-/// How far apart, or over each other, sound's times put it and the sound
-/// before it, in seconds, for it to follow on from that: some files round
-/// their times, Matroska's to a millisecond.
+/// The largest gap or overlap between two pieces of sound that still play as
+/// one, in seconds.
+///
+/// The timestamps of some files are rounded, for example to a millisecond in
+/// Matroska.
 pub const JOINED: f64 = 0.005;
 /// How long after a picture was last taken, in seconds, its window is
 /// taken to draw still: what's let go of later isn't dropped, as no window
@@ -38,15 +48,21 @@ const SOUND_ALONE: f64 = 1.0;
 /// speaker plays it.
 const SOUND_BEHIND: f64 = 1.0;
 
-/// A picture to draw, and where it plays.
+/// A picture that is ready to draw.
 #[derive(Clone)]
 pub struct Frame {
+    /// The time at which the picture plays, in seconds.
     pub time: f64,
-    /// The version of the stream it's of: none for a file.
+    /// The index of the version that the picture comes from, or `None` for a
+    /// file.
     pub version: Option<usize>,
+    /// The width in pixels.
     pub width: u32,
+    /// The height in pixels.
     pub height: u32,
+    /// The image for gpui.
     pub image: Arc<RenderImage>,
+    /// The dynamic range of the video.
     pub light: Light,
 }
 
@@ -184,7 +200,7 @@ impl State {
     }
 }
 
-/// What a device shows and plays.
+/// The pictures and the sound of one player.
 pub struct Screen {
     state: Mutex<State>,
     room: Condvar,
@@ -192,7 +208,7 @@ pub struct Screen {
 }
 
 impl Screen {
-    /// For what plays from `buffer`.
+    /// Creates an empty screen for the media in `buffer`.
     pub fn new(buffer: Arc<Buffer>) -> Arc<Self> {
         let screen = Arc::new(Self {
             state: Mutex::default(),
@@ -201,7 +217,7 @@ impl Screen {
         });
         // A seek or a stop lets whoever waits for room go.
         let weak: Weak<Self> = Arc::downgrade(&screen);
-        buffer.when_told(Box::new(move || {
+        buffer.on_change(Box::new(move || {
             if let Some(screen) = weak.upgrade() {
                 screen.wake();
             }
@@ -224,9 +240,12 @@ impl Screen {
         self.buffer.stopped() || self.buffer.sought().map_or(0, |sought| sought.seeks) != seeks
     }
 
-    /// What's held is for the seek `seeks` from now: what's held before
-    /// is let go, and the sound plays from where it's sought to.
-    pub fn sought(&self, seeks: u64) {
+    /// Prepares the screen for the seek with the count `seeks`.
+    ///
+    /// This removes all pictures and sound from before the seek. The sound
+    /// then continues at the new position. The call has no effect if the
+    /// screen is already prepared for this seek.
+    pub fn reset_for_seek(&self, seeks: u64) {
         let mut state = self.state();
         if state.seeks == seeks {
             return;
@@ -240,7 +259,9 @@ impl Screen {
         self.room.notify_all();
     }
 
-    /// Where decoding for `seeks` goes.
+    /// Returns the output for a decoder that works for the seek count `seeks`.
+    ///
+    /// The output stops the decoder after a newer seek or a stop.
     pub fn out(&self, seeks: u64) -> impl Out + '_ {
         Decoded {
             screen: self,
@@ -256,7 +277,7 @@ impl Screen {
             if self.left(seeks) || state.seeks != seeks {
                 return false;
             }
-            if state.pictures.len() < MOST_PICTURES {
+            if state.pictures.len() < MAX_PICTURES {
                 break;
             }
             state = self.wait_for_room(state);
@@ -275,7 +296,7 @@ impl Screen {
             if self.left(seeks) || state.seeks != seeks {
                 return false;
             }
-            if ahead(&state.sounds) < MOST_SOUND {
+            if ahead(&state.sounds) < MAX_SOUND_SECONDS {
                 break;
             }
             state = self.wait_for_room(state);
@@ -294,7 +315,7 @@ impl Screen {
         drop(state);
         self.room.notify_all();
         if playable {
-            self.buffer.gave(seeks, time);
+            self.buffer.set_decoded_to(seeks, time);
         }
     }
 
@@ -313,20 +334,24 @@ impl Screen {
         state
     }
 
-    /// How many pictures and sounds it holds.
+    /// Returns the number of pictures and the number of sound pieces that the
+    /// screen holds.
     #[cfg(test)]
     pub fn held(&self) -> (usize, usize) {
         let state = self.state();
         (state.pictures.len(), state.sounds.len())
     }
 
-    /// Wait till a put waits for room, or puts more than it holds: how
-    /// many pictures and sounds it holds then.
+    /// Waits until the decoder waits because the screen is full.
+    ///
+    /// Also returns if the screen holds more than its limits allow. The result
+    /// is the number of pictures and the number of sound pieces.
     #[cfg(test)]
-    pub fn when_one_waits(&self) -> (usize, usize) {
+    pub fn wait_until_full(&self) -> (usize, usize) {
         let mut state = self.state();
         loop {
-            let over = state.pictures.len() > MOST_PICTURES || ahead(&state.sounds) > MOST_SOUND;
+            let over =
+                state.pictures.len() > MAX_PICTURES || ahead(&state.sounds) > MAX_SOUND_SECONDS;
             if state.waiting > 0 || over {
                 return (state.pictures.len(), state.sounds.len());
             }
@@ -337,17 +362,18 @@ impl Screen {
         }
     }
 
-    /// Once pictures and sound are decoded to `time`: false where decoding
-    /// waits for room short of it, as nothing lets go of what's behind.
+    /// Waits until pictures and sound are decoded up to `time`, in seconds.
+    ///
+    /// Returns `false` if the screen is full before that.
     #[cfg(test)]
-    pub fn decodes_to(&self, time: f64) -> bool {
+    pub fn wait_decoded_to(&self, time: f64) -> bool {
         let mut state = self.state();
         loop {
             let pictures = (state.pictures.back()).is_some_and(|last| last.time >= time);
             if pictures && (state.sounds.back()).is_some_and(|last| last.end() >= time) {
                 return true;
             }
-            if state.waiting > 0 && state.pictures.len() >= MOST_PICTURES {
+            if state.waiting > 0 && state.pictures.len() >= MAX_PICTURES {
                 return false;
             }
             state = self
@@ -357,8 +383,8 @@ impl Screen {
         }
     }
 
-    /// Wait till pictures and sound decoded for `seeks` are held: whether
-    /// they are, not stopped first.
+    /// Waits until the screen holds pictures and sound for the seek count
+    /// `seeks`. Returns `false` if the buffer is stopped.
     #[cfg(test)]
     pub fn wait_held(&self, seeks: u64) -> bool {
         let mut state = self.state();
@@ -376,12 +402,12 @@ impl Screen {
         }
     }
 
-    /// The cues' WebVTT that came.
+    /// Returns the WebVTT texts of the fetched subtitle segments.
     pub fn cues(&self) -> Vec<Arc<str>> {
         self.buffer.cues()
     }
 
-    /// The segments skipped, as the decoder lists them.
+    /// Sets the list of segments that the decoder skipped.
     pub fn set_skipped(&self, skipped: &VecDeque<Skipped>) {
         let mut state = self.state();
         if state.skipped != *skipped {
@@ -389,32 +415,38 @@ impl Screen {
         }
     }
 
+    /// Returns the segments that the decoder skipped, with the latest first.
     pub fn skipped(&self) -> VecDeque<Skipped> {
         self.state().skipped.clone()
     }
 
+    /// Sets the description of the decoded streams.
     pub fn set_streams(&self, streams: Streams) {
         self.state().streams = streams;
     }
 
-    /// What's decoded.
+    /// Returns the description of the decoded streams.
     pub fn streams(&self) -> Streams {
         self.state().streams.clone()
     }
 
-    /// How many pictures were let go of, never shown, as they came too
-    /// late.
+    /// Returns the number of pictures that were never shown because they came
+    /// too late.
     pub fn dropped(&self) -> u64 {
         self.state().dropped
     }
 
-    /// The version of the stream the picture shown is of.
+    /// Returns the index of the version that the shown picture comes from.
+    /// Returns `None` for a file, or if no picture is shown.
     pub fn playing(&self) -> Option<usize> {
         self.state().shown.as_ref().and_then(|shown| shown.version)
     }
 
-    /// Its player says it plays as `moving` goes, from `now` on. What's
-    /// behind that is let go of, though no window shows it.
+    /// Moves the screen forward to the position of the player at `now`.
+    ///
+    /// `moving` is the playback position of the player from `now` on. The
+    /// pictures and the sound before that position are removed, even if no
+    /// window shows them.
     pub fn go_on(&self, now: Instant, moving: Moving) {
         let mut state = self.state();
         state.moving = Some(moving);
@@ -425,16 +457,20 @@ impl Screen {
         }
     }
 
-    /// Where it plays at `now`: as the sound heard says, else as its player
-    /// says.
+    /// Returns the playback position at `now`, in seconds.
+    ///
+    /// This is the position of the sound that the speaker plays, or the
+    /// position of the player if there is no sound.
     pub fn clock(&self, now: Instant) -> f64 {
         self.state().clock(now)
     }
 
-    /// The picture to show at `clock`: the last at or before it, or the
-    /// first since a seek, till then. `None` while there's none since a
-    /// seek. Sound far behind is let go of.
-    pub fn picture_at(&self, clock: f64) -> Option<Frame> {
+    /// Takes the picture to show at the position `clock`, in seconds.
+    ///
+    /// This is the last picture at or before `clock`. Directly after a seek,
+    /// it is the first picture. Returns `None` if no picture arrived since the
+    /// seek. Older pictures and sound are removed.
+    pub fn advance_to(&self, clock: f64) -> Option<Frame> {
         let mut state = self.state();
         let took = state.let_go(clock, true);
         state.drawn = Some(clock);
@@ -450,9 +486,11 @@ impl Screen {
         state.shown.clone()
     }
 
-    /// Fill `out`, interleaved stereo at `rate`, with the sound from where
-    /// it plays, heard `latency` seconds on from `now`: silence where it
-    /// plays none. The sound ahead runs out, and it waits for more.
+    /// Fills `out` with the sound from the current position.
+    ///
+    /// `out` is stereo with the left and the right channel in turn, at the
+    /// sample rate `rate` in Hz. The listener hears it `latency` seconds after
+    /// `now`. If there is no sound to play, that part of `out` is silence.
     pub fn fill(&self, out: &mut [f32], rate: u32, latency: f64, now: Instant) {
         out.fill(0.0);
         let mut state = self.state();

@@ -1,7 +1,10 @@
-//! PlayCast as an AirPlay device: the receiver, announced over mDNS as the
-//! device picked, telling the window what senders do, and keeping who
-//! paired with it. What it's told to play, a player fetches, and it says
-//! what that does as an Apple TV says it, as late as the network says.
+//! The emulated AirPlay device.
+//!
+//! The device is announced over mDNS as the device that the user picked. It
+//! accepts senders, shows the window what they do, and saves the senders that
+//! paired with it. A player fetches the media that a sender gives it. The
+//! device reports the playback state in the same form as an Apple TV, and
+//! delays its answers as the emulated network says.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -27,7 +30,9 @@ use crate::player::Player;
 use crate::session::{Session, Shown};
 use crate::speed::Network;
 
-/// An AirPlay device, on the network till it's dropped.
+/// An AirPlay device on the network.
+///
+/// The device leaves the network when this value is dropped.
 pub struct AirPlay {
     receiver: Receiver,
     owner: Arc<Emulated>,
@@ -35,11 +40,18 @@ pub struct AirPlay {
 }
 
 impl AirPlay {
-    /// Act as `settings` says, taking connections at `at`, as `identity`,
-    /// which is kept in `folder` as senders pair. What senders do goes to
-    /// `session`, and what it plays is fetched through `network`. Not
-    /// announced till `announce`. A Plays is no AirPlay device, and isn't
-    /// started as one.
+    /// Starts the device that `settings` describes, and accepts connections at
+    /// `at`.
+    ///
+    /// Senders know the device by `identity`. Each time a sender pairs, the
+    /// identity is saved in `folder`. If `folder` is `None`, the identity is
+    /// not saved. The device writes what senders do to `session`, and fetches
+    /// media through `network`. `rate` is the sample rate of the decoded
+    /// sound, in Hz.
+    ///
+    /// The device is not announced until [`AirPlay::announce`] is called.
+    /// Returns an error if the device in `settings` is not an AirPlay device,
+    /// or if the receiver cannot start.
     pub fn start(
         settings: &Settings,
         identity: Identity,
@@ -88,7 +100,8 @@ impl AirPlay {
         })
     }
 
-    /// Announce it over mDNS as `name`, in place of how it was.
+    /// Announces the device over mDNS as `name`. This replaces the previous
+    /// announcement.
     pub fn announce(&mut self, name: &str) -> airplay::Result<()> {
         self.announced = None;
         let device = self.owner.device;
@@ -99,7 +112,8 @@ impl AirPlay {
         Ok(())
     }
 
-    /// Its records, as `announce` announces them as `name`.
+    /// Returns the mDNS services that [`AirPlay::announce`] announces for
+    /// `name`.
     #[cfg(test)]
     pub fn services(&self, name: &str) -> Vec<Service> {
         let device = self.owner.device;
@@ -107,29 +121,30 @@ impl AirPlay {
             .services(name, device.model(), device.features())
     }
 
-    /// Where it takes connections.
+    /// Returns the address that accepts connections.
     pub fn address(&self) -> SocketAddr {
         self.receiver.address()
     }
 
-    /// Who it is, and who paired with it.
+    /// Returns the identity of the device, with the senders that paired with
+    /// it.
     pub fn identity(&self) -> Identity {
         self.owner.identity()
     }
 
-    /// Forget the sender `id` paired, which must pair again.
+    /// Removes the pairing with the sender `id`. The sender must pair again.
     pub fn forget(&self, id: &str) {
         self.receiver.forget(id);
         self.owner
             .keep(|identity| identity.paired.retain(|paired| paired.id != id));
     }
 
-    /// Ask for `password` from now on.
+    /// Changes the password that senders must give from now on.
     pub fn change_password(&self, password: &str) {
         self.receiver.change_password(password);
     }
 
-    /// The network what it plays is fetched through.
+    /// Returns the emulated network that the device fetches media through.
     #[cfg(test)]
     pub fn network(&self) -> &Arc<Network> {
         &self.owner.network
@@ -420,7 +435,7 @@ fn is_shown(heard: &Heard) -> bool {
     }
 }
 
-/// The senders `identity` paired, by id.
+/// Returns the ids of the senders that paired with `identity`.
 pub fn paired_ids(identity: &Identity) -> Vec<String> {
     identity
         .paired

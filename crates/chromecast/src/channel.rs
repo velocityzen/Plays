@@ -1,9 +1,10 @@
-//! The TLS connection to a device: Cast messages each way, read on one
-//! thread while others write. Devices sign their own certificates, so any
-//! is taken here, the handshake still checked against it, and handed on, to
-//! say which device it is (`identity`). A write the device takes nothing
-//! of for too long fails, which closes the connection: a thread of the
-//! channel's times it, by the clock it's given.
+//! The encrypted connection to a device.
+//!
+//! One thread reads Cast messages, and other threads can write. The connection
+//! accepts every certificate, because each device signs its own. The handshake
+//! still proves that the device has the matching key, and the certificate then
+//! identifies the device. A write that takes too long fails and closes the
+//! connection.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -40,13 +41,15 @@ pub(crate) fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-/// What a device is known by, as SHA-256 has it: the key it proves it has,
-/// or the certificate it shows. What poses as a device has its own.
+/// The SHA-256 hash that identifies a device.
+///
+/// It is the hash of the key that the device proved, or of its certificate if
+/// it proved no key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Fingerprint(pub [u8; 32]);
 
 impl Fingerprint {
-    /// That of a key or a certificate, as DER.
+    /// Returns the fingerprint of a key or a certificate in DER format.
     pub fn of(der: &[u8]) -> Self {
         Self(Sha256::digest(der).into())
     }
@@ -311,11 +314,11 @@ impl Channel {
     /// takes read off `clock`: the system's, or as a test has it, one it
     /// steps. It times the writes after too. The certificate the device
     /// showed comes back with the connection.
-    pub fn connect_timed_by(
+    pub fn connect_with_clock(
         addresses: &[SocketAddr],
         clock: &Clock,
     ) -> Result<(Self, Incoming, CertificateDer<'static>)> {
-        let (tcp, remote) = network::connect_first_by(
+        let (tcp, remote) = network::connect_first_with_clock(
             addresses,
             CONNECT_TIMEOUT,
             clock,
@@ -339,7 +342,7 @@ impl Channel {
         clock: &Clock,
     ) -> io::Result<(Self, Incoming)> {
         tcp.set_nodelay(true)?;
-        let mut shaking = Deadline::timed_by(&tcp, clock.clone());
+        let mut shaking = Deadline::with_clock(&tcp, clock.clone());
         shaking.start(HANDSHAKE_TIMEOUT);
         while tls.is_handshaking() {
             tls.complete_io(&mut shaking)?;
@@ -442,7 +445,7 @@ impl Incoming {
         is: impl Fn(&CastMessage) -> bool,
     ) -> io::Result<Option<CastMessage>> {
         let tcp = Arc::clone(&self.tcp);
-        let mut timed = Deadline::timed_by(&*tcp, clock.clone());
+        let mut timed = Deadline::with_clock(&*tcp, clock.clone());
         timed.start(within);
         let found = loop {
             match self.next_read(&mut timed) {

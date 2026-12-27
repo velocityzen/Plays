@@ -1,8 +1,9 @@
-//! A small HTTP/1.1 server: a thread for each connection, kept open between
-//! requests, with GET, HEAD and OPTIONS; byte ranges of whatever has a
-//! known length; and the CORS headers Chromecast's receiver needs. A
-//! connection that starts TLS gets it on the same port, where there's a
-//! certificate to show.
+//! A small HTTP/1.1 server.
+//!
+//! Each connection has its own thread and stays open between requests. The
+//! server supports GET, HEAD and OPTIONS, and byte ranges for content of a
+//! known length. It sends the CORS headers that a Chromecast needs. If there
+//! is a certificate, a client can also use TLS on the same port.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -59,6 +60,9 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    /// Returns the value of a header.
+    ///
+    /// Upper and lower case are the same in `name`.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -66,7 +70,7 @@ impl Request {
             .map(|(_, value)| value.as_str())
     }
 
-    /// A query parameter's value.
+    /// Returns the value of a query parameter, without percent decoding.
     pub fn param(&self, name: &str) -> Option<&str> {
         self.query
             .split('&')
@@ -114,6 +118,7 @@ pub(crate) struct Response {
 }
 
 impl Response {
+    /// Creates a response without headers.
     pub fn new(status: u16, body: Body) -> Self {
         Self {
             status,
@@ -122,24 +127,31 @@ impl Response {
         }
     }
 
+    /// Creates a response with status 200 from bytes.
     pub fn bytes(content_type: &str, bytes: impl Into<Arc<Vec<u8>>>) -> Self {
         Self::new(200, Body::Bytes(bytes.into())).with("Content-Type", content_type)
     }
 
+    /// Creates a response with status 200 from text.
     pub fn text(content_type: &str, text: String) -> Self {
         Self::bytes(content_type, Arc::new(text.into_bytes()))
     }
 
-    /// What a HEAD of something not made yet is answered with: what a
-    /// GET is, but of no length known, as making it is what a GET does.
+    /// Creates the response to a HEAD request for content that does not exist
+    /// yet.
+    ///
+    /// The response is like that of a GET request, but it has no length. Only
+    /// a GET request makes the content.
     pub fn unmade(content_type: &str) -> Self {
         Self::new(200, Body::Stream(Chunks::none())).with("Content-Type", content_type)
     }
 
+    /// Creates a response with a status and an empty body.
     pub fn status(status: u16) -> Self {
         Self::new(status, Body::Empty)
     }
 
+    /// Adds a header, and returns the response.
     pub fn with(mut self, name: &str, value: impl Into<String>) -> Self {
         self.headers.push((name.to_owned(), value.into()));
         self
@@ -260,7 +272,7 @@ fn connection(
     let stream: &TcpStream = &taken.stream;
     stream.set_write_timeout(Some(STALL))?;
     let _ = stream.set_nodelay(true);
-    let mut reader = Deadline::timed_by(stream, clock.clone());
+    let mut reader = Deadline::with_clock(stream, clock.clone());
     reader.start_from(taken.at, IDLE);
     let mut plain = Plain {
         reader: BufReader::new(reader),

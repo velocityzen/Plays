@@ -1,11 +1,15 @@
-//! The menu bar. Its items are commands (`crate::api`), titled as they
-//! are, checked when what they change is on, as the commands' states say,
-//! and enabled when they can run, as the API says when the menu opens.
-//! Items show their commands' keys, so the keymap sets the menus again
-//! whenever it changes. They look again at what they show, and are set
-//! again if it changed, as whatever changes tells of it
-//! (`super::changes`), never by looking from time to time. Only where the
-//! system shows a menu bar (`MenuBar`).
+//! The menu bar.
+//!
+//! Its items are commands (`crate::api`) with their titles and keys. An item
+//! has a check mark if the state of its command is on. It is enabled if the
+//! API says that the command can run, which is checked when the menu opens.
+//!
+//! The menus are built again when the keymap changes. After any other change
+//! in the app (`super::changes`), they compare what they show with the new
+//! state. They are built again only if it is different. There is no regular
+//! check.
+//!
+//! The menus exist only on a system that shows a menu bar ([`MenuBar`]).
 
 use std::collections::BTreeMap;
 
@@ -31,15 +35,17 @@ use media::output::DeviceInfo;
 use media::tempo::{SPEEDS, speed_text};
 use media::tracks::TrackKind;
 
-/// Whether the system shows a menu bar: macOS's does. Linux's gpui keeps
-/// the menus, and nothing shows them, so there they aren't made at all.
+/// Whether the system shows a menu bar.
+///
+/// macOS does. On Linux, gpui stores the menus but nothing shows them, so
+/// Plays does not build them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MenuBar(pub bool);
 
 impl Global for MenuBar {}
 
 impl MenuBar {
-    /// This system's.
+    /// The value for the current system.
     pub const SYSTEM: Self = Self(cfg!(target_os = "macos"));
 
     /// Whether there's one, as the app has it, else as the system does.
@@ -595,10 +601,13 @@ fn other_window_menu(state: &MenuState) -> Option<Menu> {
     })
 }
 
-/// File → Open Recent's item for a file or stream, by its address: it
-/// opens as `app.open` opens it or, with ⌘ held as it's clicked, is added
-/// to the window in front, whatever Settings say opening several does, as
-/// ⌘ adds one in Go to….
+/// The action of an item in File → Open Recent, with the address of the file
+/// or stream.
+///
+/// It opens the file like the command `app.open`. If the user holds ⌘ during
+/// the click, it adds the file to the front window instead. This is
+/// independent of the setting for several files, and ⌘ in the palette "Go to…"
+/// does the same.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = plays, no_json)]
 pub struct OpenRecent(pub String);

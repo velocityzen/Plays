@@ -1,31 +1,37 @@
-//! HDR's light, its curves and Dolby Vision's reshaping for the GPU: a
-//! prelude for each shading language, which a shader is compiled after.
-//! Each is this crate's constants, as its build script writes them, then
-//! the functions of `shaders/hdr.metal` or `shaders/hdr.wgsl`: what the
-//! CPU does here, on the GPU. vendor/gpui's shaders, the stream server's
-//! and Picture in Picture's are compiled after them, and write none of
-//! what they have again (`repeated`).
+//! The functions of this crate for shaders, in Metal and in WGSL.
+//!
+//! Each language has a prelude, which is source code to compile in front of a
+//! shader. It has the constants of this crate, and functions for signal
+//! curves, tone curves and Dolby Vision. The functions do the same on the GPU
+//! as this crate does on the CPU.
+//!
+//! Use [`metal()`] or [`wgsl()`] to put the prelude in front of a shader. A
+//! shader must not declare a name of the prelude again. [`repeated`] finds
+//! such names.
 
 use std::collections::BTreeSet;
 
-/// Metal's prelude, which includes Metal's standard library.
+/// The prelude for Metal, which includes the Metal standard library.
 pub const METAL: &str = include_str!(concat!(env!("OUT_DIR"), "/hdr.metal"));
 
-/// WGSL's prelude.
+/// The prelude for WGSL.
 pub const WGSL: &str = include_str!(concat!(env!("OUT_DIR"), "/hdr.wgsl"));
 
-/// `shader`, written in Metal, after Metal's prelude.
+/// Returns a Metal shader with the prelude in front of it.
 pub fn metal(shader: &str) -> String {
     [METAL, shader].concat()
 }
 
-/// `shader`, written in WGSL, after WGSL's prelude.
+/// Returns a WGSL shader with the prelude in front of it.
 pub fn wgsl(shader: &str) -> String {
     [WGSL, shader].concat()
 }
 
-/// The names `source`, in Metal's words or WGSL's, declares at its top
-/// level: its constants, functions and structs.
+/// Returns the names of the constants, functions and structs at the top level
+/// of `source`.
+///
+/// The source is Metal or WGSL. The function ignores lines that start with
+/// whitespace.
 pub fn declared(source: &str) -> BTreeSet<&str> {
     let identifier = |name: &str| {
         name.starts_with(|c: char| c.is_alphabetic() || c == '_')
@@ -46,8 +52,10 @@ pub fn declared(source: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The names `prelude` declares that `shader` declares again: what it
-/// writes again of the prelude's, which it should take from it.
+/// Returns the names that both `shader` and `prelude` declare at their top
+/// level.
+///
+/// The shader must take them from the prelude instead.
 pub fn repeated<'a>(shader: &'a str, prelude: &str) -> Vec<&'a str> {
     let ours = declared(prelude);
     declared(shader)

@@ -1,11 +1,16 @@
-//! The cast button's menu, which says where a block plays. Play Video On:
-//! the screens, with more than one, to put the window full screen on, as
-//! Video → Output Device does on macOS, and the devices that show video.
-//! Play Audio On: with more than one audio output, those the block can
-//! play its sound through instead of the app's, as Audio → Block Output
-//! Device does (the only place to pick them on Linux, which has no menu
-//! bar), and the speakers to cast its sound to. While it casts its
-//! picture, what fills the block says where it plays.
+//! The menu of the cast button, which shows and changes where a block plays.
+//!
+//! The menu has two parts:
+//!
+//! - Play Video On lists the screens, if there is more than one, and the
+//!   devices that show video. A screen shows the window in full screen.
+//! - Play Audio On lists the audio outputs, if there is more than one, and the
+//!   speakers that the sound can be cast to. An output that is selected here
+//!   applies to this block only.
+//!
+//! On Linux, which has no menu bar, this is the only place to select an output
+//! for a block. While the picture is cast, a panel in the block says where it
+//! plays.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, Div, ElementId, Window, div};
@@ -119,7 +124,7 @@ impl BlockControlsView {
         Some(
             Popover::new("cast-backdrop", button)
                 .anchor(Corner::BottomRight, TRACK_MENU_OFFSET)
-                .when(self.cast_menu.drawn(cx), |this| {
+                .when(self.cast_menu.is_visible(cx), |this| {
                     this.menu(render_cast_menu(block, choices, theme, cx), self.cast_menu)
                 })
                 .on_dismiss(cx.listener(close_cast_menu))

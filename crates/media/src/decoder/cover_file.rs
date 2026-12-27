@@ -1,11 +1,14 @@
-//! Cover art kept beside a sound file, as music folders often have it:
-//! `cover.jpg`, `.jpeg`, `.png`, `.tif` or `.tiff`, else `folder.jpg` and
-//! the rest, named in any case. It
-//! shows for a file with no picture of its own: neither cover art in its
-//! tags, FFmpeg's or one it passes over in an MP4's (`cover_tag`), nor
-//! video. Those are looked for, and decoded, on a thread of their own, as
-//! a picture can be large and the folder on a share far away. So is a
-//! picture sent to show where it finds none of those (`show_sent`).
+//! Cover art from a file beside a sound file.
+//!
+//! The file is called `cover` or `folder`, with the extension `jpg`, `jpeg`,
+//! `png`, `tif` or `tiff`, in upper or lower case. `cover` comes before
+//! `folder`.
+//!
+//! It shows only if the media has no video and no cover art in its tags. The
+//! search and the decoding run on a separate thread, because a picture can be
+//! large and the folder can be on a network share. The same applies to a
+//! picture that another device sends for media without its own cover
+//! (`show_sent`).
 
 use std::fs;
 use std::path::{Path, PathBuf};

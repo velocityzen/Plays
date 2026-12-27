@@ -1,11 +1,18 @@
-//! Reusable components, one per file but for a form's parts (`form`).
-//! Each is a [`RenderOnce`](gpui::RenderOnce) component set up with
-//! builder methods, which picks its colors from the theme when drawn.
-//! Every one but a form's parts comes in three sizes ([`Sizable`]): small,
-//! medium (the default) and large, with its numbers for each in `theme`.
-//! A modal sheet's view keeps a [`Sheet`] and draws its card
-//! ([`Panel::sheet`]) with it. The name sheet (`name_sheet`), which has one
-//! field, is a view of its own, which a window holds.
+//! Reusable components, such as buttons, switches, sliders and menus.
+//!
+//! Most components are [`RenderOnce`](gpui::RenderOnce) elements. Create one
+//! with `new`, configure it with builder methods, and add it as a child of
+//! another element. The component takes its colors from the
+//! [`Theme`](crate::theme::Theme) when it is drawn.
+//!
+//! Components that implement [`Sizable`] have three sizes: small, medium and
+//! large. Medium is the default. The measures of each size are in
+//! [`theme`](crate::theme).
+//!
+//! A modal sheet is a card over a window that blocks the rest of the window.
+//! The view of a sheet stores a [`Sheet`] and uses it to draw a card from
+//! [`Panel::sheet`]. The module [`name_sheet`] has a complete sheet with one
+//! text field.
 
 mod badge;
 mod button;
@@ -42,27 +49,34 @@ use gpui::{App, ClickEvent, Styled, Window};
 
 use crate::theme::{controls, radius};
 
-/// What a button runs when clicked.
+/// The function that a component calls when it is clicked.
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
-/// The three sizes every component comes in.
+/// The size of a component.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum ComponentSize {
+    /// The small size.
     Small,
+    /// The medium size, which is the default.
     #[default]
     Medium,
+    /// The large size.
     Large,
 }
 
 impl ComponentSize {
-    /// This size's value out of `[small, medium, large]`, as `theme` lists
-    /// them.
+    /// Returns the value for this size from a list of `[small, medium,
+    /// large]`.
+    ///
+    /// The constants in [`theme`](crate::theme) use this order.
     pub fn pick<T: Copy>(self, values: [T; 3]) -> T {
         values[self as usize]
     }
 
-    /// This size's text. Large is as small as medium, as on macOS, only
-    /// with more room around it.
+    /// Sets the text size of an element for this size.
+    ///
+    /// Large has the same text size as medium. Large components only have more
+    /// space around the text, as on macOS.
     pub fn text<E: Styled>(self, element: E) -> E {
         match self {
             Self::Small => element.text_xs(),
@@ -71,23 +85,29 @@ impl ComponentSize {
     }
 }
 
-/// A component that comes in [`ComponentSize`]s.
+/// A component that has the three sizes of [`ComponentSize`].
 pub trait Sizable: Sized {
+    /// Sets the size.
     fn with_size(self, size: ComponentSize) -> Self;
 
+    /// Sets the small size.
     fn small(self) -> Self {
         self.with_size(ComponentSize::Small)
     }
 
+    /// Sets the large size.
     fn large(self) -> Self {
         self.with_size(ComponentSize::Large)
     }
 }
 
-/// The frame buttons, text fields and hotkey chips share: their height,
-/// the room on their sides, a hairline border, and corners and text for
-/// their size.
+/// The common frame of buttons, text fields and shortcut chips.
 pub trait ControlFrame: Styled + Sized {
+    /// Gives the element the frame of a control of this size.
+    ///
+    /// This sets the height, the padding on the sides, a thin border, the
+    /// corners and the text size. It also makes the element a row with
+    /// vertically centered children.
     fn control_frame(self, size: ComponentSize) -> Self {
         size.text(
             self.flex()

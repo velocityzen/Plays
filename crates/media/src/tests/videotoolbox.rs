@@ -1033,9 +1033,9 @@ fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
         gamma: [1., 2.],
         tone: tone(false, hdr::ToneCurve::Reinhard),
     };
-    let (_, look) = picture::looking(bent, || surface.for_drawing(bent.tone));
+    let (_, look) = picture::with_look(bent, || surface.for_drawing(bent.tone));
     assert_eq!(look.gamma, 2.);
-    let by_gamma = picture::looking(bent, || drawn(bent.tone));
+    let by_gamma = picture::with_look(bent, || drawn(bent.tone));
     assert_ne!(by_gamma, drawn(bent.tone), "its gamma");
     // An SDR surface's too.
     let sdr = Converter::new()
@@ -1047,6 +1047,6 @@ fn a_surface_is_drawn_by_how_its_handed_over_its_buffer_written_to_never() {
         ..bent
     };
     let mut drawn = |tone| drawn_as(&mut drawing, &[&sdr], at, tone);
-    let by_gamma = picture::looking(bent, || drawn(bent.tone));
+    let by_gamma = picture::with_look(bent, || drawn(bent.tone));
     assert_ne!(by_gamma, drawn(bent.tone), "an SDR surface's gamma");
 }

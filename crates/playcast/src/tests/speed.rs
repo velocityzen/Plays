@@ -7,22 +7,22 @@ use super::*;
 /// is as many times faster than its start as its end is than its middle.
 #[test]
 fn the_slider_goes_from_the_slowest_to_none_on_a_log_scale() {
-    assert_eq!(Speed::at(0.0), Speed::Limited(SLOWEST));
-    assert_eq!(Speed::at(-1.0), Speed::Limited(SLOWEST));
+    assert_eq!(Speed::at(0.0), Speed::Limited(MIN_SPEED));
+    assert_eq!(Speed::at(-1.0), Speed::Limited(MIN_SPEED));
     assert_eq!(Speed::at(1.0), Speed::Unlimited);
     let Speed::Limited(middle) = Speed::at(0.5) else {
         panic!("limited")
     };
     assert!(
-        (middle - (SLOWEST * FASTEST).sqrt()).abs() < 1.0,
+        (middle - (MIN_SPEED * MAX_SPEED).sqrt()).abs() < 1.0,
         "{middle}"
     );
     for share in [0.0, 0.25, 0.5, 0.99] {
         assert!((Speed::at(share).share() - share).abs() < 1e-9, "{share}");
     }
     assert_eq!(Speed::Unlimited.share(), 1.0);
-    assert_eq!(Speed::Limited(SLOWEST / 2.0).share(), 0.0);
-    assert_eq!(Speed::Limited(SLOWEST).name(), "500 kbit/s");
+    assert_eq!(Speed::Limited(MIN_SPEED / 2.0).share(), 0.0);
+    assert_eq!(Speed::Limited(MIN_SPEED).name(), "500 kbit/s");
     assert_eq!(Speed::Limited(12_345_678.0).name(), "12.3 Mbit/s");
     assert_eq!(Speed::Unlimited.name(), "Unlimited");
 }
@@ -34,10 +34,10 @@ fn how_late_answers_come_is_set_from_none_to_the_latest() {
     assert_eq!(Late::at(0.0), Late::default());
     assert_eq!(Late::at(-1.0), Late::default());
     assert_eq!(Late::at(f64::NAN), Late::default());
-    assert_eq!(Late::at(1.0).most(), LATEST);
-    assert_eq!(Late::at(2.0).most(), LATEST);
-    assert_eq!(Late::at(0.4004).most(), Duration::from_millis(800));
-    assert_eq!(Late::at(0.4026).most(), Duration::from_millis(810));
+    assert_eq!(Late::at(1.0).max(), MAX_DELAY);
+    assert_eq!(Late::at(2.0).max(), MAX_DELAY);
+    assert_eq!(Late::at(0.4004).max(), Duration::from_millis(800));
+    assert_eq!(Late::at(0.4026).max(), Duration::from_millis(810));
     for share in [0.0, 0.25, 0.5, 1.0] {
         assert_eq!(Late::at(share).share(), share);
     }
@@ -57,9 +57,9 @@ fn each_answer_comes_a_random_time_late_up_to_the_most() {
     let picked: Vec<Duration> = (0..1000).map(|_| late.pick(&mut random)).collect();
     let earliest = picked.iter().min().copied().unwrap();
     let latest = picked.iter().max().copied().unwrap();
-    assert!(latest <= late.most(), "{latest:?}");
-    assert!(earliest < late.most() / 20, "{earliest:?}");
-    assert!(latest > late.most() * 19 / 20, "{latest:?}");
+    assert!(latest <= late.max(), "{latest:?}");
+    assert!(earliest < late.max() / 20, "{earliest:?}");
+    assert!(latest > late.max() * 19 / 20, "{latest:?}");
     for _ in 0..100 {
         assert_eq!(Late::default().pick(&mut random), Duration::ZERO);
     }
@@ -138,16 +138,16 @@ fn the_network_tells_what_listens() {
     let network = Network::new(Speed::Unlimited);
     let heard = Arc::new(Mutex::new(Vec::new()));
     let hearing = Arc::clone(&heard);
-    network.tell(Box::new(move |set| {
+    network.subscribe(Box::new(move |set| {
         let mut heard = hearing.lock().unwrap();
         heard.push(set);
         heard.len() < 3
     }));
-    network.set_speed(Speed::Limited(SLOWEST));
+    network.set_speed(Speed::Limited(MIN_SPEED));
     network.set_cut(true);
     network.set_cut(false);
     let limited = Set {
-        speed: Speed::Limited(SLOWEST),
+        speed: Speed::Limited(MIN_SPEED),
         cut: false,
     };
     let cut = Set {

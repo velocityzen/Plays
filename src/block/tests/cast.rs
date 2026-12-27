@@ -271,9 +271,11 @@ fn cast_to_plays(cx: &mut gpui::TestAppContext) -> (CastToPlays, gpui::VisualTes
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.update(&mut cx, |block, cx| block.cast_to(Some(den), cx));
     testing::wait_until(&mut cx, |cx| {
@@ -430,9 +432,11 @@ fn loaded_on_a_tv(cx: &mut gpui::TestAppContext, file: PathBuf) -> crate::cast::
             player_window.open_paths(vec![file], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |block, _| block.player().cover_known())
@@ -527,9 +531,11 @@ impl Playlist {
                 player_window.open_paths(files.to_vec(), cx)
             })
             .unwrap();
-        testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+        testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
         let block = window
-            .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+            .read_with(&cx, |player_window, _| {
+                player_window.all_blocks()[0].clone()
+            })
             .unwrap();
         block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
         let playlist = Self {

@@ -1,10 +1,13 @@
-//! Going from window to window from the keyboard: ⌥⌘1 to ⌥⌘9 bring the
-//! player window of that number to the front, counted in the order they
-//! opened unless one is moved (`window.move`), and Ctrl+Tab and
-//! Ctrl+Shift+Tab the one after the window in front or the one before,
-//! round and round. ⌘' goes back to the one in front before
-//! (`window.recent`), as `window.back` does, which goes further back each
-//! time until something else is done.
+//! Movement between player windows with the keyboard.
+//!
+//! - ⌥⌘1 to ⌥⌘9 bring the player window with that number to the front. The
+//!   numbers follow the order in which the windows opened, until a window is
+//!   moved (`window.move`).
+//! - Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous window, and
+//!   continue from the other end of the list.
+//! - ⌘' returns to the window that was in front before (`window.recent`).
+//! - The command `window.back` does the same, but each repeat goes back one
+//!   window more, until another command runs.
 
 use gpui::{AnyWindowHandle, App, Global};
 
@@ -71,7 +74,7 @@ pub(crate) fn recent(cx: &mut App) {
 pub(crate) fn back(cx: &mut App) {
     let open = players(cx);
     let front = cx.active_window();
-    let walking = api::ran_before(cx) == Some("window.back");
+    let walking = api::previous_command(cx) == Some("window.back");
     let history = &mut cx.default_global::<History>().0;
     if let Some(window) = history.back(front, walking, |window| open.contains(&window)) {
         activate(window, cx);

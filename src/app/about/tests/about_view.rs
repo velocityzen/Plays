@@ -75,5 +75,5 @@ fn about_keeps_its_size_with_its_buttons_where_every_windows_are(cx: &mut TestAp
     testing::decorated(&mut about, Tiling::default());
     assert_eq!(find(&mut about, "framed-window").origin, point(EDGE, EDGE));
     assert_eq!(testing::handles_shown(&mut about), [], "no handles");
-    testing::buttons_in_place(&mut about, "title-bar", "close-window");
+    testing::assert_buttons_in_place(&mut about, "title-bar", "close-window");
 }

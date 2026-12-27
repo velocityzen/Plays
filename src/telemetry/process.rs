@@ -1,6 +1,7 @@
-//! What the process uses of the machine: its memory, CPU time and
-//! threads, and on macOS those of the VideoToolbox decoder processes
-//! started for it, which decode its video on the GPU.
+//! The resources that the process uses: memory, CPU time and threads.
+//!
+//! On macOS, VideoToolbox decodes video in separate processes. Their use is
+//! counted separately, as [`Decoders`].
 
 use std::time::{Duration, Instant};
 
@@ -11,23 +12,25 @@ mod os;
 #[path = "process+macos.rs"]
 mod os;
 
-/// What the process used, read at `at`.
+/// The resources that the process used until the time `at`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Usage {
     pub at: Instant,
-    /// Its memory, in bytes: on macOS its footprint, as Activity Monitor
-    /// counts it; on Linux its resident set.
+    /// The memory of the process, in bytes.
+    ///
+    /// On macOS, this is the footprint, which Activity Monitor shows. On
+    /// Linux, it is the resident set, which is the part of the memory that is
+    /// in RAM.
     pub memory: u64,
-    /// The CPU time its threads took so far, all together.
+    /// The CPU time that all threads used since the process started.
     pub cpu: Duration,
     pub threads: usize,
-    /// The decoder processes started for it, on macOS.
+    /// The decoder processes of VideoToolbox. All values are zero on Linux.
     pub decoders: Decoders,
 }
 
-/// The decoder processes started for the process: how many run, their
-/// footprint and their CPU time so far, all together. None on Linux,
-/// which decodes in the process.
+/// The decoder processes that VideoToolbox runs for Plays: their number, and
+/// their memory and CPU time together.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Decoders {
     pub count: usize,
@@ -35,7 +38,7 @@ pub struct Decoders {
     pub cpu: Duration,
 }
 
-/// What the process uses now.
+/// Returns the resources that the process uses now.
 pub fn now() -> Usage {
     let at = Instant::now();
     let (memory, threads, decoders) = os::read();
@@ -48,9 +51,12 @@ pub fn now() -> Usage {
     }
 }
 
-/// How many cores the CPU time from `before` to `after` kept busy: 1 for
-/// one all the time. None where no time went by between them. CPU time
-/// that went down, as a decoder process ends, counts as none.
+/// Returns the average number of CPU cores that were busy between two readings
+/// of the CPU time.
+///
+/// The value 1 means that one core was busy all the time. Returns `None` if no
+/// time passed. If the CPU time went down, because a decoder process ended, it
+/// returns 0.
 pub fn cores(before: (Instant, Duration), after: (Instant, Duration)) -> Option<f64> {
     let wall = after.0.checked_duration_since(before.0)?;
     if wall.is_zero() {

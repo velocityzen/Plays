@@ -20,15 +20,15 @@ fn where_it_cant_decode_on_the_gpu_its_gone_taking_nothing() {
     // FFV1, which no GPU decodes.
     let (twin, shared, packets) = twin_of("clip-hdr10.mkv");
     let seen = twin.seen();
-    assert!(!twin.opened());
+    assert!(!twin.wait_until_open());
     assert_eq!(seen.changes(), 1, "gone, having taken nothing");
-    assert!(!seen.at_work());
+    assert!(!seen.is_working());
     assert!(!twin.give(Job::Packet {
         packet: packets[0].clone(),
         left_out: false,
     }));
     assert!(twin.take().is_none());
-    assert!(twin.idle());
+    assert!(twin.is_idle());
     assert_eq!(shared.error(), None, "the player plays on");
 }
 
@@ -65,8 +65,8 @@ fn it_is_at_work_while_it_decodes_or_has_room_for_a_packet_given() {
     let setup = setup_of(&stream, Threading::Playback);
     let twin = spawn(stream.parameters.clone(), setup, shared.clone(), "test", 1).unwrap();
     let seen = twin.seen();
-    assert!(twin.opened());
-    assert!(!seen.at_work(), "given nothing");
+    assert!(twin.wait_until_open());
+    assert!(!seen.is_working(), "given nothing");
     for packet in &packets[..3] {
         assert!(twin.give(Job::Packet {
             packet: packet.clone(),
@@ -74,20 +74,20 @@ fn it_is_at_work_while_it_decodes_or_has_room_for_a_packet_given() {
         }));
     }
     until(|| shared.taking());
-    assert!(seen.at_work(), "decoding");
+    assert!(seen.is_working(), "decoding");
     assert_eq!(seen.changes(), 1, "the packet taken");
     time.step(each);
-    until(|| !seen.at_work());
+    until(|| !seen.is_working());
     if test_skipped::gpu_refused(shared.refused()) {
         return;
     }
     assert_eq!(seen.changes(), 2, "and decoded");
     assert_eq!(twin.waiting(), 2, "no room");
     assert!(matches!(twin.take(), Some(Out::Frame(_))));
-    assert!(seen.at_work(), "room for one more");
+    assert!(seen.is_working(), "room for one more");
     until(|| shared.taking());
     time.step(each);
-    until(|| !seen.at_work());
+    until(|| !seen.is_working());
     assert_eq!(seen.changes(), 4);
 }
 

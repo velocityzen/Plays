@@ -1,8 +1,4 @@
-//! A timed text sample: its text, UTF-8, or UTF-16 after a byte order
-//! mark, then the boxes that style (`styl`), highlight (`hlit`, `hclr`),
-//! sing (`krok`), link (`href`) and blink (`blnk`) its characters,
-//! counted from 0 at its first, line breaks too; its text box (`tbox`)
-//! and scroll delay (`dlay`). Its wrapping (`twrp`) is passed over.
+//! A sample of a timed text track: its text, and the boxes that style it.
 
 use std::borrow::Cow;
 
@@ -12,10 +8,10 @@ use crate::cue::{Span, TextBuilder};
 use crate::mp4::boxes;
 use crate::utf16;
 
-/// How long blinking text shows, then how long it doesn't, in seconds.
+/// Time that blinking text shows, and then the time that it is hidden, in
+/// seconds.
 pub const BLINK: f64 = 0.5;
-/// The color of linked text, which is underlined, 0xRRGGBB: blue, as
-/// 3GPP suggests.
+/// Color of linked text, as `0xRRGGBB`. Linked text is also underlined.
 pub const LINK: u32 = 0x00_00FF;
 /// How many times at most blinking text goes or comes back in a sample;
 /// past them it shows.
@@ -24,19 +20,19 @@ const BLINKS: u32 = 240;
 const WHITE: u32 = 0xFF_FFFF;
 /// How many of a sample's karaoke events are sung at most: past them, the
 /// rest isn't, as each is a moment its whole text shows anew.
-const MOST_EVENTS: usize = 1024;
+const MAX_EVENTS: usize = 1024;
 /// How many times a sample's own bytes what it shows is kept to, as each
 /// moment holds its whole text anew: past that, the rest of it is one
 /// moment, neither sung nor blinking.
 const KEPT: usize = 16;
 /// What a sample shows is kept to that, or to this many bytes, whichever
 /// is more.
-const KEPT_AT_LEAST: usize = 1 << 20;
+const MIN_KEPT: usize = 1 << 20;
 /// How many links and how many blinking ranges a sample has at most: past
 /// them, the rest aren't.
-const MOST_RANGES: usize = 256;
+const MAX_RANGES: usize = 256;
 
-/// A sample, read.
+/// A sample of a timed text track, which is the contents of one packet.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample<'a> {
     text: Cow<'a, str>,
@@ -70,9 +66,11 @@ struct Moment {
 }
 
 impl<'a> Sample<'a> {
-    /// The sample `bytes` holds: none if they're too few for its text's
-    /// length. Bytes that aren't UTF-8 or UTF-16 are replaced, and boxes
-    /// too short for what they hold passed over.
+    /// Reads a sample from the contents of a packet.
+    ///
+    /// Bytes that are not valid text are replaced, and boxes that are too
+    /// short are ignored. Returns `None` if the data is too short to give the
+    /// length of the text.
     pub fn read(bytes: &'a [u8]) -> Option<Self> {
         let (length, rest) = bytes.split_first_chunk::<2>()?;
         let (text, modifiers) =
@@ -113,11 +111,11 @@ impl<'a> Sample<'a> {
                     };
                     let events = events.as_chunks::<8>().0;
                     let count = usize::from(u16::from_be_bytes(*count));
-                    let events = &events[..count.min(events.len()).min(MOST_EVENTS)];
+                    let events = &events[..count.min(events.len()).min(MAX_EVENTS)];
                     sample.karaoke = Some((u32::from_be_bytes(*start), events));
                 }
-                b"href" if sample.links.len() < MOST_RANGES => sample.links.extend(range(content)),
-                b"blnk" if sample.blinks.len() < MOST_RANGES => {
+                b"href" if sample.links.len() < MAX_RANGES => sample.links.extend(range(content)),
+                b"blnk" if sample.blinks.len() < MAX_RANGES => {
                     sample.blinks.extend(range(content));
                 }
                 b"tbox" => {
@@ -134,14 +132,18 @@ impl<'a> Sample<'a> {
         Some(sample)
     }
 
-    /// What it shows from `start` till `end` (seconds; `None` where it's
-    /// open) in a track whose samples start from `entry` and whose ticks
-    /// last `tick` seconds: `each` text, from when to when it shows, a
-    /// moment at a time as its karaoke sings and its blinking text goes
-    /// and comes back, those it shows nothing in left out. Blinking text
-    /// shows throughout a sample that's open, and text scrolls only in
-    /// one that isn't (`Entry::placed`). Past `KEPT` times what it was
-    /// read from, its text shows to the end as it is.
+    /// Calls `each` with the start, the end and the text of each part of the
+    /// sample.
+    ///
+    /// A sample has more than one part if it has karaoke or blinking text,
+    /// because its look changes while it shows. `start` and `end` are the
+    /// times of the sample in seconds, and an `end` of `None` means that it is
+    /// not known. `tick` is the length of one time unit of the track, in
+    /// seconds.
+    ///
+    /// Text blinks and scrolls only if `end` is known. `each` is not called
+    /// for a time at which nothing shows. In a very long sample, the last part
+    /// shows its text without karaoke and without blinking.
     pub fn shows(
         &self,
         entry: &Entry,
@@ -180,7 +182,7 @@ impl<'a> Sample<'a> {
                 out: blink % 2 == 1 && blink < BLINKS,
             }
         };
-        let most = KEPT.saturating_mul(self.read).max(KEPT_AT_LEAST);
+        let most = KEPT.saturating_mul(self.read).max(MIN_KEPT);
         let mut kept = 0_usize;
         let mut from = (0.0, moment(0.0));
         for at in changes.into_iter().map(Some).chain([None]) {

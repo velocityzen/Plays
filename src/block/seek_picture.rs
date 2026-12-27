@@ -1,9 +1,10 @@
-//! The picture of the frame where the pointer is along the seek bar, over
-//! the bar's tip, turned and cropped as the block shows its own, while the
-//! pointer's over the bar: not while the bar's dragged, the block's own
-//! picture following it then. While the spot's picture is on its way, the
-//! one drawn last stays; once it's known there's none, none shows.
-//! Pictures drawn go from gpui's atlas once they no longer are.
+//! The preview picture over the seek bar.
+//!
+//! It shows the frame at the pointer, rotated and cropped as the block shows
+//! its own picture. It does not show during a drag, because the picture of the
+//! block follows the drag. The previous preview stays until the next one is
+//! ready. If there is no picture for a position, no preview shows. Old
+//! previews are removed from the texture atlas of gpui.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

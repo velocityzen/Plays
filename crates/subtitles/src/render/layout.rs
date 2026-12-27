@@ -1,8 +1,8 @@
-//! Text subtitles laid out as marks to paint: in the settings' style, near
-//! the bottom of the picture (or top, or middle, if the cue says, or in
-//! the box a WebVTT cue's settings give it, or stacked in its region),
-//! sized to it, and above the controls while they show; an ASS or SSA
-//! track's as its script has them (see [`styled`](crate::render::styled)).
+//! Lays out text subtitles as a list of marks to paint.
+//!
+//! Text goes near the bottom of the picture, or where its cue places it, and
+//! stays above the player controls. The text of ASS and SSA scripts is laid
+//! out by the `styled` module.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,35 +24,50 @@ use crate::style::{SubtitleEdge, SubtitleStyle};
 use crate::webvtt::{CueBox, Line, Region};
 use crate::ycbcr::YCbCr;
 
-/// How a picture shows: where it fits in a block, and how it's turned and
-/// cropped, which subtitles placed on it follow.
+/// How the picture is placed, rotated and cropped.
+///
+/// Implement it for the picture of your player, so that the subtitles follow
+/// the picture.
 pub trait Framing {
-    /// Where the picture goes in `bounds`: fitted in them, or covering
-    /// them.
+    /// Returns the position of the whole picture in `bounds`.
+    ///
+    /// If `cover` is `true`, the picture fills `bounds` and its edges can be
+    /// outside. Otherwise, the whole picture is inside `bounds`.
     fn fit(&self, bounds: Bounds<Pixels>, cover: bool) -> Bounds<Pixels>;
 
-    /// How wide and tall the decoded picture is when what's kept of it
-    /// shows at `shown`: before it's turned, and with what's cropped away.
+    /// Returns the width and height of the decoded picture, at the scale at
+    /// which it shows.
+    ///
+    /// `shown` is the area of the picture on the screen. The result is the
+    /// size before the rotation, and it includes the parts that are cropped.
     fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32);
 
-    /// Where a part of the decoded picture (`[x, y, width, height]`, in
-    /// fractions of it) shows, in fractions of the shown picture (past 0
-    /// to 1 where cropped away), and how to sample a picture of just that
-    /// part to draw it there. Points go where an affine map takes them
-    /// (turns, mirrors, crops): text laid out is kept while three corners
-    /// go where they went.
+    /// Returns where a part of the decoded picture shows.
+    ///
+    /// `rect` is the left, top, width and height of the part, as fractions of
+    /// the decoded picture. The result has the same four values as fractions
+    /// of the picture on the screen. They are outside the range 0 to 1 if the
+    /// part is cropped. The result also has the transformation to draw an
+    /// image in this part.
+    ///
+    /// The mapping must be affine, which means that it only moves, scales,
+    /// rotates, mirrors or crops the picture.
     fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform);
 
-    /// How many pixels across and down the decoded picture has, if it's
-    /// known: the size ASS outlines and shadows are in unless their script
-    /// says otherwise.
+    /// Returns the width and height of the decoded picture in pixels, if they
+    /// are known.
+    ///
+    /// They are the units of ASS outlines and shadows if the script does not
+    /// give others. The default implementation returns `None`.
     fn pixels(&self) -> Option<(f32, f32)> {
         None
     }
 
-    /// How the picture's R'G'B' is encoded as Y'CbCr, if it is: ASS
-    /// colors are carried into it from the encoding their script's YCbCr
-    /// Matrix names.
+    /// Returns the color encoding of the picture, if it is known.
+    ///
+    /// The colors of an ASS script are converted from its own encoding to this
+    /// one. The default implementation returns `None`, which leaves the colors
+    /// as written.
     fn ycbcr(&self) -> Option<YCbCr> {
         None
     }
@@ -481,7 +496,7 @@ fn scrolled(
         ScrollDirection::Left => (right - first, last - left),
         ScrollDirection::Right => (last - left, right - first),
     };
-    let moved = marquee.moved(way);
+    let moved = marquee.offset(way);
     match marquee.direction {
         ScrollDirection::Up => (0.0, -moved),
         ScrollDirection::Down => (0.0, moved),
@@ -922,7 +937,7 @@ fn wanted(
 /// The most boxes a cue on a line of its own is kept clear of: past them,
 /// which only a hostile file shows at once, it goes where it's wanted, as
 /// keeping each clear of all the rest takes as many steps as their cube.
-const MOST_KEPT_CLEAR: usize = 64;
+const MAX_KEPT_CLEAR: usize = 64;
 
 #[cfg(test)]
 thread_local! {
@@ -936,7 +951,7 @@ thread_local! {
 /// moved a row (`step`) at a time its own way, then the other; or, without
 /// a step, to the nearest place, just above or below what's in the way,
 /// the higher of two as near. Where nowhere is clear, or more than
-/// `MOST_KEPT_CLEAR` are taken, there.
+/// `MAX_KEPT_CLEAR` are taken, there.
 fn settle(
     block: &Block,
     wanted: f32,
@@ -945,7 +960,7 @@ fn settle(
     taken: &[[f32; 4]],
 ) -> f32 {
     let fitted = wanted.min(lower - block.height).max(upper);
-    if taken.len() > MOST_KEPT_CLEAR {
+    if taken.len() > MAX_KEPT_CLEAR {
         return fitted;
     }
     let fits = |y: f32| y >= upper - NEAR && y + block.height <= lower + NEAR;

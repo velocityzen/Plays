@@ -21,7 +21,7 @@ use enhancement::testing::{Layout, pq_media, profile_7_media, set_dovi_configura
 
 mod limits;
 mod playlists;
-use crate::testing::made::{in_own_folder, kept, made_from, made_in, media};
+use crate::testing::made::{in_own_folder, made_from, made_in, media, media_folder};
 use crate::testing::{forced_media, forced_media_in, http, stream_media};
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]
@@ -383,7 +383,7 @@ pub(super) fn settled(player: &mut Player, done: &mut impl FnMut(&mut Player) ->
         if idle(player, from) {
             return false;
         }
-        crate::testing::changed_since(seen);
+        crate::testing::wait_for_change(seen);
     }
 }
 
@@ -1220,7 +1220,7 @@ fn plays_on_when_the_sound_changes_its_channels() {
     // ADTS gives the channels in each frame, so the two join as one: mono,
     // then stereo.
     let path = made_in(
-        &kept(),
+        &media_folder(),
         "channels/mono-then-stereo.aac",
         &format!("{:?} then {:?}", args("1"), args("2")),
         |out| std::fs::write(out, [tone("1"), tone("2")].concat()).map_err(|err| err.to_string()),
@@ -2688,7 +2688,7 @@ fn a_cover_sent_shows_for_a_file_with_none_of_its_own() {
     }
 
     // One that never comes is waited for, and let go of with the player.
-    hold.next("/sent.png");
+    hold.hold_next("/sent.png");
     let mut player = opened(bare(), None);
     player.show_sent_cover(url("sent.png"));
     until(|| hold.held(Duration::ZERO));
@@ -3154,7 +3154,7 @@ pub(super) fn layered_media() -> PathBuf {
         ],
     );
     made_in(
-        &kept(),
+        &media_folder(),
         "layered.mp4",
         "ten-frames.mp4 as profile 7's enhancement layer, then as it is",
         |out| with_enhancement_layer(&plain, out).map_err(|err| err.to_string()),

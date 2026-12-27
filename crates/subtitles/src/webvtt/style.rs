@@ -1,8 +1,7 @@
-//! A WebVTT file's STYLE blocks: the CSS rules of `::cue` and `::cue()`,
-//! where what's before it matches a cue's originating element, that say
-//! how its cues' text looks: colour, background, weight, slant, lines,
-//! size and font. FFmpeg drops these blocks, so they're read from the
-//! file (see `Header`).
+//! The `STYLE` blocks of a WebVTT file.
+//!
+//! The CSS rules for `::cue` and `::cue()` are read. They can set the color,
+//! background, weight, slant, lines, size and font of the text.
 
 use std::sync::Arc;
 
@@ -10,8 +9,7 @@ use super::text::{Element, Style};
 use crate::css;
 use crate::cue::font_number;
 
-/// The rules of a file's STYLE blocks, in the order they apply: by
-/// specificity, then as they're written.
+/// The CSS rules of a WebVTT file, in the order in which they apply.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sheet {
     rules: Vec<Rule>,

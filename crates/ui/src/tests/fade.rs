@@ -26,10 +26,10 @@ fn it_fades_in_and_out_each_at_its_own_pace() {
     let mut fade = Fade::default();
     let start = Instant::now();
     assert_eq!(fade.at(start), 0., "gone till shown");
-    assert!(!fade.fading(start) && !fade.shown());
+    assert!(!fade.is_fading(start) && !fade.is_shown());
     fade.show(true, start, fades);
-    assert!(fade.shown());
-    assert!(fade.fading(start + ms(25)));
+    assert!(fade.is_shown());
+    assert!(fade.is_fading(start + ms(25)));
     assert!(near(fade.at(start + ms(50)), 0.5));
     fade.show(false, start + ms(50), fades);
     assert!(
@@ -37,10 +37,10 @@ fn it_fades_in_and_out_each_at_its_own_pace() {
         "out from halfway, slower"
     );
     assert_eq!(fade.at(start + ms(250)), 0.);
-    assert!(!fade.fading(start + ms(250)));
+    assert!(!fade.is_fading(start + ms(250)));
     fade.show(true, start + ms(250), fades);
     assert_eq!(fade.at(start + ms(350)), 1.);
-    assert!(!fade.fading(start + ms(350)));
+    assert!(!fade.is_fading(start + ms(350)));
     assert_eq!(Fade::new(true).at(start), 1., "in from the first");
     assert_eq!(Fade::new(false).at(start), 0.);
 
@@ -58,7 +58,7 @@ fn with_no_time_it_shows_and_hides_at_once() {
     let now = Instant::now();
     fade.show(true, now, Fades::NONE);
     assert_eq!(fade.at(now), 1.);
-    assert!(!fade.fading(now));
+    assert!(!fade.is_fading(now));
     fade.show(true, now, Fades::both(Duration::from_secs(60)));
     assert_eq!(fade.at(now), 1., "showing already");
     fade.show(false, now, Fades::NONE);
@@ -130,17 +130,17 @@ fn one_fades_in_over_the_other_which_goes_once_covered() {
     let start = Instant::now();
     let mut crossfade = Crossfade::default();
     assert_eq!((shown(&crossfade, start), crossfade.last()), (vec![], None));
-    assert!(!crossfade.fading(start));
+    assert!(!crossfade.is_fading(start));
     crossfade.show('a', start, ms(100));
     assert_eq!(shown(&crossfade, start), [('a', 100)], "at once");
-    assert!(!crossfade.fading(start));
+    assert!(!crossfade.is_fading(start));
 
     crossfade.show('b', start, ms(100));
     assert_eq!(crossfade.last(), Some(&'b'));
     assert_eq!(shown(&crossfade, start + ms(25)), [('a', 100), ('b', 25)]);
-    assert!(crossfade.fading(start + ms(25)));
+    assert!(crossfade.is_fading(start + ms(25)));
     assert!(crossfade.take_covered(start + ms(25)).is_empty());
-    assert!(!crossfade.fading(start + ms(100)));
+    assert!(!crossfade.is_fading(start + ms(100)));
     assert_eq!(crossfade.take_covered(start + ms(100)), ['a']);
     assert_eq!(shown(&crossfade, start + ms(100)), [('b', 100)]);
     assert_eq!(crossfade.take(), ['b']);
@@ -164,7 +164,7 @@ fn another_midway_fades_in_over_both_as_they_are() {
     assert_eq!(shown(&crossfade, covered), [('b', 100), ('c', 50)]);
 
     crossfade.show('d', covered, Duration::ZERO);
-    assert!(!crossfade.fading(covered));
+    assert!(!crossfade.is_fading(covered));
     assert_eq!(crossfade.take_covered(covered), ['b', 'c']);
     assert_eq!(shown(&crossfade, covered), [('d', 100)]);
 }

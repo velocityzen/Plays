@@ -1,6 +1,8 @@
-//! Two fingers going over a block on a trackpad, or a wheel turning: up
-//! turns its volume up and down turns it down, and right seeks forward and
-//! left back, as its volume and its seek bar do dragged.
+//! Swipes over a block with two fingers on a trackpad, or with a mouse wheel.
+//!
+//! A swipe up or down changes the volume. A swipe to the right or to the left
+//! moves playback forward or back. They work like a drag of the volume slider
+//! or of the seek bar.
 
 use std::time::Duration;
 

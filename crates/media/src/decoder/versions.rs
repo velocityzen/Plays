@@ -1,26 +1,31 @@
-//! An HLS stream played in the versions the abr crate picks as it plays.
+//! Plays an HLS stream and switches between its versions.
 //!
-//! FFmpeg plays one version at a time: a master playlist listing it alone
-//! (`hls`), whose playlists, cut to start where the input does and to end,
-//! and segments Plays serves FFmpeg (`segments`). To switch, the input ends
-//! before the segment the new version starts at. Once FFmpeg has handed on
-//! what it read, the new version opens from that segment, and each
-//! rendition from the segment after the last one read. Its packets go on
-//! after the old version's, in the first input's streams and time bases.
-//! Packets that start before what was handed on are left out, and a
-//! stream's new setup, as a new picture size's, comes with its first
-//! packet, and a picture's with each keyframe after (`splice`). A seek
-//! opens the version again where the input has nothing of the target.
+//! A version is the same content at another bitrate, and the `abr` crate
+//! chooses which one to read. FFmpeg opens only one version at a time. It gets
+//! a master playlist with this version alone, and playlists that Plays cuts to
+//! size. Plays also delivers the segments (`segments`).
 //!
-//! A live stream's playlists are read again as its server lists more. Once
-//! an input read all its server listed as it opened, the next opens at the
-//! segment after, once listed. Segments of its versions and renditions are
-//! matched by their numbers, as FFmpeg matches them. It starts, and goes
-//! live again, three segments from the end, as FFmpeg's does, and its
-//! inputs say no length, as FFmpeg's own does.
+//! # Switch to another version
 //!
-//! Played, a stream starts where it asks to (`EXT-X-START`): a live one is
-//! opened there, and the player seeks there in one that ends (`Partway`).
+//! The current input ends before the segment where the new version starts.
+//! After FFmpeg has read everything, the new version opens at that segment.
+//! Its packets continue those of the old version, in the streams and time
+//! bases of the first input (`splice`). A seek opens the version again if the
+//! current input does not contain the target.
+//!
+//! # Live streams
+//!
+//! Plays reads the playlist of a live stream again when the server lists more
+//! segments. When an input has read everything that was listed, the next one
+//! opens at the segment after it. The versions are matched by the numbers of
+//! their segments. Playback starts three segments before the end of the
+//! playlist.
+//!
+//! # Start position
+//!
+//! A stream can ask to start at a certain position (`EXT-X-START`). A live
+//! stream is opened there. In a stream that has an end, the player seeks there
+//! (`Partway`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -49,7 +54,7 @@ const MAX_PLAYLIST_BYTES: usize = 16 << 20;
 
 /// The most inputs it opens to go on in one: each a version that would
 /// not open, or whose segment came too slowly as it opened.
-const MOST_OPENS: usize = 4;
+const MAX_OPENS: usize = 4;
 
 /// The media playlists read, by address. One that ends is read once. A
 /// live one is read again once it is as old as its last segment is long.
@@ -92,7 +97,7 @@ impl Playlists {
         let mut playlist = playlist(fetching, url, &self.variables, self.reach)?;
         let before = (self.read.get(url).map(|read| &read.playlist)).or(self.last.as_ref());
         if let Some(before) = before {
-            playlist.place(before);
+            playlist.align_to(before);
         }
         let playlist = Arc::new(playlist);
         if !playlist.ended || self.last.is_some() {
@@ -116,7 +121,7 @@ impl Playlists {
     /// won't open.
     fn number_at(&mut self, fetching: &Fetching, url: &str, seconds: f64) -> u64 {
         self.get(fetching, url, None)
-            .map_or(0, |list| list.sequence_of(list.at(seconds)))
+            .map_or(0, |list| list.sequence_of(list.index_at(seconds)))
     }
 }
 
@@ -132,8 +137,14 @@ pub(super) struct Switching {
 }
 
 impl Switching {
-    /// The version of `ladder` to start at, opened for `source` as
-    /// `shared` plays it, and what switches it.
+    /// Opens the first version of `ladder` for the player that owns `shared`.
+    ///
+    /// Returns the input, and the state that is needed to switch between the
+    /// versions.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the version cannot be opened.
     pub fn open(source: &Source, ladder: Ladder, shared: &Arc<Shared>) -> Result<(Input, Self)> {
         // One with no bitrate is alone: it is never switched from.
         let bitrates = ladder.versions.iter().map(|v| v.bandwidth.max(1)).collect();
@@ -154,11 +165,16 @@ impl Switching {
         Self::open_with(fetching, ladder, None, true)
     }
 
-    /// The version of `ladder` to start at, opened for `source` alone, as
-    /// read but not played: what is read ahead is not known, and network
-    /// reads give up once `stop` says so. What's downloaded is kept in
-    /// `downloads`, if any, and it's read from `from`, if anywhere, where
-    /// it ends.
+    /// Opens the first version of `ladder` without a player.
+    ///
+    /// Downloaded segments are kept in `downloads`, if it is given. `from` is
+    /// the position to start at, and applies only to a stream that has an end.
+    /// Network reads end early when `stop` returns `true`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the version cannot be opened, or if `stop` ends the
+    /// attempt.
     pub fn open_alone(
         source: &Source,
         ladder: Ladder,
@@ -184,9 +200,16 @@ impl Switching {
         Self::open_with(fetching, ladder, from, false)
     }
 
-    /// The version of `ladder` to start at, opened as `fetching` fetches,
-    /// from `from` if it's said and the stream ends; or where a live stream
-    /// asks to start, if it's `played`.
+    /// Opens the first version of `ladder` and reads its segments through
+    /// `fetching`.
+    ///
+    /// `from` is the position to start at, and applies only to a stream that
+    /// has an end. If `played` is `true`, the start position that the stream
+    /// asks for is used too.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the version cannot be opened.
     pub fn open_with(
         fetching: Arc<Fetching>,
         ladder: Ladder,
@@ -202,15 +225,15 @@ impl Switching {
         let chosen = ladder.versions.get(version).context("no such version")?;
         let list = playlists.get(&fetching, &chosen.playlist, None)?;
         let from = from.filter(|_| list.ended);
-        let mut first = from.map_or(list.start(), |from| list.at(from.picture));
-        let usual = list.segments[list.start()].start;
-        let partway = (played.then(|| list.asked_start(ladder.asks)).flatten())
+        let mut first = from.map_or(list.default_start(), |from| list.index_at(from.picture));
+        let usual = list.segments[list.default_start()].start;
+        let partway = (played.then(|| list.requested_start(ladder.asks)).flatten())
             .filter(|asked| *asked != usual)
             .map(|asked| {
                 if list.ended {
                     return Partway::At(asked);
                 }
-                first = list.at(asked);
+                first = list.index_at(asked);
                 Partway::Behind(usual - asked)
             });
         let at = list.sequence_of(first);
@@ -218,7 +241,7 @@ impl Switching {
         for url in &ladder.renditions {
             let rendition = playlists.get(&fetching, url, None)?;
             renditions.push(if list.ended {
-                rendition.sequence_of(from.map_or(0, |from| rendition.at(from.sound)))
+                rendition.sequence_of(from.map_or(0, |from| rendition.index_at(from.sound)))
             } else {
                 at
             });
@@ -243,15 +266,17 @@ impl Switching {
         Ok((input, switching))
     }
 
-    /// Whether the stream ends, not live.
+    /// Returns `true` if the stream has an end, so that it is not live.
     pub fn ends(&self) -> bool {
         (self.reading.lock().lists.first()).is_some_and(|list| list.playlist.ended)
     }
 
-    /// Where the segments of the version it reads start, where the stream
-    /// ends and its times run on through all of it. They start with
-    /// keyframes if its playlist says so, or if `independent`, as its
-    /// master playlist does.
+    /// Returns the start of each segment of the current version.
+    ///
+    /// Returns `None` for a live stream, and for a stream with interrupted
+    /// timestamps or missing segments. `independent` says whether the master
+    /// playlist promises that each segment starts with a keyframe. The media
+    /// playlist can promise the same.
     pub fn listed(&self, independent: bool) -> Option<ListedSegments> {
         let reading = self.reading.lock();
         let list = &reading.lists.first()?.playlist;
@@ -300,7 +325,7 @@ fn open(
         let playlist = playlists.get(fetching, url, None)?;
         lists.push(Listed {
             url: url.clone(),
-            first: playlist.numbered(number),
+            first: playlist.index_of(number),
             playlist,
         });
     }
@@ -371,7 +396,7 @@ pub(super) struct Versions {
 }
 
 impl Versions {
-    /// `input`, as `switching` opened it, read on.
+    /// Creates the reader for `input`, which `switching` opened.
     pub fn new(input: Input, switching: Switching) -> Self {
         let streams: Vec<Stream> = input
             .streams()
@@ -445,7 +470,7 @@ impl Versions {
     fn segment_in(&mut self, from: &MediaPlaylist, at: usize, to: usize) -> u64 {
         let url = &self.ladder.versions[to].playlist;
         match self.playlists.get(&self.fetching, url, None) {
-            Ok(to) => to.sequence_of(to.segment_like(from, at)),
+            Ok(to) => to.sequence_of(to.matching_index(from, at)),
             Err(_) => from.sequence_of(at),
         }
     }
@@ -455,7 +480,7 @@ impl Versions {
     fn number_in(&mut self, from: usize, at: u64, to: usize) -> u64 {
         let url = &self.ladder.versions[from].playlist;
         match self.playlists.get(&self.fetching, url, None) {
-            Ok(list) => self.segment_in(&list, list.numbered(at), to),
+            Ok(list) => self.segment_in(&list, list.index_of(at), to),
             Err(_) => at,
         }
     }
@@ -473,7 +498,7 @@ impl Versions {
         streams_first: bool,
     ) -> Result<(), ffmpeg::Error> {
         let before = self.reading.lock().version;
-        for _ in 0..MOST_OPENS {
+        for _ in 0..MAX_OPENS {
             let opened = open(
                 &self.fetching,
                 &self.ladder,
@@ -677,7 +702,7 @@ impl Versions {
         };
         let url = &self.ladder.versions[version].playlist;
         let list = (self.playlists).get(&self.fetching, url, Some(Duration::ZERO))?;
-        let at = list.sequence_of(list.start());
+        let at = list.sequence_of(list.default_start());
         let renditions = vec![at; self.ladder.renditions.len()];
         Ok(self.go_on(version, at, &renditions, true)?)
     }

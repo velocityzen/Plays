@@ -1,5 +1,7 @@
-//! Finding other Plays that receive: mDNS for `_plays._tcp`, each by the
-//! id its advert gives. This Plays's own advert is left out.
+//! Finds other copies of Plays that accept casts.
+//!
+//! The search uses mDNS with the service type [`SERVICE`]. The receiver of
+//! this process is not in the results.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -14,36 +16,39 @@ use crate::capabilities::Capabilities;
 use crate::error::{Error, Result};
 use crate::message::PROTOCOL;
 
-/// The service a receiving Plays advertises.
+/// The mDNS service type of a receiver.
 pub const SERVICE: &str = "_plays._tcp.local.";
 
 /// The longest version a Plays is shown by, in characters.
-const MOST_VERSION: usize = 32;
+const MAX_VERSION: usize = 32;
 
-/// A change in what's found: a Plays added, its name, address or what it
-/// says it does changed, or gone.
+/// A change in the list of receivers.
 pub type Found = network::Found<Peer>;
 
-/// A receiving Plays found on the network.
+/// A receiver on the network.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Peer {
-    /// Its id, which stays as its name and address change: `id_of` its
-    /// key.
+    /// The id of the receiver. It stays the same when the name or the address
+    /// changes. See [`id_of`].
     pub id: String,
+    /// The name of the receiver, as text for the user.
     pub name: String,
-    /// Where it takes senders, in the order to try.
+    /// The addresses of the receiver, in the order to try them.
     pub addresses: Vec<SocketAddr>,
-    /// The version of Plays it is.
+    /// The version of Plays.
     pub version: String,
-    /// The version of the protocol it speaks: `PROTOCOL`, or an older or
-    /// a newer one.
+    /// The version of the protocol. Compare it with
+    /// [`PROTOCOL`], because it can be older or newer.
     pub protocol: u32,
+    /// The media that the receiver can play well.
     pub capabilities: Capabilities,
 }
 
 impl Peer {
-    /// As its advert describes it: `None` without an id, an address or a
-    /// protocol version that can be read.
+    /// Reads a receiver from its mDNS record.
+    ///
+    /// Returns `None` if the record has no id, no address or no valid protocol
+    /// version.
     pub fn from_record(record: &Record) -> Option<Self> {
         let id = record.txt("id").filter(|id| is_id(id))?;
         let addresses = record.socket_addresses();
@@ -60,15 +65,15 @@ impl Peer {
             id: id.to_owned(),
             name: network::shown_name(&record.instance),
             addresses,
-            version: version.chars().take(MOST_VERSION).collect(),
+            version: version.chars().take(MAX_VERSION).collect(),
             protocol,
             capabilities: Capabilities::from_txt(|key| record.txt(key)),
         })
     }
 }
 
-/// The id a receiving Plays is known by: the first 8 bytes of the SHA-512
-/// of its public key, in hex.
+/// Returns the id for a public key, which is the first 8 bytes of its SHA-512
+/// hash in hexadecimal.
 pub fn id_of(public: &[u8; 32]) -> String {
     pairing::hex::hex(&Sha512::digest(public)[..8])
 }
@@ -81,8 +86,10 @@ fn is_id(id: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The TXT record a receiving Plays advertises: its `id`, the protocol
-/// version (`pv`), its version of Plays (`v`), and its capabilities.
+/// Returns the TXT properties that announce a receiver.
+///
+/// They contain the `id`, the protocol version (`pv`), the `version` of Plays
+/// (`v`) and the `capabilities`.
 pub fn advert(id: &str, version: &str, capabilities: &Capabilities) -> Vec<(String, String)> {
     let mut txt = vec![
         ("id".to_owned(), id.to_owned()),
@@ -147,11 +154,17 @@ impl Protocol for Plays {
     }
 }
 
-/// Finds receiving Plays in the background, as they come and go.
+/// Finds receivers in the background.
+///
+/// The search stops when the browser is dropped.
 pub struct Browser(mdns::Browser<Plays>);
 
 impl Browser {
-    /// Start looking; what's found comes over the channel too.
+    /// Starts to search. The returned channel gets a message for each change.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if mDNS or a thread cannot start.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
         let (browser, found) = mdns::Browser::start().map_err(|err| match err {
             mdns::Error::Mdns(err) => Error::protocol(err.to_string()),
@@ -160,7 +173,7 @@ impl Browser {
         Ok((Self(browser), found))
     }
 
-    /// The Plays found so far.
+    /// Returns the receivers that are known now.
     pub fn devices(&self) -> Vec<Peer> {
         self.0.devices()
     }

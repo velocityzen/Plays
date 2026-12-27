@@ -1,12 +1,16 @@
-//! What the casting crates share on the network, so a fix in one reaches
-//! them all: connecting to the first of a device's addresses that takes
-//! it, connections taken that close for the other end however they're let
-//! go of (`Accepted`), as many at once as a server takes (`listening`),
-//! reading HTTP and RTSP messages within bounds and in time, names as
-//! they're shown, how many devices found are kept (`room`), what one
-//! claiming another's id is kept as, events sent with a bound on those
-//! waiting, the time as a test steps it, waiting on other threads, and,
-//! with the `mdns` feature, finding devices over mDNS.
+//! Network code that the casting crates share.
+//!
+//! - [`connect_first`] connects to a device that has several addresses.
+//! - [`listening`] accepts connections, with limits on how many are open.
+//! - [`http`] reads HTTP and RTSP messages, with limits on their size and
+//!   time.
+//! - [`events`] sends events between threads, with a limit on how many wait.
+//! - [`room`] limits how many found devices are stored.
+//! - [`clock`] and [`sync`] let threads wait, and let tests control the time.
+//! - `mdns` finds and announces devices. It needs the `mdns` feature.
+//!
+//! Devices on a network can send anything, by mistake or on purpose. For this
+//! reason, everything in this crate that takes data from a device has a limit.
 
 #![forbid(unsafe_code)]
 
@@ -27,19 +31,23 @@ use std::time::Duration;
 
 use clock::Clock;
 
-/// A change in what's found.
+/// A change in the list of devices that were found.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Found<D> {
+    /// A device appeared.
     Added(D),
-    /// Its name, address, or what it says of itself changed.
+    /// The name, the address or the properties of a device changed.
     Changed(D),
+    /// A device is gone.
     Removed(D),
 }
 
-/// A name a device gives, as it's shown: without control characters,
-/// which can't be shown and, a NUL, can't name a thread, nor those that
-/// turn text around (U+202A to U+202E, U+2066 to U+2069), which could
-/// make it read as another's; and without space around it.
+/// Cleans a name that a device gave, so that it is safe to show.
+///
+/// This function removes control characters and the spaces around the name. It
+/// also removes the characters that change the direction of text (U+202A to
+/// U+202E and U+2066 to U+2069), because they can make one name look like
+/// another.
 pub fn shown_name(name: &str) -> String {
     let turns = |c: char| matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     name.chars()
@@ -49,16 +57,19 @@ pub fn shown_name(name: &str) -> String {
         .to_owned()
 }
 
-/// What a device claiming `id` at `address` is kept as, where another
-/// heard of first has it: anyone on the network can give any id, so one
-/// doesn't take another's place, but is kept apart from it, till the first
-/// is gone.
+/// Returns a separate name for a device that uses an `id` which another device
+/// already has.
+///
+/// Any device can claim any id. The first device keeps the plain id, and the
+/// second one is stored under this name until the first one is gone.
 pub fn claimed(id: &str, address: IpAddr) -> String {
     format!("{id} at {address}")
 }
 
-/// Lock `mutex`, even if a thread panicked holding it: what it guards is
-/// still whole, as nothing here leaves it halfway changed.
+/// Locks `mutex`, even if a thread panicked while it held the lock.
+///
+/// Use this function only for data that is valid at every moment, because the
+/// thread can panic between two changes.
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -68,17 +79,24 @@ pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// How many of its `timeout`s `connect_first` tries addresses for in all.
 const TRIED_FOR: u32 = 3;
 
-/// Connect to the first of `addresses` that takes it within `timeout`, in
-/// order: a device on more than one network has an address on each, and
-/// not all reach it from here. Gives the address it was. It starts trying
-/// none after `TRIED_FOR` timeouts in all, so however many addresses take
-/// nothing, they hold it up for one timeout more than that at most; those
-/// refusing at once take next to none of it.
+/// Connects to the first address that accepts the connection, and returns that
+/// address.
+///
+/// A device on several networks has an address on each, and not all of them
+/// can be reached. This function tries the addresses in order, and waits up to
+/// `timeout` for each. After three times the `timeout` in total, it does not
+/// try any more addresses.
+///
+/// # Errors
+///
+/// Returns the error of the last attempt if no address accepts the connection.
+/// Returns an error of the kind [`NotFound`](io::ErrorKind::NotFound) if
+/// `addresses` is empty.
 pub fn connect_first(
     addresses: &[SocketAddr],
     timeout: Duration,
 ) -> io::Result<(TcpStream, SocketAddr)> {
-    connect_first_by(
+    connect_first_with_clock(
         addresses,
         timeout,
         &Clock::system(),
@@ -86,10 +104,15 @@ pub fn connect_first(
     )
 }
 
-/// As `connect_first`, each address tried with `connect`, the time they
-/// took read from `clock`: as a test has it, stepping the clock as long
-/// as each would take.
-pub fn connect_first_by<S>(
+/// Does the same as [`connect_first`], with a custom `connect` function and
+/// `clock`.
+///
+/// Tests use this function to control how long each attempt takes.
+///
+/// # Errors
+///
+/// Returns an error in the same cases as [`connect_first`].
+pub fn connect_first_with_clock<S>(
     addresses: &[SocketAddr],
     timeout: Duration,
     clock: &Clock,
@@ -113,10 +136,13 @@ pub fn connect_first_by<S>(
     Err(refused.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no address")))
 }
 
-/// A connection a listener took. Dropped, it's shut down both ways, not
-/// only closed here: on macOS a connection is taken, then kept from
-/// processes started after, so one started between the two has it too,
-/// and would keep it open, the other end waiting on it.
+/// A connection that a listener accepted, which closes completely when it is
+/// dropped.
+///
+/// On macOS, a process that starts at the wrong moment can inherit a new
+/// connection. A normal close does not end such a connection, because the
+/// other process still holds it. This type shuts the connection down in both
+/// directions instead, so that the other end always sees it close.
 #[derive(Debug)]
 pub struct Accepted(TcpStream);
 

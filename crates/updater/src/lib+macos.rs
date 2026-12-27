@@ -1,4 +1,4 @@
-//! macOS's code signatures, checked on an update before it's swapped in.
+//! Checks the code signature of an update on macOS.
 
 use std::path::Path;
 use std::process::Command;

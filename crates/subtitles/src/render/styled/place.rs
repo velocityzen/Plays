@@ -1,6 +1,6 @@
-//! Where lines go, by their alignments and margins or `\pos`, those that
-//! collide moved out of each other's way, and where each part of a line,
-//! its runs of glyphs, its drawings and its rules go in it.
+//! The places of lines, and of the runs, drawings and rules inside each line.
+//!
+//! It also moves lines apart if they overlap.
 
 use std::iter;
 use std::sync::Arc;

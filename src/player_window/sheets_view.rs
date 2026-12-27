@@ -1,16 +1,19 @@
-//! The sheets over a player window, which its `PlayerWindow` asks for
-//! (`Ask`) and what draws it holds while each is up: Open URL, what to call
-//! the window or a block, the palette, a TV's or speaker's PIN. What one
-//! is answered with is done through the window's commands or its
-//! `PlayerWindow`; once one is done with, the window takes the keys back,
-//! and keeps the sheet till it has faded out.
+//! The sheets that open over a player window.
+//!
+//! A sheet asks for a URL, a label, a command from the palette, or the PIN of
+//! a TV or a speaker. The [`PlayerWindow`] requests a sheet with [`Ask`], and
+//! the view of the window shows it. The view then passes the answer on as a
+//! command or as a call to the [`PlayerWindow`].
+//!
+//! When a sheet closes, the window gets the keys again. The view keeps the
+//! sheet until it has faded out.
 
 use gpui::prelude::*;
 use gpui::{AnyView, App, Context, Entity, EntityId, StyleRefinement, Subscription, Window};
 use serde_json::json;
 
 use super::pairing::{Pin, Then};
-use super::{Ask, PlayerWindow, PlayerWindowView, label_given};
+use super::{Ask, PlayerWindow, PlayerWindowView, parse_label};
 use crate::addresses::{AddressEvent, AddressSheet, Purpose};
 use crate::api::{self, Run, Target};
 use crate::audio::AudioEngine;
@@ -43,10 +46,10 @@ impl Sheets {
 
     /// Let go of those that have faded out.
     fn drop_gone(&mut self, cx: &App) {
-        (self.open_url).take_if(|(sheet, _)| sheet.read(cx).sheet().gone(cx));
-        (self.naming).take_if(|(sheet, _)| sheet.read(cx).sheet().gone(cx));
-        (self.palette).take_if(|(palette, _)| palette.read(cx).sheet().gone(cx));
-        (self.pairing).take_if(|pairing| pairing.sheet.read(cx).sheet().gone(cx));
+        (self.open_url).take_if(|(sheet, _)| sheet.read(cx).sheet().is_gone(cx));
+        (self.naming).take_if(|(sheet, _)| sheet.read(cx).sheet().is_gone(cx));
+        (self.palette).take_if(|(palette, _)| palette.read(cx).sheet().is_gone(cx));
+        (self.pairing).take_if(|pairing| pairing.sheet.read(cx).sheet().is_gone(cx));
     }
 }
 
@@ -205,7 +208,7 @@ impl PlayerWindowView {
 
     /// Ask for a name in a sheet `id` titled `title`, holding `name`, and
     /// hand the name typed, trimmed, to `name_it`, which says why it won't
-    /// do, as `label_given` may, the sheet staying up. Focuses the sheet up
+    /// do, as `parse_label` may, the sheet staying up. Focuses the sheet up
     /// already, if one is.
     fn ask_name(
         &mut self,
@@ -227,11 +230,11 @@ impl PlayerWindowView {
         let subscription =
             cx.subscribe_in(&sheet, window, move |this, sheet, event, window, cx| {
                 if let NameEvent::Name(name) = event
-                    && let Err(why) = label_given(name)
+                    && let Err(why) = parse_label(name)
                         .map_err(|why| format!("{}.", capitalized(&why)))
                         .and_then(|name| name_it(this, name, cx))
                 {
-                    sheet.update(cx, |sheet, cx| sheet.refuse(why, cx));
+                    sheet.update(cx, |sheet, cx| sheet.show_error(why, cx));
                     return;
                 }
                 sheet.update(cx, |sheet, cx| sheet.close(cx));
@@ -260,7 +263,7 @@ impl PlayerWindowView {
                         player_window.send_to_block(block, &cast.command, cast.args, cx);
                     });
                 }
-                (PairingEvent::Paired, Then::Play(_)) => AudioEngine::paired(cx),
+                (PairingEvent::Paired, Then::Play(_)) => AudioEngine::retry_after_pairing(cx),
                 // Not paired with: the sound doesn't wait for it, silent.
                 // Once this window is done updating, as it may be one.
                 (PairingEvent::Dismiss, Then::Play(device)) => {

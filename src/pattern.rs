@@ -1,35 +1,37 @@
-//! How a file shows in a line, by what its tags say: a pattern of text in
-//! which `{title}` and others (`Tag`) stand for what a file says. What it
-//! doesn't say is left out, with the text before it, or, in brackets, with
-//! the brackets.
+//! Patterns for a line of text about a file.
+//!
+//! A pattern is text with tags in braces, such as `{artist} – {title}`. Each
+//! [`Tag`] stands for a value of the file. If the file does not have a value,
+//! the line leaves out the tag and the text before it. If the tag is in
+//! parentheses or square brackets, the line leaves out the whole part.
 
 use media::{Source, Tags};
 
-/// The most characters in a pattern.
-pub const MOST_IN_A_PATTERN: usize = 200;
+/// The largest number of characters in a pattern.
+pub const MAX_PATTERN_CHARS: usize = 200;
 
 /// The most characters shown of what a tag says.
-const MOST_SHOWN: usize = 300;
+const MAX_SHOWN: usize = 300;
 
-/// What a pattern has a file say.
+/// A value of a file that a pattern can contain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tag {
-    /// Its title, or its name if it has none.
+    /// The title, or the name of the file if there is no title.
     Title,
-    /// Who made it: the artist, or the album's if it has none.
+    /// The artist, or the artist of the album if there is no artist.
     Artist,
     Album,
     AlbumArtist,
     Disc,
-    /// In two figures at least, as files are numbered: "03".
+    /// The track number, with at least two digits, such as `03`.
     Track,
     Year,
-    /// Its name.
+    /// The name of the file.
     File,
 }
 
 impl Tag {
-    /// Each, by its name in a pattern.
+    /// All tags, with their names in a pattern.
     pub const ALL: [(Tag, &str); 8] = [
         (Tag::Title, "title"),
         (Tag::Artist, "artist"),
@@ -51,7 +53,7 @@ impl Tag {
         let text = |text: &Option<String>| text.as_deref().and_then(shown);
         match self {
             Self::Title => text(&tags.title).or_else(|| shown(name)),
-            Self::Artist => tags.by().and_then(shown),
+            Self::Artist => tags.artist_or_album_artist().and_then(shown),
             Self::Album => text(&tags.album),
             Self::AlbumArtist => text(&tags.album_artist),
             Self::Disc => tags.disc.map(|disc| disc.to_string()),
@@ -63,22 +65,23 @@ impl Tag {
 }
 
 /// `text` as it shows in one line: its line breaks as spaces, without what
-/// `network::shown_name` leaves out, and `MOST_SHOWN` characters at most.
+/// `network::shown_name` leaves out, and `MAX_SHOWN` characters at most.
 fn shown(text: &str) -> Option<String> {
     let line: Vec<&str> = text.split_whitespace().collect();
     let line = network::shown_name(&line.join(" "));
-    let line: String = line.chars().take(MOST_SHOWN).collect();
+    let line: String = line.chars().take(MAX_SHOWN).collect();
     (!line.is_empty()).then_some(line)
 }
 
-/// `text` as a pattern: without control characters, and cut to
-/// `MOST_IN_A_PATTERN` characters.
+/// Converts `text` into a valid pattern. This removes control characters, and
+/// everything after the first [`MAX_PATTERN_CHARS`] characters.
 pub fn fitted(text: &str) -> String {
     let kept = text.chars().filter(|c| !c.is_control());
-    kept.take(MOST_IN_A_PATTERN).collect()
+    kept.take(MAX_PATTERN_CHARS).collect()
 }
 
-/// Every tag as a pattern has it, listed in words: "{title}, … and {file}".
+/// Returns a list of all tags as text for the user, such as "{title}, … and
+/// {file}".
 pub fn tags() -> String {
     let named: Vec<String> = Tag::ALL
         .iter()
@@ -97,11 +100,12 @@ enum Part {
     Bracketed(char, Vec<Part>, char),
 }
 
-/// A pattern, read.
+/// A pattern that is ready to use.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pattern(Vec<Part>);
 
-/// A part of a line: what names the file, or what else it says.
+/// A part of a line. `names` tells whether the part is the name of the file,
+/// or other information about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub text: String,
@@ -109,8 +113,10 @@ pub struct Run {
 }
 
 impl Pattern {
-    /// The one `text` says. A `{…}` that's none of `Tag`'s, and a bracket
-    /// with no other, or with no tag in it, are text.
+    /// Reads a pattern.
+    ///
+    /// Every text is valid. Unknown tags, brackets without a partner, and
+    /// brackets without a tag inside are normal text.
     pub fn new(text: &str) -> Self {
         let text = fitted(text);
         let mut rest = text.as_str();
@@ -142,7 +148,8 @@ impl Pattern {
         Self(parts)
     }
 
-    /// Whether it has a file say more than its name.
+    /// Returns `true` if the pattern contains a tag other than `{file}`. The
+    /// caller must then read the tags of the file.
     pub fn reads_tags(&self) -> bool {
         fn any(parts: &[Part]) -> bool {
             parts.iter().any(|part| match part {
@@ -154,8 +161,8 @@ impl Pattern {
         any(&self.0)
     }
 
-    /// The line of `source`, whose tags say `tags`: its name, where the
-    /// pattern has it say nothing.
+    /// Returns the line for the file `source` with these `tags`. If the line
+    /// is empty, it contains the name of the file.
     pub fn line(&self, source: &Source, tags: &Tags) -> Vec<Run> {
         let name = source.name();
         let mut line = filled(&self.0, tags, &name);
@@ -185,7 +192,7 @@ impl Pattern {
     }
 }
 
-/// What `line` says, whole.
+/// Joins the parts of a line into one text.
 pub fn text(line: &[Run]) -> String {
     line.iter().map(|run| run.text.as_str()).collect()
 }

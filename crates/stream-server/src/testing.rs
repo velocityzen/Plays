@@ -1,16 +1,18 @@
-//! What a cast's re-encoding does to its frames, for the benchmarks:
+//! Helpers for benchmarks and tests of the code that re-encodes video.
 //!
-//! - subtitles drawn: a bitmap or text drawn into patches of a frame on the
-//!   CPU, as when what shows changes, and those blended into each frame;
-//!   and on macOS, drawn into the frames' layer on the GPU, and each frame
-//!   copied into a pixel buffer and the layer blended into it
-//! - HDR converted for a device: a frame's rows (`HdrRows`)
+//! These helpers are for benchmarks:
 //!
-//! And for tests that re-encode, whether they can here (`encodes_here`);
-//! for tests that make media, the `ffmpeg` tool (`ffmpeg`); for those
-//! that stop listening, whether nothing listens (`nothing_listens_at`);
-//! and for the player's, a subtitle file's cues as a cast has them
-//! (`cues`).
+//! - [`Bitmap`] and [`TextTiles`] draw subtitles into patches on the CPU, and
+//!   [`blend()`] puts the patches into a frame.
+//! - `Gpu` does the same on the GPU, on macOS.
+//! - [`HdrRows`] converts the rows of an HDR frame.
+//!
+//! These helpers are for tests:
+//!
+//! - [`encodes_here`] tells if this computer has a hardware encoder.
+//! - [`ffmpeg()`] runs the `ffmpeg` tool.
+//! - [`nothing_listens_at`] tells if a port is closed.
+//! - [`cues`] reads the cues of a subtitle file.
 
 use std::io::{self, Read};
 use std::net::{SocketAddr, TcpStream};
@@ -38,10 +40,11 @@ use crate::media::{Opener, Source};
 use crate::overlay::{Coding, Image};
 use crate::{SubtitleSource, VideoCodec};
 
-/// Whether this computer has a hardware encoder for `codec`, 10-bit if
-/// `ten_bit`, as a plan for 720p would find it; said where it hasn't, for
-/// the tests that re-encode to go unchecked on one with none, as Linux
-/// without VA-API or NVENC.
+/// Returns `true` if this computer has a hardware encoder for a codec.
+///
+/// The function tries a picture of 1280×720 pixels, with 10 bits for each
+/// color sample if `ten_bit` is `true`. If there is no encoder, it reports a
+/// skipped test, and the test must then return.
 pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
     crate::init();
     let here = encode::video_encoder(codec, 1280, 720, ten_bit).is_some();
@@ -55,8 +58,14 @@ pub fn encodes_here(codec: VideoCodec, ten_bit: bool) -> bool {
     here
 }
 
-/// Every cue of the first stream of the subtitle file at `path`, as a cast
-/// that draws them has them: when it starts and ends, and its texts.
+/// Returns all cues of the first stream of a subtitle file.
+///
+/// Each cue has its start and its end in seconds, and its texts. The texts are
+/// in the form that a cast draws into the video.
+///
+/// # Panics
+///
+/// Panics if the file cannot be read.
 pub fn cues(path: &Path) -> Vec<(f64, f64, Vec<subtitles::Text>)> {
     let file = SubtitleSource::File {
         path: path.to_owned(),
@@ -73,22 +82,22 @@ pub fn cues(path: &Path) -> Vec<(f64, f64, Vec<subtitles::Text>)> {
         .collect()
 }
 
-/// The `ffmpeg` tool, reading no keys: given the terminal, as `status()`
-/// and `spawn()` give it, it puts it in raw mode to read them, and several
-/// at once, as tests run, leave it so, echoing nothing and taking Return
-/// for no end of a line, which a prompt after them, as script/release's,
-/// waits on for good.
+/// Returns a command that runs the `ffmpeg` tool without input from the
+/// terminal.
+///
+/// Without this option, `ffmpeg` can leave the terminal in raw mode, in which
+/// the terminal does not show what you type.
 pub fn ffmpeg() -> Command {
     let mut ffmpeg = Command::new("ffmpeg");
     ffmpeg.arg("-nostdin");
     ffmpeg
 }
 
-/// Whether nothing listens at `at`: a connection there is refused, or
-/// reset with nothing said. A listener closed as another thread starts a
-/// process is held by that process till it starts, which on macOS takes
-/// a connection meanwhile and resets it. One that listens keeps what it
-/// takes, or closes it.
+/// Returns `true` if no program listens at an address.
+///
+/// The function tries to connect. It returns `true` if the connection is
+/// refused, or if it is reset before any data arrives. On macOS, a closed
+/// listener can reset a connection while another thread starts a process.
 pub fn nothing_listens_at(at: SocketAddr) -> bool {
     let Ok(mut open) = TcpStream::connect(at) else {
         return true;
@@ -99,11 +108,11 @@ pub fn nothing_listens_at(at: SocketAddr) -> bool {
     )
 }
 
-/// What's drawn into frames: their patches.
+/// Subtitles that are ready to go into frames.
 pub struct Drawn(Vec<Patch>);
 
 impl Drawn {
-    /// How many patches, and how many of their pixels.
+    /// Returns the number of patches, and the number of pixels in all of them.
     pub fn size(&self) -> (usize, usize) {
         (
             self.0.len(),
@@ -112,7 +121,9 @@ impl Drawn {
     }
 }
 
-/// A frame of `size`, mid-grey: P010 if `ten_bit`, else NV12.
+/// Returns a gray frame of a size in pixels.
+///
+/// The format is P010 if `ten_bit` is `true`, and NV12 otherwise.
 pub fn frame(size: (u32, u32), ten_bit: bool) -> frame::Video {
     let format = if ten_bit { Pixel::P010LE } else { Pixel::NV12 };
     let mut frame = frame::Video::new(format, size.0, size.1);
@@ -139,15 +150,17 @@ fn coding(height: u32, ten_bit: bool) -> Coding {
     Coding::of(ten_bit.then_some(&hdr10), height)
 }
 
-/// A bitmap subtitle's image, on its canvas.
+/// A bitmap subtitle image on its canvas.
 pub struct Bitmap {
     image: Image,
     canvas: (u32, u32),
 }
 
 impl Bitmap {
-    /// `size` pixels at `at` on `canvas`, each an index into `palette`
-    /// (`0xAARRGGBB`).
+    /// Creates an image of `size` pixels at the position `at` on a canvas.
+    ///
+    /// `indices` has one entry for each pixel, row by row. Each entry selects
+    /// a color from `palette`, which has colors in the form `0xAARRGGBB`.
     pub fn new(
         canvas: (u32, u32),
         at: (i32, i32),
@@ -166,8 +179,10 @@ impl Bitmap {
         Self { image, canvas }
     }
 
-    /// Drawn into frames of `size`, its canvas stretched over them, as
-    /// when its display set shows: P010's HDR10 colors if `ten_bit`.
+    /// Draws the image for frames of a size, with its canvas stretched over
+    /// the frame.
+    ///
+    /// The colors are HDR10 if `ten_bit` is `true`, and SDR otherwise.
     pub fn drawn(&self, size: (u32, u32), ten_bit: bool) -> Drawn {
         let coding = coding(size.1, ten_bit);
         let size = (size.0 as usize, size.1 as usize);
@@ -179,11 +194,15 @@ impl Bitmap {
     }
 }
 
-/// A frame's tiles, to draw text into.
+/// A frame of small tiles to draw text into.
+///
+/// A tile takes memory only after something is drawn into it.
 pub struct TextTiles(Tiles);
 
 impl TextTiles {
-    /// For frames of `size`: P010's HDR10 colors if `ten_bit`.
+    /// Creates empty tiles for frames of a size in pixels.
+    ///
+    /// The colors are HDR10 if `ten_bit` is `true`, and SDR otherwise.
     pub fn new(size: (u32, u32), ten_bit: bool) -> Self {
         Self(Tiles::new(
             (size.0 as usize, size.1 as usize),
@@ -191,7 +210,7 @@ impl TextTiles {
         ))
     }
 
-    /// Those drawn into.
+    /// Returns the tiles that something was drawn into.
     pub fn drawn(self) -> Drawn {
         Drawn(self.0.patches())
     }
@@ -211,13 +230,13 @@ impl Target for TextTiles {
     }
 }
 
-/// Blend `drawn` into `frame`, as into each frame while it shows.
+/// Blends drawn subtitles into a frame on the CPU.
 pub fn blend(frame: &mut frame::Video, drawn: &Drawn) {
     blend::blend(frame, &drawn.0);
 }
 
-/// A cast's frames' layer on the GPU, and the pixel buffers its frames go
-/// to the encoder in, as macOS re-encodes them.
+/// The subtitle layer of a cast on the GPU, with the pixel buffers of its
+/// frames.
 #[cfg(target_os = "macos")]
 pub struct Gpu {
     layer: Layer,
@@ -231,7 +250,14 @@ pub struct Gpu {
 
 #[cfg(target_os = "macos")]
 impl Gpu {
-    /// For frames of `size`: P010 in HDR10 if `ten_bit`, else NV12 in SDR.
+    /// Creates an empty layer for frames of a size in pixels.
+    ///
+    /// The frames are P010 in HDR10 if `ten_bit` is `true`, and NV12 in SDR
+    /// otherwise.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pixel buffers cannot be created.
     pub fn new(size: (u32, u32), ten_bit: bool) -> Self {
         let format = if ten_bit { Pixel::P010LE } else { Pixel::NV12 };
         Self {
@@ -243,8 +269,12 @@ impl Gpu {
         }
     }
 
-    /// `bitmap` drawn into the layer, as when its display set starts
-    /// showing.
+    /// Draws a bitmap subtitle into the layer, in place of the previous
+    /// content.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the GPU cannot draw it.
     pub fn draw_bitmap(&mut self, bitmap: &Bitmap) {
         self.sets += 1;
         let images = std::slice::from_ref(&bitmap.image);
@@ -255,8 +285,11 @@ impl Gpu {
         assert!(self.layer.shows(), "drawn");
     }
 
-    /// `cues` drawn into the layer by `typeset`, as when they start
-    /// showing.
+    /// Draws text cues into the layer, in place of the previous content.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the GPU cannot draw them.
     pub fn draw_text(&mut self, cues: &Showing, typeset: &mut dyn Typeset) {
         let text = Text {
             showing: Arc::clone(cues),
@@ -266,9 +299,14 @@ impl Gpu {
         assert!(self.layer.shows(), "drawn");
     }
 
-    /// `frame` copied into a pixel buffer, and what's drawn blended into
-    /// it, if anything is, as a frame goes to the encoder: the last
-    /// frame's blend waited for once this one's has started.
+    /// Copies a frame into a pixel buffer, and starts to blend the layer into
+    /// it.
+    ///
+    /// The function then waits for the blend of the previous frame.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the frame cannot be copied, or if a blend fails.
     pub fn send(&mut self, frame: &frame::Video) {
         let buffer = self.frames.copied(frame).expect("copied");
         let blend = if self.layer.shows() {
@@ -282,17 +320,15 @@ impl Gpu {
         }
     }
 
-    /// Nothing shows from now on.
+    /// Hides the layer in the frames that follow.
     pub fn clear(&mut self) {
         self.layer.clear();
     }
 }
 
-/// A frame's rows converted for a cast, as its re-encoding converts each
-/// HDR frame once it's scaled into RGB48, or Dolby Vision's into 16-bit
-/// planes, and before that's scaled into what's encoded: fitted to SDR,
-/// or Dolby Vision's reshaped into SDR or HDR10. Its samples ramp along
-/// each row.
+/// The rows of a test frame, for a benchmark of the HDR conversion.
+///
+/// The samples form a ramp along each row.
 pub struct HdrRows {
     converter: Converter,
     converting: Converting,
@@ -308,8 +344,10 @@ enum Converting {
 }
 
 impl HdrRows {
-    /// A frame of `size` in PQ or HLG, fitted to SDR by its video's `peak`
-    /// in nits, if it's known.
+    /// Creates a PQ or HLG frame that [`convert`](Self::convert) maps to SDR.
+    ///
+    /// `size` is in pixels. `peak` is the peak brightness of the video in
+    /// nits, or `None` if it is not known.
     pub fn fitted(size: (u32, u32), transfer: ::hdr::Transfer, peak: Option<f32>) -> Self {
         Self {
             converter: Converter::with_ramps(size.0, size.1),
@@ -318,8 +356,10 @@ impl HdrRows {
         }
     }
 
-    /// A frame of `size` in Dolby Vision's IPT, reshaped by `reshaping`
-    /// into HDR10 (`hdr10`), or fitted to SDR by its peak.
+    /// Creates a Dolby Vision frame in the IPT color space.
+    ///
+    /// [`convert`](Self::convert) applies `reshaping`. The result is HDR10 if
+    /// `hdr10` is `true`, and SDR otherwise.
     pub fn reshaped(size: (u32, u32), reshaping: ::hdr::Reshaping, hdr10: bool) -> Self {
         Self {
             converter: Converter::with_ramps(size.0, size.1),
@@ -331,13 +371,13 @@ impl HdrRows {
         }
     }
 
-    /// How many pixels it has.
+    /// Returns the number of pixels of the frame.
     pub fn pixels(&self) -> usize {
         self.converter.pixels()
     }
 
-    /// Converted, its rows shared out among the threads of the pool it's
-    /// in, as a cast's are among the cores.
+    /// Converts all rows of the frame, on the threads of the current `rayon`
+    /// pool.
     pub fn convert(&mut self) {
         let conversion = match &self.converting {
             Converting::Fitted(transfer) => Conversion::ToSdr(*transfer),

@@ -1,4 +1,5 @@
-//! macOS: the Dock's icon while Plays runs, and the app bundle's own.
+//! The app icon on macOS: the icon in the Dock, and the custom icon of the app
+//! bundle.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -20,9 +21,11 @@ const OWN_ICON: &str = "Icon\r";
 /// failing, throwing or crashing.
 static GIVING: Mutex<()> = Mutex::new(());
 
-/// Show `color`'s icon in the Dock and keep it on the app bundle Plays
-/// runs from; nowhere when it runs from elsewhere, a build, or off the
-/// main thread, where AppKit isn't asked.
+/// Shows the icon of `color` in the Dock, and saves it as the custom icon of
+/// the app bundle.
+///
+/// It does nothing if Plays does not run from an app bundle. It also does
+/// nothing outside the main thread, because AppKit is not available there.
 pub fn show(color: IconColor, moment: Moment) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -50,8 +53,10 @@ pub fn show(color: IconColor, moment: Moment) {
     }
 }
 
-/// The app bundle the program `exe` runs from, if it's in one:
-/// `Plays.app` of `Plays.app/Contents/MacOS/plays`.
+/// Returns the app bundle that contains the program `exe`, or `None` if there
+/// is none.
+///
+/// For `Plays.app/Contents/MacOS/plays`, this is `Plays.app`.
 pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
@@ -61,22 +66,27 @@ pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
     (named(macos, "MacOS") && named(contents, "Contents") && app).then(|| bundle.to_owned())
 }
 
-/// `color`'s icon's name in the app bundle, as script/bundle-macos
-/// compiles it, by what Settings call it: none for Pink, the bundle's own.
+/// Returns the name of the icon for `color` in the app bundle.
+///
+/// Returns `None` for pink, which is the icon of the bundle itself.
+/// `script/bundle-macos` creates the other icons under these names.
 pub fn icon_name(color: IconColor) -> Option<String> {
     let (_, name) = ICON_COLORS.iter().find(|&&(each, _)| each == color)?;
     (color != IconColor::Pink).then(|| format!("AppIcon{name}"))
 }
 
-/// Whether the app `bundle` has an icon of its own.
+/// Returns `true` if the app `bundle` has a custom icon.
 pub fn has_own(bundle: &Path) -> bool {
     bundle.join(OWN_ICON).exists()
 }
 
-/// Give the app `bundle` `image` as its own icon, as Get Info does, or
-/// none, taking its own off. As Plays starts, one is only given where it
-/// has none, as an update leaves it, and one given by hand is left be.
-/// Whether it changed. From any thread, one at a time.
+/// Sets `image` as the custom icon of the app `bundle`, and returns whether
+/// the icon changed.
+///
+/// `None` as the image removes the custom icon. With [`Moment::Launch`], an
+/// icon is set only if the bundle has none, and nothing is removed. This
+/// restores the icon after an update and keeps an icon that the user set. Any
+/// thread can call this function. The calls run one at a time.
 pub fn keep(bundle: &Path, image: Option<&NSImage>, moment: Moment) -> Result<bool, String> {
     let _turn = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
     let own = has_own(bundle);

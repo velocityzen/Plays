@@ -1,5 +1,7 @@
-//! A master playlist (RFC 8216, 4.3.4): the variants of a stream, each a
-//! media playlist, and the renditions they play with.
+//! Master playlists, as defined in RFC 8216, section 4.3.4.
+//!
+//! A master playlist lists the variants of a stream and the renditions that
+//! play with them. Each variant has a media playlist of its own.
 
 use url::Url;
 
@@ -14,39 +16,53 @@ const SOUND_CODECS: [&str; 9] = [
 /// The kinds of rendition a variant names a group of.
 const GROUPS: [&str; 4] = ["AUDIO", "VIDEO", "SUBTITLES", "CLOSED-CAPTIONS"];
 
-/// A master playlist, its variables replaced.
+/// A parsed master playlist.
+///
+/// References to variables are already replaced with their values, and all
+/// addresses are absolute.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Master {
-    /// In the order it lists them.
+    /// The variants, in the order that the playlist lists them.
     pub variants: Vec<Variant>,
+    /// The renditions, in the order that the playlist lists them.
     pub renditions: Vec<Rendition>,
-    /// Its other tags, as written: what it says of every variant.
+    /// The tags that apply to the whole playlist, as written. Tags that
+    /// describe one variant or rendition are not included.
     pub tags: Vec<String>,
-    /// What it defines, for its media playlists to import.
+    /// The variables that this playlist defines. Pass them to
+    /// [`MediaPlaylist::parse`](crate::MediaPlaylist::parse), because a media
+    /// playlist can import them.
     pub variables: Variables,
-    /// Where it says each of its media playlists starts playing.
+    /// The position where playback starts, if the playlist sets one. It
+    /// applies to each of its media playlists.
     pub start: Option<Start>,
 }
 
-/// A variant: one version of the stream, as `EXT-X-STREAM-INF` says.
+/// One version of a stream, described by an `EXT-X-STREAM-INF` tag.
+///
+/// The methods of this type read the attributes of the tag. They return `None`
+/// when the tag does not have the attribute, or when its value cannot be read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Variant {
-    /// Its media playlist.
+    /// The absolute address of the media playlist for this variant.
     pub url: Url,
-    /// Its tag's attributes, as written.
+    /// The attributes of the tag, as written.
     pub attributes: Attributes,
-    /// Where it is listed, counting the variants and renditions before
-    /// it, as FFmpeg numbers their streams.
+    /// The number of variants and renditions that the playlist lists before
+    /// this one. FFmpeg numbers its streams in the same way.
     pub listed: usize,
 }
 
 impl Variant {
-    /// Its peak bits a second, as it says.
+    /// Returns the peak bitrate, in bits per second.
     pub fn bandwidth(&self) -> Option<u64> {
         self.attributes.get("BANDWIDTH")?.parse().ok()
     }
 
-    /// The codecs it says it has, each as named.
+    /// Returns the codecs that the variant uses, such as `avc1.64001f` and
+    /// `mp4a.40.2`.
+    ///
+    /// The list is empty when the tag names no codecs.
     pub fn codecs(&self) -> Vec<&str> {
         let codecs = self.attributes.get("CODECS").unwrap_or_default();
         codecs
@@ -56,42 +72,48 @@ impl Variant {
             .collect()
     }
 
-    /// Its picture's width and height, as it says.
+    /// Returns the width and height of the picture, in pixels.
     pub fn resolution(&self) -> Option<(u32, u32)> {
         let (width, height) = self.attributes.get("RESOLUTION")?.split_once('x')?;
         Some((width.parse().ok()?, height.parse().ok()?))
     }
 
-    /// The shorter side of its picture, as it says.
+    /// Returns the length of the shorter side of the picture, in pixels.
     pub fn short_side(&self) -> Option<u32> {
         self.resolution().map(|(width, height)| width.min(height))
     }
 
-    /// Its frames a second, as it says.
+    /// Returns the frame rate, in frames per second.
     pub fn frame_rate(&self) -> Option<f64> {
         self.attributes.get("FRAME-RATE")?.parse().ok()
     }
 
-    /// `SDR`, `PQ` or `HLG`, as it says.
+    /// Returns the dynamic range of the video: `SDR`, `PQ` or `HLG`.
     pub fn video_range(&self) -> Option<&str> {
         self.attributes.get("VIDEO-RANGE")
     }
 
-    /// The group of renditions of `kind` it plays with: of `AUDIO`,
-    /// `VIDEO`, `SUBTITLES` or `CLOSED-CAPTIONS`.
+    /// Returns the name of the rendition group that this variant uses for
+    /// `kind`.
+    ///
+    /// The `kind` is `AUDIO`, `VIDEO`, `SUBTITLES` or `CLOSED-CAPTIONS`.
     pub fn group(&self, kind: &str) -> Option<&str> {
         self.attributes.get(kind)
     }
 
-    /// Whether it has sound and no picture, as its size and codecs say.
+    /// Returns `true` if the variant has sound and no picture, according to
+    /// its resolution and codecs.
     pub fn is_sound_only(&self) -> bool {
         let codecs = self.codecs();
         self.resolution().is_none() && !codecs.is_empty() && codecs.into_iter().all(is_sound)
     }
 
-    /// Whether it plays as `other` does, so that one may follow the other:
-    /// with codecs of the same kinds, as far as both say, and the same
-    /// groups of renditions.
+    /// Returns `true` if a player can switch between this variant and `other`
+    /// during playback.
+    ///
+    /// Both variants must use the same rendition groups and the same kinds of
+    /// codec. The codecs are not compared when one of the variants does not
+    /// list them.
     pub fn plays_as(&self, other: &Variant) -> bool {
         let kinds = |variant: &Variant| {
             variant.attributes.get("CODECS").map(|_| {
@@ -109,7 +131,8 @@ impl Variant {
                 .all(|kind| self.group(kind) == other.group(kind))
     }
 
-    /// Whether it plays with `rendition`: one in a group it names.
+    /// Returns `true` if `rendition` is in one of the groups that this variant
+    /// uses.
     pub fn plays_with(&self, rendition: &Rendition) -> bool {
         let (Some(kind), Some(group)) = (rendition.kind(), rendition.group()) else {
             return false;
@@ -118,41 +141,60 @@ impl Variant {
     }
 }
 
-/// A rendition, as `EXT-X-MEDIA` says: sound, a picture, subtitles or
-/// captions that variants play with.
+/// An alternative track that plays with a variant, described by an
+/// `EXT-X-MEDIA` tag.
+///
+/// A rendition is an audio track, a video track, subtitles or closed captions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rendition {
-    /// Its media playlist, if it has one of its own.
+    /// The absolute address of the media playlist for this rendition. It is
+    /// `None` when the rendition is part of the variant's own media.
     pub url: Option<Url>,
-    /// Its tag's attributes, as written.
+    /// The attributes of the tag, as written.
     pub attributes: Attributes,
-    /// Where it is listed, counting the variants and renditions before
-    /// it, as FFmpeg numbers their streams.
+    /// The number of variants and renditions that the playlist lists before
+    /// this one. FFmpeg numbers its streams in the same way.
     pub listed: usize,
 }
 
 impl Rendition {
-    /// `AUDIO`, `VIDEO`, `SUBTITLES` or `CLOSED-CAPTIONS`.
+    /// Returns the kind of rendition: `AUDIO`, `VIDEO`, `SUBTITLES` or
+    /// `CLOSED-CAPTIONS`.
     pub fn kind(&self) -> Option<&str> {
         self.attributes.get("TYPE")
     }
 
-    /// The group it is in.
+    /// Returns the name of the group that the rendition is in.
     pub fn group(&self) -> Option<&str> {
         self.attributes.get("GROUP-ID")
     }
 }
 
-/// Whether `text` is a master playlist, as it lists variants, rather than
-/// a media one.
+/// Returns `true` if `text` is a master playlist, and `false` if it is a media
+/// playlist.
+///
+/// A playlist is a master playlist when it lists at least one variant. This
+/// function does not make sure that the rest of the text is valid.
 pub fn is_master(text: &str) -> bool {
     lines(text).any(|line| line.starts_with("#EXT-X-STREAM-INF:"))
 }
 
 impl Master {
-    /// The master playlist `text`, which came from `url`, every address in
-    /// it made whole, its variables replaced. A variant's address is the
-    /// next line after its tag that is not one.
+    /// Parses the master playlist `text`, which came from `url`.
+    ///
+    /// Relative addresses are resolved against `url`. References to variables
+    /// are replaced with their values.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in these cases:
+    ///
+    /// - [`Error::NotAPlaylist`]: the text does not start with `#EXTM3U`.
+    /// - [`Error::NoVariant`]: the playlist lists no variants.
+    /// - [`Error::BadTag`]: a variant has no address.
+    /// - [`Error::BadUri`]: an address is not valid.
+    /// - [`Error::BadDefine`], [`Error::Undefined`] or [`Error::TooLong`]: a
+    ///   variable is not valid.
     pub fn parse(text: &str, url: &Url) -> Result<Self, Error> {
         let mut lines = lines(text);
         if lines.next() != Some("#EXTM3U") {

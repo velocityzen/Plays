@@ -1,6 +1,5 @@
-//! The pieces a line is drawn in, a part or a run of glyphs each, and
-//! the projections those turned, slanted or stretched are drawn
-//! through, as libass turns them.
+//! The parts of a line that are rotated, slanted or stretched, and their
+//! projections.
 
 use std::rc::Rc;
 use std::sync::Arc;

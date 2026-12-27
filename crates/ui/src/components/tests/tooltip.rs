@@ -9,7 +9,9 @@ use gpui::{
 
 use crate::components::Button;
 use crate::fade::Fades;
-use crate::testing::{QUICKLY, SLOWLY, fade_over, faded, find, opacity_at, set_up, shows};
+use crate::testing::{
+    QUICKLY, SLOWLY, fade_over, find, finish_quick_fades, opacity_at, set_up, shows,
+};
 use crate::theme::{Look, PanelLook};
 
 struct Tipped;
@@ -100,12 +102,12 @@ fn a_tooltip_fades_in_as_it_shows_and_out_where_it_was_once_it_goes(cx: &mut Tes
     };
     cx.update(|_, cx| fades.set(cx));
     rest_on(cx, button.center() + point(px(2.), px(0.)));
-    faded(cx);
+    finish_quick_fades(cx);
     assert_eq!(tooltip_in(cx), 1., "all the way in");
     let shown = find(cx, "tooltip");
     move_to(cx, away);
     // Past the time it took in.
-    faded(cx);
+    finish_quick_fades(cx);
     assert_eq!(find(cx, "tooltip"), shown, "where it was");
     let going = tooltip_in(cx);
     assert!(partway(1. - going), "{going}: on its way out, slower");
@@ -118,7 +120,7 @@ fn a_tooltip_fades_in_as_it_shows_and_out_where_it_was_once_it_goes(cx: &mut Tes
     assert!(partway(anew), "{anew}: in anew");
     fade_over(cx, QUICKLY);
     move_to(cx, away);
-    faded(cx);
+    finish_quick_fades(cx);
     assert!(!shows(cx, "tooltip"), "gone once out");
 
     // With no time to take, at once.

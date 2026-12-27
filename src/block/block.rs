@@ -1,10 +1,13 @@
-//! A block: what it plays and how. Its file or stream, here or on the
-//! device it casts to (`Playback`), its playlist and folder, the tracks
-//! picked, its picture's adjustments, its delays, Skip, its notes and what
-//! the API reads of it. Nothing here draws: a `BlockView` draws a block,
-//! and what its controls do, they run as commands on it. Its fields are
-//! private to this file and its parts, each a file declared here; what
-//! draws it reads them through methods.
+//! The model of a block: what it plays, and how.
+//!
+//! A block holds a file or a stream, which plays here or on the device that
+//! the block casts to (`Playback`). It also holds the playlist and the folder
+//! of the file, the selected tracks, the picture adjustments, the delays and
+//! the notes. The API reads the state of the block from here.
+//!
+//! Nothing in this module draws. A [`BlockView`](super::BlockView) draws the
+//! block, and its controls run commands on the block. The fields are private
+//! to this file and its submodules. The view reads them through methods.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,27 +82,30 @@ pub(super) mod speed;
 #[path = "sync.rs"]
 pub(super) mod sync;
 
-/// What a block tells whoever draws it.
+/// An event that a block sends to the view that draws it.
 pub enum BlockEvent {
-    /// It opened another file in place of the one it played, whose
-    /// pictures, which may have been drawn, are these: to release as
-    /// drawn ones are.
+    /// Another file opened in place of the file that the block played.
+    ///
+    /// The event holds the pictures of the previous file. The view must
+    /// release them as it releases all pictures that it drew.
     Reopened(Vec<Picture>),
-    /// Open Picture in Picture (`true`), or close it.
+    /// Picture in Picture must open (`true`) or close (`false`).
     PictureInPicture(bool),
-    /// It was told where to play (`cast_to`): its cast menu has done.
+    /// The block was told where to play ([`Block::cast_to`]). The view closes
+    /// its cast menu.
     CastTo,
-    /// What the menus show of it, or events tell of it, changed
-    /// (`Block::tell_changes`).
+    /// Something changed that the menus show or that events report.
+    ///
+    /// A block sends this event at most once in each tick.
     Changed,
 }
 
-/// Where Picture in Picture is, as the view drawing the block says.
+/// The state of Picture in Picture, as the view of the block reports it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PictureInPicture {
     #[default]
     Closed,
-    /// Asked for, not yet showing.
+    /// Picture in Picture was requested, but it does not show the video yet.
     Opening,
     Open,
 }
@@ -148,6 +154,9 @@ struct Shown {
     over_video: OverVideo,
 }
 
+/// A player inside a window: what it plays, and how.
+///
+/// A [`BlockView`](super::BlockView) draws it.
 pub struct Block {
     /// What the API knows it by, from window to window.
     id: Id,
@@ -228,6 +237,8 @@ impl EventEmitter<BlockEvent> for Block {}
 
 /// What the API knows a block by.
 impl Block {
+    /// Returns the id of the block in the API. The id stays the same if the
+    /// block moves to another window.
     pub fn id(&self) -> Id {
         self.id
     }
@@ -244,33 +255,41 @@ impl Block {
         self.send(&invocation.command, invocation.args, cx);
     }
 
+    /// Returns the label of the block, or `None` if the block has no label.
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
     }
 
-    /// Label the block, or take its label away: its header shows the label
-    /// in place of the file's name.
+    /// Sets the label of the block, or removes it if `label` is `None`.
+    ///
+    /// The header shows the label in place of the file name.
     pub fn set_label(&mut self, label: Option<String>, cx: &mut Context<Self>) {
         self.label = label;
         cx.notify();
     }
 
-    /// What its header calls it: its label, else its file's name.
+    /// Returns the title for the header: the label, or the file name if there
+    /// is no label.
     pub fn header_title(&self) -> SharedString {
         self.label
             .clone()
             .map_or_else(|| self.title.clone(), SharedString::from)
     }
 
-    /// What its header calls it short of room: its file's name without its
-    /// extension; none for a label, which has no extension, or a name
-    /// without one.
+    /// Returns the file name without its extension, for a header with little
+    /// room.
+    ///
+    /// Returns `None` if the block has a label, or if the file name has no
+    /// extension.
     pub fn header_stem(&self) -> Option<SharedString> {
         self.stem.clone().filter(|_| self.label.is_none())
     }
 
-    /// Where it is, as the cues set on it watch it: none until its file
-    /// has opened.
+    /// Returns the current place in the file, for the cues that watch this
+    /// block.
+    ///
+    /// A cue is a point in the file that a client waits for. Returns `None`
+    /// until the file is open.
     pub fn moment(&self) -> Option<cues::Moment> {
         let player = self.playback.local();
         if !player.is_known() {
@@ -313,14 +332,16 @@ fn names(source: &Source) -> (SharedString, Option<SharedString>) {
     )
 }
 
-/// How long before a sound file's end the file that plays on after it is
-/// opened ahead, for its sound to run straight into: in time for it to be
-/// ready, a stream's too.
+/// How long before the end of a sound file the next file opens, in seconds.
+///
+/// This gives the next file, or a stream, time to get ready. Its sound then
+/// follows with no gap.
 pub const AHEAD: f64 = 10.;
 
-/// How long before the end of what it casts the file that plays on after it
-/// is opened ahead, for the device to be given: in time for that to be
-/// served, and for the device to fetch some of it.
+/// How long before the end of a cast file the next file opens, in seconds.
+///
+/// This gives Plays time to serve the next file, and the device time to fetch
+/// some of it.
 pub const CAST_AHEAD: f64 = 30.;
 
 /// How a file opens in place of another.
@@ -352,9 +373,12 @@ fn wanted(source: &Source, in_playlist: bool, cx: &App) -> Wanted {
 }
 
 impl Block {
-    /// A block for `source`, playing from the moment it opens if
-    /// `autoplay`, and then the rest of `playlist`, the first of which
-    /// `source` is; none for fewer than two.
+    /// Creates a block that opens `source`.
+    ///
+    /// If `autoplay` is `true`, playback starts when the file is open. After
+    /// the file, the block plays the rest of `playlist`, whose first entry
+    /// must be `source`. If `playlist` has fewer than two entries, the block
+    /// has no playlist. The sound goes into `mixer`, if there is one.
     pub fn new(
         source: Source,
         playlist: Vec<Source>,
@@ -425,14 +449,17 @@ impl Block {
         }
     }
 
-    /// Find the files before and after this one in its folder, listed in
-    /// `folders` for all that open with it, in the background.
+    /// Finds the other media files in the folder of this file, in the
+    /// background.
+    ///
+    /// `folders` lists each folder only once for all blocks that open
+    /// together.
     pub fn find_neighbors(&mut self, folders: &mut Folders, cx: &mut Context<Self>) {
         let listing = folders.neighbors(self.playback.local().source().clone(), cx);
         let listing = cx.spawn(async move |this, cx| {
             let neighbors = listing.await;
             this.update(cx, |this, cx| {
-                this.around.listed(neighbors);
+                this.around.set_neighbors(neighbors);
                 cx.notify();
             })
             .ok();
@@ -451,21 +478,29 @@ impl Block {
         self.held_cover.as_ref()
     }
 
-    /// Where what it plays is in its playlist, as its header says: "2 of
-    /// 5"; none without one.
+    /// Returns the place of the file in its playlist as the header shows it,
+    /// such as "2 of 5".
+    ///
+    /// Returns `None` if the block has no playlist.
     pub fn playlist_counter(&self) -> Option<String> {
         self.around.playlist().map(Playlist::counter)
     }
 
-    /// There's a file before (`-1`) or after (`1`) this one: in its
-    /// playlist, if it has one, else in its folder, once looked through.
+    /// Returns `true` if there is a file before (`-1`) or after (`1`) this
+    /// file.
+    ///
+    /// If the block has a playlist, the method looks there. Otherwise it looks
+    /// in the folder of the file, and returns `false` until the folder is
+    /// listed.
     pub fn has_beside(&self, direction: i32) -> bool {
         self.around.has_beside(direction)
     }
 
-    /// Play the media file before (`-1`) or after (`1`) this one instead:
-    /// in its playlist, if it has one, else in its folder (`play_instead`).
-    /// Without one, say so, as only a shortcut gets here then.
+    /// Plays the media file before (`-1`) or after (`1`) this file.
+    ///
+    /// The file comes from the playlist if the block has one, and otherwise
+    /// from the folder of the current file. If there is no such file, a note
+    /// says so.
     pub fn open_neighbor(&mut self, direction: i32, cx: &mut Context<Self>) {
         let side = if direction < 0 { "previous" } else { "next" };
         match self.around.step(direction) {
@@ -507,14 +542,19 @@ impl Block {
         }
     }
 
-    /// The media files in its file's folder, by name, once it has been
-    /// looked through; none for a stream.
+    /// Returns the media files in the folder of this file, sorted by name.
+    ///
+    /// Returns `None` until the folder is listed. For a stream, the list is
+    /// empty.
     pub fn folder_files(&self) -> Option<&[PathBuf]> {
         self.around.folder_files()
     }
 
-    /// What it shows of its file, and its title: the sound file's before,
-    /// held, till this one's are known (`held_sound`).
+    /// Returns the media information and the title that the block shows.
+    ///
+    /// After a sound file, these are the values of that file until the next
+    /// file is known. The block then has no empty moment between two songs.
+    /// Returns `None` if nothing is known.
     pub fn shown_info(&self) -> Option<(Arc<MediaInfo>, &SharedString)> {
         match self.playback.local().info() {
             Some(info) => Some((info, &self.title)),
@@ -522,9 +562,12 @@ impl Block {
         }
     }
 
-    /// What `info`, what it shows of its file (`shown_info`), says in its
-    /// tags; and of this file, not the one before, what they don't say as
-    /// the Plays casting it here says it.
+    /// Returns the tags to show for `info`, which must come from
+    /// [`shown_info`](Self::shown_info).
+    ///
+    /// If another Plays casts this file here, the tags that it sent replace
+    /// the missing ones. They do not apply while `info` still belongs to the
+    /// previous file.
     pub fn tags(&self, info: &MediaInfo) -> Tags {
         let own = info.tags.clone();
         if self.playback.local().info().is_none() {
@@ -533,20 +576,25 @@ impl Block {
         own.or(&self.sent_tags)
     }
 
-    /// Show `tags` where its file's say nothing, till it plays another.
+    /// Sets the tags to show where the file has none. They apply until another
+    /// file opens.
     pub fn set_sent_tags(&mut self, tags: Tags, cx: &mut Context<Self>) {
         self.sent_tags = tags;
         cx.notify();
     }
 
-    /// Show the picture at `url`, which another copy of Plays sent with this
-    /// file, as its cover, where the file has none.
+    /// Shows the picture at `url` as the cover, if the file has no cover of
+    /// its own.
+    ///
+    /// The URL comes from another Plays that casts this file here.
     pub fn show_sent_cover(&self, url: String) {
         self.playback.local().show_sent_cover(url);
     }
 
-    /// The cover art it shows for sound: its file's, else, while that's
-    /// looked for, the one it held from the file before (`held_cover`).
+    /// Returns the cover art to show for a sound file.
+    ///
+    /// While the block still looks for the cover of the file, this is the
+    /// cover of the previous file, if it had one.
     pub fn cover(&self) -> Option<Arc<RenderImage>> {
         let player = self.playback.local();
         (player.cover()).or_else(|| (!player.cover_known()).then(|| self.held_cover.clone())?)
@@ -575,7 +623,7 @@ impl Block {
         pictures
     }
 
-    /// Its file's path; none for a stream.
+    /// Returns the path of the file, or `None` for a stream.
     pub fn file(&self) -> Option<&Path> {
         match self.playback.local().source() {
             Source::File(path) => Some(path),
@@ -583,9 +631,12 @@ impl Block {
         }
     }
 
-    /// Play `path` instead, at the same volume, muted and looping as this
-    /// file is, and playing if it is (or files start playing). In its
-    /// playlist, it plays on from there; not, it ends the playlist.
+    /// Plays the file at `path` in place of the current file.
+    ///
+    /// The volume, the mute state and the loop state stay the same. The new
+    /// file plays if the current file plays, or if Settings start files
+    /// automatically. If the file is in the playlist, the playlist continues
+    /// from there. Otherwise the playlist ends.
     pub fn play_instead(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let source = Source::File(path);
         self.around.go_to(&source);
@@ -606,9 +657,12 @@ impl Block {
         self.reopen_as(source, opening, self.progress(), cx);
     }
 
-    /// Play `source` instead, out of any playlist, as `switch_to` does, but
-    /// paused as it opens, whatever Settings say: for another Plays casting
-    /// here, which says how it plays (`crate::receiving`).
+    /// Opens `source` in place of the current file, paused, and ends the
+    /// playlist.
+    ///
+    /// This is for another Plays that casts here. It says how to play the file
+    /// after the file is open (`crate::receiving`). The source is not added to
+    /// the recent files.
     pub fn open_in_place(&mut self, source: Source, cx: &mut Context<Self>) {
         self.around.end_playlist();
         self.received = Some(source.clone());
@@ -638,7 +692,7 @@ impl Block {
         let tracks = info
             .as_deref()
             .map_or(&[][..], |info| info.tracks.as_slice());
-        self.carried = std::mem::take(&mut self.carried).on(self.picked, tracks);
+        self.carried = std::mem::take(&mut self.carried).updated_by(self.picked, tracks);
         let delays = Delays::of(player);
         let wanted = wanted(&source, self.around.has_playlist(), cx);
         // Those picked in it, not those carried, are kept for it.
@@ -679,7 +733,7 @@ impl Block {
         self.hidden_subtitles = None;
         self.syncing = None;
         self.overlays.opened();
-        self.around.opened();
+        self.around.reset_stay();
         if there {
             // Changed since the device was given it, if they were.
             if self.playback.local().is_known() {
@@ -774,12 +828,12 @@ impl Block {
             self.playback.let_go_of_next();
             return;
         };
-        if !self.playback.opened_next(&next) {
+        if !self.playback.has_opened_next(&next) {
             let info = self.playback.local().info();
             let tracks = info
                 .as_deref()
                 .map_or(&[][..], |info| info.tracks.as_slice());
-            let carried = self.carried.clone().on(self.picked, tracks);
+            let carried = self.carried.clone().updated_by(self.picked, tracks);
             let wanted = wanted(&next, self.around.has_playlist(), cx).carrying(&carried);
             let options = self.options(wanted, false, cx);
             self.playback.open_next(&next, options);
@@ -817,9 +871,12 @@ impl Block {
         self.playback.set_subtitle_speed(delays.subtitle_speed);
     }
 
-    /// How the video shows, once its size is known: turned as the file
-    /// says, then as adjusted here, the bars of the shot on screen cut
-    /// where it cuts them.
+    /// Returns how to show the video, or `None` until the size of the video is
+    /// known.
+    ///
+    /// The result applies the orientation of the file first, and then the
+    /// adjustments of this block. If the crop cuts black bars, it uses the
+    /// bars of the shot on screen.
     pub fn framing(&self) -> Option<Framing> {
         self.framing_for(self.playback.local().info().as_deref())
     }
@@ -854,9 +911,11 @@ impl Block {
         }
     }
 
-    /// How pictures look changed (gamma). Surfaces take it as they are
-    /// drawn and new frames as they are converted, so only a paused video
-    /// showing a converted image needs its frame decoded again.
+    /// Applies a change of the picture settings, such as the gamma.
+    ///
+    /// Most pictures get the new settings when they are drawn or converted.
+    /// Only a paused video that shows a converted image must decode its frame
+    /// again. A device that plays the picture gets the change too.
     pub fn picture_settings_changed(&mut self, cx: &App) {
         self.playback.refresh_picture();
         self.send_cast_changes(cx);
@@ -939,10 +998,12 @@ impl Block {
         }
     }
 
-    /// Keeps playback moving (frame queues, end of file, looping) while the
-    /// window isn't drawing, for example when it is minimized; and plays
-    /// on once it has played to its end (`play_on`). The picture it
-    /// retired, for the view drawing it to release (`BlockView::retire`).
+    /// Advances playback while the window does not draw, for example when it
+    /// is minimized.
+    ///
+    /// This handles the frame queues, the end of the file and looping. It also
+    /// starts the next file after the end. Returns the picture that the player
+    /// no longer shows, if there is one. The view must release it.
     pub fn background_tick(&mut self, cx: &mut Context<Self>) -> Option<Picture> {
         let was_playing = self.playback.local().is_playing();
         let tick = self.tick(cx);
@@ -955,10 +1016,11 @@ impl Block {
         tick.retired
     }
 
-    /// Where its file is, of how long, once it has opened, and how it's
-    /// set to play (the tracks picked in it, its picture's adjustments, its
-    /// delays and the files added to it): to resume it there, as it was.
-    /// Only files, not streams.
+    /// Returns what is needed to resume the file later.
+    ///
+    /// This is the position, the length of the file, the selected tracks, the
+    /// picture adjustments, the delays and the added files. Returns `None` for
+    /// a stream, or if the length of the file is not known.
     pub fn progress(&self) -> Option<Note> {
         let player = self.playback.local();
         let Source::File(path) = player.source() else {
@@ -979,10 +1041,13 @@ impl Block {
         })
     }
 
-    /// Start its file where it was left, as it was set to play, if Settings
-    /// say to, in its playlist or not, and it played lately
-    /// (`progress::KEEP_DAYS`). Its tracks are picked as it opens
-    /// (`wanted`).
+    /// Continues the file from the position where it was left, with the same
+    /// picture adjustments and delays.
+    ///
+    /// This depends on Settings, which have separate options for files in a
+    /// playlist. The file must have played within the last
+    /// `progress::KEEP_DAYS` days. The tracks are not part of this, because
+    /// they are selected when the file opens.
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         let Source::File(path) = self.playback.local().source() else {
             return;
@@ -1004,10 +1069,13 @@ impl Block {
         self.note_change(format!("Resumed at {}", Seconds(position)), cx);
     }
 
-    /// Play through `own`, an output of its own, from now on, or with
-    /// `None` into its window's `mixer`, letting go of the output it played
-    /// through of its own once it doesn't; `screen`, the speakers its
-    /// window follows, if any.
+    /// Sets where the sound of the block goes.
+    ///
+    /// If `own` is an output, the block plays through that output. If it is
+    /// `None`, the block plays into `mixer`, which belongs to its window. The
+    /// block releases the output of its own that it used before. `screen` is
+    /// the audio device of the screen that the window follows, if there is
+    /// one.
     pub fn play_into(
         &mut self,
         mixer: Option<Arc<Mixer>>,
@@ -1018,7 +1086,9 @@ impl Block {
         self.playback.set_mixer(mixer);
     }
 
-    /// The output it plays through of its own, if any.
+    /// Returns the output that was selected for this block only.
+    ///
+    /// Returns `None` if the block plays through the output of its window.
     pub fn sound_device(&self) -> Option<&AudioDevice> {
         self.routing.own()
     }
@@ -1028,23 +1098,24 @@ impl Block {
         self.routing.screen()
     }
 
-    /// Let go of the output it plays through of its own, as it closes.
+    /// Releases the output that was selected for this block. Call it when the
+    /// block closes.
     pub fn let_go_of_sound(&mut self) {
         self.routing.let_go_of_own();
     }
 
-    /// The panels it shows over its video.
+    /// Returns the panels that the block shows over its video.
     pub fn over_video(&self) -> OverVideo {
         self.overlays.panels()
     }
 
-    /// Show the panels `shown` has over its video, and hide the others.
+    /// Sets the panels that the block shows over its video.
     pub fn set_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
         self.overlays.show_panels(shown);
         cx.notify();
     }
 
-    /// Whether Picture in Picture shows it.
+    /// Returns `true` if the Picture in Picture window shows the block.
     pub fn in_picture_in_picture(&self) -> bool {
         self.picture_in_picture == PictureInPicture::Open
     }
@@ -1057,9 +1128,12 @@ impl Block {
         }
     }
 
-    /// Show it in Picture in Picture, or in its block again, as `turn` has
-    /// it, given whether it does or is about to: the view drawing it opens
-    /// it (`BlockEvent::PictureInPicture`). Where it can't, it says why.
+    /// Opens or closes Picture in Picture.
+    ///
+    /// `turn` gets `true` if Picture in Picture is open or about to open, and
+    /// returns the new state. The view of the block does the work when it gets
+    /// [`BlockEvent::PictureInPicture`]. A note says so if the picture plays
+    /// on another device, or if there is no picture.
     pub fn turn_picture_in_picture(
         &mut self,
         turn: impl FnOnce(bool) -> bool,

@@ -1,7 +1,9 @@
-//! Finding receivers: mDNS for `_airplay._tcp` and `_raop._tcp`, a
-//! receiver's two records put together by its id. This computer's own
-//! AirPlay Receiver, which macOS has on, is left out. Another receiver on
-//! this computer, as an Apple TV emulated, is found as any is.
+//! Finds receivers with mDNS.
+//!
+//! Receivers announce the services `_airplay._tcp` and `_raop._tcp`. The
+//! browser combines the two records of one receiver by its id. It leaves out
+//! the AirPlay Receiver of macOS on this computer. Other receivers on this
+//! computer, such as an emulated TV, are included.
 
 use std::net::IpAddr;
 
@@ -11,8 +13,7 @@ use network::mdns::{self, Protocol};
 use crate::device::{Device, Record, normalize_id};
 use crate::error::Result;
 
-/// A change in what's found: a receiver added, or its name, address or
-/// what it says it does changed, or gone.
+/// A change in the list of receivers.
 pub type Found = network::Found<Device>;
 
 /// Which of `AirPlay::SERVICES` a record is of.
@@ -73,11 +74,18 @@ fn this_computer() -> Vec<IpAddr> {
         .collect()
 }
 
-/// Finds receivers in the background, as they come and go.
+/// Finds receivers in the background.
+///
+/// The search stops when the browser is dropped.
 pub struct Browser(mdns::Browser<AirPlay>);
 
 impl Browser {
-    /// Start looking; what's found comes over the channel too.
+    /// Starts to search. The returned channel gets a message for each change.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the network cannot be used, or if a thread cannot
+    /// start.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
         let (browser, found) = mdns::Browser::start()?;
         Ok((Self(browser), found))
@@ -90,7 +98,7 @@ impl Browser {
         Ok((Self(browser), found))
     }
 
-    /// The receivers found so far, by id.
+    /// Returns the receivers that are known now, sorted by id.
     pub fn devices(&self) -> Vec<Device> {
         self.0.devices()
     }

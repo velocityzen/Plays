@@ -1,6 +1,4 @@
-//! Pixel buffers' planes as Metal textures, through a texture cache of the
-//! device's: those the layer is blended into, and those Plays' Picture in
-//! Picture makes its frames in.
+//! Metal textures for the planes of pixel buffers.
 
 use core_foundation::base::{CFType, TCFType};
 use core_foundation::dictionary::CFDictionary;
@@ -12,8 +10,9 @@ use core_video::pixel_buffer::CVPixelBuffer;
 use core_video::r#return::CVReturn;
 use metal::{DeviceRef, MTLPixelFormat, MTLTextureUsage};
 
-/// A device's textures of pixel buffers' planes, which a compute pass reads
-/// and writes.
+/// A cache that makes Metal textures for the planes of pixel buffers.
+///
+/// A compute shader can read and write the textures.
 pub struct Textures {
     cache: CVMetalTextureCache,
     /// Read and written.
@@ -21,6 +20,11 @@ pub struct Textures {
 }
 
 impl Textures {
+    /// Creates a cache for a Metal device.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Core Video cannot create the cache.
     pub fn new(device: &DeviceRef) -> Result<Self, CVReturn> {
         let cache = CVMetalTextureCache::new(None, device.to_owned(), None)?;
         let usage = (MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite).bits();
@@ -31,8 +35,14 @@ impl Textures {
         Ok(Self { cache, usage })
     }
 
-    /// `buffer`'s `plane`, or its one plane if none, as a texture of
-    /// `format`, or why it has none.
+    /// Returns a texture for one plane of a pixel buffer.
+    ///
+    /// `plane` is the index of the plane, or `None` if the buffer has only one
+    /// plane. `format` must match the pixels of the plane.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Core Video cannot create the texture.
     pub fn of(
         &self,
         buffer: &CVPixelBuffer,
@@ -59,7 +69,7 @@ impl Textures {
             .map_err(|status| format!("a frame's plane has no texture (error {status})"))
     }
 
-    /// Let go of those no longer held.
+    /// Releases the textures that nothing uses.
     pub fn flush(&self) {
         self.cache.flush(0);
     }

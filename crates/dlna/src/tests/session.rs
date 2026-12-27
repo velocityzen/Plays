@@ -744,7 +744,7 @@ fn a_subscription_being_renewed_as_the_session_ends_is_ended() {
     let fake = FakeRenderer::start(Renderer::Tv);
     fake.state().renewals_held = true;
     let clock = Clock::stepped(Instant::now());
-    let (session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    let (session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
     // Halfway through its subscriptions, they're renewed.
     clock.until_waiting(1);
     clock.step(Duration::from_secs(fake.state().subscription) / 2);
@@ -785,7 +785,7 @@ fn how_a_session_ended_comes_last_however_much_waits_unread() {
     let heard: Vec<Event> = std::iter::from_fn(|| network::events::wait(&mut events)).collect();
     assert_eq!(heard.last(), Some(&Event::Ended(Ended::Replaced)));
     assert!(
-        heard.len() <= network::events::MOST_WAITING + 1,
+        heard.len() <= network::events::MAX_WAITING + 1,
         "{} waited",
         heard.len()
     );
@@ -798,7 +798,7 @@ fn a_session_ends_at_once_however_long_its_polling_waits() {
     let fake = FakeRenderer::start(Renderer::Speaker);
     let start = Instant::now();
     let clock = Clock::stepped(start);
-    let (session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    let (session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
     session.poll_every(Some(Duration::from_secs(60)));
     assert!(fake.wait_for(|state| !state.received("GetPositionInfo").is_empty()));
     clock.until_waiting(1);
@@ -827,7 +827,7 @@ fn a_renderer_that_stops_answering_is_gone_after_so_many_polls() {
         })
     };
     let clock = Clock::stepped(Instant::now());
-    let (_session, mut events) = Session::connect_by(&device, clock.clone()).unwrap();
+    let (_session, mut events) = Session::connect_with_clock(&device, clock.clone()).unwrap();
     for poll in 1..=GONE_AFTER {
         clock.until_waiting(1);
         clock.step(POLL);

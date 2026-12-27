@@ -1,6 +1,7 @@
-//! A tag's value, as text. ffmpeg-next's `DictionaryRef` takes every value
-//! for UTF-8 without looking, and demuxers copy what files hold: a WAV's
-//! INFO, a Matroska name, in whatever encoding it was written in.
+//! The metadata tags of media, as text.
+//!
+//! `ffmpeg-next` reads each value as UTF-8 without a check. The value comes
+//! directly from the file, so it can have any encoding.
 
 use std::borrow::Cow;
 use std::ffi::{CStr, c_int};
@@ -8,9 +9,10 @@ use std::ptr;
 
 use ffmpeg_next::{DictionaryRef, ffi};
 
-/// The tag `key` in `metadata`, without the spaces around it, if it has one
-/// that isn't blank. One that isn't UTF-8 is read in the encoding it looks
-/// most like.
+/// Returns the value of the tag `key`, without the white space around it.
+///
+/// A value that is not UTF-8 is read in the encoding that it seems to have.
+/// Returns `None` if there is no such tag, or if its value is blank.
 pub fn tag(metadata: &DictionaryRef<'_>, key: &CStr) -> Option<String> {
     // SAFETY: the dictionary is borrowed, so open; FFmpeg takes a null one
     // as empty, and an entry's value is a nul-terminated string it keeps.
@@ -26,8 +28,10 @@ pub fn tag(metadata: &DictionaryRef<'_>, key: &CStr) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-/// Every tag in `metadata`, in its order, each read as `tag` reads it,
-/// its name too, and those that are blank left out.
+/// Returns the names and values of all tags, in their original order.
+///
+/// Values are read in the same way as in [`tag()`]. Tags with a blank value
+/// are left out.
 pub fn tags(metadata: &DictionaryRef<'_>) -> Vec<(String, String)> {
     let mut tags = Vec::new();
     let mut entry = ptr::null();

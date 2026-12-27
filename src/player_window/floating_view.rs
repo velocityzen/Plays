@@ -1,8 +1,10 @@
-//! The blocks that float over the grid, each where its `Frame` says, over
-//! those below it. Dragged by its picture or its header, one moves about
-//! the window, and by an edge or a corner, it's resized; its window hears
-//! of it once it's let go. With ⌥ held, one's dropped in the grid as any
-//! other is (`grid_view`).
+//! Draws the blocks that float over the grid.
+//!
+//! Each block is at the position in its [`Frame`], above the blocks that are
+//! lower. The user drags a block by its picture or its header to move it, and
+//! by an edge or a corner to resize it. The window gets the new frame when the
+//! user releases the mouse. If the user holds ⌥, the block drops into the grid
+//! like any other block (`grid_view`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,7 +21,7 @@ use super::float::{Float, Frame};
 use super::floating::shape;
 use super::grid_view::Drawing;
 use crate::block::DraggedBlock;
-use ui::frame::{cursor, name};
+use ui::frame::{handle_cursor, handle_selector};
 use ui::theme::float::{CORNER, EDGE, SHADOW_BLUR, SHADOW_OFFSET, SHADOW_OPACITY};
 use ui::theme::layout::{TRAFFIC_LIGHTS_WIDTH, WINDOW_DRAG_HEIGHT};
 use ui::theme::overlay;
@@ -138,10 +140,10 @@ impl PlayerWindowView {
     /// press on it is never its picture's under it.
     fn render_edge(block: EntityId, edge: ResizeEdge, cx: &Context<Self>) -> Stateful<Div> {
         let handle = div()
-            .id(name(edge))
-            .debug_selector(move || format!("float-{}", name(edge)))
+            .id(handle_selector(edge))
+            .debug_selector(move || format!("float-{}", handle_selector(edge)))
             .absolute()
-            .cursor(cursor(edge))
+            .cursor(handle_cursor(edge))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {

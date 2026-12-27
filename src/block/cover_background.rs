@@ -1,6 +1,8 @@
-//! Music Mode's background: a sound file's cover, blurred into a soft
-//! gradient of its colors, that fills its block behind the rest. It is
-//! made small, once for each cover, and drawn scaled up.
+//! The background of Music Mode, made from the cover of a sound file.
+//!
+//! The cover is blurred into a soft gradient that fills the block behind the
+//! other content. The background is made once for each cover, at a small size,
+//! and is scaled up when it is drawn.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -99,7 +101,7 @@ impl CoverBackground {
 
     /// Whether they still fade at `now`.
     pub(super) fn fading(&self, now: Instant) -> bool {
-        self.made.fading(now)
+        self.made.is_fading(now)
     }
 
     /// Take the backgrounds that show, to let go of. None shows till it

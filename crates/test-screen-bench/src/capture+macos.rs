@@ -1,8 +1,9 @@
-//! The player's window as the screen shows it, through ScreenCaptureKit, at
-//! up to 240 pictures a second: each picture of its video shrunk to a
-//! thumbnail as it comes, with the host time it was shown at. Only the
-//! player's windows are taken, so another app's over them can't change
-//! what's matched.
+//! Capture of the player window from the screen, with ScreenCaptureKit.
+//!
+//! The capture takes up to 240 pictures per second. It shrinks the video in
+//! each picture to a [`Thumb`] immediately, and stores it with the time at
+//! which the screen showed it. It takes only the windows of the player, so
+//! windows of other apps do not change the result.
 
 use std::slice;
 use std::sync::mpsc;
@@ -52,14 +53,15 @@ type Listing = Result<Retained<SCShareableContent>, String>;
 // to stay on its thread.
 unsafe impl Send for Handed<Listing> {}
 
-/// The windows and displays on screen.
+/// The windows and the displays at one moment.
 pub struct Screen {
     content: Retained<SCShareableContent>,
 }
 
-/// A window of the player's, where it is on the screen, in points from
-/// the top left of the main display.
+/// A window of the player.
 pub struct Window {
+    /// The position and the size in points, from the top left corner of the
+    /// main display.
     pub frame: Rect,
     pid: i32,
     window: Retained<SCWindow>,
@@ -69,7 +71,12 @@ pub struct Window {
 type Listed = block2::DynBlock<dyn Fn(*mut SCShareableContent, *mut NSError)>;
 
 impl Screen {
-    /// What's on screen now.
+    /// Returns the windows and the displays that are on the screen now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if ScreenCaptureKit fails or does not answer in time,
+    /// for example without the Screen Recording permission.
     pub fn now() -> Result<Self, String> {
         // SAFETY: the handler takes what ScreenCaptureKit hands it as its
         // signature says.
@@ -80,10 +87,17 @@ impl Screen {
         })
     }
 
-    /// The app other than `window`'s whose window is over `area` of it,
-    /// in points from the top left of the main display, if one is, by name.
-    /// The pointer, a window of its own, isn't one.
-    pub fn over(window: &Window, area: Rect) -> Result<Option<String>, String> {
+    /// Returns the name of another app that has a window over `area` of
+    /// `window`.
+    ///
+    /// `area` is in points from the top left corner of the main display.
+    /// Returns `None` if no other app covers the area. The mouse pointer does
+    /// not count. A window without an app name is reported as "macOS".
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if ScreenCaptureKit fails or does not answer in time.
+    pub fn covering_app(window: &Window, area: Rect) -> Result<Option<String>, String> {
         // SAFETY: as in `now`, of the windows over `window`'s.
         let above = Self::listed(|handler| unsafe {
             SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnlyAboveWindow_completionHandler(
@@ -141,8 +155,10 @@ impl Screen {
         Ok(Self { content: answer? })
     }
 
-    /// The biggest ordinary window of the process `pid` on screen, if it
-    /// has one wider than `wider_than` points.
+    /// Returns the widest ordinary window of the process `pid`.
+    ///
+    /// Returns `None` if the process has no window on the screen that is wider
+    /// than `wider_than` points.
     pub fn window_of(&self, pid: i32, wider_than: f64) -> Option<Window> {
         // SAFETY: reading the snapshot's windows, and of each its layer,
         // owner and frame, which ScreenCaptureKit filled in making it.
@@ -165,8 +181,12 @@ impl Screen {
         found.max_by(|a, b| a.frame.width.total_cmp(&b.frame.width))
     }
 
-    /// How many times a second the display `window` is on refreshes: 60
-    /// for one that doesn't say, as Apple's built-in LCDs don't.
+    /// Returns the refresh rate of the display that shows the middle of
+    /// `window`, in Hz.
+    ///
+    /// The result is 60 if the display does not report a rate, as with the
+    /// built-in LCDs of Apple. Returns `None` if the window is on no display,
+    /// or if the display mode cannot be read.
     pub fn refresh_rate(&self, window: &Window) -> Option<f64> {
         let display = self.display_of(window)?;
         // SAFETY: reading the display's id.
@@ -192,7 +212,7 @@ impl Screen {
     }
 }
 
-/// The window's pictures, each shrunk as it comes.
+/// A running capture of a window.
 pub struct Capture {
     stream: Retained<SCStream>,
     pictures: Arc<Pictures>,
@@ -201,8 +221,17 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// `window`'s pictures, at its size in points, each its part `video`
-    /// shrunk, `video` in points from the window's top left.
+    /// Starts to capture `window`.
+    ///
+    /// `video` is the part of the window that shows the video, in points from
+    /// the top left corner of the window. Only this part becomes the
+    /// thumbnail.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the window is on no display or belongs to no app.
+    /// Also returns an error if ScreenCaptureKit cannot start or does not
+    /// answer in time.
     pub fn start(screen: &Screen, window: &Window, video: Rect) -> Result<Self, String> {
         let display = screen
             .display_of(window)
@@ -252,7 +281,7 @@ impl Capture {
         })
     }
 
-    /// The last picture taken, if one has been.
+    /// Returns the last picture, or `None` if there is no picture yet.
     pub fn latest(&self) -> Option<Thumb> {
         let taken = self
             .pictures
@@ -262,7 +291,10 @@ impl Capture {
         taken.last().map(|(_, thumb)| thumb.clone())
     }
 
-    /// Stop, and the pictures taken: when each was shown, and it shrunk.
+    /// Stops the capture and returns all pictures.
+    ///
+    /// Each picture has the time at which the screen showed it, in seconds on
+    /// the host clock.
     pub fn stop(self) -> Vec<(f64, Thumb)> {
         // SAFETY: the stream is capturing; the handler is called once.
         let _ = answered(|handler| unsafe {

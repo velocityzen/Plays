@@ -1,6 +1,8 @@
-//! `block.playlist`: a block's playlist, what it plays one after another,
-//! and its window: listing it, playing a file in it, moving files, adding
-//! them and taking them out, and saving it as a playlist file.
+//! Commands and events for the playlist of a block (`block.playlist.`), which
+//! holds the files that it plays one after another.
+//!
+//! They list, play, add, move and remove files, save the playlist as a file,
+//! and open its window.
 
 use std::path::PathBuf;
 
@@ -29,6 +31,7 @@ const LISTED: &str = "{items: [{number, title, file, url}], playing, next}: the 
      next field is the place of the file that plays next, and it is null at the end. Without a \
      playlist, items has only the file that plays.";
 
+/// The commands for the playlist of a block.
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "block.playlist.ls",
@@ -280,6 +283,7 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["export", "m3u", "m3u8", "write", "keep"]),
 ];
 
+/// The events for the playlist of a block.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.playlist.changed",
@@ -388,7 +392,7 @@ fn turn_window(switch: Switch, target: &Target, cx: &mut App) -> Outcome {
     done()
 }
 
-/// A block's playlist of `rows` as `block.playlist.ls` lists it (`LISTED`).
+/// Returns the playlist `rows` in the form that `block.playlist.ls` returns.
 pub fn listed(rows: &[PlaylistRow]) -> Value {
     let items: Vec<Value> = rows.iter().map(item).collect();
     let playing = rows.iter().find(|row| row.current).map(|row| row.number);

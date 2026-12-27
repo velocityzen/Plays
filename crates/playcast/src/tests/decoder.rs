@@ -108,7 +108,7 @@ fn how_far_it_decoded_is_told() {
     let bytes = clip();
     let (buffer, _) = holding(&bytes);
     let (tell, told) = mpsc::channel();
-    buffer.when_told(Box::new(move || tell.send(()).unwrap_or_default()));
+    buffer.on_change(Box::new(move || tell.send(()).unwrap_or_default()));
     let screen = Screen::new(Arc::clone(&buffer));
     start(Arc::clone(&buffer), Arc::clone(&screen), 48_000);
     let given = |decoded| matches!(decoded, Decoded::To(_));
@@ -132,7 +132,7 @@ fn how_far_it_decoded_is_told() {
 fn what_can_not_be_decoded_is_not_waited_for() {
     let (buffer, _) = holding(&b"not media at all ".repeat(1000));
     let (tell, told) = mpsc::channel();
-    buffer.when_told(Box::new(move || tell.send(()).unwrap_or_default()));
+    buffer.on_change(Box::new(move || tell.send(()).unwrap_or_default()));
     let screen = Screen::new(Arc::clone(&buffer));
     start(Arc::clone(&buffer), Arc::clone(&screen), 48_000);
     once(&buffer, &told, |decoded| decoded == Decoded::Unknown);

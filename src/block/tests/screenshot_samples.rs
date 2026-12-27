@@ -30,13 +30,13 @@ fn video_with_alpha_is_saved_as_a_png_with_it_whatever_format_is_picked(cx: &mut
         .unwrap();
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
     testing::wait_until(&mut cx, |cx| {
-        testing::all_started(window, 1, cx)
+        testing::tick_and_check_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
     });
     block.update_in(&mut cx, |view, window, cx| view.take_screenshot(window, cx));

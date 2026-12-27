@@ -244,7 +244,7 @@ impl Feeding {
     /// Let go of all it was given: after a seek.
     #[rule]
     fn let_go(&mut self, _: TestCase) {
-        self.decoding.let_go();
+        self.decoding.clear();
         self.runs.clear();
         self.taken.clear();
     }
@@ -255,9 +255,9 @@ impl Feeding {
     fn settle(&mut self, tc: TestCase) {
         let (_, out) = settled(&self.decoding);
         let (now, before) = *self.counting.frames.lock();
-        let most = (self.decoding.most_ahead() - 1).saturating_add(now + before);
+        let most = (self.decoding.max_ahead() - 1).saturating_add(now + before);
         assert!(out <= most, "{out} out, {most} at most");
-        if out > self.decoding.most_ahead() {
+        if out > self.decoding.max_ahead() {
             tc.event("more out than it decodes ahead, of one job");
         }
     }
@@ -277,7 +277,7 @@ fn each_run_given_comes_out_in_order_but_for_frames_left_out_or_shown_before_its
 ) {
     static POOL: LazyLock<&'static Pool> = LazyLock::new(|| pool(Policy::NONE));
     // As often a few, which the frames of a run fill, as any number.
-    let most_ahead = tc.draw(hegel::one_of!(
+    let max_ahead = tc.draw(hegel::one_of!(
         gs::integers::<usize>().max_value(8),
         gs::integers::<usize>()
     ));
@@ -294,13 +294,13 @@ fn each_run_given_comes_out_in_order_but_for_frames_left_out_or_shown_before_its
         Decoder::open(*POOL, &parameters, hardware, setup).ok()
     };
     let options = Options {
-        most_ahead,
+        max_ahead,
         in_memory,
         gpu_only: false,
         playing,
     };
     let decoding = Decoding::spawn("test", open, options, counting.clone()).unwrap();
-    assert!(decoding.opened());
+    assert!(decoding.wait_until_open());
     let feeding = Feeding {
         clip,
         decoding,
@@ -316,14 +316,14 @@ fn each_run_given_comes_out_in_order_but_for_frames_left_out_or_shown_before_its
 /// as many, one at least.
 #[hegel::test]
 fn however_many_frames_ahead_its_told_it_decodes_one_at_least(tc: TestCase) {
-    let most_ahead = tc.draw(gs::integers::<usize>());
+    let max_ahead = tc.draw(gs::integers::<usize>());
     let options = Options {
-        most_ahead,
+        max_ahead,
         in_memory: tc.draw(gs::booleans()),
         gpu_only: tc.draw(gs::booleans()),
         playing: tc.draw(gs::booleans()),
     };
     let decoding =
         Decoding::spawn("test", || None, options, Arc::new(Counting::default())).unwrap();
-    assert_eq!(decoding.most_ahead(), most_ahead.max(1));
+    assert_eq!(decoding.max_ahead(), max_ahead.max(1));
 }

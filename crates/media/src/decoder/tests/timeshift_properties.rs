@@ -1,7 +1,7 @@
 use hegel::TestCase;
 use hegel::generators as gs;
 
-use super::hooks::MOST_KEYS;
+use super::hooks::MAX_KEYS;
 use super::tests::{CAPACITY, of, recording};
 use super::*;
 
@@ -132,7 +132,7 @@ fn each_keyframe_kept_is_where_it_was_recorded(tc: TestCase) {
     let mut reader = recorder.reader(|| false);
     drop(recorder);
     let time = |packet: &Packet| packet_time(packet, 1.0 / 1000.0);
-    assert!(keys.len() <= MOST_KEYS, "{} kept", keys.len());
+    assert!(keys.len() <= MAX_KEYS, "{} kept", keys.len());
     let of_stream = |stream| keys.iter().filter(move |key| key.stream == stream);
     for (stream, spacing) in [(0, PICTURE_KEY_SPACING), (1, KEY_SPACING)] {
         let times: Vec<_> = of_stream(stream).map(|key| key.time).collect();
@@ -171,7 +171,7 @@ fn a_seek_lands_on_the_last_keyframe_before_it(tc: TestCase) {
         let spacing = [100, 1000][stream];
         if key && last[stream].is_none_or(|last| (millis - last).abs() >= spacing) {
             last[stream] = Some(millis);
-            if kept.len() == MOST_KEYS {
+            if kept.len() == MAX_KEYS {
                 kept.pop_front();
             }
             kept.push_back((stream, millis));

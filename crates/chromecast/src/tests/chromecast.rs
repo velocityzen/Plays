@@ -71,7 +71,7 @@ fn beats_to_silence() -> usize {
 /// `clock`.
 pub(crate) fn casting_by(clock: Clock) -> (FakeDevice, Session, Receiver<Event>) {
     let fake = FakeDevice::start(Kind::Tv);
-    let (session, events) = Session::connect_by(&fake.device(), None, clock).unwrap();
+    let (session, events) = Session::connect_with_clock(&fake.device(), None, clock).unwrap();
     session.load(&film(), &Load::default()).unwrap();
     (fake, session, events)
 }
@@ -89,7 +89,8 @@ pub(crate) fn casting() -> (FakeDevice, Session, Receiver<Event>) {
 fn connecting_launches_the_default_media_receiver_and_keeps_the_heartbeat() {
     let fake = FakeDevice::start(Kind::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (session, mut events) = Session::connect_by(&fake.device(), None, clock.clone()).unwrap();
+    let (session, mut events) =
+        Session::connect_with_clock(&fake.device(), None, clock.clone()).unwrap();
     // CONNECT has no answer to wait for.
     assert!(fake.wait_for(|state| state.received(CONNECTION, "CONNECT").len() == 2));
     {
@@ -614,5 +615,5 @@ fn how_a_cast_ended_comes_last_however_much_waits_unread() {
         heard.push(event);
     }
     assert_eq!(heard.last(), Some(&Event::Ended(Ended::Stopped)));
-    assert_eq!(heard.len(), network::events::MOST_WAITING + 1);
+    assert_eq!(heard.len(), network::events::MAX_WAITING + 1);
 }

@@ -31,7 +31,7 @@ impl Hooks for Hooked {
         credentials: Option<&Credentials>,
         sender: &Sender,
     ) -> ::airplay::Result<(VideoSession, Receiver<Event>)> {
-        VideoSession::connect_by(receiver, credentials, sender, self.clock.clone())
+        VideoSession::connect_with_clock(receiver, credentials, sender, self.clock.clone())
     }
 
     /// The one it was connected by.

@@ -10,7 +10,9 @@ use crate::theme::{Theme, radius};
 
 type SelectHandler<T> = Rc<dyn Fn(&T, &mut Window, &mut App) + 'static>;
 
-/// A row of mutually exclusive choices, as high as a button of its size.
+/// A row of choices, of which one is selected.
+///
+/// It is as high as a button of the same size.
 #[derive(IntoElement)]
 pub struct Segmented<T: Copy + PartialEq + 'static> {
     id: ElementId,
@@ -22,7 +24,10 @@ pub struct Segmented<T: Copy + PartialEq + 'static> {
 }
 
 impl<T: Copy + PartialEq + 'static> Segmented<T> {
-    /// `options` pairs each value with its label.
+    /// Creates a row of choices.
+    ///
+    /// `options` has the value and the label of each choice. `selected` is the
+    /// value of the current choice.
     pub fn new(id: impl Into<ElementId>, options: &[(T, &'static str)], selected: T) -> Self {
         Self {
             id: id.into(),
@@ -34,13 +39,18 @@ impl<T: Copy + PartialEq + 'static> Segmented<T> {
         }
     }
 
-    /// Dimmed, and clicks do nothing.
+    /// Sets whether the row is disabled. A disabled row is dimmed and ignores
+    /// clicks.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
-    /// Called with the value of the choice that was clicked.
+    /// Sets the function to call when the user picks a choice, with the value
+    /// of the choice.
+    ///
+    /// A click on the current choice also calls it. In a window with keyboard
+    /// navigation, the arrow keys pick the previous or the next choice.
     pub fn on_select(mut self, handler: impl Fn(&T, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(handler));
         self
@@ -70,7 +80,7 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Segmented<T> {
         // after the one picked.
         let stop = on_select
             .is_some()
-            .then(|| focus::stop(self.id.clone(), window, cx))
+            .then(|| focus::tab_stop_handle(self.id.clone(), window, cx))
             .flatten();
         let values: Vec<T> = self.options.iter().map(|&(value, _)| value).collect();
         let step = on_select.clone().map(|handler| {

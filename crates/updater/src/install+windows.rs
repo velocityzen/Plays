@@ -1,4 +1,5 @@
-//! An update swapped in with the running executable moved aside.
+//! Moves the running executable to another name, and puts the update in its
+//! place.
 
 use std::path::Path;
 

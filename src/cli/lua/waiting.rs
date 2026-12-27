@@ -1,5 +1,8 @@
-//! `plays.sleep` and `plays.wait`: a script waiting a while, or for an
-//! event, as its inbox (`inbox`) hears them.
+//! The functions `plays.sleep`, `plays.wait` and `plays.mark`.
+//!
+//! `plays.sleep` waits for a time, and `plays.wait` waits for an event.
+//! `plays.mark` returns a mark, from which a later wait looks for events. The
+//! inbox (`inbox`) decides which events a wait sees.
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -15,11 +18,12 @@ use crate::api::events::cues::is_cue;
 /// What a wait comes back with once its time is up.
 const TIMEOUT: &str = "timeout";
 
-/// The event told only to those who ask for positions.
+/// The type of the event with the position of a playing block. Plays sends it
+/// only to listeners that ask for positions.
 pub const POSITION: &str = "block.playback.position";
 
-/// `plays.sleep`, `plays.wait` and `plays.mark`, added to `plays`, as
-/// long as `scope` is.
+/// Adds `plays.sleep`, `plays.wait` and `plays.mark` to the table `plays`.
+/// They work for as long as `scope` lives.
 pub fn add<'s, 'env>(
     plays: &Table,
     scope: &'s Scope<'s, 'env>,

@@ -13,12 +13,19 @@ use crate::theme::{Theme, radius};
 /// Rows light up as a whole, details included.
 const GROUP: &str = "menu-row";
 
-/// A row in a menu: a check if it is the one picked, its name, cut short
-/// if need be, and a detail after it, dimmer. One that can be clicked
-/// lights up in the accent color while hovered, and while keys are on it:
-/// in a window Tab goes through, it's a tab stop, Space or Return picking
-/// it, unless its menu keeps which row the keys are at (`lit`). Place it
-/// like a `div`; styles set on it win over its own.
+/// A row in a menu.
+///
+/// A row shows a check mark if it is the current choice, then a label and an
+/// optional detail in a dimmer color. If the label is too long, it is
+/// truncated.
+///
+/// A row with a click handler is highlighted in the accent color while the
+/// mouse is over it or it has the keyboard focus. In a window with keyboard
+/// navigation, it is a tab stop, and Space or Return clicks it. If the menu
+/// tracks the current row itself, use [`lit`](Self::lit) instead.
+///
+/// Place the row like a `div`. Styles that you set replace the styles of the
+/// row.
 #[derive(IntoElement)]
 pub struct MenuRow {
     id: ElementId,
@@ -35,6 +42,8 @@ pub struct MenuRow {
 }
 
 impl MenuRow {
+    /// Creates a row of the medium size, with an empty space for the check
+    /// mark.
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
@@ -49,33 +58,41 @@ impl MenuRow {
         }
     }
 
-    /// Shows the check: it is the one picked.
+    /// Sets whether the row shows a check mark, because it is the current
+    /// choice.
     pub fn checked(mut self, checked: bool) -> Self {
         self.checked = checked;
         self
     }
 
-    /// Never checked, as in a menu that adds what's picked: the name
-    /// starts where the check would be, in line with what's above it.
+    /// Removes the space for the check mark.
+    ///
+    /// Use it in a menu whose rows are never checked. The label then starts at
+    /// the left side of the row.
     pub fn uncheckable(mut self) -> Self {
         self.checkable = false;
         self
     }
 
-    /// After the name, in the dimmer color, such as a track's codec or a
-    /// font's sample.
+    /// Adds a detail after the label, in a dimmer color, such as the codec of
+    /// a track.
     pub fn detail(mut self, detail: impl IntoElement) -> Self {
         self.detail = Some(detail.into_any_element());
         self
     }
 
-    /// Lit as while hovered, the keys being on it, where its menu keeps
-    /// which row they're at; it's no tab stop then.
+    /// Sets whether the row is highlighted, for a menu that tracks the current
+    /// row itself.
+    ///
+    /// After this call, the row is not a tab stop, also if `lit` is `false`.
     pub fn lit(mut self, lit: bool) -> Self {
         self.lit = Some(lit);
         self
     }
 
+    /// Sets the function to call when the row is clicked.
+    ///
+    /// A row without a handler does not react to the mouse.
     pub fn on_click(
         mut self,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -107,7 +124,7 @@ impl RenderOnce for MenuRow {
         // Tests find a row by its id.
         let selector = self.id.clone();
         let stop = (clickable && self.lit.is_none())
-            .then(|| focus::stop(self.id.clone(), window, cx))
+            .then(|| focus::tab_stop_handle(self.id.clone(), window, cx))
             .flatten();
         let lit = self
             .lit

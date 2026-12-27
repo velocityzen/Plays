@@ -136,7 +136,7 @@ fn a_movie_after_its_media_is_read() {
 
 #[test]
 fn a_picture_longer_than_most_is_none() {
-    let most = usize::try_from(MOST).unwrap();
+    let most = usize::try_from(MAX_PICTURE_BYTES).unwrap();
     let mut picture = vec![0; most];
     picture[..JPEG.len()].copy_from_slice(JPEG);
     let file = |picture: &[u8]| {

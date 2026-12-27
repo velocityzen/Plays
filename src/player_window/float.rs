@@ -1,7 +1,9 @@
-//! Where a block floats over the others in its window, and how big: in
-//! percent of the window, so it keeps its share as the window changes size,
-//! and one in a corner stays in the corner. As tall as its picture is at
-//! its width, or as tall as it's told to be.
+//! The position and the size of a block that floats over the others in its
+//! window.
+//!
+//! Both are in percent of the window. A floating block therefore keeps its
+//! share when the window changes size, and a block in a corner stays in the
+//! corner. The height follows from the shape of the picture, unless it is set.
 
 use std::ops::RangeInclusive;
 
@@ -12,7 +14,7 @@ use super::arrangement::Node;
 use super::focus::Toward;
 use ui::theme::float::{MIN_SIZE, SHARE};
 
-/// A block floating over the others.
+/// A block that floats over the others.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Float {
     pub id: EntityId,
@@ -20,27 +22,29 @@ pub struct Float {
     pub home: Home,
 }
 
-/// Where a floating block was among the others, to go back to.
+/// The place that a floating block had in the grid, so that it can go back.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Home {
-    /// Its place in their order.
+    /// The index of the block in the order of the blocks.
     pub place: usize,
-    /// How they were arranged by hand with it, if they were.
+    /// The arrangement that the user made, which includes the block. `None` if
+    /// the blocks were in rows.
     pub arranged: Option<Node>,
 }
 
-/// Where a floating block is, and how big.
+/// The position and the size of a floating block.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
-    /// How far across the room beside it, and down the room over and under
-    /// it, it is, in percent: 0 at the left or the top, 50 in the middle,
-    /// 100 at the right or the bottom.
+    /// The horizontal position in percent of the free space beside the block:
+    /// 0 is at the left, 50 in the middle, and 100 at the right.
     pub x: f64,
+    /// The vertical position in percent of the free space above and below the
+    /// block: 0 is at the top, and 100 at the bottom.
     pub y: f64,
-    /// In percent of the window's width.
+    /// The width in percent of the width of the window.
     pub width: f64,
-    /// In percent of the window's height; none for as tall as its picture
-    /// is at its width.
+    /// The height in percent of the height of the window. `None` means the
+    /// height of the picture at this width.
     pub height: Option<f64>,
 }
 
@@ -63,9 +67,12 @@ const CORNERS: [(f64, f64); 4] = [(100., 100.), (0., 100.), (100., 0.), (0., 0.)
 const IN_CORNER: f64 = 25.;
 
 impl Frame {
-    /// Where a block of this `shape` starts to float in a window `room`
-    /// big: in the first corner none of `others` floats in, the last taken
-    /// being the first again, as wide or as tall as `SHARE` says.
+    /// Returns the position and the size of a block that starts to float.
+    ///
+    /// The block goes into the first corner that none of `others` is in. If
+    /// all corners are taken, it goes into the bottom right corner. `shape` is
+    /// the width of the picture divided by its height, and `room` is the size
+    /// of the window.
     pub fn new(shape: f32, room: Size<Pixels>, others: &[Frame]) -> Self {
         let taken = |&(x, y): &(f64, f64)| {
             (others.iter())
@@ -83,8 +90,8 @@ impl Frame {
         }
     }
 
-    /// Where it is in a window `room` big, for a picture of this `shape`,
-    /// width to height.
+    /// Returns the bounds of the block in a window with the size `room`.
+    /// `shape` is the width of the picture divided by its height.
     pub fn bounds(self, shape: f32, room: Size<Pixels>) -> Bounds<Pixels> {
         let size = self.size(shape, room);
         let at = |percent: f64, free: Pixels| free * (percent / 100.) as f32;
@@ -107,7 +114,7 @@ impl Frame {
         }
     }
 
-    /// The same with its top left at `to`, as far as the window has room.
+    /// Moves the top left corner to `to`, as far as the window has space.
     pub fn moved_to(self, to: Point<Pixels>, shape: f32, room: Size<Pixels>) -> Self {
         let size = self.size(shape, room);
         Self {
@@ -117,10 +124,12 @@ impl Frame {
         }
     }
 
-    /// The same with its `edge` pulled by `by`, the one across from it
-    /// staying where it is, as far as the window has room. As tall as its
-    /// picture, it stays so, pulled by any: by a side, over and under where
-    /// it was as far as its place says.
+    /// Resizes the block by pulling its `edge` by the distance `by`. The
+    /// opposite edge stays in its place, as far as the window has space.
+    ///
+    /// If [`height`](Self::height) is `None`, the block keeps the shape of its
+    /// picture. Pulling the left or the right edge then also changes the
+    /// height.
     pub fn resized(
         self,
         edge: ResizeEdge,
@@ -186,8 +195,10 @@ impl Frame {
         }
     }
 
-    /// The same at the next of the left, the middle and the right, or the
-    /// top, the middle and the bottom, `toward` there; none at the last.
+    /// Moves the block to the next of three positions in the direction
+    /// `toward`: left, middle and right, or top, middle and bottom.
+    ///
+    /// Returns `None` if the block is already at the last position.
     pub fn stepped(self, toward: Toward) -> Option<Self> {
         let on = |at: f64| PLACES.into_iter().find(|&place| place > at + NEAR);
         let back = |at: f64| PLACES.into_iter().rev().find(|&place| place < at - NEAR);
@@ -200,8 +211,9 @@ impl Frame {
         }
     }
 
-    /// As events and `block.inspect` tell it, to a hundredth of a percent.
-    pub fn told(self) -> Value {
+    /// Returns the frame as JSON, for events and for the command
+    /// `block.inspect`. The numbers are rounded to a hundredth of a percent.
+    pub fn to_json(self) -> Value {
         let told = |percent: f64| (percent * 100.).round() / 100.;
         json!({
             "x": told(self.x),

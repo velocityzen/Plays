@@ -8,7 +8,7 @@ fn the_pump_waits_for_the_next_frame_and_idles_while_paused() {
         ms(33),
         "the next frame"
     );
-    assert_eq!(pump_wait(true, true, Some(ms(0))), PUMP_LEAST, "one late");
+    assert_eq!(pump_wait(true, true, Some(ms(0))), MIN_PUMP, "one late");
     assert_eq!(pump_wait(true, true, Some(ms(900))), PUMP_IDLE, "far off");
     assert_eq!(pump_wait(true, true, None), PUMP_WAITING, "being decoded");
     assert_eq!(pump_wait(false, true, Some(ms(33))), PUMP_IDLE, "paused");
@@ -70,9 +70,11 @@ fn picture_in_pictures_buttons_run_the_blocks_commands(cx: &mut gpui::TestAppCon
             player_window.open_paths(clip, cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.duration().is_some())

@@ -465,7 +465,10 @@ fn composing_adds_the_residual_to_the_mapped_base_layer() {
 
 #[test]
 fn a_minimal_enhancement_layer_adds_nothing_where_a_full_one_does() {
-    assert!(composer().adds(), "a sixteenth of each code's way from 512");
+    assert!(
+        composer().changes_picture(),
+        "a sixteenth of each code's way from 512"
+    );
     // A minimal one, as a Blu-ray's RPU has it: no offset, a maximum of 1,
     // no slope and no dead zone.
     let (header, mut mapping, color) = profile7();
@@ -476,7 +479,7 @@ fn a_minimal_enhancement_layer_adds_nothing_where_a_full_one_does() {
         linear_deadzone_threshold: 0,
     }; 3];
     let minimal = Composer::new(&header, &mapping, &color).unwrap();
-    assert!(!minimal.adds());
+    assert!(!minimal.changes_picture());
     let base = frame(Pixel::YUV420P10LE, (8, 4), |c, x, _| {
         [400, 500, 600][c] + x as u16
     });

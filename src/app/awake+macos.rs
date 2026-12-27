@@ -16,8 +16,14 @@ unsafe extern "C" {
     fn IOPMAssertionRelease(id: u32) -> i32;
 }
 
+/// A power assertion, which is a request to macOS to stay awake. It holds the
+/// id of the assertion.
 pub struct Hold(u32);
 
+/// Asks macOS to keep the computer or the screen awake.
+///
+/// Returns `None` for [`Awake::Nothing`], or if macOS refuses. Pass the result
+/// to [`release`] to end the request.
 pub async fn hold(awake: Awake) -> Option<Hold> {
     let (kind, name) = match awake {
         Awake::Nothing => return None,
@@ -43,6 +49,7 @@ pub async fn hold(awake: Awake) -> Option<Hold> {
     Some(Hold(id))
 }
 
+/// Ends the request, so that the system can sleep again.
 pub async fn release(hold: Hold) {
     // SAFETY: the id came from `IOPMAssertionCreateWithName`, once.
     unsafe { IOPMAssertionRelease(hold.0) };

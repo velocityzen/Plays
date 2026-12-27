@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// The file format of a screenshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenshotFormat {
@@ -13,6 +14,7 @@ pub enum ScreenshotFormat {
 }
 
 impl ScreenshotFormat {
+    /// Returns the file extension, without a dot.
     pub fn extension(self) -> &'static str {
         match self {
             Self::Png => "png",
@@ -21,27 +23,28 @@ impl ScreenshotFormat {
     }
 }
 
-/// How screenshots of HDR video are saved.
+/// How to save a screenshot of HDR video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenshotHdr {
-    /// Tone mapped, as an SDR screen shows it.
+    /// Converted to SDR with tone mapping.
     Sdr,
-    /// As it is, in a 16-bit PNG tagged BT.2020 PQ or HLG.
+    /// In HDR, as a PNG file with 16 bits and a BT.2020 PQ or HLG tag.
     Keep,
 }
 
-/// Where screenshots go and what they are like.
+/// The folder and the format of screenshots.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScreenshotSettings {
-    /// `None` for the Pictures folder.
+    /// The folder, or `None` for the Pictures folder.
     #[serde(with = "folder_address")]
     pub folder: Option<PathBuf>,
     pub format: ScreenshotFormat,
-    /// JPEG quality, from 1 to 100.
+    /// The JPEG quality. [`JPEG_QUALITY_RANGE`] contains the values that the
+    /// app uses.
     pub jpeg_quality: u8,
-    /// With the subtitles showing drawn in.
+    /// Whether a screenshot contains the subtitles.
     pub subtitles: bool,
     pub hdr: ScreenshotHdr,
 }
@@ -65,6 +68,7 @@ mod folder_address {
     }
 }
 
+/// The range of the JPEG quality.
 pub const JPEG_QUALITY_RANGE: RangeInclusive<u8> = 50..=100;
 
 impl Default for ScreenshotSettings {
@@ -80,8 +84,8 @@ impl Default for ScreenshotSettings {
 }
 
 impl ScreenshotSettings {
-    /// The folder screenshots go to: the one picked, else Pictures (or
-    /// home, on a system without one).
+    /// Returns the folder for screenshots. If the user selected none, this is
+    /// the Pictures folder, or the home folder on a system without one.
     pub fn folder(&self) -> Option<PathBuf> {
         self.folder
             .clone()
@@ -89,8 +93,8 @@ impl ScreenshotSettings {
             .or_else(dirs::home_dir)
     }
 
-    /// The format a screenshot is saved in: PNG for video with `alpha`,
-    /// which keeps it, else the one picked.
+    /// Returns the file format for a screenshot. Video with transparency
+    /// (`alpha`) always uses PNG, because JPEG cannot store it.
     pub fn format_for(&self, alpha: bool) -> ScreenshotFormat {
         if alpha {
             ScreenshotFormat::Png
@@ -99,11 +103,13 @@ impl ScreenshotSettings {
         }
     }
 
-    /// Whether HDR video is saved as HDR, which only PNG can be.
+    /// Returns `true` if a screenshot of HDR video stays in HDR. This needs
+    /// the PNG format.
     pub fn keeps_hdr(&self) -> bool {
         self.hdr == ScreenshotHdr::Keep && self.format == ScreenshotFormat::Png
     }
 
+    /// Returns the JPEG quality, limited to [`JPEG_QUALITY_RANGE`].
     pub fn jpeg_quality(&self) -> u8 {
         self.jpeg_quality
             .clamp(*JPEG_QUALITY_RANGE.start(), *JPEG_QUALITY_RANGE.end())

@@ -3,9 +3,10 @@ use futures::channel::mpsc::UnboundedSender;
 use gpui::App;
 use objc2_app_kit::{NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification};
 
-/// Tell `told` whether Reduce Motion is on, in System Settings →
-/// Accessibility, now and each time that, or another of its settings for
-/// the display, changes.
+/// Sends whether Reduce Motion is on in the accessibility settings of macOS.
+///
+/// Sends the value now, and again after each change of an accessibility
+/// setting for the display.
 pub fn watch(told: UnboundedSender<bool>, _: &App) {
     let tell = move || {
         let reduced = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();

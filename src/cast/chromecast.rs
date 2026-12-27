@@ -1,14 +1,18 @@
-//! Google Cast devices, through the `chromecast` crate: Chromecasts,
-//! Google TVs and TVs with Cast built in, offered for video, and Nest
-//! speakers and speaker groups, for sound. What one plays goes by the
-//! model it says it is, as Google lists its own; any other is taken to
-//! play what they all do, H.264 and AAC.
+//! Casts to Google Cast devices.
 //!
-//! Subtitles go as a WebVTT track beside the media, looking as Settings
-//! say. Turning them off and on, or how they look, is changed on the
-//! track; other subtitles, which a track can't be changed to, load the
-//! media again from where it is. The block's volume is the stream's own,
-//! so the device's stays as it is.
+//! This adapts the `chromecast` crate. Chromecasts, Google TVs and TVs with
+//! Google Cast show video. Nest speakers and speaker groups play sound. The
+//! model of a device decides which formats it gets. Devices from Google get
+//! the formats that Google lists for them. All other devices get H.264 and
+//! AAC, which every Cast device plays.
+//!
+//! Subtitles go as a WebVTT track beside the media, in the style of the
+//! Settings. The device can hide and show the track, and change its style,
+//! without loading the media again. Other subtitles make it load the media
+//! again at the current position.
+//!
+//! The volume of the block is the volume of the media stream, so the volume of
+//! the device does not change.
 
 use std::sync::Arc;
 
@@ -58,6 +62,7 @@ const SOUND: [AudioCodec; 6] = [
     AudioCodec::Pcm,
 ];
 
+/// Finds Google Cast devices, and connects to them.
 pub struct ChromecastTarget {
     /// Looking for devices until dropped; tests have their fakes instead.
     browser: Option<Browser>,
@@ -68,8 +73,10 @@ pub struct ChromecastTarget {
 }
 
 impl ChromecastTarget {
-    /// Look for devices on every network this computer is on, each known
-    /// by its certificate, as `certificates` keep.
+    /// Starts to look for devices on all networks of this computer.
+    ///
+    /// `certificates` identifies the devices of earlier casts. Each connection
+    /// updates it.
     pub fn start(certificates: Arc<Certificates>) -> ::chromecast::Result<Self> {
         // What's found is asked for when wanted, so news of it goes unheard.
         let (browser, _found) = Browser::start()?;
@@ -287,7 +294,7 @@ fn media_of(load: &Load) -> Media {
 /// film's or a radio's.
 fn song(sound: bool, tags: &Tags) -> Option<Song> {
     let song = Song {
-        artist: tags.by().map(str::to_owned),
+        artist: tags.artist_or_album_artist().map(str::to_owned),
         album: tags.album.clone(),
         album_artist: tags.album_artist.clone(),
     };
@@ -654,7 +661,7 @@ impl Session for ChromecastSession {
         Ok(())
     }
 
-    fn went_on(&mut self) -> bool {
+    fn take_went_on(&mut self) -> bool {
         self.hear();
         std::mem::take(&mut self.went_on)
     }

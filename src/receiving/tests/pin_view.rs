@@ -4,7 +4,7 @@ use super::takes_keyboard;
 use crate::player_window::PlayerWindowHandle;
 use crate::receiving::Receiving;
 use crate::receiving::tests::{app, at, meanwhile, pin_shown};
-use crate::testing::{all_started, click, fixture, shows, wait_until};
+use crate::testing::{click, fixture, shows, tick_and_check_started, wait_until};
 
 #[gpui::test]
 fn the_pin_shows_and_cancel_turns_the_pairing_down(cx: &mut TestAppContext) {
@@ -41,8 +41,8 @@ fn it_leaves_the_keyboard_to_what_plays(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip.mp4")], cx);
         })
         .unwrap();
-    wait_until(&mut cx, |cx| all_started(window, 1, cx));
-    let blocks = window.read_with(&cx, |player_window, _| player_window.players());
+    wait_until(&mut cx, |cx| tick_and_check_started(window, 1, cx));
+    let blocks = window.read_with(&cx, |player_window, _| player_window.all_blocks());
     let block = blocks.unwrap().remove(0);
     for playing in [true, false] {
         block.update(&mut cx, |block, _| {

@@ -1,9 +1,9 @@
-//! Where a block's sound goes: an output of its own, picked for it, in
-//! place of its window's, and the speakers of the screen its window
-//! follows. Only these methods change them: with an output of its own, it
-//! plays into that output's mixer, whatever its window's, and it holds
-//! that output only while it plays through it, so the output closes once
-//! no block or window does.
+//! Where the sound of a block goes.
+//!
+//! A block plays through the output of its window, or through an output that
+//! was selected for this block only. It holds its own output only while it
+//! plays through it. The output closes when no block or window uses it. This
+//! module also stores the audio device of the screen that the window follows.
 
 use std::sync::Arc;
 

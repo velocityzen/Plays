@@ -1,18 +1,47 @@
-//! An app updating itself, on macOS, Linux and Windows. Knows nothing of
-//! the app beyond its name, version, feed and keys.
+//! Updates an app that is installed on macOS, Linux or Windows.
 //!
-//! - `feed`: the releases, newest first, read as they come down to the
-//!   running version; each line signed with minisign on its own
-//! - `fetch`: HTTPS in bounds; downloads hashed as they come
-//! - `package`: update files, whole or a delta from a version, file by
-//!   file, each checked as it's written
-//! - `install`: where the app is installed, and swapping an update in
+//! The crate needs only the name of the app, its version, the address of its
+//! feed, and the public keys. A feed is a file on a web server that lists the
+//! releases of the app. Each line of it has a signature. There are three
+//! steps:
 //!
-//! [`Updater::check`] finds an update; [`Updater::download`] downloads
-//! it, the delta from the running version first if the feed has one, and
-//! puts it together beside the install, apart from other users'; and
-//! [`Staged::install`] swaps it in, for the app to run once it starts
-//! again, its code signature checked again first on macOS.
+//! 1. [`Updater::check`] reads the feed, and returns the newer version if
+//!    there is one.
+//! 2. [`Updater::download`] downloads the update and prepares it in the folder
+//!    of the installed app. If the feed has a delta, which contains only the
+//!    changes since the running version, the updater tries it first.
+//! 3. [`Staged::install`] replaces the installed app. The new version runs
+//!    after the next start of the app.
+//!
+//! The updater checks the signature of the feed, the size and the SHA-256 of
+//! each download, and each file in it. On macOS, it also checks the code
+//! signature.
+//!
+//! With the `release` feature, the crate also contains the program `updater`.
+//! It creates the key pair, the update files and the signed feed of a release.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::sync::atomic::AtomicBool;
+//!
+//! use updater::{Config, Install, Updater};
+//!
+//! fn update(config: Config) -> updater::Result<()> {
+//!     let updater = Updater::new(config);
+//!     let Some(found) = updater.check()? else {
+//!         println!("This is the newest version.");
+//!         return Ok(());
+//!     };
+//!     println!("Version {} needs {} bytes.", found.version, found.size());
+//!     let install = Install::here()?;
+//!     let mut progress = |progress: updater::Progress| {
+//!         println!("{} of {} bytes", progress.done, progress.total);
+//!     };
+//!     let cancel = AtomicBool::new(false);
+//!     updater.download(&found, &install, &mut progress, &cancel)?.install()
+//! }
+//! ```
 
 #![deny(unsafe_code)]
 
@@ -40,36 +69,42 @@ pub use url::Url;
 use feed::File;
 use fetch::Client;
 
-/// What an app checks for updates with.
+/// The configuration of an [`Updater`].
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// The app's name, as its feed has it.
+    /// The name of the app, as the feed contains it.
     pub app: String,
-    /// The running version.
+    /// The version that runs now.
     pub version: Version,
-    /// The feed's URL.
+    /// The address of the feed.
     pub feed: Url,
+    /// The public keys that can sign the feed.
     pub keys: Keys,
-    /// The platform's downloads to take, `platform()` unless a test says.
+    /// The platform to update, which is usually the result of [`platform`].
     pub platform: String,
-    /// Where downloads are kept until they're installed.
+    /// The folder for downloads. They stay there until the update is
+    /// installed.
     pub downloads: PathBuf,
-    /// Where when the newest feed read was published is kept: one
-    /// published before it, as one held back would be, isn't taken.
+    /// The file that stores the date of the newest feed that was read.
+    ///
+    /// The updater refuses a feed with an earlier date. This protects against
+    /// a server that hides a new release.
     pub newest: PathBuf,
 }
 
+/// Finds, downloads and prepares updates.
 pub struct Updater {
     config: Config,
     client: Client,
 }
 
-/// A newer version, which the feed has an update to for this platform.
+/// A newer version of the app, which has an update for this platform.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
+    /// The version number.
     pub version: Version,
-    /// Each release for this platform since the running version, newest
-    /// first, with its notes in Markdown.
+    /// All releases for this platform after the running version, with the
+    /// newest first.
     pub releases: Vec<Release>,
     whole: (Url, File),
     /// The delta from the running version, if the feed has one.
@@ -77,20 +112,23 @@ pub struct Found {
 }
 
 impl Found {
-    /// How many bytes it takes to download: the delta's, if there's one.
+    /// Returns the size of the download in bytes. If there is a delta from the
+    /// running version, this is its size.
     pub fn size(&self) -> u64 {
         self.delta.as_ref().unwrap_or(&self.whole).1.size
     }
 }
 
-/// How far a download has come.
+/// The progress of a download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
+    /// The number of bytes that arrived.
     pub done: u64,
+    /// The number of bytes in the complete download.
     pub total: u64,
 }
 
-/// An update put together beside the install, to swap in.
+/// An update that is ready to install.
 #[derive(Debug)]
 pub struct Staged {
     install: Install,
@@ -98,13 +136,21 @@ pub struct Staged {
 }
 
 impl Updater {
+    /// Creates an updater. This does not use the network.
     pub fn new(config: Config) -> Self {
         let client = Client::new(&format!("{}/{}", config.app, config.version));
         Self { config, client }
     }
 
-    /// Read the feed, as far as the running version, and check it: the
-    /// newer version it has, if any.
+    /// Reads the feed, and returns the newest version if it is newer than the
+    /// running one.
+    ///
+    /// Returns `None` if there is no newer version for this platform.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the feed cannot be read, is not signed by one of
+    /// the keys, is expired, or is older than an earlier one.
     pub fn check(&self) -> Result<Option<Found>> {
         let config = &self.config;
         let mut lines = self.client.open(&config.feed)?;
@@ -150,10 +196,19 @@ impl Updater {
         }))
     }
 
-    /// Download `found`'s update and put it together beside `install`:
-    /// the delta from the running version first, if there's one, and the
-    /// whole update if anything about the delta fails. `progress` is told
-    /// how far each download has come.
+    /// Downloads the update `found`, and prepares it in the folder of
+    /// `install`.
+    ///
+    /// If there is a delta from the running version, the updater tries it
+    /// first. If this fails, the updater downloads the whole app. `progress`
+    /// is called for each part that arrives. It starts again from 0 for a
+    /// second download. Set `cancel` to `true` from another thread to stop.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Permission`] if the folder of the app is not writable,
+    /// and [`Error::Cancelled`] if `cancel` became `true`. Also returns an
+    /// error if the download fails or is not correct.
     pub fn download(
         &self,
         found: &Found,
@@ -226,11 +281,16 @@ impl Updater {
 }
 
 impl Staged {
-    /// Swap it in for the install: the app runs it once it starts again,
-    /// from the same place. Its code signature is checked again first, as
-    /// what's staged may have changed since: put together hours before,
-    /// in a folder others who can write beside the install could change.
-    /// The downloads it was made from go.
+    /// Replaces the installed app with the update, and removes the downloads.
+    ///
+    /// The running app does not change. The new version runs after the next
+    /// start. On macOS, this method checks the code signature again first,
+    /// because another user could change the prepared files in the meantime.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the code signature is not correct, or if the files
+    /// cannot be replaced.
     pub fn install(self) -> Result<()> {
         checked(&self.install)?;
         self.install.swap(&self.install.staging())?;

@@ -1,4 +1,7 @@
-//! Network streams, served from a tiny HTTP server on localhost.
+//! Small HTTP servers on this computer, for tests of network streams.
+//!
+//! Each server uses a free port of `127.0.0.1`, and runs until the test
+//! program ends.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -9,7 +12,7 @@ use std::time::Duration;
 use crate::clock::Time;
 use crate::testing::Gate;
 
-/// The paths asked for, in order.
+/// The paths that clients requested, in order.
 pub type Asked = Arc<Mutex<Vec<String>>>;
 
 /// What a test makes to serve at a path, in place of the file there:
@@ -25,22 +28,28 @@ enum Stall {
     Till(Arc<Gate>),
 }
 
-/// Serve files from `dir`, with byte ranges like a real web server.
-/// With `stall`, ranges aren't offered and each response stops halfway
-/// through, like a congested connection: for longer than any test
-/// waits, till its client goes, however long `stall` says.
+/// Serves the files in `dir`, and returns the address of the server. It
+/// accepts byte ranges, as a normal web server does.
+///
+/// If `stall` is `Some`, the server does not offer byte ranges. Each response
+/// stops in the middle until the client disconnects, as on a slow connection.
+/// The value of the duration has no effect.
 pub fn serve(dir: PathBuf, stall: Option<Duration>) -> SocketAddr {
     serve_noting(dir, stall).0
 }
 
-/// As `serve`, noting each path asked for.
+/// Serves the files in the same way as [`serve`], and also returns the paths
+/// that clients request.
 pub fn serve_noting(dir: PathBuf, stall: Option<Duration>) -> (SocketAddr, Asked) {
     let (addr, asked, _) = serve_all(dir, stall.map(|_| Stall::TillGone), None);
     (addr, asked)
 }
 
-/// As `serve`, what `made` makes for a path served in place of the file
-/// there, as a live stream's playlists change.
+/// Serves the files in the same way as [`serve`], and lets `made` replace some
+/// of them.
+///
+/// `made` gets the path of each request. If it returns bytes, the server sends
+/// them and not the file. Use it for a live stream, whose playlists change.
 pub fn serve_made(
     dir: PathBuf,
     made: impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + 'static,
@@ -48,15 +57,16 @@ pub fn serve_made(
     serve_all(dir, None, Some(Arc::new(made))).0
 }
 
-/// As `serve`, each response paused halfway through till the gate it
-/// gives is opened.
+/// Serves the files in the same way as [`serve`], but each response stops in
+/// the middle until you open the returned gate.
 pub fn serve_stalling(dir: PathBuf) -> (SocketAddr, Arc<Gate>) {
     let gate = Arc::new(Gate::default());
     let (addr, _, _) = serve_all(dir, Some(Stall::Till(gate.clone())), None);
     (addr, gate)
 }
 
-/// As `serve`, holding a request unanswered when told to (`Hold`).
+/// Serves the files in the same way as [`serve`], and returns a [`Hold`] that
+/// can leave a request without an answer.
 pub fn serve_holding(dir: PathBuf) -> (SocketAddr, Arc<Hold>) {
     let (addr, _, hold) = serve_all(dir, None, None);
     (addr, hold)
@@ -84,20 +94,28 @@ fn serve_all(
     (addr, asked, hold)
 }
 
-/// How a server that says no length ends a response.
+/// The way to end a response that does not state its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unsized {
-    /// In chunks, the last one empty.
+    /// The response has chunks, and an empty chunk ends it.
     Chunked,
-    /// By closing the connection.
+    /// The server closes the connection.
     Closed,
-    /// In chunks, broken off halfway through, before the last.
+    /// The response has chunks, but the server stops after half of the file,
+    /// without the last chunk.
     BrokenOff,
 }
 
-/// As `serve_noting`, each response whole and saying no length, ended as
-/// `ends` says, whatever range is asked for: offering ranges all the same
-/// if `ranges`, as some servers do.
+/// Serves the files without a length, and returns the paths that clients
+/// request.
+///
+/// Each response contains the whole file, also if the client requested a
+/// range. `ends` selects how a response ends. If `ranges` is `true`, the
+/// server says that it accepts ranges, although it does not.
+///
+/// # Panics
+///
+/// Panics if the server cannot start.
 pub fn serve_unsized(dir: PathBuf, ends: Unsized, ranges: bool) -> (SocketAddr, Asked) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -153,8 +171,8 @@ fn respond_unsized(
     write!(stream, "\r\n0\r\n\r\n")
 }
 
-/// A request to hold unanswered till its client goes, as a server
-/// that's stopped answering does: the next for a path, once told.
+/// A control that leaves one request without an answer, as a server that no
+/// longer responds does. [`serve_holding`] creates it.
 #[derive(Default)]
 pub struct Hold {
     /// The path the next request for is held, and whether one is.
@@ -163,12 +181,14 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Hold the next request for `path`.
-    pub fn next(&self, path: &str) {
+    /// Leaves the next request for `path` without an answer, until the client
+    /// disconnects.
+    pub fn hold_next(&self, path: &str) {
         *self.state.lock().unwrap() = (Some(path.to_owned()), false);
     }
 
-    /// Whether one is held, waiting `within` for one to be.
+    /// Waits at most `within` for the request to arrive, and returns `true` if
+    /// it did.
     pub fn held(&self, within: Duration) -> bool {
         let state = self.state.lock().unwrap();
         let (state, _) = self
@@ -192,15 +212,21 @@ impl Hold {
     }
 }
 
-/// Serve `file`, at any path, as a live stream's server does: with no
-/// length, as fast as it plays over `seconds` of the system's time,
-/// then nothing more till the client goes.
+/// Serves `file` as a live stream for each path, and returns the address of
+/// the server.
+///
+/// The response has no length. The server sends the file evenly over this
+/// number of seconds, and then keeps the connection open without data.
 pub fn serve_live(file: PathBuf, seconds: f64) -> SocketAddr {
     serve_live_on(file, seconds, Time::System)
 }
 
-/// As `serve_live`, over `seconds` of `time`: one a test steps, as the
-/// test steps it.
+/// Serves `file` in the same way as [`serve_live`], with the clock `time`. A
+/// test can control that clock.
+///
+/// # Panics
+///
+/// Panics if the server cannot start.
 pub fn serve_live_on(file: PathBuf, seconds: f64, time: Time) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();

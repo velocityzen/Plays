@@ -1,5 +1,7 @@
-//! The colors of a sound file's cover: the few it has the most of, apart
-//! from each other, for the visualizer in front of it.
+//! The main colors of the cover of a sound file.
+//!
+//! These are the few colors that cover the largest part of the picture and are
+//! clearly different from each other. The visualizer uses them.
 
 use std::time::{Duration, Instant};
 
@@ -19,7 +21,7 @@ const HUES: usize = 24;
 const APART: usize = 3;
 /// How colorful a cover is on the whole, at least, in the hue it has the
 /// most of, to have colors: a gray one has none.
-const LEAST: f32 = 0.004;
+const MIN_COLORFULNESS: f32 = 0.004;
 /// How much of a hue there is, at least, as a part of the one there's the
 /// most of, to be picked.
 const ENOUGH: f32 = 0.12;
@@ -52,7 +54,7 @@ impl CoverColors {
 
     /// Whether they still fade at `now`.
     pub(super) fn fading(&self, now: Instant) -> bool {
-        self.picked.fading(now)
+        self.picked.is_fading(now)
     }
 
     /// The colors of the cover at `now`, as they show on `theme`, part of
@@ -151,7 +153,7 @@ fn pick(cover: &RenderImage) -> Option<Colors> {
     };
     let mut most: Vec<(usize, Hue)> = (0..HUES).map(|at| (at, around(at))).collect();
     most.sort_by(|(_, one), (_, other)| other.weight.total_cmp(&one.weight));
-    let enough = (most[0].1.weight * ENOUGH).max(LEAST * texels.len() as f32);
+    let enough = (most[0].1.weight * ENOUGH).max(MIN_COLORFULNESS * texels.len() as f32);
     let mut picked: Vec<(usize, Hue)> = Vec::new();
     for (at, hue) in most.into_iter().filter(|(_, hue)| hue.weight >= enough) {
         let apart = |&(other, _): &(usize, Hue)| {

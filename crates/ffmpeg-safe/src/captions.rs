@@ -1,13 +1,12 @@
-//! FFmpeg's `eia_608` decoder's side of CEA-608 captions read from a
-//! video's own packets: parameters for it, and a packet of a picture's
-//! pairs, made once and filled afresh for each picture.
+//! Input for the `eia_608` decoder of FFmpeg. It decodes CEA-608 closed
+//! captions, which come from the packets of a video stream.
 
 use ffmpeg_next::{Packet, codec, ffi};
 
 /// The most bytes of pairs a packet holds: a picture's 32 pairs.
-const MOST: usize = 96;
+const MAX_BYTES: usize = 96;
 
-/// Parameters for FFmpeg's `eia_608` decoder.
+/// Returns the parameters for the `eia_608` decoder of FFmpeg.
 pub fn caption_parameters() -> codec::Parameters {
     let mut parameters = codec::Parameters::new();
     // SAFETY: the parameters were just allocated, and are owned here; the
@@ -20,19 +19,24 @@ pub fn caption_parameters() -> codec::Parameters {
     parameters
 }
 
-/// A packet of a picture's pairs, for the `eia_608` decoder: past them,
-/// zeros, which it skips as pairs that aren't valid.
+/// A packet with the caption bytes of one picture, for the `eia_608` decoder.
+///
+/// The packet is allocated once and used again for each picture. The bytes
+/// after the captions are zeros, which the decoder ignores.
 pub struct CaptionPacket(Packet);
 
 impl Default for CaptionPacket {
     fn default() -> Self {
-        Self(Packet::new(MOST))
+        Self(Packet::new(MAX_BYTES))
     }
 }
 
 impl CaptionPacket {
-    /// The packet of `pairs`, their first 96 bytes, of a picture shown at
-    /// `pts`.
+    /// Fills the packet with the caption bytes `pairs` of the picture that is
+    /// shown at `pts`, and returns it.
+    ///
+    /// The packet holds 96 bytes at most. The function ignores all bytes after
+    /// that. The content stays valid until the next call.
     pub fn of(&mut self, pairs: &[u8], pts: i64) -> &Packet {
         if let Some(data) = self.0.data_mut() {
             let length = pairs.len().min(data.len());

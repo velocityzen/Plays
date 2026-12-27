@@ -25,7 +25,7 @@ impl RoonTarget {
     pub fn catch_up(&self) {
         for client in self.clients.known() {
             // They answer in turn.
-            let _ = client.session("no such zone");
+            let _ = client.start_session("no such zone");
         }
     }
 }

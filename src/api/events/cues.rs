@@ -1,21 +1,33 @@
-//! Cues: a block reaching a time or a frame, told once, to the listener
-//! that set it, as that frame becomes the block's: its name, such as
-//! `block.3fa9c2d1.position@120.5s` or `block.intro.position@345f`, is
-//! the event's type, and its payload is `block.playback.position`'s.
+//! Cues, which report once that a block reached a time or a frame.
 //!
-//! A block reaches a cue as it plays from before it to it or past it,
-//! frame by frame (`Watch`), or as it lands on it, within one frame: a
-//! seek, a step, a scrub, the next loop or another file starting there.
-//! One landing past it doesn't. A block past it when it's set reaches it
-//! once it's back before it, looping or sought there, and plays on.
+//! The name of a cue holds the block and the place, such as
+//! `block.3fa9c2d1.position@120.5s` or `block.intro.position@345f`. The name
+//! is also the type of the event. The payload is the same as that of
+//! `block.playback.position`. Only the listener that set the cue hears the
+//! event.
 //!
-//! Or the time or the frame counted back from its file's end: `…@end`, its
-//! last frame, `…@-5s` or `…@-120f`, `-1f` the last; reached each time
-//! round a loop, as a time or a frame is. Or a block playing so much more
-//! from where it is as the cue is set, `…@+10s` or `…@+300f`: what it
-//! plays on counts, what it jumps over, by a seek, a step or a loop,
-//! doesn't. Each block watches its own as it ticks (`see`); a cue is gone
-//! once told, once its listener stops, or once its block closes.
+//! # Places
+//!
+//! - `…@120.5s` and `…@345f` are a time in seconds, and the number of a frame,
+//!   from 0.
+//! - `…@end`, `…@-5s` and `…@-120f` count back from the end of the file. The
+//!   last frame is `end` or `-1f`.
+//! - `…@+10s` and `…@+300f` are an amount to play from the position at which
+//!   the cue was set. Only what the block plays counts. What a seek, a step or
+//!   a loop skips does not count.
+//!
+//! # When a block reaches a place
+//!
+//! A block reaches a place when it plays up to it or past it. It also reaches
+//! a place when it lands on it, within the length of one frame. It lands
+//! somewhere after a seek, a step, a new loop, or when another file opens. A
+//! landing past the place does not count.
+//!
+//! A block that is already past the place when the cue is set must first go
+//! back, for example by a loop or a seek.
+//!
+//! A block checks its cues as it ticks ([`see`]). A cue is removed after its
+//! event was sent, when its listener stops, or when its block closes.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -44,29 +56,30 @@ const PLAYED_SLACK: f64 = 1e-6;
 /// another: as `frame_at` counts them.
 const END_SLACK: f64 = 1e-6;
 
-/// Whether an event's type `kind` is a cue's: `block.<name>.position@…`.
+/// Returns `true` if the event type `kind` has the form of the name of a cue,
+/// `block.<name>.position@…`.
 pub fn is_cue(kind: &str) -> bool {
     kind.strip_prefix("block.")
         .is_some_and(|rest| rest.contains(POSITION_AT))
 }
 
-/// Where a cue is.
+/// The place of a cue.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum At {
-    /// A time, in seconds.
+    /// A time in seconds.
     Time(f64),
-    /// A frame, from 0, as `playhead` counts them.
+    /// The number of a frame, from 0.
     Frame(u64),
-    /// So many seconds more played, from where the block is as it's set.
+    /// A number of seconds to play from the position at which the cue was set.
     MoreTime(f64),
-    /// So many frames more played.
+    /// A number of frames to play from the position at which the cue was set.
     MoreFrames(u64),
-    /// Its last frame; in sound alone, as long as a frame lands within
-    /// before its end.
+    /// The last frame. For sound without video, it is a point 0.04 seconds
+    /// before the end.
     End,
-    /// So many seconds before its end.
+    /// A number of seconds before the end.
     TimeBeforeEnd(f64),
-    /// So many frames before its end: 1, its last.
+    /// A number of frames before the end. The last frame is 1.
     FramesBeforeEnd(u64),
 }
 
@@ -151,8 +164,9 @@ enum From {
     End,
 }
 
-/// The block a cue named `name` is for, by name, and where it is; or why
-/// that's no cue's name.
+/// Reads the name of a cue, and returns the name of the block and the place.
+///
+/// If `name` is not the name of a cue, the error says why.
 pub fn parse(name: &str) -> Result<(&str, At), String> {
     let wrong = |why: &str| format!("{name}: {why}");
     let shape = "a cue is block.<block>.position@<time>s or …@<frame>f, …@end, \
@@ -202,22 +216,25 @@ pub fn parse(name: &str) -> Result<(&str, At), String> {
     Ok((block, at))
 }
 
-/// A block as a cue watches it, as it ticks.
+/// The playback state of a block at one tick, as a cue needs it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Moment {
-    /// Where it is, in seconds.
+    /// The position in seconds.
     pub time: f64,
-    /// Counts what moves it other than playing on: files opened in it,
-    /// seeks here or on the device it casts to, and its player's, loops
-    /// and steps among them. One changing is a landing.
+    /// Counters of everything that moves the position, except playback itself.
+    ///
+    /// The first counts the files that opened. The second counts the seeks,
+    /// here or on the device that the block casts to. The third counts the
+    /// moves of the player, such as loops and steps. If one of them changes,
+    /// the block landed somewhere.
     pub moves: [u64; 3],
     pub duration: Option<f64>,
-    /// None for sound alone.
+    /// The number of frames in a second. `None` for sound without video.
     pub frame_rate: Option<f64>,
 }
 
-/// Whether a block has reached a cue, from what it was like when last
-/// seen.
+/// The check whether a block has reached a place. It remembers the block from
+/// one tick to the next.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Watch {
     at: At,
@@ -236,6 +253,8 @@ struct Last {
 }
 
 impl Watch {
+    /// Creates a check for the place `at`. The first call of
+    /// [`update`](Self::update) sets the start.
     pub fn new(at: At) -> Self {
         Self {
             at,
@@ -244,12 +263,18 @@ impl Watch {
         }
     }
 
-    /// Whether the block, `now`, has reached the cue since it was last
-    /// seen: by playing on from before it to it or past it, or by landing
-    /// on it, within a frame; or, for so much more played, by playing on
-    /// till it has. Seen first, it hasn't; a frame isn't, in a file
-    /// without frames, nor a place from the end, in one without an end.
-    pub fn reached(&mut self, now: &Moment) -> bool {
+    /// Returns `true` if the block reached the place since the last call.
+    ///
+    /// The first call always returns `false`. Later calls return `true` in
+    /// these cases:
+    ///
+    /// - The block played on from before the place, up to it or past it.
+    /// - The block landed on the place, within the length of one frame.
+    /// - For an amount to play, the block has now played that much.
+    ///
+    /// A frame is never reached in a file without frames, and a place from the
+    /// end is never reached in a stream without an end.
+    pub fn update(&mut self, now: &Moment) -> bool {
         if let At::MoreTime(_) | At::MoreFrames(_) = self.at {
             return self.played_on(now);
         }
@@ -323,10 +348,14 @@ struct Cues(Vec<Cue>);
 
 impl Global for Cues {}
 
-/// Tell `to` once the block the cue `name` names reaches it, in place of a
-/// cue by that name it set before: from where the block is now. Hands back
-/// the block's id and its window's; refuses a name that's no cue's, a
-/// block not open, a frame in a file opened without frames, and a place
+/// Sets the cue `name` for the listener `to`, from the current position of its
+/// block.
+///
+/// It replaces a cue with the same name that the listener set before. Returns
+/// the id of the block and the id of its window, as `{block, window}`.
+///
+/// Returns an error if the name is not the name of a cue, or if there is no
+/// such block. It also refuses a frame in a file without frames, and a place
 /// from the end in a live stream.
 pub fn cue(name: &str, to: &UnboundedSender<Event>, cx: &mut App) -> Result<Value, Error> {
     let (block, at) = parse(name).map_err(|why| Error::bad_args("cue", why))?;
@@ -362,7 +391,7 @@ fn set(
 ) {
     let mut watch = Watch::new(at);
     if let Some(now) = now {
-        watch.reached(&now);
+        watch.update(&now);
     }
     let cues = &mut cx.default_global::<Cues>().0;
     cues.retain(|cue| !cue.to.is_closed() && !(cue.to.same_receiver(to) && *cue.name == *name));
@@ -374,8 +403,8 @@ fn set(
     });
 }
 
-/// The cues `from` set are `to`'s from now on: a client subscribing
-/// again keeps its cues.
+/// Moves the cues of the listener `from` to the listener `to`. A client that
+/// subscribes again keeps its cues in this way.
 pub fn hand_over(from: &UnboundedSender<Event>, to: &UnboundedSender<Event>, cx: &mut App) {
     if let Some(cues) = cx.try_global::<Cues>()
         && cues.0.iter().any(|cue| cue.to.same_receiver(from))
@@ -388,13 +417,14 @@ pub fn hand_over(from: &UnboundedSender<Event>, to: &UnboundedSender<Event>, cx:
     }
 }
 
-/// Whether any cue is set on `block`.
+/// Returns `true` if a cue is set on `block`.
 pub fn watched(block: Id, cx: &App) -> bool {
     cx.try_global::<Cues>()
         .is_some_and(|cues| cues.0.iter().any(|cue| cue.block == block))
 }
 
-/// How many cues are set on `block`: one told is gone.
+/// Returns the number of cues that are set on `block`. A cue whose event was
+/// sent is not among them.
 #[cfg(test)]
 pub fn set_on(block: Id, cx: &App) -> usize {
     cx.try_global::<Cues>().map_or(0, |cues| {
@@ -402,8 +432,10 @@ pub fn set_on(block: Id, cx: &App) -> usize {
     })
 }
 
-/// `block` ticked, and is as `now` says: the cues on it it has reached
-/// are told, once what's ticking has finished, and gone.
+/// Checks the cues of `block` as it ticks. `now` is its current state.
+///
+/// It removes each cue that the block reached, and sends its event after the
+/// current update is done.
 pub fn see(block: Id, now: Moment, cx: &mut App) {
     if !cx.has_global::<Cues>() {
         return;
@@ -413,7 +445,7 @@ pub fn see(block: Id, now: Moment, cx: &mut App) {
         if cue.to.is_closed() {
             return false;
         }
-        if cue.block != block || !cue.watch.reached(&now) {
+        if cue.block != block || !cue.watch.update(&now) {
             return true;
         }
         reached.push((Arc::clone(&cue.name), cue.to.clone()));
@@ -424,7 +456,7 @@ pub fn see(block: Id, now: Moment, cx: &mut App) {
     }
 }
 
-/// Forget the cues on blocks not among `open`, closed.
+/// Removes the cues of blocks that are not in `open`, because they closed.
 pub fn forget_closed(open: &[Id], cx: &mut App) {
     if cx.has_global::<Cues>() {
         cx.global_mut::<Cues>()

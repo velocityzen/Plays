@@ -4,10 +4,10 @@
 cargo bench -p subtitles --features gpui
 ```
 
-Each run's median: allocations, grows (reallocations), bytes allocated,
-time. Divan's `AllocProfiler` counts them; `benches/` has one file for each
-part of the crate. A frame painted keeps the text laid out before it, as
-Plays draws frames.
+The tables contain the median of each run: allocations, grows (reallocations),
+allocated bytes, and time. The `AllocProfiler` of divan counts the allocations.
+`benches/` has one file for each part of the crate. A painted frame uses the
+text layout of the frame before it, as in Plays.
 
 Measured with MM-600, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 
@@ -62,7 +62,7 @@ Measured with MM-615.
 
 ## demuxed, a packet
 
-Measured with MM-615; timed text with MM-616.
+Measured with MM-615. Timed text was measured with MM-616.
 
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
@@ -93,7 +93,7 @@ Measured with MM-615.
 
 ## render, a frame
 
-Measured with MM-682; drawn into pixels with MM-687 to MM-689.
+Measured with MM-682. The rows for pixels were measured with MM-687 to MM-689.
 
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
@@ -109,10 +109,10 @@ Measured with MM-682; drawn into pixels with MM-687 to MM-689.
 
 ## The code
 
-`script/kernel-code`: what the compiler makes of the drawing's loops, as
-the benchmarks build them (release, thin LTO). Vector ops are NEON's, a
-pixel's channels in one vector or several pixels at once; calls are each
-pass's, not counting panics.
+`script/kernel-code` shows the machine code of the drawing loops, as the
+benchmarks build them (release, thin LTO). Vector ops are NEON instructions,
+with the channels of one pixel or with several pixels in a vector. Calls are
+the calls in one pass, without panics.
 
 | Kernel | Instructions | Vector ops | Scalar float ops | Divides, roots | Bounds checks | Calls |
 |-|-:|-:|-:|-:|-:|-|

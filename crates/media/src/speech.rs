@@ -1,8 +1,9 @@
-//! Where people speak in a file's sound: how likely each `FRAME` of it is
-//! speech, as earshot's detector hears it, the sound decoded and mixed to
-//! one channel, `earshot::SAMPLE_RATE` times a second, in a pass of its
-//! own. What subtitles are fitted to (`fitting`). A film's takes a while,
-//! so not on the UI thread.
+//! The detection of speech in the sound of a file.
+//!
+//! [`hear`] decodes the sound and mixes it to one channel. The detector of the
+//! `earshot` crate then rates how likely each short frame is speech. The
+//! [`fitting`](crate::fitting) module uses this to match the times of
+//! subtitles to the sound.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +18,7 @@ use ffmpeg_safe::{Layout, Resampler};
 
 use crate::decoder::open_file;
 
-/// How long a frame of the sound, heard at once, is, in seconds.
+/// The length of a frame that the detector rates, in seconds.
 pub const FRAME: f64 = earshot::FRAME_SIZE as f64 / earshot::SAMPLE_RATE as f64;
 
 /// The sound as it's heard: one channel of `f32`.
@@ -33,16 +34,29 @@ const LONGEST_GAP: f64 = 600.0;
 /// broken or hostile file's, which would take gigabytes to resample.
 const LONGEST_FRAME: f64 = 10.0;
 
-/// How likely each frame of a sound is speech.
+/// The parts of a sound where people speak.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Speech {
-    /// From 0 to 1 each, the first at the start of the media's timeline.
+    /// The probability of speech in each frame, from 0.0 to 1.0. The first
+    /// frame is at the start of the media, and each frame has the length
+    /// [`FRAME`].
     pub scores: Vec<f32>,
 }
 
-/// How likely each frame of stream `stream` of the file at `path` is
-/// speech, its timestamps from `start`, the time the media starts at in
-/// the file, on. Fails once `stop` is set.
+/// Rates each frame of an audio stream by how likely it is speech.
+///
+/// `stream` is the index of the stream in the file at `path`. `start` is the
+/// time in the file where the media starts, in seconds. Packets that cannot be
+/// decoded are skipped.
+///
+/// This decodes the whole stream, which takes a while for a film. Do not call
+/// it on the UI thread. Set `stop` to `true` from another thread to end the
+/// call early.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read, if the stream is not audio, or
+/// if its sound cannot be decoded. Also returns an error after `stop` is set.
 pub fn hear(path: &Path, stream: usize, start: f64, stop: &AtomicBool) -> Result<Speech> {
     let mut input = open_file(path, Dictionary::new()).context("FFmpeg can't read it")?;
     let (index, time_base, parameters) = {

@@ -1,6 +1,7 @@
-//! A pretend renderer on this computer, for tests here and in what uses the
-//! crate: a [`Receiver`] found by a search sent straight to it, whose state
-//! can be looked at, and changed as from its remote.
+//! A renderer for tests, which runs in the same process.
+//!
+//! It is a [`Receiver`] that answers searches at its own address. A test can
+//! look at its state, and can change it like a user with a remote control.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -17,85 +18,105 @@ pub use crate::receiver::Call;
 use crate::receiver::{Answering, Config, Heard, Owner, Playback, Receiver, SeekBy, Told};
 use crate::soap::Fault;
 
-/// What it says it plays something else when told to.
+/// The address that the renderer reports after
+/// [`FakeRenderer::play_something_else`].
 pub const SOMETHING_ELSE: &str = "http://192.0.2.99/something-else.mp4";
 
+/// The kind of renderer to imitate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// A TV, with events for its transport and its volume.
+    /// A TV, which sends events for its playback and its volume.
     Tv,
-    /// A speaker without events, to be asked, that seeks only by absolute
-    /// time.
+    /// A speaker without events. It supports seeks only by absolute time.
     Speaker,
 }
 
+/// A subscription to the events of a service.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Subscriber {
-    /// The service's type.
+    /// The type of the service.
     pub service: String,
+    /// The id of the subscription.
     pub sid: String,
+    /// The address that receives the events.
     pub callback: String,
+    /// The number of times that the subscription was renewed.
     pub renewals: u32,
 }
 
+/// The state of the renderer, and the requests that it received.
+///
+/// A test can set many of these fields to make the renderer behave like a
+/// difficult device.
 #[derive(Debug)]
 pub struct State {
+    /// The actions that the renderer received, in order.
     pub calls: Vec<Call>,
-    /// What it was given to play, and the DIDL-Lite with it.
+    /// The address of the current media.
     pub uri: String,
-    /// The track it says it plays, when that isn't `uri`.
+    /// The address of the track that the renderer reports, if it is not the
+    /// same as `uri`.
     pub track: Option<String>,
+    /// The metadata of the current media, in DIDL-Lite format.
     pub metadata: String,
-    /// What it was given to play next, and the DIDL-Lite with it.
+    /// The address and the metadata of the next media.
     pub next: Option<(String, String)>,
-    /// AVTransport's state, as it says it.
+    /// The transport state, as the renderer reports it.
     pub transport: String,
-    /// Seconds.
+    /// The position in seconds.
     pub position: f64,
+    /// The duration in seconds.
     pub duration: f64,
-    /// 0 to 100.
+    /// The volume, from 0 to 100.
     pub volume: u32,
+    /// Whether the renderer is muted.
     pub muted: bool,
+    /// The active subscriptions.
     pub subscribers: Vec<Subscriber>,
-    /// The SIDs unsubscribed.
+    /// The ids of the subscriptions that were cancelled.
     pub unsubscribed: Vec<String>,
-    /// What it refuses to be told, by the action, with UPnP's number.
+    /// The names of the actions that the renderer refuses, with the UPnP error
+    /// code of each.
     pub refuse: Vec<(String, u16)>,
-    /// Whether it seeks by REL_TIME, or only ABS_TIME.
+    /// Whether the renderer supports seeks by relative time (`REL_TIME`). If
+    /// it is `false`, it supports only absolute time (`ABS_TIME`).
     pub rel_time: bool,
-    /// Whether it refuses another URI while it plays.
+    /// Whether the renderer refuses new media during playback.
     pub locked_while_playing: bool,
-    /// Once it has answered the action, it plays from the position, as
-    /// one that starts somewhere between two questions.
+    /// An action and a position. After the renderer answers this action, it
+    /// plays from this position. This imitates a renderer that starts between
+    /// two status requests.
     pub plays_after: Option<(String, f64)>,
-    /// Whether it holds its answers to actions, once it's taken and done
-    /// them, till this is let go of. It takes what's asked meanwhile.
+    /// Whether the renderer delays its answers. It still carries out the
+    /// actions, and accepts new ones. The answers are sent when this becomes
+    /// `false`.
     pub answers_held: bool,
-    /// The action it holds its answers from on, once it's asked that:
-    /// what it's asked before is answered.
+    /// The name of an action from which the renderer delays its answers.
+    /// Earlier actions are answered normally.
     pub held_from: Option<String>,
-    /// How many answers it holds now.
+    /// The number of answers that are delayed now.
     pub answers_waiting: usize,
-    /// Whether it holds its answers to renewals, once it's counted them,
-    /// till this is let go of.
+    /// Whether the renderer delays its answers to renewed subscriptions. The
+    /// answers are sent when this becomes `false`.
     pub renewals_held: bool,
-    /// Whether the events it's subscribed to never come, as when a
-    /// firewall stops them.
+    /// Whether the events of the renderer get lost, for example because of a
+    /// firewall.
     pub silent: bool,
-    /// How long a subscription lasts, in seconds.
+    /// The duration of a subscription, in seconds.
     pub subscription: u64,
-    /// The max-age its adverts and answers give, in seconds.
+    /// The time until an announcement expires, in seconds.
     pub max_age: u64,
-    /// Whether it answers searches.
+    /// Whether the renderer answers searches.
     pub answers: bool,
+    /// The number of searches that the renderer received.
     pub searches: u32,
-    /// What it says it plays: ConnectionManager's sink protocol info, a
-    /// Samsung TV's or a Sonos speaker's to start with.
+    /// The list of supported formats, as protocol info. The initial value
+    /// comes from a Samsung TV or a Sonos speaker.
     pub sink: String,
 }
 
 impl State {
-    /// The calls of `action`.
+    /// Returns the calls of this `action`.
     pub fn received(&self, action: &str) -> Vec<&Call> {
         self.calls
             .iter()
@@ -278,6 +299,9 @@ impl Owner for Pretend {
     }
 }
 
+/// A renderer for tests.
+///
+/// The renderer stops when this value is dropped.
 pub struct FakeRenderer {
     kind: Kind,
     receiver: Receiver,
@@ -288,11 +312,21 @@ pub struct FakeRenderer {
 }
 
 impl FakeRenderer {
+    /// Starts a renderer on the loopback interface.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the renderer cannot start.
     pub fn start(kind: Kind) -> Self {
         Self::start_at(kind, (Ipv4Addr::LOCALHOST, 0).into())
     }
 
-    /// One at `at`'s address, in its zone, on ports of its own.
+    /// Starts a renderer at the address `at`, and lets the system choose the
+    /// ports.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the renderer cannot start.
     pub fn start_at(kind: Kind, mut at: SocketAddr) -> Self {
         static STARTED: AtomicU64 = AtomicU64::new(1);
         at.set_port(0);
@@ -357,45 +391,53 @@ impl FakeRenderer {
         }
     }
 
+    /// Returns the kind of renderer.
     pub fn kind(&self) -> Kind {
         self.kind
     }
 
-    /// Where its description is, as it's reached: in its zone where it's
-    /// link-local.
+    /// Returns the address of the device description.
     pub fn location(&self) -> String {
         format!("http://{}/description.xml", self.receiver.address())
     }
 
-    /// As it's found.
+    /// Returns the renderer as a [`Browser`](crate::Browser) finds it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the device description cannot be read.
     pub fn device(&self) -> Device {
         Device::describe(&self.location()).unwrap()
     }
 
-    /// Where it answers searches.
+    /// Returns the address where the renderer answers searches.
     pub fn search_at(&self) -> SocketAddr {
         self.searched_at
     }
 
-    /// Its state, locked: what waits for it to change looks again once
-    /// it's let go of.
+    /// Locks the state and returns it.
+    ///
+    /// When the lock is released, each thread that waits in
+    /// [`wait_for`](Self::wait_for) looks at the state again.
     pub fn state(&self) -> Changing<'_, State> {
         self.pretend.0.lock()
     }
 
-    /// Wait for `ready` to hold, however long that takes: true once it
-    /// does.
+    /// Waits until `ready` returns `true` for the state.
+    ///
+    /// There is no time limit. The result is always `true`, so a test can pass
+    /// it to `assert!`.
     pub fn wait_for(&self, ready: impl Fn(&State) -> bool) -> bool {
         drop(self.pretend.0.wait_until(ready));
         true
     }
 
-    /// Say it's here, to `to`, as it would to SSDP's group.
+    /// Sends an announcement to the address `to`.
     pub fn announce(&self, to: SocketAddr) {
         self.tell(true, to);
     }
 
-    /// Say it's going, to `to`.
+    /// Sends a goodbye message to the address `to`.
     pub fn byebye(&self, to: SocketAddr) {
         self.tell(false, to);
     }
@@ -405,8 +447,8 @@ impl FakeRenderer {
         announced.tell(here, to).unwrap();
     }
 
-    /// Play to the end, those subscribed told once this returns, as of what
-    /// else it does on its own.
+    /// Plays the current media to its end. The subscribers know about it when
+    /// this function returns.
     pub fn finish(&self) {
         self.receiver.change_and_tell(|| {
             let mut state = self.state();
@@ -415,8 +457,11 @@ impl FakeRenderer {
         });
     }
 
-    /// Go on to what it was given to play next, by itself, as what it
-    /// plays ends.
+    /// Ends the current media and starts the next one.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no next media.
     pub fn go_on(&self) {
         self.receiver.change_and_tell(|| {
             let mut state = self.state();
@@ -425,7 +470,8 @@ impl FakeRenderer {
         });
     }
 
-    /// Play what it was given again from the start, as from its remote.
+    /// Plays the current media again from the start, as a user with a remote
+    /// control does.
     pub fn play_again(&self) {
         self.receiver.change_and_tell(|| {
             let mut state = self.state();
@@ -434,7 +480,7 @@ impl FakeRenderer {
         });
     }
 
-    /// Play something else, as from another controller.
+    /// Plays [`SOMETHING_ELSE`], as if another program started it.
     pub fn play_something_else(&self) {
         self.receiver.change_and_tell(|| {
             let mut state = self.state();
@@ -444,17 +490,17 @@ impl FakeRenderer {
         });
     }
 
-    /// Turn its volume, as from its remote.
+    /// Changes the volume, as a user with a remote control does.
     pub fn turn_volume(&self, volume: u32) {
         (self.receiver).change_and_tell(|| self.state().volume = volume);
     }
 
-    /// Forget who subscribed, as when it's restarted.
+    /// Removes all subscriptions, as a restart does.
     pub fn forget_subscribers(&self) {
         self.receiver.forget_subscriptions();
     }
 
-    /// Stop answering anything, as when it's switched off.
+    /// Stops all answers, as if the renderer was switched off.
     pub fn go_away(&mut self) {
         // What's held is answered.
         {

@@ -1,13 +1,15 @@
-//! What each run does to the player, the same every run so their numbers
-//! compare: where clicks land, how drags sweep, how long keys are held,
-//! how long it plays at each speed, and when what it uses is read.
+//! The steps of each scenario.
+//!
+//! The steps are the same in every run, so that the results can be compared.
+//! Positions on the seek bar are shares of its length, from 0 at the left end
+//! to 1 at the right end.
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use crate::reference::Clip;
 
-/// What a run does.
+/// The kind of a run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, ValueEnum)]
 #[serde(rename_all = "kebab-case")]
 pub enum Scenario {
@@ -35,6 +37,7 @@ pub enum Scenario {
 }
 
 impl Scenario {
+    /// All scenarios.
     pub const ALL: [Self; 8] = [
         Self::Click,
         Self::Drag,
@@ -46,7 +49,7 @@ impl Scenario {
         Self::Memory,
     ];
 
-    /// Its name, as it's asked for.
+    /// Returns the name of the scenario on the command line and in file names.
     pub fn name(self) -> &'static str {
         match self {
             Self::Click => "click",
@@ -60,9 +63,11 @@ impl Scenario {
         }
     }
 
-    /// Where on the seek bar it's clicked first, as a part of its length,
-    /// a key held from there: the keys that step a frame
-    /// (`STEPS_FROM`); none for the rest.
+    /// Returns the position to click before a key is held, or `None` if the
+    /// scenario needs no such click.
+    ///
+    /// Only the scenarios that step through single frames need one. The
+    /// position is [`STEPS_FROM`].
     pub fn held_from(self) -> Option<f64> {
         match self {
             Self::HoldStep | Self::HoldBack => Some(STEPS_FROM),
@@ -73,95 +78,120 @@ impl Scenario {
     }
 }
 
-/// Where the clicks land, as parts of the seek bar's length: spread over
-/// it, each far from the one before, so none lands in what the last
-/// decoded.
+/// The positions of the clicks.
+///
+/// Each position is far from the previous one. A click therefore never lands
+/// in the part that the player decoded for the last click.
 pub const CLICKS: [f64; 12] = [
     0.58, 0.13, 0.86, 0.37, 0.07, 0.71, 0.24, 0.93, 0.49, 0.27, 0.79, 0.19,
 ];
-/// Seconds from one click to the next.
+/// The time from one click to the next, in seconds.
 pub const CLICK_EVERY: f64 = 1.6;
 
-/// The first drag: from, to and how long it takes, in seconds; it rests,
-/// pressed, then goes back.
+/// The first drag: its start position, its end position and its duration in
+/// seconds.
+///
+/// The mouse then rests for [`SWEEP_REST`] with the button pressed, and goes
+/// back as in [`SWEEP_BACK`].
 pub const SWEEP: (f64, f64, f64) = (0.05, 0.95, 3.0);
+/// The rest in the first drag, in seconds.
 pub const SWEEP_REST: f64 = 0.5;
+/// The way back in the first drag: its end position and its duration in
+/// seconds.
 pub const SWEEP_BACK: (f64, f64) = (0.30, 1.5);
-/// Shorter drags after it, each from where the last let go to these, in
-/// this long: a release's time depends on how far past a keyframe it
-/// lands, so one alone is mostly luck.
+/// The end positions of the shorter drags that follow. Each drag starts where
+/// the last one ended.
+///
+/// There are several drags, because the settle time depends on the distance of
+/// the release from a keyframe. A single drag gives a random result.
 pub const DRAGS: [f64; 3] = [0.44, 0.67, 0.16];
+/// The duration of each shorter drag, in seconds.
 pub const DRAG_SECONDS: f64 = 1.0;
-/// Seconds left after a release for the picture to settle.
+/// The time for the picture to settle after a release, in seconds.
 pub const AFTER_RELEASE: f64 = 2.0;
-/// Seconds between mouse moves: a mouse's 125 a second.
+/// The time between two moves of the mouse, in seconds. A real mouse also
+/// sends 125 moves per second.
 pub const MOVE_EVERY: f64 = 0.008;
 
-/// Seconds a key is held, before it repeats, and between repeats: the
-/// quickest macOS's keyboard settings repeat.
+/// The time that a key is held, in seconds.
 pub const HOLD_SECONDS: f64 = 4.0;
+/// The time before a held key starts to repeat, in seconds. This is the
+/// shortest delay in the keyboard settings of macOS.
 pub const REPEAT_DELAY: f64 = 0.225;
+/// The time between two repeats of a held key, in seconds. This is the fastest
+/// rate in the keyboard settings of macOS.
 pub const REPEAT_EVERY: f64 = 0.030;
-/// Seconds left after a key is let go of for the picture to settle.
+/// The time for the picture to settle after a held key is released, in
+/// seconds.
 pub const AFTER_HOLD: f64 = 2.5;
-/// Where the keys that step a frame are held from, as a part of the seek
-/// bar's length, clicked there first. A run pauses where it first sees the
-/// clip move: too near the start to step back through as long as it's
-/// held, and at another frame as the window shows the clip sooner or
-/// later, from which a step on may go through frames that can't be told
-/// apart, flat or still, and read as the picture standing still.
+/// The position to click before a key that steps through single frames is
+/// held.
+///
+/// Without this click, the steps start where the run paused the clip. That
+/// position is too near the start for the steps back. It is also different in
+/// each run, and can be in a part where the frames all look the same.
 pub const STEPS_FROM: f64 = 0.5;
 
-/// A speed played at, and how many presses of the key that plays faster
-/// take the player there from normal speed.
+/// A playback speed, with the way to set it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Speed {
+    /// The speed. 1 is normal speed.
     pub speed: f64,
+    /// How often to press the key for faster playback to get from normal speed
+    /// to this speed.
     pub presses: usize,
 }
 
-/// A speed as it's played on a clip: for how many seconds it's measured,
-/// and from where, as a part of the seek bar's length.
+/// The part of a clip that is played at one speed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stretch {
+    /// The playback speed.
     pub speed: Speed,
+    /// The length of the measurement in seconds.
     pub seconds: f64,
+    /// The position on the seek bar where playback starts.
     pub from: f64,
 }
 
-/// The earliest each speed is played from, as a part of the seek bar's
-/// length.
+/// The earliest position from which a speed is played.
 pub const PLAY_FROM: f64 = 0.02;
-/// Seconds it plays before it's measured, to be under way.
+/// The playback time before the measurement starts, in seconds.
 pub const PLAY_SETTLE: f64 = 0.8;
-/// The most seconds each speed is measured for, and the fewest: a clip too
-/// short to play that long at a speed isn't played at it.
+/// The longest measurement of one speed, in seconds.
 pub const PLAY_SECONDS: f64 = 10.0;
-pub const PLAY_SHORTEST: f64 = 3.0;
+/// The shortest measurement of one speed, in seconds. If a clip is too short
+/// for this, the speed is not played.
+pub const MIN_PLAY_SECONDS: f64 = 3.0;
 /// Seconds of the clip's end left unplayed.
 const PLAY_MARGIN: f64 = 1.0;
 
-/// The speed played at while the pointer moves along the seek bar: normal.
+/// The speed for the scenario in which the pointer moves along the seek bar.
+/// This is normal speed.
 pub const HOVERED: Speed = Speed {
     speed: 1.0,
     presses: 0,
 };
-/// Where along the seek bar the pointer moves while it's played, back and
-/// forth, and how long it takes each way, in seconds.
+/// The movement of the pointer along the seek bar during playback: both end
+/// positions, and the duration of one way in seconds.
 pub const HOVER_SWEEP: (f64, f64, f64) = (0.05, 0.95, 2.0);
 
-/// Seconds after opening the clip, pressing play and letting go of a drag
-/// at which what's held in memory is read: while it's busy, and once it has
-/// settled.
+/// The two delays before the memory is read, in seconds.
+///
+/// They start when the clip opens, when playback starts and when a drag ends.
+/// The player is still busy at the first reading, and settled at the second
+/// one.
 pub const MEMORY_AFTER: [f64; 2] = [1.5, 6.0];
-/// Seconds paused while what it uses paused is measured.
+/// The length of the measured pause, in seconds.
 pub const PAUSED_SECONDS: f64 = 10.0;
-/// The drag after which memory is read: from, to, and how long it takes.
+/// The drag before the memory is read: its start position, its end position
+/// and its duration in seconds.
 pub const MEMORY_DRAG: (f64, f64, f64) = (0.2, 0.6, 1.0);
 
-/// Each of `speeds` as it's played on `clip`: from the start of its busiest
-/// stretch, where most frames can be told from the one before, as long as
-/// it's measured, settling first; those it's too short for left out.
+/// Returns the part of `clip` to play at each of `speeds`.
+///
+/// Each part is where the most frames differ from the frame before, because
+/// skipped frames are only visible there. Speeds for which the clip is too
+/// short are left out.
 pub fn stretches(speeds: &[Speed], clip: &Clip) -> Vec<Stretch> {
     let duration = clip.duration();
     speeds
@@ -180,19 +210,26 @@ pub fn stretches(speeds: &[Speed], clip: &Clip) -> Vec<Stretch> {
         .collect()
 }
 
-/// How long `speed` is measured on a clip `duration` seconds long: as long
-/// as it plays from `PLAY_FROM` without nearing the end, up to
-/// `PLAY_SECONDS`; none where that's under `PLAY_SHORTEST`.
+/// Returns the length of the measurement for a clip of `duration` seconds at
+/// `speed`, in seconds.
+///
+/// The result is at most [`PLAY_SECONDS`]. Returns `None` if the clip is too
+/// short to play for [`MIN_PLAY_SECONDS`], or if the speed is not above 0.
 pub fn play_seconds(duration: f64, speed: f64) -> Option<f64> {
     if speed <= 0.0 {
         return None;
     }
     let left = duration * (1.0 - PLAY_FROM) - PLAY_MARGIN;
     let seconds = (left / speed - PLAY_SETTLE).min(PLAY_SECONDS);
-    (seconds >= PLAY_SHORTEST).then_some(seconds)
+    (seconds >= MIN_PLAY_SECONDS).then_some(seconds)
 }
 
-/// The speed `value` gives, as SPEED=PRESSES.
+/// Reads a speed from a text of the form `SPEED=PRESSES`, such as `2=4`.
+///
+/// # Errors
+///
+/// Returns an error if the text does not have this form, or if the speed is
+/// not a number above 0.
 pub fn speed(value: &str) -> Result<Speed, String> {
     let (speed, presses) = value
         .split_once('=')
@@ -211,18 +248,24 @@ pub fn speed(value: &str) -> Result<Speed, String> {
     Ok(Speed { speed, presses })
 }
 
-/// How many times a held key presses: once, then each repeat.
+/// Returns the number of key events that a held key sends, which are the first
+/// press and all repeats.
 pub fn held_presses() -> usize {
     1 + ((HOLD_SECONDS - REPEAT_DELAY) / REPEAT_EVERY).ceil() as usize
 }
 
-/// How far from `from` to `to` a sweep taking `seconds` is after `elapsed`.
+/// Returns the position of a movement from `from` to `to` after `elapsed`
+/// seconds.
+///
+/// The whole movement takes `seconds`. The result stays between both ends.
 pub fn along(from: f64, to: f64, elapsed: f64, seconds: f64) -> f64 {
     from + (to - from) * (elapsed / seconds).clamp(0.0, 1.0)
 }
 
-/// Where sweeps from `from` to `to` and back, each taking `seconds`, are
-/// after `elapsed`.
+/// Returns the position of an endless movement between `from` and `to` after
+/// `elapsed` seconds.
+///
+/// Each way takes `seconds`. The movement starts at `from`.
 pub fn back_and_forth(from: f64, to: f64, elapsed: f64, seconds: f64) -> f64 {
     let sweeps = (elapsed / seconds).max(0.0);
     let into = sweeps.fract() * seconds;

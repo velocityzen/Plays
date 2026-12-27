@@ -1,7 +1,8 @@
-//! Files added by hand to what plays, from anywhere and whatever they're
-//! called: a subtitle file's subtitles, or a sound file's audio, as tracks
-//! after its own, which play as those of the subtitle files beside a video
-//! do, from their own file, its times the video's.
+//! Audio and subtitle files that the user adds to a video by hand.
+//!
+//! An added file can be anywhere and can have any name. Its audio or subtitle
+//! streams become extra tracks after the tracks of the video. These tracks
+//! play from their own file, and their times count as the times of the video.
 
 use std::path::{Path, PathBuf};
 
@@ -12,25 +13,32 @@ use super::decoder::open_file;
 use super::external;
 use super::tracks::{FileStream, Track, TrackKind};
 
-/// A file added to what plays, to add again as it opens again.
+/// A file that was added to a video by hand.
+///
+/// The value can be stored, so that the file is added again when the video
+/// opens again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Added {
+    /// The path of the file.
     #[serde(with = "super::source::as_address")]
     pub path: PathBuf,
-    /// What it was added for.
+    /// The kind of tracks that the file adds.
     pub kind: AddedKind,
 }
 
-/// What a file was added for: its audio or its subtitles.
+/// The kind of tracks that an added file adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AddedKind {
+    /// The audio streams of the file.
     Audio,
+    /// The subtitle streams of the file.
     Subtitles,
 }
 
 impl AddedKind {
-    /// What it was added for, of tracks of `kind`; none for video.
+    /// Returns the kind that adds tracks of `kind`, or `None` for video
+    /// tracks, which cannot be added.
     pub fn of(kind: TrackKind) -> Option<Self> {
         match kind {
             TrackKind::Audio => Some(Self::Audio),
@@ -39,6 +47,7 @@ impl AddedKind {
         }
     }
 
+    /// Returns the kind of the tracks that the file adds.
     pub fn track_kind(self) -> TrackKind {
         match self {
             Self::Audio => TrackKind::Audio,
@@ -48,8 +57,10 @@ impl AddedKind {
 }
 
 impl Added {
-    /// Its tracks, as it adds them to `video` (`tracks`), none if it adds
-    /// none, saying why.
+    /// Returns the tracks that the file adds to `video`, as [`tracks`] does.
+    ///
+    /// If the file adds no tracks, this writes the reason to the log and
+    /// returns an empty list. It opens the file, which can take a while.
     pub fn tracks(&self, video: Option<&Path>) -> Vec<Track> {
         tracks(&self.path, self.kind.track_kind(), video)
             .inspect_err(|err| log::warn!("{}: not adding it: {err:#}", self.path.display()))
@@ -57,10 +68,20 @@ impl Added {
     }
 }
 
-/// The tracks of `kind` the file at `path` adds to `video`, the file that
-/// plays, if it is one: its subtitles, as its name says too, as those
-/// beside a video are; or its audio. Opening it to see can take a while.
-/// An error says why it adds none.
+/// Returns the tracks of `kind` that the file at `path` adds to a video.
+///
+/// `video` is the path of the file that plays, or `None` if the video is not a
+/// file. The name of a subtitle file can set the language and title of its
+/// tracks, as for subtitle files beside a video. An audio track without a
+/// language and a title gets the file name as its title.
+///
+/// This opens the file, which can take a while.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read or has no streams of `kind`
+/// that can be decoded. Also returns an error if `kind` is
+/// [`TrackKind::Video`].
 pub fn tracks(path: &Path, kind: TrackKind, video: Option<&Path>) -> Result<Vec<Track>> {
     match kind {
         TrackKind::Subtitle => external::added(path, video),

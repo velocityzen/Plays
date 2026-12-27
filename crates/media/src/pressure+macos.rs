@@ -1,4 +1,4 @@
-//! The system's memory pressure, from a dispatch source.
+//! The memory pressure of macOS, from a dispatch source.
 
 use std::ffi::c_void;
 

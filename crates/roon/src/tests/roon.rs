@@ -38,7 +38,7 @@ pub(crate) fn client_of(fake: &FakeServer, token: Option<&str>) -> (Client, Cloc
     let clock = Clock::stepped(Instant::now());
     let tokens = Tokens::default();
     let kept = Arc::clone(&tokens);
-    let client = Client::start_by(
+    let client = Client::start_with_clock(
         fake.server(),
         extension(),
         token.map(str::to_owned),
@@ -51,10 +51,12 @@ pub(crate) fn client_of(fake: &FakeServer, token: Option<&str>) -> (Client, Cloc
 /// A client `fake` has let in, told its zones.
 pub(crate) fn let_in(fake: &FakeServer) -> (Client, Clock) {
     let (client, clock, _) = client_of(fake, None);
-    client.enabled(Duration::from_secs(3600)).unwrap();
+    client
+        .wait_until_enabled(Duration::from_secs(3600))
+        .unwrap();
     // It asked for the zones by then: they're there once what it asks
     // next is answered.
-    let refused = client.session("no such zone");
+    let refused = client.start_session("no such zone");
     assert!(matches!(refused, Err(Error::Refused { .. })));
     (client, clock)
 }
@@ -62,7 +64,9 @@ pub(crate) fn let_in(fake: &FakeServer) -> (Client, Clock) {
 /// A session on `fake`'s zone.
 pub(crate) fn on(fake: &FakeServer) -> (Session, Receiver<Event>) {
     let (client, _) = let_in(fake);
-    client.session(ZONE).expect("a session on the fake's zone")
+    client
+        .start_session(ZONE)
+        .expect("a session on the fake's zone")
 }
 
 #[test]
@@ -75,12 +79,14 @@ fn a_song_plays_from_a_server_found_to_its_end() {
     };
     assert_eq!(browser.servers(), std::slice::from_ref(&server));
     let client = Client::start(server, extension(), None, |_| {}).unwrap();
-    client.enabled(Duration::from_secs(3600)).unwrap();
-    let (session, mut events) = client.session(ZONE).unwrap();
+    client
+        .wait_until_enabled(Duration::from_secs(3600))
+        .unwrap();
+    let (session, mut events) = client.start_session(ZONE).unwrap();
     session.play(&song("http://here/song.flac"), 0.0).unwrap();
     assert!(fake.wait_for(|state| state.playing.is_some()));
-    fake.plays();
-    fake.is_at(60);
+    fake.report_playing();
+    fake.report_position(60);
     fake.finish("EndedNaturally");
     let ended = network::events::wait_for(
         &mut events,

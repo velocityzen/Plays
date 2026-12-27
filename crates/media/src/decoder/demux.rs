@@ -1,5 +1,6 @@
-//! The packet queues between the demux and decode threads, and the demux
-//! thread, which reads packets ahead into them and carries out seeks.
+//! The demux thread, and the packet queues between it and the decode thread.
+//!
+//! The demux thread reads packets ahead into the queues and carries out seeks.
 
 use std::collections::VecDeque;
 use std::mem;
@@ -37,7 +38,7 @@ const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 /// The most bytes queued while the sound, moved from its picture, starves
 /// with the other stream that much ahead of it: six seconds of 4K ProRes
 /// 422 HQ, the furthest the sound can be moved and a second more, fit.
-const MOST_DELAYED_BYTES: usize = 1024 * 1024 * 1024;
+const MAX_DELAYED_BYTES: usize = 1024 * 1024 * 1024;
 /// How far before where its file says a stream ends its last packet may
 /// end, in seconds, for its packets to be taken as all read.
 const ENDS_WITHIN: f64 = 0.001;
@@ -52,7 +53,7 @@ const PEEK_PACKETS: usize = 512;
 /// seconds: twice as far each time after.
 const SEEK_BACK: f64 = 1.0;
 /// The most times a seek goes further back: some 4 minutes back in all.
-const MOST_SEEKS_BACK: u32 = 8;
+const MAX_SEEKS_BACK: u32 = 8;
 /// How far past a seek's target a keyframe can be and still be at it,
 /// for times rounded on the way, in seconds.
 const AT_TARGET: f64 = 0.001;
@@ -60,7 +61,7 @@ const AT_TARGET: f64 = 0.001;
 pub(super) const READ_AGAIN_WAIT: Duration = Duration::from_millis(4);
 /// The most reads in a row that find what can't be read, as a damaged
 /// part of a file, read past before it's taken as the end, as players do.
-const MOST_DAMAGED: u32 = 32;
+const MAX_DAMAGED: u32 = 32;
 
 pub(super) fn packet_time(packet: &Packet, time_base: f64) -> Option<f64> {
     packet
@@ -269,7 +270,7 @@ impl Packets {
     /// Whether to read on, the sound moved `delay` seconds from its
     /// picture: while a stream starves, the other is read as far ahead of
     /// it as that, and as far again as `limits` say, within
-    /// `MOST_DELAYED_BYTES`. A stream read to its end starves for nothing;
+    /// `MAX_DELAYED_BYTES`. A stream read to its end starves for nothing;
     /// once all are, the file's read on to its end, which their decoders
     /// wait for to give their last frames.
     fn wants_more(&self, limits: ReadAhead, delay: f64) -> bool {
@@ -287,7 +288,7 @@ impl Packets {
             0.0
         };
         let ahead = self.read_for().map(PacketQueue::span).fold(0.0, f64::max);
-        let delayed = ahead < reach && self.bytes < MOST_DELAYED_BYTES;
+        let delayed = ahead < reach && self.bytes < MAX_DELAYED_BYTES;
         (starving && (self.bytes < MAX_QUEUED_BYTES || delayed))
             || (short && self.bytes < limits.bytes)
     }
@@ -729,7 +730,7 @@ fn demux_feed(mut feed: impl Feed, demuxer: &Demuxer, name: &str) {
                 damaged = 0;
                 packets.push(packet)
             }
-            Err(ffmpeg::Error::InvalidData) if damaged < MOST_DAMAGED => {
+            Err(ffmpeg::Error::InvalidData) if damaged < MAX_DAMAGED => {
                 damaged += 1;
                 log::debug!("{name}: reading past what can't be read");
                 continue;
@@ -932,7 +933,7 @@ fn keyframe_before(
             landing.error.is_some() && landing.keyframe.is_some()
         }
     };
-    for _ in 0..MOST_SEEKS_BACK {
+    for _ in 0..MAX_SEEKS_BACK {
         if !late(&landing) {
             break;
         }

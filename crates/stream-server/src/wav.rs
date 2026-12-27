@@ -1,7 +1,9 @@
-//! A WAV of a song's sound that's made as it's sent: how long it is, and
-//! which sample each of its bytes is of, are known before any sound is
-//! decoded, for a device that takes no sound without its length and goes
-//! elsewhere in it by its bytes.
+//! The header and the length of a WAV file that the server makes while it
+//! sends it.
+//!
+//! The server knows the length of the file, and the sample at each byte,
+//! before it decodes any sound. A device that needs a length can thus play the
+//! sound, and can seek with byte ranges.
 
 use ffmpeg::ChannelLayout;
 use ffmpeg_next as ffmpeg;
@@ -11,7 +13,7 @@ use crate::plan::{AudioPlan, Plan};
 
 /// The most a WAV's data takes, with room for its header: its lengths are
 /// written in 32 bits.
-const MOST: u64 = u32::MAX as u64 - 1024;
+const MAX_DATA: u64 = u32::MAX as u64 - 1024;
 /// The sample rates every player of WAV takes.
 const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 /// The rate of sound at another.
@@ -27,10 +29,12 @@ pub(crate) struct Pcm {
 }
 
 impl Pcm {
-    /// What sound of `channels` at `rate`, more than 16 bits deep where
-    /// `deep`, goes as in a WAV `duration` seconds long: as it is, or less
-    /// where it wouldn't fit, first in its depth, then in its rate. None
-    /// where even that's too long.
+    /// Returns the best PCM format for a WAV file of a duration in seconds.
+    ///
+    /// `deep` tells if the source has more than 16 bits for each sample. A WAV
+    /// file cannot be larger than 4 GiB. If the sound is too long, the
+    /// function first reduces the bits, and then the sample rate. Returns
+    /// `None` if the sound is still too long, or if the duration is not valid.
     pub fn fitting(channels: u16, rate: u32, deep: bool, duration: f64) -> Option<Self> {
         let mut rate = rate;
         while rate > RATES[RATES.len() - 1] && rate.is_multiple_of(2) {
@@ -45,7 +49,7 @@ impl Pcm {
             },
             bits: if deep { 24 } else { 16 },
         };
-        while pcm.data(duration)? > MOST {
+        while pcm.data(duration)? > MAX_DATA {
             if pcm.bits > 16 {
                 pcm.bits = 16;
             } else if RATES.contains(&(pcm.rate / 2)) {
@@ -57,12 +61,12 @@ impl Pcm {
         Some(pcm)
     }
 
-    /// Bits a second.
+    /// Returns the bit rate in bits per second.
     pub fn bit_rate(self) -> u64 {
         u64::from(self.rate) * u64::from(self.channels) * u64::from(self.bits)
     }
 
-    /// Bytes of a sample of every channel.
+    /// Returns the number of bytes for one sample of all channels.
     pub fn block(self) -> u64 {
         u64::from(self.channels) * u64::from(self.bits / 8)
     }
@@ -89,7 +93,10 @@ pub(crate) struct Wav {
 }
 
 impl Wav {
-    /// The WAV that `plan` has the sound of `media` sent in.
+    /// Returns the WAV file for the sound of a plan.
+    ///
+    /// Returns `None` if the plan does not re-encode the sound, or if the
+    /// duration is not known.
     pub fn of(plan: &Plan, media: &MediaInfo) -> Option<Self> {
         let Some(AudioPlan::Encode {
             channels,
@@ -112,12 +119,15 @@ impl Wav {
         })
     }
 
-    /// Its header: as every player reads it for 16 bits of stereo; past
-    /// that, as `WAVE_FORMAT_EXTENSIBLE`, which says so where it's needed.
+    /// Returns the header of the file.
+    ///
+    /// Sound with more than 16 bits or more than two channels gets the
+    /// `WAVE_FORMAT_EXTENSIBLE` header, which such sound needs.
     pub fn header(&self) -> Vec<u8> {
         const PCM: u16 = 1;
         const EXTENSIBLE: u16 = 0xfffe;
-        /// PCM as `WAVE_FORMAT_EXTENSIBLE` names it, after its number.
+        /// The last 14 bytes of the format ID for PCM in a
+        /// `WAVE_FORMAT_EXTENSIBLE` header.
         const SUBTYPE: [u8; 14] = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71];
         let Pcm {
             channels,
@@ -152,7 +162,7 @@ impl Wav {
         header
     }
 
-    /// Bytes in all.
+    /// Returns the length of the file in bytes, with its header.
     pub fn len(&self) -> u64 {
         self.header().len() as u64 + self.data
     }

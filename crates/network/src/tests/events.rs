@@ -32,13 +32,13 @@ fn events_are_read_as_they_were_sent_from_any_clone() {
 fn past_the_most_waiting_events_are_let_go_of_till_some_are_read() {
     let (events, mut receiver) = events();
     let clones: Vec<Events<usize>> = (0..4).map(|_| events.clone()).collect();
-    let sent = (0..MOST_WAITING * 3)
+    let sent = (0..MAX_WAITING * 3)
         .filter(|&n| clones[n % clones.len()].send(n))
         .count();
-    assert_eq!(sent, MOST_WAITING);
+    assert_eq!(sent, MAX_WAITING);
     assert!(!events.send(1000), "nor from the first");
     let waiting = read(&mut receiver);
-    assert_eq!(waiting, (0..MOST_WAITING).collect::<Vec<_>>());
+    assert_eq!(waiting, (0..MAX_WAITING).collect::<Vec<_>>());
     assert!(events.send(1000), "room again");
     assert_eq!(read(&mut receiver), [1000]);
 }
@@ -49,7 +49,7 @@ fn past_the_most_waiting_events_are_let_go_of_till_some_are_read() {
 fn the_last_gets_there_however_many_wait_and_ends_them() {
     let (events, mut receiver) = events();
     let other = events.clone();
-    for n in 0..MOST_WAITING * 2 {
+    for n in 0..MAX_WAITING * 2 {
         events.send(n);
     }
     assert!(!events.ended());
@@ -58,7 +58,7 @@ fn the_last_gets_there_however_many_wait_and_ends_them() {
     assert!(!events.send(1), "none after the last");
     assert!(!other.last(2), "nor another last");
     let read = read(&mut receiver);
-    assert_eq!(read.len(), MOST_WAITING + 1);
+    assert_eq!(read.len(), MAX_WAITING + 1);
     assert_eq!(read.last(), Some(&usize::MAX));
     assert_eq!(
         receiver.try_recv(),

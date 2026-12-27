@@ -1,8 +1,10 @@
-//! The Roon Servers Plays is enabled in, kept in the app's folder
-//! (`roon.json`, its owner's alone): each by its id, with its name for
-//! Settings. The token each gave, which lets Plays in again, is kept in
-//! the system's keychain (`Keys`), under an account of its own; or in the
-//! file, where the keychain doesn't take it.
+//! The Roon Servers in which the user enabled Plays.
+//!
+//! They are stored in `roon.json` in the app folder, which only the owner can
+//! read. The file has the id and the name of each server. A server gives Plays
+//! a token, which gives access to it again later. The token is in the keychain
+//! of the system ([`Keys`]), or in the file if the keychain does not accept
+//! it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -17,7 +19,7 @@ use crate::files::{self, Folder, Saver};
 
 const FILE: &str = "roon.json";
 
-/// The keychain's service tokens are kept as.
+/// The name of the service under which the keychain stores the tokens.
 pub const SERVICE: &str = "Plays Roon";
 
 /// A server Plays is enabled in.
@@ -39,10 +41,10 @@ struct Kept {
     servers: BTreeMap<String, Server>,
 }
 
-/// The servers, shared by the Roon target, which connects to them, and
-/// Settings, which can forget them. Without a folder, as in tests, they're
-/// kept while the app runs. Saved at once, or soon, off the UI thread, with
-/// the app's `Saver`.
+/// The Roon Servers in which Plays is enabled, with their tokens.
+///
+/// The Roon target connects with them, and Settings can remove them. Without a
+/// folder, as in tests, they stay in memory while the app runs.
 pub struct RoonServers {
     file: Option<PathBuf>,
     kept: Mutex<Kept>,
@@ -52,16 +54,18 @@ pub struct RoonServers {
     spawner: Spawner,
 }
 
-/// The app's Roon Servers, for Settings.
+/// The Roon Servers of the app, for Settings.
 #[derive(Clone)]
 pub struct AppRoonServers(pub Arc<RoonServers>);
 
 impl gpui::Global for AppRoonServers {}
 
 impl RoonServers {
-    /// Those kept in `folder`, their tokens in `keys`, where there are any:
-    /// none if there's no file, or it can't be read, in which case it's
-    /// saved over once there's one to keep.
+    /// Loads the servers from `folder`, and uses `keys` for their tokens.
+    ///
+    /// If the file does not exist or cannot be read, there are none. An
+    /// unreadable file is kept with the suffix `.bad`. Without `keys`, the
+    /// tokens are stored in the file.
     pub fn load(folder: &Folder, keys: Option<Arc<dyn Keys>>) -> Self {
         let file = folder.file(FILE);
         let kept = file.as_deref().map(files::read_json).unwrap_or_default();
@@ -74,13 +78,14 @@ impl RoonServers {
         }
     }
 
-    /// These, what the keychain kept deleted where `spawner` says.
+    /// Sets where tokens are deleted from the keychain.
     #[cfg(test)]
     pub fn deleting_by(self, spawner: Spawner) -> Self {
         Self { spawner, ..self }
     }
 
-    /// These, saved soon, off the UI thread, by `saver`.
+    /// Saves later changes with `saver`, which writes them soon and not on the
+    /// UI thread. Without this, each change is written at once.
     pub fn saved_by(self, saver: Saver) -> Self {
         Self {
             saver: Some(saver),
@@ -88,15 +93,16 @@ impl RoonServers {
         }
     }
 
-    /// Whether Plays was enabled in the server `id`, and it isn't forgotten.
+    /// Returns `true` if Plays is enabled in the server with this id.
     pub fn knows(&self, id: &str) -> bool {
         self.kept.lock().servers.contains_key(id)
     }
 
-    /// The token the server `id` gave, where it can be read: none where the
-    /// keychain no longer has it, or won't say, so Plays is enabled there
-    /// again. The keychain may ask the user first, so it's asked off the UI
-    /// thread.
+    /// Returns the token of the server with this id.
+    ///
+    /// Returns `None` if there is none, or if the keychain does not provide
+    /// it. The user must then enable Plays in Roon again. The keychain can ask
+    /// the user for permission, so do not call this on the UI thread.
     pub fn token(&self, id: &str) -> Option<String> {
         // Not held while the keychain's asked.
         let server = self.kept.lock().servers.get(id)?.clone();
@@ -110,9 +116,11 @@ impl RoonServers {
         })
     }
 
-    /// Keep the `token` that the server `id`, called `name`, gave: in the
-    /// keychain, or where it doesn't take it, the file. An earlier one is
-    /// let go of.
+    /// Stores the token of the server with this id and name, and replaces an
+    /// earlier one.
+    ///
+    /// The token goes into the keychain, or into the file if the keychain does
+    /// not accept it.
     pub fn keep(&self, id: &str, name: &str, token: &str) {
         let key = pairing::hex::uuid();
         let label = format!("Plays: enabled in Roon on {name}");
@@ -135,8 +143,8 @@ impl RoonServers {
         self.let_go(replaced);
     }
 
-    /// Forget the server `id`, in which Plays is then enabled again to play
-    /// there.
+    /// Removes the server with this id. To play there again, the user must
+    /// enable Plays in Roon again.
     pub fn forget(&self, id: &str) {
         let removed = {
             let mut kept = self.kept.lock();
@@ -156,7 +164,7 @@ impl RoonServers {
         }
     }
 
-    /// The servers, by name: id and name.
+    /// Returns the id and the name of each server, sorted by name.
     pub fn servers(&self) -> Vec<(String, String)> {
         let kept = self.kept.lock();
         let mut servers: Vec<(String, String)> = (kept.servers.iter())

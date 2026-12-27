@@ -1,35 +1,49 @@
-//! What a device keeps of what it fetched, for its decoder: an HLS
-//! stream's segments by where they play, a file's bytes by where they are
-//! in it, and the subtitles' cues. The loader puts in what comes, and lets
-//! go of what's far behind where it plays. The decoder reads it on a thread
-//! of its own, and waits for what isn't there yet; reading a file where
-//! nothing is, it says where it reads, for the loader to fetch it first.
-//! How far it decoded, and read to do so, the loader goes by.
+//! The fetched media that a device keeps for its decoder.
+//!
+//! The buffer holds the segments of an HLS stream, sorted by time, or the
+//! bytes of a file, sorted by position. It also holds the cues of the
+//! subtitles. The loader adds what it fetched, and removes what is far behind
+//! the playback position.
+//!
+//! The decoder reads the buffer on its own thread, and waits for data that is
+//! not there yet. If it needs bytes of a file that are missing, the buffer
+//! records their position, so that the loader fetches them first. The buffer
+//! also records how far the decoder decoded and read, which the loader uses.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-/// A segment fetched, with its version's init segment, if it has one.
+/// A fetched segment of an HLS stream.
 #[derive(Debug)]
 pub struct Segment {
+    /// The name of the segment, as the window shows it.
     pub name: String,
+    /// The index of the version that the segment belongs to.
     pub version: usize,
-    /// Where it plays, and how long, in seconds.
+    /// The start time of the segment in the stream, in seconds.
     pub start: f64,
+    /// The duration in seconds.
     pub duration: f64,
+    /// The init segment of the version, or `None` if the version has none. An
+    /// init segment holds the data that the decoder needs before the first
+    /// media segment.
     pub init: Option<Arc<Vec<u8>>>,
+    /// The bytes of the segment, without the init segment.
     pub bytes: Vec<u8>,
-    /// The last of a stream that ended: what's decoded of it comes out at
-    /// its end, none following.
+    /// Whether this is the last segment of a stream that ended.
+    ///
+    /// The decoder then outputs all its pictures at the end of the segment,
+    /// because no other segment follows.
     pub last: bool,
 }
 
 impl Segment {
+    /// Returns the end time of the segment in the stream, in seconds.
     pub fn end(&self) -> f64 {
         self.start + self.duration
     }
 
-    /// Its bytes to read: the init segment's, then its own.
+    /// Returns the bytes to decode: the init segment, then the segment.
     pub fn whole(&self) -> Vec<u8> {
         let mut whole = self
             .init
@@ -40,37 +54,42 @@ impl Segment {
     }
 }
 
-/// What a file is, once its first fetch says.
+/// The properties of a file, known after its first fetch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct File {
-    /// How long it is, in bytes, if said.
+    /// The length in bytes, or `None` if the server does not report it.
     pub whole: Option<u64>,
-    /// Whether it's fetched in ranges, or read as a stream as it comes.
+    /// Whether the file is fetched in ranges. If it is `false`, the file is
+    /// read as one stream.
     pub ranged: bool,
 }
 
-/// What's kept.
+/// The kind of media in a buffer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// The segments of an HLS stream.
     Segments,
+    /// A file, or one continuous stream.
     File(File),
 }
 
-/// What a read of a file gives.
+/// The result of a read from a file.
 #[derive(PartialEq, Eq, Debug)]
 pub enum Read {
-    /// This many bytes.
+    /// The number of bytes read.
     Bytes(usize),
-    /// Its end.
+    /// The end of the file.
     End,
-    /// Nothing: what plays was sought or stopped meanwhile.
+    /// No bytes, because of a seek or a stop during the read.
     Interrupted,
 }
 
-/// What it was last told to seek to, the seeks counted.
+/// The last seek of a buffer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sought {
+    /// The number of seeks so far, including this one.
     pub seeks: u64,
+    /// The position of the seek, in seconds.
     pub to: f64,
 }
 
@@ -78,22 +97,25 @@ pub struct Sought {
 /// their sound far from their pictures, and it reads both by turns.
 const RECENT: usize = 64;
 
-/// How far a file is decoded: to `time`, with its bytes read to `byte`.
+/// A position in a decoded file.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Place {
+    /// The time that the decoder reached, in seconds.
     pub time: f64,
+    /// The byte position where the last read of the decoder ended.
     pub byte: u64,
 }
 
-/// How far what plays is decoded, since the last seek.
+/// How far the media is decoded since the last seek.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub enum Decoded {
-    /// It isn't known: nothing decodes it, or can.
+    /// Not known, because no decoder runs or the decoder has no output here.
     #[default]
     Unknown,
-    /// It's yet to give what shows, or plays where nothing does.
+    /// Nothing yet. The decoder still has to output the first picture, or the
+    /// first sound if there is no video.
     Nothing,
-    /// To here.
+    /// Decoded up to this position.
     To(Place),
 }
 
@@ -134,7 +156,7 @@ enum Stage {
 /// Told of a seek, a stop, what the decoder wants, and once it gives.
 type Told = Box<dyn Fn() + Send + Sync>;
 
-/// What a device keeps, shared by its loader and its decoder.
+/// The buffer that the loader and the decoder of a device share.
 #[derive(Default)]
 pub struct Buffer {
     kept: Mutex<Kept>,
@@ -151,6 +173,7 @@ fn key(seconds: f64) -> i64 {
 const NEAR: f64 = 1e-3;
 
 impl Buffer {
+    /// Creates an empty buffer.
     pub fn new() -> Arc<Self> {
         Arc::default()
     }
@@ -166,9 +189,20 @@ impl Buffer {
         changed
     }
 
-    /// Tell `told` of each seek, stop, what the decoder wants, and once it
-    /// gives something or nothing for a seek, from now on.
-    pub fn when_told(&self, told: Told) {
+    /// Adds a callback that runs when the state of the buffer changes.
+    ///
+    /// The callback runs after these changes:
+    ///
+    /// - a seek or a stop
+    /// - a change of the position that the decoder waits for
+    /// - the first output of the decoder after a seek, or the news that there
+    ///   is none
+    /// - a new duration
+    /// - the start or the end of a decoder
+    ///
+    /// The callback must not call this method, because the list of callbacks
+    /// is locked while it runs.
+    pub fn on_change(&self, told: Told) {
         self.told
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -188,7 +222,7 @@ impl Buffer {
         }
     }
 
-    /// A segment that came.
+    /// Adds a fetched segment, and wakes the threads that wait for one.
     pub fn put_segment(&self, segment: Segment) {
         self.change(|kept| {
             kept.kind.get_or_insert(Kind::Segments);
@@ -196,12 +230,14 @@ impl Buffer {
         });
     }
 
-    /// What it plays is a file.
+    /// Records that the media is the file `file`.
     pub fn found_file(&self, file: File) {
         self.change(|kept| kept.kind = Some(Kind::File(file)));
     }
 
-    /// Bytes of a file that came, from `from`.
+    /// Adds fetched bytes of a file. `from` is the position of the first byte.
+    ///
+    /// Bytes that are already in the buffer at the same position are replaced.
     pub fn put_bytes(&self, from: u64, piece: &[u8]) {
         if piece.is_empty() {
             return;
@@ -247,7 +283,8 @@ impl Buffer {
         });
     }
 
-    /// A stream that came to its end.
+    /// Records that the stream ended, so that a read at its end does not wait
+    /// for more.
     pub fn stream_ended(&self) {
         self.change(|kept| {
             if kept.stage == Stage::Coming {
@@ -256,20 +293,24 @@ impl Buffer {
         });
     }
 
-    /// The WebVTT of cue `index`, as it came.
+    /// Adds the WebVTT text of the subtitle segment `index`.
     pub fn put_cues(&self, index: usize, text: &str) {
         self.change(|kept| {
             kept.cues.insert(index, text.into());
         });
     }
 
-    /// The cues' WebVTT that came, in their playlist's order.
+    /// Returns the WebVTT texts of the fetched subtitle segments, in the order
+    /// of their playlist.
     pub fn cues(&self) -> Vec<Arc<str>> {
         self.kept().cues.values().cloned().collect()
     }
 
-    /// Let go of the segments that end before `time`, and of a file's
-    /// bytes before `byte`, but for those from where its decoder reads.
+    /// Removes the segments that end at or before `time`, and the bytes of a
+    /// file before `byte`.
+    ///
+    /// `time` is in seconds. The bytes from the earliest recent read of the
+    /// decoder on are kept, even if they are before `byte`.
     pub fn forget_before(&self, time: f64, byte: u64) {
         let mut kept = self.kept();
         let byte = kept.recent.iter().copied().fold(byte, u64::min);
@@ -289,8 +330,10 @@ impl Buffer {
         }
     }
 
-    /// Where each run of a file's bytes kept starts and ends, in order, and
-    /// how far it's decoded.
+    /// Returns the byte ranges of the file in the buffer, and how far it is
+    /// decoded.
+    ///
+    /// Each range is a start and an exclusive end. The ranges are in order.
     pub fn runs(&self) -> (Vec<(u64, u64)>, Decoded) {
         let kept = self.kept();
         let runs = (kept.bytes.iter())
@@ -299,7 +342,10 @@ impl Buffer {
         (runs, kept.decoded.unwrap_or_default())
     }
 
-    /// Whether a decoder decodes what plays, from now on.
+    /// Sets whether a decoder decodes this buffer.
+    ///
+    /// With `true`, [`Buffer::decoded`] returns [`Decoded::Nothing`] until the
+    /// decoder has output. With `false`, it returns [`Decoded::Unknown`].
     pub fn set_decodes(&self, decodes: bool) {
         {
             let mut kept = self.kept();
@@ -308,13 +354,16 @@ impl Buffer {
         self.tell();
     }
 
-    /// How far what plays is decoded, since the last seek.
+    /// Returns how far the media is decoded since the last seek.
     pub fn decoded(&self) -> Decoded {
         self.kept().decoded.unwrap_or_default()
     }
 
-    /// Its decoder gave what plays to `time`, for the seek `seeks`.
-    pub fn gave(&self, seeks: u64, time: f64) {
+    /// Records that the decoder has output up to `time`, in seconds.
+    ///
+    /// `seeks` is the seek count that the decoder works for. If a newer seek
+    /// exists, the call has no effect.
+    pub fn set_decoded_to(&self, seeks: u64, time: f64) {
         let mut kept = self.kept();
         let Some(before) = kept.decoded.filter(|_| sought(&kept) == seeks) else {
             return;
@@ -331,9 +380,13 @@ impl Buffer {
         }
     }
 
-    /// Its decoder went on past what it had for the seek `seeks`: where it
-    /// gave nothing of it, there's nothing to wait for.
-    pub fn went_on(&self, seeks: u64) {
+    /// Records that the decoder passed the data of a seek.
+    ///
+    /// If the decoder had no output until then, [`Buffer::decoded`] returns
+    /// [`Decoded::Unknown`], so that playback does not wait for it. `seeks` is
+    /// the seek count that the decoder works for. If a newer seek exists, the
+    /// call has no effect.
+    pub fn skip_seek_output(&self, seeks: u64) {
         let mut kept = self.kept();
         if kept.decoded != Some(Decoded::Nothing) || sought(&kept) != seeks {
             return;
@@ -343,25 +396,32 @@ impl Buffer {
         self.tell();
     }
 
-    /// How long the file kept lasts, in seconds, as its decoder found.
+    /// Records the duration of the file, in seconds, as the decoder found it.
     pub fn found_duration(&self, seconds: f64) {
         self.kept().duration = Some(seconds);
         self.tell();
     }
 
+    /// Returns the duration of the file in seconds, or `None` until the
+    /// decoder finds it.
     pub fn duration(&self) -> Option<f64> {
         self.kept().duration
     }
 
-    /// The segment that plays at `at`, or the first after it.
+    /// Returns the segment that plays at `at`, or the first segment after it.
+    ///
+    /// `at` is in seconds. Returns `None` if there is no such segment yet.
     #[cfg(test)]
     pub fn segment_from(&self, at: f64) -> Option<Arc<Segment>> {
         let kept = self.kept();
         segment_from(&kept, at)
     }
 
-    /// The segment that plays at `at`, or the first after it, once there:
-    /// `None` if what plays is sought or stopped first.
+    /// Waits for the segment that plays at `at`, or the first segment after
+    /// it.
+    ///
+    /// `at` is in seconds, and `seeks` is the seek count that the caller works
+    /// for. Returns `None` after a newer seek or a stop.
     pub fn wait_segment_from(&self, at: f64, seeks: u64) -> Option<Arc<Segment>> {
         let mut kept = self.kept();
         loop {
@@ -375,8 +435,10 @@ impl Buffer {
         }
     }
 
-    /// Read a file's bytes from `at` into `into`, as far as they came,
-    /// without waiting: `None` if none are there yet, which wants them.
+    /// Reads bytes of a file from position `at` into `into`, without waiting.
+    ///
+    /// Returns `None` if no bytes are there yet. The loader then fetches this
+    /// position first.
     #[cfg(test)]
     pub fn read(&self, at: u64, into: &mut [u8]) -> Option<Read> {
         let mut kept = self.kept();
@@ -390,8 +452,12 @@ impl Buffer {
         read
     }
 
-    /// Read a file's bytes from `at` into `into`, waiting for them to come
-    /// while `seeks` is the seeks counted. Waiting, it wants them.
+    /// Reads bytes of a file from position `at` into `into`, and waits until
+    /// some are there.
+    ///
+    /// While the call waits, the loader fetches this position first. `seeks`
+    /// is the seek count that the caller works for. Returns
+    /// [`Read::Interrupted`] after a newer seek or a stop.
     pub fn wait_read(&self, at: u64, into: &mut [u8], seeks: u64) -> Read {
         let mut kept = self.kept();
         loop {
@@ -412,12 +478,13 @@ impl Buffer {
         }
     }
 
-    /// Where the decoder waits to read a file: fetched first.
+    /// Returns the byte position that the decoder waits for, or `None` if it
+    /// does not wait. The loader must fetch this position first.
     pub fn wanted(&self) -> Option<u64> {
         self.kept().wanted
     }
 
-    /// Seek to `to`: whoever waits lets go.
+    /// Seeks to `to`, in seconds, and wakes all waiting threads.
     pub fn seek(&self, to: f64) {
         self.change(|kept| {
             let seeks = sought(kept) + 1;
@@ -431,17 +498,21 @@ impl Buffer {
         self.tell();
     }
 
+    /// Returns the last seek, or `None` before the first one.
     pub fn sought(&self) -> Option<Sought> {
         self.kept().sought
     }
 
-    /// Stop: whoever waits lets go, and nothing more is waited for.
+    /// Stops the buffer for good, and wakes all waiting threads. No call waits
+    /// after this.
     pub fn stop(&self) {
         self.change(|kept| kept.stage = Stage::Stopped);
         self.tell();
     }
 
-    /// Wait for a seek after `seeks`: whether one came, before a stop.
+    /// Waits for a seek that is newer than the seek count `seeks`.
+    ///
+    /// Returns `true` if there is one, or `false` if the buffer is stopped.
     pub fn wait_sought(&self, seeks: u64) -> bool {
         let mut kept = self.kept();
         loop {
@@ -455,7 +526,8 @@ impl Buffer {
         }
     }
 
-    /// Wait till what it keeps is known, or it's stopped.
+    /// Waits until the kind of the media is known. Returns `None` if the
+    /// buffer is stopped.
     pub fn wait_kind(&self) -> Option<Kind> {
         let mut kept = self.kept();
         loop {
@@ -469,6 +541,7 @@ impl Buffer {
         }
     }
 
+    /// Returns `true` if the buffer is stopped.
     pub fn stopped(&self) -> bool {
         self.kept().stage == Stage::Stopped
     }

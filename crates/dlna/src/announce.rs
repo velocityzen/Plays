@@ -1,9 +1,10 @@
-//! A receiver on SSDP: it says it's here on every network this computer
-//! is on, again before what it said lapses and as another network comes,
-//! answers those searching for it, and says it's gone once it's let go of.
-//! Each network is told of the receiver at this computer's address there,
-//! as senders take an advert only from where it says the receiver is. It's
-//! IPv4's group alone, which every renderer has.
+//! Announces a receiver with SSDP.
+//!
+//! The receiver sends an announcement on each network of this computer, with
+//! the address that it has there. It repeats the announcement before the old
+//! one expires, and when a new network appears. It also answers searches, and
+//! says goodbye at the end. All announcements use IPv4, because every renderer
+//! supports it.
 
 use std::collections::HashMap;
 use std::io;
@@ -176,7 +177,8 @@ impl Shared {
     }
 }
 
-/// A receiver found on the network, till this is dropped.
+/// The announcement of a receiver. Other programs can find the receiver until
+/// this value is dropped.
 pub struct Announced {
     shared: Arc<Shared>,
     stop: Arc<Stop>,

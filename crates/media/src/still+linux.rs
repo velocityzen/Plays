@@ -1,16 +1,26 @@
-//! Pictures read back from the Y'CbCr planes handed to the GPU.
+//! Stills from the Y'CbCr planes that gpui uploads to the GPU.
 
 use anyhow::Result;
 
 use super::{Still, of_frame};
 use crate::picture::Frame;
 
-/// The picture in `frame`'s planes, as `shown` says.
+/// Copies the picture that `frame` shows, as
+/// [`still::shown`](crate::still::shown) describes.
+///
+/// # Errors
+///
+/// Returns an error if the planes cannot be read or converted.
 pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
     of_frame(&frame.read()?, keep_hdr)
 }
 
-/// `frame`'s samples, as `still::read_back` says.
+/// Copies the samples of `frame` to main memory, as
+/// [`still::read_back`](crate::still::read_back) describes.
+///
+/// # Errors
+///
+/// Returns an error if the planes cannot be read.
 pub fn read_back(frame: &Frame) -> Result<Option<ffmpeg_next::frame::Video>> {
     frame.read().map(Some)
 }

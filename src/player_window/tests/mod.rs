@@ -98,7 +98,7 @@ pub(super) fn open(
                     })
             })
             .unwrap();
-        known && (!playing || testing::all_started(window, files.len(), cx))
+        known && (!playing || testing::tick_and_check_started(window, files.len(), cx))
     });
 }
 
@@ -1681,7 +1681,7 @@ fn files_dragged_over_blocks_glow_in_from_the_edges_till_dragged_out(cx: &mut Te
 #[gpui::test]
 fn with_motion_reduced_files_dragged_over_a_window_glow_at_once(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    cx.update(|_, cx| ui::motion::reduce(true, cx));
+    cx.update(|_, cx| ui::motion::set_reduced(true, cx));
     let full = full_glow(&mut cx);
     let paths = ExternalPaths::for_test([fixture("clip.mp4")]);
     let position = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);

@@ -63,7 +63,7 @@ fn it_shows_each_part_of_the_app_and_the_file_open(cx: &mut TestAppContext) {
             player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     testing::press(&mut cx, "ctrl-`");
     cx.run_until_parked();
     let telemetry = telemetry_windows(&mut cx)[0];

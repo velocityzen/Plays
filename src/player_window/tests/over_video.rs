@@ -42,7 +42,7 @@ fn shown(cx: &mut VisualTestContext) -> OverVideo {
 /// `window`'s first block.
 fn block(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 
@@ -98,7 +98,9 @@ fn settings_show_or_hide_each_panel_in_every_window_and_block(cx: &mut TestAppCo
     let block = block(window, &cx);
     let other = open_player(&mut cx, &["clip.mp4"]);
     let elsewhere = other
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let all = OverVideo::default();
     assert!(all.controls && all.top_bar && all.track_switcher && all.notes);
@@ -146,7 +148,7 @@ fn a_block_shows_or_hides_its_own_panels(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     let (block, beside) = (&blocks[0], &blocks[1]);
     let all = OverVideo::default();
@@ -233,11 +235,13 @@ fn a_window_shows_or_hides_its_blocks_panels_and_those_opened_in_it(cx: &mut Tes
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     let other = open_player(&mut cx, &["clip.mp4"]);
     let elsewhere = other
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let all = OverVideo::default();
     // One block shows the top bar but not the notes, on its own.
@@ -271,11 +275,13 @@ fn a_window_shows_or_hides_its_blocks_panels_and_those_opened_in_it(cx: &mut Tes
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len() == 3)
+            .read_with(cx, |player_window, _| player_window.all_blocks().len() == 3)
             .unwrap()
     });
     let opened = window
-        .read_with(&cx, |player_window, _| player_window.players()[2].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[2].clone()
+        })
         .unwrap();
     assert_eq!(in_block(&opened, &cx), hidden);
 
@@ -298,7 +304,7 @@ fn every_window_and_block_follows_what_settings_change_and_keeps_the_rest(cx: &m
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     let all = OverVideo::default();
     // The window hides the controls, but one block shows them again; the
@@ -340,7 +346,9 @@ fn every_window_and_block_follows_what_settings_change_and_keeps_the_rest(cx: &m
     };
     assert_eq!(in_window(other, &cx), switcher_hidden);
     let opened = other
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     assert_eq!(in_block(&opened, &cx), switcher_hidden);
 
@@ -429,13 +437,13 @@ fn hidden_notes_and_switcher_leave_changes_unsaid_but_not_whats_wrong(cx: &mut T
         false,
     );
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     let noted = |block: &Entity<Block>, cx: &mut VisualTestContext| {
         block.read_with(cx, |view, _| view.noted())
     };
     let reels = |block: &Entity<Block>, cx: &mut VisualTestContext| {
-        block.read_with(cx, |view, _| view.reels())
+        block.read_with(cx, |view, _| view.shows_reel())
     };
     let subtitles = |view: &Block| {
         view.player()
@@ -617,7 +625,7 @@ fn set_ui_shows_just_the_panels_named_and_inspect_says_which(cx: &mut TestAppCon
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "tone.m4a"], false);
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     let name = window
         .read_with(&cx, |player_window, _| player_window.id().to_string())

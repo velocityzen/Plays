@@ -27,9 +27,9 @@ fn a_window_is_titled_after_its_block_in_front_unless_it_has_a_label(cx: &mut Te
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("tone.m4a")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 2, cx));
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     let names: Vec<String> = blocks
         .iter()
@@ -80,7 +80,7 @@ fn a_label_with_a_null_character_is_refused(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
 
     // The block's first, as the window's title shows a label of its own.
     for (command, sheet, error) in [

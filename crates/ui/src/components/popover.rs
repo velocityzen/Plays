@@ -13,10 +13,12 @@ use crate::theme::menu;
 
 type DismissHandler = Rc<dyn Fn(&Dismiss, &mut Window, &mut App) + 'static>;
 
-/// What closes a popover's menu: a click outside it, or Escape.
+/// The action that dismissed the menu of a popover.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dismiss {
+    /// A click outside the menu, with the left or the right button.
     Click,
+    /// The Escape key. Only a window with keyboard navigation reports it.
     Escape,
 }
 
@@ -31,50 +33,57 @@ struct Keys {
     open: bool,
 }
 
-/// Whether a popover's menu is open, and how far in it is: it fades in as
-/// it opens and out as it closes, as the app's `Fades` say.
+/// Whether the menu of a popover is open, and how far it has faded in.
+///
+/// Store it in the view that draws the [`Popover`]. The durations of the fades
+/// come from [`Fades::get`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MenuFade(Fade);
 
 impl MenuFade {
+    /// Returns `true` if the menu is open. A menu that fades out is not open.
     pub fn is_open(&self) -> bool {
-        self.0.shown()
+        self.0.is_shown()
     }
 
-    /// Open or close it, fading in or out from as far as it's got.
+    /// Opens or closes the menu. The fade starts from the current opacity.
     pub fn set_open(&mut self, open: bool, cx: &App) {
         self.0.show(open, ui::now(cx), Fades::get(cx));
     }
 
-    /// Close it at once, as what it shows goes with it.
+    /// Closes the menu immediately, without a fade. Use it if the content of
+    /// the menu no longer exists.
     pub fn close_now(&mut self) {
         *self = Self::default();
     }
 
-    /// Whether it's drawn: open, or still fading out.
-    pub fn drawn(&self, cx: &App) -> bool {
+    /// Returns `true` if the menu is visible: it is open, or it still fades
+    /// out.
+    pub fn is_visible(&self, cx: &App) -> bool {
         self.opacity(cx) > 0.
     }
 
-    /// How far in it is, from 0 (gone) to 1.
+    /// Returns the current opacity of the menu, from 0 (hidden) to 1.
     pub fn opacity(&self, cx: &App) -> f32 {
         self.0.at(ui::now(cx))
     }
 
     fn fading(&self, cx: &App) -> bool {
-        self.0.fading(ui::now(cx))
+        self.0.is_fading(ui::now(cx))
     }
 }
 
-/// What it is attached to (a button, say), and while it is open the menu
-/// it opens: over everything else and kept inside the window. A click
-/// anywhere else dismisses it, and does nothing else. It has no size of
-/// its own: the menu in it (a [`Panel`](super::Panel)) has. The menu fades
-/// in as it opens, and out as it closes, taking nothing meanwhile.
+/// A trigger, such as a button, and the menu that it opens.
 ///
-/// In a window Tab goes through, ↓ and ↑ go through the menu's rows while
-/// it's open, from the trigger too, and Escape dismisses it; as it closes,
-/// the keys go back to the trigger from the menu.
+/// The menu is over everything else and stays inside the window. While it is
+/// open, a click outside the menu dismisses it and has no other effect. While
+/// it fades out, it ignores the mouse. The popover does not size the menu, so
+/// set the size on the menu itself, which is usually a
+/// [`Panel`](super::Panel).
+///
+/// In a window with keyboard navigation, the up and down arrows and Tab move
+/// through the rows of an open menu. Escape dismisses the menu. When the menu
+/// closes, the keyboard focus returns from the menu to the trigger.
 #[derive(IntoElement)]
 pub struct Popover {
     id: ElementId,
@@ -89,7 +98,10 @@ pub struct Popover {
 }
 
 impl Popover {
-    /// `id` names the backdrop that takes the clicks around the menu.
+    /// Creates a popover without a menu.
+    ///
+    /// `id` is the element id of the invisible backdrop that catches the
+    /// clicks around the menu.
     pub fn new(id: impl Into<ElementId>, trigger: impl IntoElement) -> Self {
         Self {
             id: id.into(),
@@ -102,22 +114,31 @@ impl Popover {
         }
     }
 
-    /// The menu, as far in as `shown` is: set it while `shown` is drawn.
+    /// Sets the menu to draw.
+    ///
+    /// `shown` gives the opacity of the menu. Call this only while
+    /// [`MenuFade::is_visible`] returns `true`.
     pub fn menu(mut self, menu: impl IntoElement, shown: MenuFade) -> Self {
         self.menu = Some((menu.into_any_element(), shown));
         self
     }
 
-    /// Which of the menu's corners goes at `position`, from the trigger's
-    /// top left.
+    /// Places the menu relative to the trigger.
+    ///
+    /// The corner `anchor` of the menu goes to `position`, which is relative
+    /// to the top left corner of the trigger. By default, the top left corners
+    /// of both are at the same point.
     pub fn anchor(mut self, anchor: Corner, position: Point<Pixels>) -> Self {
         self.anchor = anchor;
         self.position = position;
         self
     }
 
-    /// Which of the menu's corners goes at `position`, from the window's
-    /// top left, as where a right click was.
+    /// Places the menu relative to the window, for example at the position of
+    /// a right click.
+    ///
+    /// The corner `anchor` of the menu goes to `position`, which is relative
+    /// to the top left corner of the window.
     pub fn anchor_in_window(mut self, anchor: Corner, position: Point<Pixels>) -> Self {
         self.anchor = anchor;
         self.position = position;
@@ -125,8 +146,10 @@ impl Popover {
         self
     }
 
-    /// Called on a click outside the menu while it is open, or Escape, to
-    /// close it.
+    /// Sets the function to call when the user dismisses the menu.
+    ///
+    /// The popover does not close the menu itself, so call
+    /// [`MenuFade::set_open`] in the handler.
     pub fn on_dismiss(
         mut self,
         handler: impl Fn(&Dismiss, &mut Window, &mut App) + 'static,

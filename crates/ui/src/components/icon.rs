@@ -4,7 +4,7 @@ use gpui::{App, DefiniteLength, Hsla, SharedString, Window, svg};
 use super::{ComponentSize, Sizable};
 use crate::theme::{Theme, controls};
 
-/// One of the app's icons (`assets/icons`), drawn in a single color.
+/// An icon from the assets of the app, drawn in one color.
 #[derive(IntoElement)]
 pub struct Icon {
     name: SharedString,
@@ -14,6 +14,10 @@ pub struct Icon {
 }
 
 impl Icon {
+    /// Creates an icon of the medium size.
+    ///
+    /// `name` is the name of the file without its extension. The icon is the
+    /// asset `icons/{name}.svg`.
     pub fn new(name: impl Into<SharedString>) -> Self {
         Self {
             name: name.into(),
@@ -23,20 +27,22 @@ impl Icon {
         }
     }
 
-    /// A size other than the three of [`Sizable`], or a part of what it's
-    /// in (`relative`).
+    /// Sets another size than the three sizes of [`Sizable`].
+    ///
+    /// The size can also be a part of the size of the parent, with
+    /// `gpui::relative`.
     pub fn size(mut self, size: impl Into<DefiniteLength>) -> Self {
         self.size = size.into();
         self
     }
 
-    /// Defaults to the theme's text color.
+    /// Sets the color. The default is the text color of the theme.
     pub fn color(mut self, color: Hsla) -> Self {
         self.color = Some(color);
         self
     }
 
-    /// What tests find it by.
+    /// Sets the debug selector, by which tests find the icon.
     pub fn debug_selector(mut self, selector: &'static str) -> Self {
         self.selector = Some(selector);
         self

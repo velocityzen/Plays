@@ -1,9 +1,9 @@
-//! An ASS line's override tags (`{\c&H0000FF&}`, `{\an7\pos(20,30)}`,
-//! `{\k20}`), which set how each part of it looks and where it goes. A
-//! line is read once, into its words and what its tags do; one that moves,
-//! fades or changes as it shows (`\move`, `\fad`, `\t`) keeps them, and
-//! what it shows at each moment it's drawn at is worked out from them, as
-//! libass draws it.
+//! The override tags of ASS lines, such as `{\c&H0000FF&}` and
+//! `{\an7\pos(20,30)}`.
+//!
+//! A line is read once into its words and the actions of its tags. If the line
+//! moves, fades or changes while it shows, both are kept, and its look is
+//! calculated for each moment.
 
 use std::iter::Peekable;
 use std::slice;
@@ -260,23 +260,26 @@ impl State {
     }
 }
 
-/// When a line is drawn, in milliseconds: so long after it starts, of so
-/// long as it shows.
+/// A moment in the time that a line shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment {
+    /// Time since the start of the line, in milliseconds.
     pub since: i64,
+    /// Time that the line shows in total, in milliseconds.
     pub duration: i64,
 }
 
 impl Moment {
-    /// A line's start, as long as it may show.
+    /// The start of a line that shows for an unknown time.
     pub const START: Self = Self {
         since: 0,
         duration: i32::MAX as i64,
     };
 
-    /// `since` seconds into a line that shows for `duration` seconds, if
-    /// that's known.
+    /// Creates a moment from times in seconds.
+    ///
+    /// `since` is the time since the start of the line. `duration` is the time
+    /// that the line shows, or `None` if it is not known.
     pub fn new(since: f64, duration: Option<f64>) -> Self {
         let milliseconds =
             |seconds: f64| (seconds * 1000.0).floor().clamp(0.0, f64::from(i32::MAX)) as i64;
@@ -580,59 +583,75 @@ struct Base {
     mostly_placed: bool,
 }
 
-/// A line that moves, fades or changes as it shows: what it shows at each
-/// moment is worked out from.
+/// The source of a line that moves, fades or changes while it shows.
+///
+/// [`at`] calculates its text for a moment.
 #[derive(Debug, PartialEq)]
 pub struct Timed {
     line: Tagged,
     base: Base,
 }
 
-/// The line `timed` is, as it shows at `moment`.
+/// Returns the text of a changing line at `moment`.
+///
+/// Returns `None` if the line has nothing to show.
 pub fn at(timed: &Timed, moment: Moment) -> Option<Text> {
     timed.line.at(&timed.base, moment)
 }
 
-/// ASS dialogue text: override blocks (`{\i1}`) set how what follows looks
-/// and where the line goes, `\N` breaks lines, `\n` is a space unless the
-/// line wraps only there, `\h` is a hard space, and drawings are skipped.
-/// With the `script` it's a line of, and the line's style and margins, it
-/// keeps how the script draws it too, its drawings as well: as it starts,
-/// and what it's worked out from if it moves, fades or changes as it
-/// shows.
+/// Reads the text of an ASS line, as it looks when the line starts.
+///
+/// With `script`, the result also has the exact layout from the script, the
+/// drawings and the source of any movement. Without it, the result has only
+/// the words, the line breaks, the basic styles and the placement.
+///
+/// `\N` breaks the line, and `\h` is a no-break space. `\n` is a space, except
+/// in a line that wraps only at its line breaks. Returns `None` if only spaces
+/// are left.
 pub fn parse(source: &str, script: Option<(&Script, &Dialogue)>) -> Option<Text> {
     let style = script.map_or_else(Style::default, |(script, line)| script.style(line.style));
     parse_in(source, script, &style, false)
 }
 
-/// The look a text track's lines start in where its header sets one out,
-/// as FFmpeg writes mov_text's and MicroDVD's: its Default style's.
+/// The style in which the lines of a track start, for formats other than ASS
+/// and SSA.
+///
+/// FFmpeg puts this style in the header that it writes for the track, for
+/// example for MicroDVD. The `Default` value is the standard style of libass.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Defaults(Style);
 
 impl Defaults {
-    /// Those of the header FFmpeg wrote for a track.
+    /// Reads the style named `Default` from the header of a track.
     pub fn of(header: &str) -> Self {
         Self(Script::parse(header).style("Default"))
     }
 }
 
-/// A text track's line, as one without a script, but starting in its
-/// `defaults`' italics, bold, rules, fill and alignment.
+/// Reads the text of an ASS line without a script, starting in the style of
+/// `defaults`.
+///
+/// The italics, the weight, the underline, the strikeout, the color and the
+/// alignment come from `defaults`. Returns `None` if only spaces are left.
 pub fn parse_defaulted(source: &str, defaults: &Defaults) -> Option<Text> {
     parse_in(source, None, &defaults.0, false)
 }
 
-/// The line of a text track's `event`, as FFmpeg gives one: by the
-/// `script` of an ASS or SSA track, else from another's `defaults`. A
-/// script's line is drawn at its size, whatever size the settings ask
-/// for, if it's placed by `\pos` or `\move`, or most of its style's lines
-/// read so far are: a karaoke template's effects are placed where it
-/// measured its line's syllables, and a sign over what it translates.
+/// Reads one event of a text track, as FFmpeg gives it.
+///
+/// For an ASS or SSA track, pass its `script`. For a track in any other
+/// format, pass `None`, and the text starts in the style of `defaults`.
+///
+/// The script also counts how many lines of each style have a fixed position.
+/// If most of them do, all further lines of the style keep the size from the
+/// script. The reason is that karaoke scripts calculate positions for that
+/// size.
+///
+/// Returns `None` if only spaces are left.
 pub fn parse_event(event: &str, script: Option<&mut Script>, defaults: &Defaults) -> Option<Text> {
     match script {
         Some(script) => {
-            let line = Dialogue::of(event, script);
+            let line = Dialogue::parse_with_script(event, script);
             let at = script.found(line.style);
             let style = script.style_at(at);
             let mostly_placed = script.mostly_placed(at);
@@ -687,9 +706,10 @@ fn parse_in(
     Some(text)
 }
 
-/// ASS dialogue text, as any text track's reads: override blocks (`{\i1}`)
-/// set the style and placement, `\N` breaks lines, `\h` is a hard space;
-/// drawings are skipped.
+/// Reads the text of an ASS line without a script.
+///
+/// The result has the words, the line breaks, the basic styles and the
+/// placement. Drawings are skipped. Returns `None` if only spaces are left.
 pub fn parse_ass(source: &str) -> Option<Text> {
     parse(source, None)
 }

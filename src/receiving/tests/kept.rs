@@ -160,10 +160,10 @@ fn a_sender_is_listed_by_the_name_it_connected_as_and_forgotten() {
     kept.keep(&sender(1), None);
     kept.keep(&sender(2), None);
     kept.keep(&long, None);
-    kept.connected("SENDER-2", "Den");
-    kept.connected("SENDER-9", "Never paired");
+    kept.set_sender_name("SENDER-2", "Den");
+    kept.set_sender_name("SENDER-9", "Never paired");
     assert_eq!(
-        kept.named(),
+        kept.senders_by_name(),
         [
             ("SENDER-2".to_owned(), "Den".to_owned()),
             ("0123456789abcdef".to_owned(), "Plays 01234567".to_owned()),
@@ -172,13 +172,17 @@ fn a_sender_is_listed_by_the_name_it_connected_as_and_forgotten() {
         "by name, one not connected yet by the start of its id"
     );
     assert_eq!(
-        Kept::load(&folder, None).named(),
-        kept.named(),
+        Kept::load(&folder, None).senders_by_name(),
+        kept.senders_by_name(),
         "its name kept as it connects"
     );
     assert!(kept.forget(&long.id));
     let again = Kept::load(&folder, None);
-    assert_eq!(again.named(), kept.named(), "kept by name");
+    assert_eq!(
+        again.senders_by_name(),
+        kept.senders_by_name(),
+        "kept by name"
+    );
 
     assert!(again.forget("SENDER-2"));
     assert!(!again.forget("SENDER-2"), "once");
@@ -187,7 +191,7 @@ fn a_sender_is_listed_by_the_name_it_connected_as_and_forgotten() {
     // Paired again, it's named again as it connects.
     again.keep(&sender(2), None);
     assert_eq!(
-        again.named()[1],
+        again.senders_by_name()[1],
         ("SENDER-2".to_owned(), "Plays SENDER-2".to_owned())
     );
 }
@@ -198,11 +202,15 @@ fn a_sender_paired_goes_by_the_name_it_said_till_it_connects() {
     let kept = Kept::load(&folder, None);
     kept.keep(&sender(1), Some("Den"));
     kept.keep(&sender(2), None);
-    let named =
-        |kept: &Kept| -> Vec<String> { kept.named().into_iter().map(|(_, name)| name).collect() };
+    let named = |kept: &Kept| -> Vec<String> {
+        kept.senders_by_name()
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect()
+    };
     assert_eq!(named(&kept), ["Den", "Plays SENDER-2"]);
     assert_eq!(named(&Kept::load(&folder, None)), ["Den", "Plays SENDER-2"]);
 
-    kept.connected("SENDER-1", "Kitchen");
+    kept.set_sender_name("SENDER-1", "Kitchen");
     assert_eq!(named(&kept), ["Kitchen", "Plays SENDER-2"]);
 }

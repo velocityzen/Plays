@@ -1,35 +1,65 @@
-//! Subtitles read, timed and drawn, for Plays and its stream server:
+//! Reads, times and draws subtitles in many formats.
 //!
-//! - cues, what each shows and when, kept around the playhead (`cue`)
-//! - each format's reading: ASS and SSA (`ass`), WebVTT (`webvtt`),
-//!   SubRip's markup (`srt`), SAMI's SYNCs and classes (`sami`), plain
-//!   text (`text`), and bitmaps' images (`bitmap`)
-//! - TTML files, which FFmpeg can't read, read whole (`ttml`), and
-//!   WebVTT files, which it reads only in part (`webvtt`)
-//! - what FFmpeg demuxes but can't decode, read from its packets:
-//!   WebVTT in MP4 and Matroska, TTML in MP4, and MP4 timed text, whose
-//!   decoder reads only some of it (`demuxed`, `mov_text`), and what an
-//!   MP4 file's `moov` says of their tracks that FFmpeg passes over
-//!   (`moov`)
-//! - cues written as WebVTT and SubRip, as casts take them (`webvtt`,
-//!   `srt`)
-//! - CEA-608 captions read from a video's own packets (`captions`)
-//! - how subtitles look, as the settings have it (`style`), and where
-//!   those at the bottom go (`placing`)
-//! - Y'CbCr encodings, which ASS colors are carried between (`ycbcr`)
-//! - what draws text as the player does, into pixels or on the GPU, for
-//!   casts (`typeset`)
-//! - with the `gpui` feature, their layout and drawing (`render`)
-//! - with the `testing` feature, tracks made for other crates' tests
-//!   (`testing`)
+//! The crate turns subtitles into cues. A [`Cue`] has a start, an end and a
+//! [`CueContent`], which holds styled text ([`Text`]) and images ([`Bitmap`]).
+//! A [`CueQueue`] keeps the cues around the playhead and says which ones show
+//! at a given time.
 //!
-//! Decoding is FFmpeg's, outside: every text format reaches here as ASS
-//! events or plain text, but SubRip's and SAMI's, which come as they're
-//! written, TTML's, which FFmpeg can't read and comes as a file or as
-//! packets, WebVTT files', which come whole, WebVTT's in MP4 and Matroska
-//! and MP4 timed text, which come as packets, and bitmaps as palette
-//! indices. Where a picture shows, turned and cropped, is the player's to
-//! say, through `render::Framing`.
+//! 1. Read the subtitles with the module for their format.
+//! 2. Put the result in a [`Cue`] and add it to a [`CueQueue`].
+//! 3. Call [`CueQueue::showing`] for each frame.
+//! 4. Draw the result with the `render` module, or with your own renderer.
+//!
+//! FFmpeg demuxes and decodes the media outside this crate. These modules read
+//! what comes from FFmpeg or from a file:
+//!
+//! - [`ass`]: ASS and SSA scripts, and the ASS events that FFmpeg makes from
+//!   most other text formats.
+//! - [`srt`]: the markup of SubRip, and a writer for SubRip files.
+//! - [`webvtt`]: WebVTT files and cues, and a writer for them.
+//! - [`ttml`]: TTML documents, which FFmpeg cannot read.
+//! - [`sami`]: SAMI files, with a choice of language.
+//! - [`text`]: plain text without markup.
+//! - [`mov_text`] and [`moov`]: MP4 timed text, and the description of its
+//!   tracks.
+//! - [`demuxed`]: the packets of the formats that FFmpeg can demux but not
+//!   completely decode.
+//! - [`bitmap`]: the images of PGS, VobSub and DVB subtitles.
+//! - [`captions`]: CEA-608 and CEA-708 captions in the packets of a video.
+//! - [`file`](mod@file): subtitle files on disk, with a limit on their size.
+//!
+//! [`SubtitleStyle`] says how subtitles look if the file does not say it.
+//! [`typeset`] has the traits for a renderer that draws text into the frames
+//! of a video. [`placing`] keeps images away from the bottom of the picture.
+//!
+//! The `gpui` feature adds the `render` module, which lays out and draws
+//! subtitles with gpui. The `testing` feature adds the `testing` module, which
+//! makes small subtitle tracks for tests.
+//!
+//! # Examples
+//!
+//! ```
+//! use std::sync::Arc;
+//!
+//! use subtitles::{Cue, CueContent, CueQueue, ass, srt};
+//!
+//! // Read one line of SubRip markup.
+//! let mut line = String::new();
+//! srt::to_ass("<i>Hello</i>", None, &mut line);
+//! let text = ass::parse_ass(&line).expect("the line has words");
+//!
+//! // Show it from second 1 to second 3.
+//! let content = CueContent {
+//!     texts: vec![text],
+//!     ..CueContent::default()
+//! };
+//! let mut queue = CueQueue::default();
+//! queue.push(Cue::new(1.0, Some(3.0), Some(Arc::new(content))));
+//!
+//! let showing = queue.showing(2.0);
+//! assert_eq!(showing[0].texts[0].text, "Hello");
+//! assert!(queue.showing(4.0).is_empty());
+//! ```
 
 pub mod ass;
 pub mod bitmap;

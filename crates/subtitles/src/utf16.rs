@@ -1,4 +1,4 @@
-//! UTF-16, as TTML documents and MP4 timed text samples may be written.
+//! Decodes UTF-16, which TTML documents and MP4 timed text can use.
 
 /// The text `bytes` are, each two a unit as `unit` reads them, big- or
 /// little-endian: a lone surrogate replaced, an odd last byte dropped.

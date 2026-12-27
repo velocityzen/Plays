@@ -178,13 +178,13 @@ fn the_first_failure_is_the_one_kept() {
 fn what_the_file_holds_known_or_changed_nudges_its_windows() {
     let nudge = Nudge::default();
     let shared = Shared::new(None, 1.0).nudging(nudge.clone());
-    let nudged = nudge.next();
+    let nudged = nudge.listen();
     shared.set_info(MediaInfo::default());
     assert!(nudged.now_or_never().is_some(), "known");
-    let nudged = nudge.next();
+    let nudged = nudge.listen();
     shared.update_info(|info| info.duration = Some(2.0));
     assert!(nudged.now_or_never().is_some(), "changed");
-    let nudged = nudge.next();
+    let nudged = nudge.listen();
     shared.update_info(|info| info.duration = Some(2.0));
     assert!(nudged.now_or_never().is_none(), "the same again");
 }
@@ -517,11 +517,11 @@ fn the_last_frame_queued_says_when_the_frames_queued_last_till() {
 #[test]
 fn a_refresh_lasts_as_long_as_the_middle_of_those_its_frames_were_drawn_for_lately() {
     let shared = Shared::new(None, 1.0);
-    assert_eq!(shared.refresh(), None);
+    assert_eq!(shared.refresh_length(), None);
     let start = Instant::now();
     let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
     shared.note_refresh(at(0.0));
-    assert_eq!(shared.refresh(), None, "one alone");
+    assert_eq!(shared.refresh_length(), None, "one alone");
     let near =
         |refresh: Option<f64>, ms: f64| refresh.is_some_and(|r| (r * 1000.0 - ms).abs() < 0.01);
     // 120 Hz, a refresh missed among them, then a gap in drawing.
@@ -534,19 +534,31 @@ fn a_refresh_lasts_as_long_as_the_middle_of_those_its_frames_were_drawn_for_late
     shared.note_refresh(at(time));
     time += 500.0;
     shared.note_refresh(at(time));
-    assert!(near(shared.refresh(), 8.333), "{:?}", shared.refresh());
+    assert!(
+        near(shared.refresh_length(), 8.333),
+        "{:?}",
+        shared.refresh_length()
+    );
     // One noted out of turn is passed over.
     shared.note_refresh(at(time - 4.0));
     time += 8.333;
     shared.note_refresh(at(time));
-    assert!(near(shared.refresh(), 8.333), "{:?}", shared.refresh());
+    assert!(
+        near(shared.refresh_length(), 8.333),
+        "{:?}",
+        shared.refresh_length()
+    );
     // On a 60 Hz screen from then on: once most of those it knows are
     // that screen's.
     for _ in 0..8 {
         time += 16.667;
         shared.note_refresh(at(time));
     }
-    assert!(near(shared.refresh(), 16.667), "{:?}", shared.refresh());
+    assert!(
+        near(shared.refresh_length(), 16.667),
+        "{:?}",
+        shared.refresh_length()
+    );
 }
 
 #[test]
@@ -556,11 +568,11 @@ fn a_gap_in_drawing_or_two_screens_refreshing_at_once_isnt_how_long_a_refresh_la
     let at = |ms: f64| start + Duration::from_secs_f64(ms / 1000.0);
     shared.note_refresh(at(0.0));
     shared.note_refresh(at(500.0));
-    assert_eq!(shared.refresh(), None, "a gap");
+    assert_eq!(shared.refresh_length(), None, "a gap");
     shared.note_refresh(at(501.0));
-    assert_eq!(shared.refresh(), None, "two at once");
+    assert_eq!(shared.refresh_length(), None, "two at once");
     shared.note_refresh(at(509.333));
-    let refresh = shared.refresh().unwrap();
+    let refresh = shared.refresh_length().unwrap();
     assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
 }
 
@@ -573,7 +585,7 @@ fn a_refresh_noted_out_of_turn_is_passed_over_and_those_after_it_count_from_the_
     shared.note_refresh(at(8.333));
     shared.note_refresh(at(4.0));
     shared.note_refresh(at(16.667));
-    let refresh = shared.refresh().unwrap();
+    let refresh = shared.refresh_length().unwrap();
     assert!((refresh - 0.008_333).abs() < 1e-5, "{refresh}");
 }
 
@@ -665,7 +677,7 @@ fn a_small_jpeg_or_png_cover_goes_to_a_speaker_as_the_file_holds_it() {
 
 #[test]
 fn a_large_cover_or_another_kind_goes_to_a_speaker_as_a_jpeg_600_pixels_a_side() {
-    let mut large = vec![0; SPEAKER_MOST + 1];
+    let mut large = vec![0; MAX_SPEAKER + 1];
     large[..3].copy_from_slice(&[0xff, 0xd8, 0xff]);
     for (coded, (width, height), made) in [
         (large, (1200, 300), (600, 150)),
@@ -845,7 +857,7 @@ fn how_long_a_refresh_lasts_is_worked_out_as_each_is_noted_not_as_its_read() {
     }
     assert_eq!(shared.refreshes_worked_out(), 3);
     for _ in 0..10 {
-        let refresh = shared.refresh().unwrap();
+        let refresh = shared.refresh_length().unwrap();
         assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
     }
     assert_eq!(shared.refreshes_worked_out(), 3, "worked out as it's read");
@@ -857,7 +869,7 @@ fn how_long_a_refresh_lasts_is_worked_out_as_each_is_noted_not_as_its_read() {
         3,
         "worked out for one passed over"
     );
-    assert!((shared.refresh().unwrap() - 0.008_333).abs() < 1e-6);
+    assert!((shared.refresh_length().unwrap() - 0.008_333).abs() < 1e-6);
 }
 
 /// A cover a pixel wide and `height` high.

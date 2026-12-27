@@ -1,18 +1,23 @@
-//! How subtitles look and where they go, as Plays' settings have it.
+//! The look and the place of subtitles, as the settings of a player give them.
 
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
+/// The weight of the font.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtitleWeight {
+    /// Weight 400.
     Regular,
+    /// Weight 500, which is the default.
     Medium,
+    /// Weight 700.
     Bold,
 }
 
 impl SubtitleWeight {
+    /// Returns the weight as a number, for example 400 for `Regular`.
     pub fn value(self) -> f32 {
         match self {
             Self::Regular => 400.0,
@@ -22,26 +27,32 @@ impl SubtitleWeight {
     }
 }
 
-/// What sets subtitle text off from the picture behind it.
+/// What separates the text from the picture behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtitleEdge {
+    /// Nothing around the letters.
     None,
+    /// An outline around the letters, which is the default.
     Outline,
+    /// A shadow below and to the right of the letters.
     Shadow,
 }
 
-/// What subtitle text is placed in.
+/// The area in which the text is placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubtitleArea {
-    /// The picture, so text stays on it.
+    /// The picture, which is the default. The text always stays on it.
     Picture,
-    /// The whole block, so text can go in the bars around a letterboxed picture.
+    /// The whole view, so that the text can use the black bars around the
+    /// picture.
     Block,
 }
 
-/// A color, written as `"#rrggbb"` in the settings file.
+/// A color as `0xRRGGBB`.
+///
+/// It is serialized as a string of the form `"#rrggbb"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u32);
 
@@ -67,7 +78,7 @@ impl<'de> Deserialize<'de> for Rgb {
     }
 }
 
-/// The colors the subtitle settings offer, with their names.
+/// Colors that a settings view can offer, with their English names.
 pub const SUBTITLE_COLORS: [(Rgb, &str); 8] = [
     (Rgb(0xffffff), "White"),
     (Rgb(0xffd60a), "Yellow"),
@@ -79,33 +90,56 @@ pub const SUBTITLE_COLORS: [(Rgb, &str); 8] = [
     (Rgb(0x000000), "Black"),
 ];
 
-/// How subtitles look and where they go.
+/// How subtitles look, and where they go on the picture.
+///
+/// The `Default` value has white text of medium weight with a black outline,
+/// at the bottom of the picture.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitleStyle {
-    /// ASS and SSA subtitles look and go as their files say, rather than
-    /// as the rest of the style does.
+    /// Whether subtitles keep the look that their file gives them.
+    ///
+    /// If it is `true`, ASS and SSA subtitles ignore most of the other fields.
+    /// The default is `true`.
     pub file_styles: bool,
-    /// A font family; empty for the system's own. Also for ASS and SSA
-    /// subtitles in a font that isn't installed.
+    /// Name of the font family, or an empty string for the system font.
+    ///
+    /// It also replaces a font that an ASS or SSA script names but that is not
+    /// available.
     pub font: String,
+    /// Weight of the font.
     pub weight: SubtitleWeight,
-    /// Relative to the standard size, which is 5% of the picture's height.
+    /// Factor on the standard text size, which is 5% of the height of the
+    /// picture.
+    ///
+    /// The range is [`SUBTITLE_SIZE_RANGE`], and the default is 1.0.
     pub size: f32,
+    /// Color of the text.
     pub color: Rgb,
+    /// What separates the text from the picture.
     pub edge: SubtitleEdge,
+    /// Color of the outline or the shadow.
     pub edge_color: Rgb,
+    /// Color of the box behind the text.
     pub background: Rgb,
-    /// 0 for no background.
+    /// Opacity of the box behind the text, from 0 for no box to 1.
+    ///
+    /// The default is 0.
     pub background_opacity: f32,
+    /// Area in which the text is placed.
     pub area: SubtitleArea,
-    /// How far above the bottom of the area text at the bottom sits, as a
-    /// fraction of the area's height: the lowest any subtitles go, but ASS
-    /// and SSA in their files' styles.
+    /// Distance of the text from the bottom of the area, as a fraction of its
+    /// height.
+    ///
+    /// No subtitles go lower than this, except ASS and SSA subtitles that keep
+    /// the look of their file. The range is [`SUBTITLE_POSITION_RANGE`], and
+    /// the default is 0.04.
     pub position: f32,
 }
 
+/// Valid values of [`SubtitleStyle::size`].
 pub const SUBTITLE_SIZE_RANGE: RangeInclusive<f32> = 0.5..=2.0;
+/// Valid values of [`SubtitleStyle::position`].
 pub const SUBTITLE_POSITION_RANGE: RangeInclusive<f32> = 0.0..=0.4;
 
 impl Default for SubtitleStyle {
@@ -127,7 +161,9 @@ impl Default for SubtitleStyle {
 }
 
 impl SubtitleStyle {
-    /// The style with every number in its range, whatever the file says.
+    /// Returns a copy in which every number is in its valid range.
+    ///
+    /// A number that is not finite gets its default value.
     pub fn clamped(&self) -> Self {
         let clamp = |value: f32, range: RangeInclusive<f32>, default: f32| {
             if value.is_finite() {

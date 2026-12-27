@@ -1,7 +1,10 @@
-//! Locking a window to its media, as Settings → Windows has it: each
-//! block's cell is as its picture is, the window keeps the shape that gives
-//! its grid as the user resizes it, and takes its new one as its media
-//! changes, about as big as it was. One with no video in it is any size.
+//! Locks the shape of a window to its media, if this is on in Settings →
+//! Windows.
+//!
+//! Each cell of the grid then has the shape of its picture. The window keeps
+//! the shape of such a grid while the user resizes it. If the media changes,
+//! the window gets the new shape and covers about the same area as before. A
+//! window without video can have any size.
 
 use std::collections::HashMap;
 

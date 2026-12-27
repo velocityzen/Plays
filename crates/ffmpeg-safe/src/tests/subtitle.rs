@@ -9,7 +9,7 @@ use encoding_rs::{KOI8_R, UTF_8, UTF_16LE, WINDOWS_1251};
 
 use super::{
     SubtitleText, ass_line, block_addition, cue_settings, encoding_of, fitted_to_height,
-    lengths_given, shown_till_next, subtitle_decoder, subtitle_position,
+    has_durations, is_shown_until_next, subtitle_decoder, subtitle_position,
 };
 
 /// What `text` reads of a rect holding `ass` as its ASS line and `text`
@@ -196,14 +196,14 @@ fn a_text_files_lines_are_given_their_lengths_but_matroskas_and_pictures_arent()
         ("vobsub", codec::Id::DVD_SUBTITLE, false),
         ("mpegts", codec::Id::DVB_SUBTITLE, false),
     ] {
-        assert_eq!(lengths_given(format, id), given, "{format}, {id:?}");
+        assert_eq!(has_durations(format, id), given, "{format}, {id:?}");
     }
 }
 
 #[test]
 fn a_caption_is_given_as_it_shows_till_the_next() {
-    assert!(shown_till_next(codec::Id::EIA_608));
-    assert!(!shown_till_next(codec::Id::SUBRIP));
+    assert!(is_shown_until_next(codec::Id::EIA_608));
+    assert!(!is_shown_until_next(codec::Id::SUBRIP));
     let eia_608 = parameters(ffi::AVCodecID::AV_CODEC_ID_EIA_608);
     let mut decoder = subtitle_decoder(&eia_608, Rational::new(1, 1000), None, None).unwrap();
     // Loading a caption, on row 15, HI, then its end, which shows it.
@@ -280,7 +280,7 @@ fn a_subrip_cues_text_and_coordinates_are_read_from_its_packets() {
     srt.extend(b"\xcf\xf0\xe8\xe2\xe5\xf2\n\n");
     std::fs::write(&path, srt).unwrap();
     let mut input = crate::input_file(&path).expect("the file");
-    let mut text = SubtitleText::told(Some("windows-1251"));
+    let mut text = SubtitleText::with_encoding(Some("windows-1251"));
     let cues: Vec<(String, Option<[i32; 4]>)> = input
         .packets()
         .map(|(_, packet)| {
@@ -299,15 +299,15 @@ fn a_subrip_cues_text_and_coordinates_are_read_from_its_packets() {
     // Without the nuls after it, in the encoding its file was found in.
     let packet = Packet::copy(b"\x8f\xf0\xe8\0\0");
     assert_eq!(
-        SubtitleText::told(Some("MACCYRILLIC")).packet(&packet),
+        SubtitleText::with_encoding(Some("MACCYRILLIC")).packet(&packet),
         "При"
     );
     assert_eq!(
-        SubtitleText::told(Some("windows-1251")).packet(&packet),
+        SubtitleText::with_encoding(Some("windows-1251")).packet(&packet),
         "Џри"
     );
     assert_eq!(
-        SubtitleText::told(Some("nope")).packet(&Packet::copy(b"ok\0")),
+        SubtitleText::with_encoding(Some("nope")).packet(&Packet::copy(b"ok\0")),
         "ok"
     );
     assert_eq!(SubtitleText::default().packet(&Packet::empty()), "");
@@ -315,7 +315,7 @@ fn a_subrip_cues_text_and_coordinates_are_read_from_its_packets() {
     let cyrillic = Packet::copy(b"\xcf\xf0\xe8\xe2\xe5\xf2");
     assert_eq!(SubtitleText::default().packet(&cyrillic), "Привет");
     assert_eq!(
-        SubtitleText::told(Some("windows-1252")).packet(&cyrillic),
+        SubtitleText::with_encoding(Some("windows-1252")).packet(&cyrillic),
         "Ïðèâåò"
     );
 }
@@ -375,7 +375,9 @@ fn a_texts_encoding_is_its_marks_else_utf8_else_the_one_told_else_the_one_it_loo
 
 #[test]
 fn a_whole_files_text_is_read_in_the_encoding_its_mark_says_else_as_a_lines() {
-    let file = |told: Option<&str>, bytes: &[u8]| SubtitleText::told(told).file(bytes).into_owned();
+    let file = |told: Option<&str>, bytes: &[u8]| {
+        SubtitleText::with_encoding(told).file(bytes).into_owned()
+    };
     assert_eq!(file(None, b"\xef\xbb\xbfWEBVTT"), "WEBVTT");
     assert_eq!(file(None, b"\xff\xfeW\0\x1f\x04"), "WП");
     assert_eq!(file(None, b"\xfe\xff\0W\x04\x1f"), "WП");

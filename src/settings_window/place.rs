@@ -1,6 +1,7 @@
-//! Where the Settings window opens: where it was last, this launch or one
-//! before, on its screen, known by its name if the system numbered it
-//! anew.
+//! The position of the Settings window.
+//!
+//! The window opens where it was last, also after a restart. A screen is
+//! recognized by its name, because the system can change its number.
 
 use gpui::{App, Global, Window};
 

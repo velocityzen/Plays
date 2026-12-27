@@ -1,10 +1,13 @@
-//! ALSA, whose alsa-lib says what it finds wrong as the outputs are
-//! listed; and outputs that aren't asked more than cpal asks, nor watched.
+//! The device functions for Linux and other systems without CoreAudio.
+//!
+//! ALSA is the sound system of Linux. Its library prints messages while it
+//! lists the outputs, and this module sends them to the log. The other
+//! functions report that nothing more is known about a device.
 
 use super::{DeviceInfo, listed};
 
-/// Every output device connected now that can play, what alsa-lib says
-/// meanwhile logged.
+/// Returns every connected output device that can play. Messages from the ALSA
+/// library go to the debug log.
 pub fn devices() -> Vec<DeviceInfo> {
     #[cfg(target_os = "linux")]
     {
@@ -18,11 +21,13 @@ pub fn devices() -> Vec<DeviceInfo> {
     listed()
 }
 
-/// What `f` returns, and what alsa-lib said while it ran, which it would
-/// print to stderr otherwise: opening each device ALSA lists fails for
-/// some, a card's surround outputs on one with no channel map to match
-/// them, and alsa-lib prints why though nothing is wrong. Its hook for that
-/// is the thread's and stays once set, so `f` runs on a thread of its own.
+/// Runs `f`, and returns its result with the messages that the ALSA library
+/// reported during the call.
+///
+/// Without this, the library prints its messages to stderr. Some devices in
+/// the list cannot be opened, and the library reports that although nothing is
+/// wrong. The error handler of the library belongs to one thread and stays
+/// set, so `f` runs on a new thread.
 #[cfg(target_os = "linux")]
 pub fn alsa_said<T: Send>(f: impl FnOnce() -> T + Send) -> (T, String) {
     std::thread::scope(|scope| {
@@ -38,22 +43,24 @@ pub fn alsa_said<T: Send>(f: impl FnOnce() -> T + Send) -> (T, String) {
     })
 }
 
-/// No: cpal's description says.
+/// Returns `false`. On these systems, the description that `cpal` gives tells
+/// whether a device uses Bluetooth.
 pub fn is_bluetooth(_: &str) -> bool {
     false
 }
 
-/// No: only macOS says which are the computer's own speakers.
+/// Returns `false`. Only macOS reports which device is the built-in speakers.
 pub fn is_built_in_speakers(_: &str) -> bool {
     false
 }
 
-/// 0: only macOS says.
+/// Returns 0. Only macOS reports this latency.
 pub fn device_latency(_: &cpal::Device) -> u32 {
     0
 }
 
-/// Nothing: the list is read again when it's shown.
+/// Does nothing. These systems do not report changes, so read the list of
+/// devices again when you show it.
 pub fn watch_devices(changed: Box<dyn Fn() + Send + Sync>) {
     drop(changed);
 }

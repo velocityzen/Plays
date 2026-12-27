@@ -1,22 +1,29 @@
-//! Fading the macOS traffic lights in and out with the video controls. gpui
-//! draws them over the video but has no way to hide them, so this goes to the
-//! window's standard buttons directly.
+//! The traffic lights of macOS, which are the close, minimize and zoom buttons
+//! of a window.
+//!
+//! They can fade together with the controls over a video. gpui cannot hide
+//! them, so this module changes the buttons of the window directly.
 
 use std::time::Duration;
 
 use gpui::Window;
 
-/// Fade the window's traffic lights in or out, `over` that long, where
-/// they are. Does nothing on other systems.
+/// Fades the traffic lights of a window in or out.
+///
+/// `over` is the duration of the fade. The function does nothing on other
+/// systems than macOS.
 pub fn set_visible(window: &Window, visible: bool, over: Duration) {
     os::set_visible(window, visible, over);
 }
 
-/// Where the window's close button's top-left corner is in it, and whether
-/// the traffic lights show, for smoke runs to check. macOS only.
+/// Returns the position of the top left corner of the close button in the
+/// window, and whether the button is visible.
+///
+/// Returns `None` if the window has no close button. The function exists only
+/// on macOS, for the smoke tests of the app.
 #[cfg(all(target_os = "macos", feature = "smoke"))]
-pub fn placed(window: &Window) -> Option<(gpui::Point<gpui::Pixels>, bool)> {
-    os::placed(window)
+pub fn close_button_position(window: &Window) -> Option<(gpui::Point<gpui::Pixels>, bool)> {
+    os::close_button_position(window)
 }
 
 #[cfg(target_os = "macos")]

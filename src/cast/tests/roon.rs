@@ -89,7 +89,7 @@ fn over(session: &mut dyn Session) -> Error {
         let seen = crate::testing::changes();
         match session.status() {
             Err(err) => return err,
-            Ok(_) => crate::testing::changed_since(seen),
+            Ok(_) => crate::testing::wait_for_change(seen),
         }
     }
 }
@@ -97,8 +97,8 @@ fn over(session: &mut dyn Session) -> Error {
 /// The server plays what it was given last, and is at `position`.
 fn plays_at(fake: &FakeServer, target: &RoonTarget, position: u64) {
     target.catch_up();
-    fake.plays();
-    fake.is_at(position);
+    fake.report_playing();
+    fake.report_position(position);
 }
 
 /// `field` of each `name` the server was asked, once it was asked so many times.
@@ -234,7 +234,7 @@ fn a_song_is_given_with_whose_it_is_and_its_cover() {
     assert_eq!(info["three_line"]["line3"], "Bookends");
     assert_eq!(info["image_url"], "http://192.0.2.1:1/cover.png");
 
-    fake.plays();
+    fake.report_playing();
     let state = status(&target, &mut *session);
     assert_eq!(state.state, State::Buffering, "it's yet to say from where");
     plays_at(&fake, &target, 13);
@@ -363,11 +363,11 @@ fn it_goes_on_to_whats_next_which_is_said_once() {
     status(&target, &mut *session);
     let [_, next] = asked(&fake, "play", "slot");
     assert_eq!(next, "queue", "given once");
-    assert!(!session.went_on());
-    fake.go_on();
+    assert!(!session.take_went_on());
+    fake.start_next();
     target.catch_up();
-    assert!(session.went_on());
-    assert!(!session.went_on());
+    assert!(session.take_went_on());
+    assert!(!session.take_went_on());
     // It's the second from here on.
     fake.finish("EndedNaturally");
     target.catch_up();
@@ -387,12 +387,12 @@ fn whats_next_is_given_again_after_another_song() {
     plays_at(&fake, &target, 0);
     status(&target, &mut *session);
     target.catch_up();
-    fake.go_on();
+    fake.start_next();
     target.catch_up();
     session.set_next(Some(&song("four.flac"))).unwrap();
     status(&target, &mut *session);
     session.load(&song("three.flac")).unwrap();
-    assert!(!session.went_on(), "that's over");
+    assert!(!session.take_went_on(), "that's over");
     plays_at(&fake, &target, 0);
     status(&target, &mut *session);
     let slots: [Value; 5] = asked(&fake, "play", "slot");
@@ -425,10 +425,10 @@ fn a_file_roon_refuses_is_to_go_as_a_wav() {
     let fake = FakeServer::start();
     let target = let_in(&fake);
     let mut session = session_on(&target);
-    assert!(session.profile().as_it_is, "first of all");
+    assert!(session.profile().sends_as_is, "first of all");
     let refused = |session: &mut dyn Session, load: &Load, paused: bool| {
         session.load(load).unwrap();
-        assert!(session.profile().as_it_is, "what's next");
+        assert!(session.profile().sends_as_is, "what's next");
         assert!(fake.wait_for(|state| state.playing.is_some()));
         if paused {
             session.pause().unwrap();
@@ -452,7 +452,7 @@ fn a_file_roon_refuses_is_to_go_as_a_wav() {
         };
         assert_eq!(refused(&mut *session, &file, paused), Some(again));
         let profile = session.profile();
-        assert!(!profile.as_it_is);
+        assert!(!profile.sends_as_is);
         assert_eq!(profile.sound_stream, [Container::Wav]);
         let over = refused(&mut *session, &made, paused);
         assert_eq!(over, Some(Error::Unplayable));

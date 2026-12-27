@@ -197,7 +197,7 @@ fn a_song_is_by_its_artist_or_else_its_albums() {
             album_artist: album_artist.map(str::to_owned),
             ..Tags::default()
         };
-        tags.by().map(str::to_owned)
+        tags.artist_or_album_artist().map(str::to_owned)
     };
     assert_eq!(by(Some("One"), Some("Many")).as_deref(), Some("One"));
     assert_eq!(by(None, Some("Many")).as_deref(), Some("Many"));

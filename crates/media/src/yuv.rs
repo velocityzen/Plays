@@ -1,8 +1,10 @@
-//! Frames handed to gpui as their Y'CbCr planes, for the GPU to convert as
-//! it draws them (Linux; macOS draws VideoToolbox surfaces). The CPU only
-//! copies the planes, or scales them when the frame is bigger than the
-//! resolution limit or its pixels aren't square, rather than converting
-//! every pixel to RGB and tone mapping HDR as `decoder::convert` does.
+//! Video frames that go to gpui as Y'CbCr planes.
+//!
+//! Y'CbCr is the format of decoded video, with brightness and color in
+//! separate planes. Linux uses this module, and macOS uses its own surfaces.
+//! The CPU only copies the planes, or scales them if the frame is too large or
+//! has pixels that are not square. The GPU converts the colors and tone maps
+//! HDR when it draws the frame.
 
 use std::sync::Arc;
 
@@ -20,35 +22,39 @@ use super::raw::{ForGpu, Kept};
 use super::{dovi, hdr, picture, still};
 use ffmpeg_safe::Colors;
 
-/// A frame's planes and the size it shows at.
+/// A frame as planes that gpui can draw.
 #[derive(Clone, Debug)]
 pub struct YuvPicture {
+    /// The planes, in the form that gpui draws.
     pub frame: YuvFrame,
-    /// Whether it is HDR, for which gamma to draw it with.
+    /// Whether the frame is HDR. This selects the gamma to draw it with.
     pub hdr: bool,
-    /// How its samples are coded, its range as the planes have it.
+    /// The matrix, the primaries, the transfer function and the range of the
+    /// samples in the planes.
     pub colors: Colors,
-    /// HDR10+'s curve for its scene, if it gives one.
+    /// The HDR10+ tone curve for the scene, if the frame has one.
     pub scene_curve: Option<hdr::SceneCurve>,
-    /// Dolby Vision's curve for its shot, if its RPU gives one: shared, as
-    /// it's big for a picture cloned to be drawn.
+    /// The Dolby Vision tone curve for the shot, if the frame has one.
     pub shot_curve: Option<Arc<hdr::ShotCurve>>,
-    /// ProRes RAW's frame, if its planes are its mosaic, which gpui
-    /// develops as it draws it, kept to develop on the CPU for a
-    /// screenshot.
+    /// The ProRes RAW frame, if the planes contain its sensor samples. gpui
+    /// develops them, and this copy is for a screenshot.
     pub raw: Option<Arc<Kept>>,
 }
 
 impl YuvPicture {
-    /// Its width and height in pixels: as developed, for ProRes RAW's
-    /// mosaic.
+    /// Returns the width and height in pixels. For ProRes RAW, this is the
+    /// size of the developed picture.
     pub fn size(&self) -> (u32, u32) {
         self.raw.as_ref().map_or(self.frame.size(), |raw| raw.size)
     }
 
-    /// Its planes in a frame tagged with its colors: for a screenshot of
-    /// what shows. ProRes RAW's developed on the CPU, as the GPU develops
-    /// it.
+    /// Copies the planes into a frame with the same colors, for a screenshot.
+    /// ProRes RAW is developed on the CPU.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the planes do not match their format, or if ProRes
+    /// RAW cannot be developed.
     pub fn read(&self) -> Result<frame::Video> {
         if let Some(raw) = &self.raw {
             return raw.developed();
@@ -114,8 +120,10 @@ fn samples(format: Pixel) -> Option<Samples> {
     })
 }
 
-/// Turns decoded frames into planes for gpui, scaling them when they must
-/// be.
+/// A converter from decoded frames to planes for gpui, which also scales them
+/// if necessary.
+///
+/// Keep one for each video, so that its memory is used again.
 #[derive(Default)]
 pub struct YuvConverter {
     scaler: Option<YuvScaler>,
@@ -128,9 +136,13 @@ struct YuvScaler {
 }
 
 impl YuvConverter {
-    /// `frame`'s planes, at its display size capped to `max_short_side`;
-    /// `None` for frames the GPU doesn't convert: other formats, and Dolby
-    /// Vision, whose samples need each frame's reshaping.
+    /// Converts `frame` at its display size, with a shorter side of at most
+    /// `max_short_side` pixels.
+    ///
+    /// Returns `None` if gpui cannot draw the format of the frame, or if it is
+    /// Dolby Vision that needs a color conversion of its own. Convert such a
+    /// frame on the CPU. The inner result is an error if the frame cannot be
+    /// scaled or its planes cannot be read.
     pub fn convert(
         &mut self,
         frame: &frame::Video,
@@ -281,9 +293,13 @@ fn planes(
     })
 }
 
-/// ProRes RAW's `frame` as its mosaic, which gpui develops as `raw` says
-/// as it draws it: its samples copied row by row, as they are, and the
-/// frame kept, its pictures not copied.
+/// Copies the sensor samples of a ProRes RAW frame into a picture. gpui
+/// develops them with the values in `raw`.
+///
+/// # Errors
+///
+/// Returns an error if the samples of the frame are not complete, or if there
+/// is not enough memory.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn mosaic(frame: &frame::Video, raw: &ForGpu) -> Result<YuvPicture> {
     let (width, height) = (frame.width(), frame.height());

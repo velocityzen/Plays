@@ -1,12 +1,18 @@
-//! What changes in the app, as each thing that changes tells of it: each
-//! command done (`api::observe_done`), a player window changing, closing,
-//! coming to the front, moving to another screen or going full screen, a
-//! block's change record (`BlockViewEvent::Changed`), the audio engine's
-//! outputs, the devices found to cast to, Settings, the screens, and the
-//! files played lately. Each has the menus
+//! Reports changes in the app to everything that shows its state.
+//!
+//! The sources of changes are:
+//!
+//! - a finished command (`api::observe_done`)
+//! - a player window that changes, closes, comes to the front, moves to
+//!   another screen or enters full screen
+//! - a change in a block (`BlockViewEvent::Changed`)
+//! - the audio outputs, the cast devices, the settings, the screens and the
+//!   list of recent files
+//!
+//! After a change, three parts check what they show: the menus
 //! (`menus::look_again`), the events (`api::events::look`) and the AirPlay
-//! speakers that show what plays (`now_playing::look`) look again, once
-//! however many tell in one go, never by looking from time to time.
+//! speakers (`now_playing::look`). Several changes at the same time cause only
+//! one check. There is no regular check without a change.
 
 use gpui::{App, Context, Global, Window};
 

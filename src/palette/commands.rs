@@ -1,6 +1,8 @@
-//! The commands the palette lists: each that can run on its window, as it
-//! is now, with its keys; and those typing finds, best first, those run
-//! lately going before others found as well.
+//! The commands that the palette lists.
+//!
+//! The list has each command that can run in the window, with its keys and its
+//! state. A search puts the best match first and prefers commands that ran
+//! recently.
 
 use std::cmp::Reverse;
 
@@ -19,13 +21,14 @@ use crate::hotkeys;
 const RECENT: i32 = 16;
 const RECENT_STEP: i32 = 2;
 
-/// A command it lists, as it was when the palette opened.
+/// A command in the list, with its state from the time when the palette
+/// opened.
 #[derive(Clone)]
 pub struct Entry {
     pub spec: &'static Spec,
-    /// What its namespace is called: Playback, Audio.
+    /// The title of the namespace of the command, such as "Playback".
     pub group: &'static str,
-    /// Its keys, as the menus show them.
+    /// The keys of the command, in the form that menus show.
     pub keys: Vec<String>,
     pub state: State,
 }
@@ -40,19 +43,24 @@ impl Entry {
     }
 }
 
-/// What a command changes, as it is, shown with it.
+/// The state of what a command changes, for its row.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum State {
-    /// Nothing it can say.
+    /// The command has no state to show.
     #[default]
     Nothing,
-    /// It's on, as Loop can be: a check.
+    /// The feature is on. The row shows a check mark.
     On,
-    /// What it's set to: an aspect ratio, an output.
+    /// The current value, such as an aspect ratio or the name of an output.
     Is(String),
 }
 
 impl State {
+    /// Converts the state that the API returns.
+    ///
+    /// `true` becomes [`On`](Self::On). A text, a number, or the field `name`
+    /// of an object becomes [`Is`](Self::Is). Anything else becomes
+    /// [`Nothing`](Self::Nothing).
     pub fn of(value: &Value) -> Self {
         match value {
             Value::Bool(true) => Self::On,
@@ -67,8 +75,8 @@ impl State {
     }
 }
 
-/// `window`, for a command that acts on a window or what's in it;
-/// nothing, for the app's and every block's.
+/// Returns the target for `spec`: `window` if the command acts on a window or
+/// on something in it, or else an empty target.
 pub fn aimed(spec: &Spec, window: &Target) -> Target {
     if spec.scope.takes_target() {
         window.clone()
@@ -77,7 +85,7 @@ pub fn aimed(spec: &Spec, window: &Target) -> Target {
     }
 }
 
-/// What a namespace is called.
+/// Returns the title of the namespace of `spec`, such as "Playback".
 pub fn group(spec: &Spec) -> &'static str {
     let namespace = spec.namespace();
     NAMESPACES
@@ -92,13 +100,16 @@ fn listed(spec: &Spec) -> bool {
     !spec.query && !spec.needs_target && spec.id != COMMAND
 }
 
-/// Keys as the menus show them.
+/// Converts keys from the form of the settings to the form that menus show.
 pub fn shown_keys(keys: &[String]) -> Vec<String> {
     keys.iter().map(|key| hotkeys::display(key)).collect()
 }
 
-/// Every command that can run on `window` (a target naming one), as it is
-/// now, with its keys.
+/// Returns the commands that can run on `window`, with their current keys and
+/// state.
+///
+/// `window` must name a window. Queries, the palette's own command, and
+/// commands that need an explicit target are not included.
 pub fn entries(window: &Target, lookup: &mut dyn Lookup) -> Vec<Entry> {
     let mut entries = Vec::new();
     for spec in api::all().filter(|spec| listed(spec)) {
@@ -116,9 +127,11 @@ pub fn entries(window: &Target, lookup: &mut dyn Lookup) -> Vec<Entry> {
     entries
 }
 
-/// The entries `query` finds, best first, with those run lately going
-/// before others found as well; with nothing typed, those run lately
-/// first, the latest first, then the rest as the commands are listed.
+/// Returns the commands that match `query`, starting with the best match.
+///
+/// `recents` has the ids of the last commands, starting with the latest. These
+/// rank higher than other commands with a similar match. For an empty query,
+/// they come first, and the other commands follow in their normal order.
 pub fn order(query: &str, entries: &[Entry], recents: &[String]) -> Vec<Row> {
     let mut found: Vec<(i32, Option<usize>, Row)> = entries
         .iter()
@@ -131,7 +144,7 @@ pub fn order(query: &str, entries: &[Entry], recents: &[String]) -> Vec<Row> {
                 recent,
                 Row {
                     index,
-                    at: found.at,
+                    offsets: found.offsets,
                 },
             ))
         })

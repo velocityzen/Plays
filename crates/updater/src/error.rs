@@ -1,61 +1,68 @@
 use std::path::PathBuf;
 use std::{fmt, io};
 
-/// Why an update couldn't be checked for, downloaded or installed. Each
-/// says so as a phrase, to follow "can't update: ".
+/// The reason that an update failed.
+///
+/// Each message is a phrase that can follow "can't update: ".
 #[derive(Debug)]
 pub enum Error {
-    /// Reading or writing a file here.
+    /// A file on this computer cannot be read or written.
     Io(io::Error),
-    /// The server answered with an HTTP error.
+    /// The server answered the request to `url` with the HTTP error `status`.
     Http { url: String, status: u16 },
-    /// The server couldn't be reached, or stopped answering.
+    /// The server at `url` cannot be reached, or stopped answering. `message`
+    /// is the reason.
     Network { url: String, message: String },
-    /// A URL that isn't HTTPS, or, in a test or debug build, HTTP to this
-    /// machine.
+    /// The URL does not use HTTPS. Tests and debug builds also accept HTTP to
+    /// this computer. Contains the URL.
     Insecure(String),
-    /// More came than the feed, or the bounds for a feed, allow.
+    /// The server at `url` sent more than `limit` bytes.
     TooBig { url: String, limit: u64 },
-    /// A signature in the feed doesn't hold, or no key the app has made it.
+    /// A signature in the feed is not correct, or comes from an unknown key.
+    /// Contains a description.
     Signature(String),
-    /// The feed isn't one, or isn't this app's: why.
+    /// The feed is not valid, or belongs to another app. Contains a
+    /// description.
     Feed(String),
-    /// The feed's time is up, and no newer one is served.
+    /// The feed is expired.
     Expired,
-    /// The feed was published before one taken already: one held back.
+    /// The feed is older than one that was read earlier.
     Older,
-    /// A download, or a file it makes, isn't what the feed or the update
-    /// says it is.
+    /// A download, or a file in it, does not have the expected contents.
+    /// Contains its name or address.
     Mismatch(String),
-    /// The update file isn't one, or doesn't apply to the install: why.
+    /// The update file is not valid, or does not fit the installed app.
+    /// Contains a description.
     Update(String),
-    /// Where the app runs from isn't its own to update.
+    /// The updater cannot replace the app at its current location.
     NotInstalled(NotInstalled),
-    /// The folder the app is installed in can't be written to.
+    /// The folder of the app is not writable. Contains the folder.
     Permission(PathBuf),
-    /// macOS: the update's code signature doesn't hold, or isn't the
-    /// running app's team's.
+    /// The code signature of the update is not correct, or is not from the
+    /// same team as the running app. This happens only on macOS.
     CodeSignature(String),
-    /// Stopped before it was done.
+    /// The caller stopped the download.
     Cancelled,
 }
 
-/// Why the app, where it runs from, isn't its own to update.
+/// The reason that the updater cannot replace the app at its current location.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NotInstalled {
-    /// It runs from a Cargo `target` folder.
+    /// The app runs from the `target` folder of Cargo.
     BuiltFromSource,
-    /// macOS: it isn't in an app bundle.
+    /// The executable is not in an app bundle. This happens only on macOS.
     NotAnApp,
-    /// macOS runs it from a copy of its own (App Translocation), as it
-    /// hasn't been moved since it was downloaded.
+    /// macOS runs the app from a temporary copy (App Translocation), because
+    /// the user did not move it after the download.
     Translocated,
-    /// A package manager or store installed it, and updates it: its name.
+    /// A package manager or a store installed the app, and also updates it.
+    /// Contains its name.
     Managed(&'static str),
-    /// Its executable couldn't be found.
+    /// The executable of the app cannot be found.
     NoExecutable,
 }
 
+/// The result of an update operation.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {

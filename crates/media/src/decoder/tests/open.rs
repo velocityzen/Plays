@@ -68,7 +68,7 @@ fn a_playlist_on_disk_reaches_no_network() {
         }
     });
     let folder = std::env::temp_dir().join(format!("plays-network-{}", std::process::id()));
-    let folder = crate::testing::gone_as_test_ends(folder);
+    let folder = crate::testing::remove_after_test(folder);
     fs::create_dir_all(&folder).unwrap();
     let list = folder.join("list.m3u8");
     let segment = format!("http://127.0.0.1:{port}/segment.ts");
@@ -200,7 +200,7 @@ fn a_seek_gives_up_a_live_streams_wait_for_its_server_once_gone_live_too() {
             player.seek(Seconds(100.0));
             landed(&mut player);
         }
-        hold.next("/live.m3u8");
+        hold.hold_next("/live.m3u8");
         // Waiting on its server.
         until(|| hold.held(Duration::ZERO));
         let given_up = player.shared().seeks_interrupting();

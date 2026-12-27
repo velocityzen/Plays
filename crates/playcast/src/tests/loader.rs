@@ -1070,7 +1070,7 @@ fn what_plays_waits_for_its_decoder() {
     run.loader.seek(run.now, 2.0);
     run.go(5.0);
     assert_eq!(position(&run), 2.0);
-    buffer.went_on(2);
+    buffer.skip_seek_output(2);
     run.until(|playback, _| !playback.playhead.waiting);
     run.go(1.0);
     assert!((position(&run) - 3.0).abs() < 1e-6, "{}", position(&run));
@@ -1158,7 +1158,7 @@ fn a_range_that_holds_up_the_decoder_is_let_go_of() {
         buffer.read(3_000_000, &mut piece),
         Some(buffer::Read::Bytes(16))
     );
-    buffer.gave(1, 30.0);
+    buffer.set_decoded_to(1, 30.0);
     let before = served.asked().len();
     run.until(|playback, _| under_way(playback) && served.asked().len() == before);
     assert_eq!(buffer.read(8_000_000, &mut piece), None);

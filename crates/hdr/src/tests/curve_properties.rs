@@ -28,7 +28,7 @@ fn target(tc: &TestCase) -> f32 {
 
 /// Any curve HDR10+ could give, its anchors rising if `rising`.
 fn curve(tc: &TestCase, rising: bool) -> SceneCurve {
-    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(MOST_ANCHORS));
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(MAX_ANCHORS));
     let mut anchors: Vec<f32> = (0..count).map(|_| unit(tc)).collect();
     if rising {
         anchors.sort_by(f32::total_cmp);

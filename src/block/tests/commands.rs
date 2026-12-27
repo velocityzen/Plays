@@ -15,9 +15,11 @@ fn playing(name: &str, cx: &mut TestAppContext) -> (Entity<Block>, VisualTestCon
             player_window.open_paths(vec![fixture(name)], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     (block, cx)
 }

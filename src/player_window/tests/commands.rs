@@ -39,7 +39,7 @@ fn run_on(
 /// `window`'s blocks.
 fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
-        .read_with(cx, |player_window, _| player_window.players())
+        .read_with(cx, |player_window, _| player_window.all_blocks())
         .unwrap()
 }
 
@@ -613,7 +613,7 @@ fn open_plays_paths_and_urls_in_the_window_named_or_in_front(cx: &mut TestAppCon
     // A path and a file:// URL, in the window named.
     wait_until(&mut cx, |cx| {
         second
-            .read_with(cx, |player_window, _| player_window.players().len() == 2)
+            .read_with(cx, |player_window, _| player_window.all_blocks().len() == 2)
             .unwrap()
     });
     assert!(blocks(first, &cx).is_empty());
@@ -663,7 +663,7 @@ fn open_with_no_window_open_opens_one(cx: &mut TestAppContext) {
     let new = named(opened["window"].as_str().expect("its window"), &cx);
     assert_ne!(new, window);
     wait_until(&mut cx, |cx| {
-        new.read_with(cx, |player_window, _| player_window.players().len() == 1)
+        new.read_with(cx, |player_window, _| player_window.all_blocks().len() == 1)
             .unwrap()
     });
 }
@@ -723,7 +723,7 @@ fn open_plays_each_as_it_opens_or_opens_it_paused_whatever_settings_say(cx: &mut
         wait_until(&mut cx, |cx| {
             window
                 .update(cx, |player_window, _, cx| {
-                    let players = player_window.players();
+                    let players = player_window.all_blocks();
                     let last = players.last().filter(|_| players.len() == count);
                     last.is_some_and(|view| {
                         view.update(cx, |view, cx| {

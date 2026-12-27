@@ -1,20 +1,24 @@
-//! A SAMI file's header: the classes its STYLE sets out.
+//! The header of a SAMI file, with its classes.
 
 use super::find;
 
-/// A class a SAMI file's STYLE sets out: its name, as paragraphs name it
-/// (`<P Class=KRCC>`), its language (`lang`), and what it's called
-/// (`Name`).
+/// A class of paragraphs in a SAMI file, usually one for each language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Class {
+    /// Name of the class, as the paragraphs give it, for example `KRCC`.
     pub name: String,
+    /// Language of the class, for example `ko-KR`.
     pub language: Option<String>,
+    /// Name of the class for the user, for example `Korean`.
+    ///
+    /// `None` if the header does not give one.
     pub title: Option<String>,
 }
 
-/// The classes `header`'s STYLE sets out, in order: those of its rules
-/// for a class (`.KRCC { Name: Korean; lang: ko-KR; }`) that give a
-/// language.
+/// Returns the classes in the header of a SAMI file, in order.
+///
+/// A class is a style rule such as `.KRCC { Name: Korean; lang: ko-KR; }`.
+/// Rules without a language are left out.
 pub fn classes(header: &str) -> Vec<Class> {
     let Some(style) = find(header, "<STYLE").map(|at| &header[at..]) else {
         return Vec::new();

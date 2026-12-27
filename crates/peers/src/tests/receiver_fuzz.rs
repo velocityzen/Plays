@@ -11,7 +11,7 @@ use crate::fake::{Fake, paired_with};
 use crate::message::Request;
 use crate::message::properties::command;
 use crate::sender::Sender;
-use crate::wire::MOST_LINE;
+use crate::wire::MAX_LINE;
 
 /// A fake receiver for a test's every case, and a sender paired with it.
 type Shared = OnceLock<(Fake, pairing::Paired)>;
@@ -116,7 +116,7 @@ fn line(tc: &TestCase) -> Line {
             .as_bytes()
             .to_vec(),
         ),
-        3 if tc.draw(gs::weighted_booleans(0.1)) => Line::Garbage(vec![b' '; MOST_LINE + 1]),
+        3 if tc.draw(gs::weighted_booleans(0.1)) => Line::Garbage(vec![b' '; MAX_LINE + 1]),
         _ => {
             let command = command(tc, true);
             Line::Asked(id, serde_json::to_vec(&Request { id, command }).unwrap())

@@ -1,10 +1,14 @@
-//! HDR video, PQ (HDR10) and HLG pictures in BT.2020, fitted to an SDR
-//! screen on the CPU, for software decoding and Linux: the light's maths
-//! and each row's tone mapping are the `hdr` crate's, which the stream
-//! server shares; the rows are shared out among the CPU's cores here.
-//! gpui's Metal shader for HDR surfaces (`surface_hdr_fragment` in
-//! vendor/gpui) does the same on the GPU, under the screen's EDR headroom. Dolby Vision's
-//! profiles 5 and 20 need more before they are HDR like the rest (`dovi`).
+//! HDR video on an SDR screen, converted on the CPU.
+//!
+//! This is for software decoding and for Linux. The pictures are in BT.2020,
+//! with the PQ transfer function (as in HDR10) or HLG. The math and the tone
+//! mapping of each row are in the `hdr` crate, which the stream server also
+//! uses. Tone mapping fits the brightness of HDR into the range of the screen.
+//! This module shares the rows of a picture between the CPU cores.
+//!
+//! On macOS, a Metal shader in gpui does the same on the GPU. Profiles 5 and
+//! 20 of Dolby Vision need another step first, which is in
+//! [`dovi`](crate::dovi).
 
 use anyhow::{Result, ensure};
 use ffmpeg::frame;
@@ -15,10 +19,10 @@ pub use ::hdr::{
     sdr_to_hdr,
 };
 
-/// For the tests.
+/// Exported for tests.
 #[cfg(any(test, feature = "testing"))]
 pub use ::hdr::{REFERENCE_WHITE_NITS, pq_to_nits};
-/// For the tests of Picture in Picture's frames, only on macOS.
+/// Exported for the tests of Picture in Picture, on macOS.
 #[cfg(all(target_os = "macos", any(test, feature = "testing")))]
 pub use ::hdr::{
     hlg_nits_to_scene, hlg_scene_to_nits, hlg_to_scene, nits_to_pq, scene_to_hlg, srgb_decode,
@@ -27,8 +31,10 @@ pub use ::hdr::{
 
 use super::picture::{self, bgra_rows};
 
-/// HDR10+'s curve for `frame`'s scene, if it gives one and HDR is tone
-/// mapped by its video's own curves (`picture::tone_mapping`).
+/// Returns the HDR10+ curve for the scene of `frame`.
+///
+/// Returns `None` if the frame has none, or if the user turned off the curves
+/// of the video.
 pub fn scene_curve(frame: &frame::Video) -> Option<SceneCurve> {
     picture::tone_mapping()
         .own
@@ -36,15 +42,23 @@ pub fn scene_curve(frame: &frame::Video) -> Option<SceneCurve> {
         .flatten()
 }
 
-/// Give a frame read back from the GPU HDR10+'s curve for its scene, for
-/// `SceneCurve::of` to find again.
+/// Attaches the HDR10+ curve of its scene to a frame that was read back from
+/// the GPU.
+///
+/// [`SceneCurve::of`] then finds the curve again.
+///
+/// # Errors
+///
+/// Returns an error if there is not enough memory.
 pub fn attach_scene_curve(frame: &mut frame::Video, curve: &SceneCurve) -> Result<()> {
     ensure!(curve.attach(frame), "no memory for a frame's HDR10+");
     Ok(())
 }
 
-/// Dolby Vision's curve for `frame`'s shot, if its RPU gives one and HDR
-/// is tone mapped by its video's own curves (`picture::tone_mapping`).
+/// Returns the Dolby Vision curve for the shot of `frame`.
+///
+/// Returns `None` if the frame has none, or if the user turned off the curves
+/// of the video.
 pub fn shot_curve(frame: &frame::Video) -> Option<ShotCurve> {
     picture::tone_mapping()
         .own
@@ -52,9 +66,11 @@ pub fn shot_curve(frame: &frame::Video) -> Option<ShotCurve> {
         .flatten()
 }
 
-/// What `frame` is, as `picture::offer` tells its block: SDR, or HDR, and
-/// which of its video's own curves it comes with: Dolby Vision's, else
-/// HDR10+'s.
+/// Returns whether `frame` is SDR or HDR, and which tone mapping curves come
+/// with it.
+///
+/// `dolby_vision` says whether the video is Dolby Vision. Its curves come
+/// before those of HDR10+.
 pub fn offered(frame: &frame::Video, dolby_vision: bool) -> picture::Offered {
     use picture::Offered;
     if ShotCurve::of(frame).is_some() {
@@ -68,8 +84,14 @@ pub fn offered(frame: &frame::Video, dolby_vision: bool) -> picture::Offered {
     }
 }
 
-/// Give a frame read back from the GPU Dolby Vision's curve for its shot,
-/// for `ShotCurve::of` to find again.
+/// Attaches the Dolby Vision curve of its shot to a frame that was read back
+/// from the GPU.
+///
+/// [`ShotCurve::of`] then finds the curve again.
+///
+/// # Errors
+///
+/// Returns an error if there is not enough memory.
 pub fn attach_shot_curve(frame: &mut frame::Video, curve: &ShotCurve) -> Result<()> {
     ensure!(
         curve.attach(frame),
@@ -78,8 +100,15 @@ pub fn attach_shot_curve(frame: &mut frame::Video, curve: &ShotCurve) -> Result<
     Ok(())
 }
 
-/// Give a frame read back from the GPU the peak its video showed with, as
-/// its MaxCLL, for `peak_nits` to find again.
+/// Attaches the peak brightness in nits to a frame that was read back from the
+/// GPU.
+///
+/// The value is stored as the MaxCLL of the frame, where [`peak_nits`] finds
+/// it again.
+///
+/// # Errors
+///
+/// Returns an error if there is not enough memory.
 pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> Result<()> {
     ensure!(
         ::hdr::attach_peak(frame, nits),
@@ -88,9 +117,11 @@ pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> Result<()> {
     Ok(())
 }
 
-/// Convert a `width` x `height` RGB48LE picture, `stride` bytes a row,
-/// into tightly packed BGRA, its rows shared out among the CPU's cores,
-/// with its shot's tone detail worked out first.
+/// Converts an HDR picture to BGRA for an SDR screen.
+///
+/// `data` holds pixels in the format RGB48LE, with `stride` bytes per row. The
+/// result has 4 bytes per pixel and no padding between rows. If Dolby Vision
+/// metadata asks for it, the fine contrast of the shot is kept.
 pub fn tone_mapped(
     mapper: &mut ToneMapper,
     data: &[u8],
@@ -104,9 +135,13 @@ pub fn tone_mapped(
     bgra_rows(width, height, |y, out| mapper.row(y, row(y), out))
 }
 
-/// Convert a `width` x `height` RGBA64LE picture, `stride` bytes a row,
-/// into tightly packed BGRA as `tone_mapped` does, its alpha kept, with no
-/// tone detail: only Dolby Vision has it, which has no alpha.
+/// Converts an HDR picture with alpha to BGRA for an SDR screen, and keeps the
+/// alpha.
+///
+/// `data` holds pixels in the format RGBA64LE, with `stride` bytes per row.
+/// The result has 4 bytes per pixel and no padding between rows. Unlike
+/// [`tone_mapped`], this does not handle fine contrast, because only Dolby
+/// Vision has it, and Dolby Vision has no alpha.
 pub fn tone_mapped_with_alpha(
     mapper: &ToneMapper,
     data: &[u8],

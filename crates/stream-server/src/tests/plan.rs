@@ -513,7 +513,7 @@ fn a_player_is_sent_the_file_as_it_is_whatever_is_asked() {
 /// made for it but WAV.
 fn all_as_it_is() -> Profile {
     Profile {
-        as_it_is: true,
+        sends_as_is: true,
         files: Vec::new(),
         hls: None,
         sound_stream: vec![Container::Wav],
@@ -613,8 +613,8 @@ fn a_device_that_is_no_player_isnt_sent_what_it_cant_play() {
             ..
         })
     ));
-    assert!(!Profile::default().player);
-    assert!(Profile::player().player);
+    assert!(!Profile::default().is_player);
+    assert!(Profile::player().is_player);
 }
 
 /// A file of `codec` in MP4, its parameter sets in its pictures where

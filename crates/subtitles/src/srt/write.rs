@@ -1,12 +1,13 @@
-//! Cues written as SubRip, as a DLNA TV takes them, and the words and
-//! times WebVTT's are written in too.
+//! Writes cues in the SubRip format.
 
 use std::fmt::Write;
 
 use crate::cue::Text;
 
-/// A cue, numbered `number` (from 1), showing from `start` to `end`, in
-/// seconds, with the words of `texts`.
+/// Adds a SubRip cue to `out`.
+///
+/// `number` is the number of the cue, counted from 1. `start` and `end` are
+/// times in seconds. The words of all `texts` go into the same cue.
 pub fn write_cue(out: &mut String, number: usize, (start, end): (f64, f64), texts: &[Text]) {
     let _ = writeln!(out, "{number}");
     timestamp(out, start, ',');

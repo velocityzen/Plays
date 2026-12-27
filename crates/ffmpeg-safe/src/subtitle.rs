@@ -1,10 +1,10 @@
-//! A subtitle's text, a WebVTT cue's settings, and a decoder for them.
-//! ffmpeg-next's `Ass::get` and `Text::get` take a rect's bytes for UTF-8
-//! without looking, and read a rect without text from a null pointer; its
-//! packets' side data is read as a Rust enum of the kinds it knows, which
-//! a kind newer than it isn't. A track's text that isn't UTF-8 is read in
-//! the encoding its file was found in, or that it looks to be in
-//! (`SubtitleText`).
+//! The text and the settings of subtitles, and a decoder for them.
+//!
+//! `ffmpeg-next` reads the text of a subtitle as UTF-8 without a check, and
+//! reads from a null pointer if there is no text. It also reads the kind of
+//! side data as an enum, although a newer FFmpeg can have more kinds. This
+//! module does not have these problems. It also finds the encoding of text
+//! that is not UTF-8.
 
 use std::borrow::Cow;
 use std::ffi::{CStr, c_char};
@@ -20,19 +20,28 @@ use ffmpeg_next::{Dictionary, Error, Packet, Rational, codec, decoder, ffi};
 /// told from.
 const SAMPLE: usize = 16 * 1024;
 
-/// An ASS rect's event line, where only what's ASCII in it is needed: the
-/// style it names, its tags. Bytes that aren't UTF-8 are replaced.
+/// Returns the event line of an ASS subtitle.
+///
+/// Bytes that are not UTF-8 are replaced. Use this function if you need only
+/// the ASCII parts of the line, such as the style name and the tags. For the
+/// text, use [`SubtitleText::ass`].
 pub fn ass_line<'a>(rect: &Ass<'a>) -> Cow<'a, str> {
     // SAFETY: the rect is the subtitle's, which outlives `'a`.
     String::from_utf8_lossy(unsafe { bytes((*rect.as_ptr()).ass) })
 }
 
-/// A subtitle track's text, read as UTF-8 where it is, and otherwise in
-/// the encoding its file was found in, or that its lines that aren't
-/// look to be in so far, as a file's is: a decoder not told an encoding
-/// gives its text as it is (`subtitle_decoder`), and a packet's text is
-/// as it's written. Where a line has been UTF-8 beyond ASCII, bytes that
-/// aren't are replaced.
+/// Converts the text of one subtitle track to UTF-8.
+///
+/// Text that is valid UTF-8 does not change. Any other text is converted in
+/// one of these ways:
+///
+/// 1. If the encoding of the file is known, the text is read in that encoding.
+/// 2. If the track already contained UTF-8 text with characters outside ASCII,
+///    the invalid bytes are replaced.
+/// 3. Otherwise, the encoding is guessed from the invalid lines of the track
+///    so far.
+///
+/// Use one value for each track, because the guess improves with each line.
 #[derive(Default)]
 pub struct SubtitleText {
     /// What its lines that aren't UTF-8 look like, and how many of their
@@ -44,9 +53,11 @@ pub struct SubtitleText {
 }
 
 impl SubtitleText {
-    /// A track whose file was found to be in `encoding`, an iconv name as
-    /// `subtitle_decoder` takes, if it's one encoding_rs knows.
-    pub fn told(encoding: Option<&str>) -> Self {
+    /// Creates a converter for a track in a file with a known encoding.
+    ///
+    /// `encoding` is an `iconv` name, as in [`subtitle_decoder`]. If it is
+    /// `None` or not a known name, the converter guesses the encoding.
+    pub fn with_encoding(encoding: Option<&str>) -> Self {
         Self {
             told: encoding.and_then(|name| {
                 if name.eq_ignore_ascii_case("MACCYRILLIC") {
@@ -59,8 +70,8 @@ impl SubtitleText {
         }
     }
 
-    /// The text `packet` carries, as it's written, without the nuls after
-    /// it: SubRip's.
+    /// Returns the text of a packet, without the zero bytes at its end. Use it
+    /// for formats whose packets contain plain text, such as SubRip.
     pub fn packet<'a>(&mut self, packet: &'a Packet) -> Cow<'a, str> {
         let bytes = packet.data().unwrap_or_default();
         let end = bytes
@@ -70,21 +81,23 @@ impl SubtitleText {
         self.read(&bytes[..end])
     }
 
-    /// An ASS rect's event line.
+    /// Returns the event line of an ASS subtitle.
     pub fn ass<'a>(&mut self, rect: &Ass<'a>) -> Cow<'a, str> {
         // SAFETY: as in `ass_line`.
         self.read(unsafe { bytes((*rect.as_ptr()).ass) })
     }
 
-    /// A plain text rect's text.
+    /// Returns the text of a plain text subtitle.
     pub fn plain<'a>(&mut self, rect: &Text<'a>) -> Cow<'a, str> {
         // SAFETY: as in `ass_line`.
         self.read(unsafe { bytes((*rect.as_ptr()).text) })
     }
 
-    /// A whole file's text, read whole rather than by FFmpeg, in the
-    /// encoding `encoding_of` finds it in, told the one its file was found
-    /// in, without its byte order mark.
+    /// Returns the text of a complete subtitle file, without its byte order
+    /// mark.
+    ///
+    /// The encoding comes from [`encoding_of`]. The lines that this converter
+    /// has already read have no effect on it.
     pub fn file<'a>(&self, bytes: &'a [u8]) -> Cow<'a, str> {
         let (encoding, mark) = encoding_of(bytes, true, self.told);
         encoding.decode_without_bom_handling(&bytes[mark..]).0
@@ -117,10 +130,17 @@ impl SubtitleText {
     }
 }
 
-/// The encoding of `bytes`, a whole text or, not `whole`, its start, and
-/// the length of the byte order mark it starts with: as its mark says;
-/// else UTF-8 where it is, a start that ends partway through a character
-/// too; else `otherwise`, if given; else the one it looks to be in.
+/// Finds the encoding of a text, and returns it with the length of the byte
+/// order mark in bytes.
+///
+/// `whole` is whether `bytes` is the complete text. If it is `false`, the text
+/// can end inside a character. The first of these rules that applies gives the
+/// encoding:
+///
+/// 1. The byte order mark at the start of the text.
+/// 2. UTF-8, if the text is valid UTF-8.
+/// 3. The encoding `otherwise`, if there is one.
+/// 4. A guess from the bytes.
 pub fn encoding_of(
     bytes: &[u8],
     whole: bool,
@@ -142,8 +162,10 @@ pub fn encoding_of(
     (encoding, 0)
 }
 
-/// The settings a WebVTT cue's `packet` carries beside its words, if it
-/// has any. Bytes that aren't UTF-8 are replaced.
+/// Returns the settings of a WebVTT cue, such as its position.
+///
+/// The settings are side data of the packet. Bytes that are not UTF-8 are
+/// replaced. Returns `None` if the cue has no settings.
 pub fn cue_settings(packet: &Packet) -> Option<Cow<'_, str>> {
     side_data(
         packet,
@@ -152,8 +174,10 @@ pub fn cue_settings(packet: &Packet) -> Option<Cow<'_, str>> {
     .map(String::from_utf8_lossy)
 }
 
-/// The identifier a WebVTT cue's `packet` carries beside its words, if it
-/// has one. Bytes that aren't UTF-8 are replaced.
+/// Returns the identifier of a WebVTT cue.
+///
+/// The identifier is side data of the packet. Bytes that are not UTF-8 are
+/// replaced. Returns `None` if the cue has no identifier.
 pub fn cue_identifier(packet: &Packet) -> Option<Cow<'_, str>> {
     side_data(
         packet,
@@ -162,8 +186,10 @@ pub fn cue_identifier(packet: &Packet) -> Option<Cow<'_, str>> {
     .map(String::from_utf8_lossy)
 }
 
-/// A SubRip cue's `X1:`–`Y2:` coordinates, as its `packet` carries them:
-/// left, top, right and bottom.
+/// Returns the position of a SubRip cue: left, top, right and bottom.
+///
+/// These are the coordinates `X1`, `Y1`, `X2` and `Y2` of the file. Returns
+/// `None` if the cue has no position.
 pub fn subtitle_position(packet: &Packet) -> Option<[i32; 4]> {
     let bytes = side_data(
         packet,
@@ -175,8 +201,11 @@ pub fn subtitle_position(packet: &Packet) -> Option<[i32; 4]> {
     }))
 }
 
-/// The addition of ID `id` a Matroska block's `packet` carries beside
-/// it, if it carries one: FFmpeg keeps a block's last.
+/// Returns the additional data of a Matroska block (`BlockAdditional`) that
+/// has the id `id`.
+///
+/// FFmpeg keeps only the last addition of a block. Returns `None` if the block
+/// has no addition, or if that addition has a different id.
 pub fn block_addition(packet: &Packet, id: u64) -> Option<&[u8]> {
     let bytes = side_data(
         packet,
@@ -214,36 +243,54 @@ unsafe fn bytes<'a>(text: *const c_char) -> &'a [u8] {
     unsafe { CStr::from_ptr(text) }.to_bytes()
 }
 
-/// Whether `id`'s subtitles are given as they show, each open-ended, its
-/// `end()` `u32::MAX`, until the next, and timed by their packets: CEA-608
-/// captions, as mpv opens them. Otherwise FFmpeg gives a caption only once
-/// the next replaces it, about a second late, at the time the one before
-/// it changed.
-pub fn shown_till_next(id: codec::Id) -> bool {
+/// Returns `true` if subtitles of this codec stay on the screen until the next
+/// one replaces them.
+///
+/// This is the case for CEA-608 captions. [`subtitle_decoder`] returns them
+/// immediately, with the end time `u32::MAX`. Their start time is the time of
+/// the packet. Without this mode, FFmpeg returns a caption only when the next
+/// one replaces it, which is about one second too late.
+pub fn is_shown_until_next(id: codec::Id) -> bool {
     id == codec::Id::EIA_608
 }
 
-/// Whether `id`'s bitmaps' canvas is fitted to the picture's height
-/// without stretching, centred across, rather than stretched over it:
-/// PGS's, as mpv fits them.
+/// Returns `true` if subtitle pictures of this codec keep their shape when
+/// they are scaled to the video.
+///
+/// This is the case for PGS, the format of Blu-ray discs. Its canvas is scaled
+/// to the height of the video and centered horizontally. The canvas of other
+/// formats is stretched over the whole video.
 pub fn fitted_to_height(id: codec::Id) -> bool {
     id == codec::Id::HDMV_PGS_SUBTITLE
 }
 
-/// Whether a subtitle file of FFmpeg's format `format` gives each line of
-/// its stream of `id` its length, so one of no length shows nothing: text
-/// in any file but Matroska, whose block of no length shows till the
-/// next. How long a bitmap shows is its decoder's to say.
-pub fn lengths_given(format: &str, id: codec::Id) -> bool {
-    crate::Described::of(id).text && !format.split(',').any(|name| name == "matroska")
+/// Returns `true` if every line of a text subtitle stream has a duration, so
+/// that a line without one is not shown.
+///
+/// `format` is the name of the container format in FFmpeg, and `id` is the
+/// codec of the stream. The result is `true` for text in all formats except
+/// Matroska, where a line without a duration stays until the next line. It is
+/// `false` for pictures, because their decoder gives the duration.
+pub fn has_durations(format: &str, id: codec::Id) -> bool {
+    crate::CodecDescription::of(id).text && !format.split(',').any(|name| name == "matroska")
 }
 
-/// A decoder for a subtitle stream, converting its text from `encoding`
-/// (an iconv name) where FFmpeg can, and giving it as it is where it
-/// can't or isn't told one, for `SubtitleText` to read, rather than
-/// dropping what isn't UTF-8. Those `shown_till_next` are given as they
-/// show. A DVD's subpictures are drawn in the palette of the IFO at
-/// `palette`, where one's given, as a VOB holds none of its own.
+/// Opens a decoder for a subtitle stream.
+///
+/// - `time_base` is the unit of the packet times.
+/// - `encoding` is the `iconv` name of the text encoding. FFmpeg converts the
+///   text from it. If it is `None`, or if FFmpeg cannot convert from it, the
+///   decoder returns the bytes unchanged. Read them with [`SubtitleText`].
+/// - `palette` is the path of the IFO file with the colors of DVD subtitles,
+///   because a VOB file does not contain them. It has no effect on other
+///   codecs.
+///
+/// If [`is_shown_until_next`] returns `true` for the codec, the decoder returns
+/// each subtitle as soon as it appears.
+///
+/// # Errors
+///
+/// Returns an error if FFmpeg has no decoder for the codec, or cannot open it.
 pub fn subtitle_decoder(
     parameters: &codec::Parameters,
     time_base: Rational,
@@ -261,7 +308,7 @@ pub fn subtitle_decoder(
             Some(encoding) => options.set("sub_charenc", encoding),
             None => options.set("sub_charenc_mode", "ignore"),
         }
-        if shown_till_next(parameters.id()) {
+        if is_shown_until_next(parameters.id()) {
             options.set("real_time", "1");
         }
         if parameters.id() == codec::Id::DVD_SUBTITLE

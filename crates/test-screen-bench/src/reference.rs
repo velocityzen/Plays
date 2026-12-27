@@ -1,7 +1,12 @@
-//! A clip's own frames, decoded with FFmpeg and shrunk as the window's
-//! pictures are: each one's time, whether it's a keyframe, and its cells.
-//! A long 4K clip takes minutes to decode, so they're kept in a file named
-//! for the clip, its size and when it changed, and read back from there.
+//! The frames of a clip, decoded with FFmpeg, to compare the captured pictures
+//! with.
+//!
+//! Each frame has its time, whether it is a keyframe, and a [`Thumb`], which
+//! is shrunk in the same way as a captured picture.
+//!
+//! It takes minutes to decode a long 4K clip, so the frames are saved in a
+//! file. The name of the file contains the name, the size and the change time
+//! of the clip. A changed clip is therefore decoded again.
 
 use std::fs;
 use std::io::{self, Read as _, Write as _};
@@ -20,35 +25,39 @@ use crate::thumb::{CELLS, COLUMNS, ROWS, SAMPLES, Thumb};
 /// What a file of frames starts with, its layout's version in it.
 const MAGIC: &[u8] = b"screen-bench frames 1\n";
 
-/// A frame of the clip.
+/// A frame of a clip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
-    /// Its time in the clip, in seconds.
+    /// The time of the frame in the clip, in seconds.
     pub time: f64,
+    /// Whether this is a keyframe, which a player can decode without other
+    /// frames.
     pub keyframe: bool,
+    /// The frame, shrunk for the comparison.
     pub thumb: Thumb,
 }
 
-/// A clip's frames, in the order they show.
+/// A decoded clip.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
-    /// Its pictures' width over height, as they show.
+    /// The width of the video divided by its height, as a player shows it.
     pub aspect: f64,
+    /// The frames, in the order in which they are shown.
     pub frames: Vec<Frame>,
 }
 
 impl Clip {
-    /// Whether each frame is a keyframe.
+    /// Returns for each frame whether it is a keyframe.
     pub fn keyframes(&self) -> Vec<bool> {
         self.frames.iter().map(|frame| frame.keyframe).collect()
     }
 
-    /// Each frame's time.
+    /// Returns the time of each frame, in seconds.
     pub fn times(&self) -> Vec<f64> {
         self.frames.iter().map(|frame| frame.time).collect()
     }
 
-    /// From its first frame to its last, in seconds.
+    /// Returns the time from the first to the last frame, in seconds.
     pub fn duration(&self) -> f64 {
         match (self.frames.first(), self.frames.last()) {
             (Some(first), Some(last)) => last.time - first.time,
@@ -56,16 +65,19 @@ impl Clip {
         }
     }
 
-    /// Frames a second, from its first frame to its last; none for a
-    /// clip of a frame or none.
+    /// Returns the average number of frames per second, or `None` if the clip
+    /// has fewer than two frames.
     pub fn frame_rate(&self) -> Option<f64> {
         let duration = self.duration();
         (self.frames.len() > 1 && duration > 0.0).then(|| (self.frames.len() - 1) as f64 / duration)
     }
 
-    /// Where `skips` seeks of `step` seconds each from `from` land, each
-    /// on the keyframe at or after where it aims, as a player that seeks
-    /// fast does; none where one would pass the last keyframe.
+    /// Returns the position after `skips` seeks of `step` seconds each,
+    /// starting at `from`.
+    ///
+    /// Each seek goes to the first keyframe at or after its target, as in a
+    /// player that seeks fast. All times are in seconds. Returns `None` if a
+    /// seek goes past the last keyframe.
     pub fn skipped_to(&self, from: f64, step: f64, skips: usize) -> Option<f64> {
         let keys: Vec<f64> = self
             .frames
@@ -79,11 +91,13 @@ impl Clip {
         })
     }
 
-    /// Where the `span` seconds that tell most frames from the one before
-    /// start, as a part of the way from its first frame to its last, from
-    /// `from` on and ending by `to`, parts too: the busiest stretch, where
-    /// a picture can be followed frame by frame. The first of those as
-    /// busy; `from` where none fits.
+    /// Returns the start of the part in which the most frames differ from the
+    /// frame before.
+    ///
+    /// The part lasts `span` seconds, and is between the positions `from` and
+    /// `to`. A picture can be followed frame by frame there. Positions are
+    /// shares of the duration, from 0 to 1. If several parts are equally good,
+    /// the first one is returned. If no part fits, the result is `from`.
     pub fn busiest(&self, span: f64, from: f64, to: f64) -> f64 {
         let duration = self.duration();
         let Some(first) = self.frames.first().map(|frame| frame.time) else {
@@ -116,8 +130,10 @@ impl Clip {
         best.1
     }
 
-    /// The frame showing `part` of the way from its first frame to its
-    /// last, as a seek bar's place is.
+    /// Returns the index of the frame at the position `part`, from 0 to 1, as
+    /// on a seek bar.
+    ///
+    /// The result is 0 for a clip without frames.
     pub fn frame_at(&self, part: f64) -> usize {
         let (Some(first), Some(last)) = (self.frames.first(), self.frames.last()) else {
             return 0;
@@ -129,8 +145,16 @@ impl Clip {
     }
 }
 
-/// The frames of the clip at `path`, from the file of them kept in `kept`
-/// where it's there, else decoded and kept there.
+/// Returns the frames of the clip at `path`.
+///
+/// The frames come from the file that an earlier call saved in the folder
+/// `kept`. If there is no such file, the clip is decoded and the file is
+/// saved.
+///
+/// # Errors
+///
+/// Returns an error if the clip cannot be read or decoded, or if the file
+/// cannot be saved.
 pub fn load(path: &Path, kept: &Path) -> Result<Clip, String> {
     let file = kept_file(path, kept)?;
     if let Ok(clip) = read(&file) {
@@ -157,7 +181,12 @@ fn kept_file(path: &Path, kept: &Path) -> Result<PathBuf, String> {
     Ok(kept.join(format!("{name}-{}-{changed}.frames", metadata.len())))
 }
 
-/// The frames of the clip at `path`, decoded.
+/// Decodes the clip at `path`, without a saved file.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be opened or decoded, or if it has no
+/// video frames.
 pub fn decode(path: &Path) -> Result<Clip, String> {
     let fail = |err: ffmpeg_next::Error| format!("{}: {err}", path.display());
     ffmpeg_safe::init().map_err(fail)?;

@@ -1,11 +1,14 @@
-//! A block's link to the device it casts to. Every call to a device may wait
-//! on the network, so the session runs apart from the windows, as a task
-//! on a thread of its own, or in a test on gpui's background executor: the
-//! block sends it what to do and reads what the device last said, showing
-//! what it asked for until the device has done it. The task does a round
-//! (`Worker::serve_once`) as each command comes, and else as often as the
-//! device is asked what it's doing, by the executor's timer and its time:
-//! in a test, the time the test moves on.
+//! The connection between a block and the device that it casts to.
+//!
+//! A call to a device can wait for the network. A link therefore runs the
+//! session of the device in a separate task, on its own thread. The block
+//! sends commands to the task, and reads what the device reported last. Until
+//! the device has carried out a command, the link shows the state that the
+//! block asked for.
+//!
+//! The task carries out each command when it arrives. It also asks the device
+//! for its state regularly. In a test, the task runs on the background
+//! executor of gpui, and uses the time of the test.
 
 use std::net::SocketAddr;
 use std::pin::pin;
@@ -51,59 +54,75 @@ const LATE: Duration = Duration::from_millis(2500);
 /// in seconds: a hundred years, past a live stream's time since 1970.
 const LONGEST: f64 = 100.0 * 365.25 * 24.0 * 60.0 * 60.0;
 
-/// What to cast.
+/// What to cast, and how to play it.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub source: Source,
-    /// What a device shows of it: titled by its file's name where its tags
-    /// give it no title.
+    /// The title, the artist and the album that a device shows. The title is
+    /// the name of the file if the file has no title.
     pub tags: Tags,
-    /// Its cover art, a JPEG or a PNG, for a device to show.
+    /// The cover art that a device shows, as a JPEG or a PNG.
     pub cover: Option<Arc<[u8]>>,
     pub video: Pick,
     pub audio: Pick,
     pub subtitles: Option<SubtitleChoice>,
-    /// Where to start, in seconds.
+    /// The position where playback starts, in seconds.
     pub start: f64,
     pub autoplay: bool,
     pub volume: f32,
     pub muted: bool,
     pub looping: bool,
-    /// How fast it plays, told to a device that plays the media itself:
-    /// others play at their own speed.
+    /// The playback speed, where 1 is the normal speed.
+    ///
+    /// It works only on a device that plays the media itself. Other devices
+    /// play at normal speed.
     pub speed: f64,
-    /// Only the sound goes: the picture plays here, following the device.
+    /// Whether only the sound is cast. The picture then plays here and follows
+    /// the device.
     pub picture_here: bool,
-    /// What is done to the media on its way.
+    /// The changes to the media.
     pub changes: Changes,
-    /// Which block casts it: the same for each file it plays, for a device
-    /// that plays them all in one place (`peers::Load::cast`).
+    /// The id of the block that casts.
+    ///
+    /// It stays the same for all files that the block plays. Another Plays
+    /// uses it to play them all in the same place.
     pub cast_id: String,
 }
 
-/// What a block does to what it plays, done to the media on its way to a
-/// device where it can be.
+/// The changes that a block makes to its media, such as delays and picture
+/// adjustments.
+///
+/// A cast includes each change that the device or the stream server can make.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Changes {
-    /// Seconds the sound plays after the picture (negative: before it).
+    /// The delay of the sound after the picture, in seconds. If it is
+    /// negative, the sound plays before the picture.
     pub audio_delay: f64,
-    /// Seconds subtitles show after their times (negative: before them),
-    /// once `subtitle_speed` has moved them.
+    /// The delay of the subtitles, in seconds. If it is negative, they show
+    /// earlier.
+    ///
+    /// The delay applies after [`subtitle_speed`](Self::subtitle_speed).
     pub subtitle_delay: f64,
-    /// What subtitles' times are multiplied by to show: 1 as they're
-    /// timed.
+    /// The factor for the times of the subtitles, where 1 leaves them
+    /// unchanged.
     pub subtitle_speed: f64,
-    /// What is done to the picture, where the video can be re-encoded.
+    /// The changes to the picture that the stream server makes, if the video
+    /// can be re-encoded.
     pub adjustments: Option<Adjustments>,
-    /// What the viewer changed about the picture, after the media's own
-    /// turns: for a device that plays the media as it is, another Plays.
+    /// The changes to the picture that the user made, after the rotation in
+    /// the file itself.
+    ///
+    /// These are for another Plays, which gets the media as it is and changes
+    /// the picture itself.
     pub picture: framing::Adjustments,
-    /// How HDR is fitted to SDR, where it's re-encoded so: by the video's
-    /// own curves, where it gives them and this says (Dolby Vision's for
-    /// each shot, else HDR10+'s for each scene), else by one of Plays'.
+    /// How HDR video is converted to SDR, if the video is re-encoded as SDR.
+    ///
+    /// This can use the tone curves in the video: Dolby Vision has one for
+    /// each shot, and HDR10+ has one for each scene. Otherwise it uses a curve
+    /// of Plays.
     pub tone: ToneMapping,
-    /// What's done to the video's frames first, where it's re-encoded for
-    /// something else: deinterlaced, deblocked.
+    /// The filters for the video frames, which deinterlace and deblock. They
+    /// run only if the video is re-encoded for another reason.
     pub filters: Filters,
 }
 
@@ -137,38 +156,41 @@ impl Changes {
     }
 }
 
-/// Subtitles to send along.
+/// Subtitles to send to the device.
 #[derive(Clone, PartialEq, Debug)]
 pub struct SubtitleChoice {
-    /// A file's encoding is found on the link's thread, as that reads it.
+    /// The source of the subtitles. The link finds the text encoding of a
+    /// subtitle file itself, on its own thread.
     pub source: SubtitleSource,
     pub language: Option<String>,
     pub name: String,
     pub style: SubtitleStyle,
-    /// How text subtitles are drawn into the video, where they are.
+    /// How to draw text subtitles into the video, if they are drawn into it.
     pub text: Option<TextDrawing>,
 }
 
-/// How a cast is going.
+/// The state of a cast.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Phase {
     Connecting,
-    /// Playing there, the media served as `serves` says: "as is",
-    /// "repackaged", "re-encoded to H.264, subtitles drawn in", "as is,
-    /// decoded in software there". A device that plays the media itself
-    /// shows the subtitles, adjusts, deblocks and delays it there.
+    /// The cast plays on the device.
+    ///
+    /// `serves` describes in words how the media is served, for example "as
+    /// is", "repackaged" or "re-encoded to H.264, subtitles drawn in". A
+    /// device that plays the media itself makes all changes, so the other
+    /// fields are then `true`.
     On {
         serves: String,
-        /// Whether the subtitles are drawn into its video.
+        /// Whether the subtitles are drawn into the video.
         draws_subtitles: bool,
-        /// Whether the picture is adjusted as it is here.
+        /// Whether the picture has the same adjustments as here.
         adjusts_picture: bool,
-        /// Whether the picture is deblocked, as it may be here.
+        /// Whether the picture is deblocked.
         deblocks: bool,
-        /// Whether the sound is delayed as it is here.
+        /// Whether the sound has the same delay as here.
         delays_sound: bool,
     },
-    /// Over: the device went away, or wouldn't play it.
+    /// The cast is over, because the device is gone or cannot play the media.
     Over(Error),
 }
 
@@ -269,6 +291,10 @@ struct Asked {
     playing: bool,
 }
 
+/// A cast to one device.
+///
+/// If you drop the link, the device stops in the background, unless
+/// [`pass_on`](Self::pass_on) was called.
 pub struct Link {
     device: Device,
     commands: UnboundedSender<Asking>,
@@ -289,9 +315,11 @@ pub struct Link {
 }
 
 impl Link {
-    /// Connect to `device`, have `server` serve the media for it and load
-    /// it there, all in the link's task on `executor`. Dropping the link
-    /// stops it.
+    /// Starts a cast, and returns at once.
+    ///
+    /// A task on `executor` connects to `device`, lets `server` serve the
+    /// media, and loads it on the device. Read [`phase`](Self::phase) to find
+    /// out whether this succeeded.
     pub fn start(
         target: Arc<dyn Target>,
         device: Device,
@@ -346,28 +374,34 @@ impl Link {
         }
     }
 
-    /// Stop the device, and hand back the task stopping it, to wait for.
+    /// Ends the cast, and returns the task that stops the device, so that the
+    /// caller can wait for it.
+    ///
+    /// Returns `None` if the task of the link did not start.
     pub fn stop(mut self) -> Option<Task<()>> {
         self.task.take()
     }
 
-    /// Once the link goes, leave the device as it is, for the block's next
-    /// file, which it casts there once that's known: a device that plays
-    /// each file of a block in one place plays it there
-    /// (`Session::pass_on`). Others stop, as they would.
+    /// Keeps the state of the device when the link ends, so that the block can
+    /// cast its next file there.
+    ///
+    /// Another Plays then plays the next file in the same place. All other
+    /// devices stop.
     pub fn pass_on(&self) {
         self.shared.lock().passing_on = true;
     }
 
+    /// Returns the device.
     pub fn device(&self) -> &Device {
         &self.device
     }
 
+    /// Returns the current state of the cast.
     pub fn phase(&self) -> Phase {
         self.shared.lock().phase.clone()
     }
 
-    /// What last went wrong, once.
+    /// Returns the last problem as text for the user, and clears it.
     pub fn take_failure(&self) -> Option<String> {
         self.shared.lock().failure.take()
     }
@@ -400,16 +434,25 @@ impl Link {
         }
     }
 
+    /// Returns the current position in seconds.
+    ///
+    /// It is calculated from the last report of the device. While a command is
+    /// in progress, it is the position that the command asks for.
     pub fn position(&self) -> f64 {
         self.shown().0
     }
 
+    /// Returns `true` if the device plays, or will play when it has loaded the
+    /// media.
     pub fn is_playing(&self) -> bool {
         self.shown().1
     }
 
-    /// It plays, and has been seen moving on from where it was told to
-    /// be: a picture here follows it then, and waits for it before.
+    /// Returns `true` if the device plays, and its position has changed since
+    /// the last command that moved it.
+    ///
+    /// A picture that plays here follows the device only then. Before that, it
+    /// waits.
     pub fn is_moving(&self) -> bool {
         let shared = self.shared.lock();
         shared.done >= self.sent
@@ -419,9 +462,11 @@ impl Link {
                 .is_some_and(|(status, _)| status.state == State::Playing)
     }
 
-    /// How far into the media the device has loaded on from where it is,
-    /// if it says so. Told to go before where it was as it said that, or
-    /// past what it had loaded, it's to say it anew first.
+    /// Returns the position up to which the device has loaded the media, in
+    /// seconds.
+    ///
+    /// Returns `None` if the device does not report it. It is also `None`
+    /// after a jump out of the loaded range, until the next report.
     pub fn loaded(&self) -> Option<f64> {
         let position = self.position();
         let (status, _) = self.shared.lock().status?;
@@ -431,7 +476,7 @@ impl Link {
             .then_some(loaded)
     }
 
-    /// Played to the end.
+    /// Returns `true` if the media played to its end.
     pub fn has_ended(&self) -> bool {
         let shared = self.shared.lock();
         shared.done >= self.sent
@@ -440,6 +485,8 @@ impl Link {
                 .is_some_and(|(status, _)| status.state == State::Ended)
     }
 
+    /// Returns the duration in seconds, or `None` if it is not known or the
+    /// media has no end.
     pub fn duration(&self) -> Option<f64> {
         let shared = self.shared.lock();
         shared
@@ -454,28 +501,35 @@ impl Link {
         let _ = self.commands.unbounded_send((self.file, command));
     }
 
-    /// Whether the device can be given what to play next (`give_next`).
+    /// Returns `true` if the device can continue with another file by itself.
+    /// See [`set_next`](Self::set_next).
     pub fn takes_next(&self) -> bool {
         self.shared.lock().takes_next
     }
 
-    /// Have the device go on to `next` by itself once what it plays ends,
-    /// in place of what it was given before; or, with none, not to. It
-    /// changes nothing of what plays, so it isn't waited for.
-    pub fn give_next(&self, next: Option<Request>) {
+    /// Sets the file that the device starts by itself when the current file
+    /// ends.
+    ///
+    /// `None` removes the file that was set before. The current playback does
+    /// not change. Call [`take_went_on`](Self::take_went_on) to find out when
+    /// the device has started the file.
+    pub fn set_next(&self, next: Option<Request>) {
         let next = Command::Next(next.map(Box::new));
         let _ = self.commands.unbounded_send((self.file, next));
     }
 
-    /// What the device went on to by itself, of what it was given to play
-    /// next, once: all the link says is of that from then on, and all
-    /// that's asked of it is for that.
+    /// Returns the file that the device started by itself, once for each file.
+    ///
+    /// From then on, the state and the commands of the link are about that
+    /// file.
     pub fn take_went_on(&mut self) -> Option<Source> {
         let shared = self.shared.lock();
         let before = std::mem::replace(&mut self.file, shared.file);
         (before != shared.file).then(|| shared.went_on_to.clone())?
     }
 
+    /// Starts or resumes playback. If the media played to its end, it starts
+    /// again from the beginning.
     pub fn play(&mut self) {
         let position = if self.has_ended() {
             0.0
@@ -491,6 +545,7 @@ impl Link {
         );
     }
 
+    /// Pauses playback.
     pub fn pause(&mut self) {
         let position = self.position();
         self.send(
@@ -502,6 +557,8 @@ impl Link {
         );
     }
 
+    /// Moves playback to a position, which is limited to the duration of the
+    /// media.
     pub fn seek(&mut self, Seconds(time): Seconds) {
         let time = match self.duration() {
             Some(duration) => time.clamp(0.0, duration),
@@ -517,6 +574,7 @@ impl Link {
         );
     }
 
+    /// Sets the volume, from 0 to 1, and whether the sound is muted.
     pub fn set_volume(&mut self, volume: f32, muted: bool) {
         let (position, playing) = self.shown();
         self.send(
@@ -525,15 +583,18 @@ impl Link {
         );
     }
 
-    /// Play `speed` times as fast, where the device plays the media
-    /// itself; others play at their own speed.
+    /// Sets the playback speed, where 1 is the normal speed. Only a device
+    /// that plays the media itself supports this.
     pub fn set_speed(&mut self, speed: f64) {
         let (position, playing) = self.shown();
         self.send(Command::Speed(speed), Asked { position, playing });
     }
 
-    /// Pause, and show the next frame, or the one before where not
-    /// `forward`, where the device plays the media itself.
+    /// Pauses, and shows the next frame, or the previous one if `forward` is
+    /// `false`.
+    ///
+    /// Only a device that plays the media itself supports this. Other devices
+    /// ignore it.
     pub fn step(&mut self, forward: bool) {
         let position = self.position();
         self.send(
@@ -545,11 +606,17 @@ impl Link {
         );
     }
 
+    /// Sets whether the media starts again when it ends.
     pub fn set_looping(&mut self, looping: bool) {
         let (position, playing) = self.shown();
         self.send(Command::Looping(looping), Asked { position, playing });
     }
 
+    /// Shows other subtitles, or none.
+    ///
+    /// The device loads the media again at the current position if this needs
+    /// another version of the media. An example is a video with the subtitles
+    /// drawn into it.
     pub fn set_subtitles(&mut self, subtitles: Option<SubtitleChoice>) {
         let (position, playing) = self.shown();
         self.send(
@@ -562,8 +629,11 @@ impl Link {
         );
     }
 
-    /// Delay or adjust the media as `changes` says: loaded again from
-    /// where it is, if that's other than it was served.
+    /// Changes the delays and the adjustments of the media.
+    ///
+    /// If this needs another version of the media, the device loads it at the
+    /// current position. A device that plays the media itself makes the
+    /// changes without loading it again.
     pub fn set_changes(&mut self, changes: Changes) {
         let (position, playing) = self.shown();
         self.send(
@@ -576,7 +646,10 @@ impl Link {
         );
     }
 
-    /// Play other video or sound: the media loaded again from where it is.
+    /// Plays other video or audio streams.
+    ///
+    /// The device loads the media again at the current position. A device that
+    /// plays the media itself changes the streams without loading it again.
     pub fn reload(&mut self, video: Pick, audio: Pick) {
         let (position, playing) = self.shown();
         self.send(
@@ -746,7 +819,7 @@ impl Item {
         request: Request,
     ) -> Result<Self, Error> {
         // A player reads a file's subtitles itself.
-        let subtitles = match profile.player {
+        let subtitles = match profile.is_player {
             true => request.subtitles,
             false => request.subtitles.map(with_encoding),
         };
@@ -760,7 +833,7 @@ impl Item {
             ..CastRequest::new(request.source, profile.clone())
         });
         let cast = server
-            .add_unless(cast_request.clone(), address, stop)
+            .add_cancellable(cast_request.clone(), address, stop)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let load = Load {
             tags: request.tags,
@@ -780,7 +853,7 @@ impl Item {
             subtitles,
             load,
         };
-        if !profile.player {
+        if !profile.is_player {
             item.load.subtitles = item.served_subtitles();
         }
         Ok(item)
@@ -871,7 +944,7 @@ impl Worker {
             hooks: Hooked::default(),
             shared,
         };
-        if worker.profile.player {
+        if worker.profile.is_player {
             worker.item.load.played = Some(Box::new(Played {
                 video,
                 audio,
@@ -1017,7 +1090,7 @@ impl Worker {
     /// Take what was next for what the device plays, if it went on to that
     /// by itself: whether it did.
     fn follow(&mut self) -> bool {
-        if !self.session.went_on() {
+        if !self.session.take_went_on() {
             return false;
         }
         let Some(mut next) = self.next.take() else {
@@ -1067,7 +1140,7 @@ impl Worker {
             Command::Next(next) => self.serve_next(next.map(|next| *next)),
             // A device that plays the media itself is told of other tracks,
             // subtitles and changes, and nothing is served again.
-            Command::Subtitles { subtitles, .. } if self.profile.player => {
+            Command::Subtitles { subtitles, .. } if self.profile.is_player => {
                 self.item.subtitles = subtitles.map(|choice| *choice);
                 self.item.request.subtitles = self
                     .item
@@ -1077,7 +1150,7 @@ impl Worker {
                 let subtitles = self.played_subtitles();
                 self.tell_played(|played| played.subtitles = subtitles)
             }
-            Command::Reload { video, audio, .. } if self.profile.player => {
+            Command::Reload { video, audio, .. } if self.profile.is_player => {
                 self.item.request.video = video;
                 self.item.request.audio = audio;
                 self.tell_played(|played| {
@@ -1085,14 +1158,14 @@ impl Worker {
                     played.audio = audio;
                 })
             }
-            Command::Changes { changes, .. } if self.profile.player => {
+            Command::Changes { changes, .. } if self.profile.is_player => {
                 self.item.request = changes.asked_in(self.item.request.clone());
                 self.tell_played(|played| played.changes = changes)
             }
-            Command::Speed(speed) if self.profile.player => {
+            Command::Speed(speed) if self.profile.is_player => {
                 self.tell_played(|played| played.speed = speed)
             }
-            Command::Step { forward } if self.profile.player => {
+            Command::Step { forward } if self.profile.is_player => {
                 self.session.step(forward)?;
                 self.state = State::Paused;
                 Ok(())
@@ -1249,7 +1322,7 @@ impl Worker {
             text: subtitles.as_ref().and_then(|choice| choice.text.clone()),
             ..self.item.request.clone()
         };
-        let planned = self.item.cast.planned(&request);
+        let planned = self.item.cast.plan_for(&request);
         let drawn = planned.as_ref().and_then(|plan| plan.subtitles.clone());
         let redrawn = drawn.is_some() && request.text != self.item.request.text;
         // A file as it is goes as HLS while its subtitles go in the
@@ -1281,7 +1354,7 @@ impl Worker {
     ) -> Result<(), Error> {
         let cast = self
             .server
-            .add_unless(request.clone(), self.address, &self.stop)
+            .add_cancellable(request.clone(), self.address, &self.stop)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let old = std::mem::replace(&mut self.item.cast, cast);
         self.item.request = request;
@@ -1336,7 +1409,7 @@ impl Worker {
         let asked = self.item.cast.request();
         request.subtitle_delay == asked.subtitle_delay
             && request.subtitle_speed == asked.subtitle_speed
-            && self.item.cast.planned(request).is_some_and(|plan| {
+            && self.item.cast.plan_for(request).is_some_and(|plan| {
                 plan.audio_delay == served.audio_delay
                     && plan.adjustments == served.adjustments
                     && plan.tone == served.tone
@@ -1386,7 +1459,7 @@ impl Worker {
 /// Playing `cast` on a device that plays as `profile` says.
 fn on(cast: &Cast, profile: &Profile) -> Phase {
     let plan = cast.plan();
-    if profile.player {
+    if profile.is_player {
         return Phase::On {
             serves: served(cast, profile),
             draws_subtitles: true,
@@ -1413,7 +1486,7 @@ fn served(cast: &Cast, profile: &Profile) -> String {
     let Some(VideoPlan::Copy { stream, codec, .. }) = cast.plan().video else {
         return served;
     };
-    if !profile.player {
+    if !profile.is_player {
         return served;
     }
     if !profile.video.contains(&codec) {

@@ -1,10 +1,9 @@
-//! What FFmpeg's PGS decoder reads of a display set but doesn't apply:
-//! the part of each object its composition shows. A cropped object shows
-//! that part alone, its top left where the composition places the object,
-//! as Blu-ray players show it.
+//! Reads which part of a PGS image shows.
+//!
+//! PGS is the bitmap format of Blu-ray discs. A track can show only a part of
+//! an image. FFmpeg decodes the whole image and does not apply this crop.
 
-/// The part of an object shown: its left, top, width and height, in the
-/// object's pixels.
+/// Left, top, width and height of the part that shows, in pixels of the image.
 pub type Crop = [u16; 4];
 
 /// The segment that composes a display set's objects.
@@ -13,14 +12,15 @@ const PRESENTATION: u8 = 0x16;
 /// The most objects a composition shows, as FFmpeg reads it.
 const OBJECTS: usize = 2;
 
-/// The crops of the objects the latest presentation segment of a PGS track
-/// composes, in its order, which is that of the rects FFmpeg decodes.
+/// The crops of the images that the last packet of a PGS track shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Crops([Option<Crop>; OBJECTS]);
 
 impl Crops {
-    /// The segments of a PGS `packet` read, as FFmpeg's decoder reads
-    /// them, before it decodes it.
+    /// Reads the crops from a packet.
+    ///
+    /// Call it for each packet before FFmpeg decodes the packet. The crops
+    /// stay the same if the packet does not say what to show.
     pub fn read(&mut self, packet: &[u8]) {
         let mut rest = packet;
         while let [kind, high, low, after @ ..] = rest {
@@ -62,17 +62,24 @@ impl Crops {
         }
     }
 
-    /// The crop of the object a subtitle's `index`th rect shows, if it's
-    /// cropped.
+    /// Returns the crop for the image with number `index`, in the order in
+    /// which FFmpeg returns the images.
+    ///
+    /// Returns `None` if the whole image shows.
     pub fn of(&self, index: usize) -> Option<Crop> {
         self.0.get(index).copied().flatten()
     }
 }
 
-/// The part `crop` shows of an image's `height` rows of `width` palette
-/// indices, `stride` bytes apart in `indices`: as much of it as is in the
-/// image, from where it starts in `indices`, and its width and height.
-/// All of it without a crop; None if it shows nothing.
+/// Returns the part of an image that `crop` shows, with its width and height.
+///
+/// The image has `height` rows of `width` palette indices, and each row starts
+/// `stride` bytes after the previous one. The result starts at the first pixel
+/// of the part and has the same `stride`. A crop that extends over the edge of
+/// the image is made smaller.
+///
+/// Without a crop, the result is the whole image. Returns `None` if the crop
+/// leaves nothing to show.
 pub fn cropped(
     indices: &[u8],
     stride: usize,

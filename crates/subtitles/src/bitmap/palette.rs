@@ -1,11 +1,12 @@
-//! Bitmap subtitles' images (PGS, VobSub, DVB): palette indices turned
-//! into pixels.
+//! Converts palette indices to pixels.
 
-/// A bitmap's `height` rows of `width` palette indices, `stride` bytes
-/// apart in `indices`, as pixels: each its color in `palette`, 0xAARRGGBB,
-/// which is BGRA in memory on little-endian machines, the byte order gpui
-/// reads images in; an index past it is clear. None if the rows aren't all
-/// there.
+/// Converts an image from palette indices to BGRA pixels.
+///
+/// Each row starts `stride` bytes after the previous one in `indices`. The
+/// colors in `palette` are `0xAARRGGBB`. An index outside the palette gives a
+/// transparent pixel.
+///
+/// Returns `None` if `indices` does not have all the rows.
 pub fn pixels(
     indices: &[u8],
     stride: usize,

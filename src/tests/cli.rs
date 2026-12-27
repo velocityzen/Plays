@@ -740,7 +740,7 @@ fn windows_and_their_blocks_are_listed(cx: &mut TestAppContext) {
     wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let blocks = player_window.players();
+                let blocks = player_window.all_blocks();
                 blocks.len() == 2 && (blocks.iter()).all(|block| block.read(cx).player().is_known())
             })
             .unwrap()
@@ -895,7 +895,7 @@ fn blocks_are_focused_maximized_renamed_moved_and_closed(cx: &mut TestAppContext
     );
     wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
             == 3
     });
@@ -972,7 +972,7 @@ fn files_open_by_their_full_paths_in_a_new_window_or_the_one_named(cx: &mut Test
     );
     wait_until(&mut cx, |cx| {
         first
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
             == 1
     });
@@ -1035,10 +1035,10 @@ fn events_hear_every_window_and_block_unless_one_is_named(cx: &mut TestAppContex
     let (path, window, mut cx) = serving("cli-events-all", cx);
     let playing = move |cx: &mut TestAppContext, playing: bool| {
         wait_until(cx, |cx| {
-            playing == testing::all_started(window, 1, cx)
+            playing == testing::tick_and_check_started(window, 1, cx)
                 && window
                     .read_with(cx, |player_window, cx| {
-                        player_window.players().first().is_some_and(|view| {
+                        player_window.all_blocks().first().is_some_and(|view| {
                             let view = view.read(cx);
                             view.player().is_known() && view.is_playing() == playing
                         })
@@ -1165,7 +1165,9 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
             }
             listening(cx, 1);
             drop_files(window, cx, &files);
-            wait_until(cx, |cx| testing::all_started(window, files.len(), cx));
+            wait_until(cx, |cx| {
+                testing::tick_and_check_started(window, files.len(), cx)
+            });
             // What changed is told now, as blocks tell it as they tick, and
             // they don't tick while the clock stands.
             cx.update(api::events::look);
@@ -1188,7 +1190,7 @@ fn files_dropped_are_heard_each_opened_then_playing(cx: &mut TestAppContext) {
     let blocks: Vec<(String, String)> = window
         .read_with(&cx, |player_window, cx| {
             player_window
-                .players()
+                .all_blocks()
                 .iter()
                 .map(|view| {
                     let view = view.read(cx);
@@ -1245,7 +1247,7 @@ fn waiting_for_a_block_ends_with_its_event_or_says_why_not(cx: &mut TestAppConte
     );
     wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
             == 2
     });
@@ -1341,7 +1343,7 @@ pub(super) fn playing_the_clip(cx: &mut TestAppContext, path: &Path, window: Pla
     wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let players = player_window.players();
+                let players = player_window.all_blocks();
                 let first = players.first();
                 first.is_some_and(|block| block.read(cx).player().is_playing())
             })
@@ -1361,7 +1363,7 @@ fn a_cue_is_heard_as_its_block_reaches_it_and_waited_for(cx: &mut TestAppContext
     playing_the_clip(&mut cx, &path, window);
     let id = window
         .read_with(&cx, |player_window, cx| {
-            player_window.players()[0].read(cx).id()
+            player_window.all_blocks()[0].read(cx).id()
         })
         .unwrap();
     let block = id.to_string();
@@ -1698,7 +1700,7 @@ fn another_process(
     path: &Path,
     args: &[&str],
 ) -> (Option<i32>, String, String) {
-    let output = testing::ended(cx, start_another_process(path, args));
+    let output = testing::wait_for_exit(cx, start_another_process(path, args));
     // After what the test harness says as it starts.
     let out = String::from_utf8(output.stdout).unwrap();
     let out = out
@@ -1735,7 +1737,7 @@ fn ctrl_c_stops_a_script_where_it_is_and_runs_its_on_stop_function(cx: &mut Test
         // SAFETY: kill(2) of the child this test started, which hasn't
         // been waited for, so its id is still its own.
         assert_eq!(unsafe { libc::kill(pid, libc::SIGINT) }, 0);
-        let output = testing::ended(cx, plays);
+        let output = testing::wait_for_exit(cx, plays);
         (output.status, String::from_utf8(output.stderr).unwrap())
     };
     for (stopped, code) in [

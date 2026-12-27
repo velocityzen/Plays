@@ -175,7 +175,7 @@ fn an_answer_sent_a_byte_at_a_time_takes_no_longer_than_a_whole_one_may() {
         // Open, with no more, till it's given up on.
         let _ = stream.read(&mut [0; 1]);
     });
-    let answer = request_timed_by("GET", &url, &[], &[], minute * 10, clock.clone());
+    let answer = request_with_clock("GET", &url, &[], &[], minute * 10, clock.clone());
     assert_eq!(answer.unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert_eq!(clock.now() - start, minute * 10, "as its last byte came");
     server.join().unwrap();
@@ -199,7 +199,7 @@ fn an_answer_whose_last_byte_comes_in_time_is_taken() {
         device.step(minute * 9);
         stream.write_all(last).unwrap();
     });
-    let answer = request_timed_by("GET", &url, &[], &[], minute * 10, clock).unwrap();
+    let answer = request_with_clock("GET", &url, &[], &[], minute * 10, clock).unwrap();
     assert_eq!(answer.text(), "hi");
 }
 

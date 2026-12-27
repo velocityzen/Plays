@@ -1,13 +1,17 @@
-//! The booleans side by side in what a lock guards. Two that say how far
-//! the same thing is, as `running` and `ended`, can say what never is, as
-//! both at once, and each reader has to know which goes first: one enum
-//! has the states there are and no others. The files that still have some
-//! are listed in `booleans`, each with how many, and this crate's tests
-//! fail where a file has more, or fewer.
+//! Counts boolean fields that are together under one lock.
 //!
-//! What's counted is a struct's fields that are a `bool` or an
-//! `Option<bool>`, where it has two or more of them and a lock in the same
-//! file guards it. One in an `Arc` isn't guarded, only which one it is.
+//! Two booleans that describe the same state, such as `running` and `ended`,
+//! allow combinations that have no meaning. An enum with one variant for each
+//! state does not have this problem.
+//!
+//! The file `booleans` of this crate lists the files that still have such
+//! fields, with the number for each file. The tests of this crate fail if a
+//! number is not correct.
+//!
+//! The search finds structs with at least two fields of the type `bool` or
+//! `Option<bool>`. It counts them if a lock in the same file contains the
+//! struct. A struct inside an `Arc` does not count, because the lock then
+//! protects only the pointer.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -18,15 +22,18 @@ use test_timers::{List, blanked};
 
 use crate::{Found, LOCKS, field, is_ident, names, places, scan_for};
 
-/// The list of the files that have booleans side by side under a lock.
+/// The list of files that still have several boolean fields under one lock.
 pub const LIST: List = List {
     path: "crates/test-flags/booleans",
     what: "booleans side by side under a lock",
     why: "how far one thing is, is one enum of the states there are",
 };
 
-/// The booleans side by side under a lock in a file's text, each by its
-/// line, counted from 1, and its name.
+/// Returns the boolean fields under a lock in the source code `text`, each
+/// with its line and its name.
+///
+/// The first line has the number 1. Structs with only one boolean field are
+/// not included.
 pub fn booleans(text: &str) -> Found {
     let code = blanked(text);
     let guarded: String = LOCKS
@@ -97,9 +104,16 @@ fn structs(code: &str) -> impl Iterator<Item = (&str, Range<usize>)> {
     })
 }
 
-/// The booleans side by side under a lock in each file in `src/` and
-/// `crates/` under `root`, by its path from there; files with none left
-/// out.
+/// Returns the boolean fields under a lock in all files of the workspace at
+/// `root`, by path.
+///
+/// The function reads the folders `src` and `crates`. The paths start at
+/// `root`. Files without such fields are not included.
+///
+/// # Errors
+///
+/// Returns an error if a folder or a file cannot be read, or if a file is not
+/// UTF-8 text.
 pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Found>> {
     scan_for(root, booleans)
 }

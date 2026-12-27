@@ -1,11 +1,12 @@
-//! Stills: a frame of a video decoded again on its own, at its full size,
-//! for a screenshot. A player decodes ahead of the playhead, maybe on the
-//! GPU and maybe scaled down to the resolution limit, and keeps only what
-//! it shows; this opens the file again, finds the frame by its timestamp
-//! and converts it on the CPU, however the player decoded it. A live
-//! stream can't be opened again where it was: its still is the picture the
-//! player shows, read back from the GPU if it's there. Dolby Vision profile
-//! 7's frames are composed with their enhancement layer, as they play.
+//! Still pictures of a video, for screenshots.
+//!
+//! A player keeps only the frames that it shows, and it can scale them down.
+//! This module therefore opens the file again, finds a frame by its timestamp,
+//! and converts it at full size on the CPU. If the video is Dolby Vision
+//! profile 7, it adds the enhancement layer, as playback does.
+//!
+//! A live stream cannot be opened again at an earlier position. For such a
+//! stream, [`shown`] copies the picture that the player shows.
 
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use ffmpeg::software::scaling;
@@ -40,46 +41,60 @@ const SEEK_BACK: [f64; 3] = [0.0, 5.0, 30.0];
 /// Packets read past the frame for its enhancement layer, at most.
 const LAYER_PACKETS: usize = 256;
 
-/// A picture in memory.
+/// A still picture in memory.
 pub struct Still {
+    /// The width in pixels.
     pub width: u32,
+    /// The height in pixels.
     pub height: u32,
-    /// Red, green and blue, 16 bits each, row after row.
+    /// The pixels as red, green and blue with 16 bits each, row after row from
+    /// the top.
     pub pixels: Vec<[u16; 3]>,
-    /// How opaque each pixel is, 16 bits, its color not multiplied by it:
-    /// `None` for video without alpha.
+    /// The opacity of each pixel, from 0 for transparent to 65,535 for opaque.
+    /// The colors are not multiplied by it. `None` if the whole picture is
+    /// opaque.
     pub alpha: Option<Vec<u16>>,
-    /// How the samples encode light: `None` for sRGB, otherwise BT.2020
-    /// with this transfer.
+    /// The transfer function of the samples, in the color space BT.2020.
+    /// `None` means that the picture is SDR, in sRGB.
     pub hdr: Option<Transfer>,
 }
 
-/// Where in a file a still is taken.
+/// The place in a video to take a still from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum At {
-    /// Seconds from where it starts playing.
+    /// The time in seconds from the start of playback.
     Time(f64),
-    /// A frame, by its number from 0.
+    /// The number of the frame, from 0.
     Frame(u64),
 }
 
-/// A frame of a file, found.
+/// The location of a frame in a file.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Located {
-    /// The video track that plays, by stream index.
+    /// The index of the video stream in the file. It is the stream that a
+    /// player selects.
     pub stream: usize,
-    /// When the frame shows: in the stream's time base, and in seconds
-    /// from where the file starts playing.
+    /// The time of the frame in the time base of the stream. Pass it to
+    /// [`grab`].
     pub timestamp: i64,
+    /// The time of the frame in seconds from the start of playback.
     pub position: f64,
-    /// How the file says to turn its pictures.
+    /// The orientation that the file requests for its pictures.
     pub orientation: Orientation,
 }
 
-/// Where the frame `at` is in `source`'s video, the track the player
-/// plays, at the positions it shows: from where the file starts playing,
-/// the earlier of its video and sound where both say; a frame at its
-/// number over the video's frame rate.
+/// Finds the frame at `at` in the video that a player selects.
+///
+/// The positions are the same as in a player. Position 0 is the earlier start
+/// of the video and the sound. For a frame number, the position is the number
+/// divided by the frame rate. It can therefore be wrong if the frame rate of
+/// the video changes.
+///
+/// # Errors
+///
+/// Returns an error if the source cannot be opened or has no video. Also
+/// returns an error for a frame number if the video does not state its frame
+/// rate.
 pub fn locate(source: &Source, at: At) -> Result<Located> {
     let input = open_input(source, None, || false)?;
     let video = best_video(&input).with_context(|| format!("{source} has no video"))?;
@@ -111,11 +126,21 @@ pub fn locate(source: &Source, at: At) -> Result<Located> {
     })
 }
 
-/// The frame of `stream` at `timestamp` (in the stream's time base), at
-/// its display size (corrected for non-square pixels). HDR video is tone
-/// mapped for an SDR screen as players show it, unless `keep_hdr`. A stream
-/// is opened as it plays, with the resolution limit it opened with,
-/// `max_short_side`: its HLS playlist cut down to the same variant.
+/// Decodes the frame at `timestamp`, or the nearest frame, and returns it at
+/// its display size.
+///
+/// `stream` is the index of the video stream, and `timestamp` is in its time
+/// base. HDR video is tone mapped for an SDR screen, unless `keep_hdr` is
+/// `true`.
+///
+/// For a network stream, pass the resolution limit that the player opened with
+/// as `max_short_side`. The same variant of the stream is then selected. The
+/// limit does not scale the still.
+///
+/// # Errors
+///
+/// Returns an error if the source cannot be opened, if it does not have the
+/// stream, or if the frame cannot be found or converted.
 pub fn grab(
     source: &Source,
     max_short_side: Option<u32>,
@@ -127,10 +152,17 @@ pub fn grab(
     of_frame(&frame, keep_hdr)
 }
 
-/// The picture a player shows, as it shows it, at the size it plays at:
-/// for a live stream, which can't be opened again where it was. HDR video
-/// is tone mapped as `grab` does, unless `keep_hdr`; a picture in memory
-/// already was.
+/// Copies the picture that a player shows, at the size that it plays at.
+///
+/// Use it for a live stream, and use [`grab`] for other sources. HDR video is
+/// tone mapped for an SDR screen, unless `keep_hdr` is `true`. A
+/// [`Picture::Image`] is already tone mapped, so `keep_hdr` has no effect on
+/// it.
+///
+/// # Errors
+///
+/// Returns an error if the picture cannot be read back from the GPU or
+/// converted.
 pub fn shown(picture: &Picture, keep_hdr: bool) -> Result<Still> {
     match picture {
         Picture::Image(image) => in_memory(image),
@@ -138,9 +170,16 @@ pub fn shown(picture: &Picture, keep_hdr: bool) -> Result<Still> {
     }
 }
 
-/// `frame`'s samples, read back into memory as decoded, for converting
-/// at another size: none where it needs more than its samples to show as
-/// it plays, as Dolby Vision read back from the GPU does.
+/// Copies the samples of `frame` to main memory in the format of the video,
+/// for a conversion to another size.
+///
+/// Returns `None` if the samples alone are not enough to show the frame. This
+/// is the case for a frame of Dolby Vision on macOS that the GPU must reshape
+/// first.
+///
+/// # Errors
+///
+/// Returns an error if the samples cannot be read.
 pub fn read_back(frame: &super::picture::Frame) -> Result<Option<frame::Video>> {
     os::read_back(frame)
 }

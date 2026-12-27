@@ -1,29 +1,33 @@
-//! WebVTT in Matroska (`S_TEXT/WEBVTT`), which FFmpeg demuxes but
-//! doesn't name: a track's header its codec's private data, each block a
-//! cue's payload, and its settings and identifier the block's addition
-//! of ID 1, a line each.
+//! Reads WebVTT in Matroska (`S_TEXT/WEBVTT`).
+//!
+//! FFmpeg can demux these tracks but does not recognize the format. The
+//! private data of the track is the WebVTT header, and each block has the text
+//! of one cue. The settings and the name of the cue are in an addition to the
+//! block.
 
 use super::Header;
 
-/// The ID of a block's addition that holds its cue's settings and
-/// identifier.
+/// ID of the block addition that has the settings and the name of a cue.
 pub const ADDITION: u64 = 1;
 
-/// Whether a subtitle track's private data (FFmpeg's extradata) is a
-/// WebVTT header, as an `S_TEXT/WEBVTT` track's is.
+/// Returns `true` if the private data of a track is a WebVTT header.
+///
+/// FFmpeg gives the private data as the extradata of the stream.
 pub fn is_header(private: &[u8]) -> bool {
     private
         .strip_prefix(b"WEBVTT")
         .is_some_and(|rest| matches!(rest.first(), None | Some(b' ' | b'\t' | b'\n' | b'\r')))
 }
 
-/// The STYLE and REGION blocks of a track's header, its private data.
+/// Reads the header of a track from its private data.
 pub fn header(private: &[u8]) -> Header {
     Header::read(private)
 }
 
-/// The settings and identifier a block's `addition` says, each where it
-/// says one: its first line and its second.
+/// Splits the addition of a block into the settings and the name of the cue.
+///
+/// The settings are on the first line, and the name is on the second line. An
+/// empty line gives `None`.
 pub fn addition(addition: &str) -> (Option<&str>, Option<&str>) {
     let mut lines = addition
         .split('\n')

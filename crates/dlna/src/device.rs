@@ -1,5 +1,4 @@
-//! A renderer, as its device description says: its name and model, its
-//! icons, and where its services are.
+//! A renderer, as its device description describes it.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -13,38 +12,52 @@ use crate::xml::Element;
 /// How long a device has to give its description.
 const DESCRIBE: Duration = Duration::from_secs(5);
 
-/// A media renderer.
+/// A media renderer on the network.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Device {
-    /// Its UDN, `uuid:…`, which stays the same.
+    /// The unique device name (UDN), which starts with `uuid:`. It does not
+    /// change.
     pub id: String,
+    /// The name of the renderer, as text for the user.
     pub name: String,
+    /// The name of the manufacturer.
     pub manufacturer: String,
+    /// The name of the model.
     pub model: String,
-    /// Where its description is.
+    /// The address of the device description.
     pub location: String,
+    /// The icons of the renderer.
     pub icons: Vec<Icon>,
+    /// The service that controls playback.
     pub av_transport: Service,
+    /// The service that controls the volume, if there is one.
     pub rendering_control: Option<Service>,
+    /// The service that lists the supported formats, if there is one.
     pub connection_manager: Option<Service>,
 }
 
-/// One of its services.
+/// A service of a renderer.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Service {
-    /// Its type: `urn:schemas-upnp-org:service:AVTransport:1` and so on.
+    /// The type of the service, such as
+    /// `urn:schemas-upnp-org:service:AVTransport:1`.
     pub kind: String,
-    /// Where its actions go.
+    /// The address that receives the actions.
     pub control: String,
-    /// Where to subscribe to its events, when it has them.
+    /// The address to subscribe to events, if the service has events.
     pub events: Option<String>,
 }
 
+/// An icon of a renderer.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Icon {
+    /// The MIME type of the image.
     pub mime: String,
+    /// The width in pixels.
     pub width: u32,
+    /// The height in pixels.
     pub height: u32,
+    /// The address of the image.
     pub url: String,
 }
 
@@ -87,7 +100,11 @@ fn text(element: &Element, name: &str) -> String {
 }
 
 impl Device {
-    /// Fetch and read the description at `location`.
+    /// Fetches and reads the device description at `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the description cannot be fetched or is not valid.
     pub fn describe(location: &str) -> Result<Self> {
         let url = Url::parse(location)
             .ok_or_else(|| Error::protocol(format!("a location {location:?}")))?;
@@ -102,8 +119,14 @@ impl Device {
         Self::from_description(&response.text(), location)
     }
 
-    /// Read a description fetched from `location`. The renderer may be a
-    /// device inside another, as a Sonos speaker's is.
+    /// Reads a device description that was fetched from `location`.
+    ///
+    /// The renderer can be inside another device, as in Sonos speakers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the description is not valid, or if it contains no
+    /// renderer.
     pub fn from_description(description: &str, location: &str) -> Result<Self> {
         let root = Element::parse(description).map_err(Error::protocol)?;
         let origin = Url::parse(location)
@@ -185,7 +208,12 @@ impl Device {
         })
     }
 
-    /// What it plays: the sink side of ConnectionManager's protocol info.
+    /// Asks the renderer which formats it plays.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer does not have this service, refuses,
+    /// or does not answer in time.
     pub fn capabilities(&self) -> Result<Vec<Capability>> {
         let service = self
             .connection_manager
@@ -197,9 +225,11 @@ impl Device {
         ))
     }
 
-    /// Where it is: the address its AVTransport is reached at, in its
-    /// zone where it's link-local, where the description gives one rather
-    /// than a host name, which this doesn't look up.
+    /// Returns the address of the service that controls playback.
+    ///
+    /// Returns `None` if the description contains a host name instead of an
+    /// address. This function does not look up host names. For a link-local
+    /// address, the result includes the network interface.
     pub fn address(&self) -> Option<SocketAddr> {
         Url::parse(&self.av_transport.control)?
             .authority()
@@ -207,7 +237,7 @@ impl Device {
             .ok()
     }
 
-    /// Its biggest icon, however big a device says its icons are.
+    /// Returns the largest icon.
     pub fn icon(&self) -> Option<&Icon> {
         self.icons
             .iter()

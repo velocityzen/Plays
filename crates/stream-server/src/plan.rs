@@ -1,20 +1,24 @@
-//! Deciding what a device gets: the least work that fits what it plays.
-//! The file or stream as it is, if it can; else HLS or an MPEG-TS stream,
-//! with each track copied when the device decodes it and re-encoded when
-//! it doesn't. Bitmap subtitles picked from the media are drawn into the
-//! video, and adjustments done to its picture, which is re-encoded for
-//! them where it can be; where it can't, it's copied without them. A gamma
-//! alone isn't worth Dolby Vision the device shows: that video goes with
-//! it, unbent, and is bent only where it's re-encoded anyway. Text
-//! subtitles are drawn in too where the video is re-encoded anyway, and
-//! are re-encoded for as bitmaps are where the device can't show them as
-//! here: styled ones (ASS, SSA), any to a device that shows none it's
-//! given, and any at all where the request asks for them always to be. Video
-//! re-encoded is turned and shaped as its file says, and so is video a
-//! copy would show otherwise, where it can be. Video of another shape than
-//! the screen of a device that stretches whatever it's given to fill it is
-//! re-encoded fitted to it, with black around it, where it can be. A sound
-//! delay has the media sent other than as it is, where it can be.
+//! The choice of what a device gets, with the least work that fits its
+//! profile.
+//!
+//! A file or a stream goes as it is, if the device can play it. Other media
+//! goes as HLS or as an MPEG-TS stream. The server copies each track that the
+//! device decodes, and re-encodes the others.
+//!
+//! These things make the server re-encode video that it can otherwise copy, if
+//! there is an encoder:
+//!
+//! - Bitmap subtitles, which the server draws into the video.
+//! - Text subtitles that the device cannot show, or that the request wants in
+//!   the video.
+//! - Adjustments to the picture. A gamma alone does not count if the device
+//!   shows the Dolby Vision of the video.
+//! - A display matrix or an aspect ratio that a copy loses.
+//! - A device that stretches every picture to fill its screen, if the picture
+//!   has another shape.
+//!
+//! A sound delay makes the server repackage the media instead of sending it as
+//! it is.
 
 use ::hdr::ToneMapping;
 use filters::{Deblock, Filters};
@@ -29,121 +33,175 @@ use crate::server::CastRequest;
 use crate::subtitles::SubtitleSource;
 use crate::wav::Pcm;
 
-/// Which stream of a kind to play.
+/// The choice of a stream of one kind.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Pick {
-    /// The one the file marks as default, else the first.
+    /// The stream that the source marks as the default, or the first one if it
+    /// marks none.
     #[default]
     Best,
+    /// The stream with this index, see
+    /// [`StreamInfo::index`](crate::StreamInfo::index).
     Stream(usize),
-    /// None of this kind.
+    /// No stream of this kind.
     Off,
 }
 
-/// How the device gets the media.
+/// The way in which the device gets the media.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Delivery {
-    /// The stream's own URL, which the device fetches itself.
+    /// The device fetches the stream from its own URL.
     Direct,
-    /// The file as it is, with Range requests.
+    /// The server sends the file without changes, and the device can request
+    /// byte ranges.
     File,
-    /// An HLS playlist of segments made as the device asks for them.
+    /// The server sends an HLS playlist, and makes the segments while the
+    /// device plays.
     Hls(Segments),
-    /// A progressive MPEG-TS stream, from where the device asks.
+    /// The server sends one continuous MPEG-TS stream, from the time that the
+    /// device asks for.
     Stream,
-    /// The sound alone, made as it's sent in this container: a progressive
-    /// stream (AAC or FLAC), from where the device asks; or a file of a
-    /// length known before it's made (WAV), with Range requests.
+    /// The server sends only sound, in this container.
+    ///
+    /// AAC and FLAC are a continuous stream, from the time that the device
+    /// asks for. A WAV file has a known length, and the device can request
+    /// byte ranges.
     Sound(Container),
 }
 
 impl Delivery {
-    /// Whether it starts where `start=` in its URL says, and can't be
-    /// fetched from elsewhere in it: a progressive stream of the sound
-    /// alone.
+    /// Returns `true` if the URL must say at which time playback starts.
+    ///
+    /// This is the case for a continuous stream of sound,
+    /// [`Sound`](Self::Sound) in any container except WAV. To start at another
+    /// time, add the query parameter `start` with the time in seconds to
+    /// [`Cast::url`](crate::Cast::url).
     pub fn starts_at_url(self) -> bool {
         matches!(self, Self::Sound(container) if container != Container::Wav)
     }
 }
 
+/// The way in which the server makes the video.
 #[derive(Clone, PartialEq, Debug)]
 pub enum VideoPlan {
+    /// The server sends the video of the source without re-encoding it.
     Copy {
+        /// The index of the video stream in the source.
         stream: usize,
+        /// The codec of the video.
         codec: VideoCodec,
-        /// Repackaged with Dolby Vision's own signalling, its configuration
-        /// in the init segment and each sample's RPU, for a device that
-        /// shows its profile; else as its base layer. A file sent as it is
-        /// keeps what it has.
+        /// Whether repackaged video keeps its Dolby Vision metadata.
+        ///
+        /// If `false`, the device gets the base layer. A file that the server
+        /// sends as it is always keeps its Dolby Vision, and this field is
+        /// `false` for it.
         dolby_vision: bool,
     },
+    /// The server decodes the video and encodes it again on a hardware
+    /// encoder.
     Encode {
+        /// The index of the video stream in the source.
         stream: usize,
+        /// The codec of the source.
         from: VideoCodec,
+        /// The codec of the new video.
         to: VideoCodec,
-        /// FFmpeg's name for the hardware encoder.
+        /// The FFmpeg name of the hardware encoder.
         encoder: &'static str,
+        /// The width of the new video in pixels.
         width: u32,
+        /// The height of the new video in pixels.
         height: u32,
+        /// Whether the new video has 10 bits for each color sample, and not 8.
         ten_bit: bool,
-        /// Kept, where the device shows it and the encoding is 10-bit:
-        /// HDR10 or HLG, as Dolby Vision's base layer is too, its reshaping
-        /// lost, or HDR10 that IPT is reshaped into. HDR not kept is fitted
-        /// to SDR.
+        /// The HDR format of the new video, or `None` for SDR.
+        ///
+        /// The new video keeps HDR only if it has 10 bits and the device shows
+        /// the format. Dolby Vision becomes HDR10 or HLG. In all other cases,
+        /// the server converts HDR to SDR.
         hdr: Option<Hdr>,
+        /// The bit rate of the new video in bits per second.
         bit_rate: u64,
-        /// Where the picture goes in each frame, its left, top, width and
-        /// height, black around it: fitted to the screen of a device that
-        /// stretches whatever it's given to fill it (`Profile::fills`).
-        /// None, all of it.
+        /// The position of the picture in each frame, as left, top, width and
+        /// height in pixels.
+        ///
+        /// The rest of the frame is black. The server uses this for a device
+        /// that stretches every picture, see [`Profile::fills`]. `None` if the
+        /// picture fills the frame.
         fitted: Option<[u32; 4]>,
-        /// Dolby Vision profile 7's two layers composed into the master
-        /// first, where its enhancement layer adds to its base layer
-        /// (`VideoInfo::enhanced`).
+        /// Whether the server first combines the two layers of Dolby Vision
+        /// profile 7.
+        ///
+        /// See [`VideoInfo::enhanced`].
         composed: bool,
-        /// How many times its frame rate is halved, a frame of each two
-        /// kept: while it's above 60, which HLS allows no more than, and
-        /// once more for a version of a ladder at half its rate.
+        /// The number of times that the server halves the frame rate.
+        ///
+        /// Each time, it keeps one of two frames. The server halves the rate
+        /// until it is not above 60 frames per second, which is the limit of
+        /// HLS.
         halved: u32,
     },
 }
 
+/// The way in which the server makes the sound.
 #[derive(Clone, PartialEq, Debug)]
 pub enum AudioPlan {
+    /// The server sends the sound of the source without re-encoding it.
     Copy {
+        /// The index of the audio stream in the source.
         stream: usize,
+        /// The codec of the sound.
         codec: AudioCodec,
     },
+    /// The server decodes the sound and encodes it again.
     Encode {
+        /// The index of the audio stream in the source.
         stream: usize,
+        /// The codec of the source.
         from: AudioCodec,
+        /// The codec of the new sound.
         to: AudioCodec,
+        /// The number of channels of the new sound.
         channels: u16,
+        /// The sample rate of the new sound in Hz.
         sample_rate: u32,
+        /// The bit rate of the new sound in bits per second.
         bit_rate: u64,
     },
 }
 
-/// What a cast serves.
+/// What the server sends for a cast, and how it makes it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Plan {
+    /// The way in which the device gets the media.
     pub delivery: Delivery,
+    /// The way in which the server makes the video, or `None` if the cast has
+    /// no video.
     pub video: Option<VideoPlan>,
+    /// The way in which the server makes the sound, or `None` if the cast has
+    /// no sound.
     pub audio: Option<AudioPlan>,
-    /// The subtitles drawn into the video: bitmap ones, a stream of the
-    /// media or of a file beside it, or text ones the request has drawn.
+    /// The subtitles that the server draws into the video, or `None` if it
+    /// draws none.
     pub subtitles: Option<SubtitleSource>,
-    /// Seconds the sound is sent after the picture (negative: before it).
+    /// The delay of the sound after the picture, in seconds.
+    ///
+    /// A negative value plays the sound before the picture. This is 0 if the
+    /// server cannot apply the delay of the request.
     pub audio_delay: f64,
-    /// What's done to the picture as it's re-encoded.
+    /// The changes to the picture, or `None` if the server changes nothing or
+    /// does not re-encode the video.
     pub adjustments: Option<Adjustments>,
-    /// How HDR is fitted to SDR as it's re-encoded, as the request asks:
-    /// by the video's own curves only where PQ is so fitted; as by default
-    /// where nothing is.
+    /// The tone mapping, which converts HDR to SDR.
+    ///
+    /// This is the default if the server does not convert HDR to SDR. For HLG
+    /// video, [`own`](ToneMapping::own) is always `false`.
     pub tone: ToneMapping,
-    /// What's done to the video's frames as it's re-encoded, as the request
-    /// asks: deinterlaced, each field a frame, where they're interlaced;
-    /// deblocked. Nothing where it isn't re-encoded.
+    /// The filters for the frames, or the default if the server does not
+    /// re-encode the video.
+    ///
+    /// The server deinterlaces only interlaced video, see
+    /// [`VideoInfo::interlaced`].
     pub filters: Filters,
 }
 
@@ -181,15 +239,14 @@ impl Plan {
         if let Some(VideoPlan::Encode { bit_rate, .. }) = &mut self.video {
             // Each bit of its rate is 2.2 bits of its bandwidth.
             let less = (over * 10).div_ceil(22);
-            *bit_rate = bit_rate
-                .saturating_sub(less)
-                .max((*bit_rate).min(LEAST_RATE));
+            *bit_rate = bit_rate.saturating_sub(less).max((*bit_rate).min(MIN_RATE));
         }
     }
 
-    /// A few words on what happens to the media, for a person:
-    /// "as is", "repackaged", "re-encoded to H.264, subtitles drawn in",
-    /// "re-encoded to H.264, fitted to the screen".
+    /// Returns a short description of the plan, for a person to read.
+    ///
+    /// Two examples are "repackaged" and "re-encoded to H.264, subtitles drawn
+    /// in".
     pub fn describe(&self) -> String {
         if matches!(self.delivery, Delivery::Direct | Delivery::File) {
             return "as is".into();
@@ -404,10 +461,10 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 /// the video re-encoded for them, and a sound delay has the media sent
 /// other than as it is.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
-    if request.profile.player {
+    if request.profile.is_player {
         return to_a_player(media, request);
     }
-    if request.profile.as_it_is
+    if request.profile.sends_as_is
         && let Some(plan) = untouched(media, request)
     {
         return Ok(plan);
@@ -579,7 +636,7 @@ fn as_it_is(
     Some(sent_as_it_is(media, delivery, video, audio))
 }
 
-/// The plan for a player of its own (`Profile::player`): the file, or the
+/// The plan for a player of its own (`Profile::is_player`): the file, or the
 /// stream's URL, as it is, whatever is asked, with the streams picked,
 /// which it plays as it picks them itself. It shows the subtitles, sound
 /// delay and picture changes asked for itself, so none is drawn here.
@@ -596,7 +653,7 @@ fn to_a_player(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> 
     Ok(sent_as_it_is(media, delivery, video, audio))
 }
 
-/// The plan for a device sent all as it is (`Profile::as_it_is`), whatever
+/// The plan for a device sent all as it is (`Profile::sends_as_is`), whatever
 /// is to be done to it: it plays the sound it would of the file. None where
 /// that isn't the sound picked, where a stream comes as a playlist, and
 /// where its URL would tell the device a password.
@@ -1062,11 +1119,11 @@ const LADDER: [((u32, u32), bool); 5] = [
 /// devices that play 1080p only at 30 frames a second or less.
 const HALF_RATE: (u32, u32) = (1920, 1080);
 /// The frames a second above which a ladder has a version at half them.
-const MOST_FULL_RATE: f64 = 30.0;
+const MAX_FULL_RATE: f64 = 30.0;
 
 /// The fewest bits a second a version is re-encoded at to say that it's
 /// lighter than the one before it.
-const LEAST_RATE: u64 = 300_000;
+const MIN_RATE: u64 = 300_000;
 
 /// Lighter versions of the video `top` sends over HLS, for a player that
 /// can't play it to pick from: fitted in each box of `LADDER` at its frame
@@ -1143,7 +1200,7 @@ pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Ve
     let slower = |rate: Option<f64>, than: Option<f64>| {
         rate.zip(than).is_some_and(|(rate, than)| rate < than)
     };
-    let fast = rate(&whole).is_some_and(|rate| rate > MOST_FULL_RATE + ABOUT_A_FRAME_RATE);
+    let fast = rate(&whole).is_some_and(|rate| rate > MAX_FULL_RATE + ABOUT_A_FRAME_RATE);
     let mut boxes: Vec<((u32, u32), u32)> = LADDER
         .iter()
         .filter(|(_, h264)| *h264 || codec == VideoCodec::Hevc)
@@ -1327,16 +1384,16 @@ fn plan_audio(
 
 /// The most frames a second HLS allows (Apple's HLS Authoring
 /// Specification, 1.19).
-const MOST_FRAME_RATE: f64 = 60.0;
+const MAX_FRAME_RATE: f64 = 60.0;
 /// How far past a frame rate a video's may be and still be taken as at
 /// it: a file's average can be a little off.
 const ABOUT_A_FRAME_RATE: f64 = 0.5;
 
-/// How many times `rate` is halved to be no more than `MOST_FRAME_RATE`.
+/// How many times `rate` is halved to be no more than `MAX_FRAME_RATE`.
 fn halvings(rate: f64) -> u32 {
     let mut halved = 0;
     let mut rate = rate;
-    while rate.is_finite() && rate > MOST_FRAME_RATE + ABOUT_A_FRAME_RATE {
+    while rate.is_finite() && rate > MAX_FRAME_RATE + ABOUT_A_FRAME_RATE {
         rate /= 2.0;
         halved += 1;
     }

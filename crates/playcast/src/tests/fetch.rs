@@ -86,18 +86,18 @@ fn what_fails_for_good_is_what_is_not_there() {
     let client = Client::default();
     let missing = client.open(&served.url("gone.m4s"), None).err().unwrap();
     assert_eq!(missing, Error::Status(404));
-    assert!(missing.for_good());
+    assert!(missing.is_permanent());
     let busy = client.open(&served.url("busy.m4s"), None).err().unwrap();
     assert_eq!(busy, Error::Status(503));
-    assert!(!busy.for_good());
+    assert!(!busy.is_permanent());
     let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = closed.local_addr().unwrap();
     drop(closed);
     let url = Url::parse(&format!("http://{address}/video.m3u8")).unwrap();
     let unreachable = client.open(&url, None).err().unwrap();
     assert!(matches!(unreachable, Error::Failed(_)), "{unreachable:?}");
-    assert!(!unreachable.for_good());
-    assert!(Error::Unreadable("not a playlist".into()).for_good());
+    assert!(!unreachable.is_permanent());
+    assert!(Error::Unreadable("not a playlist".into()).is_permanent());
 }
 
 #[test]
@@ -133,13 +133,13 @@ fn a_fetch_is_named_by_its_file_and_measured_by_its_time() {
 fn what_another_plays_sends_comes_only_from_the_server_proven() {
     let (sent, other) = (Sent::start(), Sent::start());
     let bytes = std::fs::read(Sent::file()).unwrap();
-    let client = Client::proven(&sent.certificate).unwrap();
+    let client = Client::with_certificate(&sent.certificate).unwrap();
     assert_eq!(all_of(&mut client.open(&sent.url, None).unwrap()), bytes);
     let mut range = client.open(&sent.url, Some((100, Some(199)))).unwrap();
     assert_eq!(all_of(&mut range), bytes[100..200]);
 
     for unproven in [
-        Client::proven(&other.certificate).unwrap(),
+        Client::with_certificate(&other.certificate).unwrap(),
         Client::default(),
     ] {
         match unproven.open(&sent.url, None) {
@@ -153,7 +153,7 @@ fn what_another_plays_sends_comes_only_from_the_server_proven() {
 #[test]
 fn what_isnt_a_certificate_proves_nothing() {
     for not_one in ["", "MIIB", "-----BEGIN CERTIFICATE-----\n"] {
-        let refused = Client::proven(not_one).err();
+        let refused = Client::with_certificate(not_one).err();
         assert!(matches!(refused, Some(Error::Unreadable(_))), "{not_one:?}");
     }
 }

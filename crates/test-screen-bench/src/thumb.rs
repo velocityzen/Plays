@@ -1,40 +1,52 @@
-//! A picture shrunk to 16×9 grey cells, each the average of its part:
-//! what the window's pictures and the clip's frames are compared by.
+//! Small gray versions of pictures, for the comparison of captured pictures
+//! with the frames of a clip.
+//!
+//! A thumbnail has 16×9 cells. Each cell is the average gray value of its part
+//! of the picture.
 
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-/// Cells across.
+/// The number of cells in a row.
 pub const COLUMNS: usize = 16;
-/// Cells down.
+/// The number of rows.
 pub const ROWS: usize = 9;
-/// Cells in all.
+/// The number of cells in a thumbnail.
 pub const CELLS: usize = COLUMNS * ROWS;
-/// Pixels across and down a cell of what the clip's frames are shrunk to
-/// first, each pixel its part's mean.
+/// The width and height of a cell, in pixels, in the reduced picture that a
+/// frame of the clip is first scaled to.
 pub const SAMPLES: usize = 16;
 
-/// The rows compared, the third to the seventh of nine: clear of what a
-/// player draws over the top of its video (its window's buttons, a title,
-/// a note of what a key did) and over the bottom (its controls, and the
-/// time over the seek bar).
+/// The rows that are compared, which are the third to the seventh of nine.
+///
+/// A player often draws over the other rows. The top has the window buttons,
+/// the title and short messages, and the bottom has the controls.
 pub const COMPARED: Range<usize> = 2..7;
-/// The cells compared.
+/// The number of cells that are compared.
 pub const COMPARED_CELLS: usize = (COMPARED.end - COMPARED.start) * COLUMNS;
 
-/// A part of a picture, in its pixels.
+/// A rectangle in a picture, a window or a display.
+///
+/// The unit is pixels for a picture, and points for a window or a display.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
+    /// The left edge.
     pub x: f64,
+    /// The top edge.
     pub y: f64,
+    /// The width.
     pub width: f64,
+    /// The height.
     pub height: f64,
 }
 
 impl Rect {
-    /// The biggest rect of `aspect` (width over height) that fits in
-    /// `outer`, in its middle, as a player fits a video to its window.
+    /// Returns the largest rectangle with the shape `aspect` that fits in the
+    /// middle of `outer`.
+    ///
+    /// `aspect` is the width divided by the height. A player fits a video in
+    /// its window in the same way.
     pub fn fitted(outer: Rect, aspect: f64) -> Rect {
         let (width, height) = if outer.width / outer.height > aspect {
             (outer.height * aspect, outer.height)
@@ -50,14 +62,21 @@ impl Rect {
     }
 }
 
-/// A picture's grey cells, row by row.
+/// The gray values of a thumbnail, row by row, from 0 for black to 255 for
+/// white.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Thumb(pub [u8; CELLS]);
 
 impl Thumb {
-    /// `rect` of a BGRA picture `width`×`height` whose rows start `stride`
-    /// bytes apart, shrunk, its grey (B + 2G + R) / 4. None when `pixels`
-    /// is too short for such a picture, or `rect` isn't inside it.
+    /// Shrinks the part `rect` of a BGRA picture, which has 4 bytes for each
+    /// pixel.
+    ///
+    /// `width` and `height` are the size of the picture in pixels, and
+    /// `stride` is the number of bytes from one row to the next. The gray
+    /// value of a pixel is (B + 2G + R) / 4.
+    ///
+    /// Returns `None` if `stride` or `pixels` is too small for the picture.
+    /// Also returns `None` if `rect` is empty or not inside the picture.
     pub fn of_bgra(
         pixels: &[u8],
         stride: usize,
@@ -83,8 +102,12 @@ impl Thumb {
         }))
     }
 
-    /// A grey picture `width`×`height` whose rows start `stride` bytes
-    /// apart, shrunk whole. None when `pixels` is too short for it.
+    /// Shrinks a gray picture, which has 1 byte for each pixel.
+    ///
+    /// `width` and `height` are the size of the picture in pixels, and
+    /// `stride` is the number of bytes from one row to the next. Returns
+    /// `None` if the picture is empty, or if `stride` or `pixels` is too small
+    /// for it.
     pub fn of_grey(pixels: &[u8], stride: usize, width: usize, height: usize) -> Option<Self> {
         if width == 0
             || height == 0
@@ -132,7 +155,7 @@ impl Thumb {
         Self(cells)
     }
 
-    /// The cells compared, row by row.
+    /// Returns the cells that are compared, row by row.
     pub fn compared(&self) -> &[u8] {
         &self.0[COMPARED.start * COLUMNS..COMPARED.end * COLUMNS]
     }

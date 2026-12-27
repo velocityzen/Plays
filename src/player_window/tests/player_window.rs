@@ -14,7 +14,7 @@ use ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_SIZE};
 
 fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
-        .read_with(cx, |player_window, _| player_window.players())
+        .read_with(cx, |player_window, _| player_window.all_blocks())
         .unwrap()
 }
 
@@ -99,7 +99,7 @@ fn blocks_filter_again_as_settings_say_once_that_changes(cx: &mut TestAppContext
     assert_eq!(filtering(&both, &cx), [(true, Light), (false, Light)]);
     change(&mut cx, |s| s.deinterlace = true);
     assert_eq!(filtering(&both, &cx), [(true, Light), (true, Light)]);
-    let reels = both[1].read_with(&cx, |view, _| view.reels());
+    let reels = both[1].read_with(&cx, |view, _| view.shows_reel());
     assert!(!reels, "quietly");
     both[1].update(&mut cx, |view, cx| view.turn_deinterlace(|_| false, cx));
     change(&mut cx, another);
@@ -180,7 +180,7 @@ fn blocks_scale_up_again_as_settings_say_once_that_changes(cx: &mut TestAppConte
 
     change(&mut cx, |s| s.upscaling = Sharp);
     assert_eq!(upscalings(&both, &cx), [Sharp, Sharp]);
-    let reels = both[1].read_with(&cx, |view, _| view.reels());
+    let reels = both[1].read_with(&cx, |view, _| view.shows_reel());
     assert!(!reels, "quietly");
     both[1].update(&mut cx, |view, cx| view.set_upscaling(Smooth, cx));
     change(&mut cx, another);

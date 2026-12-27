@@ -62,9 +62,9 @@ fn client() -> Result<Client> {
     let client = Client::start(server, extension, token, |token| {
         println!("ROON_TOKEN={token}");
     })?;
-    if client.enabled(Duration::from_secs(3)).is_err() {
+    if client.wait_until_enabled(Duration::from_secs(3)).is_err() {
         println!("enable \"Roon crate\" in Roon: Settings, Extensions");
-        client.enabled(Duration::from_secs(120))?;
+        client.wait_until_enabled(Duration::from_secs(120))?;
     }
     // Its zones come right after.
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -113,7 +113,7 @@ fn play(name: &str, url: &str, next: Option<&str>) -> Result<()> {
     let client = client()?;
     let zones = client.zones();
     let zone = (zones.iter().find(|zone| zone.name == name)).ok_or("no zone called that")?;
-    let (session, mut events) = client.session(&zone.id)?;
+    let (session, mut events) = client.start_session(&zone.id)?;
     let mut last = session.play(&media(url), 0.0)?;
     if let Some(next) = next {
         last = session.set_next(Some(&media(next)))?.unwrap_or(last);

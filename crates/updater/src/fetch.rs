@@ -1,7 +1,8 @@
-//! Fetching over HTTPS: the feed, read as it comes, and downloads into a
-//! file, no bigger than the feed says, hashed as they come. Plain HTTP
-//! only to this machine, and only in tests and debug builds
-//! (`LOCAL_HTTP`); a redirect from HTTPS stays HTTPS.
+//! Downloads the feed and the update files with HTTPS.
+//!
+//! A download stops if it is larger than the feed says, and its SHA-256 is
+//! calculated while it arrives. Tests and debug builds can also use HTTP, but
+//! only to this computer. A redirect from HTTPS must also use HTTPS.
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
@@ -35,7 +36,8 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    /// Saying it's `user_agent`, such as `Plays/0.1.0`.
+    /// Creates a client. It sends `user_agent`, such as `Plays/0.1.0`, with
+    /// each request.
     pub fn new(user_agent: &str) -> Self {
         Self {
             https: agent(true, user_agent),
@@ -44,13 +46,17 @@ impl Client {
         }
     }
 
-    /// What `url` answers, to read as it comes; dropped, it stops coming.
+    /// Requests `url`, and returns the body of the response to read. The
+    /// transfer stops when the returned value is dropped.
     pub fn open(&self, url: &Url) -> Result<impl BufRead + use<>> {
         Ok(BufReader::new(self.get(url)?))
     }
 
-    /// `file`, from `url`, into `to`, as the feed says it is; `progress`
-    /// told how many bytes have come. Kept if it's there already.
+    /// Downloads `file` from `url` to the path `to`, and checks its size and
+    /// its SHA-256.
+    ///
+    /// `progress` gets the number of bytes that arrived. If the correct file
+    /// exists already, there is no download.
     pub fn download(
         &self,
         url: &Url,

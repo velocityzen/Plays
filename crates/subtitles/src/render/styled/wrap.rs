@@ -1,5 +1,4 @@
-//! How wide a line's rows go and where it wraps into them, at spaces, as
-//! full as they go or as even, and how they line up across where they wrap.
+//! The width of a line, and where it wraps into rows.
 
 use std::ops::Range;
 use std::rc::Rc;

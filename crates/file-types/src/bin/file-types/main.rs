@@ -1,13 +1,23 @@
-//! `file-types write ICONS MIME_ICONS DOCUMENT_TYPES DESKTOP_FILE [--font
-//! FILE]` writes, from the formats Plays opens, what macOS and Linux are
-//! told of them: an icon for each format into the folder `ICONS`, its
-//! extension in the Fira font found (or `FILE`), and each MIME type's
-//! into `MIME_ICONS`; the document types into `DOCUMENT_TYPES`; and the
-//! MIME types into the desktop file `DESKTOP_FILE`. `file-types iconsets
-//! ICONS FOLDER` draws the icons macOS's document types point at, from
-//! those in `ICONS`, as iconsets in `FOLDER` for `iconutil` to make
-//! `.icns` of. `script/file-types` and `script/bundle-macos` run them,
-//! passing the workspace's files.
+//! Writes the files that macOS and Linux need to offer Plays for its formats.
+//!
+//! ```text
+//! file-types write ICONS MIME_ICONS DOCUMENT_TYPES DESKTOP_FILE [--font FILE]
+//! file-types iconsets ICONS FOLDER
+//! ```
+//!
+//! The command `write` creates these files:
+//!
+//! - an SVG icon for each format in the folder `ICONS`
+//! - an SVG icon for each MIME type in the folder `MIME_ICONS`
+//! - the document types for macOS in the file `DOCUMENT_TYPES`
+//! - the MIME types in the existing desktop file `DESKTOP_FILE`
+//!
+//! All other SVG files in the two folders are removed. The labels on the icons
+//! use the font in `FILE`, or else an installed font of the Fira family.
+//!
+//! The command `iconsets` reads the icons in the folder `ICONS`. It writes an
+//! iconset for each document type of macOS to `FOLDER`. The macOS program
+//! `iconutil` makes an `.icns` file from each iconset.
 
 #![forbid(unsafe_code)]
 

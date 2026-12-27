@@ -1,46 +1,57 @@
-//! What goes over the socket: JSON, an object to a line, each way.
+//! The messages on the socket: JSON in both directions, with one object on
+//! each line.
 //!
-//! A client asks, each request with an `id` of its choosing, which its
-//! answer carries back:
+//! # Requests
+//!
+//! A client sends requests. Each request can have an `id` that the client
+//! chooses, and the answer has the same `id`.
 //!
 //! - `{"id": 1, "method": "call", "command": "block.playback.seek", "args":
-//!   {"time": 30}, "target": {"window": "2"}}` runs a command, as a key
-//!   would; `args` and `target` may be left out.
-//! - `{"method": "commands"}` lists every command, by id, as `describe`
-//!   describes one: `{"method": "describe", "command":
-//!   "block.playback.seek"}`.
-//! - `{"method": "subscribe", "scope": "all", "positions": true}` hears
-//!   events from now on: the app's (`"app"`), one window's (`{"window":
-//!   "2"}`) or, as it is left out, all; with positions, at most once a
-//!   second. `{"method": "unsubscribe"}` hears none.
-//! - `{"method": "cue", "name": "block.3fa9c2d1.position@120.5s"}`, once
-//!   subscribed, hears that block reach that time, or with `…@345f` that
-//!   frame, or with `…@end`, `…@-5s` or `…@-120f` that back from its end,
-//!   or with `…@+10s` or `…@+300f` play so much more, once, as it does
-//!   (`events::cues`): an event whose type is the cue's name. Its answer
-//!   is the block's id and its window's: `{"block": "3fa9c2d1", "window":
-//!   "2"}`. The cues set go once it's heard, or as it unsubscribes;
-//!   subscribing again keeps them.
-//! - `{"method": "hello"}` asks which Plays answers: its version and
-//!   process id.
-//! - `{"method": "hand_over", "urls": [...]}` is what a Plays started with
-//!   files hands the one running: it opens them and comes to the front.
+//!   {"time": 30}, "target": {"window": "2"}}` runs a command, in the same way
+//!   as a key does. The fields `args` and `target` are optional.
+//! - `{"method": "commands"}` lists the descriptions of all commands, sorted
+//!   by id.
+//! - `{"method": "describe", "command": "block.playback.seek"}` returns the
+//!   description of one command.
+//! - `{"method": "subscribe", "scope": "all", "positions": true}` starts to
+//!   send events. The scope is `"app"`, `"all"`, or one window, as `{"window":
+//!   "2"}`. The default is `"all"`. With `positions`, the client also gets the
+//!   positions of blocks, at most once a second.
+//! - `{"method": "unsubscribe"}` stops the events and removes the cues.
+//! - `{"method": "cue", "name": "block.3fa9c2d1.position@120.5s"}` sets a cue,
+//!   which reports once that a block reached a place. The module
+//!   `events::cues` lists the places. The client must subscribe first. The
+//!   answer has the ids of the block and of its window, `{"block": "3fa9c2d1",
+//!   "window": "2"}`. The type of the event is the name of the cue. The client
+//!   keeps its cues if it subscribes again.
+//! - `{"method": "hello"}` returns the version of Plays, its process id and
+//!   the number of the client.
+//! - `{"method": "hand_over", "urls": [...]}` opens files and streams, and
+//!   brings Plays to the front. A Plays that starts with files sends it to the
+//!   one that already runs.
 //!
-//! Plays answers each in turn: `{"id": 1, "result": ...}`, or why not,
-//! as `api::Error` says it, always with a message: `{"id": 1, "error":
-//! "not_found", "what": "window", "name": "9", "message": "no window 9"}`;
-//! a request it can't read is a `bad_request`. Events come between answers
-//! as they happen, each `{"type": ..., "payload": ...}`, with no id: those
-//! told as a request runs, such as its command's `app.command_run`, before its
-//! answer, and what the command changes after, once that has settled.
-//! Readers ignore fields they don't know, so later versions can add them.
+//! # Answers and events
+//!
+//! The answer to a request is `{"id": 1, "result": ...}`. If the request
+//! failed, the answer has the fields of an [`Error`] and a message: `{"id": 1,
+//! "error": "not_found", "what": "window", "name": "9", "message": "no window
+//! 9"}`. If Plays cannot read the request, the error is `bad_request`.
+//!
+//! An event is `{"type": ..., "payload": ...}`, without an id. Events can come
+//! between answers. Events from before the answer, such as `app.command_run`
+//! of the command, arrive before it. Events for what the command changed
+//! arrive after the answer, because Plays sends them when the change is
+//! complete.
+//!
+//! Readers must ignore fields that they do not know, so that later versions
+//! can add more.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::api::{Error, Target};
 
-/// A request, and the id its answer carries.
+/// A request, with the id that its answer must have.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -49,13 +60,14 @@ pub struct Request {
     pub ask: Ask,
 }
 
-/// What a client asks.
+/// The kinds of requests, with their parameters.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
 pub enum Ask {
-    /// Which Plays this is.
+    /// Returns the version of Plays, its process id and the number of the
+    /// client.
     Hello,
-    /// Run `command`.
+    /// Runs a command on a target.
     Call {
         command: String,
         #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -63,30 +75,35 @@ pub enum Ask {
         #[serde(default, skip_serializing_if = "Target::is_empty")]
         target: Target,
     },
-    /// Every command, described, by id.
+    /// Returns the descriptions of all commands, sorted by id.
     Commands,
-    /// `command`, described.
+    /// Returns the description of one command.
     Describe { command: String },
-    /// Hear events from now on, and only these, with positions or not.
+    /// Sends the events of `scope` from now on, in place of those that the
+    /// client heard before. With `positions`, it also sends the positions of
+    /// blocks.
     Subscribe {
         #[serde(default)]
         scope: Heard,
         #[serde(default)]
         positions: bool,
     },
-    /// Hear none.
+    /// Stops the events, and removes the cues.
     Unsubscribe,
-    /// Hear the cue `name`, once, as its block reaches it.
+    /// Reports once that a block reached the place that `name` holds.
     Cue { name: String },
-    /// Open `urls`, files by their full paths and streams, and come to the
-    /// front; with none, bring the window in front forward.
+    /// Opens `urls`, which are full paths and URLs, and brings Plays to the
+    /// front.
+    ///
+    /// If the list is empty, it only brings the window in front forward, or
+    /// opens a new window if there is none.
     HandOver {
         #[serde(default)]
         urls: Vec<String>,
     },
 }
 
-/// Whose events a client hears: a window by name, as a target names it.
+/// The events that a client hears. A window has a name, as in a target.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Heard {
@@ -96,7 +113,8 @@ pub enum Heard {
     Window(String),
 }
 
-/// What a request comes back with, by its `id`.
+/// Returns the answer to the request with the id `id`, for the result
+/// `outcome`.
 pub fn answer(id: &Value, outcome: Result<Value, Error>) -> Value {
     match outcome {
         Ok(result) => json!({"id": id, "result": result}),
@@ -115,42 +133,48 @@ pub fn answer(id: &Value, outcome: Result<Value, Error>) -> Value {
     }
 }
 
-/// What a request Plays can't read comes back with: `why`.
+/// Returns the answer to a request that Plays cannot read. `why` is the
+/// reason.
 pub fn bad_request(id: &Value, why: &str) -> Value {
     json!({"id": id, "error": "bad_request", "message": why})
 }
 
-/// Read `line` as a request, or say why it isn't one, with its id if it
-/// has one.
+/// Reads a line as a request.
+///
+/// If the line is not a request, the error has its id, or null, and the
+/// reason.
 pub fn read(line: &str) -> Result<Request, (Value, String)> {
     let value: Value = serde_json::from_str(line).map_err(|err| (Value::Null, err.to_string()))?;
     let id = value.get("id").cloned().unwrap_or_default();
     serde_json::from_value(value).map_err(|err| (id, err.to_string()))
 }
 
-/// What came over the socket, read by a client.
+/// A message that a client received.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Incoming {
-    /// An event: its type and payload.
+    /// An event, with its type and payload.
     Event { kind: String, payload: Value },
-    /// The answer to the request with `id`.
+    /// The answer to the request with the id `id`.
     Answer {
         id: Value,
         outcome: Result<Value, Refusal>,
     },
 }
 
-/// Why a request didn't do what it asked.
+/// The reason that Plays gave for a request that failed.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
-    /// The command didn't run, or couldn't do it.
+    /// The command did not run, or it failed.
     Command(Error),
-    /// Plays couldn't read the request, or this couldn't read the answer.
+    /// Plays did not understand the request, or this client does not know the
+    /// error in the answer.
     BadRequest(String),
 }
 
 impl Incoming {
-    /// Read `line`, as Plays sends it.
+    /// Reads a line that Plays sent.
+    ///
+    /// If the line is not a message, the error says why.
     pub fn read(line: &str) -> Result<Self, String> {
         let value: Value = serde_json::from_str(line).map_err(|err| err.to_string())?;
         if let Some(kind) = value.get("type").and_then(Value::as_str) {

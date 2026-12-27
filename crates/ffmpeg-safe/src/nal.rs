@@ -1,12 +1,17 @@
-//! H.264's and HEVC's NAL units, and a stream's extradata, which holds them
-//! in Annex B or a record of them (avcC, hvcC).
+//! The NAL units of H.264 and HEVC video, and the extradata of a stream.
+//!
+//! A NAL unit is the smallest separate part of such a video. The extradata
+//! holds the units that a decoder needs before the first picture. It has one
+//! of two forms: the Annex B byte stream, or a configuration record (`avcC` or
+//! `hvcC`).
 
 use std::ffi::c_int;
 use std::ptr;
 
 use ffmpeg_next::{codec, ffi};
 
-/// `parameters`' extradata, empty where they have none.
+/// Returns the extradata of a stream, which is the setup data for its decoder.
+/// It is empty if the stream has none.
 pub fn extradata(parameters: &codec::Parameters) -> &[u8] {
     // SAFETY: the parameters own `extradata_size` bytes of extradata while
     // they are borrowed.
@@ -20,10 +25,10 @@ pub fn extradata(parameters: &codec::Parameters) -> &[u8] {
     }
 }
 
-/// `parameters` with `data` for their extradata, in place of what they
-/// had: a clone, leaving them as they are, as a stream's are its own and
-/// what `extradata` gives of them is borrowed. None where FFmpeg can't hold
-/// that much.
+/// Returns a copy of `parameters` that has `data` as its extradata.
+///
+/// `parameters` does not change. Returns `None` if the data is too large for
+/// FFmpeg, or if there is no memory for it.
 pub fn with_extradata(parameters: &codec::Parameters, data: &[u8]) -> Option<codec::Parameters> {
     let size = c_int::try_from(data.len()).ok()?;
     let padding = ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
@@ -45,8 +50,10 @@ pub fn with_extradata(parameters: &codec::Parameters, data: &[u8]) -> Option<cod
     Some(own)
 }
 
-/// The NAL units of an Annex B byte stream, without their start codes, or
-/// the zeros before one (a 4-byte start code's).
+/// Returns the NAL units of an Annex B byte stream.
+///
+/// The units do not include their start codes or the zeros before the next
+/// start code.
 pub fn nal_units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut starts = Vec::new();
     let mut index = 0;

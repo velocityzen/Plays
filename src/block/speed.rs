@@ -1,5 +1,4 @@
-//! How fast a block plays: faster, slower, or at its own speed again, the
-//! sound keeping its pitch.
+//! The playback speed of a block. The sound keeps its pitch at every speed.
 
 use gpui::Context;
 
@@ -8,13 +7,15 @@ use super::osd::{Reel, ReelRow, Roll};
 use media::tempo::{SAME_SPEED, SPEEDS, next_speed, speed_text};
 
 impl Block {
-    /// How fast it plays: 1 at its own speed.
+    /// Returns the playback speed, where 1 is the normal speed.
     pub fn speed(&self) -> f64 {
         self.playback.local().speed()
     }
 
-    /// Play at the next speed up (`faster`) or down from this one, rolling
-    /// the reel of speeds to it, which stops at the fastest and slowest.
+    /// Changes to the next higher speed (`faster`) or to the next lower one,
+    /// and rolls the reel.
+    ///
+    /// The reel stops at the highest and the lowest speed.
     pub fn change_speed(&mut self, faster: bool, cx: &mut Context<Self>) {
         let speed = next_speed(self.speed(), faster);
         let roll = if (speed - self.speed()).abs() < SAME_SPEED {
@@ -25,9 +26,12 @@ impl Block {
         self.set_speed_rolling(speed, roll, cx);
     }
 
-    /// Play at `speed`, from `MIN_SPEED` to `MAX_SPEED`, and show the reel
-    /// at it; not while it casts to a device that plays at its own speed,
-    /// as all but another Plays do.
+    /// Sets the playback speed, from `MIN_SPEED` to `MAX_SPEED`, and shows the
+    /// reel at that value.
+    ///
+    /// During a cast to a device that plays only at its own speed, a note says
+    /// so and nothing changes. Only another Plays can change its speed during
+    /// a cast.
     pub fn set_speed(&mut self, speed: f64, cx: &mut Context<Self>) {
         self.set_speed_rolling(speed, Roll::Still, cx);
     }

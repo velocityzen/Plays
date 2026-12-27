@@ -1,12 +1,19 @@
-//! FFmpeg set up once in a process, however many parts of it ask.
+//! The setup of FFmpeg, once in each process.
 
 use std::sync::OnceLock;
 
 use ffmpeg_next::{Error, ffi};
 
-/// FFmpeg set up, once in a process however often asked: its errors named,
-/// and its network, TLS's libraries too, before anything opens an https://
-/// stream. How much its log says is each caller's own to set.
+/// Sets up FFmpeg.
+///
+/// This registers the error messages of FFmpeg and starts its network and TLS
+/// libraries. Call it before you open any media. Only the first call has an
+/// effect. Later calls return the same result. The function does not change
+/// the log level of FFmpeg.
+///
+/// # Errors
+///
+/// Returns an error if `ffmpeg-next` cannot start.
 pub fn init() -> Result<(), Error> {
     static DONE: OnceLock<Result<(), Error>> = OnceLock::new();
     *DONE.get_or_init(|| {

@@ -1,6 +1,10 @@
-//! The system's memory pressure, as it says, which the frame caches keep
-//! less under (`frame_cache::pressure`): on macOS from a dispatch source,
-//! on Linux from PSI triggers, where its kernel has them.
+//! The memory pressure of the system.
+//!
+//! Memory pressure tells how much the system needs memory back from programs.
+//! The frame caches keep fewer frames when it is high. See
+//! [`frame_cache::pressure`](crate::frame_cache::pressure). macOS reports it
+//! through a dispatch source, and Linux through PSI (pressure stall
+//! information) if its kernel supports that.
 
 use super::frame_cache::Pressure;
 
@@ -11,13 +15,17 @@ mod os;
 #[path = "pressure+macos.rs"]
 mod os;
 
-/// Have the frame caches follow the system's memory pressure from now on.
+/// Starts to follow the memory pressure of the system, and passes each change
+/// to the frame caches. It continues for as long as the program runs, so call
+/// it once.
 pub fn watch() {
     os::watch();
 }
 
-/// What a dispatch memory-pressure source's `data` says: its flags of
-/// normal (1), a warning (2) and critical (4), the worst of those set.
+/// Converts the `data` of a dispatch source for memory pressure on macOS.
+///
+/// The value has a flag for normal (1), warning (2) and critical (4). The
+/// result is the most serious flag that is set.
 #[cfg(any(target_os = "macos", test, feature = "testing"))]
 pub fn of_dispatch(data: usize) -> Pressure {
     if data & 4 != 0 {
@@ -29,8 +37,10 @@ pub fn of_dispatch(data: usize) -> Pressure {
     }
 }
 
-/// What PSI's triggers say, as some tasks or all of them stalled on
-/// memory, or neither for a while.
+/// Converts what the PSI triggers of Linux report.
+///
+/// `some` tells whether some tasks waited for memory, and `all` whether all
+/// tasks did. Both are `false` after a time without waits.
 #[cfg(any(target_os = "linux", test, feature = "testing"))]
 pub fn of_stalls(some: bool, all: bool) -> Pressure {
     match (some, all) {

@@ -1,8 +1,10 @@
-//! Plays as the default player: the app that opens each format's files
-//! now, and Plays made to open the formats picked in Settings → Default
-//! Player. From macOS 26.4, macOS asks the user to confirm each one, which
-//! is why they're picked and not all set at once; Linux's `xdg-mime`
-//! asks nothing.
+//! Plays as the default player of the system.
+//!
+//! This module reads which app opens the files of each format. It also sets
+//! Plays for the formats that the user picked in Settings → Default Player.
+//! From macOS 26.4, macOS asks the user to confirm each change. The user
+//! therefore picks single formats instead of setting all of them. On Linux,
+//! `xdg-mime` changes the default without a question.
 
 #[cfg(target_os = "macos")]
 #[path = "mod+macos.rs"]
@@ -17,19 +19,20 @@ use xdg::linux::OWN;
 use file_types::Format;
 use gpui::{App, Global, Task};
 
-/// A format Plays opens here, and the app that opens its files now.
+/// A format that Plays can open, and the app that opens its files now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opener {
     pub format: &'static Format,
-    /// The app, by name; none when no app does.
+    /// The name of the app, or `None` if no app opens the format.
     pub app: Option<String>,
-    /// Whether Plays does, whichever type its files have.
+    /// Whether Plays opens every file type of the format.
     pub plays: bool,
 }
 
 impl Opener {
-    /// Who opens its files, for Settings: `VLC opens them`.
-    pub fn says(&self) -> String {
+    /// Returns a text for Settings that says which app opens the files, such
+    /// as "VLC opens them".
+    pub fn description(&self) -> String {
         match (&self.app, self.plays) {
             (_, true) => "Plays opens them".to_owned(),
             (Some(app), false) => format!("{app} opens them"),
@@ -38,25 +41,26 @@ impl Opener {
     }
 }
 
-/// Each format Plays opens here, and the app that opens it now; or why
-/// that can't be told.
+/// The formats that Plays can open on this system with their current apps, or
+/// the reason that they cannot be read.
 pub type Openers = Result<Vec<Opener>, String>;
 
-/// What asking for Plays to open some formats came to.
+/// The result of a request to make Plays the default player for some formats.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Made {
-    /// The formats Plays opens now.
+    /// The formats that Plays opens now.
     pub set: Vec<&'static Format>,
-    /// The formats it still doesn't, and why.
+    /// The formats that Plays still does not open, each with the reason.
     pub not_set: Vec<(&'static Format, String)>,
 }
 
 impl Made {
-    /// What it came to, for Settings: how many of the formats picked Plays
-    /// opens now, then each it doesn't, by its extension too, as two may
-    /// share a name, and why. The pane lists each format with its app, so
-    /// those set go unnamed.
-    pub fn says(&self) -> String {
+    /// Returns a text for Settings that describes the result.
+    ///
+    /// It says how many of the picked formats Plays opens now. It then lists
+    /// each other format with the reason. The file extension is included,
+    /// because two formats can have the same name.
+    pub fn summary(&self) -> String {
         let (set, picked) = (self.set.len(), self.set.len() + self.not_set.len());
         let mut said = Vec::new();
         match set {
@@ -80,22 +84,26 @@ impl Made {
     }
 }
 
-/// How the defaults are read and set: the system's own, or a test's.
+/// The functions that read and set the default player: those of the system, or
+/// replacements in a test.
 #[derive(Clone, Copy)]
 pub struct System {
-    /// Why Plays can't be made the default player here, if it can't.
-    pub cant: fn() -> Option<String>,
-    /// Each format Plays opens here, and the app that opens it now.
+    /// Returns the reason that Plays cannot be the default player here, or
+    /// `None` if it can.
+    pub unavailable_reason: fn() -> Option<String>,
+    /// Reads the formats that Plays can open on this system, with their
+    /// current apps.
     pub read: fn(&mut App) -> Task<Openers>,
-    /// Plays made to open `formats`, as far as the system, and on macOS
-    /// the user, let it.
+    /// Makes Plays the default player for some formats, as far as the system
+    /// allows it. On macOS, the user can refuse.
     pub make: fn(Vec<&'static Format>, &mut App) -> Task<Made>,
 }
 
 impl Global for System {}
 
 impl System {
-    /// The one in use: a test's, or the system's own.
+    /// Returns the functions in use: the global of a test, or else those of
+    /// the system.
     pub fn get(cx: &App) -> Self {
         cx.try_global::<Self>().copied().unwrap_or(OWN)
     }

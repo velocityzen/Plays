@@ -1,5 +1,5 @@
-//! What a block says of a sound file under its cover: its title, who made
-//! it, its album, and its quality.
+//! The lines under the cover of a sound file: the title, the artist, the album
+//! and the quality.
 
 use gpui::SharedString;
 
@@ -23,7 +23,7 @@ impl SoundLines {
     /// The lines of a file whose tags say `tags`, titled `name` if they
     /// have no title.
     pub(super) fn of(info: &MediaInfo, tags: Tags, name: &SharedString) -> Self {
-        let artist = tags.by().map(str::to_owned);
+        let artist = tags.artist_or_album_artist().map(str::to_owned);
         let other_album_artist = tags.album_artist.filter(|album_artist| {
             (tags.artist.as_deref()).is_some_and(|artist| !same(artist, album_artist))
         });

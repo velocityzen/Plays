@@ -1,6 +1,7 @@
-//! A form's parts, as Settings lays its panes out: a group of rows on a
-//! card under its heading, a row with its label, hint and control, and a
-//! slider with its value beside it.
+//! The parts of a form, such as a settings pane.
+//!
+//! A [`FormGroup`] is a card with rows and an optional heading. A [`FormRow`]
+//! is a label with a control. A [`LabeledSlider`] is a slider with its value.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ElementId, SharedString, Window, div};
@@ -13,9 +14,11 @@ use crate::theme::radius;
 use crate::theme::settings::{SLIDER_VALUE_WIDTH, SLIDER_WIDTH};
 use crate::theme::text::TextStyle;
 
-/// Rows on one card, a hairline between each, under an optional heading.
-/// Small, its heading and its card's corners are smaller. Foldable, its
-/// heading opens and closes it.
+/// A card with rows, and an optional heading above it.
+///
+/// A thin line separates the rows. In the small size, the heading and the
+/// corners of the card are smaller. The user can open and close a group that
+/// is [`foldable`](Self::foldable).
 #[derive(IntoElement, Default)]
 pub struct FormGroup {
     title: Option<SharedString>,
@@ -36,20 +39,29 @@ struct Fold {
 }
 
 impl FormGroup {
+    /// Creates an empty group without a heading. Add the rows as children.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// The heading above its card.
+    /// Sets the heading above the card.
     pub fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.title = Some(title.into());
         self
     }
 
-    /// Its heading, `id`, opens and closes it, a chevron before it saying
-    /// which it does: closed, only its heading shows. A click on the
-    /// heading, or Space or Return on it, tells `on_toggle` whether it's to
-    /// be open. Tests find its rows as `{id}-rows`.
+    /// Lets the user open and close the group with its heading.
+    ///
+    /// A chevron before the heading shows whether the group is open. A closed
+    /// group shows only the heading.
+    ///
+    /// The group does not keep the state. `open` says whether it is open now.
+    /// A click on the heading calls `on_toggle` with the new value, so store
+    /// it and draw the group again. In a window with keyboard navigation,
+    /// Space and Return do the same.
+    ///
+    /// `id` is the element id of the heading. In tests, the debug selector of
+    /// the heading is `id`, and the selector of the rows is `{id}-rows`.
     pub fn foldable(
         mut self,
         id: impl Into<ElementId>,
@@ -113,7 +125,7 @@ impl RenderOnce for FormGroup {
                 open,
                 on_toggle,
             }) => {
-                let stop = focus::stop(id.clone(), window, cx);
+                let stop = focus::tab_stop_handle(id.clone(), window, cx);
                 let selector = id.to_string();
                 // Dim till the mouse is over it, which lights it as it
                 // does a button. Its chevron has a color of its own, which
@@ -182,9 +194,10 @@ impl RenderOnce for FormGroup {
     }
 }
 
-/// A row of a form: its label, and a hint under it, at the start, and its
-/// control at the end. Small, its label is smaller, and so is the room
-/// around it.
+/// A row with a label at the start and a control at the end.
+///
+/// A row can also show a hint under the label. In the small size, the label
+/// and the space around it are smaller.
 #[derive(IntoElement)]
 pub struct FormRow {
     label: SharedString,
@@ -194,6 +207,7 @@ pub struct FormRow {
 }
 
 impl FormRow {
+    /// Creates a row with a label and a control, without a hint.
     pub fn new(label: impl Into<SharedString>, control: impl IntoElement) -> Self {
         Self {
             label: label.into(),
@@ -203,7 +217,7 @@ impl FormRow {
         }
     }
 
-    /// Said under its label, dimmer.
+    /// Sets the hint, a dimmer text under the label. `None` shows no hint.
     pub fn hint(mut self, hint: Option<impl Into<SharedString>>) -> Self {
         self.hint = hint.map(Into::into);
         self
@@ -252,7 +266,7 @@ impl RenderOnce for FormRow {
     }
 }
 
-/// A slider with its value shown next to it.
+/// A slider with its value next to it.
 #[derive(IntoElement)]
 pub struct LabeledSlider {
     slider: Slider,
@@ -260,6 +274,10 @@ pub struct LabeledSlider {
 }
 
 impl LabeledSlider {
+    /// Creates a slider with a value.
+    ///
+    /// `value` is the text to show. It does not follow the slider, so pass the
+    /// new text each time that you draw the slider.
     pub fn new(slider: Slider, value: impl Into<SharedString>) -> Self {
         Self {
             slider,

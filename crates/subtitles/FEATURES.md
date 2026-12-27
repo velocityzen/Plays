@@ -1,383 +1,486 @@
-# Subtitles: features and to do
+# Subtitles: features and open work
 
-Per format: what's read and drawn, and what's left, by Linear ticket.
-FFmpeg 9.1 decodes; text reaches the crate as ASS events or plain text,
-bitmaps as palette indices, but what the crate reads from its packets.
-A text file's line of no length shows nothing, on screen and cast; a
-Matroska block's shows till the next on screen, a while cast.
-Lines showing at once, but ASS's under file styles, stack up from the
-bottom, the first lowest, and down from the top and middle, as libass
-and the WebVTT spec stack them. The settings' outline is one shape round
-a line's rows, grown as wide as it is; on screen on Windows, copies of
-them (MM-664).
+This file lists, for each format, what the crate reads and draws, and what is
+still open with its Linear ticket.
+
+FFmpeg 9.1 decodes the subtitles. Text arrives in the crate as ASS events or as
+plain text, and bitmaps arrive as palette indices. The crate reads some formats
+directly from the packets of FFmpeg, as their sections say.
+
+These rules apply to all text:
+
+- A line without a duration in a text file does not show, on screen and in a
+  cast. In a Matroska file, it shows until the next line, and for a short time
+  in a cast.
+- Lines that show at the same time do not cover each other. At the bottom, the
+  first line is the lowest. At the top and in the middle, the lines go down.
+  This is the order of libass and of the WebVTT specification. It does not
+  apply to ASS lines with file styles, which have their own rules below.
+- The outline from the settings is one shape around all rows of a line. On
+  Windows, the outline on screen consists of copies of the text (MM-664).
 
 ## ASS and SSA
 
-Read:
+Read, file:
 
-- sections by how they start, byte order marks; whole numbers, colours
-  and flags as libass reads them
-- PlayResX and PlayResY, one from the other in whole numbers, 384×288
-  without either; WrapStyle; ScriptType; Kerning; YCbCr Matrix
-- ScaledBorderAndShadow, without it yes for scripts with Format lines of
-  their own and FFmpeg's conversions; LayoutResX and LayoutResY
-- `[V4+ Styles]` and `[V4 Styles]` by their Format line, else their own
-  fields: name, font, size, four colours, bold, italic, underline,
-  strikeout, ScaleX, ScaleY, Spacing, Angle, BorderStyle 1, 3 and 4,
-  outline, shadow, alignment (SSA's too), margins
-- SSA's back colour for outlines, half see-through shadows, AlphaLevel
-- a line's style and `\r`'s by name as libass finds them, the last of a
-  name, else the last Default
-- events in their Format line's fields, else FFmpeg's; event margins,
-  Layer, ReadOrder (a repeated one once)
-- `\N`, `\n`, `\h`, `\{`, `\}`, override blocks; unknown tags passed over;
-  empty lines kept
-- `\p` drawings, at a scale, each to the next brace, an unclosed one too;
-  `\pbo`; skipped without a script
-- tags' arguments, numbers and colours as libass reads them
-- `\fn` (past an `@`) `\fs` `\fs+` `\fs-` `\fscx` `\fscy` `\fsc` `\fsp`
-  `\b` and weights `\i` `\u` `\s` `\r` `\rStyle`
-- `\c` `\1c`–`\4c` `\alpha` `\1a`–`\4a` `\bord` `\xbord` `\ybord` `\shad`
-  `\xshad` `\yshad`
-- `\an` `\a` `\pos` `\move` `\q`; `\org`, the first
-- `\frx` `\fry` `\frz` `\fr` `\fax` `\fay`
-- `\blur`, 100 at most; `\be`, rounded as VSFilter rounds it, 127 at most
-- `\clip` `\iclip`: rectangles; drawings, at a scale, the first of them
-- `\fad` `\fade`
-- `\t` on colours, alphas, sizes, scales, spacing, angles, slants,
-  outlines, shadows, blurs and clips; other tags in it at once
-- `\k` `\ko` `\kf` `\K` `\kt`, timed as libass times them, lengths less
-  than none too
-- Effects: `Banner`, `Scroll up`, `Scroll down`, as libass reads them; a
-  banner wraps only at line breaks, its fade width passed over
-- `[Fonts]`, uuencoded as libass decodes it
+- Sections by the start of their name, and byte order marks
+- Whole numbers, colors and flags with the rules of libass
+- PlayResX and PlayResY. If one is missing, the crate calculates it from the
+  other in whole numbers. If both are missing, they are 384×288.
+- WrapStyle, ScriptType, Kerning, YCbCr Matrix, LayoutResX and LayoutResY
+- ScaledBorderAndShadow. If it is missing, the value is yes for scripts with
+  their own Format lines, and for the conversions of FFmpeg.
+- `[Fonts]`, with the uuencoding of libass
 
-Drawn:
+Read, styles:
 
-- in script coordinates on the picture, turned and cropped with it
-- a line as tall as its font's OS/2 win ascent and descent, its baseline
-  the win ascent down, or its ascent and descent where those add up to
-  none
-- a row without letters half as tall as its line break's font, one of
-  spaces as tall as theirs; no row after a line's last break
-- placed by alignment and margins, or `\pos` and `\move`
-- wrapped at spaces: rows evened, wider above (WrapStyle 0) or below (3),
-  as full as they go (1), or not at all (2)
-- by Layer, then ReadOrder
-- on a layer, lines that overlap across, with their outlines, moved up
-  from the bottom, down from the top and middle, and kept in place while
-  they show; not those `\pos`, `\move`, `\t` or `\org` place or change
-- runs from left to right, whatever letters they're of, in a left-to-right
-  paragraph each; letters from right to left set apart a run each; the
-  whole line one paragraph where its style's Encoding or `\fe` is -1
-- shadow, outline, fill; underline and strikeout at their font's
-  underline at their size, as wide as each letter without its spacing, not
-  under drawings, outlined and shadowed with the text
-- letters set apart by their spacing times `\fscx`, the last too, without
-  ligatures
-- a row set back further than its letters are wide lined up, placed and
-  turned by its width below zero; a drawing's space not set apart
-- kerned only as Kerning says, not without it
-- colors carried from the encoding YCbCr Matrix names into the picture's
-  (`Framing::ycbcr`), as mpv carries them; as written for None, an empty
-  or unknown one, without one, or on a picture not in Y'CbCr
-- in the fonts `[Fonts]` and the file's attachments bring (`Fonts`), each
-  of a collection, before those installed; by family, full or PostScript
-  name, in any case; each named for its track alone, as its family's
-  faces among them make it (`sfnt.rs`), so it's found for no other's
-  subtitles, and added once however often it's brought
-- each run in its own font and size, `\fs` times `\fscy` unless that's
-  none, each font as tall as its win ascent and descent, on its row's
-  baseline, the picture's height at most; letters stretched by `\fscx`
-  over `\fscy` about their origins, a thousand times at most either way;
-  a scale of none not drawn, as wide as nothing where it's `\fscx`
-- turned and slanted as libass turns them, about `\org` or the
-  alignment's point, each run of a look through its own projection, a
-  drawing slanted from its own top; shadows off where their line shows;
-  nothing of what's behind the eye; on screen, in screenshots, in Picture
-  in Picture and in casts on macOS through the gpui fork's projections,
-  in casts on Linux drawn apart and warped
-- BorderStyle 3: a box behind each run with an outline or shadow, as
-  tall as its letters, in its own colours and widths on every side of each
-  row, a pixel out at least, scaled twice as VSFilter scales it;
-  BorderStyle 4: one box behind the line and its outlines, as far out as
-  its shadow
-- each run's own outline and shadow, across and down on their own, in the
-  canvas, the LayoutRes or the video's pixels
-- blurred as libass blurs them: each run's outline and shadow, its fill
-  too without an outline or under BorderStyle 3, drawn apart, a Gaussian
-  of `\blur` cut at three deviations, then `\be`'s passes of [1 2 1], in
-  the LayoutRes or the video's pixels, within what clips them; on screen
-  and in screenshots, Picture in Picture and casts on macOS through the
-  gpui fork's blurs, in casts on Linux by the same kernels
-- clips to rectangles and drawings on screen, in screenshots and Picture
-  in Picture; a drawing's edge pixels as much as it covers them, filled as
-  libass fills it
-- drawings as glyphs, as libass sizes them: as wide as their points go
-  across, as tall above the baseline less `\pbo`; rows as tall as their
-  drawings and letters go; at the script's scale, not the size setting's;
-  filled, outlined, shadowed, boxed, sung and clipped as their letters;
-  within a vector clip, both
-- `\kf` and `\K` swept as libass 0.17 sweeps them: from the leftmost ink,
-  by how far the last letter's end is from the first's start; what of a
-  syllable a row, a change of style or a drawing starts, or follows one,
-  sung as it ends; what's still to sing only outside of what's sung
-- banners across, scrolls up or down shown only between their heights, a
-  unit each delay in whole pixels of the LayoutRes or the video's; never
-  moved out of other lines' way
-- karaoke, moves, fades and transitions at each moment, from lines read
-  once
-- an outline and a shadow each one shape: an outline grown by an
-  ellipse, cut out under a see-through or fading fill; a shadow of the
-  outlined text; an emoji's outline in the outline's colour in casts on
-  Linux, in its own on screen, in screenshots, in Picture in Picture and
-  in casts on macOS; on screen on
-  Windows, copies of the text
+- `[V4+ Styles]` and `[V4 Styles]` with the fields of their Format line. If
+  there is none, they have the standard fields.
+- Name, font, size, four colors, bold, italic, underline, strikeout, ScaleX,
+  ScaleY, Spacing, Angle, BorderStyle 1, 3 and 4, outline, shadow, alignment
+  (also the numbers of SSA), and margins
+- For SSA: the back color for outlines, shadows that are half transparent, and
+  AlphaLevel
+- The style of a line and of `\r`, by name with the rules of libass. If several
+  styles have the name, the last one applies. If none has it, the last Default
+  applies.
+
+Read, events:
+
+- Events with the fields of their Format line, or with those of FFmpeg
+- Margins of the event, Layer, and ReadOrder. A repeated event shows once.
+- `\N`, `\n`, `\h`, `\{`, `\}` and override blocks. The crate ignores unknown
+  tags, and keeps empty lines.
+- Drawings with `\p` and a scale, and `\pbo`. A drawing ends at the next brace,
+  or at the end of the text. If there is no script, the crate ignores drawings.
+- Effects `Banner`, `Scroll up` and `Scroll down`, with the rules of libass. A
+  banner wraps only at line breaks. The crate ignores its fade width.
+
+Read, tags. Their arguments, numbers and colors follow the rules of libass:
+
+- Font: `\fn` (also after an `@`), `\fs`, `\fs+`, `\fs-`, `\fscx`, `\fscy`,
+  `\fsc`, `\fsp`, `\b` with weights, `\i`, `\u`, `\s`, `\r`, `\rStyle`
+- Color: `\c`, `\1c` to `\4c`, `\alpha`, `\1a` to `\4a`
+- Outline and shadow: `\bord`, `\xbord`, `\ybord`, `\shad`, `\xshad`, `\yshad`
+- Position: `\an`, `\a`, `\pos`, `\move`, `\q`, and the first `\org`
+- Rotation and slant: `\frx`, `\fry`, `\frz`, `\fr`, `\fax`, `\fay`
+- Blur: `\blur` up to 100, and `\be` up to 127, with the rounding of VSFilter
+- Clip: `\clip` and `\iclip` with a rectangle, or with a drawing that can have
+  a scale. The first drawing applies.
+- Fade: `\fad` and `\fade`
+- Transition: `\t` for colors, transparency, sizes, scales, spacing, angles,
+  slants, outlines, shadows, blurs and clips. Other tags in it apply
+  immediately.
+- Karaoke: `\k`, `\ko`, `\kf`, `\K` and `\kt`, with the timing of libass, also
+  for negative lengths
+
+Drawn, layout:
+
+- The coordinates of the script apply to the picture. If you rotate or crop the
+  picture, the subtitles change with it.
+- The height of a line is the sum of the OS/2 win ascent and win descent of its
+  font, and the baseline is at the win ascent. If the sum is zero, the ascent
+  and the descent apply.
+- A row without letters has half the height of the font of its line break. A
+  row of spaces has the height of the spaces. A line break at the end of a line
+  does not create a row.
+- The position comes from the alignment and the margins, or from `\pos` and
+  `\move`
+- Lines wrap at spaces. WrapStyle 0 makes the rows even, with the wider row
+  above, and WrapStyle 3 with the wider row below. WrapStyle 1 fills each row,
+  and WrapStyle 2 does not wrap.
+- The order is Layer, then ReadOrder
+- Lines of the same layer that overlap horizontally, including their outlines,
+  move apart. They move up from the bottom, or down from the top and the
+  middle, and then keep their place. Lines with `\pos`, `\move`, `\t` or `\org`
+  do not move.
+- Runs go from left to right for all scripts, and each run is a paragraph from
+  left to right. If letters from right to left have spacing, each letter is a
+  run. If the Encoding of the style or `\fe` is -1, the whole line is one
+  paragraph.
+- `\fscx` multiplies the spacing between letters. The spacing also applies
+  after the last letter, and turns ligatures off.
+- If negative spacing makes a row narrower than zero, its position and rotation
+  use the negative width. A drawing has no spacing.
+- Letters have kerning only for scripts that turn Kerning on
+
+Drawn, fonts:
+
+- Fonts from `[Fonts]` and from the attachments of the file (`Fonts`), with
+  each font of a collection, come before the installed fonts
+- The name can be the family, the full name or the PostScript name, in upper or
+  lower case
+- Each font from a file has a name for its track only, which comes from its
+  family (`sfnt.rs`). Other subtitles cannot find the font, and the crate adds
+  it only once.
+- Each run has its own font and size, on the baseline of its row. The size is
+  `\fs` multiplied by `\fscy`. If `\fscy` is zero, the size is `\fs`. The size
+  sets the sum of win ascent and win descent, and is at most the height of the
+  picture.
+- The width of letters changes by `\fscx` divided by `\fscy`, at their origin.
+  The largest factor is 1,000. If a scale is zero, the letters do not show. If
+  `\fscx` is zero, they also have no width.
+
+Drawn, shapes:
+
+- Shadow, outline and fill
+- The colors change from the encoding in YCbCr Matrix to the encoding of the
+  picture (`Framing::ycbcr`), as in mpv. If the value is None, empty, unknown
+  or missing, the colors stay the same. If the picture is not Y'CbCr, they also
+  stay the same.
+- Underline and strikeout. The font sets their position and their thickness.
+  They are as wide as each letter without its spacing. They have the outline
+  and the shadow of the text, and are not under drawings.
+- The outline is one shape, which an ellipse makes larger. It has a hole under
+  a fill that is transparent or fades. The shadow has the shape of the text
+  with its outline.
+- The outline of an emoji has the color of the outline in casts on Linux. In
+  all other cases, it has the colors of the emoji.
+- On screen on Windows, outlines and shadows are copies of the text
+- Each run has its own outline and shadow, with separate horizontal and
+  vertical widths. The unit is a pixel of the canvas, the LayoutRes or the
+  video.
+- BorderStyle 3 draws a box behind each run with an outline or a shadow. The
+  box is as high as the letters, and has its own color. Each side of each row
+  has its own width of at least one pixel. The scale applies twice, as in
+  VSFilter.
+- BorderStyle 4 draws one box behind the line with its outlines. The shadow
+  sets the size of its border.
+- Rotation and slant follow libass, around `\org` or the point of the
+  alignment. Each run has its own projection, and a drawing slants from its
+  top. The distance of a shadow starts at the final position of its line. Parts
+  behind the eye do not show.
+- Blur follows libass, separately for the outline and the shadow of each run.
+  For a run without an outline, and for BorderStyle 3, the fill is blurred too.
+  `\blur` is a Gaussian blur that ends at three deviations. The passes of `\be`
+  with [1 2 1] follow. The unit is a pixel of the LayoutRes or the video, and
+  the blur stays inside the clip.
+- The gpui fork draws projections and blurs on screen, in screenshots, in
+  Picture in Picture and in casts on macOS. Casts on Linux draw them
+  separately, with the same blur.
+- Clips to rectangles and drawings apply on screen, in screenshots and in
+  Picture in Picture. The edge pixels of a drawing are partly transparent, and
+  its fill follows libass.
+- Drawings have the size that they have in libass, and are part of the text.
+  Their width is the horizontal range of their points. Their height above the
+  baseline is reduced by `\pbo`. They use the scale of the script, not the size
+  from the settings. Fill, outline, shadow, box, karaoke and clip work as for
+  letters.
+
+Drawn, movement:
+
+- `\kf` and `\K` fill the text as in libass 0.17. The fill starts at the
+  leftmost ink. Its length is the distance from the start of the first letter
+  to the end of the last one.
+- If a row, a change of style or a drawing divides a syllable, only the first
+  part is filled gradually. The other parts change at the end.
+- The color of text that is not sung yet does not show behind text that is sung
+- Banners move horizontally, and scrolls move up or down between their two
+  heights. They move one unit for each delay, in whole pixels of the LayoutRes
+  or the video. Other lines never move them.
+- Karaoke, moves, fades and transitions are calculated for each moment, from
+  lines that are read once
 
 Different on purpose:
 
-- the size setting scales ASS sizes, but not lines placed by `\pos` or
-  `\move`, or of a style most of whose lines so far are (a karaoke
-  template's, a sign's)
-- a line at most the picture's height; wrapped at least a quarter of its
-  width
-- bottom lines lifted above the controls, and placed lines reaching under
-  them or where those lines were, as far as those went
-- unpositioned lines in the visible part of a cropped picture
-- a missing font is the settings' font
-- with file styles off, positioned, clipped and scrolling lines are
-  flattened too, those placed by `\pos` in the third of the picture it
-  puts them in
-- positioned text isn't clipped to the video
-- a `\kf` sweep's edge turned and slanted with its letters; upright in
-  libass, however they're turned
-- see-through boxes of a colour no darker where a line's rows overlap,
-  but on screen on Windows
-- vowel points and accents on their letters where `\fsp` sets those apart;
-  set apart too in libass
+- The size from the settings also changes ASS text, but not lines with `\pos`
+  or `\move`. In styles for karaoke and signs, most lines have one of these
+  tags. The size does not change any line of such a style.
+- A line is at most as high as the picture, and wraps at a quarter of its width
+  or more
+- Lines at the bottom move above the controls. If a line with a position is in
+  the way of the controls or of the moved lines, it moves by the same distance.
+- Lines without a position stay in the visible part of a cropped picture
+- If a font is missing, the font from the settings replaces it
+- If file styles are off, lines with a position, a clip or a scroll become
+  normal lines. A line with `\pos` goes to the third of the picture that
+  contains its position.
+- Text with a position can be outside of the video
+- The edge of a `\kf` fill rotates and slants with its letters. In libass, it
+  is always vertical.
+- Where transparent boxes of one color overlap in a line, they do not become
+  darker. On screen on Windows, they do.
+- If `\fsp` moves letters apart, vowel points and accents stay on their
+  letters. In libass, they move apart too.
 
-To do:
+Open:
 
-- MM-664 outlines and shadows as one shape, and blurs, on screen on
-  Windows
-- MM-603 `@` fonts, Language
+- MM-664: outlines and shadows as one shape, and blurs, on screen on Windows
+- MM-603: `@` fonts, Language
 
 ## SubRip (SRT)
 
-Read as it's written, not as FFmpeg converts it: text, line breaks,
-`<b>`, `<i>`, `<u>`, `<s>`, `<font color>`, `<font face>` and
-`<font size>` (under file styles; a size as ASS's 18), `<br>`;
-ASS override blocks (`{\anN}` as top, middle or bottom, left, centre or
-right, `{\i1}`, `{\pos}`); MicroDVD's `{y:}` and `{c:}`; entities;
-braces that aren't tags; `X1:`–`Y2:` coordinates as the third they're in;
-files and a video's own tracks in other encodings; on screen and cast.
+Read from the original text, not from the conversion of FFmpeg:
 
-Written, for DLNA casts: words, italics and bold, their tags opened and
-closed on each line; no blank lines.
+- Text, line breaks, `<br>`, `<b>`, `<i>`, `<u>` and `<s>`
+- `<font color>`, `<font face>` and `<font size>`, with file styles on. The
+  size 18 is the normal size, as in the ASS conversion.
+- ASS override blocks: `{\anN}` for the top, the middle or the bottom, and for
+  the left, the center or the right, `{\i1}` and `{\pos}`
+- `{y:}` and `{c:}` from MicroDVD, entities, and braces that are not tags
+- The coordinates `X1:` to `Y2:`, for the third of the picture that contains
+  them
+- Files and tracks in other encodings, on screen and in casts
+
+Written for DLNA casts: words, italics and bold. Tags open and close on each
+line, and there are no empty lines.
 
 Different on purpose:
 
-- a line in one size, its first letter's
+- A line has one size, which is the size of its first letter
 
 ## WebVTT
 
-Read as it's written, not as FFmpeg decodes it: text, `<b>`, `<i>`,
-`<u>`, the default colour classes on any element (`bg_` ones behind the
-text; under file styles), `<v>` and `<lang>` by their words, character
-references; spaces run together as `pre-line` has them.
+Read from the original text, not from the decoder of FFmpeg:
 
-A file read whole, as browsers read it, not as FFmpeg demuxes it: a block
-ends at an empty line or one with an arrow; a STYLE or REGION line
-anywhere before the first cue starts its block; a cue's identifier its
-block's first line; timestamps as the spec has them; cues starting
-together in the order they end, the last first; lines ended by a CR, an
-LF or both.
+- Text, `<b>`, `<i>`, `<u>`, and character references
+- The default color classes on all elements, with file styles on. Classes with
+  `bg_` color the background.
+- `<v>` and `<lang>`, of which only the words show
+- Several spaces become one, as with `pre-line`
 
-A file's STYLE blocks, which FFmpeg drops, read from the file: `::cue` and
-`::cue()` of an element's name, classes and `[voice]` or `[lang]`, or a
-cue's `#id`, after what matches its originating element (`*`, `*|*`, `|*`,
-`:not()`), by specificity, then order, over the default classes; their
-`color`, `background` and `background-color` (with alpha), `font-weight`,
-`font-style`, `text-decoration`, `font-size` (`%`, `em`, `rem`, `vh`,
-keywords) and `font-family`'s first (under file styles).
+The crate reads a whole file as a browser does, not as the demuxer of FFmpeg
+does:
 
-Drawn and cast: each cue's box as its settings place it, `line` (rows from
-the top or bottom, or a percentage down, lined up on it), `position`,
-`size` and `align`; boxes moved clear of each other as the spec moves
-them.
+- A block ends at an empty line, or at a line with an arrow
+- A line STYLE or REGION before the first cue starts its block
+- The first line of a block with a cue is the identifier of the cue
+- Timestamps follow the specification
+- If cues start at the same time, the cue that ends last comes first
+- Lines end with CR, LF or both
 
-A file's REGION blocks, which FFmpeg drops, read from the file: `id`,
-`width`, `lines`, `regionanchor` and `viewportanchor`. A cue's `region`
-stacks it up from its region's bottom, newest last, cut off at its top;
-`position`, `size` and `align` across the region; left for `vertical`,
-`line` or `size` after it, as the spec leaves it.
+FFmpeg ignores the STYLE blocks of a file, so the crate reads them from the
+file. They come after the default classes, and need file styles:
 
-In MP4 (`wvtt`), which FFmpeg reads as data, and Matroska
-(`S_TEXT/WEBVTT`), which it can't name: each cue's identifier, settings
-and payload, as a sample's boxes or a block and its addition hold them; a
-Matroska track's header as a file's; an MP4 track's (`vttC`), which
-FFmpeg drops, read from its file's `moov`, where it's a file.
+- Selectors: `::cue`, and `::cue()` with the name of an element, classes,
+  `[voice]`, `[lang]`, or the `#id` of a cue. Before it, there can be a
+  selector for the video element (`*`, `*|*`, `|*`, `:not()`).
+- Order: specificity, then position in the file
+- Properties: `color`, `background` and `background-color` with transparency,
+  `font-weight`, `font-style`, `text-decoration`, `font-size` (`%`, `em`,
+  `rem`, `vh`, keywords), and the first font of `font-family`
 
-Written, for casts: words, italics and bold, escaped; each cue in its box,
-else its row and column.
+Drawn and cast:
+
+- The box of each cue, from `line`, `position`, `size` and `align`. `line` is a
+  number of rows from the top or the bottom, or a percentage.
+- Boxes move apart as the specification says
+
+FFmpeg also ignores the REGION blocks of a file, so the crate reads `id`,
+`width`, `lines`, `regionanchor` and `viewportanchor` from the file. The cues
+of a region start at its bottom, with the newest cue last, and the top of the
+region cuts them off. `position`, `size` and `align` apply inside the region.
+If `vertical`, `line` or `size` follows `region` in a cue, the cue is not in
+the region, as the specification says.
+
+In MP4 (`wvtt`), FFmpeg reads the track as data. In Matroska (`S_TEXT/WEBVTT`),
+it does not know the format. For both, the crate reads the identifier, the
+settings and the text of each cue from the packets. It reads the header of a
+Matroska track like the header of a file. FFmpeg ignores the header of an MP4
+track (`vttC`). If the source is a file, the crate reads the header from its
+`moov`.
+
+Written for casts: words, italics and bold, with escaped characters. Each cue
+is in its box, or else in its row and column.
 
 Different on purpose:
 
-- rows counted between where other text stacks at the top and bottom,
+- Rows are counted between the other text at the top and at the bottom, and
   above the controls while they show
-- a box without `position` or `size` as wide as other text wraps
-- a region's rows as tall as other text's; `scroll:up`'s slide passed
-  over, cues moving up at once
-- a cue in a region cast at the region's bottom, by `line`, `position`
-  and `size`, for a receiver to stack
-- ruby text in parentheses after its base: a row is of one size
-- a cue in one size, its first letter's; `px` sizes passed over
-- a generic family, or one not installed, as the settings' font
-- timestamps passed over, and with them `:past` and `:future`
-- rules of elements in or beside others passed over
+- A box without `position` or `size` has the width at which other text wraps
+- The rows of a region have the height of other text. The crate ignores the
+  animation of `scroll:up`, so cues move up immediately.
+- A cue in a region goes to a receiver with `line`, `position` and `size`, at
+  the bottom of the region. The receiver puts the cues above each other.
+- Ruby text is in parentheses after its base, because a row has one size
+- A cue has one size, which is the size of its first letter. The crate ignores
+  sizes in `px`.
+- A generic font family, or a family that is not installed, becomes the font
+  from the settings
+- Timestamps inside a cue are ignored, and therefore also `:past` and `:future`
+- Rules for an element inside or next to another one are ignored
 
-To do:
+Open:
 
-- MM-631 `vertical`, laid out across for now
+- MM-631: `vertical`, which is horizontal for now
 
 ## MP4 timed text (mov_text, tx3g)
 
-Read by the crate from its packets (`mov_text`), as FFmpeg's decoder
-reads styles and highlight alone: text in UTF-8 or UTF-16, line breaks,
-braces and backslashes as words; a style record's bold, italic,
-underline, colour, font and size (under file styles; sizes as the
-default style's); its default style's bold, italic, underline, colour
-and justification; the font table; highlight behind its
-colour, else in inverse video; karaoke, continuous or not, a cue each
-time it changes; links underlined and blue; blinking text, half a second
-out of each second for two minutes at most; a sample's text box
-(`tbox`, else the default one) on the picture, where the file's `moov`
-places its track, its text clipped to it and justified in it; scrolling
-in and out, up, down, left or right, at an even speed, still for its
-delay (`dlay`). QuickTime's own text (`text`) is FFmpeg's.
+The crate reads the packets itself (`mov_text`), because the decoder of FFmpeg
+reads only styles and highlights:
+
+- Text in UTF-8 or UTF-16, line breaks, and braces and backslashes as normal
+  text
+- Style records with bold, italic, underline, color, font and size, with file
+  styles on. Sizes are relative to the default style.
+- The default style with bold, italic, underline, color and justification, and
+  the font table
+- Highlights in their color, or else with inverted colors
+- Karaoke, continuous or not, with one cue for each change
+- Links, which are blue with an underline
+- Blinking text, which is invisible for half of each second, for at most two
+  minutes
+- The text box of a sample (`tbox`) or the default box, at the position of the
+  track in the `moov` of the file. The box cuts off and justifies the text.
+- Scrolling in and out, up, down, left or right, at a constant speed, with the
+  delay from `dlay`
+
+FFmpeg decodes the text format of QuickTime (`text`).
 
 Different on purpose:
 
-- blinking text left out with its place while it's out
-- a sample in one size, its first letter's
-- text scrolling across on one row
-- cast still, in its box
+- Blinking text leaves no empty space while it is invisible
+- A sample has one size, which is the size of its first letter
+- Text that scrolls horizontally is on one row
+- A cast does not scroll, and shows the text in its box
 
-Passed over: wrapping (`twrp`), its text box's background, the fill
-region flag.
+Ignored: wrapping (`twrp`), the background of the text box, and the flag for
+the fill region.
 
-To do:
+Open:
 
-- MM-631 vertical text, laid out across for now
+- MM-631: vertical text, which is horizontal for now
 
 ## SubViewer, MicroDVD, MPSub and other plain-text formats
 
-Read: text, line breaks, a literal `{`; MicroDVD's italic, bold,
-underline, strikeout, colours, fonts and sizes (under file styles; sizes
-as its default's), `{P:0}` at the top,
-`{o:}` as the third it's in, its fps line, else the video's frame rate,
-its `{DEFAULT}` line's italic, bold, underline, colour and `{P:}`; MPL2
-(`.mpl`, `.mpl2`), RealText, JACOsub, Phoenix Japanimation, AQTitle and
-Spruce STL files, as FFmpeg reads them.
+- Text, line breaks, and `{` as a normal character
+- MicroDVD: italic, bold, underline, strikeout, colors, fonts and sizes, with
+  file styles on. Sizes are relative to the default size. `{P:0}` is at the
+  top, and `{o:}` selects a third of the picture.
+- MicroDVD: the line with the frame rate, or else the frame rate of the video,
+  and the line `{DEFAULT}` with italic, bold, underline, color and `{P:}`
+- MPL2 (`.mpl`, `.mpl2`), RealText, JACOsub, Phoenix Japanimation, AQTitle and
+  Spruce STL, as FFmpeg reads them
 
 Different on purpose:
 
-- a line in one size, its first letter's
+- A line has one size, which is the size of its first letter
 
 ## SAMI
 
-Read as it's written, not as FFmpeg decodes it: text, `<BR>`, `<b>`,
-`<i>`, `<u>`, `<s>`, `<font color>`, `<font face>` and `<font size>`
-(under file styles, as SubRip's), entities and ASS blocks as SubRip's; Source as an italic line; `&nbsp;` that clears;
-each class STYLE gives a language a track of its own, in that language,
-each cue showing till the next SYNC of its class; encodings; on screen
-and cast.
+Read from the original text, not from the decoder of FFmpeg, on screen and in
+casts:
+
+- Text, `<BR>`, `<b>`, `<i>`, `<u>` and `<s>`
+- `<font color>`, `<font face>` and `<font size>`, with file styles on and the
+  sizes of SubRip
+- Entities and ASS blocks, as in SubRip
+- Source, as a line in italics
+- `&nbsp;`, which removes the text
+- One track for each class to which STYLE gives a language. A cue shows until
+  the next SYNC of its class.
+- Encodings
 
 ## CEA-608
 
-Read, as tracks of their own (MP4 `c608`, MXF): words, rows and columns
-in the third they're in, italics, underline, colours (under file styles),
-CC1, pop-on, roll-up, paint-on; each caption as it's shown, till the
-next, on screen and cast; `.scc` files.
+Read as separate tracks (MP4 `c608`, MXF) and from `.scc` files:
 
-Read from a video's own packets, as FFmpeg's decoders read them, in the
-order its pictures show: A/53's in H.264 and HEVC SEI and MPEG-2 user
-data, SCTE-20's, a DVD's; a track once a packet carries any; on screen
-and cast.
+- Words, and rows and columns for a third of the picture
+- Italics, underline, and colors with file styles on
+- CC1, with pop-on, roll-up and paint-on captions
+- Each caption shows until the next one, on screen and in casts
+
+Read from the packets of a video, like the decoders of FFmpeg, in the order in
+which the pictures show:
+
+- A/53 in the SEI of H.264 and HEVC, and in the user data of MPEG-2
+- SCTE-20, and the captions of a DVD
+- The track appears after the first packet with captions, on screen and in
+  casts
 
 ## CEA-708
 
-Read from a video's own packets as 608's are, and decoded here (FFmpeg
-has no decoder): service 1's windows, each where it's anchored on a 16:9
-or 4:3 picture's grid, the highest in priority last; rows and columns,
-the pen's place, carriage returns that scroll, backspaces, clears,
-hiding, toggling and deleting; italics, underline, colours (under file
-styles); G0, G1, G2, G3 and 16-bit characters; a track once service 1
-writes; on screen and cast.
+FFmpeg has no decoder for this format. The crate reads it from the packets of a
+video, like CEA-608, and decodes it, on screen and in casts:
 
-Passed over: delays (DLY, DLC), effects, fills, borders, fonts and sizes,
-other services.
+- The windows of service 1, at their position on the grid for 16:9 or 4:3. The
+  window with the highest priority comes last.
+- Rows and columns, the position of the pen, carriage returns that scroll,
+  backspace, clear, hide, toggle and delete
+- Italics, underline, and colors with file styles on
+- Characters from G0, G1, G2 and G3, and 16-bit characters
+- The track appears after service 1 writes something
+
+Ignored: delays (DLY, DLC), effects, fills, borders, fonts, sizes, and other
+services.
 
 ## PGS
 
-Drawn: objects where the canvas puts them, YCbCr palettes (BT.709 above
-576 lines, BT.601 below), palette fades; a cropped object's part alone,
-at the object's place, read from the composition FFmpeg doesn't apply; a
-canvas of another shape fitted to the picture's height, centred, into the
-letterbox where it's wider, in the video's pixels on SD; on screen, in
-screenshots, in Picture in Picture, burnt into casts, a `.sup` file's
-too, its segments decoded in its order; forced events alone, of a picked
-track or the audio's language.
+- Objects at their position on the canvas
+- YCbCr palettes, with BT.709 above 576 lines and BT.601 for other sizes, and
+  palettes that fade
+- Only the visible part of a cropped object, from the composition, which FFmpeg
+  does not apply
+- A canvas with another aspect ratio, which has the height of the picture and
+  is in the center. It can be over the black bars at the sides. For SD video,
+  it uses the pixels of the video.
+- On screen, in screenshots, in Picture in Picture and drawn into casts
+- `.sup` files, with their segments in the correct order
+- Only the forced events of a selected track, or of the language of the sound
 
 ## VobSub
 
-Read: the `.idx` palette, size, delay, language and title, each language
-a track; HD palettes; 16 alpha levels; `forced subs`, `custom colors`
-and `org` (`bitmap/vobsub.rs`); a DVD title set's VOB in its IFO's
-palette; on screen and cast, an `.idx` file's too; forced events alone
-where the index doesn't say.
+- The palette, the size, the delay, the language and the title from the `.idx`
+  file, with one track for each language
+- HD palettes, 16 levels of transparency, `forced subs`, `custom colors` and
+  `org` (`bitmap/vobsub.rs`)
+- The VOB files of a DVD title set, with the palette from the IFO file
+- On screen and in casts, also from an `.idx` file
+- Only the forced events, also for an index that does not list them
 
 ## DVB
 
-Drawn: regions where the display window puts them, colour tables,
-time-outs; on 720×576 without a display definition, on screen and cast.
+- Regions at the position from the display window
+- Color tables and time limits
+- 720×576 without a display definition
+- On screen and in casts
 
 ## TTML
 
-`.ttml` and `.dfxp` files beside the video, read whole (FFmpeg reads
-neither): TTML 1's, 2's and DFXP's namespaces; IMSC and EBU-TT-D as TTML;
-UTF-8, UTF-16, else Latin-1; the language its root's `xml:lang` says.
+FFmpeg does not read `.ttml` and `.dfxp` files. The crate reads such files next
+to the video:
 
-Timed: `begin`, `end` and `dur` of `body`, `div`, `p` and `span`, within
-their parents, in turn in a `seq`; clock times, in frames and sub-frames
-too, and offsets in `h`, `m`, `s`, `ms`, `f` and `t`, by `ttp:frameRate`,
-`frameRateMultiplier`, `subFrameRate` and `tickRate`; what shows changes
-as a paragraph or a span begins or ends.
+- The namespaces of TTML 1, TTML 2 and DFXP. IMSC and EBU-TT-D count as TTML
+- UTF-8, UTF-16, or else Latin-1
+- The language from the `xml:lang` of the root
 
-Styled: styles referred to (chained), a region's, and inline, down from
-the body: `tts:color`, `backgroundColor`, `fontSize` (cells, pixels,
-percentages, `em`) and `fontFamily`'s first (under file styles),
-`fontWeight`, `fontStyle`, `textDecoration`, `textAlign`, `visibility`,
-`display`; spaces as `xml:space` says; `<br/>`.
+Time:
 
-Placed: a region's `tts:origin` and `tts:extent` (percentages, pixels of
-the root's `tts:extent`, cells of `ttp:cellResolution`) and
-`tts:displayAlign`, its paragraphs one text in its box; on screen and
-cast.
+- `begin`, `end` and `dur` of `body`, `div`, `p` and `span`, inside the time of
+  their parents, and one after another in a `seq`
+- Clock times, also with frames and sub-frames, and offsets in `h`, `m`, `s`,
+  `ms`, `f` and `t`, with `ttp:frameRate`, `frameRateMultiplier`,
+  `subFrameRate` and `tickRate`
+- The text changes when a paragraph or a span starts or ends
 
-In MP4 (`stpp`, and ISMV's `dfxp`), which FFmpeg demuxes but can't
-decode: a document a sample, timed on the track's (ISMV's from the
-sample's start), cut to the sample.
+Style, from referenced styles, regions and the elements themselves:
+
+- `tts:color`, `backgroundColor`, `fontSize` (cells, pixels, percentages, `em`)
+  and the first font of `fontFamily`, with file styles on
+- `fontWeight`, `fontStyle`, `textDecoration`, `textAlign`, `visibility` and
+  `display`
+- Spaces with the rules of `xml:space`, and `<br/>`
+
+Position, on screen and in casts:
+
+- `tts:origin` and `tts:extent` of a region, in percentages, in pixels of the
+  `tts:extent` of the root, or in cells of `ttp:cellResolution`
+- `tts:displayAlign`. The paragraphs of a region are one text in its box
+
+In MP4, FFmpeg demuxes the tracks (`stpp`, and `dfxp` in ISMV), but cannot
+decode them. Each sample is a document with the time of the track, or with the
+start of the sample as zero in ISMV. The end of the sample cuts it off.
 
 Different on purpose:
 
-- a paragraph in no region, or one that can't be placed, at the bottom
-  in the middle, as other text
-- a paragraph's background behind its text, not its block
-- hidden text left out with its place
-- a region's text in one size, its first letter's
-- a generic family, or one not installed, as the settings' font
-- a region's background, `set`, images and metadata passed over
+- A paragraph without a region, or with a region without a valid position, is
+  at the bottom center, like other text
+- The background of a paragraph is behind its text, not behind its block
+- Hidden text leaves no empty space
+- The text of a region has one size, which is the size of its first letter
+- A generic font family, or a family that is not installed, becomes the font
+  from the settings
+- The background of a region, `set`, images and metadata are ignored
 
 ## Not read
 
@@ -386,5 +489,5 @@ Different on purpose:
 
 ## The crate
 
-Allocations, bytes and time measured: `BENCHMARKS.md`. The stream server
-reads text through it, as Plays does, and writes its cues out with it.
+`BENCHMARKS.md` contains the measured allocations, bytes and times. The stream
+server also uses this crate to read text and to write cues.

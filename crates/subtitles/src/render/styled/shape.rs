@@ -1,6 +1,4 @@
-//! Lines shaped as their scripts say, at the size the picture shows their
-//! canvases at: each run of letters in its own font and size, stretched
-//! and set apart, and the spaces of drawings as wide as they're drawn.
+//! The letters of a line, in the fonts and sizes of its script.
 
 use std::borrow::Cow;
 use std::iter;

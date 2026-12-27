@@ -1,6 +1,7 @@
-//! A media playlist (RFC 8216, 4.3.3): the segments of one variant or
-//! rendition of a stream, each with its address, its bytes and how long it
-//! plays.
+//! Media playlists, as defined in RFC 8216, section 4.3.3.
+//!
+//! A media playlist lists the segments of one variant or rendition. For each
+//! segment, it gives the address, the duration and sometimes a range of bytes.
 
 use std::sync::Arc;
 
@@ -23,32 +24,44 @@ const HEADER: [&str; 9] = [
     "EXT-X-PART-INF:",
 ];
 
-/// A media playlist, its variables replaced.
+/// A parsed media playlist.
+///
+/// References to variables are already replaced with their values, and all
+/// addresses are absolute.
+///
+/// Many methods identify a segment by its index in
+/// [`segments`](Self::segments). A segment also has a sequence number, which
+/// stays the same each time that a live playlist is read again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MediaPlaylist {
-    /// Its tags that say what it is as a whole, as written: but its
-    /// sequence numbers and its end.
+    /// The tags that apply to the whole playlist, as written. The sequence
+    /// numbers and the end marker are not included, because they have fields
+    /// of their own.
     pub tags: Vec<String>,
-    /// The longest a segment plays, in seconds, as it says.
+    /// The longest duration that a segment can have, in seconds, according to
+    /// the playlist.
     pub target_duration: Option<f64>,
-    /// The media sequence number of its first segment.
+    /// The sequence number of the first segment.
     pub sequence: u64,
-    /// The discontinuity sequence number of its first segment.
+    /// The discontinuity sequence number of the first segment.
     pub discontinuity_sequence: u64,
+    /// The segments, in the order that they play.
     pub segments: Vec<Segment>,
-    /// It lists every segment of the stream: it is not live.
+    /// Whether the playlist lists all segments up to the end of the stream. It
+    /// is `false` for a live stream.
     pub ended: bool,
-    /// Where it says to start playing.
+    /// The position where playback starts, if the playlist sets one.
     pub start: Option<Start>,
 }
 
-/// Where a playlist says to start playing, as `EXT-X-START` says.
+/// The position where playback starts, described by an `EXT-X-START` tag.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Start {
-    /// In seconds from its start, or from its end where negative.
+    /// The position in seconds. A positive value counts from the start of the
+    /// playlist, and a negative value counts back from its end.
     pub offset: f64,
-    /// Whether to start there exactly, rather than at the start of the
-    /// segment playing there.
+    /// Whether to start at exactly this position. If it is `false`, playback
+    /// starts at the beginning of the segment that contains the position.
     pub precise: bool,
 }
 
@@ -65,42 +78,51 @@ impl Start {
     }
 }
 
-/// A segment a media playlist lists.
+/// One segment of a media playlist.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Segment {
-    /// Its address, made whole.
+    /// The absolute address of the file that contains the segment.
     pub url: Url,
-    /// Its media sequence number.
+    /// The sequence number of the segment.
     pub sequence: u64,
-    /// The bytes of the file at `url` that are the segment, when the
-    /// playlist says: where they start, and how many.
+    /// The part of the file that is the segment, as an offset and a length in
+    /// bytes. It is `None` when the segment is the whole file.
     pub range: Option<(u64, u64)>,
-    /// How long it plays, in seconds, as the playlist says.
+    /// The duration in seconds, according to the playlist.
     pub duration: f64,
-    /// When it starts, in seconds after the playlist's first segment, or
-    /// on the timeline of a live stream's playlist read before (`place`).
+    /// The time when the segment starts, in seconds.
+    ///
+    /// The time counts from the first segment of the playlist. After a call to
+    /// [`MediaPlaylist::align_to`], it counts on the timeline of the earlier
+    /// playlist instead.
     pub start: f64,
-    /// Its tags but its key, its map and its bytes, as written:
-    /// `#EXTINF` among them.
+    /// The tags that apply to this segment, as written, with its `#EXTINF`
+    /// tag. The key, the initialization section and the byte range are not
+    /// included, because they have fields of their own.
     pub tags: Vec<String>,
-    /// The key it is encrypted with, if it is: one for all that a tag
-    /// names it for.
+    /// The key that decrypts the segment. It is `None` when the segment is not
+    /// encrypted. Segments that use the same key tag share one value.
     pub key: Option<Arc<Key>>,
-    /// The segment it follows on from, its media initialization section:
-    /// one for all that a tag names it for.
+    /// The initialization section that a player must read before the segment,
+    /// if there is one. Segments that use the same tag share one value.
     pub map: Option<Arc<Map>>,
-    /// How many discontinuities come before it, its own with them.
+    /// The number of discontinuities in the playlist up to and including this
+    /// segment. A discontinuity is a point where the format or the timestamps
+    /// change.
     pub discontinuities: u64,
 }
 
 impl Segment {
-    /// Whether it has no key, so that it is read as it comes.
+    /// Returns `true` if the segment is not encrypted.
     pub fn is_clear(&self) -> bool {
         self.key.is_none()
     }
 
-    /// Whether `next` follows on from it in the same file, so that the two
-    /// read as one: neither encrypted, with the same map.
+    /// Returns `true` if `next` comes directly after this segment in the same
+    /// file, so that one request can read both.
+    ///
+    /// Both segments must be unencrypted and must use the same initialization
+    /// section.
     pub fn is_followed_by(&self, next: &Segment) -> bool {
         let (Some((offset, length)), Some((next_offset, _))) = (self.range, next.range) else {
             return false;
@@ -113,35 +135,37 @@ impl Segment {
     }
 }
 
-/// The key segments are encrypted with, as `EXT-X-KEY` says.
+/// The encryption key of one or more segments, described by an `EXT-X-KEY`
+/// tag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Key {
-    /// Its tag's attributes, its address made whole.
+    /// The attributes of the tag. The address of the key is absolute.
     pub attributes: Attributes,
 }
 
 impl Key {
-    /// Its tag, as written, its address made whole.
+    /// Returns the full `#EXT-X-KEY` tag, with an absolute address.
     pub fn tag(&self) -> String {
         format!("#EXT-X-KEY:{}", self.attributes)
     }
 }
 
-/// The media initialization section segments follow on from, as
-/// `EXT-X-MAP` says.
+/// A media initialization section, described by an `EXT-X-MAP` tag.
+///
+/// It holds the headers that a player needs before it can read the segments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Map {
-    /// Its address, made whole.
+    /// The absolute address of the file that contains the section.
     pub url: Url,
-    /// The bytes of the file at `url` that it is, when it says: where they
-    /// start, and how many.
+    /// The part of the file that is the section, as an offset and a length in
+    /// bytes. It is `None` when the section is the whole file.
     pub range: Option<(u64, u64)>,
-    /// Its tag's attributes, its address made whole.
+    /// The attributes of the tag. The address of the section is absolute.
     pub attributes: Attributes,
 }
 
 impl Map {
-    /// Its tag, as written, its address made whole.
+    /// Returns the full `#EXT-X-MAP` tag, with an absolute address.
     pub fn tag(&self) -> String {
         format!("#EXT-X-MAP:{}", self.attributes)
     }
@@ -150,17 +174,33 @@ impl Map {
 /// What the tags before a segment's address say of it.
 #[derive(Default)]
 struct Next {
-    /// How long it plays, and the `#EXTINF` tag that says so.
+    /// The duration of the segment, and the `#EXTINF` tag that gives it.
     duration: Option<(f64, String)>,
-    /// How many bytes, and from where, if `EXT-X-BYTERANGE` says.
+    /// The length in bytes, and the offset if the `EXT-X-BYTERANGE` tag has
+    /// one.
     range: Option<(u64, Option<u64>)>,
     tags: Vec<String>,
 }
 
 impl MediaPlaylist {
-    /// The media playlist `text`, which came from `url`, every address in
-    /// it made whole, its variables replaced: those it imports from
-    /// `imported`, its master's.
+    /// Parses the media playlist `text`, which came from `url`.
+    ///
+    /// Relative addresses are resolved against `url`. References to variables
+    /// are replaced with their values. Pass the
+    /// [`variables`](crate::Master::variables) of the master playlist as
+    /// `imported`, because the media playlist can import them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in these cases:
+    ///
+    /// - [`Error::NotAPlaylist`]: the text does not start with `#EXTM3U`.
+    /// - [`Error::NotMedia`]: the text is a master playlist.
+    /// - [`Error::BadTag`] or [`Error::BadSegment`]: a tag or a segment cannot
+    ///   be read.
+    /// - [`Error::BadUri`]: an address is not valid.
+    /// - [`Error::BadDefine`], [`Error::Undefined`] or [`Error::TooLong`]: a
+    ///   variable is not valid.
     pub fn parse(text: &str, url: &Url, imported: Option<&Variables>) -> Result<Self, Error> {
         let mut lines = lines(text);
         if lines.next() != Some("#EXTM3U") {
@@ -265,7 +305,7 @@ impl MediaPlaylist {
         Ok(list)
     }
 
-    /// How long what it lists plays, in seconds.
+    /// Returns the total duration of the listed segments, in seconds.
     pub fn duration(&self) -> f64 {
         self.segments.iter().map(|segment| segment.duration).sum()
     }

@@ -1,7 +1,9 @@
-//! A WAV of the sound alone, made for each request of its bytes from
-//! where they start, and sent in chunks as it's made: each sample in its
-//! place, silence where the sound has none, and to its end as its header
-//! says it is, whatever the source turned out to hold.
+//! The bytes of a WAV file that the server makes while it sends them.
+//!
+//! A job starts for each request, at the first byte that the request asks for.
+//! Each sample is at its correct place in the file. Where the source has no
+//! sound, the file has silence. The file always has the length that its header
+//! gives.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

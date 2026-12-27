@@ -1,14 +1,15 @@
-//! Making HLS segments and MPEG-TS streams: reading the source from where
-//! asked, copying or re-encoding each track, and writing it out, cut where
-//! segments start.
+//! The jobs that make HLS segments and continuous streams.
 //!
-//! A file's segments are made by a job running a little ahead of what the
-//! device asks for; asking for one far from it (a seek) starts a new job
-//! there. Each segment is cut the same way whichever job makes it, so
-//! segments from different jobs fit together. A live stream has one job
-//! from where it is now, keeping the last few segments. A progressive
-//! stream, or a WAV of the sound alone, is made for each request, from
-//! where it asks.
+//! A job reads the source from a time, copies or re-encodes each track, and
+//! writes the result into a container.
+//!
+//! - For a file, a job works a little ahead of the device. If the device seeks
+//!   far away, a new job starts there. All jobs cut the segments at the same
+//!   times, so segments of different jobs fit together.
+//! - For a live stream, one job starts at the current time, and keeps the last
+//!   few segments.
+//! - For a continuous MPEG-TS stream, a sound stream or a WAV file, a job
+//!   starts for each request.
 
 mod live;
 mod pipeline;

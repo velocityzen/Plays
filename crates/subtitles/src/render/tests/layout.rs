@@ -347,7 +347,7 @@ fn vtt(text: &str, settings: &str) -> Text {
         }],
         placement: Placement::Bottom,
         align: Align::Center,
-        cue_box: CueBox::of(settings),
+        cue_box: CueBox::parse(settings),
         text_box: None,
         styled: None,
         timed: None,
@@ -544,8 +544,8 @@ fn webvtt_cues_on_lines_are_kept_clear_of_the_most_boxes_at_most() {
         texts.push(vtt("Lower", "line:85% size:20%"));
         tops(&texts)[column + 1]
     };
-    near(&[lower(MOST_KEPT_CLEAR - 1)], &[288.0 + row]);
-    near(&[lower(MOST_KEPT_CLEAR)], &[306.0]);
+    near(&[lower(MAX_KEPT_CLEAR - 1)], &[288.0 + row]);
+    near(&[lower(MAX_KEPT_CLEAR)], &[306.0]);
 
     let middle = 180.0 - row / 2.0;
     let many: Vec<Text> = (0..1000)
@@ -553,8 +553,8 @@ fn webvtt_cues_on_lines_are_kept_clear_of_the_most_boxes_at_most() {
         .collect();
     // The last kept clear checks the boxes taken, and those after it none.
     let looked = |cues: usize| looked_at(|| drop(tops(&many[..cues])));
-    let most = looked(MOST_KEPT_CLEAR + 1);
-    assert!(most > looked(MOST_KEPT_CLEAR), "{most}");
+    let most = looked(MAX_KEPT_CLEAR + 1);
+    assert!(most > looked(MAX_KEPT_CLEAR), "{most}");
     let mut placed = Vec::new();
     assert_eq!(looked_at(|| placed = tops(&many)), most);
     near(&placed[..2], &[middle, middle - row]);
@@ -1074,7 +1074,7 @@ fn wherever_a_line_goes_its_outline_as_shapes_is_one_shape() {
         vtt("A", ""),
         vtt("B", "line:0"),
         Text {
-            cue_box: CueBox::of_in("region:low", &regions),
+            cue_box: CueBox::parse_with_regions("region:low", &regions),
             ..vtt("C", "")
         },
         boxed("D", [0.1, 0.5, 0.9, 0.75], None),
@@ -1287,7 +1287,7 @@ fn a_regions_webvtt_cues_stack_up_from_its_bottom_cut_off_at_its_top() {
                   REGION\nid:high lines:1 regionanchor:0%,0% viewportanchor:0%,10%\n";
     let regions = Header::read(header.as_bytes()).regions;
     let cue = |text: &str, settings: &str| Text {
-        cue_box: CueBox::of_in(settings, &regions),
+        cue_box: CueBox::parse_with_regions(settings, &regions),
         ..vtt(text, "")
     };
     let texts = [
@@ -1504,7 +1504,7 @@ fn a_region_at_the_bottom_rises_to_the_height_setting_and_above_the_controls() {
                   REGION\nid:low lines:1 regionanchor:0%,100% viewportanchor:0%,80%\n";
     let regions = Header::read(header.as_bytes()).regions;
     let cue = |text: &str, settings: &str| Text {
-        cue_box: CueBox::of_in(settings, &regions),
+        cue_box: CueBox::parse_with_regions(settings, &regions),
         ..vtt(text, "")
     };
     let (row, offset) = rows();

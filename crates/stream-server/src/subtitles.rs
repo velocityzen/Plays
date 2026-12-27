@@ -1,12 +1,10 @@
-//! Subtitles for a cast: every cue of a text track in the media, of a
-//! subtitle file (TTML's read whole, as FFmpeg can't, and WebVTT's, as
-//! it reads them only in part), or of the CEA-608 or CEA-708 captions a
-//! video stream's packets carry, read once through the `subtitles` crate
-//! as the player reads them, on a thread of their own (`Reading`), and
-//! written as WebVTT (for HLS and Chromecast) or SRT (for DLNA TVs), or
-//! kept as a script draws them, with its file's fonts, to be drawn into
-//! the video (see `text`). Bitmap subtitles (PGS, DVD) have no text: they
-//! go drawn into the video, where it is re-encoded (see `overlay`).
+//! The subtitles of a cast that are text.
+//!
+//! The sources are a text track of the media, a subtitle file, and the CEA-608
+//! or CEA-708 captions in a video stream. A `Reading` reads all cues once, on
+//! its own thread. The server then writes them as WebVTT or SRT, or `text`
+//! draws them into the video. Bitmap subtitles have no text, and `overlay`
+//! draws them.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -37,38 +35,55 @@ const UNKNOWN_LENGTH: f64 = 4.0;
 /// How long what needs a cast's subtitles waits for them to be read.
 const WAIT: Duration = Duration::from_secs(60);
 
-/// Where a cast's subtitles come from.
+/// The source of the subtitles of a cast.
 #[derive(Clone, PartialEq, Debug)]
 pub enum SubtitleSource {
-    /// A subtitle track of the cast's own media, by stream index: text
-    /// ones are served beside the media, bitmap ones drawn into its video
-    /// where that is re-encoded.
+    /// A subtitle track of the media, by its stream index.
+    ///
+    /// The server sends text subtitles beside the media, or draws them into
+    /// the video. It can only draw bitmap subtitles, so it must re-encode the
+    /// video for them.
     Track(usize),
-    /// A bitmap subtitle track of the cast's own media, by stream index,
-    /// its forced events alone: drawn into its video where that is
-    /// re-encoded.
+    /// The forced subtitles of a bitmap track of the media, by its stream
+    /// index.
+    ///
+    /// Forced subtitles always show, for example for a sign or for speech in
+    /// another language. The server draws them into the video.
     Forced(usize),
-    /// A subtitle stream of a file (SRT, ASS, WebVTT and the like), by
-    /// its index there, with its text's encoding by iconv name when it is
-    /// neither UTF-8 nor UTF-16, and the class of a SAMI file's paragraphs
-    /// to show, where it's one language of several.
+    /// A text subtitle file, for example SRT, ASS or WebVTT.
     File {
+        /// The path of the file.
         path: PathBuf,
+        /// The index of the subtitle stream in the file.
         stream: usize,
+        /// The `iconv` name of the character encoding.
+        ///
+        /// `None` if the text is in UTF-8 or UTF-16.
         encoding: Option<String>,
+        /// The class of the paragraphs to show, for a SAMI file with more than
+        /// one language.
+        ///
+        /// `None` for other files.
         class: Option<String>,
     },
-    /// A bitmap subtitle stream of a file (PGS's `.sup`, a VobSub index),
-    /// by its index there, its `forced` events alone or all of them: drawn
-    /// into the video where that is re-encoded, timed from the media's
-    /// start.
+    /// A bitmap subtitle file, for example a PGS `.sup` file or a VobSub
+    /// `.idx` file.
+    ///
+    /// The server draws the subtitles into the video. Their times count from
+    /// the start of the media.
     Bitmaps {
+        /// The path of the file.
         path: PathBuf,
+        /// The index of the subtitle stream in the file.
         stream: usize,
+        /// Whether to show only the forced subtitles, see
+        /// [`Forced`](Self::Forced).
         forced: bool,
     },
-    /// The captions of a kind the packets of a video stream of the cast's
-    /// own media carry, by its index: served beside the media as text.
+    /// Closed captions of one kind in a video stream of the media, by its
+    /// stream index.
+    ///
+    /// The server handles them like text subtitles.
     Captions(usize, Kind),
 }
 
@@ -112,8 +127,9 @@ impl Default for SoFar {
 }
 
 impl SoFar {
-    /// How far every cue is known whole, its end too: to one showing
-    /// still.
+    /// Returns the time up to which all cues are complete, with their ends.
+    ///
+    /// This is the start of the cue that still shows, if there is one.
     pub fn whole_to(&self) -> f64 {
         self.showing
             .as_ref()
@@ -169,9 +185,11 @@ impl Default for ReadState {
 const NONE_WANTED: (f64, f64) = (f64::INFINITY, f64::INFINITY);
 
 impl Reading {
-    /// Read every cue of `subtitles`, for media from `source` that
-    /// `opener` opens, till `stop`; as a script draws them, if they're
-    /// `drawn`.
+    /// Starts a thread that reads all cues of the subtitles.
+    ///
+    /// `opener` opens `source` for subtitles that are part of the media. If
+    /// `drawn` is `true`, the cues keep the styles and positions of their
+    /// script. The thread ends when `stop` becomes `true`.
     pub fn start(
         subtitles: SubtitleSource,
         source: Source,
@@ -236,13 +254,23 @@ impl Reading {
         reading
     }
 
-    /// Every cue, once they're read, waited for a while at the most.
+    /// Returns all cues, and waits until the thread has read them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading fails, or if it takes longer than 60
+    /// seconds.
     pub fn cues(&self) -> Result<Arc<Vec<Cue>>, String> {
         self.read_past(f64::INFINITY).map(|read| read.cues)
     }
 
-    /// The cues read so far, once every one starting before `time` is
-    /// known whole, waited for a while at the most.
+    /// Returns the cues so far, and waits until all cues that start before
+    /// `time` are complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading fails, or if it takes longer than 60
+    /// seconds.
     pub fn read_past(&self, time: f64) -> Result<SoFar, String> {
         let read = self.read_to(time, true, WAIT)?;
         if read.whole_to() >= time {
@@ -257,9 +285,16 @@ impl Reading {
         self.clock.now()
     }
 
-    /// The cues read so far, once those starting before `time` are (their
-    /// ends known too, if `whole`), or once `wait` is over by its clock,
-    /// whichever comes first: or why reading stopped short.
+    /// Returns the cues so far, and waits until the thread has read up to
+    /// `time`.
+    ///
+    /// The wait ends when `wait` is over, even if the thread has not reached
+    /// `time`. If `whole` is `true`, the cues before `time` must also have
+    /// their ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if reading fails.
     pub fn read_to(&self, time: f64, whole: bool, wait: Duration) -> Result<SoFar, String> {
         let deadline = self.clock.now() + wait;
         let mut state = lock(&self.state);
@@ -405,7 +440,7 @@ pub(crate) fn read(
     if let Some(demuxed) = demuxed_of(&parameters) {
         // Where its file's movie says more of it than FFmpeg gives.
         let demuxed = match file {
-            Some(path) => demuxed.in_file(path, id),
+            Some(path) => demuxed.with_file_details(path, id),
             None => demuxed,
         };
         return Ok(read_demuxed(&mut input, index, &demuxed, at, reading));
@@ -417,10 +452,10 @@ pub(crate) fn read(
     let file_fonts = || Fonts::new(ffmpeg_safe::attached_fonts(&input), None);
     let fonts = drawn.then(file_fonts).flatten();
     let given = matches!(subtitles, SubtitleSource::File { .. })
-        && ffmpeg_safe::lengths_given(input.format().name(), parameters.id());
+        && ffmpeg_safe::has_durations(input.format().name(), parameters.id());
     let mut words = Words::of_track(parameters.id(), &decoder, encoding, fonts)
-        .lengths_given(given)
-        .showing(class.map(str::to_owned));
+        .with_durations(given)
+        .with_class(class.map(str::to_owned));
     let mut gathered = Gathered::handing_on(reading);
     for (stream, packet) in input.packets() {
         if stream.index() != index {
@@ -476,7 +511,7 @@ fn read_ttml(path: &Path) -> Result<Vec<Cue>, Error> {
 fn read_webvtt(path: &Path, encoding: Option<&str>) -> Result<Vec<Cue>, Error> {
     let bytes = subtitles::file::read(path)
         .map_err(|err| Error::Source(format!("can't read {}: {err}", path.display())))?;
-    let text = SubtitleText::told(encoding).file(&bytes);
+    let text = SubtitleText::with_encoding(encoding).file(&bytes);
     let file = webvtt::File::read(&text)
         .ok_or_else(|| Error::Unsupported(format!("{} isn't WebVTT", path.display())))?;
     let mut gathered = Gathered::default();
@@ -732,9 +767,11 @@ pub(crate) fn delayed(cues: &[Cue], delay: f64, speed: f64) -> Vec<Cue> {
         .collect()
 }
 
-/// WebVTT of the cues showing between `from` and `to` (all of them with
-/// `None`). For HLS, `mpegts` maps the cues' zero to the media's
-/// timestamps, in 90 kHz.
+/// Returns WebVTT of the cues that show in `range`, which is a start and an end
+/// in seconds. `None` takes all cues.
+///
+/// For HLS, `mpegts` is the timestamp of the media, in units of 1/90,000 of a
+/// second, that belongs to the time 0 of the cues.
 pub(crate) fn webvtt(cues: &[Cue], range: Option<(f64, f64)>, mpegts: Option<u64>) -> String {
     let mut out = String::new();
     webvtt::write_header(&mut out, mpegts);

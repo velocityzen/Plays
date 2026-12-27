@@ -1,24 +1,38 @@
-//! Dolby Vision's own tone mapping for a shot, from a frame's RPU: a curve
-//! in PQ through three anchors, the shot's darkest, average and brightest
-//! (its level 1, moved by level 3's offsets), taken to a screen's. For CM
-//! v2.9's metadata, SMPTE ST 2094-10's curve, its anchors placed as Dolby's
-//! US 9,961,237 places them; for CM v4.0's, whose RPUs have a level 254,
-//! Dolby's CM v4 curve (US 10,600,166), its slope at the average changed by
-//! level 8's mid-contrast (US 12,573,352). Then the colorist's trims for
-//! that screen (levels 2 and 8), interpolated between the displays they
-//! were made for, as US 12,573,352 applies them; then their saturation, as
-//! ST 2094-10's equation 9; then level 8's six-vector trims of saturation
-//! and hue, in ICtCp (US 11,803,948). The curve takes the shot's darkest to
-//! the black of the displays the trims were made for (ST 2094-10's Annex
-//! B), as level 10 says it; and of trims for displays of one peak, the
-//! screen's primaries pick one, as level 10 numbers them or gives them as
-//! its own. Level 9's primaries of the display it was mastered on squeeze
-//! its colors into the screen's gamut (`gamut`). A level 1 out of order, or
-//! whose brightest is under the least Dolby's tools give it, makes no
-//! curve: the frame is fitted as one without. A screen's SDR white is the
-//! 100 nits Dolby's trims are graded for. vendor/gpui fits it under the
-//! headroom it draws with, for the shaders' prelude to follow
-//! (`ShotFit::params`).
+//! The tone curve of Dolby Vision for a shot, from the RPU of a frame.
+//!
+//! The RPU has numbered blocks of metadata, which are called levels.
+//! [`ShotCurve`] reads these:
+//!
+//! - Level 1 has the darkest, average and brightest signal of the shot, and
+//!   level 3 has offsets to them.
+//! - Levels 2 and 8 have trims, which are the corrections of a colorist for a
+//!   display with a given peak.
+//! - Level 5 has the black bars around the picture.
+//! - Level 9 has the primaries of the mastering display.
+//! - Level 10 has the peak, black and primaries of a display that level 8
+//!   refers to.
+//! - Level 254 is present if the metadata is for version 4.0 of the content
+//!   mapping (CM).
+//!
+//! [`ShotFit`] is the curve for one screen. A picture is fitted in these
+//! steps:
+//!
+//! 1. A curve in PQ goes through three anchors, which are the darkest, average
+//!    and brightest signal. For CM v2.9, it is the curve of SMPTE ST 2094-10,
+//!    with the anchors of US 9,961,237. For CM v4.0, it is the curve of US
+//!    10,600,166, with the mid-tone contrast of level 8 (US 12,573,352).
+//! 2. The trims apply, interpolated between the displays that they were made
+//!    for (US 12,573,352).
+//! 3. The saturation changes, as in equation 9 of ST 2094-10.
+//! 4. The six-vector trims change the saturation and hue of single colors in
+//!    ICtCp (US 11,803,948).
+//! 5. A [`GamutSqueeze`] moves the colors into the gamut of the screen.
+//!
+//! The darkest signal goes to the black of the displays that the trims were
+//! made for (ST 2094-10, Annex B). If there are several trims for the same
+//! peak, the primaries of the screen select one. The SDR white of a screen is
+//! 100 nits, because the trims are graded for it. A frame without a valid
+//! level 1 has no curve.
 
 #[cfg(feature = "frames")]
 use ffmpeg_next::frame;
@@ -37,12 +51,14 @@ use crate::{
     pq_to_nits,
 };
 
-/// The whole frame, as `ShotFit::picture` has it: a picture without bars.
+/// The value of [`ShotFit::picture`] for a frame without bars.
 pub const WHOLE_PICTURE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
-/// The part of a frame a shot's picture fills, as level 5 gives it: how
-/// many pixels of bars are at the left, right, top and bottom of frames of
-/// its size.
+/// The part of a frame that the picture fills, from level 5 of the Dolby
+/// Vision metadata.
+///
+/// It has the width of the black bar at each side in pixels, and the size of
+/// the frame that they are for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActiveArea {
     bars: [u16; 4],
@@ -50,8 +66,11 @@ pub struct ActiveArea {
 }
 
 impl ActiveArea {
-    /// Bars of `bars` pixels, left, right, top and bottom, in frames `size`
-    /// big. None where there are none, or they leave no picture.
+    /// Creates an area from the bars at the left, right, top and bottom, in
+    /// pixels.
+    ///
+    /// `size` is the width and the height of the frame. Returns `None` if
+    /// there are no bars, or if they leave no picture.
     pub fn new(bars: [u16; 4], size: [u32; 2]) -> Option<Self> {
         let [left, right, top, bottom] = bars.map(u32::from);
         let [width, height] = size;
@@ -59,13 +78,14 @@ impl ActiveArea {
             .then_some(Self { bars, size })
     }
 
-    /// Its bars, left, right, top and bottom, as level 5 gives them.
+    /// Returns the bars at the left, right, top and bottom, in pixels.
     pub fn bars(&self) -> [u16; 4] {
         self.bars
     }
 
-    /// Its picture's left, top, right and bottom edges, as parts of the
-    /// frame's width and height.
+    /// Returns the left, top, right and bottom edges of the picture.
+    ///
+    /// They are shares of the width and the height of the frame, from 0 to 1.
     pub fn edges(&self) -> [f32; 4] {
         let [left, right, top, bottom] = self.bars.map(f32::from);
         let [width, height] = self.size.map(|side| side as f32);
@@ -77,8 +97,11 @@ impl ActiveArea {
         ]
     }
 
-    /// It in its frames cropped by `crop` pixels from their left, top,
-    /// right and bottom: none where the crop leaves no bars, or no frame.
+    /// Returns the area for a frame that was cropped.
+    ///
+    /// The argument is the number of pixels that were removed from the left,
+    /// top, right and bottom. Returns `None` if no bars are left, or no
+    /// picture.
     pub fn cropped(self, [left, top, right, bottom]: [u32; 4]) -> Option<Self> {
         let less =
             |bar: u16, by: u32| u16::try_from(u32::from(bar).saturating_sub(by)).unwrap_or(0);
@@ -97,7 +120,8 @@ impl ActiveArea {
         Self::new(bars, size)
     }
 
-    /// Its bars in frames `size` big, scaled from its own, nearest.
+    /// Returns the bars for a frame of another size, scaled and rounded to
+    /// whole pixels.
     pub fn bars_in(&self, size: [u32; 2]) -> [u16; 4] {
         if size == self.size {
             return self.bars;
@@ -116,23 +140,23 @@ impl ActiveArea {
     }
 }
 
-/// The most trims a curve keeps, each for a display.
-pub const MOST_TRIMS: usize = 8;
+/// The maximum number of trims that a [`ShotCurve`] keeps.
+pub const MAX_TRIMS: usize = 8;
 
-/// A screen's SDR white, in nits: Dolby's 100-nit display, which an SDR
-/// screen is taken as.
+/// The SDR white of a screen for Dolby Vision, in nits.
+///
+/// Dolby grades the trims for SDR on a display with a peak of 100 nits.
 pub const GRADED_WHITE_NITS: f32 = 100.0;
 
-/// Floats in a fitted curve's shader parameters.
+/// The number of values that [`ShotFit::params`] returns.
 pub const SHOT_PARAMS: usize = 32;
 
-/// A trim's values (`Trim::values`): its display's peak, then what
-/// `trims_at` mixes.
+/// The number of values that [`Trim::values`] returns.
 pub const TRIM_VALUES: usize = 21;
 
-/// Where a fitted curve's shader parameters (`ShotFit::params`) have its
-/// tone detail factor, which a renderer without the blur tone detail needs
-/// sets to 0.
+/// The index of the tone detail factor in the values of [`ShotFit::params`].
+///
+/// A renderer that does not blur the tone detail must set this value to 0.
 pub const SHOT_DETAIL_PARAM: usize = 19;
 
 /// Where a fitted curve's shader parameters have its six-vector trims:
@@ -142,8 +166,10 @@ const VECTOR_PARAMS: usize = 20;
 /// A screen's black, in nits.
 pub(crate) const BLACK_NITS: f64 = 0.005;
 
-/// The 12-bit PQ code nearest a screen's black (`BLACK_NITS`): a trim's
-/// display's black where its level 10 doesn't say, taken as that black.
+/// The black of a display if the metadata does not give it, as a 12-bit PQ
+/// code.
+///
+/// It is the code nearest to 0.005 nits.
 pub const DEFAULT_BLACK: u16 = 62;
 
 /// Level 10's index for primaries of its own, which Plays doesn't read: a
@@ -192,7 +218,7 @@ const ATTACHED_DISPLAYS: u8 = 100;
 /// The least Dolby Vision's tools give a shot's brightest, a 12-bit PQ
 /// code: 100 nits, as dovi_tool clamps the levels it makes.
 #[cfg(feature = "frames")]
-const BRIGHTEST_AT_LEAST: u16 = 2081;
+const MIN_BRIGHTEST: u16 = 2081;
 
 /// Steps in a fitted curve's table, over PQ signals.
 #[cfg(feature = "frames")]
@@ -211,22 +237,24 @@ const PRESET_TARGETS: [(&[u8], f64); 7] = [
     (&[37, 38], 2000.0),
 ];
 
-/// The primaries of a display a trim was made for, or of a screen, of
-/// those Dolby's tools number (dovi_tool's predefined primaries).
+/// The primaries of a screen, or of the display that a trim was made for.
+///
+/// The numbers are those of the Dolby tools, which also have numbers for other
+/// primaries.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Primaries {
-    /// Number 0: P3's, D65 white, as Display P3 has them.
+    /// Number 0: P3 with a D65 white, as in Display P3.
     DisplayP3,
-    /// Number 1.
+    /// Number 1: BT.709.
     #[default]
     Bt709,
-    /// Number 2.
+    /// Number 2: BT.2020.
     Bt2020,
 }
 
 impl Primaries {
-    /// Those Dolby's tools number `index`, if they're any of these. Other
-    /// numbers, and 255's primaries of its own, aren't.
+    /// Returns the primaries with this number in the Dolby tools, or `None`
+    /// for any other number.
     pub fn of_index(index: u8) -> Option<Self> {
         match index {
             0 => Some(Self::DisplayP3),
@@ -236,7 +264,7 @@ impl Primaries {
         }
     }
 
-    /// Their number in Dolby's tools.
+    /// Returns the number of the primaries in the Dolby tools.
     pub fn index(self) -> u8 {
         match self {
             Self::DisplayP3 => 0,
@@ -246,46 +274,58 @@ impl Primaries {
     }
 }
 
-/// Which of Dolby's display managements a shot's metadata is made for.
+/// The version of the Dolby content mapping (CM) that the metadata of a shot
+/// is made for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CmVersion {
-    /// CM v2.9's: ST 2094-10's curve, and level 2's trims.
+    /// CM v2.9, with the curve of SMPTE ST 2094-10 and the trims of level 2.
     #[default]
     V2_9,
-    /// CM v4.0's, whose RPUs have a level 254: Dolby's CM v4 curve, and
-    /// level 8's trims.
+    /// CM v4.0, with its own curve and the trims of level 8.
+    ///
+    /// An RPU for this version has a level 254.
     V4_0,
 }
 
-/// A colorist's trims of a shot for a display.
+/// The corrections that a colorist made to a shot for one display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Trim {
-    /// The display's peak, a 12-bit PQ code.
+    /// The peak of the display, as a 12-bit PQ code.
     pub target: u16,
-    /// Its slope, offset, power, chroma weight and saturation gain, each a
-    /// 12-bit code, 2048 leaving it be.
+    /// The slope, offset, power, chroma weight and saturation gain, as 12-bit
+    /// codes.
+    ///
+    /// A code of 2048 changes nothing.
     pub codes: [u16; 5],
-    /// Its mid-contrast, level 8's, a 12-bit code, 2048 leaving it be.
+    /// The mid-tone contrast from level 8, as a 12-bit code.
+    ///
+    /// A code of 2048 changes nothing.
     pub mid_contrast: u16,
-    /// Its six-vector trims, level 8's: a saturation, then a hue, for each
-    /// of BT.709's red, yellow, green, cyan, blue and magenta, each an
-    /// 8-bit code, 128 leaving it be.
+    /// The six-vector trims from level 8: six saturations, then six hues.
+    ///
+    /// The six values are for BT.709 red, yellow, green, cyan, blue and
+    /// magenta. They are 8-bit codes, and 128 changes nothing.
     pub vectors: [[u8; 6]; 2],
-    /// Its tone detail (`ms_weight`), how much of the local contrast its
-    /// fitting flattens is added back: a code over 4096 (ATSC A/341's
-    /// ToneDetailFactor), 0 adding none.
+    /// The amount of flattened local contrast to add back (`ms_weight`).
+    ///
+    /// This code divided by 4096 is the `ToneDetailFactor` of ATSC A/341. A
+    /// code of 0 adds nothing.
     pub tone_detail: u16,
-    /// The display's black, level 10's, a 12-bit PQ code: `DEFAULT_BLACK`
-    /// where nothing says.
+    /// The black of the display from level 10, as a 12-bit PQ code.
+    ///
+    /// It is [`DEFAULT_BLACK`] if the metadata does not give it.
     pub black: u16,
-    /// The display's primaries, level 10's, where they're known.
+    /// The primaries of the display from level 10, or `None` if they are not
+    /// known.
     pub primaries: Option<Primaries>,
 }
 
 impl Trim {
-    /// Trims of these codes for the display whose peak is `target`, its
-    /// mid-contrast, six-vector trims and tone detail none, its black and
-    /// primaries unsaid.
+    /// Creates a trim with these codes, for a display with the peak `target`.
+    ///
+    /// The mid-tone contrast, the six-vector trims and the tone detail change
+    /// nothing. The black is [`DEFAULT_BLACK`], and the primaries are not
+    /// known.
     pub fn new(target: u16, codes: [u16; 5]) -> Self {
         Self {
             target,
@@ -298,14 +338,25 @@ impl Trim {
         }
     }
 
-    /// The display's peak as a PQ signal, then the slope, offset, power,
-    /// chroma weight and saturation gain (ETSI TS 103 572 §4.3); then the
-    /// mid-contrast, a slope added at the shot's average, read as the
-    /// others are; then the six-vector trims: six saturations, each added
-    /// to 1 to scale chroma, from -1 to under 1, and six hues, each the
-    /// sine of an angle to turn it by, from -0.5 to under 0.5; then the
-    /// tone detail factor, from 0 to 1; then the display's black, as a PQ
-    /// signal, less `DEFAULT_BLACK`'s. Each 0 leaves it be.
+    /// Converts the codes to the values that [`fit`] takes.
+    ///
+    /// The values are, in this order:
+    ///
+    /// - The peak of the display, as a PQ signal.
+    /// - The slope, offset, power, chroma weight and saturation gain (ETSI TS
+    ///   103 572, section 4.3).
+    /// - The mid-tone contrast, which is added to the slope of the curve at
+    ///   the average of the shot.
+    /// - Six saturations, from -1 to less than 1. Each one is added to 1 to
+    ///   scale the chroma.
+    /// - Six hues, from -0.5 to less than 0.5. Each one is the sine of the
+    ///   angle to turn the hue by.
+    /// - The tone detail factor, from 0 to 1.
+    /// - The black of the display as a PQ signal, minus the signal of
+    ///   [`DEFAULT_BLACK`].
+    ///
+    /// A slope and a power of 1 change nothing. For the other corrections,
+    /// that value is 0.
     pub fn values(&self) -> [f32; TRIM_VALUES] {
         let [slope, offset, power, chroma, saturation] = self.codes.map(|c| f32::from(c) / 4096.0);
         let [saturations, hues] = self.vectors;
@@ -328,39 +379,45 @@ impl Trim {
     }
 }
 
-/// Dolby Vision's curve for a shot, as a frame's RPU gives it.
+/// The Dolby Vision tone curve of a shot, as the RPU of a frame gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShotCurve {
-    /// The shot's darkest, average and brightest (its level 1), 12-bit PQ
-    /// codes of each pixel's brightest channel.
+    /// The darkest, average and brightest signal of the shot (level 1), as
+    /// 12-bit PQ codes.
+    ///
+    /// They are measured on the brightest channel of each pixel.
     pub level1: [u16; 3],
-    /// Level 3's offsets to them, 12-bit codes, 2048 moving none.
+    /// The offsets to `level1` (level 3), as 12-bit codes.
+    ///
+    /// A code of 2048 changes nothing.
     pub level3: [u16; 3],
-    /// The peak of the display it was mastered on, a 12-bit PQ code.
+    /// The peak of the mastering display, as a 12-bit PQ code.
     pub mastered: u16,
-    /// The display management its metadata is made for, which picks its
-    /// curve.
+    /// The version of the content mapping, which selects the curve.
     pub version: CmVersion,
-    /// The gamut of the display it was mastered on, level 9's, where it's
+    /// The gamut of the mastering display (level 9), or `None` if it is not
     /// known.
     pub mastering: Option<Gamut>,
-    /// The part of its frames its picture fills, level 5's, where it has
-    /// bars.
+    /// The part of the frame that the picture fills (level 5), or `None` if
+    /// there are no bars.
     pub active: Option<ActiveArea>,
     /// Trims for displays, the dimmest first: `count` of them.
-    trims: [Trim; MOST_TRIMS],
+    trims: [Trim; MAX_TRIMS],
     count: usize,
 }
 
 impl ShotCurve {
-    /// A curve of these levels and trims, CM v2.9's: the trims sorted, the
-    /// dimmest display first, only the first for each display's peak and
-    /// primaries and as many as it keeps, none for a display of no light.
+    /// Creates a curve for CM v2.9 from its levels and trims.
+    ///
+    /// The curve sorts the trims by the peak of their display, with the
+    /// dimmest first. It keeps at most [`MAX_TRIMS`] of them, and only the
+    /// first one for each combination of peak and primaries. It ignores a trim
+    /// for a display with a peak of 0.
     pub fn new(level1: [u16; 3], level3: [u16; 3], mastered: u16, trims: &[Trim]) -> Self {
-        let mut kept = [Trim::new(0, [NEUTRAL; 5]); MOST_TRIMS];
+        let mut kept = [Trim::new(0, [NEUTRAL; 5]); MAX_TRIMS];
         let mut count = 0;
         for trim in trims {
-            if count == MOST_TRIMS || trim.target == 0 {
+            if count == MAX_TRIMS || trim.target == 0 {
                 continue;
             }
             let display = |trim: &Trim| (trim.target, trim.primaries);
@@ -385,41 +442,50 @@ impl ShotCurve {
         }
     }
 
-    /// As it is, for the display management `version`.
+    /// Returns this curve for another version of the content mapping.
     pub fn for_version(self, version: CmVersion) -> Self {
         Self { version, ..self }
     }
 
-    /// As it is, mastered on a display of `mastering`'s gamut.
+    /// Returns this curve for another gamut of the mastering display.
     pub fn mastered_in(self, mastering: Option<Gamut>) -> Self {
         Self { mastering, ..self }
     }
 
-    /// As it is, its picture filling `active` of its frames.
+    /// Returns this curve for another part of the frame that the picture
+    /// fills.
     pub fn filling(self, active: Option<ActiveArea>) -> Self {
         Self { active, ..self }
     }
 
-    /// `frame`'s, as its RPU gives it, if it gives a shot's level 1 that
-    /// keeps the rules (`keeps_the_rules`) and the frame isn't HLG, which
-    /// Dolby Vision's curves aren't for. CM v4.0's, whose RPU has a level
-    /// 254, takes level 8's trims, or level 2's where it has none: its
-    /// level 2's are worked out from them for CM v2.9's curve. CM v2.9's
-    /// takes level 2's before level 8's for the same display's peak. Level
-    /// 8 names its display by number: a preset's peak, else as a level 10
-    /// of that number says, with its black and primaries. Dolby hasn't
-    /// published a preset's black and primaries, which are taken as unsaid.
-    /// Level 9 gives the mastering display's gamut, where its primaries are
-    /// those Dolby's tools number or ones that make a gamut. Level 5 gives
-    /// the bars around the picture, where they leave some of it.
+    /// Reads the curve from the RPU of `frame`.
+    ///
+    /// The trims depend on the version of the content mapping. CM v4.0 uses
+    /// level 8, or level 2 if there is no level 8. CM v2.9 uses level 2, and
+    /// level 8 only for display peaks that level 2 does not have.
+    ///
+    /// Level 8 refers to its display by a number. The number is that of a
+    /// preset with a known peak, or that of a level 10 with the peak, black
+    /// and primaries. Dolby does not publish the black and primaries of the
+    /// presets, so they are not known here.
+    ///
+    /// Returns `None` in these cases:
+    ///
+    /// - The frame has no RPU, or its RPU has no level 1.
+    /// - The values of level 1 are not in order, or the brightest one is below
+    ///   100 nits.
+    /// - The frame is HLG, because the curves are not made for it.
     #[cfg(feature = "frames")]
     pub fn of(frame: &frame::Video) -> Option<Self> {
         Self::of_cropped(frame, [0; 4])
     }
 
-    /// `frame`'s, as `of` reads it, the frame cropped by `crop` pixels from
-    /// its left, top, right and bottom: level 5's bars were of the frame
-    /// before it was, and are now of what's left.
+    /// Reads the curve from the RPU of a frame that was cropped.
+    ///
+    /// `crop` is the number of pixels that were removed from the left, top,
+    /// right and bottom. The bars in the metadata are for the frame before the
+    /// crop, and the function adjusts them. In all other ways, it is the same
+    /// as [`of`](Self::of).
     #[cfg(feature = "frames")]
     pub fn of_cropped(frame: &frame::Video, crop: [u32; 4]) -> Option<Self> {
         if Transfer::of(frame) == Some(Transfer::Hlg) {
@@ -509,13 +575,15 @@ impl ShotCurve {
         )
     }
 
-    /// Its trims, the dimmest display first.
+    /// Returns the trims, with the dimmest display first.
     pub fn trims(&self) -> &[Trim] {
         &self.trims[..self.count]
     }
 
-    /// The shot's darkest, average and brightest as PQ signals, level 3's
-    /// offsets (in -1..=1) added.
+    /// Returns the darkest, average and brightest signal of the shot, as PQ
+    /// signals.
+    ///
+    /// They include the offsets of level 3.
     pub fn signals(&self) -> [f32; 3] {
         let mut signals = [0.0; 3];
         for (signal, (&code, &offset)) in
@@ -526,14 +594,16 @@ impl ShotCurve {
         signals
     }
 
-    /// The peak of the display it was mastered on, as a PQ signal.
+    /// Returns the peak of the mastering display, as a PQ signal.
     pub fn mastered_signal(&self) -> f32 {
         f32::from(self.mastered) / 4095.0
     }
 
-    /// Its trims for a screen of `screen`'s primaries: for each display's
-    /// peak, the one made for those primaries, else the first, the dimmest
-    /// display first.
+    /// Returns the trims for a screen with the primaries `screen`, with the
+    /// dimmest display first.
+    ///
+    /// There is one trim for each display peak. It is the one for these
+    /// primaries, or the first one if there is none for them.
     pub fn trims_for(&self, screen: Primaries) -> Vec<Trim> {
         let mut chosen: Vec<Trim> = Vec::with_capacity(self.count);
         for trim in self.trims() {
@@ -549,16 +619,19 @@ impl ShotCurve {
         chosen
     }
 
-    /// How its colors are squeezed into the gamut of a screen of `screen`'s
-    /// primaries: none where its mastering display's isn't known, or fits
-    /// in the screen's.
+    /// Returns the squeeze of the colors into the gamut of a screen with the
+    /// primaries `screen`.
+    ///
+    /// Returns `None` if the gamut of the mastering display is not known, or
+    /// if it fits in that of the screen.
     pub fn squeeze(&self, screen: Primaries) -> Option<Arc<GamutSqueeze>> {
         GamutSqueeze::of(self.mastering?, screen)
     }
 
-    /// Fitted to a screen whose peak is `display` nits, by its trims for
-    /// `screen`'s primaries (`trims_for`), its tone detail held within its
-    /// picture.
+    /// Fits the curve to a screen with a peak of `display` nits and the
+    /// primaries `screen`.
+    ///
+    /// The SDR white of the screen is [`GRADED_WHITE_NITS`].
     pub fn fitted(&self, display: f32, screen: Primaries) -> ShotFit {
         let trims: Vec<[f32; TRIM_VALUES]> =
             self.trims_for(screen).iter().map(Trim::values).collect();
@@ -575,13 +648,15 @@ impl ShotCurve {
         }
     }
 
-    /// Put it on `frame` as an RPU of these levels and trims, for a picture
-    /// read back from the GPU, for `of` to find again: the mastering
-    /// display's gamut level 9's, with D65's white for primaries of its
-    /// own, the bars level 5's, at the frame's size, each trim level 8's,
-    /// its display named by a level 10, and a level 254 for CM v4.0; its
-    /// header, mapping and colors zero but the mastering display's peak.
-    /// False if FFmpeg had no memory for it.
+    /// Writes the curve to `frame` as an RPU.
+    ///
+    /// Use it for a picture that was read back from the GPU, so that
+    /// [`of`](Self::of) can read the curve again. The RPU is not complete. Its
+    /// header, its reshaping curves and its colors are 0, except for the peak
+    /// of the mastering display.
+    ///
+    /// Each trim becomes a level 8, with a level 10 for its display. Returns
+    /// `false` if FFmpeg cannot allocate the metadata.
     #[must_use]
     #[cfg(feature = "frames")]
     pub fn attach(&self, frame: &mut frame::Video) -> bool {
@@ -721,63 +796,74 @@ fn mid_contrast(trim: &sys::DmLevel8) -> u16 {
 /// it; a shot's curve isn't made of one that isn't.
 #[cfg(feature = "frames")]
 fn keeps_the_rules([darkest, average, brightest]: [u16; 3]) -> bool {
-    darkest <= average && average <= brightest && (BRIGHTEST_AT_LEAST..=4095).contains(&brightest)
+    darkest <= average && average <= brightest && (MIN_BRIGHTEST..=4095).contains(&brightest)
 }
 
-/// A shot's curve fitted to a screen, from a PQ signal of a pixel's
-/// brightest channel to the screen's.
+/// The Dolby Vision curve of a shot, fitted to a screen.
+///
+/// It converts the brightest channel of a pixel from a PQ signal of the video
+/// to a PQ signal of the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShotFit {
-    /// The curve through the shot's anchors.
+    /// The curve through the anchors of the shot.
     pub shape: ShotShape,
-    /// The screen's black and peak, as PQ signals.
+    /// The black and the peak of the screen, as PQ signals.
     pub target: [f32; 2],
     /// The trims for the screen: slope, offset, power, chroma weight and
     /// saturation gain.
     pub trims: [f32; 5],
-    /// The six-vector trims for the screen: saturations, then hues, as
-    /// `Trim::values` has them.
+    /// The six-vector trims for the screen: six saturations, then six hues.
+    ///
+    /// See [`Trim::values`].
     pub vectors: [[f32; 6]; 2],
-    /// The tone detail factor for the screen, from 0 for none to 1.
+    /// The tone detail factor for the screen, from 0 (none) to 1.
     pub detail: f32,
-    /// The part of the frame the picture fills, which tone detail is held
-    /// within: its left, top, right and bottom edges, as parts of the
-    /// frame's width and height (`ActiveArea::edges`).
+    /// The left, top, right and bottom edges of the picture, as shares of the
+    /// width and height of the frame.
+    ///
+    /// The blur of the tone detail does not go past them. See
+    /// [`ActiveArea::edges`].
     pub picture: [f32; 4],
-    /// The screen's peak relative to its SDR white.
+    /// The peak of the screen relative to its SDR white.
     pub peak_light: f32,
-    /// The screen's SDR white, in nits.
+    /// The SDR white of the screen, in nits.
     pub white: f32,
 }
 
-/// The curve through a shot's anchors, as PQ signals, before the screen's
-/// black and peak.
+/// The curve through the anchors of a shot, for PQ signals.
+///
+/// It does not include the trims, or the limits at the black and the peak of
+/// the screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShotShape {
-    /// ST 2094-10's, `(c1 + c2 u) / (1 + c3 u)`, `u` how far past the
-    /// shot's darkest a signal is: worked out from its first anchor, so it
-    /// has one wherever its anchors climb.
+    /// The curve of SMPTE ST 2094-10, `(c1 + c2 u) / (1 + c3 u)`.
+    ///
+    /// `u` is the distance of a signal from the darkest signal of the shot.
     Rational {
-        /// The shot's darkest and brightest: signals outside them are taken
-        /// as them.
+        /// The darkest and the brightest signal of the shot.
+        ///
+        /// Signals outside them are limited to them.
         source: [f32; 2],
-        /// The curve's at the shot's darkest, then `c2` and `c3`.
+        /// The values of `c1`, `c2` and `c3`.
+        ///
+        /// `c1` is the result for the darkest signal.
         coefficients: [f32; 3],
     },
-    /// Dolby's CM v4 curve: Hermite's cubic between its anchors, given its
-    /// slopes there, and lines past them.
+    /// The curve of CM v4.0: cubic Hermite splines between the anchors, and
+    /// straight lines outside them.
     Spline {
-        /// The shot's darkest, average and brightest.
+        /// The darkest, average and brightest signal of the shot.
         source: [f32; 3],
-        /// Where the curve takes them.
+        /// The results of the curve for them.
         target: [f32; 3],
-        /// The curve's slopes at them.
+        /// The slopes of the curve at them.
         slopes: [f32; 3],
     },
 }
 
 impl ShotShape {
-    /// The shot's darkest and brightest signals, as fitted.
+    /// Returns the darkest and the brightest signal that the curve was fitted
+    /// for.
     pub fn ends(&self) -> [f32; 2] {
         match *self {
             Self::Rational { source, .. } => source,
@@ -788,7 +874,8 @@ impl ShotShape {
         }
     }
 
-    /// The curve's signal for `x`, before the screen's black and peak.
+    /// Returns the result of the curve for the signal `x`, without the limits
+    /// of the screen.
     pub fn at(&self, x: f32) -> f32 {
         match *self {
             Self::Rational {
@@ -833,8 +920,10 @@ fn hermite(x: f32, [xa, xb]: [f32; 2], [ya, yb]: [f32; 2], [sa, sb]: [f32; 2]) -
 }
 
 impl ShotFit {
-    /// A PQ signal of a pixel's brightest channel, fitted and trimmed: a
-    /// PQ signal of the screen's.
+    /// Fits a PQ signal of the brightest channel of a pixel to the screen,
+    /// with the trims.
+    ///
+    /// The result is a PQ signal of the screen.
     pub fn signal(&self, x: f32) -> f32 {
         let [black, peak] = self.target;
         let [slope, offset, power, ..] = self.trims;
@@ -846,11 +935,13 @@ impl ShotFit {
         black + trimmed * range
     }
 
-    /// As `signal`, with tone detail by `detail`: the pixel's blurred
-    /// difference and the share of tone detail it keeps, as the shaders'
-    /// `shot_detail` gives them. What its fitting flattened, less the blur,
-    /// is added back as far as the tone detail factor and the share kept
-    /// say, within the screen's black and peak.
+    /// Fits a PQ signal to the screen as [`signal`](Self::signal) does, with
+    /// tone detail.
+    ///
+    /// The second argument has two values for the pixel. The first is the
+    /// difference between the input and the fitted signal, blurred over the
+    /// picture. The second is the share of the tone detail to keep. The shader
+    /// function `shot_detail` calculates both.
     pub fn detailed_signal(&self, x: f32, [blurred, kept]: [f32; 2]) -> f32 {
         let fitted = self.signal(x);
         let kept = self.detail * kept;
@@ -861,26 +952,41 @@ impl ShotFit {
         (fitted + kept * (x - fitted - blurred)).clamp(black, peak)
     }
 
-    /// Light relative to SDR white, as the shaders have it (203 nits),
-    /// fitted to the screen relative to its SDR white (Dolby's 100 nits, as
-    /// `fit` fits it), before saturation.
+    /// Fits the brightest channel of a pixel to the screen, as light, before
+    /// the saturation trim.
+    ///
+    /// The input is relative to an SDR white of 203 nits. The result is
+    /// relative to the SDR white of the screen.
     pub fn light(&self, light: f32) -> f32 {
         self.detailed_light(light, [0.0; 2])
     }
 
-    /// As `light`, with tone detail by `detail`, as `detailed_signal`.
+    /// Fits light to the screen as [`light`](Self::light) does, with tone
+    /// detail.
+    ///
+    /// `detail` is the same as the second argument of
+    /// [`detailed_signal`](Self::detailed_signal).
     pub fn detailed_light(&self, light: f32, detail: [f32; 2]) -> f32 {
         let x = crate::nits_to_pq(light * REFERENCE_WHITE_NITS);
         pq_to_nits(self.detailed_signal(x, detail)) / self.white
     }
 
-    /// For the shaders: 1 for ST 2094-10's curve, 2 for CM v4's; the shot's
-    /// darkest and brightest signals; the curve's coefficients, or where
-    /// CM v4's takes the shot's darkest, average and brightest; the
-    /// screen's black and peak signals; the trims; the screen's peak
-    /// relative to its SDR white; that white, in nits; then CM v4's: the
-    /// shot's average, and the slopes at its three anchors; the tone detail
-    /// factor; the six-vector trims' saturations, then hues.
+    /// Returns the parameters for the shaders.
+    ///
+    /// The values are, in this order:
+    ///
+    /// - The type of the curve: 1 for ST 2094-10, or 2 for CM v4.0.
+    /// - The darkest and the brightest signal of the shot.
+    /// - The three coefficients of the ST 2094-10 curve, or the three results
+    ///   of the CM v4.0 curve.
+    /// - The black and the peak of the screen, as PQ signals.
+    /// - The five trims.
+    /// - The peak of the screen relative to its SDR white, and that white in
+    ///   nits.
+    /// - The average signal of the shot and the three slopes, which are 0 for
+    ///   ST 2094-10.
+    /// - The tone detail factor, at the index [`SHOT_DETAIL_PARAM`].
+    /// - The six-vector trims: six saturations, then six hues.
     pub fn params(&self) -> [f32; SHOT_PARAMS] {
         let mut params = [0.0; SHOT_PARAMS];
         match self.shape {
@@ -915,12 +1021,17 @@ impl ShotFit {
     }
 }
 
-/// A shot of `shot`'s darkest, average and brightest PQ signals, mastered
-/// at a peak of `mastered`, with `trims` (each its display's peak signal,
-/// then its values, one for each peak, the dimmest first), fitted by
-/// `version`'s curve to a screen whose peak is `display` nits, its SDR
-/// white Dolby's 100, and whose black is that of the displays the trims
-/// were made for, mixed as they are. In f64 from the f32s given.
+/// Fits the curve of a shot to a screen.
+///
+/// - `shot` has the darkest, average and brightest signal of the shot, as PQ
+///   signals.
+/// - `mastered` is the peak of the mastering display, as a PQ signal.
+/// - `trims` has the result of [`Trim::values`] for each trim. There must be
+///   one trim for each display peak, with the dimmest display first.
+/// - `display` is the peak of the screen in nits.
+///
+/// The SDR white of the screen is [`GRADED_WHITE_NITS`]. Its black is that of
+/// the displays of the trims, interpolated in the same way as the trims.
 pub fn fit(
     version: CmVersion,
     shot: [f32; 3],
@@ -1300,20 +1411,29 @@ pub(crate) fn saturated(rgb: [f32; 3], chroma: f32, saturation: f32, peak: f32) 
     })
 }
 
-/// An extension block of an RPU. Only tests make levels 2 and 6.
+/// An extension block of an RPU, which has one level of metadata.
 #[cfg(feature = "frames")]
 #[derive(Clone, Copy, Debug)]
 pub enum Block {
+    /// The darkest, average and brightest signal of the shot.
     L1(sys::DmLevel1),
+    /// The trims for one display, for CM v2.9.
     #[cfg(any(test, feature = "testing"))]
     L2(sys::DmLevel2),
+    /// The offsets to the signals of level 1.
     L3(sys::DmLevel3),
+    /// The black bars around the picture.
     L5(sys::DmLevel5),
+    /// The static HDR10 metadata of the video.
     #[cfg(any(test, feature = "testing"))]
     L6(sys::DmLevel6),
+    /// The trims for one display, for CM v4.0.
     L8(sys::DmLevel8),
+    /// The primaries of the mastering display.
     L9(sys::DmLevel9),
+    /// A display that a level 8 refers to.
     L10(sys::DmLevel10),
+    /// The marker of CM v4.0.
     L254(sys::DmLevel254),
 }
 

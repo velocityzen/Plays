@@ -1,18 +1,20 @@
-//! HEVC's base layer alone, for a hardware decoder. FFmpeg decodes only
-//! the base layer on the GPU, yet hands the hardware every layer's
-//! parameter sets. VideoToolbox won't take those of an MV-HEVC file's
-//! second view (Dolby Vision profile 20, spatial video), which FFmpeg's MP4
-//! demuxer adds to the stream's `hvcC` from its `lhvC`, and fails to
-//! start. So a hardware decoder of a stream of more than one layer is given
-//! the base layer's NAL units alone (`nuh_layer_id` 0), in its extradata
-//! and in its packets. The RPU and profile 7's enhancement layer are the
-//! base layer's, and stay.
+//! Reduces HEVC streams with several layers to their base layer.
+//!
+//! Some HEVC streams contain more than one layer. An example is spatial video
+//! (MV-HEVC), where the second layer is the view of the second eye. FFmpeg
+//! decodes only the base layer on the GPU, but gives the hardware the setup
+//! data of all layers. VideoToolbox then fails to start.
+//!
+//! A hardware decoder therefore gets only the NAL units of the base layer,
+//! which have the `nuh_layer_id` 0. A NAL unit is the smallest separate part
+//! of the stream. The Dolby Vision metadata and the enhancement layer of
+//! profile 7 belong to the base layer, so they stay.
 
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::{Packet, codec, ffi};
 use ffmpeg_next as ffmpeg;
 
-/// Keeps a stream's packets to its base layer.
+/// Removes all layers except the base layer from the packets of a stream.
 #[derive(Debug)]
 pub struct BaseLayer {
     framing: Framing,
@@ -28,10 +30,12 @@ pub(crate) enum Framing {
 }
 
 impl BaseLayer {
-    /// For an HEVC stream whose extradata has a layer besides the base one:
-    /// what keeps its packets to the base layer, and its parameters with
-    /// only the base layer's. `None` for anything else, or extradata that
-    /// isn't whole.
+    /// Creates a filter for an HEVC stream that has more than one layer.
+    ///
+    /// The second value is a copy of the stream parameters that describes only
+    /// the base layer. Open the decoder with it. Returns `None` if the stream
+    /// is not HEVC, or if its extradata has only one layer or is damaged. The
+    /// extradata is the setup data for the decoder.
     pub fn of(parameters: &codec::Parameters) -> Option<(Self, codec::Parameters)> {
         if parameters.id() != codec::Id::HEVC {
             return None;
@@ -46,8 +50,11 @@ impl BaseLayer {
         Some((Self { framing }, parameters))
     }
 
-    /// `packet` with the base layer's NAL units alone; `None` if it has
-    /// only those, or can't be read.
+    /// Returns a copy of `packet` with only the base layer.
+    ///
+    /// Returns `None` if the packet contains nothing else, or if it cannot be
+    /// read. Use the original packet in this case. The copy is empty if the
+    /// packet contains nothing of the base layer.
     pub fn packet(&self, packet: &Packet) -> Option<Packet> {
         let base = base_units(packet.data()?, self.framing)?;
         let mut kept = Packet::copy(&base);

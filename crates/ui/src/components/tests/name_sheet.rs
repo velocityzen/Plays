@@ -30,7 +30,9 @@ fn it_says_names_and_that_its_dismissed_till_its_closed(cx: &mut TestAppContext)
     cx.run_until_parked();
 
     press(cx, "enter");
-    sheet.update(cx, |sheet, cx| sheet.refuse("Another is called Den.", cx));
+    sheet.update(cx, |sheet, cx| {
+        sheet.show_error("Another is called Den.", cx)
+    });
     assert!(shows(cx, "rename-error"));
     cx.simulate_input("Hall");
     click(cx, "name-confirm");

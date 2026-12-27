@@ -116,9 +116,9 @@ fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Bloc
             player_window.open_paths(vec![fixture("clip.mp4")], cx);
         })
         .unwrap();
-    testing::wait_until(cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(cx, |cx| testing::tick_and_check_started(window, 1, cx));
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 
@@ -136,7 +136,7 @@ fn a_reel_rolls_to_its_row_or_with_motion_reduced_is_there(cx: &mut TestAppConte
     let (window, mut cx) = testing::start(cx);
     let block = opened(window, &mut cx);
     let mut rolls = |reduced: bool| {
-        cx.update(|_, cx| motion::reduce(reduced, cx));
+        cx.update(|_, cx| motion::set_reduced(reduced, cx));
         let rows = ["Off", "English", "French"].map(|label| row(label, None));
         let reel = Reel::round(rows.into(), 1, Roll::Forward);
         block.update(&mut cx, |block, cx| block.roll_reel(reel, cx));
@@ -158,7 +158,7 @@ fn a_note_fades_as_it_ends_or_with_motion_reduced_goes_at_once(cx: &mut TestAppC
     let (window, mut cx) = testing::start(cx);
     let block = opened(window, &mut cx);
     let mut near_its_end = |reduced: bool| {
-        cx.update(|_, cx| motion::reduce(reduced, cx));
+        cx.update(|_, cx| motion::set_reduced(reduced, cx));
         block.update(&mut cx, |block, cx| block.note("Noted", cx));
         let note = drawn_at(&mut cx, "Noted").expect("the note").center();
         assert_eq!(opacity_at(&mut cx, note), 1., "at first");

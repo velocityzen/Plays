@@ -4,20 +4,26 @@ use media::hdr::ToneMapping;
 use media::picture::{Frame, gamma};
 use media::player::Player;
 
-/// Its frames are drawn as the window draws.
+/// The source of the frames of a video. On Linux it holds nothing, because the
+/// window draws each frame itself.
 #[derive(Clone, Copy)]
 pub struct Feed;
 
-/// Its frames are drawn as the window draws.
+/// Returns the source of the frames of `player`.
 pub fn feed(_: &Player) -> Feed {
     Feed
 }
 
-/// `frame` drawn at `shown`, its planes converted on the GPU with the gamma
-/// for SDR or HDR, tone mapped as `tone` says: by Dolby Vision's curve for
-/// its shot, else HDR10+'s for its scene, while it follows them, else by
-/// Plays' curve; scaled up as `upscaling` says. What it's drawn over is
-/// painted under it already.
+/// Draws `frame` at `shown`.
+///
+/// The planes of the frame are converted on the GPU, with the gamma for SDR or
+/// HDR, and scaled up as `upscaling` says. `tone` sets the tone mapping. It
+/// uses the curve of the video if `tone` allows it: first Dolby Vision's for
+/// the shot, and then HDR10+'s for the scene. Otherwise it uses the curve of
+/// Plays.
+///
+/// The background under the picture is already painted, so this function
+/// ignores it.
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
     window: &mut Window,

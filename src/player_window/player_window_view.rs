@@ -1,9 +1,11 @@
-//! What draws a player window: its toolbar (`ToolbarView`), its grid of
-//! blocks, each drawn by a `BlockView` (`GridView`), or the empty window
-//! (`EmptyView`), with the mouse in and out of it and the traffic lights
-//! fading with the controls, and the sheets over it (`sheets_view`). It
-//! draws the window's `PlayerWindow`, and turns what's done to it into
-//! calls on that.
+//! Draws a player window.
+//!
+//! The view shows the toolbar (`ToolbarView`), the grid of blocks (`GridView`)
+//! or the empty window (`EmptyView`), and the sheets over them
+//! (`sheets_view`). It also shows and hides the traffic lights, which are the
+//! window buttons of macOS. The state of the window is in its
+//! [`PlayerWindow`]. The view sends the actions of the user to it, as calls or
+//! as commands.
 
 use std::time::Duration;
 
@@ -37,7 +39,7 @@ use ui::theme::Theme;
 use ui::theme::layout::DROP_GLOW;
 use ui::theme::panel;
 
-/// Draws a player window, its root view.
+/// The view that draws a player window. It is the root view of the window.
 pub struct PlayerWindowView {
     /// What the window holds.
     pub(super) player_window: Entity<PlayerWindow>,
@@ -175,7 +177,7 @@ fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
     let nudges = Nudge::of(cx);
     cx.spawn_in(window, async move |this, cx| {
         let mut ticking = Ticking::Often;
-        let mut nudged = nudges.next();
+        let mut nudged = nudges.listen();
         loop {
             match ticking {
                 Ticking::Often => cx.background_executor().timer(TICK_OFTEN).await,
@@ -187,7 +189,7 @@ fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
             }
             // Taken before it looks, so a player changing meanwhile wakes
             // it once nothing in it changes by itself.
-            nudged = nudges.next();
+            nudged = nudges.listen();
             let ticked = this.update_in(cx, |this, window, cx| {
                 this.hooks.ticked();
                 for slot in &this.grid.slots {
@@ -205,7 +207,7 @@ fn keep_ticking(window: &mut Window, cx: &mut Context<PlayerWindowView>) {
             ticking = next;
             if ticking == Ticking::NowAndThen {
                 // What it changed as it ticked doesn't cut its wait short.
-                nudged = nudges.next();
+                nudged = nudges.listen();
             }
         }
     })
@@ -239,7 +241,7 @@ impl Render for PlayerWindowView {
         let fades = Fades::both(motion::quick(cx));
         self.drop_glow.show(dropping, now, fades);
         let glow = self.drop_glow.at(now);
-        if self.drop_glow.fading(now) {
+        if self.drop_glow.is_fading(now) {
             window.request_animation_frame();
         }
         let focus_handle = entity.read(cx).focus_handle().clone();

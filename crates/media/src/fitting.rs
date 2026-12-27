@@ -1,13 +1,16 @@
-//! Subtitles fitted to the sound: the speed and offset that put a track's
-//! lines where people speak in it (`speech`). Subtitles timed for a video
-//! of another frame rate drift from it as it plays, more each minute, as a
-//! film's do once it's sped up from 24 frames a second to 25 for
-//! television; those timed for a cut that starts sooner or later are off
-//! by as much all through. A speed takes one of the frame rates films and
-//! television are made at to another; an offset is up to as far as the
-//! subtitles' delay goes, either way. Each is scored by how much speech
-//! the lines it places cover and how much else, and the best is taken
-//! where it stands out from the rest.
+//! Aligns subtitles with the speech in a sound.
+//!
+//! Subtitles can be wrong in two ways. If they were timed for another frame
+//! rate, they drift further from the video each minute. This happens, for
+//! example, when a film is sped up from 24 to 25 frames per second for
+//! television. If they were timed for a version that starts earlier or later,
+//! they are off by the same time everywhere.
+//!
+//! [`fit`] therefore looks for a speed and an offset. It tries the ratios
+//! between common frame rates, with every offset that the subtitle delay
+//! allows. Each combination gets a score, which is high if the lines cover
+//! speech and low if they cover other sound. The best one is used only if its
+//! score is clearly better than the rest.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -29,10 +32,11 @@ const RATES: [(f64, &str); 5] = [
 
 /// The most a speed tried takes the subtitles' times from as they are:
 /// 23.976 frames a second to 30 is 1.25 times.
-const MOST_CHANGE: f64 = 1.3;
+const MAX_CHANGE: f64 = 1.3;
 
-/// The fewest lines fitted: a few can be put over speech anywhere.
-pub const FEWEST_LINES: usize = 20;
+/// The smallest number of lines that can be aligned. Fewer lines can match
+/// speech by chance.
+pub const MIN_LINES: usize = 20;
 
 /// The shortest line fitted, in seconds: shorter, it's a sign flashed or
 /// a cue of nothing.
@@ -42,7 +46,7 @@ const SHORTEST_LINE: f64 = 0.3;
 const LONGEST_LINE: f64 = 10.0;
 
 /// The least of the sound that's speech, to fit to: a hundredth of it.
-const LEAST_SPEECH: f64 = 0.01;
+const MIN_SPEECH: f64 = 0.01;
 /// How likely speech a frame is, at least, to count as speech.
 const SPEECH: f32 = 0.5;
 
@@ -59,24 +63,27 @@ const STANDS_OUT: f64 = 6.0;
 /// it's clearly better.
 const AS_TIMED: f64 = 0.99;
 
-/// What subtitles' times are multiplied by, to show over the video: as
-/// they're timed, or from the frame rate they were timed for to the
-/// video's.
+/// The factor for the times of subtitles.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Speed {
+    /// The times do not change.
     #[default]
     AsTimed,
+    /// The times are converted from one frame rate to another.
     Rates {
-        /// The frame rate they were timed for, and the video's, by name.
+        /// The name of the frame rate that the subtitles were timed for, such
+        /// as "23.976".
         from: &'static str,
+        /// The name of the frame rate of the video.
         to: &'static str,
-        /// `from`'s over `to`'s.
+        /// The factor for the times, which is the rate `from` divided by the
+        /// rate `to`.
         ratio: f64,
     },
 }
 
 impl Speed {
-    /// What their times are multiplied by.
+    /// Returns the factor for the times of the subtitles.
     pub fn ratio(self) -> f64 {
         match self {
             Self::AsTimed => 1.0,
@@ -84,8 +91,10 @@ impl Speed {
         }
     }
 
-    /// As a note or the console says it: the frame rate they were timed
-    /// for, then the video's, or `None` as they're timed.
+    /// Returns the two frame rates as text for the user, such as "25 → 24
+    /// fps".
+    ///
+    /// Returns `None` for [`Speed::AsTimed`].
     pub fn text(self) -> Option<String> {
         match self {
             Self::AsTimed => None,
@@ -94,14 +103,16 @@ impl Speed {
     }
 }
 
-/// The speeds tried, as they're timed first: from each frame rate to each
-/// other, near enough, but once for each ratio.
+/// Returns the speeds that [`fit`] tries, starting with [`Speed::AsTimed`].
+///
+/// If two pairs of frame rates have the same ratio, the list has only the
+/// first pair.
 pub fn speeds() -> Vec<Speed> {
     let mut speeds = vec![Speed::AsTimed];
     for (from_rate, from) in RATES {
         for (to_rate, to) in RATES {
             let ratio = from_rate / to_rate;
-            let near = (1.0 / MOST_CHANGE..=MOST_CHANGE).contains(&ratio);
+            let near = (1.0 / MAX_CHANGE..=MAX_CHANGE).contains(&ratio);
             let new = speeds
                 .iter()
                 .all(|speed| (speed.ratio() - ratio).abs() > 1e-9);
@@ -113,39 +124,53 @@ pub fn speeds() -> Vec<Speed> {
     speeds
 }
 
-/// Where subtitles show to be over the speech: at their times multiplied
-/// by `speed`'s ratio, `offset` seconds later (negative: sooner).
+/// The speed and offset that align subtitles with the speech.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Fit {
+    /// The factor for the times. It is applied before the offset.
     pub speed: Speed,
+    /// The time in seconds to add. A negative value shows the subtitles
+    /// earlier.
     pub offset: f64,
 }
 
 impl Fit {
-    /// Where a line timed at `time` shows.
+    /// Returns the time when a line shows that the file has at `time`, both in
+    /// seconds.
     pub fn place(&self, time: f64) -> f64 {
         time * self.speed.ratio() + self.offset
     }
 }
 
-/// Why subtitles weren't fitted.
+/// The reason that the alignment of subtitles failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unfit {
-    /// Fewer than `FEWEST_LINES` lines to fit.
+    /// There are fewer lines than [`MIN_LINES`].
     FewLines,
-    /// Too little speech in the sound to fit to.
+    /// The sound has too little speech.
     NoSpeech,
-    /// No place for the lines stands out from the rest: they're another
-    /// video's, or the speech is too hard to hear.
+    /// No position for the lines is clearly better than the others.
+    ///
+    /// The subtitles are for another video, or the speech is too hard to
+    /// recognize.
     NoMatch,
 }
 
-/// The speed and offset that put the lines of a subtitle track over the
-/// speech of a sound, each given as a stream of a file and where the media
-/// starts in it, in its timestamps; a file timed in frames that doesn't
-/// say how many a second timed at `frame_rate`'s. The lines are read
-/// first, as the sound takes longer: too few, and it's not heard. Fails
-/// where either can't be read, or once `stop` is set.
+/// Aligns a subtitle track with the speech in an audio track.
+///
+/// `sound` and `subtitles` each give the path of a file, the index of a
+/// stream, and a start time. The start time is where the media starts, in the
+/// timestamps of the file. `frame_rate` is used for a subtitle file that gives
+/// its times in frames, but does not give a frame rate.
+///
+/// The lines are read first, because the sound takes longer. If there are too
+/// few lines, the sound is not read. The inner result is an [`Unfit`] if the
+/// files can be read, but the lines cannot be aligned.
+///
+/// # Errors
+///
+/// Returns an error if one of the files cannot be read, or if `stop` becomes
+/// `true` before the end.
 pub fn sync(
     sound: (&Path, usize, f64),
     subtitles: (&Path, usize, f64),
@@ -158,7 +183,7 @@ pub fn sync(
     };
     let (path, stream, start) = subtitles;
     let lines = external::lines((path, stream), &video, start, stop)?;
-    if lines.len() < FEWEST_LINES {
+    if lines.len() < MIN_LINES {
         return Ok(Err(Unfit::FewLines));
     }
     let (path, stream, start) = sound;
@@ -166,20 +191,33 @@ pub fn sync(
     Ok(fit(&lines, &speech))
 }
 
-/// The speed and offset that put `lines`, each its start and end in
-/// seconds, as they're timed, over `speech`.
+/// Finds the speed and offset that align `lines` with `speech`.
+///
+/// `lines` holds the start and end of each line in seconds, as the file gives
+/// them. Lines shorter than 0.3 seconds or longer than 10 seconds are ignored,
+/// because they are often signs or titles. The offset is at most
+/// [`MAX_SUBTITLE_DELAY`] in each direction.
+///
+/// # Errors
+///
+/// Returns an [`Unfit`] if there are too few lines, if there is too little
+/// speech, or if no position is clearly the best.
+///
+/// # Panics
+///
+/// Can panic if a score in `speech` is NaN. The scores must be from 0 to 1.
 pub fn fit(lines: &[(f64, f64)], speech: &Speech) -> Result<Fit, Unfit> {
     let lines: Vec<(f64, f64)> = lines
         .iter()
         .copied()
         .filter(|&(start, end)| (SHORTEST_LINE..=LONGEST_LINE).contains(&(end - start)))
         .collect();
-    if lines.len() < FEWEST_LINES {
+    if lines.len() < MIN_LINES {
         return Err(Unfit::FewLines);
     }
     let scores = &speech.scores;
     let spoken = scores.iter().filter(|&&score| score >= SPEECH).count();
-    if (spoken as f64) < scores.len() as f64 * LEAST_SPEECH || spoken == 0 {
+    if (spoken as f64) < scores.len() as f64 * MIN_SPEECH || spoken == 0 {
         return Err(Unfit::NoSpeech);
     }
     // How much more speech than the sound has on the whole is there up to

@@ -29,7 +29,7 @@ fn gives_each_pictures_pairs_once_in_the_order_they_show(tc: TestCase) {
             // Often more than are kept.
             tc.draw(hegel::one_of!(
                 gs::binary().max_size(120),
-                gs::binary().min_size(MOST * 3 - 6).max_size(120),
+                gs::binary().min_size(MAX_PAIRS * 3 - 6).max_size(120),
             ))
         })
         .collect();
@@ -53,7 +53,7 @@ fn gives_each_pictures_pairs_once_in_the_order_they_show(tc: TestCase) {
         .zip(&pairs)
         .filter(|(_, pairs)| !pairs.is_empty())
         .map(|(&shows, pairs)| {
-            let kept = pairs.len().min(MOST * 3) / 3 * 3;
+            let kept = pairs.len().min(MAX_PAIRS * 3) / 3 * 3;
             (shows as i64, pairs[..kept].to_vec())
         })
         .collect();

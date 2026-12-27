@@ -39,7 +39,7 @@ fn sound(time: f64, rate: u32, frames: usize, value: f32) -> Sound {
 }
 
 fn shown(screen: &Screen, clock: f64) -> Option<f64> {
-    screen.picture_at(clock).map(|frame| frame.time)
+    screen.advance_to(clock).map(|frame| frame.time)
 }
 
 /// The picture shown is the last at or before where it plays; the first
@@ -74,7 +74,7 @@ fn a_seek_lets_go_of_what_was_decoded() {
     buffer.seek(30.0);
     assert!(!before.picture(picture(1.04)));
     assert!(!before.sound(sound(1.01, 1000, 10, 0.5)));
-    screen.sought(1);
+    screen.reset_for_seek(1);
     assert_eq!(shown(&screen, 30.0), None);
     let mut after = screen.out(1);
     assert!(after.picture(picture(30.0)));
@@ -238,19 +238,19 @@ fn sound_apart_or_over_each_other_plays_at_its_time() {
 fn it_goes_on_with_nothing_drawing_it() {
     let screen = Screen::new(Buffer::new());
     let mut out = screen.out(0);
-    for index in 0..MOST_PICTURES {
+    for index in 0..MAX_PICTURES {
         assert!(out.picture(picture(index as f64 * 0.04)));
     }
     assert!(out.sound(sound(0.0, 1000, 1000, 0.5)));
     drop(out);
     let now = Instant::now();
     screen.go_on(now, moving(0.0, 0.0, now));
-    assert_eq!(screen.held(), (MOST_PICTURES, 1));
+    assert_eq!(screen.held(), (MAX_PICTURES, 1));
     let last = {
         let screen = Arc::clone(&screen);
         thread::spawn(move || screen.out(0).picture(picture(1.2)))
     };
-    assert_eq!(screen.when_one_waits(), (MOST_PICTURES, 1));
+    assert_eq!(screen.wait_until_full(), (MAX_PICTURES, 1));
     screen.go_on(now, moving(1.0, 1.0, now));
     assert!(last.join().unwrap());
     // From 1.0 s to 1.2 s.
@@ -338,29 +338,29 @@ fn decoding_waits_for_room() {
         let buffer = Buffer::new();
         let screen = Screen::new(Arc::clone(&buffer));
         let mut out = screen.out(0);
-        assert!((0..MOST_PICTURES).all(|index| out.picture(picture(index as f64))));
+        assert!((0..MAX_PICTURES).all(|index| out.picture(picture(index as f64))));
         drop(out);
         let last = {
             let screen = Arc::clone(&screen);
-            thread::spawn(move || screen.out(0).picture(picture(MOST_PICTURES as f64)))
+            thread::spawn(move || screen.out(0).picture(picture(MAX_PICTURES as f64)))
         };
         (buffer, screen, last)
     };
     let (_buffer, screen, last) = full();
-    assert_eq!(screen.when_one_waits(), (MOST_PICTURES, 0));
+    assert_eq!(screen.wait_until_full(), (MAX_PICTURES, 0));
     // Shown far on, it makes room for the last.
-    assert_eq!(shown(&screen, 100.0), Some(MOST_PICTURES as f64 - 1.0));
+    assert_eq!(shown(&screen, 100.0), Some(MAX_PICTURES as f64 - 1.0));
     assert!(last.join().unwrap());
-    assert_eq!(shown(&screen, 100.0), Some(MOST_PICTURES as f64));
+    assert_eq!(shown(&screen, 100.0), Some(MAX_PICTURES as f64));
 
     let (buffer, screen, last) = full();
-    assert_eq!(screen.when_one_waits(), (MOST_PICTURES, 0));
+    assert_eq!(screen.wait_until_full(), (MAX_PICTURES, 0));
     buffer.stop();
     assert!(!last.join().unwrap());
 
     // Sound of a second each, as much as it keeps.
     let screen = Screen::new(Buffer::new());
-    let held = MOST_SOUND as usize;
+    let held = MAX_SOUND_SECONDS as usize;
     let mut out = screen.out(0);
     for at in 0..held {
         assert!(out.sound(sound(at as f64, 1000, 1000, 0.5)));
@@ -370,7 +370,7 @@ fn decoding_waits_for_room() {
         let screen = Arc::clone(&screen);
         thread::spawn(move || screen.out(0).sound(sound(held as f64, 1000, 1000, 0.5)))
     };
-    assert_eq!(screen.when_one_waits(), (0, held));
+    assert_eq!(screen.wait_until_full(), (0, held));
     // Played, it makes room.
     let now = Instant::now();
     screen.go_on(now, moving(0.0, 1.0, now));
@@ -423,7 +423,7 @@ fn pictures_that_come_too_late_are_dropped() {
     assert_eq!(shown(&screen, 5.9), Some(5.0));
     assert_eq!(screen.dropped(), 3);
     buffer.seek(20.0);
-    screen.sought(1);
+    screen.reset_for_seek(1);
     assert_eq!(screen.dropped(), 3, "none for a seek");
     let mut out = screen.out(1);
     for index in 20..23 {

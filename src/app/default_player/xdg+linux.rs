@@ -1,4 +1,5 @@
-//! The desktop's own `xdg-mime` and data folders, asked and changed.
+//! The default player with the real `xdg-mime` and the data folders of this
+//! desktop.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -9,8 +10,12 @@ use gpui::{App, AppContext as _, Task};
 use super::Xdg;
 use crate::app::default_player::{Made, Openers, System};
 
-/// What this desktop says and does.
-pub const OWN: System = System { cant, read, make };
+/// The functions for Linux.
+pub const OWN: System = System {
+    unavailable_reason,
+    read,
+    make,
+};
 
 impl Xdg {
     /// As the environment has them: `xdg-mime` on the `PATH`, and the
@@ -42,21 +47,25 @@ impl Xdg {
     }
 }
 
-/// Why Plays can't be made the default player here, if it can't.
-pub fn cant() -> Option<String> {
+/// Returns the reason that Plays cannot be the default player here, or `None`
+/// if it can.
+pub fn unavailable_reason() -> Option<String> {
     match Xdg::from_env() {
-        Ok(xdg) => xdg.cant(),
+        Ok(xdg) => xdg.unavailable_reason(),
         Err(why) => Some(why),
     }
 }
 
-/// Each format Plays opens, and its app now: `xdg-mime` run once a MIME
-/// type, off the main thread.
+/// Reads each format that Plays can open and its current app, in the
+/// background.
+///
+/// It runs `xdg-mime` for the MIME types of each format, until it finds one
+/// that Plays does not open.
 pub fn read(cx: &mut App) -> Task<Openers> {
     cx.background_spawn(async { Xdg::from_env()?.read() })
 }
 
-/// Make Plays open `formats`, off the main thread.
+/// Makes Plays the default player for `formats`, in the background.
 pub fn make(formats: Vec<&'static Format>, cx: &mut App) -> Task<Made> {
     if cfg!(test) {
         panic!("a test would change the apps this computer opens files with");

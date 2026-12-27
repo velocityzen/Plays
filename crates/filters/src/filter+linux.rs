@@ -1,7 +1,8 @@
-//! The filters' passes with Vulkan, through Blade (`filter.wgsl`): each
-//! of a frame's planes copied into a buffer the GPU reads and the CPU
-//! writes, its rows a whole number of words apart, filtered into another,
-//! and copied back. One context serves every filter in the process.
+//! Runs the filters with Vulkan, through the library Blade.
+//!
+//! The shaders are in `filter.wgsl`. Each plane is copied to a buffer that the
+//! GPU and the CPU can use, filtered into a second buffer, and copied back.
+//! All filters in the process share one connection to the GPU.
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -15,7 +16,7 @@ use crate::{Deblock, Edges};
 const GROUP: u32 = 16;
 
 /// Buffers kept to be used again, at most.
-const MOST_SPARE: usize = 16;
+const MAX_SPARE: usize = 16;
 
 /// A plane's size and how its samples lie, as `filter.wgsl` takes it.
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -155,7 +156,7 @@ impl Spare {
     /// of no size in use, or enough are kept.
     fn give(&self, size: u64, buffer: gpu::Buffer) {
         let mut kept = self.kept();
-        if kept.sizes.contains(&size) && kept.buffers.len() < MOST_SPARE {
+        if kept.sizes.contains(&size) && kept.buffers.len() < MAX_SPARE {
             kept.buffers.push((size, buffer));
         } else {
             self.context.destroy_buffer(buffer);
@@ -180,6 +181,7 @@ pub(crate) struct Planes {
 }
 
 impl Planes {
+    /// Returns the layout of the planes.
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
@@ -210,6 +212,8 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
+    /// Prepares the shaders. Returns an error if there is no GPU or if it
+    /// cannot run them.
     pub fn new() -> Result<Self, String> {
         let context = context()?;
         let shader = context
@@ -248,7 +252,8 @@ impl Gpu {
         })
     }
 
-    /// `frame`'s planes on the GPU, deblocked as `deblock` says.
+    /// Copies the planes of a frame to the GPU, and deblocks them if `deblock`
+    /// is not `Off`.
     pub fn planes(&mut self, frame: &frame::Video, deblock: Deblock) -> Result<Planes, String> {
         let planes = self.uploaded(frame)?;
         if deblock == Deblock::Off {
@@ -283,9 +288,11 @@ impl Gpu {
         Ok(made)
     }
 
-    /// Frames of the two fields of `around`'s middle frame, the frames
-    /// before and after it either side, its top field first if
-    /// `top_first`.
+    /// Returns the two deinterlaced fields of a frame, in the order in which
+    /// they are shown.
+    ///
+    /// `around` contains the previous frame, the frame itself and the next
+    /// frame. `top_first` is whether the top field is shown first.
     pub fn fields(&mut self, around: [&Planes; 3], top_first: bool) -> Result<[Planes; 2], String> {
         let [before, now, after] = around;
         let made = [self.like(now), self.like(now)];
@@ -317,7 +324,8 @@ impl Gpu {
         Ok(made)
     }
 
-    /// `planes` as a frame like `like`: its format, size and properties.
+    /// Converts the planes to a frame with the format, the size and the
+    /// properties of `like`.
     pub fn frame(&mut self, planes: &Planes, like: &frame::Video) -> Result<frame::Video, String> {
         let mut made = layout::like(like).ok_or("no frame to copy a filtered one into")?;
         for (index, ((_, buffer), plane)) in

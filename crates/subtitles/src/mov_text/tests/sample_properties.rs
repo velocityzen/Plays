@@ -77,7 +77,7 @@ fn a_samples_text_and_boxes_read_back_as_written(tc: TestCase) {
             b"hclr" if content.len() >= 4 => highlight_color = Some(u32_at(0)),
             b"krok" if content.len() >= 6 => {
                 let held = content[6..].as_chunks::<8>().0;
-                let sung = usize::from(u16_at(4)).min(held.len()).min(MOST_EVENTS);
+                let sung = usize::from(u16_at(4)).min(held.len()).min(MAX_EVENTS);
                 karaoke = Some((u32_at(0), held[..sung].to_vec()));
             }
             b"href" if content.len() >= 4 => links.push((u16_at(0), u16_at(2))),
@@ -339,7 +339,7 @@ fn a_sample_shows_no_more_than_its_text_a_few_times_over(tc: TestCase) {
         tick(&tc),
         |_, _, text| shown.push((text.text.len(), text.spans.len())),
     );
-    let most = MOST_EVENTS + BLINKS as usize + 2;
+    let most = MAX_EVENTS + BLINKS as usize + 2;
     assert!(
         shown.len() <= most,
         "{} texts of {events} events",

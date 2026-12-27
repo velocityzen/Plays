@@ -1,12 +1,18 @@
-//! What a script does once its first run is over, if it has handlers
-//! (`handlers`) or timers (`timers`): runs each as its event comes or its
-//! time is up, and hands its detached programs' output to their functions
-//! (`exec`), one at a time, each a part of the script of its own, as its
-//! inbox (`inbox`) has them; until it stops, `--for` is up, counted from
-//! its start, no handler or timer is left, Plays quits, or the window it
-//! hears, with `-w`, closes.
-//! Handlers for cues are left until theirs are reached.
-//! Ctrl-C stops it too (`stopping`).
+//! The second phase of a script, after its first run.
+//!
+//! A script with event handlers (`handlers`) or timers (`timers`) continues to
+//! run after its last line. This module then runs each handler when its event
+//! comes, and each timer when it is due. It also passes the output of detached
+//! programs to their functions (`exec`). Only one of them runs at a time, in
+//! the order of the inbox (`inbox`).
+//!
+//! The phase ends in one of these cases:
+//!
+//! - The script calls `plays.stop`, or the user presses Ctrl-C (`stopping`).
+//! - The time of `--for`, counted from the start of the script, is over.
+//! - No handler and no timer is left. The handler of a cue is left until the
+//!   block reaches the cue.
+//! - Plays quits, or the window of `-w` closes.
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -26,48 +32,54 @@ use crate::api::Target;
 use crate::api::events::cues::is_cue;
 use crate::cli::{Done, Stop, show};
 
-/// How long a script runs at most, from its start, as `--for` says, and
-/// whether a handler or a timer failing ends it.
+/// The limits of a script.
+///
+/// `at_most` is the longest time that the script can run, counted from its
+/// start (`--for`). `fail_fast` is whether the first failure of a handler or a
+/// timer ends the script (`--fail-fast`).
 #[derive(Clone, Copy, Debug)]
-pub struct Listening {
+pub struct Limits {
     pub at_most: Option<Duration>,
     pub fail_fast: bool,
 }
 
-/// What a script's handlers and timers run with.
+/// Everything that the handlers and timers of a script need to run.
 pub struct Listener<'a> {
     pub lua: &'a Lua,
     pub handlers: &'a Handlers,
     pub timers: &'a Timers,
     pub programs: &'a Programs,
     pub inbox: &'a RefCell<Inbox>,
-    /// What calls act on: the script's window and block, or, as a handler
-    /// runs, its event's.
+    /// The window and block that calls act on. This is the target of the
+    /// script or, while a handler runs, the target of its event.
     pub here: &'a RefCell<Target>,
-    /// The window heard, with `-w`: listening ends as it closes.
+    /// The id of the window of `-w`. The script ends when this window closes.
+    /// `None` listens to all windows.
     pub window: Option<&'a str>,
     pub stopped: &'a Cell<Option<u8>>,
-    /// Writes a line on stderr.
+    /// Writes one line to stderr.
     pub say: &'a dyn Fn(&str) -> io::Result<()>,
-    pub listening: Listening,
+    pub listening: Limits,
 }
 
-/// Once the script's first run is over: run its handlers for each event
-/// heard, its timers as they're due and its programs' functions as their
-/// output comes, until it stops, `--for` is up, no handler or timer is
-/// left, Plays quits or the window heard closes. Nothing with neither.
+/// Runs the handlers, the timers and the output functions of a script until
+/// the script ends.
+///
+/// Call this after the first run of the script. It returns immediately if the
+/// script has no handlers and no timers. The module documentation lists what
+/// ends the script.
 pub fn listen(listener: &Listener) -> Done {
     let handlers = listener.handlers.close();
     let timers = listener.timers.count();
     if handlers == 0 && timers == 0 {
         return Ok(());
     }
-    if listener.handlers.hear(POSITION) {
+    if listener.handlers.has_handler_for(POSITION) {
         listener.inbox.borrow_mut().hear_positions()?;
     }
     for cue in listener.handlers.cues() {
         let block = listener.inbox.borrow_mut().cue(&cue)?;
-        listener.handlers.cued(&cue, block);
+        listener.handlers.record_cue(&cue, block);
     }
     (listener.say)(&format!("{}; Ctrl-C to stop", going(handlers, timers)))?;
     let by = listener.inbox.borrow().ends();
@@ -170,7 +182,7 @@ impl Listener<'_> {
             return Err(Stop::Exit(stopping::INTERRUPTED_STATUS));
         }
         // Ended by `--for`, as listening ends at once.
-        if self.inbox.borrow().over() {
+        if self.inbox.borrow().is_over() {
             return Ok(());
         }
         let Err(err) = ran else {

@@ -1,6 +1,5 @@
-//! Video: how the picture fills its block, deinterlacing and deblocking,
-//! what shows where it's see-through, its tone mapping and gamma, and
-//! decoding.
+//! The Video pane: how the picture fits into its block, filters, transparent
+//! areas, tone mapping, gamma, and decoding.
 
 use gpui::{AnyElement, Context, Window};
 

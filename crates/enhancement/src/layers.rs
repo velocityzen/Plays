@@ -1,10 +1,13 @@
-//! The enhancement layer, decoded beside the base layer and paired with its
-//! frames by time. In the base layer's own track (Blu-ray remuxes), its NAL
-//! units come in the same packets, and FFmpeg's `dovi_split` takes them
-//! out; in a track of its own (a Blu-ray's transport stream, MP4), its
-//! packets are the caller's to give it, in the base layer's time base. It
-//! decodes in software: it's no bigger than the base layer, and often a
-//! quarter of it.
+//! Decodes the enhancement layer and finds the frame for each picture of the
+//! base layer.
+//!
+//! The enhancement layer can be in the track of the base layer, as in Matroska
+//! files from Blu-ray discs. The FFmpeg filter `dovi_split` then separates it.
+//! It can also have its own track, as in the transport streams of a Blu-ray
+//! disc and in MP4 files.
+//!
+//! The enhancement layer is decoded in software. It is never larger than the
+//! base layer, and often has a quarter of its pixels.
 
 use std::collections::VecDeque;
 use std::ptr;
@@ -20,11 +23,12 @@ use ffmpeg_safe::DolbyVision;
 use crate::{Error, Result};
 
 /// Enhancement layer frames kept ahead of the base layer's, at most.
-const MOST_AHEAD: usize = 32;
+const MAX_AHEAD: usize = 32;
 
+/// Decodes the enhancement layer of a video.
 pub struct Layers {
-    /// The enhancement layer's own stream, when it isn't in the base
-    /// layer's.
+    /// The index of the stream that contains only the enhancement layer. It is
+    /// `None` if the enhancement layer is in the stream of the base layer.
     pub stream: Option<usize>,
     split: Option<Split>,
     decoder: ffmpeg::decoder::Video,
@@ -42,27 +46,37 @@ pub struct Layers {
     finished: bool,
 }
 
-/// What finding a video's enhancement layer takes of a stream.
+/// A stream of a file, as [`Layers::of`] needs it.
 #[derive(Clone, Copy)]
 pub struct Stream<'a> {
+    /// The index of the stream in the file.
     pub index: usize,
+    /// The codec parameters of the stream.
     pub parameters: &'a codec::Parameters,
+    /// The unit of the timestamps of the stream.
     pub time_base: Rational,
 }
 
-/// What became of the enhancement layer of a picture.
+/// The result of the search for the enhancement layer of a picture.
 pub enum Found {
+    /// The frame of the enhancement layer.
     Frame(frame::Video),
-    /// Not decoded yet.
+    /// The frame is not decoded yet. Try again after more packets.
     Later,
-    /// Never will be.
+    /// There is no frame for this picture, and there will be none.
     Missing,
 }
 
 impl Layers {
-    /// The enhancement layer of the video `base`, whose frames last
-    /// `frame_duration` seconds, among `streams`, if it has one that can be
-    /// decoded, on `threads` threads.
+    /// Finds the enhancement layer of a video and opens a decoder for it.
+    ///
+    /// `base` is the stream of the video, and `streams` contains all streams
+    /// of the file. `frame_duration` is the duration of a frame in seconds.
+    /// The decoder uses `threads` threads.
+    ///
+    /// Returns `None` if the video has no enhancement layer. The result is
+    /// also `None` if the enhancement layer cannot be decoded. In that case,
+    /// the function logs the reason.
     pub fn of(
         base: Stream,
         frame_duration: f64,
@@ -77,8 +91,13 @@ impl Layers {
             .flatten()
     }
 
-    /// As `of`, of `input`'s video `stream`; and the time base of the
-    /// packets it's in, a track's of its own or the video's.
+    /// Finds the enhancement layer of a video in an open file, as
+    /// [`of`](Self::of) does.
+    ///
+    /// `stream` is the index of the video. The second value is the time base
+    /// of the packets that contain the enhancement layer. If they have their
+    /// own stream, convert their timestamps from this time base to the one of
+    /// the video.
     pub fn of_input(
         input: &Input,
         stream: usize,
@@ -159,8 +178,15 @@ impl Layers {
         }))
     }
 
-    /// Decode what `packet` has of the enhancement layer: a packet of its
-    /// own stream, or of the base layer's, to split it out of.
+    /// Decodes the enhancement layer in a packet immediately.
+    ///
+    /// If [`stream`](Self::stream) is `None`, give all packets of the video to
+    /// this function. Otherwise give it the packets of that stream, with
+    /// timestamps in the time base of the video.
+    ///
+    /// At most 32 decoded frames are kept. After that, each new frame removes
+    /// the oldest one. Use [`hold`](Self::hold) if the pictures of the base
+    /// layer come later than this.
     pub fn decode(&mut self, packet: &Packet) {
         match &mut self.split {
             Some(split) => {
@@ -172,11 +198,13 @@ impl Layers {
         }
     }
 
-    /// Keep what `packet` has of the enhancement layer, as `decode` takes
-    /// it, to decode only once a frame of it is asked for (`take`): for a
-    /// base layer whose frames come long after their packets are read, as
-    /// they do from a decoder on a thread of its own, past any number of
-    /// frames kept ahead.
+    /// Keeps the enhancement layer in a packet, and decodes it only when
+    /// [`take`](Self::take) needs it.
+    ///
+    /// Use this if the pictures of the base layer come long after their
+    /// packets, for example from a decoder on another thread. The packets are
+    /// the same as for [`decode`](Self::decode). There is no limit for the
+    /// number of kept packets.
     pub fn hold(&mut self, packet: &Packet) {
         match &mut self.split {
             Some(split) => self.held.extend(split.run(packet)),
@@ -200,14 +228,18 @@ impl Layers {
 
     fn keep(&mut self, frame: frame::Video) {
         self.frames.push_back(frame);
-        if self.frames.len() > MOST_AHEAD {
+        if self.frames.len() > MAX_AHEAD {
             self.frames.pop_front();
         }
     }
 
-    /// The frame of the picture at `timestamp`, in the base layer's time
-    /// base, decoding what's held, a packet at a time, until it's there.
-    /// Those before it are of pictures not shown, and go.
+    /// Takes the enhancement layer of the picture at `timestamp`, in the time
+    /// base of the video.
+    ///
+    /// The function decodes kept packets until it finds the frame. A frame
+    /// belongs to the picture if the times differ by at most half the duration
+    /// of a frame. All earlier frames are removed, so call this for the
+    /// pictures in the order in which they are shown.
     pub fn take(&mut self, timestamp: i64) -> Found {
         loop {
             while let Some(front) = self.frames.front() {
@@ -233,7 +265,7 @@ impl Layers {
         }
     }
 
-    /// After a seek.
+    /// Removes all packets and frames. Call this after a seek.
     pub fn reset(&mut self) {
         self.decoder.flush();
         if let Some(split) = &mut self.split {
@@ -245,8 +277,10 @@ impl Layers {
         self.finished = false;
     }
 
-    /// At the end: decode what's left, where it's held once it's asked
-    /// for. `dovi_split` keeps nothing back.
+    /// Tells the decoder that there are no more packets.
+    ///
+    /// After this, [`take`](Self::take) returns [`Found::Missing`] instead of
+    /// [`Found::Later`].
     pub fn finish(&mut self) {
         self.ending = true;
         if self.held.is_empty() {

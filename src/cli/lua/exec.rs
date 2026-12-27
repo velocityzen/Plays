@@ -1,14 +1,18 @@
-//! `plays.exec`: programs a script runs, with no shell. One it waits for,
-//! what it wrote and how it ended coming back; or, with `plays.exec.start`,
-//! one it starts, waited for by its handle's `:wait()`, its output going,
-//! as it comes, to functions, if given, run as the script waits for a
-//! program or listens, never at once with other Lua.
+//! The function `plays.exec`, which runs other programs without a shell.
 //!
-//! Each stream is read on a thread of its own, and a thread watches each
-//! program, killing it once its timeout is up, or as the part of the script
-//! that started it ends, its top level, a handler or a timer, unless it's
-//! detached; as the script ends, every one. What they do comes to the
-//! script's inbox (`inbox`).
+//! `plays.exec` starts a program, waits for it, and returns its output and how
+//! it ended. `plays.exec.start` starts a program and returns a handle, whose
+//! method `:wait()` waits for it. The output can go to Lua functions while the
+//! program runs. These functions run only while the script waits for a program
+//! or listens, so they never run at the same time as other Lua code.
+//!
+//! A program is killed after its timeout. It is also killed when the part of
+//! the script that started it ends. Such a part is the top level, a handler, a
+//! timer or an output function. A detached program can run until the whole
+//! script ends.
+//!
+//! A thread reads each output stream, and another thread watches each program.
+//! They send what happens to the inbox of the script (`inbox`).
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -39,20 +43,21 @@ const PIECE: usize = 64 * 1024;
 /// The part of a script that's its top level.
 const TOP_LEVEL: u64 = 0;
 
-/// What a program did.
+/// Something that a program did.
 #[derive(Debug)]
 pub enum Ran {
-    /// A piece of what `program` wrote on `stream`, or, with none, its end.
+    /// A `program` wrote a `piece` of output to `stream`. `None` as the piece
+    /// means that the stream ended.
     Wrote {
         program: u64,
         stream: Stream,
         piece: Option<Vec<u8>>,
     },
-    /// How `program` ended.
+    /// A `program` ended, as `ended` describes.
     Ended { program: u64, ended: Ended },
 }
 
-/// One of a program's output streams.
+/// An output stream of a program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stream {
     Out,
@@ -68,8 +73,8 @@ impl fmt::Display for Stream {
     }
 }
 
-/// How a program ended: its status, if it could be had, and whether it
-/// was killed for its timeout.
+/// How a program ended: its exit status, if it is known, and whether the
+/// timeout killed it.
 #[derive(Clone, Copy, Debug)]
 pub struct Ended {
     status: Option<ExitStatus>,
@@ -128,7 +133,7 @@ impl Options {
     }
 }
 
-/// The programs a script has going, and the part of it running.
+/// The running programs of a script, and the part of the script that runs now.
 pub struct Programs {
     /// Those not done, as started.
     each: RefCell<Vec<Rc<Program>>>,
@@ -167,7 +172,7 @@ struct Output {
     open: bool,
 }
 
-/// A piece of a program's output for its function.
+/// A piece of program output that is ready for its Lua function.
 pub struct Call {
     function: Function,
     piece: Vec<u8>,
@@ -176,12 +181,13 @@ pub struct Call {
 }
 
 impl Call {
-    /// Which function it calls: whose, for which stream.
+    /// Returns a description of the function for error messages: the name of
+    /// the program and the stream.
     pub fn what(&self) -> &str {
         &self.what
     }
 
-    /// Hand the piece to the function.
+    /// Calls the function with the piece of output.
     pub fn run(self, lua: &Lua) -> mlua::Result<()> {
         self.function.call(lua.create_string(&self.piece)?)
     }
@@ -202,8 +208,7 @@ impl UserData for Handle<'_> {
     }
 }
 
-/// `plays.exec`, under `plays`: a table that runs a program called, its
-/// `start` starting one.
+/// Adds `plays.exec` and `plays.exec.start` to the table `plays`.
 pub fn add<'s, 'env>(
     lua: &Lua,
     plays: &Table,
@@ -263,7 +268,7 @@ fn start<'s, 'env>(
 }
 
 impl Programs {
-    /// None going yet, their timeouts going by `clock`.
+    /// Creates an empty set of programs. Their timeouts use `clock`.
     pub fn new(clock: Clock) -> Self {
         Self {
             each: RefCell::default(),
@@ -366,10 +371,11 @@ impl Programs {
         program.ended(lua)
     }
 
-    /// Take in what a program did: a piece of its output kept, or, if it
-    /// has a function for it, the call that hands it over; the end of a
-    /// stream, or how it ended, noted. Nothing for a program stopped or
-    /// let go.
+    /// Records what a program did.
+    ///
+    /// If the program wrote output that belongs to a Lua function, this
+    /// returns the call for the caller to run. In all other cases it returns
+    /// `None`. What a stopped program did is ignored.
     pub fn take(&self, ran: Ran) -> Option<Call> {
         match ran {
             Ran::Wrote {
@@ -416,9 +422,11 @@ impl Programs {
         self.each.borrow_mut().retain(|program| !program.done());
     }
 
-    /// Run `part`, a handler, a timer or a function output goes to, as a
-    /// part of the script of its own: the programs it starts stopped as it
-    /// ends, but those detached.
+    /// Runs `part` as a separate part of the script, such as a handler, a
+    /// timer or an output function.
+    ///
+    /// When it ends, the programs that it started are stopped, except the
+    /// detached ones.
     pub fn part<R>(&self, part: impl FnOnce() -> R) -> R {
         let id = self.parts.get() + 1;
         self.parts.set(id);
@@ -429,8 +437,8 @@ impl Programs {
         ran
     }
 
-    /// As the script's top level ends: the programs it started stopped,
-    /// but those detached.
+    /// Stops the programs that the top level of the script started, except the
+    /// detached ones. Call this when the top level ends.
     pub fn top_level_over(&self) {
         self.stop_part(TOP_LEVEL);
     }

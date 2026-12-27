@@ -1,6 +1,7 @@
-//! A format's icon: a page in its kind's color, the kind's glyph on it in
-//! white (`assets/icons/video.svg` or `music.svg`), and the extension at
-//! the bottom in Fira, as outlines.
+//! Draws the icon of a format.
+//!
+//! The icon is a page in the color of the kind, with a white symbol for video
+//! or audio. The file extension is below the symbol.
 
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -11,7 +12,7 @@ use resvg::usvg::{self, fontdb};
 
 use crate::Result;
 
-/// The icon's width and height.
+/// The width and the height of an icon.
 pub const SIZE: f32 = 256.0;
 
 const VIDEO: &str = include_str!("../../../../../assets/icons/video.svg");
@@ -25,15 +26,18 @@ const BOTTOM: f32 = 240.0;
 const FOLD: f32 = 56.0;
 const ROUND: f32 = 14.0;
 
-/// The font the extensions are written in.
+/// Draws icons with labels in one font.
 pub struct Labels {
     options: usvg::Options,
     fonts: usvg::FontdbResolver,
 }
 
 impl Labels {
-    /// The labels in `font`, or else a Fira font of the system's: Fira
-    /// Sans where there is one.
+    /// Loads the font for the labels.
+    ///
+    /// If `font` is `None`, this is the installed font Fira Sans, or else
+    /// another font of the Fira family. Returns an error if there is no such
+    /// font.
     pub fn find(font: Option<&Path>) -> Result<Self> {
         let mut fonts = fontdb::Database::new();
         let family = match font {
@@ -59,12 +63,15 @@ impl Labels {
         })
     }
 
+    /// Returns the name of the font family.
     pub fn family(&self) -> &str {
         &self.options.font_family
     }
 
-    /// The icon of a `kind` format, with `label` under the glyph, its
-    /// letters as outlines, so the SVG needs no font.
+    /// Returns an icon as SVG, with `label` below the symbol.
+    ///
+    /// The letters are converted to outlines, so that the SVG needs no font.
+    /// If `label` is `None`, the symbol is larger.
     pub fn icon(&self, kind: Kind, label: Option<&str>) -> Result<String> {
         let svg = svg(kind, label, self.family())?;
         let resolvers = usvg::Resolvers {
@@ -97,7 +104,7 @@ fn fira(fonts: &fontdb::Database) -> Option<String> {
     sans.or_else(|| firas.into_iter().next())
 }
 
-/// The icon as SVG, its label as text in `family`.
+/// Returns an icon as SVG, with the label as text in the font `family`.
 pub fn svg(kind: Kind, label: Option<&str>, family: &str) -> Result<String> {
     let (top, bottom) = match kind {
         Kind::Video => ("#9a6bff", "#6a3be0"),

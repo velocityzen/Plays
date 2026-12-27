@@ -1,8 +1,12 @@
-//! AAC by AudioToolbox's converter, as AirPlay sends it: a raw frame a
-//! packet, of 1024 for AAC-LC and 480 for AAC-ELD, at the highest bit
-//! rate it takes, coded by the config receivers decode it by. One the
-//! converter won't make that way isn't made, and the speaker gets another
-//! encoder or format.
+//! AAC encoding with the audio converter of AudioToolbox.
+//!
+//! Each packet is one raw AAC frame, as AirPlay sends it: 1024 samples for
+//! AAC-LC, and 480 for AAC-ELD. The encoder uses the highest bit rate that the
+//! converter accepts.
+//!
+//! AirPlay receivers decode with a fixed configuration. If the converter
+//! cannot produce sound for that configuration, there is no encoder. The
+//! speaker then gets another encoder or another format.
 
 use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
@@ -33,6 +37,7 @@ const ES_DESCRIPTOR: u8 = 3;
 const DECODER_CONFIG: u8 = 4;
 const DECODER_SPECIFIC: u8 = 5;
 
+/// An AAC encoder that uses AudioToolbox.
 pub struct AudioToolbox {
     converter: AudioConverterRef,
     format: Format,
@@ -55,7 +60,10 @@ struct Input<'a> {
 }
 
 impl AudioToolbox {
-    /// One for `format`, if the converter makes it as receivers decode it.
+    /// Creates an encoder for `format`.
+    ///
+    /// Returns `None` if the format is not AAC, or if the converter cannot
+    /// encode it in the way that receivers decode it.
     pub fn new(format: Format) -> Option<Self> {
         let coded = match format.codec() {
             Codec::AacLc => kAudioFormatMPEG4AAC,

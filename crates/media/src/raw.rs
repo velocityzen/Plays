@@ -1,12 +1,19 @@
-//! ProRes RAW, developed. Its pictures are a camera sensor's, linear, a
-//! color a pixel in a Bayer mosaic, as FFmpeg decodes them, each frame's
-//! side data saying how they become light (`sys::RawColorParams`): the
-//! sensor's black and white, a white balance, a matrix to CIE XYZ and the
-//! headroom the camera kept for highlights (its gain). Developed here, on
-//! the CPU, into the 10-bit 4:2:0 BT.2020 PQ pictures HDR video already
-//! is, which every path shows: the scene's white at BT.2408's 203 nits,
-//! highlights kept up to the camera's peak, which each frame's MaxCLL
-//! says, those past white in a color or two keeping their hue.
+//! The development of ProRes RAW video on the CPU.
+//!
+//! ProRes RAW stores the linear samples of a camera sensor. Each pixel has
+//! only one color, in a pattern that is called a Bayer mosaic. Each frame also
+//! has the values that turn its samples into light:
+//!
+//! - The black level and the white level of the sensor.
+//! - The white balance.
+//! - A matrix to CIE XYZ, a color space that does not depend on a device.
+//! - A gain, which is the room that the camera kept for highlights.
+//!
+//! This module develops each frame into a 10-bit 4:2:0 picture in BT.2020 with
+//! the PQ transfer function, the usual form of HDR video. The white of the
+//! scene becomes 203 nits, as BT.2408 recommends. Highlights stay up to the
+//! peak of the camera, which is stored in the frame as MaxCLL. Highlights that
+//! are brighter than white in only one or two colors keep their hue.
 
 use anyhow::{Context as _, Result, ensure};
 use ffmpeg::format::Pixel;
@@ -39,28 +46,37 @@ const TRANSFER: color::TransferCharacteristic = color::TransferCharacteristic::S
 const MATRIX: color::Space = color::Space::BT2020NCL;
 const RANGE: color::Range = color::Range::MPEG;
 
-/// The pictures a frame of ProRes RAW develops into, as `plays info` and
-/// the console say them.
+/// The properties of the pictures that a ProRes RAW frame is developed into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Developed {
-    /// Its size, cropped as its camera says.
+    /// The width in pixels after the crop that the camera requests.
     pub width: u32,
+    /// The height in pixels after the crop that the camera requests.
     pub height: u32,
+    /// The pixel format, by its name in FFmpeg.
     pub pixel_format: &'static str,
+    /// The number of bits in each sample.
     pub bit_depth: u32,
-    /// The Y'CbCr matrix, primaries and transfer, as FFmpeg names them.
+    /// The matrix that converts Y'CbCr to RGB, by its name in FFmpeg.
     pub matrix: &'static str,
+    /// The color primaries, by their name in FFmpeg.
     pub primaries: &'static str,
+    /// The transfer function, by its name in FFmpeg.
     pub transfer: &'static str,
+    /// The range of the sample values, always "limited".
     pub range: &'static str,
+    /// The HDR format, always "HDR10".
     pub hdr: &'static str,
-    /// The camera's peak, in nits, as each frame's MaxCLL says.
+    /// The peak brightness of the camera in nits, which each frame has as its
+    /// MaxCLL.
     pub max_cll: u32,
 }
 
 impl Developed {
-    /// What `frame`, if it's ProRes RAW and its numbers and crop make a
-    /// picture, develops into.
+    /// Returns the properties of the pictures that `frame` is developed into.
+    ///
+    /// Returns `None` if the frame is not ProRes RAW, if its values are not
+    /// valid, or if its crop leaves no picture.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         Self::by(frame, &Development::of(frame)?)
     }
@@ -83,7 +99,7 @@ impl Developed {
     }
 }
 
-/// How a frame's sensor samples become light.
+/// The values that turn the sensor samples of a frame into light.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Development {
     /// The sensor's black, as a 16-bit sample.
@@ -103,7 +119,8 @@ pub struct Development {
 }
 
 impl Development {
-    /// `frame`'s, if it's ProRes RAW's and its numbers make one.
+    /// Reads the values from `frame`. Returns `None` if the frame is not
+    /// ProRes RAW, or if its values are not valid.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         let params = ffmpeg_safe::frame::<sys::RawColorParams>(frame)?;
         if params.type_ != sys::RAW_COLOR_PARAMS_PRORES_RAW {
@@ -148,7 +165,7 @@ impl Development {
         })
     }
 
-    /// The brightest the camera gets, in nits: white's brightest part.
+    /// Returns the highest brightness that the camera can record, in nits.
     pub fn peak_nits(&self) -> f32 {
         self.brightest * PQ_PEAK_NITS
     }
@@ -197,24 +214,30 @@ impl Development {
     }
 }
 
-/// A frame of ProRes RAW as the GPU develops it, from its mosaic.
+/// The values that gpui needs to develop a ProRes RAW frame on the GPU.
 #[derive(Clone, Copy, Debug)]
 pub struct ForGpu {
-    /// How, as the gpui fork's `RawParams` has it, with an id of its own,
-    /// unique in the process, by which it's developed once, however often
-    /// it's drawn.
+    /// The parameters for the shader, packed as `RawParams` of the gpui fork.
+    ///
+    /// They contain an id that is unique in this process. gpui uses it to
+    /// develop a frame only once, even if the frame is drawn many times.
     pub params: [u8; RAW_PARAMS_SIZE],
-    /// The size its crop leaves, which it develops into.
+    /// The width and height of the developed picture in pixels, after the
+    /// crop.
     pub size: (u32, u32),
-    /// The brightest the camera gets, in nits: its MaxCLL.
+    /// The highest brightness that the camera can record, in nits.
     pub peak_nits: f32,
-    /// What it develops into, as developing it on the CPU does.
+    /// The properties of the developed picture. They are the same as for the
+    /// development on the CPU.
     pub developed: Developed,
 }
 
 impl ForGpu {
-    /// `frame`'s, if it's ProRes RAW's mosaic in memory and its crop
-    /// leaves some.
+    /// Reads the values from `frame`.
+    ///
+    /// Returns `None` if the frame is not a ProRes RAW mosaic in main memory.
+    /// Also returns `None` if its values are not valid, or if its crop leaves
+    /// no picture.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         if frame.format() != Pixel::BAYER_RGGB16LE {
             return None;
@@ -236,16 +259,23 @@ impl ForGpu {
     }
 }
 
-/// A frame of ProRes RAW whose mosaic the GPU develops as it draws it, kept
-/// as it was decoded, to develop on the CPU for a screenshot.
+/// A ProRes RAW frame as decoded, to develop on the CPU later.
+///
+/// The GPU develops the frame when it is drawn. This copy is for a screenshot.
 pub struct Kept {
     frame: frame::Video,
-    /// The size its crop leaves, which it develops into.
+    /// The width and height of the developed picture in pixels, after the
+    /// crop.
     pub size: (u32, u32),
 }
 
 impl Kept {
-    /// `frame`, which develops as `raw` says, its pictures not copied.
+    /// Keeps `frame`, with the size from `raw`. The samples are shared and not
+    /// copied.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is not enough memory.
     pub fn of(frame: &frame::Video, raw: &ForGpu) -> Result<Self> {
         Ok(Self {
             frame: reference(frame)?,
@@ -253,7 +283,13 @@ impl Kept {
         })
     }
 
-    /// Its picture, developed on the CPU, as the GPU develops it.
+    /// Develops the frame on the CPU. The picture looks the same as on the
+    /// GPU.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame cannot be developed, or if there is not
+    /// enough memory.
     pub fn developed(&self) -> Result<frame::Video> {
         let mut frame = reference(&self.frame)?;
         Developer::default().develop(&mut frame)?;
@@ -287,8 +323,9 @@ fn ratio(rational: ffi::AVRational) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
-/// Develops frames of ProRes RAW, keeping what it develops them into from
-/// one to the next.
+/// A developer for the ProRes RAW frames of one video.
+///
+/// Keep one for each video, so that the memory for the pictures is used again.
 pub struct Developer {
     /// The pictures developed last, written over where nothing else holds
     /// them still.
@@ -307,9 +344,18 @@ impl Default for Developer {
 }
 
 impl Developer {
-    /// Make `frame`, if it's ProRes RAW, the picture it develops into: a
-    /// reference to pictures this keeps, to write the next into once
-    /// they're let go of. What it developed into, if it was RAW.
+    /// Replaces `frame` with its developed picture, and returns the properties
+    /// of the picture.
+    ///
+    /// Returns `None` and leaves the frame as it is if it is not ProRes RAW.
+    /// The new frame shares its pixels with this developer. Drop it before the
+    /// next call, so that the memory can be used again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame has an unexpected format, if its crop
+    /// leaves no picture, or if it cannot be copied from the GPU. Also returns
+    /// an error if there is not enough memory.
     pub fn develop(&mut self, frame: &mut frame::Video) -> Result<Option<Developed>> {
         let Some(development) = Development::of(frame) else {
             return Ok(None);
@@ -333,10 +379,18 @@ impl Developer {
     }
 }
 
-/// Develop `raw`, a mosaic of 16-bit RGGB samples, by `development`, into
-/// `into`: the part its crop leaves, 10-bit 4:2:0 BT.2020 PQ, with `raw`'s
-/// timestamps and the camera's peak as its MaxCLL. `into` keeps its
-/// pictures where nothing else holds them.
+/// Develops the mosaic `raw` with `development`, and writes the picture to
+/// `into`.
+///
+/// The mosaic has 16-bit samples in the order RGGB. The picture is 10-bit
+/// 4:2:0 in BT.2020 PQ, without the part that the crop removes. It has the
+/// timestamps of `raw`, and the peak of the camera as its MaxCLL. The memory
+/// of `into` is used again if nothing else uses it and the size is the same.
+///
+/// # Errors
+///
+/// Returns an error if `raw` has another format, if its crop leaves no
+/// picture, or if there is not enough memory.
 pub fn develop(
     raw: &frame::Video,
     development: &Development,

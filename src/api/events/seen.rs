@@ -1,5 +1,5 @@
-//! What a look at the app saw, and the events between one look and the
-//! next: what changed, told once, in order.
+//! Snapshots of the app, and the events for the differences between two of
+//! them.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -10,125 +10,140 @@ use super::Event;
 use crate::id::Id;
 use crate::settings::OverVideo;
 
-/// The kinds of track, as a block's `tracks` has them and events name them.
+/// The names of the kinds of tracks, in the order of [`BlockSeen::tracks`].
+/// Events use these names.
 pub const TRACKS: [&str; 3] = ["video", "audio", "subtitles"];
 
 /// How far short of its frame's number a frame's own time, multiplied
 /// back by the frame rate, may fall: a millionth of a frame.
 const FRAME_SLACK: f64 = 1e-6;
 
-/// The app, as far as events tell of it.
+/// A snapshot of the app, with the state that events report.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Seen {
-    /// The outputs connected, as `output.ls` lists them.
+    /// The connected audio outputs, in the form that `output.ls` returns.
     pub outputs: Value,
-    /// Where the app's sound goes, as `output.ls` says.
+    /// The place where the sound of the app goes, in the form that `output.ls`
+    /// returns.
     pub route: Value,
-    /// The devices found to cast to, as `cast.ls` lists them.
+    /// The devices found to cast to, in the form that `cast.ls` returns.
     pub devices: Value,
-    /// The player windows, in the order ⌥⌘1 to ⌥⌘9 count them.
+    /// The player windows, in the order that ⌥⌘1 to ⌥⌘9 number them.
     pub windows: Vec<WindowSeen>,
     /// The player window in front.
     pub front: Option<Id>,
 }
 
-/// A player window.
+/// A snapshot of a player window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowSeen {
     pub id: Id,
     pub label: Option<String>,
-    /// What its title bar shows: its label, or else what its block in
-    /// front is called, or else the app's name.
+    /// The title in the title bar: the label of the window, or else the title
+    /// of its active block. An empty window without a label shows the name of
+    /// the app.
     pub title: String,
     pub full_screen: bool,
-    /// It shows its video and nothing else.
+    /// Whether the window shows only its video.
     pub video_only: bool,
-    /// The panels its blocks show over their videos, as those opened in it
-    /// start out.
+    /// The panels that the window shows over its videos. New blocks start with
+    /// this value.
     pub over_video: OverVideo,
-    /// Its blocks, in the order its grid shows them, then those that float.
+    /// The blocks in the order of the grid. Those that float come last.
     pub blocks: Vec<BlockSeen>,
-    /// How they were put beside each other by hand, as `window.inspect`
-    /// tells it; none while they're in rows as Settings' columns say.
+    /// The layout that the user made by hand, in the form that
+    /// `window.inspect` returns.
+    ///
+    /// `None` while the blocks are in rows, with the number of columns from
+    /// Settings.
     pub arranged: Option<Value>,
-    /// Those that float over the others, the lowest first, and where each
-    /// is, as `window.inspect` tells them.
+    /// The blocks that float over the others and their places, from the lowest
+    /// to the highest, in the form that `window.inspect` returns.
     pub floating: Vec<Value>,
-    /// The block filling the grid, if one does.
+    /// The block that fills the grid, if there is one.
     pub maximized: Option<Id>,
-    /// The block keys go to.
+    /// The active block, which is the block that gets the keys.
     pub active: Option<Id>,
 }
 
-/// A block, and how it plays.
+/// A snapshot of a block and of its playback.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockSeen {
     pub id: Id,
     pub label: Option<String>,
-    /// What its header shows: its label, or else the title of what it
-    /// plays.
+    /// The title in the header of the block: its label, or else the title of
+    /// what it plays.
     pub title: String,
-    /// Counts the files opened in it, to tell one opened in place of
-    /// another.
+    /// A counter of the files that opened in the block. It changes when
+    /// another file replaces the current one.
     pub opening: u64,
-    /// What it plays, once it has opened: its title, file or URL, and
-    /// duration.
+    /// The title, the file or URL, and the duration of what the block plays.
+    /// `None` until the file has opened.
     pub opened: Option<Value>,
-    /// Why it couldn't open, or play on.
+    /// The reason that the file did not open, or that it stopped playing.
     pub failed: Option<String>,
-    /// It plays, and has moved since it was set to.
+    /// Whether the block plays, and its position has moved since it was set to
+    /// play. While it casts, this is whether the device plays.
     pub playing: bool,
-    /// Played to its end, and stopped there.
+    /// Whether the block played to its end and stopped there.
     pub ended: bool,
-    /// Counts the seeks, here or on the device it casts to.
+    /// A counter of the seeks, here or on the device that the block casts to.
     pub seeks: u64,
-    /// Where the last seek went.
+    /// The target of the last seek, in seconds.
     pub sought: f64,
     pub position: f64,
     pub duration: Option<f64>,
-    /// The video's frames a second; none for sound alone.
+    /// The number of video frames in a second. `None` for sound without video.
     pub frame_rate: Option<f64>,
-    /// In percent, as `block.audio.set_volume` takes it.
+    /// The volume in percent, from 0 to 100.
     pub volume: f64,
     pub muted: bool,
-    /// How fast it plays: 1 at its own speed.
+    /// The playback speed. Normal speed is 1.
     pub speed: f64,
-    /// The tracks picked, numbered from 1 among their kind's, in the order
-    /// of `TRACKS`.
+    /// The numbers of the selected tracks, in the order of [`TRACKS`]. Each
+    /// number counts the tracks of its kind, from 1.
     pub tracks: [Option<usize>; 3],
-    /// Its subtitles show their forced events alone.
+    /// Whether the subtitles show only their forced events, such as
+    /// translations of signs.
     pub forced_subtitles: bool,
-    /// The chapter it's in, from 1.
+    /// The number of the current chapter, from 1.
     pub chapter: Option<usize>,
-    /// The device it casts to.
+    /// The device that the block casts to.
     pub casting: Option<Value>,
     pub picture_in_picture: bool,
-    /// It floats over the others in its window, which says so.
+    /// Whether the block floats over the others in its window. The window sets
+    /// this field.
     pub floats: bool,
-    /// It plays its file again from the start at its end.
+    /// Whether the file starts again at its end.
     pub looping: bool,
-    /// It deinterlaces its video, a frame each field.
+    /// Whether the block shows interlaced video as one frame for each field.
     pub deinterlace: bool,
-    /// It shows what its file is and how it plays, over its picture.
+    /// Whether the block shows its console, which lists details of the file
+    /// and the playback, over the picture.
     pub console: bool,
-    /// Its console window is open.
+    /// Whether the console window of the block is open.
     pub console_window: bool,
-    /// What it plays one after another, as `block.playlist.ls` lists it.
+    /// The files that the block plays one after another, in the form that
+    /// `block.playlist.ls` returns.
     pub playlist: Arc<Value>,
-    /// It has a playlist, not just the one it plays.
+    /// Whether the block has a playlist, and not only the one file that it
+    /// plays.
     pub in_playlist: bool,
-    /// Its playlist window is open.
+    /// Whether the playlist window of the block is open.
     pub playlist_window: bool,
-    /// The panels it shows over its video.
+    /// The panels that the block shows over its video.
     pub over_video: OverVideo,
 }
 
-/// The events of panels over the video showing or hiding, each `[on,
-/// off]`: of any showing, where none did, or none, then of each panel, in
-/// the order of `Panel::ALL`.
+/// The types of the events for panels that show or hide, in pairs of `[on,
+/// off]`.
+///
+/// The first pair is for all panels together. Its events come when the first
+/// panel shows and when the last one hides. The other pairs are for each
+/// panel, in the order of `Panel::ALL`.
 pub type PanelEvents = [[&'static str; 2]; 5];
 
-/// The panels' events of Settings, and so of every window.
+/// The events for the panels in Settings, which apply to every window.
 pub const APP_PANELS: PanelEvents = [
     ["app.ui.on", "app.ui.off"],
     ["app.controls.on", "app.controls.off"],
@@ -137,7 +152,7 @@ pub const APP_PANELS: PanelEvents = [
     ["app.notes.on", "app.notes.off"],
 ];
 
-/// The panels' events of a window.
+/// The events for the panels of a window.
 pub const WINDOW_PANELS: PanelEvents = [
     ["window.ui.on", "window.ui.off"],
     ["window.controls.on", "window.controls.off"],
@@ -146,7 +161,7 @@ pub const WINDOW_PANELS: PanelEvents = [
     ["window.notes.on", "window.notes.off"],
 ];
 
-/// The panels' events of a block.
+/// The events for the panels of a block.
 pub const BLOCK_PANELS: PanelEvents = [
     ["block.ui.on", "block.ui.off"],
     ["block.controls.on", "block.controls.off"],
@@ -155,7 +170,8 @@ pub const BLOCK_PANELS: PanelEvents = [
     ["block.notes.on", "block.notes.off"],
 ];
 
-/// Of `kinds`, the events of the panels `new` shows, against `old`.
+/// Returns the types from `kinds` for the panels that are different in `old`
+/// and `new`.
 pub fn panels_switched(old: OverVideo, new: OverVideo, kinds: &PanelEvents) -> Vec<&'static str> {
     let shown = old.shown().into_iter().zip(new.shown());
     std::iter::once((old.any(), new.any()))
@@ -165,24 +181,28 @@ pub fn panels_switched(old: OverVideo, new: OverVideo, kinds: &PanelEvents) -> V
         .collect()
 }
 
-/// Of `[on, off]`, what's told of a feature that `was` on, or not, and
-/// `is`: none if it is as it was.
+/// Returns the event type for a feature that was turned on or off, or `None`
+/// if it did not change.
 pub fn switched(was: bool, is: bool, [on, off]: [&'static str; 2]) -> Option<&'static str> {
     (was != is).then_some(if is { on } else { off })
 }
 
 impl BlockSeen {
-    /// Where its file is at `time` seconds, as the events of how it plays
-    /// tell it (`playhead`).
+    /// Returns the position `time` in the form that events use. See
+    /// [`playhead`].
     pub fn playhead(&self, time: f64) -> Value {
         playhead(time, self.duration, self.frame_rate)
     }
 }
 
-/// Where a file is at `time` seconds, as the events of how it plays tell
-/// it: how far through it is, from 0 to 1 (none while its `duration`
-/// isn't known, as a live stream's), the time, and the number of the frame
-/// showing then, from 0 (none without a `frame_rate`, as for sound alone).
+/// Returns a position in the form that events use, as `{position, time,
+/// frame}`.
+///
+/// - `position` is the part of the file before `time`, from 0 to 1. It is null
+///   if the duration is not known, as in a live stream.
+/// - `time` is in seconds.
+/// - `frame` is the number of the frame at that time, from 0. It is null
+///   without a frame rate, as in sound without video.
 pub fn playhead(time: f64, duration: Option<f64>, frame_rate: Option<f64>) -> Value {
     let position = duration
         .filter(|&duration| duration > 0.0)
@@ -193,17 +213,24 @@ pub fn playhead(time: f64, duration: Option<f64>, frame_rate: Option<f64>) -> Va
     json!({"position": position, "time": time, "frame": frame})
 }
 
-/// The number of the frame showing at `time` seconds, from 0, at `fps`
-/// frames a second: a time before the start counts as the first frame's.
+/// Returns the number of the frame at `time` seconds, from 0. `fps` is the
+/// number of frames in a second.
+///
+/// For a time before the start, it returns 0.
 pub fn frame_at(time: f64, fps: f64) -> u64 {
     (time * fps + FRAME_SLACK).floor() as u64
 }
 
-/// The events between `old` and `new`, in the order they're told: the
-/// app's, the windows opened, then each window's in turn (its own, then its
-/// blocks', then its layout's), the windows closed, and last the window in
-/// front. Positions aren't among them: they're told on a clock of their
-/// own.
+/// Returns the events for the differences between two snapshots, in the order
+/// in which to send them.
+///
+/// The events of the app come first, and then the windows that opened. After
+/// that come the changes in each window: its own, then its blocks, its layout,
+/// and how the blocks play. The windows that closed follow, and the window in
+/// front comes last.
+///
+/// Changes of a position are not included. They are sent separately, at most
+/// once a second.
 pub fn changes(old: &Seen, new: &Seen) -> Vec<Event> {
     let mut events = Vec::new();
     if old.outputs != new.outputs {

@@ -1,7 +1,8 @@
-//! Reading the source from where a job starts, turning each track's
-//! packets into output packets and writing them through a muxer: of each
-//! version of the video a job makes, the video decoded once for those
-//! that re-encode it.
+//! The pipeline of a job: it reads the source, processes each track, and
+//! writes the packets.
+//!
+//! One job can make more than one version of the video. It then decodes the
+//! video once for all versions.
 
 mod composed;
 mod decode_times;
@@ -778,7 +779,7 @@ fn decoded(
     while decoding.waiting() >= PACKETS_AHEAD {
         match decoding.next_out() {
             Some(out) => keep(out),
-            None if decoding.gone() => return Err(stopped.error()),
+            None if decoding.is_finished() => return Err(stopped.error()),
             None => break,
         }
     }
@@ -1035,7 +1036,7 @@ fn read_by(
 /// seconds: twice as far each time after.
 const SEEK_BACK: f64 = 1.0;
 /// The most times a seek goes further back: some 4 minutes back in all.
-const MOST_SEEKS_BACK: u32 = 8;
+const MAX_SEEKS_BACK: u32 = 8;
 /// Packets read after a seek to find the picture's first keyframe, at most.
 const PEEK_PACKETS: usize = 512;
 
@@ -1099,7 +1100,7 @@ fn keyframe_by(input: &mut Input, ts: i64, video: usize) -> Result<(), Error> {
     let target = ts as f64 / f64::from(ffi::AV_TIME_BASE);
     let mut back = 0.0;
     let mut landed = None;
-    for _ in 0..=MOST_SEEKS_BACK {
+    for _ in 0..=MAX_SEEKS_BACK {
         let earlier = ts.saturating_sub((back * f64::from(ffi::AV_TIME_BASE)) as i64);
         seek_to(input, -1, earlier)?;
         let (first, read) = first_keyframe(input, video);

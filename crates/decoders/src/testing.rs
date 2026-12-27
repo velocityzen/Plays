@@ -1,7 +1,9 @@
-//! Media the tests make with the `ffmpeg` tool: kept in `decoders-tests`
-//! in the temporary folder, made once, and again only when made another
-//! way. Tests run at once, and so do test runs, so each is made whole
-//! before it's where they look.
+//! Media and helpers for the tests of this crate.
+//!
+//! The tests create their media with the program `ffmpeg`, and keep the files
+//! in the folder `decoders-tests` of the temporary folder. A file is created
+//! again only if its recipe or the version of `ffmpeg` changes. This is safe
+//! for tests that run at the same time.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, Write};
@@ -16,15 +18,18 @@ use ffmpeg_next as ffmpeg;
 use crate::pool::{self, Policy, Pool};
 use crate::{Decoder, Hardware, Setup, Threads};
 
-/// The fixture `name`, which the workspace's tests share.
+/// Returns the path of a fixture that all tests of the workspace share.
 pub fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/fixtures")
         .join(name)
 }
 
-/// A file put in `ignore/`, as big or someone else's to give out, where it
-/// has been; none, said so, where it hasn't.
+/// Returns the path of a file in the folder `ignore`, which contains files
+/// that are too large or not free to share.
+///
+/// If the file does not exist, the function reports a skipped test and returns
+/// `None`.
 pub fn ignored(name: &str) -> Option<PathBuf> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../ignore")
@@ -39,7 +44,8 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
-/// A real file of each kind of ProRes, in `ignore/` (`ignored`).
+/// A real file in the folder `ignore` for each kind of ProRes. Use [`ignored`]
+/// to find it.
 pub const PRORES: [(&str, crate::ProRes); 7] = [
     (
         "prores/Sequence_1-Apple_ProRes_422_Proxy.mov",
@@ -68,14 +74,16 @@ pub const PRORES: [(&str, crate::ProRes); 7] = [
     ),
 ];
 
-/// A pool of its own doing as `policy` says, apart from others'.
+/// Creates a separate pool with a policy.
 pub fn pool(policy: Policy) -> &'static Pool {
     Box::leak(Box::new(Pool::new(policy)))
 }
 
-/// How the stream of `parameters` is decoded, its packets' times in
-/// `time_base`: on a thread, so that each packet's frame comes out as it's
-/// decoded, but for those that show after the frames that follow them.
+/// Returns the settings for a stream, with one thread and 25 frames per
+/// second.
+///
+/// With one thread, each frame comes out directly after its packet, except
+/// frames that are shown after later ones.
 pub fn setup(parameters: &codec::Parameters, time_base: Rational) -> Setup {
     Setup {
         time_base,
@@ -85,9 +93,10 @@ pub fn setup(parameters: &codec::Parameters, time_base: Rational) -> Setup {
     }
 }
 
-/// A decoder of the AV1 stream of `parameters`, its packets' times in
-/// `time_base`, said to be on a GPU it doesn't have, decoding `only` there
-/// or not: FFmpeg's own AV1 decoder, given none.
+/// Returns a decoder for an AV1 stream that claims to use a GPU but has none,
+/// so that it fails.
+///
+/// `only` is the value of [`Hardware::only`].
 pub fn without_its_gpu(parameters: &codec::Parameters, time_base: Rational, only: bool) -> Decoder {
     let pool = pool(Policy::NONE);
     let setup = setup(parameters, time_base);
@@ -100,14 +109,14 @@ pub fn without_its_gpu(parameters: &codec::Parameters, time_base: Rational, only
         only,
     };
     decoder.pretend_on(
-        pool.opened(opened, pool::Key::new(parameters, 1), None),
+        pool.register(opened, pool::Key::new(parameters, 1), None),
         hardware,
     );
     decoder
 }
 
-/// The frames `decoder` gives of `packets` in memory, the stream ending
-/// after them where `end`.
+/// Decodes packets and returns the frames in main memory. `end` is whether the
+/// stream ends after the packets.
 pub fn decoded(decoder: &mut Decoder, packets: &[Packet], end: bool) -> Vec<frame::Video> {
     let mut frames = Vec::new();
     let mut frame = frame::Video::empty();
@@ -127,13 +136,14 @@ pub fn decoded(decoder: &mut Decoder, packets: &[Packet], end: bool) -> Vec<fram
     frames
 }
 
-/// Whether the GPU declined `decoder` or failed on it, a stream it decodes
-/// at other times: said, the test going unchecked.
+/// Returns `true` if the GPU refused the stream or failed. In that case, the
+/// function reports that the test was skipped.
 pub fn refused(decoder: &Decoder) -> bool {
     test_skipped::gpu_refused(decoder.refused())
 }
 
-/// A packet in `packet`'s place that no decoder can read.
+/// Returns a packet with the times of `packet` and content that no decoder can
+/// read.
 pub fn garbled(packet: &Packet) -> Packet {
     let mut garbled = Packet::copy(&[0xff; 64]);
     garbled.set_pts(packet.pts());
@@ -141,19 +151,24 @@ pub fn garbled(packet: &Packet) -> Packet {
     garbled
 }
 
-/// Two seconds of H.264 at 160×120, 25 frames a second.
+/// Returns two seconds of H.264 video with 160×120 pixels and 25 frames per
+/// second.
 pub fn clip() -> PathBuf {
     h264("clip-h264.mp4", "160x120")
 }
 
-/// As `clip`, at 320×240.
+/// Returns two seconds of H.264 video with 320×240 pixels and 25 frames per
+/// second.
 pub fn bigger_clip() -> PathBuf {
     h264("clip-bigger-h264.mp4", "320x240")
 }
 
-/// Four seconds of H.264 at 160×120, 25 frames a second, a keyframe a
-/// second: the first an IDR, the rest I-frames of open GOPs, which pictures
-/// before them are referred to past.
+/// Returns four seconds of H.264 video with open GOPs, 160×120 pixels and 25
+/// frames per second.
+///
+/// There is one keyframe per second. The first one is an IDR picture. The
+/// others are I-frames, and pictures after them can refer to pictures before
+/// them.
 pub fn open_gop_clip() -> PathBuf {
     media(
         "clip-open-gop-h264.mp4",
@@ -174,7 +189,8 @@ pub fn open_gop_clip() -> PathBuf {
     )
 }
 
-/// Two seconds of Motion JPEG at 160×120, which no GPU here decodes.
+/// Returns two seconds of Motion JPEG video with 160×120 pixels. No GPU
+/// decodes it in these tests.
 pub fn mjpeg_clip() -> PathBuf {
     media(
         "clip-mjpeg.mkv",
@@ -191,7 +207,8 @@ pub fn mjpeg_clip() -> PathBuf {
     )
 }
 
-/// Two seconds of ProRes 422 at 160×120, whose frames stand alone.
+/// Returns two seconds of ProRes 422 video with 160×120 pixels. Each frame can
+/// be decoded alone.
 pub fn prores_clip() -> PathBuf {
     media(
         "clip-prores.mov",
@@ -208,7 +225,8 @@ pub fn prores_clip() -> PathBuf {
     )
 }
 
-/// Two seconds of AV1 at 320×240, 25 frames a second, a keyframe a second.
+/// Returns two seconds of AV1 video with 320×240 pixels, 25 frames per second
+/// and one keyframe per second.
 pub fn av1_clip() -> PathBuf {
     media(
         "clip-av1.mp4",
@@ -227,7 +245,8 @@ pub fn av1_clip() -> PathBuf {
     )
 }
 
-/// Two seconds of VP9 at 320×240, 25 frames a second, a keyframe a second.
+/// Returns two seconds of VP9 video with 320×240 pixels, 25 frames per second
+/// and one keyframe per second.
 pub fn vp9_clip() -> PathBuf {
     media(
         "clip-vp9.webm",
@@ -250,8 +269,8 @@ pub fn vp9_clip() -> PathBuf {
     )
 }
 
-/// The video stream of the file at `path`: its parameters, time base and
-/// packets.
+/// Returns the parameters, the time base and all packets of the video stream
+/// in a file.
 pub fn packets(path: &Path) -> (codec::Parameters, ffmpeg::Rational, Vec<ffmpeg::Packet>) {
     let mut input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
@@ -277,15 +296,15 @@ fn h264(name: &str, size: &str) -> PathBuf {
     )
 }
 
-/// The parameters of the video stream of the file at `path`.
+/// Returns the parameters of the video stream in a file.
 pub fn parameters(path: &Path) -> codec::Parameters {
     let input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input.streams().best(ffmpeg::media::Type::Video).unwrap();
     stream.parameters().clone()
 }
 
-/// The first line `ffmpeg -version` says, as `ffmpeg version 8.0 …`, asked
-/// once a run: none where it says none, or can't be run.
+/// Returns the first line of the output of `ffmpeg -version`. It is empty if
+/// the program does not run.
 pub fn ffmpeg_version() -> &'static str {
     static SAID: OnceLock<String> = OnceLock::new();
     SAID.get_or_init(|| {
@@ -300,10 +319,17 @@ pub fn ffmpeg_version() -> &'static str {
     })
 }
 
-/// `name`, which `ffmpeg` makes with `args`, the file named last. The test
-/// fails if it can't be made. One test makes it while the others wait;
-/// `name.made` beside it says how, and by which version of `ffmpeg`: made
-/// by another, as after an upgrade, it's made again.
+/// Creates the file `name` with `ffmpeg` and the arguments `args`, and returns
+/// its path.
+///
+/// The name of the output file is added after `args`. If the file already
+/// exists with the same arguments and version of `ffmpeg`, it is not created
+/// again. The function writes this information to a file with the extension
+/// `made`.
+///
+/// # Panics
+///
+/// Panics if `ffmpeg` is not installed or cannot create the file.
 pub fn media(name: &str, args: &[&str]) -> PathBuf {
     ffmpeg::init().unwrap();
     let folder = std::env::temp_dir().join("decoders-tests");

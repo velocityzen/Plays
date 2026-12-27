@@ -114,16 +114,16 @@ fn a_variable_defined_wrongly_or_again_is_an_error() {
 fn a_line_takes_as_much_from_variables_as_it_may_and_no_more() {
     let too_long = Err(Error::TooLong("v".into()));
     // In one reference, or in many.
-    for (length, times) in [(LINE_MOST, 1), (LINE_MOST / 64, 64)] {
+    for (length, times) in [(MAX_LINE, 1), (MAX_LINE / 64, 64)] {
         let variables = of_length(length);
         let line = "{$v}".repeat(times);
         let replaced = replace(&variables, &line).unwrap();
-        assert_eq!(replaced, "x".repeat(LINE_MOST), "{times} times");
+        assert_eq!(replaced, "x".repeat(MAX_LINE), "{times} times");
         assert_eq!(replace(&variables, &format!("{line}{{$v}}")), too_long);
     }
-    assert_eq!(replace(&of_length(LINE_MOST + 1), "{$v}"), too_long);
+    assert_eq!(replace(&of_length(MAX_LINE + 1), "{$v}"), too_long);
     // What's written in a line isn't counted, only what's put into it.
-    let long = "y".repeat(2 * LINE_MOST);
+    let long = "y".repeat(2 * MAX_LINE);
     let line = format!("{long}{{$v}}");
     let replaced = replace(&of_length(1), &line).unwrap();
     assert_eq!(replaced.len(), long.len() + 1);
@@ -131,9 +131,9 @@ fn a_line_takes_as_much_from_variables_as_it_may_and_no_more() {
 
 #[test]
 fn a_playlist_takes_as_much_from_variables_as_it_may_and_no_more() {
-    let variables = of_length(LINE_MOST);
+    let variables = of_length(MAX_LINE);
     let mut so_far = Replaced::default();
-    for at in 0..PLAYLIST_MOST / LINE_MOST {
+    for at in 0..MAX_PLAYLIST / MAX_LINE {
         assert!(variables.replace("{$v}", &mut so_far).is_ok(), "line {at}");
         assert!(variables.replace("a.ts", &mut so_far).is_ok());
     }

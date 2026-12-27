@@ -1,5 +1,9 @@
-//! Decoded pictures in the forms gpui can draw, and the gamma and tone
-//! mapping every picture is shown with.
+//! Decoded pictures that gpui can draw, and the gamma and tone mapping that
+//! they are shown with.
+//!
+//! Gamma changes the brightness of the midtones. Tone mapping fits the wide
+//! brightness range of HDR video to the range of the screen. The gamma is the
+//! same for all players, and each [`SharedTone`] has its own tone mapping.
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
@@ -19,28 +23,35 @@ mod os;
 
 pub use os::Frame;
 
-/// A decoded picture, ready to draw.
+/// A decoded picture that is ready to draw.
 #[derive(Clone)]
 pub enum Picture {
-    /// BGRA pixels in memory; gpui uploads them to its texture atlas when
-    /// drawn, and they must be dropped from it once off screen.
+    /// BGRA pixels in memory.
+    ///
+    /// gpui uploads them to its texture atlas when it draws them. Remove the
+    /// image from the atlas when it is no longer on screen.
     Image(Arc<RenderImage>),
-    /// A frame in the form the system's GPU draws it: on macOS one decoded
-    /// on the GPU that stays there and is drawn as is, on Linux its Y'CbCr
-    /// planes, which gpui uploads and converts as it draws them, with the
-    /// gamma then.
+    /// A frame that the GPU draws in its video format.
+    ///
+    /// On macOS, the frame stays in the memory of the GPU. On Linux, gpui
+    /// uploads the Y'CbCr planes (brightness and color) of the frame, and
+    /// converts them when it draws them. The gamma is applied at the same
+    /// time.
     Frame(Frame),
 }
 
-/// Identifies a picture, to tell whether it is the one that was drawn.
+/// The id of a picture. Compare it to find out whether a picture is the one
+/// that was drawn before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureId {
+    /// The id of a picture in memory.
     Image(ImageId),
+    /// The id of a frame for the GPU.
     Frame(u64),
 }
 
 impl Picture {
-    /// Its width and height in pixels.
+    /// Returns the width and height in pixels.
     pub fn size(&self) -> (u32, u32) {
         match self {
             Picture::Image(image) => {
@@ -51,6 +62,7 @@ impl Picture {
         }
     }
 
+    /// Returns the id of the picture.
     pub fn id(&self) -> PictureId {
         match self {
             Picture::Image(image) => PictureId::Image(image.id),
@@ -58,8 +70,11 @@ impl Picture {
         }
     }
 
-    /// The part of it its shot's picture fills, where Dolby Vision's level
-    /// 5 says it has bars: none for an image.
+    /// Returns the part of the frame that is not black bars, as the Dolby
+    /// Vision metadata of the shot describes it.
+    ///
+    /// Returns `None` if there is no such description, and for a picture in
+    /// memory.
     pub fn active_area(&self) -> Option<::hdr::ActiveArea> {
         match self {
             Picture::Image(_) => None,
@@ -67,7 +82,7 @@ impl Picture {
         }
     }
 
-    /// How many bytes its pixels take, as it's held.
+    /// Returns the size of the pixels in memory, in bytes.
     pub fn bytes(&self) -> usize {
         match self {
             Picture::Image(image) => image.as_bytes(0).map_or(0, <[u8]>::len),
@@ -83,15 +98,22 @@ static GAMMA: [AtomicU32; 2] = [
     AtomicU32::new(1f32.to_bits()),
 ];
 
-/// Set the gamma of SDR and of HDR video (Dolby Vision included). Decoders
-/// use it for every picture they convert from then on; surfaces and planes
-/// carry it to the GPU when drawn.
+/// Sets the gamma of SDR video and of HDR video, for all players. Dolby Vision
+/// counts as HDR.
+///
+/// The value 1.0 leaves pictures as they are. Higher values make the midtones
+/// brighter. Pictures in memory use the values at the time of their
+/// conversion. Frames for the GPU use the values at the time when they are
+/// drawn.
 pub fn set_gamma(sdr: f32, hdr: f32) {
     GAMMA[0].store(sdr.to_bits(), Ordering::Relaxed);
     GAMMA[1].store(hdr.to_bits(), Ordering::Relaxed);
 }
 
-/// The gamma for HDR video, or for SDR video.
+/// Returns the gamma of HDR video if `hdr` is `true`, otherwise the gamma of
+/// SDR video.
+///
+/// Inside [`with_look`], this returns the gamma of that look.
 pub fn gamma(hdr: bool) -> f32 {
     if let Some(look) = OWN_LOOK.get() {
         return look.gamma[usize::from(hdr)];
@@ -99,16 +121,17 @@ pub fn gamma(hdr: bool) -> f32 {
     f32::from_bits(GAMMA[usize::from(hdr)].load(Ordering::Relaxed))
 }
 
-/// How pictures are converted: the gamma of SDR and of HDR video, and how
-/// HDR is tone mapped.
+/// The gamma and the tone mapping that pictures are converted with.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
+    /// The gamma of SDR video, then the gamma of HDR video.
     pub gamma: [f32; 2],
+    /// The tone mapping of HDR video.
     pub tone: ToneMapping,
 }
 
 impl Look {
-    /// How the pictures converted on this thread look now.
+    /// Returns the look that conversions on this thread use now.
     pub fn now() -> Self {
         Self {
             gamma: [gamma(false), gamma(true)],
@@ -116,8 +139,8 @@ impl Look {
         }
     }
 
-    /// How a player's pictures look now, its block tone mapping as `tone`
-    /// says: as its decoder thread converts them (`now`).
+    /// Returns the look that the decoder thread of a player uses now, if the
+    /// player has the tone mapping `tone`.
     pub fn of(tone: &SharedTone) -> Self {
         Self {
             gamma: GAMMA
@@ -130,17 +153,19 @@ impl Look {
 
 thread_local! {
     /// The look pictures converted on this thread take, rather than every
-    /// player's, while `looking` says.
+    /// player's, while `with_look` says.
     static OWN_LOOK: Cell<Option<Look>> = const { Cell::new(None) };
     /// The tone mapping of the block whose pictures this thread converts,
     /// a player's decoder thread (`SharedTone::follow`).
     static PLAYER_TONE: RefCell<Option<SharedTone>> = const { RefCell::new(None) };
 }
 
-/// Run `convert` with the pictures it converts on this thread as `look`
-/// says, whatever every player's are: for screenshots taken from the
-/// command line, which sets no player's.
-pub fn looking<T>(look: Look, convert: impl FnOnce() -> T) -> T {
+/// Runs `convert`, and uses `look` for every picture that it converts on this
+/// thread.
+///
+/// The settings of the players have no effect during the call. Use this for a
+/// screenshot without a player.
+pub fn with_look<T>(look: Look, convert: impl FnOnce() -> T) -> T {
     let before = OWN_LOOK.replace(Some(look));
     let converted = convert();
     OWN_LOOK.set(before);
@@ -158,20 +183,19 @@ fn curve_of_bits(bits: u8) -> Option<ToneCurve> {
     ToneCurve::ALL.get(usize::from(bits)).copied()
 }
 
-/// How a block tone maps HDR: as Settings say at first (`tone_mapping`),
-/// then as B and Shift+B pick.
+/// The choice of tone mapping for HDR video.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tone {
-    /// By its video's own curves (Dolby Vision's for each shot, else
-    /// HDR10+'s for each scene), where it gives them, else by BT.2390's.
+    /// Uses the curves in the video. Dolby Vision has one for each shot, and
+    /// HDR10+ has one for each scene. Other video uses the BT.2390 curve.
     #[default]
     Auto,
-    /// By one of Plays' curves.
+    /// Always uses this curve, and ignores the curves in the video.
     Curve(ToneCurve),
 }
 
 impl Tone {
-    /// How it fits pictures now.
+    /// Returns the tone mapping settings of this choice.
     pub fn mapping(self) -> ToneMapping {
         match self {
             Self::Auto => ToneMapping::default(),
@@ -179,8 +203,8 @@ impl Tone {
         }
     }
 
-    /// Auto's, or a curve's key (`ToneCurve::key`), as commands and
-    /// settings name it.
+    /// Returns the name of this choice in settings and commands: `auto`, or
+    /// the key of the curve.
     pub fn key(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -188,7 +212,8 @@ impl Tone {
         }
     }
 
-    /// The one `key` names.
+    /// Returns the choice with this [`key`](Self::key), or `None` if there is
+    /// none.
     pub fn from_key(key: &str) -> Option<Self> {
         match key {
             "auto" => Some(Self::Auto),
@@ -196,15 +221,16 @@ impl Tone {
         }
     }
 
-    /// Every one, the video's own first, then Plays' curves in turn.
+    /// Returns every choice: first [`Auto`](Self::Auto), then each curve.
     pub fn all() -> impl Iterator<Item = Self> {
         std::iter::once(Self::Auto).chain(ToneCurve::ALL.map(Self::Curve))
     }
 
-    /// The ones H goes through for pictures `offered` as they are, in
-    /// turn: the video's own, then Plays' curves, but BT.2390's where the
-    /// video's own is BT.2390's, as it has none. None for SDR, which isn't
-    /// tone mapped.
+    /// Returns the choices to offer for the pictures `offered`, in order.
+    ///
+    /// If the video has no curves of its own, `Auto` is the same as BT.2390,
+    /// so the list leaves out BT.2390. The list is empty for SDR video, which
+    /// is not tone mapped.
     pub fn cycle(offered: Offered) -> Vec<Self> {
         if !offered.is_hdr() {
             return Vec::new();
@@ -215,8 +241,11 @@ impl Tone {
             .collect()
     }
 
-    /// Where it is in `cycle`: BT.2390's where the video's own is, as the
-    /// video has none.
+    /// Returns the position of this choice in a list from
+    /// [`cycle`](Self::cycle).
+    ///
+    /// If the list leaves out BT.2390, that curve has the position of `Auto`.
+    /// Returns `None` if the list has neither.
     pub fn place(self, cycle: &[Self]) -> Option<usize> {
         let found = |tone: Self| cycle.iter().position(|&each| each == tone);
         found(self).or_else(|| {
@@ -226,8 +255,11 @@ impl Tone {
         })
     }
 
-    /// The one after it (`back`, before it) for pictures `offered` as they
-    /// are, round `cycle`'s ends. None for SDR.
+    /// Returns the next choice for the pictures `offered`, or the previous one
+    /// if `back` is `true`.
+    ///
+    /// After the last choice, it continues with the first. Returns `None` for
+    /// SDR video.
     pub fn step(self, offered: Offered, back: bool) -> Option<Self> {
         let cycle = Self::cycle(offered);
         let count = cycle.len();
@@ -236,9 +268,10 @@ impl Tone {
         Some(cycle[to])
     }
 
-    /// Its name, as the reel says it, for pictures `offered` as they are:
-    /// a curve's, or the video's, with whose its own curves are, or that it
-    /// has none and BT.2390's fit it.
+    /// Returns the name to show to the user, for the pictures `offered`.
+    ///
+    /// For [`Auto`](Self::Auto), the name says whose curves the video has, or
+    /// that it has none.
     pub fn label(self, offered: Offered) -> String {
         match (self, offered.own_curves()) {
             (Self::Curve(curve), _) => curve.name().to_owned(),
@@ -275,27 +308,30 @@ impl<'de> serde::Deserialize<'de> for Tone {
     }
 }
 
-/// What the pictures a player converts lately are: SDR, or HDR, and which
-/// of their video's own curves they come with, if any.
+/// The kind of the pictures that a player converted last, and which curves of
+/// their own they have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Offered {
+    /// SDR pictures, or no picture yet.
     #[default]
     Sdr = 0,
+    /// HDR pictures without curves of their own.
     Hdr = 1,
-    /// HDR10+'s curves for each scene.
+    /// HDR pictures with an HDR10+ curve for each scene.
     Hdr10Plus = 2,
-    /// Dolby Vision's curves for each shot.
+    /// HDR pictures with a Dolby Vision curve for each shot.
     DolbyVision = 3,
 }
 
 impl Offered {
-    /// Whether it's HDR, which is tone mapped.
+    /// Returns `true` if the pictures are HDR, and so are tone mapped.
     pub fn is_hdr(self) -> bool {
         self != Self::Sdr
     }
 
-    /// Whose own curves they come with, as the reel says it, if any.
+    /// Returns the name of the format whose curves the pictures have, to show
+    /// to the user. Returns `None` if they have no curves.
     pub fn own_curves(self) -> Option<&'static str> {
         match self {
             Self::Hdr10Plus => Some("HDR10+"),
@@ -314,46 +350,53 @@ impl Offered {
     }
 }
 
-/// A block's tone mapping, shared with its players' decoder threads, which
-/// convert pictures by it; and what they find those pictures are.
+/// A tone mapping choice that players share with their decoder threads.
+///
+/// The decoder threads convert pictures with it, and report which kind of
+/// pictures they convert. Clones share the same values.
 #[derive(Clone, Default)]
 pub struct SharedTone(Arc<[AtomicU8; 2]>);
 
 impl SharedTone {
+    /// Returns the current choice.
     pub fn get(&self) -> Tone {
         Tone::of_bits(self.0[0].load(Ordering::Relaxed))
     }
 
+    /// Changes the choice. It applies to every picture that is converted from
+    /// now on.
     pub fn set(&self, tone: Tone) {
         self.0[0].store(tone.bits(), Ordering::Relaxed);
     }
 
-    /// What the pictures converted lately are (`offer`).
+    /// Returns the kind of the pictures that were converted last.
     pub fn offered(&self) -> Offered {
         Offered::of_bits(self.0[1].load(Ordering::Relaxed))
     }
 
-    /// Forget what they were, for another file.
+    /// Resets the kind of the pictures to [`Offered::Sdr`], for another file.
     pub fn forget_offered(&self) {
         self.0[1].store(Offered::Sdr as u8, Ordering::Relaxed);
     }
 
-    /// Convert pictures on this thread by it from now on: a player's
-    /// decoder thread.
+    /// Makes conversions on this thread use this choice from now on. The
+    /// decoder thread of a player calls this.
     pub fn follow(&self) {
         PLAYER_TONE.set(Some(self.clone()));
     }
 }
 
-/// The tone mapping this thread follows, a player's decoder thread's
-/// (`SharedTone::follow`): for another to convert its pictures by.
+/// Returns the choice that this thread uses since [`SharedTone::follow`], so
+/// that another thread can use it too. Returns `None` if it uses none.
 pub fn followed() -> Option<SharedTone> {
     PLAYER_TONE.with_borrow(Clone::clone)
 }
 
-/// How HDR is tone mapped as it's converted on this thread: as `looking`
-/// says; else as the block whose decoder thread it is says (`SharedTone`);
-/// else by its video's own curves, where it gives them, else by BT.2390's.
+/// Returns the tone mapping that conversions on this thread use.
+///
+/// This is the tone mapping of the look inside [`with_look`], or else the
+/// choice that the thread follows. Other threads use the curves in the video,
+/// or BT.2390 if it has none.
 pub fn tone_mapping() -> ToneMapping {
     if let Some(look) = OWN_LOOK.get() {
         return look.tone;
@@ -364,8 +407,10 @@ pub fn tone_mapping() -> ToneMapping {
         .mapping()
 }
 
-/// Tell the block whose decoder thread this is, if it is one, what the
-/// picture it's converting is (`SharedTone::offered`).
+/// Reports the kind of the picture that this thread converts now.
+///
+/// [`SharedTone::offered`] then returns it. This does nothing on a thread that
+/// follows no [`SharedTone`].
 pub fn offer(offered: Offered) {
     PLAYER_TONE.with_borrow(|tone| {
         if let Some(tone) = tone {
@@ -374,22 +419,26 @@ pub fn offer(offered: Offered) {
     });
 }
 
-/// Gamma bends an encoded signal (`hdr::apply_gamma`).
+/// The gamma function for one value of an encoded signal.
 pub use ::hdr::apply_gamma;
 
-/// Gamma for 8-bit samples, as a lookup table.
+/// Returns the result of `gamma` for each 8-bit sample, as a lookup table.
 pub fn gamma_table(gamma: f32) -> [u8; 256] {
     std::array::from_fn(|i| (apply_gamma(i as f32 / 255.0, gamma) * 255.0).round() as u8)
 }
 
-/// Make a tightly packed `width` x `height` BGRA picture, with `row` filling
-/// in each row, spread over the CPU's cores.
+/// Creates a BGRA picture with no gaps between its rows.
+///
+/// `row` gets the number of a row and its bytes, and fills them in. Several
+/// threads call it at the same time.
 pub fn bgra_rows(width: usize, height: usize, row: impl Fn(usize, &mut [u8]) + Sync) -> Vec<u8> {
     rows(width * 4, height, row)
 }
 
-/// Make `height` rows of `row_len` items each, with `row` filling in each
-/// row, spread over the CPU's cores.
+/// Creates `height` rows of `row_len` items each.
+///
+/// `row` gets the number of a row and its items, and fills them in. Several
+/// threads call it at the same time.
 pub fn rows<T: Clone + Default + Send>(
     row_len: usize,
     height: usize,
@@ -402,7 +451,7 @@ pub fn rows<T: Clone + Default + Send>(
 }
 
 /// Threads at most that share out a picture's rows.
-const MOST_BANDS: usize = 8;
+const MAX_BANDS: usize = 8;
 /// Rows at least that are worth a thread.
 const BAND_ROWS: usize = 64;
 
@@ -413,7 +462,7 @@ fn pool() -> Option<&'static rayon::ThreadPool> {
     POOL.get_or_init(|| {
         let threads = thread::available_parallelism().map_or(1, |n| n.get());
         rayon::ThreadPoolBuilder::new()
-            .num_threads(threads.min(MOST_BANDS))
+            .num_threads(threads.min(MAX_BANDS))
             .thread_name(|n| format!("pictures {n}"))
             .build()
             .inspect_err(|err| log::warn!("converting pictures on one thread: {err}"))
@@ -422,15 +471,20 @@ fn pool() -> Option<&'static rayon::ThreadPool> {
     .as_ref()
 }
 
-/// Run `row` over each of the rows of `row_len` items `pixels` holds, in
-/// bands of them spread over the cores. The last may be shorter, as a
-/// frame's plane's is, to the end of its picture.
+/// Calls `row` for each row of `pixels`, on several threads at the same time.
+///
+/// `row` gets the number of a row and its `row_len` items. The last row can be
+/// shorter, because the last row of a frame can end at the end of the picture.
 pub fn in_rows<T: Send>(pixels: &mut [T], row_len: usize, row: impl Fn(usize, &mut [T]) + Sync) {
     in_rows_with(pixels, row_len, || (), |(), y, out| row(y, out));
 }
 
-/// As `in_rows`, each band's rows given what `kept` makes, once a band,
-/// to keep from one row to the next: what a row takes to work out.
+/// Calls `row` for each row of `pixels`, in the same way as [`in_rows`], and
+/// lets rows share a value.
+///
+/// Each thread works on a band of rows that follow each other. `kept` creates
+/// one value for each band, and `row` gets that value for every row of the
+/// band. Use it for a buffer that is expensive to create.
 pub fn in_rows_with<T: Send, K>(
     pixels: &mut [T],
     row_len: usize,
@@ -464,8 +518,11 @@ pub fn in_rows_with<T: Send, K>(
     });
 }
 
-/// Run `work`, its parallel iterators sharing pictures out over the
-/// threads that convert them (rayon's own, should the system refuse them).
+/// Runs `work` on the threads that convert pictures, so that its parallel
+/// iterators use them.
+///
+/// If the system refused to create these threads, `work` uses the default
+/// threads of `rayon`.
 pub fn in_pool<R: Send>(work: impl FnOnce() -> R + Send) -> R {
     match pool() {
         Some(pool) => pool.install(work),

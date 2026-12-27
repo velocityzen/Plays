@@ -1,18 +1,15 @@
-//! A subtitle track's packets read into the texts of the `subtitles`
-//! crate: by the player, which draws them, and by the stream server, which
-//! writes them for a cast or draws them into its video.
+//! Reads the packets of subtitle tracks as styled text.
 //!
-//! FFmpeg turns every text format (ASS, MicroDVD) into ASS dialogue
-//! lines; an ASS or SSA track's header is its script, and the header it
-//! writes for another sets out how its lines start, as a MicroDVD
-//! track's default style has them. SubRip, WebVTT and SAMI are read as
-//! they're written, their markup by the `subtitles` crate, as FFmpeg
-//! strips some of SubRip's, drops WebVTT's classes and joins SAMI's
-//! languages; WebVTT's settings, which place its box, are left beside its
-//! words. WebVTT in MP4 and Matroska and TTML in MP4, which FFmpeg demuxes
-//! but has no decoder for, and MP4 timed text, whose decoder reads only
-//! some of it, are read by the crate from their packets
-//! (`subtitles::demuxed`).
+//! The result is a [`Text`] of the `subtitles` crate, or bitmaps for the
+//! formats that contain pictures. There are three ways to read a track:
+//!
+//! - FFmpeg decodes most text formats to lines in the ASS format. [`Words`]
+//!   reads them with the styles from the header of the track.
+//! - SubRip, WebVTT and SAMI are read directly from the packets, because
+//!   FFmpeg loses a part of their content. [`Words`] does this too.
+//! - FFmpeg has no complete decoder for WebVTT in MP4 and Matroska, for TTML
+//!   in MP4, and for MP4 timed text. Use [`demuxed_of`] and [`demuxed_cues`]
+//!   for these.
 
 use std::borrow::Cow;
 use std::slice;
@@ -30,16 +27,17 @@ use subtitles::text::parse_plain;
 use subtitles::webvtt::{self, CueBox, Sheet, matroska};
 use subtitles::{Fonts, Text};
 
-/// A decoded `AVSubtitle`, freed when dropped.
+/// A decoded subtitle. Its memory is freed when it is dropped.
 pub struct Decoded(pub ffmpeg::Subtitle);
 
 impl Decoded {
-    /// With nothing in it yet.
+    /// Creates a subtitle without content.
     pub fn empty() -> Self {
         Self(ffmpeg::Subtitle::new())
     }
 
-    /// Its bitmaps, each with which of its rects it is.
+    /// Returns the bitmaps of the subtitle. Each one comes with its index
+    /// among all parts of the subtitle.
     pub fn bitmaps(&self) -> impl Iterator<Item = (usize, Bitmap<'_>)> {
         let rects = self.0.rects().enumerate();
         rects.filter_map(|(at, rect)| match rect {
@@ -57,13 +55,14 @@ impl Drop for Decoded {
     }
 }
 
-/// Whether a track of format `id` has a script that styles its lines.
+/// Returns `true` if a track of this codec has its own styles, which is the
+/// case for ASS and SSA.
 pub fn is_styled(id: codec::Id) -> bool {
     matches!(id, codec::Id::ASS | codec::Id::SSA)
 }
 
-/// The subtitles of `parameters`, where FFmpeg demuxes them but can't
-/// decode them: read by the `subtitles` crate.
+/// Returns a reader for a track that FFmpeg cannot decode completely, or
+/// `None` for all other tracks.
 pub fn demuxed_of(parameters: &codec::Parameters) -> Option<Demuxed> {
     Demuxed::of(
         parameters.id().name(),
@@ -72,9 +71,10 @@ pub fn demuxed_of(parameters: &codec::Parameters) -> Option<Demuxed> {
     )
 }
 
-/// The cues `packet` of a track FFmpeg can't decode gives, to `each`: when
-/// one starts, when it ends, if that's known, and its texts, timed as `at`
-/// says.
+/// Reads the cues of a packet with a reader from [`demuxed_of`].
+///
+/// The function calls `each` for each cue, with its start, its end and its
+/// texts. The times are in seconds. The end is `None` if it is not known.
 pub fn demuxed_cues(
     demuxed: &Demuxed,
     packet: &Packet,
@@ -96,34 +96,40 @@ pub fn demuxed_cues(
     );
 }
 
-/// How a track's timestamps are read: `time_base` seconds apart, from
-/// `offset`, in seconds, where its media's timeline starts in them.
+/// The relation between the timestamps of a track and the time of the media.
 #[derive(Clone, Copy, Debug)]
 pub struct Timeline {
+    /// The duration of one timestamp unit in seconds.
     pub time_base: f64,
+    /// The time in the track at which the media starts, in seconds.
     pub offset: f64,
 }
 
-/// When a cue stops showing.
+/// The time when a cue disappears.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum End {
+    /// At this time, in seconds.
     At(f64),
-    /// As the next of its track starts: how the format gives its cues.
+    /// When the next cue of the track starts. Some formats work in this way.
     Next,
-    /// Its file doesn't say.
+    /// The file does not contain the time.
     Unknown,
 }
 
-/// What a packet shows: its texts, none where it clears what showed, or
-/// has bitmaps alone, which `decoded` has.
+/// The content of a subtitle packet.
 pub struct Shown {
+    /// The time when the cue appears, in seconds.
     pub start: f64,
+    /// The time when the cue disappears.
     pub end: End,
+    /// The texts of the cue. It is empty if the packet contains only bitmaps,
+    /// or if it clears the screen.
     pub texts: Vec<Text>,
+    /// The decoded subtitle, which contains the bitmaps. It is empty for SAMI.
     pub decoded: Decoded,
 }
 
-/// How a track's words are read.
+/// Reads the packets of one subtitle track.
 pub struct Words {
     /// Its text, read in the encoding its file was found in, or looks to
     /// be in, where it isn't UTF-8.
@@ -135,7 +141,7 @@ pub struct Words {
     /// Whether its cues are given as they show, each till the next.
     till_next: bool,
     /// Whether its file gives each line its length, so one of no length
-    /// shows nothing (`ffmpeg_safe::lengths_given`).
+    /// shows nothing (`ffmpeg_safe::has_durations`).
     lengths_given: bool,
     /// Whether it's SubRip, read as its packets have it, into `line`.
     srt: bool,
@@ -150,10 +156,12 @@ pub struct Words {
 }
 
 impl Words {
-    /// A track of format `id`, decoded by `decoder`, its file found to be
-    /// in `encoding` (an iconv name); told none, it's read in the encoding
-    /// it looks to be in. An ASS or SSA track's lines are drawn with the
-    /// fonts its script brings, then `fonts`.
+    /// Creates a reader for a track of the codec `id`.
+    ///
+    /// `decoder` is the open decoder of the track. `encoding` is the `iconv`
+    /// name of the text encoding. If it is `None`, the reader guesses the
+    /// encoding of text that is not UTF-8. ASS and SSA tracks use the fonts in
+    /// their script first, and then `fonts`.
     pub fn of_track(
         id: codec::Id,
         decoder: &ffmpeg::decoder::Subtitle,
@@ -169,10 +177,10 @@ impl Words {
             None => (None, Defaults::default()),
         };
         Self {
-            text: SubtitleText::told(encoding),
+            text: SubtitleText::with_encoding(encoding),
             script,
             defaults,
-            till_next: ffmpeg_safe::shown_till_next(id),
+            till_next: ffmpeg_safe::is_shown_until_next(id),
             srt: id == codec::Id::SUBRIP,
             webvtt: id == codec::Id::WEBVTT,
             sami: (id == codec::Id::SAMI).then(sami::Reader::default),
@@ -180,10 +188,10 @@ impl Words {
         }
     }
 
-    /// Of a track with nothing to read.
+    /// Creates a reader for a track without content.
     pub fn none() -> Self {
         Self {
-            text: SubtitleText::told(None),
+            text: SubtitleText::with_encoding(None),
             script: None,
             defaults: Defaults::default(),
             till_next: false,
@@ -196,24 +204,26 @@ impl Words {
         }
     }
 
-    /// As they are, each line of their file `given` its length, or not, so
-    /// one of no length shows nothing where it is.
+    /// Sets whether each line in the file has a duration. If it is `true`, a
+    /// line without a duration is not shown.
     #[must_use]
-    pub fn lengths_given(mut self, given: bool) -> Self {
+    pub fn with_durations(mut self, given: bool) -> Self {
         self.lengths_given = given;
         self
     }
 
-    /// Showing a SAMI file's paragraphs of `class` alone, if it's given
-    /// one, rather than all of them.
+    /// Sets the class of the paragraphs to show from a SAMI file. The classes
+    /// of SAMI are usually languages. `None` shows all paragraphs.
     #[must_use]
-    pub fn showing(mut self, class: Option<String>) -> Self {
+    pub fn with_class(mut self, class: Option<String>) -> Self {
         self.class = class;
         self
     }
 
-    /// What `packet` shows, decoded by `decoder`, timed as `at` says; none
-    /// if nothing changes.
+    /// Decodes a packet and returns its content.
+    ///
+    /// `decoder` must be the decoder of the track. Returns `None` if the
+    /// packet changes nothing on the screen, or if it cannot be decoded.
     pub fn read(
         &mut self,
         decoder: &mut ffmpeg::decoder::Subtitle,
@@ -326,7 +336,7 @@ impl Words {
             });
         }
         if let Some(cue_box) =
-            ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::of(&settings))
+            ffmpeg_safe::cue_settings(packet).and_then(|settings| CueBox::parse(&settings))
         {
             for text in &mut texts {
                 text.cue_box = Some(cue_box);
@@ -336,8 +346,10 @@ impl Words {
     }
 }
 
-/// The size `decoder` says the bitmaps it decodes are placed on, if it
-/// does: a PGS track's is each display set's.
+/// Returns the width and the height of the canvas for the bitmaps, in pixels.
+///
+/// The canvas can change with each subtitle in PGS. Returns `None` if the
+/// decoder does not know the size.
 pub fn canvas(decoder: &ffmpeg::decoder::Subtitle) -> Option<(u32, u32)> {
     // SAFETY: the decoder's context is valid while it is. Read through
     // the pointer, never a reference: it holds the file's numbers, which

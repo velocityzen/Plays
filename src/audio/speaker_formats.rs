@@ -1,9 +1,14 @@
-//! The format each AirPlay speaker played in, buffered or in realtime,
-//! kept in the app's folder (`airplay-sound.json`) by the speaker's id, so
-//! the next connection to it starts there rather than from the best it
-//! lists: what played ten seconds without an error, or one down from what
-//! was lost before then. Without a folder, as in tests, they're kept while
-//! the app runs.
+//! The audio format that worked on each AirPlay speaker.
+//!
+//! A speaker lists the formats that it accepts, but not each of them plays
+//! without errors. This module remembers the format to start with at the next
+//! connection, buffered or in realtime. A format works if the speaker played
+//! it for ten seconds without an error. If the connection breaks earlier, the
+//! next connection starts one format lower.
+//!
+//! The formats are in the file `airplay-sound.json` in the folder of the app,
+//! under the id of the speaker. Without a folder, as in tests, they are kept
+//! only while the app runs.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,6 +24,7 @@ use crate::files::{self, Folder};
 
 const FILE: &str = "airplay-sound.json";
 
+/// The formats to start each speaker with, saved to a file on each change.
 pub struct SpeakerFormats {
     file: Option<PathBuf>,
     /// Each speaker's sound, by its id, as `Sound::name` gives it.
@@ -26,8 +32,10 @@ pub struct SpeakerFormats {
 }
 
 impl SpeakerFormats {
-    /// Those kept in `folder`: none if there's no file, or it can't be
-    /// read, in which case it's saved over once there's one to keep.
+    /// Reads the formats that are saved in `folder`.
+    ///
+    /// The result is empty if there is no file, or if the file cannot be read.
+    /// The next change then replaces an unreadable file.
     pub fn load(folder: &Folder) -> Self {
         let file = folder.file(FILE);
         let kept = file
@@ -45,21 +53,30 @@ impl SpeakerFormats {
         }
     }
 
-    /// Where to start speaker `id` from, if one's kept that Plays still
-    /// sends.
+    /// Returns the format to start speaker `id` with.
+    ///
+    /// Returns `None` if no format is saved, or if Plays does not send the
+    /// saved format anymore.
     pub fn start_for(&self, id: &str) -> Option<Sound> {
-        self.kept.lock().get(id).and_then(|name| Sound::named(name))
+        self.kept
+            .lock()
+            .get(id)
+            .and_then(|name| Sound::from_name(name))
     }
 
-    /// Speaker `id` played ten seconds in `sound`: it starts there next.
-    pub fn played(&self, id: &str, sound: Sound) {
+    /// Records that speaker `id` played `sound` for ten seconds. The next
+    /// connection starts with the same format.
+    pub fn record_success(&self, id: &str, sound: Sound) {
         self.keep(id, Some(sound));
     }
 
-    /// Speaker `id` was lost in `sound` before it played ten seconds: it
-    /// starts one down next, from buffered to realtime, from realtime to
-    /// the next format; lost in the last, from its best again.
-    pub fn lost(&self, id: &str, sound: Sound) {
+    /// Records that the connection to speaker `id` broke before it played
+    /// `sound` for ten seconds.
+    ///
+    /// The next connection starts one step lower: from buffered to realtime,
+    /// or from realtime to the next format. After the last step, it starts
+    /// again with the best format of the speaker.
+    pub fn record_loss(&self, id: &str, sound: Sound) {
         self.keep(id, sound.below());
     }
 
@@ -77,9 +94,11 @@ impl SpeakerFormats {
     }
 }
 
-/// What speaker `id`, playing in `sound`, does, kept in `formats` as it
-/// happens: settled, it played there; lost before it settled, it didn't.
-/// Then `on_event` hears it, but for its settling, which is kept alone.
+/// Wraps `on_event` so that the events of speaker `id` also update `formats`.
+///
+/// `sound` is the format that the speaker plays in. The wrapper records
+/// whether that format worked. It passes on every event except
+/// [`DeviceEvent::Settled`], which only matters here.
 pub fn keeping(
     formats: Arc<SpeakerFormats>,
     id: String,
@@ -90,12 +109,12 @@ pub fn keeping(
     move |event| match event {
         DeviceEvent::Settled => {
             settled.store(true, Ordering::Relaxed);
-            formats.played(&id, sound);
+            formats.record_success(&id, sound);
         }
         DeviceEvent::Lost => {
             if !settled.load(Ordering::Relaxed) {
                 log::info!("airplay: {id} was lost before it settled in {sound}");
-                formats.lost(&id, sound);
+                formats.record_loss(&id, sound);
             }
             on_event(event);
         }

@@ -1,6 +1,7 @@
-//! `block`: the blocks in a window: closing them, going from one to another,
-//! moving them about the grid, putting one beside another, floating one over
-//! the others, and what shows over or apart from one.
+//! Commands and events for the blocks in a window (`block.`).
+//!
+//! They close, focus, move, zoom and float blocks. They also show or hide the
+//! panels, the console and Picture in Picture of a block.
 
 use gpui::{App, Context, Entity};
 use serde::Deserialize;
@@ -15,10 +16,11 @@ use crate::api::target::{self, Target};
 use crate::api::{Error, Run};
 use crate::block::Block;
 use crate::player_window::{
-    Frame, PlayerWindowHandle, Side, Toward, block_label_taken, label_given,
+    Frame, PlayerWindowHandle, Side, Toward, block_label_taken, parse_label,
 };
 use crate::settings::{OverVideo, Panel};
 
+/// The commands for the blocks in a window.
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "block.ls",
@@ -796,7 +798,7 @@ const PERCENT: Kind = Kind::Number {
     max: Some(100.),
 };
 
-/// The blocks' events.
+/// The events for the blocks in a window.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.created",
@@ -1014,7 +1016,7 @@ fn rename(args: Args, target: &Target, cx: &mut App) -> Outcome {
             .map_err(|_| closed())?;
         return done();
     };
-    let label = label_given(&label).map_err(|why| Error::bad_args(args.command, why))?;
+    let label = parse_label(&label).map_err(|why| Error::bad_args(args.command, why))?;
     if block_label_taken(label, id, cx) {
         let message = format!("another block is called {label}");
         return Err(Error::bad_args(args.command, message));
@@ -1030,7 +1032,7 @@ fn position(target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let player_window = target::read(window, cx)?;
     let at = player_window
-        .players()
+        .all_blocks()
         .iter()
         .position(|other| *other == block)
         .ok_or_else(closed)?;
@@ -1304,17 +1306,21 @@ fn move_to_new_window(_: Args, target: &Target, cx: &mut App) -> Outcome {
     }
 }
 
-/// Send keys to block `number`, from 1, of the window in front.
+/// Returns the action that focuses the block with this number in the window in
+/// front. The first block is 1.
 pub fn focus_number(number: usize) -> Run {
     Run::with("block.focus.number", json!({"number": number}))
 }
 
-/// Put the block in front at place `position` in its window's grid, from 1.
+/// Returns the action that moves the active block to this position in the grid
+/// of its window. The first position is 1.
 pub fn move_to(position: usize) -> Run {
     Run::with("block.move", json!({"position": position}))
 }
 
-/// Move the block in front to the window `name` names.
+/// Returns the action that moves the active block to another window.
+///
+/// `name` is the id, the label or the number of that window.
 pub fn move_to_window(name: &str) -> Run {
     Run::with("block.move_to_window", json!({"window": name}))
 }
@@ -1324,13 +1330,14 @@ fn closed() -> Error {
     Error::failed("the window has closed")
 }
 
-/// What every panel over a block's video showing or hiding tells.
+/// The events of a command that shows or hides every panel over the video of a
+/// block.
 pub const TELLS_ALL: [&str; 10] = panels_told(&[], &[&BLOCK_PANELS], Switch::Toggle);
 
-/// What every panel over a block's video showing tells.
+/// The events of a command that shows every panel over the video of a block.
 pub const TELLS_ALL_ON: [&str; 5] = panels_told(&[], &[&BLOCK_PANELS], Switch::On);
 
-/// What every panel over a block's video hiding tells.
+/// The events of a command that hides every panel over the video of a block.
 pub const TELLS_ALL_OFF: [&str; 5] = panels_told(&[], &[&BLOCK_PANELS], Switch::Off);
 
 /// Show the panel `panel` picks over `block`'s video, or hide it, as

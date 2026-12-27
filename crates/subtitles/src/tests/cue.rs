@@ -621,7 +621,7 @@ fn fonts_followed_by_another_files_are_found_with_their_own_files_then_those() {
     let file = Fonts::new(vec![georgia], None);
     let own = Fonts::new(vec![verdana], file).unwrap();
     let other = Fonts::new(vec![times], None);
-    let followed = own.followed_by(other.clone());
+    let followed = own.chain(other.clone());
     assert_eq!(followed.named("Verdana"), own.named("Verdana"));
     assert_eq!(followed.named("Georgia"), own.named("Georgia"));
     assert_eq!(
@@ -634,7 +634,7 @@ fn fonts_followed_by_another_files_are_found_with_their_own_files_then_those() {
     assert!(other.unwrap().take().is_empty());
     let file = Fonts::new(vec![b"file".to_vec()], None);
     let own = Fonts::new(vec![b"own".to_vec()], file).unwrap();
-    let followed = own.followed_by(Fonts::new(vec![b"other".to_vec()], None));
+    let followed = own.chain(Fonts::new(vec![b"other".to_vec()], None));
     let taken = followed.take();
     assert_eq!(
         taken,
@@ -687,14 +687,14 @@ fn a_tracks_fonts_are_kept_to_256_mb_renamed_and_faces_past_that_left_out() {
     // A file of a quarter of that, renamed four times over, as a
     // collection's faces share their tables.
     let families = ["A", "B", "C", "D"];
-    let fonts = Fonts::new(vec![sharing(&families, MOST_FONTS / 4)], None).unwrap();
+    let fonts = Fonts::new(vec![sharing(&families, MAX_FONTS / 4)], None).unwrap();
     for family in &families[..3] {
         assert!(fonts.named(family).is_some(), "{family}");
     }
     assert_eq!(fonts.named("D"), None);
     let kept = fonts.take();
     assert_eq!(kept.len(), 3);
-    assert!(kept.iter().map(Vec::len).sum::<usize>() <= MOST_FONTS);
+    assert!(kept.iter().map(Vec::len).sum::<usize>() <= MAX_FONTS);
     // Smaller, all of them.
     let fonts = Fonts::new(vec![sharing(&families, 1000)], None).unwrap();
     assert!(families.iter().all(|family| fonts.named(family).is_some()));
@@ -756,7 +756,7 @@ fn marquee(scrolls: (bool, bool), delay: f32, at: f32) -> Marquee {
 #[test]
 fn a_marquee_comes_in_holds_and_goes_out_at_an_even_speed() {
     // 30 to come in, 10 to go out: its three quarters not held shared so.
-    let moved = |scrolls, delay, at| marquee(scrolls, delay, at).moved((30.0, 10.0));
+    let moved = |scrolls, delay, at| marquee(scrolls, delay, at).offset((30.0, 10.0));
     let both = (true, true);
     let ways = [
         (0.0, -30.0),
@@ -779,11 +779,11 @@ fn a_marquee_comes_in_holds_and_goes_out_at_an_even_speed() {
     assert_eq!(moved((false, false), 0.0, 0.5), 0.0);
     assert_eq!(moved((false, true), 0.0, 0.0), 0.0, "still where it starts");
     assert_eq!(moved(both, 0.0, 1.5), 10.0, "past its end, just outside");
-    assert_eq!(marquee(both, 0.0, 0.5).moved((-5.0, -5.0)), 0.0);
+    assert_eq!(marquee(both, 0.0, 0.5).offset((-5.0, -5.0)), 0.0);
     // No way out: all its time is its way in.
-    assert_eq!(marquee(both, 0.0, 0.25).moved((10.0, -5.0)), -7.5);
+    assert_eq!(marquee(both, 0.0, 0.25).offset((10.0, -5.0)), -7.5);
     // No way in: all of it its way out.
-    assert_eq!(marquee(both, 0.0, 0.5).moved((-5.0, 10.0)), 5.0);
+    assert_eq!(marquee(both, 0.0, 0.5).offset((-5.0, 10.0)), 5.0);
 }
 
 #[test]

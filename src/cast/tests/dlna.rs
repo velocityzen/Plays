@@ -163,7 +163,7 @@ fn a_renderer_found_again_and_again_as_its_asked_is_asked_once_more_after() {
 
 #[test]
 fn a_renderer_gone_before_its_asked_isnt() {
-    let speakers: Vec<FakeRenderer> = (0..MOST_ASKING)
+    let speakers: Vec<FakeRenderer> = (0..MAX_ASKING)
         .map(|_| FakeRenderer::start(Renderer::Speaker))
         .collect();
     let tv = FakeRenderer::start(Renderer::Tv);
@@ -192,7 +192,7 @@ fn a_renderer_gone_before_its_asked_isnt() {
 
 #[test]
 fn renderers_are_asked_a_few_at_a_time() {
-    let speakers: Vec<FakeRenderer> = (0..MOST_ASKING + 2)
+    let speakers: Vec<FakeRenderer> = (0..MAX_ASKING + 2)
         .map(|_| FakeRenderer::start(Renderer::Speaker))
         .collect();
     let devices: Vec<_> = speakers.iter().map(FakeRenderer::device).collect();
@@ -209,11 +209,11 @@ fn renderers_are_asked_a_few_at_a_time() {
             .count()
     };
     // The first found first, each by a thread of its own.
-    for speaker in &speakers[..MOST_ASKING] {
+    for speaker in &speakers[..MAX_ASKING] {
         asked_and_held(speaker);
     }
-    assert_eq!(asked(), MOST_ASKING, "the rest as those answer");
-    assert_eq!(learning.known.lock().askers, MOST_ASKING);
+    assert_eq!(asked(), MAX_ASKING, "the rest as those answer");
+    assert_eq!(learning.known.lock().askers, MAX_ASKING);
     let_go(&held);
     // Each thread gone once there are none to ask.
     learning.until(|known| known.askers == 0);
@@ -778,7 +778,7 @@ fn status_until(session: &mut dyn Session, wanted: impl Fn(&Status) -> bool) -> 
         if wanted(&status) {
             return status;
         }
-        testing::changed_since(seen);
+        testing::wait_for_change(seen);
     }
 }
 
@@ -1146,10 +1146,10 @@ fn goes_on(session: &mut dyn Session) -> Status {
         let seen = testing::changes();
         let status = session.status().expect("a status");
         assert_eq!(status.state, State::Playing);
-        if session.went_on() {
+        if session.take_went_on() {
             return status;
         }
-        testing::changed_since(seen);
+        testing::wait_for_change(seen);
     }
 }
 
@@ -1171,14 +1171,14 @@ fn a_tv_goes_on_to_what_its_given_next() {
     playing(&mut *session);
     playing(&mut *session);
     assert_eq!(given_next(&tv), [after().url], "once");
-    assert!(session.takes_next() && !session.went_on());
+    assert!(session.takes_next() && !session.take_went_on());
 
     tv.state().position = 59.0;
     status_until(&mut *session, |status| status.position == Seconds(59.0));
     tv.go_on();
     let there = goes_on(&mut *session);
     assert_eq!(there.position, Seconds(0.0), "{there:?}");
-    assert!(!session.went_on(), "once");
+    assert!(!session.take_went_on(), "once");
     let subtitles = Subtitles {
         source: stream_server::SubtitleSource::Track(0),
         webvtt_url: "http://192.0.2.1:8080/cast/subs.vtt".into(),
@@ -1231,7 +1231,7 @@ fn a_tv_that_refuses_whats_next_plays_on() {
         assert_eq!(given_next(&tv).len(), 1, "{fault}: nothing to take back");
         tv.finish();
         status_until(&mut *session, |status| status.state == State::Ended);
-        assert!(!session.went_on());
+        assert!(!session.take_went_on());
     }
 }
 
@@ -1282,7 +1282,7 @@ fn a_tv_that_goes_on_to_what_isnt_next_any_more_is_paused() {
     tv.go_on();
     let ended = status_until(&mut *session, |status| status.state == State::Ended);
     assert_eq!(ended.position, ended.duration.unwrap());
-    assert!(!session.went_on());
+    assert!(!session.take_went_on());
     assert_eq!(tv.state().transport, "PAUSED_PLAYBACK");
     let status = session.status().unwrap();
     assert_eq!(status.state, State::Ended, "still");
@@ -1313,7 +1313,7 @@ fn a_tv_given_a_file_once_it_went_on_has_that_file() {
             ..clip(0.0, false)
         };
         session.load(&other).unwrap();
-        assert!(!session.went_on(), "called off: {called_off}");
+        assert!(!session.take_went_on(), "called off: {called_off}");
         let status = session.status().unwrap();
         assert_ne!(status.state, State::Ended, "called off: {called_off}");
         assert!(tv.state().received("Pause").is_empty());
@@ -1361,7 +1361,7 @@ fn a_tv_given_a_file_as_it_goes_on_plays_that_file() {
             }
             loading.join().unwrap().unwrap();
         });
-        assert!(!session.went_on(), "called off: {called_off}");
+        assert!(!session.take_went_on(), "called off: {called_off}");
         let status = session.status().unwrap();
         assert_ne!(status.state, State::Ended, "called off: {called_off}");
         playing(&mut *session);

@@ -1,4 +1,5 @@
-//! Screenshots: where they go, in what format, and what goes in them.
+//! The Screenshots pane: the folder, the format and the content of
+//! screenshots.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, PathPromptOptions, SharedString, Window, div};

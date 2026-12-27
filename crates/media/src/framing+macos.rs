@@ -1,7 +1,8 @@
 use super::Framing;
 
 impl Framing {
-    /// The part of the turned picture kept, across and down, centered.
+    /// Returns the width and height of the visible part of the turned picture,
+    /// as fractions of it. The part is centered.
     pub fn kept(&self) -> (f32, f32) {
         self.kept
     }

@@ -1,5 +1,8 @@
-//! `subtitles`: a block's subtitles, and how every file's look; and every
-//! block's in a window, or in every window.
+//! Commands and events for subtitles (`block.subtitles.`).
+//!
+//! They select the subtitles of a block, add them from a file, and change
+//! their delay. The commands for size and height apply to the subtitles of
+//! every file.
 
 use gpui::{AppContext as _, Context};
 use serde_json::{Value, json};
@@ -27,6 +30,7 @@ const SIZE_STEP: f32 = 0.1;
 /// How far up or down the height commands move them.
 const HEIGHT_STEP: f32 = 0.01;
 
+/// The commands for subtitles.
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.subtitles.next_track",
@@ -280,7 +284,7 @@ const TRACK: &[Arg] = &[Arg::optional(
      subtitles show.",
 )];
 
-/// The blocks' events about their subtitles.
+/// The events for subtitles.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.subtitles.on",

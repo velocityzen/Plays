@@ -15,14 +15,14 @@ use crate::testing::{self, fixture};
 use crate::time::Seconds;
 use media::Source;
 use media::chapters::Part;
-use media::testing::made::{kept, made_in};
+use media::testing::made::{made_in, media_folder};
 
 /// `from`, copied as `name` in the media made for the tests, and again
 /// once it's made another way.
 fn copied(name: &str, from: &Path) -> PathBuf {
     let how = fs::read_to_string(from.with_added_extension("made")).unwrap_or_default();
     let recipe = format!("a copy of {}, made by {how}", from.display());
-    made_in(&kept(), name, &recipe, |into| {
+    made_in(&media_folder(), name, &recipe, |into| {
         fs::copy(from, into)
             .map(drop)
             .map_err(|err| err.to_string())
@@ -64,7 +64,7 @@ pub(super) fn opened(
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -284,7 +284,7 @@ pub(super) fn opened_before(
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -401,7 +401,7 @@ fn a_file_without_a_playlist_goes_on_to_its_next_episode_as_settings_say(cx: &mu
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };

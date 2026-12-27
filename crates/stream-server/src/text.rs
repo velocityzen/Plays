@@ -1,9 +1,8 @@
-//! Text subtitles drawn into video as it's re-encoded, as the player draws
-//! them: every cue read as its script has it, with its file's fonts
-//! (`subtitles::Reading`), those showing at a frame's time laid out by the
-//! app's typesetter, in its style and font, on a picture the frame's size,
-//! and drawn again only when what shows changes: into the frames' layer
-//! (`layer`), in their colors, blended into each frame while it shows.
+//! Text subtitles that the server draws into video.
+//!
+//! A typesetter lays out the cues that show at the time of a frame, and draws
+//! them into the subtitle layer (`layer`). It draws again only when other cues
+//! show. The layer is blended into each frame.
 
 use std::fmt;
 use std::sync::Arc;
@@ -18,17 +17,19 @@ use crate::layer::{Drawn, Layer, Text};
 use crate::overlay::Coding;
 use crate::subtitles::{Cue, Reading, SoFar};
 
-/// How text subtitles are drawn into a cast's video, as the app draws
-/// them.
+/// The way in which the server draws text subtitles into video.
 #[derive(Clone)]
 pub struct TextDrawing {
-    /// The app's, which has the fonts it shows and those files bring, and
-    /// the font the style's text is in where it names none.
+    /// The typesetter, which has the fonts, lays out the text and draws it.
     pub typesetter: Arc<dyn Typesetter>,
+    /// The style of the text, for example its size and its position.
     pub style: SubtitleStyle,
-    /// Drawn in even where the video would be sent as it is, re-encoded for
-    /// them; else only where it's re-encoded anyway, or the device can't
-    /// show them as here.
+    /// Whether the server always draws the text into the video, even if it
+    /// must re-encode the video for this.
+    ///
+    /// If `false`, the server draws the text into video that it re-encodes for
+    /// another reason. It also draws the text if the device cannot show it
+    /// with its styles.
     pub always: bool,
 }
 
@@ -103,10 +104,15 @@ pub(crate) struct TextOverlay {
 }
 
 impl TextOverlay {
-    /// For `text` of media that starts at `start`, over the source's
-    /// `pixels`, encoded as `ycbcr` says, drawn into frames coded as
-    /// `coding` says, waiting a little for its cues to be read: or why
-    /// they couldn't be.
+    /// Creates an overlay for the text subtitles of a cast.
+    ///
+    /// `start` is the first timestamp of the media in seconds. `pixels` is the
+    /// size of the source, and `ycbcr` is its color coding. `coding` is the
+    /// color coding of the frames to draw into.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the subtitles cannot be read.
     pub fn new(
         text: &DrawnText,
         start: f64,
@@ -131,9 +137,11 @@ impl TextOverlay {
         })
     }
 
-    /// Draw into `layer` what shows at `time`, in the media's timestamps,
-    /// once for as long as it shows: waiting a while for the cues to be
-    /// read so far, then going on without those that aren't.
+    /// Draws the cues that show at a time into a layer.
+    ///
+    /// `time` is a timestamp of the media in seconds. The function waits for
+    /// cues that are not read yet, but not longer than 5 seconds in total for
+    /// all frames. After that, it draws only the cues that are read.
     pub fn draw(&mut self, layer: &mut Layer, time: f64) {
         let time = time - self.start;
         self.read_to(time);

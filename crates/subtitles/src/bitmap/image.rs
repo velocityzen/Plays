@@ -1,6 +1,7 @@
-//! A bitmap subtitle's image: BGRA pixels, straight alpha, row by row,
-//! made once and shared. With gpui, they're held as the image gpui draws,
-//! so an image isn't copied or made again as it shows.
+//! The image of a bitmap subtitle.
+//!
+//! With the `gpui` feature, the pixels are stored as an image that gpui can
+//! draw, so that drawing does not copy them.
 
 use std::sync::Arc;
 
@@ -14,13 +15,18 @@ struct Pixels {
     bgra: Box<[u8]>,
 }
 
-/// An image; clones share it.
+/// An image with BGRA pixels, whose colors are not multiplied by their
+/// opacity.
+///
+/// Clones share the same pixels.
 #[derive(Clone)]
 pub struct Image(Arc<Pixels>);
 
 impl Image {
-    /// `width` × `height` pixels from `bgra`, four bytes each; `None`
-    /// unless there are that many, and some.
+    /// Creates an image from its pixels.
+    ///
+    /// `bgra` has four bytes for each pixel, row by row. Returns `None` if the
+    /// number of bytes does not match the size, or if the image is empty.
     pub fn from_bgra(width: u32, height: u32, bgra: Vec<u8>) -> Option<Self> {
         let length = (width as usize)
             .checked_mul(height as usize)?
@@ -47,7 +53,7 @@ impl Image {
         })
     }
 
-    /// Width and height, in pixels.
+    /// Returns the width and height, in pixels.
     pub fn size(&self) -> (u32, u32) {
         #[cfg(feature = "gpui")]
         {
@@ -60,7 +66,7 @@ impl Image {
         }
     }
 
-    /// The pixels, BGRA, row by row.
+    /// Returns the pixels as BGRA bytes, row by row.
     pub fn bgra(&self) -> &[u8] {
         #[cfg(feature = "gpui")]
         {
@@ -72,7 +78,7 @@ impl Image {
         }
     }
 
-    /// The image as gpui draws it.
+    /// Returns the image in the form that gpui draws.
     #[cfg(feature = "gpui")]
     pub fn render_image(&self) -> Arc<gpui::RenderImage> {
         self.0.clone()

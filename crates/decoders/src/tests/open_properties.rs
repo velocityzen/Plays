@@ -152,7 +152,7 @@ fn it_decodes_on_the_gpu_just_where_asked_on_ffmpegs_pick_but_where_that_cant(tc
                 tc.event("on the GPU, not on FFmpeg's pick");
             }
             assert_eq!(on.only, opened.name() != pick.name(), "{id:?}");
-            assert_eq!(on.only, instead_of(&pick).is_some(), "{id:?}");
+            assert_eq!(on.only, hardware_alternative(&pick).is_some(), "{id:?}");
         }
         None => assert_eq!(
             opened.name(),

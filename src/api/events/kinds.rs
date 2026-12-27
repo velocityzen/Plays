@@ -1,46 +1,52 @@
-//! What each event is: its type, who hears it, what its payload has, and
-//! what tells it besides the commands that say they do (`Spec::tells`),
-//! as the command reference lists them. Each namespace's events are beside
-//! its commands, in `commands`.
+//! The definitions of the events: the type, the listeners that hear it, the
+//! payload and the causes.
+//!
+//! The command reference is made from them. The events of each namespace are
+//! defined beside its commands, in [`commands`].
 
 use crate::api::commands;
 
-/// An event Plays tells.
+/// The definition of an event that Plays sends.
 pub struct EventKind {
-    /// Its `type`, such as `block.audio.volume_changed`.
+    /// The `type` of the event, such as `block.audio.volume_changed`.
     pub name: &'static str,
-    /// A sentence saying what changed.
+    /// A sentence that says what changed.
     pub description: &'static str,
     pub heard: Heard,
-    /// What its payload has, after the ids `heard` puts first.
+    /// The fields of the payload, without the ids that [`Heard::ids`] returns.
     pub fields: &'static [EventField],
-    /// What tells it besides the commands that say they do, if anything:
-    /// a file playing to its end, say.
+    /// The causes of the event other than commands, such as a file that plays
+    /// to its end.
+    ///
+    /// The commands that cause it are not listed here, because each command
+    /// names its events ([`Spec::tells`](crate::api::Spec)).
     pub causes: &'static [&'static str],
-    /// Whether this system can tell it: where it can't, it isn't one, as
-    /// the commands that tell it aren't.
+    /// A function that returns `true` if this system can send the event. If it
+    /// returns `false`, the event does not exist, and neither do its commands.
     pub available: fn() -> bool,
 }
 
-/// Who hears an event, and so which ids its payload starts with.
+/// The listeners that hear an event. This also decides which ids the payload
+/// starts with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heard {
-    /// Those listening to the app's. Its payload names no window.
+    /// The listeners of the app. The payload has no window id.
     App,
-    /// Those listening to the app's, and to the window it names, by
-    /// `window_id` and `window_title`.
+    /// The listeners of the app, and those of the window that the payload
+    /// names.
     AppAndWindow,
-    /// Those listening to the window it names.
+    /// The listeners of the window that the payload names.
     Window,
-    /// Those listening to the window of the block it names, by `block_id`
-    /// and `block_title` too.
+    /// The listeners of the window that holds the block. The payload names
+    /// both.
     Block,
-    /// Every listener, whatever it listens to.
+    /// Every listener, whatever its scope.
     Everyone,
 }
 
 impl Heard {
-    /// The ids its events' payloads start with.
+    /// Returns the names of the id and title fields that the payload starts
+    /// with.
     pub fn ids(self) -> &'static [&'static str] {
         match self {
             Self::App | Self::Everyone => &[],
@@ -50,16 +56,19 @@ impl Heard {
     }
 }
 
-/// A field of an event's payload.
+/// A field in the payload of an event.
 pub struct EventField {
     pub name: &'static str,
-    /// What it is, and the values it takes.
+    /// A sentence that says what the field holds, and which values it can
+    /// have.
     pub description: &'static str,
-    /// Whether it's there only sometimes, not just none.
+    /// Whether the field can be absent. Any field can be null, so this is only
+    /// for a field that is sometimes left out.
     pub optional: bool,
 }
 
 impl EventField {
+    /// Creates a field that the payload always has.
     pub const fn new(name: &'static str, description: &'static str) -> Self {
         Self {
             name,
@@ -68,7 +77,7 @@ impl EventField {
         }
     }
 
-    /// One that's there only sometimes.
+    /// Creates a field that can be absent.
     pub const fn optional(name: &'static str, description: &'static str) -> Self {
         Self {
             name,
@@ -95,7 +104,7 @@ impl EventKind {
         }
     }
 
-    /// One of the app's.
+    /// Creates an event of the app.
     pub const fn app(
         name: &'static str,
         description: &'static str,
@@ -104,7 +113,7 @@ impl EventKind {
         Self::new(name, description, Heard::App, fields)
     }
 
-    /// One of a window's that the app's listeners hear too.
+    /// Creates an event of a window that the listeners of the app hear too.
     pub const fn of_window(
         name: &'static str,
         description: &'static str,
@@ -113,7 +122,7 @@ impl EventKind {
         Self::new(name, description, Heard::AppAndWindow, fields)
     }
 
-    /// One of a window's.
+    /// Creates an event of a window.
     pub const fn window(
         name: &'static str,
         description: &'static str,
@@ -122,7 +131,7 @@ impl EventKind {
         Self::new(name, description, Heard::Window, fields)
     }
 
-    /// One of a block's.
+    /// Creates an event of a block.
     pub const fn block(
         name: &'static str,
         description: &'static str,
@@ -131,7 +140,7 @@ impl EventKind {
         Self::new(name, description, Heard::Block, fields)
     }
 
-    /// One every listener hears.
+    /// Creates an event that every listener hears.
     pub const fn to_everyone(
         name: &'static str,
         description: &'static str,
@@ -140,20 +149,21 @@ impl EventKind {
         Self::new(name, description, Heard::Everyone, fields)
     }
 
-    /// Told for `causes` too, besides the commands that say they tell it.
+    /// Sets the causes of the event other than commands.
     pub const fn causes(mut self, causes: &'static [&'static str]) -> Self {
         self.causes = causes;
         self
     }
 
+    /// Defines the event only if `available` returns `true` on this system.
     pub const fn only_if(mut self, available: fn() -> bool) -> Self {
         self.available = available;
         self
     }
 }
 
-/// Every event this system can tell, with its namespace, in the commands'
-/// order.
+/// Returns every event that this system can send, with its namespace, in the
+/// order of the commands.
 pub fn all() -> impl Iterator<Item = (&'static str, &'static EventKind)> {
     commands::EVENTS
         .iter()
@@ -161,14 +171,19 @@ pub fn all() -> impl Iterator<Item = (&'static str, &'static EventKind)> {
         .filter(|(_, kind)| (kind.available)())
 }
 
-/// The event `name`.
+/// Returns the event with the type `name`.
 #[cfg(test)]
 pub fn find(name: &str) -> Option<&'static EventKind> {
     all().map(|(_, kind)| kind).find(|kind| kind.name == name)
 }
 
-/// Check that `event` is told as its kind says: to whom, and with what
-/// payload. Each test that tells one checks it so.
+/// Checks that `event` matches its definition: the listeners and the payload.
+///
+/// In tests, each event is checked as it is sent.
+///
+/// # Panics
+///
+/// Panics if the event does not match.
 #[cfg(test)]
 pub fn check(event: &super::Event) {
     if let Err(why) = fits(event) {

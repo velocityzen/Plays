@@ -1,7 +1,10 @@
-//! `plays screenshot`: a frame of a video saved as Plays saves screenshots,
-//! read and converted with FFmpeg in this process, as `plays info` reads,
-//! without asking Plays. Settings give what the command line doesn't: the
-//! format, the gamma, the tone curve, whether HDR is kept.
+//! The command `plays screenshot`, which saves one frame of a video as a
+//! picture.
+//!
+//! It reads the video with FFmpeg in this process and does not connect to
+//! Plays, like `plays info`. The options that the command line leaves out come
+//! from the settings: the file format, the gamma, the tone curve, and whether
+//! to keep HDR.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -19,13 +22,14 @@ use media::Source;
 use media::picture::{self, Look};
 use media::still::{self, At};
 
-/// What `plays screenshot` was asked for.
+/// The options of `plays screenshot`.
 pub struct Asked {
     pub path: OsString,
     pub at: Option<At>,
     pub output: Option<PathBuf>,
     pub tone_mapping: Option<ToneMapping>,
-    /// Keep HDR, or tone map it; as Settings say when neither is asked.
+    /// Whether to keep HDR instead of tone mapping it to SDR. `None` uses the
+    /// settings.
     pub keep_hdr: Option<bool>,
 }
 
@@ -41,8 +45,11 @@ enum Destination {
 /// saves one, how it looks.
 pub(super) const SETTINGS: &[&str] = &["screenshots", "tone_mapping", "sdr_gamma", "hdr_gamma"];
 
-/// Save the frame `asked` names, then print the file written to `out`, as
-/// JSON if `json`, or why not to `err`.
+/// Saves the frame that `asked` describes, and prints the path of the new
+/// file.
+///
+/// The path goes to `out`, as JSON if `json` is `true`. If the frame cannot be
+/// saved, the reason goes to `err` and the exit status is 1.
 pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: Asked) -> Done {
     let settings = Settings::load_only(&Folder::app(), SETTINGS);
     let (into, format) = into(asked.output, settings.screenshots.format)?;
@@ -72,7 +79,7 @@ pub fn screenshot(out: &mut dyn Write, err: &mut dyn Write, json: bool, asked: A
         ScreenshotHdr::Sdr
     };
     info::ready();
-    let written = picture::looking(look, || -> anyhow::Result<PathBuf> {
+    let written = picture::with_look(look, || -> anyhow::Result<PathBuf> {
         let frame = still::locate(&source, asked.at.unwrap_or(At::Time(0.0)))?;
         let still = still::grab(&source, None, frame.stream, frame.timestamp, keep_hdr)
             .with_context(|| source.to_string())?;

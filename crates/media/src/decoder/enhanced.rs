@@ -1,6 +1,7 @@
-//! Dolby Vision profile 7's enhancement layer, decoded beside the video
-//! on a decoder of its own (`Layers`): the video's frames wait for it, and
-//! are composed with it.
+//! Combines Dolby Vision profile 7 video with its enhancement layer.
+//!
+//! The enhancement layer has its own decoder. Each frame of the video waits
+//! until its layer is decoded, and is then combined with it.
 
 use std::collections::VecDeque;
 
@@ -12,7 +13,7 @@ use crate::picture;
 
 /// Frames waiting for their enhancement layer at most, past which the
 /// oldest shows without it: more than its decoder's threads hold back.
-const MOST_WAITING: usize = 12;
+const MAX_WAITING: usize = 12;
 
 /// A frame waiting for its enhancement layer, with what it shows by.
 pub(super) struct Waiting {
@@ -82,7 +83,7 @@ impl Enhanced {
             None => Found::Missing,
         };
         let layer = match found {
-            Found::Later if !scrub && self.waiting.len() < MOST_WAITING => return None,
+            Found::Later if !scrub && self.waiting.len() < MAX_WAITING => return None,
             Found::Frame(frame) => Some(frame),
             Found::Later | Found::Missing => None,
         };

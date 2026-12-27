@@ -1,10 +1,11 @@
-//! Skip's button, low on the right above the controls, as `State::skip`
-//! says: its label, a note's button, just its label until hovered, on a
-//! note of its own, as an update ready's Dismiss is; and over a video's
-//! last seconds as it goes on to the next file, the countdown to it beside
-//! it, a ring around the seconds left that empties as they go. The ring,
-//! hovered, is a cross that calls going on off for this file, as Stay on
-//! This File does. Pressing the button skips as `block.playback.skip` does.
+//! The view of the Skip button, which shows at the lower right above the
+//! controls (`State::skip`).
+//!
+//! In the last seconds before the next file, a countdown shows beside the
+//! button. It is a ring around the seconds that are left, and it empties with
+//! time. When the pointer is over the ring, it becomes a cross. A click on the
+//! cross cancels the next file, as Stay on This File does. The button does the
+//! same as the command `block.playback.skip`.
 
 use std::f32::consts::TAU;
 
@@ -131,9 +132,11 @@ fn render_countdown(left: f64, theme: &Theme, cx: &Context<BlockView>) -> Statef
         )
 }
 
-/// The line `part` of the way round a ring in `bounds`, clockwise from its
-/// top, its middle `COUNTDOWN_RING_WIDTH` in from their edges; none for
-/// none of the way.
+/// Returns the line of a ring in `bounds`, clockwise from the top.
+///
+/// `part` is the part of the full circle, from 0 to 1. The middle of the line
+/// is `COUNTDOWN_RING_WIDTH` inside the edges. Returns `None` if there is
+/// nothing to draw.
 pub fn arc(bounds: Bounds<Pixels>, part: f32) -> Option<Path<Pixels>> {
     if part <= 0. {
         return None;

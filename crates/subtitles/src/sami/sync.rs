@@ -1,21 +1,22 @@
-//! A SAMI SYNC's paragraphs as an ASS line.
+//! Converts the paragraphs of a SAMI `SYNC` element to an ASS line.
 
 use super::find;
 use crate::srt;
 
-/// What a SYNC does to what shows of a class.
+/// What a `SYNC` element does to the subtitles of a class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Synced {
-    /// It shows the line written: nothing, if its paragraphs are empty.
+    /// It shows the new line, which is empty if its paragraphs are empty.
     Shows,
-    /// It clears what showed: a paragraph of it starts with `&nbsp;`.
+    /// It clears the screen, because a paragraph starts with `&nbsp;`.
     Clears,
-    /// It has paragraphs, but none of the class: what showed still shows.
+    /// It has no paragraph of the class, so the previous line still shows.
     Passes,
 }
 
-/// Reads SYNCs, keeping what it gathers their paragraphs in from one to
-/// the next.
+/// A converter for `SYNC` elements.
+///
+/// Use one reader for the whole file, because it uses its buffers again.
 #[derive(Debug, Default)]
 pub struct Reader {
     speaker: String,
@@ -23,11 +24,14 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// A SYNC's text (`source`) as an ASS line, written into `out`, as
-    /// FFmpeg's decoder reads it (libavcodec/samidec.c): its paragraphs of
-    /// `class`, or all of them, on lines of their own, the one that says
-    /// who speaks (`ID=Source`) first, in italics; `<BR>` breaking lines,
-    /// runs of spaces one; then their markup as SubRip's (`srt::markup`).
+    /// Adds the text of a `SYNC` element to `out`, as an ASS line.
+    ///
+    /// `source` is the contents of the element. `class` is the name of the
+    /// class to read, or `None` for all paragraphs. Each paragraph starts a
+    /// new row, and `<br>` breaks a row. The name of the speaker comes first,
+    /// in italics.
+    ///
+    /// The result says what the element does to the subtitles on the screen.
     pub fn to_ass(&mut self, source: &str, class: Option<&str>, out: &mut String) -> Synced {
         let Self { speaker, words } = self;
         speaker.clear();

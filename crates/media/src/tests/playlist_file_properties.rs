@@ -170,7 +170,7 @@ fn what_s_written_is_read_back_as_it_was(tc: TestCase) {
     }
     std::fs::create_dir_all(&lists).unwrap();
     let list = lists.join("saved.m3u8");
-    std::fs::write(&list, written(&sources, &lists)).unwrap();
+    std::fs::write(&list, to_m3u(&sources, &lists)).unwrap();
     assert_eq!(read(&list).unwrap(), sources);
     std::fs::remove_dir_all(&dir).unwrap();
 }

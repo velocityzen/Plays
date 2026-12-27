@@ -1,6 +1,5 @@
-//! Audio: the volume of everything and of new files, the output it plays
-//! through, whether a window sent to a screen plays through its speakers,
-//! and each screen's say, and the languages to play files' audio in.
+//! The Audio pane: the volume, the audio output, the speakers of each screen,
+//! and the preferred languages for sound.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
@@ -196,7 +195,7 @@ fn device_picker(
             .on_click(cx.listener(open_devices)),
     )
     .anchor(Corner::TopRight, point(DEVICE_BUTTON_WIDTH, MENU_TOP))
-    .when(view.device_menu.drawn(cx), |this| {
+    .when(view.device_menu.is_visible(cx), |this| {
         this.menu(device_menu(s, theme, cx), view.device_menu)
     })
     .on_dismiss(cx.listener(|view, _, _, cx| {

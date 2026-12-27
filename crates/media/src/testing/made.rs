@@ -1,7 +1,9 @@
-//! Media made for the tests: kept in `plays-tests` in the temporary
-//! folder, made once, and again only when made another way. Tests run at
-//! once, and so do test runs, so each is made whole before it's where they
-//! look.
+//! Media files that the tests create with a tool such as `ffmpeg`.
+//!
+//! The files are in the folder that [`media_folder`] returns. A file is created
+//! once, and again only if its recipe or the version of the tool changes.
+//! Several tests can request the same file at the same time, because a file is
+//! complete before it appears in the folder.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -15,19 +17,27 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::testing::Gate;
 
-/// Where media made for the tests is kept.
-pub fn kept() -> PathBuf {
+/// Returns the folder for the created media: `plays-tests` in the temporary
+/// folder of the system.
+pub fn media_folder() -> PathBuf {
     std::env::temp_dir().join("plays-tests")
 }
 
-/// The fixture `name` with its video's packets from `from` seconds on
-/// written over with nothing, as a damaged file is: a copy of its own,
-/// for the test run, to be removed once it's done with.
+/// Returns a damaged copy of the fixture `name`.
+///
+/// The data of the video packets from the time `from` on, in seconds, is
+/// replaced with zeros. Each call creates a new copy, so delete it after the
+/// test.
 pub fn damaged(name: &str, from: f64) -> PathBuf {
     damaged_within(name, from..f64::INFINITY)
 }
 
-/// As `damaged`, the packets `within` alone written over.
+/// Returns a damaged copy of the fixture `name`, as [`damaged`] does, with
+/// damage only in this range of seconds.
+///
+/// # Panics
+///
+/// Panics if the fixture cannot be read or the copy cannot be written.
 pub fn damaged_within(name: &str, within: std::ops::Range<f64>) -> PathBuf {
     let path = crate::testing::fixture(name);
     let mut input = ffmpeg_safe::input_file(&path).unwrap();
@@ -52,34 +62,44 @@ pub fn damaged_within(name: &str, within: std::ops::Range<f64>) -> PathBuf {
     }
     static COPIES: AtomicUsize = AtomicUsize::new(0);
     let copy = COPIES.fetch_add(1, Ordering::Relaxed);
-    let copy = kept().join(format!("damaged-{}-{copy}-{name}", std::process::id()));
-    fs::create_dir_all(kept()).unwrap();
+    let copy = media_folder().join(format!("damaged-{}-{copy}-{name}", std::process::id()));
+    fs::create_dir_all(media_folder()).unwrap();
     fs::write(&copy, bytes).unwrap();
     copy
 }
 
-/// A test file the `ffmpeg` tool makes.
+/// Returns the file `name` that `ffmpeg` creates with these arguments. The
+/// path of the file is added as the last argument.
 pub fn media(name: &str, args: &[&str]) -> PathBuf {
     made_by("ffmpeg", name, args)
 }
 
-/// A test file `program` makes, as `ffmpeg` does. The test fails if it
-/// can't.
+/// Returns the file `name` that `program` creates with these arguments. The
+/// program must accept the same options as `ffmpeg`.
 pub fn made_by(program: &str, name: &str, args: &[&str]) -> PathBuf {
     made_from::<&str>(program, name, &[], args)
 }
 
-/// As `made_by`, from `inputs` too, each named and what it holds.
+/// Returns the file `name` that `program` creates from `inputs`.
+///
+/// Each input is a file name and its contents. The files are written before
+/// the program starts. An argument that is the name of an input is replaced
+/// with its path.
 pub fn made_from<C: AsRef<[u8]> + Debug>(
     program: &str,
     name: &str,
     inputs: &[(&str, C)],
     args: &[&str],
 ) -> PathBuf {
-    made_from_in(&kept(), program, name, inputs, args)
+    made_from_in(&media_folder(), program, name, inputs, args)
 }
 
-/// As `made_from`, made in `folder`.
+/// Returns the file `name`, created in `folder` in the same way as
+/// [`made_from`] does.
+///
+/// # Panics
+///
+/// Panics if the program is not installed, or if it cannot create the file.
 pub fn made_from_in<C: AsRef<[u8]> + Debug>(
     folder: &Path,
     program: &str,
@@ -167,13 +187,20 @@ fn running<'a>(
     }
 }
 
-/// `name` in `folder`, made by `make` unless it's there, made by the same
-/// `recipe`. The test fails if it can't be.
+/// Returns the file or folder `name` in `folder`, and creates it with `make`
+/// if necessary.
 ///
-/// `make` is told where to make it: in a folder of its own, under the same
-/// name, as ffmpeg goes by the extension. It's then put in place whole, so
-/// no test opens one half made, and one cut short is never kept. One test
-/// makes it while the others wait; `name.made` beside it says how.
+/// `recipe` describes how the file is made. If the file exists with the same
+/// recipe, `make` is not called. The recipe is stored next to the file, with
+/// the extension `.made` added to its name.
+///
+/// `make` gets a path in a separate folder, with the same file name. The
+/// result moves to its place when it is complete. If another test creates the
+/// same file, this call waits for it.
+///
+/// # Panics
+///
+/// Panics if `make` returns an error, or if the files cannot be written.
 pub fn made_in(
     folder: &Path,
     name: &str,
@@ -223,8 +250,8 @@ thread_local! {
     static HELD: RefCell<Option<Arc<Gate>>> = const { RefCell::new(None) };
 }
 
-/// Have each making on this thread stop at `gate` once its inputs are
-/// written, before its program runs.
+/// Makes each later creation on this thread wait at `gate`, after its inputs
+/// are written and before its program starts.
 pub fn hold_makings_at(gate: Arc<Gate>) {
     HELD.with(|held| *held.borrow_mut() = Some(gate));
 }
@@ -255,9 +282,16 @@ fn put(made: &Path, path: &Path) {
     fs::rename(made, path).unwrap();
 }
 
-/// `clip` in a folder of `test`'s own, with `files` beside it, each named
-/// and what it holds: no other test changes them, nor another run. The
-/// clip is linked there, not made again.
+/// Puts `clip` into the folder of `test`, writes `files` next to it, and
+/// returns the new path of the clip.
+///
+/// Each file is a name and its contents. The folder belongs to this test and
+/// this run, so no other test changes the files. The clip is a hard link, or a
+/// copy if it is on another disk.
+///
+/// # Panics
+///
+/// Panics if a file cannot be linked, copied or written.
 pub fn in_own_folder(clip: &Path, test: &str, files: &[(&str, impl AsRef<[u8]>)]) -> PathBuf {
     let folder = crate::testing::test_folder(test);
     fs::create_dir_all(&folder).unwrap();

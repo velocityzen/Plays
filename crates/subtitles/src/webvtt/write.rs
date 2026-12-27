@@ -1,13 +1,14 @@
-//! Cues written as WebVTT, as HLS and Chromecast take them: where each
-//! goes in its settings, its words as SubRip's are written, escaped.
+//! Writes cues in the WebVTT format.
 
 use std::fmt::Write;
 
 use crate::cue::{Align, Placement, Text};
 use crate::srt::write::{timestamp, words};
 
-/// The file's start; for HLS, `mpegts` maps its cues' zero to the media's
-/// timestamps, in 90 kHz.
+/// Adds the start of a WebVTT file to `out`.
+///
+/// For a segment of an HLS stream, `mpegts` is the media timestamp at which
+/// the time of the cues is 0. Its unit is 1/90,000 second.
 pub fn write_header(out: &mut String, mpegts: Option<u64>) {
     out.push_str("WEBVTT\n");
     if let Some(mpegts) = mpegts {
@@ -16,10 +17,10 @@ pub fn write_header(out: &mut String, mpegts: Option<u64>) {
     out.push('\n');
 }
 
-/// A cue showing from `start` to `end`, in seconds, with the words of
-/// `texts`, where the first goes: the box its settings give, else the row
-/// and column it's in, its rows put from the top or the middle, from near
-/// either side.
+/// Adds a WebVTT cue to `out`.
+///
+/// `start` and `end` are times in seconds. The words of all `texts` go into
+/// the same cue, and the place of the first text sets its position.
 pub fn write_cue(out: &mut String, (start, end): (f64, f64), texts: &[Text]) {
     timestamp(out, start, '.');
     out.push_str(" --> ");

@@ -10,7 +10,7 @@ use network::events::{self, Receiver, wait_for};
 use network::sync::Stop;
 use serde_json::{Value, json};
 
-use super::{ANSWER, ASK_AGAIN, HEARTBEAT_EVERY, Inner, LAUNCH, MOST_BEFORE, read};
+use super::{ANSWER, ASK_AGAIN, HEARTBEAT_EVERY, Inner, LAUNCH, MAX_BEFORE, read};
 use crate::channel::{Channel, Incoming};
 use crate::fake::{FakeDevice, Kind, State};
 use crate::proto::{HEARTBEAT, MEDIA, PLATFORM, RECEIVER};
@@ -21,7 +21,7 @@ use crate::*;
 /// the fake has been asked to launch the app.
 fn connecting(fake: &FakeDevice, clock: &Clock) -> JoinHandle<Result<(Session, Receiver<Event>)>> {
     let (device, clock) = (fake.device(), clock.clone());
-    let connecting = thread::spawn(move || Session::connect_by(&device, None, clock));
+    let connecting = thread::spawn(move || Session::connect_with_clock(&device, None, clock));
     assert!(fake.wait_for(|state| !state.received(RECEIVER, "LAUNCH").is_empty()));
     connecting
 }
@@ -123,7 +123,7 @@ fn what_was_loaded_long_before_ours_is_another_senders() {
     let (fake, session, mut events) = casting();
     let first = fake.state().playing.as_ref().unwrap().media_session;
     // Loaded again once more than it keeps of what it loaded before.
-    for _ in 0..=MOST_BEFORE {
+    for _ in 0..=MAX_BEFORE {
         session.load(&film(), &Load::default()).unwrap();
     }
     let playing = |media_session: u64| {
@@ -201,7 +201,7 @@ fn held(
     fake.state().silent = true;
     let clock = Clock::system();
     let (channel, incoming, _) =
-        Channel::connect_timed_by(&fake.device().addresses, &clock).unwrap();
+        Channel::connect_with_clock(&fake.device().addresses, &clock).unwrap();
     let (events, heard) = events::events();
     let inner = Arc::new(Inner {
         channel,

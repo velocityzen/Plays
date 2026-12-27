@@ -1,11 +1,15 @@
-//! Tone detail on the CPU, as the shaders' prelude has it on the GPU (US
-//! 9,961,237, equations 11 to 14): how far a shot's fitting takes each
-//! pixel's brightest channel down, in PQ, blurred over the whole picture
-//! before its rows are fitted, a row at a time on the CPU's cores. A row
-//! then reads the blur at each pixel and at the pixels around it, for the
-//! edge mask. Bars around the picture (level 5's) take the differences of
-//! the picture's pixels nearest them, so the blur holds at the picture's
-//! edges as at the frame's.
+//! The tone detail of Dolby Vision on the CPU (US 9,961,237, equations 11 to
+//! 14).
+//!
+//! A tone curve flattens local contrast, and tone detail adds a part of it
+//! back. `Detail::ready` measures how far the curve of a shot lowers the
+//! brightest channel of each pixel, in PQ. It then blurs these differences
+//! over the whole picture. When a row is converted, it reads the blur at each
+//! pixel, and at the pixels around it to find edges.
+//!
+//! If the frame has black bars, each pixel in a bar takes the difference of
+//! the nearest pixel in the picture. The bars then do not change the blur at
+//! the edges of the picture. The shader preludes do the same on the GPU.
 
 use rayon::prelude::*;
 

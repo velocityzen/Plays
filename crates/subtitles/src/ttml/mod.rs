@@ -1,9 +1,10 @@
-//! TTML, and the profiles of it subtitles are written in (IMSC, EBU-TT-D,
-//! DFXP), in files of their own (`.ttml`, `.dfxp`), which FFmpeg can't
-//! read: read whole, into what shows from each moment a paragraph or a
-//! span of one begins or ends to the next, as TTML's intermediate
-//! documents have it, each region's paragraphs one text, placed where
-//! the region is; and in MP4, a document a sample (`mp4`).
+//! Reads TTML subtitles, in files and in MP4.
+//!
+//! TTML is an XML format with several profiles, such as IMSC, EBU-TT-D and
+//! DFXP. FFmpeg cannot read it. [`Document::read`] reads a whole document and
+//! returns what shows at each time. Each region of the document becomes one
+//! text at the position of the region. The [`mp4`] module reads the samples of
+//! an MP4 file, each of which is a document.
 
 pub mod mp4;
 mod style;
@@ -22,11 +23,12 @@ use crate::utf16;
 use crate::webvtt::{Anchor, CueBox, Line};
 use crate::{Align, Placement, Span, Text};
 
-/// The extensions of TTML files.
+/// File name extensions of TTML files, without the dot.
 pub const EXTENSIONS: [&str; 2] = ["ttml", "dfxp"];
 
-/// Whether the file at `path` is named as a TTML file is, whatever the
-/// case of its extension.
+/// Returns `true` if the extension of `path` is one of [`EXTENSIONS`].
+///
+/// The case of the letters does not matter.
 pub fn is_named(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -43,29 +45,39 @@ pub fn is_named(path: &Path) -> bool {
 const KEPT: usize = 16;
 
 /// What shows is kept to that, or to this many bytes, whichever is more.
-const KEPT_AT_LEAST: usize = 1 << 20;
+const MIN_KEPT: usize = 1 << 20;
 
-/// What a TTML document shows.
+/// The contents of a TTML document.
 #[derive(Debug, Default, PartialEq)]
 pub struct Document {
-    /// Its language, as its root's `xml:lang` says.
+    /// Language of the document, from its `xml:lang` attribute.
+    ///
+    /// `None` if the document does not give one.
     pub language: Option<String>,
-    /// What shows, in time order, one after another.
+    /// Cues of the document, in the order of their times. They do not overlap.
     pub cues: Vec<Shown>,
 }
 
-/// What shows from `start` till `end`, in seconds: the text of each
-/// region that has any then.
+/// The texts that show from one time to another.
+///
+/// There is one text for each region that has something to show.
 #[derive(Debug, PartialEq)]
 pub struct Shown {
+    /// Start time, in seconds.
     pub start: f64,
-    /// `None` where it shows till the media's end.
+    /// End time, in seconds.
+    ///
+    /// `None` means that the texts show until the end of the media.
     pub end: Option<f64>,
+    /// Texts to show, one for each region.
     pub texts: Vec<Text>,
 }
 
 impl Document {
-    /// The document `bytes` hold, if they're TTML: its root a `tt`.
+    /// Reads a TTML document.
+    ///
+    /// Returns `None` if `bytes` is not TTML, which means that its root
+    /// element is not `tt`.
     pub fn read(bytes: &[u8]) -> Option<Self> {
         let (language, builder) = build(bytes)?;
         Some(Self {
@@ -74,8 +86,11 @@ impl Document {
         })
     }
 
-    /// The language of the document `bytes` hold, as its root says, if
-    /// they're TTML; the rest isn't read.
+    /// Returns the language of a TTML document without reading all of it.
+    ///
+    /// The first `Option` is `None` if `bytes` is not TTML. The second one is
+    /// `None` if the document does not give a language. The start of a file is
+    /// enough, see [`file::start`](crate::file::start).
     pub fn language(bytes: &[u8]) -> Option<Option<String>> {
         let document = decode(bytes);
         root(&mut Reader::new(&document), &mut Builder::default())
@@ -575,7 +590,7 @@ impl Builder {
     /// to `KEPT` times what's read.
     fn shown(self) -> Vec<Shown> {
         let read = self.text.len() + self.runs.len() * size_of::<Span>();
-        let most = KEPT.saturating_mul(read).max(KEPT_AT_LEAST);
+        let most = KEPT.saturating_mul(read).max(MIN_KEPT);
         let mut kept = 0_usize;
         let mut moments = Vec::with_capacity(2 * (self.paragraphs.len() + self.runs.len()));
         moments.extend(

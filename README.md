@@ -45,7 +45,7 @@ GPU-accelerated UI framework of Zed.
 
 ### Windows and blocks
 
-- Drag blocks between windows or make it its own
+- Drag a block to another window, or give it its own window
 - Float a block over the others in its window (⌥⌘F): drag it anywhere, resize it by its edges, or drag it with ⌥ to put it back
 - Move between blocks and windows with the keyboard: ⌘1 to ⌘9 go to the blocks of a window, and ⌥⌘1 to ⌥⌘9 to the windows
 - Lock a window to its media: resized, it keeps the shape of its videos, with no black bars
@@ -59,7 +59,7 @@ GPU-accelerated UI framework of Zed.
 ### Picture
 
 - HDR10, HDR10+, HLG and Dolby Vision: brighter than SDR white on macOS, and tone mapped on other systems
-- Auto tone mapping: HDR10+ and Dolby Vision use their own curves for each scene, and Dolby Vision uses its trims too. Dolby Vision's colors are squeezed into the screen's gamut from its mastering display's. Other HDR video uses BT.2390. Or pick one of the curves of Plays for each block, with B and Shift+B: BT.2390, Dolby static or Reinhard
+- Auto tone mapping: HDR10+ and Dolby Vision use their own curves for each scene, and Dolby Vision uses its trims too. The colors of Dolby Vision change from the gamut of its mastering display to the gamut of the screen. Other HDR video uses BT.2390. Or pick one of the curves of Plays for each block, with B and Shift+B: BT.2390, Dolby static or Reinhard
 - Rotate, flip, aspect ratio and crop. Bars cut crops Dolby Vision to the picture of each shot, without the black bars that its level 5 gives
 - Gamma for SDR and for HDR
 - Fit or fill
@@ -89,11 +89,11 @@ GPU-accelerated UI framework of Zed.
 ### Casting
 
 - Chromecast, Google TV, Nest, DLNA, Apple TV and TVs with AirPlay
-- Another Plays on the network, sent each file as it is, over TLS.
+- Another Plays on the network, which gets each file as it is, over TLS
 - The outputs of a Roon Server, for music
 - Plays sends files as they are, repackaged or re-encoded, as the device needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for other devices
-- Over HLS, lighter versions of the video for the device to pick from.
+- Over HLS, lighter versions of the video for the device to pick from
 - Casts keep subtitles, delays and picture adjustments
 - The seek bar shows how far a TV with AirPlay loaded the video
 - The sound of a video to a speaker, while its picture plays on this computer
@@ -101,7 +101,7 @@ GPU-accelerated UI framework of Zed.
 ### And
 
 - Screenshots at full resolution, with HDR as 16-bit PNG and alpha kept in PNG
-- A console with format, streams, decoder, dropped frames and A/V offset.
+- A console with format, streams, decoder, dropped frames and A/V offset
 - Command palette (`⇧⌘P`) and Go to (`⌘P`), and shortcuts that you can change: [docs/keyboard.md](docs/keyboard.md)
 - The `plays` command line
 - Settings in a JSON file that you can export, import and reset
@@ -175,7 +175,7 @@ The command line is off until you turn it on in Settings → Command Line. Then 
 ```bash
 plays ls                                        # windows, each with its blocks
 plays open ~/Movies/film.mkv                    # in the window in front
-plays info ~/Movies/film.mkv                    # its streams, colours, HDR, chapters
+plays info ~/Movies/film.mkv                    # its streams, colors, HDR, chapters
 plays screenshot ~/Movies/film.mkv --at 1:30    # that frame saved here, without Plays
 plays do block.playback.seek time=90            # any command, by its id
 plays -b 2 do block.audio.set_volume volume=40  # on the second block
@@ -257,10 +257,10 @@ no check yet (⬜), or a case that does not apply on that system (—):
 
 ## Working on Plays
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of its parts and of
-  playback, its folders, and how things are named.
-- [CONTRIBUTING.md](CONTRIBUTING.md): building it on macOS and Linux,
-  tests, smoke runs and conventions.
+- [ARCHITECTURE.md](ARCHITECTURE.md): diagrams of the parts and of playback,
+  the folders, and the naming rules.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build Plays on macOS and Linux,
+  the tests, the smoke runs and the conventions.
 
 ## Sponsoring
 

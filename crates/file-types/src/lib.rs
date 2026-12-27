@@ -1,26 +1,48 @@
-//! The video and audio formats Plays opens, and what macOS and Linux are
-//! told of them: on macOS the document types Finder offers Plays for and
-//! the type IDs it may not know (`macos`), on Linux the MIME types in the
-//! desktop file (`linux`). `script/file-types` writes those, and an icon
-//! for each format, from `FORMATS`. Also the URL schemes of the streams it
-//! opens (`STREAM_SCHEMES`).
+//! The video and audio formats that Plays opens.
+//!
+//! [`FORMATS`] lists the formats with their file extensions, and [`format_of`]
+//! finds the format for an extension. [`STREAM_SCHEMES`] lists the URL schemes
+//! for network streams.
+//!
+//! The operating system must know the formats too, so that it can offer Plays
+//! for a file. The modules [`macos`] and [`linux`] create the necessary
+//! descriptions. The program `file-types` writes them to files, together with
+//! an icon for each format. It needs the feature `tool`, which is on by
+//! default.
+//!
+//! # Examples
+//!
+//! ```
+//! use file_types::{Kind, format_of};
+//!
+//! let format = format_of("MKV").expect("Plays opens Matroska files");
+//! assert_eq!(format.name, "Matroska video");
+//! assert_eq!(format.kind, Kind::Video);
+//! assert_eq!(format.extension(), "mkv");
+//! assert!(format_of("txt").is_none());
+//! ```
 
 #![forbid(unsafe_code)]
 
 pub mod linux;
 pub mod macos;
 
-/// The URL schemes of the network streams Plays opens, those FFmpeg
-/// streams from, in lower case. Another Plays opens a stream at any of
-/// them that it is cast, never a file on its own disk.
+/// The URL schemes of the network streams that Plays opens, in lower case.
+///
+/// The list never contains a scheme for local files. Plays also uses it for
+/// the URLs that another device sends, and such a URL must not open a file on
+/// this computer.
 pub const STREAM_SCHEMES: &[&str] = &[
     "http", "https", "rtmp", "rtmps", "rtmpe", "rtmpt", "rtmpte", "rtmpts", "rtsp", "rtsps", "rtp",
     "srt", "udp", "tcp", "mms", "mmsh", "mmst", "ftp",
 ];
 
-/// The names of the icons `file-types write` draws, each as `<name>.svg`:
-/// the extension of each format Plays is offered for, then video and
-/// audio, without one.
+/// Returns the names of all icons that `file-types write` creates, without the
+/// extension `.svg`.
+///
+/// Each format that [is claimed](Format::is_claimed) has an icon with the name
+/// of its first extension. The last two names are `video` and `audio`, for the
+/// icons without a label.
 pub fn icon_names() -> Vec<&'static str> {
     FORMATS
         .iter()
@@ -30,15 +52,18 @@ pub fn icon_names() -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether a format's files are video or audio, which picks its icon.
+/// The kind of media in a format. It selects the picture on the icon.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// Video, with or without audio.
     Video,
+    /// Only audio.
     Audio,
 }
 
 impl Kind {
-    /// The name of its icon without an extension.
+    /// Returns `video` or `audio`, which is also the name of the icon without
+    /// a label.
     pub fn name(self) -> &'static str {
         match self {
             Self::Video => "video",
@@ -47,17 +72,18 @@ impl Kind {
     }
 }
 
-/// A format's type ID on macOS.
+/// The type identifier of a format on macOS.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MacType {
-    /// One macOS knows.
+    /// An identifier that macOS defines.
     System(&'static str),
-    /// One Plays declares, for Macs that don't know it; macOS's own, or
-    /// another app's, wins where there is one.
+    /// An identifier that Plays declares, because macOS does not always know
+    /// it. If macOS or another app also declares it, that declaration is used.
     Declared(&'static str),
 }
 
 impl MacType {
+    /// Returns the identifier, such as `public.mpeg-4`.
     pub fn id(self) -> &'static str {
         match self {
             Self::System(id) | Self::Declared(id) => id,
@@ -65,34 +91,47 @@ impl MacType {
     }
 }
 
-/// A format Plays opens.
+/// A file format that Plays opens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Format {
-    /// The extensions of its files, lowercase; the first is on its icon.
+    /// The file extensions in lower case, without the dot. The first one is on
+    /// the icon.
     pub extensions: &'static [&'static str],
+    /// Whether the files contain video or only audio.
     pub kind: Kind,
-    /// What it's called, as Finder's Kind says.
+    /// The name of the format, as Finder shows it.
     pub name: &'static str,
-    /// The MIME types Linux gives its files (shared-mime-info's names),
-    /// then the names older versions gave them.
+    /// The MIME types of the format on Linux.
+    ///
+    /// The names are those of the database `shared-mime-info`, with the names
+    /// of its older versions at the end. The list is empty if Linux does not
+    /// offer Plays for this format.
     pub mime: &'static [&'static str],
+    /// The type identifier on macOS, or `None` if macOS does not offer Plays
+    /// for this format.
     pub mac: Option<MacType>,
 }
 
 impl Format {
-    /// The extension on its icon, which names the icon's files.
+    /// Returns the extension on the icon, which is also the name of the icon
+    /// file.
     pub fn extension(&self) -> &'static str {
         self.extensions[0]
     }
 
-    /// Whether Plays is offered for its files on either system, and so
-    /// whether it has an icon. Otherwise it's only listed in folders.
+    /// Returns `true` if macOS or Linux offers Plays for files of this format.
+    ///
+    /// Only these formats have an icon. Plays also finds files of the other
+    /// formats when it opens a folder.
     pub fn is_claimed(&self) -> bool {
         !self.mime.is_empty() || self.mac.is_some()
     }
 }
 
-/// The format of files with `extension`, in any case.
+/// Returns the format for a file extension without the dot, or `None` if Plays
+/// does not know it.
+///
+/// Upper and lower case make no difference.
 pub fn format_of(extension: &str) -> Option<&'static Format> {
     FORMATS.iter().find(|format| {
         format
@@ -102,8 +141,11 @@ pub fn format_of(extension: &str) -> Option<&'static Format> {
     })
 }
 
-/// The formats a folder opens to, and a file's previous and next ones are
-/// picked from: video, then audio, each by extension.
+/// All formats that Plays opens. The video formats come first, then the audio
+/// formats.
+///
+/// When Plays opens a folder, it shows the files of these formats. It also
+/// selects the previous and the next file from them.
 pub const FORMATS: &[Format] = &[
     video(&["3gp"], "3GPP video", &["video/3gpp"], sys("public.3gpp")),
     video(

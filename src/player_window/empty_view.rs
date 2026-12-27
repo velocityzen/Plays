@@ -1,6 +1,8 @@
-//! The empty window: the app's logo, with the open buttons under it.
-//! Pressed anywhere else and dragged, it moves the window, as its title bar
-//! does. Left alone, its logo bounces about (`screensaver`).
+//! Draws the content of an empty window: the logo of the app, and two buttons
+//! that open media.
+//!
+//! The user can drag the window by any place except the buttons. If nobody
+//! uses the window for some time, the logo moves around in it (`screensaver`).
 
 use std::time::Instant;
 

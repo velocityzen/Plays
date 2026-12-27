@@ -212,10 +212,10 @@ fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
         assert!(matches!(drawn.plan().video, Some(VideoPlan::Encode { .. })));
         assert_eq!(drawn.plan().subtitles, Some(SubtitleSource::Track(2)));
         assert_eq!(
-            drawn.draws(Some(&SubtitleSource::Track(2))),
+            drawn.drawn_subtitles(Some(&SubtitleSource::Track(2))),
             Some(SubtitleSource::Track(2))
         );
-        assert_eq!(drawn.draws(None), None);
+        assert_eq!(drawn.drawn_subtitles(None), None);
         // Bitmap subtitles have no text to serve beside it.
         assert_eq!(drawn.webvtt_url(), None);
         assert_eq!(get(&sibling(&drawn.url(), "subs.vtt")).status, 404);
@@ -225,9 +225,9 @@ fn re_encodes_video_it_would_copy_to_draw_bitmap_subtitles_in() {
         assert!(matches!(plain.plan().video, Some(VideoPlan::Copy { .. })));
         assert_eq!(plain.plan().subtitles, None);
         assert_eq!(
-            plain.draws(Some(&SubtitleSource::Track(2))),
+            plain.drawn_subtitles(Some(&SubtitleSource::Track(2))),
             Some(SubtitleSource::Track(2))
         );
-        assert_eq!(plain.draws(None), None);
+        assert_eq!(plain.drawn_subtitles(None), None);
     }
 }

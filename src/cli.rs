@@ -1,21 +1,36 @@
-//! The command line: `plays ls`, `plays do block.playback.play_pause`, `plays
-//! events`. It runs apart from the app, without its UI, so it answers at
-//! once: it asks the Plays running over the socket (`api::socket`), and
-//! starts one if none is, unless told not to (`--no-autostart`) or
-//! Settings has control from the command line off, as Plays then answers
-//! none of it. What comes back goes to stdout, as text or, with `--json`, as
-//! JSON, and why not to stderr. The exit status says which, as Rex's do:
-//! 0 done, 1 failed, 2 a bad command line, 3 nothing by the name given, 4
-//! no Plays to ask, 5 control from the command line off, 6 no answer in
-//! time, and 130 stopped with Ctrl-C, which nothing here catches.
+//! The command line, for example `plays ls` or `plays do
+//! block.playback.play_pause`.
 //!
-//! `plays do` runs a Lua script too (`lua`), in this process, a client of
-//! the Plays running as the command line is. `plays info` and `plays
-//! screenshot` ask no Plays: they read files with FFmpeg here (`info`,
-//! `screenshot`).
+//! The command line is a separate process without a window. It sends requests
+//! to the running app through a socket (`api::socket`). If the app does not
+//! run, the command line starts it, except in two cases:
 //!
-//! `plays FILE…`, with no subcommand, isn't the command line's: it's
-//! Plays started with files, which hands them to the one running.
+//! - The user gave the option `--no-autostart`.
+//! - Control from the command line is off in Settings, because the app then
+//!   refuses all requests.
+//!
+//! Results go to stdout, as text or as JSON with `--json`. Errors go to
+//! stderr.
+//!
+//! # Exit status
+//!
+//! - 0: success
+//! - 1: failure
+//! - 2: wrong arguments
+//! - 3: nothing with this name exists
+//! - 4: the app does not run
+//! - 5: control from the command line is off
+//! - 6: no answer in time
+//! - 130: stopped with Ctrl-C
+//!
+//! # Commands without the app
+//!
+//! `plays do` can also run a Lua script. The script runs in this process, and
+//! controls the app through the same socket (`lua`). `plays info` and `plays
+//! screenshot` do not need the app, because they read the files themselves.
+//!
+//! `plays FILE…` without a subcommand starts the app with these files. If the
+//! app runs already, it opens them there.
 
 mod args;
 mod completions;
@@ -46,9 +61,12 @@ use crate::api::socket::clock::Clock;
 use crate::api::{self, Error, Target};
 use crate::files::Folder;
 
-/// Whether `args` are for the command line: a subcommand or one of its
-/// options comes first, or a word that names no file, a subcommand
-/// mistyped. Files, folders and URLs are Plays', as is nothing.
+/// Returns `true` if `args` are for the command line, and `false` if they are
+/// files to open.
+///
+/// The first argument decides. It is for the command line if it is a
+/// subcommand, an option, or a word that is not the name of a file. Such a
+/// word is probably a subcommand with a typing error.
 pub fn wanted(args: &[OsString]) -> bool {
     let Some(first) = args.first().and_then(|arg| arg.to_str()) else {
         return false;
@@ -79,10 +97,10 @@ pub fn wanted(args: &[OsString]) -> bool {
 /// The settings the command line reads, all it needs of them.
 const SETTINGS: &[&str] = &["command_line_control"];
 
-/// Run the command line `args` asks for, as this process: on the socket
-/// Plays answers on, starting it if need be and control from the command
-/// line is on, reading stdin, printing to stdout and stderr. Its exit
-/// status.
+/// Runs the command line with `args`, and returns the exit status.
+///
+/// This function uses the stdin, stdout and stderr of the process. It starts
+/// the app if necessary, but only if control from the command line is on.
 pub fn main(args: Vec<OsString>) -> u8 {
     let start = client::start_plays;
     let control =
@@ -106,29 +124,30 @@ pub fn main(args: Vec<OsString>) -> u8 {
     )
 }
 
-/// What the command line does when no Plays answers on the socket.
+/// What to do if no app answers on the socket.
 #[derive(Clone, Copy)]
 pub enum Unanswered<'a> {
-    /// Says so: in tests, which start no Plays.
+    /// Report an error. Tests use this, because they do not start the app.
     #[cfg(test)]
     Fails,
-    /// Starts Plays with this, unless `--no-autostart`, and asks it.
+    /// Start the app with this function, and try again. The option
+    /// `--no-autostart` prevents this.
     Starts(&'a dyn Fn() -> io::Result<()>),
-    /// Says control from the command line is off, as Settings has it: a
-    /// Plays started would refuse it too.
+    /// Report that control from the command line is off.
     Off,
 }
 
-/// Where a command line reads and prints: stdin, stdout and stderr.
+/// The input and output of a command line: stdin, stdout and stderr.
 pub struct Streams<'a> {
     pub input: &'a mut dyn Read,
     pub out: &'a mut dyn Write,
     pub err: &'a mut dyn Write,
 }
 
-/// Run the command line `args` asks for, asking the Plays answering at
-/// `socket`, doing as `unanswered` says if none does, its waits going by
-/// `clock`. Its exit status.
+/// Runs the command line with `args`, and returns the exit status.
+///
+/// It asks the app at `socket`. If there is no answer, `unanswered` decides
+/// what happens. `clock` measures the time limits.
 pub fn run(
     args: Vec<OsString>,
     socket: Option<PathBuf>,
@@ -257,7 +276,7 @@ impl Session<'_> {
                 fail_fast,
                 check,
             } => {
-                let listening = lua::Listening {
+                let listening = lua::Limits {
                     at_most: listen_for,
                     fail_fast,
                 };
@@ -320,7 +339,7 @@ impl Session<'_> {
         mut pairs: Vec<String>,
         eval: Option<String>,
         json: Option<&str>,
-        listening: lua::Listening,
+        listening: lua::Limits,
         check: bool,
     ) -> Done {
         let script = match (eval, given) {
@@ -367,7 +386,7 @@ impl Session<'_> {
             let client =
                 client::connect_or_start(path, start, &self.clock).map_err(
                     |failure| match failure {
-                        Failure::Unreachable(err) if off && client::none_answers(&err) => {
+                        Failure::Unreachable(err) if off && client::is_not_running(&err) => {
                             Failure::Command(Error::command_line_off())
                         }
                         failure => failure,
@@ -501,7 +520,7 @@ impl Session<'_> {
         let running = self
             .socket
             .as_deref()
-            .and_then(|path| Client::connect_by(path, self.clock.clone()).ok())
+            .and_then(|path| Client::connect_with_clock(path, self.clock.clone()).ok())
             .and_then(|mut client| client.hello().ok());
         let version = env!("CARGO_PKG_VERSION");
         if self.options.json {

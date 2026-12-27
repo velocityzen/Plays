@@ -1,6 +1,8 @@
-//! The covers on macOS: borderless black windows over each screen's whole
-//! frame, above the menu bar and Dock, on every Space, which never become
-//! key. AppKit on the main thread, where gpui runs the app.
+//! The covers on macOS.
+//!
+//! They are black windows without a frame, as large as their screens. They are
+//! above the menu bar and the Dock, on every Space, and never get the keys.
+//! AppKit needs the main thread, on which gpui runs the app.
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
@@ -16,14 +18,17 @@ use crate::screens::os::{contains, number};
 /// Above the menu bar (24) and the Dock (20): `NSStatusWindowLevel`.
 const LEVEL: NSWindowLevel = 25;
 
+/// The black windows over the screens.
 #[derive(Default)]
 pub struct Covers {
     windows: Vec<Retained<NSWindow>>,
 }
 
 impl Covers {
-    /// The screen with the mouse, where on the desktop it is, and whether
-    /// a button is down.
+    /// Returns the screen with the mouse, its position on the desktop, and
+    /// whether a button is down.
+    ///
+    /// Returns `None` outside the main thread.
     pub fn mouse(&mut self, _: &[Area], _: f32) -> Option<Mouse> {
         let mtm = MainThreadMarker::new()?;
         let at = NSEvent::mouseLocation();
@@ -38,10 +43,11 @@ impl Covers {
         })
     }
 
-    /// Nothing is full screen: macOS says where the mouse is when asked.
+    /// Does nothing, because macOS tells the position of the mouse at any
+    /// time.
     pub fn forget(&mut self) {}
 
-    /// Cover `covers`, and nothing else.
+    /// Covers the screens in `covers`, and removes all other covers.
     pub fn show(&mut self, covers: &[Area], _: f32) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;

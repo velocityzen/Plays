@@ -1,13 +1,19 @@
-//! Frames made ready for Picture in Picture on the GPU, once they're scaled
-//! to its window, in one compute pass (`compose.metal`): Dolby Vision
-//! reshaped into plain HDR10, as the block's shader reshapes it (AVKit shows
-//! a frame by its tags), its gamma bent, as the block's shader bends it, the
-//! subtitles showing laid over, which gpui's renderer drew off screen on the
-//! same GPU (its window shows the frames' own pixels and nothing drawn over
-//! them), and, before macOS 13, where VideoToolbox can't, turned. Each
-//! frame's planes go in and out as Metal textures of their IOSurfaces, so
-//! the CPU never touches a frame: luma by pixel, chroma by the average of
-//! the pixels each sample covers.
+//! The last step for frames that go to Picture in Picture. It runs on the GPU
+//! after the frames are scaled to the window.
+//!
+//! One compute pass (`compose.metal`) does this work:
+//!
+//! - It changes Dolby Vision into plain HDR10, as the shader of the block
+//!   does. AVKit needs this, because it shows a frame only by its color tags.
+//! - It applies the gamma, as the shader of the block does.
+//! - It draws the subtitles over the frame. The renderer of gpui drew them
+//!   before, off screen and on the same GPU.
+//! - It rotates the frame, if VideoToolbox cannot.
+//!
+//! The planes of a frame are Metal textures of its IOSurface, so the CPU never
+//! copies a frame. An IOSurface is memory that the CPU and the GPU share. The
+//! pass writes the brightness for each pixel. For the color, it uses the
+//! average of the pixels that each sample covers.
 
 use std::ffi::c_void;
 
@@ -30,39 +36,46 @@ use media::hdr::Transfer;
 /// Threads a group, each way.
 const GROUP: u64 = 16;
 
-/// How a frame's samples lie.
+/// The layout of the samples of a frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Layout {
     Bgra,
-    /// 4:2:0 in two planes, a byte a sample.
+    /// 4:2:0 in two planes, with one byte for each sample.
     Planes8(Ycc),
-    /// 4:2:0 in two planes, ten bits high in two bytes a sample.
+    /// 4:2:0 in two planes, with two bytes for each sample. The value is in
+    /// the high bits.
     Planes16(Ycc),
 }
 
-/// How R'G'B' goes to Y'CbCr samples.
+/// How RGB values become the Y'CbCr samples of a frame.
+///
+/// Y'CbCr stores the brightness (luma) and two color differences (chroma).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ycc {
-    /// The matrix's red and blue weights.
+    /// The weight of red in the matrix. `kb` is the weight of blue.
     pub kr: f32,
     pub kb: f32,
     pub bits: u32,
     pub full_range: bool,
-    /// How far up their containers the samples sit: 6 for 10 bits in 16.
+    /// How many bits the samples are shifted up in their container. It is 6
+    /// for 10 bits in 16.
     pub shift: u32,
 }
 
 impl Ycc {
+    /// The weights of red and blue in the BT.601 matrix.
     pub const BT601: (f32, f32) = (0.299, 0.114);
+    /// The weights of red and blue in the BT.709 matrix.
     pub const BT709: (f32, f32) = (0.2126, 0.0722);
+    /// The weights of red and blue in the BT.2020 matrix.
     pub const BT2020: (f32, f32) = (0.2627, 0.0593);
 
-    /// The largest code.
+    /// Returns the largest value of a sample.
     pub fn max(&self) -> u32 {
         (1 << self.bits) - 1
     }
 
-    /// Black's code and how far white is from it.
+    /// Returns the luma value of black, and the distance from black to white.
     pub fn luma_range(&self) -> (f32, f32) {
         let unit = (1u32 << (self.bits - 8)) as f32;
         if self.full_range {
@@ -72,7 +85,8 @@ impl Ycc {
         }
     }
 
-    /// No color's code and how far the extremes are apart.
+    /// Returns the chroma value without color, and the distance between the
+    /// extreme values.
     pub fn chroma_range(&self) -> (f32, f32) {
         let unit = (1u32 << (self.bits - 8)) as f32;
         let scale = if self.full_range {
@@ -84,19 +98,23 @@ impl Ycc {
     }
 }
 
-/// What's done to a frame.
+/// The changes to make to a frame.
 #[derive(Clone, Copy)]
 pub struct Work<'a> {
-    /// Its Dolby Vision reshaping, into PQ Y'CbCr.
+    /// The Dolby Vision reshaping of the frame, or `None` for a frame without
+    /// Dolby Vision. The result is Y'CbCr with the PQ curve.
     pub reshaping: Option<&'a Reshaping>,
-    /// Gamma to bend in; 1 for none.
+    /// The gamma to apply. 1 changes nothing.
     pub gamma: f32,
-    /// Its HDR signal, or `None` for SDR (sRGB as it is).
+    /// The HDR signal of the frame. `None` means SDR, which is treated as
+    /// sRGB.
     pub transfer: Option<Transfer>,
-    /// The subtitles showing, drawn at its size with the composer's device:
-    /// premultiplied extended sRGB.
+    /// The subtitles as a texture of the size of the result, or `None`.
+    ///
+    /// The texture must come from the device of the composer. Its colors are
+    /// extended sRGB, multiplied by their alpha.
     pub subtitles: Option<&'a TextureRef>,
-    /// How it's still to be turned.
+    /// The rotation and mirroring that the frame still needs.
     pub orientation: Orientation,
 }
 
@@ -130,8 +148,10 @@ const RESHAPE: u32 = 1;
 const BEND: u32 = 2;
 const LAY_OVER: u32 = 4;
 
-/// Makes frames for Picture in Picture on one GPU: its pipelines, made
-/// once, and the textures of the frames' surfaces.
+/// Prepares frames for Picture in Picture on one GPU.
+///
+/// It keeps its pipelines and the textures of the frames, so use one composer
+/// for many frames.
 pub struct Composer {
     queue: CommandQueue,
     ycbcr: ComputePipelineState,
@@ -145,8 +165,13 @@ pub struct Composer {
 }
 
 impl Composer {
-    /// A composer on `device`, the one gpui's renderer draws the subtitles
-    /// with.
+    /// Creates a composer on `device`. This must be the device that draws the
+    /// subtitles.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the shader does not compile, or if Metal cannot
+    /// create a pipeline or the texture cache.
     pub fn new(device: &DeviceRef) -> Result<Self> {
         let options = CompileOptions::new();
         // As the CPU's math does it.
@@ -190,8 +215,17 @@ impl Composer {
         })
     }
 
-    /// Make `into` from `from`, both laid out so, by `work`: `into` is as
-    /// big as `from` turned by `work.orientation`.
+    /// Writes the frame `from` into `into`, with the changes of `work`, and
+    /// waits until the GPU is done.
+    ///
+    /// Both buffers must have the layout `layout`. The size of `into` must be
+    /// the size of `from` after the rotation of `work.orientation`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sizes do not match, if a BGRA frame has a Dolby
+    /// Vision reshaping, or if a buffer has no IOSurface. It also returns an
+    /// error if the GPU fails.
     pub fn compose(
         &self,
         from: &CVPixelBuffer,
@@ -200,7 +234,7 @@ impl Composer {
         work: &Work,
     ) -> Result<()> {
         let (width, height) = (into.get_width(), into.get_height());
-        let turned = if work.orientation.sideways() {
+        let turned = if work.orientation.is_sideways() {
             (from.get_height(), from.get_width())
         } else {
             (from.get_width(), from.get_height())

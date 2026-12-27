@@ -4,9 +4,11 @@ use gpui::{AnyElement, App, Refineable, StyleRefinement, Window, div};
 use super::{ComponentSize, Sizable};
 use crate::theme::{Theme, radius};
 
-/// A flat card: the surface color, a hairline border and rounded corners,
-/// as for a group of settings. Its size sets its corners. Lay it out and
-/// fill it like a `div`; styles set on it win over its own.
+/// A flat card with the surface color, a thin border and rounded corners.
+///
+/// Use it for a group of related rows. The size sets the radius of the
+/// corners. Lay out and fill the card like a `div`. Styles that you set
+/// replace the styles of the card.
 #[derive(IntoElement, Default)]
 pub struct Card {
     style: StyleRefinement,
@@ -15,6 +17,7 @@ pub struct Card {
 }
 
 impl Card {
+    /// Creates an empty card of the medium size.
     pub fn new() -> Self {
         Self::default()
     }

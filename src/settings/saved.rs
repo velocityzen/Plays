@@ -1,5 +1,7 @@
-//! Where the settings are kept: read from and written to their file,
-//! leniently, a value it can't take costing only itself.
+//! Reads and writes the settings file.
+//!
+//! If a value in the file is not valid, only that setting returns to its
+//! default. The other settings stay.
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -12,20 +14,23 @@ use serde_json::{Map, Value};
 use super::Settings;
 use crate::files::{self, Folder};
 
-/// Which Plays' settings a file holds, written in it as `version`, so a
-/// file from a later Plays isn't saved over by this one.
+/// The version of the settings file.
+///
+/// The file contains it as `version`. This version of the app keeps a copy of
+/// a file with a higher version before it writes its own.
 pub const VERSION: u64 = 2;
 /// The settings' file, in the app's folder.
 const FILE: &str = "settings.json";
 
 impl Settings {
-    /// Where the settings are saved: in the app's folder, so nowhere in
-    /// tests and smoke runs, which must never read or write the real ones.
+    /// Returns the path of the settings file. Tests and smoke runs have no
+    /// such file, so they never change the settings of the user.
     pub fn path(cx: &App) -> Option<PathBuf> {
         Folder::of(cx).file(FILE)
     }
 
-    /// The settings saved in `folder`, or the defaults.
+    /// Reads the settings from `folder`. If there is no file, the result has
+    /// the default values.
     pub fn load(folder: &Folder) -> Self {
         folder
             .file(FILE)
@@ -72,10 +77,11 @@ impl Settings {
         settings
     }
 
-    /// The settings `keys` name, at the top of the file in `folder`, read
-    /// as `load` reads them, and the rest as Plays starts them out: for
-    /// the command line, which needs few of them, and leaves the file as
-    /// it is, however it reads.
+    /// Reads only the settings with the top-level `keys`. All others have
+    /// their default values.
+    ///
+    /// The command line uses this function, because it needs only a few
+    /// settings. It never changes the file, also if the file is not valid.
     pub fn load_only(folder: &Folder, keys: &[&str]) -> Self {
         let Some(bytes) = folder.file(FILE).and_then(|path| std::fs::read(path).ok()) else {
             return Self::default();
@@ -88,8 +94,8 @@ impl Settings {
         leniently(fields).0
     }
 
-    /// Save them in the app's folder, soon, off the UI thread, as a full
-    /// flush can take a while: several saves in a row are written once.
+    /// Saves the settings soon, on a background thread. If there are several
+    /// calls in a short time, the file is written once.
     pub fn save(&self, cx: &mut App) {
         if let Some(path) = Self::path(cx)
             && let Some(json) = self.to_save()
@@ -98,8 +104,8 @@ impl Settings {
         }
     }
 
-    /// Save the app's settings in their file now, as it's about to be
-    /// shown, after any save under way, and in place of any waiting.
+    /// Saves the current settings immediately, on this thread. The app uses
+    /// this before it shows the file to the user.
     pub fn save_now(cx: &mut App) {
         if let Some(path) = Self::path(cx)
             && let Some(json) = cx.global::<Self>().to_save()
@@ -117,7 +123,8 @@ impl Settings {
             .map(String::into_bytes)
     }
 
-    /// The settings as their file holds them, this Plays' version first.
+    /// Returns the text of the settings file, with the version as the first
+    /// value.
     pub fn to_json(&self) -> serde_json::Result<String> {
         #[derive(Serialize)]
         struct File<'a> {
@@ -132,11 +139,12 @@ impl Settings {
         serde_json::to_string_pretty(&file)
     }
 
-    /// Settings from a file someone picked, such as one exported: a JSON
-    /// object with some of the settings in it, and the defaults for the
-    /// rest. Read as they're loaded, each value on its own: one this Plays
-    /// can't take, as from a later one, leaves just that setting as it
-    /// starts out. One with none of them in it is some other file.
+    /// Reads settings from a file that the user selected, such as an exported
+    /// copy.
+    ///
+    /// The file can contain only some of the settings. All others, and all
+    /// values that are not valid, get their defaults. If the file contains no
+    /// known setting, the function returns an error.
     pub fn import(text: &str) -> anyhow::Result<Self> {
         let value: serde_json::Value = serde_json::from_str(text)?;
         let known = serde_json::to_value(Self::default())?;

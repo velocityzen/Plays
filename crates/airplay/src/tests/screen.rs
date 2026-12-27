@@ -151,8 +151,8 @@ fn a_screen_is_asked_at_the_first_address_airplay_answers_at() {
         .and_then(|listener| listener.local_addr())
         .unwrap();
     let at = tv.device().addresses[0];
-    let screen = Screen::at(&[nothing, at]).unwrap();
+    let screen = Screen::ask_at(&[nothing, at]).unwrap();
     assert_eq!(screen.max_size, Some((3840, 2160)));
-    assert_eq!(Screen::at(&[nothing]), None);
+    assert_eq!(Screen::ask_at(&[nothing]), None);
     assert_eq!(Screen::PORT, 7000, "AirPlay's, as receivers list it");
 }

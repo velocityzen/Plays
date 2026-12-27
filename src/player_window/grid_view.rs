@@ -1,8 +1,15 @@
-//! The grid of blocks, as they were arranged, or in rows as Settings say,
-//! or the maximized block alone, each drawn by a `BlockView` of its own. A
-//! block dragged by its picture near the edge of another, in its window or
-//! another, goes on that side of it, and onto its middle, in its place; one
-//! that floats over the grid, with ⌥ held (`floating_view`).
+//! Draws the grid of blocks in a window.
+//!
+//! The grid shows the blocks as the user arranged them, or else in rows, with
+//! the number of columns from Settings. If a block is maximized, the grid
+//! shows only that block. Each block has its own [`BlockView`], which draws
+//! it.
+//!
+//! The user drags a block by its picture, within a window or to another one.
+//! Near the edge of another block, it goes on that side of it. On the middle,
+//! the two blocks swap places. Outside all player windows, the block gets a
+//! new window. A floating block goes into the grid only if the user holds ⌥
+//! (`floating_view`).
 
 use std::cell::RefCell;
 use std::rc::Rc;

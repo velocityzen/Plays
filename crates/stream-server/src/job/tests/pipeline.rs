@@ -452,7 +452,7 @@ fn decoding_of(name: &str) -> (Decoding, Arc<Stopped>, Vec<Packet>) {
     };
     let decoder = decoders::Decoder::open(pool, &parameters, false, setup).unwrap();
     let options = decoders::decoding::Options {
-        most_ahead: 4,
+        max_ahead: 4,
         in_memory: true,
         gpu_only: false,
         playing: false,
@@ -477,7 +477,7 @@ fn a_track_decoded_on_its_own_thread_gives_each_frame_in_turn_and_holds_few_pack
         }
         assert_eq!(times.len(), count, "{name}: every frame");
         assert!(times.is_sorted(), "{name}: in turn: {times:?}");
-        assert!(decoding.idle(), "{name}");
+        assert!(decoding.is_idle(), "{name}");
     }
 }
 
@@ -485,14 +485,14 @@ fn a_track_decoded_on_its_own_thread_gives_each_frame_in_turn_and_holds_few_pack
 fn a_track_whose_decoder_thread_is_gone_fails_its_job() {
     let (_, _, packets) = decoding_of("clip-ip.mkv");
     let options = decoders::decoding::Options {
-        most_ahead: 4,
+        max_ahead: 4,
         in_memory: true,
         gpu_only: false,
         playing: false,
     };
     let stopped = Arc::new(Stopped::default());
     let gone = Decoding::spawn("test", || None, options, stopped.clone()).unwrap();
-    assert!(!gone.opened(), "gone at once");
+    assert!(!gone.wait_until_open(), "gone at once");
     for packet in [Some(packets[0].clone()), None] {
         let error = decoded(&gone, &stopped, packet)
             .err()

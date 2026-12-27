@@ -1,5 +1,7 @@
-//! What tests make HDR frames from: profile 5's RPU as a stream's first
-//! frame has it, and HDR10's metadata, as FFmpeg's side data keeps them.
+//! HDR frames for tests.
+//!
+//! The functions attach Dolby Vision, HDR10 and HDR10+ metadata to frames, in
+//! the same form as FFmpeg does. The module needs the `testing` feature.
 
 use ffmpeg_next::{ffi, frame};
 use ffmpeg_safe::sys;
@@ -11,9 +13,11 @@ fn rational(num: i32, den: i32) -> ffi::AVRational {
     ffi::AVRational { num, den }
 }
 
-/// The first frame of a profile 5 stream, as ffprobe prints it: the
-/// default IPTPQc2 matrices, a polynomial for luma and a straight line
-/// for each chroma component, mastered at 1,000 nits.
+/// Returns the RPU of the first frame of a Dolby Vision profile 5 stream.
+///
+/// It has the default IPTPQc2 matrices, polynomials for luma, and a straight
+/// line for each chroma component. The mastering display has a peak of 1000
+/// nits.
 pub fn profile5() -> (
     sys::RpuDataHeader,
     Box<sys::DataMapping>,
@@ -63,15 +67,18 @@ pub fn profile5() -> (
     (header, mapping, color)
 }
 
-/// `profile5`'s reshaping.
+/// Returns the reshaping of [`profile5`].
 pub fn reshaping() -> Reshaping {
     let (header, mapping, color) = profile5();
     Reshaping::new(&header, &mapping, &color).expect("profile 5's RPU reshapes")
 }
 
-/// A reshaping shaped as streams' are, for what it costs: luma in all eight
-/// pieces, each a quadratic, and each chroma component one piece of MMR to
-/// the third power. The curves are near straight, as a stream's.
+/// Returns a reshaping that is as complex as that of a real stream, for
+/// benchmarks.
+///
+/// Luma has all eight pieces, and each one is quadratic. Each chroma component
+/// has one MMR piece of order 3. The curves are almost straight, like those of
+/// a stream.
 pub fn streamed_reshaping() -> Reshaping {
     let (header, mut mapping, color) = profile5();
     let one = 1i64 << header.coef_log2_denom;
@@ -91,12 +98,18 @@ pub fn streamed_reshaping() -> Reshaping {
     Reshaping::new(&header, &mapping, &color).expect("the curves reshape")
 }
 
-/// The chroma signal (a code over 2^10) `profile5`'s curves reshape to
-/// exactly neutral.
+/// The chroma signal that the curves of [`profile5`] convert to exactly
+/// neutral.
+///
+/// It is a code divided by 2 to the power of 10.
 pub const NEUTRAL: f32 = (0.5 + 649_193.0 / 8_388_608.0) / (10_699_938.0 / 8_388_608.0);
 
-/// Give `frame` an RPU of these parts, and of its shot's `level1` if
-/// given, as FFmpeg's side data has it.
+/// Attaches an RPU with these parts to `frame`, and a level 1 if `level1`
+/// gives it.
+///
+/// # Panics
+///
+/// Panics if FFmpeg cannot allocate the metadata.
 pub fn attach_rpu(
     frame: &mut frame::Video,
     header: &sys::RpuDataHeader,
@@ -108,8 +121,11 @@ pub fn attach_rpu(
     attach_rpu_blocks(frame, header, mapping, color, &blocks);
 }
 
-/// Level 2's trims for a display whose peak is `target_max_pq`, each given
-/// as `(slope, offset, power, chroma weight, saturation gain)`.
+/// Returns a level 2 block, which has the trims for one display.
+///
+/// `target_max_pq` is the peak of the display as a 12-bit PQ code. The other
+/// values are the slope, offset, power, chroma weight and saturation gain, as
+/// 12-bit codes.
 pub fn level2(target_max_pq: u16, [slope, offset, power, chroma, saturation]: [u16; 5]) -> Block {
     Block::L2(sys::DmLevel2 {
         target_max_pq,
@@ -122,8 +138,13 @@ pub fn level2(target_max_pq: u16, [slope, offset, power, chroma, saturation]: [u
     })
 }
 
-/// Give `frame` an RPU of these parts and extension blocks, in order, as
-/// FFmpeg's side data has it.
+/// Attaches an RPU with these parts and extension blocks to `frame`, in the
+/// given order.
+///
+/// # Panics
+///
+/// Panics if FFmpeg cannot allocate the metadata, or if there are more blocks
+/// than an RPU can have.
 pub fn attach_rpu_blocks(
     frame: &mut frame::Video,
     header: &sys::RpuDataHeader,
@@ -136,9 +157,15 @@ pub fn attach_rpu_blocks(
     ));
 }
 
-/// Give `frame` HDR10+ of one window, the whole picture, whose brightest
-/// red, green and blue are `maxscl`, each in parts of 100,000 of 10,000
-/// nits, as FFmpeg parses them.
+/// Attaches HDR10+ metadata with one window, for the whole picture, to
+/// `frame`.
+///
+/// `maxscl` is the maximum of red, green and blue. Its unit is 10,000 nits
+/// divided by 100,000, which is 0.1 nits.
+///
+/// # Panics
+///
+/// Panics if FFmpeg cannot allocate the metadata.
 pub fn attach_hdr10_plus(frame: &mut frame::Video, maxscl: [i32; 3]) {
     let hdr_plus = ffmpeg_safe::add_hdr_plus(frame).expect("the memory");
     hdr_plus.itu_t_t35_country_code = 0xB5;
@@ -147,7 +174,8 @@ pub fn attach_hdr10_plus(frame: &mut frame::Video, maxscl: [i32; 3]) {
     hdr_plus.params[0].maxscl = maxscl.map(|num| rational(num, 100_000));
 }
 
-/// How big `frame`'s side data of `kind` is, if it has any.
+/// Returns the size in bytes of the side data of this kind, or `None` if
+/// `frame` has none.
 pub fn side_data_size(frame: &frame::Video, kind: ffi::AVFrameSideDataType) -> Option<usize> {
     // SAFETY: the side data, if any, is the frame's, as long as it's
     // borrowed.
@@ -157,8 +185,16 @@ pub fn side_data_size(frame: &frame::Video, kind: ffi::AVFrameSideDataType) -> O
     }
 }
 
-/// Give `frame` side data of a MaxCLL and of a mastering display's peak
-/// (`num` / `den` nits, and whether it says), each if given.
+/// Attaches HDR10 metadata to `frame`.
+///
+/// `max_cll` is the brightness of the brightest pixel in nits. `display` has
+/// the peak of the mastering display in nits, as a numerator and a
+/// denominator. Its last value is whether the metadata marks the peak as
+/// present. A value of `None` attaches nothing.
+///
+/// # Panics
+///
+/// Panics if FFmpeg cannot allocate the metadata.
 pub fn attach_hdr10(
     frame: &mut frame::Video,
     max_cll: Option<u32>,

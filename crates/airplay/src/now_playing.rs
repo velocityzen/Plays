@@ -1,42 +1,51 @@
-//! What a speaker shows of what plays through it. An AirPlay 2 receiver
-//! that takes it (features bit 50) is told as MediaRemote does, as Apple's
-//! own senders tell it: in property lists by POST /command, all of an
-//! item, cover and all, as it starts, then where it is as that changes,
-//! and whether it plays. Others are told each kind they list (`md`) by
-//! SET_PARAMETER: the title, artist and album, as a DMAP listing (Apple's
-//! tagged binary format, each item a four-letter tag, its length and its
-//! value); the cover, as a JPEG or a PNG; and how far through it is, in
-//! the stream's RTP time.
+//! The information about the current media that a speaker shows.
+//!
+//! There are two ways to send it:
+//!
+//! - In one message, in the format of the MediaRemote framework from Apple.
+//!   The first message of a song contains everything, and later messages
+//!   contain only the changes.
+//! - With SET_PARAMETER requests, one for each kind of information. The title,
+//!   artist and album are a DMAP listing, a binary format with four-letter
+//!   tags. The cover is a JPEG or PNG file. The progress is in the RTP time of
+//!   the stream.
 
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 use plist::{Date, Dictionary, Value};
 
-/// What plays, as a speaker shows it.
+/// The current media, for a speaker to show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NowPlaying {
+    /// The title.
     pub title: String,
+    /// The artist.
     pub artist: Option<String>,
+    /// The album.
     pub album: Option<String>,
+    /// The cover.
     pub artwork: Option<Artwork>,
-    /// Whether it plays, rather than being paused.
+    /// Whether the media plays. If it is `false`, the media is paused.
     pub playing: bool,
-    /// How far through it is, where its length is known.
+    /// The progress, if the duration is known.
     pub progress: Option<Progress>,
 }
 
-/// A cover, as its file holds it.
+/// A cover picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Artwork {
-    /// Its MIME type: `image/jpeg` or `image/png`.
+    /// The MIME type, which is `image/jpeg` or `image/png`.
     pub kind: &'static str,
+    /// The contents of the image file.
     pub bytes: Arc<[u8]>,
 }
 
 impl Artwork {
-    /// `bytes`, if they are a JPEG's or a PNG's: the pictures speakers
-    /// show.
+    /// Creates a cover from an image file.
+    ///
+    /// Returns `None` if the file is not a JPEG or PNG file, because speakers
+    /// show only these.
     pub fn of(bytes: Arc<[u8]>) -> Option<Self> {
         let kind = if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
             "image/jpeg"
@@ -54,13 +63,16 @@ impl Artwork {
     }
 }
 
-/// How far through what plays is: `position` seconds at `at`, moving on
-/// at `speed` (0 while it is paused), of `duration` seconds.
+/// The progress of the media.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Progress {
+    /// The position at the time `at`, in seconds.
     pub position: f64,
+    /// The time of the `position`.
     pub at: Instant,
+    /// The playback speed. It is 1.0 for normal speed, and 0.0 during a pause.
     pub speed: f64,
+    /// The duration, in seconds.
     pub duration: f64,
 }
 
@@ -69,7 +81,8 @@ pub struct Progress {
 const SAME_WITHIN: f64 = 0.5;
 
 impl Progress {
-    /// Where it is at `now`: not before the start, nor past the end.
+    /// Returns the position at the time `now`, in seconds. The result is
+    /// between 0 and the duration.
     pub fn position_at(&self, now: Instant) -> f64 {
         let moved = match now.checked_duration_since(self.at) {
             Some(since) => since.as_secs_f64() * self.speed,
@@ -78,8 +91,10 @@ impl Progress {
         (self.position + moved).clamp(0.0, self.duration.max(0.0))
     }
 
-    /// Whether it goes as `other` does: as fast, as long, and where
-    /// `other` says it is at its time.
+    /// Returns `true` if both values describe the same progress.
+    ///
+    /// The speed and the duration must be equal, and the positions must be
+    /// less than half a second apart.
     pub fn goes_as(&self, other: &Self) -> bool {
         self.speed == other.speed
             && (self.duration - other.duration).abs() < f64::EPSILON

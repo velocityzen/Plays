@@ -1,7 +1,9 @@
-//! MOO/1, what extensions and the server say to each other over a
-//! WebSocket: a line saying what it is, headers, and a body, JSON mostly.
-//! A request is answered by any number of `CONTINUE`s, then a `COMPLETE`,
-//! with its id. Each side numbers its own requests.
+//! MOO/1, the message format that extensions and servers use over a WebSocket.
+//!
+//! A message has a first line that says what it is, then headers, then a body,
+//! which is usually JSON. The answer to a request is any number of `CONTINUE`
+//! messages, then one `COMPLETE` message, all with the number of the request.
+//! Each side numbers its own requests.
 
 use serde_json::Value;
 

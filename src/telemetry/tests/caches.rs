@@ -12,7 +12,10 @@ use crate::testing;
 fn cache(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Arc<FrameCache> {
     window
         .read_with(cx, |player_window, cx| {
-            player_window.players()[0].read(cx).player().frame_cache()
+            player_window.all_blocks()[0]
+                .read(cx)
+                .player()
+                .frame_cache()
         })
         .unwrap()
         .expect("joined")
@@ -36,7 +39,7 @@ fn paused_at(window: PlayerWindowHandle, time: f64, cx: &mut VisualTestContext) 
         testing::tick(window, cx);
         window
             .read_with(cx, |player_window, cx| {
-                player_window.players()[0]
+                player_window.all_blocks()[0]
                     .read(cx)
                     .player()
                     .kept_all_to_the_end()
@@ -53,7 +56,7 @@ fn the_frames_a_paused_player_keeps_go_and_it_keeps_them_again(cx: &mut TestAppC
             player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     run(&mut cx, Invocation::new("block.playback.pause")).unwrap();
     // From here, the last 13 frames of the clip's two seconds: fewer than
     // its decoder queues.

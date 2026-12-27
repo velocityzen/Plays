@@ -1,16 +1,17 @@
-//! What AirPlay 1's encrypted sound takes: AES-128 in CBC, and base64.
-//! Sealing with ChaCha20-Poly1305 is pairing's.
+//! The cryptography of AirPlay 1: AES-128 in CBC mode, and base64. The
+//! encryption of AirPlay 2 is in the `pairing` crate.
 
 use aes::Aes128;
 use aes::cipher::{BlockEncrypt, KeyInit};
 
 pub use pairing::crypto::seal;
 
-/// AES's block, in bytes.
+/// The size of an AES block, in bytes.
 pub const BLOCK: usize = 16;
 
-/// `data`'s whole blocks encrypted in place, AES-128 in CBC from `iv`; the
-/// bytes after the last whole block stay as they are, as AirPlay 1 does.
+/// Encrypts the whole blocks of `data` in place, with AES-128 in CBC mode.
+///
+/// The bytes after the last whole block do not change, as AirPlay 1 requires.
 pub fn cbc_encrypt(key: &[u8; BLOCK], iv: &[u8; BLOCK], data: &mut [u8]) {
     let aes = Aes128::new(key.into());
     let mut previous = *iv;
@@ -23,7 +24,7 @@ pub fn cbc_encrypt(key: &[u8; BLOCK], iv: &[u8; BLOCK], data: &mut [u8]) {
     }
 }
 
-/// What [`cbc_encrypt`] encrypted, decrypted in place.
+/// Decrypts in place what [`cbc_encrypt`] encrypted.
 #[cfg(any(test, feature = "receiver"))]
 pub fn cbc_decrypt(key: &[u8; BLOCK], iv: &[u8; BLOCK], data: &mut [u8]) {
     use aes::cipher::BlockDecrypt;
@@ -41,7 +42,7 @@ pub fn cbc_decrypt(key: &[u8; BLOCK], iv: &[u8; BLOCK], data: &mut [u8]) {
 
 const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// `bytes` in base64 with no padding, as AirPlay 1's SDP has its keys.
+/// Encodes `bytes` as base64 without padding.
 pub fn base64(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -55,7 +56,8 @@ pub fn base64(bytes: &[u8]) -> String {
     text
 }
 
-/// What `text` holds in base64, padded or not.
+/// Decodes base64 text, with or without padding. Returns `None` if the text is
+/// not valid.
 #[cfg(any(test, feature = "receiver"))]
 pub fn unbase64(text: &str) -> Option<Vec<u8>> {
     let digits = text

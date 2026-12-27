@@ -22,7 +22,7 @@ fn opened(
         .unwrap();
     let blocks = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     testing::wait_until(cx, |cx| {

@@ -8,7 +8,7 @@ use super::VideoCaptions;
 use crate::player::Player;
 use crate::source::Source;
 use crate::subtitles::SubtitleDecoder;
-use crate::testing::made::{kept, made_in};
+use crate::testing::made::{made_in, media_folder};
 use crate::testing::{fixture, until};
 use crate::tests::{options, subtitles_at};
 use crate::tracks::{Track, TrackKind};
@@ -137,7 +137,7 @@ fn with_captions(from: &Path, to: &Path) -> Result<(), ffmpeg::Error> {
 /// `script/make-fixtures` keeps it as `clip-eia608.mp4`.
 pub fn captioned() -> PathBuf {
     made_in(
-        &kept(),
+        &media_folder(),
         "captions.mp4",
         "clip.mp4's picture with A/53 captions: 608's HI from its 14th picture to its 26th, OK from its 50th; 708's Hello and Bye then too, a window not there cleared at its 20th, each picture's DTVCC first",
         |out| with_captions(&fixture("clip.mp4"), out).map_err(|err| err.to_string()),

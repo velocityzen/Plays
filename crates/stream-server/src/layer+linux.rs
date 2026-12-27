@@ -1,6 +1,7 @@
-//! The layer drawn and blended on the CPU (`blend`): a display set's images
-//! scaled into patches of the frames, text drawn into tiles of them, and
-//! those blended into each frame while they show.
+//! The subtitle layer on the CPU.
+//!
+//! It keeps the subtitles as patches, and blends them into each frame, see
+//! `blend`.
 
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
@@ -26,14 +27,15 @@ pub(crate) struct Layer {
 }
 
 impl Layer {
-    /// For frames `size` big.
+    /// Creates an empty layer for frames of a size in pixels.
     pub fn new(size: (u32, u32)) -> Self {
         Self::over([0, 0, size.0, size.1])
     }
 
-    /// Over the part of the frames `picture` says, its left and top even,
-    /// width and height: where the picture's fitted in them, bars around
-    /// it.
+    /// Creates an empty layer over a part of the frames.
+    ///
+    /// The values are the left, top, width and height of the part in pixels.
+    /// The left and the top must be even.
     pub fn over([left, top, width, height]: [u32; 4]) -> Self {
         Self {
             size: (width as usize, height as usize),
@@ -45,31 +47,37 @@ impl Layer {
         }
     }
 
+    /// Returns the width and height of the layer in pixels.
     pub fn size(&self) -> (usize, usize) {
         self.size
     }
 
-    /// Nothing shows over the next frame.
+    /// Hides the layer in the next frame.
     pub fn clear(&mut self) {
         self.shows = false;
     }
 
-    /// Whether `drawn` is what's drawn, which then shows over the next
-    /// frame.
+    /// Shows the layer in the next frame if it holds `drawn`, and hides it
+    /// otherwise.
+    ///
+    /// Returns `true` if the layer shows. If it returns `false`, draw the new
+    /// content.
     pub fn show(&mut self, drawn: &Drawn) -> bool {
         self.shows = self.drawn.as_ref().is_some_and(|(held, _)| held.is(drawn));
         self.shows
     }
 
-    /// Whether anything shows over the next frame.
+    /// Returns `true` if the layer shows in the next frame.
     #[cfg(test)]
     pub fn shows(&self) -> bool {
         self.shows
     }
 
-    /// Draw `images`, a display set's, whose canvas goes as `placement`
-    /// has it (`overlay::placed`), in the frames' colors, `coding`; they
-    /// show over the next frame.
+    /// Draws the images of a bitmap subtitle, and shows the layer in the next
+    /// frame.
+    ///
+    /// `placement` has the size of the canvas of the images. It also has the
+    /// left and the width of the canvas, as fractions of the layer width.
     pub fn draw_images(
         &mut self,
         drawn: Drawn,
@@ -84,8 +92,7 @@ impl Layer {
         self.drew(drawn, patches);
     }
 
-    /// Draw `text` in the frames' colors, `coding`; it shows over the next
-    /// frame.
+    /// Draws text, and shows the layer in the next frame.
     pub fn draw_text(&mut self, text: Text, coding: &Coding) {
         let mut tiles = Tiles::new(self.size, *coding);
         text.typeset.draw(&text.showing, &mut tiles);
@@ -106,14 +113,15 @@ impl Layer {
         }
     }
 
-    /// Blend what shows into `frame`, NV12 or P010.
+    /// Blends the layer into an NV12 or P010 frame, if the layer shows.
     pub fn blend(&self, frame: &mut frame::Video) {
         if let Some((_, patches)) = self.drawn.as_ref().filter(|_| self.shows) {
             blend::blend(frame, patches);
         }
     }
 
-    /// As `blend`, as macOS's blends through pixel buffers.
+    /// Blends the layer into a frame, with the same signature as on macOS, for
+    /// tests.
     #[cfg(test)]
     pub fn blend_into(&self, frame: &mut frame::Video) -> Result<(), crate::Error> {
         self.blend(frame);

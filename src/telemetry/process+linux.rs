@@ -1,5 +1,7 @@
-//! The process's resident set and threads, from `/proc`. Its video
-//! decodes in the process, so there are no decoder processes.
+//! The resources that the process uses on Linux, from `/proc`.
+//!
+//! Linux decodes video in the process itself, so there are no decoder
+//! processes.
 
 use super::Decoders;
 

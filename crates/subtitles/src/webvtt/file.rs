@@ -1,7 +1,7 @@
-//! A WebVTT file read whole, as browsers read it, rather than as FFmpeg
-//! demuxes it: FFmpeg ends a block only at a blank line, so a file whose
-//! cues follow one another without one is all header to it, and drops
-//! its STYLE and REGION blocks.
+//! Reads a whole WebVTT file, in the way that browsers do.
+//!
+//! FFmpeg needs a blank line between two cues and drops the styles and the
+//! regions. This reader accepts files without the blank lines and keeps both.
 
 use std::mem;
 
@@ -16,23 +16,27 @@ const ROOM: usize = 4096;
 /// The spaces around a cue's timings, as the spec has them.
 const SPACES: [char; 3] = [' ', '\t', '\x0C'];
 
-/// A WebVTT file read whole.
+/// The contents of a WebVTT file.
 #[derive(Debug, Default, PartialEq)]
 pub struct File {
-    /// What its STYLE and REGION blocks before its first cue say.
+    /// Styles and regions of the file.
     pub header: Header,
-    /// What its cues show, by when they start, those starting together
-    /// by when they end, the last first, and those ending together too in
-    /// the order its file has them: those that show nothing, or end by
-    /// their start, left out.
+    /// Cues of the file, sorted by their start.
+    ///
+    /// Of the cues with the same start, the one that ends last comes first.
+    /// Cues without text are left out, and so are cues that do not end after
+    /// their start.
     pub cues: Vec<Shown>,
 }
 
-/// What a cue shows from `start` till `end`, in seconds.
+/// A cue of a WebVTT file.
 #[derive(Debug, PartialEq)]
 pub struct Shown {
+    /// Start time, in seconds.
     pub start: f64,
+    /// End time, in seconds.
     pub end: f64,
+    /// Text of the cue, with its styles and its place.
     pub text: Text,
 }
 
@@ -76,12 +80,10 @@ struct Reader<'a> {
 }
 
 impl File {
-    /// The WebVTT file `text` is, if it starts as one, `WEBVTT` its first
-    /// line's first word, as the spec's parser reads it, but for what
-    /// starts a STYLE or REGION block (`Reading::line`): a block ends at
-    /// an empty line or one with an arrow, `-->`, which starts a cue; a
-    /// cue's identifier its block's first line, if the next has its
-    /// timings; a NOTE, or a block that isn't a cue, passed over.
+    /// Reads a WebVTT file from its text.
+    ///
+    /// Comments and blocks that are not valid cues are skipped. Returns `None`
+    /// if the text does not start with the word `WEBVTT`.
     pub fn read(text: &str) -> Option<Self> {
         let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
         let after = text.strip_prefix("WEBVTT")?;

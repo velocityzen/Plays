@@ -1,10 +1,10 @@
-//! A renderer for DLNA senders to play to, as a TV or a set-top box has:
-//! announced over SSDP on every network (`announce`), it gives its
-//! description, takes the actions senders ask of its services, and sends
-//! events to those that subscribe. What it does is its owner's (`Owner`),
-//! which is told what a sender asks, does it or refuses it, and says what
-//! it does now, as each answer and event then says. PlayCast's DLNA
-//! devices are its owners, and so is the tests' fake.
+//! A renderer that other programs can play to.
+//!
+//! A [`Receiver`] acts like a TV. It announces itself on the network,
+//! describes its services, accepts actions, and sends events to its
+//! subscribers. It does not play media itself. Your implementation of
+//! [`Owner`] gets each command, carries it out or refuses it, and reports what
+//! plays.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
@@ -37,36 +37,44 @@ const SUBSCRIPTION: Duration = Duration::from_secs(300);
 /// How loud the loudest is.
 const LOUDEST: u32 = 100;
 
-/// What it is.
+/// The description of a receiver.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Its UDN, `uuid:…`, which senders know it by.
+    /// The unique device name, which starts with `uuid:`. Senders recognize
+    /// the receiver by it.
     pub udn: String,
-    /// What senders list it as.
+    /// The name that senders show to the user.
     pub name: String,
+    /// The name of the manufacturer.
     pub manufacturer: String,
+    /// The name of the model.
     pub model: String,
-    /// Whether it sends events: one that doesn't is asked.
+    /// Whether the receiver sends events. If it is `false`, senders must ask
+    /// for its state.
     pub evented: bool,
-    /// Where it takes connections, on any port for 0.
+    /// The address to accept connections at. Port 0 lets the system choose a
+    /// port.
     pub address: SocketAddr,
-    /// How long its subscriptions last, and when it's announced again, go
-    /// by it.
+    /// The clock that controls when subscriptions expire, and when
+    /// announcements are repeated.
     pub clock: Clock,
 }
 
-/// An action it was asked to do.
+/// An action that a sender requested.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Call {
-    /// The service's type.
+    /// The type of the service.
     pub service: String,
+    /// The name of the action.
     pub action: String,
+    /// The names and values of the arguments.
     pub args: Vec<(String, String)>,
-    /// When it was asked.
+    /// The time of the request.
     pub at: Instant,
 }
 
 impl Call {
+    /// Returns the value of an argument.
     pub fn arg(&self, name: &str) -> Option<&str> {
         self.args
             .iter()
@@ -75,142 +83,177 @@ impl Call {
     }
 }
 
-/// What a seek is by.
+/// The time that a seek refers to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SeekBy {
-    /// `REL_TIME`: the time in the track.
+    /// The time in the current track (`REL_TIME`).
     Track,
-    /// `ABS_TIME`: the time in all of the media, which for one track is
-    /// the same.
+    /// The time in the whole media (`ABS_TIME`). For media with one track,
+    /// both are the same.
     Media,
 }
 
-/// What a sender tells it to do.
+/// A command from a sender.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Told {
-    /// To have `url` to play, which `Play` then plays; none if it's empty.
-    /// `metadata` is the DIDL-Lite given with it, which
-    /// [`Described`](crate::Described) reads.
+    /// Set the current media, without starting it. An empty address removes
+    /// the media.
     Set {
+        /// The address of the media.
         url: String,
+        /// The DIDL-Lite document of the media. Read it with
+        /// [`Described::read`](crate::Described::read).
         metadata: String,
     },
-    /// To go on to `url` by itself once what it plays ends: to nothing if
-    /// it's empty. From then on it's what it was given to play
-    /// (`Playback::url`).
+    /// Set the media to play after the current media. An empty address removes
+    /// it.
+    ///
+    /// When the receiver starts the next media, [`Playback::url`] must change
+    /// to its address.
     Next {
+        /// The address of the media.
         url: String,
+        /// The DIDL-Lite document of the media. Read it with
+        /// [`Described::read`](crate::Described::read).
         metadata: String,
     },
+    /// Start or resume playback.
     Play,
+    /// Pause playback.
     Pause,
+    /// Stop playback.
     Stop,
-    /// To go `to` seconds in.
+    /// Move to another position.
     Seek {
+        /// The time that the position refers to.
         by: SeekBy,
+        /// The new position, in seconds.
         to: f64,
     },
-    /// 0 to 100.
+    /// Change the volume, from 0 to 100.
     Volume(u32),
+    /// Mute or unmute the sound.
     Muted(bool),
 }
 
-/// What else it hears.
+/// Something that a receiver reports to its [`Owner`].
 #[derive(Clone, PartialEq, Debug)]
 pub enum Heard {
-    /// An action, before it's done or refused.
+    /// A sender requested an action. The receiver has not carried it out yet.
     Asked(Call),
-    /// A sender `at` an address subscribed to a service's events.
+    /// A sender subscribed to the events of a service.
     Subscribed {
+        /// The id of the subscription.
         sid: String,
         /// The service's type.
         service: String,
         /// Where its events go.
         callback: String,
+        /// The address of the sender.
         at: IpAddr,
     },
+    /// A sender renewed its subscription.
     Renewed {
+        /// The id of the subscription.
         sid: String,
     },
-    /// A subscription is over: `unsubscribed`, or lapsed, as when its
-    /// sender is gone.
+    /// A subscription ended.
     Gone {
+        /// The id of the subscription.
         sid: String,
+        /// Whether the sender cancelled the subscription. If it is `false`,
+        /// the subscription expired.
         unsubscribed: bool,
     },
 }
 
-/// What it answers.
+/// The request that a receiver is about to answer.
 #[derive(Clone, Copy, Debug)]
 pub enum Answering<'a> {
+    /// An action.
     Action(&'a Call),
-    /// A subscription, new or renewed.
+    /// A subscription.
     Subscription {
+        /// Whether an existing subscription was renewed. If it is `false`, the
+        /// subscription is new.
         renewed: bool,
     },
 }
 
-/// What its owner does now.
+/// The current state of the playback.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Playback {
-    /// What it was given to play, and the DIDL-Lite with it; empty for
-    /// nothing.
+    /// The address of the current media. It is empty if there is none.
     pub url: String,
+    /// The DIDL-Lite document of the current media.
     pub metadata: String,
-    /// The track it says it plays, where that isn't `url`.
+    /// The address of the track to report, if it is not the same as `url`.
     pub track: Option<String>,
-    /// What it was given to play next, and the DIDL-Lite with it; empty for
-    /// nothing.
+    /// The address of the next media. It is empty if there is none.
     pub next_url: String,
+    /// The DIDL-Lite document of the next media.
     pub next_metadata: String,
+    /// The playback state.
     pub state: TransportState,
-    /// Whether it stopped because it couldn't play it.
+    /// Whether playback stopped because of an error.
     pub failed: bool,
-    /// Seconds.
+    /// The position in seconds.
     pub position: f64,
+    /// The duration in seconds.
     pub duration: f64,
-    /// 0 to 100.
+    /// The volume, from 0 to 100.
     pub volume: u32,
+    /// Whether the sound is muted.
     pub muted: bool,
 }
 
-/// Whose receiver it is: what does what senders ask. Each is called on the
-/// thread that serves the sender, one action at a time, with nothing of
-/// the receiver's locked but by `playback` and `events_arrive`, which must
-/// not call it back.
+/// Carries out the commands of senders.
+///
+/// The receiver calls these methods on the thread of the sender, one action at
+/// a time. Do not call the receiver from [`playback`](Self::playback) or
+/// [`events_arrive`](Self::events_arrive), because this causes a deadlock.
 pub trait Owner: Send + Sync + 'static {
-    /// Do what a sender tells it to, or say why not.
+    /// Carries out a command.
+    ///
+    /// # Errors
+    ///
+    /// Returns the UPnP error to send if the command is not possible.
     fn told(&self, told: Told) -> Result<(), Fault>;
 
-    /// What it does now.
+    /// Returns the current state of the playback.
     fn playback(&self) -> Playback;
 
-    /// What it plays: ConnectionManager's sink protocol info, its entries
-    /// separated by commas.
+    /// Returns the supported formats, as protocol info entries with commas
+    /// between them.
     fn sink(&self) -> String;
 
+    /// Gets a report about something that happened. The default implementation
+    /// does nothing.
     fn heard(&self, _heard: Heard) {}
 
-    /// Called as it's about to answer, with what's asked done: it answers
-    /// once this returns.
+    /// Runs after a request is done and before its answer is sent. The answer
+    /// waits until this method returns.
     fn deliver(&self, _answering: Answering<'_>) {}
 
-    /// How long a subscription lasts from when it's made or renewed.
+    /// Returns the duration of a new or renewed subscription.
     fn subscription(&self) -> Duration {
         SUBSCRIPTION
     }
 
-    /// Whether its events reach those subscribed.
+    /// Returns `true` if the receiver sends events. A test returns `false` to
+    /// imitate lost events.
     fn events_arrive(&self) -> bool {
         true
     }
 
-    /// Whether it answers a search for what it is, as it hears one.
+    /// Returns `true` if the receiver answers a search. The receiver calls
+    /// this method for each search.
     fn answers_search(&self) -> bool {
         true
     }
 
-    /// How long an advert or an answer to a search holds.
+    /// Returns the time until an announcement or an answer to a search
+    /// expires.
     fn max_age(&self) -> Duration {
         MAX_AGE
     }
@@ -773,7 +816,7 @@ impl Event {
     }
 }
 
-/// A renderer, taking senders till it's dropped.
+/// A renderer that accepts senders until it is dropped.
 pub struct Receiver {
     pub(crate) shared: Arc<Shared>,
     stopper: Arc<Stopper>,
@@ -781,8 +824,15 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    /// Take senders as `config` says, for `owner`. It's not found till it's
-    /// announced.
+    /// Starts to accept senders, and sends their commands to `owner`.
+    ///
+    /// Senders cannot find the receiver until you call
+    /// [`announce`](Self::announce).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the address cannot be used, or if a thread cannot
+    /// start.
     pub fn start(config: Config, owner: Arc<dyn Owner>) -> io::Result<Self> {
         let listener = TcpListener::bind(config.address)?;
         let address = listener.local_addr()?;
@@ -813,30 +863,39 @@ impl Receiver {
         })
     }
 
-    /// Where it takes connections.
+    /// Returns the address of the receiver, with the port that is in use.
     pub fn address(&self) -> SocketAddr {
         self.shared.address
     }
 
+    /// Returns the unique device name.
     pub fn udn(&self) -> &str {
         &self.shared.config.udn
     }
 
-    /// Announce it on every network this computer is on, as they come and
-    /// go, and answer those searching for it, till what's given back is
-    /// dropped, which says it's gone.
+    /// Announces the receiver on all networks of this computer, and answers
+    /// searches.
+    ///
+    /// This continues until the returned value is dropped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no socket can be opened, or if a thread cannot
+    /// start.
     pub fn announce(&self) -> io::Result<Announced> {
         Announced::start(&self.shared, GROUP)
     }
 
-    /// Be listed as `name` from now on: by senders that find it anew, as
-    /// when it's announced again.
+    /// Changes the name to `name`. A sender sees the new name when it finds
+    /// the receiver again.
     pub fn rename(&self, name: &str) {
         name.clone_into(&mut lock(&self.shared.name));
     }
 
-    /// Have those subscribed told what its owner does, if that changed: to
-    /// be called with nothing locked that `Owner::playback` locks.
+    /// Sends the state of the [`Owner`] to all subscribers, if it changed.
+    ///
+    /// This method calls [`Owner::playback`], so do not hold a lock that
+    /// `playback` needs.
     pub fn changed(&self) {
         self.shared.tell(None, None);
     }
@@ -870,8 +929,9 @@ impl Receiver {
         }
     }
 
-    /// Go off the network: it takes no more senders, and sends no more
-    /// events. What's asked already is answered.
+    /// Removes the receiver from the network. It accepts no new requests and
+    /// sends no more events, but it still answers requests that already
+    /// arrived.
     pub fn stop(&self) {
         if self.shared.stopping.swap(true, Ordering::Relaxed) {
             return;

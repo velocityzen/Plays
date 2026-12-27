@@ -1,7 +1,9 @@
-//! A device's decoder, on a thread of its own: it decodes what its loader
-//! keeps, from where it plays, into its screen, and goes where each seek
-//! goes, till it's stopped. A file is read from what's kept as it comes:
-//! where nothing came yet, it waits, and wants it fetched.
+//! The decoder thread of a device.
+//!
+//! The thread decodes the media in the buffer from the playback position, and
+//! sends the output to the screen. After a seek, it continues at the new
+//! position. A file is decoded while it is fetched. If bytes are missing, the
+//! thread waits, and the loader fetches them first.
 
 use std::io::{self, Seek, SeekFrom};
 use std::sync::Arc;
@@ -15,8 +17,15 @@ use crate::buffer::{self, Buffer, File, Kind, Sought};
 use crate::decode::{Decoding, Skipped};
 use crate::screen::Screen;
 
-/// Decode what `buffer` keeps into `screen`, sound at `rate`, till the
-/// buffer is stopped.
+/// Starts a thread that decodes the media in `buffer` and sends the output to
+/// `screen`.
+///
+/// `rate` is the sample rate of the decoded sound, in Hz. The function returns
+/// at once. The thread ends when the buffer is stopped.
+///
+/// # Panics
+///
+/// Panics if the thread cannot start.
 pub fn start(buffer: Arc<Buffer>, screen: Arc<Screen>, rate: u32) {
     // Before what plays goes on without it.
     buffer.set_decodes(true);
@@ -53,13 +62,13 @@ fn segments(buffer: &Buffer, screen: &Screen, decoding: &mut Decoding) {
     let mut at = to;
     // Where the seek went, till the segment there is decoded.
     let mut from = Some(to);
-    screen.sought(seeks);
+    screen.reset_for_seek(seeks);
     loop {
         if let Some(segment) = buffer.wait_segment_from(at, seeks) {
             let went_on = decoding.segment(&segment, from, &mut screen.out(seeks));
             screen.set_skipped(decoding.skipped());
             if went_on {
-                buffer.went_on(seeks);
+                buffer.skip_seek_output(seeks);
                 at = segment.end();
                 from = None;
                 continue;
@@ -74,7 +83,7 @@ fn segments(buffer: &Buffer, screen: &Screen, decoding: &mut Decoding) {
         at = now.to;
         from = Some(now.to);
         decoding.reset();
-        screen.sought(seeks);
+        screen.reset_for_seek(seeks);
     }
 }
 
@@ -99,7 +108,7 @@ fn file(buffer: &Arc<Buffer>, screen: &Screen, decoding: &mut Decoding, file: Fi
     loop {
         let Sought { seeks, to } = sought(buffer);
         armed.store(seeks, Ordering::Relaxed);
-        screen.sought(seeks);
+        screen.reset_for_seek(seeks);
         decoding.reset();
         // A stream goes on from where it is.
         let from = if file.ranged {
@@ -126,7 +135,7 @@ fn file(buffer: &Arc<Buffer>, screen: &Screen, decoding: &mut Decoding, file: Fi
                 );
             }
         }
-        buffer.went_on(seeks);
+        buffer.skip_seek_output(seeks);
         if !buffer.wait_sought(seeks) {
             return;
         }

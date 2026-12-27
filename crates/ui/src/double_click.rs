@@ -1,5 +1,4 @@
-//! How soon a second press must follow a click for the two to count as a
-//! double click.
+//! The time limit for a double click.
 
 use std::time::Duration;
 
@@ -10,15 +9,16 @@ mod os;
 #[path = "double_click+linux.rs"]
 mod os;
 
-/// How long after a click a second press makes it a double click, as the
-/// system counts clicks.
+/// Returns the longest time between two clicks that count as a double click.
+///
+/// On macOS, this is the setting of the user. On Linux, it is 400 ms.
 #[cfg(not(any(test, feature = "testing")))]
 pub fn interval() -> Duration {
     os::interval()
 }
 
-/// In a test, half a second, macOS's own default, whatever the system
-/// running it is set to.
+/// Returns half a second in tests, so that the result does not depend on the
+/// settings of the system.
 #[cfg(any(test, feature = "testing"))]
 pub fn interval() -> Duration {
     Duration::from_millis(500)

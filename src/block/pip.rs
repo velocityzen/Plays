@@ -1,8 +1,10 @@
-//! Playing a block in Picture in Picture (`crate::pip`). The window it came
-//! from may not be drawing (gpui stops while it is covered or minimized),
-//! so a pump of its own moves the player along and hands over each frame as
-//! it is due, with the subtitles showing laid out for it; and what the
-//! Picture in Picture window's buttons ask for comes back here.
+//! Picture in Picture for a block (`crate::pip`).
+//!
+//! The window of the block does not always draw, because gpui stops while a
+//! window is covered or minimized. A separate task therefore advances the
+//! player, and hands over each frame when it is due, together with the
+//! subtitles. The buttons of the Picture in Picture window send their requests
+//! back to this module.
 
 use std::iter;
 use std::sync::Arc;
@@ -26,7 +28,7 @@ use media::framing::Framing;
 use ui::theme::Theme;
 
 /// The least the pump waits for the next frame, due or not.
-const PUMP_LEAST: Duration = Duration::from_millis(2);
+const MIN_PUMP: Duration = Duration::from_millis(2);
 /// How often it looks while playing with no frame decoded yet.
 const PUMP_WAITING: Duration = Duration::from_millis(10);
 /// How long it waits, at most, with no frame to come: paused, or with no
@@ -62,7 +64,7 @@ struct Layout {
 }
 
 impl BlockView {
-    /// Whether the video is in the Picture in Picture window.
+    /// Returns `true` if the Picture in Picture window shows the video.
     pub fn in_picture_in_picture(&self) -> bool {
         self.pip.as_ref().is_some_and(|session| session.started)
     }
@@ -89,7 +91,7 @@ impl BlockView {
             }
         };
         let pump = cx.spawn_in(window, async move |this, cx| {
-            let mut wait = PUMP_LEAST;
+            let mut wait = MIN_PUMP;
             loop {
                 let timer = cx.background_executor().timer(wait);
                 // A button pressed in its window is seen to at once.
@@ -191,7 +193,7 @@ impl BlockView {
             return;
         };
         let picture = frame.size();
-        let shown = if framing.orientation().sideways() {
+        let shown = if framing.orientation().is_sideways() {
             (picture.1, picture.0)
         } else {
             picture
@@ -311,7 +313,7 @@ fn never_ready(shown: bool, system: &str) -> String {
 fn pump_wait(playing: bool, moving_picture: bool, next_frame: Option<Duration>) -> Duration {
     match (playing && moving_picture, next_frame) {
         (false, _) => PUMP_IDLE,
-        (true, Some(due)) => due.clamp(PUMP_LEAST, PUMP_IDLE),
+        (true, Some(due)) => due.clamp(MIN_PUMP, PUMP_IDLE),
         (true, None) => PUMP_WAITING,
     }
 }

@@ -1,4 +1,4 @@
-//! SubRip's markup and coordinates, and SAMI's markup, as ASS.
+//! Converts the markup of SubRip and SAMI to ASS.
 
 use std::fmt::Write as _;
 
@@ -8,13 +8,19 @@ const FONTS: usize = 16;
 /// The styles a tag of a letter sets: bold, italic, strikeout, underline.
 const STYLES: &[u8; 4] = b"bisu";
 
-/// A cue's `X1:`–`Y2:` coordinates, on a 720 × 480 frame, as FFmpeg reads
-/// them from its packet: a box, or its top left corner alone.
+/// Coordinates of a SubRip cue: `X1`, `Y1`, `X2` and `Y2`.
+///
+/// They are positions on a frame of 720 by 480. The two points are the top
+/// left and the bottom right of a box. If they are the same or in the wrong
+/// order, only the first point counts.
 pub type Coordinates = [i32; 4];
 
-/// SubRip `source` as an ASS line, written into `out`, as FFmpeg converts
-/// it (libavcodec/srtdec.c): its coordinates (`at`) as a point, its markup
-/// as `markup` writes it.
+/// Adds the text of a SubRip cue to `out`, as an ASS line.
+///
+/// `source` is the text of the cue with its markup, which [`markup`]
+/// describes. `at` has the coordinates of the cue, if there are any. A box
+/// places the text at its center, and a point places the bottom left of the
+/// text. Coordinates with a negative first point are ignored.
 pub fn to_ass(source: &str, at: Option<Coordinates>, out: &mut String) {
     if let Some([x1, y1, x2, y2]) = at.filter(|[x1, y1, ..]| *x1 >= 0 && *y1 >= 0) {
         let scaled = |x: i32, y: i32| (i64::from(x) * 384 / 720, i64::from(y) * 288 / 480);
@@ -39,15 +45,20 @@ struct Font<'a> {
     face: Option<&'a str>,
 }
 
-/// HTML-like markup as an ASS line, written into `out`, as FFmpeg converts
-/// it (libavcodec/htmlsubtitles.c): `<b> <i> <u> <s>` set and clear their
-/// style whatever they're in, `<font size color face>` nest, `<br>` and
-/// line breaks break lines, other tags are dropped, a `<` that doesn't
-/// open one is kept; spaces at the start of lines and before their breaks
-/// are dropped, and a blank line ends it. Unlike FFmpeg, ASS override
-/// blocks are kept, not only a leading `{\anN}`; MicroDVD's `{y:}` styles
-/// and `{c:}` colors are read where FFmpeg drops them; entities are read
-/// where FFmpeg leaves them as written; and other braces show.
+/// Adds text with HTML-like markup to `out`, as an ASS line.
+///
+/// The function reads this markup:
+///
+/// - `<b>`, `<i>`, `<u>` and `<s>` for the style
+/// - `<font>` with `size`, `color` and `face`, also inside another `<font>`
+/// - `<br>` and line breaks
+/// - ASS override blocks, such as `{\an8}`
+/// - the MicroDVD codes `{y:}` for the style and `{c:}` for the color
+/// - character entities, such as `&amp;`
+///
+/// Other tags are removed. A `<` or a brace that does not start markup stays
+/// in the text. Spaces at the start and end of a row are removed, and the text
+/// ends at the first blank line.
 pub fn markup(source: &str, out: &mut String) {
     let bytes = source.as_bytes();
     let mut fonts = [Font::default(); FONTS];

@@ -12,7 +12,7 @@ use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
 use crate::still;
 use crate::testing::http::{self, Asked};
-use crate::testing::made::{kept, made_in};
+use crate::testing::made::{made_in, media_folder};
 use crate::testing::until;
 
 /// The variants, by folder, and the size of each.
@@ -36,7 +36,7 @@ const GONE: &str = "#EXTM3U\n\
 /// `master.m3u8` and `gone.m3u8` listing them.
 fn variants() -> PathBuf {
     made_in(
-        &kept(),
+        &media_folder(),
         "variants",
         &format!("{VARIANTS:?} {MASTER} {GONE}"),
         |dir| {

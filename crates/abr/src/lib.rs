@@ -1,3 +1,64 @@
+//! Chooses which version of a stream to fetch next.
+//!
+//! A stream is often available in several versions, each with a different
+//! bitrate. A player that picks a version with a high bitrate gets a better
+//! picture, but it can run out of media if the network is too slow. This crate
+//! makes that choice for each segment. This is known as adaptive bitrate
+//! streaming.
+//!
+//! The rules and their default values are a port of [dash.js]. This crate has
+//! no network access and no clock of its own. You report what you fetched and
+//! when, and [`Abr`] tells you what to fetch next.
+//!
+//! # How a version is picked
+//!
+//! Several rules each propose a version, and the proposal with the lowest
+//! bitrate wins. The [`Rule`] type lists them:
+//!
+//! - The throughput rule picks the highest bitrate that the measured download
+//!   speed can carry.
+//! - The BOLA rule picks by the amount of media that is already fetched. It
+//!   replaces the throughput rule when enough is fetched. See the [`bola`]
+//!   module.
+//! - The insufficient buffer rule moves to a lower bitrate when playback is
+//!   about to run out of media.
+//! - The switch history rule avoids a version that playback had to leave too
+//!   often. See the [`history`] module.
+//!
+//! A fetch can also be too slow to finish in time. [`Abr::abandon`] says when
+//! to drop it and fetch the segment again in a version with a lower bitrate.
+//!
+//! # Examples
+//!
+//! ```
+//! use std::time::{Duration, Instant};
+//!
+//! use abr::{Abr, Buffer, Fetch, Segment, Throughput};
+//!
+//! // Three versions, from the lowest bitrate to the highest.
+//! let mut abr = Abr::new(&[500_000, 2_000_000, 6_000_000]).unwrap();
+//! let mut throughput = Throughput::default();
+//! let mut buffer = Buffer { ahead: 0.0, ended: false };
+//! let start = Instant::now();
+//!
+//! // A segment of 4 seconds comes in two pieces, half a second apart.
+//! let segment = Segment { version: abr.version(), number: 0, duration: 4.0 };
+//! let mut fetch = Fetch::new(start, Some(1_000_000));
+//! fetch.piece(start + Duration::from_millis(100), 100_000);
+//! fetch.piece(start + Duration::from_millis(600), 900_000);
+//! let end = start + Duration::from_millis(600);
+//!
+//! throughput.add(fetch.sample().unwrap());
+//! abr.fetched(end, segment, &fetch, buffer);
+//! buffer.ahead += segment.duration;
+//!
+//! // The network is fast, so the next segment has the highest bitrate.
+//! let pick = abr.pick(end, buffer, 4.0, &throughput);
+//! assert_eq!(pick.version, 2);
+//! ```
+//!
+//! [dash.js]: https://github.com/Dash-Industry-Forum/dash.js
+
 #![forbid(unsafe_code)]
 
 pub mod bola;
@@ -15,47 +76,65 @@ pub use throughput::{Sample, Throughput};
 use bola::Bola;
 use history::History;
 
-/// The bitrate the first version is picked by, in bits a second: dash.js's
-/// `initialBitrate` for video.
+/// The bitrate that limits the first version, in bits per second.
+///
+/// This is `initialBitrate` for video in dash.js.
 pub const START: f64 = 1_000_000.0;
-/// What is ahead, in seconds, at which BOLA takes over from the throughput
-/// rule: `hybridSwitchBufferTime`.
+/// The amount of fetched media, in seconds, at which the BOLA rule replaces
+/// the throughput rule.
+///
+/// This is `hybridSwitchBufferTime` in dash.js.
 pub const BOLA_FROM: f64 = 12.0;
-/// What is ahead, in seconds, below which the throughput rule takes back
-/// over from BOLA: half of `BOLA_FROM`.
+/// The amount of fetched media, in seconds, below which the throughput rule
+/// replaces the BOLA rule again. It is half of [`BOLA_FROM`].
 pub const BOLA_TO: f64 = BOLA_FROM / 2.0;
-/// What is ahead, in seconds, below which it ran out, unless it is fetched
-/// to the end: `stallThreshold`.
+/// The amount of fetched media, in seconds, below which playback counts as out
+/// of media. It does not apply when the stream is fetched to its end.
+///
+/// This is `stallThreshold` in dash.js.
 pub const RAN_OUT: f64 = 0.3;
-/// What is ahead, in seconds, past which a fetch is not dropped, and which
-/// BOLA keeps ahead at the heaviest version, or more with more than 4
-/// versions: `bufferTimeDefault`.
+/// The amount of fetched media, in seconds, above which a slow fetch is not
+/// dropped.
+///
+/// The BOLA rule also aims to keep this much media ahead at the highest
+/// bitrate. It aims for more when there are more than 4 versions. This is
+/// `bufferTimeDefault` in dash.js.
 pub const STABLE: f64 = 18.0;
-/// The share of the throughput the insufficient buffer rule takes as
-/// coming: `insufficientBufferRule.throughputSafetyFactor`.
+/// The part of the measured throughput that the insufficient buffer rule
+/// relies on.
+///
+/// This is `insufficientBufferRule.throughputSafetyFactor` in dash.js.
 pub const INSUFFICIENT_SAFETY: f64 = 0.7;
-/// How many segments the insufficient buffer rule waits for, as it starts
-/// and after a seek: `insufficientBufferRule.segmentIgnoreCount`.
+/// The number of segments that must arrive before the insufficient buffer rule
+/// applies. The count starts again after a seek.
+///
+/// This is `insufficientBufferRule.segmentIgnoreCount` in dash.js.
 pub const SETTLING: u32 = 2;
-/// How many times as long as it plays a segment may take to come before it
-/// is dropped: `abandonDurationMultiplier`.
+/// The longest time that a fetch can take, as a multiple of the duration of
+/// its segment. A slower fetch is dropped.
+///
+/// This is `abandonDurationMultiplier` in dash.js.
 pub const ABANDON_SLOWER: f64 = 1.8;
-/// How long after its first piece a segment's speed is judged:
-/// `minSegmentDownloadTimeThresholdInMs`.
+/// The time after the first piece of a segment before its speed is judged.
+///
+/// This is `minSegmentDownloadTimeThresholdInMs` in dash.js.
 pub const ABANDON_AFTER: Duration = Duration::from_millis(500);
-/// How many pieces of a segment its speed is judged by:
-/// `minThroughputSamplesThreshold`.
+/// The number of pieces of a segment that must arrive before its speed is
+/// judged.
+///
+/// This is `minThroughputSamplesThreshold` in dash.js.
 pub const ABANDON_PIECES: usize = 6;
-/// How long after a fetch was dropped it moves only down:
-/// `abandonLoadTimeout`.
+/// The time after a dropped fetch during which the bitrate can only go down.
+///
+/// This is `abandonLoadTimeout` in dash.js.
 pub const HOLD: Duration = Duration::from_secs(10);
 
-/// What is fetched ahead of where it plays.
+/// The media that is fetched but not yet played.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Buffer {
-    /// In seconds.
+    /// The amount of media, in seconds.
     pub ahead: f64,
-    /// Whether it is fetched to the end of the stream.
+    /// Whether the stream is fetched to its end.
     pub ended: bool,
 }
 
@@ -65,34 +144,43 @@ impl Buffer {
     }
 }
 
-/// A segment of the stream.
+/// A segment of the stream, in one of its versions.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Segment {
-    /// The version it is of.
+    /// The index of the version, in the list that [`Abr::new`] was given.
     pub version: usize,
-    /// Its number: a later segment has a higher one, and the same segment
-    /// has the same in every version.
+    /// The number of the segment. Later segments have higher numbers, and a
+    /// segment has the same number in every version.
     pub number: u64,
-    /// How long it plays, in seconds.
+    /// The duration in seconds.
     pub duration: f64,
 }
 
-/// What [`Abr::pick`] says.
+/// The answer of [`Abr::pick`].
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pick {
+    /// The index of the version to fetch the next segment in.
     pub version: usize,
-    /// How long to wait before fetching it.
+    /// The time to wait before the fetch starts.
     pub wait: Duration,
-    /// The rule that picked it: none when it stays as no rule picked.
+    /// The rule that picked the version. It is `None` when no rule applied and
+    /// the version did not change.
     pub by: Option<Rule>,
 }
 
-/// A rule that picks a version.
+/// A rule that proposes a version.
+///
+/// The [front page](crate#how-a-version-is-picked) describes how the rules
+/// work together.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rule {
+    /// Picks by the measured download speed.
     Throughput,
+    /// Picks by the amount of media that is already fetched.
     Bola,
+    /// Lowers the bitrate when playback is about to run out of media.
     InsufficientBuffer,
+    /// Avoids a version that playback had to leave too often.
     SwitchHistory,
 }
 
@@ -107,7 +195,11 @@ impl fmt::Display for Rule {
     }
 }
 
-/// Which version of a stream to fetch, as it goes.
+/// Decides which version of a stream to fetch.
+///
+/// Call [`pick`](Self::pick) before each segment and
+/// [`fetched`](Self::fetched) after it. Call [`abandon`](Self::abandon) while
+/// a segment arrives, and [`seeked`](Self::seeked) after a seek.
 #[derive(Clone, Debug)]
 pub struct Abr {
     bitrates: Vec<f64>,
@@ -126,8 +218,14 @@ pub struct Abr {
 }
 
 impl Abr {
-    /// For versions of `bitrates`, in bits a second, lightest first: none
-    /// for no versions, a bitrate of none, or versions out of order.
+    /// Creates a decision maker for versions with these `bitrates`, in bits
+    /// per second.
+    ///
+    /// The bitrates must be in order, with the lowest first. The first version
+    /// is the highest one that is within [`START`].
+    ///
+    /// Returns `None` if the list is empty, if it is not in order, or if a
+    /// bitrate is zero.
     pub fn new(bitrates: &[u64]) -> Option<Self> {
         if bitrates.is_empty()
             || bitrates.contains(&0)
@@ -149,20 +247,25 @@ impl Abr {
         })
     }
 
-    /// As [`Abr::new`], starting at `version` instead of within
-    /// [`START`]: none also for a version it does not have.
+    /// Creates a decision maker that starts at `version`.
+    ///
+    /// Returns `None` in the same cases as [`Abr::new`], and also if there is
+    /// no such version.
     pub fn starting_at(bitrates: &[u64], version: usize) -> Option<Self> {
         let abr = Self::new(bitrates)?;
         (version < abr.bitrates.len()).then_some(Self { version, ..abr })
     }
 
-    /// The version it fetches now.
+    /// Returns the index of the current version.
     pub fn version(&self) -> usize {
         self.version
     }
 
-    /// The version to fetch the next segment in, which lasts `duration`
-    /// seconds, at `now`, with `buffer` ahead and `throughput` measured.
+    /// Picks the version for the next segment.
+    ///
+    /// The segment lasts `duration` seconds. Pass the current time as `now`,
+    /// the media that is fetched as `buffer`, and the measured download speed
+    /// as `throughput`.
     pub fn pick(
         &mut self,
         now: Instant,
@@ -243,8 +346,11 @@ impl Abr {
         (bitrate > 0.0).then(|| within(&self.bitrates, bitrate))
     }
 
-    /// `segment` came at `now`, as `fetch` says, with `buffer` ahead
-    /// before it. A segment of a version it does not have is left out.
+    /// Reports that `segment` arrived completely.
+    ///
+    /// Pass the time of arrival as `now`, and the media that was fetched
+    /// before this segment as `buffer`. A segment of an unknown version is
+    /// ignored.
     pub fn fetched(&mut self, now: Instant, segment: Segment, fetch: &Fetch, buffer: Buffer) {
         if segment.version >= self.bitrates.len() {
             return;
@@ -256,8 +362,11 @@ impl Abr {
         }
     }
 
-    /// Whether to drop `segment`, which comes as `fetch` says, at `now`,
-    /// with `buffer` ahead: the version to fetch it in instead.
+    /// Decides whether to drop a segment that is still arriving.
+    ///
+    /// Returns the version to fetch the segment in instead, or `None` to let
+    /// the fetch continue. A segment is dropped at most once. After that, the
+    /// bitrate can only go down for the time of [`HOLD`].
     pub fn abandon(
         &mut self,
         now: Instant,
@@ -300,8 +409,10 @@ impl Abr {
         Some(version)
     }
 
-    /// It seeked: BOLA starts again by the throughput, and the
-    /// insufficient buffer rule waits for segments again.
+    /// Reports that the user moved to another position in the stream.
+    ///
+    /// The BOLA rule starts again from the measured throughput. The
+    /// insufficient buffer rule waits for [`SETTLING`] segments again.
     pub fn seeked(&mut self) {
         self.settling = SETTLING;
         if let Some(bola) = &mut self.bola {

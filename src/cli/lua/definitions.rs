@@ -1,13 +1,18 @@
-//! `plays completions lua`: the definitions lua-language-server, and the
-//! editors that use it, complete, describe and check a script's `plays`
-//! with, a `---@meta` file written from the registry, so it has the
-//! commands this program has. Each command a function, its arguments a
-//! class, typed; what it hands back, as its reference sketches it, then
-//! why not; `plays.block(name)` and `plays.window(name)` handing back
-//! handles, with the commands that act on what they hold; each event's
-//! type, and its payload a class, for `plays.wait`, `plays.on` and a
-//! handle's `wait`. What doesn't change with the commands is in
-//! `definitions.lua`.
+//! The output of `plays completions lua`: type definitions of the table
+//! `plays` for editors.
+//!
+//! Editors with lua-language-server use this `---@meta` file to complete,
+//! describe and check scripts. It is generated from the registry, so it
+//! matches the commands in this program:
+//!
+//! - Each command is a function with a class for its arguments and a type for
+//!   its return value.
+//! - `plays.block(name)` and `plays.window(name)` return handles with the
+//!   commands of a block or a window.
+//! - Each event has its type and a class for its payload, for `plays.wait`,
+//!   `plays.on` and the method `wait` of a handle.
+//!
+//! The parts that do not depend on the commands are in `definitions.lua`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -28,7 +33,7 @@ const KEYWORDS: [&str; 22] = [
     "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
 ];
 
-/// The definitions, as `plays completions lua` prints them.
+/// Returns the definitions that `plays completions lua` prints.
 pub fn definitions() -> String {
     let commands: Vec<&'static Spec> = api::all().filter(|spec| !spec.developer).collect();
     let events: Vec<&'static EventKind> = kinds::all().map(|(_, kind)| kind).collect();

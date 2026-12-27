@@ -8,7 +8,7 @@ use crate::theme::controls::{DISABLED, INNER_PADDING, SWITCH};
 
 type ToggleHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;
 
-/// An on/off switch.
+/// A switch that is on or off.
 #[derive(IntoElement)]
 pub struct Switch {
     id: ElementId,
@@ -19,6 +19,7 @@ pub struct Switch {
 }
 
 impl Switch {
+    /// Creates a switch of the medium size. `on` is its current state.
     pub fn new(id: impl Into<ElementId>, on: bool) -> Self {
         Self {
             id: id.into(),
@@ -29,13 +30,19 @@ impl Switch {
         }
     }
 
-    /// Dimmed, and clicks do nothing.
+    /// Sets whether the switch is disabled. A disabled switch is dimmed and
+    /// ignores clicks.
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
-    /// Called with the new state when the switch is clicked.
+    /// Sets the function to call when the user clicks the switch, with the new
+    /// state.
+    ///
+    /// The switch does not keep the state, so store it and draw the switch
+    /// again. In a window with keyboard navigation, Space and Return also
+    /// click the focused switch.
     pub fn on_toggle(mut self, handler: impl Fn(&bool, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Box::new(handler));
         self
@@ -58,7 +65,7 @@ impl RenderOnce for Switch {
         let selector = self.id.clone();
         // Space or Return flips it, as a click does.
         let stop = (!self.disabled && self.on_toggle.is_some())
-            .then(|| focus::stop(self.id.clone(), window, cx))
+            .then(|| focus::tab_stop_handle(self.id.clone(), window, cx))
             .flatten();
         div()
             .id(self.id)

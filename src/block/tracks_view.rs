@@ -1,5 +1,4 @@
-//! The menu of tracks the controls open, and the rows it shares with the
-//! track reel.
+//! The tracks menu of the controls, and the rows that it shares with the reel.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, ElementId, div};

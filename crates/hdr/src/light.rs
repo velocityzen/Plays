@@ -1,33 +1,39 @@
-//! How HDR codes light, both ways: PQ's and HLG's curves, BT.2020's
-//! primaries and BT.709's, and sRGB's encoding.
+//! The signal curves and color primaries of HDR and SDR video.
+//!
+//! The functions convert PQ, HLG and sRGB signals to light and back, and
+//! BT.2020 colors to BT.709 and back.
 
 use crate::{
     BT709_TO_BT2020, BT2020_LUMA, BT2020_TO_BT709, HLG_A, HLG_B, HLG_C, HLG_GAMMA, HLG_PEAK_NITS,
     PQ_C1, PQ_C2, PQ_C3, PQ_M1, PQ_M2, PQ_PEAK_NITS, REFERENCE_WHITE_NITS, Transfer,
 };
 
-/// PQ's EOTF: a signal in 0..=1 to nits.
+/// Converts a PQ signal from 0 to 1 to brightness in nits.
 ///
-/// With `p` the signal's `m2`th root, ST 2084 takes `c1` from `p` and `c3`
-/// times `p` from `c2`, nearly equal when the signal is bright, which
-/// leaves f32 a few bits of its light: up to 59 millionths out. So `1 − p`
-/// is worked out apart (`q`), and as `1 − c1` and `c2 − c3` are exact, the
-/// light is within three millionths.
+/// This is the EOTF (electro-optical transfer function) of SMPTE ST 2084. The
+/// relative error is at most three millionths.
+///
+/// With `p` as the signal to the power of `1 / m2`, ST 2084 calculates the
+/// light from `(p − c1) / (c2 − c3 p)`. For a bright signal, the two sides of
+/// each difference are nearly equal, so `f32` loses precision. The function
+/// therefore starts from `q = 1 − p`, because `1 − c1` and `c2 − c3` are
+/// exact.
 pub fn pq_to_nits(signal: f32) -> f32 {
     let q = -(signal.clamp(0.0, 1.0).ln() / PQ_M2).exp_m1();
     let light = ((1.0 - PQ_C1) - q).max(0.0) / ((PQ_C2 - PQ_C3) + PQ_C3 * q);
     PQ_PEAK_NITS * light.powf(1.0 / PQ_M1)
 }
 
-/// PQ's inverse EOTF: nits to a signal in 0..=1.
+/// Converts brightness in nits to a PQ signal from 0 to 1.
 ///
-/// With `y` the light's `m1`th power, ST 2084 raises `(c1 + c2 y) / (1 +
-/// c3 y)` to `m2`, near 79. That ratio is near 1, where f32's steps are
-/// 6e-8, and the power made its rounding up to 1.4e-5 of the signal, which
-/// could put a light under a dimmer one. So how far the ratio is under 1
-/// is worked out apart, as `1 − c1` is `c2 − c3`, and what the ratio's
-/// rounding loses of it, exactly, is put back after the power, by its
-/// slope. The signal is within 3e-7.
+/// This is the inverse of [`pq_to_nits`]. The error of the signal is at most
+/// 3e-7.
+///
+/// With `y` as the relative light to the power of `m1`, ST 2084 raises `(c1 +
+/// c2 y) / (1 + c3 y)` to the power of `m2`. The ratio is close to 1, where
+/// `f32` rounds it too much, and the power makes the error larger. The
+/// function therefore calculates how far the ratio is below 1, and corrects
+/// the rounding after the power.
 pub fn nits_to_pq(nits: f32) -> f32 {
     let y = (nits / PQ_PEAK_NITS).clamp(0.0, 1.0).powf(PQ_M1);
     let under = (1.0 - PQ_C1) * (1.0 - y) / (1.0 + PQ_C3 * y);
@@ -36,7 +42,10 @@ pub fn nits_to_pq(nits: f32) -> f32 {
     ratio.powf(PQ_M2) * (1.0 + PQ_M2 * lost / ratio)
 }
 
-/// HLG's inverse OETF: a signal in 0..=1 to scene light in 0..=1.
+/// Converts an HLG signal to scene light, both from 0 to 1.
+///
+/// This is the inverse OETF (opto-electronic transfer function) of ITU-R
+/// BT.2100. Scene light is the light in front of the camera.
 pub fn hlg_to_scene(signal: f32) -> f32 {
     let e = signal.clamp(0.0, 1.0);
     if e <= 0.5 {
@@ -46,7 +55,9 @@ pub fn hlg_to_scene(signal: f32) -> f32 {
     }
 }
 
-/// HLG's OETF: scene light in 0..=1 to a signal in 0..=1.
+/// Converts scene light to an HLG signal, both from 0 to 1.
+///
+/// This is the OETF of ITU-R BT.2100, and the inverse of [`hlg_to_scene`].
 pub fn scene_to_hlg(light: f32) -> f32 {
     let e = light.clamp(0.0, 1.0);
     if e <= 1.0 / 12.0 {
@@ -61,14 +72,20 @@ pub(crate) fn bt2020_luma(rgb: [f32; 3]) -> f32 {
     BT2020_LUMA[0] * rgb[0] + BT2020_LUMA[1] * rgb[1] + BT2020_LUMA[2] * rgb[2]
 }
 
-/// HLG's OOTF: scene light in BT.2020 RGB to nits on its nominal display.
+/// Converts HLG scene light to nits on the nominal HLG display.
+///
+/// This is the OOTF (opto-optical transfer function) of ITU-R BT.2100, for a
+/// peak of [`HLG_PEAK_NITS`]. The scene light is linear BT.2020 RGB from 0 to
+/// 1.
 pub fn hlg_scene_to_nits(rgb: [f32; 3]) -> [f32; 3] {
     let gain = HLG_PEAK_NITS * bt2020_luma(rgb).max(0.0).powf(HLG_GAMMA - 1.0);
     rgb.map(|c| gain * c)
 }
 
-/// HLG's inverse OOTF: nits on its nominal display, in BT.2020 RGB, to
-/// scene light.
+/// Converts nits on the nominal HLG display to HLG scene light.
+///
+/// This is the inverse of [`hlg_scene_to_nits`]. The input is linear BT.2020
+/// RGB.
 pub fn hlg_nits_to_scene(rgb: [f32; 3]) -> [f32; 3] {
     let luma = bt2020_luma(rgb) / HLG_PEAK_NITS;
     if luma <= 0.0 {
@@ -78,18 +95,23 @@ pub fn hlg_nits_to_scene(rgb: [f32; 3]) -> [f32; 3] {
     rgb.map(|c| gain * c)
 }
 
-/// Linear BT.2020 RGB to linear BT.709 (sRGB) RGB.
+/// Converts linear BT.2020 RGB to linear BT.709 RGB, which sRGB also uses.
+///
+/// Colors outside BT.709 have negative values.
 #[inline(always)]
 pub fn bt2020_to_bt709(rgb: [f32; 3]) -> [f32; 3] {
     BT2020_TO_BT709.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])
 }
 
-/// Linear BT.709 (sRGB) RGB to linear BT.2020 RGB.
+/// Converts linear BT.709 RGB, which sRGB also uses, to linear BT.2020 RGB.
 pub fn bt709_to_bt2020(rgb: [f32; 3]) -> [f32; 3] {
     BT709_TO_BT2020.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])
 }
 
-/// Linear BT.2020 light, relative to SDR white, as an HDR signal in 0..=1.
+/// Converts linear BT.2020 light to an HDR signal from 0 to 1.
+///
+/// The light is relative to SDR white, which becomes [`REFERENCE_WHITE_NITS`].
+/// Negative values become 0.
 pub fn encode(light: [f32; 3], transfer: Transfer) -> [f32; 3] {
     let nits = light.map(|c| c.max(0.0) * REFERENCE_WHITE_NITS);
     match transfer {
@@ -98,13 +120,15 @@ pub fn encode(light: [f32; 3], transfer: Transfer) -> [f32; 3] {
     }
 }
 
-/// An sRGB color as an HDR signal, its white at HDR reference white: what
-/// SDR things (subtitles) drawn over HDR video should be.
+/// Converts an sRGB color to an HDR signal, with its white at HDR reference
+/// white.
+///
+/// Use it for SDR graphics over HDR video, such as subtitles.
 pub fn sdr_to_hdr(srgb: [f32; 3], transfer: Transfer) -> [f32; 3] {
     encode(bt709_to_bt2020(srgb.map(srgb_decode)), transfer)
 }
 
-/// sRGB's encoding of linear light in 0..=1.
+/// Converts linear light to an sRGB signal, both from 0 to 1.
 pub fn srgb_encode(linear: f32) -> f32 {
     if linear <= 0.003_130_8 {
         12.92 * linear
@@ -113,7 +137,7 @@ pub fn srgb_encode(linear: f32) -> f32 {
     }
 }
 
-/// sRGB's decoding to linear light in 0..=1.
+/// Converts an sRGB signal to linear light, both from 0 to 1.
 pub fn srgb_decode(signal: f32) -> f32 {
     if signal <= 0.040_45 {
         signal / 12.92

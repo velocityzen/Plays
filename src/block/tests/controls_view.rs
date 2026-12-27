@@ -138,7 +138,7 @@ fn a_narrow_block_shows_the_controls_wanted_most(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
 
     cx.simulate_resize(size(px(900.), px(600.)));
     assert_eq!(shown(&mut cx).len(), 10, "all, where there's room");
@@ -176,7 +176,7 @@ fn compact_the_controls_sit_in_the_middle_with_all_of_them_showing(cx: &mut Test
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let set = |cx: &mut VisualTestContext, size| {
         cx.update(|_, cx| {
             Settings::update(cx, Save::Later, |settings| {
@@ -242,7 +242,7 @@ fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut Te
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     cx.simulate_resize(size(px(900.), px(600.)));
     assert_eq!(shown(&mut cx).len(), 10, "all");
 
@@ -288,17 +288,23 @@ fn the_tracks_button_says_nothing_over_its_menu(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip-languages.mkv")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let view = (window.view())
         .read_with(&cx, |view, _| view.views()[0].clone())
         .unwrap();
-    testing::says_nothing_over_its_menu(&mut cx, "tracks", "track-0", &["Tracks"], |cx, open| {
-        view.update(cx, |view, cx| {
-            view.controls.tracks_menu.set_open(open, cx);
-            cx.notify();
-        });
-        cx.run_until_parked();
-    });
+    testing::assert_tooltip_hidden_over_menu(
+        &mut cx,
+        "tracks",
+        "track-0",
+        &["Tracks"],
+        |cx, open| {
+            view.update(cx, |view, cx| {
+                view.controls.tracks_menu.set_open(open, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        },
+    );
 }
 
 /// With every control there is, so none leaves room.

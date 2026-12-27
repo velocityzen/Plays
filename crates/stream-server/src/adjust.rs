@@ -1,34 +1,47 @@
-//! What a player does to its picture, done to video a cast re-encodes:
-//! turned and mirrored, shown at another aspect ratio, cropped to another
-//! shape (centered), and its signal bent by gamma. Each frame is cropped
-//! before it's scaled, turned plane by plane once it is, and its luma
-//! bent through a table, on its way to the encoder; and put in a frame of
-//! a screen's shape, black around it, where it's fitted to one (`pad`).
+//! Changes to the picture of a cast whose video is re-encoded.
+//!
+//! The changes are turns, mirroring, another aspect ratio, a crop and a gamma.
+//! A frame is cropped before it is scaled, and turned after that. A table then
+//! changes its brightness (luma). `pad` puts a frame into a larger one with
+//! black borders.
 
 use ffmpeg::format::Pixel;
 use ffmpeg::{ffi, frame};
 use ffmpeg_next as ffmpeg;
 use rayon::prelude::*;
 
-/// What is done to a picture as it's re-encoded, as a player shows it.
+/// The changes to a picture when the server re-encodes its video.
+///
+/// The aspect ratio and the mirroring apply to the decoded picture. The
+/// picture is then turned, and cropped after that. The default changes
+/// nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Adjustments {
-    /// Quarter turns clockwise, 0 to 3, after mirroring.
+    /// The number of quarter turns clockwise, from 0 to 3.
+    ///
+    /// The picture is mirrored before it is turned.
     pub turns: u8,
-    /// Mirrored left to right, before it's turned.
+    /// Whether the picture is mirrored left to right, before it is turned.
     pub mirrored: bool,
-    /// The width over height to show the decoded picture at, before it's
-    /// turned, instead of its own.
+    /// The aspect ratio of the picture before it is turned, as width divided
+    /// by height.
+    ///
+    /// `None` keeps the aspect ratio of the source.
     pub aspect: Option<f64>,
-    /// The shape to crop the turned picture to, centered.
+    /// The aspect ratio to crop the turned picture to, as width divided by
+    /// height.
+    ///
+    /// The server keeps the center of the picture. `None` crops nothing.
     pub crop: Option<f64>,
-    /// Bends the encoded signal between black and white, which stay put:
-    /// `signal^(1/gamma)`.
+    /// The gamma that changes the brightness between black and white.
+    ///
+    /// The new signal is `signal^(1/gamma)`. A value above 1 makes the picture
+    /// brighter, and 1 changes nothing. Black and white always stay the same.
     pub gamma: f64,
 }
 
 impl Default for Adjustments {
-    /// The picture as it is.
+    /// Returns adjustments that change nothing.
     fn default() -> Self {
         Self {
             turns: 0,

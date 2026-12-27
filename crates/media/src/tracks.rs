@@ -1,6 +1,8 @@
-//! The tracks of a file that can be picked from: its video, audio and
-//! subtitle streams and the subtitle files beside it, and how to name them
-//! in a menu.
+//! The tracks of a file that the user can select, and the names to show for
+//! them.
+//!
+//! A track is a video, audio or subtitle stream of the file. It can also come
+//! from another file, such as a subtitle file next to the video.
 
 use std::ffi::CStr;
 use std::path::PathBuf;
@@ -13,55 +15,71 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::DolbyVision;
 use subtitles::captions::Kind;
 
+/// The kind of a track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackKind {
+    /// Video.
     Video,
+    /// Sound.
     Audio,
+    /// Subtitles.
     Subtitle,
 }
 
-/// The file of its own a track plays from, a subtitle file beside the
-/// video or one added, and which of its streams the track is.
+/// A stream in a separate file that a track plays from, such as a subtitle
+/// file next to the video.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FileStream {
+    /// The path of the file.
     pub path: PathBuf,
-    /// The stream's index in the file.
+    /// The index of the stream in that file.
     pub stream: usize,
 }
 
+/// A track that the user can select.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Track {
-    /// The stream's index in the file. Subtitle files beside it are
-    /// numbered after the file's streams.
+    /// The index of the track. For a stream of the file, this is the index of
+    /// the stream. Tracks from other files have the numbers after the streams.
     pub index: usize,
+    /// The kind of the track.
     pub kind: TrackKind,
-    /// As the file has it, usually an ISO 639-2 code such as `eng`.
+    /// The language as it is written in the file, usually an ISO 639-2 code
+    /// such as `eng`.
     pub language: Option<String>,
+    /// The title of the track.
     pub title: Option<String>,
-    /// FFmpeg's name for the codec, such as `eac3` or `subrip`.
+    /// The short name of the codec from FFmpeg, such as `eac3` or `subrip`.
     pub codec: String,
-    /// The video's size, or how many audio channels.
+    /// The size of the video or the channels of the sound, as text to show to
+    /// the user.
     pub format: Option<String>,
+    /// Whether the file marks the track as a default track.
     pub default: bool,
+    /// Whether the file marks the track as forced. Forced subtitles must
+    /// always show, for example for foreign lines.
     pub forced: bool,
+    /// Whether the file marks the track as made for people with a hearing
+    /// impairment.
     pub hearing_impaired: bool,
-    /// The subtitle file, and the stream in it, for subtitles beside the
-    /// video rather than a stream in it.
+    /// The separate file that the track plays from. `None` for a stream of the
+    /// file itself.
     pub file: Option<FileStream>,
-    /// The class of a SAMI file's paragraphs it shows, where the file
-    /// sets out several, each a language's.
+    /// The class of the paragraphs that the track shows, if a SAMI file has
+    /// several classes. A class is usually one language.
     pub class: Option<String>,
-    /// The video stream whose packets carry it, and which of their
-    /// captions it is, for captions in the video rather than a stream of
-    /// their own.
+    /// The source of captions that are stored inside the video: the index of
+    /// the video stream, and the kind of the captions. `None` for other
+    /// tracks.
     pub captions: Option<(usize, Kind)>,
 }
 
 impl Track {
-    /// The stream as a track, if it is one that can be played: not cover
-    /// art, nor Dolby Vision's enhancement layer, which plays with its
-    /// base layer, and with a decoder for it, FFmpeg's or, for subtitles
-    /// it demuxes but can't decode, the `subtitles` crate's.
+    /// Creates a track from a stream of a file.
+    ///
+    /// Returns `None` if the stream cannot be played as a track. These are
+    /// cover art, the enhancement layer of Dolby Vision, and a stream without
+    /// a decoder.
     pub fn of(stream: &Stream) -> Option<Self> {
         let parameters = stream.parameters();
         let disposition = stream.disposition();
@@ -114,8 +132,8 @@ impl Track {
         })
     }
 
-    /// The captions of `kind` the packets of video stream `video` carry,
-    /// as track `index`.
+    /// Creates a track with this `index` for the captions inside the video
+    /// stream with the index `video`.
     pub fn captions(index: usize, video: usize, kind: Kind) -> Self {
         let (title, codec) = match kind {
             Kind::Cea608 => ("Closed captions", "eia_608"),
@@ -137,8 +155,9 @@ impl Track {
         }
     }
 
-    /// A TTML file's text, which FFmpeg can't read, as a track: the
-    /// file's one, in `language` if it says.
+    /// Creates the only track of a TTML subtitle file, with the language that
+    /// the file states. FFmpeg cannot read such a file, so there is no stream
+    /// to create it from.
     pub fn ttml(language: Option<String>) -> Self {
         Self {
             index: 0,
@@ -156,8 +175,12 @@ impl Track {
         }
     }
 
-    /// What the menu calls the track: its language and title, or its
-    /// `number` among the tracks of its kind (from 1) when it has neither.
+    /// Returns the name of the track for a menu: its language and its title.
+    ///
+    /// `number` is the number of the track among the tracks of its kind. The
+    /// first track has the number 1. The name contains the number if the track
+    /// has no language and no title. Forced tracks get the ending "(Forced)",
+    /// and tracks for people with a hearing impairment get "(SDH)".
     pub fn label(&self, number: usize) -> String {
         let language = self.language.as_deref().map(language_name);
         let mut label = match (&language, &self.title) {
@@ -178,20 +201,21 @@ impl Track {
         label
     }
 
-    /// Subtitles that are text rather than bitmaps.
+    /// Returns `true` for a subtitle track that contains text and not bitmaps.
     pub fn is_text(&self) -> bool {
-        ffmpeg_safe::Described::named(&self.codec).text
+        ffmpeg_safe::CodecDescription::named(&self.codec).text
     }
 
-    /// Bitmap subtitles whose events FFmpeg marks forced, which can show
-    /// alone: PGS and VobSub.
+    /// Returns `true` for a subtitle track whose forced events can be shown
+    /// alone. These are the bitmap formats PGS and VobSub.
     pub fn marks_forced(&self) -> bool {
         self.kind == TrackKind::Subtitle
             && matches!(self.codec.as_str(), "hdmv_pgs_subtitle" | "dvd_subtitle")
     }
 
-    /// The codec and format, such as "E-AC-3 · 5.1", and "External" for
-    /// a subtitle file.
+    /// Returns the codec and the format as text to show to the user, such as
+    /// "E-AC-3 · 5.1". For a track from a separate file, it ends with
+    /// "External".
     pub fn detail(&self) -> String {
         let mut parts = vec![codec_display_name(&self.codec)];
         parts.extend(self.format.clone());
@@ -213,7 +237,8 @@ fn channels_name(channels: i32) -> Option<String> {
     })
 }
 
-/// What a codec is called, by FFmpeg's name for it: "E-AC-3" for `eac3`.
+/// Returns the usual name of a codec, such as "E-AC-3" for the FFmpeg name
+/// `eac3`.
 pub fn codec_display_name(codec: &str) -> String {
     let name = match codec {
         "h264" => "H.264",
@@ -327,9 +352,10 @@ const LANGUAGES: &[(&[&str], &str)] = &[
     (&["mul"], "Multiple languages"),
 ];
 
-/// The English name of a language code (ISO 639-2, either form, or 639-1),
-/// with any region after it, as in "Portuguese (BR)" for `pt-BR`. Codes not
-/// in the table are shown as they are.
+/// Returns the English name of a language code from ISO 639-1 or ISO 639-2.
+///
+/// A region is added to the name, as in "Portuguese (BR)" for `pt-BR`. A code
+/// that is not known is returned as it is.
 pub fn language_name(code: &str) -> String {
     let name = |code: &str| {
         let lower = code.to_ascii_lowercase();
@@ -350,9 +376,11 @@ pub fn language_name(code: &str) -> String {
     }
 }
 
-/// A language code as BCP 47 has it, as the web and Cast take it: ISO
-/// 639-1's two letters where the language has them, else as it is, with
-/// any region after it.
+/// Returns the BCP 47 tag of a language code, as web pages and cast devices
+/// expect it.
+///
+/// It uses the two letters of ISO 639-1 if the language has them. Otherwise it
+/// returns the code in lower case. A region after the code stays as it is.
 pub fn language_tag(code: &str) -> String {
     let (base, region) = match code.split_once(['-', '_']) {
         Some((base, region)) if !region.is_empty() => (base, Some(region)),
@@ -370,8 +398,12 @@ pub fn language_tag(code: &str) -> String {
     }
 }
 
-/// The language a word names, as a code: the word itself if it is a code
-/// in the table, or the code for an English name such as "english".
+/// Returns the language code for a word that is a known code or the English
+/// name of a language.
+///
+/// A code is returned in lower case and in the form that it has. A name such as
+/// "english" becomes the ISO 639-2 code. Use [`canonical_language_code`] to get
+/// the same code for each form.
 pub fn language_code(word: &str) -> Option<String> {
     let lower = word.to_ascii_lowercase();
     LANGUAGES.iter().find_map(|(codes, name)| {
@@ -385,9 +417,12 @@ pub fn language_code(word: &str) -> Option<String> {
     })
 }
 
-/// The language a word names, by a code in the table or its English name,
-/// as the table's first code for it: `eng` for `en`, `eng` or "English".
-pub fn language(word: &str) -> Option<&'static str> {
+/// Returns the ISO 639-2 code for a word that is a known code or the English
+/// name of a language.
+///
+/// The result is the same for each form. For example, it is `eng` for `en`,
+/// `eng` and "English". Returns `None` for a word that is not known.
+pub fn canonical_language_code(word: &str) -> Option<&'static str> {
     let lower = word.to_ascii_lowercase();
     LANGUAGES
         .iter()
@@ -395,8 +430,8 @@ pub fn language(word: &str) -> Option<&'static str> {
         .map(|(codes, _)| codes[0])
 }
 
-/// Every language a file's tracks can be preferred in, by its first code
-/// and its English name, A to Z: those in the table, but "multiple".
+/// Returns every known language as its ISO 639-2 code and its English name,
+/// sorted by name. The code `mul` for multiple languages is not in the list.
 pub fn languages() -> Vec<(&'static str, &'static str)> {
     let mut all: Vec<_> = LANGUAGES
         .iter()
@@ -407,8 +442,8 @@ pub fn languages() -> Vec<(&'static str, &'static str)> {
     all
 }
 
-/// Whether two language codes name the same language, whichever form each
-/// is in, and with any region aside: `eng`, `en` and `en-GB` do.
+/// Returns `true` if two codes mean the same language in any form. The region
+/// is ignored, so `eng`, `en` and `en-GB` are the same.
 pub fn same_language(a: &str, b: &str) -> bool {
     let base = |code: &str| {
         let tag = language_tag(code);

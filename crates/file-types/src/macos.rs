@@ -1,15 +1,19 @@
-//! What macOS is told of the formats: the document types Finder offers
-//! Plays for, each with its icon, and the type IDs Plays declares. A
-//! property list `script/bundle-macos` merges into the app's Info.plist.
+//! Descriptions of the formats for macOS.
+//!
+//! The property list of an app contains its document types. Finder offers the
+//! app for files of these types, and shows their icons. The property list also
+//! declares the type identifiers that macOS does not always know.
 
 use std::fmt::Write;
 
 use crate::{FORMATS, Format, Kind, MacType};
 
-/// The icons the document types point at, each an `.icns` in the app's
-/// Resources, by name, and the kind of format: a format's by its
-/// extension, then video and audio, for files whose type ID another app
-/// declared.
+/// Returns the names of the icons for the document types, with the kind of
+/// each format.
+///
+/// Each name is the name of an `.icns` file in the resources of the app,
+/// without the extension. The last two are `video` and `audio`. They are for
+/// files whose type identifier comes from another app.
 pub fn icons() -> Vec<(&'static str, Kind)> {
     FORMATS
         .iter()
@@ -19,7 +23,11 @@ pub fn icons() -> Vec<(&'static str, Kind)> {
         .collect()
 }
 
-/// The property list of the document types and declared type IDs.
+/// Returns the document types and the declared type identifiers as an XML
+/// property list.
+///
+/// The document types also include all other video files, all other audio
+/// files, and folders. Merge the result into the `Info.plist` of the app.
 pub fn document_types() -> String {
     let mut plist = String::from(HEADER);
     plist.push_str("\t<key>CFBundleDocumentTypes</key>\n\t<array>\n");

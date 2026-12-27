@@ -1,9 +1,11 @@
-//! What senders did, as the window shows it: who connected, the PIN shown
-//! while one pairs, what it was told to play, and what it does with it;
-//! and what else it was told, of the media and how to play it, which it
-//! takes but doesn't do.
-//! The receivers' and the player's threads change it, and each change
-//! nudges the window to draw it again.
+//! The state of the current session, which the window shows.
+//!
+//! The session contains the connected senders, the PIN during a pairing, the
+//! media to play and the playback state. It also contains the information and
+//! the commands that PlayCast accepts and shows but does not apply.
+//!
+//! The threads of the receiver and of the player change the session. After
+//! each change, the window draws it again.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -15,61 +17,74 @@ use plist::Value;
 use crate::loader::Playback;
 use crate::screen::Screen;
 
-/// What senders did.
+/// What the senders did, and what the device plays.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Session {
-    /// The connections open; or, on DLNA, which keeps none open, the
-    /// subscriptions to its events.
+    /// The number of open connections. For DLNA, which keeps no connection
+    /// open, it is the number of subscriptions to events.
     pub connections: usize,
-    /// The PIN or code it shows, while a sender pairs.
+    /// The PIN or code that the device shows while a sender pairs.
     pub pin: Option<String>,
-    /// The name the Plays pairing says it has, while it pairs.
+    /// The name that a Plays gives while it pairs.
     pub pairing: Option<String>,
-    /// The sender in a session, as it says: its name and id; or its
-    /// address, on DLNA and Google Cast, where it says neither.
+    /// The current sender.
+    ///
+    /// For AirPlay, it is the name with the id. For a Plays, it is the name
+    /// with the version. For DLNA and Google Cast, it is the address, because
+    /// the sender gives no name.
     pub sender: Option<String>,
-    /// What it was told to play, the first queued playing.
+    /// The items that the sender gave, in order. The first item is the one
+    /// that plays.
     pub queue: Vec<Item>,
-    /// The rate it was told to play at.
+    /// The playback rate that the sender asked for. 1 is normal speed, and 0
+    /// is a pause.
     pub rate: f64,
-    /// Whether it was told a rate since it was told what to play.
+    /// Whether the sender set a rate since it gave the media.
     pub rated: bool,
-    /// What it does with what plays, as its player shows it.
+    /// The state of the player, or `None` if nothing plays.
     pub playback: Option<Playback>,
-    /// How many players it started: what one shows is shown while it's
-    /// the last.
+    /// The number of the newest player. A player updates the session only
+    /// while its own number is this one.
     pub players: u64,
-    /// What the last shows and plays.
+    /// The pictures and the sound of the newest player.
     pub screen: Option<Shared>,
-    /// What a Plays asked of how what it cast plays.
+    /// The playback options that a Plays asked for.
     pub taken: Option<Taken>,
-    /// What another sender said of what it cast.
+    /// The information that any other sender gave about its media.
     pub given: Option<Given>,
 }
 
-/// What a sender said of what it cast, and the volume it set: taken and
-/// shown, though PlayCast plays the sound as the media has it.
+/// The information that a sender gave about its media, and the volume that it
+/// set.
+///
+/// PlayCast shows the volume but does not apply it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Given {
-    /// Its media type, and how it's cut up.
+    /// The media type and the type of the stream.
     pub kind: Option<String>,
+    /// The title.
     pub title: Option<String>,
+    /// The artist.
     pub artist: Option<String>,
+    /// The album.
     pub album: Option<String>,
-    /// The URL of its cover, and where its subtitles are.
+    /// The URL of the cover image.
     pub cover: Option<String>,
+    /// The URLs of the subtitles, as one text.
     pub subtitles: Option<String>,
-    /// 0 to 100.
+    /// The volume of the device, from 0 to 100.
     pub volume: u32,
+    /// Whether the device is muted.
     pub muted: bool,
-    /// The volume of what it plays, where that has one of its own, and
-    /// whether it's muted.
+    /// The volume of the media from 0 to 100, and whether it is muted. `None`
+    /// if the media has no volume of its own.
     pub stream: Option<(u32, bool)>,
 }
 
 impl Given {
-    /// What was said, as the window says it, by what it is.
-    pub fn said(&self) -> Vec<(&'static str, String)> {
+    /// Returns the known values as rows for the window, each with a label and
+    /// a text.
+    pub fn rows(&self) -> Vec<(&'static str, String)> {
         let stream = (self.stream).map(|(volume, muted)| loudness(volume, muted));
         [
             ("Type", &self.kind),
@@ -95,24 +110,32 @@ fn loudness(volume: u32, muted: bool) -> String {
     }
 }
 
-/// What a Plays asked of how what it cast plays: taken and shown, though
-/// PlayCast plays the picture and the sound as the media has them.
+/// The playback options that a Plays asked for.
+///
+/// PlayCast shows these options but does not apply them.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Taken {
+    /// The volume, from 0 to 1.
     pub volume: f32,
+    /// Whether the sound is muted.
     pub muted: bool,
+    /// The selected video stream.
     pub video: Pick,
+    /// The selected audio stream.
     pub audio: Pick,
+    /// The selected subtitles, or `None` if they are off.
     pub subtitles: Option<Subtitles>,
+    /// The changes to the picture and the sound.
     pub changes: Changes,
-    /// How fast it was asked to play: 1 at its own speed.
+    /// The playback speed. 1 is normal speed.
     pub speed: f64,
-    /// How many frames it was asked to step through: forward, and back.
+    /// The number of single-frame steps that were asked for: forward, then
+    /// back.
     pub stepped: (u32, u32),
 }
 
 impl Taken {
-    /// As `load` asks.
+    /// Returns the options in `load`, the command that starts the media.
     pub fn of(load: &Load) -> Self {
         Self {
             volume: load.volume,
@@ -126,8 +149,9 @@ impl Taken {
         }
     }
 
-    /// Each, as the window says it, by what it is.
-    pub fn said(&self) -> [(&'static str, String); 6] {
+    /// Returns the options as rows for the window, each with a label and a
+    /// text.
+    pub fn rows(&self) -> [(&'static str, String); 6] {
         let volume = (self.volume * 100.0).round() as u32;
         [
             ("Volume", loudness(volume, self.muted)),
@@ -243,7 +267,7 @@ fn changed(changes: &Changes) -> String {
     }
 }
 
-/// A player's screen, the same one while it's the same player's.
+/// The screen of a player. Two values are equal if they are the same screen.
 #[derive(Clone)]
 pub struct Shared(pub Arc<Screen>);
 
@@ -259,24 +283,27 @@ impl std::fmt::Debug for Shared {
     }
 }
 
-/// What it was told to play.
+/// An item that a sender gave to play.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
-    /// The sender's id for it, on the queue.
+    /// The id that the sender gave the item in its queue, or `None` outside a
+    /// queue.
     pub uuid: Option<String>,
+    /// The URL of the media.
     pub url: String,
-    /// Where it was told to go in it: where to start, then where to seek.
+    /// The position that the sender asked for last. This is the start
+    /// position, or the position of the last seek.
     pub position: Start,
 }
 
 impl Session {
-    /// What plays: the first queued.
+    /// Returns the item that plays, which is the first one in the queue.
     pub fn playing(&self) -> Option<&Item> {
         self.queue.first()
     }
 
-    /// Show nothing playing: what a player started before shows isn't
-    /// shown.
+    /// Clears everything about the media. The current player cannot update the
+    /// session after this.
     pub fn stop(&mut self) {
         self.players += 1;
         self.playback = None;
@@ -288,7 +315,7 @@ impl Session {
         self.given = None;
     }
 
-    /// Take in what a receiver heard.
+    /// Updates the session with an event of the AirPlay receiver.
     pub fn heard(&mut self, heard: &Heard) {
         match heard {
             Heard::Connected => self.connections += 1,
@@ -366,14 +393,15 @@ impl Session {
     }
 }
 
-/// What the window shows, changed from other threads: each change nudges
-/// it to draw again.
+/// A value that the window shows and that other threads change. The window
+/// draws again after each change.
 pub struct Shown<T> {
     value: Mutex<T>,
     nudge: UnboundedSender<()>,
 }
 
 impl<T: Clone> Shown<T> {
+    /// Creates the value. `nudge` gets a message after each change.
     pub fn new(value: T, nudge: UnboundedSender<()>) -> Arc<Self> {
         Arc::new(Self {
             value: Mutex::new(value),
@@ -381,12 +409,16 @@ impl<T: Clone> Shown<T> {
         })
     }
 
-    /// As it is now.
+    /// Returns a copy of the current value.
     pub fn get(&self) -> T {
         self.lock().clone()
     }
 
-    /// Change it with `change`, and nudge the window.
+    /// Changes the value with `change`, tells the window to draw, and returns
+    /// the result of `change`.
+    ///
+    /// The value is locked while `change` runs, so `change` must not use this
+    /// [`Shown`].
     pub fn change<R>(&self, change: impl FnOnce(&mut T) -> R) -> R {
         let changed = change(&mut self.lock());
         // Gone once the window is.

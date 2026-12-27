@@ -1,7 +1,11 @@
-//! Fading in and out: how far in something is, from 0 (gone) to 1, as it
-//! fades in or out from wherever it has got to, and how long the app's
-//! panels, menus and tooltips take to as they show and hide (`Fades`),
-//! gpui fading its tooltips as set.
+//! Fades between hidden and visible.
+//!
+//! A [`Fade`] calculates the opacity of one element, from 0 (hidden) to 1. A
+//! [`Crossfade`] replaces the content of one place step by step. [`Fades`] has
+//! the durations for the panels, menus and tooltips of the app.
+//!
+//! These types only calculate. The caller draws the element with the opacity,
+//! and requests new frames while the fade runs.
 
 use std::time::{Duration, Instant};
 
@@ -11,25 +15,26 @@ use super::motion;
 use super::theme::motion::{FADE_IN, FADE_OUT};
 use test_hooks::Unhooked;
 
-/// How long something takes to fade all the way in, and out.
+/// The durations of a full fade in each direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fades {
+    /// The time from hidden to fully visible.
     pub fade_in: Duration,
+    /// The time from fully visible to hidden.
     pub fade_out: Duration,
 }
 
 impl Fades {
-    /// The app's panels, menus and tooltips: quicker in than out, so they
-    /// come at once but go gently.
+    /// The durations for panels, menus and tooltips: 100 ms in and 200 ms out.
     pub const UI: Self = Self {
         fade_in: FADE_IN,
         fade_out: FADE_OUT,
     };
-    /// At once: where motion is reduced (`motion`), and in tests, but for
-    /// those of fading.
+    /// No fades: everything changes immediately. This applies if motion is
+    /// reduced, and is the default in tests.
     pub const NONE: Self = Self::both(Duration::ZERO);
 
-    /// As long each way.
+    /// Creates fades with the same duration in both directions.
     pub const fn both(over: Duration) -> Self {
         Self {
             fade_in: over,
@@ -37,15 +42,19 @@ impl Fades {
         }
     }
 
-    /// Make these the app's panels, menus and tooltips'. Only tests set
-    /// any but `UI`, so only they keep what's set for `get`.
+    /// Sets the durations for the panels, menus and tooltips of the app.
+    ///
+    /// Call this once when the app starts, with [`Fades::UI`]. Without it,
+    /// gpui shows and hides tooltips immediately. Only tests can set other
+    /// values.
     pub fn set(self, cx: &mut App) {
         Hooked::set(self, cx);
         Self::get(cx).fade_tooltips(cx);
     }
 
-    /// The app's panels, menus and tooltips', as set; `NONE` where motion
-    /// is reduced.
+    /// Returns the durations for the panels, menus and tooltips of the app.
+    ///
+    /// Returns [`Fades::NONE`] if motion is reduced (see [`motion::reduced`]).
     pub fn get(cx: &App) -> Self {
         if motion::reduced(cx) {
             Self::NONE
@@ -60,8 +69,10 @@ impl Fades {
     }
 }
 
-/// How far something is in, from 0 (gone) to 1, as it fades in or out,
-/// at the pace it set off at.
+/// The fade of one element, which can change direction at any time.
+///
+/// A fade keeps the speed that it had when it started. The default is a hidden
+/// element.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Fade {
     /// Whether it's fading in, or out.
@@ -74,8 +85,8 @@ pub struct Fade {
 }
 
 impl Fade {
-    /// All the way in (`shown`) or out, not fading: never having set off,
-    /// it's all the way.
+    /// Creates a fade that is already complete: fully visible if `shown` is
+    /// `true`, otherwise hidden.
     pub const fn new(shown: bool) -> Self {
         Self {
             shown,
@@ -85,12 +96,13 @@ impl Fade {
         }
     }
 
-    /// Whether it's on its way in, or in.
-    pub fn shown(&self) -> bool {
+    /// Returns `true` if the element is visible or fades in. Returns `false`
+    /// if it is hidden or fades out.
+    pub fn is_shown(&self) -> bool {
         self.shown
     }
 
-    /// How far in it is at `now`.
+    /// Returns the opacity at the time `now`, from 0 (hidden) to 1.
     pub fn at(&self, now: Instant) -> f32 {
         let since = self
             .since
@@ -98,8 +110,11 @@ impl Fade {
         faded(self.from, self.shown, since, self.over)
     }
 
-    /// Fade in, or out, from as far as it's got at `now`, taking `fades`'
-    /// time that way all the way.
+    /// Starts to fade in or out from the current opacity.
+    ///
+    /// `fades` gives the duration of a full fade. A fade from a point in
+    /// between takes only a part of it. The call has no effect if the fade
+    /// already goes in this direction.
     pub fn show(&mut self, shown: bool, now: Instant, fades: Fades) {
         if shown != self.shown {
             *self = Self {
@@ -111,14 +126,17 @@ impl Fade {
         }
     }
 
-    /// Whether it's still on its way in or out at `now`.
-    pub fn fading(&self, now: Instant) -> bool {
+    /// Returns `true` if the fade is not complete at the time `now`.
+    pub fn is_fading(&self, now: Instant) -> bool {
         self.at(now) != if self.shown { 1. } else { 0. }
     }
 }
 
-/// What shows one after another in one place: each fades in over what
-/// showed before it, which goes once it's covered.
+/// A place that shows one item after another.
+///
+/// Each new item fades in over the item before it. After the new item is fully
+/// visible, the items under it are covered, and the caller can remove them
+/// with [`take_covered`](Self::take_covered).
 #[derive(Debug)]
 pub struct Crossfade<T> {
     /// From the bottom up, the last the one that shows from now on.
@@ -133,47 +151,55 @@ impl<T> Default for Crossfade<T> {
 }
 
 impl<T> Crossfade<T> {
-    /// Show `next` from `now` on, all the way in after `over`; at once,
-    /// where nothing shows.
+    /// Shows a new item, which fades in during `over`. The first item shows
+    /// immediately.
     pub fn show(&mut self, next: T, now: Instant, over: Duration) {
         let mut fade = Fade::new(self.layers.is_empty());
         fade.show(true, now, Fades::both(over));
         self.layers.push((next, fade));
     }
 
-    /// What shows from now on, if anything does.
+    /// Returns the newest item, or `None` if nothing shows.
     pub fn last(&self) -> Option<&T> {
         self.layers.last().map(|(last, _)| last)
     }
 
-    /// What shows at `now`, from the bottom up, each with how far in it is.
+    /// Returns the items with their opacity at the time `now`, from the bottom
+    /// to the top.
     pub fn at(&self, now: Instant) -> impl DoubleEndedIterator<Item = (&T, f32)> {
         self.layers
             .iter()
             .map(move |(shown, fade)| (shown, fade.at(now)))
     }
 
-    /// Whether the last is still on its way in at `now`.
-    pub fn fading(&self, now: Instant) -> bool {
-        self.layers.last().is_some_and(|(_, fade)| fade.fading(now))
+    /// Returns `true` if the newest item still fades in at the time `now`.
+    pub fn is_fading(&self, now: Instant) -> bool {
+        self.layers
+            .last()
+            .is_some_and(|(_, fade)| fade.is_fading(now))
     }
 
-    /// Take what's covered at `now`, by one over it that's all the way in.
+    /// Removes and returns the items that a fully visible item covers at the
+    /// time `now`.
     pub fn take_covered(&mut self, now: Instant) -> Vec<T> {
-        let covered = (self.layers.iter()).rposition(|(_, fade)| !fade.fading(now));
+        let covered = (self.layers.iter()).rposition(|(_, fade)| !fade.is_fading(now));
         let gone = self.layers.drain(..covered.unwrap_or(0));
         gone.map(|(gone, _)| gone).collect()
     }
 
-    /// Take all of it: nothing shows.
+    /// Removes and returns all items, so that nothing shows.
     pub fn take(&mut self) -> Vec<T> {
         self.layers.drain(..).map(|(gone, _)| gone).collect()
     }
 }
 
-/// How far in something is that set off from `from` toward in (`shown`)
-/// or out `elapsed` ago: the whole way takes `over`, and part of it that
-/// part; none, at once.
+/// Returns the opacity of an element some time after its fade started.
+///
+/// - `from` is the opacity at the start, from 0 to 1.
+/// - `shown` is `true` to fade in, and `false` to fade out.
+/// - `elapsed` is the time since the start.
+/// - `over` is the duration of a full fade. If it is zero, the fade is
+///   complete immediately.
 pub fn faded(from: f32, shown: bool, elapsed: Duration, over: Duration) -> f32 {
     let step = if over.is_zero() {
         1.

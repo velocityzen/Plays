@@ -18,7 +18,7 @@ fn subscribed(fake: &FakeServer, times: usize) -> bool {
 /// Waits `within` for `client` to be enabled, stepped there.
 fn enabled(client: &Client, clock: &Clock, waiting: usize) -> Result<()> {
     let waits = client.clone();
-    let waited = thread::spawn(move || waits.enabled(SECOND));
+    let waited = thread::spawn(move || waits.wait_until_enabled(SECOND));
     clock.until_waiting(waiting);
     clock.step(SECOND);
     waited.join().unwrap()
@@ -37,7 +37,7 @@ fn an_extension_waits_for_the_user_to_enable_it() {
     assert!(tokens.lock().unwrap().is_empty());
 
     let waits = client.clone();
-    let waited = thread::spawn(move || waits.enabled(SECOND));
+    let waited = thread::spawn(move || waits.wait_until_enabled(SECOND));
     clock.until_waiting(2);
     fake.enable();
     waited
@@ -46,7 +46,7 @@ fn an_extension_waits_for_the_user_to_enable_it() {
         .expect("enabled while it's waited for");
     assert_eq!(client.standing(), Standing::Enabled);
     assert_eq!(*tokens.lock().unwrap(), [TOKEN]);
-    client.enabled(Duration::ZERO).expect("at once");
+    client.wait_until_enabled(Duration::ZERO).expect("at once");
     // Its answer may be read before it's noted that it was asked.
     client.0.inner.now_asking();
     assert_eq!(client.standing(), Standing::Enabled);
@@ -57,10 +57,12 @@ fn a_server_is_waited_for_till_its_asked_to_let_it_in() {
     let fake = FakeServer::start();
     let (client, _, _) = client_of(&fake, None);
     client
-        .asked(SECOND)
+        .wait_until_connected(SECOND)
         .expect("asked, its time standing still");
     assert_eq!(client.standing(), Standing::Asking);
-    client.asked(Duration::ZERO).expect("at once");
+    client
+        .wait_until_connected(Duration::ZERO)
+        .expect("at once");
 }
 
 #[test]
@@ -92,7 +94,7 @@ fn the_zones_are_told_as_they_change() {
 
     fake.set_zones(vec![zone("den", "Den", OUTPUT, 5.0)]);
     // What it answers next, it says after them.
-    assert!(client.session("no such zone").is_err());
+    assert!(client.start_session("no such zone").is_err());
     let names: Vec<String> = client.zones().into_iter().map(|zone| zone.name).collect();
     assert_eq!(names, ["Den"]);
     assert_eq!(client.zone(ZONE), None);
@@ -109,38 +111,42 @@ fn a_server_that_isnt_there_cant_be_reached() {
         ..FakeServer::start().server()
     };
     let clock = Clock::stepped(Instant::now());
-    let client = Client::start_by(server, extension(), None, |_| {}, clock.clone()).unwrap();
+    let client =
+        Client::start_with_clock(server, extension(), None, |_| {}, clock.clone()).unwrap();
     clock.until_waiting(1);
     assert_eq!(client.standing(), Standing::Away);
     let unreachable = enabled(&client, &clock, 2);
     assert!(matches!(unreachable, Err(Error::Unreachable)));
     let waits = client.clone();
-    let waited = thread::spawn(move || waits.asked(SECOND));
+    let waited = thread::spawn(move || waits.wait_until_connected(SECOND));
     clock.until_waiting(2);
     clock.step(SECOND);
     let unreachable = waited.join().unwrap();
     assert!(matches!(unreachable, Err(Error::Unreachable)));
-    assert!(matches!(client.session(ZONE), Err(Error::Unreachable)));
+    assert!(matches!(
+        client.start_session(ZONE),
+        Err(Error::Unreachable)
+    ));
 }
 
 #[test]
 fn a_server_lost_is_connected_to_again() {
     let fake = FakeServer::enabled();
     let (client, clock) = let_in(&fake);
-    let (_session, mut events) = client.session(ZONE).unwrap();
+    let (_session, mut events) = client.start_session(ZONE).unwrap();
     fake.drop_connection();
     let ended = network::events::wait(&mut events);
     assert_eq!(ended, Some(Event::Ended(Ended::Gone)));
     clock.until_waiting(1);
     assert_eq!(client.standing(), Standing::Away);
     assert_eq!(client.zones(), []);
-    assert!(client.session(ZONE).is_err());
+    assert!(client.start_session(ZONE).is_err());
 
     clock.step(AGAIN);
     assert!(subscribed(&fake, 2));
     assert_eq!(client.standing(), Standing::Enabled);
     assert_eq!(fake.state().asked("register")[1]["token"], TOKEN);
-    client.session(ZONE).expect("a session again");
+    client.start_session(ZONE).expect("a session again");
 }
 
 #[test]
@@ -190,14 +196,14 @@ fn one_turned_away_asks_again_later() {
 fn a_request_refused_or_not_answered_is_an_error() {
     let fake = FakeServer::enabled();
     let (client, clock) = let_in(&fake);
-    let refused = client.session("no such zone").err();
+    let refused = client.start_session("no such zone").err();
     assert!(
         matches!(&refused, Some(Error::Refused { said, .. }) if said == "ZoneNotFound"),
         "{refused:?}"
     );
     fake.state().manners = Manners::Silent;
     let waits = client.clone();
-    let asked = thread::spawn(move || waits.session(ZONE).map(drop));
+    let asked = thread::spawn(move || waits.start_session(ZONE).map(drop));
     clock.until_waiting(2);
     clock.step(ANSWER);
     let late = asked.join().unwrap();

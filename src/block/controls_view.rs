@@ -1,8 +1,9 @@
-//! The controls floating over the bottom of a block: the seek bar, and under
-//! it the time, in the middle the previous file, skip back, play, skip
-//! forward and the next file, and tracks, loop and volume. Where the block
-//! is too narrow for them all, those wanted least go (`PRIORITY`), a group
-//! of them at once.
+//! The controls at the bottom of a block.
+//!
+//! The seek bar is at the top. The row under it has the time on the left, and
+//! the playback buttons in the middle. Casting, tracks, loop and volume are on
+//! the right. If the block is too narrow, the least important controls
+//! disappear first, one group at a time ([`PRIORITY`]).
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -79,7 +80,7 @@ pub(super) fn clearance(shown: bool, live: bool) -> Pixels {
     if shown { height(live) } else { px(0.) }
 }
 
-/// What's under the seek bar.
+/// A control in the row under the seek bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
     Play,
@@ -95,9 +96,11 @@ pub enum Control {
     Loop,
 }
 
-/// The controls under the seek bar, the most wanted first, in groups that
-/// go together: where a block is too narrow for all it has, they go from
-/// the last, a group at once, volume first and play never.
+/// The controls under the seek bar in groups, with the most important group
+/// first.
+///
+/// If a block is too narrow, the groups disappear from the last one, which is
+/// the volume. The play button always stays.
 pub const PRIORITY: [&[Control]; 8] = [
     &[Control::Play],
     &[Control::Previous, Control::Next],
@@ -109,7 +112,7 @@ pub const PRIORITY: [&[Control]; 8] = [
     &[Control::Volume],
 ];
 
-/// Every control in `PRIORITY`, in its order.
+/// Returns all controls of [`PRIORITY`], in the same order.
 pub fn by_priority() -> impl Iterator<Item = Control> {
     PRIORITY.into_iter().flatten().copied()
 }
@@ -160,9 +163,10 @@ fn row_width(controls: &[Control]) -> Pixels {
     middle + side * 2. + CONTROLS_GAP * 2.
 }
 
-/// Those of `present` that a row `width` across has room for: as many of
-/// the most wanted as fit, in `PRIORITY`'s order and a group all or none,
-/// and the first however narrow.
+/// Returns the controls of `present` that fit into a row of this width.
+///
+/// The groups of [`PRIORITY`] are added in order, each as a whole. The first
+/// group is always in the result, even if the row is too narrow for it.
 pub fn fitting(present: &[Control], width: Pixels) -> Vec<Control> {
     let groups: Vec<Vec<Control>> = PRIORITY
         .into_iter()
@@ -201,8 +205,8 @@ pub(super) fn measure(width: Rc<Cell<Option<Pixels>>>) -> impl IntoElement {
     .size_full()
 }
 
-/// The controls' own part of drawing a block: what's in use on them, and
-/// how much room they had.
+/// The state that the controls keep between frames: which of them are in use,
+/// and how much room they had.
 #[derive(Default)]
 pub struct BlockControlsView {
     /// The seek bar is being dragged.
@@ -232,9 +236,9 @@ impl BlockControlsView {
     pub(super) fn in_use(&self, cx: &App) -> bool {
         self.seek_drag.get()
             || self.volume_drag.get()
-            || self.tracks_menu.drawn(cx)
-            || self.cast_menu.drawn(cx)
-            || self.time_menu.drawn(cx)
+            || self.tracks_menu.is_visible(cx)
+            || self.cast_menu.is_visible(cx)
+            || self.time_menu.is_visible(cx)
     }
 
     /// They're hidden: the mouse isn't over them, and no menu is open from
@@ -482,7 +486,7 @@ impl BlockControlsView {
             }));
         Popover::new("tracks-backdrop", button)
             .anchor(Corner::BottomRight, TRACK_MENU_OFFSET)
-            .when(self.tracks_menu.drawn(cx), |this| {
+            .when(self.tracks_menu.is_visible(cx), |this| {
                 this.menu(self.render_tracks_menu(info, theme, cx), self.tracks_menu)
             })
             .on_dismiss(cx.listener(|this, _, _, cx| {

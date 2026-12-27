@@ -1,13 +1,13 @@
-//! What a number was over the last minute, for its graph, and the most it
-//! has been since it was first noted, its peak.
+//! The history of a number: its values in the last minute for a graph, and its
+//! peak.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// How far back a graph looks.
+/// The length of time that a graph shows.
 pub const MINUTE: Duration = Duration::from_secs(60);
 
-/// A number's values over the last minute, oldest first, and its peak.
+/// The values of a number in the last minute, from the oldest, and its peak.
 #[derive(Clone, Debug, Default)]
 pub struct History {
     values: VecDeque<(Instant, f64)>,
@@ -15,9 +15,11 @@ pub struct History {
 }
 
 impl History {
-    /// Note `value`, as it is at `at`, and forget values more than a
-    /// minute before it. One that is no number, or noted before the
-    /// latest, is passed over.
+    /// Adds the value that the number has at `at`, and removes values that are
+    /// more than a minute older.
+    ///
+    /// It ignores a value that is not a number, and one that is older than the
+    /// latest value.
     pub fn note(&mut self, at: Instant, value: f64) {
         if value.is_nan() || self.values.back().is_some_and(|&(latest, _)| at < latest) {
             return;
@@ -33,18 +35,20 @@ impl History {
         self.peak = Some(self.peak.map_or(value, |peak| peak.max(value)));
     }
 
-    /// The most it has been since it was first noted.
+    /// Returns the highest value since the start, or `None` if there is no
+    /// value yet.
     pub fn peak(&self) -> Option<f64> {
         self.peak
     }
 
-    /// The most it has been in the minute it keeps.
-    pub fn most(&self) -> Option<f64> {
+    /// Returns the highest value of the last minute, or `None` if there is no
+    /// value.
+    pub fn max(&self) -> Option<f64> {
         self.values.iter().map(|&(_, value)| value).reduce(f64::max)
     }
 
-    /// Its values in the minute up to `now`, oldest first, each with how
-    /// long before `now` it was noted.
+    /// Returns the values in the minute before `now`, from the oldest. Each
+    /// comes with its age at `now`.
     pub fn minute(&self, now: Instant) -> impl Iterator<Item = (Duration, f64)> + '_ {
         self.values
             .iter()

@@ -1,6 +1,6 @@
-//! What a file says of itself in its tags, for what shows it: a block and
-//! its playlist, the devices it casts to, and the speakers it plays
-//! through.
+//! The tags of a media file, such as its title and its artist.
+//!
+//! Windows, playlists, cast devices and speakers show them.
 
 use std::ffi::CStr;
 use std::path::Path;
@@ -12,25 +12,34 @@ use ffmpeg_next as ffmpeg;
 
 use super::decoder;
 
-/// A file's title, who made it and when, and for a song, the album it's
-/// on, whose that is, and where on it, each there only if the file says.
+/// The tags of a file. Each one is `None` if the file does not have it.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Tags {
+    /// The title.
     pub title: Option<String>,
+    /// The artist.
     pub artist: Option<String>,
+    /// The name of the album.
     pub album: Option<String>,
+    /// The artist of the whole album.
     pub album_artist: Option<String>,
-    /// Its place on its disc, and its disc's among the album's, from 1.
+    /// The number of the track on its disc, from 1.
     pub track: Option<u32>,
+    /// The number of the disc in the album, from 1.
     pub disc: Option<u32>,
+    /// The year of the release.
     pub year: Option<u32>,
 }
 
 impl Tags {
-    /// Those of the file at `path`, as `MediaInfo` has them of one that
-    /// plays, read without playing it.
+    /// Reads the tags of the file at `path`, without playing it. They are the
+    /// same as the tags that a player reports for this file.
     ///
-    /// Reads the disk, so not for the UI thread.
+    /// This reads the disk. Do not call it on the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot open the file.
     pub fn read(path: &Path) -> Result<Self> {
         let input = ffmpeg_safe::input_file(path)
             .with_context(|| format!("could not read the tags of {}", path.display()))?;
@@ -67,7 +76,7 @@ impl Tags {
         }
     }
 
-    /// A title alone.
+    /// Creates tags with only a title, for tests.
     #[cfg(any(test, feature = "testing"))]
     pub fn titled(title: &str) -> Self {
         Self {
@@ -76,7 +85,7 @@ impl Tags {
         }
     }
 
-    /// With those of `others` it doesn't say itself.
+    /// Returns these tags, and takes each missing one from `others`.
     pub fn or(self, others: &Self) -> Self {
         let either = |own: Option<String>, other: &Option<String>| own.or_else(|| other.clone());
         Self {
@@ -90,9 +99,9 @@ impl Tags {
         }
     }
 
-    /// Who made it, as it's shown where there's room for one: the artist,
-    /// or the album's if it has none.
-    pub fn by(&self) -> Option<&str> {
+    /// Returns the one name to show for who made the media: the artist, or
+    /// else the artist of the album.
+    pub fn artist_or_album_artist(&self) -> Option<&str> {
         self.artist.as_deref().or(self.album_artist.as_deref())
     }
 }

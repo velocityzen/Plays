@@ -33,13 +33,13 @@ fn video_with_alpha_is_drawn_scaled_up_as_the_block_says(cx: &mut TestAppContext
         .unwrap();
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
     testing::wait_until(&mut cx, |cx| {
-        testing::all_started(window, 1, cx)
+        testing::tick_and_check_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
     });
     // Its frames are images, which keep their alpha, not surfaces.
@@ -86,13 +86,13 @@ fn video_with_alpha_shows_over_a_checkerboard_a_color_or_whats_behind_the_window
         .unwrap();
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
     testing::wait_until(&mut cx, |cx| {
-        testing::all_started(window, 1, cx)
+        testing::tick_and_check_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
     });
     let view = testing::view_of(window, &block, &cx);
@@ -178,7 +178,7 @@ fn a_block_beside_a_see_through_one_keeps_its_black(cx: &mut TestAppContext) {
         .unwrap();
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     testing::wait_until(&mut cx, |cx| players(cx).len() == 2);

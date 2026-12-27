@@ -1,6 +1,7 @@
-//! What WebVTT's and TTML's styles borrow from CSS and read alike: font
-//! families, hex colors and functions' arguments; and the colors FFmpeg
-//! knows by name, which SubRip's `<font>` takes too.
+//! Parts of CSS that the styles of WebVTT and TTML share.
+//!
+//! They are font families, hexadecimal colors, the arguments of functions and
+//! the names of colors. SubRip uses the names of colors too.
 
 /// The first family `value`, a list of them, names, quoted or not, where
 /// it's read; none for one of `generic`. A quoted name may hold commas.

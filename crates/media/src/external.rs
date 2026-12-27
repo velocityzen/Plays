@@ -1,14 +1,21 @@
-//! Subtitle files that go with a video: beside it and named after it
-//! (`Movie.srt`, `Movie.en.srt`, `Movie.English.forced.ass` for
-//! `Movie.mkv`), the same in a `Subs` or `Subtitles` folder beside it, and
-//! every subtitle file in `Subs/Movie/`, as releases often lay them out.
+//! Subtitle files that belong to a video.
 //!
-//! A file's name says its language and whether it is forced or for the
-//! hearing impaired. They are opened, to see what they hold, while the
-//! video opens, several at once. When one is picked, all its packets are
-//! read, on a thread of its own, as a bitmap file can be tens of megabytes
-//! and on a share far away, and fed to its decoder a little ahead of the
-//! playhead.
+//! The search finds these files for `Movie.mkv`:
+//!
+//! - Files beside the video that have its name, such as `Movie.srt`,
+//!   `Movie.en.srt` and `Movie.English.forced.ass`.
+//! - Files with the same names in a folder `Subs` or `Subtitles` beside the
+//!   video.
+//! - All subtitle files in a folder with the name of the video inside that
+//!   folder, such as `Subs/Movie/`.
+//!
+//! The name of a file can give its language, and whether it is forced or for
+//! the hearing impaired. While the video opens, several files are opened at
+//! once to see what they contain.
+//!
+//! When the user selects a file, a separate thread reads all its packets. This
+//! can take a while, because a file with bitmaps can be large and can be on a
+//! network share. The packets are then decoded a little ahead of the playhead.
 
 use std::fs::{self, DirEntry, File};
 use std::io::Read;
@@ -51,27 +58,29 @@ const ENCODING_SAMPLE_BYTES: u64 = 4 * 1024 * 1024;
 /// the cues still showing then.
 const LOOKBACK: f64 = 30.0;
 
-/// A subtitle file found for a video.
+/// A subtitle file that was found for a video.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub path: PathBuf,
     pub naming: Naming,
 }
 
-/// What a subtitle file's name says about it.
+/// What the name of a subtitle file says about its content.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Naming {
     pub language: Option<String>,
-    /// The rest of the name, if any.
+    /// The rest of the name, or `None` if nothing is left.
     pub title: Option<String>,
     pub forced: bool,
     pub hearing_impaired: bool,
     pub default: bool,
 }
 
-/// The subtitle files for the video at `video`, those beside it first,
-/// each folder's in name order. Names are matched by their bytes, as one
-/// on Linux needn't be UTF-8.
+/// Returns the subtitle files for the video at the path `video`.
+///
+/// The files beside the video come first. The files of each folder are sorted
+/// by name. Names are compared as bytes, because a name on Linux is not always
+/// valid UTF-8.
 pub fn find(video: &Path) -> Vec<Found> {
     let (Some(dir), Some(stem)) = (video.parent(), video.file_stem()) else {
         return Vec::new();
@@ -259,11 +268,14 @@ fn language_tag(part: &str) -> Option<String> {
         .then(|| format!("{base}-{region}"))
 }
 
-/// The subtitle files for the video at `video` that FFmpeg can read, as
-/// tracks, each of their subtitle streams one, numbered as its file numbers
-/// it (they follow the video's), those beside it first. Each is opened to
-/// see what it holds, which can take a while, so several at once, each on
-/// a thread of its own.
+/// Returns the tracks of all subtitle files for the video at the path `video`.
+///
+/// The files beside the video come first. Each subtitle stream of a file is
+/// one track, and has the index that it has in its file. A file that cannot be
+/// read is left out, and the reason is written to the log.
+///
+/// This opens every file, which can take a while. Several files are opened at
+/// once, each on its own thread.
 pub fn tracks(video: &Path) -> Vec<Track> {
     let found = find(video);
     let mut tracks = Vec::new();
@@ -303,10 +315,17 @@ pub fn tracks(video: &Path) -> Vec<Track> {
     tracks
 }
 
-/// The subtitles of the file at `path`, wherever it is and whatever it's
-/// called, as tracks: named as its name says, after `video`'s name as
-/// those beside it are, else all of it, as those in a folder of the
-/// video's own are. Opening it to see can take a while.
+/// Returns the subtitle tracks of the file at `path`, which can have any name
+/// and be in any folder.
+///
+/// If the name of the file starts with the name of `video`, only the rest of
+/// it describes the tracks. Otherwise the whole name does. This opens the
+/// file, which can take a while.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read or has no subtitles that can be
+/// decoded.
 pub fn added(path: &Path, video: Option<&Path>) -> Result<Vec<Track>> {
     let name = path.file_name().unwrap_or_default().as_bytes();
     let base = split_extension(name).map_or_else(
@@ -323,9 +342,16 @@ pub fn added(path: &Path, video: Option<&Path>) -> Result<Vec<Track>> {
 }
 
 impl Found {
-    /// The file's subtitle streams as tracks, numbered as it numbers them,
-    /// if FFmpeg can read it: a VobSub index's languages each one. A TTML
-    /// file's text is its one track, in the language it says.
+    /// Returns the subtitle streams of the file as tracks, with the index that
+    /// they have in the file.
+    ///
+    /// A VobSub index has one track for each language. A TTML file has one
+    /// track, in the language that the file gives.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read or has no subtitles that
+    /// can be decoded.
     pub fn tracks(&self) -> Result<Vec<Track>> {
         Hooked::opening(&self.path);
         if ttml::is_named(&self.path) {
@@ -404,22 +430,21 @@ fn by_class(track: Track, parameters: &codec::Parameters) -> Vec<Track> {
         .collect()
 }
 
-/// What a subtitle file takes from the video it goes with.
+/// The properties of a video that its subtitle files use.
 #[derive(Clone, Debug, Default)]
 pub struct Video {
-    /// Its coded size, which bitmaps that don't say what they're placed on
-    /// go on.
+    /// The coded size of the video in pixels. It is the canvas for bitmaps in
+    /// a file that does not give a canvas size.
     pub canvas: Option<(u32, u32)>,
-    /// Its frames a second, which a file that times its lines in frames
-    /// without saying how many a second is timed in.
+    /// The frame rate of the video. It is used for a file that gives its times
+    /// in frames, but does not give a frame rate.
     pub frame_rate: Option<f64>,
-    /// The fonts its file holds, which lines are drawn with after those of
-    /// their own file.
+    /// The fonts in the video file. They are used after the fonts in the
+    /// subtitle file.
     pub fonts: Option<Arc<Fonts>>,
 }
 
-/// A subtitle file being played: all of it, in the order it's decoded,
-/// and the next to give.
+/// The whole content of a subtitle file, with a position for playback.
 pub struct SubtitleFile {
     held: Held,
     next: usize,
@@ -440,18 +465,20 @@ enum Held {
     Cues(Vec<(f64, Option<f64>, Arc<CueContent>)>),
 }
 
-/// What's due next from a subtitle file.
+/// The next item of a subtitle file.
 pub enum Due<'a> {
-    /// A packet to decode.
+    /// A packet that must be decoded.
     Packet(&'a Packet),
-    /// A cue decoded.
+    /// A cue that is ready to show.
     Cue(Cue),
 }
 
 impl Due<'_> {
-    /// The cues it gives, to `each`: a packet's decoded by `decoder`,
-    /// timed on the media's timeline (which starts at `offset` in the
-    /// file's timestamps), else its own.
+    /// Calls `each` for every cue of this item.
+    ///
+    /// A packet is decoded with `decoder`. `offset` is the time in the
+    /// timestamps of the file where the media starts. A cue that is ready is
+    /// passed on unchanged.
     pub fn cues(self, decoder: &mut SubtitleDecoder, offset: f64, mut each: impl FnMut(Cue)) {
         match self {
             Self::Packet(packet) => decoder.decode(packet, offset, each),
@@ -461,12 +488,17 @@ impl Due<'_> {
 }
 
 impl SubtitleFile {
-    /// Read subtitle stream `stream` of the file at `path`, numbered
-    /// `index` among the tracks, and open a decoder for it, unless `stop`
-    /// is set first. It's timed in `video`'s frames where it doesn't say
-    /// at how many a second, bitmaps that don't say what they are placed
-    /// on go on its picture, and its lines are drawn with its fonts, then
-    /// the video's.
+    /// Reads the subtitle stream `stream` of the file at `path`, and opens a
+    /// decoder for it.
+    ///
+    /// `index` is the number of the track. `video` gives values that the file
+    /// itself can leave out. The fonts of the file are used before the fonts
+    /// of the video.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read, or if `stop` becomes
+    /// `true` before the end.
     pub fn open(
         (path, stream): (&Path, usize),
         index: usize,
@@ -475,7 +507,7 @@ impl SubtitleFile {
     ) -> Result<(SubtitleDecoder, Self)> {
         Hooked::reading(path);
         if ttml::is_named(path) {
-            return Ok((SubtitleDecoder::given(index), Self::ttml(path)?));
+            return Ok((SubtitleDecoder::predecoded(index), Self::ttml(path)?));
         }
         let mut options = Dictionary::new();
         if let Some(frame_rate) = video.frame_rate {
@@ -498,7 +530,7 @@ impl SubtitleFile {
         if input.format().name() == "webvtt" {
             drop(input);
             let file = Self::webvtt(path, encoding)?;
-            return Ok((SubtitleDecoder::given(index), file));
+            return Ok((SubtitleDecoder::predecoded(index), file));
         }
         let fonts = Fonts::new(ffmpeg_safe::attached_fonts(&input), video.fonts.clone());
         let decoder = SubtitleDecoder::new(
@@ -511,7 +543,7 @@ impl SubtitleFile {
             None,
         )?
         .in_file(path, id)
-        .lengths_given(ffmpeg_safe::lengths_given(
+        .with_durations(ffmpeg_safe::has_durations(
             input.format().name(),
             parameters.id(),
         ));
@@ -566,7 +598,7 @@ impl SubtitleFile {
     /// order mark.
     fn webvtt(path: &Path, encoding: Option<&str>) -> Result<Self> {
         let bytes = subtitles::file::read(path).context("reading it")?;
-        let text = SubtitleText::told(encoding).file(&bytes);
+        let text = SubtitleText::with_encoding(encoding).file(&bytes);
         let file = webvtt::File::read(&text).context("it isn't WebVTT")?;
         let cues = file
             .cues
@@ -586,8 +618,11 @@ impl SubtitleFile {
         })
     }
 
-    /// Its times taken from `start` on, a time in its own timestamps: a
-    /// video's subtitles, read whole, from where the video starts.
+    /// Shifts all times, so that they count from `start`, a time in the
+    /// timestamps of the file.
+    ///
+    /// This is for the subtitles of a video that are read as a whole. Their
+    /// times then count from the start of the video.
     pub fn starting_at(mut self, start: f64) -> Self {
         let shift = start - self.start;
         match &mut self.held {
@@ -601,8 +636,8 @@ impl SubtitleFile {
         self
     }
 
-    /// Where its times start, in its own timestamps: what its packets'
-    /// are decoded from.
+    /// Returns the time in the timestamps of the file that counts as 0. Use it
+    /// as the offset to decode packets.
     pub fn start(&self) -> f64 {
         self.start
     }
@@ -615,7 +650,8 @@ impl SubtitleFile {
         }
     }
 
-    /// Go back to a little before `time`.
+    /// Moves to 30 seconds before `time`, so that cues that still show at
+    /// `time` are found again.
     pub fn seek(&mut self, time: f64) {
         let before = |at: f64| at < time - LOOKBACK;
         self.next = match &self.held {
@@ -624,7 +660,8 @@ impl SubtitleFile {
         };
     }
 
-    /// What's next, if it is due by `until`.
+    /// Returns the next item if it is due by `until`, in seconds, and moves
+    /// past it.
     pub fn next(&mut self, until: f64) -> Option<Due<'_>> {
         if self.time(self.next)? > until {
             return None;
@@ -641,10 +678,17 @@ impl SubtitleFile {
     }
 }
 
-/// The lines of stream `stream` of the file at `path`, read whole, each
-/// its start and end on the media's timeline, its times from `start` on,
-/// in its timestamps: what shows, not what only clears the screen, one
-/// with no end ending as the next starts. Fails once `stop` is set.
+/// Reads the stream `stream` of the file at `path`, and returns the start and
+/// end of each line in seconds.
+///
+/// The times count from `start`, a time in the timestamps of the file. The
+/// list leaves out items that only clear the screen. A line without an end
+/// ends when the next item starts.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read, or if `stop` becomes `true`
+/// before the end.
 pub fn lines(
     (path, stream): (&Path, usize),
     video: &Video,
@@ -687,20 +731,26 @@ fn sent(packet: &Packet, time_base: f64) -> f64 {
 /// What reading a subtitle file gives: its decoder and its packets.
 type Loaded = Result<(SubtitleDecoder, SubtitleFile)>;
 
-/// A subtitle file being read on a thread of its own, to play once it is.
-/// Dropped, it stops reading.
+/// A subtitle file that a separate thread reads. The thread stops if this
+/// value is dropped.
 pub struct Reading {
-    /// The track it is.
+    /// The number of the track.
     pub index: usize,
     read: Receiver<Loaded>,
     stop: Arc<AtomicBool>,
 }
 
 impl Reading {
-    /// Read stream `stream` of the file at `path` as track `index`
-    /// (`SubtitleFile::open`), its times from `start` on, showing a SAMI
-    /// file's paragraphs of `class` alone if it's given one, calling
-    /// `done` once it has.
+    /// Starts to read the stream `stream` of the file at `path` as the track
+    /// `index`.
+    ///
+    /// The times count from `start`, a time in the timestamps of the file. For
+    /// a SAMI file, `class` selects the paragraphs of one language. The thread
+    /// calls `done` when the result is ready, also after an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system cannot start a thread.
     pub fn start(
         (path, stream, class): (PathBuf, usize, Option<String>),
         index: usize,
@@ -714,7 +764,7 @@ impl Reading {
             .name("subtitle file".into())
             .spawn(move || {
                 let file = SubtitleFile::open((&path, stream), index, &video, &stopped)
-                    .map(|(decoder, file)| (decoder.showing(class), file.starting_at(start)))
+                    .map(|(decoder, file)| (decoder.with_class(class), file.starting_at(start)))
                     .with_context(|| format!("reading {}", path.display()));
                 if sender.send(file).is_ok() {
                     done();
@@ -724,7 +774,11 @@ impl Reading {
         Ok(Self { index, read, stop })
     }
 
-    /// Its decoder and packets once it is read, or why it couldn't be.
+    /// Returns the decoder and the content of the file, or the error that
+    /// stopped the reading.
+    ///
+    /// Returns `None` while the thread still reads. The result can be taken
+    /// only once.
     pub fn take(&self) -> Option<Loaded> {
         match self.read.try_recv() {
             Ok(read) => Some(read),
@@ -740,9 +794,14 @@ impl Drop for Reading {
     }
 }
 
-/// The encoding of a text subtitle file that is neither UTF-8 nor UTF-16
-/// (which FFmpeg reads itself), by its iconv name, for FFmpeg to convert.
-/// Reads some of it, so not for the UI thread.
+/// Returns the encoding of the text subtitle file at `path`, as a name for
+/// iconv.
+///
+/// Returns `None` if FFmpeg does not have to convert the file. This is the
+/// case for UTF-8, UTF-16 and formats that are not plain text. It also returns
+/// `None` if the file cannot be read.
+///
+/// This reads up to 4 MiB of the file, so do not call it on the UI thread.
 pub fn text_encoding(path: &Path) -> Option<&'static str> {
     let (_, extension) = split_extension(path.file_name()?.as_bytes())?;
     if UNTOLD_EXTENSIONS.contains(&extension) {

@@ -1,9 +1,15 @@
-//! Sizing a window to the videos opened in it: each at its own size, in the
-//! grid's rows or as they were arranged, or in cells shaped as they are
-//! (`locking`), but no bigger than the screen. As files open, however long
-//! that takes (a network drive can take a while), and not if the window
-//! was resized meanwhile; after that the window is the user's to size, or
-//! to have sized so again with Video → Match Video Size.
+//! Fits the size of a window to its videos.
+//!
+//! When files open in a window, it gets the size at which each video shows in
+//! its original size. It is never larger than the screen. The calculation uses
+//! the rows of the grid, or the arrangement that the user made. If the window
+//! is locked to the shape of its media, the `locking` module calculates the
+//! size.
+//!
+//! The size of a video is known only after its file has opened, which can take
+//! a while on a network drive. If the user resizes the window before that, it
+//! keeps its size. Later, the user can fit the window again with Video → Match
+//! Video Size.
 
 use std::time::{Duration, Instant};
 
@@ -124,9 +130,11 @@ impl PlayerWindow {
                 })
     }
 
-    /// Size the window for its videos now, as far as their sizes are
-    /// known, as Video → Match Video Size does. Zoomed too, but not in full
-    /// screen.
+    /// Fits the size of the window to its videos now, as the menu item Video →
+    /// Match Video Size does.
+    ///
+    /// This also works if the window is zoomed, but not in full screen. Videos
+    /// whose size is not known yet are ignored.
     pub fn match_video_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.fit_window(window, Sizing::Asked, cx);
     }
@@ -268,7 +276,7 @@ pub(in crate::player_window) mod screen {
     use super::SCREEN_MARGIN;
     use ui::frame;
 
-    /// The most a window's content can be on its screen.
+    /// Returns the largest size of the content of `window` on its screen.
     pub fn room(window: &Window, cx: &App) -> Size<Pixels> {
         if let Some(room) = super::os::room(window) {
             return room;
@@ -283,9 +291,11 @@ pub(in crate::player_window) mod screen {
         )
     }
 
-    /// Resize the window's content, keeping it where it was as far as the
-    /// screen allows, once the update this is called in is over: the
-    /// window with its frame's margins, where the app draws one.
+    /// Resizes the content of `window` after the current update, and keeps its
+    /// position as far as the screen allows.
+    ///
+    /// If the app draws the frame of the window, the margins of the frame are
+    /// added.
     pub fn set_content_size(window: &mut Window, content: Size<Pixels>, cx: &App) {
         if super::os::set_content_size(window, content, cx) {
             return;

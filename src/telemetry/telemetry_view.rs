@@ -1,7 +1,7 @@
-//! The telemetry window: the facts `telemetry` reads, under a heading
-//! for each part of the app, read again every `REFRESH`, with the graph
-//! of each number kept beside it. One at most; Ctrl-` opens it, on the
-//! screen in use, and closes it.
+//! The telemetry window.
+//!
+//! It reads the state of the app again after each `REFRESH`, and shows it
+//! under headings, with the graphs beside the numbers. Only one can be open.
 
 use std::time::Instant;
 
@@ -27,6 +27,7 @@ use ui::theme::text::TextStyle;
 
 const TITLE: &str = "Telemetry";
 
+/// The content of the telemetry window.
 pub struct TelemetryView {
     /// The facts read last, and the graphs of those kept.
     facts: Option<Facts>,
@@ -50,13 +51,15 @@ fn open(cx: &App) -> Option<WindowHandle<TelemetryView>> {
         .then_some(handle)
 }
 
-/// Whether the telemetry window is open.
+/// Returns `true` if the telemetry window is open.
 pub fn is_open(cx: &App) -> bool {
     open(cx).is_some()
 }
 
-/// Open the telemetry window, or close it, as `turn` has it, given
-/// whether it's open; one open comes to the front as it's opened again.
+/// Opens or closes the telemetry window.
+///
+/// `turn` gets whether the window is open, and returns whether it must be
+/// open. If it is open and must stay open, it comes to the front.
 pub fn turn_window(turn: impl FnOnce(bool) -> bool, cx: &mut App) {
     let open = open(cx);
     match (open, turn(open.is_some())) {

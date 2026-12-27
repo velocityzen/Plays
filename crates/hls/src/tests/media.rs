@@ -403,7 +403,7 @@ fn starts(master: &str, first: &str) -> Vec<Option<f64>> {
     assert_eq!(master.variants.len(), 2);
     [first, HLS_PARSE_MEDIA]
         .map(|text| parse(&format!("{text}#EXT-X-ENDLIST\n")).unwrap())
-        .map(|list| list.asked_start(master.start))
+        .map(|list| list.requested_start(master.start))
         .into()
 }
 

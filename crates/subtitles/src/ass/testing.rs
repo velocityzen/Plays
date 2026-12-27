@@ -1,4 +1,4 @@
-//! What the ASS tests read lines with.
+//! Helpers for the ASS tests.
 
 use super::{Dialogue, Script, parse};
 use crate::cue::Text;

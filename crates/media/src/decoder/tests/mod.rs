@@ -20,7 +20,7 @@ use crate::frame_cache::tests::picture;
 use crate::frame_cache::{self, Decoded, FrameCache, Keeper, Made, Place};
 use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
-use crate::testing::{changed, changed_since, changes, fixture, until};
+use crate::testing::{changed, changes, fixture, until, wait_for_change};
 use crate::tests::{options, stepped_options};
 
 const OPTIONS: DecodeOptions = DecodeOptions {
@@ -626,7 +626,7 @@ fn round(session: &mut Session, decoders: &mut Decoders, demuxer: &Demuxer) -> V
     let decoded = decode_video(session, decoders, demuxer);
     let frames: Vec<_> = session.shared.frames().unwrap().drain(..).collect();
     if !decoded && frames.is_empty() {
-        changed_since(seen);
+        wait_for_change(seen);
     }
     frames
         .iter()
@@ -681,7 +681,7 @@ fn its_frames_queued_full_its_decode_thread_still_gives_out_the_runs_after_them(
         while left(&demuxer) > 0 && !shared.refused() {
             let seen = changes();
             if !decode_video(&mut session, &mut decoders, &demuxer) {
-                changed_since(seen);
+                wait_for_change(seen);
             }
             let queued = shared.frames().unwrap().len();
             assert!(queued <= most, "{queued} queued");
@@ -716,7 +716,7 @@ fn with_frames_of_its_runs_still_to_come_its_decode_thread_doesnt_say_its_video_
         while left(&demuxer) > 0 && !shared.refused() {
             let seen = changes();
             if !decode_video(&mut session, &mut decoders, &demuxer) {
-                changed_since(seen);
+                wait_for_change(seen);
             }
         }
         if shared.refused() {
@@ -730,7 +730,7 @@ fn with_frames_of_its_runs_still_to_come_its_decode_thread_doesnt_say_its_video_
         until(|| {
             let decoded = decode_video(&mut session, &mut decoders, &demuxer);
             assert!(!shared.video_ended());
-            !decoded && !twin.at_work()
+            !decoded && !twin.is_working()
         });
         assert!(!shared.video_ended());
         // Taken off as they come, it ends once all are queued.

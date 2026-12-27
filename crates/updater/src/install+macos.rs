@@ -1,4 +1,5 @@
-//! An update swapped in at once by `renamex_np`, where the volume can.
+//! Replaces the app bundle in one step with `renamex_np`, if the volume
+//! supports it.
 
 use std::io;
 use std::path::Path;

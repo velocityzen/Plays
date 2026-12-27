@@ -1,12 +1,15 @@
-//! What a text field's edits are undone and done again to. Characters typed
-//! one after another are one edit, as are those erased one after another.
+//! The undo history of a text field.
+//!
+//! Characters that the user types one after another are one edit. Characters
+//! that the user deletes one after another are also one edit. The history
+//! keeps the last 100 edits.
 
 use std::ops::Range;
 
 use gpui::SharedString;
 
 /// The most edits kept to undo.
-const MOST: usize = 100;
+const MAX_EDITS: usize = 100;
 
 /// What a field held before an edit, or after one undone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,8 +44,11 @@ pub(super) struct History {
 }
 
 impl History {
-    /// An edit is about to change what's `held`: `step`, if it's one of a
-    /// run.
+    /// Records an edit. Call it before the edit changes the text.
+    ///
+    /// `held` is the content before the edit. `step` is the typed or deleted
+    /// character, or `None` for another edit. If the step continues the
+    /// previous one, both are undone together.
     pub fn edit(&mut self, held: Held, step: Option<Step>) {
         self.redo.clear();
         let goes_on = (self.last.zip(step))
@@ -51,13 +57,16 @@ impl History {
         if goes_on {
             return;
         }
-        if self.undo.len() == MOST {
+        if self.undo.len() == MAX_EDITS {
             self.undo.remove(0);
         }
         self.undo.push(held);
     }
 
-    /// What was held before the last edit, given what's `held` now.
+    /// Returns the content before the last edit, or `None` if there is no edit
+    /// to undo.
+    ///
+    /// `held` is the current content, which [`redo`](Self::redo) can restore.
     pub fn undo(&mut self, held: Held) -> Option<Held> {
         self.last = None;
         let before = self.undo.pop()?;
@@ -65,7 +74,10 @@ impl History {
         Some(before)
     }
 
-    /// What was held before the last undo, given what's `held` now.
+    /// Returns the content before the last undo, or `None` if there is nothing
+    /// to redo.
+    ///
+    /// `held` is the current content, which [`undo`](Self::undo) can restore.
     pub fn redo(&mut self, held: Held) -> Option<Held> {
         self.last = None;
         let after = self.redo.pop()?;

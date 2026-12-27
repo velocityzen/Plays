@@ -1,8 +1,8 @@
-//! Other systems' colors aren't read.
+//! System colors on other systems than macOS, where they are not available.
 
 use crate::theme::Palette;
 
-/// None: the theme's own colors are used.
+/// Returns `None`, so that the theme uses its own colors.
 pub fn palette(_: bool) -> Option<Palette> {
     None
 }

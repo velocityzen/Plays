@@ -19,7 +19,7 @@ fn a_value_noted_is_the_latest_and_the_peak_till_a_greater_one() {
     let start = Instant::now();
     let mut history = History::default();
     assert_eq!(
-        (latest(&history, start), history.peak(), history.most()),
+        (latest(&history, start), history.peak(), history.max()),
         (None, None, None)
     );
     history.note(start, 3.);
@@ -30,7 +30,7 @@ fn a_value_noted_is_the_latest_and_the_peak_till_a_greater_one() {
     history.note(start + seconds(1), 5.);
     history.note(start + seconds(2), 4.);
     assert_eq!(
-        (latest(&history, start), history.peak(), history.most()),
+        (latest(&history, start), history.peak(), history.max()),
         (Some(4.), Some(5.), Some(5.))
     );
 }
@@ -59,7 +59,7 @@ fn values_more_than_a_minute_old_are_forgotten_but_the_peak_stays() {
     history.note(start, 9.);
     history.note(start + seconds(30), 2.);
     history.note(start + seconds(61), 1.);
-    assert_eq!(history.most(), Some(2.));
+    assert_eq!(history.max(), Some(2.));
     assert_eq!(history.peak(), Some(9.));
     let minute: Vec<_> = history.minute(start + seconds(61)).collect();
     assert_eq!(minute, [(seconds(31), 2.), (seconds(0), 1.)]);

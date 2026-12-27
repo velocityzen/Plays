@@ -1,4 +1,5 @@
-//! Plays: a small video and audio player that plays many files at once.
+//! Plays, a small player for video and sound that plays many files at the same
+//! time.
 
 mod addresses;
 mod api;

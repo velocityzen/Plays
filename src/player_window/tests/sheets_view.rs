@@ -114,7 +114,7 @@ fn start(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     (window, cx)
 }
 

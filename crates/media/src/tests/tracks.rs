@@ -103,13 +103,13 @@ fn names_languages() {
 
 #[test]
 fn a_language_is_kept_by_its_first_code() {
-    assert_eq!(language("en"), Some("eng"));
-    assert_eq!(language("ENG"), Some("eng"));
-    assert_eq!(language("english"), Some("eng"));
-    assert_eq!(language("fra"), Some("fre"));
-    assert_eq!(language("Norwegian Bokmål"), Some("nob"));
-    assert_eq!(language("british"), None);
-    assert_eq!(language("pt-BR"), None, "no regions");
+    assert_eq!(canonical_language_code("en"), Some("eng"));
+    assert_eq!(canonical_language_code("ENG"), Some("eng"));
+    assert_eq!(canonical_language_code("english"), Some("eng"));
+    assert_eq!(canonical_language_code("fra"), Some("fre"));
+    assert_eq!(canonical_language_code("Norwegian Bokmål"), Some("nob"));
+    assert_eq!(canonical_language_code("british"), None);
+    assert_eq!(canonical_language_code("pt-BR"), None, "no regions");
 }
 
 #[test]

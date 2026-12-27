@@ -1,18 +1,26 @@
-//! The audio outputs players play through, and which devices those are.
-//! The app's plays through the one picked in Settings → Audio, or the
-//! system's default. A block may play through a device of its own
-//! instead, and a window sent to a TV through its speakers: each device's
-//! output is shared by every block playing through it. While a device
-//! picked isn't connected, its sound waits for it (players keep playing,
-//! silently) or goes through the system's default, as settings say; either
-//! way it goes back to the device as soon as it's there. Each output
-//! opens its devices on a thread of its own, as that can take a while.
-//! AirPlay speakers are outputs like the rest (`speakers.rs`); one that
-//! wants its PIN has a window ask for it, and is played through once
-//! paired. The engine names no window: it asks the app's windows what
-//! only they can do through `Windows`, which the app sets. So are Bluetooth headphones and speakers paired with this
-//! computer while they aren't connected (`bluetooth.rs`): picking one
-//! connects it.
+//! The audio engine: the outputs that players play through, and the device of
+//! each output.
+//!
+//! The output of the app plays through the device that is picked in Settings →
+//! Audio, or through the default device of the system. A block can have a
+//! device of its own. A window on a TV can play through the speakers of the
+//! TV. All blocks that play through the same device share one output.
+//!
+//! If a picked device is not connected, the settings decide what happens.
+//! Either the sound waits for the device while the players continue in
+//! silence, or it goes through the default device of the system. In both
+//! cases, the sound returns to the picked device when it is connected again.
+//!
+//! Opening a device can take a while, so each output opens its devices on its
+//! own thread.
+//!
+//! AirPlay speakers are outputs too (`speakers`). If a speaker asks for a PIN,
+//! a window asks the user for it, and the sound starts after the pairing.
+//! Bluetooth headphones and speakers that are paired but not connected are
+//! also outputs (`bluetooth`). Plays connects them when the user picks them.
+//!
+//! The engine does not know the windows of the app. It asks them for what only
+//! they can do through [`Windows`], which the app sets.
 
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,21 +53,22 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// How long until a device that is there but wouldn't play is tried again.
 const RETRY_AFTER: Duration = Duration::from_secs(10);
 
-/// Where the sound goes.
+/// Where the sound of an output goes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
-    /// Through this device. `missing` names the device picked, when this is
-    /// the system's default standing in for it.
+    /// The sound plays through the device `playing`. If the default device of
+    /// the system replaces a missing device, `missing` is the name of that
+    /// missing device.
     Device {
         playing: Playing,
         missing: Option<String>,
     },
-    /// Nowhere: the device picked, named, isn't connected, and settings say
-    /// to wait for it.
+    /// There is no sound. The settings say to wait for the picked device,
+    /// which has this name.
     Waiting(String),
-    /// Nowhere, for this reason.
+    /// There is no sound, for this reason.
     Unavailable(String),
-    /// Nowhere yet: the device named is being opened.
+    /// There is no sound yet. The device with this name is being opened.
     Opening(String),
 }
 
@@ -139,7 +148,7 @@ fn device_thread(
     requests: Receiver<Request>,
     events: UnboundedSender<Event>,
 ) {
-    let mut output = AudioOutput::with_mixer(mixer).showing(showing);
+    let mut output = AudioOutput::with_mixer(mixer).with_showing(showing);
     while let Ok(first) = requests.recv() {
         let mut asked: Vec<Request> = std::iter::once(first).chain(requests.try_iter()).collect();
         // A routing asked for since makes what was asked before it moot.
@@ -402,28 +411,29 @@ struct DeviceOutput {
     output: Mutex<Output>,
 }
 
-/// A hold on the output of a device a block plays through instead of the
-/// app's, or a window following a screen's speakers: every block and
-/// window playing through it has one, and it closes once none does,
-/// however they're let go of.
+/// A share in the output of a device.
+///
+/// Each block that plays through its own device holds a lease. So does each
+/// window that follows the speakers of a screen. The output closes when the
+/// last lease is dropped.
 pub struct OutputLease {
     output: Arc<DeviceOutput>,
     mixer: Arc<Mixer>,
 }
 
 impl OutputLease {
-    /// The device it plays through.
+    /// Returns the device of the output.
     pub fn device(&self) -> &AudioDevice {
         &self.output.device
     }
 
-    /// What's played through it is played into.
+    /// Returns the mixer that takes the sound to play through this output.
     pub fn mixer(&self) -> &Arc<Mixer> {
         &self.mixer
     }
 }
 
-/// The audio outputs, shared by every player.
+/// The audio outputs that all players share. This is a global of the app.
 pub struct AudioEngine {
     /// The app's: what every block without a device of its own plays
     /// through.
@@ -447,8 +457,10 @@ pub struct AudioEngine {
 
 impl Global for AudioEngine {}
 
-/// What the audio engine asks of the app's windows, as only they can: set
-/// by the app as it starts. Without it, nothing is asked of them.
+/// The requests of the audio engine to the windows of the app.
+///
+/// The app sets this global when it starts. Without it, the engine asks the
+/// windows nothing.
 #[derive(Clone)]
 pub struct Windows {
     pub ask_for_pin: AskForPin,
@@ -456,17 +468,24 @@ pub struct Windows {
     pub speaker_asks: SpeakerAsks,
 }
 
-/// Ask for the PIN or password (`Asks`) that output `AudioDevice` wants,
-/// and pair with it by `StartPairing`.
+/// Asks the user for the PIN or the password of a device, and pairs with the
+/// device.
+///
+/// The arguments are the device, what it asks for, and the function that
+/// starts the pairing.
 pub type AskForPin = Rc<dyn Fn(AudioDevice, Asks, StartPairing, &mut App)>;
 
-/// Output `&str` is picked no longer: the blocks and windows playing
-/// through it play through the app's output.
+/// Moves the blocks and windows that play through an output back to the output
+/// of the app.
+///
+/// The argument is the id of the output that is not picked anymore.
 pub type Unpick = Rc<dyn Fn(&str, &mut App)>;
 
-/// The speaker of the output that plays through `AudioDevice`, or the
-/// app's with `None`, asks for `Command`: by its own buttons, its touch,
-/// Siri, or a remote.
+/// Carries out a command that a speaker sent, such as pause.
+///
+/// The command comes from the buttons or the touch surface of the speaker,
+/// from Siri, or from a remote control. The first argument is the device of
+/// the output. `None` is the output of the app.
 pub type SpeakerAsks = Rc<dyn Fn(Option<AudioDevice>, Command, &mut App)>;
 
 impl Global for Windows {}
@@ -647,9 +666,11 @@ impl AudioEngine {
         (windows.ask_for_pin)(device, asks, start, cx);
     }
 
-    /// An output device that wanted its PIN was paired with: the outputs
-    /// not playing through what they want try it again.
-    pub fn paired(cx: &mut App) {
+    /// Tries the picked devices again after a pairing.
+    ///
+    /// Call this when a device that asked for a PIN is paired. Only the
+    /// outputs that do not play through their picked device open it again.
+    pub fn retry_after_pairing(cx: &mut App) {
         let engine = cx.global::<Self>();
         if !matches!(engine.main.route, Route::Device { missing: None, .. }) {
             Self::reroute(cx);
@@ -665,11 +686,13 @@ impl AudioEngine {
         cx.refresh_windows();
     }
 
-    /// What picked output `id` no longer does, rather than wait for it,
-    /// silent, as when it wanted its PIN and the sheet asking for it closed
-    /// without pairing, or it was forgotten: the app's output goes back to
-    /// the system's default, and a block's, or a window's following a
-    /// screen, to the app's output.
+    /// Removes output `id` from everything that picked it.
+    ///
+    /// The output of the app returns to the default device of the system.
+    /// Blocks, and windows that follow a screen, return to the output of the
+    /// app. This prevents silence while they wait for a device that the user
+    /// gave up. For example, the user closed the PIN sheet without pairing, or
+    /// removed the pairing in Settings.
     pub fn unpick(id: &str, cx: &mut App) {
         let picked = |pick: Option<&AudioDevice>| pick.is_some_and(|pick| pick.id == id);
         if picked(cx.global::<Settings>().audio_output.device.as_ref()) {
@@ -749,13 +772,13 @@ impl AudioEngine {
         }
     }
 
-    /// Output device `device` was picked, for the app or a block, even
-    /// picked again: if it's a Bluetooth device paired with this computer
-    /// that isn't connected, connect it, in the background. What picked it
-    /// plays through it once it's up, as through any device picked that
-    /// comes back. Nothing else connects one: not starting the app, nor one
-    /// going away.
-    pub fn bring(device: &AudioDevice, cx: &App) {
+    /// Connects `device` in the background if it is a paired Bluetooth device
+    /// that is not connected.
+    ///
+    /// Call this each time the user picks a device, for the app or for a
+    /// block, also if it was picked before. The sound moves to the device when
+    /// its output is ready. Nothing else connects a Bluetooth device.
+    pub fn connect_bluetooth(device: &AudioDevice, cx: &App) {
         let Some(devices) = cx
             .try_global::<Self>()
             .and_then(|engine| engine.devices.clone())
@@ -778,10 +801,12 @@ impl AudioEngine {
             .ok();
     }
 
-    /// A lease on `device`'s output, for a block, or a window following a
-    /// screen, to play through instead of the app's: the one played
-    /// through already, or a new one, which closes once no lease on it is
-    /// held.
+    /// Returns a lease on the output of `device`, for a block or for a window
+    /// that follows a screen.
+    ///
+    /// All leases on the same device share one output. The first lease opens
+    /// it, and it closes when the last lease is dropped. Returns `None` if the
+    /// audio engine is not started.
     pub fn lease(device: &AudioDevice, cx: &mut App) -> Option<OutputLease> {
         if !cx.has_global::<Self>() {
             return None;
@@ -817,7 +842,8 @@ impl AudioEngine {
         Some(OutputLease { output, mixer })
     }
 
-    /// Every output's volume, over each player's.
+    /// Sets the volume of every output, from 0 to 1. The volume of each player
+    /// applies on top of it.
     pub fn set_master_volume(volume: f32, cx: &App) {
         if let Some(engine) = cx.try_global::<Self>() {
             engine.main.mixer.set_master_volume(volume);
@@ -827,9 +853,10 @@ impl AudioEngine {
         }
     }
 
-    /// What plays, for the AirPlay speakers to show: `now` through the
-    /// output of `device`, or the app's with `None`; nothing through the
-    /// others.
+    /// Sets what an AirPlay speaker shows about the media that plays.
+    ///
+    /// `now` goes to the output of `device`, or to the output of the app if
+    /// `device` is `None`. All other outputs show nothing.
     pub fn show(device: Option<&AudioDevice>, now: Option<NowPlaying>, cx: &App) {
         let Some(engine) = cx.try_global::<Self>() else {
             return;
@@ -843,8 +870,8 @@ impl AudioEngine {
         }
     }
 
-    /// What plays through the output of `device`, or the app's with
-    /// `None`, for its speaker to show.
+    /// Returns what the speaker of an output shows. `None` as `device` is the
+    /// output of the app.
     #[cfg(test)]
     pub fn shown(device: Option<&AudioDevice>, cx: &App) -> Option<NowPlaying> {
         let engine = cx.try_global::<Self>()?;
@@ -856,8 +883,10 @@ impl AudioEngine {
         showing.now()
     }
 
-    /// List the output devices again, in the background, for Settings,
-    /// the Audio menu and the cast menu.
+    /// Updates the list of output devices in the background.
+    ///
+    /// Settings, the Audio menu and the cast menu show this list. The windows
+    /// are drawn again if it changed.
     pub fn list_devices(cx: &mut App) {
         let Some(devices) = cx
             .try_global::<Self>()
@@ -924,28 +953,33 @@ impl AudioEngine {
         cx.refresh_windows();
     }
 
-    /// The app's output's mixer.
+    /// Returns the mixer of the app's output, or `None` if the audio engine is
+    /// not started.
     pub fn mixer(cx: &App) -> Option<Arc<Mixer>> {
         Some(cx.try_global::<Self>()?.main.mixer.clone())
     }
 
-    /// The output devices, as last listed.
+    /// Returns the output devices from the last update of the list.
     pub fn devices(cx: &App) -> &[DeviceInfo] {
         cx.try_global::<Self>().map_or(&[], |engine| &engine.listed)
     }
 
-    /// Where the app's sound goes.
+    /// Returns where the sound of the app goes, or `None` if the audio engine
+    /// is not started.
     pub fn route(cx: &App) -> Option<&Route> {
         cx.try_global::<Self>().map(|engine| &engine.main.route)
     }
 
-    /// Where the app's sound goes, in a few words.
+    /// Returns a short text for the user that says where the sound of the app
+    /// goes.
     pub fn device_description(cx: &App) -> String {
         described(Self::route(cx))
     }
 
-    /// Each output, the app's first, with where its sound goes, in a few
-    /// words, and how many players it mixes.
+    /// Returns a short description of each output and the number of players
+    /// that it mixes.
+    ///
+    /// The output of the app is first. Only debug builds have this function.
     #[cfg(debug_assertions)]
     pub fn outputs(cx: &App) -> Vec<(String, usize)> {
         let Some(engine) = cx.try_global::<Self>() else {

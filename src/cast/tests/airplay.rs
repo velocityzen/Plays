@@ -74,11 +74,11 @@ fn without_a_tests_hooks_airplay_finds_no_more_and_goes_by_the_systems_clock() {
 
     assert!(Unhooked.found().is_empty());
     let tv = FakeReceiver::start(Kind::OldTv);
-    let sender = Pairings::load(&crate::files::Folder::app(), None).sender();
+    let sender = Pairings::load(&crate::files::Folder::app(), None).sender_or_create();
     let ahead = Instant::now() + Duration::from_secs(60 * 60);
     let stepped = Clock::stepped(ahead);
     let (session, _events) =
-        VideoSession::connect_by(&tv.device(), None, &sender, stepped).unwrap();
+        VideoSession::connect_with_clock(&tv.device(), None, &sender, stepped).unwrap();
     assert_eq!(Hooked::clock_of(&session).now(), ahead);
     assert!(<Unhooked as Hooks>::clock_of(&session).now() < ahead);
     let (session, _events) = Unhooked.connect(&tv.device(), None, &sender).unwrap();
@@ -98,7 +98,7 @@ fn a_tests_airplay_finds_its_fakes_and_goes_by_its_clock() {
     let found: Vec<_> = target.found().into_iter().map(|found| found.id).collect();
     assert_eq!(found, [tv.device().id]);
     let receiver = target.receiver(&target.devices()[0]).unwrap();
-    let sender = target.pairings.sender();
+    let sender = target.pairings.sender_or_create();
     let (session, _events) = target.hooks.connect(&receiver, None, &sender).unwrap();
     assert_eq!(session.clock().now(), ahead);
 }

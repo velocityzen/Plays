@@ -16,10 +16,10 @@ struct Quiet;
 
 impl Watch for Quiet {}
 
-/// Software options, `most_ahead` frames ahead.
-fn options(most_ahead: usize) -> Options {
+/// Software options, `max_ahead` frames ahead.
+fn options(max_ahead: usize) -> Options {
     Options {
-        most_ahead,
+        max_ahead,
         in_memory: false,
         gpu_only: false,
         playing: false,
@@ -100,7 +100,7 @@ pub(super) fn settled(decoding: &Decoding) -> (usize, usize) {
     let mut state = control.state.lock();
     while state.stage == Stage::Decoding
         || (state.stage != Stage::Gone
-            && !(state.jobs.is_empty() || state.frames_out() >= control.most_ahead))
+            && !(state.jobs.is_empty() || state.frames_out() >= control.max_ahead))
     {
         control.changed.wait(&mut state);
     }
@@ -112,7 +112,7 @@ fn it_decodes_each_run_it_is_given_to_its_end_its_frames_in_turn() {
     // With frames that show after others that follow them, and without.
     for clip in ["clip.mp4", "clip-ip.mkv"] {
         let (decoding, time_base, packets) = decoding_of(clip);
-        assert!(decoding.opened());
+        assert!(decoding.wait_until_open());
         for packets in packets.chunks(25) {
             give(&decoding, packets);
             assert!(decoding.give(Job::End));
@@ -120,7 +120,7 @@ fn it_decodes_each_run_it_is_given_to_its_end_its_frames_in_turn() {
         let mut expected = run(0, 25);
         expected.extend(run(25, 50));
         assert_eq!(outs(&decoding, time_base, 2), expected, "{clip}");
-        assert!(decoding.idle(), "{clip}");
+        assert!(decoding.is_idle(), "{clip}");
         assert!(decoding.next_out().is_none(), "{clip}: all out");
     }
 }
@@ -142,7 +142,7 @@ fn nothing_of_what_it_was_given_before_its_let_go_of_comes_out() {
     give(&decoding, &packets[..10]);
     let (_, out) = settled(&decoding);
     assert!(out >= 3, "{out}");
-    decoding.let_go();
+    decoding.clear();
     assert_eq!((decoding.waiting(), decoding.take().is_none()), (0, true));
     give(&decoding, &packets[25..]);
     assert!(decoding.give(Job::End));
@@ -153,8 +153,8 @@ fn nothing_of_what_it_was_given_before_its_let_go_of_comes_out() {
 fn with_no_decoder_its_gone_taking_nothing() {
     let (_, _, packets) = packets(&fixture("clip.mp4"));
     let decoding = Decoding::spawn("test", || None, options(AHEAD), Arc::new(Quiet)).unwrap();
-    assert!(!decoding.opened());
-    assert!(decoding.gone());
+    assert!(!decoding.wait_until_open());
+    assert!(decoding.is_finished());
     assert!(!decoding.give(Job::Packet {
         packet: packets[0].clone(),
         left_out: false,
@@ -162,7 +162,7 @@ fn with_no_decoder_its_gone_taking_nothing() {
     assert!(!decoding.give(Job::End));
     assert!(decoding.take().is_none());
     assert!(decoding.next_out().is_none());
-    assert!(decoding.idle());
+    assert!(decoding.is_idle());
     assert_eq!(decoding.waiting(), 0);
 }
 
@@ -187,10 +187,10 @@ fn one_that_panics_says_why_and_is_gone() {
     let decoding = spawned(&parameters, time_base, false, options(AHEAD), watch.clone());
     give(&decoding, &packets[..1]);
     assert!(decoding.next_out().is_none());
-    assert!(decoding.gone());
+    assert!(decoding.is_finished());
     let why = watch.0.lock().clone().unwrap_or_default();
     assert!(why.contains("panicking for a test"), "{why}");
-    assert!(decoding.idle(), "none waits on it");
+    assert!(decoding.is_idle(), "none waits on it");
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn one_that_decodes_on_the_gpu_alone_stops_once_its_decoder_goes_on_in_software(
             }
         };
         if gpu_only {
-            assert!(!ended && decoding.gone(), "it stops");
+            assert!(!ended && decoding.is_finished(), "it stops");
             assert!(frames <= 1, "{frames} frames");
         } else {
             assert!(ended, "it goes on");
@@ -289,7 +289,7 @@ fn on_the_gpu_its_frames_stay_there_or_come_to_memory_and_count_as_playback_as_a
 fn told_to_decode_no_frame_ahead_it_decodes_one_ahead() {
     let (parameters, time_base, packets) = packets(&clip());
     let decoding = spawned(&parameters, time_base, false, options(0), Arc::new(Quiet));
-    assert_eq!(decoding.most_ahead(), 1);
+    assert_eq!(decoding.max_ahead(), 1);
     give(&decoding, &packets);
     assert!(decoding.give(Job::End));
     let frames = packets.len() as i64;
@@ -313,7 +313,7 @@ fn on_the_gpu_alone_one_whose_decoder_opened_in_software_stops_at_once() {
     }
     decoding.give(Job::End);
     assert!(decoding.next_out().is_none(), "nothing out");
-    assert!(decoding.gone() && decoding.idle());
+    assert!(decoding.is_finished() && decoding.is_idle());
 }
 
 /// Holds each packet till the test lets it be decoded: says when the
@@ -341,11 +341,11 @@ fn seen_from_another_thread_it_is_at_work_while_it_decodes_or_can_take_a_packet(
     });
     let decoding = spawned(&parameters, time_base, false, options(2), watch);
     let seen = decoding.seen();
-    assert!(!seen.at_work() && seen.changes() == 0, "given nothing");
+    assert!(!seen.is_working() && seen.changes() == 0, "given nothing");
     // Taken, and decoding.
     give(&decoding, &packets[..3]);
     at_packet.recv().unwrap();
-    assert!(seen.at_work());
+    assert!(seen.is_working());
     assert_eq!(seen.changes(), 1, "taken");
     // Done: each packet a frame out, and once two are, no room.
     go.send(()).unwrap();
@@ -353,15 +353,15 @@ fn seen_from_another_thread_it_is_at_work_while_it_decodes_or_can_take_a_packet(
     assert_eq!(seen.changes(), 3, "done, and the next taken");
     go.send(()).unwrap();
     assert_eq!(settled(&decoding), (1, 2));
-    assert!(!seen.at_work(), "a packet waits, with no room");
+    assert!(!seen.is_working(), "a packet waits, with no room");
     assert_eq!(seen.changes(), 4);
     // Room again, for the last.
     assert!(matches!(decoding.take(), Some(Out::Frame(_))));
-    assert!(seen.at_work(), "room for the one waiting");
+    assert!(seen.is_working(), "room for the one waiting");
     at_packet.recv().unwrap();
     go.send(()).unwrap();
     assert_eq!(settled(&decoding), (0, 2));
-    assert!(!seen.at_work() && seen.changes() == 6, "all done");
+    assert!(!seen.is_working() && seen.changes() == 6, "all done");
 }
 
 #[test]
@@ -369,8 +369,8 @@ fn seen_from_another_thread_one_gone_or_let_go_of_is_never_at_work() {
     // With no decoder: gone at once, once.
     let decoding = Decoding::spawn("test", || None, options(AHEAD), Arc::new(Quiet)).unwrap();
     let seen = decoding.seen();
-    assert!(!decoding.opened() && decoding.gone());
-    assert!(!seen.at_work());
+    assert!(!decoding.wait_until_open() && decoding.is_finished());
+    assert!(!seen.is_working());
     assert_eq!(seen.changes(), 1, "gone");
     // Let go of with packets waiting for room: stopped, and gone.
     let (decoding, _, packets) = decoding_of("clip-ip.mkv");
@@ -379,6 +379,6 @@ fn seen_from_another_thread_one_gone_or_let_go_of_is_never_at_work() {
     assert_eq!(settled(&decoding), (25 - AHEAD, AHEAD));
     let changes = seen.changes();
     drop(decoding);
-    assert!(!seen.at_work(), "a view outlives it");
+    assert!(!seen.is_working(), "a view outlives it");
     assert_eq!(seen.changes(), changes + 1, "gone");
 }

@@ -1,6 +1,8 @@
-//! Playlist files, `.m3u`, `.m3u8` and `.pls`: what they list, to play one
-//! after another in a block. An HLS playlist is a stream, which FFmpeg
-//! plays, not a list of files.
+//! Playlist files in the formats M3U (`.m3u`, `.m3u8`) and PLS (`.pls`).
+//!
+//! A playlist file lists files and streams to play one after another. An HLS
+//! playlist also has the extension `.m3u8`, but it describes one stream.
+//! FFmpeg plays it, so this module does not read it as a list.
 
 use std::fs::File;
 use std::io::Read;
@@ -10,9 +12,9 @@ use std::path::{Component, Path, PathBuf};
 use url::{Host, Url};
 
 use super::decoder;
-use super::source::{Source, file_at, has_zero, media_in};
+use super::source::{Source, contains_nul, file_at, media_in};
 
-/// The extensions of playlist files, lowercase.
+/// The file name extensions of playlist files, in lower case.
 pub const EXTENSIONS: [&str; 3] = ["m3u", "m3u8", "pls"];
 
 /// A playlist longer than this isn't read.
@@ -21,7 +23,7 @@ const MAX_BYTES: usize = 4 << 20;
 /// How deep playlists listing playlists are followed.
 const MAX_DEPTH: usize = 4;
 
-/// Whether `path` is named as a playlist file is.
+/// Returns `true` if `path` has the extension of a playlist file.
 pub fn is_playlist_file(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -32,9 +34,11 @@ pub fn is_playlist_file(path: &Path) -> bool {
         })
 }
 
-/// Whether `url` names a playlist of files over HTTP, which `fetch` reads:
-/// one ending `.m3u` or `.pls`. One ending `.m3u8` is taken for HLS, as
-/// nearly all are, and opened as a stream without being read first.
+/// Returns `true` if `url` is the HTTP address of a playlist that [`fetch`]
+/// can read. Its path ends with `.m3u` or `.pls`.
+///
+/// An address that ends with `.m3u8` is nearly always an HLS stream. The
+/// result is therefore `false`, and you open it as a stream.
 pub fn is_playlist_url(url: &str) -> bool {
     let Ok(url) = Url::parse(url) else {
         return false;
@@ -43,20 +47,29 @@ pub fn is_playlist_url(url: &str) -> bool {
     matches!(url.scheme(), "http" | "https") && (path.ends_with(".m3u") || path.ends_with(".pls"))
 }
 
-/// What the playlist file at `path` lists, in order: files and folders,
-/// made whole against the folder it's in, and streams. The playlists it
-/// lists are read in turn, and the folders listed for their media files.
-/// `None` if it can't be read, or is an HLS playlist, a stream to be
-/// opened as it is.
+/// Reads the playlist file at `path`, and returns the files and streams that
+/// it lists, in order.
 ///
-/// Reads the disk, so not for the UI thread.
+/// Relative paths start at the folder of the playlist. A playlist in the list
+/// is replaced by its own entries, and a folder by its media files. Entries
+/// that cannot be opened are left out.
+///
+/// Returns `None` if the file cannot be read, is larger than 4 MiB, or is an
+/// HLS playlist. Open an HLS playlist as a stream.
+///
+/// This reads the disk, and the network for playlists at a URL. Do not call it
+/// on the UI thread.
 pub fn read(path: &Path) -> Option<Vec<Source>> {
     read_at(path, 0)
 }
 
-/// What the playlist at `url` lists, as `read` says, its relative
-/// addresses made whole against where it came from. Waits on the network,
-/// so not for the UI thread.
+/// Downloads the playlist at `url`, and returns the streams that it lists, in
+/// order.
+///
+/// It works in the same way as [`read`]. Relative addresses start at the
+/// address that the playlist came from, after redirects.
+///
+/// This waits for the network. Do not call it on the UI thread.
 pub fn fetch(url: &str) -> Option<Vec<Source>> {
     fetch_at(url, 0)
 }
@@ -123,8 +136,11 @@ fn listed(entries: &[String], base: &Base, depth: usize) -> Vec<Source> {
     sources
 }
 
-/// The text of a playlist: as its byte order mark says, else UTF-8, else
-/// in the encoding it looks to be in, as older `.m3u` files are.
+/// Decodes the bytes of a playlist to text.
+///
+/// The byte order mark at the start selects the encoding, if there is one.
+/// Otherwise the text is UTF-8, or the encoding that it most likely has,
+/// because old `.m3u` files use others.
 pub fn text(bytes: &[u8]) -> String {
     let (encoding, mark) = ffmpeg_safe::encoding_of(bytes, true, None);
     encoding
@@ -133,9 +149,11 @@ pub fn text(bytes: &[u8]) -> String {
         .into_owned()
 }
 
-/// The entries of a playlist's `text`, in order, each as it's written:
-/// `.pls` if its first line says `[playlist]`, else M3U. `None` for an HLS
-/// playlist, whose tags start `#EXT-X-`.
+/// Returns the entries in the text of a playlist, in order, as they are
+/// written.
+///
+/// The format is PLS if the first line is `[playlist]`, otherwise M3U. Returns
+/// `None` for an HLS playlist, which has tags that start with `#EXT-X-`.
 pub fn entries(text: &str) -> Option<Vec<String>> {
     let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = lines.clone().next().unwrap_or_default();
@@ -172,19 +190,27 @@ fn pls<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     files.into_iter().map(|(_, file)| file).collect()
 }
 
-/// Where a playlist is, which its relative entries are relative to.
+/// The place of a playlist, where its relative entries start.
 pub enum Base<'a> {
+    /// The folder of a playlist file.
     Folder(&'a Path),
+    /// The address of a playlist from the network.
     Url(&'a Url),
 }
 
-/// What `entry`, from a playlist at `base`, names: a stream, a file by its
-/// URL, or a file by its path, whole or from `base`. `None` for an
-/// address Plays can't open, a path with a zero in it (`has_zero`), or a
-/// Windows path anywhere else; nor a file from a playlist from the network,
-/// which no one there may open or list here; nor, from one on the internet,
-/// what's on this computer or the LAN, or a port of its own to connect or
-/// listen on (`may_name`).
+/// Returns the file or stream that `entry` of a playlist at `base` names.
+///
+/// Returns `None` for an entry that cannot be opened:
+///
+/// - An address with a scheme that is not supported.
+/// - A path that contains a zero byte.
+/// - A Windows path with a drive or a network share, on another system.
+///
+/// A playlist from the network cannot name a file on this computer. A playlist
+/// from the internet also cannot name this computer, a device on the local
+/// network, or a raw TCP, UDP or RTP address. The check only looks at the host
+/// in the address. A redirect or a DNS name can therefore still lead to the
+/// local network.
 pub fn resolve(entry: &str, base: &Base) -> Option<Source> {
     let source = named(entry, base)?;
     match (base, &source) {
@@ -212,7 +238,7 @@ fn named(entry: &str, base: &Base) -> Option<Source> {
     }
     match base {
         Base::Folder(folder) => {
-            let path = local_path(entry).filter(|path| !has_zero(path))?;
+            let path = local_path(entry).filter(|path| !contains_nul(path))?;
             Some(Source::File(lexical(&folder.join(path))))
         }
         Base::Url(base) => {
@@ -289,7 +315,7 @@ fn is_public_v6(ip: Ipv6Addr) -> bool {
 
 /// `path` with each `..` taking the folder before it with it, as written,
 /// its `.` left out as its components leave it out: so `/music/lists/../a.flac` is `/music/a.flac`,
-/// the file it's kept as and resumed from, as `written` names it.
+/// the file it's kept as and resumed from, as `to_m3u` names it.
 fn lexical(path: &Path) -> PathBuf {
     let mut parts: Vec<Component> = Vec::new();
     for part in path.components() {
@@ -308,14 +334,16 @@ fn lexical(path: &Path) -> PathBuf {
     parts.iter().collect()
 }
 
-/// The text of a playlist of `sources`, to be saved in `folder`: an M3U,
-/// in UTF-8. A file is named by its path from `folder` where it's on the
-/// same disk, else in full; or by its `file://` URL where its path
-/// wouldn't be read back as it, with a line break in its name, say. A
-/// stream is named by its URL.
+/// Returns the text of an M3U playlist of `sources`, in UTF-8, to save in
+/// `folder`.
 ///
-/// Reads the disk, so not for the UI thread.
-pub fn written(sources: &[Source], folder: &Path) -> String {
+/// A file on the same disk gets a path relative to `folder`. A file on another
+/// disk gets its full path. If the path cannot be read back correctly, for
+/// example because it contains a line break, the file gets its `file://` URL.
+/// A stream gets its URL, with any password in it.
+///
+/// This reads the disk. Do not call it on the UI thread.
+pub fn to_m3u(sources: &[Source], folder: &Path) -> String {
     let disk = disk_of(folder);
     let mut text = String::from("#EXTM3U\n");
     for source in sources {
@@ -325,7 +353,7 @@ pub fn written(sources: &[Source], folder: &Path) -> String {
     text
 }
 
-/// How `written` names `source`, from `folder`, on `disk`.
+/// How `to_m3u` names `source`, from `folder`, on `disk`.
 fn written_entry(source: &Source, folder: &Path, disk: Option<u64>) -> String {
     let path = match source {
         Source::File(path) => path,

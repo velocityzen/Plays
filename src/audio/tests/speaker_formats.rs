@@ -17,9 +17,9 @@ fn a_format_played_is_kept_in_the_folder_and_read_back() {
     let formats = SpeakerFormats::load(&folder);
     assert_eq!(formats.start_for(ID), None, "none kept yet");
     let alac = Sound::realtime(Format::ALAC);
-    formats.played(ID, alac);
+    formats.record_success(ID, alac);
     assert_eq!(formats.start_for(ID), Some(alac));
-    formats.played("buffered", Sound::buffered(Format::ALAC));
+    formats.record_success("buffered", Sound::buffered(Format::ALAC));
 
     let path = folder.file(FILE).unwrap();
     let kept: BTreeMap<String, String> =
@@ -46,12 +46,12 @@ fn a_format_played_is_kept_in_the_folder_and_read_back() {
 fn a_format_lost_in_is_stepped_down_from_and_the_last_forgotten() {
     let folder = Folder::for_test("airplay-sound-lost");
     let formats = SpeakerFormats::load(&folder);
-    formats.lost(ID, best());
+    formats.record_loss(ID, best());
     assert_eq!(formats.start_for(ID), Some(Sound::realtime(Format::ALL[0])));
-    formats.lost(ID, Sound::realtime(Format::ALAC));
+    formats.record_loss(ID, Sound::realtime(Format::ALAC));
     assert_eq!(formats.start_for(ID), Some(Sound::buffered(Format::PCM)));
     let last = Sound::realtime(*Format::ALL.last().unwrap());
-    formats.lost(ID, last);
+    formats.record_loss(ID, last);
     assert_eq!(formats.start_for(ID), None);
     assert_eq!(SpeakerFormats::load(&folder).start_for(ID), None);
 }
@@ -66,7 +66,7 @@ fn a_broken_file_or_a_format_not_sent_is_no_start() {
     fs::write(&path, "{ not json").unwrap();
     let formats = SpeakerFormats::load(&folder);
     assert_eq!(formats.start_for(ID), None);
-    formats.played(ID, Sound::realtime(Format::PCM));
+    formats.record_success(ID, Sound::realtime(Format::PCM));
     assert_eq!(
         SpeakerFormats::load(&folder).start_for(ID),
         Some(Sound::realtime(Format::PCM))
@@ -79,7 +79,7 @@ fn a_broken_file_or_a_format_not_sent_is_no_start() {
 #[test]
 fn without_a_folder_they_are_kept_while_the_app_runs() {
     let formats = SpeakerFormats::load(&Folder::default());
-    formats.played(ID, best());
+    formats.record_success(ID, best());
     assert_eq!(formats.start_for(ID), Some(best()));
 }
 

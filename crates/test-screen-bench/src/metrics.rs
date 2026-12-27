@@ -1,7 +1,12 @@
-//! What a run measured, from what the window showed when, what was done
-//! to it when, and what the player used of the machine: each picture
-//! change timed from the input that caused it, playing's pictures counted
-//! against those due, and what it used read off as it went.
+//! The numbers that a run measures.
+//!
+//! The functions compare three records of a run: the frames that the window
+//! showed, the steps that were done, and the resources that the player used.
+//! They measure the time from each step to the change of the picture that it
+//! causes. For playback, they compare the shown frames with the due frames.
+//!
+//! All times are in seconds on the host clock of macOS, unless the name of a
+//! field gives another unit.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,189 +21,226 @@ const MOVED: usize = 3;
 /// Bytes in a MiB.
 const MIB: f64 = 1024.0 * 1024.0;
 
-/// What the window showed at a moment: the frame of the clip it was,
-/// where its picture matched one.
+/// A captured picture, matched to the clip.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
+    /// The time at which the screen showed the picture.
     pub time: f64,
+    /// The index of the frame in the clip, or `None` if the picture matches no
+    /// frame.
     pub frame: Option<usize>,
 }
 
-/// What was done to the player.
+/// A step that was done to the player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Step {
-    /// The mouse pressed on the seek bar and let go at once.
+    /// A click on the seek bar, which is a press and an immediate release.
     Click,
-    /// The mouse pressed on the seek bar, starting to move along it.
+    /// A press on the seek bar at the start of a drag.
     Press,
-    /// Still pressed, the mouse stops moving.
+    /// The moment in a drag when the mouse stops, with the button still
+    /// pressed.
     Rest,
-    /// Still pressed, it moves again.
+    /// The moment in a drag when the mouse moves again after a rest.
     Move,
-    /// The mouse let go of.
+    /// The release of the mouse button at the end of a drag.
     Release,
-    /// A key pressed.
+    /// The first press of a held key.
     KeyDown,
-    /// The key held, repeating.
+    /// A repeat of a held key.
     KeyRepeat,
-    /// The key let go of.
+    /// The release of a held key.
     KeyUp,
-    /// A key tapped: to play, to pause or to change the speed.
+    /// A short press of a key that plays, pauses or changes the speed.
     Key,
-    /// The run's end, the picture given time to settle.
+    /// The end of the run, after the picture had time to settle.
     End,
 }
 
-/// A step and when it was posted.
+/// A step with its time.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Posted {
+    /// The time at which the step was done.
     pub time: f64,
+    /// The step.
     pub step: Step,
 }
 
-/// Clicks on the seek bar.
+/// The result of clicks on the seek bar.
+///
+/// The lists have one value for each click after which the picture changed to
+/// a known frame.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Clicks {
+    /// The number of clicks.
     pub clicks: usize,
-    /// Clicks the picture didn't change after.
+    /// The number of clicks after which the picture did not change.
     pub missed: usize,
-    /// Clicks the picture changed after only to pictures that match no
-    /// frame: how long they took can't be told.
+    /// The number of clicks after which only pictures without a matching frame
+    /// followed. Their time cannot be measured.
     pub unmatched: usize,
-    /// For each click it changed after, milliseconds to the first new
-    /// picture, and to the last before the next click: the one it settled on.
+    /// The times from a click to the first new frame, in milliseconds.
     pub first_ms: Vec<f64>,
+    /// The times from a click to the last new frame before the next click, in
+    /// milliseconds. This is the frame that the player settles on.
     pub final_ms: Vec<f64>,
-    /// For each, how many frames past a keyframe the picture it settled on
-    /// was: how far the player had to decode to show it.
+    /// The distances from the final frame back to its keyframe, in frames. The
+    /// player must decode this many frames to show the final one.
     pub depth: Vec<usize>,
 }
 
-/// Drags along the seek bar.
+/// The result of drags along the seek bar.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Drag {
-    /// New positions shown a second while the mouse moved.
+    /// The number of new positions that the picture showed per second while
+    /// the mouse moved.
     pub positions_per_second: f64,
-    /// The longest the picture stood still while the mouse moved, in
+    /// The longest time without a new position while the mouse moved, in
     /// milliseconds.
     pub longest_freeze_ms: f64,
-    /// For each release, milliseconds to the last picture change before the
-    /// next press.
+    /// The time from each release to the last change of the picture before the
+    /// next press, in milliseconds.
     pub settle_ms: Vec<f64>,
 }
 
-/// A key held.
+/// The result of a held key.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hold {
-    /// Picture changes a second while it was held.
+    /// The number of picture changes per second while the key was held.
     pub updates_per_second: f64,
-    /// Milliseconds from pressing it to the first change.
+    /// The time from the press to the first change in milliseconds, or `None`
+    /// if the picture did not change.
     pub first_response_ms: Option<f64>,
-    /// The longest the picture stood still from its first repeat to its
-    /// release, in milliseconds.
+    /// The longest time without a change from the first repeat of the key to
+    /// its release, in milliseconds.
     pub longest_freeze_ms: f64,
-    /// Milliseconds from its release to the last change.
+    /// The time from the release to the last change of the picture, in
+    /// milliseconds.
     pub settle_ms: f64,
-    /// How far into the clip the picture went, in seconds.
+    /// The distance that the picture moved through the clip, in seconds.
+    /// `None` if the first or the last frame is not known.
     pub advanced_seconds: Option<f64>,
 }
 
-/// What a player and the decoders started for it had used of the machine
-/// by a moment, all added up.
+/// The resources that a player and its decoder processes used from their start
+/// to one moment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
-    /// When it was read, on the host clock.
+    /// The time of the reading.
     pub time: f64,
-    /// CPU time, in seconds.
+    /// The CPU time in seconds.
     pub cpu_seconds: f64,
-    /// The part of it on the CPU's performance cores, the rest being on
-    /// its efficiency cores, slower and drawing less.
+    /// The part of the CPU time on performance cores, in seconds. The rest was
+    /// on efficiency cores, which are slower and use less power.
     pub performance_seconds: f64,
-    /// The CPU's energy, in joules, as the kernel reckons it: not the
-    /// GPU's, nor the display's.
+    /// The energy that the CPU used in joules, as the kernel estimates it. It
+    /// does not include the GPU and the display.
     pub energy_joules: f64,
-    /// Their memory footprint, in bytes, as `footprint` reports it.
+    /// The memory in bytes, counted in the same way as by the `footprint` tool
+    /// of macOS.
     pub footprint: u64,
-    /// The times the CPU was woken for them, from idle or by an interrupt.
+    /// The number of times that the processes woke the CPU, from idle or by an
+    /// interrupt.
     pub wakeups: u64,
-    /// How many processes there were: the player, and its decoders.
+    /// The number of processes, which are the player and its decoders.
     pub processes: usize,
 }
 
-/// When what's used was read.
+/// The moment of a run at which the resources were read.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Read {
-    /// Playing at `speed`, as it starts being measured, and as it stops.
+    /// The start of the measured playback at one speed.
     PlayStart {
+        /// The playback speed. 1 is normal speed.
         speed: f64,
     },
+    /// The end of the measured playback at one speed.
     PlayEnd,
-    /// After the clip opened, playing as it opens; after play was pressed;
-    /// after a drag was let go of: each read a while after, and again later.
+    /// Some time after the clip opened and started to play.
+    ///
+    /// This moment, [`Read::Played`] and [`Read::Dragged`] are each read
+    /// twice, after the delays in [`MEMORY_AFTER`](crate::plan::MEMORY_AFTER).
     Opened,
+    /// Some time after the key that starts playback was pressed.
     Played,
+    /// Some time after the release of a drag.
     Dragged,
-    /// Paused, as it starts being measured, and as it stops.
+    /// The start of the measured pause.
     PauseStart,
+    /// The end of the measured pause.
     PauseEnd,
 }
 
-/// What was used, read when.
+/// A reading of the used resources.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
+    /// The moment of the reading.
     pub read: Read,
+    /// The resources used up to that moment.
     pub usage: Usage,
 }
 
-/// Playing at a speed.
+/// The result of playback at one speed.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Playing {
+    /// The speed that was set. 1 is normal speed.
     pub speed: f64,
-    /// How long it was measured, in seconds.
+    /// The length of the measurement in seconds.
     pub seconds: f64,
-    /// How fast the picture moved through the clip, as a speed: the speed
-    /// played at, where it keeps up.
+    /// The speed at which the picture really moved through the clip. It equals
+    /// `speed` if the player keeps up.
     pub moved_speed: f64,
-    /// New pictures a second.
+    /// The number of new pictures per second.
     pub shown_per_second: f64,
-    /// Pictures due a second: the clip's frames at the speed, or as many
-    /// as the display shows, if fewer.
+    /// The number of pictures that were due per second.
+    ///
+    /// This is the frame rate of the clip at the speed, limited to the refresh
+    /// rate of the display.
     pub due_per_second: f64,
-    /// Frames passed over that the display had room for: gaps in the
-    /// frames shown, beyond those it must leave where the clip at the
-    /// speed has more frames than it refreshes.
+    /// The number of frames that were skipped although the display had time to
+    /// show them.
+    ///
+    /// If the clip has more frames at this speed than the display can show,
+    /// the unavoidable gaps do not count.
     pub skipped: usize,
-    /// Pictures that stayed up a refresh or more longer than due, a second.
+    /// The number of pictures per second that stayed at least one refresh of
+    /// the display too long.
     pub jank_per_second: f64,
-    /// CPU time over the time measured, in percent of one core.
+    /// The CPU time during the measurement, in percent of one core.
     pub cpu_percent: f64,
     /// The part of that CPU time on performance cores, in percent.
     pub performance_percent: f64,
-    /// The CPU's energy over it, in watts.
+    /// The average power of the CPU during the measurement, in watts.
     pub cpu_watts: f64,
 }
 
-/// What the player and its decoders hold in memory, and use paused.
+/// The memory that the player and its decoders use, and the work that they do
+/// during a pause.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Memory {
-    /// Their footprint in MiB, each time it was read after the clip
-    /// opened, playing; after play was pressed; after a drag was let go.
+    /// The memory in MiB at each reading after the clip opened.
     pub opened_mib: Vec<f64>,
+    /// The memory in MiB at each reading after the start of playback.
     pub played_mib: Vec<f64>,
+    /// The memory in MiB at each reading after a drag.
     pub dragged_mib: Vec<f64>,
-    /// Their footprint in MiB once paused a while.
+    /// The memory in MiB at the end of the pause, or `None` if it was not
+    /// read.
     pub paused_mib: Option<f64>,
-    /// While paused: CPU time, in percent of one core, and wakeups a
-    /// second.
+    /// The CPU time during the pause, in percent of one core. `None` if the
+    /// pause was not measured.
     pub paused_cpu_percent: Option<f64>,
+    /// The number of CPU wakeups per second during the pause. `None` if the
+    /// pause was not measured.
     pub paused_wakeups_per_second: Option<f64>,
 }
 
-/// When the picture became another frame, and which: each picture that
-/// matched a frame other than the last one matched. One that matched none
-/// changes nothing.
+/// Returns each change of the picture to another frame, with its time and the
+/// index of the new frame.
+///
+/// Pictures that match no frame are ignored.
 pub fn changes(shown: &[Shown]) -> Vec<(f64, usize)> {
     let mut last = None;
     let mut changes = Vec::new();
@@ -212,8 +254,9 @@ pub fn changes(shown: &[Shown]) -> Vec<(f64, usize)> {
     changes
 }
 
-/// How the picture followed clicks on the seek bar. `keyframes` says of
-/// each frame whether it's one.
+/// Measures how the picture followed clicks on the seek bar.
+///
+/// `keyframes` says for each frame of the clip whether it is a keyframe.
 pub fn clicks(shown: &[Shown], posted: &[Posted], keyframes: &[bool]) -> Clicks {
     let presses = times_of(posted, Step::Click);
     let end = end_of(posted);
@@ -245,7 +288,7 @@ pub fn clicks(shown: &[Shown], posted: &[Posted], keyframes: &[bool]) -> Clicks 
     clicks
 }
 
-/// How the picture followed drags along the seek bar.
+/// Measures how the picture followed drags along the seek bar.
 pub fn drag(shown: &[Shown], posted: &[Posted]) -> Drag {
     let mut moving = Vec::new();
     let mut from = None;
@@ -305,8 +348,9 @@ fn settles(shown: &[Shown], posted: &[Posted]) -> Vec<f64> {
         .collect()
 }
 
-/// How the picture followed a key held. `times` is each frame's time in
-/// the clip.
+/// Measures how the picture followed a held key.
+///
+/// `times` is the time of each frame in the clip, in seconds.
 pub fn hold(shown: &[Shown], posted: &[Posted], times: &[f64]) -> Hold {
     let Some(down) = times_of(posted, Step::KeyDown).first().copied() else {
         return Hold::default();
@@ -342,9 +386,12 @@ pub fn hold(shown: &[Shown], posted: &[Posted], times: &[f64]) -> Hold {
     }
 }
 
-/// How the picture followed playing, each stretch `samples` says was
-/// measured: the clip `frame_rate` frames a second, the display refreshing
-/// `refresh` times a second.
+/// Measures how well the player played, with one result for each measured
+/// speed.
+///
+/// The start and the end of each measurement come from `samples`. `frame_rate`
+/// is the frame rate of the clip, and `refresh` is the refresh rate of the
+/// display in Hz.
 pub fn playing(shown: &[Shown], samples: &[Sample], frame_rate: f64, refresh: f64) -> Vec<Playing> {
     let mut playing = Vec::new();
     let mut from = None;
@@ -426,8 +473,8 @@ fn played(
     }
 }
 
-/// What the player held in memory each time `samples` read it, and what it
-/// used paused.
+/// Returns the memory at each reading in `samples`, and the CPU use during the
+/// pause.
 pub fn memory(samples: &[Sample]) -> Memory {
     let footprints = |read: Read| -> Vec<f64> {
         samples
@@ -458,7 +505,8 @@ pub fn memory(samples: &[Sample]) -> Memory {
     }
 }
 
-/// The share of pictures that matched a frame; none of none.
+/// Returns the share of pictures that match a frame, from 0 to 1, or `None` if
+/// there are no pictures.
 pub fn matched_share(shown: &[Shown]) -> Option<f64> {
     let matched = shown.iter().filter(|shown| shown.frame.is_some()).count();
     (!shown.is_empty()).then_some(matched as f64 / shown.len() as f64)

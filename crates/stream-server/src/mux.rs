@@ -1,8 +1,11 @@
-//! Writing packets into fragmented MP4, MPEG-TS or ADTS, in memory of
-//! our own, cut into segments where the caller says and handed over as
-//! they are. Each output timestamp is moved later by
-//! `OFFSET`, so none is negative (MP4 fragments can't start before zero)
-//! and segments written by different jobs line up.
+//! The muxer, which writes packets into a container in memory.
+//!
+//! It writes fragmented MP4, MPEG-TS, AAC with ADTS headers, and FLAC. The
+//! caller decides where a segment ends.
+//!
+//! All timestamps in the output are 10 seconds later than in the source
+//! (`OFFSET`). They are thus not negative, which MP4 fragments do not allow,
+//! and segments of different jobs fit together.
 
 use std::ffi::{CString, c_int, c_void};
 use std::{ptr, slice};
@@ -217,6 +220,12 @@ fn check(result: i32, what: &str) -> Result<(), Error> {
 }
 
 impl Muxer {
+    /// Creates a muxer for a container and its streams.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot create the muxer, and always for
+    /// [`Format::Wav`].
     pub fn new(kind: Format, streams: &[OutStream]) -> Result<Self, Error> {
         let format = CString::new(match kind {
             Format::Fmp4 => "mp4",
@@ -297,8 +306,14 @@ impl Muxer {
         }
     }
 
-    /// Start writing: the header. MP4's, the init segment, waits for the
-    /// first fragment (`take_init`); the others' starts what is taken next.
+    /// Writes the header of the container.
+    ///
+    /// For fragmented MP4, the header comes later, see
+    /// [`take_init`](Self::take_init).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot write the header.
     pub fn write_header(&mut self) -> Result<(), Error> {
         let mut options = Dictionary::new();
         // Timestamps are written as they come: shifting them to start at
@@ -323,8 +338,11 @@ impl Muxer {
         }
     }
 
-    /// MP4's init segment, once the first cut or `finish` wrote it; then
-    /// nothing.
+    /// Returns the init segment of fragmented MP4, only once.
+    ///
+    /// The first [`cut`](Self::cut) or [`finish`](Self::finish) writes it.
+    /// Returns `None` before that, after the first call, and for other
+    /// containers.
     pub fn take_init(&mut self) -> Option<Vec<u8>> {
         self.init.take()
     }
@@ -343,11 +361,16 @@ impl Muxer {
         }
     }
 
-    /// Write a packet of stream `index`, its timestamps in that stream's
-    /// input time base. One said to show before it's decoded, as some old
-    /// streams have every other frame, which FFmpeg doesn't write, does both
-    /// when it shows, if that's after the last one's decoded, as FFmpeg's
-    /// own tool has it.
+    /// Writes a packet of the stream with this index.
+    ///
+    /// The timestamps are in the input time base of the stream. Some old
+    /// streams have packets that show before their decode time. The muxer
+    /// changes the times of such a packet, because FFmpeg does not accept it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no such stream, or if FFmpeg cannot write
+    /// the packet.
     pub fn write(&mut self, mut packet: Packet, index: usize) -> Result<(), Error> {
         let (Some(output), Some(&input)) =
             (self.time_base(index), self.input_time_bases.get(index))
@@ -415,7 +438,11 @@ impl Muxer {
         }
     }
 
-    /// End the segment written since the last cut, and return it.
+    /// Ends the current segment, and returns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot write the segment.
     pub fn cut(&mut self) -> Result<Vec<u8>, Error> {
         self.flush()?;
         let segment = self.take()?;
@@ -426,8 +453,13 @@ impl Muxer {
         Ok(segment)
     }
 
-    /// What has been written since the last take, without cutting: for a
-    /// stream sent as it is made.
+    /// Returns the data since the last call, without the end of a segment.
+    ///
+    /// A continuous stream uses this to send data early.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot write the data.
     pub fn take(&mut self) -> Result<Vec<u8>, Error> {
         // SAFETY: the context's `pb` writes to the sink; flushing it hands
         // the sink what FFmpeg still holds, and nothing writes meanwhile.
@@ -439,7 +471,11 @@ impl Muxer {
         }
     }
 
-    /// Write what is left and end the output.
+    /// Ends the output, and returns the remaining data.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot write the data.
     pub fn finish(&mut self) -> Result<Vec<u8>, Error> {
         self.flush()?;
         // SAFETY: the context is open; the trailer goes to the sink.

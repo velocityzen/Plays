@@ -1,11 +1,13 @@
-//! How a speaker's sound is coded: its codec, PCM, ALAC (lossless in
-//! about half the bytes), AAC-LC or AAC-ELD (lossy, in a tenth), its
-//! rate, its depth and its channels. AirPlay 1 names a codec by `cn` in the
-//! speaker's record and by the ANNOUNCE's `rtpmap` and `fmtp`, and takes
-//! stereo at 44.1 kHz alone. AirPlay 2 names a format by a bit of the
-//! stream SETUP's `audioFormat`, and its codec by `ct`; a speaker lists
-//! the formats it takes as such bits in `GET /info`. The crate codes PCM
-//! and ALAC itself; AAC, its caller codes (`Encoder`).
+//! The formats of the sound that a speaker accepts.
+//!
+//! A format has a codec, a sample rate, a bit depth and a number of channels.
+//! PCM has no compression. ALAC is lossless and needs about half the space.
+//! AAC-LC and AAC-ELD are lossy and need about a tenth. This crate encodes PCM
+//! and ALAC itself. The caller can add an [`Encoder`] for AAC.
+//!
+//! AirPlay 1 speakers list codecs in the `cn` field of their record, and
+//! accept only stereo at 44.1 kHz. AirPlay 2 speakers list formats as bits in
+//! the answer to `GET /info`.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -36,14 +38,13 @@ const FULL_24: f32 = 8_388_608.0;
 /// A codec.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Codec {
-    /// The samples as they are, big-endian.
+    /// Samples without compression, in big-endian order.
     Pcm,
     /// Apple Lossless.
     Alac,
-    /// AAC's low-complexity profile: each packet one raw frame of 1024.
+    /// The low-complexity profile of AAC. Each packet has 1024 frames.
     AacLc,
-    /// AAC's enhanced low-delay profile, as mirroring sends sound: each
-    /// packet one raw frame of 480, without SBR.
+    /// The enhanced low-delay profile of AAC. Each packet has 480 frames.
     AacEld,
 }
 
@@ -58,23 +59,30 @@ impl Codec {
     }
 }
 
-/// Codes a speaker's sound in a format the crate doesn't code itself.
+/// Encodes sound in a format that this crate cannot encode itself.
 pub trait Encoder: Send {
-    /// A packet: `Format::frames` frames, interleaved in the format's
-    /// channels, from -1 to 1. Its bytes, or why it couldn't.
+    /// Encodes one packet and returns its bytes.
+    ///
+    /// `samples` contains [`Format::frames`] frames, interleaved, from -1.0 to
+    /// 1.0.
+    ///
+    /// # Errors
+    ///
+    /// Returns a description of the problem if the packet cannot be encoded.
     fn encode(&mut self, samples: &[f32]) -> Result<Vec<u8>, String>;
 
-    /// Frames it holds back: how much later than its frames a packet's
-    /// sound is heard.
+    /// Returns the delay of the encoder, in frames.
     fn delay(&self) -> u32;
 }
 
-/// What makes an encoder for a format the crate doesn't code itself: none
-/// where it can't, and the format isn't sent.
+/// A function that creates an [`Encoder`] for a format. It returns `None` for
+/// a format that it does not support.
 pub type Encoders<'a> = &'a dyn Fn(Format) -> Option<Box<dyn Encoder>>;
 
-/// A format a speaker's sound goes in: a codec at a rate, in a depth, in
-/// mono or stereo. Those Plays sends are in `Format::ALL`.
+/// A format for sound: a codec, a sample rate, a bit depth, and mono or
+/// stereo.
+///
+/// [`Format::ALL`] contains every format that this crate can send.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Format {
     codec: Codec,
@@ -138,23 +146,29 @@ const fn lc(rate: u32, bit: u8) -> Format {
 }
 
 impl Format {
-    /// ALAC, 16-bit stereo at 44.1 kHz: what every speaker that takes
-    /// ALAC takes.
+    /// ALAC with 16 bits, stereo, at 44.1 kHz. Every speaker that supports
+    /// ALAC accepts it.
     pub const ALAC: Self = alac(44_100, 16, 18);
-    /// PCM, 16-bit stereo at 44.1 kHz: what every speaker takes.
+    /// PCM with 16 bits, stereo, at 44.1 kHz. Every speaker accepts it.
     pub const PCM: Self = pcm(44_100, 16, 2, 11);
-    /// AAC-LC and AAC-ELD, stereo at 44.1 kHz: what AirPlay 1 takes of
-    /// them.
+    /// AAC-LC, stereo, at 44.1 kHz. This is the only AAC-LC format in AirPlay
+    /// 1.
     pub const AAC_LC: Self = lc(44_100, 22);
+    /// AAC-ELD, stereo, at 44.1 kHz. This is the only AAC-ELD format in
+    /// AirPlay 1.
     pub const AAC_ELD: Self = eld(44_100, 2, 24);
 
-    /// Every format Plays sends, the best first: stereo at 44.1 kHz and
-    /// up, lossless then lossy; mono at those rates, lossless then lossy;
-    /// then the lower rates, stereo before mono at each, as losing the
-    /// highs is worse than losing the stereo. Of the lossless, the deeper
-    /// and the faster first, ALAC before PCM of the same; of the lossy,
-    /// AAC-LC before AAC-ELD, which gives up some of its sound for less
-    /// delay.
+    /// Every format that this crate can send, with the best one first.
+    ///
+    /// The order is:
+    ///
+    /// 1. Stereo at 44.1 kHz and higher, first lossless, then lossy.
+    /// 2. Mono at the same rates, first lossless, then lossy.
+    /// 3. The lower rates, with stereo before mono at each rate.
+    ///
+    /// Among lossless formats, a greater depth and a higher rate come first,
+    /// and ALAC comes before PCM. Among lossy formats, AAC-LC comes before
+    /// AAC-ELD, because AAC-ELD has less quality for less delay.
     pub const ALL: [Self; 28] = [
         alac(48_000, 24, 21),
         pcm(48_000, 24, 2, 17),
@@ -186,20 +200,22 @@ impl Format {
         pcm(8_000, 16, 1, 2),
     ];
 
+    /// Returns the codec.
     pub fn codec(self) -> Codec {
         self.codec
     }
 
-    /// Frames a second.
+    /// Returns the sample rate, in frames per second.
     pub fn rate(self) -> u32 {
         self.rate
     }
 
+    /// Returns the number of channels, which is 1 or 2.
     pub fn channels(self) -> u8 {
         self.channels
     }
 
-    /// Frames in each packet: the stream SETUP's `spf`.
+    /// Returns the number of frames in each packet.
     pub fn frames(self) -> usize {
         match self.codec {
             Codec::Pcm | Codec::Alac => FRAMES_PER_PACKET,
@@ -213,10 +229,12 @@ impl Format {
         matches!(self.codec, Codec::Pcm | Codec::Alac)
     }
 
-    /// The AudioSpecificConfig of AAC that receivers decode by: they
-    /// aren't sent one, so a sender's must be this. AAC-LC's frames are
-    /// 1024; AAC-ELD's 480, without SBR or the resilience tools. None for
-    /// other codecs, and rates AAC doesn't index.
+    /// Returns the `AudioSpecificConfig` of an AAC format, which describes the
+    /// stream to a decoder.
+    ///
+    /// The receiver does not get this value, but decodes with it. An encoder
+    /// must therefore produce a stream that matches it. Returns `None` for
+    /// other codecs, and for sample rates that AAC has no index for.
     pub fn audio_specific_config(self) -> Option<Vec<u8>> {
         let index = AAC_RATES.iter().position(|&rate| rate == self.rate)? as u32;
         let channels = u32::from(self.channels);
@@ -238,25 +256,28 @@ impl Format {
         }
     }
 
-    /// The next format down in `ALL`, if any.
+    /// Returns the next lower format in [`ALL`](Self::ALL), or `None` for the
+    /// last one.
     pub fn below(self) -> Option<Self> {
         let at = Self::ALL.iter().position(|format| *format == self)?;
         Self::ALL.get(at + 1).copied()
     }
 
-    /// What it's kept as: such as `PCM/48000/24/2`.
+    /// Returns a name to store, such as `PCM/48000/24/2`. It contains the
+    /// codec, the rate, the depth and the channels.
     pub fn name(self) -> String {
         let codec = self.codec.name();
         format!("{codec}/{}/{}/{}", self.rate, self.bits, self.channels)
     }
 
-    /// The format kept as `name`, if Plays sends it.
-    pub fn named(name: &str) -> Option<Self> {
+    /// Returns the format with the [`name`](Self::name) `name`, or `None` if
+    /// there is none in [`ALL`](Self::ALL).
+    pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|format| format.name() == name)
     }
 
-    /// The formats of `ALL` among AirPlay 2's `audioFormat` bits in
-    /// `formats`, the best first.
+    /// Returns the formats for the bits in `formats`, with the best one first.
+    /// The bits are those of `audioFormat` in AirPlay 2.
     pub fn among(formats: u64) -> Vec<Self> {
         Self::ALL
             .into_iter()
@@ -264,11 +285,11 @@ impl Format {
             .collect()
     }
 
-    /// The formats of a speaker whose `cn` lists `codecs`, the best first:
-    /// ALAC where it takes it, as iTunes sends it; PCM where it lists that,
-    /// or lists none, as a speaker found only on `_airplay._tcp` does;
-    /// AAC-LC and AAC-ELD where it takes them. None where it takes none of
-    /// them.
+    /// Returns the formats of a speaker with the `codecs` of its `cn` field,
+    /// with the best one first.
+    ///
+    /// If the list is empty, the speaker accepts PCM. If this crate supports
+    /// none of the codecs, the result is empty.
     pub fn for_codecs(codecs: &[u8]) -> Vec<Self> {
         let mut formats = Vec::new();
         if codecs.contains(&CN_ALAC) {
@@ -286,10 +307,13 @@ impl Format {
         formats
     }
 
-    /// The formats a speaker's `GET /info` says it takes as realtime
-    /// sound, the best first: `supportedFormats`' `audioStream`, as
-    /// Shairport Sync lists them, or else every `audioInputFormats` of
-    /// `audioFormats`, as an Apple TV does. None where it says neither.
+    /// Returns the formats that a speaker accepts for realtime sound, with the
+    /// best one first.
+    ///
+    /// `info` is the answer of the speaker to `GET /info`. This function reads
+    /// `audioStream` in `supportedFormats`. If that is missing, it combines
+    /// the `audioInputFormats` of all entries in `audioFormats`. Returns
+    /// `None` if `info` contains neither.
     pub fn listed_in(info: &Dictionary) -> Option<Vec<Self>> {
         let unsigned = |value: Option<&Value>| value.and_then(Value::as_unsigned_integer);
         let realtime = info
@@ -309,9 +333,11 @@ impl Format {
         Some(Self::among(formats))
     }
 
-    /// The formats a speaker's `GET /info` says it takes as buffered
-    /// sound, the best first: `supportedFormats`' `bufferStream`, of those
-    /// a buffered packet can name. None where it doesn't say.
+    /// Returns the formats that a speaker accepts for buffered sound, with the
+    /// best one first.
+    ///
+    /// `info` is the answer of the speaker to `GET /info`. Returns `None` if
+    /// it does not contain `bufferStream` in `supportedFormats`.
     pub fn buffered_in(info: &Dictionary) -> Option<Vec<Self>> {
         let formats = info
             .get("supportedFormats")?
@@ -338,7 +364,7 @@ impl Format {
     #[cfg(any(test, feature = "receiver"))]
     pub(crate) fn from_buffered_ssrc(ssrc: u32) -> Option<Self> {
         let (_, name) = BUFFERED_SSRCS.iter().find(|(named, _)| *named == ssrc)?;
-        Self::named(name)
+        Self::from_name(name)
     }
 
     /// AirPlay 2's compression type, `ct`.
@@ -351,7 +377,7 @@ impl Format {
         }
     }
 
-    /// Its bit in AirPlay 2's `audioFormat`, as `GET /info` lists it.
+    /// Returns the bit of this format in the `audioFormat` of AirPlay 2.
     pub fn audio_format(self) -> u64 {
         1 << self.bit
     }
@@ -520,20 +546,25 @@ impl fmt::Display for Format {
     }
 }
 
-/// How a speaker's sound goes: in a format, buffered or in realtime. Each
-/// format of `Format::ALL` goes buffered first, where the speaker takes
-/// it so: over TCP, sent ahead, and timed by the speaker's PTP clock, it
-/// rides out more of the network. Then in realtime.
+/// A format, and the way to send it.
+///
+/// Buffered sound goes over TCP ahead of time, and the speaker plays it by its
+/// PTP clock. This way survives more problems on the network. Realtime sound
+/// goes out when it is due. For each format, a stream tries the buffered way
+/// first, if the speaker supports it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Sound {
+    /// The format.
     pub format: Format,
+    /// Whether the sound is buffered. If it is `false`, the sound is realtime.
     pub buffered: bool,
 }
 
 impl Sound {
-    /// Suffixed to a buffered one's name.
+    /// The end of the name of a buffered one.
     const BUFFERED: &str = "/buffered";
 
+    /// Creates a value for realtime sound in `format`.
     pub fn realtime(format: Format) -> Self {
         Self {
             format,
@@ -541,6 +572,7 @@ impl Sound {
         }
     }
 
+    /// Creates a value for buffered sound in `format`.
     pub fn buffered(format: Format) -> Self {
         Self {
             format,
@@ -555,8 +587,11 @@ impl Sound {
         Some(2 * at + usize::from(!self.buffered))
     }
 
-    /// The next one down: buffered, the format in realtime; in realtime,
-    /// the next format down, buffered. None from the last.
+    /// Returns the next one to try.
+    ///
+    /// After buffered sound, it is the same format in realtime. After realtime
+    /// sound, it is the next lower format, buffered. Returns `None` after the
+    /// last one.
     pub fn below(self) -> Option<Self> {
         if self.buffered {
             return Some(Self::realtime(self.format));
@@ -564,8 +599,8 @@ impl Sound {
         self.format.below().map(Self::buffered)
     }
 
-    /// What it's kept as: the format's name, such as `PCM/48000/24/2`,
-    /// with `/buffered` after it if it is.
+    /// Returns a name to store: the name of the format, such as
+    /// `PCM/48000/24/2`, with `/buffered` at the end if the sound is buffered.
     pub fn name(self) -> String {
         let name = self.format.name();
         if self.buffered {
@@ -575,11 +610,12 @@ impl Sound {
         }
     }
 
-    /// The one kept as `name`, if Plays sends it.
-    pub fn named(name: &str) -> Option<Self> {
+    /// Returns the value with the [`name`](Self::name) `name`, or `None` if
+    /// there is none.
+    pub fn from_name(name: &str) -> Option<Self> {
         match name.strip_suffix(Self::BUFFERED) {
-            Some(format) => Format::named(format).map(Self::buffered),
-            None => Format::named(name).map(Self::realtime),
+            Some(format) => Format::from_name(format).map(Self::buffered),
+            None => Format::from_name(name).map(Self::realtime),
         }
     }
 }

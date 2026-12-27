@@ -1,7 +1,9 @@
-//! `plays ls`, `plays window …` and `plays block …`: the windows and their
-//! blocks, listed, inspected and changed by the commands the app has for
-//! them. Those named by number are looked up by id first, so closing or
-//! moving one doesn't change which the next name names.
+//! The commands `plays ls`, `plays window …` and `plays block …`.
+//!
+//! They list, inspect and change windows and blocks through the commands of
+//! the app. A command that takes several names first looks up the id of each
+//! one. The numbers in the other names therefore stay correct after it closes
+//! the first window or block.
 
 use serde_json::{Value, json};
 
@@ -9,7 +11,7 @@ use super::args::{Block, Place, Window};
 use super::{Done, Session, Stop, listed, show};
 use crate::api::Target;
 
-/// The windows, each with its blocks.
+/// Prints the windows, each with its blocks.
 pub fn ls(session: &mut Session) -> Done {
     let mut windows = session.call_on("window.ls", Value::Null, Target::default())?;
     for window in windows.as_array_mut().into_iter().flatten() {
@@ -43,6 +45,7 @@ pub fn ls(session: &mut Session) -> Done {
     Ok(())
 }
 
+/// Runs a subcommand of `plays window`.
 pub fn window(session: &mut Session, window: Window) -> Done {
     match window {
         Window::Ls => {
@@ -126,6 +129,7 @@ pub fn window(session: &mut Session, window: Window) -> Done {
     }
 }
 
+/// Runs a subcommand of `plays block`.
 pub fn block(session: &mut Session, block: Block) -> Done {
     match block {
         Block::Ls => {

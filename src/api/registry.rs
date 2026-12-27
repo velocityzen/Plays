@@ -1,6 +1,7 @@
-//! What each command is: its id, title, description and keywords, what it
-//! acts on, the arguments it takes, its keys, and what it does. The
-//! commands themselves are in `commands`, a file for each namespace.
+//! The definitions of commands, and the lookup of a command by its id.
+//!
+//! A [`Spec`] defines a command. The commands themselves are in [`commands`],
+//! in one file for each namespace.
 
 use std::collections::HashMap;
 use std::iter;
@@ -17,24 +18,27 @@ use crate::block::Block;
 use crate::player_window::PlayerWindow;
 use crate::player_window::all::Blocks;
 
-/// What a command hands back, or why it didn't run.
+/// The result of a command: the JSON value that it returns, or the reason that
+/// it failed.
 pub type Outcome = Result<Value, Error>;
 
-/// What a command acts on.
+/// The things that a command acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// The app: it takes no window or block.
+    /// The app. The command accepts no window or block as a target.
     App,
-    /// A window, Settings and About too: the one in front, or the player
-    /// window named.
+    /// Any window, including Settings and About: the window in front, or the
+    /// player window that the target names.
     AnyWindow,
-    /// A player window: the one in front, or the one named.
+    /// A player window: the one in front, or the one that the target names.
     Window,
     /// Every block in a player window.
     Blocks,
-    /// Every block in every player window: it takes no window or block.
+    /// Every block in every player window. The command accepts no window or
+    /// block as a target.
     EveryBlock,
-    /// A block: the one keys go to in the window in front, or the one named.
+    /// A block: the active block of the window in front, or the block that the
+    /// target names.
     Block,
 }
 
@@ -58,27 +62,38 @@ impl Scope {
         }
     }
 
-    /// Whether it acts on a window, or something in one, that can be
-    /// named: not the app, nor every block in every window.
+    /// Returns `true` if a target can name the window or the block that the
+    /// command acts on.
     pub fn takes_target(self) -> bool {
         !matches!(self, Self::App | Self::EveryBlock)
     }
 }
 
-/// Where a command's keys work.
+/// The places where the keys of a command work.
+///
+/// The keys of a block command also work in the playlist window of the block,
+/// except while the user types in a text field there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reach {
-    /// In any window, Settings and About too.
+    /// In every window, including Settings and About.
+    ///
+    /// Keys without ⌘ or Ctrl do not work in Settings, or while the user types
+    /// in a text field.
     Anywhere,
-    /// In a player window with files open, typing in a field there too.
+    /// In a player window with files open.
+    ///
+    /// Keys with ⌘ or Ctrl also work while the user types in a text field
+    /// there.
     Files,
-    /// In a player window with files open, but not while typing in a
-    /// field there, where single keys such as space type.
+    /// In a player window with files open, but not while the user types in a
+    /// text field there.
+    ///
+    /// Single keys such as Space need this, because they type text in a field.
     NotTyping,
 }
 
-/// A command's arguments, as given, the command they were given to, and
-/// where it was run from.
+/// The arguments of a command that runs, with the id of the command and its
+/// source.
 #[derive(Clone, Copy)]
 pub struct Args<'a> {
     pub command: &'static str,
@@ -87,7 +102,8 @@ pub struct Args<'a> {
 }
 
 impl Args<'_> {
-    /// Them as the command's own type; they've been checked already.
+    /// Reads the arguments as the type of the command. They were checked
+    /// before the command ran.
     pub fn read<T: serde::de::DeserializeOwned>(self) -> Result<T, Error> {
         args::read(self.command, self.value)
     }
@@ -100,11 +116,13 @@ type BlockWithFn = fn(Args, &mut Block, &mut Window, &mut Context<Block>) -> Out
 type BlocksFn = fn(&Blocks, &mut App);
 type BlocksWithFn = fn(Args, &Blocks, &mut App) -> Outcome;
 type CustomFn = fn(Args, &Target, &mut App) -> Outcome;
-/// Reads the state of what a command changes, for its target.
+/// A function that reads the state of what a command changes, for a target.
 pub type StateFn = fn(&Target, &mut App) -> Outcome;
 
-/// What a command does, given what it acts on. Those with arguments, or
-/// something to hand back, are `…With`.
+/// The function of a command, by what it acts on.
+///
+/// The functions of [`Custom`](Self::Custom) and of the variants whose names
+/// end in `With` get the arguments and return a value.
 #[derive(Clone, Copy)]
 pub enum Run {
     App(fn(&mut App)),
@@ -113,80 +131,102 @@ pub enum Run {
     WindowWith(WindowWithFn),
     Block(BlockFn),
     BlockWith(BlockWithFn),
-    /// To every block in a window, or in every window, as
-    /// its scope says.
+    /// Acts on many blocks at once: every block in a window, or in every
+    /// window, as the scope says.
     Blocks(BlocksFn),
     BlocksWith(BlocksWithFn),
-    /// A block's, to each block in a window, or in every window, as its
-    /// scope says: the twin of one that does nothing else (`in_window`).
+    /// Acts on each block in a window, or in every window, as the scope says.
+    ///
+    /// [`Spec::in_window`] makes it from the function of a command for one
+    /// block.
     EachBlock(BlockFn),
-    /// Finds what it acts on itself.
+    /// Finds the things to act on itself.
     Custom(CustomFn),
 }
 
-/// A command.
+/// The definition of a command.
+///
+/// Create one with [`app`](Self::app), [`window`](Self::window),
+/// [`block`](Self::block), [`custom`](Self::custom) or [`query`](Self::query),
+/// or with their versions that take arguments. The other methods set the
+/// optional fields.
 #[derive(Clone, Copy)]
 pub struct Spec {
-    /// `namespace.name`, such as `block.playback.play_pause`.
+    /// The id, in the form `namespace.name`, such as
+    /// `block.playback.play_pause`.
     pub id: &'static str,
     pub title: &'static str,
-    /// A sentence saying what it does.
+    /// A sentence that says what the command does.
     pub description: &'static str,
-    /// Other words it may be looked for by.
+    /// Other words that find the command in a search.
     pub keywords: &'static [&'static str],
     pub scope: Scope,
     pub args: &'static [Arg],
-    /// The keys it starts out with: `secondary` is ⌘ on macOS and Ctrl
-    /// elsewhere. Settings can change them.
+    /// The default keys. The user can change them in Settings.
+    ///
+    /// In a key, `secondary` is ⌘ on macOS and Ctrl on other systems.
     pub keys: &'static [&'static str],
     pub reach: Reach,
-    /// Whether it must be told what to act on, as it does nothing to what's
-    /// in front; such a command takes no keys of its own.
+    /// Whether the caller must name a target, because the command does nothing
+    /// to the window or the block in front. Such a command has no keys.
     pub needs_target: bool,
-    /// Whether, with no window named and none in front, it opens one and
-    /// acts on that: a window's command the menu bar offers with none, as
-    /// Open… is.
+    /// Whether the command opens a player window if none is open and the
+    /// target names none.
+    ///
+    /// The command then acts on the new window. The menu bar offers such a
+    /// command even with no window open, for example Open….
     pub opens_window: bool,
     pub run: Run,
-    /// What it changes, as it is now: whether Loop is on, say.
+    /// The function that reads the state of what the command changes, such as
+    /// whether a block loops.
     pub state: Option<StateFn>,
-    /// What it hands back, as JSON, if anything: what the command reference
-    /// says of it.
+    /// A description of the JSON value that the command returns, for the
+    /// command reference. `None` if it returns nothing.
     pub returns: Option<&'static str>,
-    /// The events it tells, by type, as `events` registers them; a test
-    /// runs it to hear them.
+    /// The types of the events that the command causes. A test runs the
+    /// command and compares them with the events that it hears.
     pub tells: &'static [&'static str],
-    /// Whether it only reads, as `window.ls` does: such a command takes no
-    /// keys, and doesn't count as one run between two others, as Go Back
-    /// One Window's walk sees them.
+    /// Whether the command only reads, such as `window.ls`.
+    ///
+    /// Such a command, a query, has no keys, and
+    /// [`previous_command`](super::previous_command) does not count it.
     pub query: bool,
-    /// Whether this system has what it does: where it hasn't, it isn't
-    /// registered.
+    /// A function that returns `true` if this system supports the command. If
+    /// it returns `false`, the command is not registered.
     pub available: fn() -> bool,
-    /// Whether it's for working on Plays itself, in debug builds only, and
-    /// so left out of the command reference.
+    /// Whether the command is a tool for the development of Plays. It exists
+    /// only in debug builds, and the command reference leaves it out.
     pub developer: bool,
-    /// For a block's command, what its twins for every block in a window,
-    /// and in every window, are but for what they share with it.
+    /// The twins of a block command, or `None` if it has none. See
+    /// [`InWindow`].
     pub in_window: Option<InWindow>,
 }
 
-/// Where a twin's description names the window it acts in: "the window"
-/// for a window's, "every window" for the app's.
+/// The placeholder for the place in the description of twins.
+///
+/// It becomes "the window" in the command for a window, and "every window" in
+/// the command for the app.
 pub const WINDOW: &str = "{window}";
 
-/// What a block's command's twins for every block in a window, and in
-/// every window, have of their own. The rest is the block's: its name in
-/// their ids, its title in theirs, its keywords with "every" and "all",
-/// its arguments and the events it tells.
+/// The parts of the twins of a block command that are different from the block
+/// command.
+///
+/// The twins are two more commands that act on many blocks. For example,
+/// `block.playback.pause` has the twins `window.playback.pause`, for every
+/// block in a window, and `app.playback.pause`, for every block in every
+/// window.
+///
+/// The twins take their names, titles, arguments and events from the block
+/// command. They also take its keywords, and add "every" and "all".
 #[derive(Clone, Copy)]
 pub struct InWindow {
-    /// What they do, with `WINDOW` where it names where.
+    /// A sentence that says what the twins do, with [`WINDOW`] where it names
+    /// the place.
     pub description: &'static str,
     pub run: Run,
-    /// The keys the window's starts out with.
+    /// The default keys of the twin for a window.
     pub keys: &'static [&'static str],
-    /// The keys the app's starts out with.
+    /// The default keys of the twin for every window.
     pub every_window_keys: &'static [&'static str],
 }
 
@@ -220,6 +260,7 @@ impl Spec {
         }
     }
 
+    /// Creates a command that acts on the app.
     pub const fn app(
         id: &'static str,
         title: &'static str,
@@ -229,6 +270,7 @@ impl Spec {
         Self::new(id, title, description, Scope::App, Run::App(run))
     }
 
+    /// Creates a command that acts on the app and takes arguments.
     pub const fn app_with(
         id: &'static str,
         title: &'static str,
@@ -239,6 +281,7 @@ impl Spec {
         Self::new(id, title, description, Scope::App, Run::AppWith(run)).args(args)
     }
 
+    /// Creates a command that acts on a player window.
     pub const fn window(
         id: &'static str,
         title: &'static str,
@@ -248,6 +291,7 @@ impl Spec {
         Self::new(id, title, description, Scope::Window, Run::Window(run))
     }
 
+    /// Creates a command that acts on a player window and takes arguments.
     pub const fn window_with(
         id: &'static str,
         title: &'static str,
@@ -258,6 +302,7 @@ impl Spec {
         Self::new(id, title, description, Scope::Window, Run::WindowWith(run)).args(args)
     }
 
+    /// Creates a command that acts on a block.
     pub const fn block(
         id: &'static str,
         title: &'static str,
@@ -267,6 +312,7 @@ impl Spec {
         Self::new(id, title, description, Scope::Block, Run::Block(run))
     }
 
+    /// Creates a command that acts on a block and takes arguments.
     pub const fn block_with(
         id: &'static str,
         title: &'static str,
@@ -277,7 +323,8 @@ impl Spec {
         Self::new(id, title, description, Scope::Block, Run::BlockWith(run)).args(args)
     }
 
-    /// One that finds what it acts on, a `scope`, itself.
+    /// Creates a command that finds the things to act on itself. `scope` says
+    /// what they are.
     pub const fn custom(
         id: &'static str,
         title: &'static str,
@@ -288,7 +335,8 @@ impl Spec {
         Self::new(id, title, description, scope, Run::Custom(run))
     }
 
-    /// One that finds what it acts on, a `scope`, itself, given `args`.
+    /// Creates a command in the same way as [`custom`](Self::custom), but with
+    /// arguments.
     pub const fn custom_with(
         id: &'static str,
         title: &'static str,
@@ -300,8 +348,10 @@ impl Spec {
         Self::new(id, title, description, scope, Run::Custom(run)).args(args)
     }
 
-    /// One that only reads what `scope` is, and hands back what `returns`
-    /// says: listing the windows, say.
+    /// Creates a query, which is a command that only reads, such as a list of
+    /// the windows.
+    ///
+    /// `returns` describes the value that it returns.
     pub const fn query(
         id: &'static str,
         title: &'static str,
@@ -316,7 +366,8 @@ impl Spec {
         spec
     }
 
-    /// A query given `args`: reading one setting, say.
+    /// Creates a query in the same way as [`query`](Self::query), but with
+    /// arguments.
     pub const fn query_with(
         id: &'static str,
         title: &'static str,
@@ -329,17 +380,19 @@ impl Spec {
         Self::query(id, title, description, scope, returns, run).args(args)
     }
 
+    /// Sets the description of the value that the command returns.
     pub const fn returns(mut self, returns: &'static str) -> Self {
         self.returns = Some(returns);
         self
     }
 
-    /// It tells the events `tells`, by type.
+    /// Sets the types of the events that the command causes.
     pub const fn tells(mut self, tells: &'static [&'static str]) -> Self {
         self.tells = tells;
         self
     }
 
+    /// Sets the other words that find the command in a search.
     pub const fn keywords(mut self, keywords: &'static [&'static str]) -> Self {
         self.keywords = keywords;
         self
@@ -350,15 +403,21 @@ impl Spec {
         self
     }
 
+    /// Sets the default keys.
     pub const fn keys(mut self, keys: &'static [&'static str]) -> Self {
         self.keys = keys;
         self
     }
 
-    /// A block's command that does nothing to its block it couldn't do
-    /// to each: its twins, for every block in a window and in every
-    /// window, do it to each, and say so as `description` does, with
-    /// `WINDOW` where it names where.
+    /// Adds twins that run the function of the command on each block
+    /// separately.
+    ///
+    /// `description` says what the twins do, with [`WINDOW`] where it names
+    /// the place. [`InWindow`] explains twins.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the command was not created with [`block`](Self::block).
     pub const fn in_window(self, description: &'static str) -> Self {
         let Run::Block(run) = self.run else {
             panic!("only a block's command with no arguments does the same to each block");
@@ -366,15 +425,18 @@ impl Spec {
         self.twinned(description, Run::EachBlock(run))
     }
 
-    /// A block's command with twins, for every block in a window and in
-    /// every window, that do to them what `run` does: all at once, as
-    /// Mute/Unmute mutes them all if any plays. They say so as
-    /// `description` does, with `WINDOW` where it names where.
+    /// Adds twins that call `run` once with all their blocks.
+    ///
+    /// Use it if the result for one block depends on the others. For example,
+    /// Mute/Unmute mutes every block if any of them plays its sound.
+    /// `description` says what the twins do, with [`WINDOW`] where it names
+    /// the place.
     pub const fn in_window_by(self, description: &'static str, run: BlocksFn) -> Self {
         self.twinned(description, Run::Blocks(run))
     }
 
-    /// As `in_window_by`, given the block's arguments.
+    /// Adds twins in the same way as [`in_window_by`](Self::in_window_by), but
+    /// passes the arguments of the command to `run`.
     pub const fn in_window_with(self, description: &'static str, run: BlocksWithFn) -> Self {
         self.twinned(description, Run::BlocksWith(run))
     }
@@ -389,7 +451,11 @@ impl Spec {
         self
     }
 
-    /// The keys its twin for every block in a window starts out with.
+    /// Sets the default keys of the twin for a window.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the command has no twins.
     pub const fn window_keys(mut self, keys: &'static [&'static str]) -> Self {
         match &mut self.in_window {
             Some(twins) => twins.keys = keys,
@@ -398,7 +464,11 @@ impl Spec {
         self
     }
 
-    /// The keys its twin for every block in every window starts out with.
+    /// Sets the default keys of the twin for every window.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the command has no twins.
     pub const fn every_window_keys(mut self, keys: &'static [&'static str]) -> Self {
         match &mut self.in_window {
             Some(twins) => twins.every_window_keys = keys,
@@ -450,40 +520,53 @@ impl Spec {
         })
     }
 
+    /// Sets where the keys of the command work.
+    ///
+    /// By default, they work everywhere for a command with the scope
+    /// [`Scope::App`] or [`Scope::AnyWindow`]. For other commands, the default
+    /// is [`Reach::NotTyping`].
     pub const fn reach(mut self, reach: Reach) -> Self {
         self.reach = reach;
         self
     }
 
+    /// Requires the caller to name a target. The command then has no keys.
     pub const fn needs_target(mut self) -> Self {
         self.needs_target = true;
         self
     }
 
+    /// Lets the command open a player window and act on it if none is open.
     pub const fn opens_window(mut self) -> Self {
         self.opens_window = true;
         self
     }
 
+    /// Sets the function that reads the state of what the command changes.
     pub const fn state(mut self, state: StateFn) -> Self {
         self.state = Some(state);
         self
     }
 
+    /// Registers the command only if `available` returns `true` on this
+    /// system.
     pub const fn only_if(mut self, available: fn() -> bool) -> Self {
         self.available = available;
         self
     }
 
-    /// For working on Plays itself, in debug builds only.
+    /// Marks the command as a tool for the development of Plays.
     #[cfg(debug_assertions)]
     pub const fn developer(mut self) -> Self {
         self.developer = true;
         self
     }
 
-    /// The namespace its id is in: the longest of `NAMESPACES` it starts
-    /// with, as `app.settings` for `app.settings.set`; else its first part.
+    /// Returns the namespace of the command.
+    ///
+    /// This is the longest of the known namespaces that its id starts with,
+    /// such as `app.settings` for `app.settings.set`. If none fits, it is the
+    /// first part of the id.
     pub fn namespace(&self) -> &'static str {
         commands::NAMESPACES
             .iter()
@@ -501,14 +584,20 @@ impl Spec {
             })
     }
 
-    /// Whether it can be given keys: it changes something, and needs no
-    /// arguments or target.
+    /// Returns `true` if the user can give keys to the command.
+    ///
+    /// This is not possible for a query, for a command with arguments, or for
+    /// one that needs a target.
     pub fn takes_keys(&self) -> bool {
         !self.query && self.args.is_empty() && !self.needs_target
     }
 
-    /// Whether `target` names what it can act on: nothing, for the app's
-    /// and every block's; no block, for a window's.
+    /// Checks that the command can act on the kind of thing that `target`
+    /// names.
+    ///
+    /// Returns [`Error::BadArgs`] if the target names a window or a block for
+    /// a command that acts on the app or on every window. It does the same if
+    /// the target names a block for a command that acts on a window.
     pub fn check_target(&self, target: &Target) -> Result<(), Error> {
         let message = match self.scope {
             Scope::App if !target.is_empty() => "acts on the app, not on a window or block",
@@ -523,7 +612,7 @@ impl Spec {
         Err(Error::bad_args(self.id, message))
     }
 
-    /// All it is, as `plays api describe` says.
+    /// Returns the definition as JSON, as `plays api describe` prints it.
     pub fn describe(&self) -> Value {
         json!({
             "id": self.id,
@@ -577,12 +666,12 @@ static ALL: LazyLock<Vec<Spec>> = LazyLock::new(|| {
     specs
 });
 
-/// Every command, by namespace.
+/// Returns every command that this system supports, grouped by namespace.
 pub fn all() -> impl Iterator<Item = &'static Spec> {
     ALL.iter()
 }
 
-/// Every command, by id, alphabetically: as lists of them show them.
+/// Returns every command that this system supports, sorted by id.
 pub fn by_id() -> Vec<&'static Spec> {
     let mut specs: Vec<&Spec> = all().collect();
     specs.sort_unstable_by_key(|spec| spec.id);
@@ -598,19 +687,23 @@ static BY_ID: LazyLock<HashMap<&'static str, &'static Spec>> = LazyLock::new(|| 
     by_id
 });
 
-/// The command `id`.
+/// Returns the command with the id `id`, or `None` if this system does not
+/// support it.
 pub fn find(id: &str) -> Option<&'static Spec> {
     BY_ID.get(id).copied()
 }
 
-/// The command `id`, whether or not this system can run it: what menus
-/// and the palette name is one, though `find` leaves it out here, as
-/// Picture in Picture before macOS 26.
+/// Returns the command with the id `id`, even if this system does not support
+/// it.
+///
+/// Menus use it to recognize an unsupported command, such as Picture in
+/// Picture before macOS 26. Such an id is not a mistake.
 pub fn defined(id: &str) -> Option<&'static Spec> {
     DEFINED.iter().find(|spec| spec.id == id)
 }
 
-/// `mac` on macOS, else `other`: keys that differ.
+/// Returns `mac` on macOS and `other` on other systems. Use it for keys that
+/// are different.
 pub const fn on_mac(
     mac: &'static [&'static str],
     other: &'static [&'static str],

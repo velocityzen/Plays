@@ -90,7 +90,7 @@ fn asking_takes_the_formats_picked_once_and_says_what_it_came_to() {
     };
     state.asked(&made);
     assert!(!state.asking);
-    assert_eq!(state.hint(None), made.says());
+    assert_eq!(state.hint(None), made.summary());
     assert_eq!(state.label(), "Use Plays", "nothing picked after");
     assert!(state.start_reading(), "each format's app read again");
 }

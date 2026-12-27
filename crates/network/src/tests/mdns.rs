@@ -1,6 +1,6 @@
 use super::Advertised as _;
 use super::*;
-use crate::room::{MOST_AT_ONE, MOST_KEPT};
+use crate::room::{MAX_KEPT, MAX_PER_ADDRESS};
 use mdns_sd::UnregisterStatus;
 
 /// Devices that are a name, made from one record of the first type, or
@@ -88,11 +88,11 @@ fn record_at(n: usize, id: &str, name: &str) -> Record {
 #[test]
 fn past_the_most_kept_the_record_resolved_longest_ago_makes_room() {
     let mut directory = Directory::<Named>::default();
-    for n in 0..MOST_KEPT {
+    for n in 0..MAX_KEPT {
         let name = n.to_string();
         directory.resolved(FIRST, format!("{name}.1"), record_at(n, &name, &name));
     }
-    assert_eq!(directory.devices().len(), MOST_KEPT);
+    assert_eq!(directory.devices().len(), MAX_KEPT);
     // As ones kept are resolved again, as ones sent without end are, a
     // device that comes later takes the place of the one resolved
     // longest ago.
@@ -104,12 +104,12 @@ fn past_the_most_kept_the_record_resolved_longest_ago_makes_room() {
         directory.resolved(FIRST, "new.1".into(), record("new", "New")),
         [Found::Removed("1".into()), Found::Added("New".into())]
     );
-    assert_eq!(directory.devices().len(), MOST_KEPT);
+    assert_eq!(directory.devices().len(), MAX_KEPT);
     assert_eq!(
         directory.resolved(
             FIRST,
             "later.1".into(),
-            record_at(MOST_KEPT, "later", "Later")
+            record_at(MAX_KEPT, "later", "Later")
         ),
         [Found::Removed("2".into()), Found::Added("Later".into())]
     );
@@ -118,13 +118,13 @@ fn past_the_most_kept_the_record_resolved_longest_ago_makes_room() {
         directory.resolved(SECOND, "new.2".into(), record("other", "Other")),
         [Found::Added("Other".into())]
     );
-    assert_eq!(directory.records[FIRST].len(), MOST_KEPT);
+    assert_eq!(directory.records[FIRST].len(), MAX_KEPT);
 }
 
 #[test]
 fn records_at_one_address_past_the_most_there_are_left_out() {
     let mut directory = Directory::<Named>::default();
-    for n in 0..MOST_AT_ONE {
+    for n in 0..MAX_PER_ADDRESS {
         let name = n.to_string();
         let found = directory.resolved(FIRST, format!("{name}.1"), record(&name, &name));
         assert_eq!(found, [Found::Added(name)]);
@@ -137,7 +137,7 @@ fn records_at_one_address_past_the_most_there_are_left_out() {
     assert_eq!(directory.resolved(FIRST, "more.1".into(), more.clone()), []);
     more.addresses.push("192.168.1.21".parse().unwrap());
     assert_eq!(directory.resolved(FIRST, "more.1".into(), more), []);
-    assert_eq!(directory.devices().len(), MOST_AT_ONE);
+    assert_eq!(directory.devices().len(), MAX_PER_ADDRESS);
     // One kept there is resolved again as ever; one elsewhere, another
     // type, and one there once another's gone are kept.
     assert_eq!(
@@ -299,7 +299,7 @@ fn news_of_what_was_found_waits_to_be_read_a_few_at_most() {
     while let Ok(news) = found.try_recv() {
         waiting.push(news);
     }
-    assert_eq!(waiting.len(), crate::events::MOST_WAITING);
+    assert_eq!(waiting.len(), crate::events::MAX_WAITING);
     assert_eq!(waiting[0], Found::Removed("0".into()));
 }
 

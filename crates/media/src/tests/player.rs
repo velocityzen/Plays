@@ -11,7 +11,7 @@ use crate::audio::Mixer;
 use crate::decoder::{MediaInfo, Prefetch, Previewed, Shared};
 use crate::still::{self, Still};
 use crate::testing::test_folder;
-use crate::testing::{Gate, changed_since, changes, until};
+use crate::testing::{Gate, changes, until, wait_for_change};
 use crate::testing::{http, made, stream_media};
 use crate::tests::{
     caught_up, idle, looked_again, play_until, settled, step, step_heard, stepped_options,
@@ -55,7 +55,7 @@ pub(super) fn ticked_till(player: &mut Player, mut done: impl FnMut(&mut Player)
         if player.shared.taking() {
             player.shared.time().step(TAKING_STEP);
         } else {
-            changed_since(seen);
+            wait_for_change(seen);
         }
     }
 }
@@ -70,7 +70,7 @@ fn waited_till(player: &Player, mut done: impl FnMut(&Player) -> bool) {
         if player.shared.taking() {
             player.shared.time().step(TAKING_STEP);
         } else {
-            changed_since(seen);
+            wait_for_change(seen);
         }
     }
 }
@@ -2198,7 +2198,7 @@ fn a_players_sound_runs_straight_into_the_next_players_with_no_gap() {
         heard[both.len()..].iter().all(|&s| s == 0.0),
         "and then nothing"
     );
-    assert_eq!(next.run_into_from(), Some(first.serial()));
+    assert_eq!(next.previous_serial(), Some(first.serial()));
 
     // Not run into, it waits, unheard.
     let (mixer, time) = (Mixer::patient(48_000), time_of_its_own());
@@ -2209,7 +2209,7 @@ fn a_players_sound_runs_straight_into_the_next_players_with_no_gap() {
     let heard = mixed(&mixer, &time, sound.len() / 2 + 2048);
     assert!(heard[..sound.len()] == sound[..]);
     assert!(heard[sound.len()..].iter().all(|&s| s == 0.0), "a gap");
-    assert_eq!(next.run_into_from(), None);
+    assert_eq!(next.previous_serial(), None);
     // Ready to be run into only once it's done waiting, as it's ticked.
     let fixture = crate::testing::fixture("tune.flac");
     let mut waiting = Player::open(
@@ -2230,7 +2230,7 @@ fn a_players_sound_runs_straight_into_the_next_players_with_no_gap() {
     first.run_into(None);
     first.play();
     mixed(&mixer, &time, sound.len() / 2 + 2048);
-    assert_eq!(next.run_into_from(), None);
+    assert_eq!(next.previous_serial(), None);
 }
 
 /// Play `player`, which `mixer` mixes, on to its end, a `STEP` at a time
@@ -2305,7 +2305,7 @@ fn a_player_run_into_is_heard_to_its_end_not_only_what_it_had_queued() {
     first.run_into(Some(&next));
     first.play();
     mixed(&mixer, &time, 14_400 + 512);
-    assert_eq!(next.run_into_from(), Some(first.serial()));
+    assert_eq!(next.previous_serial(), Some(first.serial()));
     // All of it's queued, though it isn't told to play yet.
     let mut buffer = vec![0.0f32; 480 * 2];
     let mut heard = 0;

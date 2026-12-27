@@ -273,7 +273,7 @@ fn an_invocation_reads_and_writes_as_json() {
 
 /// The players in `window`, in grid order.
 fn players(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Vec<Entity<Block>> {
-    TestAppContext::update(cx, |cx| window.read(cx).unwrap().players())
+    TestAppContext::update(cx, |cx| window.read(cx).unwrap().all_blocks())
 }
 
 /// Open `files` in `window`, and wait for its blocks and what's in them to
@@ -291,7 +291,7 @@ fn open(
         .unwrap();
     testing::wait_until(cx, |cx| {
         TestAppContext::update(cx, |cx| {
-            let players = window.read(cx).unwrap().players();
+            let players = window.read(cx).unwrap().all_blocks();
             players.len() == files.len()
                 && players.iter().all(|player| {
                     let player = player.read(cx).player();

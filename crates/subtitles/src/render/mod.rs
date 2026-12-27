@@ -1,9 +1,14 @@
-//! Subtitles drawn with gpui: text laid out in the settings' style
-//! (`layout`) or as an ASS or SSA script has it (`styled`), painted over a
-//! block's picture or, with no window, for gpui's renderer to draw off
-//! screen into screenshots, Picture in Picture and casts on macOS
-//! (`paint`), or drawn into pixels for casts on Linux (`raster`), at the
-//! sizes `theme` gives. Cues are read already: nothing here parses.
+//! Lays out and draws subtitles with gpui.
+//!
+//! - [`overlay`] draws the subtitles over the picture of a player.
+//! - [`paint_cues`] draws them into any painter, for example the one of
+//!   [`picture_painter`], which needs no window.
+//! - [`raster`] draws text into pixels on the CPU.
+//! - [`Typesetter`] draws text into the frames of a video.
+//!
+//! Text is laid out in the style of the settings, or as its ASS or SSA script
+//! says. The caller describes the position, rotation and crop of the picture
+//! with [`Framing`].
 
 mod layout;
 mod paint;

@@ -1,6 +1,7 @@
-//! Frames made for the Picture in Picture window: turned by VideoToolbox
-//! where it can, and cropped, shaped and scaled to the window on the GPU,
-//! into pixel buffers of their own.
+//! Frames for the Picture in Picture window.
+//!
+//! VideoToolbox rotates them if it can. The GPU then crops and shapes them,
+//! and scales them to the window. The results are in separate pixel buffers.
 
 use std::ffi::{CStr, c_void};
 use std::ptr;
@@ -138,7 +139,7 @@ pub(super) enum Turning {
 
 /// `pair` as it is, or the other way round if `orientation` is sideways.
 fn across<T>(orientation: Orientation, (a, b): (T, T)) -> (T, T) {
-    if orientation.sideways() {
+    if orientation.is_sideways() {
         (b, a)
     } else {
         (a, b)
@@ -497,7 +498,7 @@ impl Turner {
             self.set_to = Some(orientation);
         }
         let (width, height) = (buffer.get_width(), buffer.get_height());
-        let (width, height) = if orientation.sideways() {
+        let (width, height) = if orientation.is_sideways() {
             (height, width)
         } else {
             (width, height)

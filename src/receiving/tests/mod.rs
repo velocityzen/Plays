@@ -184,10 +184,15 @@ fn found(cx: &mut TestAppContext) -> Option<(PlayerWindowHandle, Entity<Block>)>
             .into_iter()
             .filter_map(PlayerWindowHandle::of)
             .find_map(|window| {
-                let block = window.read(cx).ok()?.players().into_iter().find(|block| {
-                    block.read(cx).label() == Some("Holiday")
-                        && block.read(cx).player().info().is_some()
-                })?;
+                let block = window
+                    .read(cx)
+                    .ok()?
+                    .all_blocks()
+                    .into_iter()
+                    .find(|block| {
+                        block.read(cx).label() == Some("Holiday")
+                            && block.read(cx).player().info().is_some()
+                    })?;
                 Some((window, block))
             })
     })
@@ -201,7 +206,7 @@ fn received(cx: &mut VisualTestContext) -> (PlayerWindowHandle, Entity<Block>) {
         got = found(cx);
         got.is_some()
     });
-    testing::caught_up(cx, Duration::ZERO);
+    testing::wait_until_caught_up(cx, Duration::ZERO);
     got.unwrap()
 }
 
@@ -744,7 +749,7 @@ fn another_load_plays_in_place_in_the_same_block(cx: &mut TestAppContext) {
     let (again, block) = found(&mut cx).unwrap();
     assert_eq!((again, block), (window, first));
     assert_eq!(windows(&mut cx), open);
-    let blocks = window.read_with(&cx, |player_window, _| player_window.players().len());
+    let blocks = window.read_with(&cx, |player_window, _| player_window.all_blocks().len());
     assert_eq!(blocks.unwrap(), 1);
 }
 
@@ -796,19 +801,19 @@ fn while_the_keychain_doesnt_give_its_key_it_says_why_and_receives_nothing(
         Settings::update(cx, Save::Later, |s| s.casting.receive = true);
     });
     wait_until(&mut cx, |cx| {
-        cx.update(|cx| Receiving::failed(cx).is_some())
+        cx.update(|cx| Receiving::failure(cx).is_some())
     });
-    let why = cx.update(|_, cx| Receiving::failed(cx).unwrap().to_owned());
+    let why = cx.update(|_, cx| Receiving::failure(cx).unwrap().to_owned());
     assert!(why.ends_with("the keychain is locked"), "{why}");
     *keys.locked.lock() = false;
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.casting.receive_name = "Den".into()));
     cx.run_until_parked();
-    assert!(cx.update(|_, cx| Receiving::failed(cx).is_some()), "still");
+    assert!(cx.update(|_, cx| Receiving::failure(cx).is_some()), "still");
     assert_eq!(adverts.said(), Vec::<String>::new());
 
     turn(&mut cx, false);
     assert_eq!(
-        cx.update(|_, cx| Receiving::failed(cx).map(str::to_owned)),
+        cx.update(|_, cx| Receiving::failure(cx).map(str::to_owned)),
         None
     );
     turn(&mut cx, true);
@@ -1057,7 +1062,7 @@ pub(super) fn told_it_failed(
         failed = windows(cx).into_iter().find(|window| {
             window
                 .read_with(cx, |player_window, cx| {
-                    (player_window.players().iter())
+                    (player_window.all_blocks().iter())
                         .any(|block| block.read(cx).player().error().is_some())
                 })
                 .unwrap_or(false)

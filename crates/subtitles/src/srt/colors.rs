@@ -1,5 +1,5 @@
-//! `<font color>`'s colors, as FFmpeg reads them (`av_parse_color`): a
-//! name, or hex digits, past a `#` or `0x`.
+//! The colors of `<font color>`: a name, or hexadecimal digits after an
+//! optional `#` or `0x`.
 
 use crate::css::named;
 

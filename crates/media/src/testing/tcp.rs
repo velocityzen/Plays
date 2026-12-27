@@ -1,11 +1,16 @@
-//! A stream at a `tcp://` URL: a network stream that isn't the web.
+//! A TCP server on this computer, for tests of streams with a `tcp://`
+//! address.
 
 use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 
-/// Send the bytes of `file` to each that connects, from the start, then
-/// close: a stream at `tcp://` the address it gives.
+/// Sends the contents of `file` to each client that connects, then closes the
+/// connection. Returns the address of the server.
+///
+/// # Panics
+///
+/// Panics if the file cannot be read, or if the server cannot start.
 pub fn serve(file: PathBuf) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let at = listener.local_addr().unwrap();

@@ -224,7 +224,7 @@ fn each_query_hands_back_what_its_reference_sketches(cx: &mut TestAppContext) {
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
         TestAppContext::update(cx, |cx| {
-            let players = window.read(cx).unwrap().players();
+            let players = window.read(cx).unwrap().all_blocks();
             players.len() == 2
                 && players.iter().all(|player| {
                     let player = player.read(cx).player();

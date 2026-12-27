@@ -1,5 +1,8 @@
-//! The player: started with the clip, its window put where and as big as
-//! asked and brought to the front through Accessibility, and quit.
+//! The control of the player program.
+//!
+//! This module starts the player with a clip, and quits it. It places the
+//! window and brings it to the front through the Accessibility interface of
+//! macOS.
 
 use std::ffi::{OsString, c_void};
 use std::fs::File;
@@ -19,15 +22,23 @@ use crate::input::wait;
 /// How long a player has to quit before it's killed, in seconds.
 const QUIT: f64 = 5.0;
 
-/// A player started.
+/// A running player.
 pub struct Started {
     child: Child,
+    /// The process id.
     pub pid: i32,
 }
 
 impl Started {
-    /// `program`, with `args` and then `clip`, its environment `env` on
-    /// top of this one's, what it writes going to `log`.
+    /// Starts `program` with the arguments `args`, followed by `clip`.
+    ///
+    /// `env` is added to the environment of this process. The output of the
+    /// player goes to the file `log`, which is overwritten.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the log file cannot be created, or if the program
+    /// does not start.
     pub fn new(
         program: &Path,
         args: &[OsString],
@@ -50,13 +61,16 @@ impl Started {
         Ok(Self { child, pid })
     }
 
-    /// Whether it has quit.
+    /// Returns `true` if the player is not running anymore, or if its state
+    /// cannot be read.
     pub fn has_quit(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// Asked to quit, as Quit in its menu does, and killed if it hasn't
-    /// in a few seconds.
+    /// Quits the player, as the Quit command in its menu does, and waits for
+    /// it.
+    ///
+    /// If the player still runs after about 5 seconds, it is killed.
     pub fn quit(mut self) {
         if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(self.pid) {
             app.terminate();
@@ -73,8 +87,15 @@ impl Started {
     }
 }
 
-/// The front window of the process `pid` put at `at`, `size` big, in points
-/// from the top left of the main display.
+/// Moves and resizes the front window of the process `pid`.
+///
+/// `at` and `size` are in points. `at` is the position of the top left corner
+/// of the window, from the top left corner of the main display.
+///
+/// # Errors
+///
+/// Returns an error if the process has no window, or if the window does not
+/// accept the position or the size.
 pub fn place(pid: i32, at: (f64, f64), size: (f64, f64)) -> Result<(), String> {
     let window = front_window(pid)?;
     let mut point = CGPoint::new(at.0, at.1);
@@ -101,14 +122,19 @@ pub fn place(pid: i32, at: (f64, f64), size: (f64, f64)) -> Result<(), String> {
     set(&window, "AXSize", &size)
 }
 
-/// The process `pid` made the one in front, its windows above others'.
+/// Brings the windows of the process `pid` to the front.
+///
+/// # Errors
+///
+/// Returns an error if the process does not accept this.
 pub fn bring_to_front(pid: i32) -> Result<(), String> {
     // SAFETY: an element for a process, which may or may not be running.
     let app = unsafe { AXUIElement::new_application(pid) };
     set(&app, "AXFrontmost", CFBoolean::new(true))
 }
 
-/// Whether the process `pid` is the one in front, the one keys go to.
+/// Returns `true` if the process `pid` is the app in front, which gets the key
+/// events. Returns `false` if its state cannot be read.
 pub fn is_in_front(pid: i32) -> bool {
     // SAFETY: an element for a process, which may or may not be running.
     let app = unsafe { AXUIElement::new_application(pid) };
@@ -118,9 +144,13 @@ pub fn is_in_front(pid: i32) -> bool {
         .is_some_and(|front| front.as_bool())
 }
 
-/// Whether this process may post input and read the screen, and if not,
-/// which it lacks.
-pub fn permitted() -> Result<(), String> {
+/// Checks that this process can send input and capture the screen.
+///
+/// # Errors
+///
+/// Returns an error that names the missing permissions, which are
+/// Accessibility and Screen Recording.
+pub fn check_permissions() -> Result<(), String> {
     // SAFETY: plain questions of the system.
     let input = unsafe { objc2_application_services::AXIsProcessTrusted() };
     let screen = objc2_core_graphics::CGPreflightScreenCaptureAccess();
@@ -140,9 +170,13 @@ pub fn permitted() -> Result<(), String> {
     ))
 }
 
-/// Nothing runs with the session's screen locked: its windows can't be
-/// placed, brought to the front or taken. Said so, to unlock it.
-pub fn unlocked() -> Result<(), String> {
+/// Checks that the screen is not locked. On a locked screen, windows cannot be
+/// placed, brought to the front or captured.
+///
+/// # Errors
+///
+/// Returns an error if the screen is locked.
+pub fn check_unlocked() -> Result<(), String> {
     // SAFETY: the session's dictionary is keyed by strings.
     let session = CGSessionCopyCurrentDictionary().map(|session| unsafe {
         CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(session)
@@ -150,7 +184,7 @@ pub fn unlocked() -> Result<(), String> {
     unlocked_in(session.as_deref())
 }
 
-/// As `unlocked`, the session's dictionary `session`, if there is one.
+/// As `check_unlocked`, the session's dictionary `session`, if there is one.
 fn unlocked_in(session: Option<&CFDictionary<CFString, CFType>>) -> Result<(), String> {
     if session.is_some_and(locked) {
         return Err("the screen is locked: unlock it and run again".to_owned());

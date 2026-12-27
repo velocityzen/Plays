@@ -1,5 +1,7 @@
-//! An HLS media playlist as Plays serves it to FFmpeg: cut to start at one
-//! of its segments, and to end.
+//! Writes the HLS media playlist that Plays gives to FFmpeg.
+//!
+//! It starts at a chosen segment and always has an end, also for a live
+//! stream.
 
 use hls::MediaPlaylist;
 

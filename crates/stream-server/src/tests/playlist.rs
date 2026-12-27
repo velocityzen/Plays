@@ -271,11 +271,11 @@ fn a_name_is_found_once_for_each_key() {
     let again = named(&names, 2, || name(Some("hvc1")));
     assert_eq!(again.as_deref(), Some("hvc1"), "looked for again");
     assert_eq!(found.get(), 3);
-    for key in 3..MOST_NAMED as u32 + 3 {
+    for key in 3..MAX_NAMED as u32 + 3 {
         named(&names, key, || name(Some("x")));
-        assert!(lock(&names).len() <= MOST_NAMED);
+        assert!(lock(&names).len() <= MAX_NAMED);
     }
-    let last = MOST_NAMED as u32 + 2;
+    let last = MAX_NAMED as u32 + 2;
     assert_eq!(named(&names, last, || name(None)).as_deref(), Some("x"));
 }
 

@@ -120,7 +120,7 @@ fn known_by(
     clock: &Clock,
 ) -> (Result<Fingerprint>, Fingerprint) {
     let (channel, mut incoming, certificate) =
-        Channel::connect_timed_by(&[address], clock).expect("a connection");
+        Channel::connect_with_clock(&[address], clock).expect("a connection");
     let shown = Fingerprint::of(&certificate);
     let identity = of(&channel, &mut incoming, &certificate, known(shown), clock);
     (identity, shown)

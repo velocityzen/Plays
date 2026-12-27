@@ -1,5 +1,6 @@
-//! What the console shows about the streams playing: their formats as the
-//! file has them, read from their decoders before they decode anything.
+//! Technical details of the streams that play, for the console.
+//!
+//! They are read from the decoders before the first frame is decoded.
 
 use std::ffi::{CStr, c_char, c_int};
 
@@ -12,53 +13,76 @@ use subtitles::{Matrix, YCbCr};
 
 use super::raw::Developed;
 
-/// The file or stream as a whole.
+/// Details of the file or stream as a whole.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ContainerDetails {
-    /// Its format, such as "QuickTime / MOV".
+    /// The name of the container format, such as "QuickTime / MOV".
     pub format: String,
-    /// Bits a second for everything in it, if known.
+    /// The bit rate of all streams together, in bits per second, or `None` if
+    /// it is not known.
     pub bit_rate: Option<u64>,
 }
 
-/// The video stream playing.
+/// Details of the video stream that plays.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct VideoDetails {
-    /// The codec's profile, such as "High" or "Main 10".
+    /// The profile of the codec, such as "High" or "Main 10", if it has one.
     pub profile: Option<String>,
-    /// The size its pictures are coded at, before any reshaping.
+    /// The width and height of the coded pictures in pixels, before any
+    /// scaling.
     pub coded_size: (u32, u32),
-    /// Such as "yuv420p10le".
+    /// The pixel format in the notation of FFmpeg, such as "yuv420p10le", if
+    /// it is known.
     pub pixel_format: Option<&'static str>,
-    /// The Y'CbCr matrix, primaries and transfer, as FFmpeg names them.
+    /// The Y'CbCr matrix in the notation of FFmpeg, or `None` if the stream
+    /// gives none.
     pub matrix: Option<&'static str>,
+    /// The color primaries in the notation of FFmpeg, or `None` if the stream
+    /// gives none.
     pub primaries: Option<&'static str>,
+    /// The transfer function in the notation of FFmpeg, or `None` if the
+    /// stream gives none.
     pub transfer: Option<&'static str>,
-    /// Full range ("pc") rather than video range ("tv"), if it says.
+    /// Whether the samples use the full range ("pc") and not the video range
+    /// ("tv"). `None` if the stream does not say.
     pub full_range: Option<bool>,
-    /// How its pictures are encoded as Y'CbCr, as Plays decodes them,
-    /// which ASS colors are carried into; none for R'G'B'.
+    /// The matrix and range that Plays uses to decode the pictures, or `None`
+    /// for RGB pictures.
+    ///
+    /// The colors of ASS subtitles are converted with it, so that they match
+    /// the video.
     pub ycbcr: Option<YCbCr>,
+    /// The bit rate in bits per second, or `None` if it is not known.
     pub bit_rate: Option<u64>,
-    /// Dolby Vision, which Plays reshapes into HDR whatever its transfer
-    /// says: profile 5's says nothing.
+    /// Whether the video is Dolby Vision.
+    ///
+    /// Plays then shows it as HDR, whatever `transfer` says. Profile 5, for
+    /// example, gives no transfer function.
     pub dolby_vision: bool,
-    /// What ProRes RAW's pictures develop into, once one has.
+    /// The format of the developed pictures of ProRes RAW, which stores sensor
+    /// data. `None` for other codecs, and until the first picture is
+    /// developed.
     pub developed: Option<Developed>,
 }
 
-/// The audio stream playing.
+/// Details of the audio stream that plays.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioDetails {
+    /// The profile of the codec, if it has one.
     pub profile: Option<String>,
+    /// The sample rate in Hz.
     pub sample_rate: u32,
+    /// The number of channels.
     pub channels: u16,
-    /// Such as "5.1(side)".
+    /// The channel layout, such as "5.1(side)", if it is known.
     pub layout: Option<String>,
-    /// Such as "fltp".
+    /// The sample format in the notation of FFmpeg, such as "fltp", if it is
+    /// known.
     pub sample_format: Option<&'static str>,
-    /// Bits a sample, for formats that keep them: lossless ones, and PCM.
+    /// The number of bits per sample. `None` for lossy codecs, which have no
+    /// fixed number.
     pub bits: Option<u32>,
+    /// The bit rate in bits per second, or `None` if it is not known.
     pub bit_rate: Option<u64>,
 }
 
@@ -112,8 +136,9 @@ impl VideoDetails {
         });
     }
 
-    /// Whether Plays shows it as HDR: PQ or HLG, Dolby Vision, or ProRes
-    /// RAW developed.
+    /// Returns `true` if Plays shows the video as HDR.
+    ///
+    /// This is the case for PQ, HLG, Dolby Vision and developed ProRes RAW.
     pub fn hdr(&self) -> bool {
         self.dolby_vision
             || self.developed.is_some()

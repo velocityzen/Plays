@@ -1,9 +1,9 @@
-//! Brightness fitted under what a screen can show, its headroom over SDR
-//! white: everything below half of it left alone, the rest
-//! rolled off smoothly toward it, so nothing clips. How far goes by the
-//! video's peak, where its metadata says what that is (`peak_nits`), its
-//! scene's where HDR10+ says: up to it, the highlights spread over the room
-//! left, and a video that fits under the headroom is left alone.
+//! The Reinhard tone curve, and the peak brightness of video.
+//!
+//! The headroom of a screen is its peak relative to its SDR white. The curve
+//! does not change brightness below half of the headroom. It compresses the
+//! rest smoothly, so that nothing clips. The result depends on the peak of the
+//! video, which [`peak_nits`] reads from the metadata.
 
 #[cfg(feature = "frames")]
 use ffmpeg_next::frame;
@@ -14,19 +14,23 @@ use ffmpeg_safe::sys;
 use crate::{HLG_PEAK_NITS, Transfer};
 use crate::{KNEE, PQ_PEAK_NITS, REFERENCE_WHITE_NITS};
 
-/// Brightness relative to SDR white, fitted under `headroom`: unchanged up
-/// to the knee, then rolled off. With the video's `peak` (relative to SDR
-/// white too) it reaches the headroom there, the highlights spread over the
-/// room above the knee (Reinhard's curve with a white point), and a video
-/// whose peak fits under the headroom is left alone; without, it eases
-/// toward the headroom without reaching it. The slope is 1 on both sides of
-/// the knee, so there is no visible seam.
+/// Fits a brightness under `headroom` with the Reinhard curve.
+///
+/// All values are relative to SDR white. Brightness up to [`KNEE`] of the
+/// headroom does not change. The slope is 1 on both sides of that point, so
+/// there is no visible step.
+///
+/// With a `peak`, the curve reaches the headroom at the peak of the video. A
+/// video with a peak under the headroom does not change. Without a `peak`, the
+/// curve comes closer to the headroom but does not reach it.
 pub fn tone_curve(x: f32, headroom: f32, peak: Option<f32>) -> f32 {
     reinhard(x, KNEE, headroom, peak)
 }
 
-/// As `tone_curve`, its knee at `share` of the headroom rather than three
-/// quarters.
+/// Fits a brightness under `headroom` with a curve that starts at `share` of
+/// the headroom.
+///
+/// [`tone_curve`] does the same with a share of [`KNEE`].
 pub fn reinhard(x: f32, share: f32, headroom: f32, peak: Option<f32>) -> f32 {
     let knee = share * headroom;
     if x <= knee {
@@ -45,8 +49,11 @@ pub fn reinhard(x: f32, share: f32, headroom: f32, peak: Option<f32>) -> f32 {
     knee + room * eased
 }
 
-/// Fit a color's brightness under `headroom` without shifting its hue: the
-/// brightest channel follows the tone curve and the others scale with it.
+/// Fits the brightness of a linear RGB color under `headroom`, without a
+/// change of hue.
+///
+/// The brightest channel follows [`tone_curve`], and the other channels scale
+/// with it.
 pub fn tone_map(rgb: [f32; 3], headroom: f32, peak: Option<f32>) -> [f32; 3] {
     let brightest = rgb[0].max(rgb[1]).max(rgb[2]);
     if brightest <= 0.0 {
@@ -56,9 +63,11 @@ pub fn tone_map(rgb: [f32; 3], headroom: f32, peak: Option<f32>) -> [f32; 3] {
     rgb.map(|c| c * scale)
 }
 
-/// Give `frame` `nits` as its MaxCLL, the peak its video showed with or
-/// was mastered at, for `peak_nits` to find again: false where there's no
-/// memory for it.
+/// Writes a peak brightness in nits to `frame`, as the `MaxCLL` value of
+/// HDR10.
+///
+/// [`peak_nits`] can then read it again. Returns `false` if FFmpeg cannot
+/// allocate the metadata.
 #[cfg(feature = "frames")]
 pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> bool {
     // SAFETY: the side data FFmpeg makes for the frame is as big as asked,
@@ -83,12 +92,18 @@ pub fn attach_peak(frame: &mut frame::Video, nits: f32) -> bool {
     true
 }
 
-/// The brightest `frame`'s video gets, in nits, as far as anything says.
-/// HLG is always as on its nominal display. PQ's HDR10 metadata says: the
-/// brightest pixel of the whole video (MaxCLL), or the peak of the display
-/// it was mastered on, whichever is lower when it gives both; HDR10+ says
-/// its scene's, when that's lower still. Dolby Vision's IPT says in its RPU
-/// (`Reshaping::peak_nits`).
+/// Returns the peak brightness of the video of `frame`, in nits.
+///
+/// For HLG, this is [`HLG_PEAK_NITS`]. For PQ, it is the lowest of these
+/// values that the metadata gives:
+///
+/// - `MaxCLL`, which is the brightest pixel of the whole video.
+/// - The peak of the mastering display, on which the video was graded.
+/// - The peak of the scene from HDR10+.
+///
+/// Returns `None` for SDR, or if the metadata gives no plausible value. This
+/// function does not read Dolby Vision metadata. Use
+/// [`Reshaping::peak_nits`](crate::Reshaping::peak_nits) for that.
 #[cfg(feature = "frames")]
 pub fn peak_nits(frame: &frame::Video) -> Option<f32> {
     match Transfer::of(frame)? {
@@ -111,8 +126,10 @@ pub fn peak_nits(frame: &frame::Video) -> Option<f32> {
     }
 }
 
-/// The brightest `frame`'s scene gets, in nits, as its HDR10+ says: the
-/// brightest of red, green and blue over the whole picture.
+/// Returns the peak of the scene from the HDR10+ metadata of `frame`, in nits.
+///
+/// It is the maximum of red, green and blue over the whole picture, with the
+/// limits of [`scene_peak`]. Returns `None` if the metadata does not give it.
 #[cfg(feature = "frames")]
 pub fn hdr10_plus_peak(frame: &frame::Video) -> Option<f32> {
     let hdr_plus = ffmpeg_safe::frame::<sys::DynamicHdrPlus>(frame)?;
@@ -124,9 +141,11 @@ pub fn hdr10_plus_peak(frame: &frame::Video) -> Option<f32> {
     scene_peak(brightest * PQ_PEAK_NITS)
 }
 
-/// `nits` as a scene's peak, unless it's none at all or over PQ's: then it
-/// says nothing. Under SDR white, it's taken as SDR white, which the tone
-/// curve takes alike, as no screen has less headroom.
+/// Returns `nits` as the peak of a scene, or `None` if the value is not valid.
+///
+/// A valid value is above 0 and not above [`PQ_PEAK_NITS`]. A value below
+/// [`REFERENCE_WHITE_NITS`] becomes that value, because no screen has less
+/// headroom than SDR white.
 pub fn scene_peak(nits: f32) -> Option<f32> {
     (nits > 0.0 && nits <= PQ_PEAK_NITS).then(|| nits.max(REFERENCE_WHITE_NITS))
 }
@@ -137,8 +156,10 @@ pub(crate) fn lower(peak: Option<f32>, other: Option<f32>) -> Option<f32> {
     [peak, other].into_iter().flatten().reduce(f32::min)
 }
 
-/// `nits` as a video's peak, unless it's under reference white or over
-/// PQ's, which no video is mastered for: then it says nothing.
+/// Returns `nits` as the peak of a video, or `None` if the value is not
+/// plausible.
+///
+/// A plausible value is from [`REFERENCE_WHITE_NITS`] to [`PQ_PEAK_NITS`].
 pub fn plausible_peak(nits: f32) -> Option<f32> {
     (REFERENCE_WHITE_NITS..=PQ_PEAK_NITS)
         .contains(&nits)

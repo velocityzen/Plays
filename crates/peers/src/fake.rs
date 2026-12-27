@@ -1,7 +1,8 @@
-//! A receiving Plays on this computer that plays as it's told, for tests
-//! here and in the app: a `Receiver` whose threads answer each sender as
-//! a player would, keeping what they were told, which a test waits on.
-//! And pairing with it, as one types the PIN it shows.
+//! A receiver for tests, which runs in the same process.
+//!
+//! It answers each request like a real player, but plays nothing. It records
+//! what it was told, and a test can wait for that. The function
+//! [`paired_with`] pairs with it.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -17,26 +18,27 @@ use crate::message::{Command, Event, Load, State, Status};
 use crate::receiver::{Asked, Connection, Incoming, Receiver, Tells};
 use crate::{Controller, Paired, Peer, identity, pair};
 
-/// What a fake receiver was told, and what it's doing.
+/// The state of the test receiver, and what it was told.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Played {
-    /// The PIN it shows, while it does.
+    /// The PIN that the receiver shows now.
     pub pin: Option<String>,
-    /// The name of the sender that last asked to pair, as it said it.
+    /// The name of the last sender that asked to pair.
     pub asked_by: Option<String>,
     /// The senders that paired, in order.
     pub paired: Vec<Controller>,
-    /// The ids of the senders that asked to be forgotten, and were, in
-    /// order.
+    /// The ids of the senders that asked to be removed, in order.
     pub forgotten: Vec<String>,
     /// The names of the senders that connected, in order.
     pub senders: Vec<String>,
-    /// How many are connected now.
+    /// The number of senders that are connected now.
     pub connected: usize,
-    /// What it was told to play, last.
+    /// The last media that a sender loaded.
     pub loaded: Option<Load>,
-    /// What it was told, in order, but `status`.
+    /// The commands that the receiver got, in order, without
+    /// [`Command::Status`].
     pub commands: Vec<Command>,
+    /// The status that the receiver reports.
     pub status: Status,
 }
 
@@ -61,7 +63,9 @@ impl Default for Played {
     }
 }
 
-/// A receiving Plays on this computer, for tests.
+/// A receiver for tests.
+///
+/// The receiver stops when this value is dropped.
 pub struct Fake {
     receiver: Option<Receiver>,
     played: Arc<Watched<Played>>,
@@ -70,17 +74,26 @@ pub struct Fake {
 }
 
 impl Fake {
-    /// Listening on this computer's loopback, paired with no one.
+    /// Starts a receiver on the loopback interface, without paired senders.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the receiver cannot start.
     pub fn start() -> Self {
-        Self::start_by(Clock::system())
+        Self::start_with_clock(Clock::system())
     }
 
-    /// As `start`, timing its senders by `clock`.
-    pub fn start_by(clock: Clock) -> Self {
+    /// Starts a receiver in the same way as [`start`](Self::start), which
+    /// measures time with `clock`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the receiver cannot start.
+    pub fn start_with_clock(clock: Clock) -> Self {
         let at = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let own = identity(rand::random());
         let (receiver, incoming) =
-            Receiver::start_by(own, Vec::new(), at, clock).expect("a fake receiver");
+            Receiver::start_with_clock(own, Vec::new(), at, clock).expect("a fake receiver");
         let played = Arc::new(Watched::new(Played::default()));
         let tells = Arc::new(Mutex::new(Vec::new()));
         let thread = thread::Builder::new()
@@ -98,12 +111,14 @@ impl Fake {
         }
     }
 
+    /// Returns the receiver that this value controls.
     pub fn receiver(&self) -> &Receiver {
         self.receiver
             .as_ref()
             .expect("a receiver till it's dropped")
     }
 
+    /// Returns the addresses of the receiver.
     pub fn addresses(&self) -> Vec<SocketAddr> {
         vec![SocketAddr::from((
             Ipv4Addr::LOCALHOST,
@@ -111,7 +126,8 @@ impl Fake {
         ))]
     }
 
-    /// As it's found, called `name`, with `capabilities`.
+    /// Returns the receiver as a [`Browser`](crate::Browser) finds it, with
+    /// this `name` and these `capabilities`.
     pub fn peer(&self, name: &str, capabilities: Capabilities) -> Peer {
         Peer {
             id: self.receiver().id().to_owned(),
@@ -123,31 +139,32 @@ impl Fake {
         }
     }
 
-    /// What it was told, now.
+    /// Locks and returns the current state.
     pub fn played(&self) -> Changing<'_, Played> {
         self.played.lock()
     }
 
-    /// What it was told, once `ready` holds of it.
+    /// Waits until `ready` returns `true` for the state, then returns it
+    /// locked. There is no time limit.
     pub fn wait_until(&self, ready: impl FnMut(&Played) -> bool) -> Changing<'_, Played> {
         self.played.wait_until(ready)
     }
 
-    /// The PIN it shows, once it does.
+    /// Waits until the receiver shows a PIN, and returns it.
     pub fn pin(&self) -> String {
         let played = self.wait_until(|played| played.pin.is_some());
         played.pin.clone().unwrap_or_default()
     }
 
-    /// Tell every sender connected `event`.
+    /// Sends `event` to all connected senders.
     pub fn tell(&self, event: &Event) {
         for tells in lock(&self.tells).iter() {
             tells.tell(event);
         }
     }
 
-    /// Have it play on to `position` with the `state` given, as a player
-    /// does.
+    /// Moves the playback to `position` with the state `state`, and reports it
+    /// to the senders.
     pub fn play_to(&self, state: State, position: f64) {
         let mut played = self.played.lock();
         played.status.state = state;
@@ -165,8 +182,11 @@ impl Drop for Fake {
     }
 }
 
-/// Pair with `fake` as one types the PIN it shows, once the fake has
-/// heard of it: its receiver tells it on a thread of its own.
+/// Pairs with `fake`, and waits until it records the pairing.
+///
+/// # Panics
+///
+/// Panics if pairing fails.
 pub fn paired_with(fake: &Fake) -> Paired {
     let pairing = pair(&fake.addresses(), "Plays").expect("a fake receiver pairs");
     let paired = pairing.finish(&fake.pin()).expect("its PIN pairs");

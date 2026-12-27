@@ -1,9 +1,12 @@
-//! Finding what's typed: each word typed is looked for, its letters in
-//! order though not side by side, in a command's title, its group or one
-//! of its keywords, or in a choice's name. Letters that start a word, or
-//! follow the one found before, count for more, so `tl` finds Toggle
-//! Loop before Subtitles Later, and a title counts for more than the
-//! rest.
+//! The search of the palette.
+//!
+//! Each typed word is matched separately, against the title, the group and the
+//! keywords of a command, or against the name of a choice. The letters of the
+//! word must occur in the same order, but not side by side.
+//!
+//! A letter counts more at the start of a word or directly after the previous
+//! match. The query `tl` therefore finds "Toggle Loop" before "Subtitles
+//! Later". A match in the title counts more than a match elsewhere.
 
 /// A letter found.
 const LETTER: i32 = 1;
@@ -18,17 +21,21 @@ const EARLY: i32 = 6;
 /// What a word found in a title counts for more than one found elsewhere.
 const TITLE: i32 = 10;
 
-/// Where a query's letters were found in a text, and how well.
+/// The matching letters in a text, and the score of the match. A higher score
+/// is better.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
     pub score: i32,
-    /// The byte offset in the text of each letter found, in order.
-    pub at: Vec<usize>,
+    /// The byte offset of each matching letter in the text, in ascending
+    /// order.
+    pub offsets: Vec<usize>,
 }
 
-/// Where `query`'s letters are in `text`, in order, ignoring case, placed
-/// where they count for most; `None` if they aren't all there. Spaces in
-/// `query` are skipped.
+/// Finds the letters of `query` in `text`, in the same order.
+///
+/// The search ignores case and the spaces in `query`. If there are several
+/// ways to match, the one with the best score counts. Returns `None` if a
+/// letter is missing. An empty query matches everything with a score of 0.
 pub fn find(query: &str, text: &str) -> Option<Found> {
     let query: Vec<char> = query
         .chars()
@@ -87,7 +94,7 @@ pub fn find(query: &str, text: &str) -> Option<Found> {
             j = k;
         }
     }
-    Some(Found { score, at })
+    Some(Found { score, offsets: at })
 }
 
 /// A letter of a text, lowercased, where it is, and whether it starts a
@@ -129,17 +136,19 @@ fn letters(text: &str) -> Vec<Letter> {
     letters
 }
 
-/// What a command is found by.
+/// The texts of a command that the search covers.
 pub struct Haystack<'a> {
     pub title: &'a str,
-    /// What its namespace is called: Playback, Audio.
+    /// The title of the namespace of the command, such as "Playback".
     pub group: &'a str,
     pub keywords: &'a [&'a str],
 }
 
-/// How well `query` finds a command, and the letters of its title found:
-/// each word of `query` in its title, its group or a keyword, wherever it
-/// counts for most. `None` if a word isn't in any.
+/// Returns how well a command matches `query`, with the matching letters of
+/// its title.
+///
+/// Each word of `query` counts where it matches best: in the title, the group
+/// or a keyword. Returns `None` if a word matches none of them.
 pub fn rank(query: &str, haystack: &Haystack) -> Option<Found> {
     let mut found = Found::default();
     for word in query.split_whitespace() {
@@ -162,10 +171,10 @@ pub fn rank(query: &str, haystack: &Haystack) -> Option<Found> {
             (None, None) => return None,
         };
         found.score += title.score;
-        found.at.extend(title.at);
+        found.offsets.extend(title.offsets);
     }
-    found.at.sort_unstable();
-    found.at.dedup();
+    found.offsets.sort_unstable();
+    found.offsets.dedup();
     Some(found)
 }
 

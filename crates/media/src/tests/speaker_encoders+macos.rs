@@ -10,7 +10,7 @@ use crate::speaker_encoders::tests::{comes_back_as_loud_and_as_late_as_said, eve
 /// config alone is checked, as `AudioToolbox::new` checks every one's.
 #[test]
 fn each_aac_format_comes_back_as_loud_and_as_late_as_said() {
-    let sixteen = Format::named("AAC-ELD/16000/16/1").unwrap();
+    let sixteen = Format::from_name("AAC-ELD/16000/16/1").unwrap();
     assert!(AudioToolbox::new(sixteen).is_some());
     let aac = every(Codec::AacLc).chain(every(Codec::AacEld));
     for format in aac.filter(|format| *format != sixteen) {

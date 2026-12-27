@@ -1,11 +1,12 @@
-//! VideoToolbox, which takes each frame in an IOSurface pixel buffer from a
-//! pool: one converted into it on the GPU in one pass, the subtitles'
-//! layer blended in (`convert`); else one the CPU made copied into it, the
-//! layer blended into it in place on the GPU where they show (`layer`).
-//! Either is handed to the encoder as it is. A frame the GPU's working on
-//! is held until the next is sent, so the GPU's time goes by while that
-//! one's decoded. A pass that can't be made, or fails, leaves the frames
-//! to the CPU from then on.
+//! The hardware encoder on macOS: VideoToolbox.
+//!
+//! Each frame goes to the encoder in a pixel buffer from a pool. If possible,
+//! the GPU converts the frame into the buffer and blends the subtitle layer in
+//! the same pass (`convert`). Otherwise the CPU makes the frame, the server
+//! copies it into the buffer, and the GPU blends the layer there (`layer`).
+//!
+//! While the GPU works on a frame, the server holds it until the next frame
+//! comes. If a pass fails, the CPU converts all later frames.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -56,6 +57,12 @@ enum Work {
 }
 
 impl Upload {
+    /// Prepares an encoder that is not open yet, and creates the pool of pixel
+    /// buffers.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the pool cannot be created.
     pub fn new(
         settings: &VideoSettings,
         format: Pixel,
@@ -84,9 +91,11 @@ impl Upload {
         })
     }
 
-    /// Whether the GPU converts `frame`, and if so how its samples lie,
-    /// and its layout, for one in memory: the pass made for the first
-    /// frame, else off from then on.
+    /// Describes a frame for the GPU, or returns `None` if the CPU must
+    /// convert it.
+    ///
+    /// The layout is `None` for a frame that is already on the GPU. The first
+    /// call creates the pass.
     pub fn converts(
         &mut self,
         frame: &frame::Video,
@@ -111,7 +120,7 @@ impl Upload {
         Some((source, in_memory.then_some(layout)))
     }
 
-    /// The GPU's pass, for tests to make it fail.
+    /// Returns the GPU pass, so that a test can make it fail.
     #[cfg(test)]
     pub fn gpu(&mut self) -> Option<&mut Gpu> {
         match &mut self.gpu {
@@ -120,11 +129,15 @@ impl Upload {
         }
     }
 
-    /// Start converting `job` on the GPU into a pixel buffer, `layer`
-    /// blended in where it shows; it's handed to the encoder when the next
-    /// frame's sent. The frame held before must have been handed over.
-    /// The job back where the pass couldn't start, which is off from then
-    /// on.
+    /// Starts the conversion of a frame on the GPU, with the subtitle layer.
+    ///
+    /// The next frame, or the end of the video, sends the result to the
+    /// encoder. Call `flush` first to send the previous frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns the job if the pass cannot start. The CPU must then convert
+    /// this frame and all later frames.
     pub fn convert(&mut self, job: Box<OnGpu>, layer: &Layer) -> Result<(), Box<OnGpu>> {
         debug_assert!(self.held.is_none(), "the frame before is handed over");
         let Pass::Made(gpu) = &mut self.gpu else {
@@ -147,9 +160,11 @@ impl Upload {
         }
     }
 
-    /// `frame` handed to the encoder in a pixel buffer, with `layer`
-    /// blended in where it shows: once that's done, when the next frame's
-    /// sent.
+    /// Copies a frame into a pixel buffer, blends the layer, and sends the
+    /// buffer to the encoder.
+    ///
+    /// If the layer shows, the GPU blends it first, and the next `flush` sends
+    /// the buffer. The result is never `None` on macOS.
     pub fn send(
         &mut self,
         encoder: &mut ffmpeg::encoder::Video,
@@ -187,9 +202,15 @@ impl Upload {
         }
     }
 
-    /// Hand the encoder the frame the GPU's working on, once it's done.
-    /// Where its conversion failed, the frame it was converted from back
-    /// instead, to make on the CPU, and the pass off from then on.
+    /// Waits for the GPU, and sends the frame that it worked on to the
+    /// encoder.
+    ///
+    /// If the conversion failed, this function returns the job, and the CPU
+    /// must convert the frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the encoder does not accept the frame.
     pub fn flush(
         &mut self,
         encoder: &mut ffmpeg::encoder::Video,

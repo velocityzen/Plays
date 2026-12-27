@@ -1,19 +1,27 @@
-//! TTML in MP4 (`stpp`, ISO/IEC 14496-30), which FFmpeg demuxes but has
-//! no decoder for, and in ISMV (`dfxp`): each sample a document of what
-//! shows while it lasts, timed on the track's timeline, or, ISMV's, from
-//! the sample's start.
+//! Reads TTML in MP4 (ISO/IEC 14496-30) and in Smooth Streaming files (ISMV).
+//!
+//! Each sample is a whole document. FFmpeg can demux these samples but has no
+//! decoder for them.
 
 use super::{Document, Shown};
 
-/// MP4's sample entry's code, as FFmpeg gives it.
+/// Codec tag of TTML in MP4, `stpp`, as FFmpeg gives it.
+///
+/// The times in these documents are times on the timeline of the track.
 pub const TAG: u32 = u32::from_le_bytes(*b"stpp");
-/// ISMV's, whose documents are timed from their samples' starts.
+/// Codec tag of TTML in Smooth Streaming files, `dfxp`.
+///
+/// The times in these documents start at 0 for each sample.
 pub const ISMV_TAG: u32 = u32::from_le_bytes(*b"dfxp");
 
-/// What a sample of a track tagged `tag` shows from `start` till `end`
-/// (seconds on the track's timeline; `None` where it lasts till the
-/// media's end): its document's cues, each within it. None where it
-/// isn't TTML.
+/// Reads a sample and returns what shows while it lasts.
+///
+/// `tag` is the codec tag of the track. `start` and `end` are the times of the
+/// sample in seconds, and an `end` of `None` means the end of the media. The
+/// times of the cues are on the timeline of the track, and they are cut to the
+/// time of the sample.
+///
+/// Returns `None` if the sample is not TTML.
 pub fn sample(bytes: &[u8], tag: u32, (start, end): (f64, Option<f64>)) -> Option<Vec<Shown>> {
     let offset = if tag == ISMV_TAG { start } else { 0.0 };
     let till = end.unwrap_or(f64::INFINITY);

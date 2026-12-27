@@ -1,15 +1,18 @@
-//! The outputs of Roon Servers, through the `roon` crate, for music alone.
-//! A server found is a device itself until the user enables Plays in Roon,
-//! which is asked for as it's picked; from then on, its zones are: an
-//! output each, or a few grouped.
+//! Casts music to the outputs of Roon Servers.
 //!
-//! A server fetches what it's given, and decodes it itself, so every song
-//! goes as the file it is, bit for bit, and as a WAV only once refused. It
-//! takes no sound without its length, and plays what it's given at once,
-//! so what's to wait, paused, isn't given to it yet.
+//! This adapts the `roon` crate. A server appears as a device until the user
+//! enables Plays in Roon. When the user selects the server, Plays asks for
+//! access, and the user must enable Plays in the settings of Roon. After that,
+//! each zone of the server appears as a device instead. A zone is one output,
+//! or a group of outputs.
 //!
-//! An output has no volume but its own, so the block's scales that, never
-//! past the most Roon is set to let it go to.
+//! A server downloads and decodes each song itself, so it gets the original
+//! file. If it refuses the file, it gets a WAV. A server accepts only sound
+//! with a known length. It also plays a song as soon as it gets it, so a song
+//! that starts paused is sent only when the user resumes it.
+//!
+//! An output has only one volume, so the volume of the block scales it. It
+//! never goes above the volume limit in Roon.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -49,7 +52,7 @@ fn extension() -> Extension {
 /// it itself. One it refuses goes as a WAV.
 fn profile() -> Profile {
     Profile {
-        as_it_is: true,
+        sends_as_is: true,
         files: Vec::new(),
         hls: None,
         sound_stream: vec![Container::Wav],
@@ -85,7 +88,7 @@ impl Clients {
         );
         let keep = move |token: &str| servers.keep(&id, &name, token);
         let clock = self.clock.clone();
-        let client = Client::start_by(server.clone(), extension(), token, keep, clock)
+        let client = Client::start_with_clock(server.clone(), extension(), token, keep, clock)
             .map_err(|err| Error::Failed(err.to_string()))?;
         let before = connected.insert(server.id.clone(), client.clone());
         drop(connected);
@@ -145,14 +148,17 @@ fn let_go(clients: impl IntoIterator<Item = Client>) {
     }
 }
 
+/// Finds Roon Servers, and connects to their outputs.
 pub struct RoonTarget {
     browser: Browser,
     clients: Arc<Clients>,
 }
 
 impl RoonTarget {
-    /// Look for servers on every network this computer is on, let in as
-    /// `servers` keep.
+    /// Starts to look for servers on all networks of this computer.
+    ///
+    /// Plays connects to the servers in `servers` as soon as they are found,
+    /// with their stored tokens.
     pub fn start(servers: Arc<RoonServers>) -> ::roon::Result<Self> {
         let (browser, found) = Browser::start()?;
         Ok(Self::with(browser, found, servers, Clock::system()))
@@ -195,10 +201,12 @@ impl RoonTarget {
             return Error::Gone;
         };
         let asked = (self.clients.connect(server)).and_then(|client| {
-            client.asked(ASKED_WITHIN).map_err(|err| match err {
-                ::roon::Error::Unreachable => Error::Gone,
-                err => Error::Failed(err.to_string()),
-            })
+            client
+                .wait_until_connected(ASKED_WITHIN)
+                .map_err(|err| match err {
+                    ::roon::Error::Unreachable => Error::Gone,
+                    err => Error::Failed(err.to_string()),
+                })
         });
         match asked {
             Ok(()) => Error::NotEnabled,
@@ -244,7 +252,7 @@ impl Target for RoonTarget {
         let Some(client) = clients.find(|client| client.zone(&device.id).is_some()) else {
             return Err(self.ask_to_enable(&device.id));
         };
-        let (session, events) = client.session(&device.id).map_err(|err| match err {
+        let (session, events) = client.start_session(&device.id).map_err(|err| match err {
             ::roon::Error::Unreachable => Error::Gone,
             err => Error::Failed(err.to_string()),
         })?;
@@ -301,7 +309,7 @@ impl Song {
             media: Media {
                 url: load.url.clone(),
                 title: load.tags.title.clone().unwrap_or_default(),
-                artist: load.tags.by().map(str::to_owned),
+                artist: load.tags.artist_or_album_artist().map(str::to_owned),
                 album: load.tags.album.clone(),
                 cover: load.cover.as_ref().map(|cover| cover.url.clone()),
             },
@@ -430,7 +438,7 @@ fn turned(outputs: &[Output]) -> impl Iterator<Item = (&Output, Scale)> {
 impl Session for RoonSession {
     fn profile(&self) -> Profile {
         Profile {
-            as_it_is: !self.refused,
+            sends_as_is: !self.refused,
             ..profile()
         }
     }
@@ -508,7 +516,7 @@ impl Session for RoonSession {
         let outputs = self.core.remote()?.outputs();
         for (output, scale) in turned(&outputs) {
             let to = |level: f32| Scale {
-                value: scale.at(level),
+                value: scale.value_at(level),
                 ..scale
             };
             if let Some(loudness) = self.loudness.get_mut(&output.id)
@@ -543,7 +551,7 @@ impl Session for RoonSession {
         Ok(())
     }
 
-    fn went_on(&mut self) -> bool {
+    fn take_went_on(&mut self) -> bool {
         self.hear();
         std::mem::take(&mut self.went_on)
     }

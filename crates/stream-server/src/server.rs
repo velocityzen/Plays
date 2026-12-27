@@ -1,8 +1,9 @@
-//! The server: each cast is served under a path of its own, a random
-//! token, so a device can reach what it was told to play and nothing else.
-//! Only a cast's device is served at all, and only while a cast has a URL
-//! of the server's is it listened for. A cast to another Plays is served
-//! only over TLS.
+//! The HTTP server, and the casts that it serves.
+//!
+//! Each cast has URLs with a random token, so a device can reach only the
+//! media that it was told to play. The server answers only the device of a
+//! cast. It listens only while a cast has a URL of the server. Media for a
+//! complete media player goes over TLS only, see [`Profile::player()`].
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -39,56 +40,74 @@ const SEGMENT: f64 = 6.0;
 /// The most MPEG-TS streams of a cast made at once. Each is encoded apart,
 /// and a TV may ask over a few connections at once: past this, the oldest
 /// still made is stopped, so they don't take every hardware encoder.
-const MOST_STREAMS: usize = 2;
+const MAX_STREAMS: usize = 2;
 /// The DLNA flags for media: streamed, in the background, and allowed to
 /// stall, by DLNA 1.5.
 const DLNA_FLAGS: &str = "01700000000000000000000000000000";
 
-/// What to cast, and what the device it goes to plays.
+/// The media to cast, the device that plays it, and the options.
 #[derive(Clone, Debug)]
 pub struct CastRequest {
+    /// The source of the media.
     pub source: Source,
+    /// The capabilities of the device.
     pub profile: Profile,
+    /// The video stream to send.
     pub video: Pick,
+    /// The audio stream to send.
     pub audio: Pick,
+    /// The subtitles to show, or `None` for no subtitles.
     pub subtitles: Option<SubtitleSource>,
-    /// Seconds the sound plays after the picture (negative: before it),
-    /// where the media isn't sent as it is.
+    /// The delay of the sound after the picture, in seconds.
+    ///
+    /// A negative value plays the sound before the picture. The server cannot
+    /// delay the sound of media that it sends as it is.
     pub audio_delay: f64,
-    /// Seconds subtitles show after their times (negative: before them),
-    /// once `subtitle_speed` has moved them.
+    /// The delay of the subtitles in seconds.
+    ///
+    /// A negative value shows the subtitles earlier. The server first
+    /// multiplies their times by [`subtitle_speed`](Self::subtitle_speed), and
+    /// then adds this delay.
     pub subtitle_delay: f64,
-    /// What subtitles' times are multiplied by to show: 1 as they're
-    /// timed, another for those timed for a video of another frame rate.
+    /// The factor for the times of the subtitles, where 1 changes nothing.
+    ///
+    /// Use another factor for subtitles that were made for a video with
+    /// another frame rate.
     pub subtitle_speed: f64,
-    /// What's done to the picture, where the video can be re-encoded for
-    /// it.
+    /// The changes to the picture, or `None` for no changes.
+    ///
+    /// The server re-encodes the video to make the changes. If it cannot, it
+    /// sends the video without them.
     pub adjustments: Option<Adjustments>,
-    /// How HDR is fitted to SDR as it's re-encoded: by the video's own
-    /// curves, where it gives them and this says (Dolby Vision's for each
-    /// shot, with its trims, else HDR10+'s for each scene), else by one of
-    /// Plays' curves.
+    /// The tone mapping for HDR video that the server converts to SDR.
+    ///
+    /// If [`ToneMapping::own`] is `true`, the server uses the brightness
+    /// curves from the metadata of the video. The curves of Dolby Vision come
+    /// first, then those of HDR10+. Without them, it uses
+    /// [`ToneMapping::curve`].
     pub tone: ToneMapping,
-    /// What's done to the video's frames before anything else, where it's
-    /// re-encoded: deinterlaced where its stream says they're interlaced,
-    /// each field a frame of its own; deblocked. It never has the video
-    /// re-encoded.
+    /// The filters for the frames of video that the server re-encodes.
+    ///
+    /// The server applies them before all other changes, and it deinterlaces
+    /// only interlaced video. Filters alone never cause re-encoding.
     pub filters: Filters,
-    /// How text subtitles are drawn into the video, where they are: where
-    /// it's re-encoded, and re-encoding it for them where the device can't
-    /// show them as here, or always, if it says so. Without it, they're
-    /// served beside it.
+    /// The way in which the server draws text subtitles into the video.
+    ///
+    /// `None` sends text subtitles only beside the media.
     pub text: Option<TextDrawing>,
-    /// The pool the video's decoders come from and go back to, where it's
-    /// re-encoded: decoded on the GPU wherever it can be, else in
-    /// software. The player's, for casting to share decoders and room on
-    /// the GPU with playback.
+    /// The pool that supplies the video decoders for re-encoding.
+    ///
+    /// The decoders use the GPU if it can decode the video. Give the pool of a
+    /// video player here to share its decoders. The default pool keeps no
+    /// decoders.
     pub decoders: &'static Pool,
 }
 
 impl CastRequest {
-    /// The source's default video and sound, as they are, without
-    /// subtitles.
+    /// Creates a request for the default video and sound of a source.
+    ///
+    /// The request has no subtitles, no delays and no changes to the picture.
+    /// To change an option, set its field.
     pub fn new(source: Source, profile: Profile) -> Self {
         Self {
             source,
@@ -108,6 +127,9 @@ impl CastRequest {
     }
 }
 
+/// An HTTP server that sends media to devices.
+///
+/// If you drop the server, it stops all its casts.
 pub struct Server {
     shared: Arc<Shared>,
     /// Where it listens: at an unspecified address, at each of this
@@ -121,14 +143,14 @@ pub struct Server {
     openers: Box<dyn Fn() -> Opener + Send + Sync>,
 }
 
-/// How much a server serves now.
+/// The current load of a server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Load {
-    /// The casts it serves.
+    /// The number of casts.
     pub casts: usize,
-    /// The connections from devices open.
+    /// The number of open connections from devices.
     pub connections: usize,
-    /// The jobs making HLS segments now, on demand or live.
+    /// The number of jobs that make HLS segments now.
     pub jobs: usize,
 }
 
@@ -138,19 +160,23 @@ struct Shared {
 }
 
 impl Server {
-    /// To serve at `address` once a cast has a URL of it: at an
-    /// unspecified address, at each address of this computer's a cast's
-    /// device reaches it at, IPv6's over IPv4 too; at port 0, a port the
-    /// system picks, each time it starts listening there.
+    /// Creates a server that listens at an address when a cast needs it.
+    ///
+    /// This function does not open the port. If the address is unspecified
+    /// (`0.0.0.0` or `[::]`), the server listens only at the local addresses
+    /// that its devices can reach. `[::]` also serves devices with an IPv4
+    /// address. If the port is 0, the system selects a free port each time
+    /// that the server starts to listen.
     pub fn on(address: SocketAddr) -> Self {
         Self::segmented(address, SEGMENT)
     }
 
-    /// Opening each cast's source with what `openers` gives for it, one a
-    /// cast, not FFmpeg: the app's,
-    /// which reads an HLS stream's playlists as Plays reads them.
+    /// Sets the function that supplies an [`Opener`] for each cast.
+    ///
+    /// The server calls `openers` once for each cast. Without this call,
+    /// FFmpeg opens the sources.
     #[must_use]
-    pub fn opening(mut self, openers: impl Fn() -> Opener + Send + Sync + 'static) -> Self {
+    pub fn with_openers(mut self, openers: impl Fn() -> Opener + Send + Sync + 'static) -> Self {
         self.openers = Box::new(openers);
         self
     }
@@ -168,7 +194,8 @@ impl Server {
         }
     }
 
-    /// Where it listens, at the ports the system picked, while it does.
+    /// Returns the addresses at which the server listens now, with their real
+    /// ports.
     pub fn listening(&self) -> Vec<SocketAddr> {
         lock(&self.places).listening()
     }
@@ -214,16 +241,39 @@ impl Server {
         places.settle(&casts);
     }
 
-    /// Get media ready for a device at `device`, in its zone where it's
-    /// link-local (on whatever port), and the URL to tell it. Opens the
-    /// source to see what is in it, so it may take a moment.
+    /// Starts a cast to the device at an address, and returns a handle to it.
+    ///
+    /// The server opens the source and reads information from it, so this call
+    /// blocks. Only the IP address of `device` counts, not its port. For a
+    /// link-local IPv6 address, set the scope ID too.
+    ///
+    /// This function does not contact the device. Tell it to play
+    /// [`Cast::url`]. The cast continues until you call
+    /// [`remove`](Self::remove).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in these cases:
+    ///
+    /// - The server cannot open or read the source.
+    /// - The device cannot play the media in any form that the server can
+    ///   make.
+    /// - The video needs a hardware encoder that this computer does not have.
+    /// - The server cannot reach the device or listen for it.
     pub fn add(&self, request: CastRequest, device: SocketAddr) -> Result<Cast, Error> {
-        self.add_unless(request, device, &Arc::new(AtomicBool::new(false)))
+        self.add_cancellable(request, device, &Arc::new(AtomicBool::new(false)))
     }
 
-    /// As `add`, given up on soon once `cancel` is set: a file with no
-    /// index of its keyframes, far away, is read a while to find the first.
-    pub fn add_unless(
+    /// Starts a cast like [`add`](Self::add), and stops early if `cancel`
+    /// becomes `true`.
+    ///
+    /// Set `cancel` from another thread if the source is slow to read.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`add`](Self::add). If `cancel` is `true`,
+    /// the error is [`Error::Source`].
+    pub fn add_cancellable(
         &self,
         request: CastRequest,
         device: SocketAddr,
@@ -287,7 +337,7 @@ impl Server {
         let (at, host) = self.place(device).map_err(given_up)?;
         // Its URLs have the port listened on there.
         let told = places.told(at);
-        let secure = request.profile.player;
+        let secure = request.profile.is_player;
         if secure && let Err(err) = told.certify(host) {
             self.settle(&mut places);
             return Err(given_up(err));
@@ -327,9 +377,12 @@ impl Server {
         Ok(Cast { state })
     }
 
-    /// Stop serving a cast: listening where it was, once no cast there has
-    /// a URL of the server's, and the connections from its device, unless
-    /// another cast there is for it.
+    /// Stops a cast.
+    ///
+    /// The server stops the jobs of the cast. It also closes the connections
+    /// from its device, unless another cast goes to the same device. If no
+    /// other cast needs the address of the cast, the server stops listening
+    /// there.
     pub fn remove(&self, cast: &Cast) {
         let mut places = lock(&self.places);
         let removed = lock(&self.shared.casts).remove(&cast.state.token);
@@ -339,7 +392,7 @@ impl Server {
         self.settle(&mut places);
     }
 
-    /// How much it serves now.
+    /// Returns the current load of the server.
     pub fn load(&self) -> Load {
         let (casts, jobs) = {
             let casts = lock(&self.shared.casts);
@@ -359,7 +412,7 @@ impl Server {
         }
     }
 
-    /// The casts being served.
+    /// Returns all casts of the server, in no particular order.
     pub fn casts(&self) -> Vec<Cast> {
         lock(&self.shared.casts)
             .values()
@@ -369,12 +422,21 @@ impl Server {
             .collect()
     }
 
-    /// Serve other subtitles with a cast, or none. Bitmap subtitles go
-    /// only drawn into the video, as the cast was planned, and so do text
-    /// ones it draws: for others drawn in, or to stop drawing them, the
-    /// media is served again with them (see [`Cast::draws`]). Beside
-    /// media the device fetches itself, they're listened for, which may
-    /// fail: then it has none.
+    /// Replaces the subtitles that the server sends beside the media of a
+    /// cast.
+    ///
+    /// `None` removes them. The server cannot change subtitles that it draws
+    /// into the video. To change those, compare [`Cast::drawn_subtitles`] with
+    /// [`Plan::subtitles`]. If they are different, remove the cast and add it
+    /// again.
+    ///
+    /// This function has no effect for a complete media player, which reads
+    /// the subtitles itself, see [`Profile::player()`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the server cannot listen for the device. The cast
+    /// then has no subtitles.
     pub fn set_subtitles(
         &self,
         cast: &Cast,
@@ -393,11 +455,16 @@ impl Server {
         Ok(())
     }
 
-    /// Serve `path`, a file beside a cast's media such as a subtitle file,
-    /// as it is, to the cast's device alone, under the cast's token with a
-    /// name of its own: the URL to tell the device. A VobSub `.idx` takes
-    /// its `.sub` with it, under the same name, as a player looks for one
-    /// beside the other. Served already, it has the URL it had.
+    /// Serves a file beside the media of a cast, and returns its URL.
+    ///
+    /// Only the device of the cast can get the file. A VobSub `.idx` file also
+    /// makes its `.sub` file available, under the same name. If you add the
+    /// same path again, you get the same URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the path is not a file, if the cast is not active,
+    /// or if the server cannot listen for the device.
     pub fn add_beside(&self, cast: &Cast, path: &Path) -> Result<String, Error> {
         if !path.is_file() {
             return Err(Error::Source(format!("{} isn't a file", path.display())));
@@ -405,8 +472,17 @@ impl Server {
         self.serve_beside(cast, Beside::File(path.to_owned()))
     }
 
-    /// Serve `picture`, a JPEG or a PNG such as the media's cover art, as
-    /// `add_beside` serves a file.
+    /// Serves a JPEG or PNG picture beside the media of a cast, and returns
+    /// its URL.
+    ///
+    /// Use it, for example, for cover art. Only the device of the cast can get
+    /// the picture.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the data is not a JPEG or PNG picture. Also returns
+    /// an error if the cast is not active, or if the server cannot listen for
+    /// the device.
     pub fn add_picture(&self, cast: &Cast, picture: &[u8]) -> Result<String, Error> {
         if picture_extension(picture).is_none() {
             return Err(Error::Source("the picture isn't a JPEG or a PNG".into()));
@@ -521,7 +597,10 @@ impl Drop for Server {
     }
 }
 
-/// A cast being served.
+/// A handle to a cast of a [`Server`].
+///
+/// A clone refers to the same cast. If you drop a handle, the cast continues.
+/// To stop it, call [`Server::remove`].
 #[derive(Clone)]
 pub struct Cast {
     state: Arc<CastState>,
@@ -534,7 +613,10 @@ impl std::fmt::Debug for Cast {
 }
 
 impl Cast {
-    /// The URL to tell the device to play.
+    /// Returns the URL that the device must play.
+    ///
+    /// This is the URL of the source if the device fetches the stream itself,
+    /// see [`Delivery::Direct`].
     pub fn url(&self) -> String {
         let state = &self.state;
         match &state.output {
@@ -547,10 +629,13 @@ impl Cast {
         }
     }
 
-    /// The certificate, as PEM, that proves what's at `url` is served by
-    /// this server, for a device that gets it over TLS: another Plays,
-    /// which takes no other. None where it's not of this cast, as a
-    /// stream's own URL isn't.
+    /// Returns the certificate of the server for one of the URLs of this cast,
+    /// in PEM format.
+    ///
+    /// A complete media player gets its media over TLS, see
+    /// [`Profile::player()`]. Give it this certificate, and let it trust no
+    /// other. Returns `None` for other devices, and for a URL that is not part
+    /// of this cast.
     pub fn certificate_of(&self, url: &str) -> Option<&str> {
         let state = &self.state;
         let ours = state.secure && url.starts_with(&state.base());
@@ -558,38 +643,45 @@ impl Cast {
         Some(certificate.pem())
     }
 
-    /// The MIME type to tell the device.
+    /// Returns the MIME type of the media at [`url`](Self::url).
     pub fn mime(&self) -> &'static str {
         self.state.mime()
     }
 
-    /// What the device gets, and what is done to it on the way.
+    /// Returns the plan of the cast: what the server sends, and how it makes
+    /// it.
     pub fn plan(&self) -> &Plan {
         &self.state.media.plan
     }
 
-    /// What is in the source.
+    /// Returns the information about the source.
     pub fn media(&self) -> &MediaInfo {
         &self.state.media.info
     }
 
-    /// What of `subtitles` a cast of its streams with them would have
-    /// drawn into the video: bitmap subtitles, of the media or a file,
-    /// where the video is, or can be, re-encoded, and text ones where it's
-    /// asked to draw them (`CastRequest::text`). While it differs from what
-    /// the plan draws, other subtitles need the media served again.
-    pub fn draws(&self, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
+    /// Returns the subtitles that a new cast of the same streams draws into
+    /// its video.
+    ///
+    /// `subtitles` are the subtitles that you want to show. The result is
+    /// `None` if the server sends them beside the media, or if there are none.
+    /// If the result differs from [`Plan::subtitles`] of this cast, add the
+    /// cast again to show them.
+    pub fn drawn_subtitles(&self, subtitles: Option<&SubtitleSource>) -> Option<SubtitleSource> {
         let request = CastRequest {
             subtitles: subtitles.cloned(),
             ..self.state.request.clone()
         };
-        self.planned(&request).and_then(|plan| plan.subtitles)
+        self.plan_for(&request).and_then(|plan| plan.subtitles)
     }
 
-    /// How a cast of its streams would be planned, asked otherwise as
-    /// `request` asks: where its delay or adjustments differ from this
-    /// one's, the media needs serving again for them.
-    pub fn planned(&self, request: &CastRequest) -> Option<Plan> {
+    /// Returns the plan for a new cast of the same streams with another
+    /// request.
+    ///
+    /// The function takes the video and audio streams from this cast, not from
+    /// `request`. Compare the result with [`plan`](Self::plan) to find out if
+    /// a change needs a new cast. Returns `None` if the device cannot play the
+    /// media with this request.
+    pub fn plan_for(&self, request: &CastRequest) -> Option<Plan> {
         let media = &self.state.media;
         let picked = |stream: Option<usize>| stream.map_or(Pick::Off, Pick::Stream);
         let request = CastRequest {
@@ -600,32 +692,39 @@ impl Cast {
         plan::plan(&media.info, &request).ok()
     }
 
-    /// What this cast was asked for.
+    /// Returns the request that started this cast.
     pub fn request(&self) -> &CastRequest {
         &self.state.request
     }
 
-    /// Seconds, when the media has an end.
+    /// Returns the duration of the media in seconds, or `None` if it is not
+    /// known.
     pub fn duration(&self) -> Option<f64> {
         self.state.media.info.duration
     }
 
-    /// The subtitles as WebVTT, for a device that takes them beside the
-    /// media; HLS lists them in its playlist too.
+    /// Returns the URL of the subtitles in the WebVTT format.
+    ///
+    /// Returns `None` if the cast has no subtitles beside its media. An HLS
+    /// playlist can also list these subtitles, see [`Profile::hls_subtitles`].
     pub fn webvtt_url(&self) -> Option<String> {
         self.state
             .has_subtitles()
             .then(|| format!("{}subs.vtt", self.state.base()))
     }
 
-    /// The subtitles as SRT, as DLNA TVs take them.
+    /// Returns the URL of the subtitles in the SRT format, which DLNA TVs use.
+    ///
+    /// Returns `None` if the cast has no subtitles beside its media.
     pub fn srt_url(&self) -> Option<String> {
         self.state
             .has_subtitles()
             .then(|| format!("{}subs.srt", self.state.base()))
     }
 
-    /// UPnP's `protocolInfo` for the media: `http-get:*:{mime}:{features}`.
+    /// Returns the UPnP `protocolInfo` value of the media, for a DLNA device.
+    ///
+    /// The format is `http-get:*:{mime}:{features}`.
     pub fn protocol_info(&self) -> String {
         format!("http-get:*:{}:{}", self.mime(), self.state.features())
     }
@@ -819,7 +918,7 @@ impl CastState {
 
     fn set_subtitles(&self, source: Option<SubtitleSource>) {
         // A player shows its subtitles itself.
-        let source = source.filter(|_| !self.request.profile.player);
+        let source = source.filter(|_| !self.request.profile.is_player);
         let mut slot = lock(&self.subtitles);
         if let Some(replaced) = slot.take() {
             replaced.stop.store(true, Ordering::Relaxed);
@@ -1057,7 +1156,7 @@ impl CastState {
     }
 
     /// A stream about to be made, stopped by the cast closing, or by
-    /// `MOST_STREAMS` newer ones. One that's ended, or that nothing holds,
+    /// `MAX_STREAMS` newer ones. One that's ended, or that nothing holds,
     /// is let go of.
     fn new_stream(&self) -> Arc<job::Stream> {
         #[cfg(test)]
@@ -1071,7 +1170,7 @@ impl CastState {
             stream.stop();
         }
         streams.retain(|stream| Arc::strong_count(stream) > 1 && !stream.made());
-        if streams.len() >= MOST_STREAMS {
+        if streams.len() >= MAX_STREAMS {
             streams.remove(0).stop();
         }
         streams.push(Arc::clone(&stream));

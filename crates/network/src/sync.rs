@@ -1,6 +1,7 @@
-//! Waiting on other threads for as long as they take: for word to stop
-//! (`Stop`), and for a value they change (`Watched`). Those waiting are
-//! woken as it comes, not on looking again after a while.
+//! Waits for other threads without a timer.
+//!
+//! [`Stop`] tells a thread to stop, and [`Watched`] is a value that other
+//! threads change. A waiting thread wakes when the change happens.
 
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,8 +10,10 @@ use std::time::Duration;
 
 use crate::lock;
 
-/// A value threads wait on to change. It's changed locked, and
-/// those waiting are woken as each lock is let go of.
+/// A shared value that threads can wait on.
+///
+/// You change the value under a lock. Each time that a lock is released, the
+/// waiting threads look at the value again.
 #[derive(Debug, Default)]
 pub struct Watched<T> {
     value: Mutex<T>,
@@ -18,6 +21,7 @@ pub struct Watched<T> {
 }
 
 impl<T> Watched<T> {
+    /// Wraps `value`.
     pub fn new(value: T) -> Self {
         Self {
             value: Mutex::new(value),
@@ -25,8 +29,8 @@ impl<T> Watched<T> {
         }
     }
 
-    /// The value, locked: those waiting on it are woken once it's let go
-    /// of, to look at it again.
+    /// Locks and returns the value. The waiting threads wake when the lock is
+    /// released.
     pub fn lock(&self) -> Changing<'_, T> {
         Changing {
             value: lock(&self.value),
@@ -34,8 +38,8 @@ impl<T> Watched<T> {
         }
     }
 
-    /// The value, locked, once `ready` holds of it, however long that
-    /// takes.
+    /// Waits until `ready` returns `true` for the value, then returns it
+    /// locked. There is no time limit.
     pub fn wait_until(&self, mut ready: impl FnMut(&T) -> bool) -> Changing<'_, T> {
         let mut value = lock(&self.value);
         while !ready(&value) {
@@ -51,8 +55,7 @@ impl<T> Watched<T> {
     }
 }
 
-/// A `Watched` value, locked. Those waiting on it are woken as it's let
-/// go of.
+/// A locked [`Watched`] value. The waiting threads wake when it is dropped.
 pub struct Changing<'a, T> {
     value: MutexGuard<'a, T>,
     changed: &'a Condvar,
@@ -78,8 +81,8 @@ impl<T> Drop for Changing<'_, T> {
     }
 }
 
-/// Word for a thread to stop, which wakes it where it waits for it.
-/// Whether it's been told is a flag read with no lock.
+/// A signal that tells a thread to stop. It wakes the thread if the thread
+/// waits for it.
 #[derive(Debug, Default)]
 pub struct Stop {
     stopped: AtomicBool,
@@ -90,7 +93,7 @@ pub struct Stop {
 }
 
 impl Stop {
-    /// Tell it to stop, waking it if it waits.
+    /// Sets the signal, and wakes the thread that waits for it.
     pub fn stop(&self) {
         let telling = lock(&self.telling);
         self.stopped.store(true, Ordering::Relaxed);
@@ -98,14 +101,14 @@ impl Stop {
         self.told.notify_all();
     }
 
-    /// Whether it's been told to.
+    /// Returns `true` if the signal is set. This function does not lock.
     #[inline]
     pub fn stopped(&self) -> bool {
         self.stopped.load(Ordering::Relaxed)
     }
 
-    /// Wait `tick`, or till it's told to stop if that's sooner: whether it
-    /// has been.
+    /// Waits for the time `tick`, or until the signal is set. Returns `true`
+    /// if the signal is set.
     pub fn wait(&self, tick: Duration) -> bool {
         let telling = lock(&self.telling);
         let (telling, _) = self

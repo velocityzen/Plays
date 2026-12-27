@@ -1,7 +1,9 @@
-//! A stream whose opens Plays may answer itself. Whatever FFmpeg opens as
-//! it reads the stream, such as an HLS playlist's segments, goes first to
-//! a function of Plays'. The function gives a reader for FFmpeg to read in
-//! its place, or leaves it to FFmpeg to open as it would.
+//! Streams whose connections the caller can replace.
+//!
+//! FFmpeg opens several addresses while it reads some streams, such as the
+//! segments of an HLS playlist. A function of the caller sees each address
+//! first. It can return a reader, which FFmpeg then reads, or let FFmpeg open
+//! the address.
 
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -18,14 +20,18 @@ use ffmpeg_next::{Dictionary, Error, ffi};
 use crate::input::open_context;
 use crate::pinned::pinned;
 
-/// What FFmpeg reads in place of what it opens.
+/// A source of bytes that FFmpeg reads in place of an address.
 pub type Reader = Box<dyn Read + Send>;
 
-/// A reader FFmpeg reads in place of what it opens, and the byte of that
-/// where the reader starts. FFmpeg seeks to where it wants to read in a
-/// file it opens, and a seek to `at` stays where it is.
+/// A reader for an address, and the position where it starts.
+///
+/// FFmpeg can ask for a part of a file. `at` tells it that the reader already
+/// starts at that part, so that it does not seek.
 pub struct Served {
+    /// The source of the bytes.
     pub reader: Reader,
+    /// The position of the first byte of the reader in the resource at the
+    /// address.
     pub at: u64,
 }
 
@@ -36,9 +42,11 @@ impl From<Reader> for Served {
     }
 }
 
-/// Plays' answer to each open. It gets the address FFmpeg opens and the
-/// options FFmpeg opens it with. It gives what to read instead, or `None`
-/// to leave the open to FFmpeg.
+/// A function that decides how to open an address.
+///
+/// It gets the address and the options that FFmpeg opens it with, as names and
+/// values. It returns the data to read, or `None` to let FFmpeg open the
+/// address.
 pub type Serve = Box<dyn FnMut(&str, &[(String, String)]) -> Option<Served> + Send>;
 
 /// How many bytes FFmpeg reads from a reader at once, at most.
@@ -79,12 +87,27 @@ fn locked<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Open the stream at `url` with `options`, as `input_stream` opens one,
-/// and give each open of the stream to `serve` first. It gives up once
-/// `interrupt` says to: it does not connect at all if `interrupt` says so
-/// before. FFmpeg's kept connections and parallel requests are off, as
-/// they work only on connections that FFmpeg opened. What `serve` leaves to
-/// FFmpeg takes the certificate pinned to its address, if one is.
+/// Opens the stream at `url` with `options`, and calls `serve` for each
+/// address that FFmpeg opens to read the stream.
+///
+/// FFmpeg calls `interrupt` regularly while it opens and reads the stream. It
+/// stops with an error when `interrupt` returns `true`. If `interrupt` returns
+/// `true` at the start, the function does not connect at all. The input keeps
+/// `interrupt` and `serve` until it is dropped.
+///
+/// This function turns off the options `http_persistent` and `http_multiple`,
+/// because they work only with connections that FFmpeg opened itself. If
+/// `serve` returns `None` for an address with a [`Pinned`](crate::Pinned)
+/// certificate, the server must prove its identity with that certificate.
+///
+/// If `serve` or a reader panics, the open or the read fails with an
+/// input/output error.
+///
+/// # Errors
+///
+/// Returns [`Error::Exit`] if `interrupt` returns `true` at the start. Returns
+/// another error if the URL contains a zero byte, or if FFmpeg cannot open the
+/// stream or find its content.
 pub fn input_stream_serving(
     url: &str,
     mut interrupt: impl FnMut() -> bool + Send + 'static,

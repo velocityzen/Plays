@@ -142,8 +142,8 @@ fn closed_at_once(mut open: TcpStream) -> bool {
 #[test]
 fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
     let (opener, opened) = crate::tests::noting(None);
-    let server =
-        Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(move || opener.clone());
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0)
+        .with_openers(move || opener.clone());
     let clip = crate::tests::fixture("clip.mp4");
     let profile = crate::tests::hls(Segments::Fmp4);
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -168,8 +168,8 @@ fn a_server_given_an_opener_opens_each_read_of_a_cast_with_it() {
 #[test]
 fn a_source_its_opener_cannot_open_is_not_cast() {
     let (opener, opened) = crate::tests::noting(Some("refused"));
-    let server =
-        Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0).opening(move || opener.clone());
+    let server = Server::segmented((Ipv4Addr::LOCALHOST, 0).into(), 1.0)
+        .with_openers(move || opener.clone());
     let clip = crate::tests::fixture("clip.mp4");
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let request = || CastRequest::new(Source::File(clip.clone()), Profile::default());
@@ -182,7 +182,7 @@ fn a_source_its_opener_cannot_open_is_not_cast() {
     assert_eq!(port_of(&server), None, "nothing to serve");
 
     let called_off = Arc::new(AtomicBool::new(true));
-    let refused = server.add_unless(request(), here, &called_off);
+    let refused = server.add_cancellable(request(), here, &called_off);
     assert!(refused.is_err());
     let told: Vec<bool> = lock(&opened).iter().map(|(_, stop)| *stop).collect();
     assert_eq!(told, [false, true]);
@@ -529,7 +529,7 @@ fn a_stream_past_the_most_stops_the_oldest_still_made() {
     let cast = streamed(&server);
     let state = &cast.state;
     let stopped = |stream: &Arc<job::Stream>| stream.stopped();
-    let made: Vec<_> = (0..MOST_STREAMS).map(|_| state.new_stream()).collect();
+    let made: Vec<_> = (0..MAX_STREAMS).map(|_| state.new_stream()).collect();
     assert!(!made.iter().any(stopped));
 
     let newer = state.new_stream();
@@ -654,7 +654,7 @@ fn a_cast_called_off_while_its_media_is_read_is_given_up_on_soon() {
     let cancel = Arc::new(AtomicBool::new(false));
     let here = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     thread::scope(|scope| {
-        let adding = scope.spawn(|| server.add_unless(request, here, &cancel));
+        let adding = scope.spawn(|| server.add_cancellable(request, here, &cancel));
         let (mut held, _) = host.accept().unwrap();
         let asked = asked(&mut held);
         assert!(asked.starts_with("GET /recording.ts "), "{asked}");

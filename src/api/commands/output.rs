@@ -1,4 +1,7 @@
-//! `output`: where the sound plays: the app's output, and a block's own.
+//! Commands and events for the audio outputs (`output.`).
+//!
+//! They list the outputs, and select the one that the app or a block plays
+//! through.
 
 use gpui::App;
 use serde::Deserialize;
@@ -13,8 +16,8 @@ use crate::api::{Error, Run};
 use crate::audio::{AudioEngine, Route, output_kind};
 use crate::settings::{AudioDevice, Save, Settings};
 
-/// What picking no output of a block's own is called, wherever it's
-/// picked: Audio → Block Output Device, the block's menu, the palette.
+/// The name of the choice that gives a block no output of its own. Menus and
+/// the command palette show it.
 pub const SAME_AS_APP: &str = "Same as the App";
 
 /// What the output commands take: an output, or none.
@@ -33,6 +36,7 @@ const DEVICE: &[Arg] = &[
     ),
 ];
 
+/// The commands for the audio outputs.
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "output.ls",
@@ -64,7 +68,7 @@ pub const COMMANDS: &[Spec] = &[
         |args, cx| {
             let device = device(args, cx)?;
             if let Some(device) = &device {
-                AudioEngine::bring(device, cx);
+                AudioEngine::connect_bluetooth(device, cx);
             }
             Settings::update(cx, Save::Now, |settings| {
                 settings.audio_output.device = device
@@ -110,7 +114,7 @@ fn pick_block_device(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let device = device(args, cx)?;
     let (window, block) = target::block(target, cx)?;
     if let Some(device) = &device {
-        AudioEngine::bring(device, cx);
+        AudioEngine::connect_bluetooth(device, cx);
     }
     let id = block.entity_id();
     window
@@ -121,7 +125,7 @@ fn pick_block_device(args: Args, target: &Target, cx: &mut App) -> Outcome {
     done()
 }
 
-/// The outputs' events.
+/// The events for the audio outputs.
 pub const EVENTS: &[EventKind] = &[
     EventKind::app(
         "output.devices_changed",
@@ -143,8 +147,8 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&["the system's own output changing"]),
 ];
 
-/// What `output.ls` says: the outputs, the one picked, and where the
-/// sound goes now.
+/// Returns the value of `output.ls`: the connected outputs, the selected one,
+/// and where the sound goes now.
 pub fn listing(cx: &App) -> Value {
     let outputs: Vec<Value> = AudioEngine::devices(cx)
         .iter()
@@ -205,12 +209,14 @@ fn device(args: Args, cx: &App) -> Result<Option<AudioDevice>, Error> {
     Ok(Some(AudioDevice { id, name }))
 }
 
-/// Play through `device`, or the system's default.
+/// Returns the action that selects the output of the app. `None` selects the
+/// default output of the system.
 pub fn set_device(device: Option<&AudioDevice>) -> Run {
     Run::with("output.set_device", output(device))
 }
 
-/// Play the block in front through `device`, or the app's output again.
+/// Returns the action that selects the output of the active block. `None`
+/// selects the output of the app.
 pub fn set_block_device(device: Option<&AudioDevice>) -> Run {
     Run::with("output.set_block_device", output(device))
 }

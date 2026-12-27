@@ -1,9 +1,13 @@
-//! A block's playlist in a window of its own, beside the video
-//! (`PlaylistWindowView`): what it plays, one after another, to pick one
-//! to play from, move them, add files and take them out, and save it. One
-//! a block, opened for the block in front and showing it wherever it
-//! moves, until it closes, as the block does. ⇧P opens and closes it; Add
-//! URLs to Playlist… opens it to ask for streams' URLs.
+//! The playlist of a block in a window of its own, beside the video
+//! (`PlaylistWindowView`).
+//!
+//! The window lists the files that play one after another. The user can play,
+//! move, add and remove files there, and save the playlist. Each block has at
+//! most one such window. It stays with its block if the block moves to another
+//! window, and it closes with the block.
+//!
+//! ⇧P opens and closes the window for the block in front. The menu item Add
+//! URLs to Playlist… opens it and asks for the URLs of streams.
 
 use gpui::{AnyWindowHandle, App, Entity};
 
@@ -12,7 +16,7 @@ use crate::block::playlist_window_view::PlaylistWindowView;
 use crate::block::side::{self, Side};
 
 impl Block {
-    /// Whether its playlist window is open.
+    /// Returns `true` if the playlist window of the block is open.
     pub fn shows_playlist_window(&self) -> bool {
         self.playlist_window.is_open()
     }
@@ -22,9 +26,11 @@ impl Block {
     }
 }
 
-/// Open the playlist window of `block`, which is in the player window
-/// `window`, beside it, or close it, as `turn` has it, given whether it's
-/// open; one open comes to the front as it's opened again.
+/// Opens or closes the playlist window of `block`.
+///
+/// `window` is the player window of the block, and the playlist opens beside
+/// it. `turn` gets the current state and returns the new one. If the playlist
+/// window is open and must stay open, it comes to the front.
 pub fn turn_playlist_window(
     block: &Entity<Block>,
     window: AnyWindowHandle,
@@ -34,9 +40,11 @@ pub fn turn_playlist_window(
     side::turn::<PlaylistWindowView>(block, window, turn, cx);
 }
 
-/// Ask for URLs to add to `block`'s playlist, in a sheet over its
-/// playlist window, opened beside `window`, the player window it's in, if
-/// it's closed, and brought to the front for the keys.
+/// Asks for URLs to add to the playlist of `block`, in a sheet over its
+/// playlist window.
+///
+/// If the playlist window is closed, it opens beside `window`, the player
+/// window of the block. It comes to the front and takes the keyboard.
 pub fn ask_for_playlist_urls(block: &Entity<Block>, window: AnyWindowHandle, cx: &mut App) {
     turn_playlist_window(block, window, |_| true, cx);
     if let Some(handle) = block.read(cx).playlist_window.open() {

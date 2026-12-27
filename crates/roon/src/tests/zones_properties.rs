@@ -17,7 +17,7 @@ fn a_level_set_is_heard_back_to_the_step(tc: TestCase) {
         step,
     };
     let level = tc.draw(gs::floats::<f32>().min_value(0.0).max_value(1.0));
-    let value = scale.at(level);
+    let value = scale.value_at(level);
     assert!(scale.min <= value && value <= scale.max);
     let heard = Scale { value, ..scale }.level();
     let within = step / (scale.max - scale.min) / 2.0 + 1e-3;

@@ -138,7 +138,7 @@ impl Keeping {
         let (stream, of) = &self.keys[key];
         let decoder = self
             .pool
-            .opened(software(stream), of.clone(), on_gpu.then_some(ON_GPU));
+            .register(software(stream), of.clone(), on_gpu.then_some(ON_GPU));
         assert!(!decoder.reused());
         assert_eq!(decoder.hardware(), on_gpu.then_some(ON_GPU));
         if on_gpu {

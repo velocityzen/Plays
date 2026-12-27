@@ -1,6 +1,8 @@
-//! AVKit's delegate, a class of Plays' own (`PlaysPictureInPictureDelegate`):
-//! it answers the window's buttons for the block, and tells it what happens
-//! to the window.
+//! The delegate of the AVKit controller, the class
+//! `PlaysPictureInPictureDelegate`.
+//!
+//! It answers the questions of the floating window for the block, and tells
+//! the block about the buttons and the state of the window.
 
 use std::sync::Arc;
 

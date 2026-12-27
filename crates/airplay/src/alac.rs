@@ -1,13 +1,16 @@
-//! ALAC, Apple Lossless, as AirPlay sends it: a packet's frames of 16 or
-//! 24-bit stereo in one frame of the codec. Each channel is predicted from
-//! the samples before it, by a filter that adapts as it goes, and what the
-//! prediction misses is written in adaptive Golomb codes: about half the
-//! bytes of PCM, and the same samples back. Of 24-bit samples, the low
-//! byte of each is shifted off and sent as it is, and the 16 bits above it
-//! are coded as 16-bit samples are, as Apple's encoder does. A frame that
-//! would come out no smaller than its samples is sent as they are.
-//! Receivers decode it with AirPlay's fixed parameters, which the
-//! ANNOUNCE's `fmtp` lists, at the format's rate and depth.
+//! Apple Lossless (ALAC), as AirPlay sends it.
+//!
+//! Each packet is one frame of the codec, with 16-bit or 24-bit stereo
+//! samples. The encoder predicts each sample from the samples before it, and
+//! writes the difference with adaptive Golomb codes. The result has about half
+//! the size of PCM, and decodes to the same samples. If a compressed frame is
+//! not smaller than its samples, the encoder writes the samples without
+//! compression.
+//!
+//! For 24-bit samples, the low byte of each sample is stored as it is, and the
+//! upper 16 bits are compressed. The encoder from Apple does the same.
+//! Receivers decode the frames with the fixed parameters in the `fmtp` line of
+//! the ANNOUNCE request.
 
 /// Frames in a whole frame, a packet's; one with fewer says how many it
 /// has.
@@ -38,18 +41,18 @@ const SETTLING: usize = 2;
 const PAIR: u32 = 1;
 const END: u32 = 7;
 /// Values whose quotient is more than this are written whole.
-const MOST_ONES: u32 = 8;
+const MAX_ONES: u32 = 8;
 /// The longest run of zeros one code gives.
 const LONGEST_RUN: u32 = 0xffff;
 
-/// A packet's interleaved 16-bit stereo samples as a frame: compressed,
-/// or as they are where that's no smaller.
+/// Encodes the interleaved 16-bit stereo samples of one packet as one frame.
 pub fn encode(samples: &[i16]) -> Vec<u8> {
     let samples: Vec<i32> = samples.iter().map(|&sample| i32::from(sample)).collect();
     encode_in(&samples, BIT_DEPTH)
 }
 
-/// As `encode`, of 24-bit samples, each held in an `i32`.
+/// Encodes the interleaved 24-bit stereo samples of one packet as one frame.
+/// Each `i32` contains one 24-bit sample.
 pub fn encode_24(samples: &[i32]) -> Vec<u8> {
     encode_in(samples, DEEP)
 }
@@ -332,12 +335,12 @@ fn code(bits: &mut Bits, residuals: &[i32]) -> Option<()> {
 
 /// `value` in the Golomb code by `parameter`: its quotient by one less
 /// than 2 to the parameter in ones and a zero, then the remainder; or, for
-/// a quotient past `MOST_ONES`, nine ones and the value whole, in
+/// a quotient past `MAX_ONES`, nine ones and the value whole, in
 /// `whole_bits`.
 fn put_code(bits: &mut Bits, value: u32, parameter: u32, whole_bits: u32) {
     let divisor = (1 << parameter) - 1;
     let quotient = value / divisor;
-    if quotient > MOST_ONES {
+    if quotient > MAX_ONES {
         bits.put(0x1ff, 9);
         bits.put(value, whole_bits);
         return;
@@ -389,8 +392,9 @@ impl Bits {
     }
 }
 
-/// A frame decoded back to interleaved stereo samples, as a receiver
-/// does: none where it isn't one of the codec's, or not one of 16-bit
+/// Decodes a frame to interleaved 16-bit stereo samples.
+///
+/// Returns `None` if the frame is not valid, or does not contain 16-bit
 /// stereo.
 #[cfg(any(test, feature = "receiver"))]
 pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
@@ -400,7 +404,10 @@ pub fn decode(frame: &[u8]) -> Option<Vec<i16>> {
         .collect()
 }
 
-/// As `decode`, a frame of 24-bit stereo.
+/// Decodes a frame to interleaved 24-bit stereo samples.
+///
+/// Returns `None` if the frame is not valid, or does not contain 24-bit
+/// stereo.
 #[cfg(any(test, feature = "receiver"))]
 pub fn decode_24(frame: &[u8]) -> Option<Vec<i32>> {
     decode_in(frame, DEEP)
@@ -595,10 +602,10 @@ impl Reader<'_> {
     /// A value in the Golomb code by `parameter`, as `put_code` wrote it.
     fn code(&mut self, parameter: u32, whole_bits: u32) -> Option<u32> {
         let mut quotient = 0;
-        while quotient <= MOST_ONES && self.get(1)? == 1 {
+        while quotient <= MAX_ONES && self.get(1)? == 1 {
             quotient += 1;
         }
-        if quotient > MOST_ONES {
+        if quotient > MAX_ONES {
             return self.get(whole_bits);
         }
         let divisor = (1u32 << parameter) - 1;

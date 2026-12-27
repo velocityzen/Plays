@@ -10,6 +10,10 @@ fn visible(ns_window: &NSWindow) -> Option<NSRect> {
     Some(ns_window.screen()?.visibleFrame())
 }
 
+/// Returns the largest size of the content of `window` on its screen, without
+/// the menu bar and the Dock.
+///
+/// Returns `None` if the window is on no screen.
 pub fn room(window: &Window) -> Option<Size<Pixels>> {
     let ns_window = ns_window(window)?;
     let content = ns_window.contentRectForFrameRect(visible(&ns_window)?);
@@ -19,15 +23,15 @@ pub fn room(window: &Window) -> Option<Size<Pixels>> {
     ))
 }
 
-/// Whether it could: centered where the window was, then moved
-/// back inside the screen's visible part, animated while the main thread
-/// goes on, so its videos' frames show as they come while it grows; or,
-/// where motion is reduced, at once.
+/// Resizes the content of `window`, and returns `true` if this is possible.
 ///
-/// AppKit tells gpui each size on the way, which gpui can't take while
-/// the window is being updated (it would keep laying the window out at
-/// its old size). So, as gpui's own `Window::resize` does, this resizes
-/// it once the update is over.
+/// The window keeps its center, and then moves into the visible part of the
+/// screen. The change is animated, unless the user reduces motion. Videos
+/// continue to play during the animation.
+///
+/// The resize starts after the current update of the window. gpui cannot
+/// handle a new size during an update, because it continues to use the old one
+/// for the layout.
 pub fn set_content_size(window: &Window, content: Size<Pixels>, cx: &App) -> bool {
     let Some(ns_window) = ns_window(window) else {
         return false;

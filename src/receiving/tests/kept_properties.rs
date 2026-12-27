@@ -165,7 +165,11 @@ fn whatever_its_file_holds_it_has_one_key_and_the_senders_that_read(tc: TestCase
         .map(|sender| (sender.id, sender.key))
         .collect();
     assert_eq!(listed, senders);
-    let named: BTreeSet<String> = kept.named().into_iter().map(|(id, _)| id).collect();
+    let named: BTreeSet<String> = kept
+        .senders_by_name()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
     let ids: BTreeSet<String> = senders.into_iter().map(|(id, _)| id).collect();
     assert_eq!(named, ids);
 }

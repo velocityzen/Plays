@@ -103,7 +103,7 @@ fn a_handler_for_a_cue_runs_once_and_one_whose_block_closes_never(cx: &mut TestA
     playing_the_clip(&mut cx, &path, window);
     let id = window
         .read_with(&cx, |player_window, cx| {
-            player_window.players()[0].read(cx).id()
+            player_window.all_blocks()[0].read(cx).id()
         })
         .unwrap();
     let code = r#"
@@ -135,7 +135,7 @@ fn a_handler_for_a_cue_runs_once_and_one_whose_block_closes_never(cx: &mut TestA
             if cx.update(|cx| cues::set_on(id, cx)) < 2 {
                 drive(cx, |cx| {
                     let blocks =
-                        window.read_with(cx, |player_window, _| player_window.players().len());
+                        window.read_with(cx, |player_window, _| player_window.all_blocks().len());
                     blocks.unwrap() == 0
                 });
             }
@@ -143,7 +143,7 @@ fn a_handler_for_a_cue_runs_once_and_one_whose_block_closes_never(cx: &mut TestA
         },
     );
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players().len())
+        .read_with(&cx, |player_window, _| player_window.all_blocks().len())
         .unwrap();
     assert_eq!(block, 0, "closed");
     let (said, closed) = ran.err.split_once('\n').unwrap_or_default();
@@ -315,7 +315,7 @@ fn a_handler_for_where_a_file_is_hears_positions(cx: &mut TestAppContext) {
     plays(&mut cx, &path, &["open", "tests/fixtures/clip.mp4"]);
     wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
             == 1
     });

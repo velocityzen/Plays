@@ -1,5 +1,5 @@
-//! The settings on the Video pane: how video is scaled, filtered and
-//! decoded.
+//! The settings on the Video pane: how the app decodes, filters and scales
+//! video.
 
 use std::ops::RangeInclusive;
 
@@ -7,19 +7,21 @@ use serde::{Deserialize, Serialize};
 
 use super::Rgb;
 
+/// How a picture fits into its block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VideoFit {
-    /// Show the whole picture, letterboxed.
+    /// Show the complete picture, with empty bars if necessary.
     Fit,
-    /// Fill the block, cropping the edges.
+    /// Fill the block, and cut off the edges of the picture if necessary.
     Fill,
 }
 
 impl VideoFit {
+    /// All values.
     pub const ALL: [Self; 2] = [Self::Fit, Self::Fill];
 
-    /// What commands and the settings file call it.
+    /// Returns the name in the commands and in the settings file.
     pub fn key(self) -> &'static str {
         match self {
             Self::Fit => "fit",
@@ -27,7 +29,7 @@ impl VideoFit {
         }
     }
 
-    /// The other way.
+    /// Returns the other value.
     pub fn other(self) -> Self {
         match self {
             Self::Fit => Self::Fill,
@@ -35,32 +37,34 @@ impl VideoFit {
         }
     }
 
-    /// The one commands call `key`.
+    /// Returns the value with the name `key`, or `None` if there is none.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|fit| fit.key() == key)
     }
 }
 
-/// How a picture drawn bigger than the video is scaled up: softly, or in
-/// blocks, as pixel art wants. One drawn smaller is mixed smoothly
-/// whichever it is.
+/// How to enlarge a picture that is smaller than its block. This does not
+/// affect a picture that is larger than its block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Upscaling {
-    /// Each screen pixel mixed from the video's pixels around it.
+    /// Smooth. Each pixel of the screen is a mix of the video pixels around
+    /// it.
     Smooth,
-    /// Each of the video's pixels a block, its edges mixed over a screen
-    /// pixel, so blocks look as wide as each other at any size.
+    /// Sharp. Each pixel of the video is a block, with an edge that is one
+    /// screen pixel wide. All blocks look equally large.
     Sharp,
-    /// Each of the video's pixels a block with hard edges, some a screen
-    /// pixel wider than others where the size isn't a whole multiple.
+    /// Nearest pixel. Each pixel of the video is a block with a hard edge. If
+    /// the scale is not a whole number, some blocks are one screen pixel
+    /// larger.
     Nearest,
 }
 
 impl Upscaling {
+    /// All values.
     pub const ALL: [Self; 3] = [Self::Smooth, Self::Sharp, Self::Nearest];
 
-    /// What commands and the settings file call it.
+    /// Returns the name in the commands and in the settings file.
     pub fn key(self) -> &'static str {
         match self {
             Self::Smooth => "smooth",
@@ -69,20 +73,20 @@ impl Upscaling {
         }
     }
 
-    /// The one commands call `key`.
+    /// Returns the value with the name `key`, or `None` if there is none.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|upscaling| upscaling.key() == key)
     }
 
-    /// The next of `ALL` (`back`, the one before), the first after the
-    /// last.
+    /// Returns the next value in [`ALL`](Self::ALL), or the previous one if
+    /// `back` is `true`. After the last value comes the first one.
     pub fn step(self, back: bool) -> Self {
         step(Self::ALL, self, back)
     }
 
-    /// As gpui draws it.
+    /// Returns the same value for GPUI.
     pub fn drawn(self) -> gpui::Upscaling {
         match self {
             Self::Smooth => gpui::Upscaling::Smooth,
@@ -98,22 +102,24 @@ fn step<T: Copy + PartialEq>(all: [T; 3], at: T, back: bool) -> T {
     all[(at + if back { all.len() - 1 } else { 1 }) % all.len()]
 }
 
-/// How hard the edges are smoothed of the 8 × 8 blocks older codecs leave
-/// at low bitrates, as video's decoded.
+/// How much to smooth the edges of blocks. Old codecs leave visible blocks of
+/// 8 × 8 pixels at a low bit rate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Deblocking {
     Off,
-    /// The samples either side of an edge nudged together.
+    /// A small change to the pixels next to each edge.
     Light,
-    /// Three samples either side averaged, where both sides are flat.
+    /// An average of three pixels on both sides of each edge, but only in
+    /// areas without detail.
     Strong,
 }
 
 impl Deblocking {
+    /// All values.
     pub const ALL: [Self; 3] = [Self::Off, Self::Light, Self::Strong];
 
-    /// What commands and the settings file call it.
+    /// Returns the name in the commands and in the settings file.
     pub fn key(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -122,20 +128,20 @@ impl Deblocking {
         }
     }
 
-    /// The one commands call `key`.
+    /// Returns the value with the name `key`, or `None` if there is none.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|deblocking| deblocking.key() == key)
     }
 
-    /// The next of `ALL` (`back`, the one before), the first after the
-    /// last.
+    /// Returns the next value in [`ALL`](Self::ALL), or the previous one if
+    /// `back` is `true`. After the last value comes the first one.
     pub fn step(self, back: bool) -> Self {
         step(Self::ALL, self, back)
     }
 
-    /// As frames are filtered by it.
+    /// Returns the same value for the filter crate.
     pub fn filtered(self) -> filters::Deblock {
         match self {
             Self::Off => filters::Deblock::Off,
@@ -144,7 +150,7 @@ impl Deblocking {
         }
     }
 
-    /// The one frames are filtered by as `deblock` says.
+    /// Converts a value of the filter crate.
     pub fn of(deblock: filters::Deblock) -> Self {
         match deblock {
             filters::Deblock::Off => Self::Off,
@@ -154,19 +160,21 @@ impl Deblocking {
     }
 }
 
-/// What shows where video is see-through, as ProRes 4444 can be.
+/// What shows in the transparent areas of a video. For example, ProRes 4444
+/// video can have them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Transparency {
-    /// A grey checkerboard, as image editors show it.
+    /// A gray checkerboard, as in image editors.
     Checkerboard,
-    /// `transparency_color`.
+    /// The color in
+    /// [`Settings::transparency_color`](super::Settings::transparency_color).
     Color,
-    /// What's behind the window, the window see-through there.
+    /// The windows and the desktop behind the window.
     SeeThrough,
 }
 
-/// The colors the transparency setting offers, with their names.
+/// The colors for [`Transparency::Color`], with their titles.
 pub const TRANSPARENCY_COLORS: [(Rgb, &str); 6] = [
     (Rgb(0x000000), "Black"),
     (Rgb(0x808080), "Grey"),
@@ -176,6 +184,7 @@ pub const TRANSPARENCY_COLORS: [(Rgb, &str); 6] = [
     (Rgb(0xff00ff), "Magenta"),
 ];
 
+/// The largest resolution for decoded video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaxResolution {
@@ -187,6 +196,8 @@ pub enum MaxResolution {
 }
 
 impl MaxResolution {
+    /// Returns the limit for the shorter side of the picture in pixels, or
+    /// `None` if there is no limit.
     pub fn short_side(self) -> Option<u32> {
         match self {
             Self::Original => None,
@@ -198,7 +209,7 @@ impl MaxResolution {
     }
 }
 
-/// The gamma the settings offer.
+/// The range of the gamma settings.
 pub const GAMMA_RANGE: RangeInclusive<f32> = 0.5..=2.0;
 
 #[cfg(test)]

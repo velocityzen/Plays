@@ -1,7 +1,8 @@
-//! A WebVTT cue's text, read as the spec's cue text parsing rules read it,
-//! not as FFmpeg decodes it: FFmpeg keeps `<b>`, `<i>` and `<u>` and drops
-//! every other tag with its classes, so the default colour classes don't
-//! show, and runs a ruby's text on from its base.
+//! Reads the text of a WebVTT cue, with the rules of the standard.
+//!
+//! FFmpeg keeps only `<b>`, `<i>` and `<u>`. This reader also keeps the color
+//! classes, the styles of the file and ruby text, which is small text that
+//! explains the word before it.
 
 use std::sync::Arc;
 
@@ -29,13 +30,14 @@ const COLORS: [(&str, u32); 8] = [
 /// What ends a start tag's name or class, and starts its annotation.
 const SPACES: [char; 5] = [' ', '\t', '\n', '\x0C', '\r'];
 
-/// The text of a cue identified as `id`: `<b>`, `<i>` and `<u>`, the
-/// default colour classes on any element (under file styles), then what
-/// the rules of its file's `sheet` say of it and its elements, a ruby's
-/// text in parentheses after its base, `<v>` and `<lang>` by their words
-/// alone, timestamps passed over, character references read; spaces run
-/// together as CSS's `pre-line` has them, and line breaks at its ends
-/// dropped; sized as its first letter is. None if it's nothing but spaces.
+/// Reads the text of a cue.
+///
+/// `source` is the text with its markup, and `sheet` has the styles of the
+/// file. `id` is the name of the cue, which the styles can refer to. Ruby text
+/// goes in parentheses after its base. The timestamps in the text and the
+/// names in `<v>` and `<lang>` are not shown.
+///
+/// Returns `None` if only spaces are left.
 pub fn parse(source: &str, sheet: &Sheet, id: Option<&str>) -> Option<Text> {
     let source = source.trim_matches(SPACES);
     let mut text = Kept {

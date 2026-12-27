@@ -1,6 +1,8 @@
-//! Opening a file or stream for the decode thread: the input, the subtitle
-//! files beside it and the tracks that play from the start, what the player
-//! shows of it, and the demux thread that reads it.
+//! Opens a file or stream for the decode thread.
+//!
+//! This includes the input itself, the subtitle files beside it, the tracks
+//! that play first, and the information for the player. It also starts the
+//! demux thread.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -46,10 +48,20 @@ const SUBTITLE_FILES_WAIT: Duration = Duration::from_millis(50);
 /// share may take to answer, though one may never.
 const PICK_WAIT: Duration = Duration::from_secs(5);
 
-/// Open the file or stream; network reads give up once `stop` says so. An
-/// HLS stream (`ladder`) opens in its variant to play within
-/// `max_short_side`, or else in the next that opens, the lightest last, as
-/// Plays serves it, and stays in it.
+/// Opens a file or stream.
+///
+/// An HLS stream offers its content in several variants. This opens the best
+/// variant that fits into `max_short_side`, the limit for the shorter side in
+/// pixels. If that one does not open, it tries the next best. The input stays
+/// in the variant that opened. For other sources, `max_short_side` has no
+/// effect.
+///
+/// Network reads end early when `stop` returns `true`.
+///
+/// # Errors
+///
+/// Returns an error if the source cannot be opened, or if `stop` ends the
+/// attempt.
 pub fn open_input(
     source: &Source,
     max_short_side: Option<u32>,
@@ -83,40 +95,53 @@ fn opened(
     Ok(input)
 }
 
-/// Where a stream is read from, in seconds from its start.
+/// The position to read an HLS stream from, in seconds from its start.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
-    /// Its picture, and what comes in the same segments.
+    /// The position for the video, and for everything in the same segments.
     pub picture: f64,
-    /// Sound and subtitles in segments of their own.
+    /// The position for audio and subtitles that have their own segments.
     pub sound: f64,
 }
 
-/// Where the segments of an HLS stream start, as its playlist lists them,
-/// in seconds from its start.
+/// The segments of an HLS stream, as its playlist lists them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listed {
+    /// The start of each segment, in seconds from the start of the stream.
     pub starts: Vec<f64>,
-    /// Whether it says that each starts with a keyframe.
+    /// Whether the playlist says that each segment starts with a keyframe.
     pub independent: bool,
 }
 
-/// A source opened to be cast.
+/// A source that was opened to be cast.
 pub struct OpenedAgain {
+    /// The open input.
     pub input: ffmpeg::format::context::Input,
-    /// Where its segments start, for an HLS stream that ends, whose times
-    /// run on through all of it.
+    /// The segments of the stream.
+    ///
+    /// This is known only for an HLS stream that has an end and continuous
+    /// timestamps.
     pub listed: Option<Listed>,
-    /// Whether it's read from where it was to be, not from its start.
+    /// Whether the input starts at the requested position. If it is `false`,
+    /// it starts at the beginning.
     pub placed: bool,
 }
 
-/// Open the file or stream as `open_input` does, in its best version, for
-/// one that's opened again and again, as the stream server opens what Plays
-/// casts. What's downloaded of an HLS stream is kept in `downloads`, for its
-/// other opens to read. One that ends is read from the segment that plays
-/// at `from`, if it's said, having read none before it. Anything else is
-/// read from its start.
+/// Opens a file or stream in its best version, for a source that is opened
+/// many times.
+///
+/// The stream server uses this for media that Plays casts. The downloaded
+/// parts of an HLS stream are kept in `downloads`, so that the next call can
+/// use them.
+///
+/// `from` is the position to start at. It applies only to an HLS stream that
+/// has an end, and no earlier segment is then read. Other sources start at the
+/// beginning. Network reads end early when `stop` returns `true`.
+///
+/// # Errors
+///
+/// Returns an error if the source cannot be opened, or if `stop` ends the
+/// attempt.
 pub fn open_again(
     source: &Source,
     from: Option<Place>,

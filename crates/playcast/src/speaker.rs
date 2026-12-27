@@ -1,7 +1,11 @@
-//! The sound of what plays, through this computer's default output, with
-//! cpal: its screen's sound, mixed down to the output's channels. Where
-//! there's no output, there's no speaker, and the picture follows where
-//! its player says it plays.
+//! Sound output through the default output of this computer, with cpal.
+//!
+//! The speaker plays the stereo sound of a [`Screen`]. An output with one
+//! channel gets the average of both channels. An output with more than two
+//! channels gets the sound in the first two.
+//!
+//! If the computer has no output, there is no speaker. The picture then
+//! follows the position of the player.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -11,13 +15,13 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 
 use crate::screen::Screen;
 
-/// The rate sound is decoded at where there's no speaker.
+/// The sample rate for decoded sound if there is no speaker, in Hz.
 pub const RATE: u32 = 48_000;
 
 /// The screen whose sound it plays.
 type Playing = Arc<Mutex<Option<Arc<Screen>>>>;
 
-/// The default output, playing a screen's sound.
+/// The default sound output, which plays the sound of a screen.
 pub struct Speaker {
     rate: u32,
     playing: Playing,
@@ -26,7 +30,8 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// The default output, if there is one that plays.
+    /// Opens the default output. Returns `None` and logs the reason if there
+    /// is no output that works.
     pub fn open() -> Option<Self> {
         match open() {
             Ok(speaker) => Some(speaker),
@@ -37,7 +42,7 @@ impl Speaker {
         }
     }
 
-    /// One of no output, for a test.
+    /// Creates a speaker without an output, for tests.
     #[cfg(test)]
     pub fn silent() -> Self {
         Self {
@@ -47,18 +52,20 @@ impl Speaker {
         }
     }
 
-    /// The screen whose sound it plays.
+    /// Returns the screen whose sound plays, or `None` if no sound plays.
     #[cfg(test)]
     pub fn playing(&self) -> Option<Arc<Screen>> {
         network::lock(&self.playing).clone()
     }
 
-    /// The rate it plays at, which sound is resampled to.
+    /// Returns the sample rate of the output, in Hz. Decoded sound must have
+    /// this rate.
     pub fn rate(&self) -> u32 {
         self.rate
     }
 
-    /// Play `screen`'s sound, or none.
+    /// Plays the sound of `screen` instead of the current one. `None` stops
+    /// the sound.
     pub fn play(&self, screen: Option<Arc<Screen>>) {
         *self.playing.lock().unwrap_or_else(PoisonError::into_inner) = screen;
     }

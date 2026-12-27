@@ -1,11 +1,20 @@
-//! A text field, adapted from gpui's input example: selection with mouse
-//! and keyboard, clipboard, IME composition, and scrolling so the cursor
-//! stays visible in long URLs. A field of one line takes no line breaks:
-//! lines pasted in it go in a space apart. A field of several breaks its
-//! text into lines at each one, which Return types, and Up and Down move
-//! between them. A field can go from one to the other as it's typed in
-//! (`set_rows`). A field for a password hides it, a dot for each character,
-//! and keeps it off the clipboard and out of what's undone.
+//! A text field with one or more lines.
+//!
+//! The field supports selection with the mouse and the keyboard, the
+//! clipboard, undo, and input methods. An input method is a system service
+//! that composes characters from several keys, for example for Chinese. The
+//! text scrolls so that the cursor stays visible.
+//!
+//! A field with one line has no line breaks. If the user pastes several lines,
+//! a space separates them. In a field with several lines, Return adds a line
+//! break, and the up and down arrows move between the lines.
+//! [`TextInput::set_rows`] changes the number of lines at any time.
+//!
+//! A masked field, for a password, shows a dot for each character. Its text
+//! cannot be copied, cut or restored with undo.
+//!
+//! Call [`bind_keys`] once when the app starts. The code is based on the input
+//! example of gpui.
 
 mod history;
 mod words;
@@ -73,6 +82,7 @@ const CONTEXT: &str = "TextInput";
 /// between lines and break them work.
 const MULTI_LINE: &str = "TextInput multiline";
 
+/// Binds the keys for all text fields. Call it once when the app starts.
 pub fn bind_keys(cx: &mut App) {
     let context = Some(CONTEXT);
     let lines = Some("TextInput && multiline");
@@ -136,6 +146,11 @@ pub fn bind_keys(cx: &mut App) {
     }
 }
 
+/// The view of a text field.
+///
+/// It emits [`Edited`] after each change of its text. If the field does not
+/// use a key, bind that key in the parent. An example is Return in a field
+/// with one line.
 pub struct TextInput {
     focus_handle: FocusHandle,
     content: SharedString,
@@ -226,8 +241,10 @@ impl Layout {
     }
 }
 
-/// Its text changed: typed, deleted, pasted, composed or set; not the
-/// cursor or the selection alone moving, which only redraws it.
+/// The event that the text changed.
+///
+/// A change by the user and a change by a method both cause it. A move of the
+/// cursor or the selection does not.
 pub struct Edited;
 
 impl EventEmitter<Edited> for TextInput {}
@@ -240,6 +257,8 @@ struct Colors {
 }
 
 impl TextInput {
+    /// Creates an empty field with one line. The field shows `placeholder`
+    /// while it is empty.
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             // Where Tab goes through the window's controls, one of them.
@@ -269,22 +288,24 @@ impl TextInput {
         }
     }
 
-    /// Its text hidden, as a password's is.
+    /// Hides the text, for a password. The field shows a dot for each
+    /// character.
     pub fn masked(mut self) -> Self {
         self.masked = true;
         self
     }
 
-    /// With `room` at its right end that its text stays out of, for a
-    /// button drawn over it there.
+    /// Keeps space free at the right end of the field, for a button that you
+    /// draw over it.
     pub fn end_room(mut self, room: Pixels) -> Self {
         self.end_room = room;
         self
     }
 
-    /// Show `rows` lines at once from now on. With one, it becomes a field
-    /// of one line: the lines it holds go a space apart, and what was
-    /// edited before can't be undone, as it may have had several.
+    /// Sets the number of visible lines. A value of 0 counts as 1.
+    ///
+    /// With one line, the field becomes a field without line breaks. A space
+    /// then separates the existing lines, and earlier edits cannot be undone.
     pub fn set_rows(&mut self, rows: usize, cx: &mut Context<Self>) {
         self.rows = rows.max(1);
         self.reveal = true;
@@ -329,19 +350,22 @@ impl TextInput {
         }
     }
 
-    /// With no frame of its own, and the text size of what it's in: for a
-    /// field that holds more than what's typed, as the palette's search
-    /// does its icon.
+    /// Removes the frame of the field, which then uses the text size of its
+    /// parent.
+    ///
+    /// Use it for a field inside another frame, for example next to a search
+    /// icon.
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
     }
 
+    /// Returns the text, also if the field is masked.
     pub fn text(&self) -> &str {
         &self.content
     }
 
-    /// What it says while empty.
+    /// Sets the text that the field shows while it is empty.
     pub fn set_placeholder(
         &mut self,
         placeholder: impl Into<SharedString>,
@@ -351,27 +375,38 @@ impl TextInput {
         cx.notify();
     }
 
-    /// What's on the cursor's line before what's selected.
+    /// Returns the text before the selection, from the start of its line.
+    ///
+    /// If nothing is selected, this is the text before the cursor.
     pub fn line_before(&self) -> &str {
         let before = &self.content[..within(&self.content, self.selected_range.clone()).start];
         before.rsplit('\n').next().unwrap_or_default()
     }
 
-    /// Replace the text and select all of it, so typing replaces it. What
-    /// was edited before can't be undone.
+    /// Replaces the text and selects all of it, so that typing replaces it.
+    /// Earlier edits cannot be undone.
+    ///
+    /// The field takes the text as it is, so do not pass line breaks to a
+    /// field with one line.
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();
         self.history = History::default();
         self.hold(0..text.len(), text, cx);
     }
 
-    /// Replace all of the text, as an edit that can be undone, the cursor
-    /// after it.
+    /// Replaces the text and moves the cursor to its end. The user can undo
+    /// this.
+    ///
+    /// A field with one line removes line breaks.
     pub fn rewrite(&mut self, text: &str, cx: &mut Context<Self>) {
         self.edit(0..self.content.len(), text, None, cx);
     }
 
-    /// Put `text` in place of what's selected, as pasting it does.
+    /// Replaces the selection with a text, or inserts the text at the cursor.
+    /// The user can undo this.
+    ///
+    /// A field with one line removes line breaks. This differs from a paste,
+    /// which replaces them with spaces.
     pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         self.edit(self.range_to_replace(None), text, None, cx);
     }

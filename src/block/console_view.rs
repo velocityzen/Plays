@@ -1,6 +1,7 @@
-//! The console over a block: what plays in it, stream by stream as the
-//! file has them, and how playback is going (`console`), in a panel that
-//! scrolls where the block is too short for it.
+//! The view of the console over a block (`console`).
+//!
+//! It shows details of the streams and of playback in a panel. The panel
+//! scrolls if the block is too short for it.
 
 use gpui::prelude::*;
 use gpui::{App, Div, Hsla, div};

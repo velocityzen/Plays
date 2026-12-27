@@ -1,53 +1,73 @@
-//! Which tracks play as a file opens: the ones picked in it before, as
-//! `progress` keeps them with where it was left; else, opened in another's
-//! place, those in the languages picked there; else those in the first
-//! language Settings prefer that it has; else the ones it wants played;
-//! else, for subtitles, the forced events of a bitmap track in the
-//! audio's language, as a Blu-ray player shows a film's foreign lines.
+//! The choice of the audio and subtitle tracks when a file opens.
+//!
+//! [`Wanted`] looks for a track in this order:
+//!
+//! 1. The track that the user picked in this file before.
+//! 2. A track in a language that the user picked in the file that played
+//!    before ([`Carried`]).
+//! 3. A track in one of the preferred languages, in their order.
+//! 4. A track that the file marks as default or forced, or a subtitle file
+//!    next to the video.
+//! 5. For subtitles, the forced events of a bitmap track in the language of
+//!    the audio.
+//!
+//! Forced events are the subtitles that must always show, for example for
+//! lines in a foreign language. Bitmap subtitles are pictures and not text, as
+//! on Blu-ray discs and DVDs.
 
 use serde::{Deserialize, Serialize};
 
 use super::added::Added;
 use super::tracks::{Track, TrackKind, same_language};
 
-/// The tracks picked in a file, to play again as it opens again. Video
-/// isn't kept: a file seldom has more than one.
+/// The tracks that the user picked in a file.
+///
+/// Store it, and use it when the file opens again. It does not contain the
+/// video track, because few files have more than one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Picked {
-    /// The audio track, by its index.
+    /// The index of the audio track. `None` means that the user picked no
+    /// audio track.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<usize>,
-    /// The subtitles shown, or none.
+    /// The subtitles that the user picked. `None` means that the user picked
+    /// nothing, and [`Subtitles::Off`] means that the user hid the subtitles.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitles: Option<Subtitles>,
 }
 
-/// Subtitles picked: a track, by its index, or its forced events alone,
-/// or none.
+/// The subtitles that the user picked in a file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Subtitles {
+    /// No subtitles.
     Off,
+    /// The subtitle track with this index.
     Track(usize),
+    /// Only the forced events of the subtitle track with this index.
     Forced(usize),
 }
 
-/// Subtitles to show: a track, by its index, and whether its forced
-/// events alone.
+/// The subtitles to show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Showing {
+    /// The index of the subtitle track.
     pub index: usize,
+    /// Whether only the forced events of the track show.
     pub forced: bool,
 }
 
 impl Picked {
-    /// Nothing picked.
+    /// Returns `true` if the user picked nothing.
     pub fn is_empty(&self) -> bool {
         self.audio.is_none() && self.subtitles.is_none()
     }
 
-    /// Note track `index` of `kind` picked, or for subtitles none.
+    /// Records that the user picked track `index` of this kind.
+    ///
+    /// For subtitles, `None` records that the user hid them. For audio, `None`
+    /// changes nothing. Video tracks are ignored.
     pub fn pick(&mut self, kind: TrackKind, index: Option<usize>) {
         match kind {
             TrackKind::Audio => self.audio = index.or(self.audio),
@@ -58,8 +78,8 @@ impl Picked {
         }
     }
 
-    /// Note subtitle track `index` picked to show its forced events
-    /// `alone`, or whole.
+    /// Records that the user picked subtitle track `index`. If `alone` is
+    /// `true`, only its forced events show.
     pub fn pick_forced(&mut self, index: usize, alone: bool) {
         self.subtitles = Some(if alone {
             Subtitles::Forced(index)
@@ -69,32 +89,42 @@ impl Picked {
     }
 }
 
-/// The languages picked in a block's files, for the files it plays in
-/// their place: the next or previous one, say. Each is the last picked
-/// in any of them, so it goes on past a file nothing was picked in.
+/// The languages that the user picked in earlier files, for the next file that
+/// plays in their place.
+///
+/// Each language is the last one picked in any of these files. If the user
+/// picks nothing in a file, the language from before it stays.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Carried {
-    /// The audio's language.
+    /// The language of the audio. `None` means that there is no choice to
+    /// carry.
     pub audio: Option<String>,
-    /// The subtitles' language, or none for subtitles hidden.
+    /// The language of the subtitles, or that they are hidden. `None` means
+    /// that there is no choice to carry.
     pub subtitles: Option<Shown>,
 }
 
-/// Subtitles carried to another file: hidden, or in a language, or the
-/// forced events alone of bitmap subtitles in a language.
+/// The choice of subtitles to carry to another file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
+    /// The subtitles are hidden.
     Off,
+    /// Subtitles in this language, as a language code.
     In(String),
+    /// Only the forced events of bitmap subtitles in this language, as a
+    /// language code.
     Forced(String),
 }
 
 impl Carried {
-    /// What goes on from a file that has `tracks` and played `picked`:
-    /// the languages of the tracks picked, else of those picked before.
-    /// A track picked in no known language carries none.
+    /// Returns the choice to carry on from a file.
+    ///
+    /// `picked` is what the user picked in the file, and `tracks` are the
+    /// tracks of the file. A picked track replaces the language from before.
+    /// If the language of that track is not known, there is no language to
+    /// carry.
     #[must_use]
-    pub fn on(self, picked: Picked, tracks: &[Track]) -> Self {
+    pub fn updated_by(self, picked: Picked, tracks: &[Track]) -> Self {
         let language = |kind, index| {
             tracks
                 .iter()
@@ -117,20 +147,22 @@ impl Carried {
     }
 }
 
-/// The tracks to play as a file opens.
+/// The tracks to look for when a file opens.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wanted {
-    /// Those picked in it before.
+    /// The tracks that the user picked in this file before.
     pub picked: Picked,
-    /// The languages to play its audio in, first first, as codes.
+    /// The preferred languages of the audio, as language codes. The first one
+    /// is preferred most.
     pub audio_languages: Vec<String>,
-    /// The languages to show its subtitles in, first first.
+    /// The preferred languages of the subtitles, as language codes. The first
+    /// one is preferred most.
     pub subtitle_languages: Vec<String>,
-    /// The language to show bitmap subtitles' forced events alone in,
-    /// carried from the file played before.
+    /// The language in which to show only the forced events of bitmap
+    /// subtitles, carried from the file that played before.
     pub forced_language: Option<String>,
-    /// The files added to it before, added again as it opens, after the
-    /// subtitle files beside it, in turn.
+    /// The files that the user added to this file before. They are added again
+    /// in this order, after the subtitle files next to it.
     pub added: Vec<Added>,
 }
 
@@ -149,9 +181,12 @@ fn first(languages: &mut Vec<String>, language: &str) {
 }
 
 impl Wanted {
-    /// As wanted, with `carried` from the file played before: the tracks
-    /// picked in this one still first, then the languages carried, before
-    /// those preferred; subtitles hidden there are here, unless picked.
+    /// Adds the choice `carried` from the file that played before.
+    ///
+    /// The tracks that the user picked in this file stay first. The carried
+    /// languages come next, before the preferred languages. If the subtitles
+    /// were hidden, they are hidden here too, unless the user picked subtitles
+    /// in this file.
     #[must_use]
     pub fn carrying(mut self, carried: &Carried) -> Self {
         if let Some(language) = &carried.audio {
@@ -168,10 +203,14 @@ impl Wanted {
         self
     }
 
-    /// The audio track to play, if one is wanted: the one picked before, if
-    /// the file has it; else in the first language preferred it has its
-    /// default track in that language, or else its first. `None` leaves it
-    /// to the file.
+    /// Returns the index of the audio track to play.
+    ///
+    /// This is the track that the user picked before, if the file has it.
+    /// Otherwise it is a track in the first preferred language that the file
+    /// has. In that language, the default track comes before the first track.
+    ///
+    /// Returns `None` if no track fits. The file then decides which track
+    /// plays.
     pub fn audio_track(&self, tracks: &[Track]) -> Option<usize> {
         let audio = || tracks.iter().filter(|t| t.kind == TrackKind::Audio);
         if let Some(index) = self.picked.audio
@@ -188,16 +227,20 @@ impl Wanted {
         })
     }
 
-    /// The subtitles to show, if any, as the `audio` track plays: those
-    /// picked before, if the file has them, or none if they were hidden.
-    /// Else the forced events alone of its bitmap subtitles in the
-    /// language they showed alone in before. Else in the first language
-    /// preferred it has: a file beside the video, else its default track
-    /// in that language, else its first, forced ones last. Else a subtitle
-    /// file beside the video, which someone put there to be shown, else
-    /// the ones the file wants shown: its default track, or else a forced
-    /// one. Else the forced events alone of its bitmap subtitles in the
-    /// audio's language.
+    /// Returns the subtitles to show, or `None` for no subtitles. `audio` is
+    /// the index of the audio track that plays.
+    ///
+    /// The method uses the first of these that the file has:
+    ///
+    /// 1. The subtitles that the user picked before. The result is `None` if
+    ///    the user hid them.
+    /// 2. The forced events of bitmap subtitles in the carried language.
+    /// 3. A track in the first preferred language that the file has. There, a
+    ///    subtitle file next to the video comes first, then the default track,
+    ///    then the first track. Forced tracks come last.
+    /// 4. A subtitle file next to the video.
+    /// 5. The default track, or else a forced track.
+    /// 6. The forced events of bitmap subtitles in the language of the audio.
     pub fn subtitle_track(&self, tracks: &[Track], audio: Option<usize>) -> Option<Showing> {
         let subtitles = || tracks.iter().filter(|t| t.kind == TrackKind::Subtitle);
         let whole = |t: &Track| Showing {

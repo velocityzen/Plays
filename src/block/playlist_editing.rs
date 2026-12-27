@@ -1,8 +1,9 @@
-//! A block's playlist as its playlist window shows it and the
-//! `block.playlist` commands change it: what it lists, the file playing
-//! among them, one picked to play, moved, added or taken out, and the
-//! whole saved as a playlist file. Without a playlist, a block lists the
-//! file it plays, and files added to it make one.
+//! Changes to the playlist of a block, for the playlist window and the
+//! `block.playlist` commands.
+//!
+//! They select a file to play, move, add and remove files, and save the
+//! playlist as a file. If a block has no playlist, its list contains only the
+//! current file. When files are added to it, it becomes a playlist.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,13 +20,13 @@ use crate::player_window::expanded;
 use crate::recents;
 use media::{Source, Tags, playlist_file};
 
-/// A row of a block's playlist, as its window lists it.
+/// A row of the playlist window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaylistRow {
-    /// Its place in the playlist, from 1.
+    /// The place in the playlist, which starts at 1.
     pub number: usize,
     pub source: Source,
-    /// It's the one the block plays.
+    /// Whether this is the file that the block plays now.
     pub current: bool,
 }
 
@@ -42,9 +43,10 @@ pub(in crate::block) struct PlaylistState {
 }
 
 impl Block {
-    /// What its playlist window lists, in order: each file in its playlist
-    /// by its place, and not the one playing once it's taken out of it;
-    /// without a playlist, the one it plays.
+    /// Returns the rows of the playlist window, in order.
+    ///
+    /// If the current file was removed from the playlist, no row is for it.
+    /// Without a playlist, there is one row for the current file.
     pub fn playlist_rows(&self) -> Vec<PlaylistRow> {
         let current = self.playback.local().source();
         let Some(playlist) = self.around.playlist() else {
@@ -64,20 +66,24 @@ impl Block {
             .collect()
     }
 
-    /// Its playlist as `block.playlist.ls` lists it, listed again only once
-    /// it changes.
+    /// Returns the playlist as JSON for the command `block.playlist.ls`.
+    ///
+    /// The JSON is made again only if the playlist changed.
     pub fn playlist_listed(&self) -> Arc<Value> {
         let playing = self.playback.local().source();
         (self.around).listing(playing, || listed(&self.playlist_rows()))
     }
 
-    /// How many files its playlist has: 1, the one it plays, without one.
+    /// Returns the number of files in the playlist. Without a playlist, this
+    /// is 1.
     pub fn playlist_len(&self) -> usize {
         (self.around.playlist()).map_or(1, |playlist| playlist.sources().len())
     }
 
-    /// The files at `numbers`, from 1, in its playlist, or the one it plays
-    /// at 1 without one: none if one of them is not in it.
+    /// Returns the files at the places `numbers`, which start at 1.
+    ///
+    /// Without a playlist, only place 1 is valid, and it is the current file.
+    /// Returns `None` if one of the places is not valid.
     pub fn playlist_files(&self, numbers: &[usize]) -> Option<Vec<Source>> {
         let sources = self.playlist_sources();
         (numbers.iter())
@@ -90,7 +96,8 @@ impl Block {
             .collect()
     }
 
-    /// Whether it has a playlist, not just the one it plays.
+    /// Returns `true` if the block has a playlist, and not only its current
+    /// file.
     pub fn has_playlist(&self) -> bool {
         self.around.has_playlist()
     }
@@ -135,9 +142,11 @@ impl Block {
         edited
     }
 
-    /// Play the one at `number`, from 1, in its playlist instead, playing
-    /// if this one is: nothing if it plays it already. Whether there's one
-    /// there.
+    /// Plays the file at the place `number`, which starts at 1.
+    ///
+    /// If the block already plays this file, nothing changes. The new file
+    /// plays if the current file plays, or if Settings start files
+    /// automatically. Returns `false` if there is no such place.
     pub fn play_in_playlist(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
         let Some(at) = number.checked_sub(1) else {
             return false;
@@ -156,9 +165,12 @@ impl Block {
         picked.is_some()
     }
 
-    /// Move the ones at `from`, from 1, in its playlist, in their order,
-    /// together to `to`, where the first of them is once moved. Whether
-    /// there are some, all in it, with room for them all from `to`.
+    /// Moves the files at the places `from` together to the place `to`. Places
+    /// start at 1.
+    ///
+    /// The files keep their order, and the first of them is at `to` afterward.
+    /// Returns `false`, and moves nothing, if `from` is empty, if a place is
+    /// not valid, or if there is not enough room after `to`.
     pub fn move_in_playlist(&mut self, from: &[usize], to: usize, cx: &mut Context<Self>) -> bool {
         let (Some(from), Some(to)) = (places(from), to.checked_sub(1)) else {
             return false;
@@ -166,9 +178,11 @@ impl Block {
         self.edit_playlist(|playlist| playlist.move_to(&from, to), cx)
     }
 
-    /// Take the ones at `numbers`, from 1, out of its playlist: the one
-    /// playing plays on, out of it, and the playlist goes on from its first
-    /// once it ends. Whether there are some, all in it.
+    /// Removes the files at the places `numbers`, which start at 1.
+    ///
+    /// If the current file is one of them, it continues to play, and then the
+    /// playlist starts from its first file. Returns `false`, and removes
+    /// nothing, if `numbers` is empty or if a place is not valid.
     pub fn remove_from_playlist(&mut self, numbers: &[usize], cx: &mut Context<Self>) -> bool {
         let Some(at) = places(numbers) else {
             return false;
@@ -176,9 +190,12 @@ impl Block {
         self.edit_playlist(|playlist| playlist.remove(&at), cx)
     }
 
-    /// Add `sources` to its playlist at `at`, from 1, or after the rest:
-    /// folders as the media files in them and playlist files as what they
-    /// list, found in the background, as they may be on a network drive.
+    /// Adds `sources` to the playlist at the place `at`, which starts at 1, or
+    /// at the end if `at` is `None`.
+    ///
+    /// A folder adds the media files in it, and a playlist file adds its
+    /// entries. They are found in the background, because they can be on a
+    /// slow network drive. The returned task ends when the files are added.
     pub fn add_to_playlist(
         &mut self,
         sources: Vec<Source>,
@@ -208,8 +225,8 @@ impl Block {
         self.edit_playlist(|playlist| playlist.insert(at, sources), cx);
     }
 
-    /// Ask for files and folders to add to its playlist at `at`, from 1,
-    /// or after the rest.
+    /// Asks the user for files and folders, and adds them as
+    /// [`add_to_playlist`](Self::add_to_playlist) does.
     pub fn ask_to_add_to_playlist(&mut self, at: Option<usize>, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -228,15 +245,18 @@ impl Block {
         .detach();
     }
 
-    /// Save its playlist, or the one it plays, as a playlist file at
-    /// `path` (`playlist_file::written`), in the background: noted among
-    /// the recent files once it is, and a note saying why not, if not.
+    /// Saves the playlist, or the current file if there is no playlist, as a
+    /// playlist file at `path`.
+    ///
+    /// The file is written in the background, and a note shows the result. A
+    /// saved playlist is added to the recent files. The returned task ends
+    /// when this is done.
     pub fn save_playlist(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<()> {
         let sources = self.playlist_sources();
         let saving = path.clone();
         let saved = cx.background_spawn(async move {
             let folder = saving.parent().unwrap_or(Path::new("/"));
-            let text = playlist_file::written(&sources, folder);
+            let text = playlist_file::to_m3u(&sources, folder);
             files::write_theirs(&saving, text.as_bytes())
                 .with_context(|| format!("{}", saving.display()))
         });
@@ -256,8 +276,11 @@ impl Block {
         })
     }
 
-    /// Ask where to save its playlist, as `save_playlist` does: beside the
-    /// file it plays, if it plays one.
+    /// Asks the user where to save the playlist, and saves it as
+    /// [`save_playlist`](Self::save_playlist) does.
+    ///
+    /// The dialog starts in the folder of the current file. For a stream, it
+    /// starts in the home folder.
     pub fn ask_to_save_playlist(&mut self, cx: &mut Context<Self>) {
         let folder = match self.playback.local().source() {
             Source::File(path) => path.parent().map(Path::to_owned),

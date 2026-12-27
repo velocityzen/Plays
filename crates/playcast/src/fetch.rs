@@ -1,6 +1,7 @@
-//! Fetching over HTTP, as a device does: what answers is read a piece at a
-//! time, so that the network's limit can hold it back; and each fetch is
-//! kept, for the window to list.
+//! Fetching over HTTP, in the way of a streaming device.
+//!
+//! A response is read in small pieces, so that the emulated network can limit
+//! the speed. Each fetch is recorded for the window.
 
 use std::io::Read;
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use ureq::http::header;
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 use url::Url;
 
-/// How much is read at a time.
+/// The largest number of bytes that one read returns.
 pub const PIECE: usize = 16 * 1024;
 
 const CONNECT: Duration = Duration::from_secs(10);
@@ -18,7 +19,7 @@ const ANSWER: Duration = Duration::from_secs(20);
 /// The longest a fetch goes without a byte coming.
 const READ: Duration = Duration::from_secs(20);
 
-/// What fetches.
+/// An HTTP client.
 #[derive(Clone)]
 pub struct Client(Agent);
 
@@ -29,9 +30,11 @@ impl Default for Client {
 }
 
 impl Client {
-    /// One that takes `certificate`, as PEM, for its server's, and no
-    /// other: an error where it isn't one.
-    pub fn proven(certificate: &str) -> Result<Self, Error> {
+    /// Creates a client that accepts only servers with the certificate
+    /// `certificate`, given as PEM text.
+    ///
+    /// Returns an error if the text is not a certificate.
+    pub fn with_certificate(certificate: &str) -> Result<Self, Error> {
         let certificate = Certificate::from_pem(certificate.as_bytes())
             .map_err(|err| Error::Unreadable(err.to_string()))?;
         let taken = RootCerts::new_with_certs(&[certificate]);
@@ -52,8 +55,14 @@ impl Client {
         )
     }
 
-    /// What `url` answers: of its bytes, the `range` from the first to the
-    /// last if given, or to its end.
+    /// Requests `url` and returns the body of the response, ready to read.
+    ///
+    /// `range` is the first and the last byte position to fetch. If the last
+    /// position is `None`, the range goes to the end. If `range` is `None`,
+    /// the whole content is requested.
+    ///
+    /// Returns an error if the server cannot be reached, or if the HTTP status
+    /// is not a success.
     pub fn open(&self, url: &Url, range: Option<(u64, Option<u64>)>) -> Result<Body, Error> {
         let mut request = self.0.get(url.as_str());
         if let Some((first, last)) = range {
@@ -85,19 +94,24 @@ impl Client {
     }
 }
 
-/// What a fetch answered, to read.
+/// The body of an HTTP response.
 pub struct Body {
-    /// How long all of it is, as it says.
+    /// The length of the whole content in bytes, or `None` if the server does
+    /// not report it. For a range, this is still the length of the whole
+    /// content.
     pub whole: Option<u64>,
-    /// Whether it's fetched in ranges.
+    /// Whether the server can send ranges of the content.
     pub ranged: bool,
-    /// Its content type, as it says.
+    /// The content type that the server reports.
     pub kind: Option<String>,
     reader: Box<dyn Read + Send>,
 }
 
 impl Body {
-    /// The next piece of it, `PIECE` long at most: none at its end.
+    /// Reads the next piece of the body, with at most [`PIECE`] bytes.
+    ///
+    /// Returns an empty vector at the end of the body. Returns an error if the
+    /// server stops sending.
     pub fn piece(&mut self) -> Result<Vec<u8>, Error> {
         let mut piece = vec![0; PIECE];
         let read = self
@@ -109,21 +123,25 @@ impl Body {
     }
 }
 
-/// Why a fetch failed.
+/// The reason why a fetch failed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Error {
-    /// It answered with this status.
+    /// The server responded with this HTTP status, which is not a success.
     Status(u16),
-    /// It couldn't be reached, or stopped answering.
+    /// The connection failed, or the server stopped sending. The text is the
+    /// reason.
     Failed(String),
-    /// It's not what it was fetched for: a playlist that doesn't parse.
+    /// The content is not what was expected, such as a playlist that cannot be
+    /// parsed. The text is the reason.
     Unreadable(String),
 }
 
 impl Error {
-    /// Whether fetching it again gets no further: what's not there, or
-    /// not what it was fetched for.
-    pub fn for_good(&self) -> bool {
+    /// Returns `true` if another try cannot succeed.
+    ///
+    /// This is the case for HTTP status 400 to 499, and for content that is
+    /// not what was expected.
+    pub fn is_permanent(&self) -> bool {
         match self {
             Self::Status(status) => (400..500).contains(status),
             Self::Unreadable(_) => true,
@@ -141,29 +159,37 @@ impl std::fmt::Display for Error {
     }
 }
 
-/// A fetch, as the window lists it.
+/// A finished fetch, as the window lists it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Fetched {
-    /// What it fetched: a file's name, or a range of it.
+    /// The name of the fetched file, or the range of it.
     pub name: String,
-    /// The version of the stream it's of.
+    /// The index of the version that the content belongs to, or `None` if it
+    /// belongs to none.
     pub version: Option<usize>,
+    /// The number of fetched bytes.
     pub bytes: u64,
+    /// The time when the fetch started.
     pub started: Instant,
+    /// The duration of the fetch.
     pub took: Duration,
-    /// Why it failed, if it did.
+    /// The reason for the failure, or `None` if the fetch succeeded.
     pub failed: Option<String>,
 }
 
 impl Fetched {
-    /// How fast it came, in bits a second: none for what took no time.
+    /// Returns the average speed in bits per second, or `None` if the fetch
+    /// took no time.
     pub fn throughput(&self) -> Option<f64> {
         let took = self.took.as_secs_f64();
         (took > 0.0).then_some(self.bytes as f64 * 8.0 / took)
     }
 }
 
-/// What the window calls what's at `url`: its file's name.
+/// Returns the name that the window shows for `url`.
+///
+/// This is the last part of the path, or the whole URL if the path has no file
+/// name.
 pub fn name(url: &Url) -> String {
     url.path_segments()
         .and_then(|mut segments| segments.next_back())

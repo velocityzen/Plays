@@ -1,12 +1,14 @@
-//! `plays.json`: JSON text from a Lua value, and a Lua value from JSON
-//! text, converting as calls do.
+//! The functions `plays.json.encode` and `plays.json.decode`.
+//!
+//! They convert values in the same way as the arguments and results of
+//! commands.
 
 use mlua::{Lua, LuaSerdeExt, LuaString, Table, Value as LuaValue};
 use serde_json::Value;
 
 use super::{Answer, message, to_lua};
 
-/// `plays.json`, under `plays`.
+/// Adds `plays.json` to the table `plays`.
 pub fn add(lua: &Lua, plays: &Table) -> mlua::Result<()> {
     let json = lua.create_table()?;
     json.set("encode", lua.create_function(encode)?)?;

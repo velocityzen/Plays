@@ -1,20 +1,24 @@
-//! HTTP and RTSP messages, which AirPlay mixes on one connection: a start
-//! line, headers, and a body as long as `Content-Length` says. They're
-//! read with `network`'s reader, which bounds them.
+//! HTTP and RTSP messages, which AirPlay mixes on one connection.
+//!
+//! A message has a start line, headers, and a body with the length from
+//! `Content-Length`. The [`network::http`] module reads the messages and
+//! limits their size.
 
 use std::io::{self, Read};
 
 use network::http;
 
+/// A request or a response.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Message {
-    /// The request line, or the status line.
+    /// The request line or the status line.
     pub start: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
 impl Message {
+    /// Returns the value of the header `name`. Upper and lower case are equal.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -22,8 +26,9 @@ impl Message {
             .map(|(_, value)| value.as_str())
     }
 
-    /// The start line's words: method, URI and version; or version, status
-    /// and reason.
+    /// Returns the three parts of the start line. For a request, they are the
+    /// method, the URI and the version. For a response, they are the version,
+    /// the status and the reason.
     pub fn words(&self) -> (&str, &str, &str) {
         let mut words = self.start.splitn(3, ' ');
         (
@@ -33,6 +38,7 @@ impl Message {
         )
     }
 
+    /// Returns the bytes to send.
     pub fn encode(&self) -> Vec<u8> {
         let mut head = format!("{}\r\n", self.start);
         for (name, value) in &self.headers {
@@ -58,14 +64,17 @@ impl From<http::Message> for Message {
     }
 }
 
-/// Reads messages off a connection, keeping what it read past one for the
-/// next: the connection stays open after each, so a body that doesn't say
-/// how long it is is empty.
+/// Reads messages from a connection.
+///
+/// The connection stays open after a message, so the reader keeps the bytes
+/// that belong to the next one. A message without `Content-Length` has an
+/// empty body.
 #[derive(Default)]
 pub struct Reader(http::Reader);
 
 impl Reader {
-    /// The next message; `None` once the stream ends between messages.
+    /// Reads the next message. Returns `None` if the stream ends between two
+    /// messages.
     pub fn read(&mut self, stream: impl Read) -> io::Result<Option<Message>> {
         Ok(self.0.read(stream, false)?.map(Message::from))
     }

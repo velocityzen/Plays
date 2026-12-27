@@ -1,8 +1,12 @@
-//! Where sound plays: the audio engine (`audio`), routing the app's, each
-//! block's and each window's output to a device; AirPlay speakers
-//! (`speakers`), with the formats they played in (`speaker_formats`), and
-//! Bluetooth devices paired but not connected (`bluetooth`) among them;
-//! and the outputs as menus and Settings list them (`outputs`).
+//! Sound outputs of the app.
+//!
+//! - `audio` is the audio engine. It sends the sound of the app, of a block or
+//!   of a window to a device.
+//! - `speakers` finds AirPlay speakers and plays through them.
+//!   `speaker_formats` keeps the audio format that worked on each speaker.
+//! - `bluetooth` finds Bluetooth devices that are paired with the computer but
+//!   not connected.
+//! - `outputs` builds the list of outputs that menus and Settings show.
 
 #[allow(clippy::module_inception)]
 mod audio;

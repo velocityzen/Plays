@@ -8,17 +8,21 @@ use gpui::{
 use super::{ComponentSize, Sizable};
 use crate::theme::{Look, Theme, backdrop, panel, radius, sheet};
 
-/// A floating panel to put anything in, which shows what's under it, a
-/// picture or the window, as Settings' panel look says, in the theme's
-/// colors, with a hairline border and a shadow. They all look so, and
-/// differ in their corners and the room inside: well-rounded and padded,
-/// as the controls over a video ([`new`](Self::new)); a line on a pill
-/// ([`note`](Self::note)); a menu ([`menu`](Self::menu)); and a sheet's
-/// card ([`sheet`](Self::sheet)). Its size sets its corners, its text and
-/// its padding. Size, lay out and fill it like a `div`; styles set on it
-/// win over its own.
-/// [`scrollable`](Self::scrollable) makes what's in it scroll where it's
-/// taller than the panel.
+/// A floating panel over a picture or a window.
+///
+/// A panel shows what is under it, in the style of [`Look::panels`]. It has a
+/// thin border and a shadow. There are four kinds, which differ in their
+/// corners and their padding:
+///
+/// - [`new`](Self::new) creates a panel with large corners and padding, such
+///   as the controls over a video.
+/// - [`note`](Self::note) creates a pill with one line of text.
+/// - [`menu`](Self::menu) creates a menu.
+/// - [`sheet`](Self::sheet) creates the card of a modal sheet.
+///
+/// The size sets the corners, the text size and the padding. Size, lay out and
+/// fill the panel like a `div`. Styles that you set replace the styles of the
+/// panel.
 #[derive(IntoElement)]
 pub struct Panel {
     /// What keeps its scrolling, if it scrolls: where it's drawn from,
@@ -44,6 +48,7 @@ impl Default for Panel {
 }
 
 impl Panel {
+    /// Creates an empty panel of the medium size.
     #[track_caller]
     pub fn new() -> Self {
         Self {
@@ -59,7 +64,7 @@ impl Panel {
         }
     }
 
-    /// A note: a line on a pill.
+    /// Creates a note, which is a pill with one line of text.
     #[track_caller]
     pub fn note(text: impl IntoElement) -> Self {
         Self::new()
@@ -68,8 +73,10 @@ impl Panel {
             .child(text)
     }
 
-    /// A menu, which takes the mouse, not padded: its rows keep their own
-    /// room.
+    /// Creates a menu.
+    ///
+    /// A menu has no padding, because its rows have their own. It blocks the
+    /// mouse, as with [`occlude`](Self::occlude).
     #[track_caller]
     pub fn menu() -> Self {
         Self {
@@ -79,9 +86,10 @@ impl Panel {
         }
     }
 
-    /// The card of a sheet ([`Sheet`](super::Sheet)), as wide as sheets
-    /// are, narrower where there's less room, what's in it one under the
-    /// other.
+    /// Creates the card of a modal [`Sheet`](super::Sheet).
+    ///
+    /// The card is [`sheet::WIDTH`] wide, or narrower if there is less space.
+    /// Its children are in a column.
     #[track_caller]
     pub fn sheet() -> Self {
         Self::new()
@@ -94,17 +102,21 @@ impl Panel {
             .p_4()
     }
 
-    /// What's in it scrolls up and down where it's taller than the panel,
-    /// as where its height is limited (`max_h`), shown only inside its
-    /// padding, the panel itself staying whole.
+    /// Makes the content scroll vertically if it is taller than the panel.
+    ///
+    /// Limit the height of the panel, for example with `max_h`. The content is
+    /// clipped at the padding, so the corners of the panel stay visible.
     pub fn scrollable(mut self) -> Self {
         self.scrollable = true;
         self
     }
 
-    /// What it's called: what tests find it by, and, if it scrolls, what
-    /// keeps it scrolling on its own where panels are drawn from the same
-    /// place side by side, which would otherwise scroll as one.
+    /// Names the panel.
+    ///
+    /// Tests find the panel by this name. The name also identifies the scroll
+    /// position. If the same line of code draws several scrollable panels in
+    /// one parent, give each panel its own name. Without names, they all
+    /// scroll together.
     pub fn id(mut self, name: impl Into<SharedString>) -> Self {
         let name = name.into();
         self.id = name.clone().into();
@@ -112,9 +124,11 @@ impl Panel {
         self
     }
 
-    /// Take the mouse, so clicks and hovers don't reach what is under it, as
-    /// menus and sheets do: not for notes, which would stop the block under
-    /// them counting as hovered.
+    /// Blocks the mouse, so that clicks and hovers do not reach what is under
+    /// the panel.
+    ///
+    /// Use it for menus and sheets. Do not use it for notes, because the area
+    /// under a note must still react to the mouse.
     pub fn occlude(mut self) -> Self {
         self.occlude = true;
         self

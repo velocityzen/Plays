@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum, ValueHint};
 
-use crate::time::{Seconds, whole};
+use crate::time::{Seconds, parse_whole_number};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
 use media::still::At;
@@ -356,7 +356,7 @@ pub fn still_at(given: &str) -> Result<At, String> {
     let wrong =
         || "a time, as 90, 90.5s, 1:30 or 1:02:03.5; or a frame by its number, as 2000f".to_owned();
     if let Some(frame) = given.strip_suffix('f') {
-        return whole(frame).map(At::Frame).ok_or_else(wrong);
+        return parse_whole_number(frame).map(At::Frame).ok_or_else(wrong);
     }
     let time: Seconds = given
         .strip_suffix('s')

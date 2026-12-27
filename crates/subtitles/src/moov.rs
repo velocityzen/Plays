@@ -1,11 +1,11 @@
-//! What an MP4 file's `moov` says of its text tracks that FFmpeg passes
-//! over, read from the file: a WebVTT track's sample entry, whose `vttC`
-//! header it drops, and where a timed text track's header places it on
-//! the picture, whose translation it drops, and how big the picture is
-//! in the same pixels.
+//! Reads the description of the text tracks in an MP4 file.
 //!
-//! Only each track's header (`tkhd`) and sample descriptions (`stsd`) are
-//! read; every other box, the media's too, is seeked past.
+//! The description is in the `moov` box of the file. FFmpeg does not give all
+//! of it: it drops the header of a WebVTT track, and the position of a timed
+//! text track on the picture.
+//!
+//! Only the headers of the tracks and the descriptions of their samples are
+//! read. The media itself is skipped.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -13,51 +13,58 @@ use std::path::Path;
 
 use crate::mp4::{each_box, read_span};
 
-/// The sample entries read: WebVTT's and timed text's.
+/// Codes of the tracks that are read: WebVTT and timed text.
 pub const CODES: [[u8; 4]; 2] = [*b"wvtt", *b"tx3g"];
 /// The most of a track's sample descriptions read; a text track's are a
 /// few hundred bytes.
-const MOST: u64 = 64 * 1024;
+const MAX_DESCRIPTION_BYTES: u64 = 64 * 1024;
 /// How deep in the file a box is read at most, as FFmpeg reads them: a
 /// track's sample descriptions are 6 down.
-pub(crate) const MOST_DEPTH: usize = 10;
+pub(crate) const MAX_DEPTH: usize = 10;
 
-/// A text track, as its `trak` describes it.
+/// The description of a text track.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Track {
-    /// Its ID, as its header says, which FFmpeg gives its stream.
+    /// ID of the track, which is also the ID of its stream in FFmpeg.
     pub id: u32,
+    /// Position and size of the track on the picture.
     pub region: Region,
-    /// Its first sample entry's code.
+    /// Code of the first sample entry, which is one of [`CODES`].
     pub code: [u8; 4],
-    /// What its first sample entry holds after its own 8 bytes (reserved,
-    /// and its data reference's index): FFmpeg's extradata for timed
-    /// text, and a WebVTT track's boxes.
+    /// Contents of the first sample entry, without its first 8 bytes.
+    ///
+    /// For timed text, it is the same data as the extradata that FFmpeg gives.
+    /// For WebVTT, it is a list of boxes.
     pub entry: Vec<u8>,
 }
 
-/// Where a track is on the movie, in its pixels: its header's matrix's
-/// translation, and its width and height.
+/// The position and the size of a track, in pixels of the movie.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Region {
+    /// Distance from the left of the picture.
     pub x: f64,
+    /// Distance from the top of the picture.
     pub y: f64,
+    /// Width of the track.
     pub width: f64,
+    /// Height of the track.
     pub height: f64,
 }
 
-/// What a movie's `moov` says of it.
+/// The size and the text tracks of an MP4 file.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Movie {
-    /// How big its picture is, in its pixels: as big as its biggest track
-    /// but its text tracks, its video, says it is; none if none says.
+    /// Width and height of the picture, in pixels of the movie.
+    ///
+    /// It is the size of the largest track that is not a text track. `None` if
+    /// no such track has a size.
     pub size: Option<(f64, f64)>,
-    /// Its text tracks, those whose first sample entry is one of `CODES`.
+    /// Text tracks whose code is one of [`CODES`].
     pub tracks: Vec<Track>,
 }
 
 impl Movie {
-    /// Its text track whose ID is `id`, as FFmpeg's stream has it.
+    /// Returns the text track with the given ID, or `None` if there is none.
     pub fn track(&self, id: i32) -> Option<&Track> {
         let id = u32::try_from(id).ok()?;
         self.tracks.iter().find(|track| track.id == id)
@@ -71,14 +78,17 @@ enum Trak {
     Other(Region),
 }
 
-/// The movie of the MP4 file at `path`; an empty one if it can't be
-/// opened.
+/// Reads the description from the MP4 file at `path`.
+///
+/// Returns an empty [`Movie`] if the file cannot be opened.
 pub fn read_file(path: &Path) -> Movie {
     File::open(path).map_or_else(|_| Movie::default(), |mut file| read(&mut file))
 }
 
-/// The MP4 file `file`'s movie, as far as it's whole and can be read:
-/// its first `moov`, as FFmpeg reads only that.
+/// Reads the description from an open MP4 file.
+///
+/// Only the first `moov` box is read. If it is damaged, the result has the
+/// part that can be read.
 pub fn read(file: &mut (impl Read + Seek)) -> Movie {
     let mut movie = Movie::default();
     let Ok(end) = file.seek(SeekFrom::End(0)) else {
@@ -159,7 +169,7 @@ fn read_header<F: Read + Seek>(file: &mut F, (start, end): (u64, u64)) -> Option
 
 /// A media box's first sample entry, from `span`, whose boxes are `depth`
 /// down in the file, if it's one of `CODES`: its code, and what it holds
-/// after its own 8 bytes. None deeper than `MOST_DEPTH` is read.
+/// after its own 8 bytes. None deeper than `MAX_DEPTH` is read.
 fn sample_entry<F: Read + Seek>(
     file: &mut F,
     span: (u64, u64),
@@ -167,7 +177,7 @@ fn sample_entry<F: Read + Seek>(
 ) -> Option<([u8; 4], Vec<u8>)> {
     let mut found = None;
     each_box(file, span, &mut |file, kind, span| match &kind {
-        b"minf" | b"stbl" if found.is_none() && depth < MOST_DEPTH => {
+        b"minf" | b"stbl" if found.is_none() && depth < MAX_DEPTH => {
             found = sample_entry(file, span, depth + 1);
         }
         b"stsd" if found.is_none() => found = first_entry(file, span),
@@ -190,7 +200,7 @@ fn first_entry<F: Read + Seek>(
     // Past its own 8 bytes.
     let length = u64::from(u32::from_be_bytes(*size)).checked_sub(16)?;
     let content = start + 24;
-    if !CODES.contains(&code) || length > MOST || content + length > end {
+    if !CODES.contains(&code) || length > MAX_DESCRIPTION_BYTES || content + length > end {
         return None;
     }
     let mut entry = vec![0; usize::try_from(length).ok()?];

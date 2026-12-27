@@ -727,7 +727,7 @@ fn restless(cx: &mut TestAppContext) -> Vec<Restless> {
         let windows = cx.windows().into_iter();
         windows
             .filter_map(PlayerWindowHandle::of)
-            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
+            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::all_blocks))
             .flatten()
             .filter_map(|block| {
                 let block = block.read(cx);
@@ -765,7 +765,7 @@ fn settle(cx: &mut TestAppContext) {
     loop {
         let seen = testing::changes();
         // Its blocks ticked meanwhile, so what's set to play moves.
-        testing::caught_up(cx, Duration::ZERO);
+        testing::wait_until_caught_up(cx, Duration::ZERO);
         for window in cx.windows() {
             let mut visual = VisualTestContext::from_window(window, cx);
             visual.update(|window, _| window.refresh());
@@ -778,7 +778,7 @@ fn settle(cx: &mut TestAppContext) {
         // Drawn again at once while drawing moves it on, else once a
         // thread has more.
         if was.as_ref() == Some(&now) {
-            testing::changed_since(seen);
+            testing::wait_for_change(seen);
         }
         was = Some(now);
     }

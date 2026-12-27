@@ -83,7 +83,7 @@ fn more_said_once_all_is_heard_is_a_change() {
     assert_eq!(core.heard(), None);
     let seen = crate::testing::changes();
     let saying = std::thread::spawn(move || says.try_send(Said::Playing(1)).unwrap());
-    crate::testing::changed_since(seen);
+    crate::testing::wait_for_change(seen);
     saying.join().unwrap();
     assert_eq!(core.heard(), Some(Said::Playing(1)));
 }
@@ -96,7 +96,7 @@ fn events_ending_without_a_word_are_a_change_that_says_nothing() {
     assert_eq!(core.over(), None);
     let seen = crate::testing::changes();
     std::thread::spawn(move || drop(says)).join().unwrap();
-    crate::testing::changed_since(seen);
+    crate::testing::wait_for_change(seen);
     assert_eq!(core.heard(), None);
     assert_eq!(core.over(), None);
 }

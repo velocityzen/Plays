@@ -1,7 +1,9 @@
-//! The console in a window of its own, beside the video, where the
-//! block's tracks, picture and delays change too (`ConsoleWindowView`):
-//! one a block, opened for the block in front and showing it wherever it
-//! moves, until it closes, as the block does. ⌥~ opens and closes it.
+//! The console in a window of its own, beside the video (`ConsoleWindowView`).
+//!
+//! The user can also change the tracks, the picture and the delays there. Each
+//! block has at most one such window. It stays with its block if the block
+//! moves to another window, and it closes with the block. ⌥~ opens and closes
+//! it for the block in front.
 
 use gpui::{AnyWindowHandle, App, Entity};
 
@@ -10,7 +12,7 @@ use crate::block::console_window_view::ConsoleWindowView;
 use crate::block::side::{self, Side};
 
 impl Block {
-    /// Whether its console window is open.
+    /// Returns `true` if the console window of the block is open.
     pub fn shows_console_window(&self) -> bool {
         self.console_window.is_open()
     }
@@ -20,9 +22,11 @@ impl Block {
     }
 }
 
-/// Open the console window of `block`, which is in the player window
-/// `window`, beside it, or close it, as `turn` has it, given whether it's
-/// open; one open comes to the front as it's opened again.
+/// Opens or closes the console window of `block`.
+///
+/// `window` is the player window of the block, and the console opens beside
+/// it. `turn` gets the current state and returns the new one. If the console
+/// window is open and must stay open, it comes to the front.
 pub fn turn_console_window(
     block: &Entity<Block>,
     window: AnyWindowHandle,

@@ -47,7 +47,7 @@ fn with_none_taking_it_the_last_refusal_is_the_error() {
     assert_eq!(err.kind(), io::ErrorKind::NotFound);
 }
 
-/// What comes of trying an address, in a test of `connect_first_by`.
+/// What comes of trying an address, in a test of `connect_first_with_clock`.
 #[derive(Clone, Copy)]
 enum Answer {
     /// It refuses, after so long.
@@ -58,10 +58,10 @@ enum Answer {
     Takes,
 }
 
-/// Addresses tried with `connect_first_by`, each answering as the one in
-/// its place in `answers`, on a clock stepped as long as each takes: the
-/// places tried, in order, from 1; the place connected to; and how long
-/// it all took.
+/// Addresses tried with `connect_first_with_clock`, each answering as the one
+/// in its place in `answers`, on a clock stepped as long as each takes: the
+/// places tried, in order, from 1; the place connected to; and how long it all
+/// took.
 fn try_all(answers: &[Answer], timeout: Duration) -> (Vec<u16>, io::Result<u16>, Duration) {
     let start = Instant::now();
     let clock = Clock::stepped(start);
@@ -69,7 +69,7 @@ fn try_all(answers: &[Answer], timeout: Duration) -> (Vec<u16>, io::Result<u16>,
         .map(|place| (Ipv4Addr::LOCALHOST, place as u16).into())
         .collect();
     let mut tried = Vec::new();
-    let connected = connect_first_by(&addresses, timeout, &clock, |address, timeout| {
+    let connected = connect_first_with_clock(&addresses, timeout, &clock, |address, timeout| {
         let place = address.port();
         tried.push(place);
         match answers[usize::from(place) - 1] {

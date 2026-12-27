@@ -1,3 +1,9 @@
+//! The clocks of playback.
+//!
+//! A [`Clock`] holds the position of one player in its media. It runs on a
+//! [`Time`], which is the clock of the system in the app. A test can use a
+//! time that it moves itself.
+
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Arc;
 use std::sync::Weak;
@@ -5,24 +11,31 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-/// Where a player and its decoder read the time: the system's clock; the
-/// UI executor's, which is the system's as the app runs, and in a test
-/// moves on only as far as the test moves it; or, in a test, a time it
-/// steps. Copies read the same time.
+/// The source of time for a player and its decoder.
+///
+/// The app always uses the clock of the system. A test can use a time that
+/// moves only when the test moves it. Clones read the same time.
 #[derive(Clone, Default)]
 pub enum Time {
+    /// The clock of the system.
     #[default]
     System,
+    /// The clock of a gpui executor. In a test, it moves only when the test
+    /// moves it.
     #[cfg(any(test, feature = "testing"))]
     Executor(gpui::BackgroundExecutor),
+    /// A time that a test moves in steps.
     #[cfg(any(test, feature = "testing"))]
     Stepped(Arc<Stepped>),
 }
 
-/// A thread that waits for a time to come, for as long as the system's
-/// clock takes to get there: woken as a stepped time steps, to look
-/// again.
+/// A thread that waits for a point in time.
+///
+/// The thread sleeps for as long as the clock of the system needs to get
+/// there. If a test moves the time instead, [`wake`](Self::wake) tells the
+/// thread to read the time again.
 pub trait Wake: Send + Sync {
+    /// Wakes the thread, so that it reads the time again.
     fn wake(&self);
 }
 
@@ -31,7 +44,9 @@ pub trait Wake: Send + Sync {
 #[cfg(any(test, feature = "testing"))]
 static EXECUTOR_WAITING: Mutex<Vec<Weak<dyn Wake>>> = Mutex::new(Vec::new());
 
-/// Wake those waiting on an executor's time: a test moved its clock.
+/// Wakes all threads that wait on the time of an executor.
+///
+/// A test calls this after it moved the clock of its executor.
 #[cfg(any(test, feature = "testing"))]
 pub fn executor_moved() {
     wake(&EXECUTOR_WAITING);
@@ -50,7 +65,7 @@ fn wake(waiting: &Mutex<Vec<Weak<dyn Wake>>>) {
     }
 }
 
-/// A time a test steps, and those to wake as it does.
+/// A time that a test moves in steps. Create it with [`Time::stepped`].
 #[cfg(any(test, feature = "testing"))]
 pub struct Stepped {
     at: Mutex<Instant>,
@@ -58,19 +73,21 @@ pub struct Stepped {
 }
 
 impl Time {
-    /// The time a UI on `executor` goes by: as the app runs, the system's.
+    /// Returns the time for a UI that runs on `executor`, which is the clock
+    /// of the system in the app.
     #[cfg(not(any(test, feature = "testing")))]
     pub fn of(_executor: &gpui::BackgroundExecutor) -> Self {
         Self::System
     }
 
-    /// The time a UI on `executor` goes by: in a test, the executor's,
-    /// which moves on only as far as the test moves it.
+    /// Returns the time for a UI that runs on `executor`. In a test, it moves
+    /// only when the test moves it.
     #[cfg(any(test, feature = "testing"))]
     pub fn of(executor: &gpui::BackgroundExecutor) -> Self {
         Self::Executor(executor.clone())
     }
 
+    /// Returns the current time.
     pub fn now(&self) -> Instant {
         match self {
             Self::System => Instant::now(),
@@ -81,10 +98,11 @@ impl Time {
         }
     }
 
-    /// When work begins or ends, to read what it costs: the system's
-    /// clock, but on a time a test steps, that time, as a test slows work
-    /// by stepping it. A UI test's executor moves its time only as far as
-    /// the test moves it, which says nothing of what work takes.
+    /// Returns the current time, to measure how long some work takes.
+    ///
+    /// This is the clock of the system, except on a stepped time, where a test
+    /// simulates slow work with a step. The time of an executor cannot measure
+    /// work, because it moves only when a test moves it.
     pub fn cost_now(&self) -> Instant {
         #[cfg(any(test, feature = "testing"))]
         if let Self::Stepped(stepped) = self {
@@ -93,9 +111,11 @@ impl Time {
         Instant::now()
     }
 
-    /// Wake `waiting` each time a test moves it on, while it's kept. The
-    /// system's clock moves on by itself.
-    pub fn wakes(&self, waiting: Weak<dyn Wake>) {
+    /// Wakes `waiting` each time a test moves this time, for as long as
+    /// `waiting` exists.
+    ///
+    /// This does nothing on the clock of the system, which moves by itself.
+    pub fn register_wake(&self, waiting: Weak<dyn Wake>) {
         match self {
             Self::System => drop(waiting),
             #[cfg(any(test, feature = "testing"))]
@@ -105,7 +125,7 @@ impl Time {
         }
     }
 
-    /// A time that stands at `at` until it's stepped on.
+    /// Creates a time that stays at `at` until a test moves it.
     #[cfg(any(test, feature = "testing"))]
     pub fn stepped(at: Instant) -> Self {
         Self::Stepped(Arc::new(Stepped {
@@ -114,7 +134,11 @@ impl Time {
         }))
     }
 
-    /// Step it to `at`, a stepped time, and wake those waiting on it.
+    /// Moves a stepped time to `at`, and wakes the threads that wait on it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this is not a stepped time.
     #[cfg(any(test, feature = "testing"))]
     pub fn step_to(&self, at: Instant) {
         let Self::Stepped(stepped) = self else {
@@ -124,15 +148,21 @@ impl Time {
         wake(&stepped.waiting);
     }
 
-    /// Step it on by `by`, a stepped time.
+    /// Moves a stepped time forward by `by`, and wakes the threads that wait
+    /// on it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this is not a stepped time.
     #[cfg(any(test, feature = "testing"))]
     pub fn step(&self, by: Duration) {
         self.step_to(self.now() + by);
     }
 
-    /// Wait till it reads `until`, for a test's thread that takes that
-    /// long: the system's time on its own, another as the test moves it
-    /// on.
+    /// Blocks until this time reaches `until`.
+    ///
+    /// On the clock of the system, this sleeps. On any other time, it waits
+    /// until a test moves the time far enough.
     #[cfg(any(test, feature = "testing"))]
     pub fn sleep_until(&self, until: Instant) {
         if let Self::System = self {
@@ -141,7 +171,7 @@ impl Time {
         }
         let alarm = Arc::new(Alarm::default());
         let waiting: Arc<dyn Wake> = alarm.clone();
-        self.wakes(Arc::downgrade(&waiting));
+        self.register_wake(Arc::downgrade(&waiting));
         let mut rung = alarm.rung.lock();
         while self.now() < until {
             while !*rung {
@@ -168,13 +198,15 @@ impl Wake for Alarm {
     }
 }
 
-/// Playback clock for a single player.
+/// The playback position of one player.
 ///
-/// It runs on its time (`Time`) between updates, at the player's speed,
-/// and the audio mixer nudges it toward the position of the samples that
-/// are actually being heard. That makes audio the master when a file has
-/// sound and keeps video-only files on wall time. It reads no further than
-/// the sound there is to hear (`run_until`): with none coming, it holds.
+/// The clock runs on its [`Time`], at the speed of the player. The audio mixer
+/// regularly moves it toward the position that is heard, so the video follows
+/// the audio. For a file without audio, the clock follows only its time.
+///
+/// The clock does not run past the sound that is queued.
+/// [`run_until`](Self::run_until) sets this limit, and the clock holds when it
+/// gets there.
 pub struct Clock {
     inner: Mutex<Inner>,
     time: Time,
@@ -218,19 +250,19 @@ const SNAP_THRESHOLD: f64 = 0.08;
 const EASE: f64 = 0.15;
 
 impl Default for Clock {
-    /// On the system's time.
+    /// Creates a paused clock at 0 that runs on the clock of the system.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl Clock {
-    /// On the system's time.
+    /// Creates a paused clock at 0 that runs on the clock of the system.
     pub fn new() -> Self {
         Self::on(Time::System)
     }
 
-    /// On `time`.
+    /// Creates a paused clock at 0 that runs on `time`.
     pub fn on(time: Time) -> Self {
         Self {
             inner: Mutex::new(Inner {
@@ -243,23 +275,28 @@ impl Clock {
         }
     }
 
-    /// The time it runs on.
+    /// Returns the time that the clock runs on.
     pub fn time(&self) -> &Time {
         &self.time
     }
 
+    /// Returns the current media time in seconds.
     pub fn now(&self) -> f64 {
         let at = self.time.now();
         self.inner.lock().read_at(at)
     }
 
-    /// `now`, unless another thread has the clock this moment: for the
-    /// audio mixer, which mustn't wait.
+    /// Returns the current media time, or `None` if another thread uses the
+    /// clock at this moment.
+    ///
+    /// The audio mixer uses this, because it must not wait.
     pub fn try_now(&self) -> Option<f64> {
         let at = self.time.now();
         self.inner.try_lock().map(|inner| inner.read_at(at))
     }
 
+    /// Starts the clock at its current position. Does nothing if it already
+    /// runs.
     pub fn start(&self) {
         let at = self.time.now();
         let mut inner = self.inner.lock();
@@ -268,6 +305,7 @@ impl Clock {
         }
     }
 
+    /// Pauses the clock at its current position.
     pub fn pause(&self) {
         let at = self.time.now();
         let mut inner = self.inner.lock();
@@ -275,37 +313,44 @@ impl Clock {
         inner.anchor = None;
     }
 
-    /// Whether it's running: started, not paused since.
+    /// Returns `true` if the clock was started and not paused after that.
+    ///
+    /// This is also `true` while the clock holds at the limit of
+    /// [`run_until`](Self::run_until).
     pub fn is_running(&self) -> bool {
         self.inner.lock().anchor.is_some()
     }
 
-    /// The time it reads `wait` from now, running on as it is.
+    /// Returns the media time that the clock will show after `wait`, if
+    /// nothing changes until then.
     pub fn after(&self, wait: Duration) -> f64 {
         self.at(self.time.now() + wait)
     }
 
-    /// The time it reads at `at`, running on as it is; what it read when
-    /// it was last set or started, for a moment before that.
+    /// Returns the media time that the clock shows at the instant `at`.
+    ///
+    /// For an instant before the last change of the clock, this returns the
+    /// media time of that change.
     pub fn at(&self, at: Instant) -> f64 {
         self.inner.lock().read_at(at)
     }
 
-    /// Whether it's running faster than the media's own speed, as played
-    /// at 2× or 4×.
+    /// Returns `true` if the clock runs, and faster than the normal speed.
     pub fn runs_fast(&self) -> bool {
         let inner = self.inner.lock();
         inner.anchor.is_some() && inner.rate > 1.0
     }
 
-    /// How many media seconds it runs a second, while it runs.
+    /// Returns the speed in media seconds per second. The value is also valid
+    /// while the clock is paused.
     pub fn rate(&self) -> f64 {
         self.inner.lock().rate
     }
 
-    /// Run on by itself as far as `until` from now on, and hold there; or
-    /// for as long as it runs. Held till now, it goes on from where it
-    /// held; told a time it's past, it holds where it is.
+    /// Sets the media time where the clock holds, or `None` for no limit.
+    ///
+    /// If the clock was held at an earlier limit, it continues from there. If
+    /// it is already past `until`, it holds at its current position.
     pub fn run_until(&self, until: Option<f64>) {
         let at = self.time.now();
         let mut inner = self.inner.lock();
@@ -321,7 +366,7 @@ impl Clock {
         inner.until = until;
     }
 
-    /// Run at `rate` media seconds a second from now on.
+    /// Sets the speed in media seconds per second, from now on.
     pub fn set_rate(&self, rate: f64) {
         let at = self.time.now();
         let mut inner = self.inner.lock();
@@ -332,6 +377,8 @@ impl Clock {
         inner.rate = rate;
     }
 
+    /// Moves the clock to the media time `time`. A running clock continues
+    /// from there.
     pub fn set(&self, time: f64) {
         let at = self.time.now();
         let mut inner = self.inner.lock();
@@ -341,9 +388,11 @@ impl Clock {
         }
     }
 
-    /// Ease toward `time`, the media time at `at` of sound heard
-    /// elsewhere, however far it is: a device's clock jitters more than
-    /// the mixer's, so it is never snapped to.
+    /// Moves a running clock a part of the way toward `time`.
+    ///
+    /// `time` is the media time that another device plays at the instant `at`.
+    /// Unlike [`sync`](Self::sync), this never jumps, because the reports of a
+    /// device are less regular than those of the mixer.
     pub fn ease_to(&self, time: f64, at: Instant) {
         let mut inner = self.inner.lock();
         let Some(anchor) = inner.anchor else {
@@ -354,9 +403,13 @@ impl Clock {
         inner.anchor = Some(at);
     }
 
-    /// Called by the audio mixer: `time` is the media time being heard at
-    /// `at`. Not when another thread has the clock this moment: the mixer
-    /// mustn't wait, and its next call nudges it.
+    /// Aligns a running clock with the media time `time`, which is heard at
+    /// the instant `at`.
+    ///
+    /// The audio mixer calls this. A small difference is corrected in small
+    /// steps, and a difference of more than 0.08 seconds at once. If another
+    /// thread uses the clock at this moment, this does nothing, because the
+    /// mixer must not wait. The next call then corrects the clock.
     pub fn sync(&self, time: f64, at: Instant) {
         let Some(mut inner) = self.inner.try_lock() else {
             return;

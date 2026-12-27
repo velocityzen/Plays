@@ -1,13 +1,14 @@
-//! Times of day, and the times in seconds the media engine shows and
-//! reads (`media::time`).
+//! Times of day, and functions of `media::time` for times in seconds.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub use media::time::{Clock, Seconds, whole};
+pub use media::time::{Clock, Seconds, parse_whole_number};
 
-/// The time of day `at` is where Plays runs, as a clock shows it: on
-/// macOS as its region has it, `10:45 PM` or `22:45`; else on a 24-hour
-/// clock.
+/// Returns the time of day as text for the user, in the time zone of this
+/// computer.
+///
+/// On macOS, the format comes from the region of the user, such as `10:45 PM`
+/// or `22:45`. On other systems, it has 24 hours.
 #[cfg(target_os = "macos")]
 pub fn of_day(at: SystemTime) -> String {
     use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
@@ -22,16 +23,18 @@ pub fn of_day(at: SystemTime) -> String {
     formatter.stringFromDate(&date).to_string()
 }
 
-/// The time of day `at` is where Plays runs, as a clock shows it: on
-/// macOS as its region has it, `10:45 PM` or `22:45`; else on a 24-hour
-/// clock.
+/// Returns the time of day as text for the user, in the time zone of this
+/// computer.
+///
+/// On macOS, the format comes from the region of the user, such as `10:45 PM`
+/// or `22:45`. On other systems, it has 24 hours.
 #[cfg(not(target_os = "macos"))]
 pub fn of_day(at: SystemTime) -> String {
     let (hour, minute) = hour_and_minute(at);
     format!("{hour}:{minute:02}")
 }
 
-/// The hour and minute `at` is where Plays runs.
+/// Returns the hour and the minute of `at`, in the time zone of this computer.
 #[cfg(any(test, not(target_os = "macos")))]
 pub fn hour_and_minute(at: SystemTime) -> (u32, u32) {
     let since = at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());

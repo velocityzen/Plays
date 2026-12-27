@@ -1,5 +1,5 @@
-//! Appearance: the theme, the icon's color, how panels look, and which of
-//! them show over the video, with what's in them.
+//! The Appearance pane: the theme, the color of the icon, the style of the
+//! panels, and which panels show over the video.
 
 use gpui::{Context, Window};
 

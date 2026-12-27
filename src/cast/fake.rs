@@ -1,6 +1,7 @@
-//! A pretend protocol for tests: devices the test adds and takes away,
-//! which do as they are told, keep what they were told, and say what the
-//! test has them say.
+//! A casting protocol for tests, without a network.
+//!
+//! A test adds and removes the devices. A device does what it is told and
+//! records each call. The test can also set what the device reports.
 
 use std::net::Ipv4Addr;
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use super::target::{
 };
 use crate::time::Seconds;
 
-/// What a fake device was told.
+/// A call that a fake device received.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Call {
     Load(Box<Load>),
@@ -28,32 +29,36 @@ pub enum Call {
     Stop,
 }
 
-/// A fake device's side.
+/// The state of a fake device, which a test can read and change.
 #[derive(Debug)]
 pub struct Screen {
     pub calls: Vec<Call>,
-    /// What it says it is doing; it plays from where it's told, and stays
-    /// there until the test moves it.
+    /// What the device reports. The position changes only when a call or the
+    /// test sets it.
     pub status: Status,
-    /// Gone: its session says so.
+    /// Whether the device is gone. Its session then returns [`Error::Gone`].
     pub gone: bool,
-    /// What it plays, as the stream server is to serve it.
+    /// The formats that the device plays.
     pub profile: Profile,
-    /// Whether it shows cover art.
+    /// Whether the device shows cover art.
     pub shows_cover: bool,
-    /// How many times it was asked what it's doing.
+    /// The number of requests for the status.
     pub asked: u32,
-    /// Whether it goes on to what it's given to play next.
+    /// Whether the device can continue with another file by itself.
     pub takes_next: bool,
-    /// What that is.
+    /// The media to play next.
     pub next: Option<Load>,
-    /// It goes on to that, its session yet to hear so.
+    /// Whether the device starts the next media when its session asks for it.
+    /// [`go_on`](Self::go_on) sets this.
     pub goes_on: bool,
 }
 
 impl Screen {
-    /// Go on to what it was given to play next, as what it plays ends: it
-    /// says so, and what it does with that, once its session next hears.
+    /// Lets the device start its next media, as at the end of the current
+    /// media.
+    ///
+    /// The session reports it when it next asks. Panics if there is no next
+    /// media.
     pub fn go_on(&mut self) {
         assert!(self.next.is_some(), "something next");
         self.goes_on = true;
@@ -63,13 +68,14 @@ impl Screen {
 /// Each device, and its side.
 type Found = Vec<(Device, Arc<Mutex<Screen>>)>;
 
+/// The fake protocol, with the devices that the test added.
 #[derive(Clone, Default)]
 pub struct FakeTarget {
     devices: Arc<Mutex<Found>>,
 }
 
 impl FakeTarget {
-    /// A device that shows `shows`, on this computer.
+    /// Adds a device on this computer.
     pub fn add(&self, name: &str, shows: Shows) -> Device {
         let mut devices = self.devices.lock();
         let device = Device {
@@ -101,8 +107,8 @@ impl FakeTarget {
         device
     }
 
-    /// Take a device off the network: it is no longer found, and its
-    /// session says it's gone.
+    /// Removes a device. It is no longer found, and its session returns
+    /// [`Error::Gone`].
     pub fn remove(&self, device: &Device) {
         let mut devices = self.devices.lock();
         devices.retain(|(found, screen)| {
@@ -114,7 +120,7 @@ impl FakeTarget {
         });
     }
 
-    /// The device's side, to see what it was told and have it say things.
+    /// Returns the state of a device. Panics if the test has not added it.
     pub fn screen(&self, device: &Device) -> Arc<Mutex<Screen>> {
         self.devices
             .lock()
@@ -237,7 +243,7 @@ impl Session for FakeSession {
         Ok(())
     }
 
-    fn went_on(&mut self) -> bool {
+    fn take_went_on(&mut self) -> bool {
         let mut screen = self.screen.lock();
         if !std::mem::take(&mut screen.goes_on) {
             return false;

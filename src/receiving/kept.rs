@@ -1,8 +1,9 @@
-//! What receiving keeps, in the app's folder (`receiving.json`, its
-//! owner's alone): the senders paired with, by id, with the public keys
-//! they prove themselves by; and this Plays' own key, which proves it to
-//! them, in the system's keychain (`Keys`), or in the file where the
-//! keychain doesn't take it.
+//! The data that receiving stores between runs.
+//!
+//! The file `receiving.json` in the folder of the app has the paired senders
+//! and their public keys. Only the owner can read it. This Plays has a key of
+//! its own, which proves its identity to senders. That key is in the keychain
+//! of the system (`Keys`), or in the file if the keychain does not accept it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -46,9 +47,11 @@ struct Sender {
     name: String,
 }
 
-/// What receiving keeps. Without a folder, as in tests, it's kept while
-/// the app runs. Saved at once, or soon, off the UI thread, with the app's
-/// `Saver`.
+/// The paired senders, and the key of this Plays.
+///
+/// Without a folder, as in tests, the data exists only while the app runs.
+/// With a [`Saver`], changes are saved soon and off the UI thread. Without
+/// one, they are saved immediately.
 pub struct Kept {
     file: Option<PathBuf>,
     saved: Mutex<Saved>,
@@ -57,9 +60,11 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// What's kept in `folder`, this Plays' key in `keys` if it's there:
-    /// nothing if there's no file, or it can't be read, and then it's kept
-    /// aside (`files::read_json`).
+    /// Loads the data from `folder`. `keys` is the keychain, if this build
+    /// uses one.
+    ///
+    /// The data is empty if there is no file, or if the file cannot be read or
+    /// is not valid. Plays keeps an unusable file as `receiving.json.bad`.
     pub fn load(folder: &Folder, keys: Option<Arc<dyn Keys>>) -> Self {
         let file = folder.file(FILE);
         let saved = file.as_deref().map(files::read_json).unwrap_or_default();
@@ -71,7 +76,7 @@ impl Kept {
         }
     }
 
-    /// This, saved soon, off the UI thread, by `saver`.
+    /// Returns this value, with changes saved by `saver` from now on.
     pub fn saved_by(self, saver: Saver) -> Self {
         Self {
             saver: Some(saver),
@@ -79,11 +84,18 @@ impl Kept {
         }
     }
 
-    /// This Plays' identity, as it was kept, or made now and kept: made
-    /// afresh where none is kept or what is kept is no key, so senders pair
-    /// again. Or why the keychain that keeps it doesn't give it, as while
-    /// it's locked: the key and the senders stay kept. The keychain may ask
-    /// the user first, so it's asked off the UI thread.
+    /// Returns the identity of this Plays, and creates and stores a new one if
+    /// there is none.
+    ///
+    /// A new identity also replaces a stored key that is not valid. All
+    /// senders must then pair again. The keychain can ask the user for
+    /// permission, so do not call this on the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason if the key is in the keychain but cannot be read,
+    /// for example because the keychain is locked. The key and the senders
+    /// stay stored.
     pub fn identity(&self) -> Result<Identity, String> {
         let saved = self.saved.lock().clone();
         let text = if saved.in_keychain {
@@ -128,7 +140,7 @@ impl Kept {
         self.save(&saved);
     }
 
-    /// The senders paired with, by id.
+    /// Returns the paired senders and their public keys, sorted by id.
     pub fn senders(&self) -> Vec<Controller> {
         let saved = self.saved.lock();
         saved
@@ -143,9 +155,11 @@ impl Kept {
             .collect()
     }
 
-    /// The senders paired with, by name: each one's id and name, or the
-    /// start of its id where it hasn't connected yet.
-    pub fn named(&self) -> Vec<(String, String)> {
+    /// Returns the id and the name of each paired sender, sorted by name.
+    ///
+    /// If the name of a sender is not known yet, it is made from the start of
+    /// its id.
+    pub fn senders_by_name(&self) -> Vec<(String, String)> {
         let saved = self.saved.lock();
         let mut named: Vec<(String, String)> = saved
             .senders
@@ -163,8 +177,8 @@ impl Kept {
         named
     }
 
-    /// Keep `sender`, paired with just now, by the name it said as it
-    /// asked, if any, till it connects.
+    /// Stores a sender that just paired. `name` is the name that it gave, if
+    /// any.
     pub fn keep(&self, sender: &Controller, name: Option<&str>) {
         let mut saved = self.saved.lock();
         let key = hex(&sender.key);
@@ -178,8 +192,9 @@ impl Kept {
         self.save(&saved);
     }
 
-    /// Note that sender `id` connected as `name`.
-    pub fn connected(&self, id: &str, name: &str) {
+    /// Stores `name` as the name of the sender `id`, which just connected. An
+    /// unknown sender is ignored.
+    pub fn set_sender_name(&self, id: &str, name: &str) {
         let mut saved = self.saved.lock();
         let Some(sender) = saved.senders.get_mut(id) else {
             return;
@@ -190,8 +205,8 @@ impl Kept {
         }
     }
 
-    /// Forget sender `id`, which pairs again with a PIN: whether it was
-    /// paired.
+    /// Removes the sender `id`, which must then pair again with a PIN. Returns
+    /// `true` if it was paired.
     pub fn forget(&self, id: &str) -> bool {
         let mut saved = self.saved.lock();
         let forgot = saved.senders.remove(id).is_some();

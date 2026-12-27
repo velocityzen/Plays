@@ -511,12 +511,12 @@ fn draws_a_files_bitmap_subtitles_into_video_it_re_encodes() {
         drawn.plan().describe(),
         "re-encoded to H.264, subtitles drawn in"
     );
-    assert_eq!(drawn.draws(Some(&bitmaps)), Some(bitmaps.clone()));
+    assert_eq!(drawn.drawn_subtitles(Some(&bitmaps)), Some(bitmaps.clone()));
     assert_eq!(drawn.webvtt_url(), None);
     // The media's own, to match.
     let own = cast(Some(&SubtitleSource::Track(2)));
     let plain = cast(None);
-    assert_eq!(plain.draws(Some(&bitmaps)), Some(bitmaps));
+    assert_eq!(plain.drawn_subtitles(Some(&bitmaps)), Some(bitmaps));
     // Their forced events alone, of which they have none.
     let forced = SubtitleSource::Bitmaps {
         path: path.clone(),
@@ -629,8 +629,8 @@ fn draws_text_subtitles_into_video_it_re_encodes_as_the_app_draws_them() {
         "re-encoded to H.264, subtitles drawn in"
     );
     assert_eq!(drawn.webvtt_url(), None, "not beside it too");
-    assert_eq!(drawn.draws(Some(&track)), Some(track.clone()));
-    assert_eq!(drawn.draws(None), None);
+    assert_eq!(drawn.drawn_subtitles(Some(&track)), Some(track.clone()));
+    assert_eq!(drawn.drawn_subtitles(None), None);
     let (from_file, plain) = (cast(Some(&clip_srt())), cast(None));
 
     let (drawn, from_file, plain) = (
@@ -795,14 +795,14 @@ fn draws_bitmap_subtitles_into_video_it_re_encodes() {
     assert_eq!(plain.plan().subtitles, None);
     assert_eq!(drawn.webvtt_url(), None);
     assert_eq!(
-        drawn.draws(Some(&SubtitleSource::Track(2))),
+        drawn.drawn_subtitles(Some(&SubtitleSource::Track(2))),
         Some(SubtitleSource::Track(2))
     );
     assert_eq!(
-        plain.draws(Some(&SubtitleSource::Track(2))),
+        plain.drawn_subtitles(Some(&SubtitleSource::Track(2))),
         Some(SubtitleSource::Track(2))
     );
-    assert_eq!(drawn.draws(None), None);
+    assert_eq!(drawn.drawn_subtitles(None), None);
 
     // Text subtitles go beside it, not drawn in.
     let mut text = CastRequest::new(Source::File(fixture("clip-subs.mkv")), profile);
@@ -810,7 +810,7 @@ fn draws_bitmap_subtitles_into_video_it_re_encodes() {
     let text = server.add(text, LOCALHOST).unwrap();
     assert!(matches!(text.plan().video, Some(VideoPlan::Encode { .. })));
     assert_eq!(text.plan().subtitles, None);
-    assert_eq!(text.draws(Some(&SubtitleSource::Track(2))), None);
+    assert_eq!(text.drawn_subtitles(Some(&SubtitleSource::Track(2))), None);
     assert!(text.webvtt_url().is_some());
 
     let (drawn, plain) = (first_frames(&drawn), first_frames(&plain));

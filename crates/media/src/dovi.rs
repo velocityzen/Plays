@@ -1,14 +1,17 @@
-//! Dolby Vision without an HDR10 base layer (profile 5, as streaming
-//! services use, and profile 20's stereo MV-HEVC, of which FFmpeg decodes
-//! the first view). Its pictures are IPT, the base layer of Dolby's
-//! IPTPQc2, and only look right after the reshaping that comes with every
-//! frame in its RPU: the `hdr` crate's `Reshaping`, into linear BT.2020
-//! light, from where `hdr` takes over.
+//! Dolby Vision video that has no HDR10 base layer.
 //!
-//! gpui's Metal shader for Dolby Vision surfaces (`surface_dovi_fragment`
-//! in vendor/gpui) reshapes on the GPU, by `Reshaping::shader_params`.
-//! This is the CPU version, for software decoding and Linux: each row is
-//! `ToneMapper::reshaped_row`'s, shared out among the CPU's cores here.
+//! This is profile 5, which streaming services use, and profile 20, which is
+//! stereo video in MV-HEVC. FFmpeg decodes only the first view of profile 20.
+//! The pictures use the IPT color encoding of Dolby. They look right only
+//! after a reshaping, which follows metadata (the RPU) that comes with each
+//! frame.
+//!
+//! [`Reshaping`] from the `hdr` crate does this step. The result is linear
+//! light in BT.2020, which is then handled like other HDR video.
+//!
+//! This module is the CPU version, for software decoding and for Linux. It
+//! shares the rows of a picture between the CPU cores. On macOS, a Metal
+//! shader in gpui does the same on the GPU.
 
 use ffmpeg::frame;
 use ffmpeg::util::color;
@@ -20,10 +23,12 @@ pub use ::hdr::Reshaping;
 use super::hdr::{ToneMapper, Transfer};
 use super::picture::bgra_rows;
 
-/// The frame's reshaping if it needs one: it is Dolby Vision and its
-/// pictures are IPT, untagged (profile 5) or tagged IPT-C2 though PQ too
-/// (profile 20). Profile 8 and the like carry an HDR10 or HLG picture,
-/// tagged as such, which is shown as it is.
+/// Returns the reshaping that a frame needs, or `None` if the frame can be
+/// shown as it is.
+///
+/// A frame needs it if it is Dolby Vision with IPT pictures. Such pictures
+/// have no color tags (profile 5), or are tagged as IPT-C2 (profile 20). Other
+/// profiles, such as profile 8, contain an HDR10 or HLG picture.
 pub fn reshaping(frame: &frame::Video) -> Option<Reshaping> {
     if Colors::of_frame(frame).space != color::Space::IPT_C2 && Transfer::of(frame).is_some() {
         return None;
@@ -31,10 +36,12 @@ pub fn reshaping(frame: &frame::Video) -> Option<Reshaping> {
     Reshaping::of(frame)
 }
 
-/// Convert a `width` x `height` picture, scaled to 16-bit 4:4:4 planes by
-/// swscale (`planes` with their row strides in bytes), into tightly packed
-/// BGRA for an SDR screen, by `reshaping`, with its shot's tone detail
-/// worked out first. `mapper` is a PQ tone mapper.
+/// Converts a Dolby Vision picture to BGRA for an SDR screen.
+///
+/// `planes` holds the three 16-bit planes of the picture, each with the length
+/// of its rows in bytes. All planes must have the full size of `width` ×
+/// `height`. `mapper` must be a tone mapper for PQ. The result has 4 bytes per
+/// pixel and no padding between rows.
 pub fn render(
     reshaping: &Reshaping,
     mapper: &mut ToneMapper,

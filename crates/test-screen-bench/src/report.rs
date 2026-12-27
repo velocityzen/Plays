@@ -1,5 +1,7 @@
-//! Runs' numbers put together: each clip's and scenario's repeats reduced to
-//! their medians, in Markdown tables.
+//! The summary of several runs.
+//!
+//! The runs of the same scenario on the same clip are combined to their
+//! medians. The result is a set of Markdown tables.
 
 use std::fmt::Write as _;
 
@@ -10,32 +12,44 @@ use crate::plan::Scenario;
 use crate::plan::{MEMORY_AFTER, PAUSED_SECONDS};
 use crate::stats::{median, percentile};
 
-/// What one run measured.
+/// The result of one run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Record {
-    /// What was run, as the person running it names it: the player and
-    /// how it was set.
+    /// The name of the test, which the user chooses. It normally names the
+    /// player and its settings.
     pub label: String,
+    /// The name of the clip.
     pub clip: String,
+    /// The scenario of the run.
     pub scenario: Scenario,
+    /// The number of the run among the repeats, starting at 1.
     pub repeat: usize,
+    /// The numbers that the run measured.
     pub measured: Measured,
 }
 
+/// The numbers of a run, which depend on its scenario.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Measured {
+    /// The result of clicks on the seek bar.
     Clicks(Clicks),
+    /// The result of drags along the seek bar.
     Drag(Drag),
+    /// The result of a held key.
     Hold(Hold),
-    /// Each speed played at.
+    /// The result of playback, with one entry for each speed.
     Play(Vec<Playing>),
+    /// The memory that the player used.
     Memory(Memory),
 }
 
-/// The tables of `records`: one for clicks, one for drags, one for keys
-/// held, one for playing, a row a speed, and one for memory, each a row a
-/// label and clip, in the order they were first run.
+/// Returns Markdown tables of `records`, with one table for each kind of
+/// result.
+///
+/// The kinds are clicks, drags, held keys, playback and memory. Each row is
+/// one label and clip, in the order of the first runs. The playback table has
+/// a row for each speed.
 pub fn tables(records: &[Record]) -> String {
     let mut out = String::new();
     clicks_table(records, &mut out);

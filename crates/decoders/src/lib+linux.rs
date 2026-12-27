@@ -1,4 +1,4 @@
-//! VA-API, CUDA and VDPAU.
+//! Hardware decoding with VA-API, NVDEC (CUDA) and VDPAU.
 
 use std::ffi::{CStr, c_int, c_void};
 
@@ -6,31 +6,30 @@ use ffmpeg::codec;
 use ffmpeg::ffi::{self, AVHWDeviceType as Kind};
 use ffmpeg_next as ffmpeg;
 
-/// Device types to try, best first.
+/// The device types to try, with the best one first.
 pub const KINDS: &[Kind] = &[
     Kind::AV_HWDEVICE_TYPE_VAAPI,
     Kind::AV_HWDEVICE_TYPE_CUDA,
     Kind::AV_HWDEVICE_TYPE_VDPAU,
 ];
 
-/// FFmpeg hands each of them the frames it refers to, which its flush lets
-/// go of.
+/// This is `false` on Linux, because FFmpeg manages the reference frames there
+/// and a flush releases them.
 pub const KEEPS_REFERENCES: bool = false;
 
-/// Whether the hardware decodes a frame at a time, so FFmpeg's threads
-/// only hold frames back: not known of these.
+/// This is `false` on Linux, because it is not known for these APIs.
 pub const ONE_AT_A_TIME: bool = false;
 
-/// Whether the hardware of `kind` decodes `id`: it isn't known before
-/// decoding, which falls back to software at the first error.
+/// Returns `true` for all codecs, because the answer is not known before
+/// decoding starts. The decoder changes to software at the first error.
 pub fn decodes(_: codec::Id, _: Kind) -> bool {
     true
 }
 
-/// Whether VA-API's driver decodes a profile of `id` on `device`, as its
-/// profiles and their entry points say: never ProRes, of any kind
-/// (`fourcc`). CUDA and VDPAU say nothing before decoding, so they are
-/// said to decode nothing.
+/// Returns `true` if the VA-API driver of `device` can decode a codec.
+///
+/// The result is always `false` for ProRes. It is also `false` for CUDA and
+/// VDPAU, because they do not give this information.
 pub fn says_decodes(
     id: codec::Id,
     _: Option<[u8; 4]>,

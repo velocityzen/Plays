@@ -1,7 +1,9 @@
-//! Medians and percentiles of what runs measured.
+//! Medians and percentiles.
 
-/// The value `percent` of the way through `values` sorted, by nearest
-/// rank: the median at 50, the slowest at 100. None of none.
+/// Returns the value at `percent` of the sorted `values`, by the nearest rank.
+///
+/// For example, 100 gives the largest value. Returns `None` if there are no
+/// values.
 pub fn percentile(values: &[f64], percent: f64) -> Option<f64> {
     if values.is_empty() {
         return None;
@@ -12,7 +14,9 @@ pub fn percentile(values: &[f64], percent: f64) -> Option<f64> {
     Some(sorted[rank.clamp(1, sorted.len()) - 1])
 }
 
-/// The middle of `values`, or the mean of the middle two. None of none.
+/// Returns the median of `values`, or `None` if there are no values.
+///
+/// For an even number of values, this is the mean of the middle two.
 pub fn median(values: &[f64]) -> Option<f64> {
     if values.is_empty() {
         return None;

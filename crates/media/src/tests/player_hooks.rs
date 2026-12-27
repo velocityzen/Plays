@@ -252,7 +252,7 @@ impl Player {
 
     /// Whether its frame cache keeps the frame at `time` of its video.
     pub fn caches(&self, time: f64) -> bool {
-        let pick = self.shared.pick(TrackKind::Video);
+        let pick = self.shared.pick_number(TrackKind::Video);
         (self.shared.cache()).is_some_and(|cache| cache.peek(pick, time).is_some())
     }
 }

@@ -1,8 +1,12 @@
-//! `plays.on`: handlers a script registers as it first runs, for events by
-//! their type, each run as one comes once that run is over (`listening`).
-//! One runs at a time, so a wait or a sleep in one holds the others, and a
-//! handler's calls act on its event's window and block. One for a cue runs
-//! once, as it's reached, and is gone; or as its block closes, unrun.
+//! The function `plays.on`, which registers a handler for a type of event.
+//!
+//! A script registers its handlers during its first run. They run after that,
+//! when their events come (`listening`). Only one handler runs at a time, so a
+//! wait in one handler delays the others. The calls in a handler act on the
+//! window and block of its event.
+//!
+//! The handler of a cue runs once, when the block reaches the cue, and is then
+//! removed. If the block closes first, the handler is removed without a run.
 
 use std::cell::{Cell, RefCell};
 
@@ -15,8 +19,8 @@ use crate::api::Target;
 use crate::api::events::cues::is_cue;
 use crate::cli::show;
 
-/// The handlers a script registers, by the type of event each is for, in
-/// the order registered.
+/// The handlers of a script, each with its type of event, in the order of
+/// registration.
 #[derive(Default)]
 pub struct Handlers {
     each: RefCell<Vec<(String, Function)>>,
@@ -27,7 +31,9 @@ pub struct Handlers {
 }
 
 impl Handlers {
-    /// `plays.on`: run `handler` for each event of type `kind`.
+    /// Registers `handler` for each event of type `kind`. This is `plays.on`.
+    ///
+    /// It fails after [`close`](Self::close).
     pub fn on(&self, (kind, handler): (String, Function)) -> mlua::Result<()> {
         if self.closed.get() {
             return Err(mlua::Error::runtime(
@@ -38,24 +44,24 @@ impl Handlers {
         Ok(())
     }
 
-    /// As the script's first run ends: none registered from now on. How
-    /// many there are.
+    /// Ends the registration of handlers, and returns the number of handlers.
+    /// Call this after the first run of the script.
     pub fn close(&self) -> usize {
         self.closed.set(true);
         self.each.borrow().len()
     }
 
-    /// How many there are, those for cues gone left out.
+    /// Returns the number of handlers that are left.
     pub fn count(&self) -> usize {
         self.each.borrow().len()
     }
 
-    /// Whether any is for events of type `kind`.
-    pub fn hear(&self, kind: &str) -> bool {
+    /// Returns `true` if there is a handler for events of type `kind`.
+    pub fn has_handler_for(&self, kind: &str) -> bool {
         self.each.borrow().iter().any(|(of, _)| of == kind)
     }
 
-    /// The types they're for that are cues', each once.
+    /// Returns the names of the cues that have handlers, without duplicates.
     pub fn cues(&self) -> Vec<String> {
         let mut cues: Vec<String> = Vec::new();
         for (kind, _) in self.each.borrow().iter() {
@@ -66,19 +72,20 @@ impl Handlers {
         cues
     }
 
-    /// The cue `kind` is set, on the block with id `block`.
-    pub fn cued(&self, kind: &str, block: String) {
+    /// Records that the cue `kind` is set on the block with the id `block`.
+    pub fn record_cue(&self, kind: &str, block: String) {
         self.cues.borrow_mut().push((kind.to_owned(), block));
     }
 
-    /// Those for the cue `kind`, which is gone, are too.
+    /// Removes the cue `kind` and its handlers. Call this when the block
+    /// reaches the cue.
     pub fn spend(&self, kind: &str) {
         self.each.borrow_mut().retain(|(of, _)| of != kind);
         self.cues.borrow_mut().retain(|(cue, _)| cue != kind);
     }
 
-    /// The cues set on the block with id `block`, which closed: gone, as
-    /// are their handlers, unrun.
+    /// Removes the cues of a closed block and their handlers, and returns the
+    /// names of these cues.
     pub fn block_closed(&self, block: &str) -> Vec<String> {
         let gone: Vec<String> = self
             .cues
@@ -93,7 +100,7 @@ impl Handlers {
         gone
     }
 
-    /// Those for events of type `kind`.
+    /// Returns the handlers for events of type `kind`.
     pub fn for_kind(&self, kind: &str) -> Vec<Function> {
         let each = self.each.borrow();
         let matching = each.iter().filter(|(of, _)| of == kind);
@@ -101,8 +108,10 @@ impl Handlers {
     }
 }
 
-/// Call `handler` with the event's `payload`, and its window and block,
-/// which calls act on as it runs.
+/// Calls `handler` with the ids of the window and block of an event, and its
+/// `payload`.
+///
+/// While the handler runs, calls act on this window and block.
 pub fn call(listener: &Listener, payload: &Value, handler: &Function) -> mlua::Result<()> {
     let named = |key| {
         let named = payload.get(key).filter(|name| !name.is_null());

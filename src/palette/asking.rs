@@ -1,9 +1,11 @@
-//! What the palette asks for before running a command that takes
-//! arguments: each it needs, and each it can do without that there's a
-//! choice of. A choice is picked from a list, such as a block's audio
-//! tracks, the screens or a setting's values, read from the queries the
-//! command line reads too; anything else is typed, such as a time to seek
-//! to, as 1:23:45.
+//! The questions that the palette asks before it runs a command with
+//! arguments.
+//!
+//! The palette asks for each required argument. It asks for an optional
+//! argument only if there is a list of choices for it. Choices are, for
+//! example, the audio tracks of a block, the screens, or the values of a
+//! setting. They come from the same queries as on the command line. The user
+//! types any other argument, such as the time 1:23:45 for a seek.
 
 use std::cmp::Reverse;
 use std::rc::Rc;
@@ -26,16 +28,20 @@ use media::tempo::{SPEEDS, speed_text};
 use media::tracks;
 use ui::sentence::capitalized;
 
-/// One of the things to pick for an argument.
+/// A choice for an argument.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
     pub label: String,
-    /// Dimmer, after it: a chapter's start, a device's protocol.
+    /// More information, which the row shows dimmed after the label. Examples
+    /// are the start of a chapter and the protocol of a device.
     pub detail: Option<String>,
-    /// The arguments it gives: `{number: 2}`, or `{device, kind}`; none
-    /// for what the command does with none given.
+    /// The arguments that this choice sets, such as `{number: 2}` or `{device,
+    /// kind}`.
+    ///
+    /// An empty map stands for the behavior of the command without the
+    /// argument.
     pub args: Map<String, Value>,
-    /// It's what's picked now.
+    /// Whether this is the current value.
     pub current: bool,
 }
 
@@ -63,32 +69,35 @@ impl Choice {
     }
 }
 
-/// Reads what's typed: the value of the argument, or why it won't do.
+/// Converts a typed text to the value of an argument, or returns the reason
+/// that the text is not valid.
 pub type Read = Rc<dyn Fn(&str) -> Result<Value, String>>;
 
-/// How an argument is asked for.
+/// The way in which the palette asks for an argument.
 #[derive(Clone)]
 pub enum Ask {
-    /// Picked from these.
+    /// The user picks one of these choices.
     Choose(Vec<Choice>),
-    /// Typed, and read so.
+    /// The user types a text, which this function converts.
     Type(Read),
 }
 
-/// Asking for one argument.
+/// A question for one argument.
 #[derive(Clone)]
 pub struct Question {
-    /// The argument asked for.
+    /// The name of the argument.
     pub arg: &'static str,
-    /// What the field says while nothing's typed.
+    /// The text in the empty search field.
     pub prompt: String,
     pub ask: Ask,
 }
 
-/// What to ask next before running `spec` on `window` (a target naming
-/// it), given the arguments it has and those asked for already: each it
-/// needs, and each it can do without that there's a choice of, in order.
-/// `None` once there's nothing more to ask.
+/// Returns the next question before `spec` can run on `window`, or `None` if
+/// there are no more questions.
+///
+/// `args` are the arguments so far, and `asked` has the names of the arguments
+/// that the palette already asked for. The questions follow the order of the
+/// arguments. `window` must name a window.
 pub fn next(
     spec: &'static Spec,
     asked: &[&'static str],
@@ -103,8 +112,8 @@ pub fn next(
         .find_map(|arg| question(spec, arg, args, &mut on))
 }
 
-/// Whether `spec` has each argument it takes, or has asked for it:
-/// `args` given, those in `asked` asked for, given or not.
+/// Returns `true` if each argument of `spec` has a value in `args` or its name
+/// is in `asked`.
 pub fn all_asked(spec: &Spec, args: &Map<String, Value>, asked: &[&'static str]) -> bool {
     spec.args
         .iter()
@@ -900,7 +909,10 @@ fn languages_typed(typed: &str) -> Result<Vec<&'static str>, String> {
         .map(str::trim)
         .filter(|word| !word.is_empty())
         .collect();
-    if let Some(unknown) = words.iter().find(|word| tracks::language(word).is_none()) {
+    if let Some(unknown) = words
+        .iter()
+        .find(|word| tracks::canonical_language_code(word).is_none())
+    {
         return Err(format!("{unknown} isn't a language Plays knows"));
     }
     fields::languages(&json!(words)).ok_or_else(|| "Type languages, such as English, fr".to_owned())
@@ -945,8 +957,10 @@ fn read_typed(arg: &Arg, typed: &str) -> Result<Value, String> {
     Ok(value)
 }
 
-/// The choices `query` finds by their names or details, best first; with
-/// nothing typed, all of them, in their order.
+/// Returns the choices that match `query` in their name or detail, starting
+/// with the best match.
+///
+/// An empty query returns all choices in their order.
 pub fn order_choices(query: &str, choices: &[Choice]) -> Vec<Row> {
     let mut found: Vec<(i32, Row)> = choices
         .iter()
@@ -962,7 +976,7 @@ pub fn order_choices(query: &str, choices: &[Choice]) -> Vec<Row> {
                 (Some(found), Some(detail)) if found.score >= detail.score => found,
                 (_, Some(detail)) => Found {
                     score: detail.score,
-                    at: Vec::new(),
+                    offsets: Vec::new(),
                 },
                 (None, None) => return None,
             };
@@ -970,7 +984,7 @@ pub fn order_choices(query: &str, choices: &[Choice]) -> Vec<Row> {
                 in_label.score,
                 Row {
                     index,
-                    at: in_label.at,
+                    offsets: in_label.offsets,
                 },
             ))
         })

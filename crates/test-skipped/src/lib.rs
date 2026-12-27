@@ -1,53 +1,62 @@
-//! Tests that can't run on a machine for what it lacks, as files left out
-//! of the repository or a hardware encoder: each says so, and is listed
-//! in the file `PLAYS_SKIPPED` names, for `script/skipped` to sum up; or,
-//! where `PLAYS_REQUIRE` names what it needs, as
-//! `PLAYS_REQUIRE=assets,encoder` on a machine that should have them, it
-//! fails.
+//! Reports tests that cannot run because the computer lacks something, such as
+//! a GPU.
+//!
+//! A test calls [`skip`] with the [`Need`] and the reason, and then returns.
+//! Two environment variables change what happens:
+//!
+//! - `PLAYS_SKIPPED` is the path of a file. Each skipped test adds a line to
+//!   it. The script `script/skipped` makes a summary from this file.
+//! - `PLAYS_REQUIRE` is a list of needs that this computer must have, such as
+//!   `assets,encoder`. A test that lacks one of them fails.
 
 use std::fs::OpenOptions;
 use std::io::{self, Write as _};
 use std::path::Path;
 
-/// What a test needs that a machine may lack.
+/// Something that a test needs and that a computer can lack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Need {
-    /// Files put in `ignore/`, too big or someone else's to commit.
+    /// Files in the folder `ignore`, which are too large or not free to share.
     Assets,
     /// A hardware video encoder.
     Encoder,
-    /// Fonts a system has, as macOS's.
+    /// Fonts of the operating system, such as those of macOS.
     Fonts,
-    /// A GPU, as one that imports DMA-BUFs' images.
+    /// A GPU with the necessary functions, such as the import of images from a
+    /// DMA-BUF.
     Gpu,
-    /// A GPU that declines a stream it can't decode, so that the decoder
-    /// goes on in software, as VideoToolbox declines MPEG-2 and H.264
-    /// wider than 4096 pixels.
+    /// A GPU that refuses streams that it cannot decode, so that the decoder
+    /// changes to software.
+    ///
+    /// For example, VideoToolbox refuses MPEG-2, and H.264 with a width of
+    /// more than 4096 pixels.
     Fallback,
-    /// A Wayland compositor, with what a test drives it by.
+    /// A Wayland compositor that a test can control.
     Wayland,
-    /// An X server a test starts of its own: Xvfb.
+    /// The X server Xvfb, which a test starts by itself.
     X11,
-    /// A shell to ask, as fish, Nushell or zsh.
+    /// A shell, such as fish, Nushell or zsh.
     Shell,
-    /// A user permissions hold back, which root isn't.
+    /// A user without root permissions, because file permissions do not apply
+    /// to root.
     Unprivileged,
-    /// An address on a network, besides this computer's own (loopback).
+    /// A network address other than the loopback address of the computer.
     Network,
-    /// Sending to a group on that network (multicast), as mDNS does. macOS
-    /// refuses it to a program that isn't let on the local network, as a
-    /// test on GitHub's macOS runner isn't.
+    /// Permission to send to a multicast group on the network, as mDNS does.
+    ///
+    /// macOS refuses this to programs without access to the local network,
+    /// such as a test on a GitHub runner.
     Multicast,
-    /// A keychain to keep secrets in, unlocked: macOS's, or the Secret
+    /// An unlocked place for secrets: the keychain on macOS, or the Secret
     /// Service on Linux.
     Keychain,
-    /// Counts of the energy a process uses, as a Mac keeps. A virtual
-    /// machine, as a CI runner's, counts none.
+    /// The energy counters of a process, which a Mac has. A virtual machine
+    /// does not count energy.
     Energy,
 }
 
 impl Need {
-    /// Every need, in order.
+    /// All needs.
     pub const ALL: [Self; 13] = [
         Self::Assets,
         Self::Encoder,
@@ -64,7 +73,8 @@ impl Need {
         Self::Energy,
     ];
 
-    /// Its name, in `PLAYS_REQUIRE` and the list.
+    /// Returns the name of the need, as `PLAYS_REQUIRE` and the file of
+    /// skipped tests use it.
     pub fn name(self) -> &'static str {
         match self {
             Self::Assets => "assets",
@@ -84,13 +94,17 @@ impl Need {
     }
 }
 
-/// The test on this thread, needing `need`, goes unchecked, as `why`
-/// says: said, and listed where `PLAYS_SKIPPED` names a file.
+/// Reports that the current test is skipped because of `need`. The test must
+/// return after this call.
+///
+/// `why` is the reason in words. It is written to the standard error output.
+/// If the variable `PLAYS_SKIPPED` contains the path of a file, a line for the
+/// test is added there.
 ///
 /// # Panics
 ///
-/// Where `PLAYS_REQUIRE`, names split by commas, names `need`, or is
-/// `all`: the test fails instead.
+/// Panics if the variable `PLAYS_REQUIRE` contains the name of `need` or the
+/// word `all`. The names in it are separated by commas.
 pub fn skip(need: Need, why: &str) {
     let required = std::env::var("PLAYS_REQUIRE").unwrap_or_default();
     let list = std::env::var_os("PLAYS_SKIPPED");
@@ -115,13 +129,15 @@ fn skip_as(need: Need, why: &str, required: &str, list: Option<&Path>, test: &st
     }
 }
 
-/// Whether the GPU `refused` a stream it decodes at other times: said, the
-/// test going unchecked. A VM's VideoToolbox, as GitHub's macOS runner has
-/// it, refuses a session now and then.
+/// Skips the current test if the GPU refused a stream that it normally
+/// decodes. Returns `refused`.
+///
+/// This happens sometimes with VideoToolbox in a virtual machine, such as the
+/// macOS runner of GitHub.
 ///
 /// # Panics
 ///
-/// As `skip`, for a GPU.
+/// Panics if `refused` is `true` and `PLAYS_REQUIRE` contains `gpu` or `all`.
 pub fn gpu_refused(refused: bool) -> bool {
     if refused {
         skip(

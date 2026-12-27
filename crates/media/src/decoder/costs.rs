@@ -1,6 +1,7 @@
-//! What a video decoder's work takes, by its player's time
-//! (`Time::cost_now`): showing a frame again, and a frame's way through
-//! it.
+//! Measures how long the work of a video decoder takes.
+//!
+//! It measures how long the decoder needs to show a frame again after it was
+//! closed, and how long a frame stays inside the decoder.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use crate::clock::Time;
 const SPENT_KEPT: usize = 1024;
 /// The most packets noted as in the decoder, their frames not out: more
 /// are those left out, made into none.
-const MOST_IN_FLIGHT: usize = 64;
+const MAX_IN_FLIGHT: usize = 64;
 
 pub(super) struct Costs {
     /// How long opening it took.
@@ -66,7 +67,7 @@ impl Costs {
 
     /// The packet at `time` went in at `given`.
     pub(super) fn went_in(&mut self, time: f64, given: Instant) {
-        if self.in_flight.len() >= MOST_IN_FLIGHT {
+        if self.in_flight.len() >= MAX_IN_FLIGHT {
             self.in_flight.pop_front();
         }
         self.in_flight.push_back((time, given));

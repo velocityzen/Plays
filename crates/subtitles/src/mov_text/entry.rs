@@ -1,7 +1,4 @@
-//! A timed text track's sample entry, its fields as FFmpeg gives them
-//! (its extradata): its display flags, justification, background,
-//! default text box, default style and fonts (`ftab`); and where its
-//! track is on the picture, which its file's movie says (`Frame`).
+//! The description of a timed text track, which its samples start from.
 
 use std::sync::Arc;
 
@@ -9,55 +6,72 @@ use crate::mp4::boxes;
 use crate::webvtt::{Anchor, CueBox, Line};
 use crate::{Align, Marquee, Placement, ScrollDirection, TextBox};
 
-/// The display flag of karaoke that highlights everything up to the
-/// characters it sings, not those alone.
+/// Flag for karaoke that highlights all words up to the one that is sung.
+///
+/// Without it, only the current word is highlighted.
 pub const CONTINUOUS_KARAOKE: u32 = 0x800;
-/// The display flags of text scrolled in, and out, and the way it's
-/// scrolled (`direction`).
+/// Flag for text that scrolls into its box.
 pub const SCROLL_IN: u32 = 0x20;
+/// Flag for text that scrolls out of its box.
 pub const SCROLL_OUT: u32 = 0x40;
 const DIRECTION: u32 = 0x180;
 
-/// What a track's samples start from.
+/// The description of a timed text track.
+///
+/// The `Default` value has white text at the bottom center, on a black
+/// background.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
+    /// Display flags, for example [`SCROLL_IN`] and [`CONTINUOUS_KARAOKE`].
     pub flags: u32,
-    /// Where its text goes, as its justification says, down and across.
+    /// Vertical place of the text in its box.
     pub placement: Placement,
+    /// Horizontal alignment of the text in its box.
     pub align: Align,
-    /// Its text box's background, 0xRRGGBBAA, which highlighted text
-    /// takes as its own color where no highlight color is given.
+    /// Background color of the text box, as `0xRRGGBBAA`.
+    ///
+    /// Highlighted text gets this color if the sample does not give a
+    /// highlight color.
     pub background: u32,
-    /// Its default text box: its top, left, bottom and right, in its
-    /// track's pixels from its region's top left.
+    /// Top, left, bottom and right of the default text box, in pixels of the
+    /// track.
     pub text_box: [i16; 4],
+    /// Default style of the text.
     pub style: Style,
-    /// Its fonts' IDs and names.
+    /// ID and name of each font.
     pub fonts: Vec<(u16, Arc<str>)>,
-    /// Where its track is on the picture, where its file says.
+    /// Position of the track on the picture.
+    ///
+    /// [`Entry::read`] sets it to `None`, because only the description of the
+    /// file has it. Without it, the text goes to its default place.
     pub frame: Option<Frame>,
 }
 
-/// Where a track's text region is on its movie's picture: the picture's
-/// width and height, and the region's left, top, width and height, in
-/// the movie's pixels.
+/// The size of the picture, and the region of a text track on it.
+///
+/// All values are in pixels of the movie.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
+    /// Width and height of the picture.
     pub picture: (f64, f64),
+    /// Left, top, width and height of the region.
     pub region: [f64; 4],
 }
 
-/// How a run of characters looks.
+/// The style of a run of characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Style {
-    /// Its font's ID, in its entry's `fonts`.
+    /// ID of the font in [`Entry::fonts`].
     pub font: u16,
+    /// Whether the characters are bold.
     pub bold: bool,
+    /// Whether the characters are italic.
     pub italic: bool,
+    /// Whether the characters are underlined.
     pub underline: bool,
-    /// How tall its letters are, in its track's pixels.
+    /// Font size, in pixels of the track. The default is 16.
     pub size: u8,
-    /// 0xRRGGBBAA.
+    /// Text color, as `0xRRGGBBAA`. The default is white.
     pub color: u32,
 }
 
@@ -93,9 +107,10 @@ impl Default for Style {
 }
 
 impl Entry {
-    /// The entry whose fields, from its display flags on, are `fields`;
-    /// the default where they stop before its default style's end. Its
-    /// fonts are those its font table has room for.
+    /// Reads the description of a track.
+    ///
+    /// `fields` starts at the display flags, as in the extradata that FFmpeg
+    /// gives. If the data is too short, the result has the default values.
     pub fn read(fields: &[u8]) -> Self {
         let mut entry = Self::of(fields).unwrap_or_default();
         let mut tables = boxes(fields.get(30..).unwrap_or_default());
@@ -132,12 +147,18 @@ impl Entry {
         })
     }
 
-    /// Where `text_box` (a sample's, else its default) puts its text on
-    /// the picture, as its justification lines it up in it; scrolled
-    /// through it, clipped to it, over a sample `length` seconds long,
-    /// its cue from `from` seconds into it, held still for `delay`
-    /// seconds, where its display flags say. An empty box is its region;
-    /// none where that's empty too, or where it isn't known.
+    /// Returns the place of a text on the picture, and the box that clips it.
+    ///
+    /// `text_box` has the top, left, bottom and right of the box, in pixels of
+    /// the track. If it is empty, the whole region of the track is the box.
+    ///
+    /// The other argument has three times in seconds. They are the length of
+    /// the sample, the start of the cue in the sample, and the time that
+    /// scrolling text stays still. The text does not scroll if the length is
+    /// `None`.
+    ///
+    /// Returns `None` if [`Entry::frame`] is not set, or if both the box and
+    /// the region are empty.
     pub fn placed(
         &self,
         text_box: [i16; 4],
@@ -212,7 +233,8 @@ impl Entry {
         ])
     }
 
-    /// The name of its font `id`, if it has one.
+    /// Returns the name of the font with the given ID, or `None` if there is
+    /// none.
     pub fn font(&self, id: u16) -> Option<&Arc<str>> {
         self.fonts
             .iter()
@@ -250,8 +272,10 @@ fn fonts(table: &[u8]) -> Vec<(u16, Arc<str>)> {
 }
 
 impl Style {
-    /// The style of a style record's last eight bytes, its font ID on:
-    /// its face's flags (1 bold, 2 italic, 4 underlined), size and color.
+    /// Reads the last eight bytes of a style record.
+    ///
+    /// They are the font ID, the flags for bold, italic and underline, the
+    /// size and the color.
     pub fn read(record: &[u8; 8]) -> Self {
         let [a, b, face, size, color @ ..] = *record;
         Self {

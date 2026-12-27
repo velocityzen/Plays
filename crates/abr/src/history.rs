@@ -1,13 +1,16 @@
-//! The switch history rule: a version left for a lighter one too often is
-//! not picked again.
+//! The switch history rule, which avoids a version that playback had to leave
+//! too often.
 
 use std::collections::VecDeque;
 
-/// How many of the last picks the rule looks at: dash.js's
-/// `switchHistoryRule.sampleSize`.
+/// The number of recent picks that the rule looks at.
+///
+/// This is `switchHistoryRule.sampleSize` in dash.js.
 pub const SAMPLES: usize = 8;
-/// How many picks down, for each pick that was not, are too many:
-/// `switchPercentageThreshold`.
+/// The highest accepted ratio between picks that lowered the bitrate and all
+/// other picks.
+///
+/// This is `switchPercentageThreshold` in dash.js.
 pub const TOO_MANY: f64 = 0.075;
 
 /// The last picks: the version each was made on, and whether it moved

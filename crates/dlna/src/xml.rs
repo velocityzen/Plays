@@ -1,6 +1,8 @@
-//! XML as UPnP uses it, read into a small tree: elements by their local
-//! names, as devices are loose with prefixes, with the text and attributes
-//! unescaped. Written by hand, escaped.
+//! A small XML reader for UPnP documents.
+//!
+//! It reads a document into a tree of elements. Element names have no prefix,
+//! because devices do not use prefixes correctly. The module does not write
+//! XML, but [`escape`] prepares text for it.
 
 use std::borrow::Cow;
 

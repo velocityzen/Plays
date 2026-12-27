@@ -138,7 +138,7 @@ fn connect_by(
     speaker: &FakeReceiver,
     clock: &network::clock::Clock,
 ) -> (AudioStream, Receiver<ReceiverEvent>) {
-    AudioStream::connect_by(
+    AudioStream::connect_with_clock(
         &speaker.device(),
         None,
         &Sender::new("Plays"),
@@ -412,7 +412,7 @@ fn a_speaker_that_buffers_gets_the_mix_buffered() {
 #[test]
 fn an_output_is_let_go_of_though_its_speaker_takes_no_more_sound() {
     let clock = network::clock::Clock::stepped(Instant::now());
-    let speaker = FakeReceiver::start_by(Kind::Speaker, clock.clone());
+    let speaker = FakeReceiver::start_with_clock(Kind::Speaker, clock.clone());
     let (stream, events, _ptp) = connect_buffered(&speaker, &clock);
     let (told, hears) = mpsc::channel();
     let output = play_by(&speaker, stream, events, told);
@@ -430,7 +430,7 @@ fn an_output_is_let_go_of_though_its_speaker_takes_no_more_sound() {
 #[test]
 fn a_speaker_that_lists_48_khz_24_bit_gets_the_mix_in_it() {
     for name in ["ALAC/48000/24/2", "PCM/48000/24/2"] {
-        let format = airplay::Format::named(name).unwrap();
+        let format = airplay::Format::from_name(name).unwrap();
         let speaker = FakeReceiver::start(Kind::Speaker);
         speaker
             .state()
@@ -823,7 +823,7 @@ fn a_speaker_is_told_what_plays_through_its_output() {
     };
     let showing = Arc::new(Showing::default());
     showing.set(Some(song("First")));
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).showing(showing.clone());
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).with_showing(showing.clone());
     output
         .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
         .expect("playing through it");
@@ -848,7 +848,7 @@ fn a_speaker_is_told_what_plays_through_its_output() {
 fn what_a_speaker_asks_for_is_told() {
     let speaker = FakeReceiver::start(Kind::Speaker);
     let remote = Arc::new(airplay::Remote::start_at(Ipv4Addr::LOCALHOST).unwrap());
-    let sender = Sender::new("Plays").answering_at(Arc::clone(&remote));
+    let sender = Sender::new("Plays").with_remote(Arc::clone(&remote));
     let (stream, events) = AudioStream::connect(&speaker.device(), None, &sender).unwrap();
     let (told, heard) = mpsc::channel();
     let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
@@ -879,7 +879,7 @@ fn the_volume_a_speaker_leaves_to_us_is_told() {
     ] {
         let speaker = FakeReceiver::start(Kind::Speaker);
         let remote = Arc::new(airplay::Remote::start_at(Ipv4Addr::LOCALHOST).unwrap());
-        let sender = Sender::new("Plays").answering_at(Arc::clone(&remote));
+        let sender = Sender::new("Plays").with_remote(Arc::clone(&remote));
         let mut device = speaker.device();
         device.leaves.volume = leaves;
         let (stream, events) = AudioStream::connect(&device, None, &sender).unwrap();
@@ -912,7 +912,7 @@ fn a_speaker_that_turns_what_plays_down_plays_on() {
     speaker.state().refuse_shown = vec!["application/x-dmap-tagged", "text/parameters"];
     let (stream, events) = connect(&speaker);
     let showing = Arc::new(Showing::default());
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).showing(showing.clone());
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).with_showing(showing.clone());
     output
         .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
         .expect("playing through it");

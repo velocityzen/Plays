@@ -1,9 +1,11 @@
-//! The PIN window: as another Plays asks to pair with this one, to cast
-//! here, the PIN to type on it, in a small window of its own in front,
-//! by the name the Plays says it has, which nothing proves. It leaves the
-//! keyboard to what plays here.
-//! Cancel, or closing the window, turns the pairing down. It closes as the
-//! PIN is tried, or the Plays that asked goes.
+//! The PIN window, which shows when another Plays wants to pair with this one
+//! to cast here.
+//!
+//! The user types the PIN on the other Plays. The window shows the name that
+//! the other Plays gave, but nothing proves that name. The window does not
+//! take the keyboard while something plays or is cast. The Cancel button and
+//! closing the window both refuse the pairing. The window closes when the PIN
+//! is tried, or when the other Plays goes away.
 
 use gpui::prelude::*;
 use gpui::{
@@ -22,6 +24,7 @@ use ui::theme::layout::TRAFFIC_LIGHTS;
 use ui::theme::pin::WINDOW_SIZE;
 use ui::theme::text::TextStyle;
 
+/// The view of the PIN window.
 pub struct PinView {
     pin: String,
     /// What the Plays that asks is called, as it says.
@@ -29,9 +32,10 @@ pub struct PinView {
 }
 
 impl PinView {
-    /// Open the window showing `pin`, asked for by the Plays that says
-    /// it's called `from`, in front, on the screen in use
-    /// (`screens::in_use`).
+    /// Opens the PIN window in front, on the screen in use.
+    ///
+    /// `from` is the name that the other Plays gave, if any. Returns `None` if
+    /// the window cannot open.
     pub fn open_window(
         pin: String,
         from: Option<String>,
@@ -80,7 +84,7 @@ impl PinView {
         }
     }
 
-    /// The PIN it shows.
+    /// Returns the PIN that the window shows.
     #[cfg(test)]
     pub fn pin(&self) -> &str {
         &self.pin

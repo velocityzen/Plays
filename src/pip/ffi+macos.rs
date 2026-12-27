@@ -1,6 +1,7 @@
-//! What Picture in Picture calls of CoreMedia and VideoToolbox that their
-//! crates don't bind, and the functions newer systems have, found as the
-//! app runs.
+//! Functions of Core Media and VideoToolbox that no crate binds.
+//!
+//! The module also looks up functions at run time that only newer systems
+//! have.
 
 use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;

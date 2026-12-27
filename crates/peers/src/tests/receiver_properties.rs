@@ -26,7 +26,7 @@ fn a_name_said_shows_nothing_that_could_mislead(tc: TestCase) {
     };
     assert!(!name.is_empty());
     assert_eq!(name.trim(), name);
-    assert!(name.chars().count() <= MOST_NAME, "{name:?}");
+    assert!(name.chars().count() <= MAX_NAME, "{name:?}");
     assert!(
         name.chars().all(|c| !c.is_control() && !turns(c)),
         "{name:?}"

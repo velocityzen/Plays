@@ -102,7 +102,7 @@ fn asks_for_a_frame(cx: &mut VisualTestContext) -> bool {
 }
 
 fn gone(cx: &VisualTestContext, view: &Entity<Sheeted>) -> bool {
-    view.read_with(cx, |view, cx| view.sheet.gone(cx))
+    view.read_with(cx, |view, cx| view.sheet.is_gone(cx))
 }
 
 fn partway(shown: f32) -> bool {

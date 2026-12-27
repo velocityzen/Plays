@@ -1,7 +1,9 @@
-//! The time under the seek bar: where the file is, then how long it is or
-//! how long is left, as precisely as Settings say, when it ends, and the
-//! chapter it's in; right-clicked, the menu that picks how it shows. And
-//! the time on the seek bar under the mouse.
+//! The time under the seek bar, and the time at the pointer over the seek bar.
+//!
+//! The label under the seek bar shows the position, and then the length or the
+//! time that is left. It can also show the time of day when the file ends, and
+//! the name of the chapter. A right click opens a menu that changes what the
+//! label shows.
 
 use std::time::{Duration, SystemTime};
 
@@ -157,7 +159,7 @@ impl BlockControlsView {
         // The menu opens above the time, from its left.
         let menu = Popover::new("time-backdrop", div())
             .anchor(Corner::BottomLeft, TIME_MENU_OFFSET)
-            .when(self.time_menu.drawn(cx), |this| {
+            .when(self.time_menu.is_visible(cx), |this| {
                 this.menu(render_time_menu(theme, cx), self.time_menu)
             })
             .on_dismiss(cx.listener(|this, _, _, cx| {

@@ -1,5 +1,7 @@
-//! An episode put in `ignore/`, whose subtitles are fitted to its sound:
-//! its English subtitles' lines, and the same lines timed otherwise.
+//! An episode with subtitles, for tests that match subtitles to the sound.
+//!
+//! The repository does not include the episode. Tests look for it in the
+//! folder `ignore`.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -8,20 +10,34 @@ use std::sync::atomic::AtomicBool;
 
 use crate::external;
 
+/// The name of the file in `ignore`.
 pub const EPISODE: &str = "Neon Genesis Evangelion 01.mkv";
 /// Its English subtitles.
 const SUBTITLES: usize = 14;
+/// The frame rate of the episode in frames per second.
 pub const FRAME_RATE: f64 = 24000.0 / 1001.0;
 
-/// The episode's English subtitles, each its start and end.
+/// Returns the start and end of each line of the English subtitles, in
+/// seconds.
+///
+/// # Panics
+///
+/// Panics if the subtitles cannot be read.
 pub fn lines(episode: &Path) -> Vec<(f64, f64)> {
     let video = external::Video::default();
     let stop = AtomicBool::new(false);
     external::lines((episode, SUBTITLES), &video, 0.0, &stop).unwrap()
 }
 
-/// A subtitle file in a folder of `test`'s of `lines` with each time
-/// `time` turns it to.
+/// Writes a subtitle file with new times to the folder of `test`, and returns
+/// its path.
+///
+/// Each line has a start and an end in seconds. `time` returns the new value
+/// of each.
+///
+/// # Panics
+///
+/// Panics if the file cannot be written.
 pub fn retimed(test: &str, lines: &[(f64, f64)], time: impl Fn(f64) -> f64) -> PathBuf {
     let stamp = |seconds: f64| {
         let millis = (seconds * 1000.0).round() as i64;

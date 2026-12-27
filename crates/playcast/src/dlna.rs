@@ -1,10 +1,19 @@
-//! PlayCast as a DLNA renderer: a TV or a set-top box, announced over SSDP
-//! as the device picked, that says it plays what that device says. What
-//! it's given to play, a player fetches once it's told to play it, and it
-//! says what that does as a TV says it: between one state and another till
-//! it plays and while it waits for more, stopped at the end, and stopped
-//! with an error where it couldn't play it. Its volume, and what a sender
-//! says of the media, it takes and shows.
+//! The emulated DLNA renderer: a TV or a set-top box.
+//!
+//! A renderer is a DLNA device that plays media. It is announced over SSDP,
+//! the discovery protocol of DLNA, as the device that the user picked. It
+//! claims to play the same formats as that device.
+//!
+//! A sender first gives the media, and then tells the renderer to play it. A
+//! player fetches the media only after the second step.
+//!
+//! The renderer reports its state in the same way as a TV. The state is
+//! "transitioning" until the media plays, and while the player waits for more
+//! data. It is "stopped" at the end. If the media cannot be played, it is
+//! "stopped" with an error.
+//!
+//! The renderer also accepts and shows the volume and the information that a
+//! sender gives about the media.
 
 use std::any::Any;
 use std::io;
@@ -33,7 +42,9 @@ const MANUFACTURER: &str = "PlayCast";
 /// How loud it is till it's told, of 100.
 const VOLUME: u32 = 50;
 
-/// A DLNA renderer, on the network till it's dropped.
+/// A DLNA renderer on the network.
+///
+/// The renderer leaves the network when this value is dropped.
 pub struct Dlna {
     receiver: Arc<Receiver>,
     owner: Arc<Emulated>,
@@ -42,11 +53,17 @@ pub struct Dlna {
 }
 
 impl Dlna {
-    /// Act as `settings` says, taking senders at `at`, known to them by
-    /// `udn`. What senders do goes to `session`, and what it plays is
-    /// fetched through `network`, its sound decoded at `rate`, by `clock`.
-    /// Not announced till `announce`. Any other device is no renderer, and
-    /// isn't started as one.
+    /// Starts the renderer that `settings` describes, and accepts senders at
+    /// `at`.
+    ///
+    /// Senders know the renderer by `udn`, its unique device name. The
+    /// renderer writes what senders do to `session`, and fetches media through
+    /// `network`. `rate` is the sample rate of the decoded sound, in Hz.
+    /// `clock` gives the time for playback.
+    ///
+    /// The renderer is not announced until [`Dlna::announce`] is called.
+    /// Returns an error if the device in `settings` is not a DLNA renderer, or
+    /// if the receiver cannot start.
     pub fn start(
         settings: &Settings,
         udn: String,
@@ -100,7 +117,8 @@ impl Dlna {
         })
     }
 
-    /// Announce it over SSDP as `name`, in place of how it was.
+    /// Announces the renderer over SSDP as `name`. This replaces the previous
+    /// announcement.
     pub fn announce(&mut self, name: &str) -> io::Result<()> {
         self.announce_with(name, |receiver| Ok(Box::new(receiver.announce()?)))
     }
@@ -118,12 +136,12 @@ impl Dlna {
         Ok(())
     }
 
-    /// What senders know it by.
+    /// Returns the UDN (unique device name) that senders know the renderer by.
     pub fn udn(&self) -> &str {
         self.receiver.udn()
     }
 
-    /// Where it takes senders.
+    /// Returns the address that accepts senders.
     pub fn address(&self) -> SocketAddr {
         self.receiver.address()
     }

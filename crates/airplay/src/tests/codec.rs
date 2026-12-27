@@ -62,7 +62,7 @@ fn each_is_named_as_airplay_names_it() {
         ("ALAC/44100/24/2", 0x8_0000),
         ("PCM/48000/24/2", 0x2_0000),
     ] {
-        let format = Format::named(name).unwrap();
+        let format = Format::from_name(name).unwrap();
         assert_eq!(format.audio_format(), bit, "{name}");
     }
     let best = Format::ALL[0];
@@ -110,7 +110,7 @@ fn each_is_named_as_airplay_names_it() {
         assert_eq!(Format::from_sdp(&sdp(format.sdp().unwrap())), Some(format));
     }
     assert_eq!(best.sdp(), None, "AirPlay 1 takes it not");
-    assert_eq!(Format::named("AAC-ELD/48000/16/2").unwrap().sdp(), None);
+    assert_eq!(Format::from_name("AAC-ELD/48000/16/2").unwrap().sdp(), None);
     assert_eq!(Format::from_audio_format(1 << 28), None, "Opus");
     assert_eq!(Format::from_audio_format(0x20800), None, "two at once");
     assert_eq!(Format::from_compression_type(32), None);
@@ -201,10 +201,10 @@ fn each_is_said_and_kept_by_a_name_of_its_own() {
     assert_eq!(Format::AAC_LC.name(), "AAC-LC/44100/16/2");
     assert_eq!(Format::ALL[0].name(), "ALAC/48000/24/2");
     for format in Format::ALL {
-        assert_eq!(Format::named(&format.name()), Some(format));
+        assert_eq!(Format::from_name(&format.name()), Some(format));
     }
-    assert_eq!(Format::named("PCM/96000/24/2"), None);
-    assert_eq!(Format::named(""), None);
+    assert_eq!(Format::from_name("PCM/96000/24/2"), None);
+    assert_eq!(Format::from_name(""), None);
 }
 
 /// Down from the best, each once, ALAC right above PCM of its own.
@@ -234,7 +234,7 @@ fn a_speaker_lists_its_formats_either_way_and_only_those_plays_sends_count() {
         ])),
     )]);
     assert_eq!(Format::listed_in(&shairport), Some(vec![Format::ALAC]));
-    let deep = Format::named("ALAC/48000/24/2").unwrap();
+    let deep = Format::from_name("ALAC/48000/24/2").unwrap();
     assert_eq!(
         Format::buffered_in(&shairport),
         Some(vec![deep, Format::ALAC]),
@@ -272,7 +272,10 @@ fn a_speaker_lists_its_formats_either_way_and_only_those_plays_sends_count() {
     )]);
     assert_eq!(
         Format::listed_in(&both_kinds),
-        Some(vec![Format::named("PCM/48000/16/2").unwrap(), Format::PCM]),
+        Some(vec![
+            Format::from_name("PCM/48000/16/2").unwrap(),
+            Format::PCM
+        ]),
         "48 kHz before 44.1"
     );
 }
@@ -312,13 +315,13 @@ fn samples_come_back_from_every_stereo_format() {
 /// Mono is its two channels mixed, at its depth; stereo, as it is.
 #[test]
 fn a_mono_format_gets_the_channels_mixed() {
-    let mono = Format::named("PCM/44100/16/1").unwrap();
+    let mono = Format::from_name("PCM/44100/16/1").unwrap();
     let channelled = mono.channelled(&[0.5, 0.25, -1.0, 1.0]);
     assert_eq!(*channelled, [0.375, 0.0]);
     let packet = mono.encode(&channelled);
     assert_eq!(packet.len(), 2 * 2, "a sample a frame");
     assert_eq!(mono.decode(&packet), Some(vec![0.375, 0.0]));
-    let eld = Format::named("AAC-ELD/48000/16/1").unwrap();
+    let eld = Format::from_name("AAC-ELD/48000/16/1").unwrap();
     assert_eq!(*eld.channelled(&[0.5, 0.25]), [0.375]);
     assert_eq!(*Format::AAC_ELD.channelled(&[0.5, 0.25]), [0.5, 0.25]);
 }
@@ -337,20 +340,20 @@ fn aac_is_coded_elsewhere_and_kept_as_it_came() {
 /// 16 bits, which round the finest away.
 #[test]
 fn twenty_four_bits_go_big_endian_and_keep_what_sixteen_round_away() {
-    let pcm_48_24 = Format::named("PCM/48000/24/2").unwrap();
+    let pcm_48_24 = Format::from_name("PCM/48000/24/2").unwrap();
     let finest = 1.0 / 8_388_608.0;
     let packet = pcm_48_24.encode(&[0.5, -finest]);
     assert_eq!(packet, [0x40, 0, 0, 0xff, 0xff, 0xff]);
     assert_eq!(pcm_48_24.decode(&packet), Some(vec![0.5, -finest]));
     assert_eq!(Format::PCM.encode(&[0.5, -finest]), [0x40, 0, 0, 0]);
-    let alac_48_24 = Format::named("ALAC/48000/24/2").unwrap();
+    let alac_48_24 = Format::from_name("ALAC/48000/24/2").unwrap();
     let frame = alac_48_24.encode(&[0.5, -finest]);
     assert_eq!(alac_48_24.decode(&frame), Some(vec![0.5, -finest]));
 }
 
 #[test]
 fn louder_than_full_goes_at_full() {
-    let pcm_48_24 = Format::named("PCM/48000/24/2").unwrap();
+    let pcm_48_24 = Format::from_name("PCM/48000/24/2").unwrap();
     assert_eq!(
         pcm_48_24.encode(&[2.0, -2.0]),
         [0x7f, 0xff, 0xff, 0x80, 0, 0]
@@ -361,7 +364,7 @@ fn louder_than_full_goes_at_full() {
         Format::ALAC.decode(&alac),
         Some(vec![32_767.0 / 32_768.0, -1.0])
     );
-    let alac_48_24 = Format::named("ALAC/48000/24/2").unwrap();
+    let alac_48_24 = Format::from_name("ALAC/48000/24/2").unwrap();
     let alac = alac_48_24.encode(&[2.0, -2.0]);
     assert_eq!(
         alac_48_24.decode(&alac),
@@ -382,11 +385,11 @@ fn every_sound() -> Vec<Sound> {
 #[test]
 fn a_sound_is_kept_by_name_and_read_back() {
     for sound in every_sound() {
-        assert_eq!(Sound::named(&sound.name()), Some(sound), "{sound}");
+        assert_eq!(Sound::from_name(&sound.name()), Some(sound), "{sound}");
     }
     assert_eq!(Sound::realtime(Format::ALAC).name(), "ALAC/44100/16/2");
     assert_eq!(
-        Sound::named("ALAC/44100/16/2/buffered"),
+        Sound::from_name("ALAC/44100/16/2/buffered"),
         Some(Sound::buffered(Format::ALAC))
     );
     for name in [
@@ -395,7 +398,7 @@ fn a_sound_is_kept_by_name_and_read_back() {
         "ALAC/44100/16/2/buffered/buffered",
         "ALAC/buffered",
     ] {
-        assert_eq!(Sound::named(name), None, "{name:?}");
+        assert_eq!(Sound::from_name(name), None, "{name:?}");
     }
 }
 
@@ -463,7 +466,7 @@ fn buffered_packets_name_their_formats_by_their_ssrc() {
     .map(|(name, ssrc)| (name.to_owned(), ssrc));
     assert_eq!(named, expected);
     for (name, ssrc) in expected {
-        assert_eq!(Format::from_buffered_ssrc(ssrc), Format::named(&name));
+        assert_eq!(Format::from_buffered_ssrc(ssrc), Format::from_name(&name));
     }
     assert_eq!(Format::PCM.buffered_ssrc(), None);
     assert_eq!(Format::from_buffered_ssrc(0), None);

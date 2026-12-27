@@ -1,5 +1,7 @@
-//! The feed: the app's releases, newest first, as JSON Lines, read as it
-//! comes and no further than the running version.
+//! The feed, which lists the releases of an app with the newest first.
+//!
+//! A feed is a file in the JSON Lines format. The first line is the header,
+//! and each other line is a release:
 //!
 //! ```text
 //! {"signature":"untrusted comment: …\nRU…\ntrusted comment: plays\n…","header":{"app":"plays","latest":"0.3.0","published":…,"expires":…}}
@@ -7,20 +9,25 @@
 //! {"signature":"…","release":{"version":"0.2.0",…}}
 //! ```
 //!
-//! - Each line is a record, the header or a release, and minisign's
-//!   signature of the record's JSON as it is in the line. Each signature's
-//!   trusted comment is the app, so another app's line, signed with the
-//!   same key, isn't taken for this one's.
-//! - The header names the app, the latest version, and when the feed
-//!   expires. Signing it again keeps the releases' lines as they are.
-//! - Versions go down, the first the header's latest, so none can be put
-//!   in or reordered. One left out hides only its notes. Reading stops at
-//!   the header if the latest is the running version or older, and at the
-//!   first release that is.
-//! - Notes are Markdown. A release's downloads, by platform, are the whole
-//!   install and deltas to it from earlier versions, each with its size
-//!   and SHA-256. A release may be for some platforms alone, as a fix for
-//!   one OS is; each platform's newest is the one it updates to.
+//! # Signatures
+//!
+//! Each line contains a minisign signature of its JSON text. The trusted
+//! comment of the signature is the name of the app. This prevents that a line
+//! for another app with the same key is accepted.
+//!
+//! # Order
+//!
+//! The versions must go down from line to line, and the first one must be the
+//! latest version in the header. This prevents that somebody adds or moves a
+//! release. If a line is missing, only its notes are missing. The reader stops
+//! at the first version that is not newer than the running one, so it does not
+//! download the whole feed.
+//!
+//! # Releases
+//!
+//! The notes are in Markdown. For each platform, a release has the whole app,
+//! and can have deltas from earlier versions. A release can be for some
+//! platforms only.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
@@ -54,82 +61,103 @@ struct Line<'a> {
     release: Option<&'a RawValue>,
 }
 
+/// The first line of a feed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Header {
-    /// The app it's for, so one app's feed is never taken for another's.
+    /// The name of the app.
     pub app: String,
+    /// The latest version of the app.
     pub latest: Version,
-    /// When it was published, and when it stops being taken, in seconds
-    /// since 1970 (UTC): a feed served past its time could be one held
-    /// back, keeping the app from a newer release.
+    /// The time when the feed was published, in seconds since 1970 (UTC).
     pub published: u64,
+    /// The time when the feed expires, in seconds since 1970 (UTC). An old
+    /// feed can hide a newer release, so the reader refuses it after this
+    /// time.
     pub expires: u64,
 }
 
+/// A release of the app.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Release {
+    /// The version number.
     pub version: Version,
-    /// In seconds since 1970.
+    /// The time when it was published, in seconds since 1970 (UTC).
     pub published: u64,
-    /// What's new in it, in Markdown.
+    /// The release notes, in Markdown.
     #[serde(default)]
     pub notes: String,
-    /// Each platform's, by `platform()`.
+    /// The downloads by platform. The keys have the format of [`platform`].
     #[serde(default)]
     pub downloads: BTreeMap<String, Download>,
 }
 
-/// A platform's update: the whole install, and deltas from earlier
-/// versions to it.
+/// The downloads of one release for one platform.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Download {
+    /// The whole app.
     #[serde(flatten)]
     pub whole: File,
-    /// By the version each updates from.
+    /// The deltas by the version that they update.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub deltas: BTreeMap<String, File>,
 }
 
-/// A file to download, as it must come.
+/// A file to download.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct File {
-    /// Absolute, or relative to the feed's own.
+    /// The address, which is absolute or relative to the address of the feed.
     pub url: String,
+    /// The size in bytes.
     pub size: u64,
-    /// In lowercase hex.
+    /// The SHA-256 of the file, as hexadecimal text.
     pub sha256: String,
 }
 
 impl File {
-    /// Its URL, relative to the feed's at `base`.
+    /// Returns the absolute address of the file. `base` is the address of the
+    /// feed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the address is not valid.
     pub fn url(&self, base: &Url) -> Result<Url> {
         base.join(&self.url)
             .map_err(|err| Error::Feed(format!("{}: {err}", self.url)))
     }
 }
 
-/// What a feed says that's newer than the running version.
+/// The part of a feed that is newer than the running version.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Feed {
+    /// The header of the feed.
     pub header: Header,
-    /// Each release newer than the running version, newest first.
+    /// The releases that are newer than the running version, with the newest
+    /// first.
     pub releases: Vec<Release>,
 }
 
-/// The platform updates are picked by: the OS and the processor, as Rust
-/// names them, such as `macos-aarch64` or `linux-x86_64`.
+/// Returns the name of this platform, such as `macos-aarch64` or
+/// `linux-x86_64`. It contains the operating system and the processor.
 pub fn platform() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// The public keys a feed may be signed with: more than one while a key
-/// is being replaced.
+/// The public keys that can sign a feed.
+///
+/// There is usually one. While you replace a key, use the old one and the new
+/// one together.
 #[derive(Clone)]
 pub struct Keys(Vec<PublicKey>);
 
 impl Keys {
-    /// Each key as minisign writes it: a `.pub` file's text, or its key
-    /// line alone (`RW…`).
+    /// Reads minisign public keys.
+    ///
+    /// Each key is the text of a `.pub` file, or only its line that starts
+    /// with `RW`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a key is not valid, or if there are no keys.
     pub fn parse<'a>(keys: impl IntoIterator<Item = &'a str>) -> Result<Self> {
         let keys = keys
             .into_iter()
@@ -152,8 +180,13 @@ impl Keys {
         Ok(Self(keys))
     }
 
-    /// The trusted comment of `signature`, as minisign writes it, once it
-    /// holds for `bytes` by any of these keys.
+    /// Checks that one of the keys signed `bytes`, and returns the trusted
+    /// comment of the `signature`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the signature is not valid, or if none of the keys
+    /// made it.
     pub fn verify(&self, bytes: &[u8], signature: &str) -> Result<String> {
         let signature = Signature::decode(signature)
             .map_err(|_| Error::Signature("it isn't a minisign signature".into()))?;
@@ -177,9 +210,15 @@ impl std::fmt::Debug for Keys {
     }
 }
 
-/// Read the feed from `lines` as it comes, if it's `app`'s, each line
-/// signed by one of `keys`, and hasn't expired at `now`: the releases newer
-/// than `running`, reading no further; `None` if there are none.
+/// Reads the feed of `app` up to the version `running`.
+///
+/// `now` is the current time in seconds since 1970. Returns `None` if there is
+/// no newer version.
+///
+/// # Errors
+///
+/// Returns an error if the feed is not valid, is expired, belongs to another
+/// app, or has a line that none of the `keys` signed.
 pub fn read(
     mut lines: impl BufRead,
     keys: &Keys,
@@ -191,8 +230,14 @@ pub fn read(
     read_releases(lines, header, keys, app, running)
 }
 
-/// The feed's header, its first line from `lines`, if it's `app`'s, signed
-/// by one of `keys`, and hasn't expired at `now`.
+/// Reads the first line of the feed of `app`.
+///
+/// `now` is the current time in seconds since 1970.
+///
+/// # Errors
+///
+/// Returns an error if the header is not valid, is expired, belongs to another
+/// app, or is not signed by one of the `keys`.
 pub fn read_header(lines: &mut impl BufRead, keys: &Keys, app: &str, now: u64) -> Result<Header> {
     let first = line(lines, HEADER_LIMIT)?.ok_or_else(|| Error::Feed("it's empty".into()))?;
     let header: Header = signed(&first, HEADER, keys, app, "the header")?;
@@ -205,7 +250,14 @@ pub fn read_header(lines: &mut impl BufRead, keys: &Keys, app: &str, now: u64) -
     Ok(header)
 }
 
-/// The rest of the feed `header` heads, from `lines`, as `read` says.
+/// Reads the releases that follow `header`, up to the version `running`.
+///
+/// Returns `None` if there is no newer version.
+///
+/// # Errors
+///
+/// Returns an error if a line is not valid, is in the wrong order, belongs to
+/// another app, or is not signed by one of the `keys`.
 pub fn read_releases(
     mut lines: impl BufRead,
     header: Header,
@@ -322,8 +374,14 @@ fn check_downloads(release: &Release) -> Result<()> {
     Ok(())
 }
 
-/// The header's line, signed by `sign`, which gives minisign's signature,
-/// its trusted comment the app, of the text it's given.
+/// Creates the line for `header`.
+///
+/// `sign` gets the JSON text, and returns its minisign signature. The trusted
+/// comment must be the name of the app.
+///
+/// # Errors
+///
+/// Returns the error of `sign`.
 pub fn header_line<E>(
     header: &Header,
     sign: impl FnOnce(&str) -> std::result::Result<String, E>,
@@ -335,7 +393,14 @@ pub fn header_line<E>(
     )
 }
 
-/// A release's line, signed by `sign`, as for `header_line`.
+/// Creates the line for `release`.
+///
+/// `sign` gets the JSON text, and returns its minisign signature. The trusted
+/// comment must be the name of the app.
+///
+/// # Errors
+///
+/// Returns the error of `sign`.
 pub fn release_line<E>(
     release: &Release,
     sign: impl FnOnce(&str) -> std::result::Result<String, E>,
@@ -356,7 +421,7 @@ fn signed_line<E>(
     Ok(format!("{{\"signature\":{signature},\"{name}\":{record}}}"))
 }
 
-/// The feed: the header's line, then the releases'.
+/// Joins the line of the header and the lines of the releases into a feed.
 pub fn join(header: &str, releases: &[String]) -> String {
     let mut feed = String::new();
     for line in std::iter::once(header).chain(releases.iter().map(String::as_str)) {
@@ -366,15 +431,21 @@ pub fn join(header: &str, releases: &[String]) -> String {
     feed
 }
 
-/// The header of the feed `text`, its signature unchecked.
+/// Reads the header of a feed without a check of its signature.
+///
+/// # Errors
+///
+/// Returns an error if the header is not valid.
 pub fn header(text: &str) -> Result<Header> {
     let first = text.lines().next().unwrap_or_default();
     let (_, header) = record(first.as_bytes(), HEADER, "the header")?;
     parse(header.as_bytes(), "the header")
 }
 
-/// The releases' lines in the feed `text`, as they are, so a release can
-/// go before them, or the header be signed again, without changing them.
+/// Returns the lines of the releases in a feed, without changes.
+///
+/// Use this to add a release or to sign the header again. The signatures of
+/// the other lines stay correct.
 pub fn release_lines(text: &str) -> Vec<String> {
     text.lines()
         .skip(1)
@@ -383,8 +454,12 @@ pub fn release_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Each release in the lines of `releases`, as `release_lines` gives them,
-/// their signatures unchecked.
+/// Reads the releases in lines from [`release_lines`], without a check of
+/// their signatures.
+///
+/// # Errors
+///
+/// Returns an error if a line is not valid.
 pub fn releases(releases: &[String]) -> Result<Vec<Release>> {
     releases
         .iter()
@@ -392,13 +467,22 @@ pub fn releases(releases: &[String]) -> Result<Vec<Release>> {
         .collect()
 }
 
-/// The release in a release's `line`, once its signature holds by one of
-/// `keys` and is `app`'s.
+/// Reads the release in `line`, and checks its signature.
+///
+/// # Errors
+///
+/// Returns an error if the line is not valid, belongs to another app, or is
+/// not signed by one of the `keys`.
 pub fn release_signed(line: &str, keys: &Keys, app: &str) -> Result<Release> {
     signed(line.as_bytes(), RELEASE, keys, app, "a release")
 }
 
-/// A release's `line`: its signature, unchecked, and the release.
+/// Returns the signature and the release in `line`, without a check of the
+/// signature.
+///
+/// # Errors
+///
+/// Returns an error if the line is not valid.
 pub fn release_record(line: &str) -> Result<(String, Release)> {
     let (signature, release) = record(line.as_bytes(), RELEASE, "a release")?;
     Ok((signature, parse(release.as_bytes(), "a release")?))

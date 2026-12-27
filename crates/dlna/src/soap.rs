@@ -1,5 +1,7 @@
-//! UPnP's actions: SOAP over HTTP, each a POST to a service's control URL,
-//! and the faults a device refuses with.
+//! UPnP actions, which are SOAP requests over HTTP.
+//!
+//! Each action is a POST request to the control address of a service. A device
+//! that refuses an action answers with a [`Fault`].
 
 use std::time::Duration;
 
@@ -15,49 +17,52 @@ pub const ANSWER: Duration = Duration::from_secs(10);
 const ENVELOPE: &str = "http://schemas.xmlsoap.org/soap/envelope/";
 const ENCODING: &str = "http://schemas.xmlsoap.org/soap/encoding/";
 
-/// Why a device refused an action, by UPnP's number for it.
+/// The reason that a renderer refused an action, based on the UPnP error code.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fault {
-    /// 401: it hasn't that action.
+    /// The renderer does not have this action (401).
     InvalidAction,
-    /// 402: the arguments are wrong.
+    /// The arguments are wrong (402).
     InvalidArgs,
-    /// 501: it tried and failed.
+    /// The action failed (501).
     ActionFailed,
-    /// 600 and 601: an argument's value is wrong, or out of range.
+    /// The value of an argument is wrong or out of range (600 and 601).
     InvalidValue,
-    /// 602: an optional action it hasn't.
+    /// The renderer does not support this optional action (602).
     NotImplemented,
-    /// 701: not now, as Play with nothing set or Seek while stopped.
+    /// The action is not possible in the current state (701). For example,
+    /// there is no media to play.
     TransitionNotAvailable,
-    /// 702: it has nothing to play.
+    /// There is nothing to play (702).
     NoContents,
-    /// 703: it couldn't read what it was given.
+    /// The renderer cannot read the media (703).
     ReadError,
-    /// 704: it can't play that format.
+    /// The renderer does not support the format (704).
     FormatNotSupported,
-    /// 705: another controller has it locked.
+    /// Another program has locked the renderer (705).
     TransportLocked,
-    /// 710: it doesn't seek that way.
+    /// The renderer does not support this kind of seek (710).
     SeekModeNotSupported,
-    /// 711: it can't seek there.
+    /// The position of the seek is not valid (711).
     IllegalSeekTarget,
-    /// 714: it doesn't take that MIME type.
+    /// The renderer does not support the MIME type (714).
     IllegalMimeType,
-    /// 715: what it was given is busy.
+    /// The media is busy (715).
     ContentBusy,
-    /// 716: it couldn't find what it was given.
+    /// The renderer cannot find the media (716).
     ResourceNotFound,
-    /// 717: it doesn't play at that speed.
+    /// The renderer does not support this playback speed (717).
     PlaySpeedNotSupported,
-    /// AVTransport's 718 and RenderingControl's 702: no such instance.
+    /// The instance does not exist (718 for `AVTransport`, 702 for
+    /// `RenderingControl`).
     InvalidInstanceId,
-    /// Another number.
+    /// Another error code.
     Other,
 }
 
 impl Fault {
-    /// What `code` means from `service`, as each numbers its own from 700.
+    /// Returns the meaning of `code` for this `service`. The codes from 700
+    /// have a different meaning in each service.
     pub fn from_code(service: &str, code: u16) -> Self {
         let rendering = service.contains(":RenderingControl:");
         match code {

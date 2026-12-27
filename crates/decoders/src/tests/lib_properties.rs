@@ -86,7 +86,7 @@ fn another_decoder_is_taken_just_where_the_pick_decodes_on_no_gpu_and_it_does(tc
                 .find(here)
         })
         .flatten();
-    let instead = instead_of(&default);
+    let instead = hardware_alternative(&default);
     if instead.is_some() {
         tc.event("another taken");
     }
@@ -169,11 +169,15 @@ fn a_gpu_frame_copied_into_the_last_ones_memory_is_as_one_copied_into_new(tc: Te
 #[hegel::test]
 fn none_is_taken_instead_of_a_decoder_taken_instead(tc: TestCase) {
     let default = video_decoder(&tc);
-    let Some(instead) = instead_of(&default) else {
+    let Some(instead) = hardware_alternative(&default) else {
         return;
     };
     tc.event("another taken");
-    assert!(instead_of(&instead).is_none(), "for {}", instead.name());
+    assert!(
+        hardware_alternative(&instead).is_none(),
+        "for {}",
+        instead.name()
+    );
 }
 
 /// Whatever frame in memory it's given, of any clip, decoded or blank,

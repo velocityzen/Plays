@@ -1,7 +1,9 @@
-//! The palette drawn over its window: the field, the rows under their
-//! headings, the note and the footer; the keys and clicks that move among
-//! the rows and pick one, and what's picked sent on as a command to run.
-//! The app is what it reads to ask with (`Lookup`).
+//! The view that draws the palette over its window.
+//!
+//! It draws the search field, the rows with their headings, the note and the
+//! footer. It handles the keys and clicks that select and pick a row, and
+//! reports the command to run as a [`PaletteEvent`]. It also implements
+//! [`Lookup`] for the app.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -58,6 +60,8 @@ const CONTEXT: &str = "CommandPalette";
 /// that work anywhere or in a player then stay out of the way.
 const RECORDING: &str = "CommandPalette Recording";
 
+/// Binds the keys that work inside the palette: the arrow keys, Return, Escape
+/// and ⌘Return.
 pub fn bind_keys(cx: &mut App) {
     let context = Some(CONTEXT);
     cx.bind_keys([
@@ -118,9 +122,10 @@ impl Lookup for App {
     }
 }
 
+/// An event of the palette for its window.
 #[derive(Clone, Debug)]
 pub enum PaletteEvent {
-    /// Run this, from the palette.
+    /// The user picked something, and the window must run this invocation.
     Run(Invocation),
     Dismiss,
 }
@@ -135,6 +140,7 @@ pub(super) struct RowParts {
     pub details: Div,
 }
 
+/// The view of an open palette.
 pub struct PaletteView {
     pub(super) palette: Palette,
     pub(super) input: Entity<TextInput>,
@@ -154,8 +160,11 @@ pub struct PaletteView {
 impl EventEmitter<PaletteEvent> for PaletteView {}
 
 impl PaletteView {
-    /// A palette listing `listing`, whose commands act on `window`, in the
-    /// place of the one as far in as `before`, if any.
+    /// Opens a palette with the content `listing`, whose commands act on
+    /// `window_target`.
+    ///
+    /// `before` is the sheet of a palette that this one replaces. The new
+    /// sheet continues its animation. The search field gets the focus.
     pub fn new(
         window_target: Target,
         listing: Listing,
@@ -182,7 +191,8 @@ impl PaletteView {
         }
     }
 
-    /// Whether it's up, and how far in it is.
+    /// Returns the state of the sheet: whether it is open, and how far its
+    /// animation is.
     pub fn sheet(&self) -> Sheet {
         self.sheet
     }
@@ -196,6 +206,8 @@ impl PaletteView {
         }
     }
 
+    /// Gives the focus to the search field, or to the palette itself while the
+    /// keys of a command are being changed.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.changing.is_some() {
             window.focus(&self.focus_handle);
@@ -204,7 +216,8 @@ impl PaletteView {
         }
     }
 
-    /// Whether it lists commands, not places.
+    /// Returns `true` if the palette lists commands, and `false` if it lists
+    /// places.
     pub fn lists_commands(&self) -> bool {
         self.palette.lists_commands()
     }
@@ -363,7 +376,7 @@ impl PaletteView {
             .filter(|spec| spec.takes_keys())
         {
             self.start_changing(spec, window, cx);
-        } else if self.palette.selected_adds() {
+        } else if self.palette.selected_has_add_command() {
             self.pick_added(cx);
         }
     }
@@ -500,7 +513,7 @@ impl PaletteView {
             (None, Listing::Places(_)) => "Go",
         };
         let changes = self.palette.selected_spec().is_some_and(Spec::takes_keys);
-        let adds = self.palette.selected_adds();
+        let adds = self.palette.selected_has_add_command();
         div()
             .debug_selector(|| "palette-footer".into())
             .flex()
@@ -724,7 +737,7 @@ impl PaletteView {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(highlighted(label, &row.at)),
+                            .child(highlighted(label, &row.offsets)),
                     )
                     .when_some(group, |this, group| {
                         this.child(div().flex_none().text_color(muted).child(group))

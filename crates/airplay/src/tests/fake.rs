@@ -73,8 +73,8 @@ fn an_answer_cut_short_comes_without_its_last_byte() {
 fn each_packet_comes_with_when_it_came_on_its_clock() {
     let start = Instant::now();
     let (heard, sent) = (Clock::stepped(start), Clock::stepped(start));
-    let fake = FakeReceiver::start_by(Kind::Speaker, heard.clone());
-    let (mut stream, _events) = AudioStream::connect_by(
+    let fake = FakeReceiver::start_with_clock(Kind::Speaker, heard.clone());
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &Sender::new("Plays test"),

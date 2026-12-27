@@ -284,7 +284,7 @@ fn with_motion_reduced_the_logo_stays_in_its_place(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     let home = logo(&mut cx);
     let reduce = |cx: &mut VisualTestContext, reduce: bool| {
-        cx.update(|_, cx| motion::reduce(reduce, cx));
+        cx.update(|_, cx| motion::set_reduced(reduce, cx));
         cx.run_until_parked();
     };
     reduce(&mut cx, true);

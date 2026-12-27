@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 
-use super::hooks::MOST_KEYS;
+use super::hooks::MAX_KEYS;
 use super::*;
 use crate::testing::test_folder;
 
@@ -258,20 +258,20 @@ fn a_pictures_keyframes_are_kept_a_tenth_of_a_second_apart_and_a_sounds_a_second
 fn no_more_keyframes_are_kept_than_the_most_the_newest_first() {
     let mut recorder = recording("timeshift-most-keys", CAPACITY);
     let mut reader = recorder.reader(never);
-    let count = MOST_KEYS as i64 * 3;
+    let count = MAX_KEYS as i64 * 3;
     for n in 0..count {
         assert!(recorder.record(&packet(0, n * 100, true, b"")).unwrap());
     }
     let kept = keys(&recorder);
-    assert_eq!(kept.len(), MOST_KEYS);
-    let newest: Vec<_> = (count - MOST_KEYS as i64..count)
+    assert_eq!(kept.len(), MAX_KEYS);
+    let newest: Vec<_> = (count - MAX_KEYS as i64..count)
         .map(|n| (0, ms(n * 100)))
         .collect();
     assert_eq!(kept, newest);
     reader.seek_before(0, None).unwrap();
     assert_eq!(
         next_time(&mut reader),
-        Some((count - MOST_KEYS as i64) * 100)
+        Some((count - MAX_KEYS as i64) * 100)
     );
     reader.seek_after(SECOND * count / 10 - SECOND).unwrap();
     assert_eq!(next_time(&mut reader), Some(count * 100 - 1000));
@@ -548,7 +548,7 @@ fn without_a_tests_hooks_a_recording_keeps_as_many_keys_as_the_apps() {
     use super::Hooks;
     use super::hooks::Hooked;
 
-    assert_eq!(<Unhooked as Hooks>::most_keys(), super::MOST_KEYS);
-    assert_eq!(super::MOST_KEYS, 1 << 20);
-    assert_eq!(Hooked::most_keys(), MOST_KEYS);
+    assert_eq!(<Unhooked as Hooks>::most_keys(), super::MAX_KEYS);
+    assert_eq!(super::MAX_KEYS, 1 << 20);
+    assert_eq!(Hooked::most_keys(), MAX_KEYS);
 }

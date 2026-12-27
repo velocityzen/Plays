@@ -2,7 +2,7 @@
 
 use gpui::{Bounds, Corners, DevicePixels, Pixels, black, checkerboard, point, px, rgb, size};
 
-use ui::theme::player::{CHECKER_GREYS, CHECKER_SQUARE};
+use ui::theme::player::{CHECKER_GRAYS, CHECKER_SQUARE};
 
 fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
     Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
@@ -15,7 +15,7 @@ fn brightness(grey: u32) -> f32 {
 
 #[test]
 fn the_checkerboard_alternates_its_greys_square_by_square() {
-    let [first, second] = CHECKER_GREYS.map(rgb);
+    let [first, second] = CHECKER_GRAYS.map(rgb);
     let square = f32::from(CHECKER_SQUARE);
     let (width, height) = (4 * square as usize, 2 * square as usize);
     let pixels = gpui::render_offscreen(
@@ -27,7 +27,7 @@ fn the_checkerboard_alternates_its_greys_square_by_square() {
         &[],
         &[],
     );
-    let [first, second] = CHECKER_GREYS.map(brightness);
+    let [first, second] = CHECKER_GRAYS.map(brightness);
     // Each square's middle, and its corners, the first grey's where the
     // square's column and row add up to an even number.
     let inset = [0, square as usize / 2, square as usize - 1];

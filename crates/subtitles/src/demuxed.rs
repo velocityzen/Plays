@@ -1,30 +1,46 @@
-//! Subtitles FFmpeg demuxes but has no decoder for, read here from their
-//! packets: WebVTT in MP4 (`webvtt::mp4`) and in Matroska
-//! (`webvtt::matroska`), and TTML in MP4 (`ttml::mp4`); and MP4 timed
-//! text (`mov_text`), whose decoder reads only some of it.
+//! Reads subtitle streams that FFmpeg can demux but not completely decode.
+//!
+//! They are WebVTT in MP4 and Matroska, TTML in MP4, and MP4 timed text.
+//! FFmpeg has a decoder for MP4 timed text, but the decoder ignores a part of
+//! the format.
+//!
+//! 1. Recognize the stream with [`Demuxed::of`].
+//! 2. For an MP4 file on disk, add the details of the file with
+//!    [`Demuxed::with_file_details`].
+//! 3. Read each packet with [`Demuxed::cues`].
 
 use std::path::Path;
 
 use crate::webvtt::{self, Header};
 use crate::{Text, moov, mov_text, ttml};
 
-/// A subtitle stream FFmpeg demuxes but can't decode, or not all of.
+/// A subtitle stream whose packets this crate reads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Demuxed {
-    /// WebVTT in MP4, its header its sample entry's, where it's given.
+    /// WebVTT in MP4, with its header.
+    ///
+    /// The header is empty until [`Demuxed::with_file_details`] reads it, if
+    /// FFmpeg does not give it.
     Mp4Webvtt(Header),
-    /// WebVTT in Matroska, its header its track's private data.
+    /// WebVTT in Matroska or WebM, with its header.
     MatroskaWebvtt(Header),
-    /// TTML in MP4, or in ISMV, as it's tagged.
+    /// TTML in MP4 or in Smooth Streaming files (ISMV), with the tag that
+    /// tells them apart.
+    ///
+    /// The tags are [`ttml::mp4::TAG`] and [`ttml::mp4::ISMV_TAG`].
     Ttml(u32),
-    /// MP4 timed text, starting as its sample entry says.
+    /// MP4 timed text, with the description of its default style and box.
     MovText(mov_text::Entry),
 }
 
 impl Demuxed {
-    /// The stream whose codec FFmpeg names `codec` (`none` where it names
-    /// none), its container tags `tag`, with `extradata`, if it's one read
-    /// here.
+    /// Returns the stream if this crate reads its packets.
+    ///
+    /// `codec` is the FFmpeg name of the codec, or `"none"` if FFmpeg has no
+    /// name for it. `tag` is the codec tag of the container, and `extradata`
+    /// is the configuration data of the stream.
+    ///
+    /// Returns `None` for all other streams, which FFmpeg decodes.
     pub fn of(codec: &str, tag: u32, extradata: &[u8]) -> Option<Self> {
         match codec {
             "none" if tag == webvtt::mp4::TAG => {
@@ -41,11 +57,14 @@ impl Demuxed {
         }
     }
 
-    /// It as its stream of ID `id` (FFmpeg's) in the MP4 file at `path`
-    /// is, where the file's movie says more of it than FFmpeg gives: read
-    /// from the file only then.
+    /// Returns the stream with the details that only the MP4 file has.
+    ///
+    /// They are the header of a WebVTT track, and the place of a timed text
+    /// track on the picture. `id` is the ID of the stream in FFmpeg. For other
+    /// streams, the function does not open the file. If the file cannot be
+    /// read, the stream does not change.
     #[must_use]
-    pub fn in_file(self, path: &Path, id: i32) -> Self {
+    pub fn with_file_details(self, path: &Path, id: i32) -> Self {
         if !self.in_moov() {
             return self;
         }
@@ -89,7 +108,7 @@ impl Demuxed {
         }
     }
 
-    /// Its codec's name, as a track's is shown.
+    /// Returns the name of the codec, for example `"webvtt"`.
     pub fn codec(&self) -> &'static str {
         match self {
             Self::Mp4Webvtt(_) | Self::MatroskaWebvtt(_) => "webvtt",
@@ -98,12 +117,18 @@ impl Demuxed {
         }
     }
 
-    /// What a packet holding `data` shows from `start` till `end`
-    /// (seconds; `None` where it's open), `addition` its Matroska block's
-    /// (of ID `webvtt::matroska::ADDITION`), in a stream whose ticks last
-    /// `tick` seconds (its time base, which timed text's karaoke counts
-    /// in): `each` cue's times and texts, in order, none where it shows
-    /// nothing. Bytes that aren't UTF-8 are replaced.
+    /// Reads one packet and calls `each` with the start, the end and the texts
+    /// of each cue.
+    ///
+    /// `data` is the contents of the packet. `addition` is the extra data of a
+    /// Matroska block with the ID [`webvtt::matroska::ADDITION`], if there is
+    /// any. `start` and `end` are the times of the packet in seconds, and an
+    /// `end` of `None` means that it is not known. `tick` is the length of one
+    /// time unit of the stream, in seconds.
+    ///
+    /// The cues are in order, and their times are in seconds. `each` is not
+    /// called if the packet shows nothing. Bytes that are not valid UTF-8 are
+    /// replaced.
     pub fn cues(
         &self,
         data: &[u8],

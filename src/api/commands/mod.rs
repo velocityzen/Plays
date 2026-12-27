@@ -1,4 +1,4 @@
-//! The commands, a file for each namespace, in the order they're listed.
+//! The commands and the events, in one file for each namespace.
 
 mod app;
 mod audio;
@@ -28,7 +28,7 @@ use crate::block::Block;
 use crate::player_window::all::Blocks;
 use media::tracks::TrackKind;
 
-/// Every namespace's commands.
+/// The commands of every namespace, in the order in which lists show them.
 pub const ALL: [&[Spec]; 13] = [
     app::COMMANDS,
     window::COMMANDS,
@@ -45,7 +45,7 @@ pub const ALL: [&[Spec]; 13] = [
     cli::COMMANDS,
 ];
 
-/// The events of each namespace that has any, in the order of `ALL`.
+/// The events of each namespace that has events, in the order of [`ALL`].
 pub const EVENTS: [(&str, &[EventKind]); 11] = [
     ("app", app::EVENTS),
     ("window", window::EVENTS),
@@ -64,8 +64,7 @@ pub const EVENTS: [(&str, &[EventKind]); 11] = [
 const DROPPED: &str = "files that you drop on a window or pick after `window.open_files` or \
      `window.open_url` asks for them";
 
-/// The namespaces, in the order Settings → Shortcuts lists their commands,
-/// each with its title there.
+/// The namespaces with their titles, in the order of Settings → Shortcuts.
 pub const NAMESPACES: [(&str, &str); 20] = [
     ("block.playback", "Playback"),
     ("window.playback", "Playback in a window"),
@@ -94,20 +93,23 @@ pub const NAMESPACES: [(&str, &str); 20] = [
 const PANELS_SET: &str = "an action in Settings that turns a panel over the video on or off, \
      imports a settings file or resets every setting";
 
-/// What a feature's commands do with it: `<feature>.toggle`, `.on` and
+/// A change to a feature that can be on or off.
+///
+/// Such a feature has three commands, whose ids end in `.toggle`, `.on` and
 /// `.off`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
-    /// On if it's off, else off.
+    /// Turns the feature on if it is off, and off if it is on.
     Toggle,
-    /// On, unless it is already.
+    /// Turns the feature on, or leaves it on.
     On,
-    /// Off, unless it is already.
+    /// Turns the feature off, or leaves it off.
     Off,
 }
 
 impl Switch {
-    /// Whether it's to be on, given whether it is.
+    /// Returns whether the feature must be on after the change. `on` is
+    /// whether it is on now.
     pub fn turn(self, on: bool) -> bool {
         match self {
             Self::Toggle => !on,
@@ -165,7 +167,7 @@ struct Track {
     number: Option<usize>,
 }
 
-/// The command picking one of a block's tracks of `kind`.
+/// Returns the id of the command that selects a track of the kind `kind`.
 pub fn pick_command(kind: TrackKind) -> &'static str {
     match kind {
         TrackKind::Video => "block.video.select_track",
@@ -174,8 +176,10 @@ pub fn pick_command(kind: TrackKind) -> &'static str {
     }
 }
 
-/// Play the block in front's track of `kind` numbered `number`, from 1
-/// as the tracks menu lists them; none, for no subtitles.
+/// Returns the action that selects a track of the active block.
+///
+/// `number` counts the tracks of this kind from 1, as the menu of tracks does.
+/// For subtitles, `None` turns them off.
 pub fn pick_track(kind: TrackKind, number: Option<usize>) -> Run {
     Run::with(pick_command(kind), json!({"number": number}))
 }

@@ -1,9 +1,10 @@
-//! Frames filtered as they come: each deblocked as it comes, and, where
-//! deinterlaced, held till the one after it has come, as a field is made
-//! from the fields either side of it in time, then given back as two
-//! frames, a field each. Frames marked progressive pass between them as
-//! they are, or deblocked; a frame that can't be filtered passes as it is,
-//! said once.
+//! Filters the frames of a video in order.
+//!
+//! A deinterlaced frame needs the frames before and after it. The filter
+//! therefore keeps each frame until the next one arrives.
+//!
+//! If a frame cannot be filtered, it is returned without changes, and the
+//! reason is logged once.
 
 use ffmpeg_next::frame;
 
@@ -21,13 +22,15 @@ use os::{Gpu, Planes};
 #[cfg(target_os = "macos")]
 pub use os::{buffer_layout, pixel_buffer, pixel_buffer_pool};
 
-/// A frame filtered, and when it shows.
+/// A frame that is ready to show.
 pub struct Filtered {
+    /// The frame. It is not marked as interlaced if it was filtered.
     pub frame: frame::Video,
-    /// In the times frames were given with.
+    /// The time when the frame is shown, in the unit of the times for
+    /// [`Filter::push`].
     pub time: f64,
-    /// Whether it's the second field of the frame given, shown halfway to
-    /// the frame after it.
+    /// Whether this is the second field of an interlaced frame. It is shown
+    /// halfway between that frame and the next one.
     pub second: bool,
 }
 
@@ -41,7 +44,10 @@ struct Held {
     planes: Option<Planes>,
 }
 
-/// Filters a stream of frames, in order.
+/// Filters the frames of one video.
+///
+/// The GPU is used only when the first frame needs it. If there is no GPU, the
+/// frames are returned without changes.
 pub struct Filter {
     filters: Filters,
     /// How long a frame shows, in the times frames are given with, where
@@ -58,8 +64,11 @@ pub struct Filter {
 }
 
 impl Filter {
-    /// Filtering frames as `filters` says, a frame showing `duration` where
-    /// the frame after it doesn't say.
+    /// Creates a filter.
+    ///
+    /// `duration` is the duration of a frame, in the unit of the times for
+    /// [`push`](Self::push). It is used if the time of the next frame is not
+    /// known or not plausible.
     pub fn new(filters: Filters, duration: f64) -> Self {
         Self {
             filters,
@@ -71,8 +80,9 @@ impl Filter {
         }
     }
 
-    /// Filter frames as `filters` says from now on, those held let go of,
-    /// as after a seek.
+    /// Changes the filters for the next frames. If they are different, this
+    /// removes the frame that the filter keeps, as [`reset`](Self::reset)
+    /// does.
     pub fn set(&mut self, filters: Filters) {
         if filters != self.filters {
             self.filters = filters;
@@ -80,15 +90,22 @@ impl Filter {
         }
     }
 
-    /// Let go of the frames held, as after a seek.
+    /// Removes the frames that the filter keeps. Call this after a seek.
     pub fn reset(&mut self) {
         self.before = None;
         self.held = None;
     }
 
-    /// Filter `frame`, which shows at `time`: what's ready, in order. Where
-    /// frames are deinterlaced, that's the frame before it, as fields, or
-    /// as it was if it's progressive, and nothing for the first.
+    /// Filters a frame that is shown at `time`, and returns the frames that
+    /// are ready.
+    ///
+    /// Without deinterlacing, this is the frame itself. With deinterlacing,
+    /// the result belongs to the previous frame, and is empty for the first
+    /// one. An interlaced frame becomes two frames, and a progressive one
+    /// stays one frame.
+    ///
+    /// If the frame cannot be read from GPU memory, the function logs this
+    /// once and ignores the frame.
     pub fn push(&mut self, frame: &frame::Video, time: f64) -> Vec<Filtered> {
         let Some(frame) = self.reachable(frame) else {
             return Vec::new();
@@ -116,7 +133,7 @@ impl Filter {
         ready
     }
 
-    /// The frames left once the last has been given.
+    /// Returns the last frames. Call this after the last frame of the video.
     pub fn finish(&mut self) -> Vec<Filtered> {
         let ready = match self.held.take() {
             Some(held) => self.release(held, None),

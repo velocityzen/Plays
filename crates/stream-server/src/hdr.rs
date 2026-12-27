@@ -1,13 +1,12 @@
-//! HDR converted for a device that isn't given it: fitted to SDR as Plays
-//! shows it on an SDR screen, by the `hdr` crate's tone curve, so a cast
-//! looks as the file does there, not washed out, as PQ's or HLG's codes
-//! look taken for BT.709's. Dolby Vision's IPT, which no device is sent as
-//! it is, is reshaped by its RPU into HDR10 for one that shows HDR10, and
-//! fitted to SDR as HDR10 is for one that doesn't.
+//! The conversion of HDR frames on the CPU.
 //!
-//! Fitted to SDR, its BT.2020 colors become BT.709's, and the light is
-//! coded for a TV's BT.1886 (a power of 2.4), the `hdr` crate's rows
-//! (`TvMapper`) doing the work, a block of pixels at a time.
+//! HDR video for a device that shows only SDR becomes SDR, with the tone
+//! mapping of the `hdr` crate. The colors change from BT.2020 to BT.709, and
+//! the brightness follows the BT.1886 curve of a TV, a power of 2.4.
+//!
+//! Dolby Vision in the IPT color space is not correct on any device without
+//! its metadata. The metadata of each frame (the RPU) converts it to HDR10, or
+//! to SDR.
 
 use std::ffi::c_uint;
 use std::ptr::NonNull;
@@ -130,10 +129,17 @@ impl Converter {
         self.mapper.set_tone_curve(tone.curve);
     }
 
-    /// `from` converted as `conversion` says into `to`, at its size and in
-    /// its format, which it's tagged in: BT.709 for SDR, BT.2020 and PQ for
-    /// HDR10. `from` was cropped by `cropped` pixels from its left, top,
-    /// right and bottom, after its shot's bars were set.
+    /// Converts a frame into another frame, at the size and in the format of
+    /// the second frame.
+    ///
+    /// The result gets the tags of its colors: BT.709 for SDR, or BT.2020 with
+    /// PQ for HDR10. `cropped` gives the pixels that were removed from the
+    /// left, top, right and bottom of `from`. The black bars in its Dolby
+    /// Vision metadata do not include this crop.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot scale the frame.
     pub fn run(
         &mut self,
         from: &frame::Video,

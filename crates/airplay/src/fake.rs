@@ -1,13 +1,13 @@
-//! A pretend receiver on this computer, for tests: a TV that pairs with a
-//! PIN or has a password, an AirPlay 1 TV open to everyone, asking for the
-//! code it shows or with a password, an AirPlay 2 speaker open to
-//! everyone, or an AirPlay 1 speaker, plain or encrypted. It's a receiver
-//! (`crate::receiver`) that keeps every request, and turns the sound it's
-//! sent back into samples, each packet with when it came on a clock it's
-//! given. The TV queues what it's told to play on a remote-control stream,
-//! as tvOS does, or, refusing the stream, is told with `/play`, as the
-//! AirPlay 1 TV always is. The AirPlay 2 speaker keeps a PTP clock, which
-//! it says, once told its peers, to the port a test names.
+//! A receiver for tests, which runs in the same process.
+//!
+//! It is a [`Receiver`] that can act as different
+//! kinds of TVs and speakers. It keeps every request, and decodes the sound
+//! that it gets into samples. A test can look at its state, and change how it
+//! behaves.
+//!
+//! The TV accepts a queue on a remote-control stream, as tvOS does. A test can
+//! also make it refuse the stream, and then the sender uses `/play`. The
+//! AirPlay 2 speaker has a PTP clock.
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -29,41 +29,51 @@ use crate::receiver::{
 };
 pub use crate::receiver::{Packet, Received, Shown};
 
-/// What the fake is.
+/// The kind of receiver to imitate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// An Apple TV, which pairs once with this PIN.
+    /// An Apple TV that needs pairing with the PIN `pin` once.
     Tv { pin: &'static str },
-    /// An AirPlay 1 TV open to everyone, as an Apple TV 3: no pairing, yet
-    /// AirPlay 2's session taken, with an event connection, plain; a
-    /// remote-control stream answered with nothing, so it's told with
-    /// `/play`; and its buffer said to be empty all the while it plays.
+    /// An AirPlay 1 TV that is open to everyone, such as an Apple TV 3.
+    ///
+    /// It accepts a session of AirPlay 2 without pairing or encryption. It
+    /// does not answer on a remote-control stream, so the sender must use
+    /// `/play`. It always reports that its buffer is empty.
     OldTv,
-    /// The AirPlay 1 TV set to ask for the code it shows, as an Apple TV 3
-    /// set to Onscreen Code: paired with that code, and asked for it by
-    /// HTTP Digest once on each connection, before all but pairing. It may
-    /// show another (`show_code`).
+    /// An AirPlay 1 TV that asks for the code `code`, such as an Apple TV 3
+    /// with the setting Onscreen Code.
+    ///
+    /// It accepts the code for pairing, and also asks for it with HTTP Digest
+    /// once on each connection. A test can change the code with
+    /// [`show_code`](FakeReceiver::show_code).
     CodeTv { code: &'static str },
-    /// The AirPlay 1 TV with a password, as an Apple TV 3 set to Require
-    /// Password: asked for it by HTTP Digest once on each connection,
-    /// before all but pairing, and never paired with. It may be changed
-    /// (`change_password`).
+    /// An AirPlay 1 TV with the password `password`, such as an Apple TV 3
+    /// with the setting Require Password.
+    ///
+    /// It asks for the password with HTTP Digest once on each connection, and
+    /// has no pairing. A test can change the password with
+    /// [`change_password`](FakeReceiver::change_password).
     PasswordTv { password: &'static str },
-    /// An Apple TV with a password, as tvOS 27 set to Require Password:
-    /// transient pairing with the password as the PIN, never 3939, then as
-    /// `Tv`. It may be changed (`change_password`).
+    /// An Apple TV with the password `password`, such as one with tvOS 27 and
+    /// the setting Require Password.
+    ///
+    /// It accepts the password as the PIN of transient pairing. After that, it
+    /// behaves like [`Tv`](Self::Tv). A test can change the password with
+    /// [`change_password`](FakeReceiver::change_password).
     LockedTv { password: &'static str },
-    /// An AirPlay 2 speaker, open to everyone: transient pairing.
+    /// An AirPlay 2 speaker that is open to everyone.
     Speaker,
-    /// An AirPlay 2 speaker told what plays as MediaRemote does (features
-    /// bit 50), as a HomePod: otherwise as `Speaker`.
+    /// An AirPlay 2 speaker that accepts information about the media in one
+    /// message, such as a HomePod. In all other ways, it behaves like
+    /// [`Speaker`](Self::Speaker).
     HomePod,
-    /// An AirPlay 1 speaker: no pairing, unencrypted sound.
+    /// An AirPlay 1 speaker without pairing and without encryption.
     OldSpeaker,
-    /// An AirPlay 1 speaker that takes sound only encrypted, and doesn't say
-    /// its features, as the first AirPort Express: the key comes wrapped
-    /// with the fakes' own RSA key, which senders here know them by, rather
-    /// than the AirPort's.
+    /// An AirPlay 1 speaker that accepts only encrypted sound, and does not
+    /// announce its features, such as the first AirPort Express.
+    ///
+    /// It uses its own RSA key and not the key of the AirPort. A sender in a
+    /// test recognizes it by that key.
     EncryptedSpeaker,
 }
 
@@ -101,127 +111,143 @@ pub(crate) fn listens_at(address: SocketAddr) -> bool {
     lock(&LISTENING).contains(&address)
 }
 
-/// What it was told to play.
+/// Media that the receiver got to play.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item {
+    /// The address of the media.
     pub url: String,
-    /// Where it starts, in seconds.
+    /// The start position, in seconds.
     pub start: f64,
 }
 
-/// What the fake has been sent and says.
+/// The state of the receiver, and everything that it got.
+///
+/// A test can set many of these fields to make the receiver behave like a
+/// difficult device.
 pub struct State {
+    /// The requests, in order.
     pub requests: Vec<Received>,
-    /// Whether it showed its PIN.
+    /// Whether the receiver showed its PIN.
     pub pin_shown: bool,
-    /// What it was told to play, in order: with `/play`, or queued.
+    /// The media to play, in order, from `/play` or from the queue.
     pub items: Vec<Item>,
-    /// The rates it was set to, and where it was sent, in order.
+    /// The playback rates that the sender set, in order.
     pub rates: Vec<f64>,
+    /// The positions that the sender moved to, in order, in seconds.
     pub seeks: Vec<f64>,
-    /// How many times it was asked what it's doing since it was last told
-    /// what to play.
+    /// The number of status requests since the sender last sent media to play.
     pub asked: usize,
-    /// The commands it was sent on its remote-control stream.
+    /// The commands from the remote-control stream.
     pub commands: Vec<Dictionary>,
-    /// Whether it refuses a remote-control stream, as a TV told what to
-    /// play with `/play` does.
+    /// Whether the receiver refuses a remote-control stream. The sender must
+    /// then use `/play`.
     pub no_queue: bool,
-    /// Whether SETUP gives no event connection, though it takes a
-    /// remote-control stream after, where answers would come.
+    /// Whether SETUP gives no event connection. The sender then gets no
+    /// answers to the commands on a remote-control stream.
     pub no_events: bool,
-    /// What it answers `GET /info` with, before pairing too, as TVs with
-    /// AirPlay built in do; none says nothing.
+    /// The answer to `GET /info`, which a sender can request before pairing.
+    /// `None` means the status 404.
     pub info: Option<Dictionary>,
-    /// Whether what it's given never comes, as when it can't fetch it: it
-    /// says it isn't ready to play it, and nothing of why.
+    /// Whether the media never becomes ready, as if the receiver could not
+    /// fetch it. The receiver reports no reason.
     pub never_ready: bool,
-    /// How many times the queue is asked what it's doing before an item
-    /// it's given is ready, as a TV takes a while to load one: none, ready
-    /// at once, by default. An item set still before it's ready says it's
-    /// loading, ready and still, till it's set a rate again, as tvOS does.
+    /// The number of status requests before media in the queue is ready. The
+    /// default is 0.
+    ///
+    /// If the sender pauses the media before it is ready, the receiver reports
+    /// that it still loads. This ends when the sender sets a rate again, as on
+    /// tvOS.
     pub ready_after: usize,
     /// Whether the item playing was set a rate since it was ready.
     rated_ready: bool,
-    /// Whether it answers `/playback-info` with 500, as tvOS 18 and later
-    /// do, playing nothing it was told to with `/play`.
+    /// Whether the receiver answers `/playback-info` with the status 500, and
+    /// does not play media from `/play`. This imitates tvOS 18 and later.
     pub refuse_playback_info: bool,
-    /// What it's doing with what plays, as `/playback-info` answers it, and
-    /// the queue says it: empty once it went.
+    /// The playback status, in the format of `/playback-info`. It is empty
+    /// when nothing plays.
     pub playback: Dictionary,
-    /// How long what it's told to play is, in seconds.
+    /// The duration of the media, in seconds.
     pub duration: f64,
+    /// The volume in decibels.
     pub volume_db: f32,
-    /// The delay it says it adds, in frames (AirPlay 1).
+    /// The delay that an AirPlay 1 receiver reports, in frames.
     pub audio_latency: u32,
-    /// Audio packets by RTP time, each as it first came.
+    /// The packets of sound by their RTP time. If a packet came more than
+    /// once, this is the first one.
     pub packets: BTreeMap<u32, Packet>,
-    /// The sequence numbers of packets that came again unasked, whole.
+    /// The sequence numbers of the packets that the sender repeated without a
+    /// request.
     pub repeated: Vec<u16>,
-    /// The sequence numbers of packets sent again.
+    /// The sequence numbers of the packets that the sender sent again after a
+    /// request.
     pub resent: Vec<u16>,
-    /// The SSRCs of buffered packets dropped, as they name no format.
+    /// The SSRC values of the buffered packets that the receiver dropped,
+    /// because the value does not name a format.
     pub unnamed: Vec<u32>,
-    /// What it was told plays, in order.
+    /// The information about the media that the sender sent, in order.
     pub shown: Vec<Shown>,
-    /// The content types it turns what plays down in, with 500, as some
-    /// speakers do: told by SET_PARAMETER, or as MediaRemote does, in a
-    /// property list.
+    /// The content types of media information that the receiver refuses with
+    /// the status 500, as some speakers do.
     pub refuse_shown: Vec<&'static str>,
-    /// Sync packets: RTP time less latency, NTP time, RTP time.
+    /// The sync packets. Each one has the RTP time without the latency, the
+    /// NTP time, and the RTP time.
     pub syncs: Vec<(u32, u64, u32)>,
-    /// The time it asked the sender's clock at, and the answer.
+    /// The time when the receiver asked for the clock of the sender, and the
+    /// answer.
     pub timing: Option<(u64, Vec<u8>)>,
-    /// The status of the answer to what it said on the event connection.
+    /// The status of the answer to the first message on the event connection.
     pub event_reply: Option<u16>,
-    /// How many commands it said there were answered.
+    /// The number of commands on the event connection that the sender
+    /// answered.
     pub said: usize,
-    /// Whether it refuses feedback, as a receiver that has lost the session
-    /// does.
+    /// Whether the receiver refuses the feedback requests, as if it lost the
+    /// session.
     pub refuse_feedback: bool,
-    /// Whether it refuses RECORD, as one busy with another sender does.
+    /// Whether the receiver refuses RECORD, as if it was busy with another
+    /// sender.
     pub refuse_record: bool,
-    /// The formats it turns down a stream in (`415`), though it may list
-    /// them: in its ANNOUNCE (AirPlay 1) or its SETUP (AirPlay 2).
+    /// The formats that the receiver refuses with the status 415, even if it
+    /// lists them.
     pub refuse_formats: Vec<Format>,
-    /// Whether it turns pairing away, as a Mac does that lets only its own
-    /// user's devices play to it.
+    /// Whether the receiver refuses pairing, as a Mac does that accepts only
+    /// the devices of its own user.
     pub refuse_pairing: bool,
-    /// Requests for this path, held unanswered while it's set: as a
-    /// receiver answering late, once it's let go of.
+    /// The path of the requests that the receiver does not answer. The answers
+    /// are sent when this changes.
     pub held: Option<&'static str>,
-    /// Requests for this path, answered short of the answer's last byte
-    /// while it's set: as a receiver that stops partway.
+    /// The path of the requests that get an answer without its last byte.
     pub cut: Option<&'static str>,
-    /// Control connections taken, and those the sender closed since.
+    /// The number of control connections that the receiver accepted.
     pub connections: usize,
+    /// The number of control connections that the sender closed.
     pub closed: usize,
     /// Whether the sender closed the event connection.
     pub events_closed: bool,
-    /// Whether the event connection, once the sender's on it, is held
-    /// untaken while it's set: as a receiver slow to take it.
+    /// Whether the receiver delays the event connection. It accepts the
+    /// connection when this becomes `false`.
     pub events_held: bool,
-    /// Whether sound that comes is held untaken while it's set: buffered, it
-    /// reads no more of it then.
+    /// Whether the receiver stops reading sound. It continues when this
+    /// becomes `false`.
     pub sound_held: bool,
     /// Its queue: each item's id, and where it starts. The first plays.
     queue: Vec<(String, f64)>,
-    /// Where those it's told are its PTP peers follow its clock, here:
-    /// none, and it says its time to nobody.
+    /// The port on this computer where the followers of the PTP clock listen.
+    /// With `None`, the clock sends its time to nobody.
     pub ptp_port: Option<u16>,
-    /// Whether its PTP clock says nothing, though it's told its peers.
+    /// Whether the PTP clock is silent.
     pub ptp_silent: bool,
-    /// The peers SETPEERS or SETPEERSX named, by address, in order.
+    /// The addresses of the PTP peers that the sender named, in order.
     pub peers: Vec<IpAddr>,
-    /// The priorities of the Announces its clock heard, as a follower
-    /// wakes it with.
+    /// The priorities in the Announce messages that the PTP clock received. A
+    /// follower sends them to wake the clock.
     pub woken: Vec<u8>,
     /// Whether it went off the network, which lets go of answers held.
     gone: bool,
 }
 
 impl State {
-    /// The samples it was sent, in order, interleaved, from -1 to 1.
+    /// Returns all samples in the order of their time, interleaved, from -1.0
+    /// to 1.0.
     pub fn samples(&self) -> Vec<f32> {
         self.packets
             .values()
@@ -229,8 +255,8 @@ impl State {
             .collect()
     }
 
-    /// Say these of what plays are loaded, each a start and a duration in
-    /// seconds.
+    /// Reports that these parts of the media are loaded. Each range has a
+    /// start and a duration, in seconds.
     pub fn loads(&mut self, ranges: &[(f64, f64)]) {
         let ranges = ranges.iter().map(|&(start, duration)| {
             let mut range = Dictionary::new();
@@ -242,13 +268,14 @@ impl State {
             .insert("loadedTimeRanges".into(), Value::Array(ranges.collect()));
     }
 
-    /// List the formats of `audioFormat` bits `formats` for realtime sound
-    /// in `GET /info`, as Shairport Sync does.
+    /// Lists `formats` for realtime sound in the answer to `GET /info`. The
+    /// bits are those of `audioFormat`.
     pub fn list_formats(&mut self, formats: u64) {
         self.list("audioStream", formats);
     }
 
-    /// List them for buffered sound, as a HomePod does.
+    /// Lists `formats` for buffered sound in the answer to `GET /info`. The
+    /// bits are those of `audioFormat`.
     pub fn list_buffered(&mut self, formats: u64) {
         self.list("bufferStream", formats);
     }
@@ -264,7 +291,8 @@ impl State {
         self.info = Some(info);
     }
 
-    /// The requests with this method and path, query aside.
+    /// Returns the requests with this method and this path. The query is
+    /// ignored.
     pub fn requests(&self, method: &str, path: &str) -> Vec<&Received> {
         self.requests
             .iter()
@@ -281,7 +309,7 @@ struct Fake {
     master: Master,
 }
 
-/// The clock the fake keeps as PTP's master: its identity, and its time.
+/// The identity of the PTP clock of the speaker.
 pub const MASTER: ClockId = 0x0200_00FF_FE00_0002;
 /// The master's time when the fake starts.
 const MASTER_START: Duration = Duration::from_secs(1_000);
@@ -577,6 +605,9 @@ fn asked_format(request: &Received) -> Option<Format> {
     Format::from_audio_format(stream)
 }
 
+/// A receiver for tests.
+///
+/// The receiver stops when this value is dropped.
 pub struct FakeReceiver {
     address: SocketAddr,
     kind: Kind,
@@ -585,13 +616,22 @@ pub struct FakeReceiver {
 }
 
 impl FakeReceiver {
+    /// Starts a receiver on this computer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the receiver cannot start.
     pub fn start(kind: Kind) -> Self {
-        Self::start_by(kind, Clock::system())
+        Self::start_with_clock(kind, Clock::system())
     }
 
-    /// As `start`, when each packet comes read off `clock`: a test's, as
-    /// it steps it.
-    pub fn start_by(kind: Kind, clock: Clock) -> Self {
+    /// Starts a receiver in the same way as [`start`](Self::start), but
+    /// measures the arrival time of packets with `clock`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the receiver cannot start.
+    pub fn start_with_clock(kind: Kind, clock: Clock) -> Self {
         let master = Master {
             socket: UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port for its clock"),
             since: clock.now(),
@@ -685,7 +725,11 @@ impl FakeReceiver {
         }
     }
 
-    /// The receiver as a browser finds it.
+    /// Returns the receiver as a [`Browser`](crate::Browser) finds it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the mDNS records of the receiver do not describe a device.
     pub fn device(&self) -> Device {
         let kind = self.kind;
         let record = |instance: String, txt: &str| Record {
@@ -705,26 +749,34 @@ impl FakeReceiver {
         Device::from_records(airplay.as_ref(), Some(&raop)).expect("the fake is a receiver")
     }
 
-    /// Its state, to look at or change: changed, those waiting for it
-    /// (`wait_for`) look again.
+    /// Locks the state and returns it.
+    ///
+    /// When the lock is released, each thread that waits in
+    /// [`wait_for`](Self::wait_for) looks at the state again.
     pub fn state(&self) -> Changing<'_, State> {
         self.fake.state()
     }
 
-    /// The ids of the senders paired with its PIN.
+    /// Returns the ids of the senders that paired with the PIN.
     pub fn paired(&self) -> Vec<String> {
         let paired = self.receiver.paired();
         paired.into_iter().map(|paired| paired.id).collect()
     }
 
-    /// Ask the sender for packets again, as a receiver missing them does.
+    /// Asks the sender to send `count` packets again, from the sequence number
+    /// `first`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no stream of sound, or if the request cannot be sent.
     pub fn ask_again(&self, first: u16, count: u16) {
         self.receiver
             .ask_again(first, count)
             .expect("a resend request sent");
     }
 
-    /// Go off the network: every connection closed, and no more taken.
+    /// Removes the receiver from the network. It closes all connections and
+    /// accepts no new ones.
     pub fn go_away(&self) {
         self.receiver.stop();
         // Answers held are let go of, to a connection closed.
@@ -736,8 +788,8 @@ impl FakeReceiver {
         }
     }
 
-    /// Where its PTP clock says its time from: where a follower's
-    /// Announces go.
+    /// Returns the port from which the PTP clock sends its time. A follower
+    /// sends its Announce messages there.
     pub fn ptp_port(&self) -> u16 {
         self.fake
             .master
@@ -746,42 +798,47 @@ impl FakeReceiver {
             .map_or(0, |at| at.port())
     }
 
-    /// The time on its PTP clock at `at`, on its own, in nanoseconds.
+    /// Returns the time of the PTP clock at the moment `at`, in nanoseconds.
     pub fn master_time_at(&self, at: Instant) -> u128 {
         self.fake.master.time_at(at)
     }
 
-    /// Show another code, as the TV asking for it does after a while: the
-    /// one it asks for, and pairs with, from now on.
+    /// Changes the code that the TV shows, asks for, and accepts for pairing.
     pub fn show_code(&self, code: &str) {
         self.receiver.show_code(code);
     }
 
-    /// Ask for `password` from now on, as a TV whose password is changed.
+    /// Changes the password.
     pub fn change_password(&self, password: &str) {
         self.receiver.change_password(password);
     }
 
-    /// Say `command` on the event connection, once the sender's on it.
+    /// Sends `command` on the event connection, as soon as the sender is
+    /// connected to it.
     pub fn say(&self, command: Dictionary) {
         self.receiver.say(command);
     }
 
-    /// End the session, as a receiver does by closing the event connection.
+    /// Ends the session. A receiver does this by closing the event connection.
     pub fn end_session(&self) {
         self.receiver.end_session();
     }
 
-    /// Whether the sender's clock answers, as it does while the session's
-    /// threads run; not once nothing's there to.
-    pub fn tells_the_time(&self) -> bool {
-        self.receiver.tells_the_time()
+    /// Returns `true` if the clock of the sender answers. It answers as long
+    /// as the session runs.
+    pub fn has_clock(&self) -> bool {
+        self.receiver.has_clock()
     }
 
-    /// Ask the sender for `command`, as `pause`, as a speaker's own
-    /// buttons do, by DACP: at its remote control at `port` here, as the
-    /// sender's last SETUP named it, with the token that SETUP gave. What
-    /// it answers.
+    /// Sends `command`, such as `pause`, to the remote control of the sender
+    /// at `port`, and returns the status of the answer.
+    ///
+    /// This imitates the buttons of a speaker that uses DACP, the
+    /// remote-control protocol of AirPlay 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the connection fails.
     pub fn press(&self, port: u16, command: &str) -> std::io::Result<u16> {
         let (id, token) = {
             let state = self.state();
@@ -812,8 +869,10 @@ impl FakeReceiver {
             .ok_or_else(|| std::io::Error::other("an answer with no status"))
     }
 
-    /// Wait for `done` to be true of its state, however long that takes:
-    /// true once it is.
+    /// Waits until `done` returns `true` for the state.
+    ///
+    /// There is no time limit. The result is always `true`, so a test can pass
+    /// it to `assert!`.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
         self.fake.state.wait_until(done);
         true

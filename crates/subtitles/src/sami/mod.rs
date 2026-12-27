@@ -1,5 +1,10 @@
-//! SAMI: a SYNC's paragraphs, each of a class, as an ASS line, and the
-//! classes its header's STYLE sets out, each a language's.
+//! Reads SAMI subtitles.
+//!
+//! A SAMI file can have the subtitles of several languages. Its header has a
+//! class for each of them, and [`classes`] lists these. A `SYNC` element has
+//! the paragraphs that start at one time. A [`Reader`] converts the paragraphs
+//! of one class to an ASS line, which [`parse_ass`](crate::ass::parse_ass)
+//! reads.
 
 mod header;
 mod sync;

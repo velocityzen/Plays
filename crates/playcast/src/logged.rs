@@ -1,6 +1,8 @@
-//! What PlayCast and the AirPlay crate log, as `RUST_LOG` lets it
-//! through: written where env_logger writes, and the last `KEPT` lines
-//! kept for the window's log.
+//! The log of PlayCast.
+//!
+//! The environment variable `RUST_LOG` selects what is logged. The messages go
+//! to the output of `env_logger`. The last [`KEPT`] lines are also kept in
+//! memory for the log in the window.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -10,23 +12,26 @@ use futures::channel::mpsc;
 use gpui::SharedString;
 use log::{Level, Log, Metadata, Record};
 
-/// How many lines it keeps: those before go.
+/// The number of lines that the log keeps. Older lines are removed.
 pub const KEPT: usize = 2000;
 
-/// A line logged.
+/// A line of the log.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Line {
-    /// How long after PlayCast started.
+    /// The time since the start of PlayCast.
     pub at: Duration,
+    /// The severity of the message.
     pub level: Level,
-    /// What logged it: its module's path.
+    /// The source of the message, which is normally a module path.
     pub target: SharedString,
+    /// The message.
     pub text: SharedString,
 }
 
 impl Line {
-    /// As it's copied: when, how bad, what logged it, and what it said.
-    pub fn said(&self) -> String {
+    /// Returns the line as text for the clipboard, with its time, level,
+    /// source and message.
+    pub fn to_text(&self) -> String {
         format!(
             "{:9.3} {:<5} {}: {}",
             self.at.as_secs_f64(),
@@ -37,7 +42,7 @@ impl Line {
     }
 }
 
-/// The lines kept, the newest last, and what's told of each change.
+/// The lines that the log keeps, with the newest last.
 #[derive(Default)]
 pub struct Logged {
     kept: Mutex<Kept>,
@@ -52,7 +57,8 @@ struct Kept {
 }
 
 impl Logged {
-    /// Keep `line`, letting the oldest go past `KEPT`.
+    /// Adds `line`. If there are already [`KEPT`] lines, the oldest line is
+    /// removed.
     pub fn push(&self, line: Line) {
         {
             let mut kept = lock(&self.kept);
@@ -65,7 +71,7 @@ impl Logged {
         self.tell();
     }
 
-    /// Let every line go.
+    /// Removes all lines.
     pub fn clear(&self) {
         {
             let mut kept = lock(&self.kept);
@@ -75,14 +81,18 @@ impl Logged {
         self.tell();
     }
 
-    /// The lines, if they changed after `changes`, and how many times they
-    /// have.
+    /// Returns the number of changes so far and all lines, if the log changed
+    /// after `changes`.
+    ///
+    /// Pass the number that the last call returned, or 0 at first. Returns
+    /// `None` if nothing changed.
     pub fn since(&self, changes: u64) -> Option<(u64, Vec<Line>)> {
         let kept = lock(&self.kept);
         (kept.changes != changes).then(|| (kept.changes, kept.lines.iter().cloned().collect()))
     }
 
-    /// Tell `nudge` of each change from now on.
+    /// Sends a message to `nudge` after each change from now on. This replaces
+    /// the channel of an earlier call.
     pub fn watch(&self, nudge: mpsc::UnboundedSender<()>) {
         *lock(&self.told) = Some(nudge);
     }
@@ -98,7 +108,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A logger that writes as env_logger does, and keeps what it writes.
+/// A logger that writes through `env_logger` and also keeps the lines in a
+/// [`Logged`].
 pub struct Tee {
     logger: env_logger::Logger,
     logged: Arc<Logged>,
@@ -106,6 +117,10 @@ pub struct Tee {
 }
 
 impl Tee {
+    /// Creates a logger that writes through `logger` and adds the lines to
+    /// `logged`.
+    ///
+    /// The times of the lines count from `start`.
     pub fn new(logger: env_logger::Logger, logged: Arc<Logged>, start: Instant) -> Self {
         Self {
             logger,
@@ -138,8 +153,12 @@ impl Log for Tee {
     }
 }
 
-/// Log as env_logger does, as `RUST_LOG` says, or `default` where it
-/// doesn't, keeping what's logged.
+/// Installs the logger of the program, and returns the log that keeps the
+/// lines.
+///
+/// The filter comes from `RUST_LOG`, or from `default` if the variable is not
+/// set. If the program already has a logger, that logger stays, and the
+/// returned log stays empty.
 pub fn init(default: &str) -> Arc<Logged> {
     let logger =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(default))

@@ -1,18 +1,26 @@
-//! The socket: one Plays runs, and the command line, or another Plays
-//! started with files, reaches it here. JSON lines go over it
-//! (`protocol`): a client asks Plays to run a command, as a key would,
-//! lists and describes the commands, and hears events (`api::events`).
-//! Nothing goes on the network: it's a Unix socket, in a folder only this
-//! user can change, that only they can connect to, and only their
-//! processes are answered on.
+//! The socket that other processes use to control Plays.
 //!
-//! Plays takes it as it starts (`start`), so one runs: one already
-//! running, another hands it the files it was given and exits; a socket
-//! left by one that crashed is taken over. Which it is, a lock beside the
-//! socket says, held as long as a Plays listens (`RUNNING`), not whether
-//! the socket answers: one too busy to may still be running. The app answers what comes over
-//! it (`server`), with control from the command line off in Settings only
-//! files handed over; `client` is the other end.
+//! The command line runs commands and hears events over it. If Plays starts
+//! while another Plays runs, it uses the socket to hand its files to the other
+//! one. Both sides send JSON, one object on each line (`protocol`).
+//!
+//! The app answers on the socket (`server`), and [`client`] is the other end.
+//! If control from the command line is off in Settings, the app accepts only
+//! files.
+//!
+//! # One Plays at a time
+//!
+//! Plays takes the socket as it starts ([`start`]). If another Plays already
+//! runs, the new one hands over its files and exits. A lock file beside the
+//! socket says whether a Plays runs. A Plays that is too busy to answer
+//! therefore still counts as running. If a Plays crashed and left its socket
+//! behind, the next one takes it over.
+//!
+//! # Security
+//!
+//! The socket is a Unix socket, so nothing goes over the network. Only the
+//! current user can connect to it, and only this user can change the folder
+//! that holds it. Plays also checks the user of each process that connects.
 
 pub mod client;
 pub mod clock;
@@ -73,15 +81,21 @@ const BOUND: &str = "s";
 /// How many names `Aside::made` tries, a process gone having left one.
 const NAMES: usize = 4;
 
-/// The environment variable naming a socket of Plays' own, where `path`
-/// would find another: for a second Plays running apart, a smoke run's,
-/// and the command line talking to either.
+/// The name of the environment variable that sets the path of the socket,
+/// `PLAYS_SOCKET`.
+///
+/// Use it to run a second Plays separately, for example in a smoke run, and to
+/// choose the Plays that the command line controls.
 pub const VARIABLE: &str = "PLAYS_SOCKET";
 
-/// Where the socket is: where `PLAYS_SOCKET` says, else in the app's
-/// folder on macOS, in `$XDG_RUNTIME_DIR/plays` on Linux (the app's folder
-/// if there's none). None in tests and smoke runs, unless named, as they
-/// run alone, with no settings folder either.
+/// Returns the path of the socket.
+///
+/// If `PLAYS_SOCKET` is set, this is its value. If not, it is `plays.sock` in
+/// the config folder of the app on macOS, and in `$XDG_RUNTIME_DIR/plays` on
+/// Linux. If Linux has no such folder, it is in the config folder too.
+///
+/// Returns `None` in tests and smoke runs, unless `PLAYS_SOCKET` is set. They
+/// run without a socket.
 pub fn path() -> Option<PathBuf> {
     path_named(std::env::var_os(VARIABLE))
 }
@@ -100,7 +114,7 @@ fn path_named(named: Option<OsString>) -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("plays").join(NAME))
 }
 
-/// The socket, taken: what `serve` answers on.
+/// The socket after Plays took it. Pass it to [`serve`] to answer on it.
 pub struct Listener {
     answering: Answering,
     held: Held,
@@ -128,19 +142,23 @@ struct Held {
     socket: (u64, u64),
 }
 
-/// What `claim` found.
+/// The result of [`claim`].
 pub enum Claimed {
-    /// No Plays answered there: this one listens now.
+    /// No other Plays runs. This one now listens on the socket.
     Ours(Listener),
-    /// Another Plays answers there.
+    /// Another Plays runs, whether or not it answers.
     Running,
 }
 
-/// Take the socket at `path`, unless a Plays runs there, answering or
-/// not, one holding `RUNNING` past `RUNNING_WAIT`: a socket there with
-/// none running was left by one that crashed, and it's taken over. Its folder is made if it isn't there, open to this
-/// user only, and one there already must be theirs; the socket is theirs
-/// only before it's there (`bound`).
+/// Takes the socket at `path`, unless another Plays runs there.
+///
+/// A Plays that runs holds a lock file, even if it does not answer. A socket
+/// without that lock was left by a Plays that crashed, and this call replaces
+/// it.
+///
+/// If the folder does not exist, it is created, and only this user can open
+/// it. If it exists, it must belong to this user, and no one else can be
+/// allowed to write to it. Otherwise the call returns an error.
 pub fn claim(path: &Path) -> io::Result<Claimed> {
     claim_waiting(path, RUNNING_WAIT, &Clock::System)
 }
@@ -329,19 +347,24 @@ fn remove_if(path: &Path, ours: impl FnOnce(&fs::Metadata) -> bool) -> io::Resul
     }
 }
 
-/// How Plays starts.
+/// What Plays must do as it starts.
 pub enum Start {
-    /// This one runs: listening on the socket, or without one if it has
-    /// none (tests, smoke runs) or can't take it.
+    /// Run the app.
+    ///
+    /// The value is the socket to listen on. It is `None` if there is no path
+    /// for a socket, as in tests and smoke runs, or if the socket cannot be
+    /// taken.
     Runs(Option<Listener>),
-    /// Another runs, and was handed what this one was given: this one exits
-    /// with the status.
+    /// Exit with this status, because the files went to a Plays that already
+    /// runs. The status is 0 if it took them.
     HandedOver(u8),
 }
 
-/// Take the socket, or, if another Plays runs, hand it `args` (files,
-/// folders and URLs, as given on the command line): it opens them, or with
-/// none comes to the front.
+/// Takes the socket, or hands `args` to the Plays that already runs.
+///
+/// `args` holds the files, folders and URLs from the command line. The other
+/// Plays opens them and comes to the front. If `args` is empty, it only comes
+/// to the front.
 pub fn start(args: &[OsString]) -> Start {
     start_at(path(), args)
 }

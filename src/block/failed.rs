@@ -1,8 +1,9 @@
-//! A block that fails to draw, or to play on while its window doesn't
-//! draw, says why in place of what it plays, as one whose file fails to
-//! decode does, rather than closing Plays: a panic while drawing would
-//! unwind into the system's drawing callback, and one while ticking out of
-//! the window's timer, either of which ends the app.
+//! Protection against a panic while a block is drawn or ticked.
+//!
+//! The block stops and shows the reason in place of its content, as it does
+//! for a file that cannot be decoded. This keeps Plays open. A panic that
+//! leaves the drawing callback of the system, or a timer of the window, ends
+//! the app.
 
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};

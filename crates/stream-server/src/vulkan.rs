@@ -1,17 +1,15 @@
-//! A cast's subtitles drawn on the GPU into a layer of its frames, and
-//! blended into each frame's planes, with Vulkan through Blade
-//! (`layer.wgsl`), as `layer+macos.rs` does with Metal: text drawn into
-//! tiles of it on the CPU, as Linux's casts draw it (`blend`), and the
-//! tiles copied in; a display set's
-//! images scaled from their palette indices where `overlay::placed` puts
-//! them, as the CPU scales them; and the layer blended into a frame's
-//! planes in place, only where something's drawn, each plane imported from
-//! the DMA-BUF a decoder or encoder shares it in (`Planes`). A draw is
-//! waited for; a blend is handed back running (`Blend`), to be waited for
-//! as late as can be, the frame's planes borrowed till it's done.
+//! The subtitle layer on the GPU on Linux, with Vulkan.
 //!
-//! The cast doesn't hand it frames yet: it blends on the CPU
-//! (`layer+linux.rs`). Built for its tests, and with the `vulkan` feature.
+//! The CPU draws text into tiles, and the GPU copies them into the layer. The
+//! GPU draws the images of bitmap subtitles, and scales them as the CPU does.
+//! It then blends the layer directly into the planes of a frame, which a
+//! decoder or an encoder shares as DMA-BUFs (`Planes`).
+//!
+//! A draw waits until the GPU is done. A blend only starts, and the caller
+//! waits for it later (`Blend`).
+//!
+//! No cast uses this module yet, because casts on Linux blend on the CPU. Only
+//! tests and the `vulkan` feature compile it.
 #![cfg_attr(not(test), allow(dead_code, reason = "no cast hands it frames yet"))]
 
 use std::marker::PhantomData;
@@ -165,7 +163,11 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
-    /// For frames `size` big.
+    /// Creates an empty layer for frames of a size in pixels.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no GPU, or if the shader does not compile.
     pub fn new(size: (u32, u32)) -> Result<Self, String> {
         // SAFETY: a context of its own, presenting nothing.
         let context = unsafe {
@@ -196,8 +198,8 @@ impl Gpu {
         Ok(gpu)
     }
 
-    /// Whether frames' planes can be imported here, as DMA-BUFs laid out
-    /// linearly at least.
+    /// Returns `true` if the GPU can import the planes of a frame as linear
+    /// DMA-BUFs.
     pub fn imports_planes(&self) -> bool {
         [
             gpu::TextureFormat::R8Uint,
@@ -222,7 +224,7 @@ impl Gpu {
         })
     }
 
-    /// The Blade context it draws with.
+    /// Returns the graphics context of the layer, for tests.
     #[cfg(test)]
     pub fn context(&self) -> &Arc<gpu::Context> {
         &self.context
@@ -268,7 +270,15 @@ impl Gpu {
         Ok((found != NOTHING).then_some(found))
     }
 
-    /// Draw `images` into the layer, cleared first.
+    /// Draws the images of a bitmap subtitle, in place of the previous
+    /// content.
+    ///
+    /// `placement` has the size of the canvas of the images. It also has the
+    /// left and the width of the canvas, as fractions of the layer width.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the GPU does not finish.
     pub fn images(
         &mut self,
         images: &[Image],
@@ -359,8 +369,11 @@ impl Gpu {
         buffer
     }
 
-    /// Draw `text` into the layer, cleared first: into tiles of it on the
-    /// CPU, in the frames' colors, `coding`, each copied in.
+    /// Draws text, in place of the previous content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the GPU does not finish.
     pub fn text(&mut self, text: Text, coding: &Coding) -> Result<(), String> {
         self.drawn = None;
         let (width, height) = self.kept.size;
@@ -401,9 +414,15 @@ impl Gpu {
         Ok(())
     }
 
-    /// Start blending the layer into `frame`'s planes, in place, where
-    /// something's drawn: the blend running, if anything's drawn to blend,
-    /// as long as the planes' buffers are borrowed, as it writes them.
+    /// Starts to blend the layer into the planes of a frame.
+    ///
+    /// The result borrows the buffers of the planes, because the GPU writes to
+    /// them. Returns `None` if the layer is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame has another size than the layer, or if a
+    /// plane cannot be imported.
     pub fn blend<'a>(&mut self, frame: &Planes<'a>) -> Result<Option<Blend<'a>>, String> {
         let Some([left, top, right, bottom]) = self.drawn else {
             return Ok(None);
@@ -638,7 +657,11 @@ pub(crate) struct Blend<'a> {
 }
 
 impl Blend<'_> {
-    /// Wait for it to be done, the planes handed back with what it wrote.
+    /// Waits until the blend is complete, and releases the planes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the GPU does not finish.
     pub fn done(mut self) -> Result<(), String> {
         self.wait()
     }

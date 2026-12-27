@@ -1,19 +1,7 @@
-//! What a renderer plays and what it's told about it: its protocol info,
-//! read into capabilities; the DIDL-Lite that goes with a URL, subtitles in
-//! the forms TVs look for; and what it says it's doing.
+//! The media that a renderer plays, and the status that it reports.
 //!
-//! What serves the media matters as much, as TVs are particular. A server
-//! for them sends, on media:
-//!
-//! - `transferMode.dlna.org: Streaming` (or the mode asked for);
-//! - `contentFeatures.dlna.org`, the same fourth field of protocol info as
-//!   [`Media::features`]: `DLNA.ORG_OP=01` for a file it can seek in by
-//!   bytes, `DLNA.ORG_OP=10` with `DLNA.ORG_CI=1` for a stream made as it
-//!   goes, which it seeks in by time, and `DLNA.ORG_FLAGS`;
-//! - for `TimeSeekRange.dlna.org: npt=…`, the stream from there, saying
-//!   the range back;
-//! - for `getcaptionInfo.sec: 1`, `CaptionInfo.sec` with the subtitles'
-//!   URL, as Samsung TVs ask before playing.
+//! UPnP describes a format with a text called protocol info, and media with an
+//! XML document called DIDL-Lite. This module creates and reads both.
 
 use std::fmt;
 use std::time::Instant;
@@ -22,23 +10,24 @@ use std::time::Instant;
 use crate::xml::Element;
 use crate::xml::escape;
 
-/// One entry of a renderer's protocol info: something it plays.
+/// A format that a renderer plays, from one entry of its protocol info.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Capability {
-    /// How it's fetched: `http-get` for the most part.
+    /// The transfer protocol, which is usually `http-get`.
     pub protocol: String,
+    /// The network of the protocol, which is usually `*`.
     pub network: String,
-    /// Its MIME type, or `*`.
+    /// The MIME type, or `*` for any type.
     pub mime: String,
-    /// DLNA's name for its profile: `AVC_MP4_HP_HD_AAC`, `MPEG_TS_HD_NA`
-    /// and so on.
+    /// The DLNA name of the media profile, such as `AVC_MP4_HP_HD_AAC` or
+    /// `MPEG_TS_HD_NA`.
     pub profile: Option<String>,
-    /// The fourth field as it is: `*`, or DLNA's parameters.
+    /// The complete fourth field, which contains the DLNA parameters or `*`.
     pub info: String,
 }
 
 impl Capability {
-    /// One `protocol:network:mime:info` entry.
+    /// Parses one entry with the format `protocol:network:mime:info`.
     pub fn parse(entry: &str) -> Option<Self> {
         let mut fields = entry.trim().splitn(4, ':');
         let protocol = fields.next()?.trim();
@@ -61,8 +50,8 @@ impl Capability {
         })
     }
 
-    /// A comma-separated list, as GetProtocolInfo gives it; a comma inside
-    /// an entry is escaped with `\`.
+    /// Parses a list of entries with commas between them. A comma inside an
+    /// entry has a `\` before it.
     pub fn parse_list(list: &str) -> Vec<Self> {
         let mut entries = Vec::new();
         let mut entry = String::new();
@@ -81,13 +70,13 @@ impl Capability {
             .collect()
     }
 
-    /// Over HTTP, which is what's served to it.
+    /// Returns `true` if the renderer fetches this format with HTTP.
     pub fn is_http(&self) -> bool {
         self.protocol == "http-get"
     }
 
-    /// Whether it takes `mime`, by name or `*`; parameters such as
-    /// `audio/L16`'s rate aren't compared.
+    /// Returns `true` if the entry includes the MIME type `mime`. Parameters
+    /// of the type, such as a sample rate, are ignored.
     pub fn takes(&self, mime: &str) -> bool {
         let essence = |mime: &str| {
             mime.split(';')
@@ -110,11 +99,14 @@ impl fmt::Display for Capability {
     }
 }
 
-/// What kind of thing is played, as DIDL-Lite classes it.
+/// The kind of media.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    /// A video.
     Video,
+    /// Music or other sound.
     Audio,
+    /// A picture.
     Image,
 }
 
@@ -128,11 +120,12 @@ impl Kind {
     }
 }
 
-/// Subtitles, as a file the renderer fetches.
+/// A subtitle file, which the renderer fetches.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Subtitles {
+    /// The address of the file.
     pub url: String,
-    /// `text/srt` mostly, as TVs take.
+    /// The MIME type. Most TVs expect `text/srt`.
     pub mime: String,
 }
 
@@ -147,14 +140,16 @@ impl Subtitles {
     }
 }
 
-/// A picture that shows what is played, such as a song's cover art, as a
-/// file the renderer fetches.
+/// A picture that represents the media, such as an album cover. The renderer
+/// fetches it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Picture {
+    /// The address of the picture.
     pub url: String,
-    /// A PNG, else a JPEG.
+    /// Whether the picture is a PNG file. If it is `false`, the picture is a
+    /// JPEG file.
     pub png: bool,
-    /// Its width and height in pixels, when known.
+    /// The width and height in pixels, if known.
     pub size: Option<(u32, u32)>,
 }
 
@@ -180,31 +175,38 @@ impl Picture {
     }
 }
 
-/// What to play.
+/// The media to play.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Media {
+    /// The address of the media, which the renderer fetches.
     pub url: String,
-    /// Its MIME type: `video/mp4`, `video/mpeg` and so on.
+    /// The MIME type, such as `video/mp4` or `video/mpeg`.
     pub mime: String,
-    /// DLNA's parameters for it, as its server says in
-    /// `contentFeatures.dlna.org`; `*` when there are none.
+    /// The DLNA parameters, or `None` if there are none. The media server must
+    /// send the same value in the `contentFeatures.dlna.org` header.
     pub features: Option<String>,
+    /// The kind of media.
     pub kind: Kind,
+    /// The title, which the renderer shows.
     pub title: Option<String>,
-    /// Of a song: who made it, the album it's on, and whose that is.
+    /// The artist of the song.
     pub artist: Option<String>,
+    /// The album that the song is on.
     pub album: Option<String>,
+    /// The artist of the album.
     pub album_artist: Option<String>,
+    /// The cover picture.
     pub cover: Option<Picture>,
-    /// Seconds, when known.
+    /// The duration in seconds, if known.
     pub duration: Option<f64>,
-    /// Bytes, when known.
+    /// The size in bytes, if known.
     pub size: Option<u64>,
+    /// The subtitles, if there are any.
     pub subtitles: Option<Subtitles>,
 }
 
 impl Media {
-    /// Its protocol info, as `res` says it.
+    /// Returns the protocol info of the media.
     pub fn protocol_info(&self) -> String {
         format!(
             "http-get:*:{}:{}",
@@ -213,10 +215,11 @@ impl Media {
         )
     }
 
-    /// The DIDL-Lite that goes with it in SetAVTransportURI: its title and
-    /// class, a song's artist and album, its cover art, the media as `res`,
-    /// and subtitles, when there are any, both as a second `res` and as
-    /// Samsung's `sec:CaptionInfoEx`.
+    /// Returns the DIDL-Lite document that describes the media.
+    ///
+    /// If there are subtitles, the document contains them twice. Some TVs
+    /// expect a second `res` element, and Samsung TVs expect the element
+    /// `sec:CaptionInfoEx`.
     pub fn didl(&self) -> String {
         let title = self.title.clone().unwrap_or_else(|| {
             let path = self.url.split(['?', '#']).next().unwrap_or_default();
@@ -274,28 +277,34 @@ impl Media {
     }
 }
 
-/// What the DIDL-Lite given with a URL says of it, as a renderer reads it.
+/// The description of media, read from a DIDL-Lite document.
 #[cfg(any(test, feature = "receiver"))]
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Described {
+    /// The title.
     pub title: Option<String>,
+    /// The artist of the song.
     pub artist: Option<String>,
+    /// The album that the song is on.
     pub album: Option<String>,
+    /// The artist of the album.
     pub album_artist: Option<String>,
-    /// Its cover art's URL.
+    /// The address of the cover picture.
     pub cover: Option<String>,
-    /// Its MIME type.
+    /// The MIME type.
     pub mime: Option<String>,
-    /// Seconds.
+    /// The duration in seconds.
     pub duration: Option<f64>,
-    /// The URL of its subtitles.
+    /// The address of the subtitles.
     pub subtitles: Option<String>,
 }
 
 #[cfg(any(test, feature = "receiver"))]
 impl Described {
-    /// What `didl` says of the first item in it: nothing, if it can't be
-    /// read, as many senders give none.
+    /// Reads the first item of a DIDL-Lite document.
+    ///
+    /// All fields are `None` if the document cannot be read, because many
+    /// programs send no document at all.
     pub fn read(didl: &str) -> Self {
         let Ok(didl) = Element::parse(didl) else {
             return Self::default();
@@ -334,8 +343,10 @@ impl Described {
     }
 }
 
-/// Where a seek to `seconds` goes: Seek's target is in whole seconds, as
-/// many renderers take no more, so that's where it's heard after.
+/// Returns the position that a seek to `seconds` goes to.
+///
+/// The result is a whole second, because many renderers do not accept
+/// fractions.
 pub fn sought(seconds: f64) -> f64 {
     seconds.max(0.0).trunc()
 }
@@ -368,17 +379,21 @@ pub(crate) fn seconds(clock: &str) -> Option<f64> {
     total.is_finite().then_some(total)
 }
 
-/// What a renderer's transport is doing.
+/// The state of the playback on a renderer.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum TransportState {
+    /// The media is stopped.
     Stopped,
+    /// The media is playing.
     Playing,
+    /// The media is paused.
     Paused,
-    /// Between one and another, as fetching what it was given.
+    /// The renderer changes to another state, for example while it loads the
+    /// media.
     Transitioning,
-    /// It has nothing to play.
+    /// The renderer has no media.
     NoMedia,
-    /// What else it may say, as it says it.
+    /// Another state. Contains the text that the renderer reported.
     Other(String),
 }
 
@@ -408,26 +423,33 @@ impl TransportState {
     }
 }
 
-/// What it's doing with what it was given.
+/// The playback status of a renderer.
+///
+/// The fields that end in `_at` contain the time when the session learned the
+/// value.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Status {
+    /// The playback state.
     pub state: TransportState,
-    /// When it was first heard doing `state`.
+    /// The time when the renderer first reported this `state`.
     pub state_at: Option<Instant>,
-    /// Seconds in, when it says.
+    /// The position in seconds, if the renderer reports it.
     pub position: Option<f64>,
-    /// When it was first heard to be at `position` since it was heard
-    /// doing `state`. Renderers move their position on about once a
-    /// second, so it was truest then.
+    /// The time when the renderer first reported this `position` in the
+    /// current `state`.
+    ///
+    /// Renderers update their position about once a second, so the position is
+    /// most accurate at this time.
     pub position_at: Option<Instant>,
-    /// When it was first asked where it is since it was heard doing
-    /// `state`, and answered, though it may not have said.
+    /// The time of the first answer to a position request in the current
+    /// `state`. The answer can be without a position.
     pub placed_at: Option<Instant>,
-    /// Seconds, when it knows.
+    /// The duration in seconds, if the renderer reports it.
     pub duration: Option<f64>,
-    /// Which of what it was given here it plays, by its URL, when it says.
+    /// The address of the media that plays, if the renderer reports it. It is
+    /// one of the addresses that this session set.
     pub url: Option<String>,
-    /// When it was first heard to play that.
+    /// The time when the renderer first reported this `url`.
     pub url_at: Option<Instant>,
 }
 
@@ -447,9 +469,11 @@ impl Default for Status {
 }
 
 impl Status {
-    /// Whether where it is was heard, or that it doesn't say, since it was
-    /// heard doing what it does: an event may say it plays before it's
-    /// asked where, and it may have started somewhere else.
+    /// Returns `true` if the renderer answered a position request in the
+    /// current state.
+    ///
+    /// An event can report a new state before the session asks for the
+    /// position. Until then, the old position can be wrong.
     pub fn placed_since_state(&self) -> bool {
         self.placed_at >= self.state_at
     }
@@ -485,20 +509,23 @@ impl Status {
     }
 }
 
-/// What GetPositionInfo says.
+/// The answer to a position request.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Position {
-    /// What it plays, when it says.
+    /// The address of the track that plays, if the renderer reports it.
     pub track_uri: Option<String>,
+    /// The position in seconds, if the renderer reports it.
     pub position: Option<f64>,
+    /// The duration in seconds, if the renderer reports it.
     pub duration: Option<f64>,
 }
 
-/// A renderer's volume.
+/// The volume of a renderer.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Volume {
-    /// 0 to 1.
+    /// The level, from 0.0 to 1.0.
     pub level: f32,
+    /// Whether the renderer is muted.
     pub muted: bool,
 }
 

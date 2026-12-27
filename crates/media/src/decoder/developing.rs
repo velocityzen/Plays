@@ -1,5 +1,8 @@
-//! ProRes RAW's frames developed into pictures to show: on the GPU as
-//! they're drawn, where they can be, else on the CPU.
+//! Develops the frames of ProRes RAW, which contain sensor data, into
+//! pictures.
+//!
+//! This happens on the GPU while a frame is drawn, or on the CPU if the GPU
+//! cannot do it.
 
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;

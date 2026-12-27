@@ -1,11 +1,15 @@
-//! What plays, for the AirPlay speakers that show it: the block that keys
-//! go to in the player window in front, through the output it plays
-//! through, if its sound plays here rather than where it casts. Looked at
-//! as anything changes (`changes`), never from time to time: a speaker
-//! counts the progress on by itself, and is told again only as the song,
-//! its cover, where it is, or whether it plays changes. What a speaker
-//! asks for, by its buttons, its touch, Siri or a remote, the block it
-//! shows does (`asked`).
+//! What AirPlay speakers show about the media that plays.
+//!
+//! A speaker shows the focused block of the front player window, if the sound
+//! of that block goes through this speaker. A block that is cast to a device
+//! is not shown.
+//!
+//! The information is checked each time something in the app changes
+//! (`changes`). A speaker counts the time by itself. It gets an update only
+//! when the song, the cover, the position or the play state changes.
+//!
+//! A speaker can also send commands, from its buttons, its touch surface, Siri
+//! or a remote control. The block that it shows carries them out (`asked`).
 
 use std::time::Instant;
 
@@ -117,7 +121,7 @@ pub(super) fn now_playing(block: &Block) -> Option<NowPlaying> {
             duration,
         });
     Some(NowPlaying {
-        artist: tags.by().map(str::to_owned),
+        artist: tags.artist_or_album_artist().map(str::to_owned),
         title: tags.title.unwrap_or_else(named),
         album: tags.album,
         artwork: player.speaker_cover().and_then(Artwork::of),

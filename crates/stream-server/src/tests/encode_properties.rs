@@ -20,7 +20,7 @@ fn sound_going_on_after_any_gap_is_encoded_in_proportion_to_it(tc: TestCase) {
     let gaps: Vec<f64> = (0..tc.draw(gs::integers::<usize>().max_value(5)))
         .map(|_| {
             let most = if tc.draw(gs::booleans()) {
-                MOST_SILENCE * 1.5
+                MAX_SILENCE * 1.5
             } else {
                 7200.0
             };
@@ -38,9 +38,9 @@ fn sound_going_on_after_any_gap_is_encoded_in_proportion_to_it(tc: TestCase) {
     // left. A gap shorter than the most drift may be made up by stretching
     // the sound after it, which may not be done by its end.
     let (least, most) = gaps.iter().fold((0.0, 0.0), |(least, most), &gap| {
-        if gap < MOST_SILENCE - MAX_DRIFT {
+        if gap < MAX_SILENCE - MAX_DRIFT {
             (least + gap - MAX_DRIFT, most + gap)
-        } else if gap <= MOST_SILENCE + MAX_DRIFT {
+        } else if gap <= MAX_SILENCE + MAX_DRIFT {
             (least, most + gap)
         } else {
             (least, most)
@@ -58,7 +58,7 @@ fn sound_going_on_after_any_gap_is_encoded_in_proportion_to_it(tc: TestCase) {
         times.len()
     );
     for (gap, &start) in gaps.iter().zip(&from[1..]) {
-        if *gap > MOST_SILENCE + 0.1 {
+        if *gap > MAX_SILENCE + 0.1 {
             let at = (start * RATE) as i64;
             assert!(
                 times.iter().any(|&time| (time - at).abs() <= FRAME),

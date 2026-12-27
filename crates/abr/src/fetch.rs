@@ -1,13 +1,14 @@
-//! A fetch as it comes, piece by piece.
+//! The progress of a single fetch.
 
 use std::time::{Duration, Instant};
 
 use crate::Sample;
 
-/// A fetch under way: when it was asked for, how long it says it is, and
-/// each piece as it came. Its throughput leaves out the first piece, as
-/// dash.js does: that piece's time holds the wait for the answer, not
-/// only the download.
+/// A segment that is being fetched, and the pieces of it that arrived.
+///
+/// The first piece is not part of the measured speed. The time before it
+/// includes the wait for the server to answer, so it does not show how fast
+/// the download is. The dash.js library does the same.
 #[derive(Clone, Debug)]
 pub struct Fetch {
     asked: Instant,
@@ -20,7 +21,9 @@ pub struct Fetch {
 }
 
 impl Fetch {
-    /// A fetch asked for at `asked`, of `size` bytes if it says.
+    /// Creates a record of a fetch that was requested at `asked`.
+    ///
+    /// Pass the `size` in bytes if the server gave one.
     pub fn new(asked: Instant, size: Option<u64>) -> Self {
         Self {
             asked,
@@ -32,7 +35,8 @@ impl Fetch {
         }
     }
 
-    /// `bytes` came at `at`. A piece of none is left out.
+    /// Records that a piece of `bytes` bytes arrived at the time `at`. An
+    /// empty piece is ignored.
     pub fn piece(&mut self, at: Instant, bytes: u64) {
         if bytes == 0 {
             return;
@@ -43,33 +47,36 @@ impl Fetch {
         self.pieces += 1;
     }
 
-    /// When it was asked for.
+    /// Returns the time of the request.
     pub fn asked(&self) -> Instant {
         self.asked
     }
 
-    /// How long it says it is, in bytes.
+    /// Returns the full size in bytes, if it is known.
     pub fn size(&self) -> Option<u64> {
         self.size
     }
 
-    /// How many bytes came.
+    /// Returns the number of bytes that arrived so far.
     pub fn bytes(&self) -> u64 {
         self.bytes
     }
 
-    /// How many pieces came.
+    /// Returns the number of pieces that arrived so far.
     pub fn pieces(&self) -> usize {
         self.pieces
     }
 
-    /// When its first piece came.
+    /// Returns the time when the first piece arrived.
     pub fn first(&self) -> Option<Instant> {
         self.first.map(|(at, _)| at)
     }
 
-    /// How fast it came after its first piece, and over how long: none
-    /// before a second piece. A time under 1 ms counts as 1 ms.
+    /// Returns the download speed after the first piece, and the time that it
+    /// was measured over.
+    ///
+    /// Returns `None` until the second piece arrives. A time below 1
+    /// millisecond counts as 1 millisecond.
     pub fn sample(&self) -> Option<Sample> {
         let (first, first_bytes) = self.first?;
         if self.pieces < 2 {

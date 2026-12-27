@@ -1,7 +1,10 @@
-//! What codes sound for AirPlay speakers in the formats the airplay crate
-//! doesn't code itself. AAC-LC: macOS's AudioToolbox, or else FFmpeg's own
-//! encoder. AAC-ELD: AudioToolbox alone, as Linux has nothing that codes it
-//! under the LGPL, so Linux's speakers get the other formats.
+//! Encoders for the AirPlay audio formats that the `airplay` crate cannot
+//! encode itself.
+//!
+//! AAC-LC uses AudioToolbox on macOS, and the encoder of FFmpeg otherwise.
+//! AAC-ELD is a version of AAC with a short delay, and only AudioToolbox
+//! encodes it. FFmpeg has no AAC-ELD encoder with an LGPL license, so other
+//! systems send another format to such speakers.
 
 use airplay::{Codec, Encoder, Format};
 use ffmpeg_next::codec::{self, Flags};
@@ -17,7 +20,8 @@ mod macos;
 /// highest for stereo.
 const FFMPEG_BITS_A_CHANNEL: usize = 160_000;
 
-/// An encoder for `format`, if one here codes it.
+/// Returns an encoder for `format`, or `None` if this module cannot encode it
+/// on this system.
 pub fn encoder(format: Format) -> Option<Box<dyn Encoder>> {
     match format.codec() {
         Codec::AacLc => {

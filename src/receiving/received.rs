@@ -1,13 +1,18 @@
-//! What one sender casts here (`peers::Connection`): the stream it loads
-//! plays as it asks, in a block of the window of the Plays that casts it,
-//! named after it, which opens in front. Each block of that Plays plays in
-//! a block of its own here, side by side: each file one of its blocks
-//! casts plays in the same block here, in place, as a second load on one
-//! connection does. The sender is told what happens there. Stop closes the
-//! block, and its window once that's empty. The sender is told the cast is
-//! over as the block is closed here, or plays another file, or fails, or
-//! another connection of the sender plays its next file there. The sender
-//! gone, the block pauses where it is, and its window stays.
+//! The media that one sender casts here (`peers::Connection`).
+//!
+//! Each sender has one window, which has its name and opens in front. Each
+//! block of the sender plays in a block of its own in that window, side by
+//! side. When a block of the sender casts its next file, that file opens in
+//! the same block here. The sender controls playback, and hears what happens.
+//!
+//! The Stop command closes the block, and also the window if it is then empty.
+//! The sender is told that the cast is over in these cases:
+//!
+//! - The block here is closed.
+//! - The block plays another file, or playback fails.
+//! - Another connection of the same sender plays its next file in the block.
+//!
+//! If the sender goes away, the block pauses and its window stays open.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,8 +41,9 @@ use media::{Orientation, Source, Tags};
 const NOTHING: &str = "nothing plays";
 
 /// The largest subtitle file fetched, in bytes.
-const MOST_SUBTITLES: usize = 16 << 20;
+const MAX_SUBTITLES: usize = 16 << 20;
 
+/// The media that one connection of a sender casts here.
 pub struct ReceivedCast {
     /// The sender's pairing id.
     sender: String,
@@ -128,7 +134,7 @@ enum Wanted {
 }
 
 impl ReceivedCast {
-    /// Do what `connection` asks, till it ends.
+    /// Carries out the commands of `connection` until it ends.
     pub fn start(connection: Connection, cx: &mut App) {
         log::info!(
             "receiving: {} ({}) connected",
@@ -596,7 +602,7 @@ impl ReceivedCast {
         let asked = url.clone();
         let fetched = cx.background_spawn(async move {
             let _proven = certificate.map(|certificate| Pinned::new(&url, certificate));
-            let fetched = decoder::fetch_small(&url, MOST_SUBTITLES)
+            let fetched = decoder::fetch_small(&url, MAX_SUBTITLES)
                 .map_err(|err| err.to_string())?
                 .ok_or("too large")?;
             let path = kept_as(&url);
@@ -878,8 +884,8 @@ fn keep_for(block: &Entity<Block>, folder: Option<PathBuf>, cx: &mut App) {
     }
 }
 
-/// Delete the subtitles fetched for what's cast here, as receiving turns
-/// off.
+/// Deletes the downloaded subtitle files of all casts. This is for when
+/// receiving turns off.
 pub fn delete_fetched(cx: &mut App) {
     let fetched = std::mem::take(&mut cx.default_global::<Fetched>().0);
     cx.background_spawn(async move { delete(fetched.into_values().flatten()) })
@@ -913,7 +919,7 @@ fn close_block(id: EntityId, cx: &mut App) {
         .find(|window| {
             window.read(cx).is_ok_and(|player_window| {
                 player_window
-                    .players()
+                    .all_blocks()
                     .iter()
                     .any(|block| block.entity_id() == id)
             })
@@ -923,7 +929,7 @@ fn close_block(id: EntityId, cx: &mut App) {
     };
     let empty = window.update(cx, |player_window, _, cx| {
         player_window.close(id, cx);
-        player_window.players().is_empty()
+        player_window.all_blocks().is_empty()
     });
     if matches!(empty, Ok(true)) {
         window

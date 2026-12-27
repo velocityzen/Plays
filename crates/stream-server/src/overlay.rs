@@ -1,17 +1,14 @@
-//! Bitmap subtitles (PGS, DVD and the like) drawn into video as it is
-//! re-encoded. The track's packets are decoded as the media is read, and
-//! each frame gets what shows at its time: the images, their canvas
-//! stretched over the frame, or PGS's fitted to its height, centred, as
-//! the player fits it, in the frame's own colors, drawn into its layer
-//! (`layer`) as a set starts showing, and blended in.
+//! Bitmap subtitles, such as PGS and DVD subtitles, that the server draws into
+//! video.
 //!
-//! A display set shows until the next one, or its own end where it has
-//! one; a set with no images clears what showed. Its images at the
-//! bottom rise as they do on screen (`subtitles::placing::risen_alone`),
-//! to where the style has text at the bottom go.
+//! The packets of the track are decoded while a job reads the media. Subtitles
+//! from another file are read while the video plays. A set of images shows
+//! until the next set, or until its own end. A set without images shows
+//! nothing.
 //!
-//! A file's (a `.sup`, a VobSub index) is read as the video plays, a
-//! packet ahead, timed from the media's start.
+//! The canvas of the images is stretched over the frame. For PGS subtitles,
+//! the canvas keeps its shape and fits the height of the frame instead. Images
+//! at the bottom move up to the place where the style puts text.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -25,7 +22,7 @@ use ffmpeg::{Packet, codec, ffi};
 use ffmpeg_next as ffmpeg;
 use subtitles::SubtitleStyle;
 use subtitles::bitmap::{fit, pgs, vobsub};
-use subtitles::placing::risen_alone;
+use subtitles::placing::raise_bitmaps;
 
 use crate::Error;
 use crate::encode::Colors;
@@ -65,10 +62,11 @@ pub(crate) enum Transfer {
 }
 
 impl Coding {
-    /// An encoding's, of pictures `height` high: the source's colors it
-    /// keeps (`encode::kept_colors`), else SDR's BT.709. A matrix kept
-    /// unsaid is BT.709's from 720 lines and BT.601's below, as the player
-    /// takes it.
+    /// Returns the color coding of the frames that an encoder gets.
+    ///
+    /// `kept` has the colors that the encoder keeps from the source, or `None`
+    /// for SDR in BT.709. If the matrix is not known, a picture with at least
+    /// 720 lines uses BT.709, and a smaller one BT.601.
     pub fn of(kept: Option<&Colors>, height: u32) -> Self {
         use ffi::AVColorSpace::*;
         use ffi::AVColorTransferCharacteristic::*;
@@ -99,8 +97,9 @@ impl Coding {
         [y * alpha, cb * alpha, cr * alpha, alpha]
     }
 
-    /// R'G'B' and opacity as luma, blue and red differences and opacity:
-    /// premultiplied, if they are.
+    /// Converts a color from R'G'B' to luma and chroma, and keeps its opacity.
+    ///
+    /// If the input is premultiplied by the opacity, the output is too.
     pub fn ycbcr(&self, [r, g, b, alpha]: [f32; 4]) -> [f32; 4] {
         let y = self.kr * r + (1.0 - self.kr - self.kb) * g + self.kb * b;
         let cb = (b - y) / (2.0 * (1.0 - self.kb));
@@ -110,9 +109,11 @@ impl Coding {
 }
 
 impl Transfer {
-    /// An image's color, made for SDR in BT.709, in this transfer: its
-    /// white at graphics white, not the brightest there is, and in HDR in
-    /// BT.2020's primaries, as HDR video has them.
+    /// Converts a subtitle color from SDR to the signal of the frames.
+    ///
+    /// In HDR frames, white gets the brightness of graphics white (203 nits in
+    /// PQ), not the peak. The colors change from the BT.709 primaries to those
+    /// of BT.2020.
     pub fn encode(self, rgb: [f64; 3]) -> [f32; 3] {
         let light = || {
             let light = rgb.map(|value| value.powf(2.4));
@@ -166,8 +167,10 @@ pub(crate) struct Image {
 }
 
 impl Image {
-    /// Each index's color in frames coded as `coding` says, premultiplied,
-    /// as `Coding::ycbcr` gives them; those past the palette clear.
+    /// Returns the color of each palette index in the coding of the frames,
+    /// premultiplied.
+    ///
+    /// An index without a palette entry is transparent.
     pub fn colors(&self, coding: &Coding) -> [[f32; 4]; 256] {
         let mut colors = [[0.0f32; 4]; 256];
         for (color, &argb) in colors.iter_mut().zip(&self.palette) {
@@ -255,9 +258,15 @@ struct OwnFile {
 unsafe impl Send for Overlay {}
 
 impl Overlay {
-    /// For the subtitles in `stream` of `input`, over video of `size`,
-    /// drawn into frames coded as `coding` says; a DVD title set's in the
-    /// palette of the IFO beside its VOB, read from `source`.
+    /// Creates an overlay for a subtitle stream of the media.
+    ///
+    /// `size` is the size of the video in pixels. For DVD subtitles in a VOB
+    /// file, the colors come from the IFO file beside `source`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no such stream, or if FFmpeg cannot decode
+    /// it.
     pub fn open(
         input: &Input,
         stream: usize,
@@ -272,10 +281,16 @@ impl Overlay {
         Self::of(input, stream, size, coding, palette.as_deref())
     }
 
-    /// For the subtitles in `stream` of the file at `path`, which `opener`
-    /// opens, timed from the media's `start`, read from a while before
-    /// `from` as the video plays, over video of `size`, drawn into frames
-    /// coded as `coding` says.
+    /// Creates an overlay for a stream of a separate subtitle file.
+    ///
+    /// The times in the file count from `start`, the first timestamp of the
+    /// media. Reading begins 30 seconds before `from`, for subtitles that
+    /// still show then. Both times are in seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be opened, or if FFmpeg cannot
+    /// decode the stream.
     pub fn file(
         (path, stream, opener): (&Path, usize, &Opener),
         (start, from): (f64, f64),
@@ -339,24 +354,25 @@ impl Overlay {
         &self.style
     }
 
-    /// As it is, its images at the bottom rising to where `style` has
-    /// text at the bottom go.
+    /// Sets the style, which tells how far images at the bottom move up.
     #[must_use]
     pub fn going_as(mut self, style: &SubtitleStyle) -> Self {
         self.style = style.clone();
         self
     }
 
-    /// As it is, its forced events drawn `alone`, if so, as well as where
-    /// its VobSub index says they are.
+    /// Sets whether the overlay draws only forced subtitles.
+    ///
+    /// A VobSub index can also ask for this, and `false` does not change that.
     #[must_use]
     pub fn forced_alone(mut self, alone: bool) -> Self {
         self.vobsub.forced_only |= alone;
         self
     }
 
-    /// The media's stream it takes packets of: none, where they're a
-    /// file's.
+    /// Returns the index of the media stream whose packets the overlay needs.
+    ///
+    /// `None` if the subtitles are in a separate file.
     pub fn stream(&self) -> Option<usize> {
         self.file.is_none().then_some(self.stream)
     }
@@ -393,7 +409,7 @@ impl Overlay {
             .flatten()
     }
 
-    /// Decode a packet of the subtitles.
+    /// Decodes a packet of the subtitle stream.
     pub fn take(&mut self, packet: &Packet) {
         if let (Some(crops), Some(data)) = (&mut self.pgs, packet.data()) {
             crops.read(data);
@@ -438,8 +454,10 @@ impl Overlay {
         self.sets.add(start, end, images, canvas);
     }
 
-    /// Draw into `layer` what shows at `time`, once for as long as it
-    /// shows.
+    /// Draws the images that show at a time into a layer.
+    ///
+    /// `time` is a timestamp of the media in seconds. If the layer already has
+    /// these images, it only stays visible.
     pub fn draw(&mut self, layer: &mut Layer, time: f64) {
         self.read_to(time);
         let Some(set) = self.sets.at(time) else {
@@ -468,7 +486,7 @@ fn risen(mut images: Vec<Image>, (width, height): (u32, u32), style: &SubtitleSt
             ]
         })
         .collect();
-    for (image, [_, top, _, _]) in images.iter_mut().zip(risen_alone(&rects, style)) {
+    for (image, [_, top, _, _]) in images.iter_mut().zip(raise_bitmaps(&rects, style)) {
         image.y = (top * height).round() as i32;
     }
     images
@@ -555,6 +573,7 @@ pub(crate) struct Taps {
 }
 
 impl Taps {
+    /// Returns the number of frame pixels.
     pub fn len(&self) -> usize {
         self.taps.len() / self.count
     }

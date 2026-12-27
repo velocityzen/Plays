@@ -1,26 +1,36 @@
-//! DLNA renderers, the TVs and speakers UPnP finds, through the `dlna`
-//! crate. What one plays comes from its protocol info, asked once as it's
-//! found: whether it shows video, and so is offered for video at all, and
-//! what the stream server serves it. A file goes as it is where the
-//! renderer lists its kind; else as a progressive MPEG-TS stream, which
-//! more TVs take than HLS. One that doesn't say is taken for a TV that
-//! plays H.264 and AAC in MPEG-TS.
+//! Casts to DLNA renderers, which are TVs and speakers that are controlled
+//! with UPnP.
 //!
-//! One that lists kinds of video file but names no codec in them, as a
-//! Google TV's own player does, plays what its TV decodes, which DLNA
-//! doesn't say. Where AirPlay at its address says the TV's screen shows
-//! HDR10 or HLG, it's sent HEVC at 10 bits with that HDR, up to the
-//! screen's largest picture, as a screen showing HDR decodes it; Dolby
-//! Vision as it is where the screen lists its profile among those it
-//! decodes, as a Google TV projector plays profile 5 and refuses 20, else
-//! as the HDR10 under it or reshaped into HDR10. Else, and for one that
-//! names codecs, HDR is fitted to SDR.
+//! This adapts the `dlna` crate. When a renderer is found, Plays asks it once
+//! which formats it plays. This decides whether it shows video, and what the
+//! stream server sends to it. A renderer gets a file as it is if it lists the
+//! file type. Otherwise it gets a continuous MPEG-TS stream, which more TVs
+//! support than HLS. A renderer that lists nothing is used as a TV that plays
+//! H.264 and AAC in MPEG-TS.
 //!
-//! Subtitles go as SRT beside the media, which a renderer takes only with
-//! the media, so changing them loads it again from where it is. DLNA has
-//! no volume for the media apart from the renderer's own, so the block's
-//! scales that: at the block's volume when cast, the renderer stays where
-//! it was.
+//! # HDR
+//!
+//! Some renderers list types of video files but no codecs. An example is the
+//! built-in player of a Google TV. Such a renderer plays what its TV can
+//! decode, which DLNA does not tell. Plays therefore asks for the screen of
+//! the TV over AirPlay, at the same address:
+//!
+//! - If the screen shows HDR10 or HLG, the renderer gets 10-bit HEVC with this
+//!   HDR, up to the size of the screen.
+//! - Dolby Vision goes as it is if the screen lists its profile. Otherwise it
+//!   is sent as HDR10.
+//!
+//! In all other cases, HDR video is converted to SDR.
+//!
+//! # Subtitles and volume
+//!
+//! Subtitles go as an SRT file beside the media. A renderer accepts them only
+//! together with the media, so other subtitles make it load the media again at
+//! the current position.
+//!
+//! DLNA has no separate volume for the media, so the volume of the block
+//! scales the volume of the renderer. The volume of the renderer does not
+//! change when the cast starts.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
@@ -109,7 +119,7 @@ const MIMES: &[(Container, &[&str])] = &[
 
 /// Threads that ask renderers what they play, at most: as each can wait
 /// 13 s on one, a few, so a renderer slow to answer holds up no other.
-const MOST_ASKING: usize = 4;
+const MAX_ASKING: usize = 4;
 
 /// What each renderer found plays, by its UDN: `None` where it doesn't
 /// say. And those to ask, each once, as last found, in the order found;
@@ -138,6 +148,7 @@ impl Known {
     }
 }
 
+/// Finds DLNA renderers, and connects to them.
 pub struct DlnaTarget {
     browser: Browser,
     known: Arc<Mutex<Known>>,
@@ -147,7 +158,7 @@ pub struct DlnaTarget {
 }
 
 impl DlnaTarget {
-    /// Look for renderers on every network this computer is on.
+    /// Starts to look for renderers on all networks of this computer.
     pub fn start() -> Result<Self, ::dlna::Error> {
         let (browser, found) = Browser::start()?;
         Ok(Self {
@@ -209,7 +220,7 @@ fn ask(device: ::dlna::Device, known: &Arc<Mutex<Known>>) {
         Some(waiting) => *waiting = device,
         None => lock.waiting.push_back(device),
     }
-    if lock.askers >= MOST_ASKING {
+    if lock.askers >= MAX_ASKING {
         return;
     }
     lock.askers += 1;
@@ -300,7 +311,7 @@ impl DlnaTarget {
             .screens_on
             .filter(|_| names_no_codecs(capabilities.as_deref()))
             .zip(renderer.address())
-            .and_then(|(port, at)| Screen::at(&[SocketAddr::new(at.ip(), port)]));
+            .and_then(|(port, at)| Screen::ask_at(&[SocketAddr::new(at.ip(), port)]));
         let (session, events) =
             ::dlna::Session::connect(&renderer).map_err(|err| Error::Failed(err.to_string()))?;
         Ok(DlnaSession {
@@ -831,7 +842,7 @@ impl DlnaSession {
                 .filter(|features| !features.is_empty() && *features != "*")
                 .map(str::to_owned),
             title: load.tags.title.clone(),
-            artist: song.by().map(str::to_owned),
+            artist: song.artist_or_album_artist().map(str::to_owned),
             album: song.album,
             album_artist: song.album_artist,
             cover: load.cover.clone().map(|cover| Picture {
@@ -1016,7 +1027,7 @@ impl Session for DlnaSession {
         }
     }
 
-    fn went_on(&mut self) -> bool {
+    fn take_went_on(&mut self) -> bool {
         self.hear();
         std::mem::take(&mut self.went_on)
     }

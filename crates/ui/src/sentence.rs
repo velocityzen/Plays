@@ -1,6 +1,6 @@
-//! Text as a sentence shows it.
+//! Helpers for text in sentences.
 
-/// `text` begun with a capital, as a sentence is.
+/// Returns the text with a capital first letter.
 pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {

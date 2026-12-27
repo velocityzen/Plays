@@ -82,12 +82,12 @@ fn broken_playlists_are_read_or_refused(tc: TestCase) {
         return;
     };
     assert!(list.duration().is_finite() && list.duration() >= 0.0);
-    let start = list.start();
+    let start = list.default_start();
     assert!(start <= list.segments.len());
     let at = tc.draw(gs::sampled_from(vec![-1.0, 0.0, 3.0, 1e300, f64::NAN]));
-    assert!(list.at(at) <= list.segments.len());
+    assert!(list.index_at(at) <= list.segments.len());
     let _ = list.reload_after();
-    if let Some(asked) = list.asked_start(master.as_ref().and_then(|master| master.start)) {
+    if let Some(asked) = list.requested_start(master.as_ref().and_then(|master| master.start)) {
         let starts = |segment: &Segment| segment.start == asked;
         let precise = list.ended && asked < list.duration();
         assert!(precise || list.segments.iter().any(starts), "at {asked}");
@@ -98,11 +98,11 @@ fn broken_playlists_are_read_or_refused(tc: TestCase) {
     }
     for at in 0..list.segments.len() {
         let sequence = list.sequence_of(at);
-        assert!(list.numbered(sequence) <= list.segments.len());
-        assert!(list.segment_like(&list, at) <= list.segments.len());
+        assert!(list.index_of(sequence) <= list.segments.len());
+        assert!(list.matching_index(&list, at) <= list.segments.len());
     }
     if let Ok(next) = MediaPlaylist::parse(&tc.draw(playlist()), &url, imported) {
-        list.place(&next);
+        list.align_to(&next);
         let _ = list.reaches(next.sequence);
     }
 }

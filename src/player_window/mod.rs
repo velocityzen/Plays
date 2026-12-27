@@ -1,6 +1,10 @@
-//! A player window: what it holds (`PlayerWindow`), and what draws it
-//! (`PlayerWindowView`): the toolbar, and a grid with one block per open file,
-//! or the empty window's ring. Each part is in its own file.
+//! A window that holds players.
+//!
+//! [`PlayerWindow`] is the state of a window: its blocks, their arrangement,
+//! its place and its sound. A block is one player in a window.
+//! [`PlayerWindowView`] draws the window: the toolbar, and a grid with one
+//! block for each open file. An empty window shows the logo of the app and the
+//! buttons that open media.
 
 mod arrangement;
 mod empty_view;
@@ -27,7 +31,7 @@ use ui::theme::layout::TOOLBAR_HEIGHT;
 pub use arrangement::Side;
 pub use float::Frame;
 pub use focus::Toward;
-pub use naming::{block_label_taken, label_given};
+pub use naming::{block_label_taken, parse_label};
 pub use on_top::float_with_players;
 pub use opening::{Opening, expanded};
 pub use over_video::follow_settings as follow_over_video_settings;
@@ -48,13 +52,16 @@ const TITLE: &str = "Plays";
 /// Linux has no menu bar, and the toolbar is what moves the window there
 /// when it draws its own decorations.
 const TOOLBAR: bool = cfg!(not(target_os = "macos"));
-/// The height the toolbar takes over the blocks, out of full screen. The
-/// line under it is inside its height, as gpui sizes boxes with their
-/// borders.
+/// The height of the toolbar above the blocks, if the window is not in full
+/// screen.
+///
+/// It includes the line under the toolbar, because gpui includes borders in
+/// the size of an element. It is 0 on macOS, where windows have no toolbar.
 pub const TOOLBAR_SPACE: Pixels = if TOOLBAR { TOOLBAR_HEIGHT } else { px(0.) };
 
-/// The height the toolbar takes over the blocks in `window`: none in full
-/// screen, where it shows over them.
+/// Returns the height that the toolbar takes above the blocks in `window`.
+///
+/// This is 0 in full screen, where the toolbar shows over the blocks.
 pub fn toolbar_space(window: &Window) -> Pixels {
     if window.is_fullscreen() {
         px(0.)
@@ -65,34 +72,35 @@ pub fn toolbar_space(window: &Window) -> Pixels {
 /// The area under the toolbar, which files are dropped on.
 const CONTENT_GROUP: &str = "content";
 
-/// A player window, which a `PlayerWindowView` draws: what reaches what it
-/// holds, its `PlayerWindow`, as a `WindowHandle` reaches its root view.
+/// A handle to a player window, which gives access to its [`PlayerWindow`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlayerWindowHandle(WindowHandle<PlayerWindowView>);
 
 impl PlayerWindowHandle {
-    /// `window`, if it's a player window.
+    /// Returns the handle of `window`, or `None` if it is not a player window.
     pub fn of(window: AnyWindowHandle) -> Option<Self> {
         window.downcast::<PlayerWindowView>().map(Self)
     }
 
-    /// What draws it, which tests look into.
+    /// Returns the handle of the view that draws the window.
     #[cfg(test)]
     pub fn view(&self) -> WindowHandle<PlayerWindowView> {
         self.0
     }
 
-    /// What it holds; fails once it's closed.
+    /// Returns the state of the window. Fails if the window is closed.
     pub fn entity<C: AppContext>(&self, cx: &C) -> Result<Entity<PlayerWindow>> {
         self.0.read_with(cx, |view, _| view.player_window.clone())
     }
 
-    /// Read what it holds; fails once it's closed.
+    /// Returns a reference to the state of the window. Fails if the window is
+    /// closed.
     pub fn read<'a>(&self, cx: &'a App) -> Result<&'a PlayerWindow> {
         Ok(self.0.read(cx)?.player_window.read(cx))
     }
 
-    /// Read what it holds with `read`; fails once it's closed.
+    /// Calls `read` with the state of the window, and returns its result.
+    /// Fails if the window is closed.
     pub fn read_with<C: AppContext, R>(
         &self,
         cx: &C,
@@ -112,9 +120,11 @@ impl PlayerWindowHandle {
         self.0.update(cx, update)
     }
 
-    /// Update what it holds with `update`, given its window; fails once
-    /// it's closed. What draws it isn't updated meanwhile, so it may be
-    /// read.
+    /// Calls `update` with the state of the window, and returns its result.
+    /// Fails if the window is closed.
+    ///
+    /// The view of the window is not borrowed during the call, so `update` can
+    /// read it.
     pub fn update<C: AppContext, R>(
         &self,
         cx: &mut C,

@@ -1,8 +1,8 @@
-//! Just enough HTTP/1.1 for UPnP: a request to a device on a connection of
-//! its own, and reading what comes over one, a response or a request (the
-//! events a device sends back, or in the fake, what's sent to it), which
-//! `network`'s reader does. SSDP's datagrams are the same head without a
-//! body.
+//! A small HTTP/1.1 client for UPnP.
+//!
+//! It sends each request on a new connection. It also reads the messages that
+//! devices send, such as events. SSDP uses the same format without a body. The
+//! [`network::http`] module does the reading.
 
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
@@ -192,12 +192,12 @@ pub fn request(
     body: &[u8],
     timeout: Duration,
 ) -> io::Result<Message> {
-    request_timed_by(method, url, headers, body, timeout, Clock::system())
+    request_with_clock(method, url, headers, body, timeout, Clock::system())
 }
 
 /// As `request`, the response's `timeout` read off `clock`: as a test has
 /// it, stepping the clock.
-pub(crate) fn request_timed_by(
+pub(crate) fn request_with_clock(
     method: &str,
     url: &Url,
     headers: &[(&str, &str)],
@@ -223,7 +223,7 @@ pub(crate) fn request_timed_by(
     let mut bytes = request.into_bytes();
     bytes.extend_from_slice(body);
     stream.write_all(&bytes)?;
-    let mut response = Deadline::timed_by(&stream, clock);
+    let mut response = Deadline::with_clock(&stream, clock);
     response.start(timeout);
     Message::read(response, true)
 }

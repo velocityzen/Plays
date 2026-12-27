@@ -1,16 +1,19 @@
-//! Finding renderers: SSDP searches on every interface, over IPv4 and
-//! IPv6, and the NOTIFYs renderers multicast as they come and go. Each
-//! renderer found is read from its description; one that says byebye, or
-//! isn't heard from within the max-age it gave, is dropped. An address is
-//! described only so often, as an advert can be forged to point anywhere
-//! on the network; and as anyone can give any UDN, one heard of at another
-//! address while it's still where it was first is a renderer of its own,
-//! till the first lapses. But for the same renderer's other IP version: its
-//! IPv6 address while it's on IPv4, and its IPv4 address heard of about as
-//! soon as its IPv6 one, as one on both is heard on both at once, or where
-//! it was read over IPv4 before. How long what's found lasts, and when
-//! it's searched for again, go by the browser's clock, which a test
-//! steps.
+//! Finds renderers with SSDP.
+//!
+//! The browser searches on every network interface with IPv4 and IPv6, and
+//! also listens to the announcements of renderers. It reads the description of
+//! each renderer that it finds. A renderer is removed when it says goodbye, or
+//! when its announcement expires.
+//!
+//! # Protection against false announcements
+//!
+//! Any device can send an announcement with any id and any address. The
+//! browser has two rules for this reason:
+//!
+//! - It limits how often it reads the description at the same address.
+//! - It keeps a renderer with a known id at a new address as a separate
+//!   renderer, until the first one expires. The exception is one renderer that
+//!   has both an IPv4 address and an IPv6 address.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
@@ -23,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use network::clock::{self, Clock};
 use network::events::{Events, Receiver};
-use network::room::{Heard, MOST_KEPT, Room, room};
+use network::room::{Heard, MAX_KEPT, Room, room};
 use network::{claimed, lock};
 use socket2::{Domain, Protocol, SockRef, Socket, Type};
 
@@ -59,10 +62,9 @@ const REST: Duration = Duration::from_secs(10 * 60);
 /// The most addresses remembered: past it, the one asked of longest ago is
 /// forgotten, so adverts pointing at addresses without end can't keep a
 /// renderer switched on later from being described.
-const MOST_ADDRESSES: usize = 4 * MOST_KEPT;
+const MAX_ADDRESSES: usize = 4 * MAX_KEPT;
 
-/// A change in what's found: a renderer added, or its description
-/// changed, or gone.
+/// A change in the list of renderers.
 pub type Found = network::Found<Device>;
 
 struct Entry {
@@ -166,17 +168,17 @@ impl Addresses {
         if address.is_loopback() {
             return true;
         }
-        if !self.0.contains_key(&address) && self.0.len() >= MOST_ADDRESSES {
+        if !self.0.contains_key(&address) && self.0.len() >= MAX_ADDRESSES {
             self.forget(now);
             let oldest = self
                 .0
                 .iter()
                 .min_by_key(|(_, at)| at.asked.back().copied())
                 .map(|(address, _)| *address);
-            if self.0.len() >= MOST_ADDRESSES
+            if self.0.len() >= MAX_ADDRESSES
                 && let Some(oldest) = oldest
             {
-                log::debug!("dlna: {MOST_ADDRESSES} addresses described; {oldest} forgotten");
+                log::debug!("dlna: {MAX_ADDRESSES} addresses described; {oldest} forgotten");
                 self.0.remove(&oldest);
             }
         }
@@ -781,7 +783,9 @@ fn hear(socket: &UdpSocket, stop: &AtomicBool, inputs: &Inputs) {
     }
 }
 
-/// Finds renderers in the background, as they come and go.
+/// Finds renderers in the background.
+///
+/// The search stops when the browser is dropped.
 pub struct Browser {
     directory: Arc<Mutex<Directory>>,
     inputs: Inputs,
@@ -792,27 +796,52 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Start looking on every interface; what's found comes over the
-    /// channel too.
+    /// Starts to search on every network interface. The returned channel gets
+    /// a message for each change.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no socket can be opened, or if a thread cannot
+    /// start.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
         Self::start_on(Network::Multicast, Clock::system())
     }
 
-    /// Start looking for the fake renderer that answers at `search`; the
-    /// adverts it sends go to [`Self::listening_at`].
+    /// Starts to search for one test renderer, which answers at the address
+    /// `search`.
+    ///
+    /// The test renderer sends its announcements to
+    /// [`listening_at`](Self::listening_at).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no socket can be opened, or if a thread cannot
+    /// start.
     #[cfg(any(test, feature = "fake"))]
     pub fn start_at(search: SocketAddr) -> Result<(Self, Receiver<Found>)> {
-        Self::start_at_by(search, Clock::system())
+        Self::start_at_with_clock(search, Clock::system())
     }
 
-    /// As `start_at`, timed by `clock`: how long what's found lasts, and
-    /// when it's searched for again. A test steps the clock.
+    /// Starts to search in the same way as [`start_at`](Self::start_at), but
+    /// measures time with `clock`.
+    ///
+    /// The clock controls when a renderer expires, and when the browser
+    /// searches again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no socket can be opened, or if a thread cannot
+    /// start.
     #[cfg(any(test, feature = "fake"))]
-    pub fn start_at_by(search: SocketAddr, clock: Clock) -> Result<(Self, Receiver<Found>)> {
+    pub fn start_at_with_clock(
+        search: SocketAddr,
+        clock: Clock,
+    ) -> Result<(Self, Receiver<Found>)> {
         Self::start_on(Network::At(search), clock)
     }
 
-    /// Where adverts are heard, as the fake renderer sends them.
+    /// Returns the address where the browser listens for the announcements of
+    /// a test renderer.
     #[cfg(any(test, feature = "fake"))]
     pub fn listening_at(&self) -> Option<SocketAddr> {
         self.listening
@@ -913,7 +942,7 @@ impl Browser {
         ))
     }
 
-    /// The renderers found so far, by name.
+    /// Returns the renderers that are known now, sorted by name.
     pub fn devices(&self) -> Vec<Device> {
         lock(&self.directory).devices()
     }

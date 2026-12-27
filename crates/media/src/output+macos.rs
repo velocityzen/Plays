@@ -1,5 +1,8 @@
-//! CoreAudio: what cpal doesn't ask of an output, and word of outputs
-//! connected or disconnected.
+//! The parts of CoreAudio that the `cpal` crate does not offer.
+//!
+//! They read properties of output devices, and report when a device is
+//! connected or disconnected. CoreAudio identifies a device by its UID, a text
+//! that stays the same.
 
 use std::ffi::c_void;
 
@@ -122,17 +125,21 @@ fn number(device: u32, selector: u32, scope: u32) -> Option<u32> {
     (status == 0).then_some(number)
 }
 
-/// Whether the device whose UID is `uid` is connected by Bluetooth,
-/// Classic or LE; not if it can't be read.
+/// Returns `true` if the device with this UID is connected by Bluetooth,
+/// Classic or Low Energy. Returns `false` if the connection type cannot be
+/// read.
 pub fn is_bluetooth(uid: &str) -> bool {
     device(uid)
         .and_then(|device| number(device, TRANSPORT_TYPE, SCOPE_GLOBAL))
         .is_some_and(|transport| BLUETOOTH.contains(&transport))
 }
 
-/// Whether the device whose UID is `uid` is the Mac's own speakers: built
-/// in, and playing through its speakers rather than headphones (an Intel
-/// Mac's one output plays through either); not if it can't be read.
+/// Returns `true` if the device with this UID is the built-in speakers of the
+/// Mac.
+///
+/// Some Intel Macs have one output for the speakers and the headphones. For
+/// such an output, the result is `true` only while the speakers play. Returns
+/// `false` if the properties cannot be read.
 pub fn is_built_in_speakers(uid: &str) -> bool {
     device(uid).is_some_and(|device| {
         number(device, TRANSPORT_TYPE, SCOPE_GLOBAL) == Some(BUILT_IN)
@@ -140,8 +147,8 @@ pub fn is_built_in_speakers(uid: &str) -> bool {
     })
 }
 
-/// The most latency, in frames, of the output streams of the device
-/// whose UID is `uid`; 0 if it can't be read.
+/// Returns the largest latency of the output streams of the device with this
+/// UID, in frames. Returns 0 if it cannot be read.
 pub fn stream_latency(uid: &str) -> u32 {
     let Some(device) = device(uid) else {
         return 0;
@@ -217,6 +224,8 @@ extern "C" fn devices_changed(
     0
 }
 
+/// Calls `changed` each time an output device is connected or disconnected,
+/// for as long as the program runs.
 pub fn watch_devices(changed: Changed) {
     let address = PropertyAddress {
         selector: DEVICES,
@@ -235,12 +244,13 @@ pub fn watch_devices(changed: Changed) {
     }
 }
 
-/// Every output device connected now that can play.
+/// Returns every connected output device that can play.
 pub fn devices() -> Vec<DeviceInfo> {
     listed()
 }
 
-/// `device`'s stream latency, as `stream_latency` says.
+/// Returns the stream latency of `device` in frames, as [`stream_latency`]
+/// reads it.
 pub fn device_latency(device: &cpal::Device) -> u32 {
     device.id().ok().map_or(0, |id| stream_latency(id.id()))
 }

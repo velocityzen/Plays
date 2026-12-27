@@ -197,7 +197,7 @@ fn only_text_tracks_entries_are_read_as_long_as_they_are_short() {
     let header = mp4_tkhd(0, 2, 0, (10, 400), (640, 80));
     assert_eq!(only(trak(&header, b"mp4a", &[0; 20])), []);
     assert_eq!(only(trak(&header, b"wvtt", &[])).len(), 1, "empty");
-    let long = vec![0; usize::try_from(MOST).unwrap()];
+    let long = vec![0; usize::try_from(MAX_DESCRIPTION_BYTES).unwrap()];
     assert_eq!(
         only(trak(&header, b"tx3g", &long)).len(),
         1,
@@ -310,8 +310,8 @@ fn sample_descriptions_are_read_ten_boxes_deep_and_no_deeper() {
         text_tracks(&mut Cursor::new(moov))
     };
     // moov, trak and mdia above them, then the wrappers.
-    assert_eq!(read_at(MOST_DEPTH - 4), [timed_text()]);
-    assert_eq!(read_at(MOST_DEPTH - 3), []);
+    assert_eq!(read_at(MAX_DEPTH - 4), [timed_text()]);
+    assert_eq!(read_at(MAX_DEPTH - 3), []);
 }
 
 #[test]

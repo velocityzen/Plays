@@ -75,10 +75,10 @@ fn what_is_typed_after_an_undo_is_an_edit_of_its_own() {
 #[test]
 fn only_the_last_edits_are_kept() {
     let mut history = History::default();
-    for edit in 0..MOST + 5 {
+    for edit in 0..MAX_EDITS + 5 {
         history.edit(held(&edit.to_string()), None);
     }
     let undone = std::iter::from_fn(|| history.undo(held(""))).collect::<Vec<_>>();
-    assert_eq!(undone.len(), MOST);
+    assert_eq!(undone.len(), MAX_EDITS);
     assert_eq!(undone.last(), Some(&held("5")), "the first ones gone");
 }

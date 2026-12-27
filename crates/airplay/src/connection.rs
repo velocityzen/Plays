@@ -1,6 +1,8 @@
-//! The control connection to a receiver: RTSP and HTTP requests on one
-//! TCP connection, encrypted once paired. A receiver that asks for the
-//! code it shows, or its password, by HTTP Digest, is given it once.
+//! The control connection to a receiver.
+//!
+//! It carries RTSP and HTTP requests over one TCP connection, and is encrypted
+//! after pairing. If a receiver asks for a code or a password with HTTP
+//! Digest, the connection answers once.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
@@ -32,10 +34,12 @@ pub(crate) enum Link<S = TcpStream> {
 }
 
 impl Link {
-    /// Over `stream`, reads waiting as long as it says until a deadline is
-    /// started, its deadlines read off `clock`.
-    pub fn timed_by(stream: TcpStream, clock: Clock) -> Self {
-        Self::Plain(Deadline::timed_by(stream, clock))
+    /// Creates a stream over `stream`, which measures its deadlines with
+    /// `clock`.
+    ///
+    /// Until a deadline starts, a read uses the timeout of `stream`.
+    pub fn with_clock(stream: TcpStream, clock: Clock) -> Self {
+        Self::Plain(Deadline::with_clock(stream, clock))
     }
 
     fn tcp(&self) -> &TcpStream {
@@ -91,10 +95,12 @@ pub(crate) struct Request {
 }
 
 impl Request {
+    /// Creates an RTSP request.
     pub fn rtsp(method: &str, uri: impl Into<String>) -> Self {
         Self::new(method, uri, "RTSP/1.0")
     }
 
+    /// Creates an HTTP request.
     pub fn http(method: &str, uri: impl Into<String>) -> Self {
         Self::new(method, uri, "HTTP/1.1")
     }
@@ -109,25 +115,28 @@ impl Request {
         }
     }
 
+    /// Adds a header.
     pub fn header(mut self, name: &str, value: impl ToString) -> Self {
         self.headers.push((name.to_owned(), value.to_string()));
         self
     }
 
+    /// Sets the body and its content type.
     pub fn body(self, content_type: &str, body: Vec<u8>) -> Self {
         let mut request = self.header("Content-Type", content_type);
         request.body = body;
         request
     }
 
-    /// A binary property list.
+    /// Sets the body to a binary property list.
     pub fn plist(self, value: plist::Value) -> Self {
         let mut body = Vec::new();
         plist::to_writer_binary(&mut body, &value).expect("a property list writes");
         self.body("application/x-apple-binary-plist", body)
     }
 
-    /// `name: value` lines, as SET_PARAMETER takes.
+    /// Sets the body to lines with the format `name: value`, as SET_PARAMETER
+    /// expects.
     pub fn parameters(self, text: String) -> Self {
         self.body("text/parameters", text.into_bytes())
     }
@@ -142,12 +151,13 @@ impl Request {
 pub(crate) type Response = Message;
 
 impl Message {
+    /// Returns the status code.
     pub fn status(&self) -> u16 {
         self.words().1.parse().unwrap_or(0)
     }
 
-    /// The body, a property list dictionary within
-    /// [`crate::property_list`]'s limits.
+    /// Reads the body as a property list with a dictionary. The limits of
+    /// [`crate::property_list`] apply.
     pub fn dictionary(&self) -> Result<plist::Dictionary> {
         crate::property_list::dictionary(&self.body)
             .ok_or_else(|| Error::protocol("an answer that isn't a property list"))
@@ -176,15 +186,15 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-    /// Connect at the first of `addresses` that takes it.
+    /// Connects to the first of the `addresses` that accepts a connection.
     pub fn open(addresses: &[SocketAddr]) -> Result<Self> {
-        Self::open_by(addresses, Clock::system())
+        Self::open_with_clock(addresses, Clock::system())
     }
 
-    /// As `open`, how long each request has, and how long connecting had,
-    /// read off `clock`.
-    pub fn open_by(addresses: &[SocketAddr], clock: Clock) -> Result<Self> {
-        let (stream, remote) = network::connect_first_by(
+    /// Connects in the same way as [`open`](Self::open), but measures the time
+    /// limits with `clock`.
+    pub fn open_with_clock(addresses: &[SocketAddr], clock: Clock) -> Result<Self> {
+        let (stream, remote) = network::connect_first_with_clock(
             addresses,
             CONNECT_TIMEOUT,
             &clock,
@@ -193,7 +203,7 @@ impl Connection {
         stream.set_nodelay(true)?;
         Ok(Self {
             local: stream.local_addr()?.ip(),
-            link: Some(Link::timed_by(stream, clock)),
+            link: Some(Link::with_clock(stream, clock)),
             reader: Reader::default(),
             cseq: 0,
             remote,
@@ -205,13 +215,14 @@ impl Connection {
         })
     }
 
-    /// Name the sender's remote control `dacp_id`, and this stream's place
-    /// at it `active_remote`, in each request from now on.
+    /// Adds the id of the remote control and the token of this stream to all
+    /// later requests. The receiver uses them to send commands back.
     pub fn answer_to(&mut self, dacp_id: String, active_remote: u32) {
         self.dacp_id = dacp_id;
         self.active_remote = active_remote;
     }
 
+    /// Returns the TCP connection, or `None` if it is closed.
     pub fn tcp(&self) -> Option<&TcpStream> {
         self.link.as_ref().map(Link::tcp)
     }
@@ -224,7 +235,7 @@ impl Connection {
         }
     }
 
-    /// Encrypt from now on.
+    /// Encrypts all later messages with `keys`.
     pub fn seal(&mut self, keys: Keys) {
         self.link = match self.link.take() {
             Some(Link::Plain(stream)) => Some(Link::Sealed(Sealed::new(stream, keys))),
@@ -232,15 +243,16 @@ impl Connection {
         };
     }
 
-    /// The session's RTSP URI.
+    /// Returns the RTSP URI of the session.
     pub fn uri(&self) -> String {
         format!("rtsp://{}/{}", self.local, self.session)
     }
 
-    /// Send `request`, and wait for its answer, whatever its status. The
-    /// connection goes if it fails or the answer is to another request:
-    /// what came next could be this one's answer, late, or the rest of a
-    /// frame cut short. Later requests fail at once.
+    /// Sends `request` and waits for its answer, which can have any status.
+    ///
+    /// If the request fails, or if the answer belongs to another request, the
+    /// connection closes. This prevents that a late answer is read as the
+    /// answer to the next request. All later requests then fail immediately.
     pub fn send(&mut self, request: &Request) -> Result<Response> {
         let Some(link) = self.link.as_mut() else {
             return Err(std::io::Error::from(std::io::ErrorKind::NotConnected).into());
@@ -285,10 +297,12 @@ impl Connection {
         Ok(response)
     }
 
-    /// Send `request`, which is to succeed. Asked for the code the
-    /// receiver shows, or its password, it's given what's known, and sent
-    /// again: with none known, or that refused, the receiver needs its PIN
-    /// again, which has it show the code it asks for now, or its password.
+    /// Sends `request`, and returns an error if the status of the answer is
+    /// not a success.
+    ///
+    /// If the receiver asks for its code or its password, this method sends
+    /// the request again with the known one. If none is known, or if the
+    /// receiver refuses it, the error says that a PIN or a password is needed.
     pub fn exchange(&mut self, request: Request) -> Result<Response> {
         let describe = request.describe();
         let mut response = self.send(&request)?;
@@ -320,14 +334,16 @@ impl Connection {
         Ok(self.exchange(request).map_err(turned_away)?.body)
     }
 
-    /// Transient pairing, then encrypt: for receivers open to everyone.
+    /// Pairs without credentials (transient pairing), and encrypts the
+    /// connection. This works for receivers that are open to everyone.
     pub fn pair_transient(&mut self) -> Result<Vec<u8>> {
         self.pair_for_a_session(Setup::transient(TRANSIENT_PIN))
     }
 
-    /// Transient pairing with the receiver's password as the PIN, then
-    /// encrypt: for an AirPlay 2 receiver with a password. A wrong one is
-    /// asked for again.
+    /// Pairs with the password of an AirPlay 2 receiver, and encrypts the
+    /// connection.
+    ///
+    /// If the password is wrong, the error says that a password is needed.
     pub fn pair_with_password(&mut self, password: &str) -> Result<Vec<u8>> {
         self.pair_for_a_session(Setup::transient_with_password(password))
     }
@@ -340,7 +356,7 @@ impl Connection {
         Ok(secret)
     }
 
-    /// Pair-verify with what pairing with a PIN left, then encrypt.
+    /// Proves an earlier pairing with a PIN, and encrypts the connection.
     pub fn verify(&mut self, credentials: &Paired) -> Result<Vec<u8>> {
         let mut verify = Verify::new(credentials);
         let m2 = self.pairing("/pair-verify", 3, verify.m1())?;
@@ -350,14 +366,14 @@ impl Connection {
         Ok(secret)
     }
 
-    /// Have the receiver show a PIN to pair with.
+    /// Asks the receiver to show a PIN.
     pub fn start_pin(&mut self) -> Result<()> {
         self.exchange(Request::http("POST", "/pair-pin-start"))
             .map_err(turned_away)?;
         Ok(())
     }
 
-    /// Pair with the PIN the receiver shows.
+    /// Pairs with the PIN that the receiver shows.
     pub fn pair_pin(&mut self, pin: &str) -> Result<Credentials> {
         let mut setup = Setup::new(pin);
         let m2 = self.pairing("/pair-setup", 3, setup.m1())?;
@@ -387,9 +403,10 @@ impl Connection {
         }
     }
 
-    /// Whether the receiver takes `password`: on AirPlay 2, as the PIN of
-    /// transient pairing; on AirPlay 1, asked for it by HTTP Digest, it
-    /// doesn't ask again.
+    /// Tests whether the receiver accepts `password`.
+    ///
+    /// An AirPlay 2 receiver gets it as the PIN of transient pairing. An
+    /// AirPlay 1 receiver gets it with HTTP Digest.
     pub fn try_password(&mut self, password: &str, airplay2: bool) -> Result<()> {
         self.has_password = true;
         self.digest = Some(password.to_owned());

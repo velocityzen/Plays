@@ -1,13 +1,15 @@
-//! A file's tracks to pick from, as the tracks menu and the track reel
-//! list them, and the shortcuts go through them.
+//! The tracks of a file as choices, for the tracks menu, the reel and the
+//! shortcuts.
 
 use super::Block;
 use media::decoder::MediaInfo;
 use media::tracks::TrackKind;
 
 impl Block {
-    /// What the tracks menu calls each of its file's tracks of `kind`, in
-    /// order: none till the file's known.
+    /// Returns the names of the tracks of `kind`, in the order of the tracks
+    /// menu.
+    ///
+    /// The list is empty until the file is open.
     pub fn track_labels(&self, kind: TrackKind) -> Vec<String> {
         let Some(info) = self.player().info() else {
             return Vec::new();

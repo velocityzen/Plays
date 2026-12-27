@@ -1,3 +1,13 @@
+//! The player of one file or stream.
+//!
+//! A [`Player`] belongs to the UI thread. It opens a [`Source`] and decodes it
+//! on threads of its own. Call [`Player::tick`] each time you draw, then draw
+//! [`Player::frame`].
+//!
+//! A player waits for data after it opens, after a seek, and when a stream or
+//! a slow disk delivers too little. [`Player::is_buffering`] reports this.
+//! Playback then continues without a further call.
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -37,7 +47,8 @@ const STREAM_START_AUDIO_SECONDS: f64 = 0.3;
 /// Start anyway after this long if there is something to play, in case the
 /// read-ahead estimate is off (timestamps jumping in a live stream, say).
 const STREAM_MAX_WAIT: Duration = Duration::from_secs(3);
-/// How near its live edge a live stream plays to be live, in seconds.
+/// The distance to the live edge, in seconds, up to which a live stream counts
+/// as live. The live edge is the newest part of the stream.
 pub const LIVE_NEAR: f64 = 2.0;
 /// How far back the console's frame rate and lateness look.
 const RECENT: Duration = Duration::from_secs(1);
@@ -47,56 +58,69 @@ const GONE_FOR: Duration = Duration::from_millis(250);
 /// How far ahead of the frame shown a frame step goes on to it, rather
 /// than seeking: some seconds of frames decoded on, at most what a seek
 /// decodes from a keyframe.
-const STEP_ON_MOST: f64 = 2.0;
+const MAX_STEP_ON: f64 = 2.0;
 /// The most frames shown between ticks that are noted for the console.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const SHOWN_NOTED: usize = 600;
 
+/// The settings to open a [`Player`] with.
 #[derive(Clone)]
 pub struct PlayerOptions {
+    /// Whether playback starts as soon as the source is ready.
     pub autoplay: bool,
+    /// Whether playback starts again at the end.
     pub looping: bool,
+    /// The volume, from 0.0 to 1.0.
     pub volume: f32,
+    /// The largest size of the shorter side of the decoded pictures, in
+    /// pixels. Larger video is scaled down. `None` sets no limit.
     pub max_short_side: Option<u32>,
+    /// Whether the GPU decodes the video if it can.
     pub hardware_decoding: bool,
-    /// How much of a live stream but HLS is recorded to seek back in, in
-    /// bytes: none, it isn't.
+    /// The size of the recording of a live stream, in bytes. The player can
+    /// seek back within this recording. The value 0 records nothing. HLS
+    /// streams are never recorded, because their servers keep a part of them.
     pub live_recording: u64,
-    /// The audio and subtitles to play as it opens.
+    /// The audio and subtitle tracks to look for when the source opens.
     pub wanted: Wanted,
-    /// How its block tone maps HDR, which its pictures are converted by;
-    /// told what they are.
+    /// The tone mapping of HDR video. The player also reports there which kind
+    /// of pictures the video has.
     pub tone: SharedTone,
-    /// How its block has its frames deinterlaced and deblocked as they're
-    /// decoded.
+    /// The filters that remove interlacing and block artifacts from the
+    /// decoded frames.
     pub filters: SharedFilters,
-    /// Whether it fills its frame cache around the playhead while paused,
-    /// a file's (`Prefetch`).
+    /// Whether the player decodes the frames around the playhead in advance
+    /// while it is paused. This has no effect for streams.
     pub prefetch: bool,
-    /// Whether it makes pictures of its frames for where the pointer is
-    /// along the seek bar, a file's (`Preview`).
+    /// Whether [`Player::previews`] offers pictures for positions on the seek
+    /// bar. This has no effect for streams.
     pub previews: bool,
-    /// Where it and its decoder read the time.
+    /// The clock of the player and its decoder.
     pub time: Time,
-    /// What it nudges its app's windows by as it changes.
+    /// The signal that the player sends when it changes, to wake the windows
+    /// of the application.
     pub nudge: Nudge,
 }
 
-/// What the view needs to do after advancing the player.
+/// What the view must do after a call of [`Player::tick`].
 #[derive(Default)]
 pub struct Tick {
-    /// The frame that was on screen until now. If it was drawn, the GPU may
-    /// still be using it (and an image is in gpui's atlas until released).
+    /// The picture that was on screen before this call, if another one
+    /// replaced it.
+    ///
+    /// If you drew it, the GPU can still use it. Release it only after the
+    /// next picture is on screen. A [`Picture::Image`] must also be removed
+    /// from the texture atlas of gpui.
     pub retired: Option<Picture>,
-    /// Keep redrawing every display frame.
+    /// Whether the view must draw again at the next refresh of the screen,
+    /// because the player changes without further calls.
     pub animate: bool,
 }
 
-/// The furthest the sound can be moved from the picture. While the stream
-/// moved ahead starves, the demuxer reads the other that much further
-/// ahead of it, within as many bytes as it holds for that.
+/// The largest delay between picture and sound, in seconds, in both
+/// directions.
 pub const MAX_AUDIO_DELAY: f64 = 5.0;
-/// The furthest subtitles can be moved from their times.
+/// The largest delay of subtitles, in seconds, in both directions.
 pub const MAX_SUBTITLE_DELAY: f64 = 60.0;
 /// A picture following sound heard elsewhere seeks there once it is this
 /// far off, in seconds; nearer, its clock eases there.
@@ -105,7 +129,11 @@ const FOLLOW_SEEK: f64 = 0.5;
 /// off, in seconds, about a frame: a paused clock doesn't ease.
 const FOLLOW_STILL: f64 = 0.04;
 
-/// UI-thread handle to one playing file.
+/// A player of one file or stream.
+///
+/// Use it on the UI thread. Its methods return at once, and the decoder
+/// threads do the work. When you drop the player, it stops its threads and
+/// leaves its mixer.
 pub struct Player {
     source: Source,
     /// What it nudges its app's windows by as it changes.
@@ -223,23 +251,26 @@ impl Live {
     }
 }
 
-/// How playback is going, for the console.
+/// Statistics of the playback, for diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlaybackStats {
-    /// Frames shown a second, over the last second.
+    /// The number of frames that were shown in the last second.
     pub shown_fps: f64,
-    /// Frames shown since the file opened.
+    /// The number of frames that were shown since the source opened.
     pub shown: u64,
-    /// Frames decoded but never shown, since the file opened.
+    /// The number of frames that were decoded but never shown since the source
+    /// opened.
     pub dropped: u64,
-    /// How late frames have been shown against the clock lately, on
-    /// average, in seconds; early ones count against it.
+    /// The average delay of the frames of the last second against the clock,
+    /// in seconds. Frames that were early lower it. `None` means that no frame
+    /// was shown in that time.
     pub lateness: Option<f64>,
-    /// Frames decoded and waiting to be shown.
+    /// The number of decoded frames that wait to be shown.
     pub queued_frames: usize,
-    /// Seconds of sound decoded and waiting to be heard.
+    /// The length of the decoded sound that waits to be heard, in seconds.
     pub queued_audio: f64,
-    /// Seconds read ahead of the playhead; infinite once all of it is.
+    /// The length of the media that was read ahead of the playhead, in
+    /// seconds. It is infinite when the source was read to its end.
     pub read_ahead: f64,
 }
 
@@ -323,6 +354,13 @@ impl Stats {
 }
 
 impl Player {
+    /// Opens `source` and starts to decode it in the background.
+    ///
+    /// The call returns at once. [`info`](Self::info) returns the contents
+    /// when they are known, and [`error`](Self::error) returns the reason if
+    /// the source cannot play.
+    ///
+    /// The sound goes to `mixer`. With `None`, the player decodes no sound.
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         let volume = options.volume.clamp(0.0, 1.0);
         // Its file's frame cache is joined on its decode thread.
@@ -414,45 +452,59 @@ impl Player {
         player
     }
 
-    /// What the file holds, once it is known: shared, not copied.
+    /// Returns what the source contains, or `None` if it is not known yet.
     pub fn info(&self) -> Option<Arc<MediaInfo>> {
         self.shared.info()
     }
 
-    /// Whether it is known yet what the file holds, and it's where it
-    /// starts: a stream may ask to start partway, where the next `tick`
-    /// takes it.
+    /// Returns `true` if the contents of the source are known, and the player
+    /// is at its start position.
+    ///
+    /// A stream can ask to start at a later position. The next
+    /// [`tick`](Self::tick) moves the player there.
     pub fn is_known(&self) -> bool {
         self.shared.info().is_some() && !self.shared.starts_partway()
     }
 
-    /// Whether the subtitles it opens with are picked: once the subtitle
-    /// files beside it are found, after it's known.
+    /// Returns `true` if the player has chosen the subtitles that it starts
+    /// with.
+    ///
+    /// This happens after the contents are known, when the subtitle files next
+    /// to the source were found.
     pub fn subtitles_settled(&self) -> bool {
         self.shared.subtitles_settled()
     }
 
-    /// Pictures of the frames of the video track that plays, for where
-    /// the pointer is along the seek bar, once that's known: none for a
-    /// stream, nor without video, nor while they're off.
+    /// Returns the pictures for positions on the seek bar, for the video track
+    /// that plays.
+    ///
+    /// Returns `None` for a stream, for a file without video, while previews
+    /// are off, and while the contents are not known.
     pub fn previews(&self) -> Option<Previewing> {
         let preview = self.preview.as_ref()?;
         let info = self.info().filter(|info| info.has_video)?;
         let stream = info.selected(TrackKind::Video)?;
-        let pick = self.shared.pick(TrackKind::Video);
+        let pick = self.shared.pick_number(TrackKind::Video);
         Some(preview.of(stream, pick, self.shared.start_offset()?, self.duration()))
     }
 
+    /// Returns `true` if the source has video. Returns `false` while the
+    /// contents are not known.
     pub fn has_video(&self) -> bool {
         self.shared.info().is_some_and(|i| i.has_video)
     }
 
+    /// Returns `true` if the source has sound. Returns `false` while the
+    /// contents are not known.
     pub fn has_audio(&self) -> bool {
         self.shared.info().is_some_and(|i| i.has_audio)
     }
 
-    /// How long until the next frame decoded is due, while it plays: for
-    /// what ticks it on its own, to know when to again.
+    /// Returns the time until the next decoded frame is due.
+    ///
+    /// Returns `None` while the player is paused or waits for data, or if no
+    /// frame is ready. Use this to choose the time of the next
+    /// [`tick`](Self::tick) without a window.
     pub fn until_next_frame(&self) -> Option<Duration> {
         if !self.is_set_to_play() || self.phase.is_waiting() {
             return None;
@@ -462,16 +514,19 @@ impl Player {
         Some(wait_for(next.pts - self.shared.clock().now()))
     }
 
+    /// Returns the reason that the source cannot play, or `None` if there was
+    /// no error. The text is for the user.
     pub fn error(&self) -> Option<String> {
         self.shared.error()
     }
 
-    /// Say why it can't play, as a decoder thread that fails does, unless
-    /// one has already: nothing more is shown.
+    /// Marks the player as failed for the reason `why`. The player then shows
+    /// nothing more. An earlier error stays.
     pub fn fail(&mut self, why: String) {
         self.shared.fail(why);
     }
 
+    /// Returns the picture on screen, or `None` before the first one.
     pub fn frame(&self) -> Option<Picture> {
         self.on_screen
             .lock()
@@ -480,13 +535,14 @@ impl Player {
             .map(|f| f.picture.clone())
     }
 
-    /// When the frame on screen shows, on the media's timeline.
+    /// Returns the time of the frame on screen in the media, in seconds.
     pub fn frame_pts(&self) -> Option<f64> {
         self.on_screen.lock().current.as_ref().map(|f| f.pts)
     }
 
-    /// When the frame on screen shows in its stream's time base, to decode
-    /// it again (`still`).
+    /// Returns the time of the frame on screen in the time base of its stream.
+    /// Pass it to [`still::grab`](crate::still::grab) to decode the frame
+    /// again.
     pub fn frame_timestamp(&self) -> Option<i64> {
         self.on_screen
             .lock()
@@ -495,93 +551,108 @@ impl Player {
             .and_then(|f| f.timestamp)
     }
 
-    /// What draws its frames off the main thread, as each comes due.
+    /// Returns the object that draws the frames of this player outside the
+    /// main thread, each when it is due.
     #[cfg(target_os = "macos")]
     pub fn feed(&self) -> Arc<os::PlayerFeed> {
         self.feed.clone()
     }
 
-    /// What is playing.
+    /// Returns the source that plays.
     pub fn source(&self) -> &Source {
         &self.source
     }
 
-    /// The resolution limit it was opened with.
+    /// Returns the resolution limit that the player was opened with. See
+    /// [`PlayerOptions::max_short_side`].
     pub fn max_short_side(&self) -> Option<u32> {
         self.decoding.max_short_side
     }
 
+    /// Returns the cover art, or `None` if there is none or it was not found
+    /// yet.
     pub fn cover(&self) -> Option<Arc<RenderImage>> {
         self.shared.cover()
     }
 
-    /// Its cover art, for a speaker, or a device it's cast to, to show: as
-    /// its file holds it, if that's a small JPEG or PNG; else as a JPEG of
-    /// 600 pixels a side.
+    /// Returns the cover art as a JPEG or PNG file, for a speaker or a cast
+    /// device to show.
+    ///
+    /// This is the file from the media if it is a JPEG or PNG of at most 512
+    /// KiB. Otherwise it is a JPEG with sides of at most 600 pixels.
     pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
         self.shared.speaker_cover()
     }
 
-    /// Show the picture at `url`, which came with what it plays, as its
-    /// cover, where that has no cover art of its own.
+    /// Downloads the picture at `url` in the background, and shows it as the
+    /// cover. The player ignores it if the file has cover art of its own, or a
+    /// cover file next to it.
     pub fn show_sent_cover(&self, url: String) {
         decoder::cover_file::show_sent(url, &self.shared, self.decoding.max_short_side);
     }
 
-    /// Whether it has looked for its cover art, found or not: till then,
-    /// one may come.
+    /// Returns `true` if the player has finished its search for cover art.
+    /// Before that, a cover can still appear.
     pub fn cover_known(&self) -> bool {
         self.shared.cover_known()
     }
 
-    /// Whether it plays: it's set to, and hasn't failed, after which
-    /// nothing more comes.
+    /// Returns `true` if the player is set to play and has not failed. It can
+    /// wait for data at the same time.
     pub fn is_playing(&self) -> bool {
         self.is_set_to_play() && !self.shared.has_failed()
     }
 
-    /// Whether it failed while set to play.
+    /// Returns `true` if the player failed while it was set to play.
     pub fn failed_playing(&self) -> bool {
         self.is_set_to_play() && self.shared.has_failed()
     }
 
-    /// Waiting for data before (re)starting playback.
+    /// Returns `true` if playback waits for data, after the player opened,
+    /// after a seek, or because too little data came.
     pub fn is_buffering(&self) -> bool {
         self.phase.is_waiting() && self.error().is_none()
     }
 
-    /// Waiting for data where that's worth telling: a stream, or a file
-    /// whose disk is too slow to play it on. A file opened or sought has
-    /// what it plays from at once.
+    /// Returns `true` if the player waits for data and the user can notice it.
+    ///
+    /// This applies to streams, and to files on a disk that is too slow. A
+    /// file normally has its data at once when it opens or seeks, so that is
+    /// not reported here.
     pub fn is_stalled(&self) -> bool {
         self.is_buffering()
             && (self.network || matches!(self.phase, Phase::Waiting { dry: true, .. }))
     }
 
-    /// Whether a seek is on its way to its frame: it waits, the frame on
-    /// screen from before it.
+    /// Returns `true` if a seek is not complete, and the screen still shows
+    /// the frame from before it.
     pub fn is_seeking(&self) -> bool {
         self.is_buffering()
             && (self.on_screen.lock().current.as_ref())
                 .is_some_and(|f| f.serial != self.shared.serial())
     }
 
+    /// Returns `true` if the source is a network stream.
     pub fn is_network(&self) -> bool {
         self.network
     }
 
-    /// A live network stream, which has no duration.
+    /// Returns `true` for a live network stream. Such a stream has no
+    /// duration.
     pub fn is_live(&self) -> bool {
         self.shared.info().is_some_and(|i| i.live)
     }
 
-    /// A live stream that seeks within what its server keeps of it.
+    /// Returns `true` if the source is a live stream that can seek back. The
+    /// server keeps a part of the stream, or the player records it.
     pub fn seeks_back(&self) -> bool {
         self.shared.info().is_some_and(|i| i.seeks_back)
     }
 
-    /// How far behind its live edge a live stream plays, in seconds; none
-    /// for a file. Paused, or waiting for more, it falls behind.
+    /// Returns the distance between the playhead and the live edge, in
+    /// seconds. Returns `None` if the source is not live.
+    ///
+    /// The distance grows while the player is paused or waits for data.
     pub fn behind_live(&self) -> Option<f64> {
         if !self.is_live() {
             return None;
@@ -593,7 +664,8 @@ impl Player {
         Some(behind.max(0.0))
     }
 
-    /// Play a live stream from where it is now, if it's behind.
+    /// Moves a live stream to its live edge. This does nothing if it already
+    /// plays there, or if the source is not live.
     pub fn go_live(&mut self) {
         if self
             .behind_live()
@@ -603,21 +675,25 @@ impl Player {
         }
     }
 
+    /// Returns `true` if playback starts again at the end.
     pub fn is_looping(&self) -> bool {
         self.looping
     }
 
+    /// Returns `true` if the sound is muted.
     pub fn is_muted(&self) -> bool {
         self.muted
     }
 
-    /// The mixer its audio goes to, for opening another file in its place.
+    /// Returns the mixer that gets the sound. Use it to open another source in
+    /// the place of this one.
     pub fn mixer(&self) -> Option<Arc<Mixer>> {
         self.mixer.clone()
     }
 
-    /// Play into `mixer` from now on, with what it has queued, as its
-    /// window plays through another output.
+    /// Moves the sound to another mixer, together with the sound that is
+    /// already decoded. Use it when the player must play through another
+    /// output.
     pub fn set_mixer(&mut self, mixer: Option<Arc<Mixer>>) {
         let same = match (&self.mixer, &mixer) {
             (Some(old), Some(new)) => Arc::ptr_eq(old, new),
@@ -637,14 +713,21 @@ impl Player {
         self.mixer = mixer;
     }
 
+    /// Returns the volume, from 0.0 to 1.0.
     pub fn volume(&self) -> f32 {
         self.volume
     }
 
+    /// Returns the duration in seconds. Returns `None` if it is not known, and
+    /// for a live stream.
     pub fn duration(&self) -> Option<f64> {
         self.shared.info().and_then(|i| i.duration)
     }
 
+    /// Returns the position of the playhead in seconds.
+    ///
+    /// It is never after the end of the media. For a live stream, 0 is the
+    /// position where the stream opened, so an earlier position is negative.
     pub fn position(&self) -> f64 {
         self.within(self.shared.clock().now())
     }
@@ -659,13 +742,18 @@ impl Player {
         }
     }
 
-    /// Current audio level, 0..1.
+    /// Returns the current peak level of the sound. The value 0.0 is silence,
+    /// and 1.0 is full scale.
     pub fn level(&self) -> f32 {
         self.shared.audio().map_or(0.0, |a| a.peak.load())
     }
 
-    /// How loud each band of its sound is as it's heard now, from the lowest
-    /// pitches to the highest, 0..1, made by `spectrum`: 0 where none plays.
+    /// Returns the loudness of each frequency band of the sound that is heard
+    /// now, from 0.0 to 1.0.
+    ///
+    /// The first band has the lowest frequencies. All bands are 0.0 while the
+    /// player is silent. Keep `spectrum` between calls, so that its buffers
+    /// are used again.
     pub fn bands(&self, spectrum: &mut Spectrum) -> [f32; BANDS] {
         let playing = self.shared.audio().filter(|audio| audio.peak.load() > 0.0);
         playing.map_or([0.0; BANDS], |audio| {
@@ -673,12 +761,18 @@ impl Player {
         })
     }
 
-    /// It played through to its end and stopped there, not looping:
-    /// moving it anywhere, its end too, starts it over.
+    /// Returns `true` if playback reached the end and stopped there.
+    ///
+    /// [`play`](Self::play) then starts again from the beginning. A seek to
+    /// any position clears this state.
     pub fn has_played_out(&self) -> bool {
         self.phase.has_ended()
     }
 
+    /// Starts or resumes playback.
+    ///
+    /// After the end, playback starts again from the beginning. A live stream
+    /// that was paused at its live edge continues at the current live edge.
     pub fn play(&mut self) {
         self.nudge();
         self.moving.play();
@@ -701,6 +795,7 @@ impl Player {
         self.keep_frames();
     }
 
+    /// Pauses playback.
     pub fn pause(&mut self) {
         let playing_live = self.has_started() && self.is_live();
         if let Live::AtEdge { paused, .. } = &mut self.live {
@@ -712,9 +807,11 @@ impl Player {
         self.keep_frames();
     }
 
-    /// Have its decoder ready to play or step on from the frame shown,
-    /// as the pointer reaches the controls: woken where it rests, paused
-    /// (`Shared::rests_now`), and kept from resting for a while.
+    /// Prepares the decoder to continue from the current frame.
+    ///
+    /// The decoder of a paused player can rest to free memory. Call this when
+    /// the user is about to act, for example when the pointer reaches the
+    /// controls. The decoder then stays ready for a while.
     pub fn warm(&mut self) {
         // Played out, play seeks back to the start, waking it then.
         if self.shared.stir() && !self.phase.has_ended() {
@@ -722,14 +819,15 @@ impl Player {
         }
     }
 
-    /// Never let its decoder rest, `awake`, while its block casts; or let
-    /// it rest again once paused a while.
+    /// Sets whether the decoder must never rest, for example while the media
+    /// is cast to a device. With `false`, it can rest again after a while in
+    /// pause.
     pub fn stay_awake(&self, awake: bool) {
         self.shared.stay_awake(awake);
     }
 
-    /// It's playing, and has moved since it was set to: not just set to
-    /// play while what it plays from isn't there yet.
+    /// Returns `true` if the player is set to play and has already moved since
+    /// then. It is `false` while the first data is still missing.
     pub fn has_started(&self) -> bool {
         self.run == (Run::Playing { started: true })
     }
@@ -749,17 +847,24 @@ impl Player {
         }
     }
 
-    /// Seek to exactly `time`.
+    /// Moves to the position `time`.
+    ///
+    /// In a file, the player moves to the exact position. A live stream can
+    /// start at a keyframe near it, and moves only if
+    /// [`seeks_back`](Self::seeks_back) is `true`. A position at or after its
+    /// live edge has the same effect as [`go_live`](Self::go_live).
+    ///
+    /// A position outside the media moves to its start or its end.
     pub fn seek(&mut self, time: Seconds) {
         self.seek_to(time.0, SeekMode::Exact);
     }
 
-    /// Go to exactly `time`, a frame step: on from the frame shown where
-    /// it's a little ahead, without a seek (`step_on`); else a seek. While
-    /// a seek or another step is on its way, once its frame shows: steps
-    /// pressed faster than they land each show a frame then, where each
-    /// let go of the seek before it and none showed till they stopped.
-    /// Another seek lets go of it.
+    /// Moves to the exact position `time` as a frame step.
+    ///
+    /// If the player is paused and `time` is at most two seconds ahead, the
+    /// player decodes on to it without a seek. Otherwise it seeks. If a seek
+    /// or a step is not complete, the new step waits until the frame of that
+    /// one shows. A new seek cancels a step that waits.
     pub fn step_to(&mut self, Seconds(time): Seconds) {
         self.nudge();
         // Skips waiting are where it steps from (`seeking_to`).
@@ -770,11 +875,11 @@ impl Player {
 
     /// Whether it can step on to `time` without a seek: as a paused player
     /// that has what it plays from, where it's ahead of the frame shown by
-    /// no more than `STEP_ON_MOST`. Not from a scrub's (`Moving::step`).
+    /// no more than `MAX_STEP_ON`. Not from a scrub's (`Moving::step`).
     fn steps_on(&self, time: f64) -> bool {
         let ahead = (self.on_screen.lock().current.as_ref())
             .filter(|f| f.serial == self.shared.serial())
-            .is_some_and(|f| time > f.pts && time - f.pts <= STEP_ON_MOST);
+            .is_some_and(|f| time > f.pts && time - f.pts <= MAX_STEP_ON);
         ahead && !self.is_set_to_play() && !self.is_live() && matches!(self.phase, Phase::Ready)
     }
 
@@ -823,19 +928,22 @@ impl Player {
         next.is_some_and(|pts| pts > time) || ended
     }
 
-    /// Where a seek on its way goes, while it is: the step waiting for it,
-    /// else its own time; or where a step goes on to, till its frame
-    /// shows; and on from there by the skips waiting.
+    /// Returns the position that a seek, a step or a skip is on its way to, in
+    /// seconds. Returns `None` if nothing is on its way.
     pub fn seeking_to(&self) -> Option<f64> {
         (self.moving).seeking_to(self.is_seeking(), self.position(), |to| self.within(to))
     }
 
-    /// Show `time` while the slider is dragged, with nothing read ahead and
-    /// no sound: the frame there once it's decoded, and, far past the
-    /// keyframe it decodes from, that keyframe first where it's nearer
-    /// than the frame shown. One while a scrub's on its way to its frame
-    /// goes once that shows, the latest going. A `seek` once it's let go
-    /// plays on from there.
+    /// Shows the frame at `time` without sound, while the user drags the
+    /// slider of the seek bar.
+    ///
+    /// A frame that is far from a keyframe takes a while to decode. The player
+    /// can then show the keyframe first. If you call this again before the
+    /// frame shows, the player finishes the first call and then goes to the
+    /// newest position.
+    ///
+    /// Call [`seek`](Self::seek) at the end of the drag, to continue from
+    /// there. Live streams ignore this call.
     pub fn scrub(&mut self, time: Seconds) {
         self.seek_to(time.0, SeekMode::Scrub);
     }
@@ -929,7 +1037,7 @@ impl Player {
     /// converted as its block has them.
     fn made(&self) -> Made {
         Made {
-            pick: self.shared.pick(TrackKind::Video),
+            pick: self.shared.pick_number(TrackKind::Video),
             look: Look::of(&self.tone),
         }
     }
@@ -999,11 +1107,12 @@ impl Player {
         });
     }
 
-    /// Decode the frame on screen again, for a paused player whose frames
-    /// are now converted differently (a new gamma). It stays on screen
-    /// until the new one is ready. While a seek is on its way, the one on
-    /// screen is from before it: the frame decoded again is the one the
-    /// seek goes to, or the step waiting for it.
+    /// Decodes the frame on screen again, for example after a change of the
+    /// gamma.
+    ///
+    /// Use this for a paused player. The old picture stays on screen until the
+    /// new one is ready. If a seek is on its way, the player repeats that
+    /// seek. This does nothing for a live stream.
     pub fn refresh(&mut self) {
         // A live stream's picture comes again soon enough, and it'd leave
         // the live edge.
@@ -1018,8 +1127,12 @@ impl Player {
         }
     }
 
-    /// Play another track, or turn subtitles off (`None`). The new track is
-    /// read from the playhead; until it is, the picture on screen stays.
+    /// Selects the track to play for this kind. `None` hides the subtitles.
+    ///
+    /// A new video or audio track starts at the playhead, and the picture
+    /// stays on screen until then. In a live stream, it starts with the next
+    /// data. If the track cannot play, the player goes back to the track
+    /// before it.
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>) {
         // Shown in menus right away; the decoder puts it back if the
         // track can't be played.
@@ -1037,9 +1150,12 @@ impl Player {
         }
     }
 
-    /// Add `tracks`, another file's, to those to pick from: subtitles or
-    /// sound from a file of its own. The index of the first of `kind`
-    /// among them, unless what plays isn't known yet, or it has none.
+    /// Adds the tracks of another file, so that the user can select them. Use
+    /// it for subtitles or sound in a separate file.
+    ///
+    /// Returns the index of the first added track of this kind. Returns `None`
+    /// if there is no such track. If the contents of the source are not known
+    /// yet, this adds nothing and returns `None`.
     pub fn add_tracks(&mut self, mut tracks: Vec<Track>, kind: TrackKind) -> Option<usize> {
         if !self.shared.add_tracks(&mut tracks) {
             return None;
@@ -1052,9 +1168,12 @@ impl Player {
         first
     }
 
-    /// Show the forced events of the subtitles showing alone, or all of
-    /// them; they start again with the packets kept of them. Whether that
-    /// changes how they show.
+    /// Sets whether only the forced events of the current subtitles show.
+    /// Forced events are the subtitles that must always show, for example for
+    /// foreign lines.
+    ///
+    /// Returns `true` if this changed the setting. Returns `false` if it was
+    /// already set, or if no subtitles are selected.
     pub fn show_forced(&mut self, alone: bool) -> bool {
         let Some(pick) = self.shared.select_forced(alone) else {
             return false;
@@ -1074,16 +1193,19 @@ impl Player {
         self.shared.ring();
     }
 
-    /// Counts its seeks: each, a scrub's, a step's and a loop's too, is
-    /// another, as a block's cues see (`api::events::cues`).
+    /// Returns the number of the last seek. Each seek gets a new number, also
+    /// a seek from a scrub, a step or a loop.
     pub fn serial(&self) -> u64 {
         self.shared.serial()
     }
 
-    /// Run its sound straight into `next`'s as its file's sound runs out:
-    /// `next`, waiting till then, is heard from that moment, with no gap,
-    /// and plays its sound from then on, till it's played itself. Or into
-    /// nothing.
+    /// Connects the end of this sound to the start of the sound of `next`,
+    /// with no gap.
+    ///
+    /// `next` must be paused and ready, see [`is_cued`](Self::is_cued). When
+    /// the sound of this player ends, the mixer starts the sound of `next`. It
+    /// then plays on, and you must call [`play`](Self::play) on `next`. `None`
+    /// removes the connection.
     pub fn run_into(&self, next: Option<&Player>) {
         let Some(audio) = self.shared.audio() else {
             return;
@@ -1093,8 +1215,8 @@ impl Player {
         drop(before);
     }
 
-    /// Whether it's ready to be run into: open and waiting for nothing,
-    /// its sound queued.
+    /// Returns `true` if another player can run into this one: the source is
+    /// open, the player does not wait for data, and sound is ready.
     pub fn is_cued(&self) -> bool {
         self.is_known()
             && !self.phase.is_waiting()
@@ -1102,43 +1224,43 @@ impl Player {
             && self.shared.queued_audio() > 0.0
     }
 
-    /// Where the player before it ran into it, its sound playing though it
-    /// waits: that one's seek as it ran out (`serial`). None till it has.
-    pub fn run_into_from(&self) -> Option<u64> {
+    /// Returns the [`serial`](Self::serial) that the previous player had when
+    /// its sound ran into this one. Returns `None` if that has not happened.
+    pub fn previous_serial(&self) -> Option<u64> {
         let audio = self.shared.audio()?;
         audio
-            .run_into
+            .started_by_previous
             .load(Ordering::Acquire)
-            .then(|| audio.run_into_from.load(Ordering::Relaxed))
+            .then(|| audio.previous_serial.load(Ordering::Relaxed))
     }
 
-    /// The subtitles showing now.
-    /// Seeks keep the cues decoded around the playhead, so going back a
-    /// frame keeps them on screen.
+    /// Returns the subtitles to show now.
     pub fn subtitles(&self) -> Showing {
         let now = self.shared.clock().now();
         self.shared.subtitles().showing(now)
     }
 
-    /// Skip some seconds forward or back. Where keyframes are far apart, it
-    /// lands on the nearest one its way, which shows at once, rather than
-    /// decoding everything up to the time asked for. While a seek or step
-    /// is on its way, skips add up, going from where it lands once its
-    /// frame shows: skips pressed faster than they land each show a frame,
-    /// where each let go of the seek before it and none showed till they
-    /// stopped.
+    /// Skips forward by a number of seconds, or back if it is negative.
+    ///
+    /// If keyframes are far apart, the player moves to the nearest keyframe in
+    /// that direction, because it can show at once. If a seek or a step is not
+    /// complete, skips add up. They then start from the place where that one
+    /// ends.
     pub fn seek_by(&mut self, Seconds(delta): Seconds) {
         let go = self.moving.skip(delta, self.is_seeking());
         self.go(go);
     }
 
+    /// Sets whether playback starts again at the end.
     pub fn set_looping(&mut self, looping: bool) {
         self.looping = looping;
     }
 
-    /// Turn its previews on or off. Off, they stop at once, letting go of
-    /// their decoder, pictures and thread, and it has none till they're
-    /// on again; on, they start once a spot's asked for.
+    /// Turns the previews for the seek bar on or off.
+    ///
+    /// When they are off, their decoder, pictures and thread are released at
+    /// once. When they are on, their thread starts at the first request. This
+    /// has no effect for streams.
     pub fn set_previews(&mut self, on: bool) {
         if !on {
             self.preview = None;
@@ -1155,6 +1277,7 @@ impl Player {
         }
     }
 
+    /// Mutes or unmutes the sound.
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
         if let Some(audio) = self.shared.audio() {
@@ -1162,17 +1285,20 @@ impl Player {
         }
     }
 
-    /// How much later than the picture the sound is heard, in seconds
-    /// (negative: earlier).
+    /// Returns the delay of the sound against the picture, in seconds. A
+    /// negative value means that the sound is earlier.
     pub fn audio_delay(&self) -> f64 {
         self.shared
             .audio()
             .map_or(0.0, |audio| f64::from(audio.delay.load()))
     }
 
-    /// Hear the sound `delay` seconds after the picture (negative: before
-    /// it), up to `MAX_AUDIO_DELAY` either way. The sound plays on as it
-    /// was; the picture, and the playhead with it, moves against it.
+    /// Sets the delay of the sound against the picture. With a negative delay,
+    /// the sound is earlier.
+    ///
+    /// The delay is limited to [`MAX_AUDIO_DELAY`] in both directions. The
+    /// sound continues without a change, and the picture and the playhead
+    /// move.
     pub fn set_audio_delay(&mut self, Seconds(delay): Seconds) {
         if let Some(audio) = self.shared.audio() {
             let delay = delay.clamp(-MAX_AUDIO_DELAY, MAX_AUDIO_DELAY);
@@ -1180,17 +1306,21 @@ impl Player {
         }
     }
 
-    /// Hear the sound elsewhere, on a device a cast sends it to, or here
-    /// again. While it's elsewhere, the picture follows it (`follow`).
+    /// Sets whether the sound plays on another device, such as a cast device.
+    /// The player is then silent here. Call [`follow`](Self::follow) to keep
+    /// the picture in time with that device.
     pub fn set_sound_elsewhere(&mut self, elsewhere: bool) {
         if let Some(audio) = self.shared.audio() {
             audio.set_elsewhere(elsewhere);
         }
     }
 
-    /// Keep the picture with sound heard elsewhere, now at `time`: as the
-    /// audio delay says, eased there, or sought where it's far off or
-    /// both are still.
+    /// Moves the picture to the sound of another device, which is now at
+    /// `time`.
+    ///
+    /// The audio delay is added to `time`. The clock moves there slowly if the
+    /// distance is at most half a second. For a larger distance, the player
+    /// seeks. A paused player already seeks at 0.04 seconds.
     pub fn follow(&mut self, Seconds(time): Seconds) {
         let time = time + self.audio_delay();
         let off = (time - self.position()).abs();
@@ -1201,27 +1331,26 @@ impl Player {
         }
     }
 
-    /// How much later than their times subtitles show, in seconds
-    /// (negative: earlier).
+    /// Returns the delay of the subtitles in seconds. A negative value means
+    /// that they show earlier.
     pub fn subtitle_delay(&self) -> f64 {
         self.shared.subtitles().delay
     }
 
-    /// Show subtitles `delay` seconds after their times (negative: before),
-    /// up to `MAX_SUBTITLE_DELAY` either way.
+    /// Sets the delay of the subtitles. With a negative delay, they show
+    /// earlier. The delay is limited to [`MAX_SUBTITLE_DELAY`] in both
+    /// directions.
     pub fn set_subtitle_delay(&mut self, Seconds(delay): Seconds) {
         self.shared.subtitles().delay = delay.clamp(-MAX_SUBTITLE_DELAY, MAX_SUBTITLE_DELAY);
     }
 
-    /// What the subtitles' times are multiplied by to show: as they're
-    /// timed, or from the frame rate they were timed for to the video's.
+    /// Returns the factor for the times of the subtitles.
     pub fn subtitle_speed(&self) -> Speed {
         self.subtitle_speed
     }
 
-    /// Show subtitles at their times multiplied by `speed`'s ratio, then
-    /// their delay. The video's own, sped, are read whole, as a file's
-    /// are, as they show sooner or later than their packets come.
+    /// Sets the factor for the times of the subtitles, for subtitles that were
+    /// made for another frame rate. The subtitle delay is added after it.
     pub fn set_subtitle_speed(&mut self, speed: Speed) {
         let whole = |speed: Speed| speed != Speed::AsTimed;
         let was = std::mem::replace(&mut self.subtitle_speed, speed);
@@ -1235,13 +1364,16 @@ impl Player {
         }
     }
 
-    /// How fast it plays: 1 at its own speed, 2 twice as fast.
+    /// Returns the playback speed. The value 1.0 is normal speed, and 2.0 is
+    /// twice as fast.
     pub fn speed(&self) -> f64 {
         self.speed
     }
 
-    /// Play at `speed`, from `MIN_SPEED` to `MAX_SPEED`, from now on: the
-    /// picture and the sound with it, which keeps its pitch.
+    /// Sets the playback speed of picture and sound. The pitch of the sound
+    /// does not change.
+    ///
+    /// The speed is limited to the range from [`MIN_SPEED`] to [`MAX_SPEED`].
     pub fn set_speed(&mut self, speed: f64) {
         let speed = speed.clamp(MIN_SPEED, MAX_SPEED);
         self.speed = speed;
@@ -1251,6 +1383,7 @@ impl Player {
         }
     }
 
+    /// Sets the volume. The value is limited to the range from 0.0 to 1.0.
     pub fn set_volume(&mut self, volume: f32) {
         self.volume = volume.clamp(0.0, 1.0);
         if let Some(audio) = self.shared.audio() {
@@ -1297,20 +1430,27 @@ impl Player {
         }
     }
 
-    /// Nudge its app's windows to look at it again.
+    /// Wakes the windows of the application, so that they look at this player
+    /// again.
     pub fn nudge(&self) {
         self.nudge.nudge();
     }
 
-    /// Whether it changes by itself, to be ticked on: set to play,
-    /// waiting for what it's to show, as it does from opening till its
-    /// first frame, or on its way to a time. Not once it failed.
-    pub fn changes(&self) -> bool {
+    /// Returns `true` if the player changes without further calls, so that you
+    /// must call [`tick`](Self::tick) regularly.
+    ///
+    /// This is the case while it plays, waits for data, or moves to another
+    /// position. It is `false` after an error.
+    pub fn is_changing(&self) -> bool {
         self.error().is_none()
             && (self.is_set_to_play() || self.phase.is_waiting() || self.moving.moves_on())
     }
 
-    /// Advance to the frame that should be on screen now. Call once per render.
+    /// Moves the player to the frame that must be on screen now. Call it once
+    /// each time you draw.
+    ///
+    /// It also starts and stops the wait for data, runs steps and skips that
+    /// waited, and stops or loops at the end.
     pub fn tick(&mut self) -> Tick {
         let mut tick = Tick::default();
         let Some(info) = self.info() else {
@@ -1503,7 +1643,7 @@ impl Player {
         }
     }
 
-    /// How playback is going, for the console.
+    /// Returns the statistics of the playback.
     pub fn stats(&self) -> PlaybackStats {
         let (shown_fps, lateness) = self.recent.rate(self.shared.time().now());
         let queued_frames = self.shared.frames().map_or(0, |frames| frames.len());
@@ -1519,12 +1659,14 @@ impl Player {
         }
     }
 
-    /// Take its cover art, if any, to show on or let go of.
+    /// Removes the cover art from the player and returns it, so that you can
+    /// release it.
     pub fn take_cover(&mut self) -> Option<Arc<RenderImage>> {
         self.shared.take_cover()
     }
 
-    /// Take every picture this player may have drawn, so they can be released.
+    /// Removes every picture that was possibly drawn, the cover art too, and
+    /// returns them. Release them before you drop the player.
     pub fn take_pictures(&mut self) -> Vec<Picture> {
         let mut on_screen = self.on_screen.lock();
         let mut pictures: Vec<_> = (on_screen.current.take().map(|f| f.picture))
@@ -1860,14 +2002,17 @@ pub mod os;
 /// What the telemetry window, and tests, ask of a player.
 #[cfg(any(test, feature = "testing", debug_assertions))]
 impl Player {
-    /// The frame cache it keeps frames in, once it's joined it.
+    /// Returns the cache of decoded frames, or `None` if the player has not
+    /// joined one yet.
     pub fn frame_cache(&self) -> Option<Arc<frame_cache::FrameCache>> {
         self.shared.cache()
     }
 
-    /// What it decodes besides playing: whether its prefetching runs and
-    /// decodes now, and whether its previews' thread runs and holds a
-    /// decoder; none for one not started.
+    /// Returns the state of the background work, for diagnostics.
+    ///
+    /// The first value is whether the decoding in advance is busy. The second
+    /// value is whether the thread for previews runs, and whether its decoder
+    /// is open. A value is `None` if that work was not started.
     #[cfg(debug_assertions)]
     pub fn background(&self) -> (Option<bool>, Option<(bool, bool)>) {
         (

@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, Tiling, VisualTestContext, WindowHandle, px};
 
 use super::*;
-use crate::testing::{self, buttons_in_place, decorated};
+use crate::testing::{self, assert_buttons_in_place, decorated};
 
 /// The gallery's window, if it is open.
 fn open_gallery(cx: &TestAppContext) -> Option<WindowHandle<GalleryView>> {
@@ -70,5 +70,5 @@ fn where_the_app_draws_the_decorations_its_title_bar_stays_over_what_scrolls(
 #[gpui::test]
 fn its_buttons_are_where_every_window_has_them(cx: &mut TestAppContext) {
     let mut gallery = gallery(cx);
-    buttons_in_place(&mut gallery, "title-bar", "minimize-window");
+    assert_buttons_in_place(&mut gallery, "title-bar", "minimize-window");
 }

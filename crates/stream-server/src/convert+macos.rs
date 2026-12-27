@@ -1,12 +1,12 @@
-//! The pass on Metal: a frame's planes read as textures, from the pixel
-//! buffer VideoToolbox decoded it into, or copied from memory; the
-//! frame made written into a pixel buffer VideoToolbox encodes from. Its
-//! device is the one gpui draws with, which the subtitles' layer is drawn
-//! on too, so the pass reads the layer as it is. A pass blending the
-//! layer in runs on the layer's queue, so the layer's next draw waits for
-//! it. A shot's tone detail is worked out in the same pass, first, at the
-//! picture's size. Its colors are squeezed into BT.709's gamut by a table,
-//! uploaded once for each squeeze.
+//! The conversion pass on Metal.
+//!
+//! The pass reads the planes of a frame as textures. They come from the pixel
+//! buffer of VideoToolbox, or they are copied from memory. The result goes
+//! into a pixel buffer that VideoToolbox encodes.
+//!
+//! The pass uses the same GPU as the subtitle layer, so it can read the layer
+//! directly. If it blends the layer, it runs on the queue of the layer. The
+//! next draw into the layer then waits for the pass.
 
 use core_foundation::base::TCFType;
 use core_video::metal_texture::{CVMetalTexture, CVMetalTextureGetTexture};
@@ -76,8 +76,11 @@ pub(crate) enum Failing {
 }
 
 impl Gpu {
-    /// On the GPU gpui draws with, if there is one and the pass compiles
-    /// for it.
+    /// Creates the pass on the GPU that also draws the windows.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no GPU, or if the shaders do not compile.
     pub fn new() -> Result<Self, String> {
         let mut devices = Device::all();
         // gpui's: a low-power integrated one on an Intel Mac.
@@ -132,16 +135,25 @@ impl Gpu {
         })
     }
 
-    /// Whether `layer` is drawn on its device, so the pass can blend it.
+    /// Returns `true` if a layer is on the same GPU, so that the pass can
+    /// blend it.
     pub fn reads(&self, layer: &Over) -> bool {
         layer.device.registry_id() == self.device.registry_id()
     }
 
-    /// Start converting `planes`, `source`'s, into `out`, a pixel buffer of
-    /// P010 if `ten_bit`, else NV12, as `convert` and `tone` say, with
-    /// Dolby Vision's reshaping, `dovi`, and its shot's colors squeezed by
-    /// `gamut`; `layer` blended in, if it shows and the pass reads it. A
-    /// frame in memory must not be converted while the last is.
+    /// Starts the conversion of a frame into a pixel buffer.
+    ///
+    /// `source` describes `planes`. `dovi` holds the Dolby Vision reshaping,
+    /// and `gamut` the table that reduces the colors of the shot. `out` is a
+    /// P010 buffer if `ten_bit` is `true`, and an NV12 buffer otherwise. The
+    /// pass blends `layer` only if it can read it.
+    ///
+    /// If the frame is in memory, wait for the previous pass first, because
+    /// both use the same textures.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a texture cannot be created.
     pub fn start(
         &mut self,
         planes: Planes,
@@ -335,10 +347,8 @@ impl Gpu {
     }
 }
 
-/// The formats a pixel buffer's planes are sampled as: luma, then both
-/// chroma in one.
-/// Bind `inputs`, a frame's planes, to textures 0 to 2: `none` for those
-/// it hasn't.
+/// Binds `inputs`, the planes of a frame, to the textures 0 to 2. A plane that
+/// the frame does not have gets the texture `none`.
 fn set_inputs(encoder: &ComputeCommandEncoderRef, inputs: &[Texture], none: &TextureRef) {
     for index in 0..3 {
         let texture = inputs.get(index).map_or(none, |texture| texture);
@@ -357,6 +367,8 @@ fn set_parameters(encoder: &ComputeCommandEncoderRef, convert: &Convert, tone: &
     }
 }
 
+/// Returns the formats in which the planes of a pixel buffer are sampled: first
+/// luma, then both chroma channels in one plane.
 fn formats(source: &Source) -> [MTLPixelFormat; 2] {
     [format(1, source.bytes), format(2, source.bytes)]
 }
@@ -391,7 +403,11 @@ pub(crate) struct Running {
 }
 
 impl Running {
-    /// Wait for it to be done, and whether it went through.
+    /// Waits until the pass is complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the GPU reports that the pass failed.
     pub fn done(self) -> Result<(), String> {
         self.commands.wait_until_completed();
         let status = self.commands.status();

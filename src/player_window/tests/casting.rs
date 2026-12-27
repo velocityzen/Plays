@@ -101,7 +101,7 @@ pub(super) fn wait(
         if done(cx) {
             return;
         }
-        testing::changed_since(seen);
+        testing::wait_for_change(seen);
     }
 }
 

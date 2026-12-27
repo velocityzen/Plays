@@ -28,12 +28,12 @@ fn open(window: PlayerWindowHandle, cx: &mut VisualTestContext, files: &[&str]) 
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    testing::wait_until(cx, |cx| testing::all_started(window, count, cx));
+    testing::wait_until(cx, |cx| testing::tick_and_check_started(window, count, cx));
 }
 
 fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
-        .read_with(cx, |player_window, _| player_window.players())
+        .read_with(cx, |player_window, _| player_window.all_blocks())
         .unwrap()
 }
 

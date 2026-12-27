@@ -1,14 +1,14 @@
-//! What a speaker asks of the sender: by its own buttons, a HomePod's
-//! touch, Siri, or an Apple TV's remote while it takes sound. An AirPlay 2
-//! receiver asks as MediaRemote does, on the session's event connection:
-//! `POST /command` of `sendMediaRemoteCommand`, which names the command by
-//! a four-letter code, by its number, or both (`Command::of_media_remote`).
-//! Others ask by DACP (Digital Audio Control Protocol, iTunes' remote
-//! control): each RTSP request names the sender's remote control
-//! (`DACP-ID`) and the stream's token (`Active-Remote`); the sender
-//! advertises `_dacp._tcp` as `iTunes_Ctrl_<DACP-ID>`, where the speaker
-//! finds it, and the speaker asks by HTTP, `GET /ctrl-int/1/<command>`,
-//! with the token, which says whose speaker asks (`Remote`).
+//! Commands from a speaker to the sender.
+//!
+//! A user can control playback with the buttons of a speaker, with its touch
+//! surface, with a voice assistant, or with the remote of a TV. The speaker
+//! then sends a [`Command`]. There are two ways:
+//!
+//! - An AirPlay 2 receiver uses the event connection of the session. The
+//!   command has a four-letter code, a number, or both.
+//! - Other receivers use DACP, the remote-control protocol of iTunes. They
+//!   find the [`Remote`] of the sender with mDNS, and send HTTP requests to
+//!   it. A token in each request tells which stream it is for.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -28,45 +28,56 @@ use plist::{Dictionary, Value};
 use crate::audio::volume_from_db;
 use crate::session::Event;
 
-/// What a speaker asks for.
+/// A command from a speaker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// Play if paused, else pause.
+    /// Pause if the media plays. Play if it is paused.
     PlayPause,
+    /// Play.
     Play,
+    /// Pause.
     Pause,
+    /// Stop.
     Stop,
-    /// The next item, or the one before.
+    /// Go to the next item.
     Next,
+    /// Go to the previous item.
     Previous,
-    /// Go fast forward, or back, till `Resume`.
+    /// Play forward fast, until [`Resume`](Self::Resume).
     FastForward,
+    /// Play backward fast, until [`Resume`](Self::Resume).
     Rewind,
-    /// Play on at the normal speed, after `FastForward` or `Rewind`.
+    /// Return to the normal speed.
     Resume,
+    /// Increase the volume.
     VolumeUp,
+    /// Decrease the volume.
     VolumeDown,
+    /// Mute or unmute the sound.
     MuteToggle,
-    /// Go to this far in.
+    /// Go to this position.
     Seek(Duration),
-    /// Go on, or back, this far from where it is.
+    /// Go forward by this duration.
     SkipForward(Duration),
+    /// Go back by this duration.
     SkipBack(Duration),
 }
 
 /// The longest a seek or a skip is taken to be: past it, a number is no
 /// real one (about 115 days).
-const MOST_SECONDS: f64 = 1e7;
+const MAX_SECONDS: f64 = 1e7;
 
 impl Command {
-    /// What a MediaRemote command asks, of its `value`, as `paus`, else of
-    /// its number, `modernMediaRemoteCommand`; a seek or a skip by what its
-    /// `params` say. None for what's no command it takes.
+    /// Reads a command in the format of the MediaRemote framework.
+    ///
+    /// The four-letter code in `value` comes first. If it is missing, this
+    /// function uses the number in `modernMediaRemoteCommand`. Returns `None`
+    /// if the command is not known.
     pub fn of_media_remote(command: &Dictionary) -> Option<Self> {
         let params = command.get("params").and_then(Value::as_dictionary);
         let seconds = |key: &str| {
             let seconds = params?.get(key).and_then(number)?;
-            let seconds = Some(seconds).filter(|seconds| (0.0..MOST_SECONDS).contains(seconds))?;
+            let seconds = Some(seconds).filter(|seconds| (0.0..MAX_SECONDS).contains(seconds))?;
             Some(Duration::from_secs_f64(seconds))
         };
         let skip = || seconds("kMRMediaRemoteOptionSkipInterval").filter(|by| !by.is_zero());
@@ -98,8 +109,10 @@ impl Command {
         })
     }
 
-    /// What a DACP request for `path` asks: as `/ctrl-int/1/playpause`.
-    /// None for what's no command.
+    /// Reads a command from the path of a DACP request, such as
+    /// `/ctrl-int/1/playpause`.
+    ///
+    /// Returns `None` if the command is not known.
     pub fn of_dacp(path: &str) -> Option<Self> {
         let asked = path.strip_prefix("/ctrl-int/1/")?;
         let (name, query) = asked.split_once('?').unwrap_or((asked, ""));
@@ -172,8 +185,11 @@ const LIMITS: Limits = Limits {
     from_one: 4,
 };
 
-/// The sender's remote control: where speakers ask, and the streams whose
-/// speakers may. Takes no more requests once dropped.
+/// The remote control of the sender, which accepts commands from speakers with
+/// DACP.
+///
+/// Several streams can share one remote control. It stops when this value is
+/// dropped.
 pub struct Remote {
     id: u64,
     listening: Listening,
@@ -184,14 +200,18 @@ pub struct Remote {
 type Streams = Arc<Mutex<HashMap<u32, Events<Event>>>>;
 
 impl Remote {
-    /// Take requests at a port of this computer's, at `address`: all its
-    /// addresses, or, in a test, its loopback alone.
+    /// Starts to accept commands at `address`, on a port that the system
+    /// chooses. Use `0.0.0.0` for all addresses of this computer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no port can be opened, or if a thread cannot start.
     pub fn start_at(address: Ipv4Addr) -> io::Result<Self> {
-        Self::start_by(address, Clock::system())
+        Self::start_with_clock(address, Clock::system())
     }
 
     /// As `start_at`, its requests timed by `clock`.
-    fn start_by(address: Ipv4Addr, clock: Clock) -> io::Result<Self> {
+    fn start_with_clock(address: Ipv4Addr, clock: Clock) -> io::Result<Self> {
         let streams = Streams::default();
         let asked = Arc::clone(&streams);
         let timed = (Connections::new(LIMITS), clock.clone());
@@ -209,17 +229,18 @@ impl Remote {
         })
     }
 
-    /// What receivers know it by: its `DACP-ID`.
+    /// Returns the id by which speakers find the remote control (`DACP-ID`).
     pub fn id(&self) -> String {
         format!("{:016X}", self.id)
     }
 
-    /// The port it takes requests at.
+    /// Returns the port that accepts commands.
     pub fn port(&self) -> u16 {
         self.listening.address().port()
     }
 
-    /// What to advertise, for receivers to find it by its id.
+    /// Returns the mDNS service to announce, so that speakers find the remote
+    /// control.
     pub fn service(&self) -> Service {
         let id = self.id();
         Service {
@@ -290,7 +311,7 @@ fn number(value: &Value) -> Option<f64> {
 /// each command, of a stream's speaker that's listened to, goes to that
 /// stream, of `streams`. One turned away is asked no more on it.
 fn serve(taken: &Taken, clock: Clock, streams: &Streams) {
-    let mut stream = Deadline::timed_by(&*taken.stream, clock);
+    let mut stream = Deadline::with_clock(&*taken.stream, clock);
     stream.start_from(taken.at, IDLE);
     let mut reader = Reader::default();
     while let Ok(Some(request)) = reader.read(&mut stream, false) {

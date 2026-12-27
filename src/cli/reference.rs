@@ -1,8 +1,10 @@
-//! `plays actions`: every command, or those a search finds, from the
-//! registry this program has, so Plays needn't be running. As a table of
-//! ids, titles and keys; as JSON, each described; or, with `--markdown`,
-//! the reference kept in `docs/commands.md`: every command and every event
-//! Plays tells, by function.
+//! The command `plays actions`, which lists the commands of Plays.
+//!
+//! It lists every command, or only those that match a search. The list comes
+//! from the registry in this program, so Plays does not have to run. There are
+//! three forms: a table of ids, titles and keys, a JSON description of each
+//! command, or with `--markdown` the page `docs/commands.md`. That page has
+//! every command and every event, grouped by topic.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -243,11 +245,13 @@ fn functions(anchors: &mut Anchors) -> Vec<Function> {
     functions
 }
 
-/// The command reference, in Markdown, by function: contents first, then
-/// how commands run and events are heard, then each function's commands,
-/// for a block, a window or every window, with what they act on, their
-/// keys, arguments, what they return and the events they cause; and its
-/// events, with who hears them, their payload, and what causes them.
+/// Returns the reference of all commands and events in Markdown, grouped by
+/// topic.
+///
+/// It starts with the contents and an introduction to commands and events.
+/// Each topic then lists its commands and its events. A command has its scope,
+/// keys, arguments, return value and events. An event has its listeners,
+/// payload and causes.
 pub fn reference() -> String {
     let (anchors, functions) = anchored();
     let mut text = String::from(

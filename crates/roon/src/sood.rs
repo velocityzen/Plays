@@ -1,7 +1,10 @@
-//! SOOD, how Roon Servers are found: a query sent to its group, and to
-//! each network's broadcast address, which servers answer. Each is a
-//! datagram: `SOOD`, the version, `Q` or `R`, then properties, each a name
-//! after its length in a byte, and a value after its length in two.
+//! SOOD, the protocol that finds Roon Servers.
+//!
+//! A query goes to a multicast group and to the broadcast address of each
+//! network, and servers answer it. Each message is one datagram: the text
+//! `SOOD`, a version, the letter `Q` or `R`, then a list of properties. A
+//! property is a name with a length of one byte, then a value with a length of
+//! two bytes.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 
@@ -16,15 +19,17 @@ const VERSION: u8 = 2;
 /// The length of a value there isn't one of.
 const NONE: u16 = u16::MAX;
 
-/// A Roon Server found on the network.
+/// A Roon Server on the network.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Server {
-    /// Its id, which stays as its name and address change.
+    /// The id of the server. It stays the same when the name or the address
+    /// changes.
     pub id: String,
+    /// The name that the user gave the server.
     pub name: String,
-    /// Roon's version, as it's shown.
+    /// The version of Roon, as text for the user.
     pub version: String,
-    /// Where it takes extensions.
+    /// The address where the server accepts extensions.
     pub address: SocketAddr,
 }
 

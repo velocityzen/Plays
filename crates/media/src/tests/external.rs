@@ -783,7 +783,7 @@ fn sami_with(classes: &str, body: &str) -> String {
 fn synced(path: &Path, class: Option<&str>) -> Vec<(f64, Option<String>)> {
     let (decoder, mut file) =
         SubtitleFile::open((path, 0), 0, &Video::default(), &AtomicBool::new(false)).unwrap();
-    let mut decoder = decoder.showing(class.map(str::to_owned));
+    let mut decoder = decoder.with_class(class.map(str::to_owned));
     let mut cues = Vec::new();
     while let Some(due) = file.next(f64::INFINITY) {
         let Some(cue) = cue_of(due, &mut decoder, 0.5) else {
@@ -1153,7 +1153,7 @@ fn a_tests_thread_opening_a_subtitle_file_does_the_work_of_its_search() {
     use test_hooks::Unhooked;
 
     let work = Work::started();
-    work.here();
+    work.set_current();
     let unhooked = <Unhooked as Hooks>::carried();
     let hooked = <hooks::Hooked as Hooks>::carried();
     let gate = Gate::default();

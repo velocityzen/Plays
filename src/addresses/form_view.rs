@@ -1,8 +1,12 @@
-//! The field that takes the addresses of what to open, with its buttons.
-//! It starts as one line, where Return opens what's typed. Expanded, by
-//! its button, by ⇧Return or by pasting several addresses, it has several
-//! lines, each address on its own, where Return breaks a line and ⌘Return
-//! opens; under it, it says how many it opens, or which won't do.
+//! The form with a text field for addresses, and its buttons.
+//!
+//! The field has one line at first, and Return confirms. It becomes a field of
+//! several lines with its button, with ⇧Return, or when the user pastes
+//! several addresses. Each address then has its own line, Return starts a new
+//! line, and ⌘Return confirms (Ctrl+Enter on Linux).
+//!
+//! Below several lines, the form shows how many files and streams it opens, or
+//! which address is not valid.
 
 use gpui::prelude::*;
 use gpui::{
@@ -33,8 +37,11 @@ const CONFIRM_SHOWN: &str = if cfg!(target_os = "macos") {
 /// What it says under several lines with nothing on them.
 const EMPTY: &str = "One address a line, or separated by commas";
 
-/// Its keys, in either window: Return opens, and ⌘Return where Return
-/// breaks a line; ⇧Return breaks one anywhere; Escape cancels.
+/// Registers the keys of the form.
+///
+/// Return and ⌘Return confirm. In a field of several lines, Return starts a
+/// new line, and only ⌘Return confirms. ⇧Return always starts a new line, and
+/// Escape cancels.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm, Some(CONTEXT)),
@@ -44,13 +51,16 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// The result of the form.
 #[derive(Clone, Debug)]
 pub enum AddressEvent {
-    /// What's typed names these, in order: open them, or add them.
+    /// The user confirmed. The files and streams are in the order of their
+    /// addresses.
     Confirm(Vec<Source>),
     Dismiss,
 }
 
+/// A text field for addresses, with a button to confirm and one to cancel.
 pub struct AddressForm {
     pub(super) input: Entity<TextInput>,
     /// What the button that takes what's typed says.
@@ -66,6 +76,8 @@ pub struct AddressForm {
 impl EventEmitter<AddressEvent> for AddressForm {}
 
 impl AddressForm {
+    /// Creates an empty form. `confirm` is the title of the button that
+    /// confirms.
     pub fn new(confirm: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             TextInput::new("https://example.com/live/stream.m3u8", cx)
@@ -82,8 +94,10 @@ impl AddressForm {
         }
     }
 
-    /// Focus the field. An empty one takes the clipboard where it holds
-    /// addresses and nothing else, ready to confirm.
+    /// Focuses the text field.
+    ///
+    /// If the field is empty and the clipboard holds only addresses, it fills
+    /// the field with them. The user can then confirm at once.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.input.read(cx).text().is_empty()
             && let Some(text) = clipboard(cx)
@@ -94,8 +108,10 @@ impl AddressForm {
         window.focus(&self.input.focus_handle(cx));
     }
 
-    /// Hold `text`, all of it selected, several addresses a line each, and
-    /// say why it won't do, if so, as confirming it would.
+    /// Replaces the text in the field, and selects all of it.
+    ///
+    /// If `text` holds several addresses, each gets its own line. If an
+    /// address is not valid, the form shows the error at once.
     pub fn fill(&mut self, text: &str, cx: &mut Context<Self>) {
         let lines = a_line_each(text);
         if lines.is_some() {

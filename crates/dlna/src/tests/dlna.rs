@@ -148,7 +148,8 @@ fn a_renderer_is_found_by_its_advert_and_lost_when_its_max_age_runs_out() {
         state.max_age = 60;
     }
     let clock = Clock::stepped(Instant::now());
-    let (browser, mut found) = Browser::start_at_by(fake.search_at(), clock.clone()).unwrap();
+    let (browser, mut found) =
+        Browser::start_at_with_clock(fake.search_at(), clock.clone()).unwrap();
     let listening = browser.listening_at().unwrap();
     fake.announce(listening);
     let Some(Found::Added(device)) = wait(&mut found) else {
@@ -1159,7 +1160,7 @@ fn stepped(renderer: Renderer) -> (FakeRenderer, Clock, Session, Receiver<Event>
 /// A session with `fake`, as `stepped`.
 fn connected(fake: &FakeRenderer) -> (Clock, Session, Receiver<Event>) {
     let clock = Clock::stepped(Instant::now());
-    let (session, events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    let (session, events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
     (clock, session, events)
 }
 
@@ -1311,7 +1312,7 @@ fn polls_come_as_often_as_asked() {
 fn subscriptions_are_renewed_and_ended() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    let (session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
     // Halfway through its subscriptions, they're renewed.
     clock.until_waiting(1);
     clock.step(Duration::from_secs(fake.state().subscription) / 2);
@@ -1336,7 +1337,7 @@ fn subscriptions_are_renewed_and_ended() {
 fn a_subscription_that_cant_be_renewed_is_made_again() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (_session, _events) = Session::connect_by(&fake.device(), clock.clone()).unwrap();
+    let (_session, _events) = Session::connect_with_clock(&fake.device(), clock.clone()).unwrap();
     let first = fake.state().subscribers[0].sid.clone();
     // As when the renderer restarted and forgot it.
     fake.forget_subscribers();

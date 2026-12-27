@@ -1,6 +1,7 @@
-//! The frames a player keeps in its file's cache (`frame_cache`): the cache
-//! told what it takes of them and how the player plays, and filled around
-//! where it's paused (`Prefetch`).
+//! The frames that a player keeps in the cache of its file (`frame_cache`).
+//!
+//! This module tells the cache which frames to take and how the player plays.
+//! During a pause, it also fills the cache around the playhead.
 
 use std::sync::Arc;
 
@@ -62,7 +63,7 @@ impl KeptFrames {
         };
         cache.drawn_now();
         // Told only what changed: each tick of each block tells it.
-        if shared.place().was_closed() {
+        if shared.place().take_closed() {
             self.forget_told();
         }
         let taker = shared.taker();

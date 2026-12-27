@@ -1,9 +1,10 @@
-//! Dolby Vision profile 7's two layers composed before the video is
-//! encoded, as the player composes them (the `enhancement` crate): the
-//! enhancement layer's packets held as they're read, from a track of its
-//! own or out of the video's, and decoded once the base layer's frames
-//! come for them from their own decoder's thread, each frame composed with
-//! its own.
+//! The combination of the two layers of Dolby Vision profile 7, before the
+//! video is encoded.
+//!
+//! The packets of the enhancement layer come from their own track, or from the
+//! packets of the video. They wait here until the decoder supplies the
+//! matching frame of the base layer. The `enhancement` crate then combines the
+//! two frames.
 
 use std::collections::VecDeque;
 use std::thread;
@@ -17,7 +18,7 @@ use crate::job::EPSILON;
 
 /// Frames of the base layer that wait for their enhancement layer at most,
 /// past which the oldest goes as it is.
-const MOST_WAITING: usize = 16;
+const MAX_WAITING: usize = 16;
 
 pub(super) struct Composed {
     layers: Layers,
@@ -90,7 +91,7 @@ impl Composed {
             };
             let layer = match self.layers.take(time) {
                 Found::Frame(layer) => Some(layer),
-                Found::Later if self.waiting.len() <= MOST_WAITING => break,
+                Found::Later if self.waiting.len() <= MAX_WAITING => break,
                 Found::Later | Found::Missing => None,
             };
             let Some(base) = self.waiting.pop_front() else {

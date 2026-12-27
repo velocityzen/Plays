@@ -1,12 +1,13 @@
-//! What sound and video sessions share: the control connection, paired
-//! and encrypted where the receiver wants it; with AirPlay 2, the session
-//! set up on it, the event connection the receiver talks back on,
-//! encrypted as the control connection is, and feedback every two seconds
-//! that keeps it all alive, which AirPlay 1 has in OPTIONS instead. Also
-//! the answers to the receiver's clock requests, and commands: property
-//! lists in a property list, as both sides send them. A session goes by a
-//! clock it's given, the system's in the app: what it waits for, it waits
-//! for on that clock, so a test steps it.
+//! The parts that sound sessions and video sessions share.
+//!
+//! A session has a control connection, which is paired and encrypted if the
+//! receiver needs it. An AirPlay 2 session also has an event connection, on
+//! which the receiver sends commands and answers. The session sends a feedback
+//! request every two seconds to show that it is alive. For AirPlay 1, this is
+//! an OPTIONS request.
+//!
+//! A session measures all times with the clock that it gets, so a test can
+//! control the time.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, UdpSocket};
@@ -40,21 +41,23 @@ const POLL: Duration = Duration::from_millis(100);
 /// The most of the receiver's answers kept for whoever asks. One command
 /// asks at a time, so any more are to commands given up on, or that
 /// nobody asked, each up to a message long.
-const MOST_ANSWERS: usize = 4;
+const MAX_ANSWERS: usize = 4;
 
-/// Who is sending, as receivers show it.
+/// The sender, as receivers see it.
 #[derive(Clone, Debug)]
 pub struct Sender {
+    /// The name that receivers show to the user.
     pub name: String,
-    /// What receivers know it by, in a MAC address's form. `new` makes one
-    /// up; kept and given back, receivers know it again.
+    /// The id by which receivers recognize the sender. It has the form of a
+    /// MAC address. Store it, and use the same one the next time.
     pub id: String,
-    /// Where its speakers ask it to play, pause and so on, if anywhere.
+    /// The remote control that accepts commands from speakers, if there is
+    /// one.
     pub remote: Option<Arc<Remote>>,
 }
 
 impl Sender {
-    /// `name`, with a new id.
+    /// Creates a sender with a new random id, and without a remote control.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -63,8 +66,8 @@ impl Sender {
         }
     }
 
-    /// As it is, its speakers asking at `remote`.
-    pub fn answering_at(self, remote: Arc<Remote>) -> Self {
+    /// Sets the remote control that accepts commands from speakers.
+    pub fn with_remote(self, remote: Arc<Remote>) -> Self {
         Self {
             remote: Some(remote),
             ..self
@@ -91,16 +94,16 @@ fn new_id() -> String {
         .join(":")
 }
 
-/// What a session says as it goes, over its channel.
+/// Something that a session reports.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
-    /// The receiver asks for this, by its own buttons, its touch or its
-    /// remote.
+    /// The user pressed a button on the receiver, or used its touch surface or
+    /// its remote.
     Command(Command),
-    /// The receiver was set to this volume, 0 to 1, by its own buttons, its
-    /// touch or its remote.
+    /// The user changed the volume of the receiver. The value is from 0.0 to
+    /// 1.0.
     Volume(f32),
-    /// The receiver went away, or ended the session.
+    /// The receiver is gone, or ended the session. This is the last event.
     Gone,
 }
 
@@ -137,16 +140,16 @@ pub(crate) struct Control {
 }
 
 impl Control {
-    /// Connect, and pair as `device` wants: with `credentials`, or
-    /// transiently, with its password as the PIN where it has one on
-    /// AirPlay 2, giving it its password where it asks for one. The
-    /// session goes by `clock`.
+    /// Connects to `device`, and pairs in the way that it needs.
+    ///
+    /// This uses `credentials` if there are any, and transient pairing if
+    /// there are none. The session measures time with `clock`.
     pub fn connect(
         device: &Device,
         credentials: Option<&Credentials>,
         clock: Clock,
     ) -> Result<(Self, network::events::Receiver<Event>)> {
-        let mut connection = Connection::open_by(&device.addresses, clock.clone())?;
+        let mut connection = Connection::open_with_clock(&device.addresses, clock.clone())?;
         connection.has_password = device.pairing() == Pairing::Password;
         // A password for a receiver with one, a pairing for any other, as
         // what's kept from before it was set otherwise isn't.
@@ -173,7 +176,7 @@ impl Control {
         let timing_port = timing.local_addr()?.port();
         let receiver_ip = connection.remote.ip();
         let (events, receiver) = network::events::events();
-        let (answer_to, answers) = clock::sync_channel(MOST_ANSWERS, &clock);
+        let (answer_to, answers) = clock::sync_channel(MAX_ANSWERS, &clock);
         let control = Self {
             remote: connection.remote,
             control_stream: connection.tcp().and_then(|tcp| tcp.try_clone().ok()),
@@ -197,47 +200,48 @@ impl Control {
         Ok((control, receiver))
     }
 
-    /// Have the receiver ask at `remote` from the next request on: what it
-    /// asks comes as the session's events, till the session ends.
+    /// Tells the receiver to send its commands to `remote`, from the next
+    /// request on. The commands arrive as events of this session.
     pub fn answer_to(&mut self, remote: &Remote) {
         let asking = remote.listen(self.events.clone());
         self.connection().answer_to(remote.id(), asking.token);
         self.asking = Some(asking);
     }
 
+    /// Locks the control connection and returns it.
     pub fn connection(&self) -> MutexGuard<'_, Connection> {
         lock(&self.connection)
     }
 
-    /// The clock the session goes by.
+    /// Returns the clock that the session uses.
     pub fn clock(&self) -> &Clock {
         &self.clock
     }
 
-    /// Whether the receiver talks back on an event connection, where it
-    /// answers what's asked on a remote-control stream.
+    /// Returns `true` if there is an event connection. Without it, the
+    /// receiver cannot answer commands on a remote-control stream.
     pub fn hears(&self) -> bool {
         self.event_stream.is_some()
     }
 
-    /// Whether the receiver went away or ended the session, as far as the
-    /// session's threads saw: told so, the last of its events, by then.
+    /// Returns `true` if the receiver is gone, or ended the session.
     pub fn gone(&self) -> bool {
         self.events.ended()
     }
 
-    /// Take the receiver as gone, as when it takes no more of what it's
-    /// sent on another connection: it isn't asked to end the session.
+    /// Marks the receiver as gone, for example when another connection to it
+    /// fails. The session then ends without a request to the receiver.
     pub fn lost(&self) {
         self.events.last(Event::Gone);
     }
 
-    /// The session's URI, for its RTSP requests.
+    /// Returns the URI of the session for RTSP requests.
     pub fn uri(&self) -> String {
         self.connection().uri()
     }
 
-    /// Send `request`, which is to succeed, with the session's header.
+    /// Sends `request` with the header of the session, and returns an error if
+    /// the answer is not a success.
     pub fn exchange(&self, request: Request) -> Result<Message> {
         let request = match &self.rtsp_session {
             Some(session) => request.header("Session", session),
@@ -247,14 +251,14 @@ impl Control {
         Ok(response)
     }
 
-    /// AirPlay 2's first SETUP: who we are, and where our clock is. Then
-    /// the event connection it gives, and feedback.
+    /// Sends the first SETUP request of AirPlay 2, which describes the sender
+    /// and its clock. Then opens the event connection and starts the feedback.
     pub fn setup(&mut self, sender: &Sender) -> Result<()> {
         self.setup_timed(sender, false)
     }
 
-    /// As `setup`, for a stream timed by PTP: by the speaker's clock,
-    /// which it's told we follow, from this computer's address.
+    /// Does the same as [`setup`](Self::setup), for a stream that uses the PTP
+    /// clock of the speaker.
     pub fn setup_by_ptp(&mut self, sender: &Sender) -> Result<()> {
         self.setup_timed(sender, true)
     }
@@ -307,9 +311,9 @@ impl Control {
         self.keep_alive(|| Request::rtsp("POST", "/feedback"))
     }
 
-    /// Tell the speaker who its PTP clock is shared with: itself and us,
-    /// by address, as SETPEERSX does for one that takes it (features bit
-    /// 52), or SETPEERS.
+    /// Tells the speaker the addresses of all devices that use its PTP clock.
+    ///
+    /// If `extended` is `true`, this uses SETPEERSX and not SETPEERS.
     pub fn set_peers(&self, peers: &[IpAddr], extended: bool) -> Result<()> {
         let (method, peers) = if extended {
             let peers = peers.iter().map(|ip| Value::Dictionary(peer(*ip)));
@@ -363,15 +367,17 @@ impl Control {
         Ok(())
     }
 
-    /// Let go of the answers kept, to commands given up on or that nobody
-    /// asked: before a command that asks, so its answer has room. How many.
+    /// Removes the answers that nobody waits for, and returns their number.
+    /// Call this before a command that needs an answer.
     pub fn forget_answers(&self) -> usize {
         self.answers.try_iter().count()
     }
 
-    /// The receiver's answer, on the event connection, to the command that
-    /// asked with `id`; waited for as long as an answer is, on the
-    /// session's clock, or till the connection closes.
+    /// Waits for the answer to the command with the number `id`, on the event
+    /// connection.
+    ///
+    /// The wait ends with an error after the time limit, or when the
+    /// connection closes.
     pub fn answer(&self, id: u64) -> Result<Dictionary> {
         let deadline = self.clock.now() + REPLY_TIMEOUT;
         loop {
@@ -390,11 +396,8 @@ impl Control {
         }
     }
 
-    /// Send `ask` `FEEDBACK` after the last on the session's clock, the
-    /// first `FEEDBACK` from now, however late its thread first runs, as
-    /// feedback (AirPlay 2) or OPTIONS (AirPlay 1, which has no event
-    /// connection either); it going unanswered means the receiver is gone.
-    /// Waiting for the next, the thread ends as soon as the session stops.
+    /// Starts a thread that sends the request from `ask` at a fixed interval.
+    /// If the receiver does not answer, it is treated as gone.
     pub fn keep_alive(&mut self, ask: fn() -> Request) -> Result<()> {
         let connection = Arc::clone(&self.connection);
         let (stop, events) = (Arc::clone(&self.stop), self.events.clone());
@@ -417,8 +420,8 @@ impl Control {
         Ok(())
     }
 
-    /// End the session: TEARDOWN, unless the receiver is gone or ended it,
-    /// then what dropping it does.
+    /// Ends the session. The receiver gets a TEARDOWN request, unless it is
+    /// gone or ended the session itself.
     pub fn stop(self) {
         // Its threads are to take the connection closing as asked for.
         self.halt();
@@ -431,7 +434,7 @@ impl Control {
         }
     }
 
-    /// Run `work` on a thread of the session's, stopped with it.
+    /// Runs `work` on a thread that stops with the session.
     pub fn spawn(
         &mut self,
         name: &str,

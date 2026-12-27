@@ -13,10 +13,10 @@ fn room() -> Size<Pixels> {
     size(px(800.), px(600.))
 }
 
-/// As `told` tells `node`: each block by its letter.
+/// As `Node::to_json` tells `node`: each block by its letter.
 fn told(node: &Node) -> serde_json::Value {
     let letters = blocks();
-    node.told(&|id| {
+    node.to_json(&|id| {
         let at = letters.iter().position(|&block| block == id)?;
         Some(["a", "b", "c", "d", "e"][at].to_owned())
     })

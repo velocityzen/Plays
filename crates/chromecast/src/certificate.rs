@@ -1,5 +1,7 @@
-//! A Cast device's certificate, signed by its own key, as every device's
-//! is: what a sender knows it by after the first time.
+//! The certificate of a Cast device.
+//!
+//! Each device signs its own certificate. A sender recognizes the device by it
+//! after the first connection.
 
 use std::fmt;
 use std::io;
@@ -10,8 +12,10 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
 use crate::channel::{Fingerprint, provider};
 
-/// A certificate and its key, to be kept: a device that shows another is
-/// taken for something posing as it.
+/// A certificate and its private key.
+///
+/// Store both. Senders do not trust a device that suddenly has a different
+/// certificate.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Certificate {
     certificate: Vec<u8>,
@@ -19,7 +23,11 @@ pub struct Certificate {
 }
 
 impl Certificate {
-    /// A new one, its key made at random.
+    /// Creates a certificate with a new random key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the key or the certificate cannot be created.
     pub fn new() -> io::Result<Self> {
         let made = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
             .map_err(io::Error::other)?;
@@ -29,25 +37,33 @@ impl Certificate {
         })
     }
 
-    /// One kept: the certificate as DER, and its key as PKCS #8's DER. An
-    /// error where they aren't a pair.
+    /// Restores a stored certificate.
+    ///
+    /// The `certificate` is in DER format, and the `key` is in PKCS #8 DER
+    /// format.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the key does not belong to the certificate, or if
+    /// one of them cannot be read.
     pub fn of(certificate: Vec<u8>, key: Vec<u8>) -> io::Result<Self> {
         let kept = Self { certificate, key };
         kept.config()?;
         Ok(kept)
     }
 
-    /// The certificate, as DER.
+    /// Returns the certificate in DER format.
     pub fn der(&self) -> &[u8] {
         &self.certificate
     }
 
-    /// Its key, as PKCS #8's DER.
+    /// Returns the private key in PKCS #8 DER format. Store it in a safe
+    /// place.
     pub fn key(&self) -> &[u8] {
         &self.key
     }
 
-    /// What senders know it by.
+    /// Returns the fingerprint that senders recognize the certificate by.
     pub fn fingerprint(&self) -> Fingerprint {
         Fingerprint::of(&self.certificate)
     }

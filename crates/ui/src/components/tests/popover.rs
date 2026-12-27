@@ -8,8 +8,8 @@ use gpui::{Context, Corner, TestAppContext, VisualTestContext, Window, div, poin
 use super::{MenuFade, Popover};
 use crate::components::{Button, MenuRow, Panel};
 use crate::testing::{
-    A_MOMENT, QUICKLY, SLOWLY, click, fade_over, faded, find, lit, opacity_at, open_tabbed, press,
-    ringed, set_up, shows,
+    A_MOMENT, QUICKLY, SLOWLY, click, fade_over, find, finish_quick_fades, lit, opacity_at,
+    open_tabbed, press, ringed, set_up, shows,
 };
 use crate::theme::{Look, PanelLook};
 
@@ -60,7 +60,7 @@ impl Render for Menu {
                 div().absolute().top(px(100.)).left(px(100.)).child(
                     Popover::new("backdrop", trigger)
                         .anchor(Corner::TopLeft, point(px(0.), px(40.)))
-                        .when(self.menu.drawn(cx), |this| {
+                        .when(self.menu.is_visible(cx), |this| {
                             this.menu(
                                 Panel::menu().w(px(120.)).child(item).child(other),
                                 self.menu,
@@ -123,10 +123,10 @@ fn its_menu_fades_in_as_it_opens_and_out_as_it_closes_taking_nothing(cx: &mut Te
 
     fade_over(cx, QUICKLY);
     click(cx, "open");
-    faded(cx);
+    finish_quick_fades(cx);
     assert!(!shows(cx, "item"), "gone once out");
     click(cx, "open");
-    faded(cx);
+    finish_quick_fades(cx);
     assert_eq!(menu_in(cx), 1., "all the way in");
 
     // Open, the backdrop takes a click outside it, which closes it.
@@ -145,11 +145,11 @@ fn its_menu_fades_in_as_it_opens_and_out_as_it_closes_taking_nothing(cx: &mut Te
     // Opened again as it fades out, it comes back from where it got.
     fade_over(cx, QUICKLY);
     click(cx, "open");
-    faded(cx);
+    finish_quick_fades(cx);
     assert_eq!(menu_in(cx), 1.);
     click(cx, "item");
     assert_eq!(counts(cx), (1, 1), "picked once in");
-    faded(cx);
+    finish_quick_fades(cx);
     assert!(!shows(cx, "item"));
 
     // With no time to take, at once.

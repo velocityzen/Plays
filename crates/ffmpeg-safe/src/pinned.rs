@@ -1,12 +1,11 @@
-//! Servers that prove themselves with a certificate Plays was told, not
-//! one that an authority signed, as another Plays does for what it sends.
-//! A certificate is pinned to one URL: while it is, whatever opens that
-//! URL takes that certificate for its server's, and no other. Every other
-//! URL is opened as ever.
+//! Certificates for servers that no certificate authority has signed.
 //!
-//! FFmpeg reads the certificate from a file, over the protocols the
-//! connection may use. So the one connection to that URL may use `file`
-//! too, and what the stream names may not.
+//! A certificate is pinned to one URL. A connection to that URL accepts only
+//! this certificate. Connections to other URLs do not change.
+//!
+//! FFmpeg reads the certificate from a file. The connection to that URL can
+//! therefore also use the protocol `file`, but the addresses that its stream
+//! refers to cannot.
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::hash::{BuildHasher, RandomState};
@@ -29,9 +28,11 @@ const CERTIFICATE: &CStr = c"ca_file";
 /// The option that says what a connection may use.
 const WHITELIST: &CStr = c"protocol_whitelist";
 
-/// A certificate pinned to a URL, till this is dropped: then its file goes
-/// too, and what's open can't connect again. Of several pinned to one URL,
-/// the last counts.
+/// A certificate that is pinned to a URL as long as this value exists.
+///
+/// When the value is dropped, the file with the certificate is deleted.
+/// Streams that are open at that time cannot connect again. If a URL has
+/// several pinned certificates, the newest one applies.
 #[derive(Debug)]
 #[must_use = "it's pinned only while this is held"]
 pub struct Pinned(Arc<Pin>);
@@ -46,8 +47,9 @@ pub(crate) struct Pin {
 }
 
 impl Pinned {
-    /// Take `certificate`, as PEM, for that of the server at `url`, as it's
-    /// written there, and no other.
+    /// Pins `certificate`, in PEM format, to the server at `url`.
+    ///
+    /// It applies only to an address that is exactly the same text as `url`.
     pub fn new(url: impl Into<String>, certificate: impl Into<String>) -> Self {
         let pin = Arc::new(Pin {
             url: url.into(),
@@ -72,9 +74,17 @@ pub(crate) fn pinned(url: &[u8]) -> Option<Arc<Pin>> {
     Some(Arc::clone(pin))
 }
 
-/// Have `options`, which one connection to `url` is opened with, take the
-/// certificate pinned to it, if one is. They aren't for a stream: what it
-/// names would reach files too.
+/// Adds the certificate that is pinned to `url` to the `options` of one
+/// connection. If there is none, the options do not change.
+///
+/// Use the options only for a single connection to `url`. Do not use them to
+/// open a stream, because they let the addresses in the stream reach local
+/// files.
+///
+/// # Errors
+///
+/// Returns an error if the file for the certificate cannot be written, or if
+/// FFmpeg has no memory for the options.
 pub fn pin_connection(url: &[u8], options: &mut Dictionary<'_>) -> Result<(), Error> {
     let Some(pin) = pinned(url) else {
         return Ok(());

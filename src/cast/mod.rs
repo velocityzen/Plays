@@ -1,10 +1,14 @@
-//! Casting a block to a TV or a speaker. Each protocol is a `Target`, which
-//! finds devices and connects to one for a `Session` that plays what the
-//! stream server serves. `Casting` keeps the protocols, looking with those
-//! Settings have on, the devices they have found, and the stream server,
-//! started for the first cast; a block's `Link` drives its device in a
-//! task of its own. Work that waits away from the windows goes where a
-//! `Spawner` says.
+//! Casts a block to a TV, a speaker or another Plays.
+//!
+//! Each protocol is a [`Target`], which finds devices and connects to one of
+//! them. The connection is a [`target::Session`], which plays the media that
+//! the stream server serves.
+//!
+//! [`Casting`] keeps the protocols, the devices that they have found, and the
+//! stream server. Only the protocols that are on in Settings look for devices.
+//! A block that casts has a [`Link`], which drives its device in a separate
+//! task. Work that waits for a device or for the keychain runs where a
+//! [`Spawner`] says, so it does not block the windows.
 
 pub mod airplay;
 pub mod certificates;
@@ -48,18 +52,22 @@ pub use target::{Device, Error, Holds, Protocol, Shows, Target};
 use crate::hooks::changed;
 use crate::settings::Settings;
 
-/// The tasks stopping devices cast to from windows already closed, for
-/// the app to wait for as it quits, as closing the last window quits it.
+/// The tasks that stop the devices of windows that are already closed.
+///
+/// The app waits for these tasks before it quits, because closing the last
+/// window can quit the app.
 #[derive(Default)]
 pub struct Stopping(Vec<Task<()>>);
 
 impl Global for Stopping {}
 
 impl Stopping {
+    /// Adds tasks for the app to wait for.
     pub fn add(tasks: Vec<Task<()>>, cx: &mut App) {
         cx.default_global::<Self>().0.extend(tasks);
     }
 
+    /// Takes all tasks, and leaves none.
     pub fn take(cx: &mut App) -> Vec<Task<()>> {
         std::mem::take(&mut cx.default_global::<Self>().0)
     }
@@ -84,13 +92,17 @@ fn let_go(target: Arc<dyn Target>, spawner: Spawner) {
     }
 }
 
-/// A protocol Plays casts with, and how it starts looking for devices.
+/// A protocol, and the function that starts to look for its devices.
 pub struct Looker {
     pub protocol: Protocol,
     start: Box<dyn Fn() -> Result<Arc<dyn Target>, String>>,
 }
 
 impl Looker {
+    /// Creates a looker, which does not look for devices yet.
+    ///
+    /// `start` starts to look, and returns the target. If it fails, it returns
+    /// the reason as text for the user.
     pub fn new(
         protocol: Protocol,
         start: impl Fn() -> Result<Arc<dyn Target>, String> + 'static,
@@ -102,20 +114,23 @@ impl Looker {
     }
 }
 
-/// What Plays keeps of the devices it casts to: AirPlay receivers'
-/// pairings, the certificates Cast devices showed, the other Plays paired
-/// with, and the Roon Servers it's enabled in.
+/// What Plays stores about the devices that it casts to.
+///
+/// This includes the pairings with AirPlay receivers and other Plays, the
+/// certificates of Cast devices, and the Roon Servers that let Plays in.
 #[derive(Clone)]
 pub struct Known {
     pub pairings: Arc<Pairings>,
     pub certificates: Arc<Certificates>,
     pub plays: Arc<PlaysPairings>,
     pub roon: Arc<RoonServers>,
-    /// The AirPlay TVs given HLS alone.
+    /// The AirPlay TVs that get only HLS (HTTP Live Streaming, which is media
+    /// in short segments with a playlist).
     pub hls_only: Arc<HlsOnly>,
 }
 
-/// The protocols Plays casts with, connecting as what's `known` says.
+/// Returns the protocols that Plays casts with. They use `known` to connect to
+/// devices.
 pub fn protocols(known: Known) -> Vec<Looker> {
     let Known {
         pairings,
@@ -154,13 +169,13 @@ pub fn protocols(known: Known) -> Vec<Looker> {
     ]
 }
 
-/// Whether a protocol is looking for devices.
+/// Whether a protocol looks for devices.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Looking {
-    /// Turned off in Settings.
+    /// The protocol is off in Settings.
     Off,
     On,
-    /// On, but it couldn't start, for this reason.
+    /// The protocol is on, but it failed to start for this reason.
     Failed(String),
 }
 
@@ -184,6 +199,8 @@ impl Kept {
     }
 }
 
+/// The casting protocols, the devices that they have found, and the stream
+/// server.
 pub struct Casting {
     protocols: Vec<Kept>,
     /// What the targets had found when last asked, by name.
@@ -197,10 +214,12 @@ pub struct Casting {
 impl Global for Casting {}
 
 impl Casting {
-    /// None of `protocols` looking yet, until `look_as_set`. The stream
-    /// server listens at the address each device reaches this computer
-    /// at, over IPv4 or IPv6, not at every address it has: while a cast
-    /// there is served from it.
+    /// Creates the casting state. No protocol looks for devices until
+    /// [`look_as_set`](Self::look_as_set) or [`watch`](Self::watch) runs.
+    ///
+    /// The stream server does not listen at every address of this computer.
+    /// While a cast is served, it listens only at the address where that
+    /// device reaches this computer, over IPv4 or IPv6.
     pub fn new(lookers: Vec<Looker>) -> Self {
         let kept = lookers
             .into_iter()
@@ -216,24 +235,27 @@ impl Casting {
         let mut casting = Self {
             protocols,
             devices: Vec::new(),
-            server: Arc::new(Server::on(address).opening(opener)),
+            server: Arc::new(Server::on(address).with_openers(opener)),
             spawner: Spawner::Threads,
         };
         casting.devices = casting.found();
         casting
     }
 
-    /// Where work that waits goes: as casting says, which in the app is on
-    /// threads of its own, and on threads where casting isn't set up.
+    /// Returns where work that waits runs.
+    ///
+    /// In the app, each piece of work runs on its own thread. This is also the
+    /// result if casting is not set up.
     pub fn spawner(cx: &App) -> Spawner {
         cx.try_global::<Self>()
             .map_or(Spawner::Threads, |casting| casting.spawner)
     }
 
-    /// Start the protocols Settings have on looking, and stop those off,
-    /// their devices no longer found, away from the windows (`let_go`). A
-    /// cast to one goes on; one that couldn't start tries again when turned
-    /// off and on.
+    /// Starts the protocols that are on in Settings, and stops the others.
+    ///
+    /// The devices of a stopped protocol are no longer listed, but a cast to
+    /// one of them continues. A protocol that failed to start tries again
+    /// after the user turns it off and on.
     pub fn look_as_set(cx: &mut App) {
         let set = &cx.global::<Settings>().casting;
         let Some(casting) = cx.try_global::<Self>() else {
@@ -266,7 +288,7 @@ impl Casting {
         });
     }
 
-    /// Each protocol, and whether it's looking.
+    /// Returns each protocol, and whether it looks for devices.
     pub fn protocols(cx: &App) -> Vec<(Protocol, Looking)> {
         cx.try_global::<Self>().map_or_else(Vec::new, |casting| {
             casting
@@ -277,7 +299,7 @@ impl Casting {
         })
     }
 
-    /// How much the stream server serves now.
+    /// Returns the current load of the stream server.
     #[cfg(debug_assertions)]
     pub fn load(cx: &App) -> stream_server::Load {
         cx.try_global::<Self>()
@@ -285,15 +307,19 @@ impl Casting {
             .unwrap_or_default()
     }
 
-    /// The devices found, by name.
+    /// Returns the devices found, sorted by name.
     pub fn devices(cx: &App) -> &[Device] {
         cx.try_global::<Self>()
             .map_or(&[], |casting| casting.devices.as_slice())
     }
 
-    /// The devices a block whose file `holds` this can cast to: those that
-    /// show video, for one with sound speakers too, which a video sends its
-    /// sound to, and for a song, music players.
+    /// Returns the devices that a block can cast to, if its file holds
+    /// `holds`.
+    ///
+    /// - Devices that show video are always included.
+    /// - Speakers are included if the file has sound. A video then sends only
+    ///   its sound to them.
+    /// - Music players are included only for a song.
     pub fn devices_for(cx: &App, holds: Holds) -> Vec<Device> {
         Self::devices(cx)
             .iter()
@@ -314,8 +340,8 @@ impl Casting {
         devices
     }
 
-    /// Ask the targets what they have found now; observers hear of a
-    /// change.
+    /// Asks the protocols which devices they have found, and updates the list.
+    /// Observers are notified if the list changed.
     pub fn refresh(cx: &mut App) {
         let Some(casting) = cx.try_global::<Self>() else {
             return;
@@ -326,8 +352,10 @@ impl Casting {
         }
     }
 
-    /// Look with the protocols Settings have on, as they change, and keep
-    /// the devices found up to date.
+    /// Starts the protocols that are on in Settings, and follows later changes
+    /// of Settings.
+    ///
+    /// It also updates the list of devices regularly.
     pub fn watch(cx: &mut App) {
         Self::look_as_set(cx);
         cx.observe_global::<Settings>(Self::look_as_set).detach();
@@ -342,9 +370,12 @@ impl Casting {
         .detach();
     }
 
-    /// Start casting `request` to `device`: connecting, serving and
-    /// loading go on in the link's task.
-    pub fn link(cx: &App, device: &Device, request: Request) -> Result<Link, String> {
+    /// Starts to cast `request` to `device`.
+    ///
+    /// This returns at once. The link connects, serves the media and loads it
+    /// in its own task. Returns an error if casting is not set up, or if the
+    /// protocol of `device` does not run.
+    pub fn start_cast(cx: &App, device: &Device, request: Request) -> Result<Link, String> {
         let target = Self::target(cx, device)?;
         let server = Arc::clone(&cx.global::<Self>().server);
         let executor = cx.background_executor();
@@ -357,19 +388,26 @@ impl Casting {
         ))
     }
 
-    /// What `device` says it can do, where it says, as another Plays does.
+    /// Returns what `device` says that it can do. Only another Plays says
+    /// this, so the result is `None` for all other devices.
     pub fn capabilities(cx: &App, device: &Device) -> Option<Capabilities> {
         Self::target(cx, device).ok()?.capabilities(device)
     }
 
-    /// The target `device` was found by, while it's looking.
-    /// Trust whatever certificate `device` shows next, as the user said
-    /// to once its connection failed as `Error::Changed`.
+    /// Trusts the certificate that `device` shows next, whatever it is.
+    ///
+    /// Call this only if the user agreed to it after a connection failed with
+    /// [`Error::Changed`]. Returns an error in the same cases as
+    /// [`target`](Self::target).
     pub fn trust(cx: &App, device: &Device) -> Result<(), String> {
         Self::target(cx, device)?.trust(device);
         Ok(())
     }
 
+    /// Returns the target for the protocol of `device`.
+    ///
+    /// Returns an error if casting is not set up, or if the protocol does not
+    /// look for devices.
     pub fn target(cx: &App, device: &Device) -> Result<Arc<dyn Target>, String> {
         let casting = cx
             .try_global::<Self>()

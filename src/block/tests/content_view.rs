@@ -17,7 +17,7 @@ fn video_with_alpha_shows_over_what_settings_say() {
 
 #[test]
 fn what_video_with_alpha_shows_over_is_painted_under_it_but_for_nothing() {
-    let [first, second] = CHECKER_GREYS.map(rgb);
+    let [first, second] = CHECKER_GRAYS.map(rgb);
     assert_eq!(
         Under::Checkerboard.background(),
         Some(checkerboard(first, second, CHECKER_SQUARE))
@@ -118,7 +118,7 @@ fn a_sound_with_no_cover_has_no_blur_of_one(cx: &mut gpui::TestAppContext) {
     crate::testing::wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                (player_window.players().first())
+                (player_window.all_blocks().first())
                     .is_some_and(|block| block.read(cx).player().cover_known())
             })
             .unwrap()
@@ -152,11 +152,11 @@ fn a_blocks_frame_is_drawn_scaled_up_as_the_block_says(cx: &mut gpui::TestAppCon
         .unwrap();
     let blocks = |cx: &gpui::TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     crate::testing::wait_until(&mut cx, |cx| {
-        crate::testing::all_started(window, 2, cx)
+        crate::testing::tick_and_check_started(window, 2, cx)
             && blocks(cx)
                 .first()
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
@@ -303,11 +303,11 @@ fn a_blocks_frame_is_painted_as_a_video_its_players_feed_draws(cx: &mut gpui::Te
         .unwrap();
     let blocks = |cx: &gpui::TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     crate::testing::wait_until(&mut cx, |cx| {
-        crate::testing::all_started(window, 2, cx)
+        crate::testing::tick_and_check_started(window, 2, cx)
             && blocks(cx)
                 .first()
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
@@ -331,7 +331,7 @@ fn a_blocks_frame_is_painted_as_a_video_its_players_feed_draws(cx: &mut gpui::Te
     // The checkerboard, as settings have it by default, in the window's
     // pixels, as its layer draws it.
     let scale = cx.update(|window, _| window.scale_factor());
-    let [first, second] = CHECKER_GREYS.map(rgb);
+    let [first, second] = CHECKER_GRAYS.map(rgb);
     let shows_over = Some(checkerboard(first, second, CHECKER_SQUARE * scale));
     let unders = |cx: &mut gpui::TestAppContext| {
         window.update(cx, |_, window, _| window.refresh()).unwrap();

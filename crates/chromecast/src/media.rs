@@ -1,42 +1,52 @@
-//! What's cast, as the Default Media Receiver takes it: the URL and what
-//! it is, its subtitle tracks and how they look; and the status it gives
-//! back.
+//! The media that a device plays, and the status that it reports.
+//!
+//! The types match the messages of the Default Media Receiver, which is
+//! Google's standard player application.
 
 use serde_json::{Map, Value, json};
 
-/// What to play.
+/// The media to play.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Media {
+    /// The address of the media, which the device fetches.
     pub url: String,
-    /// Its MIME type: `video/mp4`, `application/x-mpegURL` and so on.
+    /// The MIME type, such as `video/mp4` or `application/x-mpegURL`.
     pub content_type: String,
+    /// Whether the media has an end or is live.
     pub stream_type: StreamType,
+    /// The title, which the device shows.
     pub title: Option<String>,
-    /// What else a song says of itself, shown as a song.
+    /// Information about a song. If it is set, the device shows the media as
+    /// music.
     pub song: Option<Song>,
-    /// Shown with its title, such as a song's cover art.
+    /// An image to show with the title, such as an album cover.
     pub cover: Option<Image>,
-    /// Seconds, when known.
+    /// The duration in seconds, if known.
     pub duration: Option<f64>,
+    /// The subtitle tracks that the device can show.
     pub text_tracks: Vec<TextTrack>,
-    /// For HLS, what its segments are, as the receiver takes MPEG-TS
-    /// unless told.
+    /// The format of the segments, for HLS. Without this value, the device
+    /// expects MPEG-TS.
     pub hls_segments: Option<HlsSegments>,
 }
 
-/// Who made a song, the album it's on, and whose that is.
+/// Information about a song.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Song {
+    /// The artist of the song.
     pub artist: Option<String>,
+    /// The album that the song is on.
     pub album: Option<String>,
+    /// The artist of the album.
     pub album_artist: Option<String>,
 }
 
-/// A JPEG or a PNG, as a file the device fetches.
+/// A JPEG or PNG image, which the device fetches.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Image {
+    /// The address of the image.
     pub url: String,
-    /// Its width and height in pixels, when known.
+    /// The width and height in pixels, if known.
     pub size: Option<(u32, u32)>,
 }
 
@@ -51,40 +61,49 @@ impl Image {
     }
 }
 
-/// The segments an HLS playlist points at.
+/// The format of the segments in an HLS stream.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum HlsSegments {
+    /// MPEG-TS.
     Ts,
     /// Fragmented MP4.
     Fmp4,
 }
 
+/// Whether media has an end.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StreamType {
-    /// A file, or a stream with an end: it can be sought.
+    /// A file or a stream with an end. The user can seek in it.
     Buffered,
+    /// A live stream.
     Live,
 }
 
-/// A subtitle track, as a file the device fetches.
+/// A subtitle track in a separate file, which the device fetches.
 #[derive(Clone, PartialEq, Debug)]
 pub struct TextTrack {
+    /// The id of the track, which must be unique in the media.
     pub id: u32,
+    /// The address of the file.
     pub url: String,
-    /// `text/vtt`, as the Default Media Receiver takes.
+    /// The MIME type. The Default Media Receiver expects `text/vtt`.
     pub content_type: String,
+    /// The name of the track, as text for the user.
     pub name: String,
-    /// Its language, as a BCP 47 tag.
+    /// The language, as a BCP 47 tag such as `en-US`.
     pub language: Option<String>,
 }
 
-/// An RGBA color.
+/// A color with the channels red, green, blue and alpha.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Color(pub [u8; 4]);
 
 impl Color {
+    /// Opaque white.
     pub const WHITE: Self = Self([0xFF, 0xFF, 0xFF, 0xFF]);
+    /// Opaque black.
     pub const BLACK: Self = Self([0, 0, 0, 0xFF]);
+    /// Fully transparent.
     pub const CLEAR: Self = Self([0, 0, 0, 0]);
 
     /// `#RRGGBBAA`, as Cast says it.
@@ -94,40 +113,62 @@ impl Color {
     }
 }
 
+/// The effect around the letters of subtitles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Edge {
+    /// No effect.
     None,
+    /// A line around each letter.
     Outline,
+    /// A shadow behind each letter.
     DropShadow,
+    /// Letters that look raised.
     Raised,
+    /// Letters that look pressed in.
     Depressed,
 }
 
+/// A general font style, which each device has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FontFamily {
+    /// A proportional font without serifs.
     SansSerif,
+    /// A font without serifs, where all letters have the same width.
     MonospacedSansSerif,
+    /// A proportional font with serifs.
     Serif,
+    /// A font with serifs, where all letters have the same width.
     MonospacedSerif,
+    /// An informal font.
     Casual,
+    /// A font that looks like handwriting.
     Cursive,
+    /// A font with small capital letters.
     SmallCapitals,
 }
 
-/// How subtitles look.
+/// The appearance of subtitles.
 #[derive(Clone, PartialEq, Debug)]
 pub struct TextTrackStyle {
+    /// The color of the letters.
     pub foreground: Color,
+    /// The color behind the letters.
     pub background: Color,
+    /// The effect around the letters.
     pub edge: Edge,
+    /// The color of the effect.
     pub edge_color: Color,
-    /// 1 is the device's own size.
+    /// The size of the letters, as a factor. The value 1.0 is the default size
+    /// of the device.
     pub font_scale: f32,
-    /// A font by name, which the device may not have; `generic_family` is
-    /// the fallback.
+    /// The name of a font. If the device does not have it, the device uses
+    /// [`generic_family`](Self::generic_family).
     pub font_family: Option<String>,
+    /// The general font style.
     pub generic_family: FontFamily,
+    /// Whether the letters are bold.
     pub bold: bool,
+    /// Whether the letters are italic.
     pub italic: bool,
 }
 
@@ -327,43 +368,49 @@ impl Media {
     }
 }
 
-/// What the device is doing with what it was given.
+/// The status of the media on a device.
 #[derive(Clone, PartialEq, Debug)]
 pub struct MediaStatus {
+    /// The state of the player.
     pub state: PlayerState,
-    /// Seconds in.
+    /// The position in seconds.
     pub position: f64,
-    /// Seconds, once it knows; a live stream has none.
+    /// The duration in seconds. It is `None` for a live stream, and until the
+    /// device knows it.
     pub duration: Option<f64>,
-    /// The tracks shown.
+    /// The ids of the text tracks that are shown.
     pub active_tracks: Vec<u32>,
-    /// The device's id for what it plays, which changes with each LOAD.
+    /// The number of the media session. It changes with each load.
     pub media_session: u64,
-    /// The URL of what it plays, when it says.
+    /// The address of the media, if the device reports it.
     pub url: Option<String>,
-    /// Which item of its queue that is, when it says.
+    /// The number of the item in the queue, if the device reports it.
     pub item: Option<u64>,
 }
 
+/// The state of the player on a device.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlayerState {
-    /// Nothing playing, and why, when it says.
+    /// Nothing plays. Contains the reason, if the device reports it.
     Idle(Option<IdleReason>),
-    /// Getting it, or waiting for more of it.
+    /// The device loads the media, or waits for more data.
     Buffering,
+    /// The media is playing.
     Playing,
+    /// The media is paused.
     Paused,
 }
 
+/// The reason that a player is idle.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IdleReason {
-    /// Played to the end.
+    /// The media played to its end.
     Finished,
-    /// Stopped by a sender.
+    /// A sender stopped the media.
     Cancelled,
-    /// Replaced by something another sender loaded.
+    /// Another sender loaded different media.
     Interrupted,
-    /// It couldn't play it.
+    /// The device cannot play the media.
     Error,
 }
 
@@ -445,11 +492,12 @@ impl MediaStatus {
     }
 }
 
-/// The device's volume.
+/// The volume of a device or of its media.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Volume {
-    /// 0 to 1.
+    /// The level, from 0.0 to 1.0.
     pub level: f32,
+    /// Whether the sound is muted.
     pub muted: bool,
 }
 

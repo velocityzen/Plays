@@ -17,7 +17,7 @@ pub(super) fn at(time: f64, moves: u64) -> Moment {
 /// What a watch of `cue` says of the block at each of `moments`, in turn.
 pub(super) fn reached(cue: At, moments: &[Moment]) -> Vec<bool> {
     let mut watch = Watch::new(cue);
-    moments.iter().map(|now| watch.reached(now)).collect()
+    moments.iter().map(|now| watch.update(now)).collect()
 }
 
 #[test]

@@ -117,10 +117,10 @@ fn a_keyframe_of_ever_so_many_parameter_sets_gives_the_most_a_stream_has() {
     let completed = completed(&record(4, &[]), &sample(4, &units)).unwrap();
     // Each of the first 64 with those before it, and the rest with none,
     // not each with all those before it.
-    assert_eq!(COMPARED.get(), (0..MOST_OF_A_KIND).sum::<usize>());
+    assert_eq!(COMPARED.get(), (0..MAX_PER_KIND).sum::<usize>());
     let (_, arrays) = read(&completed).unwrap();
     let counts: Vec<usize> = arrays.iter().map(|(_, units)| units.len()).collect();
-    assert_eq!(counts, [1, 1, MOST_OF_A_KIND]);
+    assert_eq!(counts, [1, 1, MAX_PER_KIND]);
     assert_eq!(
         arrays[2].1[..2],
         [&units[2][..], &units[3][..]],

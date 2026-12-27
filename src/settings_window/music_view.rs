@@ -1,6 +1,4 @@
-//! Music Mode: how an audio file's block looks, what plays behind its
-//! cover, whether its quality shows and whether a blur of the cover fills
-//! the block.
+//! The Music Mode pane: the look of a block that plays a sound file.
 
 use gpui::{Context, Window};
 

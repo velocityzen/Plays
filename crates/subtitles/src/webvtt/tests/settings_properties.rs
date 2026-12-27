@@ -59,7 +59,7 @@ fn assert_on_picture(cue_box: CueBox, settings: &str) {
 #[hegel::test]
 fn a_box_is_on_the_picture(tc: TestCase) {
     let settings = tc.draw(settings());
-    if let Some(cue_box) = CueBox::of_in(&settings, &tc.draw(regions())) {
+    if let Some(cue_box) = CueBox::parse_with_regions(&settings, &tc.draw(regions())) {
         assert_on_picture(cue_box, &settings);
     }
 }
@@ -67,11 +67,11 @@ fn a_box_is_on_the_picture(tc: TestCase) {
 #[hegel::test]
 fn a_box_written_reads_back_as_itself(tc: TestCase) {
     let settings = tc.draw(settings());
-    let Some(cue_box) = CueBox::of(&settings) else {
+    let Some(cue_box) = CueBox::parse(&settings) else {
         return;
     };
     let written = cue_box.to_string();
-    let Some(read) = CueBox::of(&written) else {
+    let Some(read) = CueBox::parse(&written) else {
         // Where nothing places it but the defaults.
         assert!(written.is_empty() && cue_box.line.is_none() && cue_box.across.is_none());
         return;
@@ -104,7 +104,7 @@ fn a_box_written_reads_back_as_itself(tc: TestCase) {
 #[hegel::test]
 fn any_settings_are_a_box_or_none(tc: TestCase) {
     let settings = tc.draw(gs::text().max_size(60));
-    if let Some(cue_box) = CueBox::of_in(&settings, &tc.draw(regions())) {
+    if let Some(cue_box) = CueBox::parse_with_regions(&settings, &tc.draw(regions())) {
         assert_on_picture(cue_box, &settings);
     }
 }

@@ -1,9 +1,15 @@
-//! Go to…: the places the palette goes to, one list of the windows, the
-//! blocks in them, the media files in the front block's folder and the files
-//! and streams played lately. Each runs a command: Go to Window or Go to
-//! Block, Play File Instead in the front block, or Open Paths or URLs in the
-//! window; a file or stream, with ⌘, Open Paths or URLs adding it to the
-//! window.
+//! The places of "Go to…".
+//!
+//! One list has the windows, their blocks, the media files in the folder of
+//! the focused block, and the recent files and streams. Each place has a
+//! command that goes there:
+//!
+//! - A window or a block comes to the front.
+//! - A file in the folder plays in the focused block, in place of the current
+//!   file.
+//! - A recent file or stream opens in the window.
+//!
+//! With ⌘, a file or stream is added to the window in a new block.
 
 use serde_json::{Value, json};
 
@@ -14,18 +20,20 @@ use super::search::{self, Haystack};
 use crate::api::{Invocation, Target};
 use crate::{files, recents};
 
-/// What a place is, which its row says.
+/// The kind of a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Window,
     Block,
-    /// A media file in the front block's folder.
+    /// A media file in the folder of the focused block.
     InFolder,
-    /// A file or stream played lately.
+    /// A recent file or stream.
     Recent,
 }
 
 impl Kind {
+    /// Returns the name of the kind, which each row shows and the search also
+    /// covers.
     pub fn name(self) -> &'static str {
         match self {
             Self::Window => "Window",
@@ -35,7 +43,7 @@ impl Kind {
         }
     }
 
-    /// What the heading over those of its kind says.
+    /// Returns the heading over the places of this kind.
     pub fn heading(self) -> &'static str {
         match self {
             Self::Window => "Windows",
@@ -46,21 +54,25 @@ impl Kind {
     }
 }
 
-/// A place to go to, and the command that goes there.
+/// A place, and the command that goes there.
 #[derive(Clone, Debug)]
 pub struct Place {
     pub kind: Kind,
     pub label: String,
-    /// Where it is: a block's window, a recent file's folder, a recent
-    /// stream's URL.
+    /// More information about the place.
+    ///
+    /// For a window, this is the number of its files. For a block, it is the
+    /// window. For a recent file it is the folder, and for a recent stream the
+    /// URL.
     pub detail: Option<String>,
     pub run: Invocation,
-    /// Where it is already: this window, its block in front, the file it
-    /// plays.
+    /// Whether the user is already there. This is the current window, its
+    /// focused block, or the file that this block plays.
     pub current: bool,
-    /// What ⌘ runs instead, picking it with Return or a click: a file, in
-    /// the folder or played lately, added to this window, whatever Settings
-    /// say opening several does.
+    /// The command for a pick with ⌘, for a file or a recent stream.
+    ///
+    /// It adds the file to this window, whatever the setting for several files
+    /// says. `None` if ⌘ has no different effect.
     pub added: Option<Invocation>,
 }
 
@@ -92,10 +104,12 @@ impl Place {
     }
 }
 
-/// Everywhere to go from `window` (a target naming one): the windows, in
-/// their order, the blocks in each, the media files in its front block's
-/// folder, once it has been looked through, and the files and streams
-/// played lately, the latest first.
+/// Returns all places that the user can go to from `window`.
+///
+/// The windows come first, then the blocks of each window, and then the files
+/// in the folder of the focused block. The recent files are last, starting
+/// with the latest. The files in the folder are missing until the app has read
+/// the folder. `window` must name a window.
 pub fn places(window: &Target, lookup: &mut dyn Lookup) -> Vec<Place> {
     let windows = lookup.query("window.ls", &Target::default());
     let windows = windows.as_array().map_or(&[][..], Vec::as_slice);
@@ -203,8 +217,10 @@ fn adding(address: &str, window: &Target) -> Invocation {
     )
 }
 
-/// The places `query` finds, by their names, kinds or where they are,
-/// best first; with nothing typed, all of them, in their order.
+/// Returns the places that match `query`, starting with the best match.
+///
+/// The search covers the name, the kind and the detail of a place. An empty
+/// query returns all places in their order.
 pub fn order(query: &str, places: &[Place]) -> Vec<Row> {
     let mut found: Vec<(i32, Row)> = places
         .iter()
@@ -222,7 +238,7 @@ pub fn order(query: &str, places: &[Place]) -> Vec<Row> {
                 found.score,
                 Row {
                     index,
-                    at: found.at,
+                    offsets: found.offsets,
                 },
             ))
         })
@@ -241,7 +257,8 @@ fn named(window: &str, block: Option<&str>) -> Target {
     }
 }
 
-/// What a window is called: its label, or its number.
+/// Returns the name of a window from its API description: its label, or else
+/// "Window" and its number.
 pub fn window_name(window: &Value) -> String {
     text(&window["label"]).map_or_else(
         || format!("Window {}", window["number"].as_u64().unwrap_or_default()),
@@ -249,6 +266,7 @@ pub fn window_name(window: &Value) -> String {
     )
 }
 
+/// Returns the string in `value`, or `None` if it is empty or not a string.
 pub fn text(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.is_empty())
 }

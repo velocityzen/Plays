@@ -1,8 +1,11 @@
-//! Asking for what to play by its address: the URLs of streams, and the
-//! paths of files and folders. `split` finds each address in what's typed
-//! or pasted, `AddressForm` is the field that takes them, and
-//! `AddressSheet` the form in a sheet over a window: Open URL's, and the
-//! playlist window's Add URLs.
+//! The sheet that asks for the addresses of files and streams: URLs, and paths
+//! of files and folders.
+//!
+//! A player window shows it for Open URLs, and a playlist window shows it for
+//! Add URLs.
+//!
+//! [`sources`] reads the addresses in a text. [`AddressSheet`] shows a form
+//! over a window, in which the user types them.
 
 #[allow(clippy::module_inception)]
 mod addresses;

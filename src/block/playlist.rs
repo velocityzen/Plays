@@ -1,34 +1,40 @@
-//! A block's playlist: files opened at once, played one after another in
-//! it, as Settings → Playback can have them, or put together in its
-//! playlist window; and which of them plays. One taken out of it while it
-//! plays plays on, out of it, and the playlist goes on from its first once
-//! it ends.
+//! The playlist of a block: the files that play one after another, and which
+//! of them plays.
+//!
+//! A playlist comes from files that open together, if Settings → Playback say
+//! so, or from the playlist window. A file that is removed while it plays
+//! continues to play. After it ends, the playlist starts from its first file.
 
 use media::Source;
 
+/// The files that a block plays one after another, and the place of the
+/// current one.
 #[derive(Clone, PartialEq)]
 pub struct Playlist {
     sources: Vec<Source>,
     place: Place,
 }
 
-/// Where the one playing is in a playlist.
+/// The place of the current file in a playlist.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// In it, at this place, from 0.
+    /// The file is in the playlist at this index, which starts at 0.
     In(usize),
-    /// Out of it, taken out as it played.
+    /// The file was removed from the playlist while it played.
     Out,
 }
 
 impl Playlist {
-    /// `sources`, to play one after another from the first; none for
-    /// fewer than two.
+    /// Creates a playlist that plays `sources` from the first one.
+    ///
+    /// Returns `None` if there are fewer than two sources.
     pub fn new(sources: Vec<Source>) -> Option<Self> {
         (sources.len() > 1).then(|| Self::playing(sources, 0))
     }
 
-    /// `sources`, the one at `at` playing.
+    /// Creates a playlist of `sources`, where the one at index `at` plays now.
+    ///
+    /// `at` must be a valid index.
     pub fn playing(sources: Vec<Source>, at: usize) -> Self {
         debug_assert!(at < sources.len(), "the one playing is in it");
         Self {
@@ -37,24 +43,27 @@ impl Playlist {
         }
     }
 
-    /// What it lists, in order.
+    /// Returns the files and streams of the playlist, in order.
     pub fn sources(&self) -> &[Source] {
         &self.sources
     }
 
-    /// Where the one playing is in it.
+    /// Returns the place of the current file.
     pub fn place(&self) -> Place {
         self.place
     }
 
-    /// Whether it says no more than its block does alone: nothing, or the
-    /// one playing alone.
-    pub fn says_nothing(&self) -> bool {
+    /// Returns `true` if the playlist is empty, or lists only the file that
+    /// plays now.
+    pub fn is_redundant(&self) -> bool {
         self.sources.is_empty() || (self.sources.len() == 1 && self.place != Place::Out)
     }
 
-    /// The one before (`-1`) or after (`1`) the one playing, if there is:
-    /// after one out of it, its first, and none before.
+    /// Returns the source before (`-1`) or after (`1`) the current one, or
+    /// `None` if there is none.
+    ///
+    /// If the current file was removed from the playlist, the first source
+    /// comes after it, and none comes before it.
     pub fn beside(&self, direction: i32) -> Option<&Source> {
         self.sources.get(self.beside_at(direction)?)
     }
@@ -67,21 +76,27 @@ impl Playlist {
         }
     }
 
-    /// Move on to the one before (`-1`) or after (`1`), if there is, to
-    /// play it.
+    /// Moves to the source before (`-1`) or after (`1`) the current one, and
+    /// returns it.
+    ///
+    /// Returns `None` if there is no such source. The playlist then does not
+    /// change.
     pub fn step(&mut self, direction: i32) -> Option<Source> {
         self.play(self.beside_at(direction)?)
     }
 
-    /// Move on to the one at `at`, if there is, to play it.
+    /// Moves to the source at index `at`, and returns it.
+    ///
+    /// Returns `None` if there is no such source. The playlist then does not
+    /// change.
     pub fn play(&mut self, at: usize) -> Option<Source> {
         let source = self.sources.get(at)?.clone();
         self.place = Place::In(at);
         Some(source)
     }
 
-    /// Play `source` from now on, as it's in it: where it first is.
-    /// Whether it's in it.
+    /// Moves to the first entry that is `source`. Returns `false` if the
+    /// playlist does not contain it.
     pub fn go_to(&mut self, source: &Source) -> bool {
         match self.sources.iter().position(|s| s == source) {
             Some(at) => {
@@ -92,10 +107,12 @@ impl Playlist {
         }
     }
 
-    /// Move the ones at `from`, in their order, together to `to`, where
-    /// the first of them is once moved; the one playing stays the one
-    /// playing. Whether there are some, all in it, with room for them all
-    /// from `to`.
+    /// Moves the entries at the indexes `from` together to index `to`.
+    ///
+    /// The entries keep their order, and the first of them is at `to`
+    /// afterward. The current file stays the current file. Returns `false`,
+    /// and changes nothing, if `from` is empty, if an index is not valid, or
+    /// if there is not enough room after `to`.
     pub fn move_to(&mut self, from: &[usize], to: usize) -> bool {
         let moved = in_order(from);
         let count = self.sources.len();
@@ -120,7 +137,7 @@ impl Playlist {
         true
     }
 
-    /// Put `sources` in it at `at`, after the rest past its end.
+    /// Inserts `sources` at index `at`, or at the end if `at` is past the end.
     pub fn insert(&mut self, at: usize, sources: Vec<Source>) {
         let at = at.min(self.sources.len());
         let added = sources.len();
@@ -132,8 +149,11 @@ impl Playlist {
         }
     }
 
-    /// Take the ones at `at` out of it: the one playing plays on, out of
-    /// it. Whether there are some, all in it.
+    /// Removes the entries at the indexes `at`.
+    ///
+    /// If the current file is one of them, it continues to play outside the
+    /// playlist. Returns `false`, and changes nothing, if `at` is empty or if
+    /// an index is not valid.
     pub fn remove(&mut self, at: &[usize]) -> bool {
         let removed = in_order(at);
         if removed.is_empty() || removed.iter().any(|&at| at >= self.sources.len()) {
@@ -150,8 +170,11 @@ impl Playlist {
         true
     }
 
-    /// Where the one playing is, as its block's header says: "2 of 5";
-    /// one taken out of it, "before 1 of 5".
+    /// Returns the place of the current file as the header shows it, such as
+    /// "2 of 5".
+    ///
+    /// If the current file was removed from the playlist, the text is like
+    /// "before 1 of 5".
     pub fn counter(&self) -> String {
         let count = self.sources.len();
         match self.place() {

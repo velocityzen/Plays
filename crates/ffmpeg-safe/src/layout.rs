@@ -1,7 +1,8 @@
-//! A frame's channel layout, copied out of it. ffmpeg-next's
-//! `ChannelLayout` is a bare copy of FFmpeg's: one in an uncommon order
-//! (custom, as FFmpeg says) points into the frame, which frees that when
-//! it is used for the next.
+//! The channel layout of a sound frame, as an independent copy.
+//!
+//! The `ChannelLayout` of `ffmpeg-next` is a plain copy of the C struct. For a
+//! layout with an unusual channel order, the struct points to memory of the
+//! frame. That memory becomes invalid when the frame is used again.
 
 use std::ffi::{CStr, c_char};
 use std::fmt;
@@ -9,7 +10,11 @@ use std::mem::MaybeUninit;
 
 use ffmpeg_next::{ChannelLayout, ffi, frame};
 
-/// A channel layout of its own, freed with it, and compared by FFmpeg.
+/// A channel layout that owns its memory.
+///
+/// It stays valid after the frame that it came from is dropped. Two layouts
+/// are equal if FFmpeg considers them the same. The debug output is the name
+/// that FFmpeg gives the layout, such as `stereo`.
 pub struct Layout(ffi::AVChannelLayout);
 
 // SAFETY: the layout, and the map an uncommon one has, are this one's alone.
@@ -18,9 +23,15 @@ unsafe impl Send for Layout {}
 unsafe impl Sync for Layout {}
 
 impl Layout {
-    /// The layout of `frame`. A decoder may leave it unspecified, which
-    /// resampling can't take: the frame is then given the usual layout
-    /// for as many channels.
+    /// Copies the layout of `frame`.
+    ///
+    /// A decoder can leave the layout unspecified, but a resampler needs one.
+    /// In that case, this function first sets the layout of the frame to the
+    /// usual one for its number of channels.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
     pub fn of(frame: &mut frame::Audio) -> Self {
         // SAFETY: the frame is valid, and its layout its own to replace.
         unsafe {

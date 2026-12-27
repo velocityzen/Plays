@@ -1,5 +1,5 @@
-//! A small file read over the network as FFmpeg reads a stream: through
-//! its protocols, with the same options, stopping when told to.
+//! Reads a small file over the network with the protocols and options that
+//! FFmpeg uses for a stream.
 
 use std::ffi::{CStr, CString, c_int, c_void};
 use std::ptr;
@@ -7,15 +7,21 @@ use std::ptr;
 use anyhow::Result;
 use ffmpeg_next::{self as ffmpeg, Dictionary, ffi};
 
-/// A file read whole.
+/// A file that was read completely.
 pub struct Fetched {
     pub body: Vec<u8>,
-    /// Where it came from, after any redirects.
+    /// The address of the file after all redirects.
     pub location: String,
 }
 
-/// Read `url` whole, opened with `options`; `None` if it holds more than
-/// `limit` bytes. Gives up once `stop` says so.
+/// Reads the file at `url` completely, with the FFmpeg options `options`.
+///
+/// Returns `None` if the file has more than `limit` bytes. The read ends early
+/// when `stop` returns `true`.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read, or if `stop` ends the read.
 pub fn fetch(
     url: &str,
     options: Dictionary,
@@ -39,13 +45,14 @@ unsafe extern "C" fn stopped<S: Fn() -> bool>(opaque: *mut c_void) -> c_int {
     c_int::from(stop())
 }
 
-/// An FFmpeg connection to a file that ends, closed when dropped, whose
-/// reads give up once the closure it keeps says so.
+/// A connection to a file that has an end, read through FFmpeg.
 ///
-/// Where its server said how long the file is, FFmpeg connects again if it
-/// breaks off, as `ffmpeg_safe::network_options` has it. Where it said no
-/// length, FFmpeg takes any end for a break and reads the file again from
-/// its start, for ever, so there the file ends where its server ends it.
+/// The connection closes when the value is dropped.
+///
+/// If the server gives the length of the file, FFmpeg connects again after an
+/// interruption. If the server gives no length, FFmpeg cannot tell the end
+/// from an interruption, and reads the file again and again. For such a file,
+/// the connection therefore ends where the server ends it.
 pub struct Connection<S> {
     context: *mut ffi::AVIOContext,
     /// Whether its server said how long it is.
@@ -60,10 +67,16 @@ pub struct Connection<S> {
 unsafe impl<S: Send> Send for Connection<S> {}
 
 impl<S: Fn() -> bool> Connection<S> {
-    /// A connection to `url`, opened with `options`, and the certificate
-    /// pinned to it, if one is; its reads give up once `stop` says so. Its
-    /// bytes are FFmpeg's to read, as the path of a file in it needn't be
-    /// UTF-8.
+    /// Connects to `url` with the FFmpeg options `options`.
+    ///
+    /// If a certificate is pinned to the address, the server must have it. The
+    /// address is given as bytes, because the path of a file is not always
+    /// valid UTF-8. Reads end early when `stop` returns `true`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the connection fails, or if `stop` ends the
+    /// attempt.
     pub fn open(url: &[u8], mut options: Dictionary, stop: S) -> Result<Self, ffmpeg::Error> {
         if url.starts_with(b"crypto") {
             // What it decrypts goes on from what it read, not from the
@@ -111,7 +124,13 @@ impl<S: Fn() -> bool> Connection<S> {
 }
 
 impl<S> Connection<S> {
-    /// Read what comes next into `buffer`: none at the end.
+    /// Reads the next bytes into `buffer`, and returns their number. The
+    /// number is 0 at the end of the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the read fails, or if the `stop` function of the
+    /// connection ends it.
     pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize, ffmpeg::Error> {
         let length = c_int::try_from(buffer.len()).unwrap_or(c_int::MAX);
         // SAFETY: the connection is open, and `buffer` holds as many bytes as
@@ -128,8 +147,12 @@ impl<S> Connection<S> {
         }
     }
 
-    /// All it holds from here on; `None` if that is more than `limit`
+    /// Reads the rest of the file. Returns `None` if it has more than `limit`
     /// bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases as [`read`](Self::read).
     pub fn read_all(&mut self, limit: usize) -> Result<Option<Vec<u8>>, ffmpeg::Error> {
         let mut body = Vec::new();
         let mut chunk = [0u8; 16 * 1024];
@@ -145,20 +168,21 @@ impl<S> Connection<S> {
         }
     }
 
-    /// How many bytes it holds, when the protocol says.
+    /// Returns the size of the file in bytes, or `None` if the protocol does
+    /// not give it.
     pub fn size(&self) -> Option<u64> {
         // SAFETY: the connection is open.
         u64::try_from(unsafe { ffi::avio_size(self.context) }).ok()
     }
 
-    /// Where what it read came from, after any redirects, when the
-    /// protocol says.
+    /// Returns the address of the file after all redirects, or `None` if the
+    /// protocol does not give it.
     pub fn location(&self) -> Option<String> {
         self.option(c"location")
     }
 
-    /// The content type its server gave what it reads, when the protocol
-    /// says.
+    /// Returns the content type that the server gives, or `None` if the
+    /// protocol has none.
     pub fn mime_type(&self) -> Option<String> {
         self.option(c"mime_type")
     }

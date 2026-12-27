@@ -1,6 +1,8 @@
-//! Nushell: clap's completers list the names alone, so each lists records
-//! instead, a name with what it is; and a word that takes files lists them
-//! too.
+//! Adds descriptions and files to the completion script for Nushell.
+//!
+//! The script of `clap_complete_nushell` lists only the names of possible
+//! values. This module replaces each list with records that also contain the
+//! descriptions.
 
 use std::fmt::Write as _;
 

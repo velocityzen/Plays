@@ -1,7 +1,9 @@
-//! A device's player, on a thread of its own: it takes the loader's turns
-//! at the clock's time, and what it's told between them, and shows what
-//! it does as it changes. Its decoder decodes what the loader keeps, on a
-//! thread of its own, into its screen, which it has go on as it plays.
+//! The player of a device.
+//!
+//! A player runs its loader on its own thread, by the time of a clock. Between
+//! the turns of the loader, it takes commands, such as a seek. It reports each
+//! change of the playback state. A second thread decodes the loaded data and
+//! sends it to the screen of the player.
 
 use std::sync::Arc;
 use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
@@ -39,7 +41,7 @@ enum Command {
 /// player's thread takes it.
 type Told = (Instant, Command);
 
-/// A player, playing till it's dropped.
+/// A player of one item of media. It plays until this value is dropped.
 pub struct Player {
     commands: Sender<Told>,
     clock: Clock,
@@ -48,9 +50,16 @@ pub struct Player {
 }
 
 impl Player {
-    /// Play what `loader` loads, through `network`, at `clock`'s time,
-    /// its sound decoded at `rate`: what it does is given to `show` as it
-    /// changes, till `show` says it's no longer shown.
+    /// Starts to play the media of `loader`.
+    ///
+    /// The player fetches through `network` and uses the time of `clock`.
+    /// `rate` is the sample rate of the decoded sound, in Hz. The player calls
+    /// `show` on its thread with each new playback state. If `show` returns
+    /// `false`, the player stops.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a thread cannot start.
     pub fn start(
         loader: Loader,
         network: &Network,
@@ -61,14 +70,14 @@ impl Player {
         let (commands, told) = clock::channel(&clock);
         let telling = commands.clone();
         let telling_at = clock.clone();
-        network.tell(Box::new(move |set| {
+        network.subscribe(Box::new(move |set| {
             let told = (telling_at.now(), Command::Network(set));
             telling.send(told).is_ok()
         }));
         let buffer = loader.buffer();
         let screen = Screen::new(Arc::clone(&buffer));
         let (waking, waking_at) = (commands.clone(), clock.clone());
-        buffer.when_told(Box::new(move || {
+        buffer.on_change(Box::new(move || {
             let _ = waking.send((waking_at.now(), Command::Wake));
         }));
         decoder::start(Arc::clone(&buffer), Arc::clone(&screen), rate);
@@ -85,8 +94,12 @@ impl Player {
         }
     }
 
-    /// As `start`, shown in `session` as its `players`th player, while it's
-    /// the last started: `told` each time what it does is shown.
+    /// Starts a player whose state is shown in `session`.
+    ///
+    /// `players` is the number of this player in [`Session::players`]. The
+    /// session shows this player only while no newer player exists. The other
+    /// parameters are the same as for [`Player::start`]. The player calls
+    /// `told` each time after it updated the session.
     pub fn start_in(
         session: &Arc<Shown<Session>>,
         players: u64,
@@ -107,15 +120,17 @@ impl Player {
         player
     }
 
-    /// What it shows and plays.
+    /// Returns the screen that holds the decoded pictures and sound.
     pub fn screen(&self) -> Arc<Screen> {
         Arc::clone(&self.screen)
     }
 
+    /// Seeks to the position `to`, in seconds.
     pub fn seek(&self, to: f64) {
         self.tell(Command::Seek(to));
     }
 
+    /// Sets the playback rate. 1 is normal speed, and 0 is a pause.
     pub fn set_rate(&self, rate: f64) {
         self.tell(Command::Rate(rate));
     }

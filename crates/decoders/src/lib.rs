@@ -1,32 +1,77 @@
-//! Video decoded on the GPU through FFmpeg's hwaccel API: VideoToolbox on
-//! macOS; VA-API, NVDEC (CUDA) or VDPAU on Linux, whichever works first.
+//! Decodes video with FFmpeg, on the GPU if possible.
 //!
-//! - a decoder given a device (`attach`), and FFmpeg's own AV1 decoder
-//!   taken where it decodes on the GPU and FFmpeg's pick doesn't
-//!   (`instead_of`)
-//! - a frame on the GPU copied back to memory (`download`)
-//! - which codecs the GPU decodes, as the system says (`hardware_decodes`),
-//!   and which kinds of ProRes (`ProRes`, `prores_hardware_decodes`)
-//! - a decoder opened on the GPU where it can, else in software, and one
-//!   from a pool (`open`, `open_pooled`)
-//! - a decoder from the pool that goes on in software where the GPU keeps
-//!   failing, opened again after a seek where it would show pictures from
-//!   before it (`Decoder`)
-//! - one on a thread of its own, between a queue of packets and a queue
-//!   of frames (`decoding`)
-//! - decoders kept for reuse, closed apart, and background decoding let in
-//!   as playback leaves room (`pool`)
-//! - the keyframes a decoder kept past a flush goes on from (`keyframe`)
-//! - HEVC of more than one layer kept to its base layer, which the GPU
-//!   decodes alone (`base_layer`)
-//! - a subtitle track's packets read into texts (`subtitles`)
+//! FFmpeg uses the decoding hardware through an API of the system:
+//! VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on Linux. On Linux, the
+//! first one that works is used. If the GPU cannot decode a stream, this crate
+//! decodes it in software.
 //!
-//! On macOS, frames can stay on the GPU and be drawn from there. Elsewhere,
-//! and wherever that isn't possible, they are copied back to memory.
+//! To decode a stream:
 //!
-//! FFmpeg picks libdav1d for AV1, which decodes only in software; its own
-//! AV1 decoder decodes only on the GPU, and is taken instead where the GPU
-//! can.
+//! 1. Open a [`Decoder`] with the parameters of the stream and a [`Setup`].
+//! 2. Send each packet to it with [`Decoder::send`].
+//! 3. Take the frames with [`Decoder::receive`] or
+//!    [`Decoder::receive_in_memory`] after each packet.
+//! 4. At the end of the stream, call [`Decoder::send_eof`] and take the
+//!    remaining frames.
+//!
+//! The modules contain more tools:
+//!
+//! - [`decoding`] runs a decoder on its own thread.
+//! - [`pool`] keeps decoders for later use, and limits decoding in the
+//!   background.
+//! - [`keyframe`] finds out where decoding can continue after a seek.
+//! - [`base_layer`] removes the additional layers from HEVC streams, because
+//!   the GPU decodes only the first one.
+//! - [`subtitles`] reads the packets of subtitle tracks.
+//!
+//! # Hardware decoding
+//!
+//! On macOS, frames can stay in GPU memory, and can be drawn from there. In
+//! all other cases, copy them to main memory with [`download`].
+//!
+//! For AV1, FFmpeg prefers the decoder `libdav1d`, which works only in
+//! software. FFmpeg also has its own AV1 decoder, which works only on the GPU.
+//! This crate uses that one if the GPU can decode AV1.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::error::Error;
+//! use std::path::Path;
+//!
+//! use decoders::{Decoder, Setup, Threads, pool};
+//! use ffmpeg_next::{frame, media};
+//!
+//! /// Decodes a video file and returns the number of its frames.
+//! fn count_frames(path: &Path) -> Result<usize, Box<dyn Error>> {
+//!     ffmpeg_safe::init()?;
+//!     let mut input = ffmpeg_safe::input_file(path)?;
+//!     let stream = input.streams().best(media::Type::Video).ok_or("no video")?;
+//!     let (index, parameters) = (stream.index(), stream.parameters());
+//!     let setup = Setup {
+//!         time_base: stream.time_base(),
+//!         frame_rate: 25.0,
+//!         threads: Threads::of(&parameters, 4),
+//!         set_up: |_| {},
+//!     };
+//!     let mut decoder = Decoder::open(pool::keeping_none(), &parameters, true, setup)?;
+//!     let mut frame = frame::Video::empty();
+//!     let mut count = 0;
+//!     for (stream, packet) in input.packets() {
+//!         if stream.index() == index {
+//!             decoder.send(&packet);
+//!             while decoder.receive_in_memory(&mut frame) {
+//!                 count += 1;
+//!             }
+//!         }
+//!     }
+//!     decoder.send_eof();
+//!     while decoder.receive_in_memory(&mut frame) {
+//!         count += 1;
+//!     }
+//!     Ok(count)
+//! }
+//! ```
 
 use std::collections::HashMap;
 use std::ptr;
@@ -45,11 +90,14 @@ mod os;
 #[path = "lib+linux.rs"]
 mod os;
 
-/// Whether a hardware decoder keeps the frames it refers to itself, past a
-/// flush, so that it's opened again rather than flushed.
+/// Whether the hardware decoder keeps its reference frames after a flush.
+///
+/// Reference frames are the pictures that the decoder needs to decode other
+/// pictures. If this is `true`, open the decoder again after a seek, unless
+/// decoding continues at a keyframe that needs no earlier frames.
 pub use os::KEEPS_REFERENCES;
-/// Whether a hardware decoder decodes a frame at a time, so that it takes
-/// one thread.
+/// Whether the hardware decodes one frame at a time, so that more than one
+/// thread gives no advantage.
 pub use os::ONE_AT_A_TIME;
 use os::{KINDS, decodes};
 
@@ -71,13 +119,14 @@ pub use prores::ProRes;
 #[cfg(test)]
 mod testing;
 
-/// The hardware a decoder decodes on.
+/// The hardware that a decoder uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hardware {
-    /// Its API's name, as `attach` gives it.
+    /// The name of the API, such as "VideoToolbox" or "VA-API".
     pub api: &'static str,
-    /// Whether the decoder decodes only on it (FFmpeg's own AV1 decoder),
-    /// so that its first error has it replaced, not a few.
+    /// Whether the decoder works only on this hardware, as the AV1 decoder of
+    /// FFmpeg does. A [`Decoder`] then changes to software after the first
+    /// error.
     pub only: bool,
 }
 
@@ -151,10 +200,14 @@ fn supports(codec: &Codec, kind: Kind) -> bool {
         .any(|config| config.device_type == kind && config.methods & method != 0)
 }
 
-/// Another decoder of `default`'s codec, to decode on the GPU with where
-/// `default` (FFmpeg's pick) can't and it can on this machine: FFmpeg's own
-/// AV1 decoder over libdav1d. It decodes nothing without the GPU.
-pub fn instead_of(default: &Codec) -> Option<Codec> {
+/// Returns a different decoder for the same codec that can use the GPU of this
+/// computer.
+///
+/// `default` is the decoder that FFmpeg prefers. Returns `None` if `default`
+/// can use a GPU itself, or if no other decoder can. In practice, this returns
+/// the AV1 decoder of FFmpeg in place of `libdav1d`. That decoder does not
+/// work without a GPU.
+pub fn hardware_alternative(default: &Codec) -> Option<Codec> {
     if KINDS.iter().any(|&kind| supports(default, kind)) {
         return None;
     }
@@ -165,19 +218,22 @@ pub fn instead_of(default: &Codec) -> Option<Codec> {
     })
 }
 
-/// Whether this machine's GPU decodes `id`, as its system says before
-/// anything is decoded: VideoToolbox on macOS, VA-API's profiles on Linux
-/// (CUDA and VDPAU say nothing). Only where a decoder FFmpeg has for it
-/// decodes there. Of H.264, HEVC, VP9 and AV1; ProRes is asked of by its
-/// kinds (`prores_hardware_decodes`).
+/// Returns `true` if the GPU of this computer can decode a codec, according to
+/// the system.
+///
+/// This works before anything is decoded, for H.264, HEVC, VP9 and AV1. For
+/// all other codecs the result is `false`. Use [`prores_hardware_decodes`] for
+/// ProRes. On Linux, only VA-API gives this information, so the result is
+/// `false` for NVDEC and VDPAU.
 pub fn hardware_decodes(id: codec::Id) -> bool {
     says_decodes(id, None)
 }
 
-/// Whether this machine's GPU decodes `prores`, as `hardware_decodes` says
-/// of the others: never RAW, which VideoToolbox says it decodes, but whose
-/// pictures FFmpeg can't take from it (-12905, as no pixel format it asks
-/// for is one VideoToolbox gives).
+/// Returns `true` if the GPU of this computer can decode a kind of ProRes,
+/// according to the system.
+///
+/// The result is always `false` for ProRes RAW. VideoToolbox can decode it,
+/// but does not give the pictures in a format that FFmpeg supports.
 pub fn prores_hardware_decodes(prores: ProRes) -> bool {
     prores != ProRes::Raw && says_decodes(prores.id(), Some(prores.fourcc()))
 }
@@ -206,12 +262,13 @@ fn decoders(id: codec::Id) -> impl Iterator<Item = Codec> {
         .map(|codec| unsafe { Codec::wrap(codec) })
 }
 
-/// Give an unopened decoder context a hardware device, if one supports the
-/// codec on this machine. Returns the name of the API.
+/// Connects a decoder to the GPU, and returns the name of the API.
 ///
-/// FFmpeg's default format negotiation then picks the hardware format, and
-/// falls back to software by itself when the hardware can't take a stream
-/// (an unsupported profile or size, for example).
+/// Call this before you open the decoder with `context`. Returns `None` if no
+/// hardware on this computer supports the codec.
+///
+/// FFmpeg can still decode in software after this, for example if the GPU does
+/// not support the profile or the size of the stream.
 pub fn attach(context: &mut codec::context::Context, codec: &Codec) -> Option<&'static str> {
     for &kind in KINDS {
         if !supports(codec, kind) {
@@ -234,15 +291,21 @@ pub fn attach(context: &mut codec::context::Context, codec: &Codec) -> Option<&'
     None
 }
 
-/// Whether a decoded frame lives in GPU memory.
+/// Returns `true` if the pixels of a frame are in GPU memory.
 pub fn is_hardware_frame(frame: &frame::Video) -> bool {
     // SAFETY: reading a field of a valid frame.
     unsafe { !(*frame.as_ptr()).hw_frames_ctx.is_null() }
 }
 
-/// Copy a GPU frame into memory (usually as NV12, or P010 for 10-bit video):
-/// into `target`'s own, where it was the last frame's, as it's taken and
-/// faulted in at 4K sixty times a second otherwise.
+/// Copies a frame from GPU memory to main memory.
+///
+/// The format of the copy is usually NV12, or P010 for 10-bit video. Use the
+/// same `target` for each frame of a video. The function then uses its memory
+/// again, which is much faster for large pictures.
+///
+/// # Errors
+///
+/// Returns [`Error::Download`] if FFmpeg cannot copy the frame.
 pub fn download(source: &frame::Video, target: &mut frame::Video) -> Result<()> {
     let reused = holds_room_for(target, source);
     // SAFETY: both frames are valid; the target keeps its buffers only where
@@ -291,9 +354,11 @@ fn holds_room_for(target: &frame::Video, source: &frame::Video) -> bool {
     }
 }
 
-/// A thread's name, `what` it does for the file or the device called
-/// `name`: but its zeros, which a thread's name can't have, as starting
-/// one so named panics.
+/// Returns a name for a thread that does the task `what` for the file or
+/// device `name`.
+///
+/// Zero characters are removed from `name`, because a thread cannot start with
+/// such a name.
 pub fn thread_name(what: &str, name: &str) -> String {
     format!("{what} {}", name.replace('\0', ""))
 }

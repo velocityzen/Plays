@@ -1,5 +1,5 @@
-//! FFmpeg's bitstream filters, which ffmpeg-next has none of: one made
-//! for a stream's packets, rewriting each as it's handed one.
+//! The bitstream filters of FFmpeg, which rewrite encoded packets without
+//! decoding them. `ffmpeg-next` has no support for them.
 
 use std::ffi::CStr;
 use std::ptr;
@@ -7,8 +7,10 @@ use std::ptr;
 use ffmpeg_next::packet::{Mut, Ref};
 use ffmpeg_next::{Error, Packet, Rational, codec, ffi};
 
-/// One of FFmpeg's bitstream filters that gives a packet for each it's
-/// given, as `h264_metadata` does, made for one stream's packets.
+/// A bitstream filter of FFmpeg, set up for the packets of one stream.
+///
+/// Use it only for filters that return exactly one packet for each packet that
+/// they get, such as `h264_metadata`.
 pub struct BitstreamFilter {
     context: *mut ffi::AVBSFContext,
 }
@@ -33,9 +35,16 @@ fn check(code: i32) -> Result<(), Error> {
 }
 
 impl BitstreamFilter {
-    /// FFmpeg's filter `name` with `options` set, each an option and its
-    /// value as FFmpeg's command line takes them, for packets of a stream
-    /// of `parameters` timed in `time_base`.
+    /// Creates the filter that FFmpeg calls `name`.
+    ///
+    /// `options` holds the name and the value of each option, in the form that
+    /// the command line of FFmpeg uses. `parameters` describes the stream that
+    /// the packets belong to, and `time_base` is the unit of their times.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::BsfNotFound`] if FFmpeg has no filter with this name.
+    /// Returns another error if FFmpeg refuses an option or the stream.
     pub fn new(
         name: &CStr,
         options: &[(&CStr, &CStr)],
@@ -76,9 +85,14 @@ impl BitstreamFilter {
         Ok(made)
     }
 
-    /// The parameters of the stream it gives: those it was made for, with
-    /// what it rewrote of their header, as a global header's parameter
-    /// sets.
+    /// Returns the parameters of the rewritten stream.
+    ///
+    /// They are the parameters that the filter was created with, including the
+    /// changes that the filter made to the global header of the stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg has no memory for the copy.
     pub fn parameters(&self) -> Result<codec::Parameters, Error> {
         let mut parameters = codec::Parameters::new();
         // SAFETY: the context is initialized, so its output parameters are
@@ -89,8 +103,13 @@ impl BitstreamFilter {
         Ok(parameters)
     }
 
-    /// Rewrite `packet`. Where that fails, which has FFmpeg drop it, it's
-    /// left as it was, and the filter is ready for the next.
+    /// Rewrites `packet` in place.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the filter cannot process the packet. The packet
+    /// then keeps its old content, and the filter is ready for the next
+    /// packet.
     pub fn rewrite(&mut self, packet: &mut Packet) -> Result<(), Error> {
         let mut kept = Packet::empty();
         // SAFETY: both packets are valid, and `kept` is blank: it's given

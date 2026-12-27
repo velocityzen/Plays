@@ -1,8 +1,12 @@
-//! The accessory's side, which shows a PIN: pair-setup (M2, M4 and M6 out)
-//! and pair-verify (M2 and M4 out). It pairs only with a PIN it was given
-//! to show, and spends that PIN on the first try at it, right or wrong; a
-//! PIN everyone knows, for transient pairing, only where it's given one.
-//! Pair-verify takes only the controllers it paired with.
+//! The accessory, which is the side that shows a PIN.
+//!
+//! The accessory answers messages M1, M3 and M5 of pair-setup, and messages M1
+//! and M3 of pair-verify.
+//!
+//! - Pair-setup works only while the accessory has a PIN. An offered PIN can
+//!   be tried once, whether the attempt succeeds or fails.
+//! - Transient pairing works only if the accessory was given a PIN for it.
+//! - Pair-verify accepts only controllers that are already paired.
 
 use std::fmt;
 
@@ -16,20 +20,23 @@ use crate::srp::{self, Group};
 use crate::tlv8::{Tag, Tlv};
 use crate::{TRANSIENT, USERNAME, code, key32, proves, verify_signature};
 
-/// Who the accessory is: its pairing id, and its long-term key, kept to
-/// prove itself with each time. Never shown in a log but for the id.
+/// The identity of an accessory, which is its id and its long-term key.
+///
+/// Store the [`secret`](Self::secret), so that paired controllers recognize
+/// the accessory later. The [`Debug`](std::fmt::Debug) output contains only
+/// the id.
 pub struct Identity {
     id: String,
     signing: SigningKey,
 }
 
 impl Identity {
-    /// A new one, its key made at random.
+    /// Creates an identity with a new random key.
     pub fn new(id: impl Into<String>) -> Self {
         Self::from_secret(id, rand::random())
     }
 
-    /// One kept, from the seed of its key (`secret`).
+    /// Restores an identity from a stored `secret`.
     pub fn from_secret(id: impl Into<String>, secret: [u8; 32]) -> Self {
         Self {
             id: id.into(),
@@ -37,16 +44,18 @@ impl Identity {
         }
     }
 
+    /// Returns the id of the accessory.
     pub fn id(&self) -> &str {
         &self.id
     }
 
-    /// The seed of its key, to keep.
+    /// Returns the seed of the private key. Store it in a safe place.
     pub fn secret(&self) -> [u8; 32] {
         self.signing.to_bytes()
     }
 
-    /// Its long-term public key, which controllers paired with know it by.
+    /// Returns the long-term public key. Paired controllers recognize the
+    /// accessory by it.
     pub fn public(&self) -> [u8; 32] {
         self.signing.verifying_key().to_bytes()
     }
@@ -60,25 +69,29 @@ impl fmt::Debug for Identity {
     }
 }
 
-/// A controller paired with: its pairing id, and its long-term public key.
+/// A controller that is paired with the accessory.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Controller {
+    /// The id of the controller.
     pub id: String,
+    /// The long-term public key of the controller.
     pub key: [u8; 32],
 }
 
-/// What a pairing message led to.
+/// The result of a message from the controller.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Outcome {
-    /// More to come.
+    /// The exchange is not complete. Send the answer and wait for the next
+    /// message.
     Going,
-    /// Pair-setup with the PIN done: this controller is paired now, and
-    /// among `Accessory::paired`.
+    /// Pair-setup is complete, and this controller is now paired. It is also
+    /// in [`Accessory::paired`].
     Paired(Controller),
-    /// A session's secret: transient pair-setup's, or pair-verify's, which
-    /// says which controller it is.
+    /// Pair-verify or transient pair-setup is complete.
     Secret {
+        /// The secret for this connection.
         secret: Vec<u8>,
+        /// The id of the controller. It is `None` after transient pair-setup.
         controller: Option<String>,
     },
 }
@@ -99,15 +112,17 @@ struct Underway {
     session: Option<srp::Session>,
 }
 
-/// Pair-verify under way on one connection: the accessory's public key,
-/// the controller's, and what they share.
+/// The state of pair-verify on one connection. Use a new value for each
+/// connection.
 #[derive(Default)]
 pub struct Verifying {
     keys: Option<([u8; 32], [u8; 32], [u8; 32])>,
 }
 
-/// An accessory's pairing: who it is, the controllers it paired with, the
-/// PIN it shows, if any, and the one pair-setup it has under way.
+/// The accessory side of pairing.
+///
+/// It holds the identity, the paired controllers, the current PIN and the
+/// state of one pair-setup.
 pub struct Accessory {
     identity: Identity,
     paired: Vec<Controller>,
@@ -118,8 +133,11 @@ pub struct Accessory {
 }
 
 impl Accessory {
-    /// Taking no PIN yet, nor transient pairing; pair-verify takes
-    /// `paired`.
+    /// Creates an accessory that is already paired with `paired`.
+    ///
+    /// It refuses pair-setup until you call [`offer_pin`](Self::offer_pin),
+    /// [`keep_pin`](Self::keep_pin) or
+    /// [`take_transient`](Self::take_transient).
     pub fn new(identity: Identity, paired: Vec<Controller>) -> Self {
         Self {
             identity,
@@ -130,31 +148,36 @@ impl Accessory {
         }
     }
 
+    /// Returns the identity of the accessory.
     pub fn identity(&self) -> &Identity {
         &self.identity
     }
 
-    /// The controllers paired with, oldest first.
+    /// Returns the paired controllers, with the oldest first.
     pub fn paired(&self) -> &[Controller] {
         &self.paired
     }
 
-    /// No longer take the controller paired as `id`: pair-verify refuses
-    /// it from now on. Whether it was paired.
+    /// Removes the pairing with the controller `id`, so that pair-verify
+    /// refuses it.
+    ///
+    /// Returns `false` if there was no such pairing.
     pub fn forget(&mut self, id: &str) -> bool {
         let before = self.paired.len();
         self.paired.retain(|controller| controller.id != id);
         self.paired.len() != before
     }
 
-    /// Take `pin` for pair-setup, for one try: right or wrong, it's spent
-    /// then. A pair-setup under way with another PIN starts over.
+    /// Accepts `pin` for one attempt at pair-setup.
+    ///
+    /// The PIN is not valid after the attempt, whether it succeeds or fails. A
+    /// pair-setup that uses a different PIN starts again.
     pub fn offer_pin(&mut self, pin: &str) {
         self.set_pin(pin, false);
     }
 
-    /// Take `pin` for pair-setup as many times as it's tried, as a TV that
-    /// always shows the same one does.
+    /// Accepts `pin` for any number of attempts, like a TV that always shows
+    /// the same PIN.
     pub fn keep_pin(&mut self, pin: &str) {
         self.set_pin(pin, true);
     }
@@ -167,24 +190,25 @@ impl Accessory {
         self.setup = None;
     }
 
-    /// Take no PIN: pair-setup is refused until another is offered.
+    /// Removes the PIN. The accessory refuses pair-setup until it gets another
+    /// one.
     pub fn withdraw_pin(&mut self) {
         self.pin = None;
         self.setup = None;
     }
 
-    /// Whether a PIN waits to be tried.
+    /// Returns `true` if the accessory has a PIN for pair-setup.
     pub fn has_pin(&self) -> bool {
         self.pin.is_some()
     }
 
-    /// The PIN pair-setup takes now, if any: the one a TV shows.
+    /// Returns the current PIN for pair-setup, if there is one.
     pub fn pin(&self) -> Option<&str> {
         self.pin.as_ref().map(|pin| pin.code.as_str())
     }
 
-    /// Take `pin` for transient pairing, which gives a session without a
-    /// pairing: a PIN everyone knows, or a password.
+    /// Accepts `pin` for transient pair-setup. This can be a password or a PIN
+    /// that everyone knows.
     pub fn take_transient(&mut self, pin: &str) {
         self.transient = Some(pin.to_owned());
     }
@@ -196,8 +220,15 @@ impl Accessory {
             .encode()
     }
 
-    /// The answer to a pair-setup message. One that can't be read is an
-    /// error, and what was under way stays as it was.
+    /// Handles a pair-setup message, and returns the answer to send.
+    ///
+    /// A wrong PIN is not an error here. The answer tells the controller about
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the message cannot be read. The state does not
+    /// change in that case.
     pub fn setup(&mut self, message: &[u8]) -> Result<(Vec<u8>, Outcome)> {
         let tlv = Tlv::decode(message)?;
         match tlv.state() {
@@ -335,9 +366,14 @@ impl Accessory {
         Ok((reply, Outcome::Paired(controller)))
     }
 
-    /// The answer to a pair-verify message, on the connection `verifying`
-    /// is for. One that can't be read is an error, and what was under way
-    /// stays as it was.
+    /// Handles a pair-verify message, and returns the answer to send.
+    ///
+    /// Pass the same `verifying` value for all messages of one connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the message cannot be read. The state does not
+    /// change in that case.
     pub fn verify(&self, verifying: &mut Verifying, message: &[u8]) -> Result<(Vec<u8>, Outcome)> {
         let tlv = Tlv::decode(message)?;
         match tlv.state() {

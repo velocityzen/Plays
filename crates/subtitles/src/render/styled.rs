@@ -1,24 +1,12 @@
-//! Lines of an ASS or SSA track laid out as its script has them: in its
-//! fonts, sizes and colors, at their alignments within their margins or
-//! where `\pos` puts them, with outlines, shadows or boxes as wide as it
-//! says, all at the size the picture shows the script's canvas at, outlines
-//! and shadows across and down in the units its header says. Lines
-//! placed by their alignment stack, the first nearest its edge, and go in
-//! the part of the picture that shows; those placed by `\pos` go where it
-//! says on the picture, wherever it is. Each run of a line's letters is
-//! in its own font and size, as libass sizes them, on its row's baseline,
-//! and its drawings are glyphs of it too, its rows as tall as what's in
-//! them goes. Its letters are
-//! stretched one way about their origins, and each run of a look turned
-//! and slanted through a projection of its own, as libass turns them,
-//! about `\org` or its alignment's point. A clipped line shows only
-//! within its rectangle or drawing on the picture, or only outside it, as
-//! much as the drawing covers each pixel. Lines wrap at spaces as their
-//! scripts say, into rows as even as they go or as full. They're drawn by
-//! layer, then in the order they're in their track, and on one layer those
-//! placed by their alignments are moved out of each other's way where
-//! they'd overlap, as libass moves them, and keep their places while they
-//! show.
+//! Lays out the lines of ASS and SSA scripts, as libass does it.
+//!
+//! The canvas of a script covers the whole picture, and all positions and
+//! sizes are scaled with it. A line without `\pos` goes at its alignment,
+//! inside its margins. The lines are painted by layer, and then in the order
+//! of the track.
+//!
+//! If lines on the same layer overlap, they are moved apart. [`Places`]
+//! remembers where they went, so that a line does not jump while it shows.
 
 mod boxes;
 mod karaoke;
@@ -155,7 +143,7 @@ struct Sizing {
 }
 
 impl Sizing {
-    /// As its line is.
+    /// The same font and size as the line.
     const LINE: Self = Self {
         face: 0,
         scale: 1.0,
@@ -266,10 +254,12 @@ impl<'a> Sized<'a> {
     }
 }
 
-/// Where the lines that collide went when they were last laid out, by
-/// their ReadOrders, so each keeps its place while it shows, as libass
-/// keeps them. It's for one place: laid out anywhere else, they start
-/// afresh.
+/// The places of ASS and SSA lines that were moved out of the way of each
+/// other.
+///
+/// Keep one value for each place where subtitles are drawn, and pass it to
+/// every frame. Then a line keeps its place while it shows. Start with the
+/// `Default` value.
 #[derive(Debug, Default)]
 pub struct Places {
     /// Each one's ReadOrder, how tall it was and where it went.
@@ -657,7 +647,7 @@ fn blur_of(line: &Line, look: &Look) -> Option<Blur> {
 /// `color`, chosen for a picture in the first encoding of `ycbcr`, as it
 /// shows on one in the second; as it is without them.
 fn carried(ycbcr: Option<(YCbCr, YCbCr)>, color: u32) -> u32 {
-    ycbcr.map_or(color, |(script, video)| script.carried(video, color))
+    ycbcr.map_or(color, |(script, video)| script.convert(video, color))
 }
 
 #[cfg(test)]

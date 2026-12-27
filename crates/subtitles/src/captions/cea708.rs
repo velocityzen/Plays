@@ -1,9 +1,9 @@
-//! CEA-708 (CTA-708) captions, which FFmpeg has no decoder for: the DTVCC
-//! packets a video's `cc_data` carries, their service blocks, and the
-//! windows service 1, the main captions, writes in, each shown as a box of
-//! its rows where it's anchored on the picture. What text is drawn at, its
-//! edges, fonts and sizes, a window's fill and border, and its effects are
-//! Settings', as other captions' are.
+//! Decodes CEA-708 captions, for which FFmpeg has no decoder.
+//!
+//! Only service 1 is read, which carries the main captions. Its text is
+//! written into windows, and each window becomes one text with its own place
+//! on the picture. The fonts, sizes, edges, window colors and effects of the
+//! captions are not kept, because the settings give the look.
 
 use crate::cue::{Align, Placement, Span, Text, TextBuilder};
 use crate::webvtt::{Anchor, CueBox, Line};
@@ -24,7 +24,7 @@ const GRID_COLUMNS: [f32; 2] = [42.0, 32.0];
 /// the safe title area, its middle 80%.
 const SAFE: f32 = 0.1;
 
-/// A video's CEA-708 captions, read from its `cc_data`.
+/// A decoder for the CEA-708 captions of one video.
 #[derive(Debug)]
 pub struct Cea708 {
     /// The DTVCC packet being gathered, and how long it's to be.
@@ -37,7 +37,11 @@ pub struct Cea708 {
 }
 
 impl Cea708 {
-    /// For a picture `wide` (16:9) or not (4:3), whose grids differ.
+    /// Creates a decoder.
+    ///
+    /// `wide` says whether the picture is 16:9. Otherwise it is 4:3, and the
+    /// captions use a grid with fewer columns. [`Cea708::is_wide`] calculates
+    /// it.
     pub fn new(wide: bool) -> Self {
         Self {
             packet: Vec::with_capacity(128),
@@ -47,14 +51,17 @@ impl Cea708 {
         }
     }
 
-    /// Whether a picture `size` big, of pixels `shape` (their width over
-    /// their height), is wide: nearer 16:9 than 4:3.
+    /// Returns `true` if the shape of a picture is closer to 16:9 than to 4:3.
+    ///
+    /// The first argument is the width and height of the picture, in pixels.
+    /// `shape` is the width of one pixel divided by its height.
     pub fn is_wide((width, height): (u32, u32), shape: f64) -> bool {
         f64::from(width) * shape > f64::from(height) * (4.0 / 3.0 + 16.0 / 9.0) / 2.0
     }
 
-    /// The triplets of `pairs`, three bytes each, read; whether what shows
-    /// may have changed.
+    /// Reads triplets, which have three bytes each.
+    ///
+    /// Returns `true` if the text on the screen possibly changed.
     pub fn read(&mut self, pairs: &[u8]) -> bool {
         let mut changed = false;
         for &triplet in pairs.as_chunks::<3>().0 {
@@ -63,15 +70,19 @@ impl Cea708 {
         changed
     }
 
-    /// What's gathered and shown dropped: after a seek.
+    /// Removes all captions and all data that is not decoded yet.
+    ///
+    /// Call it after a seek.
     pub fn clear(&mut self) {
         self.packet.clear();
         self.size = 0;
         self.service = Service::default();
     }
 
-    /// A `cc_data` triplet read: `[marker, valid and type, data1, data2]`'s
-    /// last three bytes. Whether what shows may have changed.
+    /// Reads one triplet: the flags and two bytes of data.
+    ///
+    /// Triplets that are not valid, and triplets of other captions, are
+    /// ignored. Returns `true` if the text on the screen possibly changed.
     pub fn push(&mut self, [flags, first, second]: [u8; 3]) -> bool {
         if flags & 0x04 == 0 {
             return false;
@@ -134,8 +145,10 @@ impl Cea708 {
         read
     }
 
-    /// The text of each window showing, the highest in priority last,
-    /// each placed where it's anchored; `texts` cleared first.
+    /// Replaces the contents of `texts` with the text of each visible window.
+    ///
+    /// The window with the highest priority is last, so that it is drawn over
+    /// the others.
     pub fn shown(&self, texts: &mut Vec<Text>) {
         texts.clear();
         let mut showing: Vec<&Window> = self

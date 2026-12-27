@@ -42,18 +42,22 @@ fn a_closed_windows_place_is_saved_off_the_ui_thread(cx: &mut gpui::TestAppConte
 #[test]
 fn finds_the_screen_by_its_id_or_else_its_name() {
     let connected = [screen(1, "Built-in"), screen(5, "Studio")];
-    assert_eq!(place(5, Some("Other")).find(&connected), Some(5), "by id");
     assert_eq!(
-        place(9, Some("Studio")).find(&connected),
+        place(5, Some("Other")).find_screen(&connected),
+        Some(5),
+        "by id"
+    );
+    assert_eq!(
+        place(9, Some("Studio")).find_screen(&connected),
         Some(5),
         "by name"
     );
-    assert_eq!(place(9, Some("Gone")).find(&connected), None);
-    assert_eq!(place(9, None).find(&connected), None);
+    assert_eq!(place(9, Some("Gone")).find_screen(&connected), None);
+    assert_eq!(place(9, None).find_screen(&connected), None);
 
     let twins = [screen(2, "Studio"), screen(3, "Studio")];
     assert_eq!(
-        place(9, Some("Studio")).find(&twins),
+        place(9, Some("Studio")).find_screen(&twins),
         None,
         "not one of two of the same name"
     );

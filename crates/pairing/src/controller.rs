@@ -1,6 +1,13 @@
-//! The controller's side, which types the PIN the accessory shows:
-//! pair-setup (M1, M3 and M5 out; M2, M4 and M6 in) and pair-verify (M1
-//! and M3 out; M2 and M4 in).
+//! The controller, which is the side where the user types the PIN.
+//!
+//! The names of the methods are the numbers of the messages in the protocol. A
+//! method that sends a message takes the answer to the message before it.
+//!
+//! - Pair-setup: call [`Setup::m1`], [`m3`](Setup::m3), [`m4`](Setup::m4),
+//!   [`m5`](Setup::m5) and [`m6`](Setup::m6), in this order. Transient
+//!   pair-setup ends with `m4`.
+//! - Pair-verify: call [`Verify::m1`], [`m3`](Verify::m3) and
+//!   [`m4`](Verify::m4), in this order.
 
 use std::fmt;
 
@@ -15,17 +22,19 @@ use crate::srp::{self, Group};
 use crate::tlv8::{Tag, Tlv};
 use crate::{TRANSIENT, USERNAME, code, key32, proves, verify_signature};
 
-/// What pairing with a PIN leaves the controller: who it is to the
-/// accessory, and how to tell it's the accessory. Never shown in a log.
+/// The result of pairing, which the controller stores.
+///
+/// It contains a private key, so store it in a safe place. The
+/// [`Debug`](std::fmt::Debug) output does not contain the key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Paired {
-    /// The controller's pairing id, which the accessory keeps.
+    /// The id of the controller. The accessory stores it too.
     pub id: String,
-    /// The seed of the controller's long-term key.
+    /// The seed of the private key of the controller.
     pub secret: [u8; 32],
-    /// The accessory's pairing id.
+    /// The id of the accessory.
     pub accessory: String,
-    /// The accessory's long-term public key.
+    /// The long-term public key of the accessory.
     pub accessory_key: [u8; 32],
 }
 
@@ -62,7 +71,7 @@ fn received(bytes: &[u8], state: u8, refused: Error) -> Result<Tlv> {
     Ok(tlv)
 }
 
-/// Pair-setup, from the controller's side.
+/// Pair-setup, from the side of the controller.
 pub struct Setup {
     pin: String,
     transient: bool,
@@ -75,17 +84,17 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// With the PIN the accessory shows.
+    /// Starts pair-setup with the PIN that the accessory shows.
     pub fn new(pin: &str) -> Self {
         Self::start(pin, false)
     }
 
-    /// For a session only, with a PIN everyone knows.
+    /// Starts transient pair-setup with a PIN that everyone knows.
     pub fn transient(pin: &str) -> Self {
         Self::start(pin, true)
     }
 
-    /// For a session only, with the accessory's password as the PIN.
+    /// Starts transient pair-setup with the password of the accessory.
     pub fn transient_with_password(password: &str) -> Self {
         Self {
             password: true,
@@ -115,6 +124,7 @@ impl Setup {
         }
     }
 
+    /// Returns the first message.
     pub fn m1(&self) -> Vec<u8> {
         let tlv = Tlv::new().byte(Tag::Method, 0).byte(Tag::State, 1);
         let tlv = if self.transient {
@@ -125,7 +135,13 @@ impl Setup {
         tlv.encode()
     }
 
-    /// Our public key and proof, from the accessory's salt and public key.
+    /// Takes the answer to [`m1`](Self::m1), and returns the message that
+    /// proves that this side knows the PIN.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the accessory refuses, or if the answer is not
+    /// valid.
     pub fn m3(&mut self, m2: &[u8]) -> Result<Vec<u8>> {
         let m2 = received(m2, 2, self.wrong())?;
         let session = self.client.session::<Sha512>(
@@ -143,7 +159,14 @@ impl Setup {
         Ok(m3)
     }
 
-    /// The session's secret, once the accessory has proven it knows it.
+    /// Takes the answer to [`m3`](Self::m3), and returns the secret for this
+    /// connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::WrongPin`] or [`Error::NeedsPassword`] if the PIN or
+    /// the password is wrong. Returns another error if the accessory refuses,
+    /// or if the answer is not valid.
     pub fn m4(&mut self, m4: &[u8]) -> Result<Vec<u8>> {
         let m4 = received(m4, 4, self.wrong())?;
         let session = self.session()?;
@@ -153,7 +176,12 @@ impl Setup {
         Ok(session.key.clone())
     }
 
-    /// Who we are, sealed: our id and long-term key, signed.
+    /// Returns the encrypted message that contains the id and the public key
+    /// of this controller.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if [`m3`](Self::m3) has not succeeded.
     pub fn m5(&self) -> Result<Vec<u8>> {
         let key = &self.session()?.key;
         let x = crypto::derive(
@@ -177,8 +205,12 @@ impl Setup {
             .encode())
     }
 
-    /// The accessory's id and long-term key, checked against its
-    /// signature.
+    /// Takes the answer to [`m5`](Self::m5), and returns the pairing to store.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the accessory refuses, or if its signature is not
+    /// valid.
     pub fn m6(&self, m6: &[u8]) -> Result<Paired> {
         let m6 = received(m6, 6, Error::WrongPin)?;
         let inner = crypto::open(
@@ -225,7 +257,7 @@ impl Setup {
 
 const FORGOTTEN: &str = "it doesn't know this computer any more";
 
-/// Pair-verify, from the controller's side.
+/// Pair-verify, from the side of the controller.
 pub struct Verify {
     paired: Paired,
     secret: StaticSecret,
@@ -234,6 +266,7 @@ pub struct Verify {
 }
 
 impl Verify {
+    /// Starts pair-verify with a stored pairing.
     pub fn new(paired: &Paired) -> Self {
         let secret = StaticSecret::from(rand::random::<[u8; 32]>());
         Self {
@@ -244,6 +277,7 @@ impl Verify {
         }
     }
 
+    /// Returns the first message.
     pub fn m1(&self) -> Vec<u8> {
         Tlv::new()
             .byte(Tag::State, 1)
@@ -251,9 +285,14 @@ impl Verify {
             .encode()
     }
 
-    /// Checks it is the accessory paired with, and says who we are. An
-    /// answer that doesn't prove it is says nothing of the pairing
-    /// (`Error::Unproven`): anyone can give it.
+    /// Takes the answer to [`m1`](Self::m1), makes sure that it comes from the
+    /// paired accessory, and returns the next message.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unproven`] if the other side does not prove that it is
+    /// the paired accessory. Do not delete the pairing in that case, because
+    /// any device can send such an answer.
     pub fn m3(&mut self, m2: &[u8]) -> Result<Vec<u8>> {
         let m2 = received(m2, 2, Error::unproven("it turned verifying down"))?;
         let theirs = key32(m2.need(Tag::PublicKey)?)?;
@@ -306,8 +345,13 @@ impl Verify {
             .encode())
     }
 
-    /// The session's secret, once the accessory, proven at M2, has taken
-    /// who we are; `Error::Forgotten` where it turns us down.
+    /// Takes the answer to [`m3`](Self::m3), and returns the secret for this
+    /// connection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Forgotten`] if the accessory does not know this
+    /// controller anymore.
     pub fn m4(&self, m4: &[u8]) -> Result<[u8; 32]> {
         received(m4, 4, Error::forgotten(FORGOTTEN))?;
         self.shared

@@ -10,7 +10,7 @@ use super::*;
 use crate::decoder::fetch::tests::{KEY, encrypted};
 use crate::decoder::open_input;
 use crate::source::Source;
-use crate::testing::made::{kept, made_in};
+use crate::testing::made::{made_in, media_folder};
 use crate::testing::{http, stream_media, test_folder};
 
 /// Where the playlists and their segments are.
@@ -784,7 +784,7 @@ fn encrypted_hls() -> PathBuf {
     const VOD: &[&str] = &["-hls_list_size", "0", "-hls_playlist_type", "vod"];
     let stream = stream_media().join("stream.ts");
     let recipe = format!("{HLS:?} {VOD:?}");
-    made_in(&kept(), "hls-encrypted", &recipe, |hls| {
+    made_in(&media_folder(), "hls-encrypted", &recipe, |hls| {
         let make = || -> io::Result<bool> {
             std::fs::create_dir(hls)?;
             // Of a media file's extension, or FFmpeg refuses it.

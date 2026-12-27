@@ -1,33 +1,41 @@
-//! How fast segments come, estimated from the fetches measured.
+//! The estimate of the download speed.
 
 use std::time::Duration;
 
-/// How long a fast estimate takes to move halfway to a new throughput,
-/// in units of download time: dash.js's `throughputFastHalfLifeSeconds`.
+/// The half-life of the fast average, in units of sample weight. After this
+/// much weight, the average is halfway to a new speed.
+///
+/// This is `throughputFastHalfLifeSeconds` in dash.js.
 pub const FAST_HALF_LIFE: f64 = 3.0;
-/// The same for the slow estimate: `throughputSlowHalfLifeSeconds`.
+/// The half-life of the slow average, in units of sample weight.
+///
+/// This is `throughputSlowHalfLifeSeconds` in dash.js.
 pub const SLOW_HALF_LIFE: f64 = 8.0;
-/// How much a sample weighs for each millisecond its download took:
-/// `weightDownloadTimeMultiplicationFactor`. A download of 1 s weighs
-/// 1.5 units of the half-lives.
+/// The weight of a sample for each millisecond that its download took. A
+/// download of 1 second has a weight of 1.5.
+///
+/// This is `weightDownloadTimeMultiplicationFactor` in dash.js.
 pub const WEIGHT_PER_MS: f64 = 0.0015;
-/// The share of the estimate the rules take as safe to fetch at:
-/// `bandwidthSafetyFactor`.
+/// The part of the estimate that the rules treat as safe to use.
+///
+/// This is `bandwidthSafetyFactor` in dash.js.
 pub const SAFETY: f64 = 0.9;
 
-/// One fetch, measured: how fast it came, and how long it took.
+/// The measured speed of one fetch.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sample {
-    /// In bits a second.
+    /// The speed in bits per second.
     pub rate: f64,
+    /// The time that the speed was measured over.
     pub took: Duration,
 }
 
-/// The throughput, as dash.js estimates it: two exponentially weighted
-/// moving averages of the samples, a fast one and a slow one, each weighed
-/// by how long its download took. The lower of the two is the estimate,
-/// so it falls as fast as the fast one and rises as slowly as the slow
-/// one.
+/// An estimate of the download speed, based on all samples so far.
+///
+/// The estimate uses two moving averages, one fast and one slow, and takes the
+/// lower of the two. It therefore falls quickly when the network slows down,
+/// and rises slowly when the network recovers. A sample counts more when its
+/// download took longer. The dash.js library estimates in the same way.
 #[derive(Clone, Default, Debug)]
 pub struct Throughput {
     fast: f64,
@@ -37,8 +45,8 @@ pub struct Throughput {
 }
 
 impl Throughput {
-    /// Take `sample` in. A rate that is not a number, or is below none, is
-    /// left out.
+    /// Adds a sample to the estimate. A sample with a negative or non-finite
+    /// rate is ignored.
     pub fn add(&mut self, sample: Sample) {
         if !(sample.rate.is_finite() && sample.rate >= 0.0) {
             return;
@@ -53,9 +61,8 @@ impl Throughput {
         self.weight += weight;
     }
 
-    /// The estimate, in bits a second: none before a sample. Each average
-    /// starts from none, so it is divided by the share of the weight its
-    /// samples hold, as dash.js does.
+    /// Returns the estimated speed in bits per second, or `None` if there are
+    /// no samples.
     pub fn average(&self) -> Option<f64> {
         if self.weight <= 0.0 {
             return None;
@@ -68,7 +75,8 @@ impl Throughput {
         Some(fast.min(slow))
     }
 
-    /// What the rules take as safe to fetch at: `SAFETY` of the estimate.
+    /// Returns the speed that is safe to use, which is the estimate multiplied
+    /// by [`SAFETY`].
     pub fn safe(&self) -> Option<f64> {
         self.average().map(|average| average * SAFETY)
     }

@@ -237,7 +237,7 @@ fn gpus_blur_spreads_a_box_as_the_rasterizers_does_laid_within_a_clip() {
     use gpui::{Background, Blur, DevicePixels, Hsla};
 
     // A target as tall as the rasterizer's units, so a pixel is one.
-    let (width, height) = (96, crate::render::theme::TEXT_HEIGHT as usize);
+    let (width, height) = (96, crate::render::theme::LAYOUT_HEIGHT as usize);
     let quad = bounds(30.0, 300.0, 62.0, 316.0);
     let cx = TestAppContext::single();
     let text_system = cx.update(|cx| cx.text_system().clone());
@@ -300,7 +300,7 @@ fn gpus_wide_blur_spreads_a_box_as_the_rasterizers_does() {
     use crate::render::raster::{Paint, draw_text};
     use gpui::{Background, Blur, DevicePixels, Hsla};
 
-    let (width, height) = (256, crate::render::theme::TEXT_HEIGHT as usize);
+    let (width, height) = (256, crate::render::theme::LAYOUT_HEIGHT as usize);
     let quad = bounds(110.0, 300.0, 146.0, 316.0);
     // Past 64 taps each way across: a box, then taps three apart.
     let blur = Blur {
@@ -350,7 +350,7 @@ fn gpus_wide_blur_spreads_a_box_as_the_rasterizers_does() {
 
 /// How wide `shaped_boxes` draws, and how tall: as tall as the
 /// rasterizer's units, so a pixel is one.
-const SHAPED: (usize, usize) = (160, crate::render::theme::TEXT_HEIGHT as usize);
+const SHAPED: (usize, usize) = (160, crate::render::theme::LAYOUT_HEIGHT as usize);
 
 /// Two boxes a gap apart, the first cut out in its middle, and two half
 /// see-through that overlap, drawn as one shape grown `grown` and blurred

@@ -29,9 +29,9 @@ const AT_ONCE: (Fades, (Duration, Duration), Duration) = (
 #[gpui::test]
 fn a_change_takes_its_time_or_none(cx: &mut TestAppContext) {
     let second = Duration::from_secs(1);
-    assert_eq!(cx.update(|cx| taking(second, cx)), second);
-    cx.update(|cx| reduce(true, cx));
-    assert_eq!(cx.update(|cx| taking(second, cx)), Duration::ZERO);
+    assert_eq!(cx.update(|cx| duration(second, cx)), second);
+    cx.update(|cx| set_reduced(true, cx));
+    assert_eq!(cx.update(|cx| duration(second, cx)), Duration::ZERO);
 }
 
 /// The UI moves till it's told not to, then changes at once, whatever
@@ -40,11 +40,11 @@ fn a_change_takes_its_time_or_none(cx: &mut TestAppContext) {
 fn reduced_everything_changes_at_once(cx: &mut TestAppContext) {
     cx.update(|cx| Fades::UI.set(cx));
     assert_eq!(pace(cx), MOVING, "as it starts");
-    cx.update(|cx| reduce(true, cx));
+    cx.update(|cx| set_reduced(true, cx));
     assert_eq!(pace(cx), AT_ONCE);
     cx.update(|cx| Fades::UI.set(cx));
     assert_eq!(pace(cx), AT_ONCE, "set again");
-    cx.update(|cx| reduce(false, cx));
+    cx.update(|cx| set_reduced(false, cx));
     assert_eq!(pace(cx), MOVING, "as set");
 }
 

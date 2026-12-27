@@ -1,4 +1,4 @@
-//! The feed: a release put first in it, it signed again, and checked.
+//! Adds a release to the feed, signs the feed again, and checks it.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;

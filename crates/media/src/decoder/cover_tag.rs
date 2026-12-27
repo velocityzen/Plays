@@ -1,12 +1,12 @@
-//! Cover art in an MP4's tags that FFmpeg passes over: a `covr` tag says
-//! what its picture is, and FFmpeg reads only those it says are JPEG, PNG
-//! or BMP, where taggers often say 0, nothing. Read from the file, told by
-//! its first bytes, and decoded as cover art FFmpeg reads is. It shows for
-//! sound with no picture FFmpeg reads, before a cover file beside it
+//! Cover art in the tags of an MP4 file that FFmpeg does not read.
+//!
+//! A `covr` tag gives the format of its picture. FFmpeg reads the picture only
+//! if this format is JPEG, PNG or BMP, but many files give no format. This
+//! module reads the picture itself and recognizes the format from its first
+//! bytes. The result comes before a cover file beside the sound file
 //! (`cover_file`).
 //!
-//! Only the movie's metadata is read, in its user data or its own; every
-//! other box, the media's too, is seeked past.
+//! Only the metadata of the file is read. The media data is skipped.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -23,7 +23,7 @@ use super::convert::convert;
 use super::shared::Found;
 
 /// The most of a picture read; a cover is a few megabytes at most.
-pub(super) const MOST: u64 = 32 * 1024 * 1024;
+pub(super) const MAX_PICTURE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Whether FFmpeg's format `name` is MP4's, whose tags `read` reads.
 pub(super) fn is_mp4(name: &str) -> bool {
@@ -119,7 +119,9 @@ fn picture<F: Read + Seek>(
     let start = start.checked_add(8)?;
     let mut first = [0; 8];
     let codec = codec_of(read_span(file, (start, end), &mut first)?)?;
-    let length = end.checked_sub(start).filter(|length| *length <= MOST)?;
+    let length = end
+        .checked_sub(start)
+        .filter(|length| *length <= MAX_PICTURE_BYTES)?;
     let mut picture = vec![0; usize::try_from(length).ok()?];
     read_span(file, (start, end), &mut picture)?;
     Some((codec, picture))

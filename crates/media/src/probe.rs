@@ -1,7 +1,8 @@
-//! What a file or stream holds, read without playing it, for `plays info`:
-//! its format and tags; every stream in it, with its codec and its
-//! pictures' size, shape, colours and light, or its sound; its chapters;
-//! and the subtitle files beside it that play with it.
+//! A description of a file or stream, read without playing it.
+//!
+//! [`Probe::of`] returns the format, the tags, the chapters and every stream,
+//! with its codec and properties. For a file, it also returns the subtitle
+//! files next to it. The types can be serialized, for example to JSON.
 
 use std::collections::BTreeMap;
 use std::ffi::c_int;
@@ -30,170 +31,221 @@ use ffmpeg_safe::{Colors, sys};
 /// FFmpeg's time base for a file's duration.
 const AV_TIME_BASE: f64 = 1_000_000.0;
 
-/// What a file or stream holds.
+/// The contents of a file or stream.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Probe {
-    /// The file's path, or the stream's address, without a password.
+    /// The path of the file, or the address of the stream without its password
+    /// and query.
     pub source: String,
-    /// Its format, as FFmpeg describes it, such as "QuickTime / MOV".
+    /// The name of the format from FFmpeg, such as "QuickTime / MOV".
     pub format: String,
-    /// How long it plays, in seconds; none for a live stream, or a file
-    /// that doesn't say.
+    /// The duration in seconds. `None` means a live stream, or a file that
+    /// does not state its duration.
     pub duration: Option<f64>,
-    /// How big the file is, in bytes; none for a stream.
+    /// The size of the file in bytes. `None` for a stream.
     pub size: Option<u64>,
-    /// Bits a second, for all of it.
+    /// The bit rate of the whole file in bits per second, if it is known.
     pub bit_rate: Option<u64>,
-    /// Its tags, by name, such as `title` or `encoder`.
+    /// The tags of the file by name, such as `title` or `encoder`.
     pub tags: BTreeMap<String, String>,
-    /// Every stream in it, in its order.
+    /// Every stream of the file, in the order of the file.
     pub streams: Vec<StreamProbe>,
-    /// Its parts, in order, at the file's own times.
+    /// The chapters in order. Their times are the times in the file.
     pub chapters: Vec<Chapter>,
-    /// The subtitle files beside it that play with it, as Plays finds them.
+    /// The subtitle files next to the file that belong to it.
     pub subtitle_files: Vec<SubtitleFile>,
 }
 
-/// What a stream holds.
+/// The kind of a stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    /// Video, or a cover picture.
     Video,
+    /// Sound.
     Audio,
+    /// Subtitles.
     Subtitle,
-    /// A file kept in it, such as a font.
+    /// A file inside the file, such as a font.
     Attachment,
-    /// Anything else, such as timecodes.
+    /// Any other data, such as timecodes.
     Data,
 }
 
-/// A stream in a file.
+/// One stream of a file.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct StreamProbe {
+    /// The index of the stream in the file, from 0.
     pub index: usize,
+    /// The kind of the stream.
     pub kind: Kind,
-    /// FFmpeg's name for its codec, such as `hevc`.
+    /// The short name of the codec from FFmpeg, such as `hevc`.
     pub codec: String,
-    /// What the codec is, such as "H.265 / HEVC (High Efficiency Video
-    /// Coding)".
+    /// The full name of the codec, such as "H.265 / HEVC (High Efficiency
+    /// Video Coding)".
     pub codec_name: Option<String>,
-    /// The container's code for it, such as `hvc1`, where it has one.
+    /// The four-character code of the codec in the container, such as `hvc1`,
+    /// if it has one.
     pub codec_tag: Option<String>,
-    /// The codec's profile, such as "Main 10".
+    /// The profile of the codec, such as "Main 10".
     pub profile: Option<String>,
-    /// Bits a second, where the file says.
+    /// The bit rate in bits per second, if the file states it.
     pub bit_rate: Option<u64>,
-    /// As its tags say, usually an ISO 639-2 code such as `eng`.
+    /// The language from the tags, usually an ISO 639-2 code such as `eng`.
     pub language: Option<String>,
-    /// Its title, or an attachment's file name.
+    /// The title of the stream, or the file name of an attachment.
     pub title: Option<String>,
+    /// Whether the file marks the stream as a default stream.
     pub default: bool,
+    /// Whether the file marks the stream as forced. Forced subtitles must
+    /// always show, for example for foreign lines.
     pub forced: bool,
+    /// Whether the file marks the stream as made for people with a hearing
+    /// impairment.
     pub hearing_impaired: bool,
-    /// A picture of what's in the file, its cover, rather than video.
+    /// Whether the stream is a cover picture and not video.
     pub cover: bool,
+    /// The properties of a video stream. `None` for other kinds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<VideoProbe>,
+    /// The properties of an audio stream. `None` for other kinds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioProbe>,
+    /// The properties of a subtitle stream. `None` for other kinds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<SubtitleProbe>,
 }
 
-/// A video stream's pictures.
+/// The properties of a video stream.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct VideoProbe {
-    /// The size they're coded at.
+    /// The coded width in pixels.
     pub width: u32,
+    /// The coded height in pixels.
     pub height: u32,
-    /// The size they show at, their pixels' shape corrected, before
-    /// they're turned.
+    /// The width in pixels after the correction for pixels that are not
+    /// square, and before any rotation.
     pub display_width: u32,
+    /// The height in pixels to show the video at, before any rotation.
     pub display_height: u32,
-    /// The shape of their pixels where they aren't square, such as "4:3":
-    /// as the file's container says, or else the pictures.
+    /// The shape of the pixels if they are not square, such as "4:3". The
+    /// value of the container comes before the value in the video data.
     pub pixel_aspect: Option<String>,
-    /// Frames a second, on average, where the file says.
+    /// The average number of frames per second, if the file states it.
     pub frame_rate: Option<f64>,
-    /// Such as "yuv420p10le".
+    /// The pixel format from FFmpeg, such as "yuv420p10le".
     pub pixel_format: Option<String>,
-    /// Bits each of a pixel's samples has.
+    /// The number of bits in each sample of a pixel.
     pub bit_depth: Option<u32>,
-    /// The Y'CbCr matrix, primaries and transfer, as FFmpeg names them.
+    /// The matrix that converts Y'CbCr to RGB, by its name in FFmpeg. `None`
+    /// if the video does not state it.
     pub matrix: Option<&'static str>,
+    /// The color primaries, by their name in FFmpeg. `None` if the video does
+    /// not state them.
     pub primaries: Option<&'static str>,
+    /// The transfer function between light and signal, by its name in FFmpeg.
+    /// `None` if the video does not state it.
     pub transfer: Option<&'static str>,
-    /// "full" or "limited", where it says.
+    /// The range of the sample values, "full" or "limited". `None` if the
+    /// video does not state it.
     pub range: Option<&'static str>,
-    /// "HDR10" for PQ, or "HLG", where a player without Dolby Vision
-    /// shows it so.
+    /// The HDR format that a player without Dolby Vision shows: "HDR10" for
+    /// the PQ transfer function, or "HLG". `None` if such a player shows no
+    /// HDR.
     pub hdr: Option<&'static str>,
+    /// The Dolby Vision configuration, if the video has one.
     pub dolby_vision: Option<DolbyVision>,
-    /// The brightest the display it was mastered on gets, in nits.
+    /// The peak brightness of the display that the video was mastered on, in
+    /// nits (candela per square meter).
     pub mastering_peak: Option<f64>,
-    /// Its brightest pixel and brightest frame on average, in nits.
+    /// The brightness of the brightest pixel in the video (MaxCLL), in nits.
     pub max_cll: Option<u32>,
+    /// The highest average brightness of a frame in the video (MaxFALL), in
+    /// nits.
     pub max_fall: Option<u32>,
-    /// How far it's turned clockwise as it shows, in degrees, as its
-    /// display matrix says, after being mirrored.
+    /// The clockwise rotation to show the video with, in degrees: 0, 90, 180
+    /// or 270. The video is mirrored first if `mirrored` is `true`.
     pub rotation: u16,
+    /// Whether the video is mirrored from left to right.
     pub mirrored: bool,
-    /// For interlaced video, which field shows first: "top" or "bottom".
+    /// The field of interlaced video that shows first: "top" or "bottom".
+    /// `None` for progressive video, and if the video does not state it.
     pub first_field: Option<&'static str>,
-    /// What ProRes RAW's pictures develop into, as its first frame says.
+    /// The pictures that ProRes RAW video is developed into, from its first
+    /// frame. `None` for other codecs.
     pub developed: Option<Developed>,
 }
 
-/// What a stream's Dolby Vision configuration says.
+/// The Dolby Vision configuration of a video stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DolbyVision {
-    /// Its profile as it's named, its base layer's compatibility after a
-    /// dot where it has a choice of them: "8.1", "7", "10.4".
+    /// The usual name of the profile, such as "7", "8.1" or "10.4". In
+    /// profiles 8 to 10, the number after the dot is the compatibility of the
+    /// base layer.
     pub name: String,
+    /// The number of the profile.
     pub profile: u8,
+    /// The level, which limits the resolution and the frame rate.
     pub level: u8,
+    /// The id of the format that the base layer is compatible with. The value
+    /// 0 means that only Dolby Vision players can show it.
     pub compatibility: u8,
-    /// The picture a player without Dolby Vision shows.
+    /// Whether the stream contains the base layer, which is the main picture.
     pub base_layer: bool,
-    /// The second layer profile 7 adds detail with.
+    /// Whether the video has an enhancement layer, which adds detail in
+    /// profile 7.
     pub enhancement_layer: bool,
 }
 
-/// An audio stream's sound.
+/// The properties of an audio stream.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AudioProbe {
+    /// The sample rate in Hz.
     pub sample_rate: u32,
+    /// The number of channels.
     pub channels: u32,
-    /// Such as "stereo" or "5.1(side)".
+    /// The layout of the channels, such as "stereo" or "5.1(side)".
     pub layout: Option<String>,
-    /// Such as "fltp".
+    /// The sample format from FFmpeg, such as "fltp".
     pub sample_format: Option<&'static str>,
-    /// Bits a sample, for codecs that keep them: lossless ones, and PCM.
+    /// The number of bits per sample. `None` for lossy codecs, which do not
+    /// keep the samples.
     pub bits: Option<u32>,
 }
 
-/// A subtitle stream's cues.
+/// The properties of a subtitle stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SubtitleProbe {
-    /// Text, rather than pictures.
+    /// Whether the subtitles are text and not pictures.
     pub text: bool,
 }
 
-/// A subtitle file beside the file, that plays with it.
+/// A subtitle file next to the file that belongs to it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SubtitleFile {
+    /// The path of the subtitle file.
     pub path: String,
-    /// FFmpeg's name for its codec, such as `subrip`.
+    /// The short name of the codec from FFmpeg, such as `subrip`.
     pub codec: String,
-    /// As its name or itself says.
+    /// The language, from the file name or from the file itself.
     pub language: Option<String>,
+    /// The title of the subtitles.
     pub title: Option<String>,
+    /// Whether the subtitles are forced, so that they must always show.
     pub forced: bool,
+    /// Whether the subtitles are made for people with a hearing impairment.
     pub hearing_impaired: bool,
 }
 
 impl Probe {
-    /// What `source` holds, opened as Plays opens it.
+    /// Reads the contents of `source`, which is opened in the same way as for
+    /// playback.
+    ///
+    /// This reads the disk or the network. Do not call it on the UI thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot open the source.
     pub fn of(source: &Source) -> Result<Self> {
         let mut input = decoder::open_input(source, None, || false)?;
         let (size, subtitle_files) = match source {
@@ -308,11 +360,11 @@ impl StreamProbe {
         let demuxed = (kind == Kind::Subtitle)
             .then(|| demuxed_of(&parameters))
             .flatten();
-        let ffmpeg_safe::Described {
+        let ffmpeg_safe::CodecDescription {
             long_name: codec_name,
             text,
             ..
-        } = ffmpeg_safe::Described::of(parameters.id());
+        } = ffmpeg_safe::CodecDescription::of(parameters.id());
         Self {
             index: stream.index(),
             kind,

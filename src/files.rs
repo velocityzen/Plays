@@ -1,5 +1,7 @@
-//! The app's own files, settings and where files were left: the folder
-//! they are kept in, and writing them, for its user alone.
+//! Reads and writes the private files of the app, such as the settings and the
+//! positions in files.
+//!
+//! Only the user can read these files.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -14,16 +16,18 @@ use parking_lot::Mutex;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-/// The folder the app keeps its files in: `plays` in the system's config
-/// folder. Tests and smoke runs have none, so they never read or write the
-/// real files, unless a test gives a folder of its own.
+/// The folder for the private files of the app.
+///
+/// It is the folder `plays` in the configuration folder of the system. Tests
+/// and smoke runs have no folder, so they never change the files of the user.
+/// A test can create its own folder.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Folder(Option<PathBuf>);
 
 impl Global for Folder {}
 
 impl Folder {
-    /// The app's: none in tests and smoke runs.
+    /// Returns the folder of the app. It is empty in tests and smoke runs.
     pub fn app() -> Self {
         if cfg!(any(test, feature = "smoke")) {
             return Self(None);
@@ -31,12 +35,13 @@ impl Folder {
         Self(dirs::config_dir().map(|dir| dir.join("plays")))
     }
 
-    /// The folder set for the app, or else the app's.
+    /// Returns the folder that is set in `cx`. If there is none, returns the
+    /// folder of the app.
     pub fn of(cx: &App) -> Self {
         cx.try_global::<Self>().cloned().unwrap_or_else(Self::app)
     }
 
-    /// Where the file `name` is kept.
+    /// Returns the path of the file `name`, or `None` if there is no folder.
     pub fn file(&self, name: &str) -> Option<PathBuf> {
         self.0.as_ref().map(|dir| dir.join(name))
     }
@@ -46,16 +51,17 @@ impl Folder {
 /// under a name of its own.
 static WRITES: AtomicU64 = AtomicU64::new(0);
 
-/// Write `contents` to `path`, making its folder if need be. It goes to a
-/// file beside it first, of this write's own, on the disk before it takes
-/// the name, so a crash or losing power midway leaves the file as it was
-/// rather than half written, and another writing it at once, another
-/// Plays too, writes its own whole. A link is written through, to the
-/// file it names, and stays a link, as settings kept with dotfiles are.
-/// The file's readable and writable by its owner alone, one that wasn't
-/// before too: what the app keeps is the user's, what they watched and
-/// where, and what pairing with a TV leaves, and on Linux the folder it's
-/// kept in is often reachable by others.
+/// Writes `contents` to a private file of the app at `path`. Creates the
+/// folder if necessary.
+///
+/// The function first writes a new file next to the old one, and then renames
+/// it. After a crash or a power failure, the old file is therefore still
+/// complete. If `path` is a link, the target of the link changes and the link
+/// stays.
+///
+/// Only the owner can read and write the file, also if other users had access
+/// before. The files show what the user watched, and contain the keys of
+/// paired TVs.
 pub fn write_whole(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(folder) = folder_of(path) {
         fs::create_dir_all(folder)?;
@@ -87,10 +93,11 @@ fn replace(path: &Path, beside: &Path, mut file: File, contents: &[u8]) -> io::R
     Ok(())
 }
 
-/// Write `contents` to `path`, where the user wants a file of theirs, its
-/// folder there already. As `write_whole`, one written halfway leaves the
-/// file that was there as it was, and a link stays one; but the file keeps
-/// the permissions it had, or has those of any new file.
+/// Writes `contents` to a file of the user at `path`. The folder must exist.
+///
+/// After a crash or a power failure, the old file is still complete, as with
+/// [`write_whole`]. An existing file keeps its permissions, and a new file
+/// gets the normal ones.
 pub fn write_theirs(path: &Path, contents: &[u8]) -> io::Result<()> {
     let path = through_link(path);
     match fs::symlink_metadata(&path) {
@@ -203,8 +210,7 @@ impl Writer {
     }
 }
 
-/// Saving the app's files off the UI thread, from any thread: as
-/// `write_soon` does, and `remove_soon`.
+/// Saves the private files of the app from any thread, on a background thread.
 #[derive(Clone)]
 pub struct Saver {
     writer: Writer,
@@ -212,7 +218,8 @@ pub struct Saver {
 }
 
 impl Saver {
-    /// The app's: what it saves is written as it quits, if not before.
+    /// Returns the saver of the app. When the app quits, it writes everything
+    /// that still waits.
     pub fn of(cx: &mut App) -> Self {
         if !cx.has_global::<Writer>() {
             cx.set_global(Writer::default());
@@ -228,20 +235,24 @@ impl Saver {
         }
     }
 
-    /// Write `contents` to `path` as `write_whole` does, soon.
+    /// Writes `contents` to `path` soon. See [`write_whole`].
+    ///
+    /// If an earlier write to the same path still waits, this one replaces it.
     pub fn write_soon(&self, path: PathBuf, contents: Vec<u8>) {
         self.soon(path, Pending::Write(contents));
     }
 
-    /// Write `contents` to `path` as `write_whole` does, now, after any
-    /// write under way, in place of what was waiting to be written to it,
-    /// which, written after, would write over it.
+    /// Writes `contents` to `path` immediately, on this thread. See
+    /// [`write_whole`].
+    ///
+    /// The method waits for a write that runs at the same time. It replaces an
+    /// earlier write to the same path that still waits.
     pub fn write_now(&self, path: PathBuf, contents: Vec<u8>) {
         self.writer.write_now(path, contents);
     }
 
-    /// Remove the file at `path` soon, after any write under way, and
-    /// what's waiting to be written to it.
+    /// Removes the file at `path` soon, and cancels a write to it that still
+    /// waits.
     pub fn remove_soon(&self, path: PathBuf) {
         self.soon(path, Pending::Remove);
     }
@@ -258,27 +269,27 @@ impl Saver {
     }
 }
 
-/// Write `contents` to `path` as `write_whole` does, soon, off the UI
-/// thread: for the app's files saved as it runs, such as where files were
-/// left.
+/// Writes `contents` to `path` soon, on a background thread. See
+/// [`write_whole`].
 pub fn write_soon(path: PathBuf, contents: Vec<u8>, cx: &mut App) {
     Saver::of(cx).write_soon(path, contents);
 }
 
-/// Write `contents` to `path` as `write_whole` does, now, on this thread,
-/// in place of what was waiting to be written to it.
+/// Writes `contents` to `path` immediately, on this thread. It replaces an
+/// earlier write to the same path that still waits.
 pub fn write_now(path: PathBuf, contents: Vec<u8>, cx: &mut App) {
     Saver::of(cx).write_now(path, contents);
 }
 
-/// Remove the file at `path`, soon, off the UI thread, and what's waiting
-/// to be written to it.
+/// Removes the file at `path` soon, on a background thread, and cancels a
+/// write to it that still waits.
 pub fn remove_soon(path: PathBuf, cx: &mut App) {
     Saver::of(cx).remove_soon(path);
 }
 
-/// Write now what's waiting to be written, as the app quits, and what's
-/// saved from then on at once.
+/// Writes everything that still waits. From then on, every write is immediate.
+///
+/// Call this when the app quits.
 pub fn write_waiting(cx: &mut App) {
     let writer = cx.default_global::<Writer>();
     writer.0.quit.store(true, Ordering::SeqCst);
@@ -305,9 +316,11 @@ fn create(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// What the app's file at `path` holds, or `None` if there's none there.
-/// One that's there but can't be read is moved aside, as `NAME.bad`, so
-/// what's saved in its place doesn't lose it: `None` too.
+/// Reads the private file at `path`.
+///
+/// Returns `None` if the file does not exist or cannot be read. A file that
+/// cannot be read gets the new name `NAME.bad`, so that a later write does not
+/// destroy it.
 pub fn read_or_set_aside(path: &Path) -> Option<Vec<u8>> {
     match fs::read(path) {
         Ok(bytes) => Some(bytes),
@@ -331,9 +344,11 @@ pub fn read_or_set_aside(path: &Path) -> Option<Vec<u8>> {
     }
 }
 
-/// What the app's JSON file at `path` holds: nothing, as `T` starts, where
-/// there's none. One that can't be read is kept beside it, as `NAME.bad`,
-/// so what's saved in its place doesn't lose it.
+/// Reads the private JSON file at `path`.
+///
+/// Returns the default value if the file does not exist or is not valid. A
+/// file that is not valid is copied to `NAME.bad`, so that a later write does
+/// not destroy it.
 pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> T {
     let Some(bytes) = read_or_set_aside(path) else {
         return T::default();
@@ -344,8 +359,10 @@ pub fn read_json<T: Default + DeserializeOwned>(path: &Path) -> T {
     })
 }
 
-/// Save `value` as the app's JSON file at `path`, where it's kept in one:
-/// soon, by `saver`, or else now, on this thread.
+/// Saves `value` as a private JSON file at `path`.
+///
+/// With a `saver`, this happens soon on a background thread. Without one, it
+/// happens immediately on this thread. If `path` is `None`, nothing happens.
 pub fn save_json(path: Option<&Path>, value: &impl Serialize, saver: Option<&Saver>) {
     let Some(path) = path else {
         return;
@@ -364,9 +381,11 @@ pub fn save_json(path: Option<&Path>, value: &impl Serialize, saver: Option<&Sav
     }
 }
 
-/// `bytes`, read from the app's file at `path` and not taken whole, as
-/// `wrong` says, kept beside it as `NAME.bad`: saving over it would lose
-/// what wasn't.
+/// Copies the contents of a private file to `NAME.bad`, and logs the reason in
+/// `wrong`.
+///
+/// Call this if the app could not read a part of the file, before it writes
+/// the file again.
 pub fn keep_aside(path: &Path, bytes: &[u8], wrong: &str) {
     let aside = with_suffix(path, ".bad");
     log::warn!(
@@ -379,14 +398,14 @@ pub fn keep_aside(path: &Path, bytes: &[u8], wrong: &str) {
     }
 }
 
-/// `path` with `suffix` after its whole name: `settings.json.bad`.
+/// Adds `suffix` to the end of `path`, for example `settings.json.bad`.
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
 }
 
-/// A file's name, or its whole path without one.
+/// Returns the name of the file, or the whole path if it has no name.
 pub fn name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
@@ -394,7 +413,7 @@ pub fn name(path: &Path) -> String {
     )
 }
 
-/// `path` as it's shown, the home folder shortened to `~`.
+/// Returns `path` as text for the user, with `~` for the home folder.
 pub fn shown(path: &Path) -> String {
     shown_from(path, dirs::home_dir().as_deref())
 }
@@ -407,8 +426,8 @@ fn shown_from(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-/// `path` in full, as `shown` shortens it the other way: `~` the home
-/// folder, and a relative one from the folder this runs in.
+/// Returns the absolute path for text from the user. It replaces `~` with the
+/// home folder, and starts a relative path at the current folder.
 pub fn full(path: &Path) -> PathBuf {
     full_from(path, dirs::home_dir().as_deref())
 }

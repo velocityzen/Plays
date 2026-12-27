@@ -283,7 +283,7 @@ fn status_until(session: &mut dyn Session, wanted: impl Fn(&Status) -> bool) -> 
         if wanted(&status) {
             return status;
         }
-        testing::changed_since(seen);
+        testing::wait_for_change(seen);
     }
 }
 
@@ -310,7 +310,7 @@ fn a_tv_goes_on_to_what_its_given_next() {
     session.status().unwrap();
     session.status().unwrap();
     assert_eq!(sent(&tv, "QUEUE_INSERT"), 1, "once");
-    assert!(session.takes_next() && !session.went_on());
+    assert!(session.takes_next() && !session.take_went_on());
 
     tv.go_on();
     let there = session.status().unwrap();
@@ -319,8 +319,8 @@ fn a_tv_goes_on_to_what_its_given_next() {
         (State::Playing, Seconds(0.0))
     );
     assert_eq!(there.duration, Some(Seconds(30.0)));
-    assert!(session.went_on());
-    assert!(!session.went_on(), "once");
+    assert!(session.take_went_on());
+    assert!(!session.take_went_on(), "once");
     {
         let state = tv.state();
         let playing = state.playing.as_ref().unwrap();
@@ -355,7 +355,7 @@ fn at_full_volume_a_tv_that_went_on_isnt_told_so() {
     session.status().unwrap();
     tv.go_on();
     session.status().unwrap();
-    assert!(session.went_on());
+    assert!(session.take_went_on());
     assert_eq!(sent(&tv, "SET_VOLUME"), 0);
 }
 
@@ -372,7 +372,7 @@ fn a_tv_loaded_again_is_given_whats_next_again() {
     assert_eq!(sent(&tv, "QUEUE_INSERT"), 2);
     tv.go_on();
     session.status().unwrap();
-    assert!(session.went_on());
+    assert!(session.take_went_on());
 }
 
 /// A TV that refuses what's next plays on to its end, and is given nothing
@@ -391,7 +391,7 @@ fn a_tv_that_refuses_whats_next_plays_on() {
     assert_eq!(sent(&tv, "QUEUE_INSERT"), 1, "not asked again");
     tv.finish();
     status_until(&mut *session, |status| status.state == State::Ended);
-    assert!(!session.went_on());
+    assert!(!session.take_went_on());
 }
 
 /// What isn't next any more is taken back, or another is given in its
@@ -413,7 +413,7 @@ fn a_tv_is_told_of_whats_next_as_it_changes() {
     session.status().unwrap();
     tv.go_on();
     session.status().unwrap();
-    assert!(session.went_on());
+    assert!(session.take_went_on());
     let state = tv.state();
     let media = &state.playing.as_ref().unwrap().media;
     assert_eq!(media["contentId"], clip("other.mp4").url);
@@ -435,7 +435,7 @@ fn a_tv_that_goes_on_to_what_isnt_next_any_more_is_paused() {
         let ended = session.status().unwrap();
         assert_eq!((ended.state, ended.position), (State::Ended, Seconds(60.0)));
     }
-    assert!(!session.went_on());
+    assert!(!session.take_went_on());
     assert_eq!(tv.state().playing.as_ref().unwrap().state, "PAUSED");
 
     // What it said of that may come after it's given something else.
@@ -473,7 +473,7 @@ fn a_tv_given_a_file_as_it_goes_on_plays_that_file() {
         // It's heard to have by the time it's told something more.
         session.set_volume(0.5, false).unwrap();
         session.load(&clip("other.mp4")).unwrap();
-        assert!(!session.went_on(), "called off: {called_off}");
+        assert!(!session.take_went_on(), "called off: {called_off}");
         assert_eq!(session.status().unwrap().state, State::Playing);
         let state = tv.state();
         let playing = state.playing.as_ref().unwrap();
@@ -503,5 +503,5 @@ fn a_tv_that_goes_on_in_another_media_session_is_asked_there() {
         (State::Playing, Seconds(3.0))
     );
     assert_eq!(there.duration, None);
-    assert!(session.went_on());
+    assert!(session.take_went_on());
 }

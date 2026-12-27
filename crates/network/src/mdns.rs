@@ -1,11 +1,17 @@
-//! Finding devices over mDNS: browsing for one or more service types, and
-//! the devices their records make; and advertising a service of this
-//! computer's own (`Advert`). A device may have a record of each
-//! type, which its id puts together; the newest of each is the one that
-//! counts. Anyone on the network can claim any id, so records of an id at
-//! addresses the first heard of doesn't have make a device of their own,
-//! till the first's are gone. What a protocol makes of the records is its
-//! `Protocol`. And announcing services, as a device does (`Announced`).
+//! Finds and announces devices with mDNS.
+//!
+//! mDNS is a protocol where devices on a local network announce their services
+//! without a central server. This module has three parts:
+//!
+//! - A [`Browser`] searches for one or more service types. A [`Protocol`]
+//!   turns the records into devices. If a device has a record of each type,
+//!   its id brings them together.
+//! - An [`Advert`] announces one service of this computer.
+//! - [`Announced`] announces the services of a separate device with its own
+//!   host name.
+//!
+//! Any device can claim any id. A record with a known id but a new address
+//! becomes a separate device, until the records of the first device are gone.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -21,23 +27,26 @@ use crate::events::{Events, Receiver, events};
 use crate::room::{Heard, Room, room};
 use crate::{Found, claimed, lock};
 
-/// A service record as mDNS gives it, resolved.
+/// The complete record of a service.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Record {
-    /// The instance name, unescaped.
+    /// The name of the service instance, without escape characters.
     pub instance: String,
+    /// The addresses of the device.
     pub addresses: Vec<IpAddr>,
+    /// The port of the service.
     pub port: u16,
+    /// The properties from the TXT record.
     pub txt: HashMap<String, String>,
 }
 
 impl Record {
-    /// A TXT property, empty or not.
+    /// Returns the value of a TXT property. The value can be empty.
     pub fn txt(&self, key: &str) -> Option<&str> {
         self.txt.get(key).map(String::as_str)
     }
 
-    /// The addresses to try it at: IPv4 first, each kind in order.
+    /// Returns the addresses to connect to, with IPv4 addresses first.
     pub fn socket_addresses(&self) -> Vec<SocketAddr> {
         let mut addresses: Vec<SocketAddr> = self
             .addresses
@@ -50,25 +59,34 @@ impl Record {
     }
 }
 
-/// What a protocol browses for, and makes of the records it finds.
+/// Describes how to find the devices of one protocol.
 pub trait Protocol: 'static {
+    /// A device of this protocol.
     type Device: Clone + PartialEq + fmt::Debug + Send;
 
-    /// For logs and the browsing threads' names.
+    /// The name of the protocol, for log messages and thread names.
     const NAME: &'static str;
-    /// The service types browsed, as `_googlecast._tcp.local.`; records
-    /// are told apart by their index here.
+    /// The service types to search for, such as `_googlecast._tcp.local.`.
+    ///
+    /// Other functions identify a service type by its index in this list.
     const SERVICES: &'static [&'static str];
 
-    /// The id of the device a record of the `service`th type is for.
+    /// Returns the id of the device that `record` describes.
+    ///
+    /// The record has the service type with the index `service`.
     fn id(service: usize, record: &Record) -> Option<String>;
 
-    /// The device that the newest record of each service type for one id
-    /// make, in the order of `SERVICES`; `None` where it has none.
+    /// Builds a device from its newest record of each service type.
+    ///
+    /// The records are in the order of [`SERVICES`](Self::SERVICES). An entry
+    /// is `None` if the device has no record of that type. Returns `None` if
+    /// the records do not describe a complete device.
     fn device(records: &[Option<&Record>]) -> Option<Self::Device>;
 
-    /// `device`, which claims the id of one heard of first at other
-    /// addresses, as `id`, so it's kept apart from it.
+    /// Returns `device` with the new id `id`.
+    ///
+    /// This separates a device from an earlier device that has the same id at
+    /// other addresses.
     fn claiming(device: Self::Device, id: &str) -> Self::Device;
 }
 
@@ -93,8 +111,10 @@ impl Heard for Kept {
     }
 }
 
-/// The records found and the devices they make: of each type, as many as
-/// `room` says at most.
+/// The records that were found, and the devices that they describe.
+///
+/// The [`room`](crate::room) module limits the number of records for each
+/// service type.
 pub struct Directory<P: Protocol> {
     resolutions: u64,
     /// Each service type's records, by full name.
@@ -129,10 +149,12 @@ struct Claim<'a> {
 }
 
 impl<P: Protocol> Directory<P> {
-    /// A record of the `service`th type resolved, new or again. Its
-    /// loopback addresses are left out, but on this computer's loopback
-    /// alone: what's cast to one would go to whatever listens there on this
-    /// computer. A record with no others is taken as gone.
+    /// Adds or updates a record of the service type with the index `service`.
+    ///
+    /// The loopback addresses of the record are removed, unless the search
+    /// runs only on the loopback interface. A loopback address in a record
+    /// from the network would point to this computer, and not to the device. A
+    /// record without other addresses counts as gone.
     pub fn resolved(
         &mut self,
         service: usize,
@@ -191,7 +213,7 @@ impl<P: Protocol> Directory<P> {
         found
     }
 
-    /// A record of the `service`th type gone.
+    /// Removes a record of the service type with the index `service`.
     pub fn removed(&mut self, service: usize, fullname: &str) -> Vec<Found<P::Device>> {
         let Some(kept) = self
             .records
@@ -206,7 +228,7 @@ impl<P: Protocol> Directory<P> {
         }
     }
 
-    /// The devices, by id.
+    /// Returns the devices, sorted by id.
     pub fn devices(&self) -> Vec<P::Device> {
         self.devices.values().cloned().collect()
     }
@@ -305,12 +327,12 @@ impl<P: Protocol> Directory<P> {
     }
 }
 
-/// Why browsing didn't start.
+/// The reason that a search or an announcement cannot start.
 #[derive(Debug)]
 pub enum Error {
-    /// mDNS itself.
+    /// The mDNS library failed.
     Mdns(mdns_sd::Error),
-    /// A thread to browse on.
+    /// A thread cannot start.
     Io(io::Error),
 }
 
@@ -325,14 +347,15 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Why advertising didn't start, or an advert didn't change.
+/// The reason that an advert cannot start or change.
 #[derive(Debug)]
 pub enum AdvertError {
-    /// mDNS itself.
+    /// The mDNS library failed.
     Mdns(mdns_sd::Error),
-    /// What an advert can't carry, as this says: a TXT entry that's too
-    /// long, or a key that's empty, not printable ASCII, has `=` or is
-    /// given twice.
+    /// A TXT property is not valid. Contains a description of the problem.
+    ///
+    /// A property must not be too long. Its key must be printable ASCII
+    /// without `=`, must not be empty, and must not occur twice.
     Txt(String),
 }
 
@@ -350,8 +373,10 @@ impl std::error::Error for AdvertError {}
 /// A browser, and the channel what it finds comes over.
 type Started<P> = (Browser<P>, Receiver<Found<<P as Protocol>::Device>>);
 
-/// Finds devices in the background, as they come and go: a thread for
-/// each service type.
+/// Finds the devices of one protocol in the background.
+///
+/// It uses one thread for each service type. The search stops when the browser
+/// is dropped.
 pub struct Browser<P: Protocol> {
     daemon: ServiceDaemon,
     directory: Arc<Mutex<Directory<P>>>,
@@ -359,15 +384,24 @@ pub struct Browser<P: Protocol> {
 }
 
 impl<P: Protocol> Browser<P> {
-    /// Start looking; what's found comes over the channel too, as long as
-    /// it's read.
+    /// Starts to search on all networks. The receiver gets a message for each
+    /// change.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if mDNS or a thread cannot start.
     pub fn start() -> Result<Started<P>, Error> {
         Self::start_with(mdns_sd::MDNS_PORT, false)
     }
 
-    /// As `start`, with mDNS on `port`, and on this computer's loopback
-    /// alone, where what's found there is kept: a test's, which only those
-    /// on it hear, and which no firewall holds back.
+    /// Starts to search only on the loopback interface, with mDNS on `port`.
+    ///
+    /// Tests use this function, so that no other device hears them and no
+    /// firewall stops them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if mDNS or a thread cannot start.
     pub fn start_on(port: u16) -> Result<Started<P>, Error> {
         Self::start_with(port, true)
     }
@@ -410,7 +444,7 @@ impl<P: Protocol> Browser<P> {
         Ok((browser, receiver))
     }
 
-    /// The devices found so far, by id.
+    /// Returns the devices that are known now, sorted by id.
     pub fn devices(&self) -> Vec<P::Device> {
         lock(&self.directory).devices()
     }
@@ -434,35 +468,50 @@ fn on_loopback_alone(daemon: &ServiceDaemon) -> Result<(), Error> {
         .map_err(Error::Mdns)
 }
 
-/// A service a device announces: its type, as `_airplay._tcp.local.`, the
-/// name of this instance of it, the port it takes it at, and its TXT
-/// record.
+/// A service to announce.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Service {
+    /// The service type, such as `_airplay._tcp.local.`.
     pub kind: String,
+    /// The name of this instance of the service.
     pub instance: String,
+    /// The port of the service.
     pub port: u16,
+    /// The properties of the TXT record.
     pub txt: Vec<(String, String)>,
 }
 
-/// Services announced over mDNS till dropped, then said to be gone, at
-/// every IPv4 address of this computer's networks, as they change: where
-/// the devices here listen.
+/// Services that are announced until this value is dropped.
+///
+/// The announcement covers all IPv4 addresses of this computer, and follows
+/// them when they change.
 pub struct Announced {
     daemon: ServiceDaemon,
 }
 
 impl Announced {
-    /// Announce `services` of a device whose addresses go by `host`, as
-    /// `playcast-021122.local.`: a name of its own, as this computer's is
-    /// its own responder's.
+    /// Announces `services` under the host name `host`, such as
+    /// `playcast-021122.local.`.
+    ///
+    /// Do not use the host name of this computer, because the operating system
+    /// already announces it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if mDNS cannot start or if a service is not valid.
     pub fn start(host: &str, services: &[Service]) -> Result<Self, Error> {
         Self::start_with(mdns_sd::MDNS_PORT, false, host, services)
     }
 
-    /// As `start`, with mDNS on `port`, and on this computer's loopback
-    /// alone, at its loopback address: a test's, which only those on it
-    /// hear, and which no firewall holds back.
+    /// Announces `services` only on the loopback interface, with mDNS on
+    /// `port`.
+    ///
+    /// Tests use this function, so that no other device hears them and no
+    /// firewall stops them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if mDNS cannot start or if a service is not valid.
     pub fn start_on(port: u16, host: &str, services: &[Service]) -> Result<Self, Error> {
         Self::start_with(port, true, host, services)
     }
@@ -507,11 +556,9 @@ impl Drop for Announced {
 }
 
 /// The longest TXT entry, `key=value`: its length goes in a byte.
-const MOST_IN_A_TXT_ENTRY: usize = 255;
+const MAX_TXT_ENTRY: usize = 255;
 
-/// A service of this computer's, advertised over mDNS with its TXT record
-/// at each of its addresses on the network, so those browsing find it:
-/// till it's let go of, which withdraws it.
+/// A service of this computer that is announced until this value is dropped.
 pub struct Advert {
     daemon: ServiceDaemon,
     /// What its hosts are named after, as `plays-3f2a.local.`: its own, as
@@ -522,21 +569,36 @@ pub struct Advert {
     fullname: String,
 }
 
-/// An advert, a service's or a test's stand-in for one, till it's let go
-/// of, which withdraws it.
+/// An announced service that can change its name and its properties.
+///
+/// A test can implement this trait in place of [`Advert`]. An implementation
+/// withdraws the service when it is dropped.
 pub trait Advertised {
-    /// Shown as `instance` from now on: those browsing are told the one
-    /// before is gone, and of this.
+    /// Changes the name of the service to `instance`. Other devices see the
+    /// old name go away and the new one appear.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if mDNS does not accept the change.
     fn rename(&mut self, instance: &str) -> Result<(), AdvertError>;
 
-    /// Its TXT record from now on, which those browsing are told of. One
-    /// it can't carry is refused, and the one before stays.
+    /// Replaces the properties of the TXT record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdvertError::Txt`] if a property is not valid. The old
+    /// properties stay in that case.
     fn set_txt(&mut self, txt: &[(&str, &str)]) -> Result<(), AdvertError>;
 }
 
 impl Advert {
-    /// Advertise `service`, its addresses going by a name of their own
-    /// after `host`. A TXT record it can't carry is refused.
+    /// Announces `service`. The host name starts with `host`, and a unique
+    /// part is added to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdvertError::Txt`] if the TXT record is not valid. Returns
+    /// [`AdvertError::Mdns`] if mDNS cannot start.
     pub fn start(host: &str, service: Service) -> Result<Self, AdvertError> {
         checked(&service.txt)?;
         let daemon = ServiceDaemon::new().map_err(AdvertError::Mdns)?;
@@ -610,9 +672,9 @@ fn checked<K: AsRef<str>, V: AsRef<str>>(
             )));
         }
         let length = key.len() + 1 + value.len();
-        if length > MOST_IN_A_TXT_ENTRY {
+        if length > MAX_TXT_ENTRY {
             return Err(AdvertError::Txt(format!(
-                "the TXT entry {key} is {length} bytes, past the {MOST_IN_A_TXT_ENTRY} it can be"
+                "the TXT entry {key} is {length} bytes, past the {MAX_TXT_ENTRY} it can be"
             )));
         }
         // Keys are the same whatever their case, and only the first of a

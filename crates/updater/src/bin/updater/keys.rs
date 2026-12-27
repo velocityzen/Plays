@@ -1,5 +1,5 @@
-//! The key pair a feed is signed with: made, and the secret key read with
-//! its password.
+//! Creates the key pair that signs a feed, and reads the secret key with its
+//! password.
 
 use std::fs;
 use std::io::{Cursor, Write};

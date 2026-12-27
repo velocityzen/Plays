@@ -1,14 +1,17 @@
-//! Previews: a picture of the frame where the pointer is along a seek
-//! bar, a small one, by a decoder of its own on a thread of its own, the
-//! file opened again, as prefetching opens it. The latest spot asked for
-//! wins: one asked for before it is dropped, or decoded on to it where
-//! it's a little ahead. Decoding goes from the keyframe before the spot,
-//! where its picture shows first when the spot is far past it, to the
-//! frame there, the only one made into a picture, as a scrub's. Pictures
-//! made are kept, so a spot shown again shows at once. The decoder is let
-//! go of a few seconds after the last spot asked for, and the pictures,
-//! and the thread, a while after that. Local files only: a stream isn't
-//! read twice.
+//! Small pictures of the video for the position of the pointer on the seek
+//! bar.
+//!
+//! A separate thread opens the file again and decodes it with its own decoder.
+//! Only the latest requested position counts. An earlier request is dropped,
+//! or decoding continues from it if the new position is a little ahead. If the
+//! keyframe is far before the position, the picture of the keyframe shows
+//! first.
+//!
+//! Finished pictures are kept, so that a position shows immediately the next
+//! time. The decoder closes 3 seconds after the last request. The pictures are
+//! freed and the thread ends 60 seconds after it.
+//!
+//! Use previews only for local files, because a stream must not be read twice.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -35,7 +38,7 @@ use crate::picture::{Picture, SharedTone, Tone};
 use crate::source::Source;
 use crate::still;
 
-/// How many pixels across a picture's longer side is, at most.
+/// The longer side of a preview picture is at most this long, in pixels.
 pub const LONG_SIDE: u32 = 384;
 /// How far past a spot it reads for the frame there, in seconds, before
 /// taking it as one that won't decode.
@@ -57,32 +60,35 @@ struct Idle {
     pictures: Duration,
 }
 
-/// A picture of a frame, and when the frame shows, in seconds.
+/// A small picture of a frame.
 #[derive(Clone, Debug)]
 pub struct Thumbnail {
+    /// The picture.
     pub image: Arc<RenderImage>,
+    /// The media time of the frame, in seconds.
     pub time: f64,
 }
 
-/// What shows for a spot.
+/// The picture that is available for a position.
 #[derive(Clone, Debug)]
 pub enum Previewed {
-    /// Nothing yet: its picture is on its way.
+    /// There is no picture yet. Ask again later.
     Coming,
-    /// The keyframe before it, while its own frame decodes.
+    /// The keyframe before the position. The exact frame is not decoded yet.
     Near(Thumbnail),
-    /// Its frame.
+    /// The frame at the position.
     Exact(Thumbnail),
-    /// No picture: it won't decode, or there's nothing to decode it with.
+    /// There is no picture for the position, because the video cannot be
+    /// decoded there.
     Nothing,
 }
 
-/// A player's previews, stopped once this is let go of.
+/// The previews of a player. The thread stops when this value is dropped.
 pub struct Preview {
     control: Arc<Control>,
 }
 
-/// Previews of one of a file's video streams, as the player has it now.
+/// The previews of one video stream. Create it with [`Preview::of`].
 #[derive(Clone)]
 pub struct Previewing {
     control: Arc<Control>,
@@ -154,10 +160,13 @@ impl Wake for Control {
 }
 
 impl Preview {
-    /// Previews of `source`, decoded as `options` say and converted as its
-    /// block's `tone` says, once one's asked for; idle by `time`. From the
-    /// frames kept in the cache `cache` joins where it keeps them, its
-    /// pictures then kept till it's let go of.
+    /// Creates the previews for `source`. The thread starts with the first
+    /// request.
+    ///
+    /// `options` says how to decode, `tone` is the tone mapping of the block,
+    /// and `time` measures how long nothing was requested. If `cache` is
+    /// given, the previews first look for a frame in the frame cache of the
+    /// file.
     pub fn new(
         source: Source,
         options: DecodeOptions,
@@ -199,12 +208,16 @@ impl Preview {
             hooks: PreviewHooked::default(),
         });
         let waiting: Arc<dyn Wake> = control.clone();
-        control.time.wakes(Arc::downgrade(&waiting));
+        control.time.register_wake(Arc::downgrade(&waiting));
         Self { control }
     }
 
-    /// Previews of video stream `stream`, of media that `start`s there on
-    /// its streams' timeline and `end`s, if that's known.
+    /// Returns the previews of the video stream `stream`.
+    ///
+    /// `pick` is the number of the video track selection of the player.
+    /// `start` is the time in the timestamps of the file where the media
+    /// starts. `end` is the media time of the end, if it is known. Both are in
+    /// seconds.
     pub fn of(&self, stream: usize, pick: u64, start: f64, end: Option<f64>) -> Previewing {
         Previewing {
             control: self.control.clone(),
@@ -215,7 +228,7 @@ impl Preview {
         }
     }
 
-    /// Whether its thread runs, and whether its decoder is open.
+    /// Returns whether the thread runs, and whether its decoder is open.
     #[cfg(debug_assertions)]
     pub fn activity(&self) -> (bool, bool) {
         let state = self.control.state.lock();
@@ -232,9 +245,11 @@ impl Drop for Preview {
 }
 
 impl Previewing {
-    /// What shows for the frame at `time`, asked for from now on in place
-    /// of any spot before it: its picture, kept or made, or what shows
-    /// while it's made.
+    /// Requests the picture for the media time `time`, and returns what is
+    /// available now.
+    ///
+    /// The request replaces the one before. Call this again with the same time
+    /// until the result is [`Previewed::Exact`] or [`Previewed::Nothing`].
     pub fn at(&self, time: f64) -> Previewed {
         let control = &self.control;
         if control.stopped() {

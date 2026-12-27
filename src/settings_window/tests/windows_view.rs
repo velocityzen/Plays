@@ -142,11 +142,11 @@ fn the_screensavers_row_says_when_motion_reduced_keeps_it_from_starting(cx: &mut
         (testing::painted(cx).iter()).any(|(text, _)| text.contains("reduce motion"))
     };
     assert!(!says(&mut settings));
-    settings.update(|_, cx| motion::reduce(true, cx));
+    settings.update(|_, cx| motion::set_reduced(true, cx));
     assert!(says(&mut settings));
     click(&mut settings, "screensaver");
     assert!(!settings.update(|_, cx| cx.global::<Settings>().screensaver));
     assert!(says(&mut settings));
-    settings.update(|_, cx| motion::reduce(false, cx));
+    settings.update(|_, cx| motion::set_reduced(false, cx));
     assert!(!says(&mut settings), "set no longer");
 }

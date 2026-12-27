@@ -35,7 +35,7 @@ fn opened_with(
             player_window.open_paths(vec![path], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = block_of(window, &cx);
     block.update(&mut cx, |block, _| block.pause());
     testing::hover(&mut cx, "block-0");
@@ -51,7 +51,7 @@ fn set_previews(cx: &mut VisualTestContext, on: bool) {
 
 fn block_of(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 

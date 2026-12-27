@@ -1,21 +1,26 @@
-//! Cues: what a subtitle shows and when, kept around the playhead.
+//! Cues: what a subtitle shows, and when it shows.
 //!
-//! Every format is read into them; what draws them parses nothing. What a
-//! cue shows ([`CueContent`]):
+//! Every format is read into the types of this module, so the code that draws
+//! subtitles does not parse anything. A [`Cue`] has times and a
+//! [`CueContent`], and a [`CueQueue`] keeps the cues around the playhead.
 //!
-//! - [`Text`]: its lines, its spans' bold, italics, underline, strike
-//!   out, color, background and font, how its rows line up, and whether
-//!   it goes at the top, middle or bottom; where a format has them:
-//!   - a box placing it (`cue_box`): a WebVTT cue's settings, a TTML
-//!     region, a CEA-708 window, MP4 timed text's box
-//!   - the box MP4 timed text goes in, and its marquee (`text_box`)
-//!   - an ASS or SSA script's layout (`styled`), its spans' colors,
-//!     outlines and karaoke (`Span::look`), and what moves, fades or
-//!     changes as it shows (`timed`)
-//! - [`Bitmap`]: an image placed on the picture as fractions of its size,
-//!   or fitted to its height (PGS's)
+//! The content of a cue has two kinds of items:
 //!
-//! What each format keeps and leaves out: `FEATURES.md`.
+//! - [`Text`]: rows of text with their styles, their alignment and their place
+//!   on the picture.
+//! - [`Bitmap`]: an image with its place on the picture.
+//!
+//! Some formats give a text more details:
+//!
+//! - `cue_box`: the box from the settings of a WebVTT cue, a TTML region, a
+//!   CEA-708 window or MP4 timed text.
+//! - `text_box`: the box that clips MP4 timed text, and its scrolling.
+//! - `styled` and `Span::look`: the layout, colors and karaoke of an ASS or
+//!   SSA script.
+//! - `timed`: the source of a line that moves, fades or changes while it
+//!   shows.
+//!
+//! `FEATURES.md` lists what is kept of each format.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -29,15 +34,17 @@ use crate::sfnt::Face;
 use crate::webvtt::CueBox;
 use crate::ycbcr::YCbCr;
 
-/// What a cue shows.
+/// The content of a cue: its texts and its images.
 #[derive(Default)]
 pub struct CueContent {
+    /// Texts to draw, in the order of the source.
     pub texts: Vec<Text>,
+    /// Images to draw, for bitmap subtitles.
     pub bitmaps: Vec<Bitmap>,
 }
 
 impl CueContent {
-    /// Nothing to show: no words, no images.
+    /// Returns `true` if there are no texts and no images.
     pub fn is_empty(&self) -> bool {
         self.texts.is_empty() && self.bitmaps.is_empty()
     }
@@ -158,38 +165,53 @@ impl CueContent {
     }
 }
 
-/// Lines of text, with `\n` between them.
+/// One block of subtitle text, with its styles and its place on the picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text {
+    /// Words of the text, with `\n` between the rows.
     pub text: String,
-    /// How each part of `text` is styled, in order, covering all of it.
+    /// Styles of the parts of `text`, in order.
+    ///
+    /// Together, the spans cover the whole of `text`.
     pub spans: Vec<Span>,
+    /// Vertical place of the text, if there is no `cue_box` and no `styled`.
     pub placement: Placement,
-    /// How its rows line up across, as its tags or a WebVTT cue's
-    /// settings say.
+    /// Horizontal alignment of the rows, from the tags or the cue settings.
     pub align: Align,
-    /// Where a WebVTT cue's settings put its box, over `placement`.
+    /// Box that places the text on the picture.
+    ///
+    /// It comes from the settings of a WebVTT cue, a TTML region, a CEA-708
+    /// window or the box of MP4 timed text. If it is set, it replaces
+    /// `placement`.
     pub cue_box: Option<CueBox>,
-    /// The box MP4 timed text is clipped to and scrolls in, where its
-    /// file places its track.
+    /// Box that clips MP4 timed text, and in which the text can scroll.
     pub text_box: Option<Box<TextBox>>,
-    /// Where and how big an ASS or SSA track's script draws it.
+    /// Position, size and layout from an ASS or SSA script.
+    ///
+    /// `None` for text without a script.
     pub styled: Option<Styled>,
-    /// What it's worked out from as it shows, if it moves, fades or
-    /// changes.
+    /// Source of the text at each moment, if it moves, fades or changes.
+    ///
+    /// `None` if the text looks the same for as long as it shows.
     pub timed: Option<Arc<Timed>>,
-    /// How many times the settings' size it's drawn at under file styles,
-    /// as its first letter's size is to its track's: 1 but where a text
-    /// format's tags size it. An ASS or SSA track's is its script's.
+    /// Factor on the text size from the settings, if file styles are on.
+    ///
+    /// It comes from the size of the first letter. The value is 1.0 unless the
+    /// tags of the format change the size. ASS and SSA text does not use it,
+    /// because the script gives the size.
     pub size: f32,
-    /// The fonts its spans are in under file styles (`Span::font`).
+    /// Names of the fonts that [`Span::font`] refers to.
+    ///
+    /// They are drawn only if file styles are on.
     pub fonts: Vec<Arc<str>>,
 }
 
 impl Text {
-    /// It without its drawings, as text that's read without its script
-    /// is: their spaces left out, and the spaces they kept at the starts
-    /// and ends of rows; none if that leaves nothing but spaces.
+    /// Returns the text without its drawings, for use as plain text.
+    ///
+    /// It also removes the spaces in place of the drawings, and the spaces at
+    /// the start and end of the rows that had them. Returns `None` if only
+    /// spaces are left.
     pub fn without_drawings(mut self) -> Option<Self> {
         let Some(styled) = self.styled.as_mut() else {
             return Some(self);
@@ -216,8 +238,9 @@ impl Text {
         Some(self)
     }
 
-    /// How it scrolls through its box, where it's MP4 timed text that
-    /// does.
+    /// Returns how the text scrolls through its box.
+    ///
+    /// Returns `None` if it is not MP4 timed text that scrolls.
     pub fn marquee(&self) -> Option<&Marquee> {
         self.text_box.as_ref()?.marquee.as_ref()
     }
@@ -237,86 +260,121 @@ impl Text {
     }
 }
 
+/// A part of a text in which all letters have the same style.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Span {
-    /// In UTF-8 bytes.
+    /// Length of the part, in UTF-8 bytes.
     pub len: usize,
+    /// Whether the letters are italic.
     pub italic: bool,
+    /// Whether the letters are bold.
     pub bold: bool,
-    /// Underlined and struck out, as its tags say, with a script or
-    /// without.
+    /// Whether the letters are underlined.
     pub underline: bool,
+    /// Whether the letters are struck out.
     pub strikeout: bool,
-    /// Its fill, 0xRRGGBB, where tags set one on a line without a script:
-    /// drawn under file styles.
+    /// Text color from the tags of a text without a script, as `0xRRGGBB`.
+    ///
+    /// It is drawn only if file styles are on. `None` means the color from the
+    /// settings.
     pub color: Option<u32>,
-    /// What's behind it, 0xRRGGBBAA, where a WebVTT cue's classes or its
-    /// file's STYLE blocks set it: drawn under file styles.
+    /// Background color from the classes and styles of the file, as
+    /// `0xRRGGBBAA`.
+    ///
+    /// It is drawn only if file styles are on. `None` means no background from
+    /// the file.
     pub background: Option<u32>,
-    /// Its colors and lines, as an ASS or SSA track's script has them.
+    /// Colors, outline and other details from an ASS or SSA script.
+    ///
+    /// `None` for text without a script.
     pub look: Option<Look>,
-    /// Which of its text's `fonts` it's in under file styles, from 1:
-    /// under a script, its own, and without one, where its tags change
-    /// it; 0 for the settings' font, or, past 255 of them, its line's.
+    /// Number of the font in [`Text::fonts`], counted from 1.
+    ///
+    /// 0 means the font from the settings, or the font of the line if the text
+    /// has a script. A text can name at most 255 fonts, and the parts in any
+    /// further font also have 0.
     pub font: u8,
 }
 
-/// How a part of a line looks, as its script has it. Colors are
-/// 0xRRGGBBAA.
+/// The look of a part of a line, as an ASS or SSA script gives it.
+///
+/// All colors are `0xRRGGBBAA`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
+    /// Color of the letters.
     pub fill: u32,
-    /// The fill of a karaoke syllable until it's sung.
+    /// Color of the letters of a karaoke syllable before it is sung.
     pub secondary: u32,
-    /// The outline's, or the boxes' of BorderStyle 3.
+    /// Color of the outline, or of the box for BorderStyle 3.
     pub outline: u32,
-    /// The shadow's, or the box's behind a line of BorderStyle 4.
+    /// Color of the shadow, or of the box behind the line for BorderStyle 4.
     pub shadow: u32,
+    /// Whether the letters are underlined.
     pub underline: bool,
+    /// Whether the letters are struck out.
     pub strikeout: bool,
-    /// Its karaoke: the syllable it's in till it's sung, or as it shows,
-    /// part way through it.
+    /// State of the karaoke syllable that this part belongs to.
+    ///
+    /// `None` if the part is not in a syllable, or if the syllable is already
+    /// sung.
     pub karaoke: Option<Karaoke>,
-    /// How wide its outline is, or how far its box reaches out, and how far
-    /// its shadow is from it, across and down, in its line's `borders`.
+    /// Width of the outline, across and down, in the units of
+    /// [`Styled::borders`].
+    ///
+    /// For a box, it is how far the box extends around the letters.
     pub outline_width: [f32; 2],
+    /// Distance of the shadow, across and down, in the units of
+    /// [`Styled::borders`].
     pub shadow_offset: [f32; 2],
-    /// How much further apart than its font sets them its letters are,
-    /// each after the one before, in its script's units: its Spacing or
-    /// `\fsp`, times its `\fscx`.
+    /// Extra space after each letter, in script units.
+    ///
+    /// It is the `Spacing` of the style or the value of `\fsp`, multiplied by
+    /// `\fscx`.
     pub spacing: f32,
-    /// How it's turned, slanted and stretched.
+    /// Rotation, slant and stretch of the letters.
     pub turn: Turn,
-    /// How far its outline, or its fill if it has none, and so its shadow,
-    /// is blurred (`\blur`), 0 to 100, in its line's `blurs`: a Gaussian's
-    /// standard deviation about 0.85 times as far.
+    /// Strength of the Gaussian blur (`\blur`), from 0 to 100, in the units of
+    /// [`Styled::blurs`].
+    ///
+    /// The standard deviation of the blur is about 0.85 times this value. The
+    /// blur applies to the outline and the shadow, or to the letters if there
+    /// is no outline.
     pub blur: f32,
-    /// How many times they're blurred by VSFilter's 3×3 kernel after
-    /// that (`\be`), 127 at most.
+    /// Number of passes of the 3x3 blur (`\be`), at most 127.
+    ///
+    /// These passes run after `blur`, on the same parts.
     pub be: u8,
-    /// How tall its letters are, in its script's units: its `\fs` times
-    /// its `\fscy`, as libass sizes its font, each by its own win ascent
-    /// and descent.
+    /// Height of the letters, in script units.
+    ///
+    /// It is the value of `\fs` multiplied by `\fscy`. The height is the sum
+    /// of the Windows ascent and descent of the font.
     pub size: f32,
 }
 
-/// How a part of a line is turned, slanted and stretched, as libass draws
-/// it: around its line's `\org`, else its alignment's point.
+/// Rotation, slant and stretch of a part of a line.
+///
+/// The part turns around the `\org` point of its line. Without one, it turns
+/// around the alignment point of the line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Turn {
-    /// Around the x, y and z axes, in degrees: `\frx`, `\fry`, and `\frz`
-    /// or `\fr`, else its style's Angle.
+    /// Rotation around the x, y and z axes, in degrees.
+    ///
+    /// The values come from `\frx`, `\fry` and `\frz`. The default for z is
+    /// the `Angle` of the style.
     pub angles: [f32; 3],
-    /// How far across it leans for each pixel down (`\fax`), and down for
-    /// each across (`\fay`).
+    /// Slant of the letters, across and down.
+    ///
+    /// The first value is the shift across for each pixel down (`\fax`). The
+    /// second value is the shift down for each pixel across (`\fay`).
     pub slant: [f32; 2],
-    /// How many times wider than tall its letters are drawn: its `\fscx`
-    /// over its `\fscy`.
+    /// Factor on the width of the letters, relative to their height.
+    ///
+    /// It is `\fscx` divided by `\fscy`.
     pub stretch: f32,
 }
 
 impl Turn {
-    /// Drawn as it's laid out.
+    /// No rotation, no slant and no stretch.
     pub const NONE: Self = Self {
         angles: [0.0; 3],
         slant: [0.0; 2],
@@ -324,17 +382,21 @@ impl Turn {
     };
 }
 
-/// What's drawn around a line's letters, as its style's BorderStyle says.
+/// What is drawn around the letters of a line, from the `BorderStyle` of its
+/// style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum BorderStyle {
-    /// An outline and a shadow: 1, and any but 3 and 4.
+    /// An outline and a shadow, for 1 and for all values other than 3 and 4.
     #[default]
     Outline,
-    /// A box behind each run of letters in its outline color, and its
-    /// shadow: 3.
+    /// A box in the outline color behind each run of letters, and the shadow
+    /// of the box, for 3.
     Box,
-    /// An outline, and one box behind the whole line in its shadow color,
-    /// as far out as its shadow is, and no shadow: 4.
+    /// An outline, and one box in the shadow color behind the whole line, for
+    /// 4.
+    ///
+    /// The box extends around the line by the shadow distance. There is no
+    /// shadow.
     Back,
 }
 
@@ -358,22 +420,25 @@ impl Look {
     }
 }
 
-/// A part of a line's karaoke.
+/// The state of a karaoke syllable that is not completely sung.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Karaoke {
-    /// To be sung.
+    /// A syllable that is not started yet.
     Due(Syllable),
-    /// Part way through, as it shows.
+    /// A syllable that is partly sung at the moment that is drawn.
     Singing(Singing),
 }
 
-/// A karaoke syllable, or a run of one, as libass times them: when it's
-/// sung, in milliseconds since its cue started, for how long, and how.
-/// What of it a row starts is sung at its end.
+/// A karaoke syllable, or a part of one, with its times.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Syllable {
+    /// Start of the syllable, in milliseconds from the start of the cue.
     pub at: i32,
+    /// Duration of the syllable, in milliseconds.
+    ///
+    /// If it is negative, the syllable is sung at once.
     pub length: i32,
+    /// How the syllable changes when it is sung.
     pub effect: KaraokeEffect,
 }
 
@@ -386,104 +451,138 @@ impl Syllable {
     }
 }
 
-/// How a karaoke syllable is sung.
+/// How a karaoke syllable changes when it is sung.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KaraokeEffect {
-    /// `\k`: all at once as it starts.
+    /// The whole syllable changes color when it starts (`\k`).
     Switch,
-    /// `\kf` and `\K`: filled from the left as it goes.
+    /// The new color fills the syllable from the left while it is sung (`\kf`
+    /// and `\K`).
     Sweep,
-    /// `\ko`: all at once as it starts, and outlined only then.
+    /// The whole syllable changes color when it starts, and only then gets its
+    /// outline (`\ko`).
     Outline,
 }
 
-/// A part of a line part way through its karaoke syllable: how much of its
-/// first row is sung, from the left, in its fill; the rest, and what of it
-/// other rows start, in its secondary color till the syllable's over,
-/// outlined or not.
+/// How much of a karaoke syllable is sung at the moment that is drawn.
+///
+/// The sung part has the fill color. The rest has the secondary color until
+/// the syllable ends, and so do the parts of the syllable on later rows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Singing {
+    /// Part of the first row that is sung, from the left, in the range 0 to 1.
     pub part: f32,
+    /// Whether the part that is not sung yet has its outline.
     pub outlined: bool,
 }
 
-/// Where and how big a line is drawn, as its script has it; positions and
-/// sizes are on its canvas.
+/// The position, size and layout of a line, as an ASS or SSA script gives
+/// them.
+///
+/// Positions and sizes are in the units of the script, on its `canvas`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Styled {
-    /// The script's width and height.
+    /// Width and height of the canvas of the script, in script units.
+    ///
+    /// The canvas covers the whole picture.
     pub canvas: (f32, f32),
-    /// As a numeric keypad lays it out: 1 bottom left to 9 top right.
+    /// Alignment, numbered as on a numeric keypad: from 1 for bottom left to 9
+    /// for top right.
     pub alignment: u8,
-    /// Left, right, and above or below.
+    /// Left, right and vertical margins, in script units.
     pub margins: [f32; 3],
-    /// Where its alignment's point is, from `\pos`.
+    /// Position of the alignment point, from `\pos` or `\move`.
+    ///
+    /// `None` if the alignment and the margins place the line.
     pub position: Option<(f32, f32)>,
-    /// Where it's turned around, from its first `\org`.
+    /// Point that the line turns around, from the first `\org`.
+    ///
+    /// `None` for the alignment point of the line.
     pub origin: Option<(f32, f32)>,
+    /// Name of the font of the first letter.
     pub font: Arc<str>,
-    /// How tall its letters are.
+    /// Height of the letters, in script units.
     pub size: f32,
-    /// The size outlines and shadows are in: the canvas, if they're
-    /// scaled with it, or another; none for the video's own pixels.
+    /// Size of the picture in the units of the outlines and shadows.
+    ///
+    /// It is the canvas if the script scales the outlines with it. `None`
+    /// means that the units are pixels of the video.
     pub borders: Option<(f32, f32)>,
-    /// The size its blurs are in: its script's LayoutResX and LayoutResY,
-    /// if it has both; none for the video's own pixels.
+    /// Size of the picture in the units of the blurs, from `LayoutResX` and
+    /// `LayoutResY`.
+    ///
+    /// `None` means that the units are pixels of the video.
     pub blurs: Option<(f32, f32)>,
-    /// What's drawn around its letters, as its style's BorderStyle says.
+    /// What is drawn around the letters.
     pub border_style: BorderStyle,
-    /// Its letters are kerned, as its script's Kerning says.
+    /// Whether the font adjusts the space between pairs of letters (kerning).
     pub kerning: bool,
-    /// The encoding its script's colors were chosen for, as its YCbCr
-    /// Matrix names it; none to draw them as written.
+    /// Color encoding that the colors of the script were chosen for, from its
+    /// `YCbCr Matrix`.
+    ///
+    /// `None` means that the colors are drawn as written.
     pub ycbcr: Option<YCbCr>,
-    /// The fonts its script and its file bring, if they bring any.
+    /// Fonts that come with the script or with its file, if there are any.
     pub fonts: Option<Arc<Fonts>>,
-    /// How many times taller its first letter's `\fscy` makes it, which
-    /// `size` is already, and its drawings, a thousand at most: VSFilter's
-    /// boxes are that much bigger again, and as much wider again as its
-    /// letters are stretched.
+    /// Factor on the height from `\fscy` of the first letter, at most 1000.
+    ///
+    /// `size` already includes it. The drawings are scaled by it, and the
+    /// boxes of BorderStyle 3 are scaled by it a second time, as in VSFilter.
     pub scale: f32,
+    /// Rectangle that clips the line, if there is one.
     pub clip: Option<Clip>,
-    /// Its first vector `\clip` or `\iclip`, which it's clipped to as well
-    /// as `clip`.
+    /// Drawing that clips the line, from its first `\clip` or `\iclip` with a
+    /// drawing.
+    ///
+    /// It applies in addition to `clip`.
     pub shape_clip: Option<ShapeClip>,
-    /// The drawings in its text, in order.
+    /// Drawings in the text, in order.
     pub drawings: Vec<Drawn>,
-    /// How what's in its rows without letters is sized, row by row.
+    /// Sizes of the spaces and line breaks in rows without letters, row by
+    /// row.
     pub blanks: Vec<Blank>,
-    /// It's laid out as one paragraph, going the way its first letter does,
-    /// as Encoding or `\fe` −1 has it; else each run of a look is one of its
-    /// own, going from left to right, as VSFilter lays them out.
+    /// Whether the line is laid out as one paragraph, in the direction of its
+    /// first letter.
+    ///
+    /// It is `true` if the encoding of the style or `\fe` is -1. If it is
+    /// `false`, each run of letters with one look is laid out on its own, and
+    /// the runs go from left to right.
     pub one_paragraph: bool,
+    /// How the line wraps into rows.
     pub wrap: Wrap,
-    /// Drawn over lines on lower layers, and kept out of the way of only
-    /// those on its own.
+    /// Layer of the line.
+    ///
+    /// It is drawn over the lines on lower layers. Only lines on the same
+    /// layer are moved out of the way of each other.
     pub layer: i32,
-    /// Which of its track's lines it is; those on a layer are drawn in
-    /// this order.
+    /// Number of the line in its track (`ReadOrder`).
+    ///
+    /// The lines on one layer are drawn in this order.
     pub read_order: Option<i32>,
-    /// Moved out of the way of others on its layer where it would overlap
-    /// them, and kept where it is while it shows: not if `\pos`, `\move`,
-    /// `\t` or `\org` place or change it, or it scrolls.
+    /// Whether the line is moved if it overlaps other lines on its layer.
+    ///
+    /// A moved line keeps its place while it shows. The value is `false` for a
+    /// line with `\pos`, `\move`, `\t` or `\org`, and for a line that scrolls.
     pub collides: bool,
-    /// Drawn at its script's size, whatever size the settings ask for:
-    /// it's placed by `\pos` or `\move`, as a sign or a karaoke effect is,
-    /// or most of its style's lines are, as a karaoke template's are.
+    /// Whether the line keeps the size from the script and ignores the size
+    /// from the settings.
+    ///
+    /// It is `true` for a line that `\pos` or `\move` places, because another
+    /// size does not fit its place. It is also `true` if most lines of its
+    /// style are placed in this way, as in karaoke.
     pub script_sized: bool,
-    /// How its Banner or Scroll effect moves it, if it has one.
+    /// Movement from a `Banner` or `Scroll` effect, if the line has one.
     pub scroll: Option<Box<Scroll>>,
 }
 
-/// How a Banner or Scroll effect moves a line, as libass moves it: a unit
-/// of its script each `delay` milliseconds, as VSFilter has it, in whole
-/// pixels of its layout.
-/// Fonts a track brings, in its script's `[Fonts]` or its file's
-/// attachments: each face of them, a collection's each on its own, its
-/// names prefixed for the fonts it came with, so it's found for their
-/// track's subtitles alone, till they're taken to be drawn with: each is
-/// taken once, then are only the text system's. Those past `MOST_FONTS`
-/// of them are left out.
+/// The fonts that a subtitle track brings.
+///
+/// They come from the `[Fonts]` section of the script and from the attachments
+/// of the file. The names of the fonts get a prefix, so that only the text of
+/// this track finds them. [`Fonts::named`] gives the name with the prefix.
+///
+/// A renderer calls [`Fonts::take`] to add the fonts to its text system. At
+/// most 256 MiB of fonts are kept, and the rest are left out.
 pub struct Fonts {
     pending: Mutex<Vec<Vec<u8>>>,
     /// The names its faces are found by, in lower case, and the names
@@ -494,8 +593,11 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// `fonts`, then those `then` brings; just those if `fonts` is none.
-    /// Files that hold no fonts are left out.
+    /// Creates a set from the contents of font files, followed by the fonts of
+    /// `then`.
+    ///
+    /// Returns `then` if `fonts` is empty. A file that is not a font is kept
+    /// unchanged, so that the text system can report it.
     pub fn new(fonts: Vec<Vec<u8>>, then: Option<Arc<Self>>) -> Option<Arc<Self>> {
         if fonts.is_empty() {
             return then;
@@ -508,8 +610,11 @@ impl Fonts {
         }))
     }
 
-    /// The fonts not yet taken, its own and then its file's: none once
-    /// they are.
+    /// Takes the font files that nobody took before, first its own and then
+    /// those that follow.
+    ///
+    /// Each font is returned only once, so a second call returns an empty
+    /// list.
     pub fn take(&self) -> Vec<Vec<u8>> {
         let mut fonts = self.take_own();
         if let Some(then) = &self.then {
@@ -522,20 +627,27 @@ impl Fonts {
         std::mem::take(&mut *self.pending.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// These fonts, followed by `file`'s instead of those they were.
-    pub fn followed_by(&self, file: Option<Arc<Self>>) -> Arc<Self> {
+    /// Returns these fonts, followed by the fonts of `file`.
+    ///
+    /// The new set gets the fonts of this set that nobody took yet. A later
+    /// call to [`Fonts::take`] on this set does not return them.
+    pub fn chain(&self, file: Option<Arc<Self>>) -> Arc<Self> {
         Arc::new(Self {
             pending: Mutex::new(self.take_own()),
             names: self.names.clone(),
             then: match &self.then {
-                Some(then) => Some(then.followed_by(file)),
+                Some(then) => Some(then.chain(file)),
                 None => file,
             },
         })
     }
 
-    /// The name a font these bring is found by in place of `name`, one of
-    /// its own in any case: its own first, then its file's.
+    /// Returns the prefixed name of the font `name`, to use in place of
+    /// `name`.
+    ///
+    /// The search ignores the case of ASCII letters. It looks in these fonts
+    /// first, and then in the fonts that follow. Returns `None` if no font has
+    /// the name.
     pub fn named(&self, name: &str) -> Option<&str> {
         self.names
             .get(&name.to_ascii_lowercase())
@@ -547,7 +659,7 @@ impl Fonts {
 /// How many bytes of fonts a track keeps, renamed, at most: a font file
 /// may be any size, and a collection's faces, sharing tables, renamed to
 /// 16 times it.
-const MOST_FONTS: usize = 256 << 20;
+const MAX_FONTS: usize = 256 << 20;
 
 /// The faces of the font files `fonts`, each with its names prefixed for
 /// its family's faces among them, and what names they're found by
@@ -555,7 +667,7 @@ const MOST_FONTS: usize = 256 << 20;
 /// and with whichever others they're brought, to be added once. A file
 /// that holds no font is as it was, for the text system to say it won't
 /// load; a face whose names won't fit with a prefix is left out, and so
-/// is what would take them past `MOST_FONTS`.
+/// is what would take them past `MAX_FONTS`.
 fn scoped(fonts: &[Vec<u8>]) -> (Vec<Vec<u8>>, HashMap<String, String>) {
     static KEY: OnceLock<RandomState> = OnceLock::new();
     let key = KEY.get_or_init(RandomState::new);
@@ -584,7 +696,7 @@ fn scoped(fonts: &[Vec<u8>]) -> (Vec<Vec<u8>>, HashMap<String, String>) {
     let mut scoped = Vec::with_capacity(faces.len());
     let mut kept = 0;
     let mut fits = |bytes: &[u8]| {
-        let fits = kept + bytes.len() <= MOST_FONTS;
+        let fits = kept + bytes.len() <= MAX_FONTS;
         kept += if fits { bytes.len() } else { 0 };
         fits
     };
@@ -630,51 +742,67 @@ impl PartialEq for Fonts {
     }
 }
 
+/// The movement of a line with a `Banner` or `Scroll` effect.
+///
+/// The line moves by one script unit in each `delay`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scroll {
+    /// Direction of the movement.
     pub direction: ScrollDirection,
-    /// Up or down: the top and bottom of where it shows, in its script.
+    /// Top and bottom of the area in which a line that moves up or down shows,
+    /// in script units.
+    ///
+    /// Both are 0 for a banner.
     pub between: [f32; 2],
+    /// Time for one script unit, in milliseconds.
     pub delay: i32,
-    /// LayoutResX for a banner, LayoutResY for a scroll, if its script has
-    /// them; else its delay's in the video's own pixels.
+    /// Size of the picture along the movement, in layout pixels.
+    ///
+    /// It is `LayoutResX` for a banner and `LayoutResY` for a scroll. `None`
+    /// means the size of the video.
     pub layout: Option<f32>,
-    /// How long it's moved for, in milliseconds.
+    /// Time since the movement started, in milliseconds.
     pub since: i64,
 }
 
-/// The box MP4 timed text is drawn in on the picture, and how it scrolls
-/// through it, clipped to it as it does.
+/// The box of MP4 timed text, which clips the text.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextBox {
-    /// Its left, top, right and bottom, as shares of the picture's width
-    /// and height.
+    /// Left, top, right and bottom of the box, as fractions of the picture
+    /// size.
     pub rect: [f32; 4],
+    /// How the text scrolls through the box, or `None` if it does not move.
     pub marquee: Option<Marquee>,
 }
 
-/// How text scrolls through its box over its sample, as 3GPP's marquee
-/// moves it: in from just outside it to where it would be still, held
-/// there a while, then out till it's just outside again, at an even
-/// speed, all in its sample's time.
+/// The scrolling of MP4 timed text through its box.
+///
+/// The text moves in from outside the box, stays at its place for `delay`, and
+/// moves out. All of it happens at an even speed while the sample shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Marquee {
-    /// The way it moves: up, in from the bottom; left, in from the right.
+    /// Direction of the movement.
+    ///
+    /// Text that moves up enters from the bottom, and text that moves left
+    /// enters from the right.
     pub direction: ScrollDirection,
-    /// Whether it comes in, and whether it goes out.
+    /// Whether the text scrolls in, and whether it scrolls out.
     pub scrolls: (bool, bool),
-    /// How long it's held still, as a share of its sample's time.
+    /// Time that the text stays still, as a fraction of the time of the
+    /// sample.
     pub delay: f32,
-    /// How long its sample shows, in seconds.
+    /// Time that the sample shows, in seconds.
     pub length: f32,
-    /// How far into its sample its cue starts, and how far it is now, as
-    /// shares of its time.
+    /// Start of the cue in its sample, as a fraction of the time of the
+    /// sample.
     pub from: f32,
+    /// Moment that is drawn, as a fraction of the time of the sample.
     pub at: f32,
 }
 
 impl Marquee {
-    /// It `since` milliseconds into its cue.
+    /// Returns a copy for the moment `since` milliseconds after the start of
+    /// the cue.
     #[must_use]
     pub fn at(self, since: i64) -> Self {
         let at = self.from + since as f32 / 1000.0 / self.length;
@@ -684,10 +812,17 @@ impl Marquee {
         }
     }
 
-    /// How far it's moved its text its way, now, from where it would be
-    /// still: `into` short of there where it starts, if it comes in, and
-    /// `out_of` past there where it ends, if it goes out.
-    pub fn moved(&self, (into, out_of): (f32, f32)) -> f32 {
+    /// Returns the distance of the text from its place, in the direction of
+    /// the movement.
+    ///
+    /// `into` is the distance from the start to the place, and `out_of` is the
+    /// distance from the place to the end. Both have the same unit as the
+    /// result.
+    ///
+    /// The result goes from `-into` to 0 while the text scrolls in. It is 0
+    /// while the text stays still, and it goes from 0 to `out_of` while the
+    /// text scrolls out.
+    pub fn offset(&self, (into, out_of): (f32, f32)) -> f32 {
         let into = if self.scrolls.0 { into.max(0.0) } else { 0.0 };
         let out_of = if self.scrolls.1 { out_of.max(0.0) } else { 0.0 };
         let way = into + out_of;
@@ -709,30 +844,33 @@ impl Marquee {
     }
 }
 
-/// Which way a line scrolls.
+/// The direction in which text scrolls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScrollDirection {
-    /// A banner, in from the right.
+    /// To the left, from the right side.
     Left,
-    /// A banner, in from the left.
+    /// To the right, from the left side.
     Right,
-    /// In from the bottom of where it shows.
+    /// Up, from the bottom.
     Up,
-    /// In from the top.
+    /// Down, from the top.
     Down,
 }
 
 impl ScrollDirection {
-    /// Whether it's across, a banner's, or up or down.
+    /// Returns `true` if the text scrolls left or right.
     pub fn is_across(self) -> bool {
         matches!(self, Self::Left | Self::Right)
     }
 }
 
 impl Scroll {
-    /// How far it's moved its line, in units of a script `canvas` long
-    /// its way, its layout else `video` pixels (else the canvas) long:
-    /// its delay in whole pixels of that, a millisecond at least.
+    /// Returns how far the line has moved, in script units.
+    ///
+    /// `canvas` is the size of the script canvas along the movement. `video`
+    /// is the size of the video in the same direction, in pixels. The function
+    /// uses `video` only if the script has no layout size, and uses `canvas`
+    /// if `video` is `None`.
     pub fn shift(&self, canvas: f32, video: Option<f32>) -> f32 {
         let layout = self.layout.or(video).unwrap_or(canvas);
         let scale = f64::from(layout) / f64::from(canvas);
@@ -742,28 +880,29 @@ impl Scroll {
     }
 }
 
-/// How a line wraps into rows where it's wider than its margins, as its
-/// script's WrapStyle or its `\q` says: at spaces, a word wider than them
-/// a row of its own.
+/// How a line that is too long for its margins wraps into rows.
+///
+/// The value comes from `WrapStyle` or `\q`. A line wraps at spaces, and a
+/// word that is too long gets a row of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Wrap {
-    /// Rows as even as they go, those above wider (0).
+    /// Rows of similar width, with the wider rows above (0).
     #[default]
     Even,
-    /// As many words to a row as fit (1).
+    /// As many words in each row as fit (1).
     Full,
-    /// Only at line breaks (2).
+    /// No wrapping, only the line breaks of the text (2).
     Never,
-    /// Rows as even as they go, those below wider (3).
+    /// Rows of similar width, with the wider rows below (3).
     EvenBelow,
 }
 
-/// Where on its canvas a line shows: within a rectangle, or only outside
-/// it (`inverse`).
+/// A rectangle on the script canvas that clips a line.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Clip {
-    /// Left, top, right and bottom.
+    /// Left, top, right and bottom, in script units.
     pub rect: [f32; 4],
+    /// Whether the line shows only outside the rectangle.
     pub inverse: bool,
 }
 
@@ -778,78 +917,104 @@ impl Clip {
     }
 }
 
-/// A drawing a line shows only within, or (`inverse`) only outside, in
-/// its script's units on its canvas, wherever the line is placed, turned
-/// or scaled.
+/// A drawing that clips a line.
+///
+/// The drawing is in script units on the canvas. The position, rotation and
+/// size of the line do not change it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShapeClip {
+    /// Shape that clips the line.
     pub drawing: Arc<Drawing>,
+    /// Whether the line shows only outside the shape.
     pub inverse: bool,
 }
 
-/// A drawing in a line, drawn as libass draws one: as a glyph of it, as
-/// wide as the drawing, as tall as it above the baseline, lowered by
-/// `\pbo`, in its script's units; where it is, its text has a no-break
-/// space.
+/// A drawing in the text of a line, which is laid out as one letter.
+///
+/// The letter is as wide as the drawing, and it stands on the baseline. The
+/// text has a no-break space in its place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawn {
-    /// Where its space is in its line's text, in bytes.
+    /// Position of the no-break space in the text, in bytes.
     pub at: usize,
+    /// Shape to draw.
     pub drawing: Arc<Drawing>,
-    /// How far below the baseline its bottom is.
+    /// Distance of the bottom of the drawing below the baseline (`\pbo`), in
+    /// script units.
     pub lowered: f32,
 }
 
-/// A space or the line break of a row of a line that has nothing else in
-/// it, which its text has only the break of.
+/// A space or a line break in a row that has no letters.
+///
+/// It gives the height of the row. The text itself has only the line break of
+/// such a row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Blank {
-    /// Which of the line's parts between line breaks the row is, from 0.
+    /// Number of the row between the line breaks of the text, counted from 0.
     pub part: usize,
-    /// A space: a row without any is half as tall as its line break.
+    /// Whether this is a space and not a line break.
+    ///
+    /// A row without spaces is half as tall as a row with them.
     pub space: bool,
-    /// Its font, size and outline, as a `Span` and its `Look` have them.
+    /// Number of the font, as in [`Span::font`].
     pub font: u8,
+    /// Height of the letters, as in [`Look::size`].
     pub size: f32,
+    /// Width of the outline, as in [`Look::outline_width`].
     pub outline_width: [f32; 2],
 }
 
 /// The space a drawing has in its line's text.
 pub(crate) const DRAWN: char = '\u{a0}';
 
-/// How a line's rows line up across.
+/// Horizontal alignment of the rows of a text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Align {
+    /// Rows start at the same left edge.
     Left,
+    /// Rows are centered, which is the default.
     #[default]
     Center,
+    /// Rows end at the same right edge.
     Right,
 }
 
+/// Vertical place of a text on the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Placement {
+    /// At the bottom, which is the default.
     #[default]
     Bottom,
+    /// In the middle.
     Middle,
+    /// At the top.
     Top,
 }
 
+/// An image with its place on the picture.
 #[derive(Clone)]
 pub struct Bitmap {
+    /// Pixels of the image.
     pub image: Image,
-    /// Left, top, width and height, as fractions of the picture's size,
-    /// or of the canvas's where it's `fitted`.
+    /// Left, top, width and height, as fractions of the size of the picture.
+    ///
+    /// If `fitted` is set, they are fractions of the size of the canvas.
     pub rect: [f32; 4],
-    /// The canvas's width over height, where it's fitted to the picture's
-    /// height without stretching, centred across, as mpv fits PGS's;
-    /// `None` where it's stretched over the picture.
+    /// Width of the canvas divided by its height, if the canvas keeps its
+    /// shape.
+    ///
+    /// Such a canvas is as tall as the picture and is centered across it.
+    /// `None` means that the canvas is stretched over the whole picture.
     pub fitted: Option<f32>,
 }
 
 impl Bitmap {
-    /// Where it shows on a picture that shows `aspect` wide for each unit
-    /// tall (as decoded, before it's turned), in fractions of it: past 0
-    /// to 1 where its canvas is the wider.
+    /// Returns the left, top, width and height of the image, as fractions of
+    /// the picture size.
+    ///
+    /// `aspect` is the width of the picture divided by its height, as decoded
+    /// and before any rotation. If the canvas is wider than the picture, the
+    /// result can go outside the range 0 to 1.
     pub fn rect_on(&self, aspect: f32) -> [f32; 4] {
         let Some(canvas) = self.fitted else {
             return self.rect;
@@ -860,12 +1025,18 @@ impl Bitmap {
     }
 }
 
-/// A decoded subtitle and when it shows, in seconds of the media's timeline.
+/// A subtitle and the time at which it shows.
+///
+/// All times are in seconds on the timeline of the media.
 pub struct Cue {
+    /// Start time, in seconds.
     pub start: f64,
-    /// `None` until the next cue starts, which is how bitmap subtitles end.
+    /// End time, in seconds.
+    ///
+    /// `None` means that the cue shows until the next one starts. Bitmap
+    /// subtitles often end in this way.
     pub end: Option<f64>,
-    /// `None` for a cue that only clears the screen.
+    /// What the cue shows, or `None` for a cue that only clears the screen.
     pub content: Option<Arc<CueContent>>,
     /// What it showed last, and when.
     shown: Option<(When, Arc<CueContent>)>,
@@ -877,6 +1048,7 @@ pub struct Cue {
 type When = (Option<i64>, Option<usize>);
 
 impl Cue {
+    /// Creates a cue that shows `content` from `start` to `end`, in seconds.
     pub fn new(start: f64, end: Option<f64>, content: Option<Arc<CueContent>>) -> Self {
         Self {
             start,
@@ -928,7 +1100,7 @@ const KEPT: usize = 20_000;
 /// decoded twice, in seconds.
 const SAME_START: f64 = 0.001;
 
-/// What shows at once, oldest first.
+/// The contents of all cues that show at one moment, with the oldest first.
 pub type Showing = Arc<[Arc<CueContent>]>;
 
 #[cfg(test)]
@@ -963,11 +1135,18 @@ fn forget(orders: &mut HashMap<i32, usize>, cue: &Cue) {
     }
 }
 
-/// Cues decoded around the playhead, for the subtitle track playing. Seeks
-/// keep them.
+/// The cues of one subtitle track around the playhead.
+///
+/// Add cues with [`CueQueue::queue`] or [`CueQueue::push`] while the media is
+/// decoded. Then call [`CueQueue::showing`] for each frame.
+///
+/// The queue keeps the cues up to 60 seconds before and after the playhead,
+/// and at most 20,000 cues. A seek does not remove them, because the decoder
+/// does not always read them again.
 pub struct CueQueue {
-    /// How much later than their times cues show, in seconds (negative:
-    /// earlier), once `speed` has moved them.
+    /// Delay of the subtitles, in seconds.
+    ///
+    /// A negative value shows them earlier. The delay applies after the speed.
     pub delay: f64,
     /// What cues' times are multiplied by to show: other than 1 for those
     /// timed for a video of another frame rate. More than 0.
@@ -1004,8 +1183,10 @@ impl Default for CueQueue {
 }
 
 impl CueQueue {
-    /// Multiply cues' times by `speed` to show them, one that isn't more
-    /// than 0, or isn't a number, taken as 1.
+    /// Sets the factor that the times of the cues are multiplied by.
+    ///
+    /// Use it for subtitles that were timed for a video with another frame
+    /// rate. If `speed` is not a finite number above 0, the factor becomes 1.
     pub fn set_speed(&mut self, speed: f64) {
         self.speed = if speed > 0.0 && speed.is_finite() {
             speed
@@ -1014,16 +1195,19 @@ impl CueQueue {
         };
     }
 
-    /// Forget every cue, for another track.
+    /// Removes all cues, for example when another track is selected.
     pub fn clear(&mut self) {
         self.cues.clear();
         self.orders.clear();
         self.open = 0;
     }
 
-    /// The playhead jumped from `from` to `to`. A cue still waiting for an
-    /// end is only known to go on as far as the playhead has been with it,
-    /// so it ends there if `to` is further.
+    /// Tells the queue that the playhead moved from `from` to `to`, in
+    /// seconds.
+    ///
+    /// After a seek forward, the queue does not know when a cue without an end
+    /// stops. Such a cue then ends at `from`, or at its own start if that is
+    /// later.
     pub fn seeked(&mut self, from: f64, to: f64) {
         let (from, to) = (self.cue_time(from), self.cue_time(to));
         for cue in &mut self.cues {
@@ -1083,9 +1267,11 @@ impl CueQueue {
         }
     }
 
-    /// Add `cues` decoded with the playhead at `time`, forgetting first
-    /// those that have been over a while, or are a long way ahead of it,
-    /// and then the most past `KEPT`.
+    /// Adds cues that were decoded while the playhead was at `time`, in
+    /// seconds.
+    ///
+    /// It also removes the cues that are too far from the playhead, as
+    /// [`CueQueue::prune`] does.
     pub fn queue(&mut self, time: f64, cues: impl IntoIterator<Item = Cue>) {
         self.prune(time);
         for cue in cues {
@@ -1094,9 +1280,14 @@ impl CueQueue {
         self.keep_most(self.cue_time(time));
     }
 
-    /// Add a cue. Cues still waiting for an end end where it starts. One
-    /// decoded again (after a seek back) is kept once, with the end it has
-    /// now, and one of lines with the ReadOrders of lines kept isn't.
+    /// Adds one cue.
+    ///
+    /// Earlier cues without an end now end at the start of this cue. If the
+    /// cue is already in the queue, for example after a seek back, only its
+    /// end is updated. Script lines with a `ReadOrder` that is already in the
+    /// queue are ignored.
+    ///
+    /// A cue without content ends the earlier cues and is not kept.
     pub fn push(&mut self, cue: Cue) {
         self.end_open(cue.start);
         let Some(content) = &cue.content else {
@@ -1131,14 +1322,20 @@ impl CueQueue {
         }
     }
 
-    /// The time on the cues' own timeline when the playhead is at `time`.
+    /// Converts a time of the playhead to a time on the timeline of the cues,
+    /// in seconds.
+    ///
+    /// It takes the delay and the speed into account.
     pub fn cue_time(&self, time: f64) -> f64 {
         (time - self.delay) / self.speed
     }
 
-    /// Forget cues that have been over for a while with the playhead at
-    /// `time`, or that are a long way ahead of it, and the most past
-    /// `KEPT`.
+    /// Removes the cues that are too far from the playhead at `time`, in
+    /// seconds.
+    ///
+    /// It removes the cues that ended more than 60 seconds ago and those that
+    /// start more than 60 seconds ahead. If more than 20,000 cues are left, it
+    /// removes the ones that ended first, and then the ones that start last.
     pub fn prune(&mut self, time: f64) {
         let time = self.cue_time(time);
         let orders = &mut self.orders;
@@ -1197,8 +1394,12 @@ impl CueQueue {
         self.count_open();
     }
 
-    /// The cues showing with the playhead at `time`, oldest first: the
-    /// same as before, while they're the same.
+    /// Returns what shows when the playhead is at `time`, in seconds, with the
+    /// oldest first.
+    ///
+    /// While nothing changes, it returns the same `Arc`, so a caller can
+    /// compare pointers to see if it must draw again. It also removes the cues
+    /// that are too far from the playhead.
     pub fn showing(&mut self, time: f64) -> Showing {
         self.prune(time);
         let time = self.cue_time(time);

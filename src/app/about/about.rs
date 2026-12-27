@@ -1,6 +1,7 @@
-//! What About says of the app: its version, the day it was built, its
-//! repository and its copyright, as the build and `LICENSE` have them;
-//! and where it's sponsored, which Help → Sponsor Plays opens.
+//! The texts about the app: the version, the build date, the repository, the
+//! copyright, and the page for sponsors.
+//!
+//! They come from the build and from the file `LICENSE`.
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -17,27 +18,27 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// The app's license, as `LICENSE` has it.
+/// The text of the license, from the file `LICENSE`.
 pub const LICENSE: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/LICENSE"));
 
-/// The app's repository, `Cargo.toml`'s.
+/// The URL of the source code repository, from `Cargo.toml`.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
-/// Where the app is sponsored: its GitHub Sponsors page, as
-/// `.github/FUNDING.yml` names it.
+/// The URL of the page for sponsors, which Help → Sponsor Plays opens.
+/// `.github/FUNDING.yml` has the same page.
 pub const SPONSORS: &str = "https://github.com/sponsors/velocityzen";
 
-/// "Version 0.1.0".
+/// Returns the version for the user, such as "Version 0.1.0".
 pub fn version() -> &'static str {
     concat!("Version ", env!("CARGO_PKG_VERSION"))
 }
 
-/// The day the app was built, as "18 November 2026".
+/// Returns the date of the build, such as "18 November 2026".
 pub fn release_date() -> String {
     spell_date(env!("PLAYS_BUILD_DATE"))
 }
 
-/// "© 2026 2dubs LLC", from the license's copyright line.
+/// Returns the copyright line, such as "© 2026 2dubs LLC", from the license.
 pub fn copyright() -> String {
     copyright_in(LICENSE).unwrap_or_default()
 }

@@ -92,8 +92,8 @@ fn a_file_that_says_everything_shows_all_of_the_pattern(tc: TestCase) {
 /// Settings take a pattern fitted once as it is.
 #[hegel::test(test_cases = 300)]
 fn a_pattern_fitted_is_fitted_again_as_it_is(tc: TestCase) {
-    let typed = tc.draw(gs::text().max_size(MOST_IN_A_PATTERN * 2));
+    let typed = tc.draw(gs::text().max_size(MAX_PATTERN_CHARS * 2));
     let once = fitted(&typed);
-    assert!(once.chars().count() <= MOST_IN_A_PATTERN);
+    assert!(once.chars().count() <= MAX_PATTERN_CHARS);
     assert_eq!(fitted(&once), once);
 }

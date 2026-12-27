@@ -123,15 +123,15 @@ fn class(tc: &TestCase) -> String {
 
 /// A title or a name: often one of letters about where it's cut, at 256
 /// characters, with a space there, or any text past it.
-/// The id of a sender block's casts: any text, or one near `MOST_CAST`
-/// bytes long; cut to `MOST_CAST` bytes unless `any`.
+/// The id of a sender block's casts: any text, or one near `MAX_CAST`
+/// bytes long; cut to `MAX_CAST` bytes unless `any`.
 fn cast(tc: &TestCase, any: bool) -> String {
     let mut cast = if tc.draw(gs::booleans()) {
         "c".repeat(tc.draw(gs::integers::<usize>().min_value(60).max_value(68)))
     } else {
         tc.draw(gs::text().max_size(80))
     };
-    while !any && cast.len() > MOST_CAST {
+    while !any && cast.len() > MAX_CAST {
         cast.pop();
     }
     cast
@@ -195,7 +195,7 @@ fn name(tc: &TestCase) -> String {
 }
 
 /// A class a receiver takes: as a SAMI file names it, or any characters
-/// but control ones, `MOST_CLASS` bytes at most.
+/// but control ones, `MAX_CLASS` bytes at most.
 fn taken_class(tc: &TestCase) -> String {
     let any: String = tc.draw(gs::text().max_size(64));
     let mut class = String::new();
@@ -489,7 +489,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             assert!((0.0..=1.0).contains(&load.volume));
             assert!(a_speed(load.speed), "{}", load.speed);
             assert!(changes_hold(&load.changes));
-            assert!(load.cast.len() <= MOST_CAST, "{}", load.cast.len());
+            assert!(load.cast.len() <= MAX_CAST, "{}", load.cast.len());
             assert!(proves(&load.certificate, &load.url), "{load:?}");
             if let Some(cover) = &load.cover {
                 assert!(web(&cover.url), "{cover:?}");

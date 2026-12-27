@@ -13,6 +13,7 @@ const BUTTONS: [NSWindowButton; 3] = [
     NSWindowButton::ZoomButton,
 ];
 
+/// Fades the traffic lights of a window in or out, without moving them.
 pub fn set_visible(window: &Window, visible: bool, over: Duration) {
     let Some(ns_window) = ns_window(window) else {
         return;
@@ -38,10 +39,10 @@ pub fn set_visible(window: &Window, visible: bool, over: Duration) {
     }
 }
 
-/// Where the close button's top-left corner is in the window, and whether
-/// it shows.
+/// Returns the position of the top left corner of the close button in the
+/// window, and whether the button is visible.
 #[cfg(feature = "smoke")]
-pub fn placed(window: &Window) -> Option<(Point<Pixels>, bool)> {
+pub fn close_button_position(window: &Window) -> Option<(Point<Pixels>, bool)> {
     let ns_window = ns_window(window)?;
     let button = ns_window.standardWindowButton(NSWindowButton::CloseButton)?;
     // In the window's points, up from its bottom-left corner.

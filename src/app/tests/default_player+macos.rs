@@ -22,7 +22,7 @@ fn a_format_has_an_app_or_none_and_tests_arent_plays_app() {
     let opener = macos::opener(format("mp4"));
     assert_eq!(opener.format, format("mp4"));
     assert_eq!(opener.plays, opener.app.as_deref() == Some("Plays"));
-    let cant = macos::cant().expect("a test isn't Plays.app");
+    let cant = macos::unavailable_reason().expect("a test isn't Plays.app");
     assert!(cant.contains("script/bundle-macos"), "{cant}");
 }
 

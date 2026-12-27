@@ -1,29 +1,33 @@
 use std::fmt;
 
-/// What went wrong pairing, or opening what the other side sealed.
+/// The reason that pairing or decryption failed.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Error {
-    /// The other side turned the PIN down, or its proof of it doesn't
-    /// match.
+    /// The PIN is wrong.
     WrongPin,
-    /// A password given as the PIN of transient pairing was turned down:
-    /// it's asked for again.
+    /// The password for transient pairing is wrong. Ask the user for it again.
     NeedsPassword,
-    /// Pairing failed otherwise: the other side refused for now (busy,
-    /// asking to wait, too many tries, not taking pairings), or a key or a
-    /// signature doesn't match.
+    /// Pairing failed for a different reason. Contains a description.
+    ///
+    /// For example, the other side is busy, had too many attempts, or does not
+    /// accept pairings. A key or a signature can also be wrong.
     Pairing(String),
-    /// Pair-verify: the accessory paired with, once it proved it is that
-    /// one, no longer knows this controller, as after it forgot it.
+    /// The accessory does not know this controller anymore, so the user must
+    /// pair again. Contains a description.
+    ///
+    /// The accessory proved its identity before it said this.
     Forgotten(String),
-    /// Pair-verify: the other side didn't prove it's the accessory paired
-    /// with. It turned verifying down before it signed, or it signed with
-    /// another key or by another id: one reset, or another in its place.
+    /// The other side did not prove that it is the paired accessory. Contains
+    /// a description.
+    ///
+    /// This happens when the accessory was reset, or when another device has
+    /// its address.
     Unproven(String),
-    /// A message that isn't what pairing expects.
+    /// A message does not follow the protocol. Contains a description.
     Protocol(String),
 }
 
+/// The result of a pairing operation.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {

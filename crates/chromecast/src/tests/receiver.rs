@@ -117,7 +117,7 @@ impl Remote {
     fn connect(receiver: &Receiver) -> Self {
         let clock = Clock::stepped(Instant::now());
         let (channel, incoming, _) =
-            Channel::connect_timed_by(&[receiver.address()], &clock).unwrap();
+            Channel::connect_with_clock(&[receiver.address()], &clock).unwrap();
         let mut remote = Self {
             channel,
             incoming,

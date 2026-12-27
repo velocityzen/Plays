@@ -12,17 +12,23 @@ fn the_cast_button_says_nothing_over_its_menu(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let view = (window.view())
         .read_with(&cx, |view, _| view.views()[0].clone())
         .unwrap();
-    testing::says_nothing_over_its_menu(&mut cx, "cast", "screen-0", &["Play On"], |cx, open| {
-        view.update(cx, |view, cx| {
-            view.controls.cast_menu.set_open(open, cx);
-            cx.notify();
-        });
-        cx.run_until_parked();
-    });
+    testing::assert_tooltip_hidden_over_menu(
+        &mut cx,
+        "cast",
+        "screen-0",
+        &["Play On"],
+        |cx, open| {
+            view.update(cx, |view, cx| {
+                view.controls.cast_menu.set_open(open, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        },
+    );
 }
 
 /// Another Plays is listed by its name, with "Plays" beside it, as an
@@ -55,7 +61,7 @@ fn another_plays_is_listed_by_its_name_and_plays_alone(cx: &mut TestAppContext) 
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let view = (window.view())
         .read_with(&cx, |view, _| view.views()[0].clone())
         .unwrap();

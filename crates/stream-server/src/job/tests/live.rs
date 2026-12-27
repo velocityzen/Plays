@@ -60,7 +60,7 @@ fn live_segments(media: &Media, most: usize) -> Vec<(f64, Packets)> {
 /// segments: cut at each, each starting with it.
 #[test]
 fn live_copied_video_is_cut_at_its_keyframes() {
-    let segments = live_segments(&copied_in("clip-no-duration.mkv", 1.0), MOST_BYTES);
+    let segments = live_segments(&copied_in("clip-no-duration.mkv", 1.0), MAX_BYTES);
     assert_eq!(segments.len(), 12);
     for (n, (duration, video)) in segments.iter().enumerate() {
         assert!((duration - 1.0).abs() < 0.05, "{n}: {duration}");
@@ -74,7 +74,7 @@ fn live_copied_video_is_cut_at_its_keyframes() {
 /// may be, none longer by more than a frame.
 #[test]
 fn live_copied_video_with_keyframes_too_far_apart_is_cut_between_them() {
-    let segments = live_segments(&copied_in("clip-one-key.mp4", 0.1), MOST_BYTES);
+    let segments = live_segments(&copied_in("clip-one-key.mp4", 0.1), MAX_BYTES);
     let (longest, frame) = (0.1 * LONGEST_COPIED, 0.04);
     assert!(segments.len() >= 11, "{} segments", segments.len());
     let target = crate::playlist::live_target(0.1);
@@ -121,7 +121,7 @@ fn a_live_segment_holds_the_most_bytes_at_most() {
     let held: Vec<usize> = segments.iter().map(|(_, video)| video.len()).collect();
     assert_eq!(held, fit);
     // As many as it takes, and no more.
-    assert_eq!(live_segments(&media, MOST_BYTES).len(), 1);
+    assert_eq!(live_segments(&media, MAX_BYTES).len(), 1);
 }
 
 /// Asking what's made, as a HEAD does, starts nothing and moves nothing

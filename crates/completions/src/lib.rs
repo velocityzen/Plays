@@ -1,8 +1,33 @@
-//! The scripts that complete a clap command line in bash, zsh, fish and
-//! Nushell: clap's own (`clap_complete`, `clap_complete_nushell`), with
-//! what they leave out filled in, each shell's in a module of its own. A
-//! word may take files too, besides its names (`Files`): those ending in a
-//! suffix, and folders to find them in.
+//! Creates shell scripts that complete the command line of a `clap` program.
+//!
+//! The scripts come from the crates `clap_complete` and
+//! `clap_complete_nushell`. This crate adds what they do not support:
+//!
+//! - In fish, it completes the possible values of positional arguments.
+//! - In Nushell, it shows the description of each possible value.
+//! - In all shells, an argument with possible values can also accept files.
+//!   See [`Files`].
+//!
+//! Call [`script`] with the shell and the command. The user then installs the
+//! result in the way that the shell requires.
+//!
+//! # Examples
+//!
+//! ```
+//! use clap::{Arg, Command};
+//! use completions::{Files, Shell, script};
+//!
+//! let source = Arg::new("source").value_parser(["disc", "clipboard"]);
+//! let mut command = Command::new("player").subcommand(Command::new("open").arg(source));
+//! // `player open` accepts the two names and also the path of a playlist.
+//! let files = [Files {
+//!     path: &["open"],
+//!     suffix: ".m3u",
+//! }];
+//! let fish = script(Shell::Fish, &mut command, "player", &files);
+//! assert!(fish.contains("clipboard"));
+//! assert!(fish.contains(".m3u"));
+//! ```
 
 #![forbid(unsafe_code)]
 
@@ -14,26 +39,39 @@ mod zsh;
 use clap::Command;
 use clap_complete_nushell::Nushell;
 
-/// A shell a script completes the command line in.
+/// A shell with command line completion.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Shell {
+    /// GNU Bash.
     Bash,
+    /// Zsh.
     Zsh,
+    /// The friendly interactive shell, fish.
     Fish,
+    /// Nushell.
     Nushell,
 }
 
-/// A word that takes files besides its names: the first of the
-/// subcommand's at `path`, offering folders and the files whose names end
-/// in `suffix`.
+/// An argument that accepts files in addition to its possible values.
+///
+/// The shell then also offers folders, and the files whose names end with
+/// [`suffix`](Self::suffix). The argument must have possible values. In Zsh,
+/// at least one of them must have a help text, because the entry is ignored
+/// otherwise.
 #[derive(Clone, Copy, Debug)]
 pub struct Files<'a> {
+    /// The names of the subcommands that lead to the argument, with the
+    /// outermost one first. The first positional argument of the last
+    /// subcommand accepts files.
     pub path: &'a [&'a str],
+    /// The end of the file names to offer, such as `.mkv`.
     pub suffix: &'a str,
 }
 
-/// The script that has `shell` complete `command`, run as `bin`, `files`
-/// naming the words that take files too.
+/// Returns the script that completes `command` in `shell`.
+///
+/// `bin` is the name of the program that the user types. `files` lists the
+/// arguments that also accept files.
 pub fn script(shell: Shell, command: &mut Command, bin: &str, files: &[Files]) -> String {
     // Whole before it's handed out: clap panics if it can't write, as to a
     // pipe closed early.

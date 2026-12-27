@@ -7,15 +7,16 @@ use objc2_app_kit::{NSEvent, NSScreen, NSWindow};
 use objc2_foundation::{NSNumber, NSPoint, NSRect, NSSize, ns_string};
 use ui::appkit::ns_window;
 
-/// The `CGDirectDisplayID` of the screen with the mouse, asked on the
-/// main thread only, as `names` is.
+/// Returns the `CGDirectDisplayID` of the screen with the mouse, or `None`
+/// outside the main thread.
 pub fn with_mouse() -> Option<u32> {
     mouse().map(|(screen, _)| screen)
 }
 
-/// The `CGDirectDisplayID` of the screen with the mouse and where on it
-/// the mouse is (`from_top_left`), asked on the main thread only, as
-/// `names` is.
+/// Returns the `CGDirectDisplayID` of the screen with the mouse, and the
+/// position of the mouse from its top left corner.
+///
+/// Returns `None` outside the main thread.
 pub fn mouse() -> Option<(u32, Point<Pixels>)> {
     let mtm = MainThreadMarker::new()?;
     // Both in AppKit's global coordinates.
@@ -43,10 +44,10 @@ pub(crate) fn contains(frame: NSRect, point: NSPoint) -> bool {
         && (frame.origin.y..frame.origin.y + frame.size.height).contains(&point.y)
 }
 
-/// Each screen's `CGDirectDisplayID` and its name, asked on the main
-/// thread only, where gpui runs the app. Tests run on threads of their
-/// own, many at once, and AppKit asked from them at once breaks its
-/// heap; their screens aren't the system's anyway.
+/// Returns the `CGDirectDisplayID` and the name of each screen.
+///
+/// The list is empty outside the main thread, because AppKit is not safe
+/// there. Tests run on other threads.
 pub fn names() -> Vec<(u32, String)> {
     let Some(mtm) = MainThreadMarker::new() else {
         return Vec::new();
@@ -66,8 +67,9 @@ unsafe extern "C" {
     fn CGDisplayModeRelease(mode: *mut c_void);
 }
 
-/// The pixels across and down that screen `id` shows now, as macOS says,
-/// asked on the main thread only, as `names` is.
+/// Returns the width and the height of the screen `id` in pixels.
+///
+/// Returns `None` if there is no such screen, or outside the main thread.
 pub fn pixels(id: u32) -> Option<(u32, u32)> {
     MainThreadMarker::new()?;
     // SAFETY: Core Graphics answers for any id, null for one of no
@@ -86,18 +88,20 @@ pub fn pixels(id: u32) -> Option<(u32, u32)> {
     }
 }
 
-/// Whether screen `id` shows HDR: it can show more than SDR's white (its
-/// potential EDR headroom), as an XDR screen can, or an HDR one where it
-/// is set to.
+/// Returns `true` if the screen `id` can show colors brighter than the white
+/// of SDR.
+///
+/// This is the case for an XDR screen, and for an external HDR screen with
+/// High Dynamic Range turned on. The result is `false` outside the main
+/// thread.
 pub fn shows_hdr(id: u32) -> bool {
     screen(id).is_some_and(|screen| {
         screen.maximumPotentialExtendedDynamicRangeColorComponentValue() > 1.0
     })
 }
 
-/// Whether screen `id` is the Mac's own, asked on the main thread only,
-/// as `names` is: tests' screens aren't the system's, though their ids
-/// may be a screen's.
+/// Returns `true` if the screen `id` is a part of the Mac. The result is
+/// `false` outside the main thread.
 pub fn is_built_in(id: u32) -> bool {
     // SAFETY: Core Graphics answers for any id, one of no screen with 0.
     MainThreadMarker::new().is_some() && unsafe { CGDisplayIsBuiltin(id) } != 0
@@ -119,6 +123,11 @@ fn screen(id: u32) -> Option<Retained<NSScreen>> {
         .find(|screen| number(screen) == Some(id))
 }
 
+/// Moves `window` to the center of the screen `id`, without the menu bar and
+/// the Dock.
+///
+/// The window gets smaller if it does not fit. It moves after the current work
+/// of the app ends. Nothing happens if the screen is not connected.
 pub fn move_to(window: &Window, id: u32, cx: &App) {
     let (Some(ns_window), Some(screen)) = (ns_window(window), screen(id)) else {
         return;
@@ -136,6 +145,11 @@ pub fn move_to(window: &Window, id: u32, cx: &App) {
     set_frame(ns_window, NSRect::new(at, size), cx);
 }
 
+/// Moves `window` to `bounds`, relative to the top left corner of the screen
+/// `id`.
+///
+/// It moves after the current work of the app ends. Nothing happens if the
+/// screen is not connected.
 pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>, cx: &App) {
     let (Some(ns_window), Some(screen)) = (ns_window(window), screen(id)) else {
         return;
@@ -163,7 +177,7 @@ fn set_frame(ns_window: Retained<NSWindow>, frame: NSRect, cx: &App) {
         .detach();
 }
 
-/// Never: macOS leaves windows where Plays puts them.
+/// Returns `false`, because macOS lets an app place its windows.
 pub fn placed_by_compositor() -> bool {
     false
 }

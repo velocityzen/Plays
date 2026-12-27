@@ -1,9 +1,55 @@
-//! What ffmpeg-next reads unsoundly from FFmpeg, or not at all, read
-//! soundly, files opened as themselves, streams whose opens Plays may
-//! answer itself, servers taken by a certificate Plays was told, FFmpeg's
-//! bitstream filters, sound resampled keeping its layout, and FFmpeg set up
-//! once.
-//! clippy.toml bans the ffmpeg-next calls these stand in for.
+//! Reads media with FFmpeg without undefined behavior.
+//!
+//! The crate `ffmpeg-next` gives Rust access to FFmpeg, but some of its
+//! functions trust the media too much. For example, they read any text as
+//! UTF-8, or read a number from a file as a Rust enum that has no such
+//! variant. A damaged or unusual file can then cause undefined behavior. This
+//! crate replaces those functions, and adds functions that `ffmpeg-next` does
+//! not have:
+//!
+//! - [`input_file`], [`input_stream`] and [`input_stream_serving`] open media
+//!   and limit what it can reach. [`Pinned`] sets the certificate of a server.
+//! - [`tag()`], [`language`], [`frame_rate`], [`coded_size`] and similar
+//!   functions describe a stream.
+//! - [`Colors`], [`plane()`] and [`frame()`] read a video frame. [`coded`]
+//!   reads the metadata of a stream.
+//! - [`SubtitleText`] and [`subtitle_decoder`] read subtitles.
+//! - [`Layout`] and [`Resampler`] work with sound.
+//! - [`BitstreamFilter`] rewrites encoded packets.
+//!
+//! To use the crate:
+//!
+//! 1. Call [`init()`] before anything else.
+//! 2. Open a file with [`input_file`], or a network stream with
+//!    [`input_stream`].
+//! 3. Pass the streams, parameters, packets and frames of `ffmpeg-next` to the
+//!    functions of this crate.
+//!
+//! The file `clippy.toml` of the workspace forbids the functions of
+//! `ffmpeg-next` that this crate replaces.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::path::Path;
+//!
+//! use ffmpeg_next::media::Type;
+//! use ffmpeg_safe::{Colors, coded_size, frame_rate, init, input_file, language};
+//!
+//! /// Prints a description of the video in a file.
+//! fn describe(path: &Path) -> Result<(), ffmpeg_next::Error> {
+//!     init()?;
+//!     let input = input_file(path)?;
+//!     if let Some(stream) = input.streams().best(Type::Video) {
+//!         let parameters = stream.parameters();
+//!         println!("Size: {:?}", coded_size(&parameters));
+//!         println!("Frame rate: {:?}", frame_rate(&stream));
+//!         println!("Colors: {:?}", Colors::of_parameters(&parameters));
+//!         println!("Language: {:?}", language(&stream.metadata()));
+//!     }
+//!     Ok(())
+//! }
+//! ```
 
 mod bitstream;
 mod captions;
@@ -41,11 +87,11 @@ pub use side_data::{
     remove_frame, rpu, sys,
 };
 pub use stream::{
-    Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,
-    frame_rate, is_subtitles, language, reordered, set_codec_tag,
+    CodecDescription, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size,
+    container_aspect, frame_rate, is_subtitles, language, reordered, set_codec_tag,
 };
 pub use subtitle::{
     SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, encoding_of,
-    fitted_to_height, lengths_given, shown_till_next, subtitle_decoder, subtitle_position,
+    fitted_to_height, has_durations, is_shown_until_next, subtitle_decoder, subtitle_position,
 };
 pub use tag::{tag, tags};

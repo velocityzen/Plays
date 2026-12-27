@@ -1287,7 +1287,7 @@ fn each_version_of_a_ladder_says_less_than_the_one_before_it() {
             said.windows(2).all(|pair| pair[1] >= pair[0] / 2),
             "{rate:?}: {said:?}"
         );
-        assert!(rates.iter().all(|rate| *rate > LEAST_RATE), "{rates:?}");
+        assert!(rates.iter().all(|rate| *rate > MIN_RATE), "{rates:?}");
     }
     let alone =
         |size: (u32, u32), rate| video_bit_rate(size.0, size.1, Some(rate), VideoCodec::H264);
@@ -1302,7 +1302,7 @@ fn each_version_of_a_ladder_says_less_than_the_one_before_it() {
     );
     // Of next to nothing, each still has something to show.
     let (_, rates) = laddered(Some(200_000));
-    assert_eq!(rates, [LEAST_RATE; 3]);
+    assert_eq!(rates, [MIN_RATE; 3]);
 }
 
 /// Video re-encoded above 60 frames a second, which HLS allows no more

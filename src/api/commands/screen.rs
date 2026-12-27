@@ -1,4 +1,4 @@
-//! `screen`: the screens connected, which windows show on.
+//! The command that lists the connected screens (`screen.`).
 
 use gpui::App;
 use serde_json::{Value, json};
@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::api::registry::{Scope, Spec};
 use crate::screens;
 
+/// The command that lists the connected screens.
 pub const COMMANDS: &[Spec] = &[Spec::query(
     "screen.ls",
     "List Screens",

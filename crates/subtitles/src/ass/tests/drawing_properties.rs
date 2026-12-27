@@ -194,7 +194,7 @@ fn a_bezier_is_cut_into_lines_no_further_from_it_than_the_tolerance(tc: TestCase
 }
 
 /// A drawing of more curves than can be cut as finely within
-/// `MOST_EDGES` is cut more coarsely, to no more than that, or each of
+/// `MAX_EDGES` is cut more coarsely, to no more than that, or each of
 /// its curves to one line.
 #[hegel::test]
 fn a_drawing_of_many_curves_is_cut_to_at_most_the_most_edges(tc: TestCase) {
@@ -228,7 +228,7 @@ fn a_drawing_of_many_curves_is_cut_to_at_most_the_most_edges(tc: TestCase) {
     let mut straight = Vec::new();
     drawing.edges(|point| point, f32::INFINITY, &mut straight);
     assert!(
-        edges.len() <= MOST_EDGES || edges == straight,
+        edges.len() <= MAX_EDGES || edges == straight,
         "{curves} curves bent {bend} cut into {} edges",
         edges.len()
     );

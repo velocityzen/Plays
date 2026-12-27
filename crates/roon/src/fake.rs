@@ -1,6 +1,8 @@
-//! A pretend Roon Server on this computer, for tests: it answers queries,
-//! has the zones it's given, and plays nothing, but keeps what it was
-//! asked, and ends a track the ways a server does.
+//! A Roon Server for tests, which runs in the same process.
+//!
+//! It answers queries, reports the zones that you give it, and records each
+//! request. It plays no sound. A test tells it when a track starts, moves or
+//! ends.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
@@ -17,58 +19,65 @@ use crate::moo::{Message, Verb};
 use crate::sood::{self, Server};
 use crate::websocket::Outgoing;
 
-/// The token it gives.
+/// The token that the server gives to an extension.
 pub const TOKEN: &str = "fake-token";
-/// The zone it has at first, and that zone's output.
+/// The id of the zone that the server has at the start.
 pub const ZONE: &str = "fake-zone";
+/// The id of the output of [`ZONE`].
 pub const OUTPUT: &str = "fake-output";
 
-/// A request it was sent.
+/// A request that the server received.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Asked {
-    /// Without its service: `play`.
+    /// The name of the request without its service, such as `play`.
     pub name: String,
+    /// The body of the request.
     pub body: Value,
 }
 
-/// A track it was given.
+/// A track that the server received.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Given {
     /// The request that gave it, which what it does is said to.
     request: u64,
+    /// The address of the audio.
     pub url: String,
-    /// What was asked of it.
+    /// The body of the request.
     pub body: Value,
 }
 
-/// Whether it answers what it's asked.
+/// How the server responds to requests.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Manners {
+    /// The server answers normally.
     Answers,
-    /// It says nothing, as one that has hung.
+    /// The server does not answer, like a server that hangs.
     Silent,
-    /// It refuses all it's asked.
+    /// The server refuses each request.
     Refuses,
 }
 
-/// What it was asked, and is doing.
+/// The state of the server and the requests that it received.
 pub struct State {
+    /// The requests that the server received, in order.
     pub asked: Vec<Asked>,
     /// Whether the user has enabled the extension.
     pub enabled: bool,
+    /// How the server responds to requests.
     pub manners: Manners,
-    /// The zones, as it says them.
+    /// The zones, in the form that the server sends them.
     pub zones: Vec<Value>,
-    /// What it plays, and what it's to play next.
+    /// The current track.
     pub playing: Option<Given>,
+    /// The track to play after the current one.
     pub next: Option<Given>,
     /// What it was asked while silent, by the requests' ids.
     unanswered: Vec<(u64, Asked)>,
-    /// How long it says a song is, in milliseconds.
+    /// The duration that the server reports for each track, in milliseconds.
     pub length: u64,
-    /// How many times it was searched for.
+    /// The number of search queries that the server received.
     pub queries: usize,
-    /// How many connections it had have ended.
+    /// The number of connections that are closed.
     pub ended: usize,
     channel: Option<Arc<Channel>>,
     /// The requests answered as things change.
@@ -78,7 +87,7 @@ pub struct State {
 }
 
 impl State {
-    /// What it was asked by the name of `name`.
+    /// Returns the bodies of all requests with this `name`.
     pub fn asked(&self, name: &str) -> Vec<&Value> {
         self.asked
             .iter()
@@ -220,6 +229,9 @@ impl State {
 /// Its state, which those waiting on it look at again as it changes.
 type Pretend = Watched<State>;
 
+/// A Roon Server for tests.
+///
+/// The server stops when this value is dropped.
 pub struct FakeServer {
     server: Server,
     state: Arc<Pretend>,
@@ -230,8 +242,10 @@ pub struct FakeServer {
     stop: Arc<Stop>,
 }
 
-/// A zone as the server says it: `id`, called `name`, its one output,
-/// `output`, at `volume` of 100, no louder than 50.
+/// Builds a zone in the form that the server sends it.
+///
+/// The zone has one output with the id `output`. Its volume is on a scale from
+/// 0 to 100, and the highest allowed volume is 50.
 pub fn zone(id: &str, name: &str, output: &str, volume: f64) -> Value {
     json!({
         "zone_id": id,
@@ -257,7 +271,12 @@ pub fn zone(id: &str, name: &str, output: &str, volume: f64) -> Value {
 }
 
 impl FakeServer {
-    /// One whose user hasn't enabled the extension, with one zone.
+    /// Starts a server with one zone, where the user has not enabled the
+    /// extension.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the server cannot open its sockets.
     pub fn start() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -313,44 +332,50 @@ impl FakeServer {
         }
     }
 
-    /// One whose user has enabled the extension.
+    /// Starts a server with one zone, where the user has enabled the
+    /// extension.
     pub fn enabled() -> Self {
         let fake = Self::start();
         fake.state().enabled = true;
         fake
     }
 
-    /// The server as a browser finds it.
+    /// Returns the server as a [`Browser`](crate::Browser) finds it.
     pub fn server(&self) -> Server {
         self.server.clone()
     }
 
-    /// Where it answers queries.
+    /// Returns the address where the server answers search queries.
     pub fn queried_at(&self) -> SocketAddr {
         self.queried
     }
 
-    /// Its state, locked: those waiting on it look at it again once it's
-    /// let go of.
+    /// Locks the state and returns it.
+    ///
+    /// When the lock is released, each thread that waits in
+    /// [`wait_for`](Self::wait_for) looks at the state again.
     pub fn state(&self) -> Changing<'_, State> {
         self.state.lock()
     }
 
-    /// Wait for `done` to be true of its state, however long that takes:
-    /// true once it is, for a test to assert.
+    /// Waits until `done` returns `true` for the state.
+    ///
+    /// There is no time limit. The result is always `true`, so a test can pass
+    /// it to `assert!`.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
         drop(self.state.wait_until(done));
         true
     }
 
-    /// The user enables the extension.
+    /// Enables the extension, as the user does in the settings of Roon.
     pub fn enable(&self) {
         let mut state = self.state();
         state.enabled = true;
         state.let_in();
     }
 
-    /// Go on, once it was silent, with what it was asked meanwhile.
+    /// Answers the requests that arrived while the server was
+    /// [`Silent`](Manners::Silent).
     pub fn answer_at_last(&self) {
         let mut state = self.state();
         state.manners = Manners::Answers;
@@ -359,13 +384,13 @@ impl FakeServer {
         }
     }
 
-    /// What it was given plays.
-    pub fn plays(&self) {
+    /// Reports that the current track plays.
+    pub fn report_playing(&self) {
         self.say("Playing");
     }
 
-    /// It's this far into what it plays, in seconds.
-    pub fn is_at(&self, seconds: u64) {
+    /// Reports that the current track is at this position, in seconds.
+    pub fn report_position(&self, seconds: u64) {
         let state = self.state();
         if let Some(playing) = &state.playing {
             let body = json!({"seek_position_ms": seconds * 1000});
@@ -373,7 +398,8 @@ impl FakeServer {
         }
     }
 
-    /// Say `name` of what it plays, which goes on.
+    /// Sends the message `name` about the current track, which continues to
+    /// play.
     pub fn say(&self, name: &str) {
         let state = self.state();
         if let Some(playing) = &state.playing {
@@ -381,7 +407,7 @@ impl FakeServer {
         }
     }
 
-    /// What it plays is over, as `name` says.
+    /// Ends the current track with the message `name`.
     pub fn finish(&self, name: &str) {
         let mut state = self.state();
         if let Some(playing) = state.playing.take() {
@@ -389,9 +415,12 @@ impl FakeServer {
         }
     }
 
-    /// What it plays comes to its end, and it goes on to what it was given
-    /// to play next.
-    pub fn go_on(&self) {
+    /// Ends the current track and starts the next one.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no next track.
+    pub fn start_next(&self) {
         let mut state = self.state();
         let next = state.next.take().expect("something to go on to");
         if let Some(playing) = state.playing.replace(next) {
@@ -404,9 +433,10 @@ impl FakeServer {
         }
     }
 
-    /// What it plays comes to its end, and what it was given to play next
-    /// with it, unplayed: as where that's of another rate or depth.
-    pub fn go_no_further(&self) {
+    /// Ends the current track and discards the next one without playing it. A
+    /// server does this when the next track has a different sample rate or bit
+    /// depth.
+    pub fn discard_next(&self) {
         let mut state = self.state();
         let over = [state.playing.take(), state.next.take()];
         for given in over.into_iter().flatten() {
@@ -414,7 +444,7 @@ impl FakeServer {
         }
     }
 
-    /// The session is over there, as `name` says.
+    /// Ends the session with the message `name`.
     pub fn finish_session(&self, name: &str) {
         let mut state = self.state();
         if let Some(session) = state.session.take() {
@@ -422,7 +452,7 @@ impl FakeServer {
         }
     }
 
-    /// Its zones are these from now on, those before gone.
+    /// Replaces all zones with `zones`.
     pub fn set_zones(&self, zones: Vec<Value>) {
         let mut state = self.state();
         let before = std::mem::replace(&mut state.zones, zones);
@@ -433,25 +463,26 @@ impl FakeServer {
         }
     }
 
-    /// Ask the extension for `name`, as the server does.
+    /// Sends the request `name` to the extension.
     pub fn ask(&self, name: &str) {
         let state = self.state();
         state.send(&Message::request(7, name, Value::Null));
     }
 
-    /// Ping it as a WebSocket is.
+    /// Sends a WebSocket ping to the extension.
     pub fn ping(&self) {
         if let Some(channel) = &self.state().channel {
             let _ = channel.write(Outgoing::Ping(b"there?"));
         }
     }
 
-    /// Go off the network: its connection closed, and no more taken.
+    /// Removes the server from the network. It closes its connection and
+    /// accepts no new ones.
     pub fn go_away(&mut self) {
         self.listening = None;
     }
 
-    /// Close the connection, as a server that restarts does.
+    /// Closes the connection, as a server does when it restarts.
     pub fn drop_connection(&self) {
         let channel = self.state().channel.take();
         if let Some(channel) = channel {

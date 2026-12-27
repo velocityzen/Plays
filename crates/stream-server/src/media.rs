@@ -1,5 +1,4 @@
-//! Opening a source and reading what is in it: the container, how long it
-//! is, and each stream's codec, size, bit depth, HDR and channels.
+//! The source of a cast, and the information about its streams.
 
 use std::io::Read as _;
 use std::path::Path;
@@ -18,13 +17,17 @@ use crate::Error;
 use crate::adjust::Adjustments;
 use crate::profile::{AudioCodec, Container, Hdr, VideoCodec};
 
-/// Where a cast's media comes from.
+/// The source of the media of a cast.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Source {
+    /// A file on this computer.
     File(std::path::PathBuf),
-    /// A stream's URL; `live` when it has no end to seek in.
+    /// A stream on the network.
     Stream {
+        /// The URL of the stream.
         url: String,
+        /// Whether the stream is live, so that it has no end and a device
+        /// cannot seek in it.
         live: bool,
     },
 }
@@ -42,40 +45,57 @@ impl Source {
     }
 }
 
-/// Whether what opens a source is to stop reading it.
+/// A function that returns `true` when an [`Opener`] must stop.
+///
+/// Call it regularly while you read the source or wait for the network.
 pub type Stopped = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Where a stream is read from, in seconds from its start, as its
-/// playlists list it.
+/// A position in a stream, in seconds from the start of the stream.
+///
+/// The positions follow the times in the playlists of the stream. The server
+/// gives a place to an [`Opener`] to open the stream near the segment that it
+/// makes next.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
-    /// Its picture, and what comes in the same segments.
+    /// The position of the picture, and of the other streams in the same
+    /// segments.
     pub picture: f64,
-    /// Sound and subtitles in segments of their own.
+    /// The position of sound and subtitles that have segments of their own.
+    ///
+    /// It can be a little earlier than the position of the picture.
     pub sound: f64,
 }
 
-/// Where the segments of an HLS stream start, as its playlist lists them,
-/// in seconds from its start.
+/// The start times of the segments of an HLS stream, from its playlist.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listed {
+    /// The start of each segment, in seconds from the start of the stream.
     pub starts: Vec<f64>,
-    /// Whether it says that each starts with a keyframe.
+    /// Whether the playlist says that each segment starts with a keyframe.
+    ///
+    /// A keyframe is a picture that a decoder can decode without other
+    /// pictures.
     pub independent: bool,
 }
 
-/// A source opened.
+/// An open source.
 pub struct Opened {
+    /// The FFmpeg input to read from.
     pub input: Input,
-    /// Where its segments start, for an HLS stream that ends, whose times
-    /// run on through all of it.
+    /// The segments of an HLS stream that has an end.
+    ///
+    /// `None` for any other source, and for a stream whose timestamps do not
+    /// increase from its start to its end.
     pub listed: Option<Listed>,
-    /// Whether it's read from the place asked for, not from its start.
+    /// Whether the input starts at the [`Place`] that the server asked for.
+    ///
+    /// `false` if it starts at the beginning of the source.
     pub placed: bool,
 }
 
 impl From<Input> for Opened {
-    /// Read from its start.
+    /// Returns a source that is open at its beginning, without a list of
+    /// segments.
     fn from(input: Input) -> Self {
         Self {
             input,
@@ -85,9 +105,11 @@ impl From<Input> for Opened {
     }
 }
 
-/// What opens a cast's source, each time the server reads it: FFmpeg,
-/// unless the app gives the server its own (`Server::opening`), which
-/// reads an HLS stream's playlists as Plays reads them.
+/// The function that opens the source of a cast.
+///
+/// The server calls it each time that it starts to read the source. The default
+/// opens files and streams with FFmpeg. To open them in another way, give your
+/// own function to [`Server::with_openers`](crate::Server::with_openers).
 #[derive(Clone, Default)]
 pub struct Opener(Option<Arc<Open>>);
 
@@ -96,6 +118,13 @@ pub struct Opener(Option<Arc<Open>>);
 type Open = dyn Fn(&Source, Option<Place>, Stopped) -> Result<Opened, String> + Send + Sync;
 
 impl Opener {
+    /// Creates an opener from a function.
+    ///
+    /// The function gets the source, the place to open it at, and a function
+    /// that tells it when to stop. It opens the source at the beginning if
+    /// there is no place, or if it cannot open the source there. In that case
+    /// it sets [`Opened::placed`] to `false`. If it fails, it returns the
+    /// reason as text.
     pub fn new(
         open: impl Fn(&Source, Option<Place>, Stopped) -> Result<Opened, String> + Send + Sync + 'static,
     ) -> Self {
@@ -194,41 +223,62 @@ pub(crate) mod told {
     }
 }
 
-/// What a source holds.
+/// Information about a source and its streams.
 #[derive(Clone, Debug)]
 pub struct MediaInfo {
+    /// The container format.
     pub container: Container,
-    /// Seconds, when known.
+    /// The duration in seconds, or `None` if it is not known.
     pub duration: Option<f64>,
-    /// The first timestamp, in seconds: where the timeline starts.
+    /// The first timestamp in seconds, where the timeline of the media starts.
+    ///
+    /// This is 0 if the source does not give it.
     pub start: f64,
-    /// Bits a second of all of it, where it says, or where the master
-    /// playlist of an HLS stream does.
+    /// The bit rate of the whole source in bits per second, or `None` if it is
+    /// not known.
+    ///
+    /// For an HLS stream, this is the bit rate from its master playlist.
     pub bit_rate: Option<u64>,
+    /// The streams of the source.
     pub streams: Vec<StreamInfo>,
 }
 
+/// Information about one stream of a source.
 #[derive(Clone, Debug)]
 pub struct StreamInfo {
+    /// The index of the stream in the source.
     pub index: usize,
+    /// The kind of the stream, with the information for that kind.
     pub kind: StreamKind,
+    /// The language of the stream, or `None` if the source does not give it.
     pub language: Option<String>,
+    /// The title of the stream, or `None` if it has no title.
     pub title: Option<String>,
-    /// Marked as the one to play by default.
+    /// Whether the source marks this stream as a default stream.
     pub default: bool,
 }
 
+/// A kind of stream.
 #[derive(Clone, Debug)]
 pub enum StreamKind {
+    /// A video stream, or a still picture such as cover art.
     Video(VideoInfo),
+    /// An audio stream.
     Audio(AudioInfo),
+    /// A subtitle stream.
     Subtitle {
-        /// Text, rather than pictures (PGS, DVD).
+        /// Whether the subtitles are text.
+        ///
+        /// `false` for bitmaps, such as PGS and DVD subtitles.
         text: bool,
-        /// ASS or SSA, placed, colored and moved as only drawing them
-        /// shows: a device given them as text loses all that.
+        /// Whether the subtitles are in the ASS or SSA format, which has its
+        /// own positions, colors and movement.
+        ///
+        /// A device that gets these subtitles as plain text does not show the
+        /// styles.
         styled: bool,
     },
+    /// A stream of another kind, for example an attachment.
     Other,
 }
 
@@ -251,61 +301,97 @@ impl Track {
     }
 }
 
+/// Information about a video stream.
 #[derive(Clone, Debug)]
 pub struct VideoInfo {
+    /// The codec of the video.
     pub codec: VideoCodec,
+    /// The width of the decoded picture in pixels.
     pub width: u32,
+    /// The height of the decoded picture in pixels.
     pub height: u32,
+    /// The number of bits for each color sample, or 8 if it is not known.
     pub bit_depth: u8,
+    /// The number of frames per second, or `None` if it is not known.
     pub frame_rate: Option<f64>,
+    /// The high dynamic range (HDR) format, or `None` for standard dynamic
+    /// range (SDR).
     pub hdr: Option<Hdr>,
-    /// HDR10 or HLG, as a player without Dolby Vision shows the picture: as
-    /// `hdr` is, or Dolby Vision's base layer's, by its colors. None for
-    /// SDR, and for a picture in IPT, which only its reshaping makes HDR.
+    /// The HDR format that a player without Dolby Vision shows.
+    ///
+    /// For Dolby Vision, this is the format of the base layer, the part that
+    /// every decoder can show. For other video, it is the same as
+    /// [`hdr`](Self::hdr). `None` for SDR, and if [`ipt`](Self::ipt) is
+    /// `true`.
     pub base_hdr: Option<Hdr>,
-    /// Dolby Vision whose pictures are IPT, with nothing a player without
-    /// it can show (profiles 5, 10.0 and 20): only reshaped by its RPU do
-    /// they look right, never sent without their signalling as they are.
+    /// Whether the video is Dolby Vision that a player without Dolby Vision
+    /// cannot show.
+    ///
+    /// The pictures use the IPT color space, in profiles 5, 10.0 and 20. They
+    /// look correct only after the Dolby Vision metadata is applied. The
+    /// server never sends such pictures without the metadata.
     pub ipt: bool,
-    /// Dolby Vision's profile, as its configuration says: none for other
-    /// video, and where the configuration is too short to say.
+    /// The Dolby Vision profile.
+    ///
+    /// `None` for other video, and if the stream does not say which profile it
+    /// has.
     pub dolby_vision: Option<u8>,
-    /// Cover art in an audio file, not a video.
+    /// Whether the stream is a still picture, such as cover art, and not a
+    /// video.
     pub picture: bool,
-    /// Dolby Vision's enhancement layer alone, a track of its own beside
-    /// its base layer's, which never shows alone.
+    /// Whether the stream is only the enhancement layer of Dolby Vision video.
+    ///
+    /// The base layer is in another stream. An enhancement layer cannot be
+    /// shown alone.
     pub layer_only: bool,
-    /// Dolby Vision profile 7 whose enhancement layer adds to its base
-    /// layer (FEL), as the RPU of its first picture says: re-encoded, the
-    /// master is composed of the two, which the base layer alone is no
-    /// picture of. False for a minimal one (MEL), which adds nothing, and
-    /// until `MediaInfo::find_enhancements` looks.
+    /// Whether the video is Dolby Vision profile 7 with a full enhancement
+    /// layer.
+    ///
+    /// A full enhancement layer adds detail to the base layer. The server
+    /// combines the two layers when it re-encodes the video. `false` for a
+    /// minimal enhancement layer, which adds nothing.
     pub enhanced: bool,
-    /// What a player does to show it as its file says: turns and mirrors
-    /// it as its display matrix asks, and shows it at the shape its pixels
-    /// make where they aren't square, by its container's else its coded
-    /// pictures'. Nothing else.
+    /// The changes to the picture that the file asks a player to make.
+    ///
+    /// These are the turns and the mirroring, and the aspect ratio if the
+    /// pixels are not square. The crop and the gamma always have their
+    /// defaults.
     pub own: Adjustments,
-    /// Its pixels' shape is its container's alone, its coded pictures
-    /// giving another: a copy into a stream loses it.
+    /// Whether the container and the coded pictures give different aspect
+    /// ratios.
+    ///
+    /// The one of the container is correct. A copy of the video in another
+    /// container loses it.
     pub container_aspect: bool,
-    /// Its frames are interlaced, as its stream says: each two fields,
-    /// taken a field's time apart.
+    /// Whether the frames are interlaced.
+    ///
+    /// An interlaced frame holds two fields, which show at different times.
     pub interlaced: bool,
-    /// Its parameter sets may come in its pictures, not only in its file's
-    /// header, as its tag in an MP4 or MOV says: `avc3` or `avc4` for
-    /// H.264, `hev1` for HEVC, `dvhe` or `dvav` for Dolby Vision.
+    /// Whether the pictures can carry the parameter sets, the settings that a
+    /// decoder needs.
+    ///
+    /// This is `true` for video in MP4 or MOV with the tag `avc3`, `avc4`,
+    /// `hev1`, `dvhe` or `dvav`. With other tags, only the header of the file
+    /// has the parameter sets.
     pub in_band: bool,
 }
 
+/// Information about an audio stream.
 #[derive(Clone, Debug)]
 pub struct AudioInfo {
+    /// The codec of the sound.
     pub codec: AudioCodec,
+    /// The number of channels.
     pub channels: u16,
+    /// The sample rate in Hz.
     pub sample_rate: u32,
-    /// Bits a second, where its stream says.
+    /// The bit rate in bits per second, or `None` if the stream does not give
+    /// it.
     pub bit_rate: Option<u64>,
-    /// Whether its samples are more than 16 bits deep, as its stream says.
+    /// Whether the samples have more than 16 bits.
+    ///
+    /// This is also `true` for DSD, which has one bit for each sample but a
+    /// much higher sample rate.
     pub deep: bool,
 }
 
@@ -333,7 +419,7 @@ impl MediaInfo {
                     Type::Audio => StreamKind::Audio(audio_info(&parameters)),
                     // Text the `subtitles` crate reads, where FFmpeg can't.
                     _ if ffmpeg_safe::is_subtitles(&parameters) => StreamKind::Subtitle {
-                        text: ffmpeg_safe::Described::of(parameters.id()).text
+                        text: ffmpeg_safe::CodecDescription::of(parameters.id()).text
                             || demuxed_of(&parameters).is_some(),
                         styled: is_styled(parameters.id()),
                     },
@@ -375,7 +461,7 @@ impl MediaInfo {
 
     /// Find which of its HEVC videos have an enhancement layer that adds
     /// to them (`VideoInfo::enhanced`), from their first pictures
-    /// (`enhancement::adds_to`).
+    /// (`enhancement::changes_picture`).
     pub(crate) fn find_enhancements(&mut self, input: &mut Input) {
         for stream in &mut self.streams {
             if let StreamKind::Video(video) = &mut stream.kind
@@ -383,15 +469,21 @@ impl MediaInfo {
                 && !video.layer_only
                 && !video.picture
             {
-                video.enhanced = enhancement::adds_to(input, stream.index);
+                video.enhanced = enhancement::changes_picture(input, stream.index);
             }
         }
     }
 
+    /// Returns the stream with this index, or `None` if there is no such
+    /// stream.
     pub fn stream(&self, index: usize) -> Option<&StreamInfo> {
         self.streams.iter().find(|stream| stream.index == index)
     }
 
+    /// Returns the video stream with this index.
+    ///
+    /// Returns `None` if there is no such stream, or if it is not a video
+    /// stream.
     pub fn video(&self, index: usize) -> Option<&VideoInfo> {
         match &self.stream(index)?.kind {
             StreamKind::Video(video) => Some(video),
@@ -399,6 +491,10 @@ impl MediaInfo {
         }
     }
 
+    /// Returns the audio stream with this index.
+    ///
+    /// Returns `None` if there is no such stream, or if it is not an audio
+    /// stream.
     pub fn audio(&self, index: usize) -> Option<&AudioInfo> {
         match &self.stream(index)?.kind {
             StreamKind::Audio(audio) => Some(audio),
@@ -546,13 +642,13 @@ fn is_interlaced(order: u32) -> bool {
 
 /// How many times wider or narrower than square a pixel is taken to be at
 /// most, as the player takes it.
-const MOST_PIXEL_SHAPE: f64 = 16.0;
+const MAX_PIXEL_SHAPE: f64 = 16.0;
 
 /// A stream's pixels' shape: its container's, else its pictures', as in
 /// FFmpeg's own players, square where neither says.
 fn pixel_shape(container: Option<f64>, coded: Option<f64>) -> f64 {
     container.or(coded).map_or(1.0, |shape| {
-        shape.clamp(1.0 / MOST_PIXEL_SHAPE, MOST_PIXEL_SHAPE)
+        shape.clamp(1.0 / MAX_PIXEL_SHAPE, MAX_PIXEL_SHAPE)
     })
 }
 
@@ -655,7 +751,6 @@ pub(crate) fn is_styled_file(path: &Path, stream: usize) -> bool {
     })
 }
 
-/// Subtitles whose cues are text, as FFmpeg's table says.
 #[cfg(test)]
 #[path = "tests/media.rs"]
 mod tests;

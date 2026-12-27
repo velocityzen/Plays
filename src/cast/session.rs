@@ -1,8 +1,9 @@
-//! What each protocol's session keeps alike: the protocol's own session
-//! with the device, until stopped; what it says as it goes, of which how
-//! the session ended is kept; and, for a device given the media again to
-//! play it once it has played to the end, where it is with what it was
-//! given.
+//! The parts that the sessions of all protocols have in common.
+//!
+//! `Core` keeps the session of the protocol crate until it is stopped, and
+//! collects its events. It remembers how the session ended. `Playback` is for
+//! a device that must get the media again to play it after its end. It
+//! remembers the state of the playback, and where to start again.
 
 use std::collections::VecDeque;
 

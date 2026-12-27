@@ -1,7 +1,7 @@
-//! RSA as AirPlay 1 wraps the key its sound is encrypted with: OAEP, with
-//! SHA-1 for the hash and the mask, under the public key whose private
-//! half every AirPort Express holds, as does every speaker made to take
-//! what one takes.
+//! RSA encryption with OAEP padding and SHA-1, for the sound of AirPlay 1.
+//!
+//! The sender encrypts the key of the sound with a public key. Every AirPort
+//! Express, and every speaker that is compatible with it, has the private key.
 
 use num_bigint::BigUint;
 use sha1::{Digest, Sha1};
@@ -21,12 +21,14 @@ const EXPONENT: u32 = 65_537;
 /// SHA-1's length.
 const HASH: usize = 20;
 
+/// A public key.
 #[derive(Clone, PartialEq, Debug)]
 pub struct PublicKey {
     modulus: BigUint,
 }
 
 impl PublicKey {
+    /// Returns the public key of the AirPort Express.
     pub fn airport() -> Self {
         Self::from_hex(AIRPORT_MODULUS)
     }
@@ -42,7 +44,8 @@ impl PublicKey {
         (self.modulus.bits() as usize).div_ceil(8)
     }
 
-    /// `message`, encrypted: it is at most the key's size less 42 bytes.
+    /// Encrypts `message`, which must be at least 42 bytes shorter than the
+    /// key.
     pub fn encrypt(&self, message: &[u8]) -> Vec<u8> {
         let size = self.size();
         assert!(
@@ -122,7 +125,7 @@ const FAKE_PRIVATE_EXPONENT: &str = concat!(
     "a628873d2bdf2b8b7dc3b0f4b5864d46df4758f72e0c25d907a7da7a02efb149",
 );
 
-/// A private key, for a fake speaker to unwrap the sound's key with.
+/// A private key. The speakers for tests use it.
 #[cfg(any(test, feature = "receiver"))]
 pub struct PrivateKey {
     public: PublicKey,
@@ -131,6 +134,7 @@ pub struct PrivateKey {
 
 #[cfg(any(test, feature = "receiver"))]
 impl PrivateKey {
+    /// Returns the private key of the speakers for tests.
     pub fn fake() -> Self {
         Self {
             public: PublicKey::from_hex(FAKE_MODULUS),
@@ -139,13 +143,15 @@ impl PrivateKey {
         }
     }
 
-    /// Its public half, which senders here wrap keys for the fakes with.
+    /// Returns the public key that belongs to this key.
     #[cfg(any(test, feature = "fake"))]
     pub fn public(&self) -> &PublicKey {
         &self.public
     }
 
-    /// What [`PublicKey::encrypt`] encrypted, if it was this key's.
+    /// Decrypts what [`PublicKey::encrypt`] encrypted.
+    ///
+    /// Returns `None` if the data was encrypted for another key.
     pub fn decrypt(&self, cipher: &[u8]) -> Option<Vec<u8>> {
         let size = self.public.size();
         if cipher.len() != size {

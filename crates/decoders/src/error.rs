@@ -1,20 +1,23 @@
-//! How opening a decoder, or copying a frame from the GPU, fails.
+//! The errors of this crate.
 
 use std::fmt;
 
 use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
+/// The reason that a decoder cannot be opened, or that a frame cannot be
+/// copied from the GPU.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    /// FFmpeg has no decoder for the stream's codec.
+    /// FFmpeg has no decoder for the codec of the stream.
     NoDecoder(codec::Id),
-    /// The stream's decoder couldn't be opened, as FFmpeg says.
+    /// FFmpeg cannot open the decoder.
     Open(ffmpeg::Error),
-    /// A frame couldn't be copied from the GPU, as FFmpeg says.
+    /// FFmpeg cannot copy a frame from the GPU.
     Download(ffmpeg::Error),
 }
 
+/// A result with the [`Error`] of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl fmt::Display for Error {

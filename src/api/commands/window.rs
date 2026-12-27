@@ -1,6 +1,8 @@
-//! `window`: player windows: opening one, or files into one, naming one,
-//! going from one to another and back, numbering them, closing one or the
-//! others, full screen and the screen it's on, and floating them on top.
+//! Commands and events for player windows (`window.`).
+//!
+//! They open, name, focus, number and close windows. They also control full
+//! screen, the screen that a window is on, its panels, and whether it floats
+//! on top.
 
 use gpui::{AnyWindowHandle, App, Context, Window};
 use serde::Deserialize;
@@ -19,6 +21,7 @@ use crate::recents;
 use crate::settings::{FloatOnTop, OverVideo, Panel, Save, Settings};
 use ui::theme::layout::WINDOW_SIZE;
 
+/// The commands for player windows.
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "window.ls",
@@ -631,20 +634,23 @@ const TELLS_ALL_ON: [&str; 10] = panels_told(&[], &[&WINDOW_PANELS, &BLOCK_PANEL
 /// What every panel over the video in a window hiding tells.
 const TELLS_ALL_OFF: [&str; 10] = panels_told(&[], &[&WINDOW_PANELS, &BLOCK_PANELS], Switch::Off);
 
-/// The panels over the video `window.set_ui` and `block.set_ui` show.
+/// The argument of `window.set_ui` and `block.set_ui`: the panels to show over
+/// the video.
 pub const PANELS_SHOWN: Arg = Arg::required(
     "visible",
     Kind::Choices(|| Panel::ALL.map(Panel::key).to_vec()),
     "The panels to show. The panels that you do not name hide.",
 );
 
+/// The arguments of `window.set_ui` and `block.set_ui`, as [`PANELS_SHOWN`]
+/// describes them.
 #[derive(Deserialize)]
 pub struct ShowPanels {
     #[serde(deserialize_with = "crate::api::args::words")]
     pub visible: Vec<String>,
 }
 
-/// The windows' events.
+/// The events for player windows.
 pub const EVENTS: &[EventKind] = &[
     EventKind::of_window(
         "window.created",
@@ -868,7 +874,8 @@ struct Position {
     position: usize,
 }
 
-/// What `window.ls` says of each player window, in order.
+/// Returns the items of `window.ls`, one for each player window in the order
+/// of their numbers.
 pub fn summaries(cx: &App) -> Result<Vec<Value>, Error> {
     let front = target::front_window(cx);
     target::windows(cx)
@@ -1021,21 +1028,25 @@ fn floats(mode: FloatOnTop, cx: &App) -> bool {
     cx.global::<Settings>().float_on_top == mode
 }
 
-/// Bring player window `number`, from 1 in the order they opened, to the
-/// front: by its number alone (`#`), none if there's none, whatever is
-/// labeled so or has an id ending so.
+/// Returns the action that brings the player window with this number to the
+/// front. The first window is 1.
+///
+/// It uses only the number, and never a label or an id that has the same
+/// digits. If no window has the number, the command does nothing.
 pub fn focus(number: usize) -> Run {
     Run(Invocation::new("window.focus")
         .in_window(format!("#{number}"))
         .from(Source::Action))
 }
 
-/// Give the window in front the number `number`, from 1.
+/// Returns the action that gives this number to the window in front. The first
+/// window is 1.
 pub fn move_to(number: usize) -> Run {
     Run::with("window.move", json!({"position": number}))
 }
 
-/// Show the window in front full screen on the screen `id`.
+/// Returns the action that shows the window in front in full screen on a
+/// screen. `id` is the id from `screen.ls`.
 pub fn show_on_screen(id: u32) -> Run {
     Run::with("window.show_on_screen", json!({"screen": id}))
 }

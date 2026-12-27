@@ -1,5 +1,8 @@
-//! What `window.ls`, `window.inspect`, `block.ls` and `block.inspect` say
-//! of a window and its blocks, as JSON; and what events see of them.
+//! Describes a window and its blocks as JSON for the API.
+//!
+//! The commands `window.ls`, `window.inspect`, `block.ls` and `block.inspect`
+//! return these descriptions. This module also makes the snapshot of a window
+//! from which the API finds its events.
 
 use gpui::{App, Entity, Window};
 use serde_json::{Map, Value, json};
@@ -11,9 +14,12 @@ use crate::player_window::float::Frame;
 use crate::screens;
 
 impl PlayerWindow {
-    /// What `window.ls` says of it: its id, label and title, its `number`
-    /// (from 1, as ⌥⌘1 to ⌥⌘9 go to it), whether it's in `front`, and how
-    /// many blocks it has.
+    /// Returns what the command `window.ls` says about the window.
+    ///
+    /// This is its id, its label, its title and the number of its blocks.
+    /// `number` is the number of the window, which counts from 1 in the order
+    /// of the shortcuts ⌥⌘1 to ⌥⌘9. `front` is `true` if the window is in
+    /// front.
     pub fn summary(&self, number: usize, front: bool, cx: &App) -> Map<String, Value> {
         let mut summary = Map::new();
         summary.insert("id".into(), json!(self.id().to_string()));
@@ -25,11 +31,19 @@ impl PlayerWindow {
         summary
     }
 
-    /// All `window.inspect` says of it: its summary; where it is, in
-    /// points, and on which screen; whether it's full screen and floats
-    /// on top; the panels over the video it shows in blocks opened in it;
-    /// its blocks, as `block.ls` says; how they were arranged by hand; and
-    /// those that float.
+    /// Returns what the command `window.inspect` says about the window.
+    ///
+    /// This adds the following to the [`summary`](Self::summary), with the
+    /// same `number` and `front`:
+    ///
+    /// - Its bounds in points, and the id of its screen.
+    /// - Whether it is in full screen, shows only its video, and stays above
+    ///   other apps.
+    /// - The panels that new blocks show over their videos.
+    /// - Its blocks, as in [`blocks_listed`](Self::blocks_listed), instead of
+    ///   their number.
+    /// - The arrangement that the user made, or `null`, and the blocks that
+    ///   float.
     pub fn inspect(
         &self,
         number: usize,
@@ -61,9 +75,15 @@ impl PlayerWindow {
         inspected
     }
 
-    /// What `block.ls` says of each block, in the grid's order, then those
-    /// that float: its summary, its number there and as the blocks are read
-    /// (each from 1), whether keys go to it, and where it floats.
+    /// Returns what the command `block.ls` says about each block.
+    ///
+    /// The blocks in the grid come first, in its order, and then those that
+    /// float. Each entry is the summary of the block with these fields:
+    ///
+    /// - `number`: its place in this order, from 1.
+    /// - `read`: its place in reading order, from 1.
+    /// - `front`: whether the block gets the keys.
+    /// - `floating`: its position and size if it floats, or else `null`.
     pub fn blocks_listed(&self, cx: &App) -> Vec<Value> {
         self.blocks
             .iter()
@@ -74,9 +94,8 @@ impl PlayerWindow {
             .collect()
     }
 
-    /// What events see of it: its label, full screen, its blocks, how
-    /// they were arranged by hand, those that float, the one filling it and
-    /// the one keys go to.
+    /// Returns a snapshot of the window and its blocks. The API compares
+    /// snapshots to find the events that it sends.
     pub fn seen(&self, window: &Window, cx: &App) -> WindowSeen {
         let id = |view: Entity<Block>| view.read(cx).id();
         let maximized = self
@@ -109,8 +128,11 @@ impl PlayerWindow {
         }
     }
 
-    /// All `block.inspect` says of `block`, as `block.ls` does and more, with
-    /// its window's id and title; none if it isn't here.
+    /// Returns what the command `block.inspect` says about `block`.
+    ///
+    /// This has the fields of [`blocks_listed`](Self::blocks_listed) and more,
+    /// and also the id and the title of the window. Returns `None` if the
+    /// block is not in this window.
     pub fn inspect_block(&self, block: &Entity<Block>, cx: &App) -> Option<Value> {
         self.place_of(block.entity_id())?;
         let mut inspected = self.placed(block.read(cx).inspect(cx), block, cx);
@@ -135,7 +157,7 @@ impl PlayerWindow {
         about.insert("number".into(), number(self.place_of(id)));
         about.insert("read".into(), number(read));
         about.insert("front".into(), json!(front));
-        let floating = self.float_frame(id).map(Frame::told);
+        let floating = self.float_frame(id).map(Frame::to_json);
         about.insert("floating".into(), json!(floating));
         about
     }

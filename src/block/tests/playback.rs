@@ -273,9 +273,11 @@ fn casting_keeps_the_player_here_awake_and_it_rests_again_once_the_cast_ends(
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.read_with(&cx, |block, _| {
         block.player().rest_after(rest, Duration::from_secs(60))

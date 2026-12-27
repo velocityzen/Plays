@@ -1,6 +1,8 @@
-//! CEA-608 and CEA-708 captions in the video's own packets
-//! (`subtitles::captions`): a track of each once a packet carries them,
-//! decoded, while it's picked, from the video's packets as the video is.
+//! Decodes the CEA-608 and CEA-708 captions inside the packets of a video.
+//!
+//! Each of the two formats becomes a track when a packet first contains it. If
+//! one of these tracks plays, its captions are decoded from the same packets
+//! as the video.
 
 use ffmpeg::Packet;
 use ffmpeg_next as ffmpeg;
@@ -34,7 +36,8 @@ pub(super) struct VideoCaptions {
 const KINDS: [Kind; 2] = [Kind::Cea608, Kind::Cea708];
 
 impl VideoCaptions {
-    /// The captions `stream` may carry, if its codec can.
+    /// Returns a reader for the captions of `stream`, or `None` if its codec
+    /// cannot contain captions.
     pub fn of(stream: &StreamInfo) -> Option<Self> {
         let parameters = &stream.parameters;
         let video = Video::named(parameters.id().name())?;
@@ -51,7 +54,8 @@ impl VideoCaptions {
         })
     }
 
-    /// Which captions track `index` is, if it's one of these.
+    /// Returns the caption format of the track `index`, or `None` if it is not
+    /// a caption track.
     pub fn kind(&self, index: usize) -> Option<Kind> {
         KINDS
             .into_iter()
@@ -59,8 +63,10 @@ impl VideoCaptions {
             .find_map(|(kind, track)| (track == Some(index)).then_some(kind))
     }
 
-    /// A kind of captions found whose track's yet to be numbered, with
-    /// its index, the `next` free.
+    /// Gives an index to a caption format that was found and has no track yet.
+    ///
+    /// `next` returns the next free index. Returns `None` if every format that
+    /// was found has a track.
     pub fn number(&mut self, next: impl FnOnce() -> usize) -> Option<(usize, Kind)> {
         let at = self.found.iter().position(|found| *found)?;
         self.found[at] = false;
@@ -69,10 +75,13 @@ impl VideoCaptions {
         Some((index, KINDS[at]))
     }
 
-    /// Read a packet of the video for its pairs, decoded by `decoder`,
-    /// where they're picked, into cues on the media's timeline (which
-    /// starts at `offset`) in the order its pictures show. Each kind
-    /// first carried is `number`ed after.
+    /// Reads the captions in a video packet.
+    ///
+    /// If a caption track plays, `decoder` decodes them, and `cue` gets each
+    /// cue in the order in which the pictures show. `offset` is the time in
+    /// the timestamps of the file where the media starts. Call
+    /// [`number`](Self::number) after this, because the packet can contain a
+    /// new format.
     pub fn read(
         &mut self,
         packet: &Packet,
@@ -123,7 +132,7 @@ impl VideoCaptions {
         }
     }
 
-    /// At the video's end, decode what's held.
+    /// Decodes the captions that are still held back, at the end of the video.
     pub fn finish(
         &mut self,
         decoder: Option<&mut SubtitleDecoder>,
@@ -142,7 +151,7 @@ impl VideoCaptions {
         });
     }
 
-    /// After a seek: what's held goes.
+    /// Drops the captions that are held back, after a seek.
     pub fn reset(&mut self) {
         self.ordered.clear();
     }

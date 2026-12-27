@@ -1,5 +1,7 @@
-//! What the telemetry window shows, read from the app at once (`Facts`),
-//! and the lines it shows it in, under headings (`sections`).
+//! The state that the telemetry window shows, and the lines of text for it.
+//!
+//! [`read`] reads the state of the app as [`Facts`], and [`sections`] turns it
+//! into lines under headings.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -15,91 +17,100 @@ use media::decoder::pool;
 use media::frame_cache::FrameCache;
 use media::player::PlaybackStats;
 
-/// Bytes in a mebibyte.
+/// The number of bytes in a mebibyte.
 pub const MIB: u64 = 1024 * 1024;
 
-/// The app's state, read at once.
+/// The state of the app at one moment.
 #[derive(Clone, Debug)]
 pub struct Facts {
     pub usage: Usage,
-    /// The cores the process kept busy since the read before, and its
-    /// decoder processes; none for the first read.
+    /// The average number of CPU cores that were busy since the last reading,
+    /// for the process and for its decoder processes. `None` for the first
+    /// reading.
     pub cpu: Option<(f64, f64)>,
-    /// How long Plays has run.
+    /// The time since Plays started. `None` until [`started`](super::started)
+    /// is called.
     pub uptime: Option<Duration>,
-    /// Each frame cache, in the order its players are.
+    /// The frame caches, in the order of their first players.
     pub caches: Vec<Cache>,
     pub pool: Pool,
     pub players: Vec<Player>,
     pub windows: Windows,
-    /// Each audio output, the app's first: where its sound goes, and how
-    /// many players it mixes.
+    /// The audio outputs, with the output of the app first. Each has the place
+    /// where its sound goes, and the number of players that it mixes.
     pub outputs: Vec<(String, usize)>,
-    /// Each block casting: its name, and the device's, with its protocol.
+    /// The blocks that cast. Each has the title of the block, and the name and
+    /// protocol of the device.
     pub casts: Vec<(String, String)>,
     pub server: Load,
 }
 
-/// A frame cache: the name of the file of its first player, how many
-/// players share it, the frames it keeps, and the bytes they take and
-/// may take.
+/// The state of a frame cache.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cache {
+    /// The name of the file of its first player.
     pub file: String,
+    /// The number of players that share it.
     pub players: usize,
+    /// The number of frames in it.
     pub frames: usize,
+    /// The size of its frames, in bytes.
     pub used: usize,
+    /// The largest size that it can have, in bytes.
     pub bound: usize,
 }
 
-/// The pool of decoders on the GPU.
+/// The pool of hardware decoders that players share.
 #[derive(Clone, Copy, Debug)]
 pub struct Pool {
     pub policy: Policy,
-    /// Decoders at work, and kept for the next task.
+    /// The number of decoders that work now.
     pub at_work: usize,
+    /// The number of unused decoders that the pool keeps for reuse.
     pub kept: usize,
-    /// Background packets decoding, and waiting for room.
+    /// The number of background packets that decode now.
     pub background: usize,
+    /// The number of background packets that wait for capacity.
     pub waiting: usize,
     pub stats: Stats,
-    /// The part of the hardware playback takes now.
+    /// The part of the capacity of the hardware that playback takes now, from
+    /// 0 to 1.
     pub playing: f64,
 }
 
-/// A block's player.
+/// The player of a block.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Player {
     pub name: String,
     pub decoding: Decoding,
     pub stats: PlaybackStats,
-    /// Its prefetching: none till started, else whether it decodes now.
+    /// Whether prefetching decodes now. `None` until prefetching starts.
     pub prefetch: Option<bool>,
-    /// Its previews: none till started, else whether its thread runs, and
-    /// whether it holds a decoder.
+    /// The state of previews: whether their thread runs, and whether it holds
+    /// a decoder. `None` until previews start.
     pub preview: Option<(bool, bool)>,
 }
 
 /// How a player decodes its video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decoding {
-    /// Not known yet, or there's none.
+    /// There is no video, or the file has not opened yet.
     Nothing,
-    /// On the GPU, through the API named.
+    /// On the GPU, through the API with this name.
     Gpu(&'static str),
     Cpu,
 }
 
-/// The windows open.
+/// The numbers of open windows and blocks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Windows {
     pub players: usize,
     pub blocks: usize,
-    /// Every window, Settings and this one among them.
+    /// The number of all windows, including Settings and the telemetry window.
     pub all: usize,
 }
 
-/// The numbers kept for their graphs.
+/// A number that the telemetry window keeps a graph of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
     Memory,
@@ -110,6 +121,7 @@ pub enum Kept {
 }
 
 impl Kept {
+    /// All numbers with a graph, in the order in which the window stores them.
     pub const ALL: [Self; 5] = [
         Self::Memory,
         Self::DecoderMemory,
@@ -118,7 +130,7 @@ impl Kept {
         Self::Decoders,
     ];
 
-    /// One of its values, as it's written.
+    /// Returns `value` as text, with the unit of this number.
     pub fn shown(self, value: f64) -> String {
         match self {
             Self::Memory | Self::DecoderMemory | Self::CacheBytes => bytes(value as u64),
@@ -129,7 +141,7 @@ impl Kept {
 }
 
 impl Facts {
-    /// What `kept` is now; none where it isn't known.
+    /// Returns the current value of `kept`, or `None` if it is not known.
     pub fn kept(&self, kept: Kept) -> Option<f64> {
         match kept {
             Kept::Memory => Some(self.usage.memory as f64),
@@ -143,10 +155,12 @@ impl Facts {
     }
 }
 
-/// The app's state now, with the process's `usage`, and the usage read
-/// before it to tell the CPU's use by.
+/// Reads the state of the app.
+///
+/// `usage` is the current use of the process, and `before` is the use at the
+/// last reading, to calculate the CPU use.
 pub fn read(usage: Usage, before: Option<&Usage>, cx: &App) -> Facts {
-    let blocks = crate::player_window::all::views(cx);
+    let blocks = crate::player_window::all::blocks(cx);
     let mut caches: Vec<(Arc<FrameCache>, Cache)> = Vec::new();
     let mut players = Vec::new();
     let mut casts = Vec::new();
@@ -229,8 +243,8 @@ pub fn read(usage: Usage, before: Option<&Usage>, cx: &App) -> Facts {
     }
 }
 
-/// A line: what it's about, what's known, and the number kept for its
-/// graph, if one is.
+/// A line of the window: a label, a value, and the number whose graph it
+/// shows, if there is one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub label: String,
@@ -238,7 +252,7 @@ pub struct Line {
     pub kept: Option<Kept>,
 }
 
-/// A group of lines under its heading.
+/// A heading with its lines.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub title: &'static str,
@@ -265,7 +279,7 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// The lines of `facts`, under a heading for each part of the app.
+/// Returns the lines for `facts`, under one heading for each part of the app.
 pub fn sections(facts: &Facts) -> Vec<Section> {
     vec![
         Section {
@@ -528,8 +542,7 @@ fn decimals(value: f64, places: usize) -> String {
     }
 }
 
-/// A size in bytes, in the largest of B, KiB, MiB and GiB it is one of,
-/// to a tenth.
+/// Returns a size as text in B, KiB, MiB or GiB, with at most one decimal.
 pub fn bytes(bytes: u64) -> String {
     let units = [("GiB", 1024 * MIB), ("MiB", MIB), ("KiB", 1024)];
     match units.into_iter().find(|&(_, size)| bytes >= size) {
@@ -538,7 +551,8 @@ pub fn bytes(bytes: u64) -> String {
     }
 }
 
-/// Cores kept busy, as a percentage of one, as Activity Monitor has it.
+/// Returns a number of busy cores as a percentage of one core, as Activity
+/// Monitor shows it.
 pub fn cores(cores: f64) -> String {
     format!("{}%", (cores * 100.0).round())
 }
@@ -548,7 +562,7 @@ fn milliseconds(time: Duration) -> String {
     format!("{} ms", time.as_millis())
 }
 
-/// How long Plays has run, in its two largest units.
+/// Returns a time as text in its two largest units, such as hours and minutes.
 pub fn uptime(time: Duration) -> String {
     let seconds = time.as_secs();
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);

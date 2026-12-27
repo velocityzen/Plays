@@ -55,7 +55,7 @@ fn a_line_of_no_length_shows_only_where_its_file_doesnt_give_lengths() {
     let mut unsaid = Words::of_track(codec::Id::SUBRIP, &decoder, None, None);
     let shown = unsaid.read(&mut decoder, &line, AT).unwrap();
     assert_eq!((shown.start, shown.end), (1.5, End::Unknown));
-    let mut given = unsaid.lengths_given(true);
+    let mut given = unsaid.with_durations(true);
     assert!(given.read(&mut decoder, &line, AT).is_none());
 }
 
@@ -74,7 +74,7 @@ fn a_sami_files_class_shows_till_its_next_sync_whatever_the_others_say() {
     let mut decoder = decoder_of(codec::Id::SAMI);
     let of = |class: Option<&str>| {
         Words::of_track(codec::Id::SAMI, &decoder_of(codec::Id::SAMI), None, None)
-            .showing(class.map(str::to_owned))
+            .with_class(class.map(str::to_owned))
     };
     let sync = b"<SYNC Start=1000><P Class=ENCC>Hello<P Class=FRCC>Bonjour";
     let clears = b"<SYNC Start=2000><P Class=ENCC>&nbsp;";

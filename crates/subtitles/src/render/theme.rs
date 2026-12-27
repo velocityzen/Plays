@@ -1,29 +1,42 @@
-//! Subtitles' sizes. Sizes in `em` are shares of the subtitles' font size.
+//! Sizes that the layout of subtitles uses.
+//!
+//! A size in em is a multiple of the font size of the subtitles.
 
-/// The font size at 100%, as a share of the picture's visible height,
-/// and the least and most it is in pixels.
+/// Font size at a size setting of 1.0, as a fraction of the visible height of
+/// the picture.
 pub const FONT_SIZE: f32 = 0.05;
+/// Smallest font size, in pixels.
 pub const MIN_FONT_SIZE: f32 = 13.;
+/// Largest font size, in pixels.
 pub const MAX_FONT_SIZE: f32 = 48.;
-/// Line height, in em.
+/// Height of a row of text, in em.
 pub const LINE_HEIGHT: f32 = 1.2;
-/// How much of the width lines wrap at.
+/// Width at which rows wrap, as a fraction of the available width.
 pub const WRAP_WIDTH: f32 = 0.9;
-pub use crate::placing::{MIN_BOTTOM, TEXT_HEIGHT};
-/// The room between subtitles and the controls when they show, in em.
+pub use crate::placing::{LAYOUT_HEIGHT, MIN_BOTTOM};
+/// Space between the subtitles and the player controls, in em.
 pub const ABOVE_CONTROLS: f32 = 0.25;
-/// The outline's or shadow's opacity and width (in em, at least a pixel),
-/// and how far the shadow is down and right, in widths.
+/// Opacity of the outline or the shadow.
 pub const EDGE_OPACITY: f32 = 0.85;
+/// Width of the outline, in em. The outline is at least one pixel wide.
 pub const EDGE_WIDTH: f32 = 0.075;
+/// Distance of the shadow down and to the right, as a multiple of the outline
+/// width.
 pub const SHADOW_OFFSET: f32 = 1.3;
-/// The background box's padding either side and corner radius, in em.
+/// Space between the text and the left and right sides of its background box,
+/// in em.
 pub const BACKGROUND_PADDING: f32 = 0.3;
+/// Radius of the corners of the background box, in em.
 pub const BACKGROUND_RADIUS: f32 = 0.12;
-/// ASS and SSA lines wrap at least this much of the picture's width,
-/// whatever their margins.
+/// Smallest width at which ASS and SSA lines wrap, as a fraction of the
+/// picture width.
+///
+/// It applies if the margins of a line leave less space.
 pub const MIN_WRAP: f32 = 0.25;
-/// An outline is the text drawn around itself in rings this far apart
-/// at most, in pixels, and no more rings than this.
-pub const OUTLINE_RING: f32 = 3.;
-pub const OUTLINE_RINGS: f32 = 3.;
+/// Largest distance between two rings of an outline, in pixels.
+///
+/// An outline can consist of copies of the text, which are placed in rings
+/// around it.
+pub const MAX_OUTLINE_RING_DISTANCE: f32 = 3.;
+/// Largest number of rings of an outline.
+pub const MAX_OUTLINE_RINGS: f32 = 3.;

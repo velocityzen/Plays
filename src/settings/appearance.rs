@@ -1,16 +1,16 @@
-//! The settings on the Appearance and Windows panes: the icon, the blocks
-//! and what shows over them, and how windows float and go full screen.
+//! The settings on the Appearance and Windows panes: the icon, the look of the
+//! blocks, the panels over the video, and the behavior of windows.
 
 use serde::{Deserialize, Serialize};
 
 use super::Rgb;
 
-/// The color of Plays' icon (`app::icon`): in the Dock and Finder on
-/// macOS, in the desktop's launchers on Linux.
+/// The color of the app icon. macOS shows it in the Dock and the Finder, and
+/// Linux shows it in the launchers of the desktop.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IconColor {
-    /// The app's own, as it's built.
+    /// The original color of the app.
     #[default]
     Pink,
     Red,
@@ -25,8 +25,8 @@ pub enum IconColor {
 }
 
 impl IconColor {
-    /// The square's color at its top and two thirds of the way down, as
-    /// macOS draws the icon, it the same below.
+    /// Returns the two colors of the background: the one at the top, and the
+    /// one at two thirds of the height. Below that, the color does not change.
     pub fn gradient(self) -> (Rgb, Rgb) {
         let (top, bottom) = match self {
             Self::Pink => (0xff008a, 0xff005e),
@@ -43,7 +43,8 @@ impl IconColor {
         (Rgb(top), Rgb(bottom))
     }
 
-    /// The glyph's color: white, but dark on White.
+    /// Returns the color of the symbol on the icon. It is white, or dark on
+    /// the white icon.
     pub fn glyph(self) -> Rgb {
         match self {
             Self::White => Rgb(0x1c1c1e),
@@ -52,28 +53,30 @@ impl IconColor {
     }
 }
 
-/// Which of several blocks in a window has the focus, in front: the one
-/// shortcuts and the menu bar's commands go to.
+/// The rule that decides which block of a window has the focus. Shortcuts and
+/// the commands of the menu bar go to this block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BlockFocus {
-    /// The one the mouse is over, or was last.
+    /// The block under the mouse. If the mouse leaves the window, the last
+    /// block keeps the focus.
     UnderMouse,
-    /// The one clicked last, or gone to from the keyboard, as a window is.
+    /// The block that the user last clicked, or selected with the keyboard.
     Clicked,
 }
 
-/// How much of the name of the file it plays a block's top bar shows,
-/// where there's room for it; a label the block was given shows as given.
+/// How the top bar of a block shows the name of its file. A label of the block
+/// always shows without changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FileNames {
     Full,
-    /// Without its extension.
+    /// The name without its extension.
     NoExtension,
     Off,
 }
 
+/// When the controls of a block are visible.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlsVisibility {
@@ -81,29 +84,31 @@ pub enum ControlsVisibility {
     OnHover,
 }
 
-/// How wide the controls' panel is.
+/// The width of the panel with the controls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ControlsSize {
-    /// As its block.
+    /// The width of the block.
     Full,
-    /// As its buttons need, in the middle of the block.
+    /// Only the width that the buttons need, in the middle of the block.
     Compact,
 }
 
-/// Which panels show over the video, each turned off to keep the picture
-/// clear of it. Notes on what's wrong show whatever these say.
+/// The panels that show over the video.
+///
+/// The user can turn off each panel to see more of the picture. Error messages
+/// always show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OverVideo {
-    /// The seek bar and the buttons at the bottom.
+    /// Whether the seek bar and the buttons at the bottom show.
     pub controls: bool,
-    /// The file's name and the buttons at the top.
+    /// Whether the name of the file and the buttons at the top show.
     pub top_bar: bool,
-    /// The switcher: the reel a shortcut rolls to the track, speed, aspect
-    /// ratio, crop or tone mapping picked.
+    /// Whether the switcher shows. It is the list that a shortcut opens to
+    /// select a track, a speed, an aspect ratio, a crop or a tone mapping.
     pub track_switcher: bool,
-    /// What a shortcut changed, like the volume.
+    /// Whether short messages about changes show, for example a new volume.
     pub notes: bool,
 }
 
@@ -118,7 +123,7 @@ impl Default for OverVideo {
     }
 }
 
-/// One of the panels over the video, as `OverVideo` has them.
+/// One of the panels over the video. Each one is a field of [`OverVideo`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Panel {
     Controls,
@@ -128,7 +133,7 @@ pub enum Panel {
 }
 
 impl Panel {
-    /// Every one, in the order settings and events list them.
+    /// All panels, in the order of the settings and the events.
     pub const ALL: [Self; 4] = [
         Self::Controls,
         Self::TopBar,
@@ -136,7 +141,7 @@ impl Panel {
         Self::Notes,
     ];
 
-    /// Its key, as settings and commands name it.
+    /// Returns the name of the panel in the settings and the commands.
     pub const fn key(self) -> &'static str {
         match self {
             Self::Controls => "controls",
@@ -156,14 +161,14 @@ impl Panel {
         }
     }
 
-    /// Whether `over_video` shows it.
+    /// Returns `true` if this panel shows in `over_video`.
     pub fn shows(self, mut over_video: OverVideo) -> bool {
         *self.shown_in(&mut over_video)
     }
 }
 
 impl OverVideo {
-    /// None shown.
+    /// No panels.
     pub const NONE: Self = Self {
         controls: false,
         top_bar: false,
@@ -171,7 +176,7 @@ impl OverVideo {
         notes: false,
     };
 
-    /// The panels shown, by their keys.
+    /// Returns the keys of the panels that show.
     pub fn visible(self) -> Vec<&'static str> {
         Panel::ALL
             .into_iter()
@@ -180,18 +185,18 @@ impl OverVideo {
             .collect()
     }
 
-    /// Whether each panel shows, in the order of `Panel::ALL`.
+    /// Returns whether each panel shows, in the order of [`Panel::ALL`].
     pub fn shown(self) -> [bool; 4] {
         Panel::ALL.map(|panel| panel.shows(self))
     }
 
-    /// Whether any panel shows: all of them are on, as one.
+    /// Returns `true` if at least one panel shows.
     pub fn any(self) -> bool {
         self != Self::NONE
     }
 
-    /// The panels `visible` names, by their keys, shown, and the rest
-    /// hidden.
+    /// Creates a value in which only the panels with the keys in `visible`
+    /// show.
     pub fn showing(visible: &[impl AsRef<str>]) -> Self {
         let mut showing = Self::NONE;
         for panel in Panel::ALL {
@@ -200,9 +205,10 @@ impl OverVideo {
         showing
     }
 
-    /// With `panel` shown as `turn` has it, given whether it shows; or,
-    /// for none, each panel shown, or each hidden, as `turn` has them,
-    /// given whether any shows.
+    /// Shows or hides `panel`, or all panels if it is `None`.
+    ///
+    /// `turn` gets the current state and returns the new one. For all panels,
+    /// the current state is `true` if at least one of them shows.
     #[must_use]
     pub fn switched(mut self, panel: Option<Panel>, turn: impl FnOnce(bool) -> bool) -> Self {
         match panel {
@@ -216,8 +222,8 @@ impl OverVideo {
         }
     }
 
-    /// As it is, but for `panel`, or with none every panel, as `from` has
-    /// it.
+    /// Copies the state of `panel` from `from`, or of all panels if it is
+    /// `None`.
     #[must_use]
     pub fn with(mut self, panel: Option<Panel>, from: Self) -> Self {
         match panel {
@@ -229,9 +235,11 @@ impl OverVideo {
         }
     }
 
-    /// As it is, but for the panels `old` and `new` tell apart, which are
-    /// as `new` has them: what a window or block shows as those it's in
-    /// change.
+    /// Copies the panels that are different in `old` and `new` from `new`, and
+    /// keeps the others.
+    ///
+    /// A window or a block uses this when the settings above it change, so
+    /// that its own choices stay.
     #[must_use]
     pub fn follow(self, old: Self, new: Self) -> Self {
         let pick = |own, old, new| if old == new { own } else { new };
@@ -244,19 +252,21 @@ impl OverVideo {
     }
 }
 
-/// Whether player windows stay above other apps' windows.
+/// Whether player windows stay above the windows of other apps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FloatOnTop {
     Off,
     Always,
-    /// Only a window with something playing in it.
+    /// A window stays above only while something plays in it.
     WhilePlaying,
 }
 
 impl FloatOnTop {
-    /// `mode` turned on, or off, as `turn` has it, given whether it's on:
-    /// off, only if it's the one on.
+    /// Turns `mode` on or off, and returns the new value.
+    ///
+    /// `turn` gets whether `mode` is on now, and returns the new state. If
+    /// `mode` is off and stays off, the value does not change.
     pub fn switched(self, mode: Self, turn: impl FnOnce(bool) -> bool) -> Self {
         match (self == mode, turn(self == mode)) {
             (_, true) => mode,
@@ -266,18 +276,19 @@ impl FloatOnTop {
     }
 }
 
-/// How player windows go full screen, on macOS.
+/// How player windows go full screen on macOS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FullScreen {
-    /// In a Space of their own, as macOS has it.
+    /// In a separate Space, which is the standard way of macOS.
     #[default]
     OwnSpace,
-    /// Over their screen, leaving the other screens as they are.
+    /// Over the current screen. The other screens do not change.
     OverScreen,
 }
 
 impl FullScreen {
+    /// Returns the same value for GPUI.
     pub fn style(self) -> gpui::FullscreenStyle {
         match self {
             Self::OwnSpace => gpui::FullscreenStyle::OwnSpace,

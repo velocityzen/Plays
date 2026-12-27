@@ -1,13 +1,22 @@
-//! Update files: an install, a folder (an app bundle) or a single file (a
-//! binary), as each of its files kept from the installed version, patched
-//! from it, or whole. One with no base is the whole install; a delta has
-//! an earlier version as its base, and applies only to it, file by file.
+//! Creates and applies update files.
 //!
-//! Laid out as `UPDATER1`, the header's length (8 bytes, little-endian),
-//! the header as JSON, then the blobs it points into: zstd frames, each a
-//! file whole, or patched with the installed file as zstd's reference.
-//! Every file written is checked against its size and SHA-256, and every
-//! base file against its SHA-256 before it's used.
+//! An update file contains the whole app, or a delta from an earlier version.
+//! In a delta, each file is unchanged, patched, or whole. A delta fits only
+//! the version that it was made from.
+//!
+//! # Format
+//!
+//! An update file has these parts:
+//!
+//! 1. The 8 bytes `UPDATER1`.
+//! 2. The length of the header, as a little-endian number with 8 bytes.
+//! 3. The header, in JSON.
+//! 4. The contents of the files, as zstd frames. For a patched file, the
+//!    installed file is the zstd reference.
+//!
+//! The header contains the size and the SHA-256 of each new file, and the
+//! SHA-256 of each installed file that the delta needs. The updater checks all
+//! of them.
 
 use std::collections::HashSet;
 use std::fs;
@@ -96,25 +105,37 @@ struct Blob {
     len: u64,
 }
 
-/// What an update file made has: how many files are kept, patched and
-/// whole.
+/// The number of files in a new update file, by their kind.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Made {
+    /// The files that do not change.
     pub kept: usize,
+    /// The files that are patched.
     pub patched: usize,
+    /// The files that are included whole.
     pub whole: usize,
 }
 
-/// The versions an update file is from, if it's a delta, and to.
+/// The versions of an update file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Versions {
+    /// The version that a delta updates, or `None` if the file contains the
+    /// whole app.
     pub from: Option<String>,
+    /// The version that the update installs.
     pub to: String,
 }
 
-/// Make the update file `out` for the install at `new`, version `to`: a
-/// delta from `base`, version `from`, if there is one, else whole. Files
-/// are compressed at zstd's `level` (19 for a release).
+/// Creates the update file `out` for the app at `new`, which has the version
+/// `to`.
+///
+/// If there is a `base`, the file is a delta from that app, which has the
+/// given version. If not, the file contains the whole app. `level` is the
+/// compression level of zstd. For a release, use 19.
+///
+/// # Errors
+///
+/// Returns an error if a file cannot be read or written.
 pub fn make(
     new: &Path,
     base: Option<(&Path, &str)>,
@@ -282,7 +303,11 @@ fn compress(bytes: &[u8], reference: &[u8], level: i32) -> io::Result<Vec<u8>> {
     encoder.finish()
 }
 
-/// The versions the update file at `path` is from and to.
+/// Returns the versions of the update file at `path`.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read, or is not an update file.
 pub fn versions(path: &Path) -> Result<Versions> {
     let mut file = fs::File::open(path)?;
     let header = read_header(&mut file)?;
@@ -292,9 +317,15 @@ pub fn versions(path: &Path) -> Result<Versions> {
     })
 }
 
-/// Apply the update file at `update`, version `to`, into `out`, which
-/// mustn't exist, kept and patched files read from the install at `base`.
-/// Nothing is left at `out` if it fails.
+/// Applies the update file `update`, and writes the new app to `out`.
+///
+/// `to` is the expected version. `base` is the installed app, which a delta
+/// needs. If this function fails, it removes everything at `out`.
+///
+/// # Errors
+///
+/// Returns an error if `out` exists, if the update file is not valid or has
+/// another version, or if the installed app does not fit.
 pub fn apply(update: &Path, base: Option<&Path>, to: &str, out: &Path) -> Result<()> {
     if fs::symlink_metadata(out).is_ok() {
         return Err(Error::update(format!("{} is there already", out.display())));

@@ -71,13 +71,13 @@ fn what_watches_is_told_of_each_change() {
 fn a_line_is_copied_as_it_was_logged() {
     let mut said = line("fetched\nmain.m3u8");
     assert_eq!(
-        said.said(),
+        said.to_text(),
         "    1.500 INFO  PlayCast::loader: fetched\nmain.m3u8"
     );
     said.level = Level::Error;
     said.at = Duration::from_secs(1234);
     assert_eq!(
-        said.said(),
+        said.to_text(),
         " 1234.000 ERROR PlayCast::loader: fetched\nmain.m3u8"
     );
 }

@@ -1,16 +1,24 @@
-//! A block's playlist in a window of its own (`playlist_window`): a row a
-//! file, by its place and what its tags say, as Settings → Playback has it
-//! (`Pattern`), else its name, the one playing marked, unless it's taken
-//! out of it as it plays. A click picks a row, with ⌘ another, with ⇧ a
-//! run of them (`Selection`), and ↑ and ↓ move through them; a double
-//! click or Return plays a row's file. Rows picked move together, dragged,
-//! and Delete or the cross shown over a row takes them out; right-clicked,
-//! they have a menu. Files dropped on it from elsewhere are added there;
-//! below, Add Files…, Add URL… and Save…. Add URL… asks for URLs and paths
-//! in a sheet over it (`AddressSheet`), and ⌘V adds those on the clipboard,
-//! or shows them there where one won't do; what's added goes after the rows
-//! picked. Its block's keys work here too. What's done here is done by the
-//! `block.playlist` commands.
+//! The view of a playlist in a window of its own (`playlist_window`).
+//!
+//! Each row shows the place of a file and its tags, in the pattern that
+//! Settings → Playback sets, or else the file name. The current file has a
+//! mark.
+//!
+//! The user can do these things:
+//!
+//! - Select rows with a click, with ⌘ and ⇧, or with the arrow keys
+//!   (`Selection`).
+//! - Play a file with a double click or Return.
+//! - Move the selected rows with a drag, or remove them with Delete or with
+//!   the cross on a row.
+//! - Open a menu for the selected rows with a right click.
+//! - Drop files on the window to add them at that place.
+//! - Add files or URLs, and save the playlist, with the buttons at the bottom.
+//!
+//! ⌘V adds the URLs and paths on the clipboard. If one of them is not valid, a
+//! sheet shows them for correction (`AddressSheet`). New entries go after the
+//! selected rows. The shortcuts of the block also work in this window. All
+//! changes go through the `block.playlist` commands.
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -71,9 +79,11 @@ const ROWS_CONTEXT: &str = "PlaylistRows";
 /// Each row's, showing its cross while hovered.
 const ROW_GROUP: &str = "playlist-row";
 
-/// Its rows' keys: ↑ and ↓ move through them, with ⇧ picking the run, ⌘A
-/// picks all, Escape none, Return plays the row the keys are at, Delete
-/// takes out those picked, and ⌘V adds the URLs on the clipboard.
+/// Binds the keys of the rows in a playlist window.
+///
+/// The arrow keys move through the rows, and ⇧ extends the selection. ⌘A
+/// selects all rows, and Escape selects none. Return plays the current row,
+/// and Delete removes the selected rows. ⌘V adds the URLs on the clipboard.
 pub fn bind_keys(cx: &mut App) {
     let context = Some(ROWS_CONTEXT);
     cx.bind_keys([
@@ -107,6 +117,7 @@ fn row_keys(rows: &[PlaylistRow]) -> Vec<RowKey> {
         .collect()
 }
 
+/// The view of a playlist window.
 pub struct PlaylistWindowView {
     pub(super) block: WeakEntity<Block>,
     /// The block's, which what's done here is sent to.
@@ -582,11 +593,11 @@ impl Render for PlaylistWindowView {
         .pt(under_top + LIST_PADDING)
         .pb(LIST_PADDING);
         let footer = self.render_footer(count, &theme, cx);
-        (self.add_urls).take_if(|(sheet, _)| sheet.read(cx).sheet().gone(cx));
+        (self.add_urls).take_if(|(sheet, _)| sheet.read(cx).sheet().is_gone(cx));
         let sheet = self.add_urls.as_ref().map(|(sheet, _)| sheet.clone());
         let menu = Popover::new("playlist-menu-backdrop", div())
             .anchor_in_window(Corner::TopLeft, self.menu_at)
-            .when(self.menu.drawn(cx), |this| {
+            .when(self.menu.is_visible(cx), |this| {
                 this.menu(self.render_menu(&theme, cx), self.menu)
             })
             .on_dismiss(cx.listener(|this, _, _, cx| {

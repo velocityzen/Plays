@@ -69,7 +69,7 @@ fn no_more_are_kept_than_are_of_use() {
         return;
     }
     let gpu = Gpu::new().unwrap();
-    let many: Vec<_> = (0..MOST_SPARE).map(|_| planes(&gpu, 64)).collect();
+    let many: Vec<_> = (0..MAX_SPARE).map(|_| planes(&gpu, 64)).collect();
     drop(many);
-    assert_eq!(spare(&gpu).len(), MOST_SPARE);
+    assert_eq!(spare(&gpu).len(), MAX_SPARE);
 }

@@ -1,11 +1,12 @@
-//! Every other run of a player's frames decoded on a second decoder, on a
-//! thread of its own (`decoders::decoding`), while its own decoder decodes
-//! the runs between: played faster than real time on hardware that
-//! decodes a frame at a time, waiting for each, two decoders at once
-//! decode more frames a second than one. A run goes from a keyframe that
-//! closes off those before it (`Keyframes::closes`) to the next, and each
-//! decoder decodes its runs to their end, so neither needs anything of the
-//! other's.
+//! A second decoder for video that plays faster than normal.
+//!
+//! Some hardware decodes only one frame at a time for each decoder. Two
+//! decoders together then decode more frames per second than one. The frames
+//! are split into runs, and each decoder takes every other run. The second
+//! decoder has its own thread.
+//!
+//! A run starts at a keyframe, and no frame from there on refers to an earlier
+//! one. Neither decoder therefore needs frames of the other.
 
 use std::sync::Arc;
 
@@ -90,7 +91,7 @@ pub(super) fn spawn(
         }
     };
     let options = Options {
-        most_ahead,
+        max_ahead: most_ahead,
         in_memory: false,
         gpu_only: true,
         playing: false,

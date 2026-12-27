@@ -19,19 +19,19 @@ fn a_pairing_message_goes_as_a_frame() {
 
 #[test]
 fn a_frame_that_isnt_pairing_or_is_too_long_is_refused() {
-    let longest = vec![0; MOST_FRAME];
+    let longest = vec![0; MAX_FRAME];
     let mut sent = Vec::new();
     write_frame(&mut sent, Kind::Setup, &longest).unwrap();
     assert_eq!(
         read_frame(&mut Cursor::new(sent)).unwrap().unwrap().1.len(),
-        MOST_FRAME
+        MAX_FRAME
     );
-    assert!(write_frame(&mut Vec::new(), Kind::Setup, &[0; MOST_FRAME + 1]).is_err());
+    assert!(write_frame(&mut Vec::new(), Kind::Setup, &[0; MAX_FRAME + 1]).is_err());
 
     let too_long = [
         b"S".as_slice(),
-        &(MOST_FRAME as u16 + 1).to_be_bytes(),
-        &[0; MOST_FRAME + 1],
+        &(MAX_FRAME as u16 + 1).to_be_bytes(),
+        &[0; MAX_FRAME + 1],
     ]
     .concat();
     for frame in [
@@ -64,15 +64,12 @@ fn lines_are_read_one_at_a_time_however_they_come() {
 
 #[test]
 fn a_line_past_the_bound_is_refused() {
-    let longest = [vec![b'a'; MOST_LINE], b"\nb\n".to_vec()].concat();
+    let longest = [vec![b'a'; MAX_LINE], b"\nb\n".to_vec()].concat();
     let mut lines = Lines::new(Cursor::new(longest));
-    assert_eq!(
-        lines.next().unwrap().map(|line| line.len()),
-        Some(MOST_LINE)
-    );
+    assert_eq!(lines.next().unwrap().map(|line| line.len()), Some(MAX_LINE));
     assert_eq!(lines.next().unwrap().as_deref(), Some(b"b".as_slice()));
 
-    let longer = [vec![b'a'; MOST_LINE + 1], b"\n".to_vec()].concat();
+    let longer = [vec![b'a'; MAX_LINE + 1], b"\n".to_vec()].concat();
     assert!(Lines::new(Cursor::new(longer)).next().is_err());
     // Without its line break, it's refused as it's read past the bound,
     // not once it all is.

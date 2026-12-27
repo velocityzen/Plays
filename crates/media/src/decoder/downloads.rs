@@ -1,9 +1,9 @@
-//! What's downloaded of an HLS stream that is opened again and again, as
-//! a cast's is: kept for a while, for what reads the same next.
+//! Keeps the downloaded parts of an HLS stream that is opened many times, such
+//! as for a cast.
 //!
-//! Whatever reads a segment first downloads it, a piece at a time as it
-//! reads on. Whatever reads it meanwhile, or after, is given what came,
-//! and downloads the rest where the one before left it.
+//! The first reader of a segment downloads it piece by piece. Other readers of
+//! the same segment get the part that has arrived, and continue the download
+//! from there.
 
 use std::io::{self, Cursor, Read as _};
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use parking_lot::{Condvar, Mutex};
 use super::segments::{Link, PIECE, Stop, WAIT_STEP, stopped};
 
 /// The most bytes kept, those read last: of a 4K stream, about 40 s.
-const MOST: usize = 128 << 20;
+const MAX_BYTES: usize = 128 << 20;
 
 /// What a download is known by: its address, and what it's opened with,
 /// its bytes too.
@@ -23,8 +23,11 @@ type Key = (String, Vec<(String, String)>);
 /// to stop.
 pub(super) type Connect = Box<dyn Fn(Stop) -> io::Result<Box<dyn Link>> + Send>;
 
-/// The downloads kept, for each open of a stream to share. Those read
-/// last are kept, and any read now.
+/// The downloaded parts of a stream, shared by everything that opens it.
+///
+/// At most 128 MiB are kept, plus the parts that something reads now. The
+/// parts that were read last stay. A single part of more than half of this
+/// size is not kept.
 pub struct Downloads {
     kept: Mutex<Vec<Kept>>,
     /// The most bytes kept. One of more than half of it isn't.
@@ -40,7 +43,7 @@ struct Kept {
 
 impl Default for Downloads {
     fn default() -> Self {
-        Self::of(MOST)
+        Self::of(MAX_BYTES)
     }
 }
 

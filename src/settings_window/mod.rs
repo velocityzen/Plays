@@ -1,7 +1,9 @@
-//! The Settings window: a sidebar of panes, and the pane picked. Each pane
-//! is drawn in a file of its own, `<pane>_view.rs`, with the name and icon
-//! the sidebar shows for it; what a pane decides is apart from its
-//! drawing, in a file of its own (`languages`, `default_player`, `file`).
+//! The Settings window, with a sidebar and the selected pane.
+//!
+//! Each pane is in its own file with the name `<pane>_view.rs`, together with
+//! its name and its icon for the sidebar. The logic of a pane is in a separate
+//! file without drawing code, such as `languages`, `default_player` and
+//! `file`.
 
 mod about_view;
 mod appearance_view;

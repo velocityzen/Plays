@@ -1,7 +1,9 @@
-//! The blocks that float over the others: each out of the grid, where its
-//! `Frame` says, over those that floated before it or were clicked before
-//! it. One block at least stays in the grid: once the last there floats or
-//! goes, the lowest floating one takes its place.
+//! The blocks that float over the grid of a window.
+//!
+//! Each block is at the position in its [`Frame`]. A block that started to
+//! float later, or that was clicked later, is above the others. At least one
+//! block stays in the grid. If the last block in the grid floats or closes,
+//! the lowest floating block takes its place.
 
 use gpui::{App, Context, EntityId};
 use serde_json::{Value, json};
@@ -17,7 +19,7 @@ impl PlayerWindow {
         &self.floating
     }
 
-    /// Whether the block `id` floats.
+    /// Returns `true` if the block `id` floats.
     pub fn floats(&self, id: EntityId) -> bool {
         self.floating.iter().any(|float| float.id == id)
     }
@@ -30,18 +32,24 @@ impl PlayerWindow {
             .collect()
     }
 
-    /// Where its block `id` floats, if it does.
+    /// Returns the position and the size of the block `id`, or `None` if it
+    /// does not float.
     pub fn float_frame(&self, id: EntityId) -> Option<Frame> {
         (self.floating.iter())
             .find(|float| float.id == id)
             .map(|float| float.frame)
     }
 
-    /// Float its block `id` over the others, where `set` puts it: from
-    /// where it floats, or else from where one starts to. The others take
-    /// its room. Shortcuts still go to the block they went to, and none
-    /// fills the window. False for the window's only block, which has
-    /// nothing to float over.
+    /// Lets the block `id` float over the others, and returns `true` if this
+    /// is possible.
+    ///
+    /// `set` changes the frame. This is the current frame if the block floats
+    /// already, and the start position otherwise. The other blocks take the
+    /// space of the block in the grid. Shortcuts go to the same block as
+    /// before, and no block is maximized anymore.
+    ///
+    /// Returns `false` if this is the only block of the window, or if the
+    /// window does not have it.
     pub fn float_block(
         &mut self,
         id: EntityId,
@@ -88,10 +96,12 @@ impl PlayerWindow {
         }
     }
 
-    /// Put its floating block `id` back in the grid: where it was, if the
-    /// others are still as they were then, or else at its place in their
-    /// order, or, arranged by hand since, beside the last of them. One that
-    /// doesn't float stays.
+    /// Puts the floating block `id` back into the grid.
+    ///
+    /// It goes to its old place if the arrangement of the other blocks has not
+    /// changed. Otherwise it goes to its old index, or beside the last block
+    /// if the user has arranged the blocks. Nothing happens if the block does
+    /// not float.
     pub fn dock_block(&mut self, id: EntityId, cx: &mut Context<Self>) {
         let Some(home) = self.land(id) else {
             return;
@@ -194,7 +204,7 @@ impl PlayerWindow {
         self.floating
             .iter()
             .filter_map(|float| {
-                let mut told = float.frame.told();
+                let mut told = float.frame.to_json();
                 let block = self.block(float.id)?.read(cx).id().to_string();
                 told.as_object_mut()?.insert("block".into(), json!(block));
                 Some(told)

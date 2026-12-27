@@ -1,6 +1,7 @@
-//! Sound played from a file of its own, added to the video: read by a
-//! demux thread of its own, the video's read without it, which seeks as
-//! the video's does. Its times are the video's, from where that starts.
+//! Plays the sound of a separate file with a video.
+//!
+//! The file has its own demux thread, which follows the seeks of the video.
+//! The times of the sound count from the start of the video.
 
 use std::sync::Arc;
 

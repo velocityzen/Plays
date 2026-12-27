@@ -1,8 +1,11 @@
-//! A decoded frame made a picture to show: fitted within the largest it
-//! shows, its pixels made square, and as tightly packed BGRA for an SDR
-//! screen. HDR is tone mapped as Plays maps it, and Dolby Vision's IPT
-//! (profile 5) reshaped first; profile 8 shows as the HDR10 or HLG it
-//! carries, as Plays shows it.
+//! Conversion of decoded video frames to pictures for an SDR window.
+//!
+//! A picture is at most as large as [`MAX_SIZE`], has square pixels, and holds
+//! its pixels as BGRA without padding.
+//!
+//! HDR video is tone mapped to SDR in the same way as in Plays. Dolby Vision
+//! profile 5 is first converted from its own color space, IPT. Profile 8 is
+//! shown as the HDR10 or HLG video that it contains, as in Plays.
 
 use std::ffi::c_int;
 
@@ -11,25 +14,30 @@ use ffmpeg_next::software::scaling;
 use ffmpeg_next::{Rational, color, ffi, frame};
 use ffmpeg_safe::Colors;
 
-/// The largest picture it makes: 720p's, which fills its window's right
-/// column, and which it converts as fast as a frame comes.
-pub const LARGEST: (u32, u32) = (1280, 720);
+/// The largest width and height of a picture, in pixels.
+///
+/// This size fills the video area of the window, and a frame converts as fast
+/// as it plays.
+pub const MAX_SIZE: (u32, u32) = (1280, 720);
 
 /// How many times wider or narrower than square a pixel is taken to be at
 /// most.
-const MOST_PIXEL_SHAPE: f64 = 16.0;
+const MAX_PIXEL_SHAPE: f64 = 16.0;
 
-/// How a frame's light is fitted to SDR.
+/// The dynamic range of a video frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Light {
+    /// Standard dynamic range.
     Sdr,
+    /// HDR with this transfer function: PQ, which HDR10 uses, or HLG.
     Hdr(hdr::Transfer),
+    /// Dolby Vision without an HDR10 or HLG picture, such as profile 5.
     DolbyVision,
 }
 
 impl Light {
-    /// As the window says it.
-    pub fn said(self) -> &'static str {
+    /// Returns the text that the window shows for this range.
+    pub fn label(self) -> &'static str {
         match self {
             Self::Sdr => "SDR",
             Self::Hdr(hdr::Transfer::Pq) => "HDR10, fitted to SDR",
@@ -57,21 +65,33 @@ struct Converter {
     mapper: Option<hdr::ToneMapper>,
 }
 
-/// Makes pictures of frames, with a converter made for the last.
+/// A converter from video frames to pictures.
+///
+/// It keeps its state from one frame to the next while the format of the
+/// frames stays the same.
 #[derive(Default)]
 pub struct Pictures {
     converter: Option<Converter>,
 }
 
-/// A frame made a picture: its size, and its BGRA.
+/// A finished picture.
 pub struct Made {
+    /// The width in pixels.
     pub width: u32,
+    /// The height in pixels.
     pub height: u32,
+    /// The pixels, row by row without padding, with 4 bytes each in the order
+    /// blue, green, red, alpha.
     pub bgra: Vec<u8>,
+    /// The dynamic range of the frame before the conversion.
     pub light: Light,
 }
 
 impl Pictures {
+    /// Converts `frame` to a picture.
+    ///
+    /// Returns an error if the frame has no picture, or if the conversion
+    /// fails.
     pub fn make(&mut self, frame: &frame::Video) -> Result<Made, String> {
         // FFmpeg's converter aborts on a format it has no description of.
         if frame.format() == Pixel::None || frame.width() == 0 || frame.height() == 0 {
@@ -205,20 +225,22 @@ fn reshaping(frame: &frame::Video) -> Option<hdr::Reshaping> {
     hdr::Reshaping::of(frame)
 }
 
-/// The size to make a picture of a `width` x `height` frame whose pixels
-/// are `aspect` wide: square pixels, within `LARGEST`, no larger than it
-/// was decoded, both sides even.
+/// Returns the size of the picture for a frame of `width` by `height` pixels.
+///
+/// `aspect` is the width of a pixel divided by its height. The picture has
+/// square pixels and the shape of the video. It is not larger than [`MAX_SIZE`]
+/// or than the frame, and both sides are even numbers of at least 2.
 pub fn fitted(width: u32, height: u32, aspect: Rational) -> (u32, u32) {
     let aspect = match (aspect.numerator(), aspect.denominator()) {
         (numerator, denominator) if numerator > 0 && denominator > 0 => (f64::from(numerator)
             / f64::from(denominator))
-        .clamp(1.0 / MOST_PIXEL_SHAPE, MOST_PIXEL_SHAPE),
+        .clamp(1.0 / MAX_PIXEL_SHAPE, MAX_PIXEL_SHAPE),
         _ => 1.0,
     };
     let wide = f64::from(width) * aspect;
     let high = f64::from(height);
-    let scale = (f64::from(LARGEST.0) / wide)
-        .min(f64::from(LARGEST.1) / high)
+    let scale = (f64::from(MAX_SIZE.0) / wide)
+        .min(f64::from(MAX_SIZE.1) / high)
         .min(1.0);
     let even = |side: f64| ((side.round() as u32) & !1).max(2);
     (even(wide * scale), even(high * scale))

@@ -1,9 +1,15 @@
-//! `plays.after` and `plays.every`: functions a script runs once some
-//! seconds are up, or every so many, as it listens, never at once with
-//! other Lua: one due as a handler runs waits for it, and a tick missed
-//! meanwhile runs once. Each is a timer, stopped by `:cancel()`, running
-//! on though the script drops it; its calls act on the script's window and
-//! block, and a failure is said. A script has at most `MOST` going.
+//! The functions `plays.after` and `plays.every`, which start timers.
+//!
+//! `plays.after` runs a function once after a number of seconds, and
+//! `plays.every` runs it at an interval. Timers run only while the script
+//! listens, never at the same time as other Lua code. A timer that is due
+//! while a handler runs waits for the handler. If an interval timer misses
+//! several runs, it runs once.
+//!
+//! A timer runs until its method `:cancel()` is called, also if the script
+//! drops the timer object. The calls in a timer act on the window and block of
+//! the script. A failure is printed to stderr. A script can have [`MAX_TIMERS`]
+//! timers at the same time.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,8 +19,8 @@ use mlua::{AnyUserData, Function, Lua, UserData, UserDataMethods};
 
 use crate::api::socket::clock::Clock;
 
-/// How many timers a script may have going.
-pub const MOST: usize = 1024;
+/// The highest number of timers that a script can have at the same time.
+pub const MAX_TIMERS: usize = 1024;
 
 /// A timer, as the script has it: `:cancel()` stops it.
 struct Handle(Rc<Cell<bool>>);
@@ -36,14 +42,14 @@ struct Timer {
     cancelled: Rc<Cell<bool>>,
 }
 
-/// The timers a script has going, and the clock they go by.
+/// The timers of a script, and their clock.
 pub struct Timers {
     each: RefCell<Vec<Timer>>,
     clock: Clock,
 }
 
 impl Timers {
-    /// None going yet, by `clock`.
+    /// Creates an empty set of timers that use `clock`.
     pub fn new(clock: Clock) -> Self {
         Self {
             each: RefCell::default(),
@@ -51,8 +57,12 @@ impl Timers {
         }
     }
 
-    /// `plays.after` or, with `every`, `plays.every`: run `function` in
-    /// `seconds`, and every `seconds` after with `every`.
+    /// Starts a timer that calls `function` after `seconds`, and returns the
+    /// timer object for the script.
+    ///
+    /// If `every` is `true`, the timer repeats at the same interval
+    /// (`plays.every`). Otherwise it runs once (`plays.after`). It fails if
+    /// `seconds` is negative or not a valid duration, or if the interval is 0.
     pub fn add(
         &self,
         lua: &Lua,
@@ -81,20 +91,25 @@ impl Timers {
             .retain(|timer| !timer.cancelled.get());
     }
 
-    /// How many are going.
+    /// Returns the number of active timers.
     pub fn count(&self) -> usize {
         self.forget_cancelled();
         self.each.borrow().len()
     }
 
-    /// When the soonest is due, if any are going.
+    /// Returns the time when the next timer is due, or `None` if there are no
+    /// timers.
     pub fn next_due(&self) -> Option<Instant> {
         self.forget_cancelled();
         self.each.borrow().iter().map(|timer| timer.due).min()
     }
 
-    /// The function of the soonest due by now, if any, rescheduled or
-    /// forgotten: a timer late by more than its period runs once.
+    /// Returns the function of the timer that is due first, or `None` if no
+    /// timer is due at `now`.
+    ///
+    /// An interval timer gets its next time, and any other timer is removed.
+    /// If an interval timer is late by more than its interval, the missed runs
+    /// are skipped.
     pub fn take_due(&self, now: Instant) -> Option<Function> {
         self.forget_cancelled();
         let mut each = self.each.borrow_mut();

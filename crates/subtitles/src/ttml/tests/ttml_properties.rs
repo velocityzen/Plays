@@ -197,7 +197,7 @@ fn what_a_document_shows_is_kept_in_proportion_to_it(tc: TestCase) {
         .map(|text| text.text.len() + text.spans.len() * size_of::<Span>())
         .sum();
     // A moment that would take it past the most isn't kept.
-    let most = (KEPT * read).max(KEPT_AT_LEAST);
+    let most = (KEPT * read).max(MIN_KEPT);
     assert!(kept <= most, "{kept} kept of {read} read");
     assert_eq!(shown.cues.first().map(|cue| cue.start), Some(0.0));
 }

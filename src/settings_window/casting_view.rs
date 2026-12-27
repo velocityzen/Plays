@@ -1,7 +1,8 @@
-//! Casting: the protocols that look for TVs and speakers to cast to, the
-//! devices they have found, with what each shows, the AirPlay TVs paired
-//! with and the Roon Servers Plays is enabled in, and how subtitles go. Other Plays have a pane of their own
-//! (`plays_on_plays_view`).
+//! The Casting pane.
+//!
+//! It shows the protocols that look for devices, the devices that they found,
+//! the paired AirPlay TVs, the Roon Servers, and the settings for subtitles.
+//! Other copies of Plays have their own pane (`plays_on_plays_view`).
 
 use gpui::prelude::*;
 use gpui::{App, Context, SharedString, Window, div};
@@ -137,7 +138,7 @@ impl Pane for CastingPane {
 
 /// The blocks cast to a device that `is` one forgotten play here again.
 fn cast_here(is: impl Fn(&Device) -> bool, cx: &mut App) {
-    for view in all::views(cx) {
+    for view in all::blocks(cx) {
         view.update(cx, |view, cx| {
             if view.casting().is_some_and(&is) {
                 view.cast_to(None, cx);

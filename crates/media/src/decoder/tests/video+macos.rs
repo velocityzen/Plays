@@ -539,7 +539,7 @@ impl Giving {
             (Some(twin), Some(seen)) => twin.changes() == seen,
             _ => false,
         };
-        let twin_at_work = shared.twin_seen().is_some_and(|twin| twin.at_work());
+        let twin_at_work = shared.twin_seen().is_some_and(|twin| twin.is_working());
         usize::from(!parked) + usize::from(twin_at_work)
     }
 }
@@ -820,7 +820,7 @@ fn with_twin(most_ahead: usize, shared: &Arc<Shared>) -> Option<(VideoDecoder, P
         most_ahead,
     )?;
     // Where the GPU has no second decoder now, its thread is gone.
-    if !twin.opened() {
+    if !twin.wait_until_open() {
         return None;
     }
     decoder.runs.twin = Some(Ok(twin));

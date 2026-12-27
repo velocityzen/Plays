@@ -8,35 +8,46 @@ use crate as ui;
 use crate::fade::{Fade, Fades};
 use crate::theme::sheet;
 
-/// A modal sheet over a window, for the view that says what's on its card
-/// to keep and draw with: whether it's up, and how far in it is, as it
-/// fades in as it opens, and out once it's done with, as the app's `Fades`
-/// say. Its window takes the keys back as it's done with, and keeps the
-/// view till the sheet is `gone`.
+/// The state of a modal sheet: whether it is open, and how far it has faded
+/// in.
+///
+/// Store it in the view that draws the card, and draw the card with
+/// [`draw`](Self::draw). The durations of the fades come from [`Fades::get`].
+///
+/// When the sheet closes, the window must take back the keyboard focus. It must
+/// keep the view until [`is_gone`](Self::is_gone) returns `true`, so that the
+/// sheet can fade out.
 #[derive(Clone, Copy, Debug)]
 pub struct Sheet(Fade);
 
 impl Sheet {
-    /// Up, fading in, from as far in as the sheet it takes the place of
-    /// is, if there's one there, up or on its way out.
+    /// Creates an open sheet, which fades in.
+    ///
+    /// `before` is the sheet that this sheet replaces, if any. The new sheet
+    /// then starts from its opacity.
     pub fn open(before: Option<Self>, cx: &App) -> Self {
         let mut fade = before.map_or_else(Fade::default, |before| before.0);
         fade.show(true, ui::now(cx), Fades::get(cx));
         Self(fade)
     }
 
-    /// Whether it's up: not done with yet.
+    /// Returns `true` if the sheet is open. A sheet that fades out is not
+    /// open.
     pub fn is_up(&self) -> bool {
-        self.0.shown()
+        self.0.is_shown()
     }
 
-    /// Whether it's done with and all the way out, with nothing to draw.
-    pub fn gone(&self, cx: &App) -> bool {
-        !self.is_up() && !self.0.fading(ui::now(cx))
+    /// Returns `true` if the sheet is closed and completely faded out. The
+    /// window can then drop its view.
+    pub fn is_gone(&self, cx: &App) -> bool {
+        !self.is_up() && !self.0.is_fading(ui::now(cx))
     }
 
-    /// Done with: fade out. Whether it was up, as a sheet is done with
-    /// once, and a second click can come before it's drawn again.
+    /// Closes the sheet, which then fades out.
+    ///
+    /// Returns `true` if the sheet was open. Use the result to handle the
+    /// answer of the user only once, because a second click can arrive before
+    /// the sheet is drawn again.
     pub fn close(&mut self, cx: &App) -> bool {
         let up = self.is_up();
         self.0.show(false, ui::now(cx), Fades::get(cx));
@@ -48,11 +59,16 @@ impl Sheet {
         self.0.at(now)
     }
 
-    /// `over`, with its padding, over all of its window, which it darkens,
-    /// and `card` at its top, both as far in as this is. It takes the
-    /// mouse, and a click around the card is `on_dismiss`'s. On its way
-    /// out, the card is covered, so it takes nothing, and clicks around it
-    /// reach what's under it.
+    /// Draws the sheet over the whole window.
+    ///
+    /// - `over` is the element that covers and darkens the window. Its padding
+    ///   sets the position of the card.
+    /// - `card` is the card, usually from [`Panel::sheet`].
+    /// - `on_dismiss` is called when the user clicks outside the card.
+    ///
+    /// An open sheet blocks the mouse for the rest of the window. While it
+    /// fades out, the card ignores clicks, and clicks around the card reach
+    /// the window.
     pub fn draw(
         &self,
         over: Stateful<Div>,
@@ -62,7 +78,7 @@ impl Sheet {
         cx: &App,
     ) -> Stateful<Div> {
         let now = ui::now(cx);
-        if self.0.fading(now) {
+        if self.0.is_fading(now) {
             window.request_animation_frame();
         }
         let up = self.is_up();

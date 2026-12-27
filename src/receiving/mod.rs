@@ -1,13 +1,19 @@
-//! Being cast to by other Plays on the network (`peers`), while Settings
-//! let them (`casting.receive`): this Plays listens, and advertises itself
-//! by the name Settings give it, or this computer's (`advert`). A sender
-//! it doesn't know pairs first with the PIN it shows (`PinView`); what it
-//! paired with is kept (`Kept`). Its advert says what it can do
-//! (`capabilities`), and says it again as its screens or its sound's
-//! device change. What each sender casts plays in a window
-//! of its own, which the sender drives (`ReceivedCast`). Turned off, it's
-//! found no more and every sender's connection ends, while the windows
-//! stay open.
+//! Receiving, which lets other copies of Plays on the network cast to this one
+//! (`peers`).
+//!
+//! Receiving is on while the setting `casting.receive` is on. This Plays then
+//! listens for connections and announces itself (`advert`). The name is from
+//! Settings, or else the name of this computer. The announcement also says
+//! what this Plays can do (`capabilities`), and is updated when the screens or
+//! the audio device change.
+//!
+//! A sender that is not known must first pair with the PIN that this Plays
+//! shows ([`PinView`]). The paired senders are stored ([`Kept`]). The media of
+//! each sender plays in a window of its own, which the sender controls
+//! ([`ReceivedCast`]).
+//!
+//! When receiving is turned off, the announcement and all connections end. The
+//! windows stay open.
 
 mod advert;
 mod capabilities;
@@ -40,6 +46,7 @@ use crate::settings::fields::fitted_name;
 /// The version of Plays its advert says.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The state of receiving, as a global of the app.
 pub struct Receiving {
     kept: Arc<Kept>,
     advertise: Advertise,
@@ -79,8 +86,10 @@ struct On {
 }
 
 impl Receiving {
-    /// Receive as Settings say, from now on, keeping what pairing leaves
-    /// in `kept`, advertised by `advertise`.
+    /// Starts to follow the setting for receiving. Call it once when the app
+    /// starts.
+    ///
+    /// `kept` stores the paired senders, and `advertise` announces this Plays.
     pub fn set_up(kept: Kept, advertise: Advertise, cx: &mut App) {
         cx.set_global(Self {
             kept: Arc::new(kept),
@@ -191,8 +200,9 @@ impl Receiving {
         cx.global_mut::<Self>().state = State::Failed(why);
     }
 
-    /// Why it doesn't receive, though it's turned on.
-    pub fn failed(cx: &App) -> Option<&str> {
+    /// Returns why receiving failed to start although it is turned on, or
+    /// `None` if it did not fail.
+    pub fn failure(cx: &App) -> Option<&str> {
         match &cx.try_global::<Self>()?.state {
             State::Failed(why) => Some(why),
             _ => None,
@@ -248,7 +258,7 @@ impl Receiving {
             }
             Incoming::Connected(connection) => {
                 let kept = &cx.global_mut::<Self>().kept;
-                kept.connected(&connection.sender, &connection.name);
+                kept.set_sender_name(&connection.sender, &connection.name);
                 ReceivedCast::start(connection, cx);
             }
             Incoming::Forgot { sender } => {
@@ -257,14 +267,14 @@ impl Receiving {
         }
     }
 
-    /// The senders paired with, by name: each one's id and name.
+    /// Returns the id and the name of each paired sender, sorted by name.
     pub fn senders(cx: &App) -> Vec<(String, String)> {
         cx.try_global::<Self>()
-            .map_or_else(Vec::new, |receiving| receiving.kept.named())
+            .map_or_else(Vec::new, |receiving| receiving.kept.senders_by_name())
     }
 
-    /// Forget sender `id`, which pairs again with a PIN, and end its
-    /// connection.
+    /// Removes the sender `id`, and ends its connection. The sender must then
+    /// pair again with a PIN.
     pub fn forget_sender(id: &str, cx: &mut App) {
         let receiving = cx.global_mut::<Self>();
         receiving.kept.forget(id);
@@ -273,8 +283,9 @@ impl Receiving {
         }
     }
 
-    /// What its advert says it can do, while it receives.
-    pub fn told(cx: &App) -> Option<Capabilities> {
+    /// Returns what the announcement says that this Plays can do, or `None` if
+    /// receiving is not on.
+    pub fn advertised_capabilities(cx: &App) -> Option<Capabilities> {
         match &cx.try_global::<Self>()?.state {
             State::On(on) => Some(on.told.clone()),
             _ => None,
@@ -287,7 +298,7 @@ impl Receiving {
         }
     }
 
-    /// Turn down the pairing whose PIN shows.
+    /// Refuses the sender that wants to pair now, and whose PIN shows.
     pub fn refuse_pairing(cx: &mut App) {
         if let State::On(on) = &cx.global::<Self>().state {
             on.receiver.refuse_pairing();
@@ -300,7 +311,7 @@ impl Receiving {
         matches!(state, Some(State::On(_)))
     }
 
-    /// The port it listens on, while it does.
+    /// Returns the port that receiving listens on, or `None` if it is not on.
     #[cfg(test)]
     pub fn port(cx: &App) -> Option<u16> {
         match &cx.try_global::<Self>()?.state {
@@ -309,7 +320,7 @@ impl Receiving {
         }
     }
 
-    /// Its id, as its advert gives it, while it listens.
+    /// Returns the id in the announcement, or `None` if receiving is not on.
     #[cfg(test)]
     pub fn id(cx: &App) -> Option<String> {
         match &cx.try_global::<Self>()?.state {
@@ -318,32 +329,32 @@ impl Receiving {
         }
     }
 
-    /// Advertise by `advertise` from now on.
+    /// Uses `advertise` for the next announcement.
     #[cfg(test)]
     pub fn advertise_with(advertise: Advertise, cx: &mut App) {
         cx.global_mut::<Self>().advertise = advertise;
     }
 
-    /// Keep what pairing leaves in `kept` from now on.
+    /// Uses `kept` to store the paired senders from now on.
     #[cfg(test)]
     pub fn keep_in(kept: Kept, cx: &mut App) {
         cx.global_mut::<Self>().kept = Arc::new(kept);
     }
 
-    /// What pairing left.
+    /// Returns the stored data.
     #[cfg(test)]
     pub fn kept(cx: &App) -> Arc<Kept> {
         Arc::clone(&cx.global::<Self>().kept)
     }
 
-    /// The ids of the senders kept.
+    /// Returns the ids of the paired senders.
     #[cfg(test)]
     pub fn paired(cx: &App) -> Vec<String> {
         let kept = &cx.global::<Self>().kept;
         kept.senders().into_iter().map(|sender| sender.id).collect()
     }
 
-    /// The PIN window, while a sender pairs.
+    /// Returns the PIN window, or `None` if no sender is about to pair.
     #[cfg(test)]
     pub fn pin_window(cx: &App) -> Option<WindowHandle<PinView>> {
         cx.try_global::<Self>()?.pin

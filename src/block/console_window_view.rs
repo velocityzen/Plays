@@ -1,11 +1,11 @@
-//! The console in a window of its own (`console_window`): the block's
-//! transport, as its controls have it, in the middle of its title bar,
-//! which shows no title; then what it plays, as the console over it says,
-//! kept up to date, under headings; and with them what changes how it
-//! plays: its tracks, and files added to them, how its picture fits it,
-//! its aspect ratio and crop, and the sound's delay and the subtitles'.
-//! It's called what the block is, as the Window menu says. Its groups and
-//! rows are small, as PlayCast's are.
+//! The view of the console in a window of its own (`console_window`).
+//!
+//! The title bar shows the playback buttons of the block in place of a title.
+//! Below, the window shows the same details as the console over the block, in
+//! groups with headings. The groups also have controls for the tracks, added
+//! files, the fit, the aspect ratio, the crop and the delays.
+//!
+//! The Window menu lists the window by the name of the block.
 
 use gpui::prelude::*;
 use gpui::{
@@ -37,6 +37,7 @@ use ui::theme::Theme;
 use ui::theme::console::{FONT, REFRESH, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE};
 use ui::theme::layout::TOOLBAR_HEIGHT;
 
+/// The view of a console window.
 pub struct ConsoleWindowView {
     pub(super) block: WeakEntity<Block>,
     /// The block's, which what's picked here is sent to.

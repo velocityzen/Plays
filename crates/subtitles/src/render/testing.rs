@@ -1,4 +1,4 @@
-//! What the tests draw on and frame pictures with.
+//! Helpers for the tests of the layout and the drawing.
 
 use gpui::{Bounds, ContentTransform, Pixels, px, size};
 

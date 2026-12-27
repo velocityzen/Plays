@@ -6,8 +6,8 @@ use super::*;
 const BITRATES: [f64; 3] = [1e6, 2.5e6, 6e6];
 /// What BOLA, as dash.js reckons it, keeps ahead at most and wants at
 /// least for each of them, in seconds.
-const MOST_AHEAD: [f64; 3] = [14.465, 18.556, 22.465];
-const LEAST_AHEAD: [f64; 3] = [0.0, 11.737, 15.764];
+const MAX_AHEAD: [f64; 3] = [14.465, 18.556, 22.465];
+const MIN_AHEAD: [f64; 3] = [0.0, 11.737, 15.764];
 
 fn near(value: f64, expected: f64) -> bool {
     (value - expected).abs() < 0.001
@@ -53,8 +53,8 @@ fn what_it_keeps_ahead_is_as_dash_js_reckons_it() {
             parameters.most_ahead(version),
             parameters.least_ahead(version),
         );
-        assert!(near(most, MOST_AHEAD[version]), "{version}: {most}");
-        assert!(near(least, LEAST_AHEAD[version]), "{version}: {least}");
+        assert!(near(most, MAX_AHEAD[version]), "{version}: {most}");
+        assert!(near(least, MIN_AHEAD[version]), "{version}: {least}");
     }
 }
 
@@ -81,7 +81,7 @@ fn it_starts_by_the_throughput() {
     assert_eq!(bola.pick(now, 3.0, None), None, "no throughput yet");
     assert_eq!(bola.pick(now, 3.0, Some(3e6)), Some((1, Duration::ZERO)));
     assert!(
-        near(bola.placeholder, LEAST_AHEAD[1] - 3.0),
+        near(bola.placeholder, MIN_AHEAD[1] - 3.0),
         "{}",
         bola.placeholder
     );
@@ -100,7 +100,7 @@ fn once_a_segment_is_ahead_it_picks_by_what_is_ahead() {
     assert_eq!(bola.pick(now, 2.0, Some(20e6)), Some((2, Duration::ZERO)));
     assert_eq!(bola.state, State::Steady, "a segment ahead");
     assert!(
-        near(bola.placeholder, LEAST_AHEAD[2] - 2.0),
+        near(bola.placeholder, MIN_AHEAD[2] - 2.0),
         "{}",
         bola.placeholder
     );
@@ -128,7 +128,7 @@ fn it_waits_rather_than_fill_up_on_a_light_version() {
     let now = Instant::now();
     let (version, wait) = steady(0, 0.0).pick(now, 20.0, Some(1.2e6)).unwrap();
     assert_eq!(version, 0);
-    assert!(near(wait.as_secs_f64(), 20.0 - MOST_AHEAD[0]), "{wait:?}");
+    assert!(near(wait.as_secs_f64(), 20.0 - MAX_AHEAD[0]), "{wait:?}");
     let (version, wait) = steady(2, 0.0).pick(now, 30.0, Some(20e6)).unwrap();
     assert_eq!((version, wait), (2, Duration::ZERO), "the heaviest");
 }
@@ -141,13 +141,13 @@ fn the_placeholder_waits_first() {
     let (version, wait) = bola.pick(now, 10.0, Some(1.2e6)).unwrap();
     assert_eq!((version, wait), (0, Duration::ZERO));
     assert!(
-        near(bola.placeholder, MOST_AHEAD[0] - 10.0),
+        near(bola.placeholder, MAX_AHEAD[0] - 10.0),
         "{}",
         bola.placeholder
     );
     let mut bola = steady(0, 2.0);
     let (_, wait) = bola.pick(now, 20.0, Some(1.2e6)).unwrap();
-    assert!(near(wait.as_secs_f64(), 20.0 - MOST_AHEAD[0]), "{wait:?}");
+    assert!(near(wait.as_secs_f64(), 20.0 - MAX_AHEAD[0]), "{wait:?}");
     assert_eq!(bola.placeholder, 0.0);
 }
 
@@ -207,7 +207,7 @@ fn the_placeholder_is_cut_to_the_version_fetched() {
     bola.fetched(segment(0, 0), now, now + Duration::from_secs(1), 5.0);
     assert_eq!(bola.version, 0);
     assert!(
-        near(bola.placeholder, MOST_AHEAD[0] - 6.0),
+        near(bola.placeholder, MAX_AHEAD[0] - 6.0),
         "{}",
         bola.placeholder
     );
@@ -236,7 +236,7 @@ fn a_dropped_fetch_cuts_the_placeholder() {
     bola.dropped(1, 5.0);
     assert_eq!(bola.version, 1);
     assert!(
-        near(bola.placeholder, LEAST_AHEAD[1] - 5.0),
+        near(bola.placeholder, MIN_AHEAD[1] - 5.0),
         "{}",
         bola.placeholder
     );

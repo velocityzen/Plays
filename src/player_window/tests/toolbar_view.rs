@@ -61,7 +61,7 @@ fn with_nothing_open_it_says_nothing_and_with_a_file_how_many(cx: &mut TestAppCo
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len() == 1)
+            .read_with(cx, |player_window, _| player_window.all_blocks().len() == 1)
             .unwrap()
     });
     assert_eq!(said(&mut cx), ["1 file"]);
@@ -162,5 +162,5 @@ fn showing_video_only_there_is_no_toolbar_nor_one_over_the_video_in_full_screen(
 #[gpui::test]
 fn the_toolbar_leaves_the_windows_buttons_where_every_windows_are(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    testing::buttons_in_place(&mut cx, "settings", "minimize-window");
+    testing::assert_buttons_in_place(&mut cx, "settings", "minimize-window");
 }

@@ -688,7 +688,7 @@ fn an_airplay_1_tv_starts_where_it_is_told_as_a_share_of_the_length() {
 fn an_airplay_1_tv_ending_the_session_is_stopped_without_asking_it() {
     let fake = FakeReceiver::start(Kind::OldTv);
     let (session, mut events) =
-        VideoSession::connect_by(&fake.device(), None, &sender(), stepped()).unwrap();
+        VideoSession::connect_with_clock(&fake.device(), None, &sender(), stepped()).unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     fake.end_session();
     assert_eq!(wait(&mut events), Some(Event::Gone));
@@ -1028,11 +1028,12 @@ fn a_speaker_doesnt_take_a_url() {
 fn a_speaker_gets_the_sound_encrypted_and_in_time() {
     let clock = stepped();
     let start = clock.now();
-    let fake = FakeReceiver::start_by(Kind::Speaker, clock.clone());
+    let fake = FakeReceiver::start_with_clock(Kind::Speaker, clock.clone());
     let device = fake.device();
     assert_eq!(device.pairing(), Pairing::Transient);
     let (mut stream, _events) =
-        AudioStream::connect_by(&device, None, &sender(), None, &|_| None, clock.clone()).unwrap();
+        AudioStream::connect_with_clock(&device, None, &sender(), None, &|_| None, clock.clone())
+            .unwrap();
     assert_eq!(stream.latency(), Duration::from_millis(1500));
 
     // Ten packets and a bit: the bit waits for more.
@@ -1084,7 +1085,7 @@ fn a_speaker_gets_the_sound_encrypted_and_in_time() {
 fn a_speaker_missing_packets_gets_them_again() {
     let clock = stepped();
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1109,7 +1110,7 @@ fn a_speaker_missing_packets_gets_them_again() {
 fn a_speakers_volume_and_a_flush() {
     let clock = stepped();
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1144,9 +1145,15 @@ fn a_speakers_volume_and_a_flush() {
 #[test]
 fn a_receiver_going_away_ends_the_session_at_once() {
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (stream, mut events) =
-        AudioStream::connect_by(&fake.device(), None, &sender(), None, &|_| None, stepped())
-            .unwrap();
+    let (stream, mut events) = AudioStream::connect_with_clock(
+        &fake.device(),
+        None,
+        &sender(),
+        None,
+        &|_| None,
+        stepped(),
+    )
+    .unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     fake.go_away();
     // Its event connection closing says so, with feedback never due.
@@ -1158,7 +1165,7 @@ fn a_receiver_going_away_ends_the_session_at_once() {
 fn a_session_dropped_without_stopping_lets_go_of_the_receiver() {
     let clock = stepped();
     let fake = FakeReceiver::start(Kind::Speaker);
-    let (stream, mut events) = AudioStream::connect_by(
+    let (stream, mut events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1168,7 +1175,7 @@ fn a_session_dropped_without_stopping_lets_go_of_the_receiver() {
     )
     .unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
-    assert!(fake.tells_the_time());
+    assert!(fake.has_clock());
 
     // Its keepalive waits for feedback's time, which never comes.
     clock.until_waiting(1);
@@ -1179,7 +1186,7 @@ fn a_session_dropped_without_stopping_lets_go_of_the_receiver() {
         fake.wait_for(|state| state.closed == state.connections && state.events_closed),
         "the receiver is still held"
     );
-    assert!(!fake.tells_the_time(), "its clock still answers");
+    assert!(!fake.has_clock(), "its clock still answers");
     assert!(events.try_recv().is_err_and(|err| err.is_closed()));
 }
 
@@ -1190,7 +1197,7 @@ fn a_session_failing_after_it_connects_lets_go_of_the_receiver() {
     // Busy with another sender.
     fake.state().refuse_record = true;
     assert!(
-        AudioStream::connect_by(
+        AudioStream::connect_with_clock(
             &fake.device(),
             None,
             &sender(),
@@ -1206,7 +1213,7 @@ fn a_session_failing_after_it_connects_lets_go_of_the_receiver() {
         fake.wait_for(|state| state.connections == 1 && state.closed == 1 && state.events_closed),
         "the receiver is still held"
     );
-    assert!(!fake.tells_the_time(), "its clock still answers");
+    assert!(!fake.has_clock(), "its clock still answers");
 }
 
 /// A request answered too late fails, and the connection goes with it: the
@@ -1217,9 +1224,13 @@ fn a_late_answer_isnt_taken_for_the_next_requests() {
     let clock = stepped();
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
     let credentials = pair(&fake);
-    let (mut session, mut events) =
-        VideoSession::connect_by(&fake.device(), Some(&credentials), &sender(), clock.clone())
-            .unwrap();
+    let (mut session, mut events) = VideoSession::connect_with_clock(
+        &fake.device(),
+        Some(&credentials),
+        &sender(),
+        clock.clone(),
+    )
+    .unwrap();
     {
         let mut state = fake.state();
         state.held = Some("/command");
@@ -1261,7 +1272,8 @@ fn a_session_the_receiver_ended_is_stopped_without_asking_it() {
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
     let credentials = pair(&fake);
     let (session, mut events) =
-        VideoSession::connect_by(&fake.device(), Some(&credentials), &sender(), stepped()).unwrap();
+        VideoSession::connect_with_clock(&fake.device(), Some(&credentials), &sender(), stepped())
+            .unwrap();
     assert!(fake.wait_for(|state| state.event_reply.is_some()));
     fake.end_session();
     assert_eq!(wait(&mut events), Some(Event::Gone));
@@ -1281,9 +1293,13 @@ fn a_receiver_refusing_feedback_ends_the_session() {
     let clock = stepped();
     let fake = FakeReceiver::start(Kind::Tv { pin: PIN });
     let credentials = pair(&fake);
-    let (session, mut events) =
-        VideoSession::connect_by(&fake.device(), Some(&credentials), &sender(), clock.clone())
-            .unwrap();
+    let (session, mut events) = VideoSession::connect_with_clock(
+        &fake.device(),
+        Some(&credentials),
+        &sender(),
+        clock.clone(),
+    )
+    .unwrap();
     fake.state().refuse_feedback = true;
     clock.until_waiting(1);
     clock.step(FEEDBACK);
@@ -1300,7 +1316,7 @@ fn a_receiver_refusing_feedback_ends_the_session() {
 fn an_airplay_1_speaker_going_away_ends_the_session() {
     let clock = stepped();
     let fake = FakeReceiver::start(Kind::OldSpeaker);
-    let (mut stream, mut events) = AudioStream::connect_by(
+    let (mut stream, mut events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1331,7 +1347,7 @@ fn an_airplay_1_tv_with_a_password_plays_sound_once_given_it() {
     ));
     let clock = stepped();
     let password = Credentials::password("aaa");
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &device,
         Some(&password),
         &sender(),
@@ -1364,7 +1380,8 @@ fn an_airplay_1_speaker_gets_plain_sound_in_alac_and_says_its_delay() {
     assert_eq!(device.pairing(), Pairing::None);
     let clock = stepped();
     let (mut stream, _events) =
-        AudioStream::connect_by(&device, None, &sender(), None, &|_| None, clock.clone()).unwrap();
+        AudioStream::connect_with_clock(&device, None, &sender(), None, &|_| None, clock.clone())
+            .unwrap();
     assert_eq!(stream.latency(), Duration::from_millis(1750));
     assert_eq!(stream.format(), Format::ALAC);
 
@@ -1399,7 +1416,8 @@ fn an_airplay_1_speaker_that_takes_pcm_alone_gets_it() {
     device.codecs = vec![0];
     let clock = stepped();
     let (mut stream, _events) =
-        AudioStream::connect_by(&device, None, &sender(), None, &|_| None, clock.clone()).unwrap();
+        AudioStream::connect_with_clock(&device, None, &sender(), None, &|_| None, clock.clone())
+            .unwrap();
     assert_eq!(stream.format(), Format::PCM);
 
     let sound = sound(2 * FRAMES_PER_PACKET);
@@ -1460,9 +1478,15 @@ fn an_airplay_2_speaker_that_lists_no_formats_gets_alac_or_the_pcm_it_takes() {
             device.codecs = codecs;
         }
         let clock = stepped();
-        let (mut stream, _events) =
-            AudioStream::connect_by(&device, None, &sender(), None, &|_| None, clock.clone())
-                .unwrap();
+        let (mut stream, _events) = AudioStream::connect_with_clock(
+            &device,
+            None,
+            &sender(),
+            None,
+            &|_| None,
+            clock.clone(),
+        )
+        .unwrap();
         assert_eq!(stream.format(), format);
         let sound = sound(2 * FRAMES_PER_PACKET);
         write_due(&mut stream, &clock, &sound);
@@ -1492,7 +1516,7 @@ fn an_airplay_2_speaker_that_lists_every_format_gets_the_best() {
     let fake = FakeReceiver::start(Kind::Speaker);
     lists(&fake, EVERY);
     let clock = stepped();
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1537,7 +1561,7 @@ fn an_airplay_2_speaker_that_lists_every_pcm_gets_24_bits_at_48_khz() {
         .fold(0, |bits, format| bits | format.audio_format());
     lists(&fake, EVERY & !alac);
     let clock = stepped();
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1546,7 +1570,10 @@ fn an_airplay_2_speaker_that_lists_every_pcm_gets_24_bits_at_48_khz() {
         clock.clone(),
     )
     .unwrap();
-    assert_eq!(stream.format(), Format::named("PCM/48000/24/2").unwrap());
+    assert_eq!(
+        stream.format(),
+        Format::from_name("PCM/48000/24/2").unwrap()
+    );
     assert_eq!(stream.latency(), Duration::from_millis(1500));
 
     let finest = 1.0 / 8_388_608.0;
@@ -1605,7 +1632,7 @@ fn a_speaker_that_turns_formats_down_gets_the_next_one_it_takes() {
         .map(|format| Some(format.audio_format()))
         .collect();
     let clock = stepped();
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1663,7 +1690,7 @@ fn a_speaker_started_from_a_format_gets_that_or_the_next_it_lists() {
     ] {
         let fake = FakeReceiver::start(Kind::Speaker);
         lists(&fake, lists_formats);
-        let (stream, _events) = AudioStream::connect_by(
+        let (stream, _events) = AudioStream::connect_with_clock(
             &fake.device(),
             None,
             &sender(),
@@ -1774,7 +1801,7 @@ fn a_speaker_that_lists_aac_eld_gets_it_coded_by_the_encoder() {
     let given = Given::default();
     let clock = stepped();
     let encoders = counting(&given, None);
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1816,12 +1843,12 @@ fn a_speaker_that_lists_aac_eld_gets_it_coded_by_the_encoder() {
 #[test]
 fn mono_aac_eld_is_coded_from_the_channels_mixed() {
     let fake = FakeReceiver::start(Kind::Speaker);
-    let mono = Format::named("AAC-ELD/48000/16/1").unwrap();
+    let mono = Format::from_name("AAC-ELD/48000/16/1").unwrap();
     lists(&fake, mono.audio_format());
     let given = Given::default();
     let clock = stepped();
     let encoders = counting(&given, None);
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1844,7 +1871,7 @@ fn sound_the_encoder_fails_on_is_not_sent() {
     let given = Given::default();
     let clock = stepped();
     let encoders = counting(&given, Some(1));
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1880,15 +1907,24 @@ fn a_speaker_that_turns_lossless_stereo_down_gets_aac_before_mono() {
         let fake = FakeReceiver::start(Kind::Speaker);
         lists(
             &fake,
-            EVERY | Format::named("AAC-ELD/48000/16/1").unwrap().audio_format(),
+            EVERY
+                | Format::from_name("AAC-ELD/48000/16/1")
+                    .unwrap()
+                    .audio_format(),
         );
         fake.state().refuse_formats = Format::ALL[..refused].to_vec();
         let given = Given::default();
         let encoders = counting(&given, None);
-        let (stream, _events) =
-            AudioStream::connect_by(&fake.device(), None, &sender(), None, &encoders, stepped())
-                .unwrap();
-        assert_eq!(stream.format(), Format::named(next).unwrap());
+        let (stream, _events) = AudioStream::connect_with_clock(
+            &fake.device(),
+            None,
+            &sender(),
+            None,
+            &encoders,
+            stepped(),
+        )
+        .unwrap();
+        assert_eq!(stream.format(), Format::from_name(next).unwrap());
         assert_eq!(stream_setups(&fake).len(), refused + 1);
         stream.stop();
     }
@@ -1900,7 +1936,7 @@ fn a_speaker_that_turns_lossless_stereo_down_gets_aac_before_mono() {
 #[test]
 fn a_speaker_that_lists_aac_lc_gets_it_coded_by_the_encoder() {
     let fake = FakeReceiver::start(Kind::Speaker);
-    let lc = Format::named("AAC-LC/48000/16/2").unwrap();
+    let lc = Format::from_name("AAC-LC/48000/16/2").unwrap();
     lists(&fake, lc.audio_format());
     assert!(matches!(
         AudioStream::connect(&fake.device(), None, &sender()),
@@ -1910,7 +1946,7 @@ fn a_speaker_that_lists_aac_lc_gets_it_coded_by_the_encoder() {
     let given = Given::default();
     let clock = stepped();
     let encoders = counting(&given, None);
-    let (mut stream, _events) = AudioStream::connect_by(
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender(),
@@ -1957,7 +1993,8 @@ fn an_airplay_1_speaker_that_takes_aac_lc_alone_gets_it_announced() {
     let clock = stepped();
     let encoders = counting(&given, None);
     let (mut stream, _events) =
-        AudioStream::connect_by(&device, None, &sender(), None, &encoders, clock.clone()).unwrap();
+        AudioStream::connect_with_clock(&device, None, &sender(), None, &encoders, clock.clone())
+            .unwrap();
     assert_eq!(stream.format(), Format::AAC_LC);
     let announce = fake
         .state()
@@ -1992,7 +2029,8 @@ fn an_airplay_1_speaker_that_takes_aac_eld_alone_gets_it_announced() {
     let clock = stepped();
     let encoders = counting(&given, None);
     let (mut stream, _events) =
-        AudioStream::connect_by(&device, None, &sender(), None, &encoders, clock.clone()).unwrap();
+        AudioStream::connect_with_clock(&device, None, &sender(), None, &encoders, clock.clone())
+            .unwrap();
     assert_eq!(stream.format(), Format::AAC_ELD);
     let announce = fake
         .state()
@@ -2036,7 +2074,8 @@ fn an_airplay_1_speaker_that_takes_only_encrypted_sound_gets_it_so() {
     assert_eq!(device.encryptions, [1]);
     let clock = stepped();
     let (mut stream, _events) =
-        AudioStream::connect_by(&device, None, &sender(), None, &|_| None, clock.clone()).unwrap();
+        AudioStream::connect_with_clock(&device, None, &sender(), None, &|_| None, clock.clone())
+            .unwrap();
 
     // Taken apart with the key the ANNOUNCE gave, the packets are the
     // sound: sent plain, or under another key, they wouldn't be.

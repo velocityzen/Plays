@@ -1,6 +1,8 @@
-//! A file's parts, as its chapters have them: which one a time is in,
-//! where going to the next or the one before lands, and which are an intro
-//! or credits, to skip.
+//! The chapters of a file.
+//!
+//! The functions find the chapter at a position, and the chapter that a jump
+//! forward or back goes to. [`Chapters`] also knows which chapters are an
+//! intro or credits, so that the player can skip them.
 
 use std::ops::Deref;
 use std::sync::Arc;
@@ -9,16 +11,21 @@ use std::sync::Arc;
 /// a hair before it.
 const AT_START: f64 = 0.01;
 
-/// A part of a file, on the playback timeline.
+/// A named section of a file, on the playback timeline.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Chapter {
+    /// The start in seconds.
     pub start: f64,
+    /// The end in seconds.
     pub end: f64,
+    /// The title, or `None` if the file gives none.
     pub title: Option<String>,
 }
 
 impl Chapter {
-    /// Its title, or its place among them ("Chapter 2") without one.
+    /// Returns the title, or a name such as "Chapter 2" if there is no title.
+    ///
+    /// `index` is the position of the chapter in the file, starting at 0.
     pub fn name(&self, index: usize) -> String {
         self.title
             .clone()
@@ -26,16 +33,20 @@ impl Chapter {
     }
 }
 
-/// What a chapter holds that's skipped: the titles a show opens with, or
-/// the credits it ends with.
+/// A part of a show that can be skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    /// The opening titles of a show.
     Intro,
+    /// The credits at the end.
     Credits,
 }
 
-/// A file's chapters, in order, and which of them are skipped, found once
-/// for a block to ask with each frame it draws. Shared, not copied.
+/// The chapters of a file in order, with the parts that can be skipped.
+///
+/// Create it from a `Vec<Chapter>`, and use it as a slice of [`Chapter`]. The
+/// parts are found once, when the value is created, so [`skip`](Self::skip) is
+/// fast enough to call for every frame. Clones share their data.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chapters {
     all: Arc<[Chapter]>,
@@ -87,8 +98,11 @@ impl Deref for Chapters {
 }
 
 impl Chapters {
-    /// The intro or credits `time` is in, and where they end: with the
-    /// chapters right after its of the same part.
+    /// Returns the part that contains `time`, and the time in seconds where it
+    /// ends.
+    ///
+    /// Chapters of the same part that directly follow each other are skipped
+    /// together. Returns `None` if `time` is not in an intro or credits.
     pub fn skip(&self, time: f64) -> Option<(Part, f64)> {
         let index = at(self, time)?;
         let skipped = self.skipped.iter().find(|part| part.chapter == index)?;
@@ -103,10 +117,12 @@ thread_local! {
 }
 
 impl Chapter {
-    /// What it holds that's skipped, as its title says: "Intro",
-    /// "Opening", "OP" or "Opening Credits", say; "Credits", "End
-    /// Credits", "Ending", "ED" or "Outro"; in any case, with a number
-    /// after it or not.
+    /// Returns the part that the title names, or `None` if it names no such
+    /// part.
+    ///
+    /// Titles such as "Intro", "Opening", "OP" and "Opening Credits" name an
+    /// intro. Titles such as "Credits", "End Credits", "Ending", "ED" and
+    /// "Outro" name the credits. The case and a number at the end are ignored.
     pub fn part(&self) -> Option<Part> {
         #[cfg(test)]
         TITLES_READ.with(|read| read.set(read.get() + 1));
@@ -130,21 +146,31 @@ impl Chapter {
     }
 }
 
-/// The chapter `time` is in: the last to start by then.
+/// Returns the index of the last chapter that starts at or before `time`, in
+/// seconds.
+///
+/// A time that is up to 0.01 seconds before a chapter already counts as in it.
+/// Returns `None` before the first chapter.
 pub fn at(chapters: &[Chapter], time: f64) -> Option<usize> {
     chapters
         .iter()
         .rposition(|chapter| chapter.start <= time + AT_START)
 }
 
-/// The chapter after the one `time` is in, or the first, before it starts.
+/// Returns the index of the chapter after the one that contains `time`.
+///
+/// This is the first chapter if `time` is before it. Returns `None` in the
+/// last chapter.
 pub fn next(chapters: &[Chapter], time: f64) -> Option<usize> {
     let index = at(chapters, time).map_or(0, |index| index + 1);
     (index < chapters.len()).then_some(index)
 }
 
-/// Back to the start of the chapter `time` is in, once it's more than
-/// `restart` seconds in; nearer its start, to the one before.
+/// Returns the index of the chapter that a jump back from `time` goes to.
+///
+/// This is the current chapter if `time` is more than `restart` seconds after
+/// its start. Otherwise it is the chapter before, or the first chapter if
+/// there is none before. Returns `None` before the first chapter.
 pub fn previous(chapters: &[Chapter], time: f64, restart: f64) -> Option<usize> {
     let index = at(chapters, time)?;
     if time - chapters[index].start > restart {
@@ -154,8 +180,11 @@ pub fn previous(chapters: &[Chapter], time: f64, restart: f64) -> Option<usize> 
     }
 }
 
-/// Where the chapters after the first start, from 0 to 1 along `duration`,
-/// to mark on the seek bar.
+/// Returns where chapters start, as fractions of `duration`, to mark them on
+/// the seek bar.
+///
+/// The list leaves out a chapter that starts at 0, or at or after the end. It
+/// is empty if `duration` is not positive.
 pub fn marks(chapters: &[Chapter], duration: f64) -> Vec<f32> {
     if duration <= 0.0 {
         return Vec::new();

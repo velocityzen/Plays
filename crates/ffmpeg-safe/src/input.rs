@@ -1,8 +1,10 @@
-//! A file on disk, opened as itself, and a stream on the network, opened
-//! as Plays waits on one. FFmpeg follows what a file names, a playlist's
-//! segments and keys, over any protocol it has: a file opened without a
-//! whitelist fetches from wherever it says, and a stream from this
-//! computer's own files. An input opened can be made to say no length.
+//! Files and network streams, opened with limits on what they can reach.
+//!
+//! A media file can refer to other addresses, such as the segments and keys of
+//! a playlist. Without limits, FFmpeg opens them with any protocol that it
+//! has. A file can then load data from the network, and a network stream can
+//! read local files. The functions in this module set a list of permitted
+//! protocols.
 
 use std::ffi::{CStr, CString};
 use std::os::unix::ffi::OsStrExt as _;
@@ -17,21 +19,34 @@ use ffmpeg_next::{Dictionary, Error, ffi, format};
 use crate::pinned::pinned;
 use crate::serving::input_stream_serving;
 
-/// What a file on disk may reach: files, the decryption of an HLS
-/// segment's, and `data:` URIs.
+/// The protocols that a file on disk can use: other files, encrypted HLS
+/// segments, and `data:` URIs.
 pub const FILE_PROTOCOLS: &str = "file,crypto,data";
 
-/// Open the file at `path`, reaching only `FILE_PROTOCOLS`.
+/// Opens the file at `path`. The file can use only [`FILE_PROTOCOLS`].
+///
+/// # Errors
+///
+/// Returns an error if the path contains a zero byte, or if FFmpeg cannot open
+/// the file or find its streams.
 pub fn input_file<P: AsRef<Path> + ?Sized>(path: &P) -> Result<Input, Error> {
     input_file_with(path, || false, Dictionary::new())
 }
 
-/// Open the file at `path` with `options`, reaching only
-/// `FILE_PROTOCOLS`, giving up once `interrupt` says to.
+/// Opens the file at `path` with `options`. The file can use only
+/// [`FILE_PROTOCOLS`].
 ///
-/// Opened by the bytes of its path, whatever they are, as a name on Linux
-/// needn't be UTF-8: ffmpeg-next panics on one that isn't. A path with a
-/// zero in it, which no file has, is an error.
+/// FFmpeg calls `interrupt` regularly while it opens and reads the file. It
+/// stops with an error when `interrupt` returns `true`. The input keeps
+/// `interrupt` until it is dropped.
+///
+/// The path does not have to be UTF-8. This function replaces the value of the
+/// option `protocol_whitelist`.
+///
+/// # Errors
+///
+/// Returns an error if the path contains a zero byte, if `interrupt` returns
+/// `true`, or if FFmpeg cannot open the file or find its streams.
 pub fn input_file_with<P: AsRef<Path> + ?Sized>(
     path: &P,
     interrupt: impl FnMut() -> bool + Send + 'static,
@@ -93,20 +108,21 @@ pub(crate) unsafe fn open_context(
     Ok(unsafe { Input::wrap_with_interrupt(context, stops.guard) })
 }
 
-/// What a stream on the network may reach: every protocol Plays streams
-/// over, with what each opens under it (RTMPE's encryption, RTMPT's HTTP),
-/// the decryption of an HLS segment's and `data:` URIs, but no file.
+/// The protocols that a network stream can use. The list has all supported
+/// network protocols, encrypted HLS segments and `data:` URIs, but no local
+/// files.
 pub const NETWORK_PROTOCOLS: &str = "http,https,httpproxy,tls,tcp,udp,rtp,srtp,\
     rtmp,rtmps,rtmpe,rtmpt,rtmpte,rtmpts,ffrtmpcrypt,ffrtmphttp,mmsh,mmst,ftp,crypto,data";
 
 /// Network reads and connections give up after this long without data.
 const NETWORK_TIMEOUT_MICROS: &str = "15000000";
 
-/// What a stream on the network is opened with: it reaches only
-/// `NETWORK_PROTOCOLS`, reads and connections give up after 15 seconds
-/// without data, a dropped connection is made again, and RTSP comes over
-/// TCP, as most players have it, since UDP rarely makes it through NAT and
-/// firewalls.
+/// Returns the options for opening a network stream.
+///
+/// - The stream can use only [`NETWORK_PROTOCOLS`].
+/// - A connection or a read fails after 15 seconds without data.
+/// - FFmpeg connects again after a connection is lost.
+/// - RTSP uses TCP, because routers and firewalls often block UDP.
 pub fn network_options() -> Dictionary<'static> {
     let mut options = Dictionary::new();
     options.set("protocol_whitelist", NETWORK_PROTOCOLS);
@@ -119,10 +135,24 @@ pub fn network_options() -> Dictionary<'static> {
     options
 }
 
-/// Open the stream at `url` with `network_options`, giving up once
-/// `interrupt` says to: not connecting at all where it says so already,
-/// as FFmpeg connects before it first asks. Its server proves itself with
-/// the certificate pinned to `url`, if one is.
+/// Opens the network stream at `url` with [`network_options`].
+///
+/// FFmpeg calls `interrupt` regularly while it opens and reads the stream. It
+/// stops with an error when `interrupt` returns `true`. If `interrupt` returns
+/// `true` at the start, the function does not connect at all. The input keeps
+/// `interrupt` until it is dropped.
+///
+/// If a [`Pinned`](crate::Pinned) certificate exists for `url`, the server
+/// must prove its identity with that certificate.
+///
+/// # Errors
+///
+/// Returns [`Error::Exit`] if `interrupt` returns `true` at the start. Returns
+/// another error if FFmpeg cannot open the stream or find its content.
+///
+/// # Panics
+///
+/// Panics if `url` is not UTF-8 or contains a zero byte.
 pub fn input_stream<P: AsRef<Path> + ?Sized>(
     url: &P,
     mut interrupt: impl FnMut() -> bool + Send + 'static,
@@ -138,9 +168,11 @@ pub fn input_stream<P: AsRef<Path> + ?Sized>(
     format::input_with_interrupt_and_dictionary(url, interrupt, network_options())
 }
 
-/// Make `input` say no length, nor any of its streams, as a live stream's
-/// input says none: as one opened from what its server listed, cut to a
-/// list that ends, would.
+/// Removes the duration of `input` and of each of its streams, so that it
+/// looks like a live stream.
+///
+/// Use it for a live stream that was opened from a playlist with an end.
+/// FFmpeg reports the length of such a playlist as the duration.
 pub fn forget_length(input: &mut Input) {
     // SAFETY: the context is valid and borrowed mutably, and its streams,
     // `nb_streams` of them, live as long as it does. Their lengths are

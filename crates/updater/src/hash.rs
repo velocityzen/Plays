@@ -1,4 +1,4 @@
-//! SHA-256, as the feed and update files write it: lowercase hex.
+//! SHA-256 values, as lowercase hexadecimal text.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -6,7 +6,8 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-/// `hex`'s 32 bytes, if it's 64 hex digits.
+/// Reads 64 hexadecimal digits as 32 bytes. Returns `None` if `hex` has
+/// another format.
 pub fn parse(hex: &str) -> Option<[u8; 32]> {
     let digits = hex.as_bytes();
     if digits.len() != 64 {
@@ -20,19 +21,23 @@ pub fn parse(hex: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-/// `bytes`' SHA-256, in lowercase hex.
+/// Returns the SHA-256 of `bytes`.
 pub fn of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-/// The file at `path`'s, read through.
+/// Returns the SHA-256 of the file at `path`.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read.
 pub fn of_file(path: &Path) -> io::Result<String> {
     let mut hashing = Hashing::new(io::sink());
     io::copy(&mut fs::File::open(path)?, &mut hashing)?;
     Ok(hashing.finish().0)
 }
 
-/// Whether `actual` is `expected`, which may be in either case.
+/// Returns `true` if both values are equal. Upper and lower case are equal.
 pub fn same(actual: &str, expected: &str) -> bool {
     parse(actual).is_some() && parse(actual) == parse(expected)
 }
@@ -41,7 +46,7 @@ fn hex(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// A writer that hashes and counts what goes through it.
+/// A writer that counts and hashes the bytes that it passes to another writer.
 pub struct Hashing<W> {
     inner: W,
     hasher: Sha256,
@@ -49,6 +54,7 @@ pub struct Hashing<W> {
 }
 
 impl<W: Write> Hashing<W> {
+    /// Creates a writer that passes its bytes to `inner`.
     pub fn new(inner: W) -> Self {
         Self {
             inner,
@@ -57,11 +63,13 @@ impl<W: Write> Hashing<W> {
         }
     }
 
+    /// Returns the number of bytes that were written.
     pub fn written(&self) -> u64 {
         self.written
     }
 
-    /// What went through: its SHA-256, and the writer.
+    /// Returns the SHA-256 of all bytes that were written, and the inner
+    /// writer.
     pub fn finish(self) -> (String, W) {
         (hex(&self.hasher.finalize()), self.inner)
     }
@@ -80,8 +88,12 @@ impl<W: Write> Write for Hashing<W> {
     }
 }
 
-/// Copy `from` into `to`, stopping with an error once more than `limit`
-/// bytes have come.
+/// Copies all bytes from `from` to `to`, and returns their number.
+///
+/// # Errors
+///
+/// Returns an error if there are more than `limit` bytes, or if a read or a
+/// write fails.
 pub fn copy_at_most(from: &mut impl Read, to: &mut impl Write, limit: u64) -> io::Result<u64> {
     let copied = io::copy(&mut from.take(limit + 1), to)?;
     if copied > limit {

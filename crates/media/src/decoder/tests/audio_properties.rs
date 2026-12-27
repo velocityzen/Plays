@@ -51,11 +51,7 @@ fn chunks(source: &AudioSource) -> Vec<(f64, bool, usize)> {
 
 #[hegel::test]
 fn sound_resampled_lasts_as_long_as_it_plays_each_frame_from_where_it_starts(tc: TestCase) {
-    let rate = tc.draw(
-        gs::integers::<u32>()
-            .min_value(LEAST_RATE)
-            .max_value(192_000),
-    );
+    let rate = tc.draw(gs::integers::<u32>().min_value(MIN_RATE).max_value(192_000));
     // Each timed, or not, to go on from where the last ended.
     let frame = gs::tuples!(
         gs::integers::<usize>().min_value(1).max_value(4096),
@@ -94,11 +90,7 @@ fn sound_resampled_lasts_as_long_as_it_plays_each_frame_from_where_it_starts(tc:
 
 #[hegel::test]
 fn sound_resampled_is_queued_whole_once_it_ends_the_last_of_it_at_its_end(tc: TestCase) {
-    let rate = tc.draw(
-        gs::integers::<u32>()
-            .min_value(LEAST_RATE)
-            .max_value(192_000),
-    );
+    let rate = tc.draw(gs::integers::<u32>().min_value(MIN_RATE).max_value(192_000));
     // A sound at least the resampler's filter long: it gives none of a
     // shorter one, under a millisecond at most rates, too short to hear.
     let filter = (held(rate) * f64::from(rate) / PLAYS_AT).ceil() as usize;
@@ -134,11 +126,7 @@ fn sound_resampled_is_queued_whole_once_it_ends_the_last_of_it_at_its_end(tc: Te
 
 #[hegel::test]
 fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCase) {
-    let rate = tc.draw(
-        gs::integers::<u32>()
-            .min_value(LEAST_RATE)
-            .max_value(192_000),
-    );
+    let rate = tc.draw(gs::integers::<u32>().min_value(MIN_RATE).max_value(192_000));
     let plays_at = tc.draw(gs::sampled_from(vec![
         8000, 22_050, 44_100, 48_000, 96_000, 192_000,
     ]));
@@ -152,7 +140,7 @@ fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCa
             .max_value(shortest + 2),
         gs::floats::<f64>()
             .min_value(0.001)
-            .max_value(MOST_SILENCE * 1.5)
+            .max_value(MAX_SILENCE * 1.5)
             .map(move |gap| (gap * f64::from(rate)) as i64),
     );
     let frame = gs::tuples!(gs::integers::<usize>().min_value(1).max_value(2048), gap);
@@ -170,7 +158,7 @@ fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCa
         at += gap;
         let pts = at as f64 * decoder.time_base;
         if let Some(end) = end {
-            let silence = ((pts - end).min(MOST_SILENCE) * f64::from(plays_at)) as usize;
+            let silence = ((pts - end).min(MAX_SILENCE) * f64::from(plays_at)) as usize;
             gaps.push((end, pts - end, silence));
         }
         decoder.decoded = tone(size, rate, at);
@@ -192,17 +180,13 @@ fn a_gap_in_the_sound_plays_as_silence_up_to_the_most_a_short_one_not(tc: TestCa
     assert!(
         chunks
             .iter()
-            .all(|chunk| !chunk.1 || chunk.2 <= (MOST_SILENCE * f64::from(plays_at)) as usize)
+            .all(|chunk| !chunk.1 || chunk.2 <= (MAX_SILENCE * f64::from(plays_at)) as usize)
     );
 }
 
 #[hegel::test]
 fn sound_before_where_a_seek_went_is_left_out(tc: TestCase) {
-    let rate = tc.draw(
-        gs::integers::<u32>()
-            .min_value(LEAST_RATE)
-            .max_value(192_000),
-    );
+    let rate = tc.draw(gs::integers::<u32>().min_value(MIN_RATE).max_value(192_000));
     let size = gs::integers::<usize>().min_value(1).max_value(4096);
     let sizes = tc.draw(gs::vecs(size).min_size(1).max_size(6));
     let total: usize = sizes.iter().sum();

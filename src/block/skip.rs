@@ -1,12 +1,13 @@
-//! Skip: what shows low on the right over a file's picture, and what
-//! pressing it does, decided from plain values: where the file is, its
-//! chapters, whether it has a picture, what comes after it and whether
-//! going on to that is called off. Skip Intro and Skip Credits play on
-//! past them, as its chapters mark them. Next Episode, a video's only,
-//! plays the next file: past credits it ends with, and over its last
-//! seconds as it goes on to it, counting them down, as Settings say. The
-//! same decides whether a file plays on once it ends. The block's button (`button`), `block.playback.skip` and
-//! `block.inspect` all go by what it says.
+//! The Skip button: what it shows, and what it does.
+//!
+//! The button shows at the lower right over the picture. Skip Intro and Skip
+//! Credits move playback past those chapters. Next Episode, which is only for
+//! video, plays the next file. It shows during credits at the end of the file.
+//! It also shows in the last seconds, with a countdown if Settings say so.
+//!
+//! The decision depends only on the values in [`State`]. The same values
+//! decide whether the next file plays after the end. The button, the command
+//! `block.playback.skip` and `block.inspect` all use this module.
 
 use gpui::{App, Context};
 
@@ -15,28 +16,34 @@ use crate::settings::Settings;
 use crate::time::Seconds;
 use media::chapters::{Chapters, Part};
 
-/// How long before its end a video counts down to the next file.
+/// How long before the end of a video the countdown to the next file starts,
+/// in seconds.
 pub const COUNTDOWN: f64 = 15.;
-/// How long a video is, at the least, for it to count down: a shorter one
-/// would count down most of the way through.
-pub const LEAST: f64 = 60.;
+/// The minimum length for a countdown, in seconds. A video must be longer than
+/// this.
+///
+/// In a shorter video, the countdown takes too large a part of the time.
+pub const MIN_DURATION: f64 = 60.;
 /// How near its end skipping goes for it to count as going to the end:
 /// past credits that run to it, the next episode plays instead.
 const AT_END: f64 = 0.5;
 
-/// What Skip shows, and what pressing it does.
+/// What the Skip button shows, and what it does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Skip {
-    /// Skip Intro or Skip Credits: plays on from this time, past them.
+    /// Skip Intro or Skip Credits. Playback moves to this time in seconds,
+    /// which is after that part.
     Past(Part, f64),
-    /// Next Episode: plays the next file. While the file goes on to it by
-    /// itself, over a video's last seconds, the seconds left (`countdown`),
-    /// counted down by a ring whose cross calls going on off.
+    /// Next Episode. The next file plays.
+    ///
+    /// `countdown` is the number of seconds until the next file starts by
+    /// itself. It is `None` if there is no countdown. The countdown shows as a
+    /// ring, with a cross that cancels the next file.
     Next { countdown: Option<f64> },
 }
 
 impl Skip {
-    /// What its button says.
+    /// Returns the text of the button.
     pub fn label(self) -> &'static str {
         match self {
             Skip::Past(Part::Intro, _) => "Skip Intro",
@@ -49,29 +56,33 @@ impl Skip {
 /// What comes after a file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum After {
-    /// A next file it goes on to once it ends: the next in its playlist,
-    /// or, as Settings say, its next episode, the file in its folder
-    /// numbered one more.
+    /// The next file plays when this one ends.
+    ///
+    /// This is the next file in the playlist. Without a playlist, it is the
+    /// next episode in the folder, if Settings say so.
     GoesOn,
-    /// Its next episode, played only by hand: Settings say not to go on
-    /// to it.
+    /// There is a next episode, but Settings say that it does not play by
+    /// itself.
     ByHand,
-    /// Nothing: it's the last in its playlist, or, without one, none in
-    /// its folder is numbered one more.
+    /// Nothing. There is no next file in the playlist, or no next episode in
+    /// the folder.
     #[default]
     Nothing,
 }
 
 impl After {
-    /// After a file in a playlist: its `next` file, gone on to, whatever
-    /// Settings say, as it was put there to play.
+    /// Returns what comes after a file in a playlist. `next` is `true` if the
+    /// playlist has another file.
+    ///
+    /// The next file of a playlist always plays, whatever Settings say.
     pub fn in_playlist(next: bool) -> After {
         if next { After::GoesOn } else { After::Nothing }
     }
 
-    /// After a file without one: its `next_episode` in its folder, a
-    /// video's, gone on to as Settings say (`play_next_episode`), or
-    /// played by hand.
+    /// Returns what comes after a file that is not in a playlist.
+    ///
+    /// `next_episode` is `true` if the folder has a next episode, and
+    /// `play_next_episode` is the setting to play it by itself.
     pub fn in_folder(next_episode: bool, play_next_episode: bool) -> After {
         match (next_episode, play_next_episode) {
             (false, _) => After::Nothing,
@@ -81,30 +92,33 @@ impl After {
     }
 }
 
-/// A file as it plays: all Skip decides from.
+/// The state of a file from which the Skip button is decided.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub chapters: Chapters,
     pub position: f64,
-    /// How long it is, once known.
+    /// The length of the file in seconds, or `None` if it is not known.
     pub duration: Option<f64>,
-    /// Whether it has a picture: only a video shows Next Episode.
+    /// Whether the file has a picture. Next Episode shows only for a video.
     pub video: bool,
     pub after: After,
-    /// Whether going on to the next file is called off for it.
+    /// Whether the user canceled the next file for this file.
     pub stays: bool,
-    /// Whether Next Episode counts down over its last seconds as it goes
-    /// on, as Settings say: else they show nothing, unless going on is
-    /// called off.
+    /// Whether Next Episode shows a countdown in the last seconds, as Settings
+    /// say.
+    ///
+    /// Without the countdown, nothing shows in the last seconds, unless the
+    /// user canceled the next file.
     pub countdown: bool,
 }
 
 impl State {
-    /// What Skip shows, and what pressing it does, if anything: Next
-    /// Episode over a video's last seconds as it goes on to the next file
-    /// (`last_seconds`); else past the intro or credits playing or, past
-    /// credits that run to its end, Next Episode, a video's, where there's
-    /// one, by hand or not.
+    /// Returns what the Skip button shows now, or `None` if it does not show.
+    ///
+    /// The last seconds of a video come first, if the next file plays by
+    /// itself. Otherwise the button skips the current intro or credits. If the
+    /// credits continue to the end of a video, the button is Next Episode, if
+    /// there is one.
     pub fn skip(&self) -> Option<Skip> {
         if let Some(next) = self.last_seconds() {
             return Some(next);
@@ -131,27 +145,31 @@ impl State {
             .filter(|_| self.countdown || self.stays)
     }
 
-    /// Whether it goes on to a next file once it ends, as Stay on This
-    /// File calls off (`Block::stay`); with nothing to go on to,
-    /// there's nothing to call off.
+    /// Returns `true` if there is a next file that plays after this one.
+    ///
+    /// The value stays `true` after the user canceled it with Stay on This
+    /// File (`Block::stay`).
     pub fn goes_on(&self) -> bool {
         self.after == After::GoesOn
     }
 
-    /// Whether the next file plays once it ends: it goes on, and that's
-    /// not called off.
+    /// Returns `true` if the next file plays when this one ends. The user has
+    /// not canceled it.
     pub fn plays_on(&self) -> bool {
         self.goes_on() && !self.stays
     }
 }
 
-/// What a video `duration` long, at `position`, going on to a next file,
-/// shows over its last `COUNTDOWN` seconds: Next Episode, counting them
-/// down, or, once going on is called off (`stays`), not, through its end.
-/// None for one `LEAST` long or shorter, or before them.
+/// Returns what a video shows in its last [`COUNTDOWN`] seconds, if a next
+/// file follows it.
+///
+/// This is Next Episode with a countdown. If `stays` is `true`, it has no
+/// countdown and shows until the end. `position` and `duration` are in
+/// seconds. Returns `None` before the last seconds, and for a video that is
+/// not longer than [`MIN_DURATION`].
 pub fn last_seconds(position: f64, duration: f64, stays: bool) -> Option<Skip> {
     let left = duration - position;
-    if duration <= LEAST || left > COUNTDOWN {
+    if duration <= MIN_DURATION || left > COUNTDOWN {
         None
     } else if stays {
         Some(Skip::Next { countdown: None })
@@ -162,14 +180,17 @@ pub fn last_seconds(position: f64, duration: f64, stays: bool) -> Option<Skip> {
     }
 }
 
-/// The seconds the countdown shows with `left`: whole, rounded up, so it
-/// starts at `COUNTDOWN` and ends at 1.
+/// Returns the number that the countdown shows when `left` seconds are left.
+///
+/// The value is rounded up, so the countdown goes from [`COUNTDOWN`] to 1.
 pub fn seconds(left: f64) -> u32 {
     left.ceil() as u32
 }
 
-/// How much of the way round its ring is with `left`: all of it at the
-/// start of the countdown, none at its end.
+/// Returns the part of the countdown ring to draw when `left` seconds are
+/// left.
+///
+/// It is 1 at the start of the countdown, and 0 at the end.
 pub fn ring(left: f64) -> f32 {
     (left / COUNTDOWN).clamp(0., 1.) as f32
 }
@@ -188,7 +209,7 @@ impl Block {
         }
     }
 
-    /// Where it is and what comes after it: all Skip decides from.
+    /// Returns the state from which the Skip button is decided.
     pub fn skip_state(&self, cx: &App) -> State {
         let video = (self.playback.local().info()).is_some_and(|info| info.has_video);
         State {
@@ -202,13 +223,14 @@ impl Block {
         }
     }
 
-    /// What Skip shows now, and pressing it does, if anything, as
-    /// `State::skip` says.
+    /// Returns what the Skip button shows now, or `None` if it does not show
+    /// (see [`State::skip`]).
     pub fn skip_now(&self, cx: &App) -> Option<Skip> {
         self.skip_state(cx).skip()
     }
 
-    /// Skip as `skip_now` says, or say there's nothing to.
+    /// Does what the Skip button does now. If there is nothing to skip, a note
+    /// says so.
     pub fn skip(&mut self, cx: &mut Context<Self>) {
         match self.skip_now(cx) {
             Some(Skip::Past(_, to)) => {
@@ -229,14 +251,15 @@ impl Block {
         }
     }
 
-    /// Whether going on to the next file at its end is called off, for this
-    /// file.
+    /// Returns `true` if the user canceled the next file for the current file.
     pub fn stays(&self) -> bool {
         self.around.stays()
     }
 
-    /// Stop at the end of this file rather than go on to the next, or say
-    /// nothing goes on.
+    /// Cancels the next file, so that playback stops at the end of the current
+    /// file.
+    ///
+    /// If no file plays next, a note says so.
     pub fn stay(&mut self, cx: &mut Context<Self>) {
         if self.skip_state(cx).goes_on() {
             self.around.stay();

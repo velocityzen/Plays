@@ -1,7 +1,48 @@
-//! Google Cast devices: Chromecasts, Google TVs, Nest speakers and speaker
-//! groups, found on the network and told to play a URL, then driven while
-//! they do. Everything blocks, on the caller's thread or a session's own;
-//! what a session says as it goes comes over a channel.
+//! Plays media on Google Cast devices.
+//!
+//! Google Cast is the protocol of Chromecast, Google TV, Nest speakers and
+//! speaker groups. There are two steps:
+//!
+//! 1. A [`Browser`] finds the devices on the network.
+//! 2. A [`Session`] starts a player on one device, tells it to play a URL, and
+//!    controls the playback. The device fetches the URL itself, so it must be
+//!    able to reach the address.
+//!
+//! All calls block. They run on the thread of the caller, or on threads that
+//! the crate starts. Sessions report what happens through a channel.
+//!
+//! # Device identity
+//!
+//! Each device creates its own certificate, so no authority can confirm it.
+//! Store the [`Fingerprint`] from [`Session::identity`] after the first
+//! connection, and pass it to the next one. The connection then fails if
+//! another device answers in its place.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use chromecast::{Device, Load, Media, Session, StreamType};
+//!
+//! /// Plays a video on a device that a `Browser` found.
+//! fn play(device: &Device) -> chromecast::Result<()> {
+//!     let (session, _events) = Session::connect(device, None)?;
+//!     let media = Media {
+//!         url: "http://192.168.1.20:8000/movie.mp4".into(),
+//!         content_type: "video/mp4".into(),
+//!         stream_type: StreamType::Buffered,
+//!         title: Some("Movie".into()),
+//!         song: None,
+//!         cover: None,
+//!         duration: None,
+//!         text_tracks: Vec::new(),
+//!         hls_segments: None,
+//!     };
+//!     session.load(&media, &Load::default())?;
+//!     session.pause()?;
+//!     session.stop();
+//!     Ok(())
+//! }
+//! ```
 
 #![forbid(unsafe_code)]
 

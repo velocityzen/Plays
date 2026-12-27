@@ -1,7 +1,8 @@
-//! fish: clap's script completes options alone, so lines are added
-//! offering the names a word takes (the possible values of a positional
-//! argument), each with what it is, until one is given; and the files a
-//! word takes too.
+//! Adds possible values and files to the completion script for fish.
+//!
+//! The script of `clap_complete` completes only options and subcommands. The
+//! additional lines offer the possible values of each positional argument with
+//! their descriptions, until the user types one of them.
 
 use std::fmt::Write as _;
 

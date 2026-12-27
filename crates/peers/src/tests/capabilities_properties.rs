@@ -17,11 +17,11 @@ fn what_a_plays_can_do_is_read_back_from_its_txt_record(tc: TestCase) {
             .into_iter()
             .collect(),
         screen: tc.draw(gs::optional(hegel::tuples!(
-            gs::integers::<u32>().min_value(1).max_value(MOST_PIXELS),
-            gs::integers::<u32>().min_value(1).max_value(MOST_PIXELS),
+            gs::integers::<u32>().min_value(1).max_value(MAX_PIXELS),
+            gs::integers::<u32>().min_value(1).max_value(MAX_PIXELS),
         ))),
         channels: tc.draw(gs::optional(
-            gs::integers::<u16>().min_value(1).max_value(MOST_CHANNELS),
+            gs::integers::<u16>().min_value(1).max_value(MAX_CHANNELS),
         )),
     };
     let txt: HashMap<&str, String> = capabilities.txt().into_iter().collect();
@@ -46,10 +46,10 @@ fn any_txt_record_is_read_in_range(tc: TestCase) {
         .collect();
     let read = Capabilities::from_txt(|key| txt.get(key).map(String::as_str));
     if let Some((across, down)) = read.screen {
-        assert!((1..=MOST_PIXELS).contains(&across) && (1..=MOST_PIXELS).contains(&down));
+        assert!((1..=MAX_PIXELS).contains(&across) && (1..=MAX_PIXELS).contains(&down));
     }
     if let Some(channels) = read.channels {
-        assert!((1..=MOST_CHANNELS).contains(&channels));
+        assert!((1..=MAX_CHANNELS).contains(&channels));
     }
     // Read again from what it says, it's the same.
     let again: HashMap<&str, String> = read.txt().into_iter().collect();

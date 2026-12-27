@@ -1,10 +1,11 @@
-//! JSON of any shape, its keys drawn from `keys` or any.
+//! Generators of JSON values for property tests.
 
 use hegel::TestCase;
 use hegel::generators::{self as gs, Generator};
 use serde_json::{Map, Number, Value};
 
-/// Any JSON value, three deep at most, its objects' keys `keys` or any.
+/// Generates a JSON value with at most three levels. [`key`] generates the
+/// keys of its objects from `keys`.
 #[hegel::composite]
 pub fn json(tc: &TestCase, keys: Vec<String>) -> Value {
     let leaf = hegel::one_of!(
@@ -35,7 +36,7 @@ fn reads_back(number: &Number) -> bool {
     number.to_string().parse::<Number>().ok().as_ref() == Some(number)
 }
 
-/// One of `keys`, or any.
+/// Generates a key: in most cases one of `keys`, and in other cases any text.
 #[hegel::composite]
 pub fn key(tc: &TestCase, keys: Vec<String>) -> String {
     if !keys.is_empty() && tc.draw(gs::weighted_booleans(0.75)) {
@@ -45,7 +46,10 @@ pub fn key(tc: &TestCase, keys: Vec<String>) -> String {
     }
 }
 
-/// Every key in `value`, however deep.
+/// Returns the keys of the object `value` and of the objects inside it, sorted
+/// and without duplicates.
+///
+/// It does not look inside arrays.
 pub fn keys_in(value: &Value) -> Vec<String> {
     let mut keys = Vec::new();
     let mut left = vec![value];

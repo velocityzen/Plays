@@ -128,7 +128,7 @@ fn turns_down_too_few_lines_to_tell() {
         speed: Speed::AsTimed,
         offset: 0.0,
     };
-    let lines = script(FEWEST_LINES - 1, 7);
+    let lines = script(MIN_LINES - 1, 7);
     assert_eq!(
         super::fit(&lines, &spoken(&script(300, 7), fit)),
         Err(Unfit::FewLines)
@@ -174,7 +174,7 @@ fn tries_each_frame_rate_to_each_other_once() {
         assert!((speed.ratio() - ratio).abs() < 1e-3, "{speed:?}");
     }
     for (i, speed) in speeds.iter().enumerate() {
-        assert!((1.0 / MOST_CHANGE..=MOST_CHANGE).contains(&speed.ratio()));
+        assert!((1.0 / MAX_CHANGE..=MAX_CHANGE).contains(&speed.ratio()));
         for other in &speeds[i + 1..] {
             assert!(
                 (speed.ratio() - other.ratio()).abs() > 1e-9,

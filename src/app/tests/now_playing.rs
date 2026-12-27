@@ -32,13 +32,13 @@ fn opened(cx: &mut TestAppContext, path: PathBuf) -> (PlayerWindowHandle, Visual
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
         cx.read(|cx| {
-            let blocks = all::views(cx);
+            let blocks = all::blocks(cx);
             blocks
                 .first()
                 .is_some_and(|block| block.read(cx).player().is_known())
         })
     });
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     (window, cx)
 }
 
@@ -149,11 +149,13 @@ fn what_plays_in_front_is_told_no_longer_once_it_casts(cx: &mut TestAppContext) 
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     assert!(told(&mut cx).playing);
 
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
     testing::wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
@@ -213,7 +215,7 @@ fn what_a_speaker_asks_for_runs_its_command() {
 /// The block in `window`, and whether it plays, ticked as the window does.
 fn first(window: PlayerWindowHandle, cx: &mut TestAppContext) -> Entity<Block> {
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 
@@ -229,7 +231,7 @@ fn plays(window: PlayerWindowHandle, cx: &mut TestAppContext) -> bool {
 #[gpui::test]
 fn a_speaker_asks_the_block_in_front_that_plays_through_it(cx: &mut TestAppContext) {
     let (window, mut cx) = opened(cx, fixture("tune.flac"));
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let den = AudioDevice {
         id: "airplay:den".into(),
         name: "Den".into(),
@@ -334,7 +336,7 @@ fn through(
             .samples()
             .iter()
             .any(|&sample| sample != 0.0);
-        heard && testing::all_started(window, 1, cx)
+        heard && testing::tick_and_check_started(window, 1, cx)
     });
     // Open from the first speaker played through on.
     (window, cx, speakers.remote_port())

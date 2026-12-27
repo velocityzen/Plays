@@ -28,7 +28,7 @@ fn playing(cx: &mut TestAppContext, files: &[&str]) -> VisualTestContext {
     testing::wait_until(&mut cx, |cx| {
         let block = window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap();
         block.is_some_and(|block| block.read_with(cx, |block, _| block.player().is_known()))

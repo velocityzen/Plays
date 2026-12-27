@@ -1,12 +1,15 @@
-//! The UDP side of sending sound: RTP audio packets, sync packets that tie
-//! RTP time to the clock, timing replies to the receiver's clock requests,
-//! and resending what it missed.
+//! The UDP packets of a sound stream, in the RTP format.
+//!
+//! There are packets with sound, sync packets that connect the RTP time to a
+//! clock, answers to time requests of the receiver, and packets that the
+//! receiver asked for again.
 
 use std::sync::LazyLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Frames in each audio packet.
+/// The number of frames in each packet of sound.
 pub const FRAMES_PER_PACKET: usize = 352;
+/// The number of channels.
 pub const CHANNELS: usize = 2;
 
 const AUDIO: u8 = 0x60;
@@ -20,16 +23,17 @@ const RETRANSMIT_REPLY: u8 = 0x56;
 /// The marker bit, on the first packet of a stream.
 const MARKER: u8 = 0x80;
 
-/// Seconds since 1900, as NTP counts them, in 32.32 fixed point.
+/// Converts `time` into an NTP time: the seconds since 1900, as a fixed-point
+/// number with 32 bits after the point.
 pub fn ntp(time: SystemTime) -> u64 {
     let since = time.duration_since(UNIX_EPOCH).unwrap_or_default() + NTP_TO_UNIX;
     (since.as_secs() << 32) | ((u64::from(since.subsec_nanos()) << 32) / 1_000_000_000)
 }
 
-/// The time now, for a receiver to follow: the system's as it was first
-/// asked for, gone on evenly since. A sound's sync packets tell times
-/// counted from its start, so a system clock set anew since would part them
-/// from the answers to the receiver's clock requests.
+/// Returns the current NTP time.
+///
+/// The first call reads the system clock. Later calls add the time since then,
+/// so the result does not jump when the user changes the system clock.
 pub fn ntp_now() -> u64 {
     static FIRST: LazyLock<(Instant, SystemTime)> =
         LazyLock::new(|| (Instant::now(), SystemTime::now()));
@@ -40,9 +44,8 @@ pub fn ntp_now() -> u64 {
 /// From 1900 to 1970.
 const NTP_TO_UNIX: Duration = Duration::from_secs(2_208_988_800);
 
-/// NTP time `frames` after `start`, at `rate` frames a second. Whole
-/// seconds are counted apart: 2^32 frames, a day of sound, leave no room in
-/// 64 bits for a time's fraction.
+/// Returns the NTP time `frames` after `start`, at `rate` frames per second.
+/// The result is exact for more than 2³² frames.
 pub fn ntp_after(start: u64, frames: u64, rate: u32) -> u64 {
     let (seconds, rest) = (frames / u64::from(rate), frames % u64::from(rate));
     start
@@ -50,6 +53,8 @@ pub fn ntp_after(start: u64, frames: u64, rate: u32) -> u64 {
         .wrapping_add((rest << 32) / u64::from(rate))
 }
 
+/// Returns the header of a packet of sound. `first` marks the first packet of
+/// the stream.
 pub fn audio_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12] {
     let mut header = [0; 12];
     header[0] = 0x80;
@@ -60,21 +65,25 @@ pub fn audio_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12
     header
 }
 
-/// An audio packet's header where its payload is `redundant`'s.
+/// Returns the header of a packet with a payload from [`redundant`].
 pub fn redundant_header(first: bool, seq: u16, timestamp: u32, ssrc: u32) -> [u8; 12] {
     let mut header = audio_header(first, seq, timestamp, ssrc);
     header[1] = header[1] & MARKER | REDUNDANT;
     header
 }
 
-/// The most earlier frames a packet carries, as Apple's senders send them.
+/// The largest number of earlier frames in one packet.
 pub const EARLIER: usize = 7;
 
-/// `frame`, of RTP time `timestamp`, with the frames `earlier`, each with
-/// its own RTP time, the last one first, as RFC 2198 packs them: what says
-/// where each is, which goes in the clear, and all of them, `frame` last.
-/// As many go as fit in `room` with it, each no longer than its length can
-/// say.
+/// Creates a payload with `frame` and copies of `earlier` frames, in the
+/// format of RFC 2198.
+///
+/// `timestamp` is the RTP time of `frame`. Each earlier frame has its own RTP
+/// time, and the most recent one comes first. The payload contains as many
+/// earlier frames as fit into `room` bytes.
+///
+/// Returns the headers, which are not encrypted, and then the frames, with
+/// `frame` at the end.
 pub fn redundant<'a>(
     frame: &[u8],
     timestamp: u32,
@@ -105,14 +114,14 @@ const MORE: u8 = 0x80;
 const BACK_BITS: u32 = 14;
 const LENGTH_BITS: u32 = 10;
 
-/// Buffered sound's sequence numbers, in 24 bits, from where the payload
-/// type is in realtime's header; the first packet's is 103 in its top byte
-/// and any 16 bits below, as receivers have taken it.
+/// The bits of the sequence number of buffered sound, which has 24 bits.
 pub const BUFFERED_SEQ: u32 = (1 << 24) - 1;
+/// The smallest first sequence number of buffered sound. The upper 8 bits must
+/// be 103, because receivers expect it.
 pub const FIRST_BUFFERED: u32 = 103 << 16;
 
-/// A buffered packet's header: realtime's, but its sequence number in the
-/// 24 bits after the first byte.
+/// Returns the header of a buffered packet. It is similar to the header of a
+/// realtime packet, but has a sequence number of 24 bits after the first byte.
 pub fn buffered_header(seq: u32, timestamp: u32, ssrc: u32) -> [u8; 12] {
     let mut header = [0; 12];
     header[0] = 0x80;
@@ -122,8 +131,10 @@ pub fn buffered_header(seq: u32, timestamp: u32, ssrc: u32) -> [u8; 12] {
     header
 }
 
-/// Tells the receiver that the frame at RTP time `now` is sent at NTP time
-/// `ntp`, and to play it `latency` frames later.
+/// Creates a sync packet.
+///
+/// It tells the receiver that the frame with the RTP time `now` is sent at the
+/// NTP time `ntp`, and must play `latency` frames later.
 pub fn sync(first: bool, now: u32, latency: u32, ntp: u64) -> [u8; 20] {
     let mut packet = [0; 20];
     packet[0] = if first { 0x90 } else { 0x80 };
@@ -135,8 +146,9 @@ pub fn sync(first: bool, now: u32, latency: u32, ntp: u64) -> [u8; 20] {
     packet
 }
 
-/// The answer to a timing request: its send time back, and when it came
-/// and goes, on our clock.
+/// Creates the answer to a time request that arrived at the NTP time `now`.
+///
+/// Returns `None` if `request` is not valid.
 pub fn timing_reply(request: &[u8], now: u64) -> Option<[u8; 32]> {
     if request.len() < 32 || request[1] & !MARKER != TIMING_REQUEST {
         return None;
@@ -151,8 +163,8 @@ pub fn timing_reply(request: &[u8], now: u64) -> Option<[u8; 32]> {
     Some(reply)
 }
 
-/// The packets a resend request asks for: the first sequence number and
-/// how many.
+/// Reads a request to send packets again. Returns the first sequence number
+/// and the number of packets.
 pub fn resend_request(packet: &[u8]) -> Option<(u16, u16)> {
     if packet.len() < 8 || packet[1] & !MARKER != RETRANSMIT_REQUEST {
         return None;
@@ -163,18 +175,19 @@ pub fn resend_request(packet: &[u8]) -> Option<(u16, u16)> {
     ))
 }
 
-/// A packet sent again, wrapped as a reply.
+/// Creates a packet that repeats `packet` after a request.
 pub fn resend(packet: &[u8]) -> Vec<u8> {
     let mut reply = vec![0x80, RETRANSMIT_REPLY | MARKER, packet[2], packet[3]];
     reply.extend_from_slice(packet);
     reply
 }
 
-/// The receiver's side.
+/// The packets, from the point of view of the receiver.
 #[cfg(any(test, feature = "receiver"))]
 pub mod receiver {
     use super::*;
 
+    /// Creates a request for the time of the sender.
     pub fn timing_request(seq: u16, now: u64) -> [u8; 32] {
         let mut request = [0; 32];
         request[0] = 0x80;
@@ -184,6 +197,8 @@ pub mod receiver {
         request
     }
 
+    /// Creates a request to send `count` packets again, from the sequence
+    /// number `first`.
     pub fn resend_request(first: u16, count: u16) -> [u8; 8] {
         let mut request = [0x80, RETRANSMIT_REQUEST | MARKER, 0, 1, 0, 0, 0, 0];
         request[4..6].copy_from_slice(&first.to_be_bytes());
@@ -191,7 +206,7 @@ pub mod receiver {
         request
     }
 
-    /// An audio packet's sequence number and RTP time.
+    /// Returns the sequence number and the RTP time of a packet of sound.
     pub fn audio(packet: &[u8]) -> Option<(u16, u32)> {
         (packet.len() >= 12 && matches!(packet[1] & !MARKER, AUDIO | REDUNDANT)).then(|| {
             (
@@ -201,10 +216,11 @@ pub mod receiver {
         })
     }
 
-    /// Where the earlier frames are in an audio packet's payload, if it
-    /// may carry any: how long the headers before it are, and of each, how
-    /// many frames back it is and how long it is, in order. None for one
-    /// whose headers don't end.
+    /// Finds the earlier frames in the payload of a packet.
+    ///
+    /// Returns the length of the headers, and an entry for each earlier frame,
+    /// in order. An entry has the distance in frames to the current frame, and
+    /// the length in bytes. Returns `None` if the headers have no end.
     pub fn redundant(packet: &[u8]) -> Option<(usize, Vec<(u32, usize)>)> {
         if packet[1] & !MARKER != REDUNDANT {
             return Some((0, Vec::new()));
@@ -221,8 +237,8 @@ pub mod receiver {
         Some((earlier.len() * 4 + 1, earlier))
     }
 
-    /// A buffered packet's sequence number, in 24 bits, RTP time and
-    /// SSRC.
+    /// Returns the sequence number, the RTP time and the SSRC of a buffered
+    /// packet.
     pub fn buffered(packet: &[u8]) -> Option<(u32, u32, u32)> {
         (packet.len() >= 12 && packet[0] == 0x80).then(|| {
             (
@@ -233,7 +249,8 @@ pub mod receiver {
         })
     }
 
-    /// A sync packet's RTP time less latency, NTP time and RTP time.
+    /// Returns the RTP time without the latency, the NTP time, and the RTP
+    /// time of a sync packet.
     pub fn sync(packet: &[u8]) -> Option<(u32, u64, u32)> {
         (packet.len() >= 20 && packet[1] & !MARKER == SYNC).then(|| {
             (
@@ -244,7 +261,7 @@ pub mod receiver {
         })
     }
 
-    /// A resent packet's original.
+    /// Returns the original packet inside a packet that was sent again.
     pub fn resent(packet: &[u8]) -> Option<&[u8]> {
         (packet.len() > 4 && packet[1] & !MARKER == RETRANSMIT_REPLY).then(|| &packet[4..])
     }

@@ -1,6 +1,7 @@
-//! Moving Plays to Applications from where it was downloaded: macOS runs
-//! a downloaded app from a read-only copy of its own until it's moved, and
-//! Plays can't update itself there.
+//! The move of Plays from where it was downloaded to the Applications folder.
+//!
+//! macOS runs a downloaded app from a read-only copy until the user moves the
+//! app. Plays cannot update itself in that copy.
 
 use std::ffi::OsStr;
 use std::fs;
@@ -17,26 +18,31 @@ mod os;
 pub use os::offered;
 use os::unquarantine;
 
-/// Plays where it was downloaded, to move.
+/// A downloaded app that can be moved, and the folders to move it to.
 #[derive(Clone, Debug)]
 pub struct Moving {
-    /// The app as it was downloaded, not macOS's copy of it.
+    /// The downloaded app, not the copy from which macOS runs it.
     pub from: PathBuf,
-    /// The folders it goes to: the first that can be written to.
-    pub into: Vec<PathBuf>,
-    /// Puts away an app already where it goes: to the Trash.
+    /// The folders to try, in order. The app goes to the first one that is
+    /// writable.
+    pub destinations: Vec<PathBuf>,
+    /// Moves an app to the Trash. This is for an app that is already at the
+    /// destination.
     pub trash: fn(&Path) -> io::Result<()>,
 }
 
 impl Moving {
-    /// Move the app into the first folder it can go to, an app of its name
-    /// there put away first; where it went.
-    pub fn go(&self) -> io::Result<PathBuf> {
+    /// Moves the app into the first writable folder, and returns its new path.
+    ///
+    /// An app with the same name in that folder first goes to the Trash. If
+    /// the folder is on another disk, the app is copied and the original is
+    /// then removed, if possible.
+    pub fn move_app(&self) -> io::Result<PathBuf> {
         let name = self
             .from
             .file_name()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it has no name"))?;
-        for folder in &self.into {
+        for folder in &self.destinations {
             fs::create_dir_all(folder)?;
             if writable(folder) {
                 return self.go_into(folder, name);

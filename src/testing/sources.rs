@@ -1,10 +1,13 @@
-//! What source files name of the crate, for tests that keep a part of it
-//! from naming others: `src/ui` names none of the app's features, say.
+//! A reader for the source files of the app, to test which modules they use.
+//!
+//! With it, a test makes sure that a part of the app does not depend on other
+//! parts.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The source files in `folder` and below, but tests'.
+/// Adds the Rust files in `folder` and in its subfolders to `found`. It skips
+/// folders with the name `tests`.
 pub fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -18,8 +21,11 @@ pub fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// What `text` names after `crate::`: each name, or each in a `{…}`
-/// group, at its top.
+/// Returns the names that follow `crate::` in `text`, such as `api` for
+/// `crate::api::run`.
+///
+/// For a group such as `crate::{api, app::about}`, it returns the first name
+/// of each item.
 pub fn named(text: &str) -> Vec<&str> {
     let mut names = Vec::new();
     for (at, _) in text.match_indices("crate::") {

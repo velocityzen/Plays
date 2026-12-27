@@ -1,14 +1,18 @@
-//! Other copies of Plays, through the `peers` crate: found by their
-//! adverts, paired with the PIN each shows the first time, and sent the
-//! file or stream as it is, which they play themselves. What pairing left
-//! is kept (`PlaysPairings`), and proven on each connection after. Each
-//! plays the tracks, subtitles and changes the block has, told again as
-//! they change (`Session::set_played`): a subtitle file beside the video
-//! is served beside it, as it is.
+//! Casts to other copies of Plays.
 //!
-//! What one says it can do is shown (`Target::capabilities`), and goes
-//! into its profile, which says what it decodes on its hardware and what
-//! HDR its screen shows, for the block to say what it does in software.
+//! This adapts the `peers` crate. Another Plays announces itself on the
+//! network. The user pairs with it once, with the PIN that it shows.
+//! [`PlaysPairings`] stores the result, which is verified on each later
+//! connection.
+//!
+//! The other Plays gets the file or the stream as it is, and plays it itself.
+//! It uses the tracks, the subtitles and the changes of the block, and follows
+//! them when they change. A subtitle file is also served as it is.
+//!
+//! The other Plays reports its capabilities, which Settings and the commands
+//! show. They are also in its profile: the codecs that it decodes in hardware,
+//! and the HDR that its screen shows. The block uses them to say what the
+//! other Plays does in software.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -34,10 +38,12 @@ use crate::time::Seconds;
 /// The version of Plays this is, as others are told.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Forget the Plays `id`, which asks for its PIN again to be cast to. Off
-/// the UI thread, where it's found, ask it to forget this one too, proven
-/// as this Plays: whatever it answers, or if it can't be reached, it's
-/// forgotten here.
+/// Removes the pairing with the Plays that has this id, and asks it to remove
+/// this one too.
+///
+/// The request runs in the background, and only if the other Plays is on the
+/// network now. The pairing is removed here in all cases. A later cast needs
+/// the PIN again.
 pub fn forget(id: &str, cx: &mut App) {
     let found: Vec<SocketAddr> = Casting::devices(cx)
         .iter()
@@ -59,14 +65,17 @@ pub fn forget(id: &str, cx: &mut App) {
     });
 }
 
-/// The Plays `id` forgot this one, as it said while cast to: what pairing
-/// with it left goes, and it pairs with a PIN again.
+/// Removes the pairing with a Plays that no longer accepts it. A later cast
+/// needs the PIN again.
+///
+/// Call this when a cast ends with [`Error::Forgotten`].
 pub fn forgotten_by(id: &str, cx: &mut App) {
     if cx.has_global::<AppPlaysPairings>() {
         cx.global_mut::<AppPlaysPairings>().0.forget(id);
     }
 }
 
+/// Finds other copies of Plays, and connects to them.
 pub struct PlaysTarget {
     /// Looking for other Plays until dropped; tests have their fakes
     /// instead.
@@ -77,8 +86,10 @@ pub struct PlaysTarget {
 }
 
 impl PlaysTarget {
-    /// Look for other Plays on every network this computer is on,
-    /// connecting to them as `pairings` say.
+    /// Starts to look for other copies of Plays on all networks of this
+    /// computer.
+    ///
+    /// Connections use the stored `pairings`.
     pub fn start(pairings: Arc<PlaysPairings>) -> peers::Result<Self> {
         // What's found is asked for when wanted, so news of it goes unheard.
         let (browser, _found) = Browser::start()?;
@@ -90,7 +101,7 @@ impl PlaysTarget {
         })
     }
 
-    /// For tests: these fake receivers, as if found.
+    /// Creates a target that finds `fakes` and does not use the network.
     #[cfg(test)]
     pub fn with(fakes: Vec<Peer>, pairings: Arc<PlaysPairings>) -> Self {
         Self {
@@ -223,7 +234,8 @@ pub(crate) fn profile(capabilities: &Capabilities) -> Profile {
     }
 }
 
-/// The kind of ProRes `codec` is, if it's one.
+/// Returns the type of ProRes that `codec` is, or `None` if it is another
+/// codec.
 pub fn prores(codec: Codec) -> Option<ProRes> {
     match codec {
         Codec::ProResProxy => Some(ProRes::Proxy),
@@ -236,11 +248,12 @@ pub fn prores(codec: Codec) -> Option<ProRes> {
     }
 }
 
-/// What a Plays says it can do, in a few words for its row in a menu:
-/// "HEVC, AV1, ProRes 422/HQ · PQ, HLG · 3840×2160 · 8 channels", its
-/// kinds of ProRes after one "ProRes". What it decodes in software alone
-/// says "no hardware decoding".
-pub fn said(capabilities: &Capabilities) -> String {
+/// Describes the capabilities of another Plays in one line, for a menu row.
+///
+/// An example is "HEVC, AV1, ProRes 422/HQ · PQ, HLG · 3840×2160 · 8
+/// channels". If it decodes no codec in hardware, the line starts with "no
+/// hardware decoding".
+pub fn describe(capabilities: &Capabilities) -> String {
     let names = |names: Vec<&str>| names.join(", ");
     let mut said = Vec::new();
     said.push(if capabilities.decodes.is_empty() {
@@ -273,8 +286,9 @@ pub fn said(capabilities: &Capabilities) -> String {
     said.join(" · ")
 }
 
-/// What a Plays says it can do, as `cast.ls` lists it.
-pub fn listed(capabilities: &Capabilities) -> serde_json::Value {
+/// Returns the capabilities of another Plays as JSON, for the command
+/// `cast.ls`.
+pub fn to_json(capabilities: &Capabilities) -> serde_json::Value {
     serde_json::json!({
         "decodes": capabilities.decodes.iter().map(|codec| codec.name()).collect::<Vec<_>>(),
         "hdr": capabilities.hdr.iter().map(|hdr| hdr.name()).collect::<Vec<_>>(),

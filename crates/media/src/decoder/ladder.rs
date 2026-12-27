@@ -1,21 +1,20 @@
-//! An HLS stream, read by Plays before FFmpeg opens any of it: its master
-//! playlist, or a media playlist as the one version of its own, and the
-//! versions to open it in, in turn, till one opens.
+//! Reads the playlist of an HLS stream before FFmpeg opens the stream.
 //!
-//! Handed a master playlist, FFmpeg opens every variant it lists, one after
-//! another, a segment or three of each, before the first frame; and as it
-//! plays it reads each one whose streams aren't discarded. One offering a
-//! dozen sizes of the same picture takes most of a minute to open, and then
-//! wants the bandwidth of all of them. So, as a browser does, the variant is
-//! picked first: the best within the resolution limit. FFmpeg opens a
-//! master playlist Plays writes listing it alone, with the sound and
-//! subtitles it plays with, and Plays serves it their playlists and
-//! segments (`versions`). The player switches between the variants with a
-//! picture that play as that one does. A variant that won't open is left
-//! for the next, the lightest last.
+//! A master playlist lists several variants of the same content, for example
+//! in different sizes. FFmpeg opens all of them before it shows the first
+//! frame, and then reads all of them during playback. This can take most of a
+//! minute and needs a lot of bandwidth.
 //!
-//! An HLS playlist on disk is read alike, and its segments from disk. It
-//! reaches only files, and one over the network only HTTP (`Reach`).
+//! Plays therefore chooses a variant first, which is the best one within the
+//! size limit. It gives FFmpeg a new master playlist with only this variant
+//! and its audio and subtitles. Plays also delivers the playlists and segments
+//! to FFmpeg (`versions`), so it can switch to a similar variant during
+//! playback. If a variant does not open, the next best one is tried.
+//!
+//! A stream that has only a media playlist is handled as a stream with one
+//! variant. A playlist on disk is read in the same way, but it can refer only
+//! to files. A playlist from the network can refer only to HTTP addresses
+//! (`Reach`).
 
 use std::io::Read as _;
 use std::path::Path;
@@ -50,7 +49,7 @@ pub(super) enum Reach {
 }
 
 impl Reach {
-    /// Whether it reaches `url`.
+    /// Returns `true` if a playlist of this kind can refer to `url`.
     pub fn reaches(self, url: &Url) -> bool {
         match self {
             Self::Network => matches!(url.scheme(), "http" | "https"),
@@ -58,8 +57,7 @@ impl Reach {
         }
     }
 
-    /// What Plays reads the playlists, segments, maps and keys it reaches
-    /// through.
+    /// Returns the reader for the playlists, segments and keys of the stream.
     pub fn network(self) -> Arc<dyn Network> {
         match self {
             Self::Network => Arc::new(Ffmpeg),
@@ -67,7 +65,8 @@ impl Reach {
         }
     }
 
-    /// What FFmpeg opens what Plays serves it with: reaching no more.
+    /// Returns the options for FFmpeg, which limit it to the same kind of
+    /// addresses.
     pub fn options(self) -> ffmpeg_next::Dictionary<'static> {
         match self {
             Self::Network => ffmpeg_safe::network_options(),

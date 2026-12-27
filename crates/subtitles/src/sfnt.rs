@@ -1,6 +1,9 @@
-//! The faces of font files, TrueType and OpenType, each of a collection on
-//! its own, and each with its names prefixed, so a track's fonts are found
-//! for its own subtitles alone.
+//! Reads the faces in TrueType and OpenType font files, and changes their
+//! names.
+//!
+//! A face is one font in a file, and a collection has several of them. A
+//! prefix on the names keeps the fonts of one subtitle track apart from all
+//! other fonts.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -23,14 +26,14 @@ const WINDOWS: u16 = 3;
 
 /// The most tables a face is taken to have: an OpenType font has a few
 /// dozen at most.
-const MOST_TABLES: usize = 512;
+const MAX_TABLES: usize = 512;
 
 /// How many times its file's size a file's faces are kept to, their
 /// tables taken together: a collection's faces share tables, which each
 /// face renamed holds a copy of. macOS's own come to 10 times at most.
 const KEPT: usize = 16;
 
-/// A face of a font file: the tables it's made of.
+/// A face of a font file, which is a list of tables.
 #[derive(Debug)]
 pub struct Face<'a> {
     /// What its outlines are: TrueType's or CFF's.
@@ -39,13 +42,15 @@ pub struct Face<'a> {
 }
 
 impl<'a> Face<'a> {
-    /// The faces of the font file `bytes`, each of a collection, as many
-    /// as come to `KEPT` times its size, their tables taken together; none
-    /// if it's no such file, or one whose table runs past its end.
+    /// Returns the faces of a font file.
+    ///
+    /// Faces can share tables, so the total size of the faces can be larger
+    /// than the file. The function keeps faces up to 16 times the size of the
+    /// file. The result is empty if `bytes` is not a font file or is damaged.
     pub fn all(bytes: &'a [u8]) -> Vec<Self> {
         let faces: Vec<Self> = if bytes.get(..4) == Some(b"ttcf") {
             let count = u32_at(bytes, 8).unwrap_or(0) as usize;
-            (0..count.min(MOST_TABLES))
+            (0..count.min(MAX_TABLES))
                 .map_while(|index| u32_at(bytes, 12 + 4 * index))
                 .filter_map(|at| Self::at(bytes, at as usize))
                 .collect()
@@ -71,7 +76,7 @@ impl<'a> Face<'a> {
             return None;
         }
         let count = usize::from(u16_at(bytes, at + 4)?);
-        if count > MOST_TABLES {
+        if count > MAX_TABLES {
             return None;
         }
         let tables = (0..count)
@@ -100,7 +105,8 @@ impl<'a> Face<'a> {
             .map(|(_, table)| *table)
     }
 
-    /// The names it's found by, each once, as its name ID and itself.
+    /// Returns the names of the face, each with its name ID and without
+    /// repeats.
     pub fn names(&self) -> Vec<(u16, String)> {
         let mut names: Vec<(u16, String)> = Vec::new();
         let mut known = HashSet::new();
@@ -119,7 +125,9 @@ impl<'a> Face<'a> {
         names
     }
 
-    /// The family it's of: its typographic family, else its family.
+    /// Returns the name of the font family, or `None` if the face has none.
+    ///
+    /// The typographic family is used before the older family name.
     pub fn family(&self) -> Option<String> {
         let names = self.names();
         let of = |id| names.iter().find(|(has, _)| *has == id);
@@ -128,13 +136,16 @@ impl<'a> Face<'a> {
             .map(|(_, name)| name.clone())
     }
 
-    /// The bytes of each of its tables, by tag, for each to be told apart.
+    /// Returns the tag and the bytes of each table.
     pub fn tables(&self) -> impl Iterator<Item = (&[u8; 4], &'a [u8])> {
         self.tables.iter().map(|(tag, table)| (tag, *table))
     }
 
-    /// A font file of this face alone, with `prefix` before each of the
-    /// names it's found by; none if it has no names, or too many to hold.
+    /// Returns a font file with only this face, with `prefix` before each
+    /// name.
+    ///
+    /// Returns `None` if the face has no names, or if the new names are too
+    /// long for the format.
     pub fn renamed(&self, prefix: &str) -> Option<Vec<u8>> {
         let name = renamed(self.table(b"name")?, prefix)?;
         let tables: Vec<([u8; 4], Cow<[u8]>)> = self
@@ -268,7 +279,7 @@ fn file(version: [u8; 4], mut tables: Vec<([u8; 4], Cow<[u8]>)>) -> Vec<u8> {
         12 + 16 * count + tables.iter().map(|(_, t)| t.len() + 3).sum::<usize>(),
     );
     bytes.extend(version);
-    // At most MOST_TABLES of them: these fit.
+    // At most MAX_TABLES of them: these fit.
     bytes.extend((count as u16).to_be_bytes());
     bytes.extend((range as u16).to_be_bytes());
     bytes.extend((power as u16).to_be_bytes());

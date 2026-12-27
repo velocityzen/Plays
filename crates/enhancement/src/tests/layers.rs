@@ -170,10 +170,10 @@ fn takes_the_frame_of_the_picture_asked_for() {
 fn keeps_so_many_frames_ahead() {
     ffmpeg::init().unwrap();
     let mut layers = layers();
-    for time in 0..=MOST_AHEAD as i64 {
+    for time in 0..=MAX_AHEAD as i64 {
         layers.keep(at(Some(time)));
     }
-    assert_eq!(layers.frames.len(), MOST_AHEAD);
+    assert_eq!(layers.frames.len(), MAX_AHEAD);
     assert_eq!(layers.frames[0].timestamp(), Some(1), "the oldest went");
 }
 
@@ -298,7 +298,7 @@ fn holds_packets_to_decode_once_their_frames_are_asked_for() {
         .unwrap();
         // Read long before the base layer asks for any of them.
         let held = passes(&packets, 4);
-        assert!(held.len() > MOST_AHEAD);
+        assert!(held.len() > MAX_AHEAD);
         for packet in &held {
             layers.hold(packet);
         }
@@ -310,7 +310,7 @@ fn holds_packets_to_decode_once_their_frames_are_asked_for() {
                 matches!(layers.take(*time), Found::Frame(_)),
                 "{layout:?}: the frame at {time}"
             );
-            assert!(layers.frames.len() < MOST_AHEAD);
+            assert!(layers.frames.len() < MAX_AHEAD);
         }
         // The last comes out of the decoder only once it's told they end.
         assert!(

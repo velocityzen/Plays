@@ -1,5 +1,5 @@
-//! What `block.ls` and `block.inspect` say of a block, as JSON: what it plays,
-//! where it is, and how it's set to play; and what events see of it.
+//! The state of a block as JSON, for the commands `block.ls` and
+//! `block.inspect`, and for events.
 
 use gpui::App;
 use serde_json::{Map, Value, json};
@@ -20,10 +20,12 @@ const KINDS: [(TrackKind, &str); 3] = [
 ];
 
 impl Block {
-    /// Its id and label, its file's name, the file's path, whole, as
-    /// `media::source::address` has it, or the stream's URL, whether it
-    /// plays, whether the file has opened, and why it couldn't, or couldn't
-    /// play on.
+    /// Returns a short description of the block.
+    ///
+    /// It has the id, the label, the file name, the path of the file or the
+    /// URL of the stream, and whether the block plays. It also says whether
+    /// the file is open, and why it failed, if it did. The URL has no user
+    /// name, password or query.
     pub fn summary(&self) -> Map<String, Value> {
         let player = self.player();
         let (file, url) = match player.source() {
@@ -47,15 +49,21 @@ impl Block {
         summary
     }
 
-    /// All `block.inspect` says of it: its summary; where it is, how long
-    /// it is, its video's frame rate, whether it ended and whether it waits
-    /// for data to play from; its volume (in
-    /// percent), mute, speed and loop; its tracks (numbered from 1 within each
-    /// kind) and those picked; the delays and picture adjustments; its
-    /// chapters (from 1) and the one it's in; the device it casts to; the
-    /// output it plays through of its own, if any; the panels it shows
-    /// over its video; and Skip, and whether going on to the next file is
-    /// called off.
+    /// Returns the full description of the block for `block.inspect`.
+    ///
+    /// It has everything from [`summary`](Self::summary), and also:
+    ///
+    /// - The position, the length and the frame rate, and whether playback
+    ///   ended or waits for data.
+    /// - The volume in percent, the mute state, the speed and the loop state.
+    /// - The tracks of each kind, counted from 1, and the selected ones.
+    /// - The delays and the picture adjustments.
+    /// - The chapters, counted from 1, and the current one.
+    /// - The device that the block casts to, and the output that was selected
+    ///   for the block only.
+    /// - The panels over the video.
+    /// - What the Skip button does, and whether playback stays on this file at
+    ///   its end.
     pub fn inspect(&self, cx: &App) -> Map<String, Value> {
         let player = self.player();
         let info = player.info();
@@ -141,8 +149,10 @@ impl Block {
         inspected
     }
 
-    /// The track of `kind` it plays, numbered from 1 among those of its
-    /// kind, as the tracks menu lists them.
+    /// Returns the number of the selected track of `kind`, as the tracks menu
+    /// counts them from 1.
+    ///
+    /// Returns `None` if no track of this kind is selected.
     pub fn picked(&self, kind: TrackKind) -> Option<usize> {
         let info = self.player().info()?;
         let selected = info.selected(kind)?;
@@ -152,8 +162,9 @@ impl Block {
         Some(at + 1)
     }
 
-    /// What events see of it: what it plays, once it has opened, and how.
-    /// Whether it floats is for its window to say.
+    /// Returns the state of the block that events compare to find changes.
+    ///
+    /// `floats` is always `false` here. The window of the block sets it.
     pub fn seen(&self) -> BlockSeen {
         let player = self.player();
         let summary = self.summary();

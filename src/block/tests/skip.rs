@@ -175,7 +175,7 @@ fn a_short_video_counts_nothing_down_but_plays_on() {
             (short(CreditsThenAScene, 12.), skip_credits(40.)),
             (short(CreditsToTheEnd, 12.), NEXT),
             // A minute long, no more.
-            (video(LEAST, NoCredits, 12., After::GoesOn), None),
+            (video(MIN_DURATION, NoCredits, 12., After::GoesOn), None),
         ],
         true,
     );
@@ -333,7 +333,7 @@ fn opened(window: PlayerWindowHandle, path: &Path, cx: &mut VisualTestContext) -
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };

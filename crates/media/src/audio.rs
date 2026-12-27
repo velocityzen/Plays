@@ -1,30 +1,43 @@
-//! The mixers players play into: one for each output.
+//! The mixer, which adds up the sound of all players.
 //!
-//! Decoders resample their audio to interleaved stereo `f32` at their
-//! mixer's sample rate and push it into an [`AudioSource`]. The output
-//! (`output.rs`) has the mixer sum all playing sources, apply per-player and
-//! master volume, and report what it is playing back to each player's
-//! [`Clock`] so video can follow the audio. A new output device may want
-//! another sample rate, and a player may move to another mixer: either way
-//! what is queued is converted to the new rate, and decoders resample to it
-//! from then on.
+//! Each output has one [`Mixer`], and each player has one [`AudioSource`] in
+//! it. A decoder resamples its audio to interleaved stereo `f32` at the sample
+//! rate of the mixer and pushes it into the source. The output calls
+//! [`Mixer::mix`], which adds up all sources that play and applies their
+//! volumes. The mixer also reports the position that is heard to the [`Clock`]
+//! of each player, so that the video can follow the audio.
 //!
-//! A player playing faster or slower is heard through its queue's
-//! `Stretch`, at the same pitch, from the moment its speed changes.
+//! Each seek of a player has a number, its serial. The mixer plays only
+//! samples that have the serial of the latest seek.
 //!
-//! A player can run straight into another, its next file's (`then`): the
-//! moment its file's sound runs out, partway through a mix, the other's
-//! is heard from there on, with no gap, and plays from then on.
+//! # Sample rate
 //!
-//! Whatever starts a player's sound rings its decoder (`Rung`), which
-//! sleeps with no end while it waits, all it may queue queued. And a
-//! player's clock runs no further than the sound it has queued, so where
-//! it says it is is never past what there is to hear.
+//! A new output device can need another sample rate, and a player can move to
+//! another mixer. In both cases, the queued audio is converted to the new
+//! rate, and the decoder uses the new rate from then on.
 //!
-//! The mixer runs on the output's real-time thread, so it neither allocates
-//! nor frees, and waits for no other thread: what other threads do holding
-//! the locks it takes is short, and a lock held longer than that it goes
-//! on without, that player silent for the moment.
+//! # Speed
+//!
+//! A player that plays faster or slower keeps its pitch. A new speed is heard
+//! immediately, also for audio that is already queued.
+//!
+//! # Playback without gaps
+//!
+//! A source can continue with the source of the next file, which is set in
+//! [`AudioSource::then`]. The next source starts at the exact sample where the
+//! first one ends, even in the middle of a mix.
+//!
+//! # Threads
+//!
+//! A decoder thread sleeps while its queue is full. A call that starts a
+//! source therefore also wakes its decoder, through [`Rung`]. The clock of a
+//! player does not run past the queued sound, so its position never gets ahead
+//! of the audio.
+//!
+//! The mixer runs on the real-time thread of the output, so it does not
+//! allocate or free memory. It also does not wait long for a lock. If another
+//! thread holds the lock of a player for too long, that player is silent for a
+//! moment.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -38,7 +51,8 @@ use super::spectrum::Heard;
 use super::tempo::Stretch;
 use test_hooks::{Unhooked, changed};
 
-/// Channels every source delivers (interleaved L/R).
+/// The number of channels of every source. The samples are interleaved: left,
+/// then right.
 pub const SOURCE_CHANNELS: usize = 2;
 /// Chunks a queue has room for from the start, so it seldom grows.
 const QUEUE_CHUNKS: usize = 128;
@@ -51,31 +65,35 @@ const SOURCES: usize = 16;
 /// system put them to sleep meanwhile.
 const LOCK_REACH: Duration = Duration::from_micros(50);
 
-/// An `f32` that can be shared between threads without a lock.
+/// An `f32` that threads can share without a lock.
 pub struct AtomicF32(AtomicU32);
 
 impl AtomicF32 {
+    /// Creates a shared number with the value `value`.
     pub fn new(value: f32) -> Self {
         Self(AtomicU32::new(value.to_bits()))
     }
 
+    /// Returns the current value.
     pub fn load(&self) -> f32 {
         f32::from_bits(self.0.load(Ordering::Relaxed))
     }
 
+    /// Replaces the current value.
     pub fn store(&self, value: f32) {
         self.0.store(value.to_bits(), Ordering::Relaxed)
     }
 }
 
+/// A block of decoded audio.
 pub struct AudioChunk {
-    /// Media time of the first sample in `samples`.
+    /// The media time of the first sample, in seconds.
     pub pts: f64,
-    /// Interleaved stereo samples.
+    /// The samples, as interleaved stereo.
     pub samples: Vec<f32>,
-    /// Read position, in frames (one frame = one sample per channel).
+    /// The read position in frames. A frame is one sample for each channel.
     pub pos: usize,
-    /// The sample rate the samples were resampled to.
+    /// The sample rate of `samples`, in Hz.
     pub rate: u32,
 }
 
@@ -136,15 +154,18 @@ enum Coming {
     NoneForGood,
 }
 
+/// The decoded audio of one player that waits for playback.
 pub struct AudioQueue {
-    /// What was decoded, in order. Chunks played through stay at the front
-    /// until the decoder lets go of them, so the mixer frees nothing.
+    /// The decoded audio, in playback order.
+    ///
+    /// Chunks that were played stay at the front until the decoder removes
+    /// them, so that the mixer does not have to free memory.
     pub chunks: VecDeque<AudioChunk>,
-    /// Seek generation the queued samples belong to.
+    /// The serial of the seek that the queued samples belong to.
     pub serial: u64,
-    /// Frames still waiting to be played.
+    /// The number of frames in `chunks` that were not played yet.
     pub buffered_frames: usize,
-    /// The sample rate the mixer plays at: every chunk is at it.
+    /// The sample rate of the mixer, in Hz. All chunks have this rate.
     pub rate: u32,
     /// What's heard faster or slower goes through, at the queue's rate.
     stretch: Stretch,
@@ -157,6 +178,7 @@ pub struct AudioQueue {
 }
 
 impl AudioQueue {
+    /// Creates an empty queue with the sample rate `rate`, in Hz.
     pub fn new(rate: u32) -> Self {
         Self {
             chunks: VecDeque::with_capacity(QUEUE_CHUNKS),
@@ -194,8 +216,10 @@ impl AudioQueue {
         played
     }
 
-    /// Queue `chunk`, converted to the queue's rate if the mixer changed
-    /// rate while it was being decoded.
+    /// Adds `chunk` to the end of the queue.
+    ///
+    /// The chunk is converted if its sample rate is not the rate of the queue.
+    /// This happens if the mixer changed its rate while the chunk was decoded.
     pub fn push(&mut self, chunk: AudioChunk) {
         let mut chunk = if chunk.rate == self.rate {
             chunk
@@ -248,8 +272,10 @@ impl AudioQueue {
         self.stretch = Stretch::new(rate);
     }
 
-    /// Seconds still waiting to be played: what's queued, and what the
-    /// stretch holds that it plays, all of it once nothing more is coming.
+    /// Returns how many seconds of audio still wait for playback.
+    ///
+    /// This includes the audio that is inside the time stretcher, which
+    /// changes the speed.
     pub fn buffered_seconds(&self) -> f64 {
         self.buffered_frames as f64 / f64::from(self.rate)
             + self.stretch.queued(self.coming != Coming::More)
@@ -368,62 +394,87 @@ struct Published {
     rate: AtomicU32,
 }
 
-/// A decode thread that's rung to look again at what it has to do.
+/// A decoder thread that can be woken to check for new work.
 pub trait Rung: Send + Sync {
+    /// Wakes the thread.
     fn ring(&self);
 
-    /// As `ring`, for the mixer, which waits for no other thread: whether
-    /// it could.
+    /// Wakes the thread, but does not wait for another thread to do so.
+    ///
+    /// The mixer uses this. Returns `false` if the thread cannot be woken now.
+    /// The caller must then try again later.
     fn try_ring(&self) -> bool;
 }
 
-/// One player's connection to the mixer.
+/// The connection of one player to a mixer.
 pub struct AudioSource {
-    /// What the decoder has resampled, at the mixer's rate (which its
-    /// decoder must resample to). Changed only by this source's own, which
-    /// say what it holds then.
+    /// The decoded audio, at the sample rate of the mixer.
+    ///
+    /// Change it only through the methods of this source. They also update the
+    /// values that [`queued`](Self::queued) and
+    /// [`sample_rate`](Self::sample_rate) return.
     pub queue: Mutex<AudioQueue>,
     published: Published,
     /// What it tells a test: in one, each change to what's queued.
     hooks: SourceHooked,
-    /// The seek generation the player currently wants to hear.
+    /// The serial of the latest seek of the player.
     pub serial: Arc<AtomicU64>,
+    /// The clock of the player.
     pub clock: Arc<Clock>,
     /// Its decoder, rung as its sound starts to play.
     decoder: OnceLock<Arc<dyn Rung>>,
     /// The mixer started it and is yet to ring its decoder.
     unrung: AtomicBool,
+    /// Whether the source plays. Change it with [`Mixer::set_playing`], which
+    /// also wakes the threads that need to know.
     pub playing: AtomicBool,
+    /// The volume of the player, from 0 to 1.
     pub volume: AtomicF32,
+    /// Whether the sound of the player is muted.
     pub muted: AtomicBool,
-    /// How fast it plays: 1 at its own speed.
+    /// The playback speed. 1 is the normal speed.
     pub speed: AtomicF32,
-    /// How much later than the picture the sound is heard, in seconds
-    /// (negative: earlier). The clock, which the picture follows, is kept
-    /// that far ahead of what is heard.
+    /// How many seconds after the picture the sound is heard. A negative value
+    /// means before the picture.
+    ///
+    /// The picture follows the clock, and the clock runs ahead of the sound by
+    /// this time. Change the value with [`set_delay`](Self::set_delay).
     pub delay: AtomicF32,
-    /// Peak level of the last callback, for the level meter.
+    /// The peak level of the last mix, for the level meter. It includes the
+    /// volume of the player, but not the master volume.
     pub peak: AtomicF32,
-    /// The last of its sound played, before any volume, for its spectrum.
+    /// The sound that was played last, before any volume is applied. The
+    /// spectrum display uses it.
     pub heard: Heard,
-    /// Its sound plays on a device a cast sends it to, which keeps the
-    /// clock: what is queued here goes unheard as the clock passes it.
+    /// Whether the sound plays on another device, during a cast.
+    ///
+    /// That device then controls the clock. The mixer drops queued audio when
+    /// the clock passes it, and does not play it. Change the value with
+    /// [`set_elsewhere`](Self::set_elsewhere).
     pub elsewhere: AtomicBool,
-    /// What's heard straight after its file's sound runs out: the next
-    /// file's, waiting till then, and playing from then on. Set by its
-    /// player.
+    /// The source of the next file, which starts without a gap when the sound
+    /// of this file ends.
+    ///
+    /// The player sets it. The next source must not play yet, and it must have
+    /// audio in its queue.
     pub then: Mutex<Option<Arc<AudioSource>>>,
-    /// It was run into by the one before it, which ran out: its sound
-    /// plays, though its player waits.
-    pub run_into: AtomicBool,
-    /// The seek the one that ran into it was at as it ran out.
-    pub run_into_from: AtomicU64,
+    /// Whether the mixer started this source because the previous one ended.
+    ///
+    /// The sound then plays, although the player of this source still waits.
+    pub started_by_previous: AtomicBool,
+    /// The serial that the previous source had when it ended.
+    pub previous_serial: AtomicU64,
     /// It was run into in this mix, after the one before it ran out, and
     /// mixed from there: not again from the start.
     run_into_now: AtomicBool,
 }
 
 impl AudioSource {
+    /// Creates a source that does not play yet.
+    ///
+    /// `serial` is the number of the latest seek, which the player shares with
+    /// the source. `sample_rate` is the rate of the mixer in Hz, and `volume`
+    /// is from 0 to 1.
     pub fn new(clock: Arc<Clock>, serial: Arc<AtomicU64>, sample_rate: u32, volume: f32) -> Self {
         Self {
             queue: Mutex::new(AudioQueue::new(sample_rate)),
@@ -446,13 +497,13 @@ impl AudioSource {
             heard: Heard::default(),
             elsewhere: AtomicBool::new(false),
             then: Mutex::new(None),
-            run_into: AtomicBool::new(false),
-            run_into_from: AtomicU64::new(0),
+            started_by_previous: AtomicBool::new(false),
+            previous_serial: AtomicU64::new(0),
             run_into_now: AtomicBool::new(false),
         }
     }
 
-    /// Ring `decoder`, its own, as its sound starts to play.
+    /// Sets the decoder to wake when the sound starts to play.
     pub fn ringing(self, decoder: Arc<dyn Rung>) -> Self {
         Self {
             decoder: OnceLock::from(decoder),
@@ -460,8 +511,10 @@ impl AudioSource {
         }
     }
 
-    /// Play its sound or not, `playing`: its decoder, which sleeps till
-    /// it's rung while nothing plays, decodes on as it plays.
+    /// Starts or stops the sound. A start also wakes the decoder.
+    ///
+    /// This does not wake an output that sleeps. Use [`Mixer::set_playing`]
+    /// for a source that is in a mixer.
     pub fn set_playing(&self, playing: bool) {
         self.playing.store(playing, Ordering::Relaxed);
         if playing && let Some(decoder) = self.decoder.get() {
@@ -477,7 +530,7 @@ impl AudioSource {
         self.ring_if_due();
     }
 
-    /// How loud it plays: its volume, or 0 muted.
+    /// Returns the volume, or 0 if the source is muted.
     pub fn gain(&self) -> f32 {
         if self.muted.load(Ordering::Relaxed) {
             0.0
@@ -495,14 +548,19 @@ impl AudioSource {
         }
     }
 
-    /// The rate to resample to: the mixer's, as the queue last had it,
-    /// taking no lock.
+    /// Returns the sample rate that the decoder must use, in Hz.
+    ///
+    /// This is the rate of the mixer after the last change of the queue. The
+    /// call takes no lock.
     pub fn sample_rate(&self) -> u32 {
         self.published.rate.load(Ordering::Relaxed)
     }
 
-    /// Seconds queued and not yet heard, and the seek they're for, as the
-    /// queue last had them, taking no lock.
+    /// Returns the serial of the queued audio, and how many seconds of it were
+    /// not heard yet.
+    ///
+    /// The values are those after the last change of the queue. The call takes
+    /// no lock.
     pub fn queued(&self) -> (u64, f64) {
         let serial = self.published.serial.load(Ordering::Acquire);
         let seconds = f64::from_bits(self.published.seconds.load(Ordering::Relaxed));
@@ -537,21 +595,25 @@ impl AudioSource {
         self.clock.run_until(until.map(|until| until + delay));
     }
 
-    /// Hear it `delay` seconds after the picture (negative: before it).
+    /// Sets how many seconds after the picture the sound is heard. A negative
+    /// `delay` means before the picture.
     pub fn set_delay(&self, delay: f32) {
         self.delay.store(delay);
         self.bound_clock(&self.queue.lock());
     }
 
-    /// Hear it elsewhere, on a device that keeps the clock, or here.
+    /// Sets whether the sound plays on another device, which then controls the
+    /// clock.
     pub fn set_elsewhere(&self, elsewhere: bool) {
         self.elsewhere.store(elsewhere, Ordering::Relaxed);
         self.bound_clock(&self.queue.lock());
     }
 
-    /// Pass over the sound that goes with the picture before `time`,
-    /// queued or to be, as a frame step moved the clock there with no
-    /// seek; not that of a seek other than the one it wants to hear.
+    /// Skips the sound that belongs to pictures before `time`, in seconds.
+    ///
+    /// Call this after a frame step moved the clock without a seek. It applies
+    /// to the audio that is queued now and to audio that is queued later. It
+    /// does nothing if the queued audio does not belong to the latest seek.
     pub fn pass_over(&self, time: f64) {
         let mut queue = self.queue.lock();
         if queue.serial == self.serial.load(Ordering::Acquire) {
@@ -567,9 +629,12 @@ impl AudioSource {
         self.changed(&queue);
     }
 
-    /// Queue `chunk`, letting go of some that played. Should the mixer
-    /// have changed rate since it was decoded, it is converted with the
-    /// lock let go.
+    /// Adds `chunk` to the queue, and frees some chunks that were already
+    /// played.
+    ///
+    /// If the mixer changed its sample rate after the chunk was decoded, the
+    /// chunk is converted first. The queue is not locked during the
+    /// conversion.
     pub fn push(&self, mut chunk: AudioChunk) {
         let played = loop {
             let mut queue = self.queue.lock();
@@ -586,8 +651,10 @@ impl AudioSource {
         drop(played);
     }
 
-    /// Nothing more is coming for the seek `serial`, for now or for good:
-    /// what's queued is heard to its end, at any speed.
+    /// Reports that no more audio comes for the seek `serial` for now.
+    ///
+    /// The queued audio then plays to its end, at any speed. This does nothing
+    /// if the queue belongs to another seek.
     pub fn end(&self, serial: u64) {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
@@ -598,8 +665,11 @@ impl AudioSource {
         }
     }
 
-    /// Every sample of its file for the seek `serial` is queued: what's
-    /// queued is heard to its end, and then what it runs into (`then`).
+    /// Reports that all audio of the file is queued for the seek `serial`.
+    ///
+    /// The queued audio plays to its end, and then the source in
+    /// [`then`](Self::then) plays. This does nothing if the queue belongs to
+    /// another seek.
     pub fn finish(&self, serial: u64) {
         let mut queue = self.queue.lock();
         if queue.serial == serial {
@@ -608,7 +678,7 @@ impl AudioSource {
         }
     }
 
-    /// Start again for the seek `serial`: what was queued is let go of.
+    /// Drops the queued audio and starts an empty queue for the seek `serial`.
     pub fn clear(&self, serial: u64) {
         let fresh = VecDeque::with_capacity(QUEUE_CHUNKS);
         let old = {
@@ -639,7 +709,9 @@ fn within_reach<T>(lock: &Mutex<T>, reach: Option<Duration>) -> Option<MutexGuar
     }
 }
 
-/// State shared between the UI thread, decoder threads and the audio callback.
+/// Adds up the sound of all players of one output.
+///
+/// The UI thread, the decoder threads and the audio callback share it.
 pub struct Mixer {
     sample_rate: AtomicU32,
     sources: Mutex<Vec<Arc<AudioSource>>>,
@@ -657,12 +729,19 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// On the system's time.
+    /// Creates a mixer without sources.
+    ///
+    /// `sample_rate` is in Hz. `master_volume` is limited to the range from 0
+    /// to 1. Without an audio device, the mixer keeps time with the clock of
+    /// the system.
     pub fn new(sample_rate: u32, master_volume: f32) -> Arc<Self> {
         Self::on(sample_rate, master_volume, Time::System)
     }
 
-    /// As `new`, playing nowhere by `time`.
+    /// Creates a mixer that keeps time with `time` while there is no audio
+    /// device.
+    ///
+    /// The other arguments are the same as for [`new`](Self::new).
     pub fn on(sample_rate: u32, master_volume: f32, time: Time) -> Arc<Self> {
         Arc::new(Self {
             sample_rate: AtomicU32::new(sample_rate),
@@ -675,8 +754,10 @@ impl Mixer {
         })
     }
 
-    /// Have `source`, its own, play or not, `playing`, waking an output
-    /// with nothing to hear it, which sleeps while nothing plays.
+    /// Starts or stops `source`, which must be in this mixer.
+    ///
+    /// A start also wakes the decoder, and an output without a device that
+    /// sleeps because nothing played.
     pub fn set_playing(&self, source: &AudioSource, playing: bool) {
         source.set_playing(playing);
         if playing {
@@ -684,8 +765,9 @@ impl Mixer {
         }
     }
 
-    /// Wake an output with nothing to hear it, asleep while nothing
-    /// played, to look again.
+    /// Wakes an output without a device that waits in
+    /// [`sleep_till_played`](Self::sleep_till_played), so that it checks
+    /// again.
     pub fn ring(&self) {
         *self.rung.lock() = true;
         self.ringing.notify_all();
@@ -696,9 +778,12 @@ impl Mixer {
         (self.sources.lock().iter()).any(|source| source.playing.load(Ordering::Relaxed))
     }
 
-    /// For an output with nothing to hear it: sleep while nothing plays,
-    /// till a player starts or it's told to `stop`, as it rings then:
-    /// whether it slept.
+    /// Sleeps until a source plays or `stop` is `true`, and returns whether it
+    /// slept.
+    ///
+    /// An output without a device calls this, because it has nothing to do
+    /// while nothing plays. After you set `stop`, call [`ring`](Self::ring) to
+    /// wake the thread.
     pub fn sleep_till_played(&self, stop: &AtomicBool) -> bool {
         let mut rung = self.rung.lock();
         *rung = false;
@@ -723,29 +808,33 @@ impl Mixer {
         self.hooks.reach()
     }
 
-    /// Whether a test mixes it from now on as it moves its time on, in
-    /// place of an output's thread: none but a test, on a test's time.
-    pub fn driven_by_test(&self) -> bool {
+    /// Gives the mixing to a test, and returns `true`, if the mixer uses a
+    /// time that a test moves.
+    ///
+    /// The output must then not start a thread, because the test mixes when it
+    /// moves the time. This always returns `false` in the app.
+    pub fn hand_to_test(&self) -> bool {
         self.hooks.driving(&self.time)
     }
 
-    /// No test mixes it from now on: the output it mixed it for stopped.
+    /// Ends the mixing by a test, because the output stopped. Does nothing in
+    /// the app.
     pub fn let_go_by_test(&self) {
         self.hooks.let_go();
     }
 
-    /// The time it plays nowhere by.
+    /// Returns the time that the mixer uses while there is no audio device.
     pub fn time(&self) -> &Time {
         &self.time
     }
 
-    /// The rate it plays at, and players resample to.
+    /// Returns the sample rate in Hz. Decoders must resample to it.
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate.load(Ordering::Acquire)
     }
 
-    /// Play at `rate` from now on, for an output that wants it: what every
-    /// player has queued is converted to it.
+    /// Changes the sample rate to `rate`, in Hz, and converts the queued audio
+    /// of all sources.
     pub fn set_sample_rate(&self, rate: u32) {
         self.sample_rate.store(rate, Ordering::Release);
         // Converted with the list let go, which the mixer needs.
@@ -755,8 +844,10 @@ impl Mixer {
         }
     }
 
-    /// Mix `source` in, converting what it has queued to this mixer's
-    /// rate, as it may come from another.
+    /// Adds `source` to the mixer.
+    ///
+    /// The queued audio is converted to the sample rate of this mixer, because
+    /// the source can come from another one.
     pub fn add_source(&self, source: Arc<AudioSource>) {
         loop {
             // Converted before it is mixed in, holding nothing up.
@@ -774,6 +865,8 @@ impl Mixer {
         }
     }
 
+    /// Removes `source` from the mixer. Does nothing if the mixer does not
+    /// have it.
     pub fn remove_source(&self, source: &Arc<AudioSource>) {
         let removed = {
             let mut sources = self.sources.lock();
@@ -783,17 +876,24 @@ impl Mixer {
         drop(removed);
     }
 
+    /// Sets the volume of the whole output. The value is limited to the range
+    /// from 0 to 1.
     pub fn set_master_volume(&self, volume: f32) {
         self.master_volume.store(volume.clamp(0.0, 1.0));
     }
 
-    /// How many players it mixes, for tests and the telemetry window.
+    /// Returns the number of sources, for tests and the telemetry window.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn source_count(&self) -> usize {
         self.sources.lock().len()
     }
 
-    /// Fill `mix` (interleaved stereo) with the sum of all playing sources.
+    /// Fills `mix` with the sum of all sources that play.
+    ///
+    /// `mix` holds interleaved stereo samples, and its old content is
+    /// replaced. The samples are heard `latency` seconds after `now`. The
+    /// mixer uses this to move the clock of each player to the position that
+    /// is heard.
     pub fn mix(&self, mix: &mut [f32], latency: f64, now: Instant) {
         mix.fill(0.0);
         let master = self.master_volume.load();
@@ -906,8 +1006,8 @@ fn run_on(
     if queue.serial != next.serial.load(Ordering::Acquire) || queue.buffered_frames == 0 {
         return;
     }
-    next.run_into_from.store(serial, Ordering::Relaxed);
-    next.run_into.store(true, Ordering::Release);
+    next.previous_serial.store(serial, Ordering::Relaxed);
+    next.started_by_previous.store(true, Ordering::Release);
     next.run_into_now.store(true, Ordering::Relaxed);
     next.start();
     play(next, queue, rest, master);

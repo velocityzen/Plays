@@ -1,27 +1,32 @@
-//! A VobSub index's header (`.idx`, up to its first `id:`), as VSFilter
-//! reads the lines FFmpeg passes over: whether forced subpictures show
-//! alone, how far every subpicture moves, and the colors drawn instead
-//! of its palette's. And the IFO beside a DVD's VOB, which holds the
-//! palette its subpictures are drawn in.
+//! Reads the header of a VobSub index, and finds the palette file of a DVD.
+//!
+//! A VobSub index is an `.idx` file. FFmpeg ignores some lines of its header,
+//! and this module reads them.
 
 use std::path::{Path, PathBuf};
 
-/// What a VobSub index's header says of how its subpictures show.
+/// The display settings in the header of a VobSub index.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Index {
-    /// `forced subs: ON`: only those marked forced show.
+    /// Whether only the images that are marked as forced show (`forced subs:
+    /// ON`).
     pub forced_only: bool,
-    /// `org: x, y`: how far every subpicture moves, in the pixels of the
-    /// index's `size:`.
+    /// Distance by which each image moves, across and down (`org: x, y`).
+    ///
+    /// The unit is the pixel of the size that the index gives.
     pub origin: (i32, i32),
-    /// `custom colors: ON, tridx: …, colors: …`: the colors of a pixel's
-    /// four values, as 0xAARRGGBB, instead of its subpicture's.
+    /// The four colors that replace the palette of each image, as `0xAARRGGBB`
+    /// (`custom colors: ON`).
+    ///
+    /// `None` means that each image keeps its own colors.
     pub colors: Option<[u32; 4]>,
 }
 
 impl Index {
-    /// What `header` says, as VSFilter reads it: a line it can't read
-    /// says nothing.
+    /// Reads the header of an index, which is the part before the first `id:`
+    /// line.
+    ///
+    /// Lines that are not valid are ignored.
     pub fn of(header: &[u8]) -> Self {
         let mut index = Self::default();
         let lines = header
@@ -43,18 +48,22 @@ impl Index {
         index
     }
 
-    /// Whether a subpicture, `forced` or not, shows.
+    /// Returns `true` if an image shows.
+    ///
+    /// `forced` says whether the image is marked as forced.
     pub fn shows(&self, forced: bool) -> bool {
         forced || !self.forced_only
     }
 
-    /// The colors of a subpicture whose own are `own`: the index's, if it
-    /// has its own.
+    /// Returns the colors to draw an image with.
+    ///
+    /// They are the colors of the index if it has any, and otherwise `own`,
+    /// the colors of the image.
     pub fn palette<'a>(&'a self, own: &'a [u32]) -> &'a [u32] {
         self.colors.as_ref().map_or(own, |colors| colors)
     }
 
-    /// Where a subpicture at `(x, y)` goes: moved by the origin.
+    /// Returns the position of an image after it is moved by the origin.
     pub fn place(&self, (x, y): (i32, i32)) -> (i32, i32) {
         (
             x.saturating_add(self.origin.0),
@@ -63,9 +72,11 @@ impl Index {
     }
 }
 
-/// The IFO, or its backup, beside a title set's VOB (`VTS_01_1.VOB` and
-/// the like): `VTS_01_0.IFO`, which FFmpeg reads its palette from. None
-/// for other files, or where there's none.
+/// Returns the path of the file that has the palette for a DVD video file.
+///
+/// For `VTS_01_1.VOB`, it is `VTS_01_0.IFO` in the same folder, or the backup
+/// `VTS_01_0.BUP`. Returns `None` if `vob` has another kind of name, or if
+/// neither file exists.
 pub fn ifo_beside(vob: &Path) -> Option<PathBuf> {
     let name = vob.file_name()?.to_str()?;
     // Bytes, as a name of other letters may be as long; it's sliced once

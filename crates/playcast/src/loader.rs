@@ -1,21 +1,29 @@
-//! What a device does with what it's told to play: it fetches it ahead of
-//! where it plays, through the network's limit, and keeps where it is.
-//! HLS is read as an Apple TV reads it: the master playlist's versions,
-//! then the picked version's segments and the subtitles' cues. The
-//! version is picked as dash.js picks it, by the `abr` crate, and a
-//! segment that comes too slowly is dropped for a lighter version. A file
-//! is fetched in ranges, and a stream read as it comes.
+//! The loader, which fetches media as a streaming device does.
 //!
-//! It goes a turn at a time (`turn`), at the time it's given, and says
-//! when to take the next: a test turns it at its own time, and a player's
-//! thread at the clock's.
+//! The loader fetches media ahead of the playback position, within the speed
+//! limit of the emulated network. It also keeps the playback position.
 //!
-//! What comes is kept in its buffer, for the decoder: the segments, a
-//! file's bytes and the cues. A file's bytes the decoder wants are fetched
-//! first. What's far behind where it plays is let go of. It plays once the
-//! decoder gave something, and where a file's bytes play goes by how far
-//! the decoder read it: a film takes more bytes a second in one place than
-//! in another.
+//! For HLS, the loader reads the versions in the master playlist, as an Apple
+//! TV does. It then fetches the segments of one version, and the cues of the
+//! subtitles. The [`abr`] crate selects the version in the same way as the
+//! dash.js player. If a segment arrives too slowly, the loader drops it and
+//! changes to a lighter version.
+//!
+//! A file is fetched in ranges. If the server does not support ranges, the
+//! file is read as one stream.
+//!
+//! The loader works in turns. A call of [`Loader::turn`] gives it the current
+//! time, and the result says when the next turn is due. The thread of a player
+//! uses the time of its clock, and a test uses its own time.
+//!
+//! The loader puts the fetched data in a buffer for the decoder. Bytes of a
+//! file that the decoder waits for are fetched first, and data far behind the
+//! playback position is removed. Playback starts after the first output of the
+//! decoder.
+//!
+//! The bytes per second of a film are not constant. The loader therefore uses
+//! the progress of the decoder to find the time at which the bytes of a file
+//! play.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -29,22 +37,24 @@ use crate::buffer::{self, Buffer, Decoded, Place};
 use crate::fetch::{self, Body, Client, Error, Fetched};
 use crate::speed::{Limit, Set};
 
-/// How far ahead of where it plays it fetches, in seconds.
+/// The time to fetch ahead of the playback position, in seconds.
 pub const AHEAD: f64 = 30.0;
-/// How much it has ahead, in seconds, to be likely to play on without
-/// waiting, whatever the throughput.
+/// The loaded time ahead, in seconds, at which playback is likely to continue
+/// without a pause at any throughput.
 pub const LIKELY: f64 = 10.0;
-/// How much it has ahead, in seconds, before it plays on, once it waited.
+/// The loaded time ahead, in seconds, that playback needs to continue after it
+/// waited for data.
 pub const ENOUGH: f64 = 2.0;
-/// How many times a fetch is tried before it fails for good.
+/// The number of tries before a fetch fails for good.
 pub const TRIES: u32 = 3;
-/// How long it waits to try a fetch again.
+/// The delay before a failed fetch is tried again.
 pub const RETRY: Duration = Duration::from_secs(1);
-/// How many fetches it lists.
+/// The largest number of fetches in [`Playback::fetches`].
 pub const LISTED: usize = 50;
-/// What it lists of a segment it dropped for a lighter version.
+/// The failure text of a segment that was dropped for a lighter version.
 pub const DROPPED: &str = "dropped, too slow";
-/// How far behind where it plays it keeps what it loaded, in seconds.
+/// The time behind the playback position for which loaded data is kept, in
+/// seconds.
 pub const BEHIND: f64 = 60.0;
 /// How fast a file it's told no length of plays: bytes a second.
 const FILE_RATE: f64 = 1_000_000.0;
@@ -56,34 +66,41 @@ const STREAM_KNOWN: f64 = 10.0;
 const RANGE_SECONDS: f64 = 4.0;
 const RANGE_BYTES: (u64, u64) = (256 * 1024, 16 * 1024 * 1024);
 
-/// Where it's told to start.
+/// The position where playback starts.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Start {
+    /// A position in seconds.
     Seconds(f64),
-    /// At this share of its length.
+    /// A share of the duration, from 0 to 1.
     Share(f64),
 }
 
-/// When to take the next turn.
+/// The time of the next turn of a loader.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Next {
-    /// At once.
+    /// Immediately.
     Now,
-    /// At this time, or once it's told something.
+    /// At this time, or earlier after a command.
     At(Instant),
-    /// Once it's told something: a seek, a rate, or the network set.
+    /// Only after a command: a seek, a new rate, or a change of the network.
     Told,
 }
 
-/// Where it plays: `position` at `since`, going on at `rate` from there
-/// till what's loaded ends, unless it waits for more.
+/// The playback position at one moment, and how it changes from there.
+///
+/// Playback continues from `position` at `rate`, until the loaded data ends.
+/// While `waiting` is `true`, the position does not change.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Playhead {
+    /// The position at the time `since`, in seconds.
     pub position: f64,
+    /// The time at which playback was at `position`.
     pub since: Instant,
+    /// The playback rate that was asked for. 1 is normal speed, and 0 is a
+    /// pause.
     pub rate: f64,
-    /// Whether it waits for more to load before it plays on: as it starts,
-    /// and once what's loaded ran out.
+    /// Whether playback waits for more data. This is the case at the start,
+    /// after a seek, and when the loaded data runs out.
     pub waiting: bool,
 }
 
@@ -97,8 +114,10 @@ impl Playhead {
         }
     }
 
-    /// Where it is at `now`, played on to `end` at most: at `end` from
-    /// when `reaches` says it gets there, however that time was rounded.
+    /// Returns the position at `now`, in seconds.
+    ///
+    /// `end` is the position where the loaded data ends. The result is not
+    /// after it, except when playback already started after it.
     pub fn at(&self, now: Instant, end: f64) -> f64 {
         if self.waiting || self.rate <= 0.0 {
             return self.position;
@@ -119,7 +138,8 @@ impl Playhead {
     }
 }
 
-/// Where it plays, how it goes on from there, and how far.
+/// The playback position as it changes over time, with the position where the
+/// loaded data ends.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Moving {
     playhead: Playhead,
@@ -128,13 +148,13 @@ pub struct Moving {
 }
 
 impl Moving {
-    /// Where it is at `now`.
+    /// Returns the position at `now`, in seconds.
     pub fn position(&self, now: Instant) -> f64 {
         self.playhead.at(now, self.end)
     }
 
-    /// How fast it goes on: not at all where it's paused, waits for more,
-    /// or failed.
+    /// Returns the current playback rate. It is 0 while playback is paused,
+    /// waits for data, or failed.
     pub fn rate(&self) -> f64 {
         if self.playhead.waiting || self.failed {
             0.0
@@ -144,7 +164,9 @@ impl Moving {
     }
 }
 
-/// What's loaded, in order, none touching: start and end of each.
+/// The loaded parts of the media, as start and end times in seconds.
+///
+/// The parts are in order, and they do not touch each other.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Ranges(Vec<(f64, f64)>);
 
@@ -152,6 +174,8 @@ pub struct Ranges(Vec<(f64, f64)>);
 const TOUCHING: f64 = 1e-3;
 
 impl Ranges {
+    /// Adds the part from `start` to `end`, in seconds. Parts that touch or
+    /// overlap become one.
     pub fn add(&mut self, start: f64, end: f64) {
         let mut start = start;
         let mut end = end;
@@ -167,7 +191,8 @@ impl Ranges {
         self.0.insert(at, (start, end));
     }
 
-    /// Where what's loaded from `at` on ends: `at` if nothing is.
+    /// Returns the end of the loaded part that contains `at`, or `at` if
+    /// nothing is loaded there.
     pub fn end_from(&self, at: f64) -> f64 {
         self.0
             .iter()
@@ -175,11 +200,12 @@ impl Ranges {
             .map_or(at, |&(_, to)| to)
     }
 
+    /// Returns all parts, as pairs of a start and an end.
     pub fn all(&self) -> &[(f64, f64)] {
         &self.0
     }
 
-    /// Let go of what's before `at`.
+    /// Removes everything before `at`, in seconds.
     pub fn forget_before(&mut self, at: f64) {
         self.0.retain_mut(|(from, to)| {
             *from = from.max(at);
@@ -188,10 +214,12 @@ impl Ranges {
     }
 }
 
-/// Why it stopped: what it fetched, which failed for good.
+/// The fetch that stopped playback.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Failed {
+    /// The name of the content that was fetched.
     pub name: String,
+    /// The reason for the failure.
     pub error: Error,
 }
 
@@ -201,38 +229,48 @@ impl std::fmt::Display for Failed {
     }
 }
 
-/// What it does, as the window and the protocols' status say it.
+/// The state of a loader, for the window and for the answers to senders.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Playback {
+    /// The URL that the sender gave.
     pub url: Url,
+    /// The playback position at the last turn.
     pub playhead: Playhead,
+    /// The loaded parts of the media.
     pub loaded: Ranges,
-    /// How long what plays lasts, once known.
+    /// The duration in seconds, or `None` if it is not known yet.
     pub duration: Option<f64>,
-    /// Whether all of it is loaded to its end: no more is fetched.
+    /// Whether everything up to the end is loaded. The loader then fetches no
+    /// more media.
     pub to_end: bool,
-    /// Why it stopped, if a fetch failed for good.
+    /// The fetch that failed for good and stopped playback, or `None`.
     pub failed: Option<Failed>,
-    /// The versions HLS offers, and the one fetched now.
+    /// The versions of an HLS stream, with the lightest first. It is empty for
+    /// a file.
     pub versions: Vec<Version>,
+    /// The index in `versions` of the version that is fetched now, or `None`
+    /// for a file.
     pub version: Option<usize>,
-    /// The throughput, in bits a second, as dash.js estimates it.
+    /// The throughput in bits per second, as dash.js estimates it. `None` if
+    /// nothing is measured yet.
     pub throughput: Option<f64>,
-    /// How many bits a second what plays takes.
+    /// The bits per second that playback needs, or `None` if this is not known
+    /// yet.
     pub bitrate: Option<f64>,
-    /// The fetch under way: what, and how much of it came.
+    /// The name of the running fetch and the number of its received bytes, or
+    /// `None` if no fetch runs.
     pub fetching: Option<(String, u64)>,
-    /// The last fetches, the latest first.
+    /// The last fetches, with the latest first.
     pub fetches: VecDeque<Fetched>,
 }
 
 impl Playback {
-    /// Where it is at `now`.
+    /// Returns the playback position at `now`, in seconds.
     pub fn position(&self, now: Instant) -> f64 {
         self.moving().position(now)
     }
 
-    /// Where it plays, as it goes on.
+    /// Returns the playback position as it changes over time.
     pub fn moving(&self) -> Moving {
         Moving {
             playhead: self.playhead,
@@ -241,31 +279,39 @@ impl Playback {
         }
     }
 
-    /// Whether it has what plays at `now`: it waits for none.
+    /// Returns `true` if the media at the position of the last turn is loaded.
     pub fn ready(&self) -> bool {
         self.loaded.end_from(self.playhead.position) > self.playhead.position || self.to_end
     }
 
-    /// Whether it played to its end at `now`: all of it is loaded, and it
-    /// is where it ends.
+    /// Returns `true` if playback is at the end at `now`, with everything
+    /// loaded.
     pub fn ended(&self, now: Instant) -> bool {
         self.duration
             .is_some_and(|duration| self.to_end && self.position(now) >= duration)
     }
 
-    /// Whether it ran out of what's loaded at `now`, short of the end.
+    /// Returns `true` if playback used up the loaded data at `now`, before the
+    /// end of the media.
     pub fn empty(&self, now: Instant) -> bool {
         !self.to_end && self.position(now) >= self.end()
     }
 
-    /// How much is loaded ahead of where it is at `now`, in seconds.
+    /// Returns the seconds of media that are loaded after the position at
+    /// `now`.
     pub fn ahead(&self, now: Instant) -> f64 {
         let position = self.position(now);
         self.loaded.end_from(position) - position
     }
 
-    /// Whether it's likely to play on without waiting: it has all of it,
-    /// or enough ahead, or a little and the throughput to keep up.
+    /// Returns `true` if playback is likely to continue without a pause.
+    ///
+    /// This is the case in one of these situations:
+    ///
+    /// - everything is loaded
+    /// - at least [`LIKELY`] seconds are loaded ahead
+    /// - at least [`ENOUGH`] seconds are loaded ahead, and the throughput is
+    ///   not below the bit rate of the media
     pub fn likely_to_keep_up(&self, now: Instant) -> bool {
         let ahead = self.ahead(now);
         let keeps_up = matches!(
@@ -465,7 +511,7 @@ impl Goal {
     }
 }
 
-/// What plays, fetched as a device fetches it.
+/// The loader of one item of media, with its playback position.
 pub struct Loader {
     client: Client,
     url: Url,
@@ -489,8 +535,12 @@ pub struct Loader {
 }
 
 impl Loader {
-    /// Play `url` from `start` at `rate`, through the network `set` so.
-    /// `duration` is how long it lasts, if the sender said.
+    /// Creates a loader that plays `url` from `start` at `rate`.
+    ///
+    /// A `rate` of 1 is normal speed, and 0 is a pause. `duration` is the
+    /// duration in seconds if the sender gave it. `set` is the state of the
+    /// emulated network at the time `now`. The first fetch starts at the first
+    /// turn.
     pub fn new(
         client: Client,
         url: Url,
@@ -529,12 +579,12 @@ impl Loader {
         }
     }
 
-    /// What it keeps of what came, for the decoder.
+    /// Returns the buffer that the decoder reads the fetched data from.
     pub fn buffer(&self) -> Arc<Buffer> {
         Arc::clone(&self.buffer)
     }
 
-    /// What it does, as of its last turn.
+    /// Returns the state after the last turn.
     pub fn playback(&self) -> Playback {
         let (versions, version, bitrate) = match &self.source {
             Source::Hls(hls) => (
@@ -564,7 +614,8 @@ impl Loader {
         }
     }
 
-    /// Seek to `to` seconds.
+    /// Seeks to the position `to`, in seconds. The position is limited to the
+    /// duration, if it is known.
     pub fn seek(&mut self, now: Instant, to: f64) {
         self.go_on(now);
         let to = match self.duration() {
@@ -604,19 +655,23 @@ impl Loader {
         self.go_on(now);
     }
 
-    /// Play at `rate`: none pauses.
+    /// Sets the playback rate. 1 is normal speed, and 0 is a pause.
     pub fn set_rate(&mut self, now: Instant, rate: f64) {
         self.go_on(now);
         self.playhead.rate = rate;
     }
 
-    /// Fetch through the network `set` so from `now`.
+    /// Changes the speed or the connection of the emulated network from `now`
+    /// on.
     pub fn set_network(&mut self, now: Instant, set: Set) {
         self.limit.set(now, set);
     }
 
-    /// Take the next turn at `now`: fetch a piece, start the next fetch,
-    /// or say how long to wait.
+    /// Does the next step of the work at the time `now`, and returns when to
+    /// call this method again.
+    ///
+    /// A step reads one piece of the running fetch, or starts the next fetch.
+    /// If there is nothing to do yet, only the playback position changes.
     pub fn turn(&mut self, now: Instant) -> Next {
         self.go_on(now);
         if self.failed.is_some() {
@@ -1407,7 +1462,7 @@ impl Loader {
             return;
         }
         self.tries += 1;
-        if err.for_good() || self.tries >= TRIES {
+        if err.is_permanent() || self.tries >= TRIES {
             self.failed = Some(Failed { name, error: err });
         } else {
             self.retry_at = Some(now + RETRY);
@@ -1464,17 +1519,21 @@ pub(crate) fn init_of(media: &Media) -> Option<&Url> {
     first.map.as_ref().map(|map| &map.url)
 }
 
-/// A version of the stream, as its master playlist says it.
+/// One version of an HLS stream, with the properties from its master playlist.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Version {
-    /// Its media playlist.
+    /// The URL of the media playlist, which lists the segments of the version.
     pub url: Url,
-    /// Its peak bits per second.
+    /// The peak bit rate in bits per second. It is 0 if the sender gave a
+    /// media playlist without a master playlist.
     pub bandwidth: u64,
+    /// The codecs, as the playlist lists them.
     pub codecs: Option<String>,
+    /// The width and height in pixels.
     pub resolution: Option<(u32, u32)>,
+    /// The number of frames per second.
     pub frame_rate: Option<f64>,
-    /// `SDR`, `PQ` or `HLG`.
+    /// The dynamic range: `SDR`, `PQ` or `HLG`.
     pub range: Option<String>,
 }
 

@@ -1,6 +1,6 @@
-//! What the panes are made of: cards of rows, each a label (and a hint)
-//! with a control (`ui::components::form`), and the sliders over a
-//! setting they share; and setting a setting, as every control does.
+//! The parts that the panes share: cards with rows, sliders, and the function
+//! that changes a setting. A row has a label, a control, and an optional
+//! description (`ui::components::form`).
 
 use std::ops::RangeInclusive;
 
@@ -215,7 +215,7 @@ pub(super) fn select<T: Copy + PartialEq + Serialize + 'static>(
             .on_click(cx.listener(move |view, _, _, cx| view.open_select(id, true, cx))),
     )
     .anchor(Corner::TopRight, point(SELECT_WIDTH, MENU_TOP))
-    .when(open.drawn(cx), |this| {
+    .when(open.is_visible(cx), |this| {
         let rows = options.iter().map(|&(option, name)| {
             MenuRow::new(SharedString::from(format!("{id}-{name}")), name)
                 .checked(option == picked)
@@ -322,7 +322,7 @@ impl<T: Copy + PartialEq + Serialize + 'static> RenderOnce for Swatches<T> {
         let theme = Theme::get(window, cx);
         // A tab stop as a whole, ← and → picking the color before or after
         // the one picked.
-        let stop = focus::stop(id, window, cx);
+        let stop = focus::tab_stop_handle(id, window, cx);
         let at = choices.iter().position(|&(choice, _)| choice == selected);
         let arrows = move |event: &KeyDownEvent, _: &mut Window, cx: &mut App| {
             let by: isize = match event.keystroke.key.as_str() {

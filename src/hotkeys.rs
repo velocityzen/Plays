@@ -1,10 +1,12 @@
-//! The keys commands take, which Settings can change. Each command that
-//! takes keys starts out with its own (`api::Spec::keys`); the settings
-//! file keeps those changed. Keys are stored as gpui keystrokes, such as
-//! `cmd-shift-l`, and bound to the command's `Run`, where the command's
-//! keys work (`api::Reach`). A key without ⌘ or Ctrl is named by where it
-//! is on the keyboard, as the US layout names it, whatever layout is on,
-//! never by what it types (gpui's `us_key`).
+//! The keyboard shortcuts of the commands.
+//!
+//! Each command has default keys (`api::Spec::keys`). The settings file
+//! contains only the shortcuts that the user changed. A shortcut is text in
+//! the format of GPUI, such as `cmd-shift-l`.
+//!
+//! A key without ⌘ or Ctrl has the name that it has on a US keyboard. The
+//! position of the key is therefore important, and not the character that it
+//! types with the current keyboard layout.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -45,13 +47,12 @@ fn in_players(reach: Reach) -> bool {
     reach != Reach::Anywhere
 }
 
-/// The commands that take keys, in the order they're listed.
+/// Returns the commands that can have shortcuts, in the order of their list.
 pub fn commands() -> impl Iterator<Item = &'static Spec> {
     api::all().filter(|spec| spec.takes_keys())
 }
 
-/// The keys of every command that takes them, by its id: those Settings
-/// have changed (`of`), and the rest as they start out.
+/// The shortcuts of all commands, by the id of the command.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Hotkeys(BTreeMap<&'static str, Vec<String>>);
 
@@ -69,8 +70,10 @@ fn default_keys(spec: &Spec) -> Vec<String> {
     spec.keys.iter().filter_map(|key| normalize(key)).collect()
 }
 
-/// A keystroke as gpui writes it, so the same keys compare equal; `None`
-/// if it isn't one.
+/// Converts a shortcut to the standard format of GPUI, so that equal shortcuts
+/// have equal text.
+///
+/// Returns `None` if `key` is not a valid shortcut.
 pub fn normalize(key: &str) -> Option<String> {
     // A space would make it a sequence of keystrokes, which isn't offered.
     let key = key.trim();
@@ -84,15 +87,15 @@ pub fn normalize(key: &str) -> Option<String> {
 }
 
 impl Hotkeys {
-    /// Every command's keys, those in `settings` as they changed them: the
-    /// last worked out is kept, as each button shown asks for its own.
+    /// Combines the default shortcuts with the changes in `settings`.
     ///
-    /// Commands the settings don't mention keep their defaults, so new ones
-    /// get theirs; the keys given to others are theirs as saved, each taken
-    /// from any other that had it where both work, as one recorded is
-    /// (`add`): a key saved for one that another starts out with since, or
-    /// that the file gives two, runs one of them. Ones named that no longer
-    /// exist, and keys that aren't, are left out.
+    /// A command that the settings do not contain has its default keys. If two
+    /// commands in the same place have the same key, only one of them gets it.
+    /// The last command in the order of the settings file wins, and a changed
+    /// command wins over a default. Unknown commands and keys are ignored.
+    ///
+    /// The last result is cached, because every button that shows a shortcut
+    /// calls this function.
     pub fn of(settings: &Settings) -> Rc<Self> {
         thread_local! {
             static LAST: RefCell<Option<(ChangedKeys, Rc<Hotkeys>)>> = const { RefCell::new(None) };
@@ -122,8 +125,9 @@ impl Hotkeys {
         hotkeys
     }
 
-    /// What Settings keep of it: only the commands whose keys were changed,
-    /// so the others get new defaults as they come.
+    /// Returns only the commands that do not have their default keys. The
+    /// settings file stores this value, so the other commands get new defaults
+    /// with an update of the app.
     pub fn changed(&self) -> ChangedKeys {
         let changed = commands()
             .filter_map(|spec| Some((spec, self.0.get(spec.id)?)))
@@ -133,14 +137,16 @@ impl Hotkeys {
         ChangedKeys(changed)
     }
 
-    /// The keys of `command`, by its id.
+    /// Returns the shortcuts of the command with this id.
     pub fn keys(&self, command: &str) -> &[String] {
         self.0.get(command).map_or(&[], Vec::as_slice)
     }
 
-    /// Give `command` the key, taking it from the command that had it
-    /// where `command`'s keys work, which is returned. One that takes no
-    /// keys gets none.
+    /// Adds a shortcut to a command, and removes it from any other command in
+    /// the same place.
+    ///
+    /// Returns the id of the command that lost the shortcut. Nothing happens
+    /// if the command cannot have shortcuts, or if `key` is not valid.
     pub fn add(&mut self, command: &str, key: &str) -> Option<&'static str> {
         let key = normalize(key)?;
         let spec = api::find(command).filter(|spec| self.0.contains_key(spec.id))?;
@@ -160,17 +166,22 @@ impl Hotkeys {
         previous
     }
 
+    /// Removes a shortcut from a command.
     pub fn remove(&mut self, command: &str, key: &str) {
         if let Some(keys) = self.0.get_mut(command) {
             keys.retain(|k| k != key);
         }
     }
 
-    /// Key bindings for gpui's keymap: each key to its command's `Run`.
-    /// Those of commands that work in player windows come last, so where
-    /// a key is also another's that works anywhere, theirs wins there. A
-    /// block's keys work in its playlist window too, and come first, so
-    /// there a key that works anywhere wins, as ⌘W closes that window.
+    /// Returns the key bindings for GPUI. Each one runs a command.
+    ///
+    /// The order is important, because a later binding wins:
+    ///
+    /// 1. The shortcuts of blocks, for the playlist window. A shortcut that
+    ///    works everywhere wins there. For example, ⌘W closes the playlist
+    ///    window.
+    /// 2. The shortcuts that work everywhere.
+    /// 3. The shortcuts for player windows, which win in these windows.
     pub fn bindings(&self) -> Vec<KeyBinding> {
         let mut commands: Vec<(&Spec, &Vec<String>)> = self
             .0
@@ -210,9 +221,10 @@ impl Hotkeys {
     }
 }
 
-/// `settings` as they're read from a file or a command, their keys as a
-/// command's would be recorded: each key one command's, and none for what
-/// isn't one.
+/// Returns `settings` with valid shortcuts only. Each shortcut belongs to one
+/// command in the same place.
+///
+/// Use this for settings from a file or from a command.
 pub fn settled(settings: Settings) -> Settings {
     let hotkeys = Hotkeys::of(&settings).changed();
     Settings {
@@ -221,7 +233,7 @@ pub fn settled(settings: Settings) -> Settings {
     }
 }
 
-/// Change the shortcuts in `settings`, as a test's settings file may.
+/// Changes the shortcuts in `settings`, for a test.
 #[cfg(test)]
 pub fn change(settings: &mut Settings, how: impl FnOnce(&mut Hotkeys)) {
     let mut hotkeys = Hotkeys::clone(&Hotkeys::of(settings));
@@ -229,19 +241,20 @@ pub fn change(settings: &mut Settings, how: impl FnOnce(&mut Hotkeys)) {
     settings.hotkeys = hotkeys.changed();
 }
 
-/// The keys of `command`, by its id, as Settings have them now.
+/// Returns the current shortcuts of the command with this id.
 pub fn keys(command: &str, cx: &App) -> Vec<String> {
     Hotkeys::of(cx.global::<Settings>()).keys(command).to_vec()
 }
 
-/// Whether `key` is one `command` starts out with.
+/// Returns `true` if `key` is a default shortcut of the command.
 pub fn is_default(command: &str, key: &str) -> bool {
     api::find(command).is_some_and(|spec| default_keys(spec).iter().any(|k| k == key))
 }
 
-/// Give `command` the keys `pressed`, saved as Settings → Shortcuts and the
-/// palette record them, through the API (`app.settings.set`): its keys now,
-/// and, where they were another command's, a note saying whose.
+/// Adds the keys that the user pressed to a command, and saves the settings.
+///
+/// Returns the shortcuts of the command. If another command lost this
+/// shortcut, the function also returns a message with its title.
 pub fn record(command: &str, pressed: &Keystroke, cx: &mut App) -> (Vec<String>, Option<String>) {
     let key = Keystroke {
         modifiers: pressed.modifiers,
@@ -259,8 +272,8 @@ pub fn record(command: &str, pressed: &Keystroke, cx: &mut App) -> (Vec<String>,
     (hotkeys.keys(command).to_vec(), note)
 }
 
-/// Take `key` from `command`'s keys, saved as `record` saves them: its
-/// keys now.
+/// Removes `key` from a command, and saves the settings. Returns the remaining
+/// shortcuts of the command.
 pub fn unrecord(command: &str, key: &str, cx: &mut App) -> Vec<String> {
     let mut hotkeys = Hotkeys::clone(&Hotkeys::of(cx.global::<Settings>()));
     hotkeys.remove(command, key);
@@ -273,7 +286,8 @@ fn save(hotkeys: &Hotkeys, cx: &mut App) {
     api::dispatch(Invocation::new("app.settings.set").with_args(args), cx);
 }
 
-/// How a keystroke is shown: `⌃⌘F` on macOS, `Ctrl+Alt+F` elsewhere.
+/// Returns a shortcut as text for the user, such as `⌃⌘F` on macOS and
+/// `Ctrl+Alt+F` on other systems.
 pub fn display(key: &str) -> String {
     let Ok(keystroke) = Keystroke::parse(key) else {
         return key.to_owned();

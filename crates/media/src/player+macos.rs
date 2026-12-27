@@ -1,7 +1,9 @@
-//! macOS draws a player's frames off the main thread, each as it comes
-//! due when the screen refresh it's drawn for shows, in a layer of their
-//! own (`Window::paint_video`): the picture moves on while the main thread
-//! is held up, as while a menu opens.
+//! The drawing of a player's frames outside the main thread, on macOS.
+//!
+//! The frames of a player are drawn in a layer of their own. A frame moves on
+//! when the refresh of the screen that it belongs to is due. The video
+//! therefore continues while the main thread is busy, for example while a menu
+//! opens.
 
 use std::sync::Arc;
 #[cfg(any(test, feature = "testing", feature = "smoke"))]
@@ -17,8 +19,10 @@ use crate::decoder::Shared;
 use crate::hdr::ToneMapping;
 use crate::picture::{Frame, Picture};
 
-/// Where a player's frames come from for its video's layer: it moves the
-/// frame on screen on as each comes due, as the player's ticks do.
+/// The source of the frames for the video layer of a player.
+///
+/// It moves the player to each frame when that frame is due, as
+/// [`Player::tick`](super::Player::tick) does.
 pub struct PlayerFeed {
     shared: Arc<Shared>,
     on_screen: Arc<Mutex<OnScreen>>,
@@ -42,14 +46,17 @@ impl PlayerFeed {
         }
     }
 
-    /// How many frames it's put on screen, between the player's ticks.
+    /// Returns the number of frames that were put on screen between the ticks
+    /// of the player.
     #[cfg(any(test, feature = "testing", feature = "smoke"))]
     pub fn moved_on(&self) -> u64 {
         self.moved_on.load(Ordering::Relaxed)
     }
 
-    /// `frame` ready to draw, and how, HDR tone mapped as `tone` says,
-    /// which its frames are drawn by from now on.
+    /// Returns the pixel buffer of `frame`, and the settings to draw it with.
+    ///
+    /// HDR video is tone mapped with `tone`. The frames that are drawn after
+    /// this call use `tone` too.
     pub fn for_drawing(&self, frame: &Frame, tone: ToneMapping) -> (CVPixelBuffer, SurfaceLook) {
         let mut drawn_by = self.tone.lock();
         *drawn_by = Some(tone);

@@ -1,15 +1,17 @@
-//! A block's playback: the player here, and the device it plays on instead
-//! while it casts. Every command the block sends comes through here and
-//! goes to the device or to the player here, as casting says, so no part
-//! of the block has to remember to ask first. Only this file can command
-//! the player here; the rest of the block reads it (`Playback::local`).
-//! Where the player here is commanded while the block casts, it is on
-//! purpose, and its method says so: the picture following sound heard
-//! elsewhere, or the player taking over again once a cast ends.
+//! The playback of a block, here or on the device that it casts to.
 //!
-//! The file that plays on after a sound file can be opened here ahead,
-//! waiting, so the sound here runs straight into its sound (`Next`); and
-//! the one that plays on after what a device plays, to give it that.
+//! Every playback command of the block goes through `Playback`, which sends it
+//! to the device or to the local player. The rest of the block does not have
+//! to check whether it casts. Only this file can command the local player. The
+//! rest of the block reads it through `Playback::local`.
+//!
+//! Some methods command the local player while the block casts, and their docs
+//! say so. They make the picture follow sound that plays on a device, or let
+//! the local player take over when a cast ends.
+//!
+//! The next file can open before the current file ends (`Next`). The sound of
+//! a sound file then follows with no gap. While the block casts, the device
+//! gets the next file early.
 
 use std::sync::Arc;
 
@@ -30,12 +32,12 @@ use media::{Mixer, Picture, Player, PlayerOptions, Source};
 /// device was when the cast ends, this near, in seconds.
 const END_FOLLOW_SEEK: f64 = 0.25;
 
-/// Which way a frame step goes.
+/// The direction of a frame step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
     /// To the next frame.
     Forward,
-    /// To the frame before.
+    /// To the previous frame.
     Backward,
 }
 
@@ -88,6 +90,7 @@ pub(in crate::block) struct Playback {
 }
 
 impl Playback {
+    /// Opens `source` in a new local player. The block does not cast yet.
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         Self {
             player: Player::open(source, mixer, options),
@@ -102,11 +105,12 @@ impl Playback {
         }
     }
 
-    /// Open `source` here in place of what played, into the same mixer:
-    /// the player opened ahead for it, if one was, which plays on from
-    /// where it is, the sound here run into it or not. A device it cast to
-    /// lets go, unless it plays the new file already (`there`); the block
-    /// goes on casting that once it's known (`Block::cast_once_known`).
+    /// Opens `source` in the local player, in place of the current file.
+    ///
+    /// If the file was opened ahead, its player takes over from its current
+    /// position. The mixer and the speed stay the same. The cast ends, unless
+    /// the device already plays the new file (`there`). To cast the new file,
+    /// call `Block::cast_once_known`.
     pub fn reopen(&mut self, source: Source, options: PlayerOptions, there: bool) {
         self.cast.take_if(|_| !there);
         self.next_cast = None;
@@ -138,9 +142,11 @@ impl Playback {
         self.openings += 1;
     }
 
-    /// Open `source` ahead, waiting, into the same mixer, as the file that
-    /// plays on after this one, as `options` say, letting go of any opened
-    /// before.
+    /// Opens `source` ahead of time, as the file that plays after the current
+    /// one.
+    ///
+    /// The player waits and uses the same mixer. This releases a file that was
+    /// opened ahead before.
     pub fn open_next(&mut self, source: &Source, options: PlayerOptions) {
         self.let_go_of_next();
         let mut player = Player::open(source.clone(), self.player.mixer(), options);
@@ -153,15 +159,18 @@ impl Playback {
         });
     }
 
-    /// Whether `source` was opened ahead to play on after this one, open
-    /// still or, where it doesn't cast, let go of for its picture.
-    pub fn opened_next(&self, source: &Source) -> bool {
+    /// Returns `true` if `source` was opened ahead as the next file.
+    ///
+    /// If the block does not cast, this stays `true` after the file was
+    /// released because it has a picture.
+    pub fn has_opened_next(&self, source: &Source) -> bool {
         self.next.as_ref().is_some_and(|next| {
             next.source == *source && (next.player.is_some() || self.cast.is_none())
         })
     }
 
-    /// Hear and show the file opened ahead with `delays`.
+    /// Sets the delays and the subtitle speed of the file that was opened
+    /// ahead.
     pub fn delay_next(&mut self, delays: Delays) {
         if let Some(player) = self.ahead() {
             player.set_audio_delay(Seconds(delays.audio));
@@ -170,65 +179,76 @@ impl Playback {
         }
     }
 
-    /// The file opened ahead that the device it casts to isn't given yet.
-    pub fn yet_to_give(&self) -> Option<&Player> {
+    /// Returns the player of the file opened ahead, if the cast device does
+    /// not have that file yet.
+    pub fn next_to_give(&self) -> Option<&Player> {
         self.cast.as_ref().filter(|cast| !cast.gave_next)?;
         self.next.as_ref()?.player.as_ref()
     }
 
-    /// Have the device it casts to go on to the file opened ahead, cast as
-    /// `request` says.
+    /// Tells the cast device to continue with the file opened ahead, as
+    /// `request` describes it.
     pub fn give_next(&mut self, request: Request) {
         if let Some(cast) = &mut self.cast {
-            cast.link.give_next(Some(request));
+            cast.link.set_next(Some(request));
             cast.gave_next = true;
         }
     }
 
-    /// What the device it casts to went on to by itself, once.
-    pub fn take_went_on(&mut self) -> Option<stream_server::Source> {
+    /// Returns the file that the cast device started by itself after the
+    /// previous file.
+    ///
+    /// Each change is returned only once.
+    pub fn take_device_advance(&mut self) -> Option<stream_server::Source> {
         self.cast.as_mut()?.link.take_went_on()
     }
 
-    /// The file opened ahead to play on after this one, while it's open:
-    /// its player, and whether the sound here is set to run into it.
+    /// Returns the file opened ahead, its player, and whether the local sound
+    /// is set to run into it.
+    ///
+    /// Returns `None` if no file is open ahead.
     #[cfg(test)]
     pub fn next(&self) -> Option<(&Source, &Player, bool)> {
         let next = self.next.as_ref()?;
         Some((&next.source, next.player.as_ref()?, next.cued))
     }
 
-    /// The file opened ahead that was let go of, seen to have a picture.
+    /// Returns the file opened ahead that was released because it has a
+    /// picture.
     #[cfg(test)]
-    pub fn next_let_go(&self) -> Option<&Source> {
+    pub fn released_next(&self) -> Option<&Source> {
         let next = self.next.as_ref()?;
         next.player.is_none().then_some(&next.source)
     }
 
-    /// Its player, for a test to have it fail.
+    /// Returns the player of the file opened ahead, so that a test can make it
+    /// fail.
     #[cfg(test)]
     pub fn next_player(&mut self) -> Option<&mut Player> {
         self.next.as_mut()?.player.as_mut()
     }
 
-    /// Let go of the file opened ahead, if any: its sound stops, if the
-    /// sound here ran into it already, and a device given it isn't to go on
-    /// to it.
+    /// Releases the file opened ahead, if there is one.
+    ///
+    /// If its sound plays already, the sound stops. If the cast device has the
+    /// file, the device does not continue with it.
     pub fn let_go_of_next(&mut self) {
         if let Some(cast) = &mut self.cast
             && std::mem::take(&mut cast.gave_next)
         {
-            cast.link.give_next(None);
+            cast.link.set_next(None);
         }
         // Not run into as it goes.
         self.player.run_into(None);
         self.next = None;
     }
 
-    /// Run the sound here straight into the file opened ahead, once that's
-    /// ready (`Player::is_cued`), or let go of it: once it's seen to have
-    /// a picture, and once the sound here ran into it but was sought since,
-    /// so it doesn't play on along with it.
+    /// Connects the local sound to the file opened ahead, when that file is
+    /// ready.
+    ///
+    /// The method releases that file if it has a picture. It also releases the
+    /// file if its sound already started, but the current file moved to
+    /// another position since then.
     pub fn run_on(&mut self) {
         let Some(next) = &mut self.next else {
             return;
@@ -236,7 +256,7 @@ impl Playback {
         let Some(player) = &next.player else {
             return;
         };
-        if (player.run_into_from()).is_some_and(|from| from != self.player.serial()) {
+        if (player.previous_serial()).is_some_and(|from| from != self.player.serial()) {
             self.let_go_of_next();
         } else if player.info().is_some_and(|info| info.has_video) {
             self.player.run_into(None);
@@ -247,13 +267,16 @@ impl Playback {
         }
     }
 
-    /// Counts the files opened in place of the first: one opened since was
-    /// read as another number.
+    /// Returns how many files were opened in place of the first one.
+    ///
+    /// The number is different for each file, so it identifies the current
+    /// one.
     pub fn openings(&self) -> u64 {
         self.openings
     }
 
-    /// How many times it was sought, here or there, and where to last.
+    /// Returns the number of seeks, here or on the device, and the target of
+    /// the last seek in seconds.
     pub fn seeks(&self) -> (u64, f64) {
         (self.seeks, self.sought)
     }
@@ -264,15 +287,17 @@ impl Playback {
         self.sought = time;
     }
 
-    /// The player here, to read: what plays, what is in it, the picture,
-    /// how playback goes. Its commands need `&mut`, so they can't go
-    /// through this.
+    /// Returns the local player, for reading only.
+    ///
+    /// The commands of a player need `&mut`, so they are not available here.
     pub fn local(&self) -> &Player {
         &self.player
     }
 
-    /// The device the block casts to, or goes on casting to with the file
-    /// just opened.
+    /// Returns the device that the block casts to, or `None` if it does not
+    /// cast.
+    ///
+    /// This includes a cast that waits for the file that just opened.
     pub fn casting(&self) -> Option<&Device> {
         match &self.cast {
             Some(cast) => Some(cast.link.device()),
@@ -280,17 +305,18 @@ impl Playback {
         }
     }
 
-    /// It casts its sound only, the picture playing here.
+    /// Returns `true` if only the sound is cast and the picture plays here.
     pub fn casts_sound_only(&self) -> bool {
         self.cast.as_ref().is_some_and(|cast| cast.picture_here)
     }
 
-    /// It casts, picture and all: the block shows where it plays instead.
+    /// Returns `true` if the picture is cast. The block then shows where the
+    /// video plays instead of the video.
     pub fn casts_picture(&self) -> bool {
         self.cast.as_ref().is_some_and(|cast| !cast.picture_here)
     }
 
-    /// Whether it plays, here or on the device it casts to.
+    /// Returns `true` if the media plays, here or on the cast device.
     pub fn is_playing(&self) -> bool {
         match &self.cast {
             Some(cast) => cast.link.is_playing(),
@@ -298,8 +324,11 @@ impl Playback {
         }
     }
 
-    /// Whether it waits, paused, but for a cast that is to play it and
-    /// hasn't yet (`Cast::waited`).
+    /// Returns `true` if the block is paused, or if only a cast is about to
+    /// play it.
+    ///
+    /// A block that was paused when its cast started counts as paused until
+    /// the device plays (`Cast::waited`).
     pub fn waits(&self) -> bool {
         match (&self.cast, &self.next_cast) {
             (Some(cast), _) => cast.waited || !cast.link.is_playing(),
@@ -309,8 +338,11 @@ impl Playback {
         }
     }
 
-    /// Whether it plays and has moved since it was set to, here or on the
-    /// device it casts to, which says only whether it plays.
+    /// Returns `true` if the media plays and has moved since playback was
+    /// requested.
+    ///
+    /// A cast device reports only whether it plays, so its position is not
+    /// checked.
     pub fn has_started(&self) -> bool {
         match &self.cast {
             Some(cast) => cast.link.is_playing(),
@@ -318,13 +350,15 @@ impl Playback {
         }
     }
 
-    /// Whether it waits here for data before it plays on: just opened or
-    /// sought, or run dry. Never while it casts.
+    /// Returns `true` if the local player waits for data before it continues.
+    ///
+    /// This happens after the file opens, after a seek, or when the data runs
+    /// out. The value is always `false` while the block casts.
     pub fn is_buffering(&self) -> bool {
         self.cast.is_none() && self.player.is_buffering()
     }
 
-    /// Where it is, here or on the device it casts to.
+    /// Returns the playback position in seconds, here or on the cast device.
     pub fn position(&self) -> f64 {
         match &self.cast {
             Some(cast) => cast.link.position(),
@@ -332,6 +366,8 @@ impl Playback {
         }
     }
 
+    /// Returns the length of the media in seconds, or `None` if it is not
+    /// known.
     pub fn duration(&self) -> Option<f64> {
         match &self.cast {
             Some(cast) => cast.link.duration().or_else(|| self.player.duration()),
@@ -339,13 +375,17 @@ impl Playback {
         }
     }
 
-    /// How far into the media the device it casts to has loaded on from
-    /// where it is, if it says so.
+    /// Returns the position in seconds up to which the cast device has loaded
+    /// the media.
+    ///
+    /// Returns `None` if the block does not cast, or if the device does not
+    /// report it.
     pub fn loaded(&self) -> Option<f64> {
         self.cast.as_ref()?.link.loaded()
     }
 
-    /// Played to the end, here or there.
+    /// Returns `true` if playback is at the end of the media, here or on the
+    /// cast device.
     pub fn has_ended(&self) -> bool {
         match &self.cast {
             Some(cast) => cast.link.has_ended(),
@@ -355,8 +395,10 @@ impl Playback {
         }
     }
 
-    /// Played through to its end, here or there, and stopped: not moved
-    /// there.
+    /// Returns `true` if the media played to its end and stopped, here or on
+    /// the cast device.
+    ///
+    /// A seek to the end does not count.
     pub fn played_out(&self) -> bool {
         match &self.cast {
             Some(cast) => cast.link.has_ended(),
@@ -364,6 +406,7 @@ impl Playback {
         }
     }
 
+    /// Starts or resumes playback, here or on the cast device.
     pub fn play(&mut self) {
         match &mut self.cast {
             Some(cast) => {
@@ -374,14 +417,19 @@ impl Playback {
         }
     }
 
-    /// Have the player here ready to play, its decoder woken where it
-    /// rests; not while it casts, which keeps it awake.
+    /// Prepares the local player to start without a delay.
+    ///
+    /// This wakes its decoder if the decoder rests. The method does nothing
+    /// while the block casts, because the decoder then stays awake.
     pub fn warm(&mut self) {
         if self.cast.is_none() {
             self.player.warm();
         }
     }
 
+    /// Pauses playback, here or on the cast device.
+    ///
+    /// A local picture that follows the sound of the device pauses too.
     pub fn pause(&mut self) {
         match &mut self.cast {
             Some(cast) => {
@@ -395,15 +443,21 @@ impl Playback {
         }
     }
 
-    /// Stop, here and on the device it casts to, saying why it can't
-    /// play: the block failed to draw.
+    /// Pauses playback, here or on the cast device, and marks the local player
+    /// as failed.
+    ///
+    /// `why` is the reason that the block shows. This is for a block that
+    /// Plays cannot draw.
     pub fn fail(&mut self, why: String) {
         self.pause();
         self.player.fail(why);
     }
 
-    /// Seek to exactly `time`, here or there: a picture following the
-    /// sound goes there too, and waits for the device.
+    /// Moves playback to exactly `time`, here or on the cast device.
+    ///
+    /// A local picture that follows the sound of the device moves too, and
+    /// then waits for the device. After a drag of the seek bar, the local
+    /// player resumes if it played before the drag.
     pub fn seek(&mut self, time: Seconds) {
         self.sought(time.0);
         match &mut self.cast {
@@ -423,9 +477,12 @@ impl Playback {
         }
     }
 
-    /// Skip `seconds` forward or back. Here it lands on the nearest
-    /// keyframe its way (`Player::seek_by`); a device, or the file just
-    /// opened that is going to one, seeks exactly.
+    /// Moves playback by a number of seconds. A negative number moves it back.
+    ///
+    /// The local player lands on the nearest keyframe in that direction. A
+    /// keyframe decodes without other frames, so it shows quickly. A cast
+    /// device seeks to the exact time, and so does a file that waits for its
+    /// cast.
     pub fn seek_by(&mut self, by: Seconds) {
         let seconds = by.0;
         if self.casting().is_some() {
@@ -447,9 +504,10 @@ impl Playback {
         }
     }
 
-    /// The seek slider is pressed at `time`. Here playback holds while
-    /// it's dragged (`scrub`), and plays on if it played once it's let go
-    /// and seeks there (`seek`).
+    /// Starts a drag of the seek bar at `time`.
+    ///
+    /// The local player pauses during the drag. If it played before, it
+    /// resumes when the drag ends and [`seek`](Self::seek) is called.
     pub fn begin_scrub(&mut self, time: Seconds) {
         if self.casting().is_none() {
             self.resume_after_scrub = self.player.is_playing();
@@ -458,19 +516,22 @@ impl Playback {
         self.scrub(time);
     }
 
-    /// Show `time` as the seek slider is dragged. A device seeks only once
-    /// it's let go: it is too far away to follow it. A picture here,
-    /// following its sound, shows the way.
+    /// Shows the picture at `time` while the seek bar is dragged.
+    ///
+    /// A cast device does not follow the drag. It seeks only when the drag
+    /// ends. A local picture that follows the sound of the device does follow
+    /// the drag.
     pub fn scrub(&mut self, time: Seconds) {
         if self.casting().is_none() || self.casts_sound_only() {
             self.player.scrub(time);
         }
     }
 
-    /// Pause and show the next frame or the one before, as `direction`
-    /// says: here, or on a device that plays the media itself, as another
-    /// Plays does. Other devices can't step through frames, so while the
-    /// block casts to one nothing happens. Whether it stepped.
+    /// Pauses, and shows the next or the previous frame.
+    ///
+    /// A cast device must play the media itself, as another Plays does. Other
+    /// devices cannot step through frames. Returns `false` if no step was
+    /// possible.
     pub fn step_frame(&mut self, direction: Direction) -> bool {
         if let Some(device) = self.casting() {
             if !device.kind.plays_itself() {
@@ -507,11 +568,13 @@ impl Playback {
         true
     }
 
-    /// Whether it changes by itself, to be ticked on: its player here, or,
-    /// as it casts, the device. The one opened ahead is ticked as this one
-    /// plays.
+    /// Returns `true` if the block changes without a command, so that it must
+    /// be ticked.
+    ///
+    /// This is the case while the local player plays or waits, and during a
+    /// cast.
     pub fn changes(&self) -> bool {
-        self.player.changes() || self.cast.is_some()
+        self.player.is_changing() || self.cast.is_some()
     }
 
     /// The player opened ahead, to command as the one here is: as loud,
@@ -520,7 +583,7 @@ impl Playback {
         self.next.as_mut()?.player.as_mut()
     }
 
-    /// The block's volume, which a cast takes along.
+    /// Sets the volume, from 0 to 1, here and on the cast device.
     pub fn set_volume(&mut self, volume: f32) {
         self.player.set_volume(volume);
         if let Some(player) = self.ahead() {
@@ -529,6 +592,7 @@ impl Playback {
         self.volume_changed();
     }
 
+    /// Mutes or unmutes the sound, here and on the cast device.
     pub fn set_muted(&mut self, muted: bool) {
         self.player.set_muted(muted);
         if let Some(player) = self.ahead() {
@@ -544,6 +608,7 @@ impl Playback {
         }
     }
 
+    /// Sets whether the media repeats, here and on the cast device.
     pub fn set_looping(&mut self, looping: bool) {
         self.player.set_looping(looping);
         if let Some(cast) = &mut self.cast {
@@ -551,24 +616,29 @@ impl Playback {
         }
     }
 
-    /// Turn the previews for the seek bar on or off here: the player
-    /// opened ahead plays sound, which has none.
+    /// Turns the preview pictures of the seek bar on or off.
+    ///
+    /// This does not change the file opened ahead.
     pub fn set_previews(&mut self, on: bool) {
         self.player.set_previews(on);
     }
 
-    /// Add `tracks`, another file's, to those to pick from, and play the
-    /// first of `kind`, here and on the device, which plays the media's own
-    /// sound. Its index, unless what plays isn't known yet, or it has none.
+    /// Adds the tracks of another file, and plays the first track of `kind`.
+    ///
+    /// A cast device plays the sound of the media itself, not the sound of an
+    /// added file. Returns the index of the track that plays. Returns `None`
+    /// if the media is not known yet, or if `tracks` has no track of `kind`.
     pub fn add_tracks(&mut self, tracks: Vec<Track>, kind: TrackKind, cx: &App) -> Option<usize> {
         let index = self.player.add_tracks(tracks, kind)?;
         self.select_track(kind, Some(index), cx);
         Some(index)
     }
 
-    /// Play another track, or turn subtitles off (`None`), here and on the
-    /// device: subtitles change there as they are, and other tracks load
-    /// the media again from where it is.
+    /// Plays another track, here and on the cast device. `None` turns the
+    /// subtitles off.
+    ///
+    /// A device changes its subtitles immediately. For another video or audio
+    /// track, it loads the media again at the current position.
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>, cx: &App) {
         self.player.select_track(kind, index);
         self.repick_next();
@@ -604,9 +674,11 @@ impl Playback {
         }
     }
 
-    /// Show the subtitles showing's forced events `alone`, or all of them,
-    /// here and on the device, which draws bitmap subtitles into its
-    /// video.
+    /// Shows only the forced events of the current subtitles, or all events,
+    /// here and on the cast device.
+    ///
+    /// Forced events are the lines that viewers always need, such as
+    /// translations of foreign speech. `alone` is `true` to show only these.
     pub fn show_forced(&mut self, alone: bool, cx: &App) {
         if !self.player.show_forced(alone) {
             return;
@@ -622,17 +694,21 @@ impl Playback {
         }
     }
 
-    /// Hear the sound `delay` seconds after the picture (negative: before
-    /// it): a picture following a device's sound follows it that much
-    /// later, and a device playing both is sent it with the block's other
-    /// changes (`set_cast_changes`).
+    /// Sets how long after the picture the sound is heard, in seconds. A
+    /// negative delay is before the picture.
+    ///
+    /// A local picture that follows the sound of a device uses the same delay.
+    /// A device that plays both gets the delay through
+    /// [`set_cast_changes`](Self::set_cast_changes).
     pub fn set_audio_delay(&mut self, delay: Seconds) {
         self.player.set_audio_delay(delay);
     }
 
-    /// Play faster or slower: here, and on a device that plays the media
-    /// itself, as another Plays does. Other devices play at their own
-    /// speed, so while the block casts to one it stays as it is.
+    /// Sets the playback speed, where 1 is the normal speed.
+    ///
+    /// A cast device gets the speed only if it plays the media itself, as
+    /// another Plays does. During a cast to another kind of device, this
+    /// method does nothing.
     pub fn set_speed(&mut self, speed: f64) {
         if (self.casting()).is_some_and(|device| !device.kind.plays_itself()) {
             return;
@@ -646,28 +722,40 @@ impl Playback {
         }
     }
 
-    /// Show subtitles `delay` seconds after their times (negative:
-    /// before), here and, as with the sound's, on a device playing the
-    /// picture.
+    /// Sets how long after their times the subtitles show, in seconds. A
+    /// negative delay is before their times.
+    ///
+    /// A device that plays the picture gets the delay through
+    /// [`set_cast_changes`](Self::set_cast_changes).
     pub fn set_subtitle_delay(&mut self, delay: Seconds) {
         self.player.set_subtitle_delay(delay);
     }
 
+    /// Sets the speed of the subtitles, for subtitles that were timed for
+    /// another frame rate.
+    ///
+    /// A device that plays the picture gets the speed through
+    /// [`set_cast_changes`](Self::set_cast_changes).
     pub fn set_subtitle_speed(&mut self, speed: Speed) {
         self.player.set_subtitle_speed(speed);
     }
 
-    /// Have a device playing the picture do `changes`: the media is served
-    /// again with them where they're other than it was.
+    /// Sends the delays, the adjustments and the filters to a device that
+    /// plays the picture.
+    ///
+    /// If they are different from before, the media is served again with them.
     pub fn set_cast_changes(&mut self, changes: Changes) {
         if let Some(cast) = self.cast.as_mut().filter(|cast| !cast.picture_here) {
             cast.link.set_changes(changes);
         }
     }
 
-    /// Move the player here along: frame queues, end of file, looping. It
-    /// does while the block casts too, as a picture following sound heard
-    /// elsewhere plays here.
+    /// Advances the local player: its frame queues, the end of the file, and
+    /// looping.
+    ///
+    /// This also happens during a cast, because a picture that follows the
+    /// sound of a device plays here. A sound file that was opened ahead
+    /// advances too.
     pub fn tick(&mut self) -> Tick {
         // The one opened ahead waits till it has its sound, once it's seen
         // to have no picture to show.
@@ -679,45 +767,53 @@ impl Playback {
         self.player.tick()
     }
 
-    /// Decode the picture here again if it is paused on a converted image,
-    /// as pictures now look different (a new gamma). A device draws its
-    /// own.
+    /// Decodes the current picture again if playback is paused on a converted
+    /// image.
+    ///
+    /// Call it when pictures look different, for example after a change of the
+    /// gamma. A cast device draws its own picture.
     pub fn refresh_picture(&mut self) {
         if !self.player.is_playing() && matches!(self.player.frame(), Some(Picture::Image(_))) {
             self.player.refresh();
         }
     }
 
-    /// Decode the picture here again if it is paused, as its frames are now
-    /// filtered differently. A device's picture is filtered where it's
-    /// re-encoded for it.
+    /// Decodes the current picture again if playback is paused.
+    ///
+    /// Call it when the video filters change. The picture of a cast device is
+    /// filtered when it is encoded for the device.
     pub fn refilter_picture(&mut self) {
         if !self.player.is_playing() && self.player.frame().is_some() {
             self.player.refresh();
         }
     }
 
-    /// Play the sound here into `mixer` from now on. The file opened ahead
-    /// is let go of: it opens there again.
+    /// Sends the local sound into `mixer` from now on.
+    ///
+    /// This releases the file opened ahead, which then opens again with the
+    /// new mixer.
     pub fn set_mixer(&mut self, mixer: Option<Arc<Mixer>>) {
         self.let_go_of_next();
         self.player.set_mixer(mixer);
     }
 
-    /// Take every picture the player here may have drawn, so they can be
-    /// released.
+    /// Takes all pictures that the local player possibly drew, so that the
+    /// caller can release them.
     pub fn take_pictures(&mut self) -> Vec<Picture> {
         self.player.take_pictures()
     }
 
-    /// Take the cover art the player here shows, if any.
+    /// Takes the cover art that the local player shows, if there is any.
     pub fn take_cover(&mut self) -> Option<Arc<RenderImage>> {
         self.player.take_cover()
     }
 
-    /// Play on the device `cast` links to from now on. The player here
-    /// waits, paused; or, with only the sound going there, it plays on
-    /// without it, its picture following the device (`follow_sound`).
+    /// Moves playback to the device of `cast`. A previous cast ends first.
+    ///
+    /// The local player waits, paused. If only the sound goes to the device,
+    /// the local picture plays on without sound and follows the device
+    /// (`follow_sound`). The speed changes to 1, unless the device plays the
+    /// media itself, as another Plays does.
     pub fn hand_over(&mut self, cast: Cast) {
         // A device it cast to before lets go, and with it the sound.
         self.let_go_of_cast();
@@ -741,8 +837,10 @@ impl Playback {
         self.player.nudge();
     }
 
-    /// Let go of the cast, its device left as it is for the next file,
-    /// which the block casts there once that's known (`Link::pass_on`).
+    /// Ends the cast here, but leaves the device as it is for the next file
+    /// (`Link::pass_on`).
+    ///
+    /// The block casts the next file to the device when that file is known.
     pub fn pass_on_cast(&mut self) {
         if let Some(cast) = &self.cast {
             cast.link.pass_on();
@@ -750,9 +848,10 @@ impl Playback {
         self.let_go_of_cast();
     }
 
-    /// Let go of the device it casts to, if any, without playing here from
-    /// where it was: the sound is heard here again until another device
-    /// plays it.
+    /// Releases the cast device, if there is one, without a change of the
+    /// local position.
+    ///
+    /// The sound is heard here again until another device plays it.
     pub fn let_go_of_cast(&mut self) {
         let Some(cast) = self.cast.take() else {
             return;
@@ -763,9 +862,11 @@ impl Playback {
         }
     }
 
-    /// With the sound on the device, keep the picture here with it:
-    /// playing once the device is seen to, and where it is. This commands
-    /// the player here while the block casts, as the picture is here.
+    /// Keeps the local picture in step with the sound on the cast device.
+    ///
+    /// The picture plays only while the device plays, and at the same
+    /// position. The method commands the local player during a cast, because
+    /// the picture is here. It does nothing if the picture is cast too.
     pub fn follow_sound(&mut self) {
         let Some(cast) = self.cast.as_ref().filter(|cast| cast.picture_here) else {
             return;
@@ -779,9 +880,11 @@ impl Playback {
         self.player.follow(Seconds(time));
     }
 
-    /// Play here again, from where the device was, playing if it was
-    /// (`Cast::plays_on_here`); or, with the file just opened not yet gone
-    /// there, as it would have played there. Whether the block was casting.
+    /// Ends the cast, and continues here from the position of the device.
+    ///
+    /// Playback continues only if the device played (`Cast::plays_on_here`).
+    /// If the cast of a new file has not started, the file plays here if the
+    /// cast was about to play it. Returns `true` if the block was casting.
     pub fn end_cast(&mut self) -> bool {
         if let Some(next) = self.next_cast.take() {
             // The file just opened hadn't gone there yet; it plays here as
@@ -815,17 +918,22 @@ impl Playback {
         true
     }
 
-    /// Play a live stream from where it is now, if it's behind; a device
-    /// it casts to plays it as it does.
+    /// Moves a live stream to its live edge, which is the newest part, if
+    /// playback is behind.
+    ///
+    /// This does nothing during a cast, because the device controls its own
+    /// position.
     pub fn go_live(&mut self) {
         if self.cast.is_none() {
             self.player.go_live();
         }
     }
 
-    /// Stop the device as the app quits, handing back the task stopping
-    /// it, to wait for. The player here is left where the device was, so
-    /// that's where it resumes.
+    /// Stops the cast when the app quits, and returns the task to wait for.
+    ///
+    /// The local player moves to the position of the device, so the file
+    /// resumes there the next time. Returns `None` if there is nothing to wait
+    /// for.
     pub fn stop_cast(&mut self) -> Option<Task<()>> {
         self.next_cast = None;
         let cast = self.cast.take()?;
@@ -840,13 +948,15 @@ impl Playback {
 /// The block's playback, as the player window, the menus and the shortcuts
 /// reach it: each goes through `Playback`.
 impl Block {
-    /// The player here, to read.
+    /// Returns the local player, for reading only.
     pub fn player(&self) -> &Player {
         self.playback.local()
     }
 
-    /// The device the block casts to, or goes on casting to with the file
-    /// just opened.
+    /// Returns the device that the block casts to, or `None` if it does not
+    /// cast.
+    ///
+    /// This includes a cast that waits for the file that just opened.
     pub fn casting(&self) -> Option<&Device> {
         self.playback.casting()
     }
@@ -858,7 +968,7 @@ impl Block {
         (!cast.picture_here).then(|| (cast.link.device(), cast.link.phase()))
     }
 
-    /// It casts its sound only, the picture playing here.
+    /// Returns `true` if only the sound is cast and the picture plays here.
     #[cfg(test)]
     pub fn casts_sound_only(&self) -> bool {
         self.playback.casts_sound_only()
@@ -869,96 +979,118 @@ impl Block {
         self.playback.casts_picture()
     }
 
-    /// Whether it plays, here or on the device it casts to.
+    /// Returns `true` if the media plays, here or on the cast device.
     pub fn is_playing(&self) -> bool {
         self.playback.is_playing()
     }
 
-    /// Whether it changes by itself, to be ticked on while its window
-    /// doesn't draw: its file plays, waits or moves, or it casts.
+    /// Returns `true` if the block must be ticked while its window does not
+    /// draw.
+    ///
+    /// This is the case if its media plays, waits or moves, or if the block
+    /// casts.
     pub fn changes(&self) -> bool {
         self.playback.changes()
     }
 
-    /// Whether it plays and has moved since it was set to, as events tell
-    /// it playing.
+    /// Returns `true` if the media plays and has moved since playback was
+    /// requested.
+    ///
+    /// Events report this value as the playing state.
     pub fn has_started(&self) -> bool {
         self.playback.has_started()
     }
 
-    /// Where it is, here or on the device it casts to.
+    /// Returns the playback position in seconds, here or on the cast device.
     pub fn position(&self) -> f64 {
         self.playback.position()
     }
 
+    /// Returns the length of the media in seconds, or `None` if it is not
+    /// known.
     pub fn duration(&self) -> Option<f64> {
         self.playback.duration()
     }
 
-    /// Where the seek bar is: where it's dragged to, until it plays from
-    /// there, else where it plays.
+    /// Returns the position of the seek bar in seconds.
+    ///
+    /// During a drag, this is the position of the drag, until playback
+    /// continues from there. Otherwise it is the playback position.
     pub fn bar_position(&self) -> f64 {
         self.scrub.unwrap_or_else(|| self.position())
     }
 
-    /// How far into the media the device it casts to has loaded on from
-    /// where it is, if it says so.
+    /// Returns the position in seconds up to which the cast device has loaded
+    /// the media.
+    ///
+    /// Returns `None` if the block does not cast, or if the device does not
+    /// report it.
     pub fn loaded(&self) -> Option<f64> {
         self.playback.loaded()
     }
 
-    /// Played to the end, here or there.
+    /// Returns `true` if playback is at the end of the media, here or on the
+    /// cast device.
     pub fn has_ended(&self) -> bool {
         self.playback.has_ended()
     }
 
+    /// Starts or resumes playback, here or on the cast device.
     pub fn play(&mut self) {
         self.playback.play();
     }
 
-    /// Have it ready to play here, as the pointer reaches its controls.
+    /// Prepares the block to start without a delay. Call it when the pointer
+    /// reaches the controls.
     pub fn warm(&mut self) {
         self.playback.warm();
     }
 
+    /// Pauses playback, here or on the cast device.
     pub fn pause(&mut self) {
         self.playback.pause();
     }
 
-    /// Seek to exactly `time`, here or there.
+    /// Moves playback to exactly `time`, here or on the cast device.
     pub fn seek(&mut self, time: Seconds) {
         self.playback.seek(time);
     }
 
-    /// The block's volume, which a cast takes along.
+    /// Sets the volume, from 0 to 1, here and on the cast device.
     pub fn set_volume(&mut self, volume: f32) {
         self.playback.set_volume(volume);
     }
 
+    /// Mutes or unmutes the sound, here and on the cast device.
     pub fn set_muted(&mut self, muted: bool) {
         self.playback.set_muted(muted);
     }
 
+    /// Sets whether the media repeats, here and on the cast device.
     pub fn set_looping(&mut self, looping: bool) {
         self.playback.set_looping(looping);
     }
 
-    /// Make pictures of its frames for where the pointer is along the
-    /// seek bar, or stop, as Settings now say (`seek_preview`).
+    /// Turns the preview pictures of the seek bar on or off, as Settings say
+    /// (`seek_preview`).
     pub fn set_previews(&mut self, on: bool) {
         self.playback.set_previews(on);
     }
 
-    /// Play another track, or turn subtitles off (`None`), here and on the
-    /// device: picked, so its file plays it again as it opens again.
+    /// Plays another track, here and on the cast device. `None` turns the
+    /// subtitles off.
+    ///
+    /// The block remembers the choice, and uses it when the file opens again.
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>, cx: &App) {
         self.playback.select_track(kind, index, cx);
         self.picked.pick(kind, index);
     }
 
-    /// Show the subtitles showing's forced events `alone`, or all of them,
-    /// here and on the device: picked, so its file shows them so again as
-    /// it opens again.
+    /// Shows only the forced events of the current subtitles, or all events,
+    /// here and on the cast device.
+    ///
+    /// The block remembers the choice, and uses it when the file opens again.
+    /// The method does nothing if no subtitles show.
     pub fn show_forced(&mut self, alone: bool, cx: &App) {
         let Some(index) = self
             .playback

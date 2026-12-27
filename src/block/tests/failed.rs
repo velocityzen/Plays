@@ -16,9 +16,9 @@ fn open<const N: usize>(
             player_window.open_paths(paths, cx);
         })
         .unwrap();
-    wait_until(cx, |cx| testing::all_started(window, N, cx));
+    wait_until(cx, |cx| testing::tick_and_check_started(window, N, cx));
     let blocks = window
-        .read_with(cx, |player_window, _| player_window.players())
+        .read_with(cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     blocks.try_into().unwrap()
 }

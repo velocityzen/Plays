@@ -1,10 +1,10 @@
-//! A window of its own that a block opens beside its video, one of a kind
-//! at a time: its console window, or its playlist window. Only these
-//! methods change which is open: one that closes is forgotten only if it
-//! is the one open, not one closed before another took its place. What
-//! both do is here: open beside the block's player window (`turn`), be
-//! called what the block is (`title`), and close as the block does
-//! (`follow`).
+//! A window that belongs to a block and opens beside the video: the console
+//! window or the playlist window.
+//!
+//! A block has at most one window of each kind. This module opens and closes
+//! it (`turn`), makes its title from the name of the block (`title`), and
+//! closes it with the block (`follow`). When a window closes, the block
+//! forgets it only if no newer window took its place.
 
 use gpui::prelude::*;
 use gpui::{

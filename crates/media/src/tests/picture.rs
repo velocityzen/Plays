@@ -102,7 +102,7 @@ fn a_thread_looks_as_its_own_look_says_while_it_does() {
         gamma: [1.25, 0.8],
         tone,
     };
-    let seen = looking(own, || {
+    let seen = with_look(own, || {
         let elsewhere = thread::spawn(|| OWN_LOOK.get()).join().unwrap();
         ([gamma(false), gamma(true)], tone_mapping(), elsewhere)
     });

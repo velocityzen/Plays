@@ -1,6 +1,9 @@
-//! `plays events` and `plays wait`: what changes in Plays, printed as it
-//! does, and waiting for one change, such as a block ending, or a block
-//! reaching a time or a frame (a cue: `events::cues`).
+//! The commands `plays events` and `plays wait`.
+//!
+//! `plays events` prints the changes in Plays as they happen. `plays wait`
+//! waits for one change, such as the end of a block. Both can also listen for
+//! a cue, which is an event for a time or a frame that a block reaches
+//! (`events::cues`).
 
 use std::time::Duration;
 
@@ -12,9 +15,12 @@ use crate::api::events::playhead;
 use crate::api::socket::Heard;
 use crate::api::{Error, Target};
 
-/// Print the events heard, everything's or the window's `-w` names, and
-/// `cues`, until `count` have been, if given, or Plays quits: `app.quit`,
-/// the last.
+/// Prints events until `count` events are printed or Plays quits.
+///
+/// Without `count`, it prints events until Plays quits. The event `app.quit`
+/// is then the last one. With `-w`, it prints only the events of that window.
+/// `positions` adds the events for the position of each playing block. `cues`
+/// are the names of the cues to set.
 pub fn events(
     session: &mut Session,
     positions: bool,
@@ -41,11 +47,16 @@ pub fn events(
     Ok(())
 }
 
-/// Wait for an event of type `kind` from the block `-b` names, or else the
-/// window `-w` names, or from anything, or for the cue `kind` from the
-/// block it names, and print it; at most `timeout` seconds, if given. A
-/// block that has ended already has, and one closing first, or Plays
-/// quitting, fails the wait.
+/// Waits for one event, and prints it.
+///
+/// `kind` is the type of the event, or the name of a cue. The event must come
+/// from the block of `-b`, or else from the window of `-w`, or else from
+/// anywhere. A cue names its own block. If the wait is for the end of a block
+/// that has already ended, it finishes immediately.
+///
+/// `timeout` is in seconds. `None` waits without a limit. The wait fails after
+/// the timeout, or if the block or the window closes or Plays quits before the
+/// event.
 pub fn wait(session: &mut Session, kind: &str, timeout: Option<f64>) -> Done {
     let by = match timeout {
         Some(seconds) => match Duration::try_from_secs_f64(seconds) {
@@ -77,7 +88,7 @@ pub fn wait(session: &mut Session, kind: &str, timeout: Option<f64>) -> Done {
         )?);
     }
     loop {
-        let Some((heard, payload)) = session.client()?.next_event_by(by)? else {
+        let Some((heard, payload)) = session.client()?.next_event_with_clock(by)? else {
             let waited = timeout.unwrap_or_default();
             return Err(Error::failed(format!("no {kind} in {waited} seconds")).into());
         };

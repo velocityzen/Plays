@@ -1499,7 +1499,7 @@ fn copy_copies_the_lines_and_clear_clears_them(cx: &mut TestAppContext) {
     log_lines(window, cx, lines.clone());
     click(cx, "log-copy");
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
-    let said = format!("{}\n{}", lines[0].said(), lines[1].said());
+    let said = format!("{}\n{}", lines[0].to_text(), lines[1].to_text());
     assert_eq!(copied.as_deref(), Some(said.as_str()));
 
     click(cx, "log-clear");

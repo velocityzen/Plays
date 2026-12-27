@@ -5,10 +5,10 @@ use hegel::generators as gs;
 
 use super::tests::{Named, record};
 use super::*;
-use crate::room::{MOST_AT_ONE, MOST_KEPT};
+use crate::room::{MAX_KEPT, MAX_PER_ADDRESS};
 
 /// The most records resolved at once: twice the most kept at one address.
-const NAMES: usize = 2 * MOST_AT_ONE;
+const NAMES: usize = 2 * MAX_PER_ADDRESS;
 
 /// A directory as records are resolved, again or at other addresses,
 /// removed, and sent without end at made-up addresses, and how many
@@ -42,7 +42,7 @@ impl Browsing {
                     .values()
                     .filter(|kept| kept.record.addresses.contains(ip))
                     .count()
-                    >= MOST_AT_ONE
+                    >= MAX_PER_ADDRESS
             })
     }
 }
@@ -90,8 +90,8 @@ impl Browsing {
         let again = tc.draw(gs::booleans());
         let count = tc.draw(
             gs::integers::<usize>()
-                .min_value(MOST_KEPT)
-                .max_value(MOST_KEPT + 64),
+                .min_value(MAX_KEPT)
+                .max_value(MAX_KEPT + 64),
         );
         let from = if again { 0 } else { self.sent };
         for n in from..from + count {
@@ -109,7 +109,7 @@ impl Browsing {
     #[invariant]
     fn keeps_the_most_at_most(&self, _: TestCase) {
         for records in &self.directory.records {
-            assert!(records.len() <= MOST_KEPT, "{}", records.len());
+            assert!(records.len() <= MAX_KEPT, "{}", records.len());
         }
     }
 

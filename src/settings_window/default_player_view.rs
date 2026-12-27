@@ -1,7 +1,8 @@
-//! Default Player: each format Plays opens, with the app that opens its
-//! files now, and the formats picked for Plays to open from then on
-//! (`default_player`). macOS asks to confirm each one, so only those
-//! picked are asked about.
+//! The Default Player pane.
+//!
+//! It shows each format that Plays supports, with the app that opens its files
+//! now. The user selects the formats that Plays will open. macOS asks the user
+//! to confirm each of them, so the app requests only the selected formats.
 
 use file_types::{Format, Kind};
 use gpui::{Context, SharedString, Window, div};
@@ -15,7 +16,7 @@ use ui::components::{Button, Switch};
 use ui::theme::Theme;
 use ui::theme::settings::DEFAULT_PLAYER_COLOR;
 
-/// The pane's name, which the command opens Settings at.
+/// The name of the pane, at which the command opens Settings.
 pub const NAME: &str = "Default Player";
 
 pub(super) struct DefaultPlayerPane;
@@ -44,7 +45,7 @@ impl Pane for DefaultPlayerPane {
         if view.default_player.start_reading() {
             read(cx);
         }
-        let cant = (System::get(cx).cant)();
+        let cant = (System::get(cx).unavailable_reason)();
         let state = &view.default_player;
         let mut groups = vec![group(None, vec![ask_row(state, cant.as_ref(), cx)])];
         match &state.openers {
@@ -124,7 +125,7 @@ fn format_row(opener: &Opener, state: &State, locked: bool, cx: &mut Context<Set
     let format: &'static Format = opener.format;
     let extension = format.extension();
     let extensions: Vec<String> = format.extensions.iter().map(|e| format!(".{e}")).collect();
-    let hint = format!("{} · {}", extensions.join(", "), opener.says());
+    let hint = format!("{} · {}", extensions.join(", "), opener.description());
     let on = state.is_on(opener);
     row(
         format.name,

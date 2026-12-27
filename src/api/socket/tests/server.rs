@@ -13,7 +13,7 @@ fn next(told: &mut UnboundedReceiver<Message>) -> Option<Message> {
         match told.try_recv() {
             Ok(message) => return Some(message),
             Err(TryRecvError::Closed) => return None,
-            Err(TryRecvError::Empty) => crate::testing::changed_since(seen),
+            Err(TryRecvError::Empty) => crate::testing::wait_for_change(seen),
         }
     }
 }
@@ -269,7 +269,7 @@ fn a_client_past_the_most_connected_is_told_why_and_shut_out() {
         }
         _ => None,
     };
-    let mut seated: Vec<_> = (1..=MOST_CLIENTS as u64)
+    let mut seated: Vec<_> = (1..=MAX_CLIENTS as u64)
         .map(|n| {
             let client = UnixStream::connect(&path).unwrap();
             assert_eq!(connected(&mut told), Some(n), "seated");
@@ -284,14 +284,14 @@ fn a_client_past_the_most_connected_is_told_why_and_shut_out() {
     assert_eq!(said["id"], Value::Null);
     assert_eq!(said["error"], "failed");
     let why = said["message"].as_str().unwrap();
-    assert!(why.contains(&format!("{MOST_CLIENTS} clients")), "{why}");
+    assert!(why.contains(&format!("{MAX_CLIENTS} clients")), "{why}");
     assert_eq!(refused.read_line(&mut line).unwrap(), 0, "shut out");
     assert!(told.try_recv().is_err(), "the app isn't told of it");
     use crate::api::socket::client;
     match client::Client::connect(&path).unwrap().hello() {
         Err(client::Failure::Command(Error::Failed { message })) => {
             assert!(
-                message.contains(&format!("{MOST_CLIENTS} clients")),
+                message.contains(&format!("{MAX_CLIENTS} clients")),
                 "{message}"
             );
         }
@@ -304,7 +304,7 @@ fn a_client_past_the_most_connected_is_told_why_and_shut_out() {
         "one went"
     );
     let _next = UnixStream::connect(&path).unwrap();
-    let next = MOST_CLIENTS as u64 + 1;
+    let next = MAX_CLIENTS as u64 + 1;
     assert_eq!(connected(&mut told), Some(next), "its seat taken");
     drop(wake);
     taking.join().unwrap();
@@ -335,7 +335,7 @@ fn app_open_answers_once_its_blocks_are_made_after_their_events(cx: &mut gpui::T
     });
     let (id, blocks) = window
         .read_with(&cx, |player_window, cx| {
-            let blocks = player_window.players().into_iter();
+            let blocks = player_window.all_blocks().into_iter();
             let blocks: Vec<String> = blocks.map(|view| view.read(cx).id().to_string()).collect();
             (player_window.id().to_string(), blocks)
         })

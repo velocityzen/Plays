@@ -1,7 +1,8 @@
-//! The filters' passes on Metal (`filter.metal`), on the GPU gpui draws
-//! with: frames VideoToolbox decoded filtered where they are, in their
-//! IOSurface pixel buffers, into others from a pool like them, never
-//! leaving the GPU; frames in memory copied into textures and back.
+//! Runs the filters with Metal.
+//!
+//! The shaders are in `filter.metal`. Frames of VideoToolbox stay in GPU
+//! memory. Their results go into pixel buffers of the same format, which come
+//! from a pool. Frames in main memory are copied to textures and back.
 
 use std::ffi::c_void;
 use std::ptr;
@@ -83,7 +84,10 @@ pub(crate) fn takes(frame: &frame::Video) -> bool {
     pixel_buffer(frame).is_some_and(|buffer| buffer_layout(&buffer).is_some())
 }
 
-/// The pixel buffer a VideoToolbox frame's in.
+/// Returns the pixel buffer of a frame that VideoToolbox decoded, or `None`
+/// for all other frames.
+///
+/// The result keeps the pixel buffer alive, even after the frame is dropped.
 pub fn pixel_buffer(frame: &frame::Video) -> Option<CVPixelBuffer> {
     // SAFETY: reading fields of a valid frame, the format as the number it
     // is. A VideoToolbox frame's fourth data pointer is its pixel buffer,
@@ -96,7 +100,11 @@ pub fn pixel_buffer(frame: &frame::Video) -> Option<CVPixelBuffer> {
     }
 }
 
-/// How `buffer`'s planes lie, if its format's in `FORMATS`.
+/// Returns the layout of a pixel buffer, or `None` if the filters do not
+/// support its format.
+///
+/// The supported formats have one plane for luma and one for chroma, with 8,
+/// 10 or 16 bits per sample. The chroma can be 4:2:0, 4:2:2 or 4:4:4.
 pub fn buffer_layout(buffer: &CVPixelBuffer) -> Option<Layout> {
     let code = buffer.get_pixel_format();
     let &(_, bits, shift) = FORMATS
@@ -140,6 +148,7 @@ pub(crate) struct Planes {
 }
 
 impl Planes {
+    /// Returns the layout of the planes.
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
@@ -168,6 +177,8 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
+    /// Prepares the shaders. Returns an error if there is no GPU or if it
+    /// cannot run them.
     pub fn new() -> Result<Self, String> {
         let device = default_device().ok_or("there's no GPU")?;
         let options = CompileOptions::new();
@@ -203,7 +214,8 @@ impl Gpu {
         })
     }
 
-    /// `frame`'s planes on the GPU, deblocked as `deblock` says.
+    /// Makes the planes of a frame available to the GPU, and deblocks them if
+    /// `deblock` is not `Off`.
     pub fn planes(&mut self, frame: &frame::Video, deblock: Deblock) -> Result<Planes, String> {
         let planes = match pixel_buffer(frame) {
             Some(buffer) => self.of_buffer(buffer)?,
@@ -215,9 +227,11 @@ impl Gpu {
         self.deblocked(&planes, deblock)
     }
 
-    /// Frames of the two fields of `around`'s middle frame, the frames
-    /// before and after it either side, its top field first if
-    /// `top_first`.
+    /// Returns the two deinterlaced fields of a frame, in the order in which
+    /// they are shown.
+    ///
+    /// `around` contains the previous frame, the frame itself and the next
+    /// frame. `top_first` is whether the top field is shown first.
     pub fn fields(&mut self, around: [&Planes; 3], top_first: bool) -> Result<[Planes; 2], String> {
         let [before, now, after] = around;
         let made = [self.like(now)?, self.like(now)?];
@@ -243,7 +257,8 @@ impl Gpu {
         Ok(made)
     }
 
-    /// `planes` as a frame like `like`: its format, size and properties.
+    /// Converts the planes to a frame with the format, the size and the
+    /// properties of `like`.
     pub fn frame(&mut self, planes: &Planes, like: &frame::Video) -> Result<frame::Video, String> {
         if let Some((buffer, _)) = &planes.buffer {
             return wrapped(like, buffer);
@@ -465,8 +480,15 @@ fn set_bytes<T: bytemuck::Pod>(encoder: &ComputeCommandEncoderRef, index: u64, v
     encoder.set_bytes(index, bytes.len() as u64, bytes.as_ptr().cast());
 }
 
-/// A pool of IOSurface pixel buffers Metal reads and writes, of a format,
-/// width and height.
+/// Creates a pool of pixel buffers that Metal can read and write.
+///
+/// The argument contains the format, the width and the height. The format is a
+/// four-character code as a number, for example from
+/// `CVPixelBuffer::get_pixel_format`.
+///
+/// # Errors
+///
+/// Returns an error if Core Video cannot create the pool.
 pub fn pixel_buffer_pool(
     (format, width, height): (u32, usize, usize),
 ) -> Result<CVPixelBufferPool, String> {

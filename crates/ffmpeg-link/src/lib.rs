@@ -1,9 +1,22 @@
-//! Links the static FFmpeg that `script/build-ffmpeg` builds with what it
-//! needs in turn: dav1d, zlib and iconv, and macOS's frameworks or Linux's
-//! OpenSSL and hardware libraries. ffmpeg-sys-next links FFmpeg's own
-//! libraries; the rest is read from FFmpeg's pkg-config files. Called from
-//! the build script of each package whose binaries or tests link FFmpeg:
-//! Cargo passes link arguments only to the package that prints them.
+//! Links the static FFmpeg libraries into a program, from a build script.
+//!
+//! The script `script/build-ffmpeg` builds FFmpeg as static libraries. They
+//! need more libraries: dav1d, zlib, iconv, and the frameworks of macOS or the
+//! OpenSSL and hardware libraries of Linux. The crate `ffmpeg-sys-next` links
+//! only FFmpeg itself. This crate reads the rest from the `pkg-config` files
+//! of FFmpeg.
+//!
+//! Call [`link()`] from the build script of each package whose programs or
+//! tests use FFmpeg. Cargo passes linker arguments only to the package whose
+//! build script prints them.
+//!
+//! # Examples
+//!
+//! In the `main` function of `build.rs`:
+//!
+//! ```no_run
+//! ffmpeg_link::link();
+//! ```
 
 use std::collections::HashMap;
 use std::env;
@@ -15,6 +28,23 @@ use std::process::Command;
 /// order GNU ld needs.
 const LIBRARIES: [&str; 5] = ["avformat", "avcodec", "swscale", "swresample", "avutil"];
 
+/// Prints the instructions that tell Cargo how to link FFmpeg.
+///
+/// The environment variable `FFMPEG_DIR` is the folder of the FFmpeg build. If
+/// it is not set, or if the folder contains shared libraries,
+/// `ffmpeg-sys-next` does all the work.
+///
+/// The linker arguments also include the runtime library of the C compiler,
+/// which FFmpeg needs. The variable `CC` can name another compiler than `cc`.
+///
+/// # Panics
+///
+/// Panics, which stops the build, in these cases:
+///
+/// - `FFMPEG_DIR` does not contain FFmpeg.
+/// - FFmpeg was built without one of the patches in `script/ffmpeg-patches`.
+/// - A `pkg-config` file of FFmpeg cannot be read.
+/// - The C compiler does not run, or its runtime library is missing.
 pub fn link() {
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
     let Some(dir) = env::var_os("FFMPEG_DIR").map(PathBuf::from) else {

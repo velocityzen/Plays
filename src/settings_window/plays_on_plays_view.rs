@@ -1,7 +1,9 @@
-//! Plays on Plays: letting other Plays cast here, the name they see, what
-//! this one tells them it can do, and the senders paired with; then
-//! looking for other Plays, those found, with what each can do, and those
-//! paired with.
+//! The Plays on Plays pane.
+//!
+//! The first part is for receiving: it lets other copies of Plays cast to this
+//! one, and shows its name, its abilities and the paired senders. The second
+//! part is for casting: it looks for other copies, and shows those that are
+//! found or paired.
 
 use std::sync::Arc;
 
@@ -66,8 +68,11 @@ impl Pane for PlaysOnPlaysPane {
                 .w_48()
                 .child(name_field(view, s, window, cx)),
         );
-        let (label, said) = match (Receiving::told(cx), Receiving::failed(cx)) {
-            (Some(told), _) => ("Supports", plays::said(&told)),
+        let (label, said) = match (
+            Receiving::advertised_capabilities(cx),
+            Receiving::failure(cx),
+        ) {
+            (Some(told), _) => ("Supports", plays::describe(&told)),
             (None, Some(why)) => (
                 "Other Plays can't cast here",
                 format!("{}. To try again, turn that off and on", capitalized(why)),
@@ -214,7 +219,7 @@ fn found(s: &Settings, theme: &Theme, cx: &mut Context<SettingsView>) -> Vec<Row
         .into_iter()
         .map(|device| {
             let said = Casting::capabilities(cx, &device)
-                .map_or_else(|| "Plays".to_owned(), |told| plays::said(&told));
+                .map_or_else(|| "Plays".to_owned(), |told| plays::describe(&told));
             let tag = format!("found-plays-{}", device.name);
             row(
                 device.name.clone(),

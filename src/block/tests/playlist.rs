@@ -158,14 +158,14 @@ fn takes_out_none_past_its_last() {
 #[test]
 fn says_nothing_with_the_one_playing_alone_or_none_in_it() {
     let mut list = of(&["a.mkv", "b.mkv"]).unwrap();
-    assert!(!list.says_nothing());
+    assert!(!list.is_redundant());
     list.remove(&[1]);
-    assert!(list.says_nothing(), "a, playing, alone");
+    assert!(list.is_redundant(), "a, playing, alone");
     let mut list = of(&["a.mkv", "b.mkv"]).unwrap();
     list.remove(&[0]);
-    assert!(!list.says_nothing(), "b, after the one playing");
+    assert!(!list.is_redundant(), "b, after the one playing");
     list.remove(&[0]);
-    assert!(list.says_nothing(), "none");
+    assert!(list.is_redundant(), "none");
 }
 
 #[test]

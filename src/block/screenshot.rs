@@ -1,17 +1,20 @@
-//! Screenshots: the frame a block shows, saved as a PNG or JPEG file at the
-//! video's full resolution, turned, reshaped and cropped as it shows, with
-//! the subtitles showing drawn in.
+//! Screenshots of the frame that a block shows, saved as PNG or JPEG files.
 //!
-//! The frame is decoded again on its own (`media::still`), since what the
-//! block has may be scaled down or on the GPU; a live stream's can't be,
-//! so it's the picture the block shows, at the size it plays at. Its
-//! subtitles are drawn by gpui's renderer with no window, as the player
-//! paints them on the picture as it shows, and laid over it. HDR video is
-//! tone mapped, or kept in a 16-bit PNG whose cICP chunk says it is
-//! BT.2020 PQ or HLG; subtitles go over it at HDR reference white.
+//! A screenshot has the full resolution of the video. It is rotated, shaped
+//! and cropped as the block shows it, and it includes the subtitles.
 //!
-//! The screenshot shortcut and menu item take one of the frame a block
-//! shows (`Block::take_screenshot`), and a note says where it went.
+//! The frame is decoded again for this (`media::still`), because the frame in
+//! the block can be scaled down or can be on the GPU. A live stream cannot be
+//! decoded again, so its screenshot is the picture in the block, at that size.
+//! The renderer of gpui draws the subtitles without a window, exactly as the
+//! player draws them.
+//!
+//! HDR video is tone mapped, or it stays HDR in a 16-bit PNG. That file has a
+//! cICP chunk, which marks its colors as BT.2020 with PQ or HLG. Subtitles
+//! then have the brightness of HDR reference white.
+//!
+//! The shortcut and the menu item call `Block::take_screenshot`, and a note
+//! says where the file is.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, Write as _};
@@ -38,8 +41,8 @@ use media::{Orientation, Picture, Source};
 use ui::theme::Theme;
 
 impl Block {
-    /// Save the frame showing as a file, in the background, and say where
-    /// it went once it's there.
+    /// Saves the current frame as a file in the background. A note says where
+    /// the file is, or what went wrong.
     pub fn take_screenshot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(info) = self.playback.local().info().filter(|info| info.has_video) else {
             self.note("No video", cx);
@@ -121,58 +124,65 @@ fn saved(path: &Path) -> String {
     }
 }
 
-/// What to save, gathered on the UI thread.
+/// A description of the screenshot to save. The UI thread makes it, so that a
+/// background thread can do the work.
 pub struct Request {
     pub source: Source,
     pub frame: Frame,
-    /// When it shows, in seconds, for the file's name.
+    /// The time of the frame in seconds. It is part of the file name.
     pub position: f64,
-    /// How the file says to turn the picture, and how it was adjusted.
+    /// The rotation that the file asks for. `adjustments` are the changes that
+    /// the user made.
     pub orientation: Orientation,
     pub adjustments: Adjustments,
-    /// The part of the frame its shot's picture fills, where Dolby
-    /// Vision's level 5 says it has bars: cut where they're cut.
+    /// The part of the frame that the picture fills, if Dolby Vision data says
+    /// that the shot has black bars.
+    ///
+    /// If the crop cuts the bars, it uses this area.
     pub bars: Option<ActiveArea>,
-    /// How HDR is tone mapped, as the block does.
+    /// How HDR is tone mapped. This is the same as in the block.
     pub tone: ToneMapping,
     pub subtitles: Subtitles,
     pub settings: ScreenshotSettings,
     pub folder: PathBuf,
 }
 
-/// The subtitles showing, to draw over the frame.
+/// The subtitles to draw over the frame.
 pub struct Subtitles {
     pub cues: Showing,
-    /// How their text looks, and the font when the style names none.
+    /// The look of the text. `font` is the font to use if the style does not
+    /// name one.
     pub style: SubtitleStyle,
     pub font: SharedString,
-    /// What their text is laid out with.
+    /// The text system that lays out the text.
     pub text_system: Arc<TextSystem>,
 }
 
 /// The frame to save.
 pub enum Frame {
-    /// Decoded again from the file: its video track, by stream index, and
-    /// when it shows, in the stream's time base. A stream is opened with
-    /// the resolution limit it was opened with, its playlist cut down to
-    /// the variant playing.
+    /// A frame to decode again from the source.
+    ///
+    /// `stream` is the index of the video stream, and `timestamp` is the time
+    /// of the frame in the time base of that stream. `max_short_side` is the
+    /// resolution limit that the source was opened with. It selects the same
+    /// variant of a network stream.
     Decoded {
         max_short_side: Option<u32>,
         stream: usize,
         timestamp: i64,
     },
-    /// The picture the block shows: a live stream's.
+    /// The picture that the block shows. This is for live streams.
     Shown(Picture),
 }
 
-/// Decode the frame, draw it as it shows, HDR tone mapped as the block
-/// does, and save it. The file written.
+/// Decodes the frame, draws it as the block shows it, and saves it. Returns
+/// the path of the file.
 pub fn take(request: Request) -> Result<PathBuf> {
     let look = Look {
         gamma: [picture::gamma(false), picture::gamma(true)],
         tone: request.tone,
     };
-    picture::looking(look, || drawn_and_saved(&request))
+    picture::with_look(look, || drawn_and_saved(&request))
 }
 
 fn drawn_and_saved(request: &Request) -> Result<PathBuf> {
@@ -215,9 +225,11 @@ fn drawn_and_saved(request: &Request) -> Result<PathBuf> {
     save(&request.folder, &name, settings.format.extension(), &bytes)
 }
 
-/// `still` as a file in the format `settings` asks for, turned as its file
-/// says, `orientation`: a screenshot without subtitles, as `plays
-/// screenshot` takes one. A JPEG of video with alpha is laid over black.
+/// Encodes `still` in the format of `settings`, without subtitles. The command
+/// `plays screenshot` uses it.
+///
+/// `orientation` is the rotation that the file asks for. A JPEG has no
+/// transparency, so transparent parts of the video become black.
 pub fn encoded(
     still: Still,
     orientation: Orientation,
@@ -281,8 +293,11 @@ impl Subtitles {
     }
 }
 
-/// The name a screenshot is saved as, without its extension: the file's
-/// own and where in it, `movie 01-23-45.678`.
+/// Returns the name for a screenshot, without an extension, such as `movie
+/// 01-23-45.678`.
+///
+/// It has the name of the media and the position in it. Characters that are
+/// not valid in file names become `-`.
 pub fn file_name(media: &str, position: f64) -> String {
     let stem = Path::new(media)
         .file_stem()
@@ -309,8 +324,11 @@ pub fn file_name(media: &str, position: f64) -> String {
     format!("{stem} {hours:02}-{minutes:02}-{seconds:02}.{fraction:03}")
 }
 
-/// Write `bytes` to `name.extension` in `folder`, or `name 2.extension`
-/// and so on if that is taken, never replacing a file.
+/// Writes `bytes` to the file `name.extension` in `folder`, and returns its
+/// path.
+///
+/// The function creates the folder if necessary. It never replaces a file. If
+/// the name is taken, it uses `name 2.extension`, and so on.
 pub fn save(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf> {
     fs::create_dir_all(folder)
         .with_context(|| format!("can't make the folder {}", folder.display()))?;

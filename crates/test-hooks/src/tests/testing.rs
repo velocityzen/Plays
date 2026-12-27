@@ -88,12 +88,12 @@ fn work_is_settled_once_done_or_while_a_test_holds_a_thread_of_it_at_a_gate() {
     let doing = thread::spawn({
         let (work, held, working) = (work.clone(), held.clone(), working.clone());
         move || {
-            work.here();
+            work.set_current();
             let carried = Work::current();
             let part = thread::spawn(move || {
                 carried
                     .expect("the work of the thread that started it")
-                    .here();
+                    .set_current();
                 held.pass();
             });
             part.join().unwrap();
@@ -112,7 +112,7 @@ fn work_is_settled_once_done_or_while_a_test_holds_a_thread_of_it_at_a_gate() {
 
     let open = Gate::default();
     open.open();
-    work.here();
+    work.set_current();
     open.pass();
     assert!(!work.settled(), "a gate already open holds none of it");
     work.done();

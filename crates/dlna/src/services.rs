@@ -1,7 +1,7 @@
-//! The services a receiver has, and the actions of each: what each takes
-//! and gives, by the names UPnP gives them. Its description lists them, as
-//! senders other than Plays ask, and an action asked without what it takes
-//! is refused.
+//! The services of a receiver, and their actions with their arguments.
+//!
+//! The device description lists them. The receiver refuses an action that has
+//! missing arguments.
 
 /// A service of a receiver's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

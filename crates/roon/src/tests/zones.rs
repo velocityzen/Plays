@@ -56,12 +56,12 @@ fn a_zone_without_an_id_or_a_name_isnt_one() {
 
 #[test]
 fn no_more_zones_are_kept_than_a_house_has() {
-    let many: Vec<Value> = (0..MOST + 10)
+    let many: Vec<Value> = (0..MAX_ZONES + 10)
         .map(|at| zone(&at.to_string(), "Zone", "o", 1.0))
         .collect();
     let mut zones = Zones::default();
     zones.take(&json!({"zones": many}), true);
-    assert_eq!(zones.all().len(), MOST);
+    assert_eq!(zones.all().len(), MAX_ZONES);
     zones.take(
         &json!({"zones_changed": [zone("0", "New", "o", 1.0)]}),
         false,
@@ -78,9 +78,9 @@ fn a_volume_goes_no_louder_than_the_user_lets_it_in_roon() {
     .unwrap();
     assert_eq!((scale.min, scale.max), (0.0, 50.0));
     assert_eq!(scale.level(), 0.4);
-    assert_eq!(scale.at(1.0), 50.0);
-    assert_eq!(scale.at(7.0), 50.0);
-    assert_eq!(scale.at(0.333), 17.0, "on a step");
+    assert_eq!(scale.value_at(1.0), 50.0);
+    assert_eq!(scale.value_at(7.0), 50.0);
+    assert_eq!(scale.value_at(0.333), 17.0, "on a step");
 }
 
 /// Roon's own limits hold too, and a step isn't past them.
@@ -92,16 +92,16 @@ fn a_volume_stays_within_all_of_roons_limits() {
     }))
     .unwrap();
     assert_eq!((limited.min, limited.max), (10.0, 80.0));
-    assert_eq!(limited.at(0.0), 10.0);
-    assert_eq!(limited.at(1.0), 80.0, "not the 82 of its steps");
+    assert_eq!(limited.value_at(0.0), 10.0);
+    assert_eq!(limited.value_at(1.0), 80.0, "not the 82 of its steps");
 }
 
 #[test]
 fn one_in_decibels_goes_from_its_quietest() {
     let scale = scale(json!({"min": -80.0, "max": 0.0, "value": -20.0, "step": 0.5})).unwrap();
     assert_eq!(scale.level(), 0.75);
-    assert_eq!(scale.at(0.0), -80.0);
-    assert_eq!(scale.at(0.751), -20.0);
+    assert_eq!(scale.value_at(0.0), -80.0);
+    assert_eq!(scale.value_at(0.751), -20.0);
 }
 
 #[test]

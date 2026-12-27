@@ -169,7 +169,10 @@ fn the_menu_controls_what_plays_in_front(cx: &mut TestAppContext) {
         .unwrap();
     let (title, by) = block.read_with(&cx, |block, _| {
         let tags = block.tags(&block.shown_info().unwrap().0);
-        (tags.title.clone().unwrap(), tags.by().unwrap().to_owned())
+        (
+            tags.title.clone().unwrap(),
+            tags.artist_or_album_artist().unwrap().to_owned(),
+        )
     });
     let playing = listed(&mut cx);
     assert_eq!(
@@ -188,7 +191,7 @@ fn the_menu_controls_what_plays_in_front(cx: &mut TestAppContext) {
     let forward = cx.app_activations();
     pick("Pause", &mut cx);
     assert!(!block.read_with(&cx, |block, _| block.has_started()));
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     assert_eq!(listed(&mut cx)[1], "Play");
     pick("Mute", &mut cx);
     assert!(block.read_with(&cx, |block, _| block.is_muted()));
@@ -213,8 +216,8 @@ fn play_song(window: PlayerWindowHandle, cx: &mut gpui::VisualTestContext) {
             player_window.open_paths(vec![fixture("tune.flac")], cx)
         })
         .unwrap();
-    testing::wait_until(cx, |cx| testing::all_started(window, 1, cx));
-    testing::caught_up(cx, testing::STEP);
+    testing::wait_until(cx, |cx| testing::tick_and_check_started(window, 1, cx));
+    testing::wait_until_caught_up(cx, testing::STEP);
 }
 
 /// The Dock's menu is the menu bar icon's, item for item, but for Quit,
@@ -236,7 +239,7 @@ fn the_dock_menu_is_the_icons_without_quit(cx: &mut TestAppContext) {
     assert_eq!(names(&dock_menu(&mut cx))[1], "Pause");
     for picked in ["Pause", "Mute"] {
         pick(picked, &mut cx);
-        testing::caught_up(&mut cx, testing::STEP);
+        testing::wait_until_caught_up(&mut cx, testing::STEP);
         same(&mut cx);
     }
     let paused = names(&dock_menu(&mut cx));
@@ -260,7 +263,7 @@ fn the_dock_menu_controls_plays_without_its_icon_in_the_menu_bar(cx: &mut TestAp
     let menu = dock_menu(&mut cx);
     pick_in(menu, "Pause", &mut cx);
     assert!(!block.read_with(&cx, |block, _| block.has_started()));
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     assert_eq!(names(&dock_menu(&mut cx))[1], "Play", "it follows");
     assert_eq!(cx.app_activations(), forward, "it stays behind others");
 
@@ -314,7 +317,7 @@ fn a_file_with_no_tags_is_called_by_its_name_or_its_label(cx: &mut TestAppContex
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     assert_eq!(listed(&mut cx)[0], "clip.mp4");
     let block = window
         .read_with(&cx, |player_window, _| {
@@ -324,7 +327,7 @@ fn a_file_with_no_tags_is_called_by_its_name_or_its_label(cx: &mut TestAppContex
     cx.update(|_, cx| {
         block.update(cx, |block, cx| block.set_label(Some("Trailer".into()), cx));
     });
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     assert_eq!(listed(&mut cx)[0], "Trailer");
 }
 

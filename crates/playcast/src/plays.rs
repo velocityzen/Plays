@@ -1,9 +1,12 @@
-//! PlayCast as another Plays: a receiver that a Plays pairs with by the
-//! PIN it shows and casts to, advertised over mDNS with what the window
-//! says it can do. What it's sent, a player fetches as an AirPlay device's
-//! does, over HTTP and HTTPS alone. What else a sender asks, its volume,
-//! tracks, subtitles and changes, it takes and shows, and plays the media
-//! as it is.
+//! The emulated Plays: a receiver that another Plays casts to.
+//!
+//! A sender pairs with it by the PIN that it shows. It is advertised over mDNS
+//! with the capabilities that the user set in the window. A player fetches the
+//! media, only over HTTP and HTTPS.
+//!
+//! A sender can also set the volume, the tracks, the subtitles and other
+//! changes. The receiver accepts and shows them, but plays the media without
+//! them.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -32,21 +35,23 @@ use crate::player::Player;
 use crate::session::{Item, Session, Shared, Shown, Taken};
 use crate::speed::Network;
 
-/// The version of Plays it says it is.
+/// The version of Plays that the receiver reports.
 pub const VERSION: &str = concat!("PlayCast ", env!("CARGO_PKG_VERSION"));
 
-/// Why it refuses what a sender asks of what plays, where it plays
-/// nothing that sender cast.
+/// The error text for a command about media, if nothing that this sender cast
+/// is playing.
 pub const NOTHING: &str = "nothing plays";
 
-/// Why it refuses a stream that isn't fetched over HTTP: it fetches as a
-/// device does.
+/// The error text for media that does not have an HTTP or HTTPS URL. PlayCast
+/// fetches only over HTTP, as a streaming device does.
 pub const ONLY_HTTP: &str = "PlayCast plays only HTTP and HTTPS URLs";
 
 /// Why it refuses to play anything more: it's let go of.
 const CLOSING: &str = "PlayCast is closing";
 
-/// A receiving Plays, on the network till it's dropped.
+/// A receiving Plays on the network.
+///
+/// The receiver leaves the network when this value is dropped.
 pub struct Plays {
     receiver: Receiver,
     owner: Arc<Emulated>,
@@ -56,11 +61,18 @@ pub struct Plays {
 }
 
 impl Plays {
-    /// Take senders at `at`, as `identity`, which is kept in `folder` as
-    /// senders pair, saying it can do what `capabilities` say. What senders
-    /// do goes to `session`, and what it plays is fetched through
-    /// `network`, its sound decoded at `rate`, by `clock`. Not advertised
-    /// till `announce`.
+    /// Starts a receiver that accepts senders at `at` and reports
+    /// `capabilities`.
+    ///
+    /// Senders know the receiver by `identity`. Each time a sender pairs, the
+    /// identity is saved in `folder`. If `folder` is `None`, the identity is
+    /// not saved. The receiver writes what senders do to `session`, and
+    /// fetches media through `network`. `rate` is the sample rate of the
+    /// decoded sound, in Hz. `clock` gives the time for playback.
+    ///
+    /// The receiver is not advertised until [`Plays::announce`] is called.
+    /// Returns an error if the address cannot be used, or if a thread cannot
+    /// start.
     #[expect(
         clippy::too_many_arguments,
         reason = "what it is, and what it plays by"
@@ -114,14 +126,20 @@ impl Plays {
         })
     }
 
-    /// Advertise it over mDNS as `name`, or go by `name` where it is.
+    /// Advertises the receiver over mDNS as `name`.
+    ///
+    /// If the receiver is already advertised, only its name changes.
     pub fn announce(&mut self, name: &str) -> Result<(), AdvertError> {
         self.announce_with(name, |host, service| {
             Ok(Box::new(Advert::start(host, service)?))
         })
     }
 
-    /// As `announce`, its advert started by `start` where there's none.
+    /// Advertises the receiver as [`Plays::announce`] does, but starts the
+    /// advertisement with `start`.
+    ///
+    /// `start` gets the host name and the service. It is not called if the
+    /// receiver is already advertised.
     pub fn announce_with(
         &mut self,
         name: &str,
@@ -136,7 +154,7 @@ impl Plays {
         Ok(())
     }
 
-    /// Its record, as it's advertised as `name`.
+    /// Returns the mDNS service that advertises the receiver as `name`.
     pub fn service(&self, name: &str) -> Service {
         Service {
             kind: peers::SERVICE.to_owned(),
@@ -146,8 +164,10 @@ impl Plays {
         }
     }
 
-    /// Say it can do what `capabilities` say from now on, where it's
-    /// advertised too. Where the advert can't say it, it says what it did.
+    /// Changes the capabilities that the receiver reports.
+    ///
+    /// If the receiver is advertised, the advertisement changes too. Returns
+    /// an error if this fails. The receiver then keeps the old capabilities.
     pub fn set_capabilities(&mut self, capabilities: Capabilities) -> Result<(), AdvertError> {
         if capabilities == self.capabilities {
             return Ok(());
@@ -164,22 +184,25 @@ impl Plays {
         Ok(())
     }
 
-    /// Its id, as its advert gives it.
+    /// Returns the id of the receiver, as in its advertisement.
     pub fn id(&self) -> &str {
         self.receiver.id()
     }
 
-    /// The port it takes senders on.
+    /// Returns the port that accepts senders.
     pub fn port(&self) -> u16 {
         self.receiver.port()
     }
 
-    /// Who it is, and who paired with it.
+    /// Returns the identity of the receiver, with the senders that paired with
+    /// it.
     pub fn identity(&self) -> PlaysIdentity {
         self.owner.identity()
     }
 
-    /// Forget the sender `id` paired, which is told so and must pair again.
+    /// Removes the pairing with the sender `id`.
+    ///
+    /// A connected sender is told about it. The sender must pair again.
     pub fn forget(&self, id: &str) {
         self.receiver.forget(id);
         self.owner.keep(|identity| forget(identity, id));
@@ -431,7 +454,9 @@ impl Emulated {
             .filter(|url| matches!(url.scheme(), "http" | "https"))
             .ok_or(ONLY_HTTP)?;
         let client = match &load.certificate {
-            Some(certificate) => Client::proven(certificate).map_err(|err| err.to_string())?,
+            Some(certificate) => {
+                Client::with_certificate(certificate).map_err(|err| err.to_string())?
+            }
             None => self.client.clone(),
         };
         if cast.over {
@@ -598,7 +623,7 @@ impl Emulated {
     }
 }
 
-/// What a Plays says with nothing playing.
+/// The status that a receiver reports while nothing plays.
 pub const NOTHING_PLAYS: Status = Status {
     state: State::Ended,
     position: 0.0,

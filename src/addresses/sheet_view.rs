@@ -1,18 +1,17 @@
-//! The form that takes addresses (`AddressForm`) in a modal sheet over a
-//! window: over a player window, to open what they name, and over a
-//! playlist window, to add it to the playlist. A click outside it cancels,
-//! as Escape does.
+//! The sheet that shows the form for addresses over a window.
+//!
+//! A click outside the sheet cancels it, in the same way as Escape.
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, EventEmitter, Pixels, Subscription, Window, div};
 
 use super::form_view::{AddressEvent, AddressForm};
 use ui::components::{Icon, Panel, Sheet};
-use ui::theme::addresses::{MARGIN, TOP, TOP_LEAST};
+use ui::theme::addresses::{MARGIN, MIN_TOP, TOP};
 use ui::theme::text::TextStyle;
 use ui::theme::{Theme, sheet};
 
-/// What a sheet's addresses are for.
+/// What happens with the addresses of a sheet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     Open,
@@ -48,7 +47,10 @@ impl Purpose {
     }
 }
 
-/// Up till it's answered or cancelled, which it says once.
+/// A sheet with a form for addresses.
+///
+/// It sends one [`AddressEvent`] when the user confirms or cancels, and then
+/// fades out.
 pub struct AddressSheet {
     purpose: Purpose,
     pub(super) form: Entity<AddressForm>,
@@ -59,8 +61,11 @@ pub struct AddressSheet {
 impl EventEmitter<AddressEvent> for AddressSheet {}
 
 impl AddressSheet {
-    /// A sheet whose field holds `text`, if any, and says why it won't do,
-    /// if so, in the place of the one as far in as `before`, if any.
+    /// Creates a sheet and focuses its field.
+    ///
+    /// `text` goes into the field, with an error if one of its addresses is
+    /// not valid. `before` is the state of a sheet that this one replaces. The
+    /// new sheet then continues its animation from there.
     pub fn new(
         purpose: Purpose,
         text: Option<&str>,
@@ -86,7 +91,8 @@ impl AddressSheet {
         }
     }
 
-    /// Whether it's up, and how far in it is.
+    /// Returns the state of the sheet: whether it is open, and how far its
+    /// animation is.
     pub fn sheet(&self) -> Sheet {
         self.sheet
     }
@@ -99,6 +105,7 @@ impl AddressSheet {
         }
     }
 
+    /// Focuses the text field of the form. See [`AddressForm::focus`].
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.form.update(cx, |form, cx| form.focus(window, cx));
     }
@@ -106,7 +113,7 @@ impl AddressSheet {
 
 /// How far below the top of a window `height` high the sheet sits.
 fn top(height: Pixels) -> Pixels {
-    (height * TOP).clamp(TOP_LEAST, sheet::TOP)
+    (height * TOP).clamp(MIN_TOP, sheet::TOP)
 }
 
 impl Render for AddressSheet {

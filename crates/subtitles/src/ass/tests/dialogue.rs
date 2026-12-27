@@ -45,7 +45,7 @@ fn a_line_is_read_in_the_fields_its_script_lists() {
     let fields = |format: &str| Script::parse(&format!("[Events]\nFormat: {format}"));
     let script = fields("Layer, Start, End, Style, Text");
     assert_eq!(
-        Dialogue::of("3,0,Sign,Hello, world", &script),
+        Dialogue::parse_with_script("3,0,Sign,Hello, world", &script),
         Dialogue {
             read_order: Some(3),
             layer: 0,
@@ -57,7 +57,7 @@ fn a_line_is_read_in_the_fields_its_script_lists() {
     );
     let script = fields("Layer, Start, End, Name, MarginV, Style, MarginL, Text");
     assert_eq!(
-        Dialogue::of("3,1,Actor,30,Sign,-5,Hi", &script),
+        Dialogue::parse_with_script("3,1,Actor,30,Sign,-5,Hi", &script),
         Dialogue {
             read_order: Some(3),
             layer: 1,
@@ -69,7 +69,7 @@ fn a_line_is_read_in_the_fields_its_script_lists() {
     );
     // In any case; an older line with its times.
     let script = fields("Marked, Start, End, STYLE, marginr, text");
-    let line = Dialogue::of(
+    let line = Dialogue::parse_with_script(
         "Dialogue: Marked=0,0:00:01.00,0:00:02.00,Sign,7,Hi",
         &script,
     );
@@ -80,15 +80,19 @@ fn a_line_is_read_in_the_fields_its_script_lists() {
     // Without a text, or a Format line, FFmpeg's.
     let ffmpeg = "1,0,Sign,,0,8,0,,Hi, there";
     for script in [fields("Layer, Start, End, Style"), Script::parse("")] {
-        assert_eq!(Dialogue::of(ffmpeg, &script), Dialogue::parse(ffmpeg));
+        assert_eq!(
+            Dialogue::parse_with_script(ffmpeg, &script),
+            Dialogue::parse(ffmpeg)
+        );
     }
     // Those after the text are the text's.
-    let line = Dialogue::of("1,0,Hi, there", &fields("Layer, Start, End, Text, Style"));
+    let line =
+        Dialogue::parse_with_script("1,0,Hi, there", &fields("Layer, Start, End, Text, Style"));
     assert_eq!((line.style, line.text), ("", "Hi, there"));
     // Too few for them, all of it is its text.
     let script = fields("Layer, Start, End, Style, Name, Text");
     assert_eq!(
-        Dialogue::of("1,0,Sign", &script),
+        Dialogue::parse_with_script("1,0,Sign", &script),
         Dialogue {
             read_order: None,
             layer: 0,
@@ -105,11 +109,14 @@ fn a_lines_effect_is_read_without_its_spaces_and_tabs() {
     let line = Dialogue::parse("0,0,Default,,0,0,0, \tBanner;5 ,Hi");
     assert_eq!((line.effect, line.text), ("Banner;5", "Hi"));
     let script = Script::parse("[Events]\nFormat: Layer, Start, End, EFFECT, Style, Text");
-    let line = Dialogue::of("0,0,Scroll up;1;2;3,Sign,Hi", &script);
+    let line = Dialogue::parse_with_script("0,0,Scroll up;1;2;3,Sign,Hi", &script);
     assert_eq!((line.effect, line.style), ("Scroll up;1;2;3", "Sign"));
     // Not one of the fields listed.
     let script = Script::parse("[Events]\nFormat: Layer, Start, End, Style, Text");
-    assert_eq!(Dialogue::of("0,0,Sign,Banner;5", &script).effect, "");
+    assert_eq!(
+        Dialogue::parse_with_script("0,0,Sign,Banner;5", &script).effect,
+        ""
+    );
 }
 
 /// How the Effect `effect` moves its line, in a script with more `info`.

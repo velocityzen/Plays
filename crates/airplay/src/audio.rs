@@ -1,13 +1,20 @@
-//! Live sound to a speaker, in the best format it lists that it takes
-//! (`Format::ALL`) and Plays can code, sent as it is due on the stream's
-//! clock, so the writer keeps time with the speaker. A format the speaker
-//! turns down, Plays connects again with the next one down. AirPlay 2
-//! speakers take it as realtime audio, each packet sealed with a key sent
-//! in SETUP; or buffered, where they list the format for it and Plays has
-//! PTP's ports: sealed the same, over TCP, and played from a time on the
-//! speaker's PTP clock, which Plays follows. AirPlay 1 ones take it as
-//! RAOP: plain, or, to a speaker that takes it only encrypted, in AES
-//! under a key the ANNOUNCE gives wrapped for it.
+//! Sends live sound to a speaker.
+//!
+//! The stream uses the best format that the speaker accepts and that this
+//! program can encode. If the speaker refuses a format, the stream connects
+//! again with the next lower one. It sends each packet at the time when it is
+//! due, so the writer keeps the same speed as the speaker.
+//!
+//! There are three ways to send the packets:
+//!
+//! - AirPlay 2, realtime: each packet goes over UDP, encrypted with a key from
+//!   the SETUP request.
+//! - AirPlay 2, buffered: packets go over TCP ahead of time, with the same
+//!   encryption. The speaker plays them at a time on its own PTP clock. PTP is
+//!   a protocol that keeps clocks on a network equal. This way needs a speaker
+//!   that supports it, and the PTP ports of this computer.
+//! - AirPlay 1: packets go over UDP without encryption. If the speaker accepts
+//!   only encrypted sound, they use AES, with a key from the ANNOUNCE request.
 
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Write};
@@ -79,7 +86,8 @@ enum Encryption {
     },
 }
 
-/// The volume as AirPlay says it: dB from -30 to 0, or -144 for silence.
+/// Converts a volume from 0.0 to 1.0 into the decibels that AirPlay uses. The
+/// range is -30 to 0, and -144 means silence.
 pub fn volume_db(volume: f32, muted: bool) -> f32 {
     if muted || volume <= 0.0 {
         MUTED_DB
@@ -99,7 +107,7 @@ fn gain(volume: f32) -> f32 {
     }
 }
 
-/// The volume, 0 to 1, from dB.
+/// Converts decibels into a volume from 0.0 to 1.0.
 pub fn volume_from_db(db: f32) -> f32 {
     if db < MIN_DB {
         0.0
@@ -108,6 +116,7 @@ pub fn volume_from_db(db: f32) -> f32 {
     }
 }
 
+/// A stream of live sound to one speaker.
 pub struct AudioStream {
     control: Control,
     transport: Transport,
@@ -282,8 +291,16 @@ fn info_of(control: &Control) -> Option<Dictionary> {
 type Follower<'a> = &'a dyn Fn() -> Option<Arc<Ptp>>;
 
 impl AudioStream {
-    /// Connect to `device` and set up a stream, in the best format it
-    /// takes that the crate codes; sound goes once written.
+    /// Connects to `device`, and sets up a stream in the best format that it
+    /// accepts and that this crate can encode.
+    ///
+    /// The returned channel gets the events of the session. The speaker is
+    /// silent until you call [`write`](Self::write).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the speaker cannot be reached, refuses the pairing,
+    /// or refuses all formats.
     pub fn connect(
         device: &Device,
         credentials: Option<&Credentials>,
@@ -292,10 +309,19 @@ impl AudioStream {
         Self::connect_from(device, credentials, sender, None, &|_| None)
     }
 
-    /// As `connect`, trying from `start` down, as it played before (the
-    /// best it lists if none is that far down), and the formats `encoders`
-    /// code besides. Buffered sound goes timed by the app's PTP follower,
-    /// on PTP's own ports, where it can have them.
+    /// Connects in the same way as [`connect`](Self::connect), with control
+    /// over the formats.
+    ///
+    /// `start` is the best format to try, for example the one that worked the
+    /// last time. `None` starts with the best format that the speaker accepts.
+    /// `encoders` adds formats that this crate cannot encode itself.
+    ///
+    /// The stream is buffered if the speaker supports it and the PTP ports 319
+    /// and 320 of this computer are free.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases as [`connect`](Self::connect).
     pub fn connect_from(
         device: &Device,
         credentials: Option<&Credentials>,
@@ -315,11 +341,17 @@ impl AudioStream {
         )
     }
 
-    /// As `connect_from`, the stream going by `clock`: when each packet is
-    /// due, and how long the receiver has to answer. Nothing goes
-    /// buffered.
+    /// Connects in the same way as [`connect_from`](Self::connect_from), but
+    /// measures time with `clock`.
+    ///
+    /// The clock controls when each packet is due, and how long the speaker
+    /// can take to answer. The stream is never buffered.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases as [`connect`](Self::connect).
     #[cfg(any(test, feature = "fake"))]
-    pub fn connect_by(
+    pub fn connect_with_clock(
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
@@ -332,7 +364,13 @@ impl AudioStream {
         })
     }
 
-    /// As `connect_by`, buffered sound timed by `ptp`.
+    /// Connects in the same way as
+    /// [`connect_with_clock`](Self::connect_with_clock), but also allows
+    /// buffered sound, with the time from `ptp`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases as [`connect`](Self::connect).
     #[cfg(any(test, feature = "fake"))]
     pub fn connect_following(
         device: &Device,
@@ -541,53 +579,68 @@ impl AudioStream {
         Ok(())
     }
 
-    /// The format its sound goes in.
+    /// Returns the format of the stream.
     pub fn format(&self) -> Format {
         self.sound.format
     }
 
-    /// How its sound goes: its format, buffered or in realtime.
+    /// Returns the format of the stream, and whether it is buffered.
     pub fn sound(&self) -> Sound {
         self.sound
     }
 
-    /// The clock the stream goes by.
+    /// Returns the clock that the stream uses.
     pub fn clock(&self) -> &Clock {
         self.control.clock()
     }
 
-    /// How long after it's written a frame is heard: the speaker's
-    /// buffer, its own delay, and the encoder's.
+    /// Returns the time between writing a frame and hearing it.
+    ///
+    /// It includes the buffer of the speaker, the delay that the speaker
+    /// reports, and the delay of the encoder.
     pub fn latency(&self) -> Duration {
         let rate = self.format().rate();
         let delay = self.encoder.as_ref().map_or(0, |encoder| encoder.delay());
         frames(u64::from(latency(rate) + self.output_latency + delay), rate)
     }
 
-    /// Frames written since the stream started, or since the last flush.
+    /// Returns the number of frames that were written since the start of the
+    /// stream, or since the last flush.
     pub fn frames(&self) -> u64 {
         self.sent + (self.pending.len() / CHANNELS) as u64
     }
 
-    /// Give up on a packet that the speaker doesn't take once `unwanted` is
-    /// set, not only once it had its time: for whoever is to stop the
-    /// stream while another thread writes to it.
-    pub fn give_up_once(&mut self, unwanted: Arc<AtomicBool>) {
+    /// Sets a flag that stops [`write`](Self::write) early.
+    ///
+    /// Set the flag to `true` from another thread to stop the stream while
+    /// `write` waits for a speaker that does not accept a packet. Without the
+    /// flag, `write` waits until the time of the packet is over.
+    pub fn set_cancel_flag(&mut self, unwanted: Arc<AtomicBool>) {
         self.unwanted = unwanted;
     }
 
-    /// When the `frame`th frame since the stream started (or the last
-    /// flush) is heard, on its clock; `None` before anything is sent.
+    /// Returns the time when frame number `frame` is heard, on the clock of
+    /// the stream.
+    ///
+    /// The count starts at the start of the stream, or at the last flush.
+    /// Returns `None` if nothing was sent since then.
     pub fn heard_at(&self, frame: u64) -> Option<Instant> {
         let (started, _) = self.started?;
         Some(started + frames(frame, self.format().rate()) + self.latency())
     }
 
-    /// Send interleaved stereo samples, from -1 to 1, at the format's rate;
-    /// louder ones go at full, scaled to the speaker's volume where it
-    /// leaves that to us. Waits until each packet is due on the
-    /// stream's clock, so the caller keeps time with the speaker: the first
-    /// at once, each after it a packet's time later.
+    /// Sends interleaved stereo samples from -1.0 to 1.0, at the sample rate
+    /// of [`format`](Self::format).
+    ///
+    /// This method blocks until each packet is due, so the caller keeps the
+    /// same speed as the speaker. Samples that do not fill a packet wait for
+    /// the next call. If the speaker leaves the volume to the sender, the
+    /// samples are scaled first.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a sample cannot be encoded, or if the speaker is
+    /// gone.
     pub fn write(&mut self, samples: &[f32]) -> Result<()> {
         let gain = gain(self.level);
         self.pending
@@ -742,9 +795,16 @@ impl AudioStream {
         Ok(())
     }
 
-    /// Drop what the speaker has yet to play, and what's short of a
-    /// packet: for a pause or a seek. The next write starts afresh: played
-    /// buffered, from a new time on the speaker's clock.
+    /// Removes all sound that the speaker did not play yet. Call this for a
+    /// pause or a seek.
+    ///
+    /// Samples that do not fill a packet are also removed. The next
+    /// [`write`](Self::write) starts again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the speaker refuses, does not answer in time, or is
+    /// gone.
     pub fn flush(&mut self) -> Result<()> {
         self.pending.clear();
         let uri = self.control.uri();
@@ -774,13 +834,19 @@ impl AudioStream {
         Ok(())
     }
 
-    /// The speaker's volume, 0 to 1, or silent. One that leaves it to us
-    /// isn't told: its samples are scaled from the next written on. One
-    /// that leaves muting to us is sent silence, and told no volume below
-    /// its lowest.
+    /// Changes the volume, from 0.0 to 1.0, or mutes the speaker.
+    ///
+    /// Some speakers leave the volume or the muting to the sender. In this
+    /// case, the change applies to the samples of the next
+    /// [`write`](Self::write).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the speaker refuses, does not answer in time, or is
+    /// gone.
     pub fn set_volume(&mut self, volume: f32, muted: bool) -> Result<()> {
         let volume = if muted { 0.0 } else { volume };
-        self.set_by_speaker(volume);
+        self.note_speaker_volume(volume);
         if self.leaves.volume {
             return Ok(());
         }
@@ -795,17 +861,26 @@ impl AudioStream {
         Ok(())
     }
 
-    /// Someone set the speaker to `volume`, 0 to 1, on the speaker itself
-    /// (`Event::Volume`): what it leaves to us of that is done to the
-    /// samples from the next written on. Whether it leaves any.
-    pub fn set_by_speaker(&mut self, volume: f32) -> bool {
+    /// Tells the stream that the user changed the volume on the speaker
+    /// itself. Call this after [`Event::Volume`].
+    ///
+    /// If the speaker leaves the volume or the muting to the sender, the next
+    /// samples are scaled. Returns `true` in this case.
+    pub fn note_speaker_volume(&mut self, volume: f32) -> bool {
         let level = self.leaves.level(volume);
         self.level = level.unwrap_or(1.0);
         level.is_some()
     }
 
-    /// The speaker's volume, 0 to 1, as it says, or as set where it leaves
-    /// it to us.
+    /// Returns the volume of the speaker, from 0.0 to 1.0.
+    ///
+    /// This method asks the speaker. If the speaker leaves the volume to the
+    /// sender, it returns the last value that was set.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the speaker refuses, does not answer in time, or is
+    /// gone.
     pub fn volume(&mut self) -> Result<f32> {
         if self.leaves.volume {
             return Ok(self.level);
@@ -821,12 +896,18 @@ impl AudioStream {
             .ok_or_else(|| Error::protocol(format!("a volume of {text:?}")))
     }
 
-    /// Tell the speaker what plays through it, `now`, or that nothing
-    /// does: what changed since it was told, as it shows it
-    /// (`Device::shows`). What it turns down it isn't told again: turning
-    /// MediaRemote down, it's told by SET_PARAMETER what it lists. Told
-    /// that nothing plays, a speaker told by SET_PARAMETER keeps what it
-    /// shows, as it has no way to be told otherwise.
+    /// Tells the speaker what plays, so that it can show it. `None` means that
+    /// nothing plays.
+    ///
+    /// Only changes are sent, and only the kinds of information that the
+    /// speaker shows ([`Device::shows`]). If the speaker refuses one kind, it
+    /// is not sent again. Some speakers have no way to remove the information,
+    /// and continue to show it after `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the speaker does not answer in time, or is gone. A
+    /// refusal is not an error.
     pub fn show(&mut self, now: Option<&NowPlaying>) -> Result<()> {
         if self.shows.media_remote {
             match self.show_by_media_remote(now) {
@@ -968,7 +1049,7 @@ impl AudioStream {
         )
     }
 
-    /// End the stream.
+    /// Ends the stream.
     pub fn stop(self) {
         self.control.stop();
     }

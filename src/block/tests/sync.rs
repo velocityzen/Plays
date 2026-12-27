@@ -64,7 +64,7 @@ fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> Entity<Bloc
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };

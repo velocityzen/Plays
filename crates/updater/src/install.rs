@@ -1,12 +1,14 @@
-//! Where the app is installed, found from its running executable: the app
-//! bundle on macOS, the executable itself elsewhere (or the AppImage it
-//! runs from, mounted); and swapping an update in for it, by rename, beside it.
-//! What each user's update leaves beside it is that user's own, as two
-//! may run the same install at once.
+//! Finds the installed app, and replaces it with an update.
 //!
-//! Not where the app isn't its own to update: built in a Cargo `target`
-//! folder, installed by a package manager or store, or run by macOS from
-//! a copy of its own until it's moved.
+//! On macOS, the installed app is the app bundle. On Linux and Windows, it is
+//! the executable, or the AppImage that contains it. The update is prepared in
+//! the same folder, so that a rename can put it in place. Two users can run
+//! the same app at the same time, so the prepared files of each user have
+//! their own names.
+//!
+//! The updater does not replace an app that somebody else manages. Examples
+//! are an app from a package manager or a store, and an app in the `target`
+//! folder of Cargo.
 
 use std::ffi::OsString;
 use std::fs;
@@ -28,20 +30,25 @@ mod os;
 #[path = "install+windows.rs"]
 mod os;
 
+/// The location of an installed app.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Install {
     path: PathBuf,
 }
 
-/// The platforms installs are found for.
+/// An operating system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
+    /// macOS.
     Mac,
+    /// Linux.
     Linux,
+    /// Windows.
     Windows,
 }
 
 impl Os {
+    /// The operating system of this program.
     pub const HERE: Self = if cfg!(target_os = "macos") {
         Self::Mac
     } else if cfg!(windows) {
@@ -52,7 +59,12 @@ impl Os {
 }
 
 impl Install {
-    /// Where the running app is installed.
+    /// Finds the location of the running app.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotInstalled`] if the updater cannot replace the app
+    /// at its current location.
     pub fn here() -> Result<Self> {
         let exe = std::env::current_exe().map_err(|_| NotInstalled::NoExecutable)?;
         Ok(Self::of(Os::HERE, &exe, &|name| std::env::var_os(name))?)
@@ -69,8 +81,15 @@ impl Install {
         Self::find(os, &exe, env)
     }
 
-    /// Where the app whose executable is `exe` is installed, on `os`, its
-    /// environment's variables read with `env`.
+    /// Finds the location of the app that has the executable `exe` on the
+    /// operating system `os`.
+    ///
+    /// `env` returns the value of an environment variable.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason if the updater cannot replace the app at this
+    /// location.
     pub fn find(
         os: Os,
         exe: &Path,
@@ -122,19 +141,21 @@ impl Install {
         Ok(Self { path })
     }
 
-    /// The install at `path`, as it is: an app bundle, or an executable.
+    /// Creates a value for the app at `path`, which is an app bundle or an
+    /// executable. This function does not check the path.
     pub fn at(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into() }
     }
 
+    /// Returns the path of the app bundle or of the executable.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Where this user's update is put together, beside the install, so
-    /// it's on the same volume and swaps in by rename: apart from
-    /// another's, which putting it together, or cleaning up, would
-    /// otherwise remove, or swap in half made.
+    /// Returns the path where the update for the current user is prepared.
+    ///
+    /// It is in the same folder as the app, and therefore on the same volume.
+    /// Each user has a different path.
     pub fn staging(&self) -> PathBuf {
         self.beside(&format!(".update-{}", user()))
     }
@@ -153,10 +174,10 @@ impl Install {
         self.path.with_file_name(name)
     }
 
-    /// Leftovers of an update gone: one put together and never swapped
-    /// in, and the install it replaced, which Windows keeps while it runs.
-    /// An install moved aside for an update that never took its place, as
-    /// the swap was cut short, is put back first.
+    /// Removes the files that an earlier update of the current user left.
+    ///
+    /// If an earlier update stopped after it moved the app, this method first
+    /// moves the app back.
     pub fn clean(&self) {
         let (old, staging) = (self.old(), self.staging());
         let missing = |path: &Path| fs::symlink_metadata(path).is_err();
@@ -215,13 +236,17 @@ impl Install {
         }
     }
 
-    /// Swap the update at `staged` in. The install is replaced at once
-    /// where the system can (macOS's `renamex_np`, a rename over a file on
-    /// Linux), else moved aside first and put back if the update can't
-    /// take its place. On Windows a running executable can be renamed but
-    /// not removed, so the old one stays aside until `clean`. With nothing
-    /// installed, nothing is swapped: what's aside may be all there is of
-    /// the install, moved there by a swap cut short, for `clean` to put back.
+    /// Replaces the app with the update at `staged`.
+    ///
+    /// On macOS and Linux, this is one step if the system supports it. If not,
+    /// the app moves to another name first, and moves back if the update
+    /// cannot take its place. On Windows, the old executable stays on the disk
+    /// while it runs. [`clean`](Self::clean) removes it later.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no app or no update to exchange, or if the
+    /// files cannot be moved.
     pub fn swap(&self, staged: &Path) -> Result<()> {
         if fs::symlink_metadata(staged).is_err() {
             return Err(Error::update("nothing is staged"));

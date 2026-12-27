@@ -1,21 +1,26 @@
 use std::{fmt, io};
 
+/// The reason that a cast or a pairing failed.
 #[derive(Debug)]
 pub enum Error {
+    /// A network connection or a thread failed.
     Io(io::Error),
-    /// Pairing failed, as this says: a wrong PIN, or a receiver that
-    /// doesn't know this Plays any more.
+    /// Pairing failed. For example, the PIN is wrong, or the receiver does not
+    /// know this sender anymore.
     Pairing(pairing::Error),
-    /// The receiver didn't answer in time.
+    /// The receiver did not answer in time.
     Timeout,
-    /// The receiver said no, and why.
+    /// The receiver refused the request. Contains the reason.
     Refused(String),
-    /// The receiver said something that isn't this protocol.
+    /// The receiver sent something that does not follow the protocol. Contains
+    /// a description.
     Protocol(String),
-    /// The cast is over: the receiver went, or its window closed.
+    /// The cast is over, because the receiver is gone or its window was
+    /// closed.
     Ended,
 }
 
+/// The result of a request to a receiver.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {

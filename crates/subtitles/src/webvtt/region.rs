@@ -1,19 +1,27 @@
-//! A WebVTT file's regions: parts of the picture whose cues stack up from
-//! their bottom, as many rows of them showing as each says. FFmpeg drops
-//! a file's REGION blocks, so they're read from it (see `Header`).
+//! The regions of a WebVTT file.
+//!
+//! A region is a part of the picture in which cues are stacked from the
+//! bottom.
 
 use super::settings::percent;
 
-/// A region, as its REGION block's settings say.
+/// A region of the picture that shows a fixed number of rows.
+///
+/// The `Default` value is as wide as the picture and has three rows at the
+/// bottom.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Region {
-    /// Its width, as a share of the picture's.
+    /// Width of the region, as a fraction of the width of the picture.
     pub width: f32,
-    /// How many rows of cues it shows.
+    /// Number of rows that the region shows.
     pub lines: u32,
-    /// The point of it at `viewport`, as shares of its width and height.
+    /// Point of the region that is at `viewport`, across and down.
+    ///
+    /// The values are fractions of the width and height of the region.
     pub anchor: (f32, f32),
-    /// Where that point is, as shares of the picture's width and height.
+    /// Position of `anchor` on the picture, across and down.
+    ///
+    /// The values are fractions of the width and height of the picture.
     pub viewport: (f32, f32),
 }
 
@@ -31,20 +39,23 @@ impl Default for Region {
 }
 
 impl Region {
-    /// Its left and width, as shares of the picture's width.
+    /// Returns the left and the width of the region, as fractions of the
+    /// picture width.
     pub fn across(self) -> (f32, f32) {
         (self.viewport.0 - self.anchor.0 * self.width, self.width)
     }
 
-    /// Its top and height, as shares of the picture's height, where a row
-    /// is `row` of it.
+    /// Returns the top and the height of the region, as fractions of the
+    /// picture height.
+    ///
+    /// `row` is the height of one row, as a fraction of the picture height.
     pub fn down(self, row: f32) -> (f32, f32) {
         let height = self.lines as f32 * row;
         (self.viewport.1 - self.anchor.1 * height, height)
     }
 }
 
-/// A file's regions, each with its identifier.
+/// The regions of a file with their identifiers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Regions(Vec<(Box<str>, Region)>);
 

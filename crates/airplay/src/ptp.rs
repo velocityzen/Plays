@@ -1,11 +1,13 @@
-//! A PTP follower: the clock buffered sound is timed by, which the
-//! speaker keeps. Plays keeps no time of its own here: it listens on PTP's
-//! ports to the speakers it's told to follow, and takes their master's
-//! time from each Follow_Up, against when it came, as Shairport Sync's
-//! nqptp does. A master that says nothing is woken with two Announces, one
-//! better than it and one worse. The ports are 319 and 320, which one
-//! follower holds for every stream: where they can't be had, there's no
-//! buffered sound.
+//! A PTP follower, which gives the time for buffered sound.
+//!
+//! PTP is a protocol that keeps clocks on a network equal. The clock that all
+//! others follow is called the master, and the speaker has it. The follower
+//! listens for the messages of the speakers, and calculates how far each
+//! master clock is ahead of the clock of this computer. If a master is silent,
+//! the follower wakes it with two Announce messages.
+//!
+//! PTP uses the ports 319 and 320, and all streams share one follower. If
+//! another program uses these ports, there is no buffered sound.
 
 use std::collections::HashMap;
 use std::io;
@@ -37,15 +39,18 @@ const SECOND_ANNOUNCE: Duration = Duration::from_millis(150);
 /// an Announce that's due.
 const POLL: Duration = Duration::from_millis(100);
 /// How far a later sample that came slower pulls the time back, at most.
-const MOST_PULLED_BACK: i128 = 2_500_000;
+const MAX_PULLED_BACK: i128 = 2_500_000;
 /// The first second of a master, when its samples are taken more readily.
 const SETTLING: Duration = Duration::from_secs(1);
 
-/// A clock's identity: EUI-64, as a number.
+/// The identity of a PTP clock, which is an EUI-64 number.
 pub type ClockId = u64;
 
-/// The clock identity of a sender known by `mac`, in a MAC address's form:
-/// its first three bytes, FF FE, then its last three. None of another form.
+/// Converts the id of a sender, which has the form of a MAC address, into a
+/// clock identity.
+///
+/// The result contains the first three bytes, then `FF FE`, then the last
+/// three bytes. Returns `None` if `mac` has another form.
 pub fn clock_id(mac: &str) -> Option<ClockId> {
     let bytes: Vec<u8> = mac
         .split(':')
@@ -55,8 +60,8 @@ pub fn clock_id(mac: &str) -> Option<ClockId> {
     Some(u64::from_be_bytes([a, b, c, 0xFF, 0xFE, d, e, f]))
 }
 
-/// The master clock a speaker keeps, as last heard: its identity, which
-/// names the time it keeps, and how far its time is ahead of ours.
+/// The master clock of a speaker: its identity, and how far its time is ahead
+/// of the time of this computer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Master {
     pub id: ClockId,
@@ -65,8 +70,8 @@ pub struct Master {
     offset: i128,
 }
 
-/// A time on a master's clock, as AirPlay sends it: seconds, and the
-/// fraction of the next in 64 bits.
+/// A time on a master clock, as AirPlay sends it. It has whole seconds, and a
+/// fraction of a second in units of 1/2⁶⁴.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct NetworkTime {
     pub seconds: u64,
@@ -200,7 +205,7 @@ pub(crate) fn smoothed(
     let jitter = sample - offset;
     let moved = match (jitter < 0, settling) {
         (true, true) => 0,
-        (true, false) => jitter.max(-MOST_PULLED_BACK) / 256,
+        (true, false) => jitter.max(-MAX_PULLED_BACK) / 256,
         (false, true) => jitter,
         (false, false) => jitter / 16,
     };
@@ -320,7 +325,7 @@ impl Shared {
     }
 }
 
-/// Listening on PTP's ports, to the speakers followed.
+/// A PTP follower, which listens to one or more speakers.
 pub struct Ptp {
     shared: Arc<Shared>,
     event: SocketAddr,
@@ -332,8 +337,11 @@ pub struct Ptp {
 static SHARED: Mutex<Weak<Ptp>> = Mutex::new(Weak::new());
 
 impl Ptp {
-    /// The follower the app's streams share, on 319 and 320, made if none
-    /// holds it, as `me`; none if the ports can't be had.
+    /// Returns the follower that all streams of this process share, on the
+    /// ports 319 and 320.
+    ///
+    /// The first call starts it with the identity `me`. Returns `None` if the
+    /// ports cannot be used.
     pub fn shared(me: ClockId) -> Option<Arc<Self>> {
         let mut shared = lock(&SHARED);
         if let Some(ptp) = shared.upgrade() {
@@ -359,8 +367,16 @@ impl Ptp {
         }
     }
 
-    /// Listen at `host` on `ports`, event then general, as `me`, going by
-    /// `clock`; Announces go to `peer_port` on each speaker.
+    /// Starts a follower at the address `host`.
+    ///
+    /// `ports` contains the port for event messages and the port for general
+    /// messages. `me` is the identity of the follower, and `clock` measures
+    /// its time. The follower sends its Announce messages to `peer_port` on
+    /// each speaker.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a port cannot be used, or if a thread cannot start.
     pub fn listen(
         clock: Clock,
         me: ClockId,
@@ -412,13 +428,16 @@ impl Ptp {
         Ok(ptp)
     }
 
-    /// Where it listens: for Sync, and for Announce and Follow_Up.
+    /// Returns the two addresses where the follower listens. The first one is
+    /// for Sync messages, and the second one is for Announce and Follow_Up
+    /// messages.
     pub fn addresses(&self) -> (SocketAddr, SocketAddr) {
         let general = self.shared.general.local_addr().unwrap_or(self.event);
         (self.event, general)
     }
 
-    /// Follow `peer`, a speaker, while what this gives is held.
+    /// Follows the speaker at the address `peer` until the returned value is
+    /// dropped.
     pub fn follow(self: &Arc<Self>, peer: IpAddr) -> Following {
         lock(&self.shared.state)
             .peers
@@ -441,17 +460,21 @@ impl Drop for Ptp {
     }
 }
 
-/// A speaker followed: let go of, it's followed no more, unless another
-/// stream follows it.
+/// A speaker that a stream follows.
+///
+/// The follower stops listening to the speaker when the last of these values
+/// for it is dropped.
 pub struct Following {
     ptp: Arc<Ptp>,
     peer: IpAddr,
 }
 
 impl Following {
-    /// Its master, once heard: waited for till `within` past `read`, a
-    /// time read off the follower's clock before the speaker was told
-    /// we follow it.
+    /// Returns the master clock of the speaker, and waits for it if necessary.
+    ///
+    /// The wait ends at `read` plus `within`. For `read`, use a time from
+    /// before the speaker got the request to share its clock. Returns `None`
+    /// if the clock is silent until then.
     pub fn master_within(&self, read: Instant, within: Duration) -> Option<Master> {
         let shared = &self.ptp.shared;
         let told = {
@@ -467,8 +490,8 @@ impl Following {
         lock(&shared.state).master_of(self.peer)
     }
 
-    /// Its master as now heard, and the time on it at `at`, on the
-    /// follower's clock: none if it's no longer heard.
+    /// Returns the identity of the master clock, and its time at the moment
+    /// `at`. Returns `None` if the follower does not hear the clock anymore.
     pub fn time_at(&self, at: Instant) -> Option<(ClockId, NetworkTime)> {
         let shared = &self.ptp.shared;
         let master = lock(&shared.state).master_of(self.peer)?;

@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicUsize;
 
 use super::*;
 
-/// The Bluetooth devices `AudioEngine::bring` is connecting, for a test
-/// to wait for before it looks at what was asked to connect: each one
+/// The Bluetooth devices `AudioEngine::connect_bluetooth` is connecting, for a
+/// test to wait for before it looks at what was asked to connect: each one
 /// connected is a change.
 pub static BRINGING: AtomicUsize = AtomicUsize::new(0);
 

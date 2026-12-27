@@ -1,8 +1,8 @@
-//! Events, sent from the threads they happen on to whoever reads them,
-//! never more than so many waiting: a device saying more than is read
-//! can't have it held without end. How what sends them ended, the last,
-//! always gets there. A test's thread, with nothing else to do, waits
-//! for the next (`wait`, with the `testing` feature).
+//! A channel for events, with a limit on how many can wait.
+//!
+//! A device can send more events than the program reads. To protect the
+//! memory, new events are discarded while too many wait. The last event says
+//! how the source ended, so it always arrives.
 
 #[cfg(any(test, feature = "testing"))]
 use std::future::Future;
@@ -19,33 +19,38 @@ use futures_channel::mpsc::{Sender, channel};
 
 use crate::lock;
 
-/// The most events waiting to be read, but the last.
-pub const MOST_WAITING: usize = 64;
+/// The number of events that can wait. The last event does not count.
+pub const MAX_WAITING: usize = 64;
 
-/// Where events are sent from, by any of its clones: past `MOST_WAITING`
-/// waiting, those sent are let go of till some are read, but the last,
-/// after which none are sent.
+/// The sending side of the channel. You can clone it.
+///
+/// While [`MAX_WAITING`] events wait, new events are discarded. After the
+/// last event, no more events are sent.
 pub struct Events<T>(Arc<Mutex<Option<Sender<T>>>>);
 
-/// Events to send, and where they're read, which ends after the last.
+/// Creates a channel for events. The receiver ends after the last event.
 pub fn events<T>() -> (Events<T>, Receiver<T>) {
     // A sender has a place of its own past the channel's buffer.
-    let (sender, receiver) = channel(MOST_WAITING - 1);
+    let (sender, receiver) = channel(MAX_WAITING - 1);
     (Events(Arc::new(Mutex::new(Some(sender)))), receiver)
 }
 
 impl<T> Events<T> {
-    /// Send `event`, unless `MOST_WAITING` are waiting, the last was sent
-    /// or nothing reads them anymore: whether it was.
+    /// Sends `event`.
+    ///
+    /// Returns `false` if the event was discarded. This happens when too many
+    /// events wait, when the last event was already sent, or when the receiver
+    /// is gone.
     pub fn send(&self, event: T) -> bool {
         lock(&self.0)
             .as_mut()
             .is_some_and(|sender| sender.try_send(event).is_ok())
     }
 
-    /// Send `event` as the last, however many are waiting: how what sends
-    /// them ended, which isn't to be lost. None are sent after it: whether
-    /// it was, and not another before it, nor nothing reads them.
+    /// Sends `event` as the last event, no matter how many events wait.
+    ///
+    /// Returns `false` if a last event was already sent, or if the receiver is
+    /// gone.
     pub fn last(&self, event: T) -> bool {
         // Held till it's sent: once they ended (`ended`), it's there.
         let mut sender = lock(&self.0);
@@ -56,7 +61,7 @@ impl<T> Events<T> {
         sender.clone().try_send(event).is_ok()
     }
 
-    /// Whether the last was sent, there to be read by then.
+    /// Returns `true` if the last event was sent.
     pub fn ended(&self) -> bool {
         lock(&self.0).is_none()
     }
@@ -83,8 +88,9 @@ impl Wake for Unpark {
     }
 }
 
-/// The next event, waited for as long as it takes, on this thread: `None`
-/// once the last is read, or nothing is left to send them.
+/// Waits for the next event on this thread, without a time limit.
+///
+/// Returns `None` after the last event, or when all senders are gone.
 #[cfg(any(test, feature = "testing"))]
 pub fn wait<T>(receiver: &mut Receiver<T>) -> Option<T> {
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
@@ -99,8 +105,10 @@ pub fn wait<T>(receiver: &mut Receiver<T>) -> Option<T> {
     }
 }
 
-/// The first event `wanted` picks, those before it let go of, waited for
-/// as long as it takes: `None` if they end first.
+/// Waits for the first event that `wanted` accepts, and discards the events
+/// before it.
+///
+/// There is no time limit. Returns `None` if the events end first.
 #[cfg(any(test, feature = "testing"))]
 pub fn wait_for<T>(receiver: &mut Receiver<T>, mut wanted: impl FnMut(&T) -> bool) -> Option<T> {
     while let Some(event) = wait(receiver) {

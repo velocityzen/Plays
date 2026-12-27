@@ -19,7 +19,7 @@ fn any_line_in_any_fields_gives_text_it_ends_with(tc: TestCase) {
     let format = tc.draw(gs::vecs(gs::sampled_from(names)).max_size(12));
     let script = Script::parse(&format!("[Events]\nFormat: {}", format.join(", ")));
     let line = tc.draw(gs::text());
-    assert!(line.ends_with(Dialogue::of(&line, &script).text));
+    assert!(line.ends_with(Dialogue::parse_with_script(&line, &script).text));
 }
 
 /// A line as FFmpeg writes it, its ReadOrder and Layer first, or whole as
@@ -78,7 +78,7 @@ fn a_line_written_in_its_scripts_fields_reads_back(tc: TestCase) {
         format!("{read_order},{layer},{values}{text}")
     };
 
-    let read = Dialogue::of(&line, &script);
+    let read = Dialogue::parse_with_script(&line, &script);
     let has = |field: &str| fields.contains(&field);
     let margin =
         |at: usize, field: &str| (has(field) && margins[at] != 0).then(|| margins[at] as f32);

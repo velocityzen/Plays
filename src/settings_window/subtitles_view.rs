@@ -1,5 +1,5 @@
-//! Subtitles: how they look and where they go, with a preview above that
-//! stays in view, and the languages to show them in.
+//! The Subtitles pane: the look and the position of subtitles with a preview,
+//! and the preferred languages.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -327,7 +327,7 @@ fn font_picker(
             .on_click(cx.listener(open_fonts)),
     )
     .anchor(Corner::TopRight, point(FONT_BUTTON_WIDTH, MENU_TOP))
-    .when(view.font_menu.open.drawn(cx), |this| {
+    .when(view.font_menu.open.is_visible(cx), |this| {
         this.menu(font_menu(view, current, theme, cx), view.font_menu.open)
     })
     .on_dismiss(cx.listener(close_fonts))

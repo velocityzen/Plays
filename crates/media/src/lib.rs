@@ -1,5 +1,78 @@
-//! Plays' playback engine: FFmpeg decoding, a shared audio mixer and its
-//! outputs, clocks, framing, pictures, subtitles and tracks.
+//! The playback engine of Plays.
+//!
+//! The crate opens media files and network streams, decodes them with FFmpeg
+//! on its own threads, and keeps picture, sound and subtitles together. It
+//! does not draw anything. The application takes the current picture from a
+//! player and draws it with gpui.
+//!
+//! To play a file:
+//!
+//! 1. Create a [`Mixer`] with [`output::mixer`], and an [`AudioOutput`] that
+//!    plays it. All players of one output share its mixer.
+//! 2. Open a [`Source`] with [`Player::open`]. The call returns at once, and
+//!    the player opens the source in the background.
+//! 3. Call [`Player::tick`] each time you draw, then draw [`Player::frame`].
+//! 4. Control the playback with methods such as [`Player::play`],
+//!    [`Player::pause`] and [`Player::seek`].
+//!
+//! Other modules work without a player:
+//!
+//! - [`probe`] reads what a file contains.
+//! - [`still`] decodes one frame at its full size, for a screenshot.
+//! - [`tags`] reads the title, artist and album of a file.
+//! - [`playlist_file`] reads and writes playlist files.
+//!
+//! # Features
+//!
+//! - `testing` adds the `testing` module, with helpers and media for tests.
+//! - `smoke` counts the frames that are drawn outside the main thread, for
+//!   automated runs of the application.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use std::time::Duration;
+//!
+//! use media::clock::Time;
+//! use media::filtering::SharedFilters;
+//! use media::nudge::Nudge;
+//! use media::picking::Wanted;
+//! use media::picture::SharedTone;
+//! use media::{AudioOutput, Player, PlayerOptions, Source, output};
+//!
+//! let mixer = output::mixer(1.0, Time::System);
+//! let mut output = AudioOutput::with_mixer(mixer.clone());
+//! if let Err(err) = output.play_through(None, |_event| {}) {
+//!     eprintln!("The video plays without sound: {err}");
+//! }
+//!
+//! let options = PlayerOptions {
+//!     autoplay: true,
+//!     looping: false,
+//!     volume: 1.0,
+//!     max_short_side: None,
+//!     hardware_decoding: true,
+//!     live_recording: 0,
+//!     wanted: Wanted::default(),
+//!     tone: SharedTone::default(),
+//!     filters: SharedFilters::default(),
+//!     prefetch: true,
+//!     previews: false,
+//!     time: Time::System,
+//!     nudge: Nudge::default(),
+//! };
+//! let source = Source::File("movie.mkv".into());
+//! let mut player = Player::open(source, Some(mixer), options);
+//!
+//! while !player.has_played_out() && player.error().is_none() {
+//!     player.tick();
+//!     if let Some(picture) = player.frame() {
+//!         // Draw the picture here.
+//!         println!("{:?} at {:.2} s", picture.size(), player.position());
+//!     }
+//!     std::thread::sleep(Duration::from_millis(8));
+//! }
+//! ```
 
 pub mod added;
 pub mod audio;
@@ -60,7 +133,7 @@ pub use player::{Player, PlayerOptions};
 pub use source::{Neighbors, Source};
 pub use tags::Tags;
 
-/// The version of the FFmpeg the app runs with, which is built into it.
+/// Returns the version of the FFmpeg libraries that this program uses.
 pub fn ffmpeg_version() -> gpui::SharedString {
     // SAFETY: av_version_info returns a static, NUL-terminated string.
     let version = unsafe { std::ffi::CStr::from_ptr(ffmpeg_next::ffi::av_version_info()) };

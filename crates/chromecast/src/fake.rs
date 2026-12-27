@@ -1,6 +1,7 @@
-//! A pretend Cast device on this computer, for tests: a receiver whose
-//! owner plays nothing, but keeps every message, and ends a cast the ways
-//! a device does.
+//! A Cast device for tests, which runs in the same process.
+//!
+//! It plays nothing, but records each message. A test can also end a cast in
+//! all the ways that a real device does.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -18,11 +19,12 @@ use crate::receiver::{
     Certificate, Config, Heard, Identity, Loaded, Owner, Playback, Receiver, Refused, Told,
 };
 
+/// The kind of device to imitate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// A Chromecast in a TV.
+    /// A Chromecast that is connected to a TV.
     Tv,
-    /// A speaker, which plays sound only.
+    /// A speaker, which plays only sound.
     Speaker,
 }
 
@@ -56,20 +58,27 @@ impl Kind {
     }
 }
 
-/// What it's playing.
+/// The media that the device plays, and its state.
 #[derive(Clone, Debug)]
 pub struct Playing {
+    /// The number of the media session. It changes with each load.
     pub media_session: u64,
-    /// The media as LOAD gave it.
+    /// The media object from the `LOAD` message.
     pub media: Value,
-    /// `PLAYING`, `PAUSED` or `IDLE`.
+    /// The player state: `PLAYING`, `PAUSED` or `IDLE`.
     pub state: &'static str,
+    /// The reason that the player is idle, if it is.
     pub idle_reason: Option<&'static str>,
+    /// The position in seconds.
     pub position: f64,
+    /// The ids of the text tracks that are shown.
     pub active_tracks: Vec<u32>,
+    /// The style of the text tracks, if a sender set one.
     pub style: Option<Value>,
-    /// Its own volume, apart from the device's.
+    /// The volume of the media, which is separate from the volume of the
+    /// device.
     pub volume: f64,
+    /// Whether the media is muted.
     pub muted: bool,
 }
 
@@ -89,30 +98,36 @@ impl Playing {
     }
 }
 
-/// What the fake has been sent and is doing.
+/// The state of the device, and the messages that it received.
 pub struct State {
+    /// The messages that the device received, in order.
     pub received: Vec<Received>,
+    /// The application that runs on the device.
     pub app: Option<App>,
+    /// The volume of the device, from 0.0 to 1.0.
     pub volume: f64,
+    /// Whether the device is muted.
     pub muted: bool,
+    /// The media that the device plays.
     pub playing: Option<Playing>,
-    /// Whether it says no to LOAD.
+    /// Whether the device refuses to load media.
     pub refuse_load: bool,
-    /// Whether it says no to what's to play next.
+    /// Whether the device refuses to queue the next media.
     pub refuse_queue: bool,
-    /// Whether it answers nothing, as a device that has hung.
+    /// Whether the device does not answer, like a device that hangs.
     pub silent: bool,
-    /// How many statuses it gives once launching before the app is up,
-    /// its transport not yet in them, as a device starting it does.
+    /// The number of status messages that the device sends before a launched
+    /// application is ready. Those messages do not contain the transport of
+    /// the application.
     pub starting: u32,
-    /// PONGs it had from senders.
+    /// The number of `PONG` messages that the device received.
     pub pongs: usize,
-    /// How many connections it had have ended.
+    /// The number of connections that are closed.
     pub ended: usize,
 }
 
 impl State {
-    /// The messages it was sent of this kind.
+    /// Returns the messages with this `namespace` and this type.
     pub fn received(&self, namespace: &str, of: &str) -> Vec<&Received> {
         self.received
             .iter()
@@ -228,6 +243,9 @@ impl Owner for Pretend {
     }
 }
 
+/// A Cast device for tests.
+///
+/// The device stops when this value is dropped.
 pub struct FakeDevice {
     kind: Kind,
     pretend: Arc<Pretend>,
@@ -235,13 +253,20 @@ pub struct FakeDevice {
 }
 
 impl FakeDevice {
-    /// One known by the certificate it shows, as it proves nothing more.
+    /// Starts a device that has only a certificate, and does not prove an
+    /// identity.
     pub fn start(kind: Kind) -> Self {
         Self::with(kind, None)
     }
 
-    /// One that proves which it is, with the same identity whenever one is
-    /// started, and shows a certificate that's new each time.
+    /// Starts a device that proves its identity.
+    ///
+    /// The identity is always the same. The certificate is new each time, as
+    /// on a real device after some days.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the device cannot start.
     pub fn proven(kind: Kind) -> Self {
         let identity = Identity::new(include_bytes!("tests/identity.pk8"));
         Self::with(kind, Some(identity.expect("an identity for the fake")))
@@ -281,7 +306,11 @@ impl FakeDevice {
         }
     }
 
-    /// The device as a browser finds it.
+    /// Returns the device as a [`Browser`](crate::Browser) finds it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the device cannot describe itself.
     pub fn device(&self) -> Device {
         let service = self.receiver.service(self.kind.name());
         let record = Record {
@@ -293,53 +322,67 @@ impl FakeDevice {
         Device::from_record(&record).expect("the fake is a device")
     }
 
-    /// Its state, locked: those waiting on it look at it again once it's
-    /// let go of.
+    /// Locks the state and returns it.
+    ///
+    /// When the lock is released, each thread that waits in
+    /// [`wait_for`](Self::wait_for) looks at the state again.
     pub fn state(&self) -> Changing<'_, State> {
         self.pretend.0.lock()
     }
 
-    /// Wait for `done` to be true of its state, however long that takes:
-    /// true once it is, for a test to assert.
+    /// Waits until `done` returns `true` for the state.
+    ///
+    /// There is no time limit. The result is always `true`, so a test can pass
+    /// it to `assert!`.
     pub fn wait_for(&self, done: impl Fn(&State) -> bool) -> bool {
         drop(self.pretend.0.wait_until(done));
         true
     }
 
-    /// What it plays comes to its end, which senders are told once this
+    /// Ends the current media. The senders know about it when this function
     /// returns.
     pub fn finish(&self) {
         self.receiver.change_and_tell(|| self.state().finish());
     }
 
-    /// What it plays comes to its end, and it goes on to what it was given
-    /// to play next, which senders are told once this returns.
+    /// Ends the current media and starts the queued media. The senders know
+    /// about it when this function returns.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no media is queued.
     pub fn go_on(&self) {
         let went_on = self.receiver.go_on_and_tell(false);
         assert!(went_on, "something to go on to");
     }
 
-    /// As `go_on`, in a media session of its own.
+    /// Does the same as [`go_on`](Self::go_on), but starts the queued media in
+    /// a new media session.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no media is queued.
     pub fn go_on_anew(&self) {
         let went_on = self.receiver.go_on_and_tell(true);
         assert!(went_on, "something to go on to");
     }
 
-    /// Another sender plays something else in the app.
+    /// Imitates another sender that plays something else in the same
+    /// application.
     pub fn replace(&self) {
         self.receiver
             .load(json!({"contentId": "http://192.0.2.9/other.mp4", "duration": 30.0}));
     }
 
-    /// The app closes, as with the remote's home button, which the app's
-    /// CLOSE says.
+    /// Closes the application, as the home button of the remote control does.
+    /// The application sends a `CLOSE` message.
     pub fn close_app(&self) {
         self.receiver.close_app(true);
         self.receiver.told();
     }
 
-    /// Another sender launches another app in its place, which only the
-    /// platform's status says.
+    /// Imitates another sender that starts a different application. Only the
+    /// status of the device shows this.
     pub fn launch_another_app(&self) {
         self.receiver.close_app(false);
         let mut status = self.receiver.status();
@@ -352,7 +395,7 @@ impl FakeDevice {
         self.receiver.say(PLATFORM, RECEIVER, &status);
     }
 
-    /// Say `payload` from the app, whatever it is, as a device may.
+    /// Sends `payload` from the application in this `namespace`.
     pub fn say(&self, namespace: &str, payload: &Value) {
         let transport = self.state().app.as_ref().map(|app| app.transport.clone());
         if let Some(transport) = transport {
@@ -360,8 +403,8 @@ impl FakeDevice {
         }
     }
 
-    /// Go off the network: every connection closed, and no more taken,
-    /// its listener closed once this returns.
+    /// Removes the device from the network. All connections and the listener
+    /// are closed when this function returns.
     pub fn go_away(&self) {
         self.receiver.stop();
     }

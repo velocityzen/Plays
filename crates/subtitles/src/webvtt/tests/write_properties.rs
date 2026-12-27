@@ -161,7 +161,7 @@ fn a_cue_written_reads_back_as_itself(tc: TestCase) {
     // row and column.
     let text = &mut texts[0];
     (text.placement, text.align) = (placement, align);
-    text.cue_box = CueBox::of(&tc.draw(settings()));
+    text.cue_box = CueBox::parse(&tc.draw(settings()));
     let cue_box = text.cue_box;
     let mut out = String::new();
     write_cue(&mut out, (start, end), &texts);
@@ -175,12 +175,12 @@ fn a_cue_written_reads_back_as_itself(tc: TestCase) {
     assert_eq!(millis(from), (start * 1000.0).round() as u64);
     assert_eq!(millis(till), (end * 1000.0).round() as u64);
     let settings: Vec<&str> = parts.collect();
-    let placed = CueBox::of(&settings.join(" "));
+    let placed = CueBox::parse(&settings.join(" "));
     match cue_box {
         // A box no other than the one a cue has without settings is
         // written as none.
         Some(cue_box) => {
-            let plain = CueBox::of("align:center").unwrap();
+            let plain = CueBox::parse("align:center").unwrap();
             assert_near(placed.unwrap_or(plain), cue_box);
         }
         None => {

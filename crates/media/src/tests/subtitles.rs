@@ -369,7 +369,7 @@ fn a_webvtt_cues_settings_place_its_box() {
         .iter()
         .map(|text| (text.text.clone(), text.cue_box))
         .collect();
-    let cue_box = CueBox::of("line:12 position:10%,line-left size:50% align:start");
+    let cue_box = CueBox::parse("line:12 position:10%,line-left size:50% align:start");
     assert!(cue_box.is_some());
     assert_eq!(
         placed,
@@ -415,7 +415,7 @@ fn a_webvtt_cues_classes_colour_its_words_and_a_rubys_text_follows_its_base() {
         ]
     );
     // Its settings still place it.
-    assert_eq!(texts[0].cue_box, CueBox::of("line:0"));
+    assert_eq!(texts[0].cue_box, CueBox::parse("line:0"));
 }
 
 #[test]

@@ -19,9 +19,11 @@ fn playing(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, files.len(), cx));
+    testing::wait_until(&mut cx, |cx| {
+        testing::tick_and_check_started(window, files.len(), cx)
+    });
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     (cx, window, blocks)
 }
@@ -175,7 +177,7 @@ fn stays_with_its_block_as_it_moves(cx: &mut TestAppContext) {
     run(&mut cx, "block.console.window.on", &blocks[1]).unwrap();
     run(&mut cx, "block.move_to_new_window", &blocks[1]).unwrap();
     let still = window
-        .read_with(&cx, |player_window, _| player_window.players().len())
+        .read_with(&cx, |player_window, _| player_window.all_blocks().len())
         .unwrap();
     assert_eq!(still, 1, "the block moved");
     let name = blocks[1].read_with(&cx, |block, _| block.id().to_string());

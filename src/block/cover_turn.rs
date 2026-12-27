@@ -1,5 +1,8 @@
-//! The cover a sound file's block shows, turning over into the next file's
-//! about its vertical axis, as if that were on its back.
+//! The animation that turns the cover of one sound file into the cover of the
+//! next.
+//!
+//! The cover turns about its vertical axis, as if the next cover were on its
+//! back.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;

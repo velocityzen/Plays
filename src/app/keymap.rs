@@ -1,7 +1,14 @@
-//! The keymap: every command's keys, from Settings (where they start out
-//! as the commands' own), bound again whenever Settings change them, and
-//! the number keys: 1 to 9 seek the block in front, ⌘1 to ⌘9 go to the
-//! blocks of the window in front, and ⌥⌘1 to ⌥⌘9 to the player windows.
+//! The keymap, which binds keys to commands.
+//!
+//! The keys of each command come from the settings. The defaults are the keys
+//! that the command itself defines. When the settings change, all keys are
+//! bound again.
+//!
+//! The number keys are fixed:
+//!
+//! - 1 to 9 seek in the focused block.
+//! - ⌘1 to ⌘9 go to the blocks of the front window.
+//! - ⌥⌘1 to ⌥⌘9 go to the player windows.
 
 use std::rc::Rc;
 

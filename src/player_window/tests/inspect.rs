@@ -43,7 +43,7 @@ fn block_ids(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<String> 
     window
         .read_with(cx, |player_window, cx| {
             player_window
-                .players()
+                .all_blocks()
                 .iter()
                 .map(|block| block.read(cx).id().to_string())
                 .collect()
@@ -297,7 +297,7 @@ fn buffered(window: PlayerWindowHandle, cx: &mut TestAppContext) {
     wait_until(cx, |cx| {
         window
             .update(cx, |player_window, _, cx| {
-                player_window.players().iter().all(|view| {
+                player_window.all_blocks().iter().all(|view| {
                     view.update(cx, |view, cx| {
                         view.background_tick(cx);
                         !view.player().is_buffering()

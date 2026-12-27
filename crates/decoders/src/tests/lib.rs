@@ -26,11 +26,15 @@ fn keeps_ffmpegs_pick_where_it_decodes_on_the_gpu_itself() {
     ffmpeg::init().unwrap();
     for id in [codec::Id::H264, codec::Id::HEVC, codec::Id::VP9] {
         let default = ffmpeg::decoder::find(id).unwrap();
-        assert!(instead_of(&default).is_none(), "{}", default.name());
+        assert!(
+            hardware_alternative(&default).is_none(),
+            "{}",
+            default.name()
+        );
     }
     // Nor is there another to take for one with no hardware anywhere.
     let flac = ffmpeg::decoder::find(codec::Id::FLAC).unwrap();
-    assert!(instead_of(&flac).is_none());
+    assert!(hardware_alternative(&flac).is_none());
 }
 
 #[test]
@@ -45,7 +49,7 @@ fn takes_ffmpegs_own_av1_decoder_where_the_gpu_decodes_av1() {
     let gpu = KINDS
         .iter()
         .any(|&kind| decodes(codec::Id::AV1, kind) && device(kind).is_some());
-    let instead = instead_of(&default);
+    let instead = hardware_alternative(&default);
     assert_eq!(
         instead.map(|codec| codec.name().to_owned()).as_deref(),
         gpu.then_some("av1")

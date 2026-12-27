@@ -9,7 +9,7 @@ use crate::Paired;
 use crate::fake::{Fake, paired_with};
 use crate::message::{Changes, Load, Pick, State, Subtitles};
 use crate::sender::{Sender, forget, pair};
-use crate::wire::{Kind, MOST_LINE, expect, keys, write_frame};
+use crate::wire::{Kind, MAX_LINE, expect, keys, write_frame};
 
 /// A connection to the receiver at `address` verified as `paired`,
 /// sealed, before it's said anything: to say what a sender wouldn't.
@@ -354,7 +354,7 @@ fn wrong_pin(fake: &Fake) {
 fn a_pin_right_after_wrong_ones_pairs_and_starts_them_over() {
     let fake = Fake::start();
     for round in 1..=2 {
-        for _ in 1..MOST_WRONG_PINS {
+        for _ in 1..MAX_WRONG_PINS {
             wrong_pin(&fake);
         }
         paired_with(&fake);
@@ -367,7 +367,7 @@ fn a_pin_right_after_wrong_ones_pairs_and_starts_them_over() {
 #[test]
 fn after_so_many_wrong_pins_it_pairs_no_more() {
     let fake = Fake::start();
-    for _ in 0..MOST_WRONG_PINS {
+    for _ in 0..MAX_WRONG_PINS {
         wrong_pin(&fake);
     }
     let refused = pair(&fake.addresses(), "Den").map(drop);
@@ -410,7 +410,7 @@ fn one_sender_pairs_at_a_time() {
 #[test]
 fn a_pairing_turned_down_ends_and_the_next_waits() {
     let clock = Clock::stepped(Instant::now());
-    let fake = Fake::start_by(clock.clone());
+    let fake = Fake::start_with_clock(clock.clone());
     assert!(!fake.receiver().refuse_pairing(), "none to turn down");
     let waits = |wait: Duration| {
         clock.step(wait - Duration::from_secs(1));
@@ -451,7 +451,7 @@ fn refused_for_now(fake: &Fake) -> bool {
 #[test]
 fn a_sender_that_leaves_its_pins_waits_for_the_next() {
     let clock = Clock::stepped(Instant::now());
-    let fake = Fake::start_by(clock.clone());
+    let fake = Fake::start_with_clock(clock.clone());
     let leave = || {
         let asking = pair(&fake.addresses(), "Den").unwrap();
         // Shown on a thread of its own: no PIN before that isn't its end.
@@ -476,7 +476,7 @@ fn a_sender_that_leaves_its_pins_waits_for_the_next() {
 }
 
 /// Another address doesn't wait for what one left, but does after a cancel;
-/// no wait is longer than `MOST_WAIT`, after which what came before counts
+/// no wait is longer than `MAX_WAIT`, after which what came before counts
 /// no more.
 #[test]
 fn an_address_waits_for_what_it_left_and_all_for_what_was_cancelled() {
@@ -486,15 +486,15 @@ fn an_address_waits_for_what_it_left_and_all_for_what_was_cancelled() {
     for _ in 0..40 {
         waits.left(one, now);
     }
-    assert!(waits.hold(one, now + MOST_WAIT - Duration::from_secs(1)));
-    assert!(!waits.hold(one, now + MOST_WAIT));
+    assert!(waits.hold(one, now + MAX_WAIT - Duration::from_secs(1)));
+    assert!(!waits.hold(one, now + MAX_WAIT));
     assert!(!waits.hold(other, now));
 
     for _ in 0..40 {
         waits.cancelled(other, now);
     }
-    assert!(waits.hold(one, now + MOST_WAIT - Duration::from_secs(1)));
-    now += MOST_WAIT * 2;
+    assert!(waits.hold(one, now + MAX_WAIT - Duration::from_secs(1)));
+    now += MAX_WAIT * 2;
     assert!(!waits.hold(one, now) && !waits.hold(other, now));
     waits.cancelled(other, now);
     assert_eq!(waits.everyone, Some(now + AFTER_CANCEL));
@@ -573,7 +573,7 @@ fn only_so_many_connections_of_one_device_are_taken_at_once() {
 #[test]
 fn a_sender_that_stays_unverified_is_let_go_of_in_time() {
     let clock = Clock::stepped(Instant::now());
-    let fake = Fake::start_by(clock.clone());
+    let fake = Fake::start_with_clock(clock.clone());
     let mut stream = TcpStream::connect(fake.addresses()[0]).unwrap();
     let mut says = |step: u8| {
         let message = Tlv::new().byte(Tag::State, step).encode();
@@ -677,12 +677,12 @@ fn a_line_past_the_bound_ends_the_connection() {
 
     // The longest line is taken.
     let mut longest = br#"{"id":1,"do":"play"}"#.to_vec();
-    longest.resize(MOST_LINE, b' ');
+    longest.resize(MAX_LINE, b' ');
     longest.push(b'\n');
     raw.send(&longest).unwrap();
     assert_eq!(raw.said(), Some(Said::Done { re: 1 }));
 
-    let _ = raw.send(&vec![b' '; MOST_LINE + 1]);
+    let _ = raw.send(&vec![b' '; MAX_LINE + 1]);
     assert!(raw.ends());
     fake.wait_until(|played| played.connected == 0);
 }
@@ -871,7 +871,7 @@ fn a_name_is_shown_without_what_could_mislead_and_none_shows_as_none() {
     let long = "x".repeat(100);
     for (said, shown) in [
         (" \u{202e}Den\u{7} ", Some("Den")),
-        (long.as_str(), Some(&long[..MOST_NAME])),
+        (long.as_str(), Some(&long[..MAX_NAME])),
         ("", None),
         (" \u{2066}\n ", None),
     ] {

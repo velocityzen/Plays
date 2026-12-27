@@ -1,6 +1,9 @@
-//! HLS playlists: the master one, naming the stream and its subtitles, and
-//! the media ones listing segments; and the RFC 6381 codec names the master
-//! playlist gives, read from each stream's parameter sets.
+//! HLS playlists.
+//!
+//! The master playlist lists the versions of the video and the subtitles. A
+//! media playlist lists the segments. The master playlist also gives the
+//! codecs of each version, with names from RFC 6381 that come from the
+//! parameter sets of the streams.
 
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -136,7 +139,7 @@ pub(crate) enum Extent {
 }
 
 impl Extent {
-    /// Whether it's the last the playlist lists: all of the file.
+    /// Returns `true` if the playlist is complete and does not change again.
     pub fn last(self) -> bool {
         !matches!(self, Self::Found { ended: false, .. })
     }
@@ -379,7 +382,7 @@ type Encoding = (
 
 /// The most encoded codecs' names kept, of every size and rate cast,
 /// forgotten all at once past it.
-const MOST_NAMED: usize = 64;
+const MAX_NAMED: usize = 64;
 
 /// The encoded codecs' names found so far.
 fn named_codecs() -> &'static Mutex<HashMap<Encoding, String>> {
@@ -389,7 +392,7 @@ fn named_codecs() -> &'static Mutex<HashMap<Encoding, String>> {
 
 /// What `key` is named, as `names` has it, or as `name` names it, and
 /// kept, if it does: looked for without `names` held, which it's kept in
-/// no more than `MOST_NAMED` of.
+/// no more than `MAX_NAMED` of.
 fn named<K: std::hash::Hash + Eq>(
     names: &Mutex<HashMap<K, String>>,
     key: K,
@@ -400,7 +403,7 @@ fn named<K: std::hash::Hash + Eq>(
     }
     let named = name()?;
     let mut names = lock(names);
-    if names.len() >= MOST_NAMED {
+    if names.len() >= MAX_NAMED {
         names.clear();
     }
     names.insert(key, named.clone());

@@ -1,16 +1,21 @@
-//! The covers on Wayland: a black layer over each other output, above
-//! everything else (wlr layer-shell's overlay), that never takes the
-//! keyboard. On a connection of its own, made on a thread of its own the
-//! first time there is something to cover, and again, less often each
-//! time, while it can't be, or once it's lost; none where the compositor
-//! has no layer-shell, as GNOME hasn't. gpui counts each output as a screen, at its place and
-//! size, which is how a screen's output is found.
+//! The covers on Wayland.
 //!
-//! A cover sees the mouse only while it's over it, and no app is told
-//! where it is otherwise. Moved or clicked on a cover, the mouse takes it
-//! away; while it's away, input that hasn't rested keeps it away, where
-//! the compositor says when input rests (ext-idle-notify, version 2), as
-//! the mouse moving over it can't.
+//! Each cover is a black layer over an output, above everything else, and
+//! never gets the keyboard. This uses the overlay layer of the wlr layer-shell
+//! protocol. GNOME, for example, does not have this protocol, so there are no
+//! covers on it. A screen of gpui is the output with the same position and
+//! size.
+//!
+//! The covers have their own connection, which a separate thread makes when a
+//! screen must be covered for the first time. If this fails or the connection
+//! is lost, the app tries again. It waits 1 second at first, and twice as long
+//! after each failure, up to 60 seconds.
+//!
+//! An app sees the mouse only over its own windows. When the mouse moves or
+//! clicks on a cover, the cover disappears, and the app no longer sees the
+//! mouse there. The compositor then reports when the user stops all input, so
+//! that the cover can come back. This needs version 2 of the ext-idle-notify
+//! protocol.
 
 #![cfg_attr(test, allow(dead_code))]
 
@@ -52,8 +57,9 @@ use super::{Area, Mouse, Spot};
 /// The wait to connect again after the first try that failed, doubled
 /// after each that fails in a row, up to the most.
 const FIRST_WAIT: Duration = Duration::from_secs(1);
-const MOST_WAIT: Duration = Duration::from_secs(60);
+const MAX_WAIT: Duration = Duration::from_secs(60);
 
+/// The black layers over the outputs, with their connection to the compositor.
 #[derive(Default)]
 pub struct Covers {
     wayland: Option<Wayland>,
@@ -120,8 +126,11 @@ impl Covers {
         self.again = Some(Instant::now() + wait_after(self.failed));
     }
 
-    /// The screen the mouse was last seen on, over a cover. Asked only
-    /// while a window is full screen.
+    /// Returns the last place of the mouse over a cover, or `None` if it was
+    /// over none or there is no connection.
+    ///
+    /// Call this only while a window is in full screen, because it can start
+    /// to connect.
     pub fn mouse(&mut self) -> Option<Mouse> {
         let state = &mut self.wayland()?.state;
         state.hear_rest();
@@ -133,7 +142,8 @@ impl Covers {
         })
     }
 
-    /// Cover `covers`, and nothing else.
+    /// Covers the screens in `covers`, and removes all other covers. Without a
+    /// connection, this starts to connect and covers nothing yet.
     pub fn show(&mut self, covers: &[Area]) {
         if let Some(wayland) = self.wayland() {
             wayland.state.show(covers);
@@ -141,8 +151,10 @@ impl Covers {
         }
     }
 
-    /// Nothing is full screen: forget the mouse, and stop hearing when
-    /// input rests, which would pile up unread. Connects to nothing.
+    /// Forgets the mouse, and stops the reports about input from the
+    /// compositor.
+    ///
+    /// Call this when no window is in full screen. It never starts to connect.
     pub fn forget(&mut self) {
         if self.wayland.is_some()
             && let Some(wayland) = self.wayland()
@@ -159,7 +171,7 @@ impl Covers {
 /// The wait after `failed` tries in a row that failed.
 fn wait_after(failed: u32) -> Duration {
     let doubled = 1_u32 << failed.saturating_sub(1).min(6);
-    (FIRST_WAIT * doubled).min(MOST_WAIT)
+    (FIRST_WAIT * doubled).min(MAX_WAIT)
 }
 
 /// What a try to connect came to.
@@ -431,10 +443,13 @@ impl State {
     }
 }
 
-/// Which output each screen to cover is: the one at its bounds, as gpui
-/// has an output's. Outputs at the same bounds, as mirrors are, are
-/// covered only when as many screens there are to be: else one of them
-/// shows a window full screen.
+/// Returns the output for each screen to cover, as the global name of the
+/// output and the screen.
+///
+/// `outputs` has the global name and the bounds of each output. An output
+/// belongs to the screen with the same bounds. Mirrored outputs have the same
+/// bounds. They are covered only if all of their screens must be, because one
+/// of them can show the window in full screen.
 pub fn outputs_of(covers: &[Area], outputs: &[(u32, Bounds<Pixels>)]) -> Vec<(u32, Area)> {
     let mut found = Vec::new();
     for (nth, (output, bounds)) in outputs.iter().enumerate() {
@@ -456,8 +471,11 @@ pub fn outputs_of(covers: &[Area], outputs: &[(u32, Bounds<Pixels>)]) -> Vec<(u3
     found
 }
 
-/// Where gpui has an output, from where and how big the compositor says
-/// it is, once it has said both.
+/// Returns the bounds of an output in gpui.
+///
+/// `position` and `pixels` are the position and the size that the compositor
+/// gives, and `scale` is the factor by which both are divided. Returns `None`
+/// until the compositor gives both.
 pub fn bounds(
     position: Option<(i32, i32)>,
     pixels: Option<(i32, i32)>,
@@ -471,8 +489,8 @@ pub fn bounds(
     Some(bounds.to_pixels(scale as f32))
 }
 
-/// What the covers have seen of the mouse: where it was last over one,
-/// a button down on one, and whether input has rested since.
+/// What the covers know about the mouse: its last place on a cover, the
+/// buttons that are down, and whether the user stopped all input.
 #[derive(Default)]
 pub struct Sight {
     /// The screen of the cover it was last over, and where it last moved
@@ -483,8 +501,12 @@ pub struct Sight {
 }
 
 impl Sight {
-    /// Over `screen`'s cover, `at` on it. A cover put up under it isn't
-    /// the mouse moving, so where it was stays.
+    /// Records that the mouse is over the cover of `screen`, at the point `at`
+    /// on the cover.
+    ///
+    /// If the mouse was over a cover before, its recorded position does not
+    /// change until it moves. A new cover that appears under a mouse at rest
+    /// is therefore not a move.
     pub fn entered(&mut self, screen: Area, at: (f64, f64)) {
         let at = self
             .seen
@@ -493,16 +515,20 @@ impl Sight {
         self.seen = Some((screen, at));
     }
 
+    /// Records that the mouse moved to the point `at` on the current cover.
     pub fn moved(&mut self, at: (f64, f64)) {
         if let Some((screen, was)) = &mut self.seen {
             *was = on(screen, at);
         }
     }
 
+    /// Records that the mouse left the cover. No button counts as down
+    /// afterward.
     pub fn left(&mut self) {
         self.buttons = 0;
     }
 
+    /// Records that a button went down, or up if `down` is `false`.
     pub fn pressed(&mut self, down: bool) {
         self.buttons = if down {
             self.buttons + 1
@@ -511,13 +537,17 @@ impl Sight {
         };
     }
 
-    /// Whether input has rested, as the compositor says.
+    /// Records whether the user stopped all input, as the compositor reports.
     pub fn rested(&mut self, rested: bool) {
         self.stirring = !rested;
     }
 
-    /// The screen it was last seen on. It's in use with a button down;
-    /// or, once its screen's cover is gone, while input hasn't rested.
+    /// Returns the last place of the mouse over a cover, or `None` if it was
+    /// over none.
+    ///
+    /// `covered` returns `true` for a screen with a cover. The mouse is busy
+    /// while a button is down. Without a cover on its screen, it is also busy
+    /// until the user stops all input.
     pub fn mouse(&self, covered: impl Fn(u32) -> bool) -> Option<Mouse> {
         let (screen, at) = self.seen.as_ref()?;
         Some(Mouse {

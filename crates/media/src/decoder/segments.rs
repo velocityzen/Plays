@@ -1,15 +1,17 @@
-//! The segments FFmpeg reads of an HLS stream whose versions the player
-//! switches between (`versions`). Plays fetches them in FFmpeg's place,
-//! one at a time as FFmpeg reads on, over FFmpeg's own protocols. Before
-//! each segment of the version, the abr crate picks the version to fetch
-//! it in. A segment of the version is timed for the abr crate, and held
-//! till all of it came, so that one coming too slowly is dropped before
-//! FFmpeg reads any of it, as dash.js drops one. One of more than `HELD`
-//! is handed on from there as it comes. Where FFmpeg asks for a
-//! run of segments of one file at once, each is still fetched on its own.
-//! A stream opened again and again, as a cast's is, is read in one version,
-//! each segment handed on as it comes, and what's fetched of it is kept a
-//! while for its other opens (`downloads`).
+//! Downloads the segments of an HLS stream for FFmpeg.
+//!
+//! FFmpeg asks for one segment after another, and Plays downloads them with
+//! the protocols of FFmpeg. If the player switches between versions of the
+//! stream (`versions`), the `abr` crate chooses the version before each
+//! segment. It uses the time that earlier segments took.
+//!
+//! A segment is normally held back until it is complete. If it comes too
+//! slowly, it can then be dropped before FFmpeg reads any of it. A segment of
+//! more than `HELD` bytes is passed on while the rest still arrives.
+//!
+//! A stream that is opened many times, such as for a cast, is read in one
+//! version. Its segments are passed on as they arrive, and are kept for a
+//! while for the next reader (`downloads`).
 
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek as _, SeekFrom};
@@ -228,8 +230,12 @@ pub(super) struct Control {
 }
 
 impl Control {
-    /// For versions of `bitrates`, lightest first, starting at `start`:
-    /// fixed with one alone.
+    /// Creates the control for versions with the given bitrates, from the
+    /// lowest to the highest.
+    ///
+    /// `start` is the index of the first version to read. With only one
+    /// version, the control never switches. Returns `None` if the versions
+    /// cannot be used.
     pub fn new(bitrates: Vec<u64>, start: usize) -> Option<Self> {
         Some(Self {
             abr: Abr::starting_at(&bitrates, start)?,
@@ -239,7 +245,7 @@ impl Control {
         })
     }
 
-    /// It seeked.
+    /// Tells the control that the player moved to another position.
     pub fn seeked(&mut self) {
         self.abr.seeked();
     }
@@ -261,7 +267,11 @@ pub(super) struct Reading {
 }
 
 impl Reading {
-    /// Reading `version` from each list's first segment.
+    /// Creates the state for reading `version`, from the first segment of each
+    /// playlist.
+    ///
+    /// If `streams_first` is `true`, the first segment is passed on while it
+    /// arrives, so that playback starts sooner.
     pub fn new(version: usize, lists: Vec<Listed>, streams_first: bool) -> Self {
         Self {
             version,
@@ -272,8 +282,11 @@ impl Reading {
         }
     }
 
-    /// The number of the segment each rendition goes on from in the input
-    /// that follows: the one after the last it started to read.
+    /// Returns the number of the segment where each rendition continues in the
+    /// next input.
+    ///
+    /// A rendition is a separate audio or subtitle playlist. The number is the
+    /// one after the last segment that was started.
     pub fn renditions_on(&self) -> Vec<u64> {
         (self.lists.iter().zip(&self.reached))
             .skip(1)
@@ -281,8 +294,9 @@ impl Reading {
             .collect()
     }
 
-    /// Whether it read any of each rendition: FFmpeg reads none of one
-    /// whose streams it does not need.
+    /// Returns for each rendition whether any of its segments was read.
+    ///
+    /// FFmpeg does not read a rendition if it does not need its streams.
     pub fn renditions_read(&self) -> Vec<bool> {
         (self.lists.iter().zip(&self.reached))
             .skip(1)

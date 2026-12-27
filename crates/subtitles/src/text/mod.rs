@@ -1,4 +1,4 @@
-//! Text without markup (`plain`).
+//! Reads text without markup.
 
 mod plain;
 

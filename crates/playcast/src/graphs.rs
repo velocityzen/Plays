@@ -1,8 +1,13 @@
-//! Graphs of what a device's player does over the last 2 minutes, on one
-//! time axis: the throughput measured beside the network's speed, the
-//! seconds loaded ahead, and the bandwidth of the version fetched. A line
-//! marks each move between versions, and where the network was cut is
-//! shaded.
+//! Graphs of the player of a device over the last 2 minutes.
+//!
+//! There are three graphs with one time axis:
+//!
+//! - the measured throughput, with the speed limit of the network
+//! - the seconds of media that are loaded ahead
+//! - the bandwidth of the fetched version
+//!
+//! A vertical line marks each change of version. The time in which the network
+//! was cut is shaded.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -15,45 +20,55 @@ use ui::theme::Theme;
 
 use crate::speed::rate;
 
-/// How long the graphs go back.
+/// The time that the graphs cover.
 pub const KEPT: Duration = Duration::from_secs(120);
 
 /// How tall a graph is.
 const HEIGHT: f32 = 44.;
 
-/// What the player does at a moment.
+/// The state of the player at one moment.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Sample {
+    /// The time of the sample.
     pub at: Instant,
-    /// The throughput measured, in bits a second.
+    /// The measured throughput in bits per second, or `None` if nothing is
+    /// measured yet.
     pub throughput: Option<f64>,
-    /// The network's speed, in bits a second: none for no limit.
+    /// The speed limit of the network in bits per second, or `None` if there
+    /// is no limit.
     pub limit: Option<f64>,
+    /// Whether the network is cut.
     pub cut: bool,
-    /// How much is loaded ahead of where it plays, in seconds.
+    /// The seconds of media that are loaded after the playback position.
     pub ahead: f64,
-    /// The version fetched.
+    /// The index of the fetched version, or `None` if the media has no
+    /// versions.
     pub version: Option<usize>,
-    /// The version's bandwidth, or a file's bitrate, in bits a second.
+    /// The bandwidth of the version, or the bit rate of a file, in bits per
+    /// second. `None` if it is not known.
     pub bandwidth: Option<f64>,
 }
 
-/// A move between versions.
+/// A change from one version to another.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Move {
+    /// The time of the first sample with the new version.
     pub at: Instant,
+    /// The index of the version before the change.
     pub from: usize,
+    /// The index of the version after the change.
     pub to: usize,
 }
 
-/// The samples of the last 2 minutes, the first first.
+/// The samples of the last 2 minutes.
 #[derive(Default)]
 pub struct History {
     samples: VecDeque<Sample>,
 }
 
 impl History {
-    /// Keep `sample`, and let go of what's more than 2 minutes before it.
+    /// Adds `sample`, and removes the samples that are more than 2 minutes
+    /// older.
     pub fn record(&mut self, sample: Sample) {
         while self
             .samples
@@ -65,11 +80,12 @@ impl History {
         self.samples.push_back(sample);
     }
 
+    /// Returns the samples, with the oldest first.
     pub fn samples(&self) -> &VecDeque<Sample> {
         &self.samples
     }
 
-    /// Where the version fetched moved.
+    /// Returns the changes of version, with the oldest first.
     pub fn moves(&self) -> Vec<Move> {
         self.samples
             .iter()
@@ -85,8 +101,9 @@ impl History {
             .collect()
     }
 
-    /// Where the network was cut: from when, and till when, if it's
-    /// connected again.
+    /// Returns the start and the end of each time that the network was cut.
+    ///
+    /// The end is `None` if the network is still cut.
     pub fn cuts(&self) -> Vec<(Instant, Option<Instant>)> {
         let mut cuts = Vec::new();
         let mut since = None;
@@ -104,7 +121,8 @@ impl History {
         cuts
     }
 
-    /// The graphs of it at `now`.
+    /// Returns the three graphs at the time `now`: throughput, loaded media
+    /// and version.
     pub fn graphs(&self, now: Instant) -> [Graph; 3] {
         let line = |value: fn(&Sample) -> Option<f64>| -> Vec<(Instant, Option<f64>)> {
             self.samples
@@ -145,13 +163,16 @@ impl History {
     }
 }
 
-/// One graph: its title, what it says now, the top of its scale, its
-/// lines, and the marks over them.
+/// One graph, with its lines and marks.
 #[derive(Clone)]
 pub struct Graph {
+    /// The title above the graph.
     pub title: &'static str,
+    /// The current value, as a text. It is empty if there is none.
     pub now: String,
+    /// The value at the top of the scale.
     pub top: f64,
+    /// The value at the top of the scale, as a text.
     pub said_top: String,
     lines: Vec<Line>,
     /// How long ago each move was.
@@ -230,13 +251,16 @@ impl Graph {
         self
     }
 
-    /// Where a value is, from 0 at the bottom to 1 at the top of its scale.
+    /// Returns the height of `value` in the graph, from 0 at the bottom to 1
+    /// at the top of the scale.
     pub fn height_of(&self, value: f64) -> f64 {
         (value / self.top).clamp(0.0, 1.0)
     }
 
-    /// Drawn in `theme`'s colors, under its title, what it says now and
-    /// its scale's top.
+    /// Draws the graph in the colors of `theme`.
+    ///
+    /// The title, the current value and the top of the scale are above the
+    /// graph.
     pub fn view(self, theme: &Theme) -> Div {
         let header = div()
             .flex()
@@ -334,19 +358,21 @@ fn runs<T>(points: impl IntoIterator<Item = Option<T>>) -> Vec<Vec<T>> {
     runs
 }
 
-/// What a graph's drawn in, from its theme.
+/// The colors of a graph.
 pub struct Inks {
-    /// A limit's line.
+    /// The color of the line that shows the speed limit.
     pub limit: Hsla,
-    /// Any other line.
+    /// The color of all other lines.
     pub value: Hsla,
-    /// Where the network was cut: the color of what's wrong, faint.
+    /// The shade over the time in which the network was cut. It is a faint
+    /// form of the theme color for errors.
     pub cut: Hsla,
-    /// The line that marks a move between versions.
+    /// The color of the vertical line that marks a change of version.
     pub moved: Hsla,
 }
 
 impl Inks {
+    /// Returns the graph colors of `theme`.
     pub fn of(theme: &Theme) -> Self {
         Self {
             limit: theme.text_muted,
@@ -364,8 +390,10 @@ impl Inks {
     }
 }
 
-/// The top of a scale that fits `largest`: 1, 2 or 5 times a power of ten,
-/// the least at or above it. 1 where there's nothing above 0.
+/// Returns the top of a scale that fits the value `largest`.
+///
+/// The top is the smallest value of 1, 2 or 5 times a power of ten that is not
+/// below `largest`. It is 1 if `largest` is not above 0.
 pub fn top(largest: f64) -> f64 {
     if !largest.is_finite() || largest <= 0.0 {
         return 1.0;
@@ -382,7 +410,7 @@ fn seconds(seconds: f64) -> String {
     format!("{seconds:.1} s")
 }
 
-/// Under the graphs: how far back they go.
+/// Draws the labels of the time axis under the graphs.
 pub fn axis(theme: &Theme) -> Div {
     div()
         .flex()

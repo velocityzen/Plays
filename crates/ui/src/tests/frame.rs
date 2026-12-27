@@ -135,7 +135,7 @@ fn the_app_frames_its_window_with_a_margin_that_resizes_it(cx: &mut TestAppConte
     // Each handle, in its place, shows which way it resizes, and resizes
     // that way.
     for (edge, expected) in HANDLES.into_iter().zip(POINTERS) {
-        let handle = find(&mut cx, name(edge));
+        let handle = find(&mut cx, handle_selector(edge));
         assert_eq!(handle, placed(edge, whole.size), "{edge:?}");
         let at = handle.center();
         cx.simulate_mouse_move(at, None, Modifiers::none());
@@ -448,7 +448,7 @@ fn a_window_showing_video_only_keeps_its_margin_and_handles_but_draws_no_frame(
         "in its margin still"
     );
     assert_eq!(shown(&mut cx), HANDLES, "which resizes it");
-    let left = find(&mut cx, name(ResizeEdge::Left)).center();
+    let left = find(&mut cx, handle_selector(ResizeEdge::Left)).center();
     press(&mut cx, left);
     assert_eq!(cx.resized_from(), [ResizeEdge::Left]);
 

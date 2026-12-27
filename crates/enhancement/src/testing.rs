@@ -1,9 +1,9 @@
-//! A profile 7 RPU written as an encoder writes it, and profile 7 files of
-//! two HEVC videos made with the `ffmpeg` tool, its enhancement layer in a
-//! track of its own or in the video's: kept in `enhancement-tests` in the
-//! temporary folder, made once, and again only when made another way.
-//! Tests run at once, and so do test runs, so each is made whole before
-//! it's where they look.
+//! Dolby Vision profile 7 files and metadata for tests.
+//!
+//! The files are made from two HEVC videos, which the program `ffmpeg`
+//! creates. They are kept in the folder `enhancement-tests` of the temporary
+//! folder. A file is created again only if its recipe changes. This is safe
+//! for tests that run at the same time.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, Write};
@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ffmpeg_next::Rational;
 
-/// Bits written most significant first, as an RPU's are.
+/// Writes single bits, with the most significant bit first, as in an RPU.
 #[derive(Default)]
 pub struct Bits {
     bytes: Vec<u8>,
@@ -22,6 +22,7 @@ pub struct Bits {
 }
 
 impl Bits {
+    /// Writes the lowest `bits` bits of `value`. The maximum is 64 bits.
     pub fn put(&mut self, value: u64, bits: u32) {
         for bit in (0..bits).rev() {
             if self.used == 0 {
@@ -33,7 +34,8 @@ impl Bits {
         }
     }
 
-    /// Exp-Golomb, unsigned.
+    /// Writes an unsigned number in the Exp-Golomb code, which uses fewer bits
+    /// for small numbers.
     pub fn ue(&mut self, value: u64) {
         let coded = value + 1;
         let bits = u64::BITS - coded.leading_zeros();
@@ -51,9 +53,14 @@ impl Bits {
         });
     }
 
-    /// A coefficient with `DENOM` bits of fraction: its whole part,
-    /// rounded down, Exp-Golomb, then the fraction. Only a signed one is
-    /// under 0.
+    /// Writes a coefficient that has [`DENOM`] bits of fraction.
+    ///
+    /// The integer part comes first in the Exp-Golomb code, and then the
+    /// fraction. `signed` is whether the field accepts negative numbers.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `value` is negative and `signed` is `false`.
     pub fn coefficient(&mut self, value: i64, signed: bool) {
         let whole = value >> DENOM;
         if signed {
@@ -71,7 +78,7 @@ impl Bits {
     }
 }
 
-/// The bits of fraction a test RPU's coefficients have.
+/// The number of fraction bits in the coefficients of the test RPU.
 pub const DENOM: u32 = 23;
 
 /// CRC-32/MPEG-2, which an RPU ends with.
@@ -89,10 +96,12 @@ fn crc32(bytes: &[u8]) -> u32 {
     })
 }
 
-/// A Dolby Vision profile 7 RPU as an encoder writes it, an HEVC NAL unit
-/// of type 62: 10-bit layers, luma raised by a quarter, chroma as it is,
-/// and from the enhancement layer about a sixteenth of each code's way from
-/// 512, mastered on a display whose peak is `source_max_pq`.
+/// Returns a profile 7 RPU as an HEVC NAL unit of type 62.
+///
+/// The RPU is for two 10-bit layers. It adds a quarter of the full range to
+/// the luma, and does not change the chroma. The enhancement layer adds about
+/// 1/16 of the distance between its sample value and 512. `source_max_pq` is
+/// the peak of the mastering display as a 12-bit PQ value.
 pub fn rpu_nal(source_max_pq: u16) -> Vec<u8> {
     let mut bits = Bits::default();
     // The header: type 2, format 18, profile 1, level 0, then the sequence:
@@ -178,7 +187,10 @@ pub fn rpu_nal(source_max_pq: u16) -> Vec<u8> {
     rpu_unit(bits)
 }
 
-/// An RPU, `bits` but its end, as an HEVC NAL unit of type 62.
+/// Completes an RPU and returns it as an HEVC NAL unit of type 62.
+///
+/// `bits` contains the RPU without its checksum. The function adds the
+/// padding, the checksum and the header.
 pub fn rpu_unit(mut bits: Bits) -> Vec<u8> {
     bits.align();
     let crc = crc32(&bits.bytes);
@@ -205,8 +217,15 @@ fn folder() -> PathBuf {
     std::env::temp_dir().join("enhancement-tests")
 }
 
-/// `name`, which `ffmpeg` makes with `args`, the file named last. The test
-/// fails if it can't be made.
+/// Creates the file `name` with `ffmpeg` and the arguments `args`, and returns
+/// its path.
+///
+/// The path of the output file is added after `args`. A file that already
+/// exists with the same arguments is not created again.
+///
+/// # Panics
+///
+/// Panics if `ffmpeg` is not installed or cannot create the file.
 pub fn media(name: &str, args: &[&str]) -> PathBuf {
     made_in(&folder(), name, &format!("ffmpeg {args:?}"), |out| {
         let output = Command::new("ffmpeg")
@@ -228,11 +247,21 @@ pub fn media(name: &str, args: &[&str]) -> PathBuf {
     })
 }
 
-/// `name` in `folder`, made by `make` unless it's there, made by the same
-/// `recipe`. The test fails if it can't be. `make` is told where to make
-/// it, under a name of its own with the same extension, as ffmpeg goes by
-/// that; it's then put in place whole. One test makes it while the others
-/// wait; `name.made` beside it says how.
+/// Creates the file `name` in `folder` with the function `make`, and returns
+/// its path.
+///
+/// If the file already exists with the same `recipe`, it is not created again.
+/// The recipe is a text that describes how the file is made. It is kept in a
+/// second file with the additional extension `made`.
+///
+/// `make` gets a temporary path with the same extension. The complete file is
+/// then moved to its final path. If several tests need the file at the same
+/// time, one creates it and the others wait.
+///
+/// # Panics
+///
+/// Panics if `make` returns an error, or if the folder or the files cannot be
+/// written.
 pub fn made_in(
     folder: &Path,
     name: &str,
@@ -272,8 +301,11 @@ pub fn made_in(
     path
 }
 
-/// Ten frames of 10-bit HEVC tagged PQ and BT.2020, at most 1,000 nits,
-/// with no B-frames: as a Dolby Vision base layer is.
+/// Returns ten frames of 10-bit HEVC video with the PQ curve and BT.2020
+/// colors, like a base layer.
+///
+/// The maximum brightness is 1,000 nits. The video has no B-frames, so all
+/// frames are stored in the order in which they are shown.
 pub fn pq_media() -> PathBuf {
     media(
         "ten-frames-pq.mp4",
@@ -315,22 +347,29 @@ fn negated_media() -> PathBuf {
     )
 }
 
-/// Where a Dolby Vision profile 7 test file has its enhancement layer.
+/// The place of the enhancement layer in a test file.
 #[derive(Clone, Copy, Debug)]
 pub enum Layout {
-    /// In a track of its own, first, in a time base of its own.
+    /// In its own track, which comes first and has a different time base.
     TwoTracks,
-    /// In the video's, as Blu-rays have it.
+    /// In the track of the base layer.
     OneTrack,
-    /// Nowhere, though the video's track says it's there.
+    /// In no track, although the configuration of the video track says that it
+    /// is there.
     Missing,
 }
 
-/// `pq_media` as Dolby Vision profile 7's base layer, `negated_media` as
-/// its enhancement layer, laid out so, with `rpu_nal`'s
-/// RPU, mastered at 4,000 nits, with each picture: in the enhancement
-/// layer's track, or the video's. Composed, the base layer's luma is a
-/// quarter higher, give or take the enhancement layer's sixteenth.
+/// Returns a Dolby Vision profile 7 file with the given layout.
+///
+/// The base layer is the video of [`pq_media`]. The enhancement layer is the
+/// same video with inverted colors. Each picture has the RPU of [`rpu_nal`]
+/// with a peak of 4,000 nits. The RPU is in the track of the enhancement
+/// layer, or in the only track. In the composed picture, the luma is higher by
+/// about a quarter of the full range.
+///
+/// # Panics
+///
+/// Panics if `ffmpeg` is not installed, or if a file cannot be created.
 pub fn profile_7_media(layout: Layout) -> PathBuf {
     let (base, layer) = (pq_media(), negated_media());
     // Made again when either is.
@@ -344,8 +383,14 @@ pub fn profile_7_media(layout: Layout) -> PathBuf {
     )
 }
 
-/// Say in `stream`'s parameters that it's Dolby Vision as `record`, the
-/// bytes of an `AVDOVIDecoderConfigurationRecord`, says.
+/// Adds a Dolby Vision configuration to the parameters of a stream.
+///
+/// `record` contains the bytes of the FFmpeg structure
+/// `AVDOVIDecoderConfigurationRecord`.
+///
+/// # Panics
+///
+/// Panics if FFmpeg has no memory for the configuration.
 pub fn set_dovi_configuration(
     stream: &mut ffmpeg_next::format::stream::StreamMut,
     record: [u8; 9],
@@ -368,7 +413,19 @@ pub fn set_dovi_configuration(
     }
 }
 
-/// The packets of the video `path` is, and its parameters and time base.
+/// Reads the first stream of a file, and returns its parameters, its time base
+/// and the packets.
+///
+/// The packets of all streams are included, so use a file with only one
+/// stream.
+///
+/// # Errors
+///
+/// Returns an error if FFmpeg cannot open the file.
+///
+/// # Panics
+///
+/// Panics if the file has no stream.
 pub fn video_packets(
     path: &std::path::Path,
 ) -> Result<
@@ -399,7 +456,14 @@ fn nal_units(mut data: &[u8]) -> Vec<&[u8]> {
     units
 }
 
-/// `packet` with `units` after its own NAL units, as it was otherwise.
+/// Returns a copy of `packet` with additional NAL units at the end.
+///
+/// The packet must have the MP4 format, with the length of each NAL unit in 4
+/// bytes before it. The copy has the same times and flags.
+///
+/// # Panics
+///
+/// Panics if `packet` has no data.
 pub fn appended(packet: &ffmpeg_next::Packet, units: &[Vec<u8>]) -> ffmpeg_next::Packet {
     let mut data = packet.data().unwrap().to_vec();
     for unit in units {

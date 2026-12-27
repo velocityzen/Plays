@@ -1,5 +1,7 @@
-//! Where the words of a text field's text are, for the keys that move by a
-//! word and for a double click.
+//! Finds the words in the text of a text field.
+//!
+//! The field uses them for the keys that move by a word, and for a double
+//! click.
 
 use std::ops::Range;
 

@@ -22,7 +22,7 @@ fn opened(pool: &'static Pool, parameters: &ffmpeg::codec::Parameters) -> Option
     let api = crate::attach(&mut context, &codec)?;
     let decoder = context.decoder().open_as(codec).and_then(|d| d.video());
     let hardware = Hardware { api, only: false };
-    Some(pool.opened(decoder.ok()?, Key::new(parameters, 1), Some(hardware)))
+    Some(pool.register(decoder.ok()?, Key::new(parameters, 1), Some(hardware)))
 }
 
 /// Room for a background packet in `pool` at `now`, without waiting.
@@ -197,7 +197,7 @@ fn opened_as_on_the_gpu(pool: &'static Pool, parameters: &ffmpeg::codec::Paramet
         api: "software",
         only: false,
     };
-    pool.opened(decoder, Key::new(parameters, 1), Some(hardware))
+    pool.register(decoder, Key::new(parameters, 1), Some(hardware))
 }
 
 /// Let go of `pooled`, readied to be kept by `rest`.
@@ -218,7 +218,7 @@ fn a_decoder_let_go_of_is_flushed_with_the_pool_free_for_those_decoding() {
     given_back_resting(decoder, |decoder| {
         assert!(pool.state.try_lock().is_some(), "the pool's lock let go of");
         // As one decoding does, for each packet.
-        pool.playing(new_id(), 1.0e6);
+        pool.report_playing(new_id(), 1.0e6);
         super::rest(decoder);
         rested = true;
     });
@@ -363,7 +363,7 @@ fn one_kept_passes_over_no_frame_whatever_its_last_holder_had_it_pass_over() {
         );
         return;
     }
-    first.skip_frame(Discard::NonKey);
+    first.set_skip_frame(Discard::NonKey);
     decoded(&mut first, &packets, true);
     if refused(&first) {
         return;

@@ -1,15 +1,22 @@
-//! The frame of a window whose decorations the app draws, as GNOME has them
-//! on Wayland: a margin around it with handles that resize it, its corners
-//! rounded, an outline and a shadow, none of them by a side that's tiled
-//! (maximized or in full screen, every side is), and the window's buttons
-//! at its top right, in the same place in every window. What runs along a
-//! window's top moves it, as a title bar does, and leaves the buttons room:
-//! the player window's toolbar, Settings' pane title, and the title bar
-//! About and the gallery have. In full screen the buttons go with the
-//! player window's toolbar, which shows over the video only while the
-//! pointer is at the screen's top. Where the system draws the decorations,
-//! as macOS, X11 and most other Wayland desktops do, a window is just
-//! what's in it.
+//! Window frames for systems where the app draws the window decorations.
+//!
+//! On some Linux desktops, such as GNOME on Wayland, the app must draw the
+//! frame of its windows. [`framed`] adds everything that such a window needs:
+//!
+//! - a margin with handles that resize the window
+//! - rounded corners, an outline and a shadow
+//! - the window buttons at the top right
+//!
+//! A tiled side touches the edge of the screen or another window. It has none
+//! of the margins, handles and outlines. In a maximized or full-screen window,
+//! all sides are tiled.
+//!
+//! The content must provide an area at the top that moves the window. Use
+//! [`title_bar`], or [`moves_window`] with [`buttons_room`] for a toolbar of
+//! your own.
+//!
+//! Where the system draws the decorations, such as on macOS and X11, these
+//! functions change nothing.
 
 use gpui::prelude::*;
 use gpui::{
@@ -26,9 +33,12 @@ use crate::theme::frame::{
 use crate::theme::layout::TOOLBAR_HEIGHT;
 use crate::theme::text::TextStyle;
 
-/// `content` in its window's frame, which resizes the window if
-/// `resizable`, with the window's buttons, but in full screen: minimize and
-/// maximize, then close, or close alone if it doesn't resize.
+/// Puts the content of a window in its frame.
+///
+/// If the system draws the decorations, this returns the content without
+/// changes. If `resizable` is `true`, the frame has resize handles and the
+/// buttons to minimize, maximize and close. Otherwise it has only the close
+/// button. In full screen, the frame has no buttons.
 pub fn framed(
     content: impl IntoElement,
     resizable: bool,
@@ -38,9 +48,10 @@ pub fn framed(
     frame(content, resizable, Some(theme), window)
 }
 
-/// `content` in its window's frame, as `framed` has it, but with nothing
-/// of it drawn: rounded, and in the margin that resizes the window, with
-/// no outline, shadow or buttons.
+/// Puts the content of a window in a frame that is not visible.
+///
+/// The frame has rounded corners and a margin that resizes the window, but no
+/// outline, shadow or buttons.
 pub fn handles_only(content: impl IntoElement, window: &mut Window) -> AnyElement {
     frame(content, true, None, window)
 }
@@ -93,21 +104,23 @@ fn frame(
         .into_any_element()
 }
 
-/// Whether the app draws `window`'s decorations.
+/// Returns `true` if the app draws the decorations of the window.
 pub fn drawn_by_app(window: &Window) -> bool {
     matches!(window.window_decorations(), Decorations::Client { .. })
 }
 
-/// `element`, pressing which moves its window, as a title bar does.
+/// Lets the user move the window with this element, as with a title bar.
 pub fn moves_window<E: InteractiveElement>(element: E) -> E {
     element.on_mouse_down(MouseButton::Left, |_, window, _| {
         window.start_window_move();
     })
 }
 
-/// How much of the end of a window's top row its buttons take, with the
-/// gap before them, where the app draws its decorations: the room that row
-/// leaves them. None where the system draws them.
+/// Returns the width that the window buttons need at the end of the top row,
+/// including the gap before them.
+///
+/// Leave this space empty in your own title bar or toolbar. The width is 0 if
+/// the system draws the decorations.
 pub fn buttons_room(resizable: bool, window: &Window) -> Pixels {
     if !drawn_by_app(window) {
         return px(0.);
@@ -117,9 +130,10 @@ pub fn buttons_room(resizable: bool, window: &Window) -> Pixels {
     (HEIGHT[1] + BUTTONS_GAP) * count + BUTTONS_END
 }
 
-/// A strip across the top of a window with no other title bar, where the
-/// app draws its decorations: `title`, if any, where dragging moves the
-/// window, then room for its buttons.
+/// Returns a title bar for a window that has no other bar at the top.
+///
+/// The user can move the window with it. It leaves space for the window
+/// buttons. Returns `None` if the system draws the decorations.
 pub fn title_bar(title: Option<SharedString>, resizable: bool, window: &Window) -> Option<Div> {
     drawn_by_app(window).then(|| {
         let title = div()
@@ -141,7 +155,8 @@ pub fn title_bar(title: Option<SharedString>, resizable: bool, window: &Window) 
     })
 }
 
-/// The size a window takes for `content`: with its frame's margins.
+/// Returns the size of a window for a content size, which includes the margins
+/// of the frame.
 pub fn around(content: Size<Pixels>, decorations: Decorations) -> Size<Pixels> {
     let margins = margins(decorations);
     size(
@@ -150,13 +165,16 @@ pub fn around(content: Size<Pixels>, decorations: Decorations) -> Size<Pixels> {
     )
 }
 
-/// How big what's in a window `outside` big is, inside its frame's margins.
+/// Returns the content size of a window, without the margins of the frame.
+/// `outside` is the size of the window.
 pub fn inside(outside: Size<Pixels>, decorations: Decorations) -> Size<Pixels> {
     outside - around(Size::default(), decorations)
 }
 
-/// The margin on each side of a window: `EDGE` on each that isn't tiled
-/// where the app draws its decorations, none where the system does.
+/// Returns the margins of the frame.
+///
+/// Each side that is not tiled has the margin [`EDGE`]. The margins are 0 if
+/// the system draws the decorations.
 pub fn margins(decorations: Decorations) -> Edges<Pixels> {
     let Decorations::Client { tiling } = decorations else {
         return Edges::default();
@@ -170,8 +188,10 @@ pub fn margins(decorations: Decorations) -> Edges<Pixels> {
     }
 }
 
-/// Each corner's radius: `RADIUS` where neither side by it is tiled, as
-/// gpui clips the window to.
+/// Returns the corner radii of the window.
+///
+/// A corner has the radius [`RADIUS`] if neither of its two sides is tiled.
+/// Otherwise its radius is 0.
 pub fn radii(tiling: Tiling) -> Corners<Pixels> {
     let corner = |side: bool, beside: bool| if side || beside { px(0.) } else { RADIUS };
     Corners {
@@ -182,9 +202,11 @@ pub fn radii(tiling: Tiling) -> Corners<Pixels> {
     }
 }
 
-/// The handles a window is resized by, each tagged `resize-<edge>`: along
-/// each side that isn't tiled, then at each corner neither side by which
-/// is, over the ends of the sides' and the window's rounded corner.
+/// Returns the handles that resize the window.
+///
+/// Each side that is not tiled has a handle. Each corner between two such sides
+/// also has one, which covers the ends of the side handles. [`handle_selector`]
+/// returns the debug selector of a handle.
 pub fn handles(tiling: Tiling) -> Vec<Stateful<Div>> {
     use ResizeEdge::{Bottom, BottomLeft, BottomRight, Left, Right, Top, TopLeft, TopRight};
     let sides = [
@@ -211,12 +233,12 @@ pub fn handles(tiling: Tiling) -> Vec<Stateful<Div>> {
 /// it resizes, and pressing it hands the resize to the compositor.
 fn handle(edge: ResizeEdge) -> Stateful<Div> {
     use ResizeEdge::{Bottom, BottomLeft, BottomRight, Left, Right, Top, TopLeft, TopRight};
-    let name = name(edge);
+    let name = handle_selector(edge);
     let placed = div()
         .id(name)
         .debug_selector(move || name.into())
         .absolute()
-        .cursor(cursor(edge))
+        .cursor(handle_cursor(edge))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             window.start_window_resize(edge);
@@ -233,8 +255,8 @@ fn handle(edge: ResizeEdge) -> Stateful<Div> {
     }
 }
 
-/// What a handle is tagged.
-pub fn name(edge: ResizeEdge) -> &'static str {
+/// Returns the debug selector of a resize handle, such as `resize-top-left`.
+pub fn handle_selector(edge: ResizeEdge) -> &'static str {
     match edge {
         ResizeEdge::Top => "resize-top",
         ResizeEdge::TopRight => "resize-top-right",
@@ -247,8 +269,9 @@ pub fn name(edge: ResizeEdge) -> &'static str {
     }
 }
 
-/// The pointer over a handle: the way it resizes.
-pub fn cursor(edge: ResizeEdge) -> CursorStyle {
+/// Returns the mouse cursor for a resize handle, which shows the direction of
+/// the resize.
+pub fn handle_cursor(edge: ResizeEdge) -> CursorStyle {
     match edge {
         ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
         ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
@@ -257,9 +280,11 @@ pub fn cursor(edge: ResizeEdge) -> CursorStyle {
     }
 }
 
-/// The window's buttons, at the top right of what they're in, over it,
-/// which they keep presses from: minimize and maximize if it resizes, then
-/// close. In full screen, leaving it takes maximize's place.
+/// Returns the window buttons, which are at the top right of their parent.
+///
+/// The buttons are minimize, maximize and close, or only close if `resizable`
+/// is `false`. If `full_screen` is `true`, a button to leave full screen
+/// replaces the maximize button.
 pub fn buttons(resizable: bool, full_screen: bool, theme: &Theme) -> Div {
     let button =
         |id: &'static str, icon: &'static str| Button::icon(id, icon).icon_color(theme.text_muted);

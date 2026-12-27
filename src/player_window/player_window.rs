@@ -1,9 +1,12 @@
-//! What a player window holds: its blocks and their order, the one keys go
-//! to, where it is and where its sound goes. Nothing here draws: a
-//! `PlayerWindowView` draws a window, and holds the sheets it asks for
-//! over it, and the API, the menus and the palette reach it through its
-//! `PlayerWindow`. Its fields are private to this file and its parts, each
-//! a file declared here; what draws it reads them through methods.
+//! The state of a player window.
+//!
+//! This is its blocks and their order, the block that gets the keys, the place
+//! of the window, and the output for its sound. Nothing here draws.
+//! [`PlayerWindowView`] draws the window, and holds the sheets that open over
+//! it. The API, the menus and the palette use the [`PlayerWindow`].
+//!
+//! The fields are private to this file and its submodules, which are in
+//! separate files. The view reads them through methods.
 
 #[path = "all.rs"]
 pub mod all;
@@ -69,33 +72,40 @@ use ui::APP_ID;
 use ui::theme;
 use ui::theme::layout::{PLAYER_TRAFFIC_LIGHTS, WINDOW_MIN_SIZE};
 
-/// What a window tells what draws it.
+/// An event for the view that draws the window.
 pub enum PlayerWindowEvent {
-    /// It let go of `block`: closed (`closed`), so what it drew goes with
-    /// it, or moved to another window, which draws it from now on.
+    /// The window no longer holds `block`.
+    ///
+    /// If `closed` is `true`, the block is closed, and the view drops what it
+    /// drew for it. Otherwise the block moved to another window, which draws
+    /// it from now on.
     LetGo { block: Entity<Block>, closed: bool },
-    /// Ask for something in a sheet over it, which what draws it holds
-    /// while it's up.
+    /// The window needs an answer from the user. The view opens a sheet for
+    /// it.
     Ask(Ask),
 }
 
-/// What a window asks for, over it.
+/// A question that the window asks the user in a sheet.
 pub enum Ask {
-    /// Run a command, or go to a place, from the palette listing these.
+    /// Which command to run, or which place to go to. The palette shows this
+    /// list.
     Palette(Listing),
-    /// The URLs and paths to open.
+    /// Which URLs and paths to open.
     OpenUrl,
-    /// What to call the window.
+    /// The label of the window.
     Label,
-    /// What to call its block `EntityId`.
+    /// The label of the block with this id.
     BlockLabel(EntityId),
-    /// The PIN a TV or speaker shows.
+    /// The PIN that a TV or a speaker shows, or its password.
     Pin(Pin),
 }
 
-/// A window: its blocks, one per open file, in the order its grid shows
-/// them, then those that float over it, and how they're arranged. Every
-/// window is one of these; a block can move to another and keep playing.
+/// A player window, with its blocks and their arrangement.
+///
+/// There is one block for each open file. The blocks in the grid come first,
+/// in the order in which the grid shows them. The blocks that float over the
+/// grid come after them. A block can move to another window and continue to
+/// play.
 pub struct PlayerWindow {
     /// What the API knows it by.
     id: Id,
@@ -234,9 +244,10 @@ impl Starting {
 impl EventEmitter<PlayerWindowEvent> for PlayerWindow {}
 
 impl PlayerWindow {
-    /// Open an empty window of the given size, centered on the screen in
-    /// use. On X11, where one screen spans every monitor, the window
-    /// manager places it.
+    /// Opens an empty window of the given size in the center of the current
+    /// screen.
+    ///
+    /// On Linux, the window manager or the compositor chooses the position.
     pub fn open_window(window_size: Size<Pixels>, cx: &mut App) -> Result<PlayerWindowHandle> {
         let screen = screens::in_use(cx);
         let bounds = Bounds::centered(screen, window_size, cx);
@@ -407,20 +418,23 @@ impl PlayerWindow {
 
 /// What the API reads.
 impl PlayerWindow {
+    /// Returns the id of the window, which the API uses.
     pub fn id(&self) -> Id {
         self.id
     }
 
+    /// Returns the label that the user gave the window, if any.
     pub fn label(&self) -> Option<&str> {
         self.label.as_deref()
     }
 
-    /// The blocks, in the order the grid shows them, then those that float.
-    pub fn players(&self) -> Vec<Entity<Block>> {
+    /// Returns the blocks: first those in the grid, in its order, and then
+    /// those that float.
+    pub fn all_blocks(&self) -> Vec<Entity<Block>> {
         self.blocks.clone()
     }
 
-    /// The blocks, as `players` has them, to read.
+    /// The blocks, as `all_blocks` has them, to read.
     pub(super) fn blocks(&self) -> &[Entity<Block>] {
         &self.blocks
     }
@@ -466,12 +480,12 @@ impl PlayerWindow {
         self.applied.gamma = gamma;
     }
 
-    /// The block keys go to.
+    /// Returns the block that gets the keys, or `None` if the window is empty.
     pub fn active_player(&self) -> Option<Entity<Block>> {
         self.active_block()
     }
 
-    /// It takes the keys, in `window`: no sheet over it does.
+    /// Returns `true` if the window gets the keys, and no sheet over it does.
     #[cfg(test)]
     pub fn takes_keys(&self, window: &Window) -> bool {
         self.focus_handle.is_focused(window)
@@ -481,7 +495,8 @@ impl PlayerWindow {
 /// What smoke runs check.
 #[cfg(feature = "smoke")]
 impl PlayerWindow {
-    /// Whether the window waits for its files' sizes, to fit them.
+    /// Returns `true` if the window waits for the sizes of its videos, to fit
+    /// its own size to them.
     pub fn is_fitting(&self) -> bool {
         self.fitting.is_some()
     }

@@ -324,7 +324,7 @@ fn av1_decodes_on_the_gpu_where_it_can() {
     let (stream, packets) = video(&av1_media());
     let default = ffmpeg::decoder::find(codec::Id::AV1).unwrap();
     // Where the system says the GPU decodes AV1, and where it does.
-    let said = decoders::instead_of(&default).is_some();
+    let said = decoders::hardware_alternative(&default).is_some();
     let api = gpu_decodes_av1(&stream, &packets);
     assert!(said || api.is_none(), "{api:?} decodes AV1, unasked");
     let mut decoder = VideoDecoder::new(&stream, None, true).unwrap();

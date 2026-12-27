@@ -41,7 +41,7 @@ fn stand_in(cx: &mut VisualTestContext) {
         opener("flac", Some("VLC")),
     ]);
     let system = System {
-        cant: || CANT.with_borrow(Clone::clone),
+        unavailable_reason: || CANT.with_borrow(Clone::clone),
         read: |_| Task::ready(Ok(APPS.with_borrow(Clone::clone))),
         make: |formats, _| {
             ASKED.with_borrow_mut(|asked| {

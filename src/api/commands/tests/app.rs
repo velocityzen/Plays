@@ -76,7 +76,7 @@ fn opened_in(answer: &Value, cx: &VisualTestContext) -> PlayerWindowHandle {
 fn playlists(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<usize> {
     window
         .read_with(cx, |player_window, cx| {
-            (player_window.players().iter())
+            (player_window.all_blocks().iter())
                 .map(|block| block.read(cx).playlist_len())
                 .collect()
         })

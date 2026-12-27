@@ -66,7 +66,7 @@ fn windows(cx: &mut TestAppContext) -> Vec<usize> {
         cx.windows()
             .into_iter()
             .filter_map(PlayerWindowHandle::of)
-            .filter_map(|window| window.read(cx).ok().map(|w| w.players().len()))
+            .filter_map(|window| window.read(cx).ok().map(|w| w.all_blocks().len()))
             .collect()
     })
 }

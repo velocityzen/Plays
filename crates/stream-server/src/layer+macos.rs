@@ -1,13 +1,13 @@
-//! The layer drawn and blended on the GPU, with Metal (`layer.metal`), on
-//! the device windows draw with: text rendered there by the app's
-//! typesetter as the player paints it (`subtitles::typeset`), then taken
-//! to the frames' colors; a display set's images scaled from their palette
-//! indices where `overlay::placed` puts them, as the CPU scales them; and
-//! the layer blended into each frame in the IOSurface pixel buffer it goes
-//! to VideoToolbox in (`Frames`), which the CPU copied it into, in place
-//! and only where something's drawn. A draw is waited for; a blend is
-//! handed back running (`Blend`), to be waited for as late as can be. A
-//! pass of its own may blend it in instead (`Over`).
+//! The subtitle layer on the GPU, with Metal.
+//!
+//! A typesetter renders text, and a pass converts it to the colors of the
+//! frames. Another pass draws the images of bitmap subtitles, and scales them
+//! as the CPU does. The layer is then blended into the pixel buffer that goes
+//! to VideoToolbox.
+//!
+//! A draw waits until the GPU is done. A blend only starts, and the caller
+//! waits for it later (`Blend`). The conversion pass can also blend the layer
+//! itself (`Over`).
 
 use std::sync::Arc;
 
@@ -45,7 +45,12 @@ pub(crate) struct Frames {
 }
 
 impl Frames {
-    /// For frames `size` big in `format`, NV12 or P010, in limited range.
+    /// Creates a pool for NV12 or P010 frames of a size in pixels, in limited
+    /// range.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for another format, or if the pool cannot be created.
     pub fn new(format: Pixel, (width, height): (u32, u32)) -> Result<Self, Error> {
         let (code, ten_bit) = match format {
             Pixel::NV12 => (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, false),
@@ -57,20 +62,29 @@ impl Frames {
         Ok(Self { pool, ten_bit })
     }
 
-    /// Whether they're P010, not NV12.
+    /// Returns `true` if the frames are P010, and `false` if they are NV12.
     pub fn ten_bit(&self) -> bool {
         self.ten_bit
     }
 
-    /// A buffer from the pool.
+    /// Returns a free pixel buffer from the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if Core Video cannot supply a buffer.
     pub fn get(&self) -> Result<CVPixelBuffer, Error> {
         self.pool
             .create_pixel_buffer()
             .map_err(|status| Error::Encode(format!("no pixel buffer (error {status})")))
     }
 
-    /// The pixels of `buffer`, one of the pool's, copied into `frame`, of
-    /// its format and size.
+    /// Copies a pixel buffer of the pool into a frame of the same format and
+    /// size.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the buffer cannot be read, or if the frame does not
+    /// match it.
     #[cfg(test)]
     pub fn read(&self, buffer: &CVPixelBuffer, frame: &mut frame::Video) -> Result<(), Error> {
         copy(buffer, self.ten_bit, |plane, row, bytes| {
@@ -81,8 +95,14 @@ impl Frames {
         })
     }
 
-    /// A buffer from the pool holding `frame`'s pixels, which are in its
-    /// format and size.
+    /// Copies a frame into a pixel buffer from the pool.
+    ///
+    /// The frame must have the format and the size of the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no buffer, or if the frame does not match
+    /// it.
     pub fn copied(&self, frame: &frame::Video) -> Result<CVPixelBuffer, Error> {
         let buffer = self.get()?;
         copy(&buffer, self.ten_bit, |plane, row, bytes| {
@@ -152,14 +172,15 @@ pub(crate) struct Layer {
 }
 
 impl Layer {
-    /// For frames `size` big.
+    /// Creates an empty layer for frames of a size in pixels.
     pub fn new(size: (u32, u32)) -> Self {
         Self::over([0, 0, size.0, size.1])
     }
 
-    /// Over the part of the frames `picture` says, its left and top even,
-    /// width and height: where the picture's fitted in them, bars around
-    /// it.
+    /// Creates an empty layer over a part of the frames.
+    ///
+    /// The values are the left, top, width and height of the part in pixels.
+    /// The left and the top must be even.
     pub fn over([left, top, width, height]: [u32; 4]) -> Self {
         Self {
             size: (width, height),
@@ -173,30 +194,37 @@ impl Layer {
         }
     }
 
+    /// Returns the width and height of the layer in pixels.
     pub fn size(&self) -> (usize, usize) {
         (self.size.0 as usize, self.size.1 as usize)
     }
 
-    /// Nothing shows over the next frame.
+    /// Hides the layer in the next frame.
     pub fn clear(&mut self) {
         self.shows = false;
     }
 
-    /// Whether `drawn` is what's drawn, which then shows over the next
-    /// frame.
+    /// Shows the layer in the next frame if it holds `drawn`, and hides it
+    /// otherwise.
+    ///
+    /// Returns `true` if the layer shows. If it returns `false`, draw the new
+    /// content.
     pub fn show(&mut self, drawn: &Drawn) -> bool {
         self.shows = self.drawn.as_ref().is_some_and(|held| held.is(drawn));
         self.shows
     }
 
-    /// Whether anything shows over the next frame.
+    /// Returns `true` if the layer shows in the next frame.
     pub fn shows(&self) -> bool {
         self.shows
     }
 
-    /// Draw `images`, a display set's, whose canvas goes as `placement`
-    /// has it (`overlay::placed`), in the frames' colors, `coding`; they
-    /// show over the next frame.
+    /// Draws the images of a bitmap subtitle, and shows the layer in the next
+    /// frame.
+    ///
+    /// `placement` has the size of the canvas of the images. It also has the
+    /// left and the width of the canvas, as fractions of the layer width. If
+    /// the GPU cannot draw them, the layer stays hidden.
     pub fn draw_images(
         &mut self,
         drawn: Drawn,
@@ -208,8 +236,9 @@ impl Layer {
         self.drawing(drawn, |gpu| gpu.images(images, placement, size, coding));
     }
 
-    /// Draw `text` in the frames' colors, `coding`; it shows over the next
-    /// frame.
+    /// Draws text, and shows the layer in the next frame.
+    ///
+    /// If the GPU cannot draw the text, the layer stays hidden.
     pub fn draw_text(&mut self, text: Text, coding: &Coding) {
         let size = self.size;
         let drawn = Drawn::Text(Arc::clone(&text.showing));
@@ -245,8 +274,9 @@ impl Layer {
         }
     }
 
-    /// What shows over the next frame, if anything's drawn, for a pass of
-    /// its own to blend in.
+    /// Returns the layer for a pass that blends it itself.
+    ///
+    /// Returns `None` if the layer does not show, or if it is empty.
     pub fn shown(&self) -> Option<Over<'_>> {
         let gpu = self.gpu.as_ref().filter(|_| self.shows)?;
         let [left, top, right, bottom] = gpu.drawn?;
@@ -260,16 +290,25 @@ impl Layer {
         })
     }
 
-    /// Start blending what shows into `frame`, a buffer of a frame it's
-    /// over, P010 if `ten_bit`, else NV12: the blend running, if anything's
-    /// drawn to blend.
+    /// Starts to blend the layer into a pixel buffer.
+    ///
+    /// `ten_bit` tells if the buffer is P010, and not NV12. Returns `None` if
+    /// the layer is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if nothing was drawn before, or if a texture cannot be
+    /// created.
     pub fn blend(&self, frame: &CVPixelBuffer, ten_bit: bool) -> Result<Option<Blend>, String> {
         let gpu = self.gpu.as_ref().ok_or("nothing's drawn")?;
         gpu.blend(frame, ten_bit, (self.size, self.at))
     }
 
-    /// Blend what shows into `frame`, NV12 or P010, as it's blended into
-    /// a frame on its way to the encoder: in a pixel buffer, read back.
+    /// Blends the layer into a frame through a pixel buffer, for tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a copy or the blend fails.
     #[cfg(test)]
     pub fn blend_into(&self, frame: &mut frame::Video) -> Result<(), Error> {
         if !self.shows {
@@ -311,7 +350,11 @@ pub(crate) struct Blend {
 }
 
 impl Blend {
-    /// Wait for it to be done.
+    /// Waits until the blend is complete.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the GPU reports that the blend failed.
     pub fn done(self) -> Result<(), String> {
         let done = finished(&self.commands);
         drop(self.planes);

@@ -1,7 +1,4 @@
-//! Text drawn with gpui's text system, as the player draws it: laid out in
-//! the settings' style and font, or as an ASS script has it, on the whole
-//! of the pixels, then rasterized on the CPU (`raster`) or, on macOS,
-//! painted as the player paints it and rendered by gpui's renderer.
+//! Draws text into the frames of a video with the text system of gpui.
 
 use std::sync::Arc;
 
@@ -14,14 +11,18 @@ use super::{CueLayout, Framing, Places, raster};
 use crate::typeset::{self, Picture, Target, Typeset};
 use crate::{Showing, SubtitleStyle, YCbCr};
 
-/// Lays text out with an app's text system, which has the fonts it shows
-/// and those its files bring, in `font` where the style names none.
+/// A [`typeset::Typesetter`] that uses the text system of an app.
+///
+/// It has the fonts of the app and the fonts that subtitle files bring.
 pub struct Typesetter {
     text_system: Arc<TextSystem>,
     font: SharedString,
 }
 
 impl Typesetter {
+    /// Creates a typesetter.
+    ///
+    /// `font` is the font family to use if the style does not name one.
     pub fn new(text_system: Arc<TextSystem>, font: SharedString) -> Self {
         Self { text_system, font }
     }

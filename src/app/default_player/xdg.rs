@@ -1,7 +1,10 @@
-//! Linux: the app the desktop opens each MIME type with, as `xdg-mime`
-//! says, and Plays' desktop file made it, which writes
-//! `~/.config/mimeapps.list` and asks nothing. Built for tests everywhere,
-//! with a stand-in for `xdg-mime`.
+//! The default player on Linux.
+//!
+//! The desktop has a default app for each MIME type. The tool `xdg-mime` reads
+//! and sets it, without a question to the user. It saves the change in
+//! `~/.config/mimeapps.list` and names each app by its desktop file.
+//!
+//! Tests build this module on every system, with a replacement for `xdg-mime`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,11 +21,11 @@ pub(super) mod linux;
 /// Plays' desktop file, as MIME defaults name it.
 const DESKTOP_FILE: &str = "plays.desktop";
 
-/// `xdg-mime`, and the folders desktop files are found in.
+/// The tool `xdg-mime`, and the folders that contain desktop files.
 pub struct Xdg {
     pub program: PathBuf,
-    /// Each data folder's `applications`: `$XDG_DATA_HOME`'s, then
-    /// `$XDG_DATA_DIRS`'.
+    /// The folder `applications` of each data folder: first the one in
+    /// `$XDG_DATA_HOME`, then those in `$XDG_DATA_DIRS`.
     pub applications: Vec<PathBuf>,
 }
 
@@ -41,9 +44,12 @@ impl Xdg {
             .find(|path| path.is_file())
     }
 
-    /// Why Plays can't be made the default player: its desktop file isn't
-    /// installed, so there's nothing for the MIME types to name.
-    pub fn cant(&self) -> Option<String> {
+    /// Returns the reason that Plays cannot be the default player, or `None`
+    /// if it can.
+    ///
+    /// The desktop file of Plays must be installed, because the MIME types
+    /// refer to it.
+    pub fn unavailable_reason(&self) -> Option<String> {
         self.desktop_file(DESKTOP_FILE).is_none().then(|| {
             "Plays' desktop file isn't installed: the download's install, or \
              script/install-linux, installs it"
@@ -72,8 +78,11 @@ impl Xdg {
         named.unwrap_or_else(|| id.trim_end_matches(".desktop").to_owned())
     }
 
-    /// The app that opens `format`'s files now: Plays if it does for each
-    /// of its MIME types, or else the app that opens the first it doesn't.
+    /// Returns which app opens the files of `format`.
+    ///
+    /// This is Plays if it opens every MIME type of the format. Otherwise it
+    /// is the app for the first type that Plays does not open. It fails if
+    /// `xdg-mime` cannot run or reports an error.
     pub fn opener(&self, format: &'static Format) -> Result<Opener, String> {
         let mut other = None;
         for mime in format.mime {
@@ -93,13 +102,14 @@ impl Xdg {
         })
     }
 
-    /// Each format Plays opens, and its app now.
+    /// Reads each format that Plays can open and its current app.
     pub fn read(&self) -> Result<Vec<Opener>, String> {
         Self::offered().map(|format| self.opener(format)).collect()
     }
 
-    /// Make Plays open `formats`, all at once; then what each opens in now
-    /// says what came of it.
+    /// Makes Plays the default player for all `formats` at once.
+    ///
+    /// The result comes from reading the defaults again.
     pub fn make(&self, formats: &[&'static Format]) -> Made {
         let mime = formats.iter().flat_map(|format| format.mime);
         let ran = Command::new(&self.program)

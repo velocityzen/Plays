@@ -1,14 +1,15 @@
-//! The time, as the system tells it or, in tests, as a test steps it.
-//! What decides by the time takes a clock, the system's in the app, and a
-//! test steps its own, so a busy machine doesn't change what's decided. A
-//! thread that waits for a time waits on the clock too (`wait_until`,
-//! `sleep_until`), and one that waits for a message, on a channel of the
-//! clock's (`channel`): on the system's, that long; on one a test steps,
-//! till it's stepped there.
+//! A clock that tests can control.
 //!
-//! Outside tests (the `testing` feature), a clock is the system's alone
-//! and holds nothing: it reads `Instant::now()`, and its waits are a plain
-//! sleep, a `Stop`'s wait and a channel's `recv_timeout`.
+//! Code that depends on the time takes a [`Clock`]. The application passes the
+//! clock of the system. A test passes its own clock and moves it forward, so a
+//! slow computer does not change the result.
+//!
+//! A thread can wait on the clock with [`Clock::wait_until`] and
+//! [`Clock::sleep_until`], or wait for a message on a [`channel`] that uses
+//! the clock.
+//!
+//! Without the `testing` feature, a clock adds no cost. It reads
+//! [`Instant::now`], and its waits are the normal waits of the system.
 
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use crate::sync::Stop;
 #[cfg(any(test, feature = "testing"))]
 use crate::sync::Watched;
 
-/// The system's time, or, in tests, one a test steps. Clones read the
+/// The time of the system, or a time that a test controls. All clones show the
 /// same time.
 #[derive(Clone, Debug, Default)]
 pub struct Clock {
@@ -44,12 +45,12 @@ struct Stepped {
 }
 
 impl Clock {
-    /// The system's.
+    /// Returns the clock of the system.
     pub fn system() -> Self {
         Self::default()
     }
 
-    /// The time now.
+    /// Returns the current time.
     #[inline]
     pub fn now(&self) -> Instant {
         #[cfg(any(test, feature = "testing"))]
@@ -59,10 +60,10 @@ impl Clock {
         Instant::now()
     }
 
-    /// Wait till it reads `at` or later, or till `stop` is told, whichever
-    /// comes first: whether it was told. The system's waits as long as is
-    /// left. One a test steps waits till it's stepped there, or till it's
-    /// woken (`wake`) after `stop` is told.
+    /// Waits until the clock reaches `at`, or until `stop` is set.
+    ///
+    /// Returns `true` if `stop` is set. If a test controls the clock, call
+    /// [`wake`](Self::wake) after you set `stop`.
     #[inline]
     pub fn wait_until(&self, at: Instant, stop: &Stop) -> bool {
         #[cfg(any(test, feature = "testing"))]
@@ -78,8 +79,7 @@ impl Clock {
         }
     }
 
-    /// Wait till it reads `at` or later: on the system's, sleep as long as
-    /// is left.
+    /// Waits until the clock reaches `at`.
     #[inline]
     pub fn sleep_until(&self, at: Instant) {
         #[cfg(any(test, feature = "testing"))]
@@ -92,10 +92,11 @@ impl Clock {
         }
     }
 
-    /// Wake the threads waiting on it to look again at what else they wait
-    /// for: whether they were told to stop, or a message came. The
-    /// system's has nothing to wake, as a `Stop` and a channel wake those
-    /// waiting on them.
+    /// Wakes the threads that wait on this clock, so that they look at their
+    /// other conditions again.
+    ///
+    /// The clock of the system does nothing here, because its waits end
+    /// without help.
     #[inline]
     pub fn wake(&self) {
         #[cfg(any(test, feature = "testing"))]
@@ -116,8 +117,8 @@ impl Stepped {
 
 #[cfg(any(test, feature = "testing"))]
 impl Clock {
-    /// One that reads `at` till it's stepped, and goes on only as far as
-    /// it's stepped: for a test.
+    /// Creates a clock for a test. It shows `at`, and moves only when the test
+    /// calls [`step`](Self::step).
     pub fn stepped(at: Instant) -> Self {
         let stepped = Stepped {
             at,
@@ -131,8 +132,9 @@ impl Clock {
         }
     }
 
-    /// Step it on by `by`, and its clones with it, waking those waiting on
-    /// it. The system's goes on of its own, and isn't stepped.
+    /// Moves the clock forward by `by`, and wakes the threads that wait on it.
+    ///
+    /// This has no effect on the clock of the system.
     pub fn step(&self, by: Duration) {
         if let Some(stepped) = &self.stepped {
             let mut stepped = stepped.lock();
@@ -141,17 +143,20 @@ impl Clock {
         }
     }
 
-    /// How many threads wait on it now: none on the system's.
+    /// Returns the number of threads that wait on this clock now. It is always
+    /// zero for the clock of the system.
     pub fn waiting(&self) -> usize {
         self.stepped
             .as_ref()
             .map_or(0, |stepped| stepped.lock().waiting)
     }
 
-    /// Once `count` threads, or more, wait on it with nothing left to do,
-    /// however long that takes: one it was stepped or woken for since
-    /// counts only once it waits again. At once on the system's, which
-    /// nothing waits on.
+    /// Waits until at least `count` threads wait on this clock and have
+    /// nothing else to do.
+    ///
+    /// There is no time limit. A thread that a step or a wake released counts
+    /// again only when it waits again. For the clock of the system, this
+    /// function returns immediately.
     pub fn until_waiting(&self, count: usize) {
         if let Some(stepped) = &self.stepped {
             drop(stepped.wait_until(|state| state.looked >= count));
@@ -166,15 +171,18 @@ impl Clock {
         }
     }
 
-    /// How many deadlines have been started on it: none on the system's.
+    /// Returns the number of deadlines that were started on this clock. It is
+    /// always zero for the clock of the system.
     pub fn deadlines(&self) -> usize {
         self.stepped
             .as_ref()
             .map_or(0, |stepped| stepped.lock().deadlines)
     }
 
-    /// Once `count` deadlines, or more, have been started on it, however
-    /// long that takes: at once on the system's, which counts none.
+    /// Waits until at least `count` deadlines were started on this clock.
+    ///
+    /// There is no time limit. For the clock of the system, this function
+    /// returns immediately.
     pub fn until_deadlines(&self, count: usize) {
         if let Some(stepped) = &self.stepped {
             drop(stepped.wait_until(|state| state.deadlines >= count));
@@ -204,9 +212,9 @@ fn wait(stepped: &Watched<Stepped>, mut ready: impl FnMut(&Stepped) -> bool) {
     }
 }
 
-/// A channel whose receiver waits for a message on `clock`: as `mpsc`'s
-/// does on the system's, and on one a test steps, till it's stepped as
-/// far as it waits, or a message comes, or the senders are gone.
+/// Creates a channel whose receiver measures its waits with `clock`.
+///
+/// With the clock of the system, it works like [`std::sync::mpsc::channel`].
 pub fn channel<T>(clock: &Clock) -> (Sender<T>, Receiver<T>) {
     let (sender, receiver) = mpsc::channel();
     let sender = Sender {
@@ -217,7 +225,8 @@ pub fn channel<T>(clock: &Clock) -> (Sender<T>, Receiver<T>) {
     (sender, Receiver::new(receiver, clock))
 }
 
-/// As `channel`, holding `bound` messages at most.
+/// Creates a channel in the same way as [`channel`], which holds at most
+/// `bound` messages.
 pub fn sync_channel<T>(bound: usize, clock: &Clock) -> (SyncSender<T>, Receiver<T>) {
     let (sender, receiver) = mpsc::sync_channel(bound);
     let sender = SyncSender {
@@ -228,7 +237,7 @@ pub fn sync_channel<T>(bound: usize, clock: &Clock) -> (SyncSender<T>, Receiver<
     (sender, Receiver::new(receiver, clock))
 }
 
-/// Where a `channel`'s messages are sent from, by any of its clones.
+/// The sending side of a [`channel`]. You can clone it.
 pub struct Sender<T> {
     sender: mpsc::Sender<T>,
     #[cfg(any(test, feature = "testing"))]
@@ -236,7 +245,11 @@ pub struct Sender<T> {
 }
 
 impl<T> Sender<T> {
-    /// Send `message`, as `mpsc`'s sender does.
+    /// Sends `message`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the message if the receiver is gone.
     #[inline]
     pub fn send(&self, message: T) -> Result<(), SendError<T>> {
         let sent = self.sender.send(message);
@@ -256,7 +269,7 @@ impl<T> Clone for Sender<T> {
     }
 }
 
-/// Where a `sync_channel`'s messages are sent from.
+/// The sending side of a [`sync_channel`]. You can clone it.
 pub struct SyncSender<T> {
     sender: mpsc::SyncSender<T>,
     #[cfg(any(test, feature = "testing"))]
@@ -264,7 +277,11 @@ pub struct SyncSender<T> {
 }
 
 impl<T> SyncSender<T> {
-    /// Send `message` if there's room, as `mpsc`'s sender does.
+    /// Sends `message` without a wait.
+    ///
+    /// # Errors
+    ///
+    /// Returns the message if the channel is full or if the receiver is gone.
     #[inline]
     pub fn try_send(&self, message: T) -> Result<(), TrySendError<T>> {
         let sent = self.sender.try_send(message);
@@ -274,7 +291,7 @@ impl<T> SyncSender<T> {
     }
 }
 
-/// Where a channel's messages are taken.
+/// The receiving side of a channel.
 pub struct Receiver<T> {
     receiver: mpsc::Receiver<T>,
     #[cfg(any(test, feature = "testing"))]
@@ -294,8 +311,12 @@ impl<T> Receiver<T> {
         }
     }
 
-    /// The next message, waited for `within` at most on the clock: as
-    /// `mpsc`'s `recv_timeout` does on the system's.
+    /// Waits for the next message, for at most the time `within`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no message arrives in time, or if the channel is
+    /// empty and all senders are gone.
     #[inline]
     pub fn recv_within(&self, within: Duration) -> Result<T, RecvTimeoutError> {
         #[cfg(any(test, feature = "testing"))]
@@ -306,10 +327,17 @@ impl<T> Receiver<T> {
         self.receiver.recv_timeout(within)
     }
 
-    /// The next message, waited for till `within` past `read`, a time the
-    /// caller read off the clock a moment ago: on the system's, `within`
-    /// from now, as `mpsc`'s `recv_timeout`. On one a test steps, a step
-    /// made since `read` isn't missed.
+    /// Waits for the next message, until the time `within` after `read`.
+    ///
+    /// Pass a time that you read from the clock a moment ago as `read`. If a
+    /// test moves the clock between that moment and this call, the wait takes
+    /// the step into account. With the clock of the system, the wait starts
+    /// now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no message arrives in time, or if the channel is
+    /// empty and all senders are gone.
     #[cfg_attr(
         not(any(test, feature = "testing")),
         expect(unused_variables, reason = "the system's clock goes on from now")
@@ -323,13 +351,17 @@ impl<T> Receiver<T> {
         self.receiver.recv_timeout(within)
     }
 
-    /// The next message, if one is there.
+    /// Returns the next message if one is there, without a wait.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the channel is empty.
     #[inline]
     pub fn try_recv(&self) -> Result<T, TryRecvError> {
         self.receiver.try_recv()
     }
 
-    /// The messages there now.
+    /// Returns an iterator over the messages that are there now.
     #[inline]
     pub fn try_iter(&self) -> TryIter<'_, T> {
         self.receiver.try_iter()

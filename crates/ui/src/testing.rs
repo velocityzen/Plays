@@ -1,8 +1,14 @@
-//! Driving windows in `#[gpui::test]`s, as someone at the screen would:
-//! find what's shown by its `debug_selector`, click it, press keys, and
-//! Tab through a window's controls. gpui's test platform draws nothing,
-//! so tests check what happens and where things are, not pixels. For this
-//! crate's tests, and other crates' with its `testing` feature.
+//! Helpers for tests that use a window like a person does.
+//!
+//! The functions find an element by its `debug_selector`, click it, press
+//! keys, and move through the controls with Tab. Use them in a
+//! `#[gpui::test]`. The test platform of gpui does not produce pixels, so
+//! tests check what happens and where elements are.
+//!
+//! A function that takes the selector of an element panics if the window does
+//! not show that element, unless its description says otherwise. The module is
+//! available in the tests of this crate, and in other crates with the feature
+//! `testing`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -25,9 +31,10 @@ use crate::theme::frame::{BUTTONS_END, BUTTONS_GAP};
 use crate::theme::layout::TOOLBAR_HEIGHT;
 use crate::theme::{UiFont, pick_ui_font, refresh_system_colors};
 
-/// The UI as an app sets it up, for a test of it alone: its font, the
-/// system's colors, and its keys, with fades at once, as in the app's
-/// tests.
+/// Prepares the user interface for a test of this crate alone.
+///
+/// It sets the font, the system colors and the key bindings of the text field
+/// and the name sheet. It also turns fades off.
 pub fn set_up(cx: &mut App) {
     cx.set_global(UiFont(pick_ui_font(cx)));
     refresh_system_colors(cx);
@@ -36,35 +43,43 @@ pub fn set_up(cx: &mut App) {
     Fades::NONE.set(cx);
 }
 
-/// Draw the window as it is now: what a file says once it opens, say,
-/// doesn't draw it again by itself.
+/// Draws the window again with its current state.
+///
+/// Use it after a change that does not redraw the window by itself.
 pub fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
 }
 
-/// So long that a fade is still well on its way some while after it sets
-/// off, and so short that it's done a moment later (`faded`).
+/// A fade duration that is long enough to check the middle of a fade.
 pub const SLOWLY: Duration = Duration::from_secs(60);
+/// A short fade duration. [`finish_quick_fades`] completes a fade of this
+/// duration.
 pub const QUICKLY: Duration = Duration::from_millis(20);
-/// A moment by the window's clock: what sets off `SLOWLY` gets a little of
-/// the way in it.
+/// A short time, in which a fade of the duration [`SLOWLY`] starts but does
+/// not get far.
 pub const A_MOMENT: Duration = Duration::from_millis(100);
 
-/// Fade the app's panels, menus and tooltips `over` that long each way,
-/// from the next time each sets off.
+/// Sets the duration of the fades of panels, menus and tooltips, in both
+/// directions.
+///
+/// A fade that already runs keeps its duration.
 pub fn fade_over(cx: &mut VisualTestContext, over: Duration) {
     cx.update(|_, cx| Fades::both(over).set(cx));
 }
 
-/// Fades set off `QUICKLY` done, as the window's clock moves on past them.
-pub fn faded(cx: &mut VisualTestContext) {
+/// Moves the clock forward until fades of the duration [`QUICKLY`] are
+/// complete, and draws the window.
+pub fn finish_quick_fades(cx: &mut VisualTestContext) {
     cx.executor().advance_clock(QUICKLY * 3);
     draw(cx);
 }
 
-/// How far in what's drawn at `at` is: the opacity of the topmost backdrop
-/// painted there (a Glass panel's), 0 where none is.
+/// Returns the opacity of the topmost panel at a point of the window, from 0
+/// to 1.
+///
+/// Returns 0 if there is no panel at this point. The function does not find
+/// panels with the Plain look.
 pub fn opacity_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> f32 {
     draw(cx);
     cx.update(|window, _| window.painted_backdrops())
@@ -74,36 +89,45 @@ pub fn opacity_at(cx: &mut VisualTestContext, at: Point<Pixels>) -> f32 {
         .map_or(0., |(_, style)| style.opacity)
 }
 
-/// Where the element tagged `selector` is drawn.
+/// Returns the bounds of the element with this selector.
+///
+/// # Panics
+///
+/// Panics if the window does not show the element.
 pub fn find(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
     draw(cx);
     cx.debug_bounds(selector)
         .unwrap_or_else(|| panic!("nothing on screen is tagged {selector:?}"))
 }
 
-/// Whether anything tagged `selector` is drawn.
+/// Returns `true` if the window shows an element with this selector.
 pub fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     draw(cx);
     cx.debug_bounds(selector).is_some()
 }
 
-/// Each line of text drawn, as it reads (cut short with "…" where it
-/// didn't fit), and where.
+/// Returns each line of text that the window shows, with its bounds.
+///
+/// Truncated text ends with "…", as on the screen.
 pub fn painted(cx: &mut VisualTestContext) -> Vec<(SharedString, Bounds<Pixels>)> {
     draw(cx);
     cx.update(|window, _| window.painted_text())
 }
 
-/// Each icon drawn, by its path, as `icons/{name}.svg`, where, and in what
-/// color: one the app's assets don't have too, which shows nothing.
+/// Returns each icon that the window draws, with its path, its bounds and its
+/// color.
+///
+/// The path has the form `icons/{name}.svg`. The list also contains icons
+/// whose file does not exist, which are not visible.
 pub fn icons(cx: &mut VisualTestContext) -> Vec<(SharedString, Bounds<Pixels>, Hsla)> {
     draw(cx);
     cx.update(|window, _| window.painted_svgs())
 }
 
-/// What the tooltip of the element tagged `selector` says, a line each,
-/// once the mouse has rested on it as long as gpui waits to show one;
-/// nothing if it has none.
+/// Rests the mouse on an element until its tooltip shows, and returns the
+/// lines of the tooltip.
+///
+/// Returns an empty list if the element has no tooltip.
 pub fn tooltip(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String> {
     hover(cx, selector);
     cx.executor().advance_clock(Duration::from_millis(1100));
@@ -118,12 +142,21 @@ pub fn tooltip(cx: &mut VisualTestContext, selector: &'static str) -> Vec<String
         .collect()
 }
 
-/// That the button tagged `button` says `says` but not over the menu it
-/// opens, which shows `row`, however the menu opens: clicked before its
-/// tooltip shows, which then never does, nor as the mouse rests on it
-/// under the menu; or opened by `open` (`false` closes it) while its
-/// tooltip shows, which takes it away till the menu closes.
-pub fn says_nothing_over_its_menu(
+/// Checks that the tooltip of a button does not cover the menu that the button
+/// opens.
+///
+/// The tooltip must not show while the menu is open, and must show again after
+/// the menu closes.
+///
+/// - `button` is the selector of the button.
+/// - `row` is the selector of a row in the menu.
+/// - `says` has the lines of the tooltip.
+/// - `open` opens the menu if its argument is `true`, and closes it otherwise.
+///
+/// # Panics
+///
+/// Panics if the tooltip or the menu does not behave as described.
+pub fn assert_tooltip_hidden_over_menu(
     cx: &mut VisualTestContext,
     button: &'static str,
     row: &'static str,
@@ -158,7 +191,7 @@ pub fn says_nothing_over_its_menu(
     assert_eq!(tooltip(cx, button), says, "{button}: back once it closes");
 }
 
-/// Whether the menu row tagged `selector` is checked: drawn with a ✓.
+/// Returns `true` if the menu row with this selector shows a check mark.
 pub fn checked(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     let row = find(cx, selector);
     painted(cx).into_iter().any(|(text, bounds)| {
@@ -167,8 +200,12 @@ pub fn checked(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     })
 }
 
-/// Scroll what's under the element tagged `selector` with the wheel, a
-/// little at a time, until all of it is in the window.
+/// Scrolls with the mouse wheel until the bottom of the element is inside the
+/// window.
+///
+/// # Panics
+///
+/// Panics if the element is not inside the window after 50 steps.
 pub fn scroll_to(cx: &mut VisualTestContext, selector: &'static str) {
     let height = cx.update(|window, _| window.viewport_size().height);
     for _ in 0..50 {
@@ -186,7 +223,7 @@ pub fn scroll_to(cx: &mut VisualTestContext, selector: &'static str) {
     panic!("{selector:?} doesn't scroll into the window");
 }
 
-/// Scroll what's in the middle of the window back to its top.
+/// Scrolls the content in the middle of the window back to its top.
 pub fn scroll_to_top(cx: &mut VisualTestContext) {
     let size = cx.update(|window, _| window.viewport_size());
     cx.simulate_event(ScrollWheelEvent {
@@ -197,23 +234,22 @@ pub fn scroll_to_top(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Move the mouse to the middle of the element tagged `selector`.
+/// Moves the mouse to the center of an element.
 pub fn hover(cx: &mut VisualTestContext, selector: &'static str) {
     let at = find(cx, selector).center();
     cx.simulate_mouse_move(at, None, Modifiers::none());
     cx.run_until_parked();
 }
 
-/// Click the middle of the element tagged `selector`, the mouse moving
-/// there first, as it does.
+/// Moves the mouse to the center of an element and clicks it.
 pub fn click(cx: &mut VisualTestContext, selector: &'static str) {
     hover(cx, selector);
     let at = find(cx, selector).center();
     cx.simulate_click(at, Modifiers::none());
 }
 
-/// Right-click the middle of the element tagged `selector`, the mouse
-/// moving there first, as it does.
+/// Moves the mouse to the center of an element and clicks it with the right
+/// button.
 pub fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
     hover(cx, selector);
     let at = find(cx, selector).center();
@@ -232,8 +268,7 @@ pub fn right_click(cx: &mut VisualTestContext, selector: &'static str) {
     });
 }
 
-/// Double-click the middle of the element tagged `selector`: a click, then
-/// one the system counts as the second.
+/// Double-clicks the center of an element.
 pub fn double_click(cx: &mut VisualTestContext, selector: &'static str) {
     let at = find(cx, selector).center();
     cx.simulate_click(at, Modifiers::none());
@@ -252,24 +287,23 @@ pub fn double_click(cx: &mut VisualTestContext, selector: &'static str) {
     });
 }
 
-/// Press the middle of the element tagged `selector` and, with the
-/// button down, move the mouse by `by`, a few steps at a time as a mouse
-/// goes, and let go there.
+/// Drags the center of an element by a distance, in a few steps, and releases
+/// the mouse button.
 pub fn drag_by(cx: &mut VisualTestContext, selector: &'static str, by: Point<Pixels>) {
     let from = find(cx, selector).center();
     drag_from(cx, from, by);
 }
 
-/// Press at `from`, the mouse moving there first, and, with the button
-/// down, move the mouse by `by`, a few steps at a time as a mouse goes,
-/// and let go there.
+/// Drags from a point of the window by a distance, in a few steps, and
+/// releases the mouse button.
 pub fn drag_from(cx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>) {
     let at = hold_from(cx, from, by);
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
 }
 
-/// As `drag_from`, but holding the button down at the end: where the
-/// mouse is, to let go there.
+/// Drags like [`drag_from`], but keeps the mouse button pressed.
+///
+/// Returns the final position of the mouse. Release the button there.
 pub fn hold_from(
     cx: &mut VisualTestContext,
     from: Point<Pixels>,
@@ -289,16 +323,21 @@ pub fn hold_from(
     at
 }
 
-/// Drag the middle of the element tagged `from` to the middle of the one
-/// tagged `to`.
+/// Drags the center of the element `from` to the center of the element `to`.
 pub fn drag(cx: &mut VisualTestContext, from: &'static str, to: &'static str) {
     let by = find(cx, to).center() - find(cx, from).center();
     drag_by(cx, from, by);
 }
 
-/// Press keys, as gpui writes them: "secondary-w" is ⌘W on macOS and
-/// Ctrl+W elsewhere; "m", then "space", is "m space". Each is let go
-/// before the next is pressed, as a keyboard does.
+/// Presses and releases keys, one after another.
+///
+/// `keys` has the names that gpui uses, separated by spaces. For example,
+/// "secondary-w" is ⌘W on macOS and Ctrl+W on other systems, and "m space" is
+/// M and then Space.
+///
+/// # Panics
+///
+/// Panics if gpui does not know a key.
 pub fn press(cx: &mut VisualTestContext, keys: &str) {
     let window = cx.update(|window, _| window.window_handle());
     for key in keys.split_whitespace() {
@@ -329,13 +368,13 @@ impl Render for Tabbed {
                     focus::tab(!key.modifiers.shift, window, cx);
                 }
             })
-            .capture_any_mouse_down(|_, window, cx| focus::pressed(window, cx))
+            .capture_any_mouse_down(|_, window, cx| focus::hide_ring(window, cx))
             .child(self.view.clone())
     }
 }
 
-/// The UI set up for tests (`set_up`), with a window that Tab goes
-/// through of the view `build` makes, in front, the keys on it.
+/// Prepares the user interface with [`set_up`] and opens a window like
+/// [`tabbed`].
 pub fn open_tabbed<V: Render>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
@@ -344,8 +383,14 @@ pub fn open_tabbed<V: Render>(
     tabbed(cx, build)
 }
 
-/// A window that Tab goes through of the view `build` makes, in front,
-/// the keys on it, in an app set up as its caller has it.
+/// Opens a window with keyboard navigation for the view that `build` creates.
+///
+/// The window is active and has the keyboard focus. The caller must prepare
+/// the app first, for example with [`set_up`].
+///
+/// # Panics
+///
+/// Panics if gpui does not create the view.
 pub fn tabbed<V: Render>(
     cx: &mut TestAppContext,
     build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
@@ -371,8 +416,10 @@ pub fn tabbed<V: Render>(
     (view, cx)
 }
 
-/// What the ring is round, of the elements tagged `selectors` drawn, if
-/// one.
+/// Returns the selector of the element that has the focus ring around it.
+///
+/// Returns `None` if there is no ring, or if it is around none of the
+/// `selectors`. The window does not need to show all of them.
 pub fn ringed(cx: &mut VisualTestContext, selectors: &[&'static str]) -> Option<&'static str> {
     if !shows(cx, "focus-ring") {
         return None;
@@ -384,8 +431,11 @@ pub fn ringed(cx: &mut VisualTestContext, selectors: &[&'static str]) -> Option<
         .find(|&selector| shows(cx, selector) && around(ring, find(cx, selector)))
 }
 
-/// Press Tab till the ring is round the element tagged `selector`, as
-/// many times as it takes, up to a hundred.
+/// Presses Tab until the element has the focus ring.
+///
+/// # Panics
+///
+/// Panics if the element does not have the ring after 100 presses.
 pub fn tab_to(cx: &mut VisualTestContext, selector: &'static str) {
     for _ in 0..100 {
         press(cx, "tab");
@@ -407,7 +457,10 @@ fn around(ring: Bounds<Pixels>, control: Bounds<Pixels>) -> bool {
         && near(ring.bottom(), control.bottom())
 }
 
-/// Which of the menu rows tagged `rows` is lit as the keys' row, if one.
+/// Returns the selector of the menu row that is highlighted for the keyboard.
+///
+/// Returns `None` if no row is highlighted, or if it is none of the `rows`.
+/// The window does not need to show all of them.
 pub fn lit(cx: &mut VisualTestContext, rows: &[&'static str]) -> Option<&'static str> {
     if !shows(cx, "lit") {
         return None;
@@ -418,8 +471,8 @@ pub fn lit(cx: &mut VisualTestContext, rows: &[&'static str]) -> Option<&'static
         .find(|&row| shows(cx, row) && find(cx, row).contains(&lit))
 }
 
-/// Every handle, as the window's frame puts them: the sides, then the
-/// corners over their ends.
+/// All resize handles of a window frame, in the order of the frame: first the
+/// sides, then the corners.
 pub const HANDLES: [ResizeEdge; 8] = [
     ResizeEdge::Top,
     ResizeEdge::Right,
@@ -431,25 +484,34 @@ pub const HANDLES: [ResizeEdge; 8] = [
     ResizeEdge::BottomLeft,
 ];
 
-/// The app draws the window's decorations from now on, its sides tiled so.
+/// Makes the app draw the window decorations from now on. `tiling` says which
+/// sides are tiled.
 pub fn decorated(cx: &mut VisualTestContext, tiling: Tiling) {
     cx.simulate_decorations(Decorations::Client { tiling });
     cx.run_until_parked();
 }
 
-/// The handles of the window's frame shown, in `HANDLES`' order.
+/// Returns the resize handles that the window frame shows, in the order of
+/// [`HANDLES`].
 pub fn handles_shown(cx: &mut VisualTestContext) -> Vec<ResizeEdge> {
     HANDLES
         .into_iter()
-        .filter(|edge| shows(cx, frame::name(*edge)))
+        .filter(|edge| shows(cx, frame::handle_selector(*edge)))
         .collect()
 }
 
-/// That the window's buttons are where every window has them, the app
-/// drawing its decorations: close as far from its right, halfway down a
-/// toolbar, and the first of them, `first`, a gap after `top`, what runs
-/// along the window's top.
-pub fn buttons_in_place(cx: &mut VisualTestContext, top: &'static str, first: &'static str) {
+/// Checks that the window buttons are at their standard position.
+///
+/// It first makes the app draw the window decorations.
+///
+/// - `top` is the selector of the bar at the top of the window, which must end
+///   one gap before the buttons.
+/// - `first` is the selector of the first button.
+///
+/// # Panics
+///
+/// Panics if a button is at another position.
+pub fn assert_buttons_in_place(cx: &mut VisualTestContext, top: &'static str, first: &'static str) {
     decorated(cx, Tiling::default());
     let inside = find(cx, "framed-window");
     let close = find(cx, "close-window");

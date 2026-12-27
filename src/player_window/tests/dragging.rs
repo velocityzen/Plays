@@ -152,7 +152,9 @@ fn a_block_dragged_shows_its_title_by_the_pointer_while_held(cx: &mut TestAppCon
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "clip-ip.mkv"], true);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[1].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[1].clone()
+        })
         .unwrap();
     let title = block.read_with(&cx, |block, _| block.header_title());
     let drawn = |cx: &mut VisualTestContext| {

@@ -105,7 +105,7 @@ fn it_cant_be_paired_with_once_gone_or_when_it_shows_no_pin() {
 
 #[test]
 fn it_says_how_it_goes_and_which_is_a_failure() {
-    let says = |step: Step| step.says("TV", Asks::Pin);
+    let says = |step: Step| step.message("TV", Asks::Pin);
     assert_eq!(says(Step::Asking), ("Asking TV for a PIN…".into(), false));
     assert_eq!(
         says(Step::Showing { wrong: None }),
@@ -132,7 +132,7 @@ fn it_says_how_it_goes_and_which_is_a_failure() {
 
 #[test]
 fn asking_for_a_password_it_says_so() {
-    let says = |step: Step| step.says("TV", Asks::Password);
+    let says = |step: Step| step.message("TV", Asks::Password);
     assert_eq!(says(Step::Asking), ("Connecting to TV…".into(), false));
     assert_eq!(
         says(Step::Showing { wrong: None }),

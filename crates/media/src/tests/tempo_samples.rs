@@ -36,7 +36,7 @@ const QUIET: f32 = 0.1;
 /// The longest a change may go quiet, in milliseconds: as long as the song
 /// itself does here, no more. A window faded in from silence goes quiet 4
 /// or 5.
-const QUIET_MOST_MS: f64 = 2.0;
+const MAX_QUIET_MS: f64 = 2.0;
 /// How far either side of a change it's listened to for going quiet, in
 /// seconds.
 const AROUND: f64 = 0.25;
@@ -202,7 +202,7 @@ impl Listener {
             .max(change.saturating_sub(frames(AROUND)));
         let quiet = self.quiet_ms(from, change + frames(AROUND));
         assert!(
-            quiet <= QUIET_MOST_MS,
+            quiet <= MAX_QUIET_MS,
             "{what}: quiet for {quiet} ms around the change"
         );
     }

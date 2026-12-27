@@ -1,8 +1,12 @@
-//! Arranging the blocks by hand: one put on a side of another, splitting
-//! its cell, from this window or another; two swapping places; and what
-//! the arrangement keeps up with as blocks come and go. Until one is put
-//! beside another, the blocks are in rows as Settings' columns say. Those
-//! that float over the others (`floating`) are in none.
+//! Arranges the blocks of a window by hand.
+//!
+//! The user can put a block beside another one, which splits the cell of that
+//! one. The block can come from this window or from another one. The user can
+//! also swap two blocks. The arrangement follows when blocks open or close.
+//!
+//! Until the user puts a block beside another one, the blocks are in rows,
+//! with the number of columns from Settings. Blocks that float over the grid
+//! are not part of the arrangement.
 
 use gpui::{App, Context, Entity, EntityId, Pixels, Size};
 use serde_json::Value;
@@ -39,7 +43,9 @@ impl PlayerWindow {
             let block = self.blocks.iter().find(|block| block.entity_id() == id)?;
             Some(block.read(cx).id().to_string())
         };
-        self.arranged.as_ref().map(|arranged| arranged.told(&name))
+        self.arranged
+            .as_ref()
+            .map(|arranged| arranged.to_json(&name))
     }
 
     /// Its blocks as they're laid out now, arranged by hand from here on,
@@ -103,10 +109,12 @@ impl PlayerWindow {
         });
     }
 
-    /// Put its block `id` on `side` of its block `beside`, splitting that
-    /// one's cell, as dropping it there does: both show, neither filling
-    /// the window, nor floating. Shortcuts go to it there. Not beside one
-    /// that floats, which has no cell.
+    /// Puts the block `id` on the given side of the block `beside`, and splits
+    /// the cell of that block.
+    ///
+    /// This is the same as dropping the block there. The block no longer
+    /// floats, no block is maximized anymore, and shortcuts go to `id`.
+    /// Nothing happens if `beside` floats, because it has no cell.
     pub fn place_block(
         &mut self,
         id: EntityId,
@@ -129,10 +137,13 @@ impl PlayerWindow {
         self.blocks_changed(cx);
     }
 
-    /// Take in a block another window let go of on `side` of its block
-    /// `beside`, playing on through its own output, or else through what
-    /// this one plays through; keys go to it, and none fills the window.
-    /// Last, beside its last block, where `beside` isn't in its grid.
+    /// Takes a block from another window, and puts it on the given side of the
+    /// block `beside`.
+    ///
+    /// The block keeps its own audio output, or else uses the output of this
+    /// window. The keys go to it, and no block is maximized anymore. If
+    /// `beside` is not in the grid, the block goes to the end, as in
+    /// [`take_block`](Self::take_block).
     pub fn take_block_beside(
         &mut self,
         block: Entity<Block>,
@@ -156,8 +167,11 @@ impl PlayerWindow {
         self.blocks_changed(cx);
     }
 
-    /// Swap its blocks `a` and `b`, as dropping one on the other's middle
-    /// does: where one floats, the other does then. Shortcuts go to `a`.
+    /// Swaps the blocks `a` and `b`. This is the same as dropping one on the
+    /// middle of the other.
+    ///
+    /// If one of them floats, the other one floats after the swap. Shortcuts
+    /// go to `a`.
     pub fn swap_blocks(&mut self, a: EntityId, b: EntityId, cx: &mut Context<Self>) {
         let (Some(from), Some(to)) = (self.place_of(a), self.place_of(b)) else {
             return;
@@ -173,10 +187,13 @@ impl PlayerWindow {
         self.blocks_changed(cx);
     }
 
-    /// Put `incoming`, a block another window let go of, in its block
-    /// `out`'s place, letting go of that one for the other window to put
-    /// in `incoming`'s, as swapping blocks across windows does. With
-    /// `front`, keys go to `incoming`; else to it if they went to `out`.
+    /// Puts `incoming`, a block from another window, in the place of the block
+    /// `out`.
+    ///
+    /// Returns the block `out`, which the caller can put in the place of
+    /// `incoming` to swap blocks between windows. Returns `None` if `out` is
+    /// not in this window. The keys go to `incoming` if `front` is `true`, or
+    /// if they went to `out` before.
     pub fn exchange_block(
         &mut self,
         out: EntityId,

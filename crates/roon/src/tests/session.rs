@@ -20,7 +20,7 @@ fn does(events: &mut Receiver<Event>, track: Track, state: State) -> Status {
 fn playing(fake: &FakeServer, session: &Session, events: &mut Receiver<Event>) -> Track {
     let track = session.play(&song("http://here/1"), 0.0).unwrap();
     assert!(fake.wait_for(|state| state.playing.is_some()));
-    fake.plays();
+    fake.report_playing();
     does(events, track, State::Playing);
     track
 }
@@ -79,7 +79,7 @@ fn it_says_what_the_track_does() {
     let track = playing(&fake, &session, &mut events);
     let status = session.status().unwrap();
     assert_eq!((status.length, status.at), (Some(60.0), None));
-    fake.is_at(3);
+    fake.report_position(3);
     let Some(Event::Status(at)) = wait(&mut events) else {
         panic!("it didn't say where it is");
     };
@@ -96,8 +96,8 @@ fn where_the_track_before_was_isnt_where_this_one_is() {
     let (session, mut events) = on(&fake);
     session.play(&song("http://here/1"), 0.0).unwrap();
     assert!(fake.wait_for(|state| state.playing.is_some()));
-    fake.is_at(42);
-    fake.plays();
+    fake.report_position(42);
+    fake.report_playing();
     let Some(Event::Status(first)) = wait(&mut events) else {
         panic!("it didn't play");
     };
@@ -144,7 +144,7 @@ fn whats_told_to_a_zone_isnt_while_our_track_doesnt_play_there() {
     let track = session.play(&song("http://here/1"), 0.0).unwrap();
     assert!(fake.wait_for(|state| state.playing.is_some()));
     nothing_told("loading");
-    fake.plays();
+    fake.report_playing();
     fake.finish("EndedNaturally");
     does(&mut events, track, State::Ended);
     nothing_told("ended");
@@ -179,7 +179,7 @@ fn it_goes_on_to_the_next() {
     let next = session.set_next(Some(&song("http://here/2"))).unwrap();
     assert!(fake.wait_for(|state| state.next.is_some()));
     assert_eq!(session.status().unwrap().track, first);
-    fake.go_on();
+    fake.start_next();
     does(&mut events, next.unwrap(), State::Loading);
     does(&mut events, next.unwrap(), State::Playing);
     assert_eq!(fake.state().playing.as_ref().unwrap().url, "http://here/2");
@@ -207,11 +207,11 @@ fn a_next_it_doesnt_go_on_to_can_be_played_then() {
     let media = song("http://here/2");
     session.set_next(Some(&media)).unwrap();
     assert!(fake.wait_for(|state| state.next.is_some()));
-    fake.go_no_further();
+    fake.discard_next();
     does(&mut events, first, State::Ended);
     let again = session.play(&media, 0.0).unwrap();
     assert!(fake.wait_for(|state| state.playing.is_some()));
-    fake.plays();
+    fake.report_playing();
     does(&mut events, again, State::Playing);
 }
 
@@ -260,7 +260,7 @@ fn another_next_or_none_or_something_else_takes_the_place_of_the_next() {
         (state.playing.as_ref()).is_some_and(|playing| playing.url == third.url)
     }));
     assert_eq!(fake.state().next, None);
-    fake.plays();
+    fake.report_playing();
     does(&mut events, played, State::Playing);
 }
 
@@ -324,14 +324,14 @@ fn what_ends_the_session_there_ends_it_here() {
 fn the_volume_set_is_there_once_the_server_says_so() {
     let fake = FakeServer::enabled();
     let (client, _) = let_in(&fake);
-    let (session, _events) = client.session(ZONE).unwrap();
+    let (session, _events) = client.start_session(ZONE).unwrap();
     let volume = || {
         // What it says of one, it says before it answers this.
-        assert!(client.session("no such zone").is_err());
+        assert!(client.start_session("no such zone").is_err());
         session.outputs()[0].volume.unwrap()
     };
     let scale = volume().scale.unwrap();
-    session.set_volume(OUTPUT, scale.at(0.34)).unwrap();
+    session.set_volume(OUTPUT, scale.value_at(0.34)).unwrap();
     assert_eq!(volume().scale.unwrap().value, 17.0);
     session.set_muted(OUTPUT, true).unwrap();
     assert!(volume().muted);

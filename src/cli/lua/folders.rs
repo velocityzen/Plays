@@ -1,4 +1,5 @@
-//! `plays.ls`: what's in a folder, which Lua's own library can't list.
+//! The function `plays.ls`, which lists a folder. The standard library of Lua
+//! cannot do this.
 
 use std::fs;
 use std::path::Path;
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 use super::{Answer, to_lua};
 use crate::files;
 
-/// `plays.ls`, under `plays`.
+/// Adds `plays.ls` to the table `plays`.
 pub fn add(lua: &Lua, plays: &Table) -> mlua::Result<()> {
     plays.set("ls", lua.create_function(ls)?)
 }

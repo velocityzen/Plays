@@ -1,8 +1,9 @@
-//! HTTP/1.1 and RTSP/1.0 messages as they come over a connection: a start
-//! line, headers, and a body as long as `Content-Length` says, in chunks,
-//! or to the end of the stream. What's taken is bounded, so a device
-//! sending nonsense can't fill memory, and `Deadline` bounds how long a
-//! message may take to come.
+//! Reads HTTP/1.1 and RTSP/1.0 messages from a connection.
+//!
+//! A message has a start line, headers and a body. The length of the body
+//! comes from the `Content-Length` header, from chunks, or from the end of the
+//! stream. The size of a message has a limit, and a [`Deadline`] limits the
+//! time that a message can take.
 
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
@@ -17,15 +18,17 @@ const MAX_BODY: usize = 1024 * 1024;
 /// How much is read off a stream at a time.
 const READ: usize = 8 * 1024;
 
-/// A start line and headers.
+/// The start line and the headers of a message.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Head {
+    /// The start line, such as `GET / HTTP/1.1` or `HTTP/1.1 200 OK`.
     pub start: String,
+    /// The names and values of the headers, in order.
     pub headers: Vec<(String, String)>,
 }
 
 impl Head {
-    /// From its lines, which end with CRLF or LF alone.
+    /// Parses the lines of a head. A line can end with CRLF or with LF.
     pub fn parse(text: &str) -> Option<Self> {
         let mut lines = text.lines();
         let start = lines.next()?.trim().to_owned();
@@ -42,7 +45,7 @@ impl Head {
         Some(Self { start, headers })
     }
 
-    /// A header by its name, whatever its case.
+    /// Returns the value of a header. The case of `name` does not matter.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -50,7 +53,7 @@ impl Head {
             .map(|(_, value)| value.as_str())
     }
 
-    /// A response's status.
+    /// Returns the status code, if this is a response.
     pub fn status(&self) -> Option<u16> {
         let mut words = self.start.split_whitespace();
         words
@@ -59,7 +62,7 @@ impl Head {
         words.next()?.parse().ok()
     }
 
-    /// A request's method and path.
+    /// Returns the method and the path, if this is a request.
     pub fn request(&self) -> Option<(&str, &str)> {
         let mut words = self.start.split_whitespace();
         let method = words.next()?;
@@ -71,26 +74,38 @@ impl Head {
     }
 }
 
-/// A head and its body.
+/// A complete message.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Message {
+    /// The start line and the headers.
     pub head: Head,
+    /// The body. It is empty if the message has none.
     pub body: Vec<u8>,
 }
 
 impl Message {
+    /// Returns the value of a header. The case of `name` does not matter.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.head.header(name)
     }
 
+    /// Returns the body as text. Bytes that are not valid UTF-8 become
+    /// replacement characters.
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
     }
 
-    /// The one message on a stream that carries no other, as a connection
-    /// closed after it does; the stream ending first is an error. Its body
-    /// runs to the end when it doesn't say how long it is and `to_end`, as
-    /// a response's does; otherwise it's then empty, as a request's is.
+    /// Reads the only message of a stream, such as a response on a connection
+    /// that closes after it.
+    ///
+    /// The `to_end` argument controls a body without a length. If it is
+    /// `true`, as for a response, the body continues to the end of the stream.
+    /// If it is `false`, as for a request, the body is empty.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the stream fails or ends too early, or if the
+    /// message is not valid or too large.
     pub fn read(stream: impl Read, to_end: bool) -> io::Result<Self> {
         Reader::default()
             .read(stream, to_end)?
@@ -98,8 +113,10 @@ impl Message {
     }
 }
 
-/// Reads messages off a stream, one after another, keeping what it read
-/// past one for the next.
+/// Reads several messages from one stream.
+///
+/// It can read part of the next message in advance, and keeps that part for
+/// the next call.
 #[derive(Default)]
 pub struct Reader {
     buffer: Vec<u8>,
@@ -108,10 +125,16 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// The next message; `None` once the stream ends between messages. Its
-    /// body runs to the end of the stream when it doesn't say how long it
-    /// is and `to_end`; otherwise it's then empty, as on a connection that
-    /// stays open for the next message.
+    /// Reads the next message. Returns `None` if the stream ends between two
+    /// messages.
+    ///
+    /// The `to_end` argument has the same meaning as for [`Message::read`].
+    /// Pass `false` for a connection that stays open.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the stream fails or ends inside a message, or if
+    /// the message is not valid or too large.
     pub fn read(&mut self, mut stream: impl Read, to_end: bool) -> io::Result<Option<Message>> {
         let Some(head) = self.head(&mut stream)? else {
             return Ok(None);
@@ -137,8 +160,10 @@ impl Reader {
         Ok(Some(Message { head, body }))
     }
 
-    /// What was read past the last message: for a connection that goes on
-    /// as something else after it, as one that's now a WebSocket.
+    /// Returns the bytes that were read after the last message.
+    ///
+    /// Use this function when the connection changes to a different protocol,
+    /// such as WebSocket.
     pub fn left(mut self) -> Vec<u8> {
         self.buffer.split_off(self.at)
     }
@@ -292,9 +317,13 @@ fn closed(within: &str) -> io::Error {
     io::Error::new(io::ErrorKind::UnexpectedEof, format!("closed {within}"))
 }
 
-/// What can be told how long a read may wait: a TCP stream, or a borrow
-/// of one.
+/// A stream with a time limit for reads.
 pub trait ReadTimeout {
+    /// Sets the longest time that a read can wait. `None` removes the limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the stream does not accept the limit.
     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
 }
 
@@ -316,9 +345,13 @@ impl<T: ReadTimeout + ?Sized> ReadTimeout for &mut T {
     }
 }
 
-/// What can be told how long a write may wait: a TCP stream, or a borrow
-/// of one.
+/// A stream with a time limit for writes.
 pub trait WriteTimeout {
+    /// Sets the longest time that a write can wait. `None` removes the limit.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the stream does not accept the limit.
     fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
 }
 
@@ -334,10 +367,11 @@ impl<T: WriteTimeout + ?Sized> WriteTimeout for &T {
     }
 }
 
-/// Reads from and writes to a stream until a deadline, each waiting only
-/// as long as is left: a device sending a byte at a time takes no longer
-/// than a whole message may, nor one reading a few at a time, as a write
-/// timing out on Linux hands back what it sent and goes on.
+/// A stream with a time limit for a whole message.
+///
+/// A normal time limit applies to each read or write. A device that sends one
+/// byte at a time never reaches such a limit. With this type, all reads and
+/// writes together must finish before the deadline.
 pub struct Deadline<S> {
     stream: S,
     /// What's left is read off, the system's but in a test.
@@ -348,22 +382,22 @@ pub struct Deadline<S> {
 }
 
 impl<S> Deadline<S> {
-    /// Reads from and writes to `stream` that are to be done `within` from
-    /// now.
+    /// Wraps `stream` with a deadline that is the time `within` from now.
     pub fn new(stream: S, within: Duration) -> Self {
         let mut deadline = Self::unset(stream);
         deadline.start(within);
         deadline
     }
 
-    /// `stream`, with no deadline until one is started.
+    /// Wraps `stream` without a deadline. Call [`start`](Self::start) to set
+    /// one.
     pub fn unset(stream: S) -> Self {
-        Self::timed_by(stream, Clock::system())
+        Self::with_clock(stream, Clock::system())
     }
 
-    /// `stream`, with no deadline until one is started, its deadlines
-    /// read off `clock`: as a test has it, stepping the clock.
-    pub fn timed_by(stream: S, clock: Clock) -> Self {
+    /// Wraps `stream` without a deadline, and measures later deadlines with
+    /// `clock`.
+    pub fn with_clock(stream: S, clock: Clock) -> Self {
         Self {
             stream,
             clock,
@@ -371,21 +405,23 @@ impl<S> Deadline<S> {
         }
     }
 
-    /// Reads and writes from now on are to be done `within` from now: for
-    /// the next message on a connection that carries many.
+    /// Sets the deadline to the time `within` from now, for example before
+    /// each message.
     pub fn start(&mut self, within: Duration) {
         self.start_from(self.clock.now(), within);
     }
 
-    /// Reads and writes from now on are to be done `within` from `from`,
-    /// read off the clock before: as for a connection timed from when it
-    /// was taken, its stream had after.
+    /// Sets the deadline to the time `within` after `from`.
+    ///
+    /// Use this function when the time started before the stream was wrapped,
+    /// for example when the connection was accepted.
     pub fn start_from(&mut self, from: Instant, within: Duration) {
         self.until = from.checked_add(within);
         #[cfg(any(test, feature = "testing"))]
         self.clock.note_deadline();
     }
 
+    /// Returns the wrapped stream.
     pub fn get_ref(&self) -> &S {
         &self.stream
     }

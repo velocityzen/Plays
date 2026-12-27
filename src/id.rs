@@ -1,11 +1,13 @@
-//! The ids windows and blocks keep while they're open, a block's from
-//! window to window as it moves, each never another's: what the API, the
-//! command line and Lua name them by.
+//! The ids of windows and blocks.
+//!
+//! A window or a block keeps its id as long as it is open. A block also keeps
+//! it when it moves to another window. The API, the command line and Lua
+//! scripts use these ids.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// A window's or a block's id: given once, and never to another.
+/// The id of a window or a block. Two of them never have the same id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Id(u32);
 
@@ -13,12 +15,12 @@ pub struct Id(u32);
 static GIVEN: AtomicU32 = AtomicU32::new(0);
 
 impl Id {
-    /// One not given before.
+    /// Returns a new id.
     pub fn next() -> Self {
         Self(spread(GIVEN.fetch_add(1, Ordering::Relaxed) + 1))
     }
 
-    /// The id `n`, for tests that name one.
+    /// Returns the id with the number `n`, for a test.
     #[cfg(test)]
     pub const fn of(n: u32) -> Self {
         Self(n)

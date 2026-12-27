@@ -1,8 +1,24 @@
-//! The system's keychain, to keep secrets in: macOS's login keychain, or
-//! on Linux the Secret Service (GNOME Keyring, KWallet), in its default
-//! collection. Each secret is text, kept by the service it's for and an
-//! account. Where there's none to keep them in, or it's locked, each call
-//! says so, asking nothing of the user.
+//! Stores secrets in the keychain of the operating system.
+//!
+//! On macOS, this crate uses the login keychain. On Linux, it uses the default
+//! collection of the Secret Service, which GNOME Keyring and KWallet provide.
+//!
+//! A secret is a piece of text, identified by a service and an account. A
+//! [`Keychain`] holds the secrets of one service. If there is no keychain, or
+//! if it is locked, each call returns an error. No call asks the user for a
+//! password.
+//!
+//! # Examples
+//!
+//! ```no_run
+//! use keychain::Keychain;
+//!
+//! let keychain = Keychain::new("Example App");
+//! keychain.set("alice", "Example App: alice", "secret token")?;
+//! assert_eq!(keychain.get("alice")?.as_deref(), Some("secret token"));
+//! keychain.delete("alice")?;
+//! # Ok::<(), keychain::Error>(())
+//! ```
 
 use std::fmt;
 
@@ -31,18 +47,19 @@ mod system {
     }
 }
 
-/// The secrets of a service, as `Plays AirPlay`.
+/// The secrets of one service.
 #[derive(Clone, Debug)]
 pub struct Keychain {
     service: String,
 }
 
-/// Why the keychain didn't do as asked.
+/// The reason that a keychain operation failed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Error(String);
 
 impl Error {
-    /// For `why`, as a keychain of a test's own says.
+    /// Creates an error with this message. Use it in tests that replace the
+    /// keychain with their own.
     pub fn new(why: impl Into<String>) -> Self {
         Self(why.into())
     }
@@ -57,24 +74,45 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Keychain {
+    /// Opens the secrets of `service`, such as `Plays AirPlay`.
+    ///
+    /// This function does not access the keychain, so it does not fail.
     pub fn new(service: impl Into<String>) -> Self {
         Self {
             service: service.into(),
         }
     }
 
-    /// The secret kept as `account`, if one is.
+    /// Returns the secret of `account`, or `None` if there is no such secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the keychain is missing or locked, or if it refuses
+    /// the request.
     pub fn get(&self, account: &str) -> Result<Option<String>, Error> {
         system::get(&self.service, account)
     }
 
-    /// Keep `secret` as `account`, in place of what was kept as it, called
-    /// `label` where the keychain is shown.
+    /// Stores `secret` for `account`, and replaces an earlier secret.
+    ///
+    /// The `label` is the name that the user sees in the keychain application
+    /// of the system.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the keychain is missing or locked, or if it refuses
+    /// the request.
     pub fn set(&self, account: &str, label: &str, secret: &str) -> Result<(), Error> {
         system::set(&self.service, account, label, secret)
     }
 
-    /// No longer keep the secret kept as `account`, if one is.
+    /// Deletes the secret of `account`. It is not an error if there is no such
+    /// secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the keychain is missing or locked, or if it refuses
+    /// the request.
     pub fn delete(&self, account: &str) -> Result<(), Error> {
         system::delete(&self.service, account)
     }

@@ -46,7 +46,7 @@ fn whatever_a_packet_holds_what_it_shows_ends_after_it_starts(tc: TestCase) {
         offset: 1.0,
     };
     let mut decoder = decoder_of(id);
-    let mut words = Words::of_track(id, &decoder, None, None).lengths_given(given);
+    let mut words = Words::of_track(id, &decoder, None, None).with_durations(given);
     for (text, pts, duration) in tc.draw(packets()) {
         let Some(shown) = words.read(&mut decoder, &packet(&text, pts, duration), at) else {
             continue;

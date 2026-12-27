@@ -1,8 +1,12 @@
-//! macOS: the type files of each extension have on this Mac, the app
-//! LaunchServices opens that type with, and Plays made that app, a type
-//! at a time. From macOS 12 that goes through NSWorkspace, which from 26.4
-//! asks the user (Use or Keep) and calls back once they've answered;
-//! before, through LaunchServices, which doesn't ask.
+//! The default player on macOS.
+//!
+//! macOS sets the default app for a file type, not for an extension. This
+//! module finds the types of each extension on this Mac and the app that opens
+//! each type. It then sets Plays for one type at a time.
+//!
+//! From macOS 12, it uses `NSWorkspace`. From macOS 26.4, this asks the user,
+//! who answers "Use" or "Keep". Before macOS 12, it uses LaunchServices, which
+//! does not ask.
 
 use std::ffi::c_void;
 use std::path::Path;
@@ -25,10 +29,14 @@ use objc2_foundation::{NSBundle, NSError, NSObjectProtocol, NSString};
 
 use super::{Made, Opener, Openers, System};
 
-/// What macOS says and does.
-pub const OWN: System = System { cant, read, make };
+/// The functions for macOS.
+pub const OWN: System = System {
+    unavailable_reason,
+    read,
+    make,
+};
 
-/// Plays' bundle identifier, as `resources/macos/Info.plist` has it.
+/// The bundle identifier of Plays, as in `resources/macos/Info.plist`.
 pub const BUNDLE_ID: &str = "com.2dubs.plays";
 
 /// Every role an app can have for a type: viewer, editor and so on.
@@ -68,8 +76,11 @@ fn offered() -> impl Iterator<Item = &'static Format> {
     FORMATS.iter().filter(|format| format.mac.is_some())
 }
 
-/// The type files ending in `.extension` have on this Mac, unless no app
-/// declares one (macOS makes up a `dyn.` one then).
+/// Returns the type that this Mac has for files with `extension`, which has no
+/// leading dot.
+///
+/// Returns `None` if no app declares a type for it. macOS then creates a
+/// temporary identifier that starts with `dyn.`, which is not useful here.
 pub fn type_of(extension: &str) -> Option<String> {
     let class = CFString::from_static_string("public.filename-extension");
     let tag = CFString::new(extension);
@@ -132,8 +143,10 @@ fn app_name(id: &str) -> Option<String> {
     Some(name)
 }
 
-/// The app that opens `format`'s files now: Plays if it does for each
-/// type they have, or else the app that opens the first it doesn't.
+/// Returns which app opens the files of `format`.
+///
+/// This is Plays if it opens every type of the format. Otherwise it is the app
+/// for the first type that Plays does not open.
 pub fn opener(format: &'static Format) -> Opener {
     let (types, _) = types(format);
     let other = types
@@ -150,9 +163,12 @@ pub fn opener(format: &'static Format) -> Opener {
     }
 }
 
-/// Why Plays can't be made the default player: it isn't running as
-/// Plays.app, whose bundle identifier LaunchServices names the app by.
-pub fn cant() -> Option<String> {
+/// Returns the reason that Plays cannot be the default player, or `None` if it
+/// can.
+///
+/// Plays must run as Plays.app, because LaunchServices finds an app by its
+/// bundle identifier.
+pub fn unavailable_reason() -> Option<String> {
     let bundle = CFBundle::main_bundle();
     let ours = bundle
         .info_dictionary()
@@ -166,16 +182,18 @@ pub fn cant() -> Option<String> {
     })
 }
 
-/// Each format Plays opens, and its app now. LaunchServices answers from
-/// any thread.
+/// Reads each format that Plays can open and its current app, in the
+/// background.
 pub fn read(cx: &mut App) -> Task<Openers> {
     cx.background_spawn(async { Ok(offered().map(opener).collect()) })
 }
 
-/// Make Plays open `formats`, a type at a time, waiting for the user to
-/// answer macOS about each before asking about the next; then what each
-/// opens in now says what came of it, once LaunchServices has caught up
-/// with a type answered Use.
+/// Makes Plays the default player for `formats`, one type at a time.
+///
+/// It waits for the answer of the user to each question before it continues
+/// with the next type. The result comes from reading the defaults again. After
+/// the answer "Use", it waits up to two seconds for LaunchServices to report
+/// the change.
 pub fn make(formats: Vec<&'static Format>, cx: &mut App) -> Task<Made> {
     if cfg!(test) {
         panic!("a test would change the apps this Mac opens files with");

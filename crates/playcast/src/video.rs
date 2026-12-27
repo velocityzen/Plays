@@ -1,7 +1,11 @@
-//! The window's right column: what plays, fitted to it with black around
-//! it, and its subtitles over it, as plain text. It draws a picture each
-//! frame while it plays; where its player waits for more, the picture
-//! holds. Its speaker plays the sound of what it's told to, drawn or not.
+//! The video area in the center column of the window.
+//!
+//! It shows the video with black around it, and the subtitles over it as plain
+//! text. While the media plays, each frame of the window draws the current
+//! picture. While the player waits for data, the last picture stays.
+//!
+//! The sound of the session plays through the speaker even if the window does
+//! not draw.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,7 +19,7 @@ use crate::screen::{Frame, Screen};
 use crate::session::{Session, Shared};
 use crate::speaker::Speaker;
 
-/// What the right column shows.
+/// The state of the video area.
 pub struct Video {
     speaker: Option<Speaker>,
     /// The screen it shows, and the picture drawn last.
@@ -25,6 +29,7 @@ pub struct Video {
 }
 
 impl Video {
+    /// Creates an empty video area. With `None` as `speaker`, no sound plays.
     pub fn new(speaker: Option<Speaker>) -> Self {
         Self {
             speaker,
@@ -34,19 +39,21 @@ impl Video {
         }
     }
 
-    /// The picture it shows: its size, and its light.
+    /// Returns the width, the height and the dynamic range of the shown
+    /// picture, or `None` if there is no picture.
     pub fn picture(&self) -> Option<(u32, u32, Light)> {
         self.shown
             .as_ref()
             .map(|shown| (shown.width, shown.height, shown.light))
     }
 
+    /// Returns the speaker, or `None` if there is none.
     #[cfg(test)]
     pub fn speaker(&self) -> Option<&Speaker> {
         self.speaker.as_ref()
     }
 
-    /// Play the sound of what `session` plays.
+    /// Plays the sound of `session`, and stops the sound of the previous one.
     pub fn hear(&self, session: &Session) {
         if let Some(speaker) = &self.speaker {
             let screen = session.screen.as_ref();
@@ -54,7 +61,7 @@ impl Video {
         }
     }
 
-    /// The column, for `session` at `now`.
+    /// Draws the video area for `session` at the time `now`.
     pub fn render(&mut self, session: &Session, now: Instant, window: &mut Window) -> Div {
         if session.screen != self.screen {
             self.screen.clone_from(&session.screen);
@@ -66,7 +73,7 @@ impl Video {
         let mut text = None;
         if let (Some(Shared(screen)), Some(playback)) = (&self.screen, &session.playback) {
             let clock = screen.clock(now);
-            if let Some(frame) = screen.picture_at(clock) {
+            if let Some(frame) = screen.advance_to(clock) {
                 let same = self
                     .shown
                     .as_ref()
@@ -121,11 +128,14 @@ struct Subtitles {
     cues: Vec<Cue>,
 }
 
-/// A cue: when it shows, and its text.
+/// A subtitle cue, which is a text with the time at which it shows.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Cue {
+    /// The start time in seconds.
     pub start: f64,
+    /// The end time in seconds.
     pub end: f64,
+    /// The text, without formatting.
     pub text: String,
 }
 
@@ -141,8 +151,10 @@ impl Subtitles {
     }
 }
 
-/// The cues of WebVTT `files`, each once: a cue that runs on past its
-/// segment is in the next one's too.
+/// Reads the cues from the texts of WebVTT files.
+///
+/// A cue that continues into the next segment is in both files. It is returned
+/// only once. A text that is not WebVTT is skipped.
 pub fn read_cues<'a>(files: impl Iterator<Item = &'a str>) -> Vec<Cue> {
     let mut cues: Vec<Cue> = Vec::new();
     for file in files {
@@ -163,7 +175,9 @@ pub fn read_cues<'a>(files: impl Iterator<Item = &'a str>) -> Vec<Cue> {
     cues
 }
 
-/// The text of `cues` that shows at `clock`, a line each.
+/// Returns the text to show at the position `clock`, in seconds.
+///
+/// Several cues are joined with line breaks. Returns `None` if no cue shows.
 pub fn shown_at(cues: &[Cue], clock: f64) -> Option<String> {
     let lines: Vec<&str> = cues
         .iter()

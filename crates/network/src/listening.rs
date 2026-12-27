@@ -1,8 +1,11 @@
-//! Listening for connections: how every server here takes them, so a fix
-//! in one reaches them all. Each is served on a thread of its own
-//! (`Listening`), but no more at once than a server takes, nor more from
-//! one address than its share (`Connections`); or a server takes them one
-//! after another itself (`Listener`).
+//! Accepts connections.
+//!
+//! There are two ways to run a server:
+//!
+//! - [`Listening`] serves each connection on its own thread. [`Connections`]
+//!   limits how many are open at once, in total and for each address.
+//! - [`Listener`] gives you one connection after another, and you serve them
+//!   yourself.
 
 use std::collections::HashMap;
 use std::io;
@@ -25,10 +28,11 @@ const TAKE_AGAIN: Duration = Duration::from_millis(100);
 const CONNECTION: Token = Token(0);
 const WOKEN: Token = Token(1);
 
-/// A listener whose thread sleeps till there's a connection to take, or
-/// it's told to stop: no timer wakes it. Woken by a `Waker`, not a
-/// connection of its own, as this computer may not reach the address it
-/// listens at, where it isn't let on the local network or has left it.
+/// Waits for connections until it is told to stop.
+///
+/// The wait uses no timer. The [`Stopper`] wakes the thread directly, without
+/// a connection to the listener. Such a connection can fail, for example when
+/// the computer left the network.
 pub struct Listener {
     listener: mio::net::TcpListener,
     poll: Poll,
@@ -36,15 +40,17 @@ pub struct Listener {
     stopper: Arc<Stopper>,
 }
 
-/// What tells a `Listener` to stop, waking it.
+/// Stops a [`Listener`] from another thread.
 pub struct Stopper {
     stop: Stop,
     waker: Waker,
 }
 
 impl Stopper {
-    /// Take no more connections: whether it was woken to see it. If not,
-    /// it stops as the next comes.
+    /// Tells the listener to accept no more connections.
+    ///
+    /// Returns `false` if the listener cannot be woken. It then stops when the
+    /// next connection arrives.
     pub fn stop(&self) -> bool {
         self.stop.stop();
         self.waker
@@ -53,7 +59,7 @@ impl Stopper {
             .is_ok()
     }
 
-    /// Back once it's told to stop, however long that takes.
+    /// Waits until [`stop`](Self::stop) is called. There is no time limit.
     #[cfg(any(test, feature = "testing"))]
     pub fn wait_till_stopped(&self) {
         while !self.stop.wait(Duration::from_secs(3600)) {}
@@ -61,7 +67,11 @@ impl Stopper {
 }
 
 impl Listener {
-    /// Listening with `listener`, and what stops it.
+    /// Creates a listener from a bound socket, and the value that stops it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the operating system cannot watch the socket.
     pub fn new(listener: TcpListener) -> io::Result<(Self, Arc<Stopper>)> {
         listener.set_nonblocking(true)?;
         let mut listener = mio::net::TcpListener::from_std(listener);
@@ -80,9 +90,10 @@ impl Listener {
         Ok((listener, stopper))
     }
 
-    /// The next connection, and where it's from, once there is one; none
-    /// once it's told to stop. It's `Accepted`, so it closes for the other
-    /// end however it's let go of.
+    /// Waits for the next connection, and returns it with the address that it
+    /// comes from.
+    ///
+    /// Returns `None` after the listener is told to stop.
     pub fn take(&mut self) -> Option<(Accepted, IpAddr)> {
         let Self {
             listener,
@@ -135,17 +146,20 @@ fn take(
     None
 }
 
-/// How many connections a server has open at once.
+/// The number of connections that a server keeps open at once.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
+    /// The limit for all connections together.
     pub all: usize,
-    /// How many of them from one address, so that one device, gone wrong
-    /// or meaning harm, doesn't keep out the others.
+    /// The limit for each address, so that one device cannot take all
+    /// connections.
     pub from_one: usize,
 }
 
-/// The connections open, each with whose it is and `of`, what its server
-/// knows of it. More than its `limits` are closed as they come.
+/// The open connections of a server.
+///
+/// A connection over the limit is closed when it arrives. The type `T` is
+/// extra data that the server stores for each connection.
 pub struct Connections<T = ()> {
     limits: Limits,
     /// Each by its number. Watched, so a test waits for as many as it
@@ -154,22 +168,25 @@ pub struct Connections<T = ()> {
     next: AtomicU64,
 }
 
-/// A connection open.
+/// An open connection.
 pub struct Open<T = ()> {
+    /// The address that the connection comes from.
     pub from: IpAddr,
+    /// The extra data of the server.
     pub of: T,
     stream: TcpStream,
 }
 
 impl<T> Open<T> {
-    /// Close it, whatever it's doing: its thread ends as it next reads or
-    /// writes.
+    /// Closes the connection. The next read or write on its thread fails,
+    /// which ends the thread.
     pub fn close(&self) {
         let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
 impl<T: Default> Connections<T> {
+    /// Creates an empty list of connections with these limits.
     pub fn new(limits: Limits) -> Arc<Self> {
         Arc::new(Self {
             limits,
@@ -208,12 +225,13 @@ impl<T: Default> Connections<T> {
 }
 
 impl<T> Connections<T> {
-    /// Those open, by number.
+    /// Locks and returns the open connections, by number.
     pub fn open(&self) -> Changing<'_, HashMap<u64, Open<T>>> {
         self.open.lock()
     }
 
-    /// Close those from the addresses `keep` doesn't keep.
+    /// Closes each connection for which `keep` returns `false`. The argument
+    /// of `keep` is the address of the connection.
     pub fn close_unless(&self, keep: impl Fn(IpAddr) -> bool) {
         for open in self.open().values() {
             if !keep(open.from) {
@@ -222,14 +240,16 @@ impl<T> Connections<T> {
         }
     }
 
-    /// Once `count` are open, however long that takes.
+    /// Waits until exactly `count` connections are open. There is no time
+    /// limit.
     #[cfg(any(test, feature = "testing"))]
     pub fn wait_for(&self, count: usize) {
         self.open.wait_until(|open| open.len() == count);
     }
 }
 
-/// An open connection's place among them, given back once dropped.
+/// A place in the list of open connections. It becomes free when this value is
+/// dropped.
 pub struct Place<T = ()> {
     connections: Arc<Connections<T>>,
     number: u64,
@@ -241,25 +261,29 @@ impl<T> Drop for Place<T> {
     }
 }
 
-/// A connection taken, to be served.
+/// A connection that was accepted and is ready to be served.
 pub struct Taken<T = ()> {
     // Dropped before the stream: whoever sees it closed can open another.
     place: Place<T>,
+    /// The connection.
     pub stream: Accepted,
+    /// The address that the connection comes from.
     pub from: IpAddr,
-    /// When it was taken, by the server's clock.
+    /// The time when the connection was accepted, on the clock of the server.
     pub at: Instant,
 }
 
 impl<T> Taken<T> {
-    /// Its number among the server's `Connections`.
+    /// Returns the number of this connection in [`Connections::open`].
     pub fn number(&self) -> u64 {
         self.place.number
     }
 }
 
-/// Listening at an address, each connection served on a thread of its own,
-/// till it's dropped: then no more are taken, and those open close.
+/// A running server, which serves each connection on its own thread.
+///
+/// When this value is dropped, the server accepts no more connections and
+/// closes the open ones.
 pub struct Listening<T = ()> {
     address: SocketAddr,
     stopper: Arc<Stopper>,
@@ -268,9 +292,18 @@ pub struct Listening<T = ()> {
 }
 
 impl<T: Default + Send + 'static> Listening<T> {
-    /// At `address`, on threads named for `name`, the connections timed by
-    /// `clock` and kept in `connections`. Those `admit` doesn't let in are
-    /// closed as they come, before they take a place or a thread.
+    /// Starts a server at `address`.
+    ///
+    /// The server calls `admit` with the address of each new connection, and
+    /// closes the connection if the result is `false`. It calls `serve` for
+    /// all other connections, on a new thread. The `name` is part of the
+    /// thread names. The server stores its open connections in `connections`,
+    /// and reads the time of arrival from `clock`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the address cannot be used, or if the thread that
+    /// accepts connections cannot start.
     pub fn start(
         address: SocketAddr,
         name: &str,
@@ -320,11 +353,13 @@ impl<T: Default + Send + 'static> Listening<T> {
 }
 
 impl<T> Listening<T> {
-    /// Where, at the port the system picked where it was given none.
+    /// Returns the address of the server. If you started it with port 0, this
+    /// has the port that the system chose.
     pub fn address(&self) -> SocketAddr {
         self.address
     }
 
+    /// Returns the open connections.
     pub fn connections(&self) -> &Arc<Connections<T>> {
         &self.connections
     }

@@ -42,7 +42,7 @@ use ui::theme::layout::WINDOW_SIZE;
 /// hundred bytes.
 pub(crate) fn socket(name: &str) -> PathBuf {
     let folder = std::env::temp_dir().join(format!("plays-{name}-{}", std::process::id()));
-    files::gone_as_test_ends(folder).join(NAME)
+    files::remove_after_test(folder).join(NAME)
 }
 
 /// The folders the tests in `text` name for `socket` or `serving`.
@@ -781,7 +781,7 @@ fn an_event_half_read_by_the_time_given_is_read_whole_the_next_time() {
         writeln!(&stream, r#"load": {{"block_id": "1"}}}}"#).unwrap();
     });
     let clock = Clock::stepped();
-    let mut client = Client::connect_by(&path, clock.clone()).unwrap();
+    let mut client = Client::connect_with_clock(&path, clock.clone()).unwrap();
     client.request(Ask::Hello).unwrap();
     wrote.recv().unwrap();
     let soon = clock.after(Duration::from_millis(100));
@@ -789,7 +789,7 @@ fn an_event_half_read_by_the_time_given_is_read_whole_the_next_time() {
     let stepping = clock.clone();
     let stepping = thread::spawn(move || stepping.step_to(stepping.waited_on()));
     assert_eq!(
-        client.next_event_by(Some(soon)).unwrap(),
+        client.next_event_with_clock(Some(soon)).unwrap(),
         None,
         "half by then"
     );
@@ -797,7 +797,7 @@ fn an_event_half_read_by_the_time_given_is_read_whole_the_next_time() {
     assert_eq!(clock.now(), soon);
     go_on.send(()).unwrap();
     assert_eq!(
-        client.next_event_by(None).unwrap(),
+        client.next_event_with_clock(None).unwrap(),
         Some(("block.playback.ended".into(), json!({"block_id": "1"})))
     );
     plays.join().unwrap();
@@ -810,7 +810,7 @@ fn a_request_unanswered_in_time_may_still_be_done() {
         panic!("taking the socket")
     };
     let clock = Clock::stepped();
-    let mut client = Client::connect_by(&path, clock.clone()).unwrap();
+    let mut client = Client::connect_with_clock(&path, clock.clone()).unwrap();
     // Taken, and never answered.
     let _taken = listener.answering.listener.accept().unwrap();
     let asking = Talking::start(move || client.hello().map_err(said));
@@ -834,7 +834,7 @@ fn a_plays_started_from_the_command_line_is_opened_as_the_app_its_in() {
     let app = Path::new("/Applications/Plays.app/Contents/MacOS/plays");
     let socket = std::ffi::OsStr::new("/tmp/elsewhere/plays.sock");
     let opened = |program, socket| {
-        client::opening(program, socket).map(|open: Command| {
+        client::open_command(program, socket).map(|open: Command| {
             let args = open
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned());
@@ -982,7 +982,7 @@ fn plays_the_clip(cx: &mut VisualTestContext, window: PlayerWindowHandle) {
     wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let files = player_window.players();
+                let files = player_window.all_blocks();
                 files.len() == 1 && files[0].read(cx).summary()["file"] == clip
             })
             .unwrap()
@@ -1179,7 +1179,7 @@ fn a_plays_started_with_files_hands_them_to_the_one_running(cx: &mut TestAppCont
     wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let files = player_window.players();
+                let files = player_window.all_blocks();
                 files.len() == 1 && files[0].read(cx).summary()["file"] == clip
             })
             .unwrap()
@@ -1210,7 +1210,7 @@ fn a_file_whose_name_isnt_utf8_is_handed_over_whole(cx: &mut TestAppContext) {
     wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let files = player_window.players();
+                let files = player_window.all_blocks();
                 files.len() == 1 && files[0].read(cx).summary()["file"] == opened.as_str()
             })
             .unwrap()
@@ -1253,7 +1253,7 @@ fn another_plays(cx: &mut TestAppContext, path: &Path, args: &[&str]) -> Option<
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    testing::ended(cx, plays).status.code()
+    testing::wait_for_exit(cx, plays).status.code()
 }
 
 #[gpui::test]
@@ -1267,7 +1267,7 @@ fn another_plays_started_with_files_hands_them_over_and_exits(cx: &mut TestAppCo
     wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let files = player_window.players();
+                let files = player_window.all_blocks();
                 files.len() == 1 && files[0].read(cx).summary()["file"] == clip
             })
             .unwrap()
@@ -1378,7 +1378,7 @@ fn a_plays_that_cant_open_what_its_handed_says_why(cx: &mut TestAppContext) {
     let (status, why) = handed.unwrap_err();
     assert_eq!(status, 2);
     assert!(why.contains("gopher:// streams aren't supported"), "{why}");
-    let files = window.read_with(&cx, |player_window, _| player_window.players().len());
+    let files = window.read_with(&cx, |player_window, _| player_window.all_blocks().len());
     assert_eq!(files.unwrap(), 0);
 }
 
@@ -1504,7 +1504,7 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
     wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let players = player_window.players();
+                let players = player_window.all_blocks();
                 let first = players.first();
                 first.is_some_and(|block| block.read(cx).player().is_playing())
             })
@@ -1523,7 +1523,7 @@ fn a_cue_is_told_once_to_the_client_that_set_it_though_it_subscribes_again(
     );
     let block = window
         .read_with(&cx, |player_window, cx| {
-            player_window.players()[0].read(cx).id()
+            player_window.all_blocks()[0].read(cx).id()
         })
         .unwrap()
         .to_string();

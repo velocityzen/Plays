@@ -1,8 +1,12 @@
-//! An extension connected to a server: registered with it, which the user
-//! allows once in Roon, and told its zones as they change. It's connected
-//! while it can be, and tries again when it's lost. A thread keeps the
-//! connection, by the client's clock, which a test steps, and another
-//! reads it; requests wait for their answers, matched by id.
+//! A connection to a server as an extension.
+//!
+//! The client registers the extension, and the user allows it once in the
+//! settings of Roon. After that, the server reports its zones each time that
+//! they change.
+//!
+//! One thread keeps the connection open, and connects again when it is lost. A
+//! second thread reads from it. Each request waits for its answer, which has
+//! the same number.
 
 use std::collections::HashMap;
 use std::io;
@@ -37,25 +41,30 @@ const PING: &str = "com.roonlabs.ping:1/ping";
 const REGISTER: &str = "com.roonlabs.registry:1/register";
 const SUBSCRIBE: &str = "com.roonlabs.transport:2/subscribe_zones";
 
-/// What an extension says it is, as Roon's settings list it.
+/// The description of an extension, which Roon shows in its settings.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Extension {
-    /// Its id, as `com.example.extension`, which the server knows it by.
+    /// A unique name in reverse domain order, such as `com.example.player`.
+    /// The server recognizes the extension by this value.
     pub id: String,
+    /// The name of the extension.
     pub name: String,
+    /// The version of the extension.
     pub version: String,
+    /// The name of the person or company that publishes the extension.
     pub publisher: String,
 }
 
-/// How far a client is with its server.
+/// The state of the connection to a server.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Standing {
-    /// Not connected: yet, or until it's tried again.
+    /// There is no connection. The client continues to try.
     Away,
-    /// Connected, and waiting for the user to enable the extension in
+    /// The client is connected, but the user has not enabled the extension in
     /// Roon.
     Asking,
-    /// Enabled: it's told the zones, and may play.
+    /// The extension is enabled. The client knows the zones and can start
+    /// sessions.
     Enabled,
 }
 
@@ -118,28 +127,42 @@ struct Running {
     thread: Option<JoinHandle<()>>,
 }
 
-/// An extension connected to a server, while it can be. Its clones are the
-/// same one, connected until the last is let go of.
+/// A connection to a server, which the client opens again when it is lost.
+///
+/// All clones share one connection. It closes when the last clone is dropped.
 #[derive(Clone)]
 pub struct Client(Arc<Running>);
 
 impl Client {
-    /// Connect to `server` as `extension`, known by the `token` it gave
-    /// the last time, if it did; `keep` is given each it gives. It goes on
-    /// in the background.
+    /// Starts to connect to `server` as `extension`, and returns immediately.
+    ///
+    /// The server gives the extension a token, which identifies it later. Pass
+    /// the stored token of an earlier connection as `token`, so that the user
+    /// does not have to enable the extension again. The client calls `keep`
+    /// with each new token, so that you can store it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the connection thread cannot start.
     pub fn start(
         server: Server,
         extension: Extension,
         token: Option<String>,
         keep: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Self> {
-        Self::start_by(server, extension, token, keep, Clock::system())
+        Self::start_with_clock(server, extension, token, keep, Clock::system())
     }
 
-    /// As `start`, timed by `clock`: how long the server may say nothing,
-    /// when it's connected to again, and how long it's waited to be
-    /// enabled. A test steps it.
-    pub fn start_by(
+    /// Starts to connect in the same way as [`start`](Self::start), but
+    /// measures time with `clock`.
+    ///
+    /// The clock controls how long the server can stay silent, when the client
+    /// connects again, and how long the wait methods wait.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the connection thread cannot start.
+    pub fn start_with_clock(
         server: Server,
         extension: Extension,
         token: Option<String>,
@@ -174,18 +197,24 @@ impl Client {
         })))
     }
 
-    /// The server it's a client of, where it was when started.
+    /// Returns the server that was passed to [`start`](Self::start).
     pub fn server(&self) -> &Server {
         &self.0.inner.server
     }
 
+    /// Returns the current state of the connection.
     pub fn standing(&self) -> Standing {
         self.0.inner.state().standing
     }
 
-    /// Wait `within` at most for the server to be asked to let the
-    /// extension in, from when the user finds it in Roon's Settings.
-    pub fn asked(&self, within: Duration) -> Result<()> {
+    /// Waits until the client is connected and Roon lists the extension in its
+    /// settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unreachable`] if this does not happen within the time
+    /// `within`.
+    pub fn wait_until_connected(&self, within: Duration) -> Result<()> {
         let inner = &self.0.inner;
         let (told, asked) = clock::channel(&inner.clock);
         {
@@ -198,9 +227,14 @@ impl Client {
         (asked.recv_within(within)).map_err(|_| Error::Unreachable)
     }
 
-    /// Wait `within` at most for the extension to be enabled: at once where
-    /// it is, or the server can't be reached.
-    pub fn enabled(&self, within: Duration) -> Result<()> {
+    /// Waits until the user enables the extension.
+    ///
+    /// # Errors
+    ///
+    /// If this does not happen within the time `within`, returns
+    /// [`Error::NotEnabled`]. Returns [`Error::Unreachable`] if there is no
+    /// connection.
+    pub fn wait_until_enabled(&self, within: Duration) -> Result<()> {
         let inner = &self.0.inner;
         let (told, enabled) = clock::channel(&inner.clock);
         {
@@ -220,19 +254,27 @@ impl Client {
         }
     }
 
-    /// The server's zones, by name: none until it's enabled.
+    /// Returns the zones of the server, sorted by name. The list is empty
+    /// until the extension is enabled.
     pub fn zones(&self) -> Vec<Zone> {
         self.0.inner.state().zones.all()
     }
 
-    /// The zone `id`, while there is one.
+    /// Returns the zone with this `id`, if it exists now.
     pub fn zone(&self, id: &str) -> Option<Zone> {
         self.0.inner.state().zones.get(id).cloned()
     }
 
-    /// Begin a session on the zone `id`, which plays what it's given there
-    /// in place of what does. What it says comes over the channel.
-    pub fn session(&self, zone: &str) -> Result<(Session, Receiver<Event>)> {
+    /// Starts a session on the zone with the id `zone`.
+    ///
+    /// The session replaces what the zone plays now. The receiver gets an
+    /// [`Event`] each time that something changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no connection, if the server refuses, or
+    /// if it does not answer in time.
+    pub fn start_session(&self, zone: &str) -> Result<(Session, Receiver<Event>)> {
         Session::begin(self.clone(), zone)
     }
 

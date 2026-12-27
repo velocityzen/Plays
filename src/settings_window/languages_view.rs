@@ -1,8 +1,7 @@
-//! The languages Audio and Subtitles prefer, first first, drawn: a file
-//! opens with its sound, or its subtitles, in the first of them it has.
-//! Each is dragged to another's place, or moves up or down, or goes, and
-//! Add Language puts another last, from a menu what's typed narrows
-//! (`languages`).
+//! The view for the preferred languages on the Audio and Subtitles panes.
+//!
+//! The user can drag a language to another place, move it up or down, remove
+//! it, and add another one from a menu with a search field. See `languages`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,7 +30,8 @@ actions!(language_menu, [AddFirst, Shut]);
 
 const CONTEXT: &str = "LanguageMenu";
 
-/// Return adds the first language the menu shows, and Escape shuts it.
+/// Binds the keys of the menu. Return adds the first language in the menu, and
+/// Escape closes it.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", AddFirst, Some(CONTEXT)),
@@ -259,7 +259,7 @@ fn add_language(
 ) -> AnyElement {
     let id = list.id();
     let menu =
-        (view.language_menu.as_ref()).filter(|menu| menu.list == list && menu.shown.drawn(cx));
+        (view.language_menu.as_ref()).filter(|menu| menu.list == list && menu.shown.is_visible(cx));
     Popover::new(
         SharedString::from(format!("{id}-backdrop")),
         Button::new(SharedString::from(format!("{id}-add")), "Add Language")

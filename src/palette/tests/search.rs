@@ -1,7 +1,7 @@
 use super::*;
 
 fn at(query: &str, text: &str) -> Option<Vec<usize>> {
-    find(query, text).map(|found| found.at)
+    find(query, text).map(|found| found.offsets)
 }
 
 fn score(query: &str, text: &str) -> i32 {
@@ -72,13 +72,16 @@ fn haystack<'a>(title: &'a str, group: &'a str, keywords: &'a [&'a str]) -> Hays
 #[test]
 fn each_word_is_found_in_the_title_the_group_or_a_keyword() {
     let mute = haystack("Mute/Unmute", "Audio", &["sound", "silence"]);
-    assert_eq!(rank("mute", &mute).map(|found| found.at.len()), Some(4));
+    assert_eq!(
+        rank("mute", &mute).map(|found| found.offsets.len()),
+        Some(4)
+    );
     assert!(rank("audio mute", &mute).is_some(), "the group");
     assert!(rank("mute audio", &mute).is_some(), "in any order");
     assert!(rank("silence", &mute).is_some(), "a keyword");
     assert!(rank("mute video", &mute).is_none(), "every word");
     assert_eq!(
-        rank("audio", &mute).map(|found| found.at),
+        rank("audio", &mute).map(|found| found.offsets),
         Some(vec![]),
         "only the title's letters are noted"
     );
@@ -92,7 +95,7 @@ fn a_word_in_the_title_counts_for_more_than_one_elsewhere() {
     assert!(rank("audio", &in_title).unwrap().score > rank("audio", &in_group).unwrap().score);
     let keyword = haystack("Mute/Unmute", "Audio", &["sound"]);
     assert!(
-        rank("sound", &keyword).unwrap().at.is_empty(),
+        rank("sound", &keyword).unwrap().offsets.is_empty(),
         "found where it counts for most"
     );
 }

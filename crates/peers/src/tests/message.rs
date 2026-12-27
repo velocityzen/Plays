@@ -324,7 +324,7 @@ fn what_isnt_one_certificate_is_refused() {
     let long = |bytes: usize| format!("{first}{}\n{last}", "A".repeat(bytes));
     let around = first.len() + last.len() + 1;
     assert!(
-        proven("https://h/a", &long(MOST_CERTIFICATE - around))
+        proven("https://h/a", &long(MAX_CERTIFICATE - around))
             .into_iter()
             .all(|asked| asked.checked().is_ok())
     );
@@ -338,7 +338,7 @@ fn what_isnt_one_certificate_is_refused() {
         format!("{first}MIIB: Az\n{last}"),
         CERTIFICATE.replace("CERTIFICATE", "PRIVATE KEY"),
         format!(" {CERTIFICATE}"),
-        long(MOST_CERTIFICATE - around + 1),
+        long(MAX_CERTIFICATE - around + 1),
     ] {
         for asked in proven("https://h/a", &not_one) {
             let why = asked.checked().unwrap_err();
@@ -368,13 +368,13 @@ fn a_cast_id_of_more_than_its_most_bytes_is_refused() {
             ..Load::new("http://h/a.mkv")
         }))
     };
-    assert!(load("c".repeat(MOST_CAST)).checked().is_ok());
-    assert!(load("é".repeat(MOST_CAST / 2)).checked().is_ok());
+    assert!(load("c".repeat(MAX_CAST)).checked().is_ok());
+    assert!(load("é".repeat(MAX_CAST / 2)).checked().is_ok());
     assert_eq!(
-        load("c".repeat(MOST_CAST + 1)).checked(),
+        load("c".repeat(MAX_CAST + 1)).checked(),
         Err("a cast id of 65 bytes".to_owned())
     );
-    assert!(load("é".repeat(MOST_CAST / 2 + 1)).checked().is_err());
+    assert!(load("é".repeat(MAX_CAST / 2 + 1)).checked().is_err());
 }
 
 #[test]

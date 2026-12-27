@@ -1,7 +1,10 @@
-//! HEVC's decoder configuration record (hvcC), as MP4's sample entry holds
-//! it. One for `hev1` may leave the parameter sets to the samples; one for
-//! `hvc1` or `dvh1`, what Apple's players take, has them, so a copy into
-//! fragmented MP4 is given its first keyframe's.
+//! Parameter sets for the header of HEVC video in fragmented MP4.
+//!
+//! Parameter sets are the settings that a decoder needs before the first
+//! picture. An MP4 file with the tag `hev1` can have them only in its
+//! pictures. The tags `hvc1` and `dvh1`, which Apple players need, require
+//! them in the header (the hvcC record). For a copy into fragmented MP4, this
+//! module adds those of the first keyframe to the header.
 
 use ffmpeg::format::context::Input;
 use ffmpeg_next as ffmpeg;
@@ -60,11 +63,11 @@ pub(crate) fn lacks_parameter_sets(record: &[u8]) -> bool {
 /// The most parameter sets of a kind a stream has: their ids go to 15 for
 /// VPS and SPS, and to 63 for PPS. More, in a sample, are from a broken or
 /// hostile file, and each looked for among the rest would take for ever.
-const MOST_OF_A_KIND: usize = 64;
+const MAX_PER_KIND: usize = 64;
 
 /// `record` with the parameter sets it lacks from `sample`, a keyframe whose
 /// NAL units each follow a length as the record says: those of the base
-/// layer, each once, `MOST_OF_A_KIND` of each at most. None where it lacks
+/// layer, each once, `MAX_PER_KIND` of each at most. None where it lacks
 /// none, isn't a record, or the sample doesn't carry all it lacks.
 pub(crate) fn completed(record: &[u8], sample: &[u8]) -> Option<Vec<u8>> {
     let (length_size, arrays) = read(record)?;
@@ -95,7 +98,7 @@ pub(crate) fn completed(record: &[u8], sample: &[u8]) -> Option<Vec<u8>> {
         let (kind, layer) = ((header >> 1) & 0x3f, ((header & 1) << 5) | (layer >> 3));
         if let Some((_, units)) = found.iter_mut().find(|(first, _)| first & 0x3f == kind)
             && layer == 0
-            && units.len() < MOST_OF_A_KIND
+            && units.len() < MAX_PER_KIND
             && !has(units, unit)
         {
             units.push(unit);

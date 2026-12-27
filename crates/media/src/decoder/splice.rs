@@ -1,9 +1,14 @@
-//! What of an HLS stream was handed on as its versions follow each other:
-//! each version's packets go on in the first input's streams and time
-//! bases, those handed on already are left out, and a stream's new setup
-//! comes with its next packet. A picture's comes with each keyframe too,
-//! while it is not the first input's: a decoder opened again, as after a
-//! seek or on the CPU after the GPU, is opened with the first input's.
+//! Joins the packets of several versions of an HLS stream into one.
+//!
+//! The packets of each version get the streams and time bases of the first
+//! input. Packets that were already passed on are left out. If a stream has
+//! new setup data for its decoder, the data comes with the next packet of the
+//! stream.
+//!
+//! For video, the setup data also comes with each keyframe while it differs
+//! from that of the first input. This is necessary because a decoder that
+//! opens again, for example after a seek, starts with the setup data of the
+//! first input.
 
 use ffmpeg::{Packet, Rational, codec, media};
 use ffmpeg_next as ffmpeg;
@@ -61,7 +66,8 @@ pub(super) struct Splice {
 }
 
 impl Splice {
-    /// The first input's `streams`, with the setup each has.
+    /// Creates the splice for the streams of the first input. `extradata` is
+    /// the setup data of each stream.
     pub fn new(streams: Vec<Stream>, extradata: Vec<Vec<u8>>) -> Self {
         Self {
             bases: streams.iter().map(|stream| stream.time_base).collect(),
@@ -74,12 +80,15 @@ impl Splice {
         }
     }
 
+    /// Returns the streams of the first input.
     pub fn streams(&self) -> &[Stream] {
         &self.streams
     }
 
-    /// `packet`, as the first input's streams have it; `None` if it was
-    /// handed on already, from the input before.
+    /// Returns `packet` with the stream and time base of the first input.
+    ///
+    /// Returns `None` if the previous input already gave this part of the
+    /// stream.
     pub fn handed(&mut self, mut packet: Packet) -> Option<Packet> {
         let index = packet.stream();
         let stream = self.streams.get(index)?;
@@ -108,14 +117,19 @@ impl Splice {
         Some(packet)
     }
 
-    /// The next input is read next: what was handed on is kept, for its
-    /// packets that start before to be left out.
+    /// Tells the splice that the packets of the next input follow.
+    ///
+    /// From now on, packets that start before the end of the previous input
+    /// are left out.
     pub fn switched(&mut self) {
         self.spliced = Some(self.reached.clone());
     }
 
-    /// Stream `index` of the input read now has `base` and `extradata`: a
-    /// setup other than its decoder's is handed on with its next packet.
+    /// Sets the time base and the setup data of the stream `index` in the
+    /// current input.
+    ///
+    /// Setup data that is new for the decoder comes with the next packet of
+    /// the stream.
     pub fn follow(&mut self, index: usize, base: Rational, extradata: &[u8]) {
         self.bases[index] = base;
         if extradata != self.extradata[index].as_slice() {
@@ -124,7 +138,8 @@ impl Splice {
         }
     }
 
-    /// A seek: what comes next is handed on, whatever was before.
+    /// Tells the splice that a seek happened. All packets that follow are
+    /// passed on.
     pub fn seeked(&mut self) {
         self.spliced = None;
         self.reached.fill(None);

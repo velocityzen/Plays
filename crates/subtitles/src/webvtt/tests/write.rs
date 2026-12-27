@@ -18,7 +18,7 @@ fn writes_cues_where_they_go_their_words_escaped() {
         &[text(r"{\an6}aside"), text("below")],
     );
     let mut boxed = text(r"{\an7}boxed");
-    boxed.cue_box = CueBox::of("line:10% align:right");
+    boxed.cue_box = CueBox::parse("line:10% align:right");
     write_cue(&mut out, (5.0, 6.0), &[boxed]);
     write_cue(&mut out, (7.0, 8.0), &[]);
     assert_eq!(

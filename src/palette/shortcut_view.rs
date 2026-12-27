@@ -1,12 +1,15 @@
-//! Changing a command's shortcut in the palette: ⌘Return on its row, or
-//! Change Shortcut in the footer. Its keys are listed under a heading,
-//! each picked to be removed with Return or a click; any other key pressed
-//! is added, taken from a command that had it, which a note names. The
-//! arrows move among the keys, and Escape goes back to the commands.
+//! The change of a command's keys in the palette.
 //!
-//! While it waits for keys, the palette has the focus and its key context
-//! has `Recording`, so keys that work anywhere or in a player stay out of
-//! the way, as in Settings → Shortcuts, whose saving it shares
+//! The user starts it with ⌘Return on a command, or with Change Shortcut in
+//! the footer. The palette then lists the keys of the command under a heading.
+//! Return or a click removes the selected key. Any other key that the user
+//! presses is added. If another command had this key, that command loses it
+//! and a note names it. The arrow keys move the selection, and Escape returns
+//! to the commands.
+//!
+//! During the change, the palette itself has the focus, and its key context
+//! contains `Recording`. Other key bindings are therefore not active. Settings
+//! → Shortcuts works in the same way and saves with the same function
 //! (`hotkeys::record`).
 
 use gpui::prelude::*;

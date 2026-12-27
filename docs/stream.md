@@ -199,7 +199,7 @@ These samples are too big to commit. They are in `ignore/`:
 
 - HEVC Main 10 HLG, 4K60, Dolby Vision 8.4, AAC (MOV), in open GOPs:
   its lighter versions made in HLG for an Apple TV 4K, and in H.264 SDR
-  for a TV of 1080p; a device moving between versions at each segment
+  for a TV of 1080p. Also a device that changes the version at each segment
 - HEVC 4K Dolby Vision 7 FEL: Matroska, MP4 with AC-3 5.1, and DTS 5.1
 - HEVC 4K Dolby Vision 7 FEL in one track, no sound: cast composed from
   the middle, to an Apple TV 4K as HDR10, made 3.5 times as fast as it

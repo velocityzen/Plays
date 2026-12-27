@@ -1,22 +1,24 @@
-//! How a window's blocks are arranged: in rows, as Settings' columns lay
-//! them out as files open into it; or as they were put beside each other,
-//! a tree of cells split side by side or one over another, each part
-//! taking its share of the room: as many cells as its blocks need along
-//! the split, each block's cell as big as every other's.
+//! The arrangement of the blocks in the grid of a window.
+//!
+//! The blocks are in rows, with the number of columns from Settings, until the
+//! user puts one beside another. From then on, the arrangement is a tree. A
+//! node is a block, or a split of its space side by side or one above another.
+//! Each part of a split gets space for the cells that it needs, so all blocks
+//! have cells of the same size.
 
 use gpui::{Bounds, EntityId, Pixels, Point, Size, point, px, size};
 use serde_json::{Value, json};
 
 use super::focus::Toward;
 
-/// Side by side, or one over another.
+/// The direction of a split: side by side, or one above another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
     Row,
     Column,
 }
 
-/// Which side of a block another goes on, beside it.
+/// A side of a block, where another block can go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Left,
@@ -26,7 +28,7 @@ pub enum Side {
 }
 
 impl Side {
-    /// Each side, as the API names it.
+    /// All sides, with their names in the API.
     pub const NAMED: [(Side, &'static str); 4] = [
         (Side::Left, "left"),
         (Side::Right, "right"),
@@ -34,7 +36,7 @@ impl Side {
         (Side::Below, "below"),
     ];
 
-    /// Its name, as the API gives it.
+    /// Returns the name of the side in the API.
     pub fn name(self) -> &'static str {
         Self::NAMED
             .iter()
@@ -42,7 +44,7 @@ impl Side {
             .map_or("left", |&(_, name)| name)
     }
 
-    /// The side `name` names.
+    /// Returns the side with this name in the API, or `None` if there is none.
     pub fn named(name: &str) -> Option<Side> {
         Self::NAMED
             .iter()
@@ -63,9 +65,11 @@ impl Side {
         matches!(self, Side::Right | Side::Below)
     }
 
-    /// The side of `bounds` a block dropped at `at` goes on: the edge
-    /// it's nearest, within a quarter of the way across; none in the
-    /// middle, where it takes the other's place.
+    /// Returns the side of `bounds` where a block dropped at `at` goes.
+    ///
+    /// This is the nearest edge, if it is closer than a quarter of the width
+    /// or the height. Returns `None` in the middle, where the dropped block
+    /// takes the place of the other one.
     pub fn at(at: Point<Pixels>, bounds: Bounds<Pixels>) -> Option<Side> {
         let across = |at: Pixels, from: Pixels, length: Pixels| {
             if length > Pixels::ZERO {
@@ -94,8 +98,10 @@ impl Side {
 /// goes beside it rather than in its place.
 const EDGE: f32 = 0.25;
 
-/// A cell of the window: a block, room left in a short last row of the
-/// grid, or cells split side by side or one over another.
+/// A part of the space of a window.
+///
+/// This is a block, an empty cell at the end of the last row, or a split into
+/// parts.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
     Block(EntityId),
@@ -103,7 +109,8 @@ pub enum Node {
     Split(Axis, Vec<Part>),
 }
 
-/// One of the cells a split holds, and its share of the room.
+/// A part of a split, with its share of the space. The share is relative to
+/// the shares of the other parts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
     pub share: f32,
@@ -117,7 +124,10 @@ impl Part {
 }
 
 impl Node {
-    /// `blocks` in rows of `columns`, the last row's room left as it is.
+    /// Arranges `blocks` in rows with the given number of columns. Returns
+    /// `None` if there are no blocks.
+    ///
+    /// If the last row is not full, the rest of it stays empty.
     pub fn grid(blocks: &[EntityId], columns: usize) -> Option<Node> {
         let columns = columns.max(1);
         let mut rows: Vec<Part> = blocks
@@ -138,7 +148,8 @@ impl Node {
         }
     }
 
-    /// Its blocks, in order: across, then down, part by part.
+    /// Returns the blocks in order, part by part: from left to right in a row,
+    /// and from top to bottom in a column.
     pub fn blocks(&self) -> Vec<EntityId> {
         let mut blocks = Vec::new();
         self.each_block(&mut |id| blocks.push(id));
@@ -153,21 +164,21 @@ impl Node {
         }
     }
 
-    /// The same, with no room left: what a grid is once arranged by hand,
-    /// its rows and the cells in them as they were, each its share.
+    /// Removes the empty cells, and gives their space to the other cells of
+    /// the row. Returns `None` if no block is left.
     pub fn without_gaps(self) -> Option<Node> {
         self.kept(&|node| !matches!(node, Node::Gap))
     }
 
-    /// The same without the block `id`, the others taking its room; none
-    /// once none is left.
+    /// Removes the block `id`, and gives its space to the other blocks.
+    /// Returns `None` if no block is left.
     pub fn without(self, id: EntityId) -> Option<Node> {
         self.kept(&|node| *node != Node::Block(id))
             .map(Node::balanced)
     }
 
-    /// The same with only the blocks `keep` keeps, each taking the room of
-    /// those gone; none with none.
+    /// Keeps only the blocks for which `keep` returns `true`, and gives them
+    /// the space of the others. Returns `None` if no block is left.
     pub fn only(self, keep: &impl Fn(EntityId) -> bool) -> Option<Node> {
         self.kept(&|node| !matches!(node, Node::Block(id) if !keep(*id)))
             .map(Node::balanced)
@@ -187,9 +198,11 @@ impl Node {
         }
     }
 
-    /// The same with the block `id` on `side` of the block `beside`,
-    /// splitting its cell in two, or beside it in a split the same way;
-    /// as it is, if `beside` isn't in it.
+    /// Adds the block `id` on the given side of the block `beside`.
+    ///
+    /// This splits the cell of `beside`, or adds a part if the cell is already
+    /// in a split of the same direction. If `beside` is not in the
+    /// arrangement, the block is not added.
     pub fn with(self, id: EntityId, beside: EntityId, side: Side) -> Node {
         self.put(id, beside, side).balanced()
     }
@@ -257,7 +270,7 @@ impl Node {
         (Node::Split(axis, parts), wide, high)
     }
 
-    /// The same with the blocks `a` and `b` in each other's places.
+    /// Swaps the places of the blocks `a` and `b`.
     pub fn swapped(mut self, a: EntityId, b: EntityId) -> Node {
         self.each_block_mut(&mut |id| {
             if *id == a {
@@ -269,7 +282,7 @@ impl Node {
         self
     }
 
-    /// The same shape with its blocks in `order`, place by place.
+    /// Fills the places of the arrangement with the blocks in `order`.
     pub fn refilled(mut self, order: &[EntityId]) -> Node {
         let mut order = order.iter();
         self.each_block_mut(&mut |id| {
@@ -290,7 +303,7 @@ impl Node {
         }
     }
 
-    /// Where each block is in a window `room` big.
+    /// Returns the bounds of each block in a window with the size `room`.
     pub fn cells(&self, room: Size<Pixels>) -> Vec<(EntityId, Bounds<Pixels>)> {
         let mut cells = Vec::new();
         self.lay_out(
@@ -326,9 +339,11 @@ impl Node {
         }
     }
 
-    /// The blocks as they're read in a window `room` big: row by row from
-    /// the top, each row from the left. Cells starting within a pixel of
-    /// each other start level, as parts laid out by other splits may.
+    /// Returns the blocks in reading order in a window with the size `room`:
+    /// row by row from the top, and each row from the left.
+    ///
+    /// Cells whose top edges differ by less than a pixel count as one row,
+    /// because the positions in different splits can differ slightly.
     pub fn reading_order(&self, room: Size<Pixels>) -> Vec<EntityId> {
         let coordinate = |at: Pixels| f32::from(at);
         let mut cells = self.cells(room);
@@ -341,10 +356,13 @@ impl Node {
         read
     }
 
-    /// The block `toward` the block `id` in a window `room` big, as they're
-    /// laid out: the one just past its edge there, level with its middle,
-    /// the first where two meet there. Not before or after it in their
-    /// order.
+    /// Returns the block next to the block `id` in the direction `toward`, in
+    /// a window with the size `room`.
+    ///
+    /// This is the block directly past the middle of the edge. If two blocks
+    /// meet there, it is the first of them. The result is `None` for
+    /// [`Toward::Previous`] and [`Toward::Next`], which refer to the order of
+    /// the blocks.
     pub fn neighbor(&self, id: EntityId, toward: Toward, room: Size<Pixels>) -> Option<EntityId> {
         let cells = self.cells(room);
         let &(_, from) = cells.iter().find(|(block, _)| *block == id)?;
@@ -352,9 +370,11 @@ impl Node {
             .filter(|&beside| beside != id)
     }
 
-    /// The block just past the edge of `from` that's `toward` there, level
-    /// with its middle, in a window `room` big; the first where two meet
-    /// there.
+    /// Returns the block directly past the edge of `from` in the direction
+    /// `toward`, in a window with the size `room`.
+    ///
+    /// It works in the same way as [`neighbor`](Self::neighbor), but for any
+    /// area of the window.
     pub fn beyond(
         &self,
         from: Bounds<Pixels>,
@@ -376,9 +396,11 @@ impl Node {
             .map(|&(block, _)| block)
     }
 
-    /// The side a block put beside the one `id` goes on, the cell being
-    /// split along its longer side in a window `room` big: to its right,
-    /// or below it.
+    /// Returns the side where a new block goes beside the block `id`, so that
+    /// the cell splits along its longer side.
+    ///
+    /// This is [`Side::Below`] if the cell is higher than it is wide, and
+    /// [`Side::Right`] otherwise. `room` is the size of the window.
     pub fn longer_side(&self, id: EntityId, room: Size<Pixels>) -> Side {
         let cells = self.cells(room);
         match cells.iter().find(|(block, _)| *block == id) {
@@ -387,9 +409,12 @@ impl Node {
         }
     }
 
-    /// As events and `window.inspect` tell it: each block by its `name`, in
-    /// rows and columns, room left as nothing.
-    pub fn told(&self, name: &impl Fn(EntityId) -> Option<String>) -> Value {
+    /// Returns the arrangement as JSON, for events and for the command
+    /// `window.inspect`.
+    ///
+    /// `name` returns the name of a block. A split is an object with the key
+    /// `row` or `column`, and an empty cell is `null`.
+    pub fn to_json(&self, name: &impl Fn(EntityId) -> Option<String>) -> Value {
         match self {
             Node::Block(id) => json!(name(*id)),
             Node::Gap => Value::Null,
@@ -398,7 +423,7 @@ impl Node {
                     Axis::Row => "row",
                     Axis::Column => "column",
                 };
-                let told: Vec<Value> = parts.iter().map(|part| part.node.told(name)).collect();
+                let told: Vec<Value> = parts.iter().map(|part| part.node.to_json(name)).collect();
                 json!({ key: told })
             }
         }

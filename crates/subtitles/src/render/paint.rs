@@ -1,17 +1,11 @@
-//! Subtitles painted over a block's picture: text centered near its
-//! bottom (or top, or middle, if the cue says), sized to the picture,
-//! styled as the settings say (or an ASS or SSA track's script, see
-//! [`styled`](crate::render::styled)), and lifted above the controls while they
-//! show; bitmaps go where the stream places them on the picture, a PGS
-//! canvas fitted to its height, past its sides where the canvas is the
-//! wider, and turn and crop with it, those at the bottom rising to where
-//! text at the bottom goes, as far as the lowest must. A clipped line shows only within its
-//! rectangle, or only outside it, in bands around it; within its drawing,
-//! or outside it, as much as gpui's shaders find it covers each pixel. A
-//! turned line is drawn through its projections, the edges of its boxes,
-//! clips and drawings mapped through them. Text is laid out again only
-//! when what it's laid out for changes, and kept from frame to frame; when
-//! only what shows changes, an ASS or SSA track's lines keep their places.
+//! Paints subtitles over a picture.
+//!
+//! Text goes near the bottom or where its cue places it, and moves up while
+//! the player controls show. Images go where the stream places them on the
+//! picture, and they rotate with it.
+//!
+//! The layout of the text is kept from frame to frame. It is calculated again
+//! only if the cues, the style or the picture change.
 
 use std::sync::Arc;
 
@@ -26,26 +20,33 @@ use crate::cue::{Bitmap, CueContent, Showing};
 use crate::placing::lift;
 use crate::render::layout::{Framing, TextMark, TextPlace, family, font_size, lowest, text_marks};
 use crate::render::styled::Places;
-use crate::render::theme::TEXT_HEIGHT;
+use crate::render::theme::LAYOUT_HEIGHT;
 use crate::style::{SubtitleArea, SubtitleStyle};
 
-/// How the block around the subtitles is laid out, and how they look.
+/// The view around the subtitles, and the style of the text.
 pub struct Layout {
-    /// How the picture shows, which is fitted to the block.
+    /// How the picture shows, or `None` if it fills the whole view.
     pub framing: Option<Box<dyn Framing>>,
-    /// The picture fills the block (cropped) rather than fitting in it.
+    /// Whether the picture fills the view and is cropped.
+    ///
+    /// Otherwise, the whole picture shows and can have bars around it.
     pub cover: bool,
-    /// How tall the controls are at the bottom of the block.
+    /// Height of the player controls at the bottom of the view.
     pub controls_height: Pixels,
-    /// The controls show whether or not the mouse is over the block.
+    /// Whether the controls always show, even if the pointer is not over the
+    /// view.
     pub controls_pinned: bool,
+    /// Whether the pointer is in the window.
+    ///
+    /// The controls show if it is also over the view.
     pub mouse_in_window: bool,
-    /// The font when the style doesn't name one.
+    /// Font family to use if the style does not name one.
     pub font: SharedString,
+    /// Style of the subtitles, from the settings.
     pub style: SubtitleStyle,
 }
 
-/// An element covering the block that draws `cues`.
+/// Returns an element that draws `cues` and covers its whole parent.
 pub fn overlay(cues: Showing, layout: Layout) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -341,38 +342,45 @@ fn paint_shape<P: Painter>(
     });
 }
 
-/// A painter for subtitles drawn over a picture `pixels` big with no
-/// window, by `renderer`: a block `TEXT_HEIGHT` pixels tall, as wide as
-/// the picture is for that, at the scale of its pixels; its glyphs laid out
-/// by `text_system`.
+/// Returns a painter that draws subtitles for a picture without a window.
+///
+/// The last argument is the width and height of the picture, in pixels. Use
+/// the painter with [`paint_cues`]. The subtitles are laid out for a height of
+/// `LAYOUT_HEIGHT` and then scaled to the picture.
 pub fn picture_painter(
     renderer: &OffscreenRenderer,
     text_system: Arc<TextSystem>,
     (width, height): (u32, u32),
 ) -> ScenePainter {
     let size = size(DevicePixels(width as i32), DevicePixels(height as i32));
-    renderer.painter(text_system, size, height as f32 / TEXT_HEIGHT)
+    renderer.painter(text_system, size, height as f32 / LAYOUT_HEIGHT)
 }
 
-/// Cues laid out over a picture as the player lays them out on a block
-/// showing just that picture.
+/// The cues to draw over a picture alone, and how to lay them out.
 pub struct CueLayout<'a> {
+    /// Contents of the cues that show, with the oldest first.
     pub cues: &'a [Arc<CueContent>],
+    /// Style of the subtitles, from the settings.
     pub style: &'a SubtitleStyle,
-    /// The font when the style names none.
+    /// Font family to use if the style does not name one.
     pub font: &'a SharedString,
-    /// How the picture shows, if known.
+    /// How the picture shows, if it is known.
     pub framing: Option<&'a dyn Framing>,
-    /// Where an ASS or SSA track's lines that collide were placed, kept
-    /// while they still can be and it's laid out as before.
+    /// Places of the ASS and SSA lines in the previous frame.
+    ///
+    /// Pass the same value for each frame, so that the lines keep their places
+    /// while they show.
     pub places: &'a mut Places,
-    /// What lays the text out: a window's, or one of its own
-    /// (`WindowTextSystem::new`) where there's no window.
+    /// Text system that lays out the text.
+    ///
+    /// Use the one of the window, or create one with `WindowTextSystem::new`
+    /// if there is no window.
     pub text_system: &'a WindowTextSystem,
 }
 
-/// Paint `layout`'s cues over a picture filling `painter`: bitmaps where
-/// the stream places them, then text.
+/// Paints the cues of `layout` over a picture that fills `painter`.
+///
+/// The images are painted first, and the text goes over them.
 pub fn paint_cues(layout: CueLayout, painter: &mut impl Painter) {
     let block = Bounds {
         origin: point(px(0.), px(0.)),

@@ -1,7 +1,9 @@
-//! A live stream recorded as it plays, so it seeks back, and pauses
-//! without falling behind its server: a thread of its own reads its
-//! packets into a file, the newest in place of the oldest once it's full,
-//! and the demux thread reads them back as it would the stream.
+//! Records a live stream while it plays.
+//!
+//! The recording makes it possible to go back, and to pause without losing the
+//! connection to the server. A separate thread writes the packets of the
+//! stream to a file. When the file is full, new packets replace the oldest
+//! ones. The demux thread reads the packets from this file.
 
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
@@ -31,7 +33,7 @@ const KEY_SPACING: f64 = 1.0;
 const PICTURE_KEY_SPACING: f64 = 0.1;
 /// The most keyframes kept, the oldest given up for the newest: about 24
 /// MB of them, however small the packets, or their times made up.
-const MOST_KEYS: usize = 1 << 20;
+const MAX_KEYS: usize = 1 << 20;
 /// How much less than a spacing two keyframes' times may be apart and be
 /// taken as that far: a time base's ticks, as seconds, come to a hair
 /// more or less.
@@ -339,7 +341,7 @@ impl Timeshift {
 
     /// Keep `packet`'s place, `at`, if it's a keyframe: a picture's
     /// `PICTURE_KEY_SPACING` apart, the others' `KEY_SPACING`, and no more
-    /// than the most its hooks keep, `MOST_KEYS`, in all.
+    /// than the most its hooks keep, `MAX_KEYS`, in all.
     fn note(&self, kept: &mut Kept, packet: &Packet, at: u64) {
         let index = packet.stream();
         let (Some(stream), Some(noted)) = (self.streams.get(index), kept.noted.get_mut(index))
@@ -559,9 +561,9 @@ impl Hooks for Unhooked {}
 
 /// How many keyframes a test has a recording keep.
 trait Hooks {
-    /// The most kept: `MOST_KEYS`.
+    /// The most kept: `MAX_KEYS`.
     fn most_keys() -> usize {
-        MOST_KEYS
+        MAX_KEYS
     }
 }
 

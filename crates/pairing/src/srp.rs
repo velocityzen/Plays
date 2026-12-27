@@ -1,6 +1,9 @@
-//! SRP-6a (RFC 5054), as pairing has it: the 3072-bit group with SHA-512.
-//! Both sides are here: the client, which knows the PIN, and the server,
-//! which keeps a verifier of it.
+//! SRP-6a, a protocol that proves knowledge of a password without sending it.
+//! See RFC 5054.
+//!
+//! Pairing uses the 3072-bit group with SHA-512. The [`Client`] knows the
+//! password. The [`Server`] stores only a verifier, which is a value derived
+//! from the password.
 
 use num_bigint::BigUint;
 use sha2::Digest;
@@ -22,6 +25,7 @@ const N_3072: &str = "\
     D87602733EC86A64521F2B18177B200CBBE117577A615D6C770988C0BAD946E2\
     08E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF";
 
+/// The prime number and the generator that both sides calculate with.
 #[derive(Clone)]
 pub struct Group {
     n: BigUint,
@@ -29,11 +33,18 @@ pub struct Group {
 }
 
 impl Group {
-    /// The group pairing uses.
+    /// Returns the group that pairing uses, which is the 3072-bit group of RFC
+    /// 5054.
     pub fn pairing() -> Self {
         Self::new(N_3072, 5)
     }
 
+    /// Creates a group from the prime `n`, in hexadecimal, and the generator
+    /// `g`. Spaces and line breaks in `n` are ignored.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `n` is not a hexadecimal number.
     pub fn new(n: &str, g: u32) -> Self {
         let digits: String = n.chars().filter(|c| !c.is_whitespace()).collect();
         Self {
@@ -106,13 +117,13 @@ fn client_proof<D: Digest>(
     ])
 }
 
-/// What both sides end with: the session key, and the proofs of it.
+/// The values that both sides have at the end.
 pub struct Session {
-    /// K = H(PAD(S)).
+    /// The session key, `K = H(PAD(S))`.
     pub key: Vec<u8>,
-    /// The client's proof, M1.
+    /// The proof that the client sends, which the protocol calls M1.
     pub proof: Vec<u8>,
-    /// The server's proof, M2 = H(A | M1 | K).
+    /// The proof that the server sends, `M2 = H(A | M1 | K)`.
     pub server_proof: Vec<u8>,
 }
 
@@ -134,7 +145,7 @@ fn session<D: Digest>(
     }
 }
 
-/// The side that knows the password: the controller, which types the PIN.
+/// The side that knows the password. In pairing, this is the controller.
 pub struct Client {
     group: Group,
     a: BigUint,
@@ -142,19 +153,25 @@ pub struct Client {
 }
 
 impl Client {
-    /// With the private value `a`, random bytes.
+    /// Creates a client with the private value `a`, which must be random
+    /// bytes.
     pub fn new(group: Group, a: &[u8]) -> Self {
         let a = number(a);
         let public = group.g.modpow(&a, &group.n);
         Self { group, a, public }
     }
 
-    /// A, to send.
+    /// Returns the public value `A`, which the client sends to the server.
     pub fn public(&self) -> Vec<u8> {
         self.group.pad(&self.public)
     }
 
-    /// The session, from the server's salt and B.
+    /// Calculates the session from the salt and the public value `B` of the
+    /// server.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the public value of the server is not valid.
     pub fn session<D: Digest>(
         &self,
         username: &[u8],
@@ -200,7 +217,7 @@ impl Client {
     }
 }
 
-/// The side that keeps a verifier: the accessory, which shows the PIN.
+/// The side that has the verifier. In pairing, this is the accessory.
 pub struct Server {
     group: Group,
     b: BigUint,
@@ -210,7 +227,8 @@ pub struct Server {
 }
 
 impl Server {
-    /// For `password`, with `salt`, and the private value `b`.
+    /// Creates a server for `password`, with a `salt` and the private value
+    /// `b`. Both must be random bytes.
     pub fn new<D: Digest>(
         group: Group,
         username: &[u8],
@@ -232,13 +250,19 @@ impl Server {
         }
     }
 
-    /// B, to send.
+    /// Returns the public value `B`, which the server sends to the client.
     pub fn public(&self) -> Vec<u8> {
         self.group.pad(&self.public)
     }
 
-    /// The session, from the client's A; the client's proof is to be
-    /// checked against it.
+    /// Calculates the session from the public value `A` of the client.
+    ///
+    /// This function does not check the client. Compare the proof that the
+    /// client sent with [`Session::proof`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the public value of the client is not valid.
     pub fn session<D: Digest>(&self, username: &[u8], client_public: &[u8]) -> Result<Session> {
         let group = &self.group;
         let a = number(client_public);

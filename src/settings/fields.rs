@@ -1,8 +1,11 @@
-//! Every setting, as the `settings` commands and the palette know it: its
-//! key, the path to it in the settings file (`subtitles.size`); what the
-//! Settings window calls it and the pane it's on; and what it takes, as
-//! the window offers it. The window's choices are the ones here, so a
-//! command can set what a click can, and nothing else.
+//! A list of all settings, for the `settings` commands and the command
+//! palette.
+//!
+//! Each [`Field`] has the key of the setting, which is its path in the
+//! settings file, such as `subtitles.size`. It also has the title and the pane
+//! in the Settings window, and the values that it accepts. The Settings window
+//! uses the same lists of choices, so a command can set the same values as a
+//! click.
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -10,7 +13,7 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::pattern::{self, MOST_IN_A_PATTERN};
+use crate::pattern::{self, MAX_PATTERN_CHARS};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
 use media::tracks;
@@ -24,13 +27,14 @@ use super::{
     Upscaling, VideoFit, Visualizer,
 };
 
+/// The themes with their titles.
 pub const THEMES: [(ThemeMode, &str); 3] = [
     (ThemeMode::System, "System"),
     (ThemeMode::Dark, "Dark"),
     (ThemeMode::Light, "Light"),
 ];
 
-/// Each by its name.
+/// The icon colors with their titles.
 pub const ICON_COLORS: [(IconColor, &str); 10] = [
     (IconColor::Pink, "Pink"),
     (IconColor::Red, "Red"),
@@ -44,7 +48,8 @@ pub const ICON_COLORS: [(IconColor, &str); 10] = [
     (IconColor::White, "White"),
 ];
 
-/// None for as many as fit.
+/// The numbers of columns with their titles. 0 selects the number
+/// automatically.
 pub const COLUMNS: [(u32, &str); 5] = [(0, "Auto"), (1, "1"), (2, "2"), (3, "3"), (4, "4")];
 
 pub const BLOCK_FOCUSES: [(BlockFocus, &str); 2] = [
@@ -158,7 +163,7 @@ pub const VISUALIZERS: [(Visualizer, &str); 3] = [
     (Visualizer::Wave, "Wave"),
 ];
 
-/// Each way HDR is tone mapped, as the menus call it too.
+/// The ways to tone map HDR video, with the titles that the menus also use.
 pub const TONE_MAPPINGS: [(Tone, &str); 5] = [
     (Tone::Auto, "Auto"),
     (Tone::Curve(ToneCurve::Bt2390), "BT.2390"),
@@ -200,7 +205,7 @@ pub const FORMATS: [(ScreenshotFormat, &str); 2] = [
 pub const HDRS: [(ScreenshotHdr, &str); 2] =
     [(ScreenshotHdr::Sdr, "SDR"), (ScreenshotHdr::Keep, "HDR")];
 
-/// What a window moved to a screen does with its sound there.
+/// The choices for the sound of a window that moves to a screen.
 pub const SCREEN_SPEAKERS: [(ScreenSpeakers, &str); 3] = [
     (ScreenSpeakers::Default, "Default"),
     (ScreenSpeakers::Never, "Never"),
@@ -210,49 +215,55 @@ pub const SCREEN_SPEAKERS: [(ScreenSpeakers, &str); 3] = [
 /// Those choices, as the file keeps them.
 const SPEAKERS: [&str; 3] = ["default", "never", "always"];
 
-/// What a setting takes.
+/// The kind of value that a setting accepts.
 #[derive(Clone, Copy)]
 pub enum Kind {
-    /// On or off.
+    /// `true` or `false`.
     Toggle,
-    /// One of these, as the file keeps it, each with what the window calls
-    /// it.
+    /// One of several values. The function returns each value as the settings
+    /// file contains it, with its title.
     Choice(fn() -> Vec<(Value, &'static str)>),
     /// A number from `min` to `max`.
     Number { min: f64, max: f64 },
-    /// A font family the system has, or none for the system's own.
+    /// A font family of the system. An empty text selects the default font.
     Font,
-    /// A folder's full path, or none.
+    /// The full path of a folder, or `null`.
     Folder,
-    /// An output, `{id, name}`, or none for the system's default.
+    /// An audio output with the fields `id` and `name`, or `null` for the
+    /// default output of the system.
     Output,
-    /// A choice for each screen, by its name: default, never or always.
+    /// A choice for each screen, by the name of the screen: `default`, `never`
+    /// or `always`.
     Screens,
-    /// The shortcuts changed, by command.
+    /// The shortcuts that the user changed, by command.
     Keys,
-    /// Languages, first first, each by its name or code: kept by its code.
+    /// A list of languages in the order of preference. Each one is a name or a
+    /// code. The settings file contains the code.
     Languages,
-    /// A name to be shown by, of `MOST_IN_A_NAME` bytes at most, with no
-    /// control characters; empty for what's shown otherwise.
+    /// A name with at most [`MAX_NAME_BYTES`] bytes and without control
+    /// characters. It can be empty.
     Name,
-    /// How a file shows in a line, by its tags (`pattern::Pattern`): of
-    /// `MOST_IN_A_PATTERN` characters at most, none of them control
-    /// characters; empty for its name.
+    /// A pattern for a line of text about a file. See
+    /// [`Pattern`](crate::pattern::Pattern).
+    ///
+    /// It has at most [`MAX_PATTERN_CHARS`] characters, and no control
+    /// characters. If it is empty, the line is the name of the file.
     Pattern,
 }
 
-/// The most bytes in a name (`Kind::Name`): as many as a label in a
-/// network name takes.
-pub const MOST_IN_A_NAME: usize = 63;
+/// The largest number of bytes in a name ([`Kind::Name`]). This is also the
+/// limit for one label of a network name.
+pub const MAX_NAME_BYTES: usize = 63;
 
-/// `text` as a name: without what other Plays don't show of one
-/// (`network::shown_name`), control characters, those that turn text
-/// around and space around it, and cut to `MOST_IN_A_NAME` bytes at a
-/// character's end.
+/// Converts `text` into a valid name.
+///
+/// This removes control characters, characters that change the direction of
+/// the text, and spaces at both ends. It also removes the end of the text
+/// after [`MAX_NAME_BYTES`] bytes, but never cuts a character into two parts.
 pub fn fitted_name(text: &str) -> String {
     let mut name = String::new();
     for c in network::shown_name(text).chars() {
-        if name.len() + c.len_utf8() > MOST_IN_A_NAME {
+        if name.len() + c.len_utf8() > MAX_NAME_BYTES {
             break;
         }
         name.push(c);
@@ -261,7 +272,7 @@ pub fn fitted_name(text: &str) -> String {
 }
 
 impl Kind {
-    /// What the commands call it.
+    /// Returns the name of the kind in the commands.
     pub fn name(self) -> &'static str {
         match self {
             Self::Toggle => "toggle",
@@ -279,14 +290,15 @@ impl Kind {
     }
 }
 
-/// One setting.
+/// The description of one setting.
 #[derive(Clone)]
 pub struct Field {
-    /// The path to it in the settings file, joined by dots.
+    /// The path of the setting in the settings file, with dots between its
+    /// parts.
     pub key: Cow<'static, str>,
-    /// What the Settings window calls it.
+    /// The title in the Settings window.
     pub title: Cow<'static, str>,
-    /// The Settings pane it's on.
+    /// The pane in the Settings window.
     pub pane: &'static str,
     pub kind: Kind,
 }
@@ -324,8 +336,10 @@ const PERCENT: Kind = Kind::Number { min: 0.0, max: 1.0 };
 /// given.
 macro_rules! settings {
     ($($name:ident = ($key:literal, $title:literal, $pane:literal, $kind:expr $(,)?),)*) => {
-        /// Each setting but whether a protocol looks for devices, named for
-        /// its key, for the Settings window to set.
+        /// A constant for each setting, with a name that comes from its key.
+        ///
+        /// The settings for the search of the casting protocols are not here.
+        /// See [`looking_with`].
         pub mod setting {
             use super::*;
 
@@ -650,12 +664,12 @@ settings! {
 /// Where the settings of which protocols look for devices are.
 const LOOK_WITH: &str = "casting.look_with";
 
-/// The key of whether `protocol` looks for devices.
+/// Returns the key of the setting that lets `protocol` look for devices.
 pub fn look_with(protocol: Protocol) -> String {
     format!("{LOOK_WITH}.{protocol}")
 }
 
-/// Whether `protocol` looks for devices, as a setting.
+/// Returns the setting that lets `protocol` look for devices.
 pub fn looking_with(protocol: Protocol) -> Field {
     Field {
         key: look_with(protocol).into(),
@@ -672,9 +686,10 @@ pub fn looking_with(protocol: Protocol) -> Field {
     }
 }
 
-/// Every setting, in the order the Settings window has them, with whether
-/// each of `protocols` looks for devices: first on Casting, but other
-/// Plays' last on their own pane.
+/// Returns all settings, in the order of the Settings window.
+///
+/// For each of the `protocols`, the list contains the setting that lets it
+/// look for devices.
 pub fn all(protocols: &[Protocol]) -> Vec<Field> {
     let looking = |plays: bool| {
         (protocols.iter())
@@ -694,7 +709,7 @@ pub fn all(protocols: &[Protocol]) -> Vec<Field> {
     all
 }
 
-/// The setting `key` names, of those `all` gives for `protocols`.
+/// Returns the setting with this `key`. The list is the same as in [`all`].
 pub fn find(key: &str, protocols: &[Protocol]) -> Option<Field> {
     all(protocols).into_iter().find(|field| field.key == key)
 }
@@ -704,14 +719,17 @@ fn pointer(key: &str) -> String {
     format!("/{}", key.replace('.', "/"))
 }
 
-/// `key`'s value in `settings`. A protocol left out looks for devices. To
-/// read more than one, `Values`, which converts them once.
+/// Returns the value of the setting `key`.
+///
+/// To read several values, use [`Values`], because it converts the settings
+/// only once.
 pub fn get(settings: &Settings, key: &str) -> Value {
     Values::of(settings).get(key)
 }
 
-/// Settings as the file keeps them, converted once to read any number of
-/// keys from: each conversion is the whole of Settings, keys and all.
+/// The settings as JSON, to read many values.
+///
+/// The conversion includes all settings, so do it only once.
 pub struct Values(Value);
 
 #[cfg(test)]
@@ -721,13 +739,18 @@ thread_local! {
 }
 
 impl Values {
+    /// Converts `settings` to JSON.
     pub fn of(settings: &Settings) -> Self {
         #[cfg(test)]
         CONVERTED.with(|converted| converted.set(converted.get() + 1));
         Self(serde_json::to_value(settings).unwrap_or_default())
     }
 
-    /// `key`'s value. A protocol left out looks for devices.
+    /// Returns the value of the setting `key`, or `null` if there is no such
+    /// setting.
+    ///
+    /// If the settings do not mention a protocol, its search is on and the
+    /// value is `true`.
     pub fn get(&self, key: &str) -> Value {
         match self.0.pointer(&pointer(key)) {
             Some(value) => value.clone(),
@@ -737,8 +760,8 @@ impl Values {
     }
 }
 
-/// The keys of the settings `new` has otherwise than `old`, in the order
-/// Settings has them, with whether each of `protocols` looks for devices.
+/// Returns the keys of the settings that are different in `old` and `new`, in
+/// the order of the Settings window.
 pub fn changed(old: &Settings, new: &Settings, protocols: &[Protocol]) -> Vec<String> {
     let (old, new) = (Values::of(old), Values::of(new));
     all(protocols)
@@ -748,9 +771,11 @@ pub fn changed(old: &Settings, new: &Settings, protocols: &[Protocol]) -> Vec<St
         .collect()
 }
 
-/// `settings` with `field` set to `value`, if it's one the Settings window
-/// could set: else what it takes instead. A font is checked against
-/// `fonts`, those the system has.
+/// Returns a copy of `settings` with the new `value` for `field`.
+///
+/// The function accepts only values that the Settings window can also set.
+/// `fonts` contains the fonts of the system. If the value is not valid, the
+/// error says which values are.
 pub fn with(
     settings: &Settings,
     field: &Field,
@@ -806,13 +831,13 @@ pub fn with(
         },
         Kind::Name => match value.as_str() {
             Some(name)
-                if name.len() <= MOST_IN_A_NAME && network::shown_name(name) == name.trim() =>
+                if name.len() <= MAX_NAME_BYTES && network::shown_name(name) == name.trim() =>
             {
                 value = Value::from(name.trim());
             }
             _ => {
                 return takes(&format!(
-                    "a name of {MOST_IN_A_NAME} bytes at most, with no control characters or \
+                    "a name of {MAX_NAME_BYTES} bytes at most, with no control characters or \
                      ones that turn text around, or \"\""
                 ));
             }
@@ -821,7 +846,7 @@ pub fn with(
             if (value.as_str()).is_none_or(|pattern| pattern::fitted(pattern) != pattern) =>
         {
             return takes(&format!(
-                "a line of {MOST_IN_A_PATTERN} characters at most, in which {} stand for what a \
+                "a line of {MAX_PATTERN_CHARS} characters at most, in which {} stand for what a \
                  file's tags say, or \"\" for its name",
                 pattern::tags()
             ));
@@ -833,13 +858,14 @@ pub fn with(
     serde_json::from_value(json).map_err(|err| format!("{key} can't be that: {err}"))
 }
 
-/// The languages `value` lists, each by its name or code, as Settings keeps
-/// them: by code (`tracks::language`), each once, in the order given.
-/// `None` if it isn't a list of languages.
+/// Converts a list of languages, by name or by code, into a list of codes
+/// without duplicates.
+///
+/// Returns `None` if `value` is not a list of known languages.
 pub fn languages(value: &Value) -> Option<Vec<&'static str>> {
     let mut codes = Vec::new();
     for word in value.as_array()? {
-        let code = tracks::language(word.as_str()?.trim())?;
+        let code = tracks::canonical_language_code(word.as_str()?.trim())?;
         if !codes.contains(&code) {
             codes.push(code);
         }

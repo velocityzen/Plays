@@ -1,9 +1,13 @@
-//! Plays' icon in the system's menu bar (macOS), as Settings → Windows
-//! has it (`Settings::in_menu_bar`), and its menu: what the block in front
-//! plays, its controls, and what opens a window or a file. The menu of
-//! Plays' icon in the Dock lists the same. Both are set with the app's
-//! menus, as what they show changes (`menus::look_again`). With the icon,
-//! Plays can leave the Dock (`Settings::leaves_dock`).
+//! The icon of Plays in the menu bar of the system, and its menu. macOS only.
+//!
+//! Settings → Windows turns the icon on (`Settings::in_menu_bar`). Its menu
+//! shows what the focused block plays, the playback controls, and items that
+//! open a window or a file. The menu of the Dock icon has the same items. Both
+//! are built together with the menus of the app when something that they show
+//! changes (`menus::look_again`).
+//!
+//! With this icon, Plays can hide its icon in the Dock
+//! (`Settings::leaves_dock`).
 
 use std::cell::Cell;
 
@@ -37,13 +41,16 @@ pub(super) struct Playing {
 }
 
 impl Playing {
-    /// Of `block`, in the window that the API calls `window`: the title its
-    /// tags say, and who it's by, else what its header calls it.
+    /// Describes what `block` plays. `window` is the id of its window in the
+    /// API.
+    ///
+    /// The title and the artist come from the tags of the file. Without a
+    /// title in the tags, the title is the one in the header of the block.
     pub fn of(window: String, block: &Block) -> Self {
         let tags = block.shown_info().map(|(info, _)| block.tags(&info));
         let titled = tags.and_then(|tags| {
             let title = tags.title.as_deref()?;
-            Some(match tags.by() {
+            Some(match tags.artist_or_album_artist() {
                 Some(by) => format!("{title} — {by}"),
                 None => title.to_owned(),
             })

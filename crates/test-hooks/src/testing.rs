@@ -1,8 +1,12 @@
-//! What a test waits for is done on another thread: a decoder's, one a
-//! test stops at a gate, or one waiting for a child process to end
-//! (`Ending`). Each such thread says when it changed
-//! something (`changed`), and a test waiting for a state (`until`) looks
-//! again then, however long the machine takes, with no deadline.
+//! Tools for tests that wait for other threads or stop them.
+//!
+//! A thread calls [`changed`] after each step. A test calls [`until`] with a
+//! condition, which is examined again after each change. There is no time
+//! limit, so a slow computer does not make a test fail.
+//!
+//! This module also has gates that stop a thread ([`Gate`]), child processes
+//! ([`Ending`]), and folders that are removed after the test
+//! ([`test_folder`]).
 
 use std::cell::{Cell, RefCell};
 use std::io;
@@ -26,49 +30,56 @@ thread_local! {
     static SAID_HERE: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Say that something a test may wait for changed.
+/// Tells all waiting tests that something has changed.
 pub fn changed() {
     *CHANGES.lock() += 1;
     SAID_HERE.with(|said| said.set(said.get() + 1));
     CHANGED.notify_all();
 }
 
-/// How many changes there have been so far.
+/// Returns the number of changes so far, from all threads of the process.
 pub fn changes() -> u64 {
     *CHANGES.lock()
 }
 
-/// How many changes this thread has said so far: what it did, whatever
-/// the tests running beside it do.
+/// Returns the number of changes that the current thread reported. Other tests
+/// that run at the same time do not affect it.
 pub fn changes_here() -> u64 {
     SAID_HERE.with(Cell::get)
 }
 
-/// Once there has been a change since there were `seen`.
-pub fn changed_since(seen: u64) {
+/// Waits until the number of changes is different from `seen`, which is an
+/// earlier result of [`changes`].
+pub fn wait_for_change(seen: u64) {
     let mut changes = CHANGES.lock();
     while *changes == seen {
         CHANGED.wait(&mut changes);
     }
 }
 
-/// Once `done`, looked at now and again after each change.
+/// Waits until `done` returns `true`.
+///
+/// The function calls `done` immediately, and again after each change. If the
+/// code under test does not report its last step with [`changed`], this can
+/// wait forever.
 pub fn until(mut done: impl FnMut() -> bool) {
     loop {
         let seen = changes();
         if done() {
             return;
         }
-        changed_since(seen);
+        wait_for_change(seen);
     }
 }
 
-/// A child process's end, as a change: a thread of its own waits for it,
-/// reading what it writes, and says it ended, as nothing else does.
+/// The end of a child process, which a test can wait for.
+///
+/// A separate thread waits for the process and collects its output. It then
+/// reports a change, so that [`until`] works.
 pub struct Ending(Receiver<io::Result<Output>>);
 
 impl Ending {
-    /// Wait for `child` to end.
+    /// Starts to wait for `child`.
     pub fn of(child: Child) -> Self {
         let (ended, ending) = mpsc::channel();
         thread::spawn(move || {
@@ -79,7 +90,15 @@ impl Ending {
         Self(ending)
     }
 
-    /// How it ended, and what it wrote, once it has: given once.
+    /// Returns the exit status and the output of the process, or `None` if it
+    /// still runs.
+    ///
+    /// The result is available only once. All later calls return `None`. The
+    /// output contains only the streams for which the child has a pipe.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the system cannot wait for the process.
     pub fn output(&self) -> Option<Output> {
         let output = self.0.try_recv().ok()?;
         Some(output.expect("waiting for a child process"))
@@ -90,11 +109,13 @@ impl Ending {
 /// now, once for each such response.
 static HOLDING_BACK: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// A test's server at `address` holds the rest of a response back while
-/// it's kept.
+/// Marks a test server that holds back the rest of a response. The mark is
+/// removed when this value is dropped.
 pub struct HoldingBack(String);
 
 impl HoldingBack {
+    /// Marks the server at `address`, which has the form `host:port`, and
+    /// reports a change.
     pub fn new(address: String) -> Self {
         HOLDING_BACK.lock().push(address.clone());
         changed();
@@ -111,7 +132,8 @@ impl Drop for HoldingBack {
     }
 }
 
-/// Whether a test's server holds back the rest of `url` now.
+/// Returns `true` if the server of `url` holds back the rest of a response
+/// now.
 pub fn holds_back(url: &str) -> bool {
     let holding = HOLDING_BACK.lock();
     holding.iter().any(|address| {
@@ -120,11 +142,14 @@ pub fn holds_back(url: &str) -> bool {
     })
 }
 
-/// A place a thread stops at (`pass`) while a test holds it, till the test
-/// lets it on (`open`): work held up, as on a slow disk, for as long as
-/// the test wants, not for a time. The work of the thread held at it
-/// (`Work::here`) is settled for now, unless the gate stands for the work
-/// itself (`Gate::working`).
+/// A place in the code where a test can stop threads.
+///
+/// A thread that calls [`pass`](Self::pass) waits until the test calls
+/// [`open`](Self::open). A test can use this for slow work, such as reading
+/// from a slow disk.
+///
+/// While a thread waits at the gate, its [`Work`] counts as settled. If the
+/// gate stands for the work itself, create it with [`working`](Self::working).
 #[derive(Default)]
 pub struct Gate {
     state: Mutex<Passing>,
@@ -144,8 +169,8 @@ struct Passing {
 }
 
 impl Gate {
-    /// One that stands for the work of the thread held at it: real work
-    /// taking a while, which the test's time waits for.
+    /// Creates a gate that is a part of the work. A thread that waits here is
+    /// still busy, so its [`Work`] is not settled.
     pub fn working() -> Self {
         Self {
             working: true,
@@ -153,8 +178,8 @@ impl Gate {
         }
     }
 
-    /// Come to it, and go on once it's open: the work of this thread held
-    /// meanwhile, unless the gate stands for it.
+    /// Waits until the gate is open. Returns immediately if it is open
+    /// already.
     pub fn pass(&self) {
         let work = Work::current().filter(|_| !self.working);
         let mut state = self.state.lock();
@@ -169,7 +194,7 @@ impl Gate {
         }
     }
 
-    /// Let those at it and those to come go on.
+    /// Opens the gate for all threads that wait now or come later.
     pub fn open(&self) {
         let mut state = self.state.lock();
         state.open = true;
@@ -179,28 +204,28 @@ impl Gate {
         self.opened.notify_all();
     }
 
-    /// How many times a thread came to it.
+    /// Returns the number of times that a thread came to the gate.
     pub fn reached(&self) -> usize {
         self.state.lock().reached
     }
 
-    /// Once a thread has come to it `times` in all.
+    /// Waits until threads came to the gate at least `times` times in total.
     pub fn wait_reached(&self, times: usize) {
         until(|| self.reached() >= times);
     }
 }
 
 thread_local! {
-    /// The work this thread does (`Work::here`), which a gate it comes to
-    /// holds.
+    /// The work this thread does (`Work::set_current`), which a gate it comes
+    /// to holds.
     static WORK: RefCell<Option<Arc<Work>>> = const { RefCell::new(None) };
 }
 
-/// Work on other threads that a test's time waits for before it moves
-/// on, as it would go on meanwhile: a player's search for the files
-/// beside its file, say. Settled once it's done, and for now while a test
-/// holds a thread doing it at a gate: the test then has it go on when it
-/// wants.
+/// Work on other threads that a test waits for before it advances its clock.
+///
+/// An example is the search of a player for the files next to its file. The
+/// work is settled when it is done, or while a test holds one of its threads
+/// at a [`Gate`].
 pub struct Work {
     running: AtomicBool,
     /// How many threads doing it a test holds at a gate.
@@ -208,7 +233,7 @@ pub struct Work {
 }
 
 impl Work {
-    /// Work that has started.
+    /// Creates a value for work that has started.
     pub fn started() -> Arc<Self> {
         Arc::new(Self {
             running: AtomicBool::new(true),
@@ -216,38 +241,41 @@ impl Work {
         })
     }
 
-    /// Done on this thread from now on: a gate it comes to holds it.
-    pub fn here(self: &Arc<Self>) {
+    /// Connects the current thread with this work. The gates that the thread
+    /// comes to then hold this work.
+    pub fn set_current(self: &Arc<Self>) {
         WORK.with(|work| *work.borrow_mut() = Some(Arc::clone(self)));
     }
 
-    /// The work done on this thread, if any: for a thread it starts to do
-    /// its part of it (`here`).
+    /// Returns the work of the current thread, or `None` if it has none.
+    ///
+    /// If the thread starts another thread for a part of the work, call
+    /// [`set_current`](Self::set_current) on that thread with this value.
     pub fn current() -> Option<Arc<Self>> {
         WORK.with(|work| work.borrow().clone())
     }
 
-    /// It's done.
+    /// Marks the work as done and reports a change.
     pub fn done(&self) {
         self.running.store(false, Ordering::Release);
         changed();
     }
 
-    /// Whether it's done, or a test holds it at a gate for now: nothing
-    /// for the test's time to wait for.
+    /// Returns `true` if the test does not need to wait for this work, because
+    /// it is done or a test holds it at a gate.
     pub fn settled(&self) -> bool {
         !self.running.load(Ordering::Acquire) || self.held.load(Ordering::Acquire) > 0
     }
 }
 
-/// A count of what a thread does that a test reads, such as how many
-/// threads wait: kept where the code counts it (`Counting`), which
-/// outside tests keeps nothing.
+/// A counter that tests can read, such as the number of waiting threads.
+///
+/// The code under test changes it through [`Counting`].
 #[derive(Default)]
 pub struct Count(AtomicU64);
 
 impl Count {
-    /// What it counts now.
+    /// Returns the current count.
     pub fn get(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }
@@ -263,17 +291,20 @@ impl Counting for Count {
     }
 }
 
-/// A folder of a test's own: `name` and the process's id in `plays-tests`
-/// in the temp folder, with nothing in it yet. Nothing is left there
-/// either: it goes, with all the test put in it, as the test ends.
+/// Returns the path of a folder that belongs to one test.
+///
+/// The path contains `name` and the id of the process, and is in the folder
+/// `plays-tests` of the temporary folder. The folder does not exist yet, so
+/// the test must create it. It is removed with its content when the thread of
+/// the test ends.
 pub fn test_folder(name: &str) -> PathBuf {
     let folder = std::env::temp_dir()
         .join("plays-tests")
         .join(format!("{name}-{}", std::process::id()));
-    gone_as_test_ends(folder)
+    remove_after_test(folder)
 }
 
-pub use test_folders::gone_as_test_ends;
+pub use test_folders::remove_after_test;
 
 /// Folders of a test's own, removed as the test ends, whether it passed or
 /// failed: as its thread ends, each test running on one of its own.
@@ -297,9 +328,12 @@ mod test_folders {
         }
     }
 
-    /// `folder`, rid of what a run before left there, and removed with
-    /// all in it as the test ends.
-    pub fn gone_as_test_ends(folder: PathBuf) -> PathBuf {
+    /// Removes `folder` with its content now, and again when the current
+    /// thread ends. Returns the path.
+    ///
+    /// Each test runs on its own thread, so the folder is removed even if the
+    /// test fails.
+    pub fn remove_after_test(folder: PathBuf) -> PathBuf {
         remove(&folder);
         MADE.with(|made| made.0.borrow_mut().push(folder.clone()));
         folder

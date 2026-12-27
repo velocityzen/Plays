@@ -1,5 +1,7 @@
-//! A live stream's HLS segments: one job from where the stream is when
-//! first asked for, cut a segment's length apart, keeping the last few.
+//! The HLS segments of a live stream.
+//!
+//! One job starts with the first request, cuts segments of about the same
+//! length, and keeps the last few.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,16 +25,18 @@ const LIVE_WINDOW: usize = 6;
 const LIVE_KEPT: usize = 10;
 /// The most bytes of packets a live segment holds: one is cut wherever
 /// the next would take it past this.
-const MOST_BYTES: usize = 64 << 20;
+const MAX_BYTES: usize = 64 << 20;
 
-/// A live stream's HLS segments: one job from where the stream is when
-/// first asked for, keeping the last few segments. A source that isn't
-/// live, only silent about how long it is, is read no faster than the
-/// device plays it: a few segments past the last it asked for.
-/// What makes a live stream's segments: `make_live`.
+/// The function that makes the segments of a live stream: `make_live`.
 type MakeLive =
     fn(&Media, &Arc<AtomicBool>, &mut dyn FnMut(LiveProduct) -> bool) -> Result<(), Error>;
 
+/// The HLS segments of a live stream.
+///
+/// One job makes them, from the position of the stream at the first request.
+/// Only the last few segments are kept. A source of unknown length that is not
+/// live is read no faster than the device plays it: a few segments past the
+/// last one that the device asked for.
 pub(crate) struct Live {
     media: Arc<Media>,
     make: MakeLive,
@@ -98,6 +102,9 @@ pub(crate) struct LiveWindow {
 }
 
 impl Live {
+    /// Creates the segments of a live stream.
+    ///
+    /// The job starts with the first request.
     pub fn new(media: Arc<Media>) -> Arc<Self> {
         Self::made_by(media, make_live)
     }
@@ -118,8 +125,13 @@ impl Live {
         })
     }
 
-    /// The segments to list, once there are a couple to start on (a paced
-    /// job makes `AHEAD` before any is asked for).
+    /// Returns the segments for the playlist, and waits until there are at
+    /// least two.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the job fails before the first segment, or if the
+    /// wait takes longer than 60 seconds.
     pub fn window(self: &Arc<Self>) -> Result<LiveWindow, Error> {
         let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
@@ -146,6 +158,15 @@ impl Live {
         }
     }
 
+    /// Returns the init segment, and waits until it exists.
+    ///
+    /// The init segment is the header of fragmented MP4, which a device needs
+    /// before the first segment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the job fails or ends, or if the wait takes longer
+    /// than 60 seconds.
     pub fn init(self: &Arc<Self>) -> Result<Arc<Vec<u8>>, Error> {
         let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
@@ -163,25 +184,31 @@ impl Live {
         }
     }
 
-    /// The init segment, if it's made: asking so, as a HEAD does, starts
-    /// nothing.
+    /// Returns the init segment if it exists, without a wait and without a new
+    /// job.
     pub fn made_init(&self) -> Option<Arc<Vec<u8>>> {
         lock(&self.state).init.clone()
     }
 
-    /// Whether its job makes segments now.
+    /// Returns `true` if the job runs now.
     pub fn running(&self) -> bool {
         lock(&self.state).stage.is_running()
     }
 
-    /// Segment `sequence`, if it's made and kept: asking so, as a HEAD
-    /// does, starts nothing, and moves nothing to where it is.
+    /// Returns a segment if it exists, without a wait and without a new job.
     pub fn made(&self, sequence: usize) -> Option<Arc<Vec<u8>>> {
         let state = lock(&self.state);
         let segment = state.segments.iter().find(|s| s.sequence == sequence)?;
         Some(Arc::clone(&segment.bytes))
     }
 
+    /// Returns a segment, and waits until it exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the segment is too old or too far ahead. Also
+    /// returns an error if the job ended, or if the wait takes longer than 60
+    /// seconds.
     pub fn segment(self: &Arc<Self>, sequence: usize) -> Result<Arc<Vec<u8>>, Error> {
         let deadline = self.clock.now() + WAIT;
         let mut state = lock(&self.state);
@@ -204,6 +231,7 @@ impl Live {
         }
     }
 
+    /// Stops the job, and removes all segments.
     pub fn close(&self) {
         let mut state = lock(&self.state);
         state.stage = Stage::Closed;
@@ -339,7 +367,7 @@ fn make_live(
     stop: &Arc<AtomicBool>,
     deliver: &mut dyn FnMut(LiveProduct) -> bool,
 ) -> Result<(), Error> {
-    cut_live(media, stop, deliver, MOST_BYTES)
+    cut_live(media, stop, deliver, MAX_BYTES)
 }
 
 /// As `make_live`, each segment holding `most` bytes of packets at most.

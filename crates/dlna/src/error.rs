@@ -2,31 +2,41 @@ use std::{fmt, io};
 
 use crate::soap::Fault;
 
+/// The reason that a request to a renderer failed.
 #[derive(Debug)]
 pub enum Error {
+    /// A network connection or a thread failed.
     Io(io::Error),
-    /// The device answered with an HTTP error, not UPnP's.
+    /// The renderer answered with an HTTP error.
     Http {
+        /// The request that failed.
         request: String,
+        /// The HTTP status code.
         status: u16,
     },
-    /// The device refused an action, saying why as UPnP does.
+    /// The renderer refused an action.
     Upnp {
+        /// The name of the action.
         action: String,
+        /// The reason, as a UPnP error.
         fault: Fault,
         /// UPnP's number for it, which `fault` names.
         code: u16,
+        /// The description that the renderer gave.
         description: String,
     },
-    /// The device said something that isn't UPnP.
+    /// The renderer sent something that does not follow the protocol. Contains
+    /// a description.
     Protocol(String),
-    /// The device hasn't the service this needs.
+    /// The renderer does not have a service that this operation needs.
+    /// Contains the name of the service.
     Unsupported(&'static str),
-    /// The session is over: the device went away, or something else is
-    /// playing.
+    /// The session is over, because the renderer is gone or plays something
+    /// else.
     Ended,
 }
 
+/// The result of a request to a renderer.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {

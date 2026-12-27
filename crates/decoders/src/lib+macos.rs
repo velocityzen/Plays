@@ -1,23 +1,24 @@
-//! VideoToolbox.
+//! Hardware decoding with VideoToolbox.
 
 use ffmpeg::codec;
 use ffmpeg::ffi::{self, AVHWDeviceType as Kind};
 use ffmpeg_next as ffmpeg;
 
-/// Device types to try, best first.
+/// The device types to try, with the best one first.
 pub const KINDS: &[Kind] = &[Kind::AV_HWDEVICE_TYPE_VIDEOTOOLBOX];
 
-/// VideoToolbox keeps the frames it refers to itself, which FFmpeg's flush
-/// leaves it.
+/// This is `true` on macOS, because a flush of FFmpeg does not clear the
+/// frames that VideoToolbox keeps.
 pub const KEEPS_REFERENCES: bool = true;
 
-/// VideoToolbox decodes a frame at a time: more of FFmpeg's threads
-/// decode no faster and hold each frame back a packet each.
+/// This is `true` on macOS. More threads do not make VideoToolbox faster, and
+/// each one delays the frames by one packet.
 pub const ONE_AT_A_TIME: bool = true;
 
-/// Whether the hardware of `kind` decodes `id`, where it says: VideoToolbox,
-/// of AV1. Said wrongly, the decoder finds out at its first frame and
-/// decodes in software.
+/// Returns `true` if hardware of the type `kind` can decode the codec `id`.
+///
+/// VideoToolbox gives this information only for AV1. For other codecs the
+/// result is `true`, and the decoder finds out at its first frame.
 pub fn decodes(id: codec::Id, kind: Kind) -> bool {
     #[link(name = "VideoToolbox", kind = "framework")]
     unsafe extern "C" {
@@ -46,9 +47,11 @@ pub(crate) fn asked_of(id: codec::Id, fourcc: Option<[u8; 4]>) -> Option<[u8; 4]
     }
 }
 
-/// Whether VideoToolbox says the GPU decodes `id`, of the kind `fourcc`
-/// names where it names one (ProRes): its supplemental VP9 decoder
-/// registered first, which macOS leaves to each app.
+/// Returns `true` if VideoToolbox can decode a codec on the GPU.
+///
+/// `fourcc` is the kind of ProRes, and `None` for other codecs. For VP9, the
+/// function first registers the additional decoder of macOS, which each app
+/// must do itself.
 pub fn says_decodes(
     id: codec::Id,
     fourcc: Option<[u8; 4]>,

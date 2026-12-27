@@ -1,14 +1,20 @@
-//! Dolby Vision whose pictures are IPT, not YCbCr (profiles 5, 10.0 and 20):
-//! they only look right reshaped by the curves and matrices each frame's
-//! RPU carries, which FFmpeg parses into `AV_FRAME_DATA_DOVI_METADATA`.
-//! Shown as YCbCr instead, a picture turns green and purple.
+//! Reshaping of Dolby Vision pictures in the IPT color space.
 //!
-//! Each component goes through its own piecewise curve: polynomials, or for
-//! chroma usually MMR, which mixes in the other two. Then a matrix turns
-//! IPT into PQ-encoded LMS, and PQ's EOTF and a second matrix lead to
-//! linear BT.2020 light, like any HDR10 picture's. The math is libplacebo's
-//! (which mpv uses). The shaders' Metal prelude does the same on the GPU
-//! (`dovi_light`), with the curves and matrices packed by [`ShaderParams`].
+//! The pictures of profiles 5, 10.0 and 20 are IPT, not YCbCr. They look green
+//! and purple if a player shows them as YCbCr. The RPU (reference processing
+//! unit) of each frame has the curves and matrices that convert them to normal
+//! HDR light. FFmpeg reads it into `AV_FRAME_DATA_DOVI_METADATA`.
+//!
+//! The conversion has these steps:
+//!
+//! 1. Each component goes through its own curve, which has several pieces. A
+//!    piece is a polynomial, or MMR (multivariate multiple regression), which
+//!    mixes all three components.
+//! 2. A matrix converts IPT to PQ-coded LMS.
+//! 3. The PQ curve and a second matrix convert LMS to linear BT.2020 light.
+//!
+//! The function `dovi_light` of the Metal prelude does the same on the GPU,
+//! with the values of [`ShaderParams`].
 
 use ffmpeg_next::{ffi, frame};
 use ffmpeg_safe::Rpu;
@@ -111,7 +117,7 @@ struct Curve {
 }
 
 impl Curve {
-    /// No pieces yet, between pivots above any signal.
+    /// A curve without pieces, whose pivots are above any signal.
     const NONE: Self = Self {
         first: 0.0,
         last: 0.0,
@@ -239,7 +245,10 @@ impl Curve {
     }
 }
 
-/// A frame's reshaping and matrices, from its RPU.
+/// The reshaping curves and matrices of a Dolby Vision frame, from its RPU.
+///
+/// The RPU (reference processing unit) is the metadata that Dolby Vision adds
+/// to each frame.
 #[derive(Clone, Debug)]
 pub struct Reshaping {
     curves: [Curve; 3],
@@ -254,8 +263,10 @@ pub struct Reshaping {
 }
 
 impl Reshaping {
-    /// The reshaping `frame`'s RPU gives, if it has one that can be read,
-    /// however the frame is tagged.
+    /// Reads the reshaping from the RPU of `frame`.
+    ///
+    /// The color tags of the frame have no effect. Returns `None` if the frame
+    /// has no RPU, or if the RPU is not valid.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         let rpu = ffmpeg_safe::rpu(frame)?;
         Self::peaking(rpu.header, rpu.mapping, rpu.color, rpu_peak(&rpu))
@@ -348,15 +359,19 @@ impl Reshaping {
         })
     }
 
-    /// The brightest its video gets, in nits, if it says: the peak of the
-    /// display it was mastered on, which the reshaping leads to, or its
-    /// shot's (`rpu_peak`).
+    /// Returns the peak brightness of the video in nits, or `None` if the RPU
+    /// does not give it.
+    ///
+    /// A reshaping from [`of`](Self::of) has the peak that [`rpu_peak`]
+    /// returns.
     pub fn peak_nits(&self) -> Option<f32> {
         self.peak_nits
     }
 
-    /// PQ-encoded LMS from a pixel's three samples, each its code over
-    /// 2^bit depth.
+    /// Converts the three samples of a pixel to PQ-coded LMS.
+    ///
+    /// A sample is the code of a component, divided by 2 to the power of the
+    /// bit depth.
     #[inline]
     pub fn lms_signal(&self, samples: [f32; 3]) -> [f32; 3] {
         let clamped: [f32; 3] = std::array::from_fn(|c| {
@@ -376,8 +391,11 @@ impl Reshaping {
         })
     }
 
-    /// `lms_signal` of `N` pixels at once, each component's samples apart,
-    /// which the compiler works out for four at a time.
+    /// Converts the samples of `N` pixels to PQ-coded LMS.
+    ///
+    /// This does the same as [`lms_signal`](Self::lms_signal), but the
+    /// compiler can use vector instructions. The samples are grouped by
+    /// component, and so is the result.
     #[inline(always)]
     pub fn lms_signals<const N: usize>(&self, samples: [[f32; N]; 3]) -> [[f32; N]; 3] {
         let mut clamped = samples;
@@ -401,15 +419,20 @@ impl Reshaping {
         lms
     }
 
-    /// Linear BT.2020 RGB from linear LMS (in any unit, which carries over).
-    /// Colors outside BT.2020 are cut back to it.
+    /// Converts linear LMS to linear BT.2020 RGB.
+    ///
+    /// The unit of the light stays the same. Negative values, which are
+    /// outside BT.2020, become 0.
     #[inline]
     pub fn lms_to_rgb(&self, lms: [f32; 3]) -> [f32; 3] {
         self.lms_to_rgb
             .map(|row| (row[0] * lms[0] + row[1] * lms[1] + row[2] * lms[2]).max(0.0))
     }
 
-    /// `lms_to_rgb` of `N` pixels at once, each component's apart.
+    /// Converts the linear LMS of `N` pixels to linear BT.2020 RGB.
+    ///
+    /// This does the same as [`lms_to_rgb`](Self::lms_to_rgb). The values are
+    /// grouped by component, and so is the result.
     #[inline(always)]
     pub fn lms_to_rgbs<const N: usize>(&self, lms: [[f32; N]; 3]) -> [[f32; N]; 3] {
         let mut rgb = [[0.0; N]; 3];
@@ -422,7 +445,7 @@ impl Reshaping {
         rgb
     }
 
-    /// The reshaping and matrices as `surface_dovi_fragment` takes them.
+    /// Returns the curves and matrices in the layout of the shaders.
     pub fn shader_params(&self) -> ShaderParams {
         let curves = self.curves.each_ref().map(|curve| {
             let mut pivots = [[2.0; 4]; 2];
@@ -460,16 +483,21 @@ impl Reshaping {
     }
 }
 
-/// The peak of the display a Dolby Vision video was mastered on, in nits,
-/// as its RPU's `color` says, if a video could be mastered at it.
+/// Returns the peak of the mastering display in nits, from the `color` part of
+/// an RPU.
+///
+/// The mastering display is the display on which the video was graded. Returns
+/// `None` if the value is not a [`plausible_peak`].
 pub fn mastered_peak(color: &sys::ColorMetadata) -> Option<f32> {
     plausible_peak(pq_to_nits(f32::from(color.source_max_pq) / 4095.0))
 }
 
-/// The brightest a Dolby Vision video gets in `rpu`'s shot, in nits, if
-/// it says: the peak of the display it was mastered on, or the shot's
-/// brightest (its level 1), whichever is lower. Without a level 1, the
-/// whole video's brightest (level 6's MaxCLL) stands for the shot's.
+/// Returns the peak brightness of a Dolby Vision shot in nits, or `None` if
+/// the RPU does not give it.
+///
+/// This is the peak of the mastering display or the brightest signal of the
+/// shot (level 1), whichever is lower. Without a valid level 1, the `MaxCLL`
+/// value of the whole video (level 6) replaces the value of the shot.
 pub fn rpu_peak(rpu: &Rpu) -> Option<f32> {
     let shot = rpu
         .level1
@@ -481,11 +509,17 @@ pub fn rpu_peak(rpu: &Rpu) -> Option<f32> {
     lower(mastered_peak(rpu.color), shot)
 }
 
-/// HDR10's static values for a Dolby Vision frame sent as HDR10, as its
-/// `rpu` says: the display it was mastered on, and, where level 6 gives
-/// them, MaxCLL and MaxFALL. The display's primaries are level 9's, else
-/// P3's with D65's white, as Dolby's mastering displays have; its peak and
-/// black are level 6's, else the RPU's own.
+/// Returns the static HDR10 metadata for a Dolby Vision frame that is sent as
+/// HDR10.
+///
+/// The first value describes the mastering display. Its primaries come from
+/// level 9. Without a valid level 9, they are P3 with a D65 white, as on the
+/// mastering displays of Dolby. The peak and the black come from level 6, or
+/// from the `color` part of the RPU if level 6 does not give them.
+///
+/// The second value has `MaxCLL` and `MaxFALL`, the brightness of the
+/// brightest pixel and of the brightest frame on average. It is `None` if
+/// there is no level 6.
 pub fn hdr10_values(rpu: &Rpu) -> (sys::MasteringDisplay, Option<sys::ContentLightLevel>) {
     let level6 = rpu.block::<sys::DmLevel6>();
     let gamut = rpu
@@ -528,9 +562,11 @@ pub fn hdr10_values(rpu: &Rpu) -> (sys::MasteringDisplay, Option<sys::ContentLig
     (display, light)
 }
 
-/// The reshaping and matrices for the shaders' `dovi_light`, which gets
-/// these bytes as they are. Matches `DoviParams` in the shaders' Metal
-/// prelude: only `float4`s, so there is no padding to agree on.
+/// The curves and matrices of a [`Reshaping`], in the layout of the shaders.
+///
+/// Pass the bytes from [`as_bytes`](Self::as_bytes) to `dovi_light` of the
+/// Metal prelude, as its `DoviParams`. The layout has only `float4` values, so
+/// it has no padding.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ShaderParams {
@@ -563,12 +599,16 @@ struct ShaderPiece {
 }
 
 impl ShaderParams {
+    /// Returns the parameters as bytes, for a GPU buffer.
     pub fn as_bytes(&self) -> &[u8] {
         // SAFETY: the struct is plain f32s with no padding.
         unsafe { std::slice::from_raw_parts((self as *const Self).cast(), size_of::<Self>()) }
     }
 
-    /// The params as a surface carries them, if they're as long.
+    /// Reads parameters from the bytes that [`as_bytes`](Self::as_bytes)
+    /// returns.
+    ///
+    /// Returns `None` if the length is not correct.
     #[cfg(any(test, feature = "testing"))]
     pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
         if bytes.len() != size_of::<Self>() {
@@ -578,8 +618,10 @@ impl ShaderParams {
         Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast()) })
     }
 
-    /// What `surface_dovi_fragment` computes from `samples`, before tone
-    /// mapping: linear BT.2020 light in nits. For checking the packing.
+    /// Converts the three samples of a pixel to linear BT.2020 light in nits,
+    /// as the shader does.
+    ///
+    /// Tests use it to check the layout of the parameters.
     #[cfg(any(test, feature = "testing"))]
     pub fn light(&self, samples: [f32; 3]) -> [f32; 3] {
         let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();

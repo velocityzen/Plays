@@ -1,8 +1,9 @@
-//! What the sync shortcuts and menu items do to a block: moving its sound
-//! and its subtitles earlier or later against the picture, for files that
-//! are out of step; and fitting its subtitles to where people speak in its
-//! sound, sped up or slowed down where they were timed for a video of
-//! another frame rate.
+//! Synchronization of the sound and the subtitles with the picture.
+//!
+//! The shortcuts and the menu items move the sound or the subtitles earlier or
+//! later. A block can also fit the subtitles to the speech in the sound by
+//! itself. If the subtitles were timed for a video with another frame rate,
+//! this also changes their speed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,8 +22,10 @@ use media::{Player, Source};
 /// Why a sync came to nothing, its block closed meanwhile.
 const CLOSED: &str = "its block has closed";
 
-/// How late a file is heard and its subtitles show, in seconds (negative:
-/// early), and how its subtitles are sped.
+/// The delays of the sound and the subtitles in seconds, and the speed of the
+/// subtitles.
+///
+/// A negative delay means earlier.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Delays {
     pub audio: f64,
@@ -31,7 +34,7 @@ pub struct Delays {
 }
 
 impl Delays {
-    /// Those `player` plays its file with.
+    /// Returns the values that `player` uses now.
     pub fn of(player: &Player) -> Self {
         Self {
             audio: player.audio_delay(),
@@ -40,7 +43,7 @@ impl Delays {
         }
     }
 
-    /// Those a file was set to play with, as `kept`.
+    /// Returns the values that were stored for a file.
     pub fn kept(kept: &Kept) -> Self {
         Self {
             audio: kept.audio_delay,
@@ -49,8 +52,11 @@ impl Delays {
         }
     }
 
-    /// These of a file's own; or, of the sound's and the subtitles', where
-    /// it has none, `before`'s, the file's played before it.
+    /// Returns these values, with `before` in place of the ones that are not
+    /// set.
+    ///
+    /// `before` has the values of the previous file. The delay and the speed
+    /// of the subtitles count as one value.
     pub fn or(self, before: Self) -> Self {
         let own = (self.subtitles, self.subtitle_speed) != (0.0, Speed::AsTimed);
         let subtitles = if own { self } else { before };
@@ -65,8 +71,8 @@ impl Delays {
     }
 }
 
-/// Subtitles being fitted to the sound, off the main thread: stopped once
-/// it's let go, as its block plays another file or closes.
+/// A search for the best fit of the subtitles, which runs in the background.
+/// It stops when this value is dropped.
 pub struct Syncing(Arc<AtomicBool>);
 
 impl Drop for Syncing {
@@ -122,13 +128,18 @@ impl Job {
 }
 
 impl Block {
-    /// Hear the sound `step` seconds later (negative: earlier).
+    /// Moves the sound later by a number of seconds. A negative number moves
+    /// it earlier.
     pub fn shift_audio(&mut self, Seconds(step): Seconds, cx: &mut Context<Self>) {
         let delay = self.playback.local().audio_delay() + step;
         self.set_audio_delay(Seconds(delay), cx);
     }
 
-    /// Hear the sound `delay` seconds after the picture (negative: before).
+    /// Sets how long after the picture the sound is heard, in seconds. A
+    /// negative delay is before the picture.
+    ///
+    /// A note shows the new delay. If there is no sound, a note says so and
+    /// nothing changes.
     pub fn set_audio_delay(&mut self, Seconds(delay): Seconds, cx: &mut Context<Self>) {
         if !self.playback.local().has_audio() {
             self.note("No audio", cx);
@@ -144,20 +155,29 @@ impl Block {
         self.note_change(note, cx);
     }
 
-    /// Show subtitles `step` seconds later (negative: earlier).
+    /// Moves the subtitles later by a number of seconds. A negative number
+    /// moves them earlier.
     pub fn shift_subtitles(&mut self, Seconds(step): Seconds, cx: &mut Context<Self>) {
         let delay = self.playback.local().subtitle_delay() + step;
         self.set_subtitle_delay(Seconds(delay), cx);
     }
 
-    /// Fit the subtitles showing to where people speak in the sound
-    /// playing, off the main thread, as it hears all of it: show them
-    /// sped up or slowed down, if they were timed for a video of another
-    /// frame rate, then as much later or earlier as they're off. Notes say
-    /// it's begun, and what it found; or why it can't, which it hands back
-    /// too. What it found once it's done, or why it found nothing; nothing
-    /// is changed where the block plays another file or other subtitles by
-    /// then, or syncs again. It syncs whether that's waited for or not.
+    /// Fits the current subtitles to the speech in the current sound, in the
+    /// background.
+    ///
+    /// This sets the delay of the subtitles. It also sets their speed, if they
+    /// were timed for a video with another frame rate. Notes show the start
+    /// and the result. The work continues even if the returned task is
+    /// dropped.
+    ///
+    /// The task returns the fit, or the reason that none was found. Nothing
+    /// changes if the block plays another file or shows other subtitles by
+    /// then.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason if the work cannot start, for example because no
+    /// subtitles show. A note shows the same reason.
     pub fn sync_subtitles(
         &mut self,
         cx: &mut Context<Self>,
@@ -237,8 +257,8 @@ impl Block {
         Ok(fit)
     }
 
-    /// Show subtitles where `fit` puts them: at its speed, then its offset
-    /// as their delay.
+    /// Applies `fit` to the subtitles, which sets their speed and their delay.
+    /// A note shows the values.
     pub fn sync_to(&mut self, fit: Fit, cx: &mut Context<Self>) {
         self.playback.set_subtitle_speed(fit.speed);
         self.playback
@@ -248,8 +268,8 @@ impl Block {
         self.note_change(note, cx);
     }
 
-    /// Show subtitles at their own times again: as they're timed, and with
-    /// no delay.
+    /// Returns the subtitles to their own times, without a delay and at their
+    /// original speed.
     pub fn reset_subtitle_sync(&mut self, cx: &mut Context<Self>) {
         if self.has_subtitles() {
             self.playback.set_subtitle_speed(Speed::AsTimed);
@@ -257,7 +277,11 @@ impl Block {
         self.set_subtitle_delay(Seconds(0.0), cx);
     }
 
-    /// Show subtitles `delay` seconds after their times (negative: before).
+    /// Sets how long after their times the subtitles show, in seconds. A
+    /// negative delay is before their times.
+    ///
+    /// A note shows the new delay. If there are no subtitles, a note says so
+    /// and nothing changes.
     pub fn set_subtitle_delay(&mut self, Seconds(delay): Seconds, cx: &mut Context<Self>) {
         if !self.has_subtitles() {
             self.note("No subtitles", cx);

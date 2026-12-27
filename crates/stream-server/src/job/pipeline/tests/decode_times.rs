@@ -159,10 +159,10 @@ fn a_picture_that_stands_still_holds_only_so_much() {
         assert!(still.pass(packet(VIDEO, Some(shows), None)).is_empty());
     }
     let sound = |n: usize| packet(SOUND, Some(n as i64), Some(n as i64));
-    let held = (0..MOST_BESIDE)
+    let held = (0..MAX_BESIDE)
         .find_map(|n| Some(still.pass(sound(n))).filter(|passed| !passed.is_empty()));
     let held = held.unwrap();
-    assert_eq!(held.len(), 2 + MOST_BESIDE);
+    assert_eq!(held.len(), 2 + MAX_BESIDE);
     assert_eq!((held[0].dts(), held[1].dts()), (Some(880), Some(920)));
     let after = [
         ((Some(9000), None), 960),
@@ -174,10 +174,10 @@ fn a_picture_that_stands_still_holds_only_so_much() {
         assert_eq!(passed[0].dts(), Some(decoded), "{pts:?}");
     }
     let mut never = times(1);
-    let passed: Vec<usize> = (0..MOST_HELD + 1)
+    let passed: Vec<usize> = (0..MAX_HELD + 1)
         .map(|_| never.pass(packet(VIDEO, None, None)).len())
         .collect();
-    assert_eq!(passed[MOST_HELD - 2..], [0, MOST_HELD, 1]);
+    assert_eq!(passed[MAX_HELD - 2..], [0, MAX_HELD, 1]);
 }
 
 /// Times at either end of what a packet can have don't wrap round.

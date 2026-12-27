@@ -1,46 +1,52 @@
-//! A command's arguments: what each is, for `describe` to say and for the
-//! arguments given to be checked against before the command runs, then
-//! read into the command's own type.
+//! The arguments of commands.
+//!
+//! An [`Arg`] describes one argument. Before a command runs, [`check`]
+//! compares the given arguments with these descriptions. The command then
+//! reads them into its own type.
 
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use super::Error;
 
-/// One of a command's arguments.
+/// The description of one argument of a command.
 pub struct Arg {
     pub name: &'static str,
     pub kind: Kind,
     pub required: bool,
     pub description: &'static str,
-    /// Whether it's a path, or paths: the command line and scripts give
-    /// them from where they run, or from `~`, and Plays has them in full.
+    /// Whether the value is a path or a list of paths.
+    ///
+    /// The user can write a path from the current folder or from `~`. The
+    /// command line sends it as a full path, because Plays can run in a
+    /// different folder.
     pub path: bool,
 }
 
-/// What an argument's value is.
+/// The type of an argument, with the values that it accepts.
 pub enum Kind {
-    /// A whole number, at least `min`.
+    /// A whole number of at least `min`.
     Integer { min: i64 },
-    /// A number, fractions too, from `min` to `max` if there is one.
+    /// A number of at least `min`, and at most `max` if there is one.
     Number { min: f64, max: Option<f64> },
     /// Any text.
     Text,
-    /// A list of text, at least one.
+    /// A list of at least one text.
     Texts,
-    /// A list of whole numbers, at least one, each at least `min`.
+    /// A list of at least one whole number, each of at least `min`.
     Integers { min: i64 },
-    /// true or false.
+    /// `true` or `false`.
     Toggle,
-    /// One of these words.
+    /// One of the words that the function returns.
     Choice(fn() -> Vec<&'static str>),
-    /// A list of these words, none too.
+    /// A list of words that the function returns. The list can be empty.
     Choices(fn() -> Vec<&'static str>),
-    /// Any value, null too, which the command checks itself.
+    /// Any JSON value, including null. The command checks it itself.
     Any,
 }
 
 impl Arg {
+    /// Creates an argument that the caller must give.
     pub const fn required(name: &'static str, kind: Kind, description: &'static str) -> Self {
         Self {
             name,
@@ -51,6 +57,7 @@ impl Arg {
         }
     }
 
+    /// Creates an argument that the caller can leave out.
     pub const fn optional(name: &'static str, kind: Kind, description: &'static str) -> Self {
         Self {
             name,
@@ -61,13 +68,14 @@ impl Arg {
         }
     }
 
-    /// One that's a path, or paths: see `path`.
+    /// Marks the argument as a path or a list of paths.
     pub const fn path(mut self) -> Self {
         self.path = true;
         self
     }
 
-    /// As `describe` says it.
+    /// Returns the description as JSON, for the request `describe` of the
+    /// socket.
     pub fn describe(&self) -> Value {
         let mut described = json!({
             "name": self.name,
@@ -115,8 +123,11 @@ impl Arg {
         described
     }
 
-    /// Whether `value` is one of its values; null is none, for one not
-    /// required.
+    /// Checks that the argument accepts `value`. An argument that is not
+    /// required also accepts null.
+    ///
+    /// If it does not accept the value, the error says which values it
+    /// accepts.
     pub fn check(&self, value: &Value) -> Result<(), String> {
         let name = self.name;
         match (&self.kind, value) {
@@ -187,9 +198,12 @@ impl Arg {
     }
 }
 
-/// Check `args` against what `command` takes, `takes`: an object of them,
-/// or null for none, with none it doesn't take, none missing that it
-/// needs, and each a value it takes.
+/// Checks the arguments `args` of `command` against `takes`, the arguments
+/// that it accepts.
+///
+/// `args` must be a JSON object, or null for no arguments. Returns
+/// [`Error::BadArgs`] for an unknown argument, a missing one, or a value that
+/// its argument does not accept.
 pub fn check(command: &str, takes: &[Arg], args: &Value) -> Result<(), Error> {
     let empty = Map::new();
     let given = match args {
@@ -226,9 +240,11 @@ pub fn check(command: &str, takes: &[Arg], args: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-/// A list of words, as `Kind::Choices` takes it, for a command's own type
-/// to read with `#[serde(deserialize_with = "args::words")]`: an empty
-/// object, Lua's empty table, is none.
+/// Reads the list of words of a [`Kind::Choices`] argument.
+///
+/// Use it in the type of a command with `#[serde(deserialize_with =
+/// "args::words")]`. It reads an empty object as an empty list, because an
+/// empty table from Lua arrives as an object.
 pub fn words<'de, D: serde::Deserializer<'de>>(given: D) -> Result<Vec<String>, D::Error> {
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
@@ -242,7 +258,9 @@ pub fn words<'de, D: serde::Deserializer<'de>>(given: D) -> Result<Vec<String>, 
     })
 }
 
-/// `args`, checked already, as `T`.
+/// Reads the arguments of `command` as the type `T`. Call [`check`] first.
+///
+/// Returns [`Error::BadArgs`] if the arguments do not fit the type.
 pub fn read<T: DeserializeOwned>(command: &str, args: &Value) -> Result<T, Error> {
     let args = match args {
         Value::Null => Value::Object(Map::new()),

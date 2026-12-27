@@ -1,4 +1,4 @@
-//! The app bundle's own icon, as Finder shows it.
+//! The icon of the app bundle, as Finder shows it.
 
 use std::sync::Arc;
 
@@ -10,9 +10,11 @@ use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize};
 /// The icon's pixels, taken from the app bundle's, for Retina screens.
 const ICON_PIXELS: f64 = 256.;
 
-/// The icon of the app bundle Plays runs from, as a PNG; `None` when it
-/// runs from elsewhere (a build), whose icon is the system's generic one,
-/// or off the main thread, where AppKit isn't asked.
+/// Returns the icon of the app bundle as a PNG image.
+///
+/// Returns `None` if Plays does not run from an app bundle, because its icon
+/// is then the generic one of the system. Also returns `None` outside the main
+/// thread, because AppKit is not available there.
 pub fn bundle_icon() -> Option<Arc<Image>> {
     let exe = std::env::current_exe().ok()?;
     if !exe.to_string_lossy().contains(".app/Contents/MacOS/") {

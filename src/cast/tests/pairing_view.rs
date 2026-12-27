@@ -107,8 +107,9 @@ fn cancelled_it_stops_pairing_at_once_and_then_fades_out(cx: &mut TestAppContext
 
     cx.executor().advance_clock(A_MOMENT);
     assert!(testing::shows(cx, "pairing"), "on its way out");
-    let gone =
-        |cx: &VisualTestContext| (asking.sheet).read_with(cx, |sheet, cx| sheet.sheet().gone(cx));
+    let gone = |cx: &VisualTestContext| {
+        (asking.sheet).read_with(cx, |sheet, cx| sheet.sheet().is_gone(cx))
+    };
     assert!(!gone(cx));
     assert_eq!(asking.typed(cx), "12", "as it was");
     click(cx, "pairing-pair");

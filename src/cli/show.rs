@@ -1,12 +1,16 @@
-//! How what comes back is printed: as text, tables for lists, or as JSON
-//! with `--json`; events a line each.
+//! The output of the command line.
+//!
+//! Results are printed as text, with a table for a list, or as JSON with
+//! `--json`. Each event is one line.
 
 use std::io::{self, Write};
 
 use serde_json::Value;
 
-/// `value` as text: a string as it is, nothing for null, anything else as
-/// compact JSON.
+/// Returns `value` as text.
+///
+/// A string stays as it is, and null becomes an empty string. Any other value
+/// becomes compact JSON.
 pub fn text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
@@ -15,8 +19,10 @@ pub fn text(value: &Value) -> String {
     }
 }
 
-/// What a command handed back: as JSON, or as text, objects and lists
-/// indented.
+/// Prints the result of a command, as JSON if `json` is `true`, or else as
+/// text.
+///
+/// As text, objects and lists are indented JSON, and null prints nothing.
 pub fn result(out: &mut dyn Write, value: &Value, json: bool) -> io::Result<()> {
     match value {
         _ if json => pretty(out, value),
@@ -26,14 +32,16 @@ pub fn result(out: &mut dyn Write, value: &Value, json: bool) -> io::Result<()> 
     }
 }
 
-/// `value` as indented JSON.
+/// Prints `value` as indented JSON.
 pub fn pretty(out: &mut dyn Write, value: &Value) -> io::Result<()> {
     let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
     writeln!(out, "{text}")
 }
 
-/// `rows` under `header`, each column as wide as its widest, two spaces
-/// apart.
+/// Prints a table with the titles `header` and the lines `rows`.
+///
+/// Each column is as wide as its longest cell, with two spaces between
+/// columns.
 pub fn table(out: &mut dyn Write, header: &[&str], rows: &[Vec<String>]) -> io::Result<()> {
     let header: Vec<String> = header.iter().map(|&title| title.to_owned()).collect();
     let lines: Vec<&Vec<String>> = std::iter::once(&header).chain(rows).collect();
@@ -57,8 +65,12 @@ pub fn table(out: &mut dyn Write, header: &[&str], rows: &[Vec<String>]) -> io::
     Ok(())
 }
 
-/// An event: as a JSON line, or its type and then its payload's fields,
-/// each `key=value`.
+/// Prints an event on one line, and flushes `out` so that a pipe receives it
+/// immediately.
+///
+/// With `json`, the line is an object with the fields `type` and `payload`.
+/// Otherwise it is the type of the event, followed by `key=value` for each
+/// field of the payload.
 pub fn event(out: &mut dyn Write, kind: &str, payload: &Value, json: bool) -> io::Result<()> {
     if json {
         let line = serde_json::json!({"type": kind, "payload": payload});
@@ -76,7 +88,8 @@ pub fn event(out: &mut dyn Write, kind: &str, payload: &Value, json: bool) -> io
     out.flush()
 }
 
-/// What a field is, in a table: as text, a dash for none.
+/// Returns the text of a table cell: a dash for null, or else the value as
+/// text.
 pub fn cell(value: &Value) -> String {
     match value {
         Value::Null => "-".to_owned(),
@@ -84,7 +97,8 @@ pub fn cell(value: &Value) -> String {
     }
 }
 
-/// A star for the one in front.
+/// Returns the mark for the front window or block: `*` if the field `front` of
+/// `value` is `true`, or else an empty string.
 pub fn front(value: &Value) -> String {
     if value["front"] == true { "*" } else { "" }.to_owned()
 }

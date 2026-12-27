@@ -1,10 +1,10 @@
-//! A picture's rows shared out over the cores of the thread pool it is
-//! composed in: rayon's own, or the one the caller installs.
+//! Divides the rows of a picture between the threads of the current `rayon`
+//! pool.
 
 use rayon::prelude::*;
 
 /// Threads at most that share out a picture's rows.
-const MOST_BANDS: usize = 8;
+const MAX_BANDS: usize = 8;
 /// Rows at least that are worth a thread.
 const BAND_ROWS: usize = 64;
 
@@ -35,7 +35,7 @@ pub(crate) fn in_rows_with<T: Send, K>(
     }
     let height = pixels.len().div_ceil(row_len);
     let bands = rayon::current_num_threads()
-        .min(MOST_BANDS)
+        .min(MAX_BANDS)
         .min(height.div_ceil(BAND_ROWS))
         .max(1);
     let band_rows = height.div_ceil(bands);

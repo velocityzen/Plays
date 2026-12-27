@@ -1,14 +1,16 @@
-//! The shape of a grid locked to its media: each block's cell as wide to
-//! its height as its picture is, so none shows bars, and the cells of a row
-//! as tall as each other, those of a column as wide. However blocks are
-//! arranged, that leaves the grid one width at each height.
+//! The shape of a grid that is locked to its media.
+//!
+//! Each cell has the shape of its picture, so no block shows bars. All cells
+//! of a row have the same height, and all cells of a column have the same
+//! width. For any arrangement, the height of such a grid therefore determines
+//! its width.
 
 use gpui::{EntityId, HeldShape, Pixels, Size, px, size};
 
 use super::arrangement::{Axis, Node, Part};
 use ui::theme::layout::BLOCK_GAP;
 
-/// How wide a part of the grid is at each height.
+/// The relation between the width and the height of a part of the grid.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     /// Its cells' width to their height, all together.
@@ -19,8 +21,8 @@ pub struct Shape {
 }
 
 impl Shape {
-    /// The shape of `node`, each of its blocks' cells `ratio` wide to its
-    /// height; none for room left.
+    /// Returns the shape of `node`, or `None` for an empty cell. `ratio`
+    /// returns the width of a block divided by its height.
     pub fn of(node: &Node, ratio: &impl Fn(EntityId) -> f32) -> Option<Self> {
         match node {
             Node::Block(id) => Some(Self::cell(ratio(*id))),
@@ -62,7 +64,8 @@ impl Shape {
         (width - self.gaps) / self.ratio
     }
 
-    /// Whether a grid `size` big has it, to the pixel.
+    /// Returns `true` if a grid with this `size` has the shape, with a
+    /// tolerance of about one pixel.
     pub fn has(self, size: Size<Pixels>) -> bool {
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         (self.width(height) - width).abs() <= self.ratio.max(1.)
@@ -80,8 +83,11 @@ impl Shape {
         })
     }
 
-    /// How big it is, taking up `area`, but no smaller than `least` nor
-    /// bigger than `most`. None where it's always either.
+    /// Returns the size of a grid with this shape that covers `area`, in
+    /// square pixels.
+    ///
+    /// The result is between `least` and `most`. Returns `None` if no size
+    /// with this shape is in that range.
     pub fn covering(
         self,
         area: f32,
@@ -93,9 +99,12 @@ impl Shape {
         self.sized((root - self.gaps) / (2. * self.ratio), least, most)
     }
 
-    /// How big `node`, whose shape it is, is for no block to show smaller
-    /// than its `own` size, but no smaller than `least` nor bigger than
-    /// `most`. None where it's always either.
+    /// Returns the size at which each block shows its picture at least in its
+    /// original size.
+    ///
+    /// `node` is the arrangement with this shape, and `own` returns the
+    /// original size of a block if it is known. The result is between `least`
+    /// and `most`. Returns `None` if no size with this shape is in that range.
     pub fn at_own_size(
         self,
         node: &Node,
@@ -107,8 +116,10 @@ impl Shape {
         self.sized(needed(node, ratio, own), least, most)
     }
 
-    /// As a window holds it, its grid under a toolbar `toolbar` tall, and
-    /// the window no smaller than `min`.
+    /// Returns the shape for a window that must keep it.
+    ///
+    /// The grid is under a toolbar with the height `toolbar`, and the window
+    /// is never smaller than `min`.
     pub fn held(self, toolbar: Pixels, min: Size<Pixels>) -> HeldShape {
         let across = self.gaps.max(0.);
         let down = (-self.gaps).max(0.) / self.ratio;
@@ -158,8 +169,11 @@ fn needed(
     }
 }
 
-/// `node`, each part's share as long as it is in its shape, each of its
-/// blocks' cells `ratio` wide to its height, as tall as `room`.
+/// Changes the shares in `node`, so that each cell has the shape of its
+/// picture.
+///
+/// `ratio` returns the width of a block divided by its height. The grid gets
+/// the height of `room`, and the width that follows from it.
 pub fn fitted(node: Node, ratio: &impl Fn(EntityId) -> f32, room: Size<Pixels>) -> Node {
     let Some(shape) = Shape::of(&node, ratio) else {
         return node;

@@ -1,29 +1,48 @@
-//! What a receiving Plays tells others it can do, in its advert's TXT
-//! record: the video codecs its hardware decodes (`dec`), the HDR its
-//! screens show (`hdr`), its largest screen (`px`), and its sound
-//! output's channels (`ch`). What isn't known is left out, and so is
-//! what can't be read.
+//! The media that a receiver can play well.
+//!
+//! A receiver announces its capabilities in its TXT record:
+//!
+//! - `dec`: the video codecs that the hardware decodes
+//! - `hdr`: the HDR formats that a screen shows
+//! - `px`: the size of the largest screen
+//! - `ch`: the number of audio channels
+//!
+//! An entry that is unknown is missing from the record. An entry that cannot
+//! be read is ignored.
 
 use std::collections::BTreeSet;
 
-/// A video codec a Plays's hardware may decode: ProRes by each of its
-/// kinds, as its files name them, since a GPU may decode some and not
-/// others. ProRes RAW, which no Plays decodes on its GPU, isn't one.
+/// A video codec that hardware can decode.
+///
+/// Each kind of ProRes is separate, because some hardware decodes only some of
+/// them. ProRes RAW is not in the list, because Plays does not decode it in
+/// hardware.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Codec {
+    /// H.264, also called AVC.
     H264,
+    /// H.265, also called HEVC.
     Hevc,
+    /// VP9.
     Vp9,
+    /// AV1.
     Av1,
+    /// ProRes 422 Proxy.
     ProResProxy,
+    /// ProRes 422 LT.
     ProResLt,
+    /// ProRes 422.
     ProRes422,
+    /// ProRes 422 HQ.
     ProResHq,
+    /// ProRes 4444.
     ProRes4444,
+    /// ProRes 4444 XQ.
     ProRes4444Xq,
 }
 
 impl Codec {
+    /// All codecs.
     pub const ALL: [Self; 10] = [
         Self::H264,
         Self::Hevc,
@@ -37,7 +56,7 @@ impl Codec {
         Self::ProRes4444Xq,
     ];
 
-    /// As the TXT record names it.
+    /// Returns the name of the codec in the TXT record.
     pub const fn key(self) -> &'static str {
         match self {
             Self::H264 => "h264",
@@ -53,7 +72,7 @@ impl Codec {
         }
     }
 
-    /// As it's shown.
+    /// Returns the name of the codec, as text for the user.
     pub const fn name(self) -> &'static str {
         match self {
             Self::H264 => "H.264",
@@ -69,7 +88,8 @@ impl Codec {
         }
     }
 
-    /// Its kind of ProRes, as it's shown after "ProRes", if it's one.
+    /// Returns the kind of ProRes without the word "ProRes", or `None` for
+    /// other codecs.
     pub const fn prores_kind(self) -> Option<&'static str> {
         match self {
             Self::ProResProxy => Some("Proxy"),
@@ -87,18 +107,20 @@ impl Codec {
     }
 }
 
-/// HDR a Plays's screen shows.
+/// An HDR format that a screen can show.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Hdr {
-    /// HDR10's, and Dolby Vision's and HDR10+'s beneath their own curves.
+    /// PQ, which HDR10, HDR10+ and Dolby Vision use.
     Pq,
+    /// HLG, which is common in broadcasts.
     Hlg,
 }
 
 impl Hdr {
+    /// All HDR formats.
     pub const ALL: [Self; 2] = [Self::Pq, Self::Hlg];
 
-    /// As the TXT record names it.
+    /// Returns the name of the format in the TXT record.
     pub const fn key(self) -> &'static str {
         match self {
             Self::Pq => "pq",
@@ -106,7 +128,7 @@ impl Hdr {
         }
     }
 
-    /// As it's shown.
+    /// Returns the name of the format, as text for the user.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Pq => "PQ",
@@ -119,31 +141,35 @@ impl Hdr {
     }
 }
 
-/// The most pixels a side of a screen has, as a TXT record says it.
-pub const MOST_PIXELS: u32 = 65_536;
-/// The most channels a sound output has, as a TXT record says it.
-pub const MOST_CHANNELS: u16 = 64;
+/// The largest accepted width or height of a screen, in pixels.
+pub const MAX_PIXELS: u32 = 65_536;
+/// The largest accepted number of audio channels.
+pub const MAX_CHANNELS: u16 = 64;
 
-/// What a Plays tells others it can do.
+/// The media that a receiver can play well.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Capabilities {
-    /// The video codecs its hardware decodes.
+    /// The video codecs that the hardware decodes.
     pub decodes: BTreeSet<Codec>,
-    /// The HDR a screen of its shows.
+    /// The HDR formats that a screen of the receiver shows.
     pub hdr: BTreeSet<Hdr>,
-    /// Its largest screen, in pixels across and down.
+    /// The width and height of the largest screen, in pixels, if known.
     pub screen: Option<(u32, u32)>,
-    /// Its sound output's channels.
+    /// The number of audio channels, if known.
     pub channels: Option<u16>,
 }
 
 impl Capabilities {
+    /// Returns `true` if the hardware decodes `codec`.
     pub fn decodes(&self, codec: Codec) -> bool {
         self.decodes.contains(&codec)
     }
 
-    /// As TXT entries: `dec` always, empty for none, and the others where
-    /// they're known.
+    /// Returns the entries for the TXT record.
+    ///
+    /// The entry `dec` is always there, and it is empty if the hardware
+    /// decodes nothing. The other entries are there only if their value is
+    /// known.
     pub fn txt(&self) -> Vec<(&'static str, String)> {
         let mut txt = vec![("dec", listed(self.decodes.iter().map(|c| c.key())))];
         if !self.hdr.is_empty() {
@@ -158,9 +184,11 @@ impl Capabilities {
         txt
     }
 
-    /// Read from a TXT record, `get` giving each entry by its key. A codec
-    /// or HDR not known here is left out, and a screen or channels that
-    /// can't be read aren't known.
+    /// Reads the capabilities from a TXT record. The function `get` returns
+    /// the value of an entry.
+    ///
+    /// Unknown codecs and formats are ignored. A value that cannot be read
+    /// counts as unknown.
     pub fn from_txt<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Self {
         let tokens = |key| {
             get(key)
@@ -178,7 +206,7 @@ impl Capabilities {
             screen: get("px").and_then(screen),
             channels: get("ch")
                 .and_then(|ch| ch.trim().parse().ok())
-                .filter(|ch| (1..=MOST_CHANNELS).contains(ch)),
+                .filter(|ch| (1..=MAX_CHANNELS).contains(ch)),
         }
     }
 }
@@ -187,13 +215,13 @@ fn listed<'a>(keys: impl Iterator<Item = &'a str>) -> String {
     keys.collect::<Vec<_>>().join(",")
 }
 
-/// A screen as `3840x2160`, each side from 1 to `MOST_PIXELS`.
+/// A screen as `3840x2160`, each side from 1 to `MAX_PIXELS`.
 fn screen(px: &str) -> Option<(u32, u32)> {
     let (across, down) = px.trim().split_once(['x', 'X'])?;
     let side = |side: &str| {
         side.parse::<u32>()
             .ok()
-            .filter(|side| (1..=MOST_PIXELS).contains(side))
+            .filter(|side| (1..=MAX_PIXELS).contains(side))
     };
     Some((side(across)?, side(down)?))
 }

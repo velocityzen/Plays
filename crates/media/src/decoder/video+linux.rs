@@ -1,5 +1,8 @@
-//! Linux hands frames in memory to gpui as their Y'CbCr planes, for the
-//! GPU to convert; frames decoded on the GPU are copied back first.
+//! Prepares frames for the screen on Linux.
+//!
+//! A frame in memory is passed to gpui as its Y'CbCr planes, and the GPU
+//! converts them. Frames that were decoded on the GPU are first copied back to
+//! memory.
 
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
@@ -18,24 +21,24 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    /// Whether the frames it makes from now on may be kept, as long as
-    /// the frame cache keeps them: frames in memory are each their own
-    /// already, let go of as they're dropped.
+    /// Does nothing. On macOS, this says whether the frame cache can keep the
+    /// next frames. On Linux, each frame has its own memory anyway.
     pub fn set_kept(&mut self, _: bool) {}
 
-    /// Whether ProRes RAW's mosaics are handed to the GPU to develop: as
-    /// other frames' planes are, till that fails.
+    /// Returns `true` if the GPU develops the sensor data of ProRes RAW. This
+    /// is the case until an attempt fails.
     pub fn develops_raw(&self) -> bool {
         !self.mosaics_failed
     }
 
-    /// None: frames decoded on the GPU are copied back to draw.
+    /// Returns `None`, because Linux copies frames from the GPU back to memory
+    /// first.
     pub fn on_gpu(&mut self, _: &frame::Video, _: Option<u32>, _: &Session) -> Option<Frame> {
         None
     }
 
-    /// A frame in memory as its planes, for the GPU to convert; none where
-    /// that fails, for the CPU to convert it.
+    /// Returns a frame in memory as planes for the GPU, or `None` if the CPU
+    /// must convert it.
     pub fn in_memory(
         &mut self,
         frame: &frame::Video,

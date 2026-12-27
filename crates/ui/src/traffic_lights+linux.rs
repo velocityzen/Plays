@@ -2,5 +2,5 @@ use std::time::Duration;
 
 use gpui::Window;
 
-/// Nothing: there are no traffic lights.
+/// Does nothing, because only macOS has traffic lights.
 pub fn set_visible(_: &Window, _: bool, _: Duration) {}

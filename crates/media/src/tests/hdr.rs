@@ -117,7 +117,7 @@ fn not_following<T>(convert: impl FnOnce() -> T) -> T {
         own: false,
         curve: ToneCurve::Reinhard,
     };
-    picture::looking(
+    picture::with_look(
         picture::Look {
             gamma: [1.0; 2],
             tone,

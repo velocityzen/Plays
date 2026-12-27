@@ -3,7 +3,8 @@ use std::borrow::Cow;
 use anyhow::Result;
 use gpui::{AssetSource, SharedString};
 
-/// Icons compiled into the binary so the app needs no files next to it.
+/// The icons that are part of the executable, so that the app needs no other
+/// files.
 pub struct Assets;
 
 macro_rules! icons {
@@ -65,11 +66,11 @@ const APP_GLYPH: (&str, &[u8]) = (
     include_bytes!("../assets/AppIcon.icon/Assets/icon.svg"),
 );
 
-/// The app's logo, which the empty window shows.
+/// The logo of the app, which an empty window shows.
 pub const LOGO: &str = "logo.svg";
 const LOGO_SVG: (&str, &[u8]) = (LOGO, include_bytes!("../assets/icon.svg"));
 
-/// Plays' icon in the system's menu bar: the logo, with no room around it.
+/// The icon in the menu bar of the system. It is the logo without a margin.
 pub const MENU_BAR_ICON: &str = "menu-bar.svg";
 const MENU_BAR_SVG: (&str, &[u8]) = (MENU_BAR_ICON, include_bytes!("../assets/menu-bar.svg"));
 

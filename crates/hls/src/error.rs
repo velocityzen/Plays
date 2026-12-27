@@ -1,29 +1,35 @@
-//! Why a playlist is not read.
+//! The error type for playlists that cannot be read.
 
 use std::fmt;
 
-/// Why a playlist is not read.
+/// The reason that a playlist cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// It does not start with `#EXTM3U`.
+    /// The text does not start with `#EXTM3U`, so it is not an HLS playlist.
     NotAPlaylist,
-    /// A master playlist that lists no variant.
+    /// The master playlist lists no variants.
     NoVariant,
-    /// A master playlist, where a media one was read.
+    /// The text is a master playlist, but a media playlist was expected.
     NotMedia,
-    /// A tag whose value does not read, as written.
+    /// A tag has a value that cannot be read. Contains the tag.
     BadTag(String),
-    /// A segment with no length or no address, as written.
+    /// A segment has no duration, no address or no known position in its file.
+    /// Contains the line where the problem is.
     BadSegment(String),
-    /// An address that is not one.
+    /// An address is not a valid URL. Contains the address.
     BadUri(String),
-    /// An `EXT-X-DEFINE` that defines no variable, or one again.
+    /// An `EXT-X-DEFINE` tag names no variable, or names one that already
+    /// exists. Contains the attributes of the tag.
     BadDefine(String),
-    /// A variable used, imported or taken from the address, that is not
-    /// there.
+    /// The playlist refers to a variable that has no value. Contains the name
+    /// of the variable.
+    ///
+    /// The same error is returned when a variable is missing from the master
+    /// playlist that it is imported from, or from the query string that it is
+    /// read from.
     Undefined(String),
-    /// Variables whose values make a line or the playlist too long: the
-    /// one that does.
+    /// The values of variables make a line or the whole playlist too long.
+    /// Contains the name of the variable that passed the limit.
     TooLong(String),
 }
 

@@ -1,23 +1,28 @@
 use std::{fmt, io};
 
+/// The reason that a request to a server failed.
 #[derive(Debug)]
 pub enum Error {
+    /// A network connection or a thread failed.
     Io(io::Error),
-    /// It didn't answer in time.
+    /// The server did not answer in time. Contains the name of the request.
     Timeout(String),
-    /// It refused, saying this.
+    /// The server refused a request.
     Refused {
+        /// The name of the request.
         request: String,
+        /// The answer of the server.
         said: String,
     },
-    /// The user hasn't enabled the extension in Roon.
+    /// The user has not enabled the extension in Roon.
     NotEnabled,
-    /// It isn't connected to now.
+    /// There is no connection to the server.
     Unreachable,
     /// The session is over.
     Ended,
 }
 
+/// The result of a request to a server.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl fmt::Display for Error {

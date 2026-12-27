@@ -1,35 +1,49 @@
-//! Times, in seconds: shown as a clock shows them, and read as the
-//! command line and Go to… take them typed, in seconds, or minutes and
-//! seconds, or hours, minutes and seconds.
+//! Times in seconds, written and read in the form of a clock.
+//!
+//! [`Seconds`] prints a time such as `1:02:05`. It also reads a time that a
+//! user typed: seconds (`90.5`), minutes and seconds (`1:30`), or hours,
+//! minutes and seconds (`1:02:03.5`).
 
 use std::fmt;
 use std::str::FromStr;
 
-/// A time, or how long something lasts, in seconds. One read from outside
-/// the app is a number (`finite`).
+/// A time or a length in seconds.
+///
+/// A value that is parsed or deserialized is never NaN or infinite.
+///
+/// The [`Display`](fmt::Display) output shows hours only if there are any, as
+/// in `1:02:05` and `0:59`, and cuts the value to whole seconds. With a
+/// precision, as in `{:.1}`, it rounds to that number of decimals. With `#`,
+/// it always shows the hours.
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, serde::Deserialize)]
 #[serde(try_from = "f64")]
 pub struct Seconds(pub f64);
 
-/// A time in the parts a clock shows: its fraction of a second in as many
-/// places as it was asked for.
+/// A time in the parts that a clock shows. [`Seconds::clock`] creates it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Clock {
+    /// The full hours.
     pub hours: u64,
+    /// The minutes, from 0 to 59.
     pub minutes: u64,
+    /// The seconds, from 0 to 59.
     pub seconds: u64,
+    /// The decimals of the seconds as a whole number. For example, 5 means
+    /// 0.05 seconds if the clock has two decimals.
     pub fraction: u64,
 }
 
 impl Seconds {
-    /// `seconds`, unless it's NaN or infinite.
+    /// Creates a time, or returns `None` if `seconds` is NaN or infinite.
     pub fn finite(seconds: f64) -> Option<Self> {
         seconds.is_finite().then_some(Self(seconds))
     }
 
-    /// As a clock shows it to `places` places of a second, rounded to
-    /// them, or with none cut to whole seconds, as a clock ticks. Before 0,
-    /// and what isn't a time, is 0.
+    /// Splits the time into the parts of a clock with this number of decimals,
+    /// at most 9.
+    ///
+    /// With no decimals, the time is cut to whole seconds, as on a clock.
+    /// Otherwise it is rounded. A negative time and NaN become 0.
     pub fn clock(self, places: usize) -> Clock {
         let scale = 10_u64.pow(places.min(9) as u32);
         let scaled = self.0.max(0.0) * scale as f64;
@@ -48,9 +62,8 @@ impl Seconds {
     }
 }
 
-/// As a clock shows it, its hours once there are any: `1:02:05`, or `0:59`
-/// under an hour, cut to whole seconds; to a precision, rounded to that
-/// many places, `0:12.3`; and with `#`, its hours always, `0:01:30.500`.
+/// Writes the time as a clock shows it, such as `1:02:05`. See [`Seconds`] for
+/// the options.
 impl fmt::Display for Seconds {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let places = f.precision().unwrap_or(0).min(9);
@@ -72,7 +85,7 @@ impl fmt::Display for Seconds {
     }
 }
 
-/// What isn't a time.
+/// The error for a text or a number that is not a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotATime;
 
@@ -82,7 +95,7 @@ impl fmt::Display for NotATime {
     }
 }
 
-/// What `finite` takes.
+/// Accepts each number that is not NaN or infinite.
 impl TryFrom<f64> for Seconds {
     type Error = NotATime;
 
@@ -91,7 +104,11 @@ impl TryFrom<f64> for Seconds {
     }
 }
 
-/// As `read` reads it.
+/// Reads seconds (`90.5`), minutes and seconds (`1:30`), or hours, minutes and
+/// seconds (`1:02:03.5`).
+///
+/// Only the seconds can have decimals. Each part after the first is less than
+/// 60.
 impl FromStr for Seconds {
     type Err = NotATime;
 
@@ -111,15 +128,15 @@ fn read(given: &str) -> Option<f64> {
         return None;
     }
     let (seconds, fraction) = last.split_once('.').unwrap_or((last, "0"));
-    whole(seconds)?;
-    whole(fraction)?;
+    parse_whole_number(seconds)?;
+    parse_whole_number(fraction)?;
     let seconds: f64 = last.parse().ok()?;
     if !before.is_empty() && seconds >= 60.0 {
         return None;
     }
     let mut minutes: u64 = 0;
     for (index, part) in before.iter().enumerate() {
-        let part = whole(part)?;
+        let part = parse_whole_number(part)?;
         if index > 0 && part >= 60 {
             return None;
         }
@@ -128,9 +145,12 @@ fn read(given: &str) -> Option<f64> {
     Some(minutes as f64 * 60.0 + seconds)
 }
 
-/// The whole number `digits` says, if it's only digits: no sign, no
-/// spaces.
-pub fn whole(digits: &str) -> Option<u64> {
+/// Parses a whole number that has only digits.
+///
+/// Returns `None` if there is any other character, such as a sign or a space.
+/// Also returns `None` if the text is empty or the number does not fit into a
+/// `u64`.
+pub fn parse_whole_number(digits: &str) -> Option<u64> {
     (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
         .then(|| digits.parse().ok())
         .flatten()

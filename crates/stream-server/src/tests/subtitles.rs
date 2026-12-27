@@ -456,8 +456,8 @@ fn a_webvtt_cue_goes_in_the_box_its_settings_give() {
     assert_eq!(
         boxes,
         [
-            CueBox::of("line:12 position:10%,line-left size:50% align:start"),
-            CueBox::of("line:auto"),
+            CueBox::parse("line:12 position:10%,line-left size:50% align:start"),
+            CueBox::parse("line:auto"),
         ]
     );
     assert_eq!(

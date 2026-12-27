@@ -1,14 +1,48 @@
-//! Pairing, as HomeKit has it, from both sides. The controller types the
-//! PIN the accessory shows: pair-setup with it leaves both with each
-//! other's long-term Ed25519 key (`Setup`, `Accessory::setup`). Transient
-//! pair-setup, with a PIN everyone knows or a password, only gives a
-//! session. Pair-verify then proves both sides on each connection, for a
-//! session's secret (`Verify`, `Accessory::verify`), and the connection
-//! goes on sealed with keys from it (`channel`).
+//! Pairs two devices with a PIN, in the same way as Apple HomeKit.
 //!
-//! Messages are TLV8 (`tlv8`); the PIN is proven with SRP-6a (`srp`)
-//! without going over the wire. Nothing here does I/O: each side is handed
-//! the other's messages and gives its answers.
+//! One side is the accessory, which shows a PIN. The other side is the
+//! controller, where the user types the PIN. The protocol has two parts:
+//!
+//! 1. In pair-setup, the controller proves that it knows the PIN. Both sides
+//!    then store the long-term public key of the other. Use [`Setup`] for the
+//!    controller and [`Accessory::setup`] for the accessory.
+//! 2. In pair-verify, both sides prove at the start of each connection that
+//!    they still have their keys. The result is a secret for this connection.
+//!    Use [`Verify`] for the controller and [`Accessory::verify`] for the
+//!    accessory.
+//!
+//! The secret gives the keys for a [`channel`], which encrypts the rest of the
+//! connection.
+//!
+//! There is also a transient form of pair-setup. It uses a password or a PIN
+//! that everyone knows, and it gives a secret for one connection without a
+//! lasting pairing.
+//!
+//! This crate does no input or output. You pass in each message from the other
+//! side, and you send the answer that you get back.
+//!
+//! # Examples
+//!
+//! Pair a controller with an accessory in the same process:
+//!
+//! ```
+//! use pairing::{Accessory, Identity, Outcome, Setup};
+//!
+//! let mut accessory = Accessory::new(Identity::new("accessory"), Vec::new());
+//! accessory.offer_pin("1234");
+//!
+//! let mut setup = Setup::new("1234");
+//! let (m2, _) = accessory.setup(&setup.m1())?;
+//! let (m4, _) = accessory.setup(&setup.m3(&m2)?)?;
+//! setup.m4(&m4)?;
+//! let (m6, outcome) = accessory.setup(&setup.m5()?)?;
+//! let paired = setup.m6(&m6)?;
+//!
+//! assert!(matches!(outcome, Outcome::Paired(_)));
+//! assert_eq!(paired.accessory, "accessory");
+//! assert_eq!(accessory.paired()[0].id, paired.id);
+//! # Ok::<(), pairing::Error>(())
+//! ```
 
 #![forbid(unsafe_code)]
 

@@ -184,13 +184,13 @@ fn a_shaped_paint_is_clipped_to_its_drawing_scaled_to_the_target(cx: &mut gpui::
     }
 }
 
-/// A row of gray pixels, as the first of twice `TEXT_HEIGHT` rows: drawn
+/// A row of gray pixels, as the first of twice `LAYOUT_HEIGHT` rows: drawn
 /// at twice the size it's laid out at.
 struct TwiceTallGray<'a>(&'a mut Gray);
 
 impl Target for TwiceTallGray<'_> {
     fn size(&self) -> (usize, usize) {
-        (self.0.width, 2 * TEXT_HEIGHT as usize)
+        (self.0.width, 2 * LAYOUT_HEIGHT as usize)
     }
 
     fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
@@ -392,7 +392,7 @@ fn boxes_drawn_as_one_shape_are_grown_and_laid_once(cx: &mut gpui::TestAppContex
         }),
     };
     // Two boxes half over black that overlap, grown a pixel across, cut
-    // out where the box it's cut by covers it; drawn TEXT_HEIGHT tall.
+    // out where the box it's cut by covers it; drawn LAYOUT_HEIGHT tall.
     let shape = Paint::Shape {
         paints: vec![at(2.0, 0.0, 3.0, 0.5), at(4.0, 0.0, 3.0, 0.5)],
         grown: [1.0, 0.0],
@@ -475,13 +475,13 @@ fn a_shape_reaches_the_pixels_its_soft_edges_grow_into(cx: &mut gpui::TestAppCon
     }
 }
 
-/// A row of gray pixels, as the first of `TEXT_HEIGHT` rows: drawn at the
+/// A row of gray pixels, as the first of `LAYOUT_HEIGHT` rows: drawn at the
 /// size it's laid out at.
 struct TallGray<'a>(&'a mut Gray);
 
 impl Target for TallGray<'_> {
     fn size(&self) -> (usize, usize) {
-        (self.0.width, TEXT_HEIGHT as usize)
+        (self.0.width, LAYOUT_HEIGHT as usize)
     }
 
     fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
@@ -545,12 +545,12 @@ fn quarter_turn([x, y]: [f32; 2]) -> Projection {
     }
 }
 
-/// Gray pixels `width` across and `TEXT_HEIGHT` down, so what's drawn
+/// Gray pixels `width` across and `LAYOUT_HEIGHT` down, so what's drawn
 /// into them is drawn at the size it's laid out at, black.
 fn tall_gray(width: usize) -> Gray {
     Gray {
         width,
-        pixels: vec![0.0; width * TEXT_HEIGHT as usize],
+        pixels: vec![0.0; width * LAYOUT_HEIGHT as usize],
     }
 }
 
@@ -669,7 +669,7 @@ fn a_turned_paint_is_drawn_apart_as_far_as_what_shows_of_it_reaches(cx: &mut gpu
     let scaled = |scale: usize| {
         let gray = Gray {
             width: 64 * scale,
-            pixels: vec![0.0; 64 * scale * TEXT_HEIGHT as usize * scale],
+            pixels: vec![0.0; 64 * scale * LAYOUT_HEIGHT as usize * scale],
         };
         let target = turned(gray, toward, gray_box([20.0, 4.0, 40.0, 8.0], 1.0));
         more_than_half(&target).unwrap()
@@ -686,7 +686,7 @@ struct Laid(Vec<(f32, f32)>);
 
 impl Target for Laid {
     fn size(&self) -> (usize, usize) {
-        (32, TEXT_HEIGHT as usize)
+        (32, LAYOUT_HEIGHT as usize)
     }
 
     fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
@@ -884,7 +884,7 @@ fn a_kernel_spreads_a_pixel_by_its_weights_as_far_apart_as_its_taps() {
 }
 
 /// A white box blurred as `blur` says on a black target `width` wide and
-/// `TEXT_HEIGHT` tall, a pixel to each of the box's.
+/// `LAYOUT_HEIGHT` tall, a pixel to each of the box's.
 fn blurred_box(width: usize, bounds: [f32; 4], blur: Blur) -> Gray {
     let mut target = tall_gray(width);
     let paint = Paint::Blurred {
@@ -992,7 +992,7 @@ fn a_box_past_a_targets_edge_is_blurred_onto_it_from_as_far_past_it_as_reaches()
     };
     // Past its left, right and bottom, against one 30 pixels within, as
     // far onto it as it shows.
-    let bottom = TEXT_HEIGHT as usize;
+    let bottom = LAYOUT_HEIGHT as usize;
     for (past, within, (xs, ys), [dx, dy]) in [
         ([-10.0, 300.0], [20.0, 300.0], (0..20, 290..330), [30, 0]),
         ([90.0, 300.0], [60.0, 300.0], (80..100, 290..330), [-30, 0]),

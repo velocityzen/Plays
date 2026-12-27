@@ -1,7 +1,9 @@
-//! How the two sides talk on a connection. Before it's verified, in plain
-//! frames of pairing messages: a byte saying which (`Kind`), two bytes of
-//! length, big-endian, then the message. Once pair-verify gives a secret,
-//! the connection goes on sealed (`pairing::channel`), as JSON lines.
+//! The format of the data on a connection.
+//!
+//! At first, a connection carries plain frames with pairing messages. A frame
+//! has one byte for its kind, two bytes for its length (big-endian), and then
+//! the message. After pair-verify, the connection is encrypted and carries
+//! lines of JSON. See [`pairing::channel`].
 
 use std::io::{self, Read, Write};
 
@@ -9,10 +11,10 @@ use pairing::channel::Keys;
 use serde::Serialize;
 
 /// The longest pairing message.
-pub(crate) const MOST_FRAME: usize = 4096;
-/// The longest line, in bytes before its line break: one longer ends the
-/// connection.
-pub const MOST_LINE: usize = 64 * 1024;
+pub(crate) const MAX_FRAME: usize = 4096;
+/// The maximum length of a line, in bytes, without the line break. A longer
+/// line ends the connection.
+pub const MAX_LINE: usize = 64 * 1024;
 
 /// Which pairing a plain frame is of.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -41,7 +43,7 @@ pub(crate) fn invalid(what: &str) -> io::Error {
 }
 
 pub(crate) fn write_frame(stream: &mut impl Write, kind: Kind, message: &[u8]) -> io::Result<()> {
-    if message.len() > MOST_FRAME {
+    if message.len() > MAX_FRAME {
         return Err(invalid("a pairing message too long"));
     }
     let mut frame = Vec::with_capacity(3 + message.len());
@@ -60,7 +62,7 @@ pub(crate) fn read_frame(stream: &mut impl Read) -> io::Result<Option<(Kind, Vec
     stream.read_exact(&mut head[1..])?;
     let kind = Kind::of(head[0]).ok_or_else(|| invalid("not a pairing message"))?;
     let length = usize::from(u16::from_be_bytes([head[1], head[2]]));
-    if length > MOST_FRAME {
+    if length > MAX_FRAME {
         return Err(invalid("a pairing message too long"));
     }
     let mut message = vec![0; length];
@@ -88,7 +90,7 @@ pub(crate) fn keys(secret: &[u8]) -> Keys {
     )
 }
 
-/// Lines read, each at most `MOST_LINE` bytes before its line break.
+/// Lines read, each at most `MAX_LINE` bytes before its line break.
 pub(crate) struct Lines<R> {
     reader: R,
     buffer: Vec<u8>,
@@ -111,7 +113,7 @@ impl<R: Read> Lines<R> {
         loop {
             if let Some(at) = self.buffer[self.scanned..].iter().position(|&b| b == b'\n') {
                 let end = self.scanned + at;
-                if end > MOST_LINE {
+                if end > MAX_LINE {
                     return Err(invalid("a line too long"));
                 }
                 let mut line: Vec<u8> = self.buffer.drain(..=end).collect();
@@ -120,7 +122,7 @@ impl<R: Read> Lines<R> {
                 return Ok(Some(line));
             }
             self.scanned = self.buffer.len();
-            if self.scanned > MOST_LINE {
+            if self.scanned > MAX_LINE {
                 return Err(invalid("a line too long"));
             }
             let mut chunk = [0; 4096];

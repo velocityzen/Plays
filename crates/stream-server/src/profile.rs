@@ -1,139 +1,226 @@
-//! What a device plays, as its protocol's crate knows it: the containers it
-//! takes as files, whether it takes HLS or an MPEG-TS stream, and the codecs,
-//! sizes and HDR kinds it decodes.
+//! The capabilities of a device: containers, codecs, picture sizes and HDR
+//! formats.
 
-/// A container, as files and streams come in.
+/// A container format of a file or a stream.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Container {
+    /// MP4, and the related formats such as MOV and M4A.
     Mp4,
+    /// Matroska (MKV).
     Matroska,
+    /// WebM.
     WebM,
+    /// An MPEG transport stream (MPEG-TS).
     MpegTs,
+    /// AVI.
     Avi,
+    /// MP3.
     Mp3,
+    /// A plain AAC stream with ADTS headers.
     Aac,
+    /// FLAC.
     Flac,
+    /// Ogg.
     Ogg,
+    /// WAV.
     Wav,
+    /// An HLS playlist.
     Hls,
+    /// Any other container.
     Other,
 }
 
+/// A video codec.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum VideoCodec {
+    /// H.264, also called AVC.
     H264,
+    /// HEVC, also called H.265.
     Hevc,
+    /// VP8.
     Vp8,
+    /// VP9.
     Vp9,
+    /// AV1.
     Av1,
+    /// MPEG-2 video.
     Mpeg2,
-    /// Apple's, of a kind, which only another Plays is sent as it is.
+    /// Apple ProRes of this kind.
     ProRes(decoders::ProRes),
+    /// Any other video codec.
     Other,
 }
 
+/// An audio codec.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum AudioCodec {
+    /// AAC.
     Aac,
+    /// AC-3, also called Dolby Digital.
     Ac3,
+    /// E-AC-3, also called Dolby Digital Plus.
     Eac3,
+    /// MP3.
     Mp3,
+    /// Opus.
     Opus,
+    /// Vorbis.
     Vorbis,
+    /// FLAC.
     Flac,
+    /// Apple Lossless (ALAC).
     Alac,
+    /// Uncompressed samples (PCM).
     Pcm,
+    /// Any other audio codec.
     Other,
 }
 
-/// High dynamic range, by how it is carried.
+/// A high dynamic range (HDR) format.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Hdr {
+    /// HDR10, which uses the PQ brightness curve.
     Hdr10,
+    /// HLG (hybrid log-gamma).
     Hlg,
+    /// Dolby Vision.
     DolbyVision,
 }
 
-/// The segments an HLS playlist points at.
+/// The format of the segments in an HLS playlist.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Segments {
-    /// Fragmented MP4 (CMAF), which HEVC and HDR need with Apple's players.
+    /// Fragmented MP4 (CMAF), which Apple players need for HEVC and HDR.
     Fmp4,
-    /// MPEG-TS, which older players take.
+    /// MPEG-TS, which older players support.
     Ts,
 }
 
-/// What a device plays.
+/// The capabilities of a device.
+///
+/// The server uses them to choose how it sends the media. The default is
+/// correct for almost all TVs and streaming sticks.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Profile {
-    /// Containers it plays as files, fetched as they are with Range requests.
+    /// The containers that the device plays as files.
     pub files: Vec<Container>,
-    /// HLS, with segments of this kind.
+    /// The format of the HLS segments that the device plays, or `None` if it
+    /// does not play HLS.
     pub hls: Option<Segments>,
-    /// Takes subtitles from the HLS playlist. One given them beside the
-    /// media, as a Chromecast is, finds none there, so as not to show two.
+    /// Whether the HLS playlist lists the subtitles.
+    ///
+    /// Set this to `false` for a device that gets the subtitles beside the
+    /// media, such as a Chromecast. Otherwise it can show the subtitles twice.
     pub hls_subtitles: bool,
-    /// Shows text subtitles it's given as text, in the playlist or beside
-    /// the media. Where it doesn't, as a DLNA TV seldom shows the SRT it's
-    /// given, they're drawn into the video.
+    /// Whether the device shows text subtitles, from the playlist or beside
+    /// the media.
+    ///
+    /// If `false`, the server draws them into the video. This needs
+    /// [`CastRequest::text`](crate::CastRequest::text).
     pub text_subtitles: bool,
-    /// Takes text subtitles beside a file it plays as it is, as a
-    /// Chromecast or a DLNA TV does. One that takes them from the HLS
-    /// playlist alone, as an AirPlay TV does, gets HLS while it shows them.
+    /// Whether the device shows subtitles beside a file that it plays without
+    /// changes.
+    ///
+    /// If `false`, media with subtitles goes to the device repackaged, not as
+    /// a file. An AirPlay TV needs this, because it takes subtitles only from
+    /// an HLS playlist.
     pub subtitles_beside: bool,
-    /// A progressive MPEG-TS stream, as DLNA TVs take.
+    /// Whether the device plays one continuous MPEG-TS stream, as DLNA TVs do.
     pub stream: bool,
-    /// Containers it takes a progressive stream of the sound alone in, as
-    /// internet radio sends it, the one to re-encode to first: AAC (with
-    /// ADTS headers) or FLAC; or, for one that takes no sound without its
-    /// length, WAV. A video's sound reaches a speaker that otherwise takes
-    /// only files this way.
+    /// The containers in which the device plays a continuous stream of sound.
+    ///
+    /// The server can make AAC, FLAC and WAV, and it ignores other containers.
+    /// It chooses the first one that can carry the sound without re-encoding,
+    /// or else the first one in the list. A WAV file starts with its length,
+    /// so the server does not use it for sound without an end.
+    ///
+    /// The server uses this list only for sound without video, for a device
+    /// that plays neither HLS nor an MPEG-TS stream.
     pub sound_stream: Vec<Container>,
-    /// Fetches http(s) URLs itself, so a stream that fits is handed over as is.
+    /// Whether the device can fetch an HTTP or HTTPS URL itself.
+    ///
+    /// If `true`, a stream that the device can play goes to it as its own URL.
+    /// If that URL has a user name or a password, the server sends the stream
+    /// instead.
     pub fetches_urls: bool,
-    /// Video codecs it decodes, the one to re-encode to first.
+    /// The video codecs that the device decodes, with the preferred codec
+    /// first.
+    ///
+    /// The server re-encodes only to H.264 and HEVC. For HDR and 10-bit video
+    /// it prefers HEVC, if the device decodes 10 bits.
     pub video: Vec<VideoCodec>,
-    /// Audio codecs it decodes, the one to re-encode to first.
+    /// The audio codecs that the device decodes, with the preferred codec
+    /// first.
+    ///
+    /// The server re-encodes to the first codec that it can encode.
     pub audio: Vec<AudioCodec>,
-    /// The largest picture it shows.
+    /// The width and height in pixels of the largest picture that the device
+    /// shows.
+    ///
+    /// `None` if there is no limit.
     pub max_size: Option<(u32, u32)>,
-    /// Bits per color sample it decodes, 8 or 10.
+    /// The largest number of bits for each color sample that the device
+    /// decodes, 8 or 10.
     pub max_bit_depth: u8,
+    /// The HDR formats that the device shows.
+    ///
+    /// If the list is empty, the device shows only SDR.
     pub hdr: Vec<Hdr>,
-    /// Of Dolby Vision, where `hdr` has it, the profiles it shows in a file
-    /// as it is, as a TV lists those it decodes; `None`, any.
+    /// The Dolby Vision profiles that the device shows, or `None` if it shows
+    /// all of them.
+    ///
+    /// This has an effect only if [`hdr`](Self::hdr) contains
+    /// [`Hdr::DolbyVision`].
     pub dolby_vision: Option<Vec<u8>>,
-    /// Plays a file as it is whose video may carry its parameter sets in
-    /// its pictures (`VideoInfo::in_band`). Apple's players show no picture
-    /// for one: they get it repackaged, tagged `hvc1` or `dvh1`.
+    /// Whether the device plays a file whose pictures can carry the parameter
+    /// sets.
+    ///
+    /// See [`VideoInfo::in_band`](crate::VideoInfo::in_band). If `false`, the
+    /// server repackages such a file, because Apple players show no picture
+    /// for it.
     pub in_band: bool,
+    /// The largest number of audio channels that the device plays.
     pub max_channels: u16,
-    /// The shape of the screen it stretches every picture to fill,
-    /// whatever shape the picture says it is, as some TVs' AirPlay does:
-    /// video of another shape goes fitted to it, with black around it,
-    /// re-encoded for that.
+    /// The aspect ratio of the screen, for a device that stretches every
+    /// picture to fill it.
+    ///
+    /// The value is the width divided by the height. The server re-encodes
+    /// video of another shape, and adds black borders. `None` for a device
+    /// that keeps the shape of the picture.
     pub fills: Option<f64>,
-    /// A player of its own, as another Plays is: it plays any file or
-    /// stream, and picks its streams and shows its subtitles, sound delay
-    /// and picture changes itself. It's sent the file, or the stream's
-    /// URL, as it is, whatever is asked, never re-encoded or repackaged.
-    pub player: bool,
-    /// It's sent every file as it is, whatever is in it and is to be done
-    /// to it, or the URL of a stream: but not where another sound is picked
-    /// than the first, for a playlist, or a URL with a password. That's made
-    /// for it as the rest says, and so is what it refuses, with this off.
-    pub as_it_is: bool,
+    /// Whether the device is a complete media player, for example another copy
+    /// of Plays.
+    ///
+    /// The server sends the file as it is, or gives the player the URL of the
+    /// stream. The player chooses the streams itself. It also applies the
+    /// subtitles, the sound delay and the picture adjustments. A file goes
+    /// over TLS, see [`Cast::certificate_of`](crate::Cast::certificate_of).
+    pub is_player: bool,
+    /// Whether the server sends every file as it is, without a comparison with
+    /// this profile.
+    ///
+    /// For a stream, the device gets its URL. The server still follows the
+    /// rest of the profile in these cases:
+    ///
+    /// - The request picks no sound, or not the default sound.
+    /// - The stream is an HLS playlist.
+    /// - The URL has a user name or a password.
+    ///
+    /// If the device refuses the media, add the cast again with this field set
+    /// to `false`.
+    pub sends_as_is: bool,
 }
 
-/// Full HD's picture, 1080p: what nearly every TV and streaming stick
-/// shows.
+/// The width and height of a Full HD (1080p) picture, in pixels.
 pub const FULL_HD: (u32, u32) = (1920, 1080);
-/// 4K UHD's picture, 2160p.
+/// The width and height of a 4K UHD (2160p) picture, in pixels.
 pub const UHD: (u32, u32) = (3840, 2160);
 
 impl Default for Profile {
-    /// What nearly every TV and streaming stick plays: H.264 up to 1080p and
-    /// AAC stereo, in MP4 files or HLS of MPEG-TS segments.
+    /// Returns the capabilities that almost all TVs and streaming sticks have.
+    ///
+    /// These are H.264 video up to 1080p and stereo AAC sound. The device
+    /// plays them in MP4 files, and in HLS with MPEG-TS segments.
     fn default() -> Self {
         Self {
             files: vec![Container::Mp4],
@@ -153,24 +240,31 @@ impl Default for Profile {
             in_band: true,
             max_channels: 2,
             fills: None,
-            player: false,
-            as_it_is: false,
+            is_player: false,
+            sends_as_is: false,
         }
     }
 }
 
 impl Profile {
-    /// A player of its own (`player`), sent anything as it is.
+    /// Returns the profile of a complete media player, which gets all media as
+    /// it is.
+    ///
+    /// Its `is_player` field is `true`, and the other fields have their
+    /// defaults.
     pub fn player() -> Self {
         Self {
-            player: true,
+            is_player: true,
             ..Self::default()
         }
     }
 }
 
 impl Container {
-    /// The MIME type a device is told for a file of this container.
+    /// Returns the MIME type of a file in this container.
+    ///
+    /// `has_video` selects the `video/` or the `audio/` type for MP4, Matroska
+    /// and WebM.
     pub fn mime(self, has_video: bool) -> &'static str {
         match (self, has_video) {
             (Self::Mp4, true) => "video/mp4",

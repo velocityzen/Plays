@@ -29,7 +29,7 @@ fn opened(cx: &mut TestAppContext, file: &str) -> (PlayerWindowHandle, VisualTes
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
         cx.read(|cx| {
-            let blocks = all::views(cx);
+            let blocks = all::blocks(cx);
             blocks.first().is_some_and(|block| {
                 let player = block.read(cx).player();
                 player.is_known() && player.subtitles_settled()
@@ -37,7 +37,7 @@ fn opened(cx: &mut TestAppContext, file: &str) -> (PlayerWindowHandle, VisualTes
         })
     });
     run(&mut cx, Invocation::new("block.playback.pause"));
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     (window, cx)
 }
 

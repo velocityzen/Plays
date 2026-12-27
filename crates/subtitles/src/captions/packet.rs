@@ -1,19 +1,22 @@
-//! The captions in a video packet, as FFmpeg's H.264, HEVC and MPEG-2
-//! decoders read them onto its frame: SEI's registered user data (ITU-T
-//! T.35's, the US's, ATSC's `GA94`), and MPEG-2's user data in A/53's,
-//! SCTE-20's or a DVD's form, whichever a stream's was first found in.
+//! Finds the captions in the packets of an H.264, HEVC or MPEG-2 video.
+//!
+//! MPEG-2 has three forms of captions: ATSC A/53, SCTE-20 and the form of
+//! DVDs. The first form that a stream uses is the only one that is read from
+//! it.
 
-/// Which captions of a video's `cc_data`: the first field's CEA-608
-/// pairs, or CEA-708's DTVCC packets.
+/// The kind of closed captions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
+    /// CEA-608 captions of the first field, the older kind.
     Cea608,
+    /// CEA-708 captions, the kind for digital television.
     Cea708,
 }
 
 impl Kind {
-    /// Whether a triplet read, whose first byte is `flags`, is of these
-    /// captions.
+    /// Returns `true` if a triplet belongs to this kind of captions.
+    ///
+    /// `flags` is the first byte of the triplet.
     pub fn has(self, flags: u8) -> bool {
         match self {
             Self::Cea608 => flags & 0x03 == 0,
@@ -21,9 +24,10 @@ impl Kind {
         }
     }
 
-    /// The triplets of these captions among `pairs`, appended to `kept`:
-    /// for a decoder that takes them alone, as FFmpeg's `eia_608` does,
-    /// which reads a field of a DTVCC packet's first triplet.
+    /// Adds the triplets of this kind in `pairs` to `kept`.
+    ///
+    /// Use it for a decoder that accepts only one kind, such as the CEA-608
+    /// decoder of FFmpeg.
     pub fn keep(self, pairs: &[u8], kept: &mut Vec<u8>) {
         for pair in pairs.as_chunks::<3>().0 {
             if self.has(pair[0]) {
@@ -33,16 +37,21 @@ impl Kind {
     }
 }
 
-/// A video's codec, which says where its captions are.
+/// A video codec that can carry captions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Video {
+    /// H.264, also named AVC.
     H264,
+    /// HEVC, also named H.265.
     Hevc,
+    /// MPEG-2 video.
     Mpeg2,
 }
 
 impl Video {
-    /// The video of FFmpeg's codec `name`, if its captions can be read.
+    /// Returns the codec with the FFmpeg name `name`, for example `h264`.
+    ///
+    /// Returns `None` if this module cannot read captions from the codec.
     pub fn named(name: &str) -> Option<Self> {
         match name {
             "h264" => Some(Self::H264),
@@ -53,7 +62,7 @@ impl Video {
     }
 }
 
-/// A video's packets, read for their captions.
+/// A reader for the captions in the packets of one video stream.
 #[derive(Clone, Debug)]
 pub struct Captions {
     video: Video,
@@ -83,13 +92,15 @@ const HEVC_PREFIX_SEI: u8 = 39;
 /// SEI's registered user data, ITU-T T.35's.
 const REGISTERED: u32 = 4;
 /// The most of a T.35 message kept: more than its pairs reach.
-const T35_MOST: usize = 128;
+const MAX_T35: usize = 128;
 /// T.35's start for A/53's captions: the US, ATSC, `GA94`.
 const GA94: [u8; 7] = [0xB5, 0x00, 0x31, b'G', b'A', b'9', b'4'];
 
 impl Captions {
-    /// For a video of `video`'s codec, whose stream's extradata is
-    /// `extradata`.
+    /// Creates a reader for a video stream.
+    ///
+    /// `extradata` is the codec configuration of the stream, as FFmpeg gives
+    /// it. It says how the packets are divided into units.
     pub fn new(video: Video, extradata: &[u8]) -> Self {
         let lengths = match video {
             // An avcC record, as FFmpeg's H.264 decoder tells one.
@@ -113,8 +124,10 @@ impl Captions {
         }
     }
 
-    /// Append the first field's pairs and the DTVCC packets' triplets
-    /// `packet` carries to `pairs`, three bytes each, in its order.
+    /// Reads the captions of one packet and adds their triplets to `pairs`.
+    ///
+    /// The triplets are in the order of the packet and can be of both kinds.
+    /// The second field of CEA-608 is left out.
     pub fn read(&mut self, packet: &[u8], pairs: &mut Vec<u8>) {
         let header = match self.video {
             Video::Mpeg2 => return self.mpeg2(packet, pairs),
@@ -259,13 +272,13 @@ fn messages(mut rbsp: Rbsp, pairs: &mut Vec<u8>) {
     // Till its bytes run out, its trailing bits read as a message cut
     // short.
     while let (Some(kind), Some(size)) = (number(&mut rbsp), number(&mut rbsp)) {
-        let mut message = [0; T35_MOST];
+        let mut message = [0; MAX_T35];
         let mut kept = 0;
         for _ in 0..size {
             let Some(byte) = rbsp.next() else {
                 return;
             };
-            if kind == REGISTERED && kept < T35_MOST {
+            if kind == REGISTERED && kept < MAX_T35 {
                 message[kept] = byte;
                 kept += 1;
             }

@@ -100,7 +100,7 @@ fn objects(tc: &TestCase) -> Vec<Object> {
 fn a_binary_list_fits_only_if_it_expands_within_the_limits(tc: TestCase) {
     let objects = tc.draw(objects());
     let (values, depth) = expanded(&objects, 0, &mut HashMap::new(), &mut HashSet::new());
-    let within = values <= MOST_VALUES as u128 && depth <= MOST_DEPTH;
+    let within = values <= MAX_VALUES as u128 && depth <= MAX_DEPTH;
     let bytes = binary(&objects);
     assert_eq!(
         Binary::fits(&bytes),
@@ -188,11 +188,11 @@ struct Level {
 #[hegel::composite]
 fn near_the_limits(tc: &TestCase) -> Value {
     let deep = tc.draw(hegel::one_of!(
-        gs::just(MOST_DEPTH),
-        gs::just(MOST_DEPTH + 1),
+        gs::just(MAX_DEPTH),
+        gs::just(MAX_DEPTH + 1),
         gs::integers::<usize>()
             .min_value(1)
-            .max_value(MOST_DEPTH + 4),
+            .max_value(MAX_DEPTH + 4),
     ));
     let mut levels: Vec<Level> = (0..deep)
         .map(|_| {
@@ -219,9 +219,9 @@ fn near_the_limits(tc: &TestCase) -> Value {
         })
         .sum();
     let rest = tc.draw(hegel::one_of!(
-        gs::just(MOST_VALUES - some),
-        gs::just(MOST_VALUES + 1 - some),
-        gs::integers::<usize>().max_value(MOST_VALUES * 3 / 2 - some),
+        gs::just(MAX_VALUES - some),
+        gs::just(MAX_VALUES + 1 - some),
+        gs::integers::<usize>().max_value(MAX_VALUES * 3 / 2 - some),
     ));
     levels[big].count += rest;
     levels[big].at = tc.draw(gs::integers::<usize>().max_value(levels[big].count));
@@ -277,7 +277,7 @@ fn whatever_bytes_come_what_is_read_is_within_the_limits(tc: TestCase) {
     if let Some(value) = read(&bytes) {
         let (values, depth) = measured(&value);
         assert!(
-            values <= MOST_VALUES && depth <= MOST_DEPTH,
+            values <= MAX_VALUES && depth <= MAX_DEPTH,
             "{values} values, {depth} deep"
         );
     }
@@ -289,7 +289,7 @@ fn a_list_in_any_format_is_read_only_within_the_limits(tc: TestCase) {
     let format = tc.draw(formats());
     let bytes = written(&value, format);
     let (values, depth) = measured(&value);
-    let within = bytes.len() <= MOST_BYTES && values <= MOST_VALUES && depth <= MOST_DEPTH;
+    let within = bytes.len() <= MAX_BYTES && values <= MAX_VALUES && depth <= MAX_DEPTH;
     assert_eq!(
         read(&bytes).is_some(),
         within,

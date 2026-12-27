@@ -1,6 +1,8 @@
-//! The block's volume on a device that has only its own: the block's
-//! scales the device's, which stays where it was at the block's volume
-//! when cast.
+//! The volume of a block on a device that has only one volume.
+//!
+//! Some protocols have no separate volume for the media, so the volume of the
+//! block scales the volume of the device. The volume of the device does not
+//! change when the cast starts.
 
 /// How near two levels are the same: half a step of a hundred, as many
 /// devices have.

@@ -1,5 +1,4 @@
-//! Pictures read back from the GPU's surfaces, Dolby Vision's reshaping
-//! apart.
+//! Stills from the frames that macOS keeps in the memory of the GPU.
 
 use anyhow::Result;
 use ffmpeg::frame;
@@ -10,7 +9,13 @@ use crate::dovi::Reshaping;
 use crate::hdr::{self, ToneMapper, Transfer, tone_mapped};
 use crate::picture::{self, Frame, gamma};
 
-/// The picture in `frame`'s surface, as `shown` says.
+/// Copies the picture that `frame` shows, as
+/// [`still::shown`](crate::still::shown) describes.
+///
+/// # Errors
+///
+/// Returns an error if the picture cannot be read back from the GPU or
+/// converted.
 pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
     let read = frame.read()?;
     if let Some(reshaping) = frame.reshaping() {
@@ -19,7 +24,12 @@ pub fn shown(frame: &Frame, keep_hdr: bool) -> Result<Still> {
     of_frame(&read, keep_hdr)
 }
 
-/// `frame`'s samples, as `still::read_back` says.
+/// Copies the samples of `frame` to main memory, as
+/// [`still::read_back`](crate::still::read_back) describes.
+///
+/// # Errors
+///
+/// Returns an error if the samples cannot be read.
 pub fn read_back(frame: &Frame) -> Result<Option<frame::Video>> {
     if frame.reshaping().is_some() {
         return Ok(None);

@@ -1,12 +1,12 @@
-//! Where a file's HLS segments start. Copied video can only be cut at its
-//! own keyframes, so segments start at the first keyframe at least the
-//! target length after the last start, where an HLS stream's playlist lists
-//! its own, or read from the file's index or, where
-//! it lists too few, found by reading the file as its segments are served:
-//! there, where none comes before a segment would be longer than copied
-//! video's may be, at the frame that would make it so. Re-encoded video,
-//! and sound alone, are cut every target length, re-encoded video with a
-//! keyframe made there.
+//! The start times of the HLS segments of a file.
+//!
+//! Copied video can start a segment only at one of its keyframes. The server
+//! finds them in the playlist of an HLS source or in the index of the file. If
+//! these have too few, a thread reads the file and finds them (a scan). If two
+//! keyframes are too far apart, the server cuts the video between them.
+//!
+//! Re-encoded video and sound have segments of equal length. The encoder makes
+//! a keyframe at the start of each segment.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
@@ -27,7 +27,7 @@ use crate::sync;
 
 /// The most segments a file is cut into, a week of six-second ones: a
 /// broken or crafted file can claim to last for ever.
-pub(crate) const MOST_SEGMENTS: usize = 100_000;
+pub(crate) const MAX_SEGMENTS: usize = 100_000;
 /// The longest a segment of copied video may be, in segment lengths:
 /// video with keyframes further apart than this is re-encoded, since all
 /// of a segment is held at once; where it isn't, or they're found to be
@@ -74,36 +74,40 @@ pub(crate) struct Timeline {
 }
 
 impl Timeline {
+    /// Returns the number of segments.
     pub fn len(&self) -> usize {
         self.starts.len()
     }
 
+    /// Returns the start of a segment in seconds.
     pub fn start(&self, segment: usize) -> f64 {
         self.starts[segment]
     }
 
+    /// Returns the end of a segment in seconds.
     pub fn end_of(&self, segment: usize) -> f64 {
         self.starts.get(segment + 1).copied().unwrap_or(self.end)
     }
 
+    /// Returns the duration of a segment in seconds.
     pub fn duration(&self, segment: usize) -> f64 {
         (self.end_of(segment) - self.start(segment)).max(0.0)
     }
 
-    /// How long the longest segment is.
+    /// Returns the duration of the longest segment in seconds.
     pub fn longest(&self) -> f64 {
         (0..self.len())
             .map(|segment| self.duration(segment))
             .fold(0.0_f64, f64::max)
     }
 
-    /// The longest segment, rounded up, as HLS's target duration.
+    /// Returns the HLS target duration in seconds: the longest segment,
+    /// rounded up, and at least 1.
     pub fn target(&self) -> u64 {
         self.longest().max(1.0).ceil() as u64
     }
 
-    /// Whether segment `segment` starts with a frame that isn't a
-    /// keyframe.
+    /// Returns `true` if a segment starts with a frame that is not a keyframe.
     pub fn forced(&self, segment: usize) -> bool {
         self.forced.binary_search(&segment).is_ok()
     }
@@ -112,7 +116,7 @@ impl Timeline {
     /// `target` after the last one's start and there's room for one more:
     /// whether it did.
     fn cut_at(&mut self, key: i64, time: f64, target: f64) -> bool {
-        if self.len() == MOST_SEGMENTS
+        if self.len() == MAX_SEGMENTS
             || self
                 .starts
                 .last()
@@ -228,7 +232,7 @@ pub(crate) fn timeline(
         forced: Vec::new(),
     };
     for key in keys {
-        if timeline.len() == MOST_SEGMENTS {
+        if timeline.len() == MAX_SEGMENTS {
             break;
         }
         timeline.cut_at(key, key as f64 * time_base, target);
@@ -336,7 +340,7 @@ fn origin(
 /// claim more than the most segments.
 fn end(media: &MediaInfo, target: f64) -> f64 {
     let claimed = media.duration.unwrap_or(0.0);
-    media.start + claimed.min(MOST_SEGMENTS as f64 * target).max(0.0)
+    media.start + claimed.min(MAX_SEGMENTS as f64 * target).max(0.0)
 }
 
 /// Segments every `target` seconds, from `start` to `end`.
@@ -401,7 +405,7 @@ impl Found {
 }
 
 impl Cuts {
-    /// All of them, known at once.
+    /// Creates the cuts from a complete timeline.
     pub fn whole(timeline: Timeline) -> Arc<Self> {
         Arc::new(Self::new(timeline, true, false, 0.0, 0.0))
     }
@@ -429,11 +433,14 @@ impl Cuts {
         }
     }
 
-    /// Copied video stream `stream`'s, with `sound` or without, found by
-    /// reading `source` on a thread of its own, which ends once all are found or nothing holds
-    /// them. With no keyframes found, the video is cut every `target`
-    /// seconds, as where it's re-encoded. Over a network, it reads while no
-    /// job does.
+    /// Starts a thread that reads the source to find the keyframes of a video
+    /// stream.
+    ///
+    /// `target` is the length of a segment in seconds. `sound` tells if the
+    /// cast also has sound. If the thread finds no keyframes, the segments
+    /// have equal lengths. For a source on the network, the thread reads only
+    /// while no job reads. It ends when it finds all segments, or when the
+    /// cuts are dropped.
     pub fn scan(
         (source, opener): (&Source, &Opener),
         media: &MediaInfo,
@@ -488,13 +495,14 @@ impl Cuts {
         self.changed.notify_all();
     }
 
-    /// Stop finding them, for good.
+    /// Stops the scan for good.
     pub fn close(&self) {
         self.stop(&self.stop);
     }
 
-    /// A job reads nothing till it lets go of this, as what it made waits
-    /// to be asked for: a scan goes on meanwhile.
+    /// Marks that a job does not read the source, until the result is dropped.
+    ///
+    /// A scan over the network can continue during this time.
     pub fn resting(&self) -> Resting<'_> {
         self.reads(-1);
         Resting(self)
@@ -507,7 +515,7 @@ impl Cuts {
         self.changed.notify_all();
     }
 
-    /// Stop a job that's given `stop`, waking it where it waits for the
+    /// Sets the stop flag of a job, and wakes the job if it waits for the
     /// scan.
     pub fn stop(&self, stop: &AtomicBool) {
         // Set under the lock it's looked at under before a job waits.
@@ -516,20 +524,22 @@ impl Cuts {
         self.changed.notify_all();
     }
 
-    /// The segments playlists list, as far as they're known.
+    /// Returns the number of segments that the playlists list now.
     pub fn listed(&self) -> usize {
         lock(&self.found).listed()
     }
 
-    /// Where listed segment `segment` starts and ends.
+    /// Returns the start and the end of a segment in seconds.
+    ///
+    /// Returns `None` if the playlists do not list the segment.
     pub fn span(&self, segment: usize) -> Option<(f64, f64)> {
         let found = lock(&self.found);
         let timeline = &found.timeline;
         (segment < found.listed()).then(|| (timeline.start(segment), timeline.end_of(segment)))
     }
 
-    /// `list` given those found so far and how much of them playlists
-    /// list.
+    /// Calls `list` with the current timeline, and with how much of it the
+    /// playlists list.
     pub fn read<R>(&self, list: impl FnOnce(&Timeline, Extent) -> R) -> R {
         let found = lock(&self.found);
         let extent = if self.scanned {
@@ -544,11 +554,12 @@ impl Cuts {
         list(&found.timeline, extent)
     }
 
-    /// How long the longest segment is. A scan's, of those in the first
-    /// `LOOKED_AT` segment lengths of the file, or over a network the first
-    /// `LOOKED_AT_FAR`, the one it's in as long as
-    /// it's read: waiting for it to read that far, find one too long to
-    /// copy, or end, unless `cancel` is set first.
+    /// Returns the duration of the longest segment at the start of the file,
+    /// in seconds.
+    ///
+    /// During a scan, the function waits until the thread has read enough of
+    /// the file, or finds a segment that is too long. If `cancel` becomes
+    /// `true`, the function returns the longest segment so far.
     pub fn longest_at_first(&self, cancel: &AtomicBool) -> f64 {
         let mut found = lock(&self.found);
         loop {
@@ -579,8 +590,9 @@ impl Cuts {
         (known || called_off).then_some(longest)
     }
 
-    /// A copy of those found so far, for a job, which reads the source
-    /// while it holds it.
+    /// Returns a copy of the current timeline for a job.
+    ///
+    /// The job counts as a reader of the source while it holds the copy.
     pub fn known(&self) -> Known<'_> {
         self.reads(1);
         let found = lock(&self.found);
@@ -670,22 +682,24 @@ impl Drop for Resting<'_> {
 }
 
 impl Known<'_> {
-    /// Whether where segment `segment` ends is known, as the next one's
-    /// start or with all found, waiting for the scan to find it: false if
-    /// stopped first, by `Cuts::stop` with `stop`.
+    /// Waits until the end of a segment is known.
+    ///
+    /// Returns `false` if the job is stopped first. To stop it, call
+    /// `Cuts::stop` with the same `stop` flag.
     pub fn reach(&mut self, segment: usize, stop: &AtomicBool) -> bool {
         self.until(stop, |known| known.timeline.len() > segment + 1)
     }
 
-    /// Whether where segment `segment` ends is known now, as `reach` says,
-    /// and it's one of the media's.
+    /// Returns `true` if the segment exists and its end is known now.
     pub fn reached(&self, segment: usize) -> bool {
         let count = self.timeline.len();
         count > segment + 1 || (self.done && count > segment)
     }
 
-    /// Whether all are found, waiting for them: false if stopped first, by
-    /// `Cuts::stop` with `stop`.
+    /// Waits until all segments are known.
+    ///
+    /// Returns `false` if the job is stopped first, see
+    /// [`reach`](Self::reach).
     pub fn all(&mut self, stop: &AtomicBool) -> bool {
         self.until(stop, |_| false)
     }
@@ -791,7 +805,7 @@ fn scan(
         if timeline.frame(at, time, packet.is_key(), target) || still {
             cuts.changed.notify_all();
         }
-        if timeline.len() == MOST_SEGMENTS {
+        if timeline.len() == MAX_SEGMENTS {
             break;
         }
         // What reads it holds them, and rings as it stops.

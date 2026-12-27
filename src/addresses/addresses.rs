@@ -1,14 +1,18 @@
-//! The addresses in a text, typed or pasted. Line breaks, commas and
-//! spaces stand between them, but a path can have commas and spaces of its
-//! own, and a URL commas: those end one only where another address starts.
-//! Nothing is looked for on the disk, which can be a slow one far away.
+//! The parser for addresses that the user types or pastes.
+//!
+//! Line breaks, commas and spaces separate addresses. A path can contain
+//! commas and spaces, and a URL can contain commas. Such a character ends an
+//! address only if another address starts after it.
+//!
+//! The parser never looks for files on the disk, because the disk can be slow
+//! or on the network.
 
 use std::path::Path;
 
 use crate::files;
 use media::Source;
 use media::playlist_file::is_playlist_file;
-use media::source::{has_zero, kind_of};
+use media::source::{contains_nul, kind_of};
 
 /// Why a text without any address won't do.
 const NONE: &str = "Enter the URL of a stream or the path of a file";
@@ -20,8 +24,10 @@ const NOT_AN_ADDRESS: &str =
 /// The most of an address that won't do that its error shows.
 const SHOWN: usize = 40;
 
-/// Each address in `text` as it's written there, in order, with what isn't
-/// one among them. Written a line each, they are split the same again.
+/// Returns the addresses in `text`, in order and as they are written.
+///
+/// Text that is not an address is also in the list. If each result is on its
+/// own line, a second split gives the same list.
 pub fn split(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
     for line in text.split(['\n', '\r']) {
@@ -35,8 +41,9 @@ pub fn split(text: &str) -> Vec<&str> {
     found
 }
 
-/// What the addresses in `text` name, in order; or why the first that
-/// won't do doesn't, or that there's none.
+/// Returns the files and streams that the addresses in `text` name, in order.
+///
+/// If an address is not valid, or if there is none, the error says why.
 pub fn sources(text: &str) -> Result<Vec<Source>, String> {
     let addresses = split(text);
     if addresses.is_empty() {
@@ -47,10 +54,13 @@ pub fn sources(text: &str) -> Result<Vec<Source>, String> {
         .collect()
 }
 
-/// What the addresses in `text` name, where it's surely nothing but
-/// addresses, as text on the clipboard may not be: a path there names a
-/// file of a format Plays opens, or a playlist file. `// a note` is a path
-/// as well.
+/// Returns the files and streams that `text` names if it surely contains only
+/// addresses.
+///
+/// Use it for text that the user did not type as addresses, such as the
+/// clipboard. A path counts only if it names a file in a format that Plays
+/// opens, or a playlist file. A note such as `// a note` looks like a path
+/// too.
 pub fn surely(text: &str) -> Option<Vec<Source>> {
     let sources = sources(text).ok()?;
     (sources.iter())
@@ -61,7 +71,8 @@ pub fn surely(text: &str) -> Option<Vec<Source>> {
         .then_some(sources)
 }
 
-/// How many streams and files `sources` are: "2 streams and 1 file".
+/// Returns the number of streams and files as text, such as "2 streams and 1
+/// file".
 pub fn counted(sources: &[Source]) -> String {
     let streams = (sources.iter())
         .filter(|source| source.is_network())
@@ -154,7 +165,7 @@ fn source(address: &str) -> Result<Source, String> {
         Some(_) => Source::parse_url(address),
         None => {
             let path = Path::new(address);
-            if (address == "~" || starts_bare(address)) && !has_zero(path) {
+            if (address == "~" || starts_bare(address)) && !contains_nul(path) {
                 Ok(Source::File(files::full(path)))
             } else {
                 Err(NOT_AN_ADDRESS.into())

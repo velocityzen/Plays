@@ -1,10 +1,9 @@
-//! A file's HLS segments, made as they are asked for by a job a little
-//! ahead of the device, each cut once where it ends is known.
+//! The HLS segments of a file.
 //!
-//! A cast's versions of the video are made by one job at a time where the
-//! device moves between them: a job made for the version the device moved
-//! to makes the one it moved from too, past where it moved, from the same
-//! decode, should it come back.
+//! A job makes the segments, and works a little ahead of the device. A cast
+//! can have more than one version of the video, with different bit rates.
+//! After the device changes to another version, one job makes both versions
+//! for some segments. The device can then go back without a delay.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -512,13 +511,17 @@ impl VodState {
 }
 
 impl Vod {
+    /// Creates the segments of one version of the video.
+    ///
+    /// The first job starts with the first request.
     pub fn new(media: Arc<Media>, cuts: Arc<Cuts>) -> Arc<Self> {
         Self::made_by(media, cuts, make_versions)
     }
 
-    /// A cast's versions of the video, of each of `media`, cut as `cuts`
-    /// says: each made with the others where the device moves between
-    /// them.
+    /// Creates the segments of all versions of the video of a cast.
+    ///
+    /// One job can make more than one version when the device changes between
+    /// them. All versions use the same `cuts`.
     pub fn versions(
         media: impl IntoIterator<Item = Arc<Media>>,
         cuts: &Arc<Cuts>,
@@ -580,12 +583,14 @@ impl Vod {
         })
     }
 
+    /// Returns the start times of the segments.
     pub fn cuts(&self) -> &Cuts {
         &self.cuts
     }
 
-    /// The media playlist, and whether it's its last, listing every
-    /// segment: that one's made once.
+    /// Returns the media playlist, and whether it is complete.
+    ///
+    /// A complete playlist lists all segments, and does not change again.
     pub fn playlist(&self) -> (Arc<Vec<u8>>, bool) {
         let kind = self.media.kind;
         self.listing(&self.playlist, |timeline, extent| {
@@ -593,8 +598,9 @@ impl Vod {
         })
     }
 
-    /// The subtitles' playlist, a WebVTT file for each segment, as the
-    /// media playlist is.
+    /// Returns the playlist of the subtitles, and whether it is complete.
+    ///
+    /// It lists one WebVTT file for each segment.
     pub fn subtitles_playlist(&self) -> (Arc<Vec<u8>>, bool) {
         self.listing(&self.subtitles, playlist::subtitles)
     }
@@ -618,7 +624,15 @@ impl Vod {
         })
     }
 
-    /// The init segment, for MP4 segments.
+    /// Returns the init segment, and waits until it exists.
+    ///
+    /// The init segment is the header of fragmented MP4, which a device needs
+    /// before the first segment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the job fails, if the cast ended, or if the wait
+    /// takes longer than 60 seconds.
     pub fn init(self: &Arc<Self>) -> Result<Arc<Vec<u8>>, Error> {
         self.asked(|| self.wait_for_init())
     }
@@ -648,24 +662,34 @@ impl Vod {
         }
     }
 
-    /// The init segment, if it's made: asking so, as a HEAD does, makes
-    /// nothing, and starts no job.
+    /// Returns the init segment if it exists, without a wait and without a new
+    /// job.
     pub fn made_init(&self) -> Option<Arc<Vec<u8>>> {
         lock(&self.state).init.clone()
     }
 
-    /// Whether a job makes its segments now.
+    /// Returns `true` if a job makes segments of this version now.
     pub fn running(&self) -> bool {
         lock(&self.state).job.is_some()
     }
 
-    /// Segment `segment`, if it's made and kept: asking so, as a HEAD
-    /// does, makes nothing, and moves nothing to where it is.
+    /// Returns a segment if it exists, without a wait and without a new job.
     pub fn made(&self, segment: usize) -> Option<Arc<Vec<u8>>> {
         lock(&self.state).segments.get(&segment).cloned()
     }
 
-    /// Segment `segment`, made now if it isn't already.
+    /// Returns a segment, and waits until it exists.
+    ///
+    /// If no job makes this segment soon, a new job starts there.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in these cases:
+    ///
+    /// - The job fails.
+    /// - The cast ended.
+    /// - Another request asked for a segment far away.
+    /// - The wait takes longer than 60 seconds.
     pub fn segment(self: &Arc<Self>, segment: usize) -> Result<Arc<Vec<u8>>, Error> {
         self.asked(|| self.wait_for(segment))
     }
@@ -736,13 +760,15 @@ impl Vod {
         }
     }
 
-    /// The last segment asked for.
+    /// Returns the segment that the device asked for last.
     pub fn wanted(&self) -> usize {
         lock(&self.state).wanted
     }
 
-    /// Have its first job start at `segment`, where none's started yet:
-    /// a version the device moves to, from where it played another.
+    /// Sets the segment at which the first job starts.
+    ///
+    /// This has no effect if a job started before. Use it for a version that
+    /// the device changes to.
     pub fn start_near(&self, segment: usize) {
         let mut state = lock(&self.state);
         if state.jobs == 0 {
@@ -750,11 +776,11 @@ impl Vod {
         }
     }
 
-    /// The device moves from version `left` to version `played`, which it
-    /// plays from `segment`. The one it plays is told first, as the job of
-    /// the one it left may make both: let go on by that one before, the
-    /// job could come to the end of the one played, as it was to be made
-    /// till then, before the device's request for `segment` is taken.
+    /// Tells two versions that the device changes from `left` to `played`, at
+    /// a segment.
+    ///
+    /// The version `left` continues for some segments after the change, so
+    /// that the device can go back.
     pub fn moved(left: &Self, played: &Self, segment: usize) {
         let carried = played.moved_to(segment);
         left.moved_from(segment, carried);
@@ -776,11 +802,10 @@ impl Vod {
         carried
     }
 
-    /// Stop making segments, as the device plays another version, and
-    /// isn't the one it moved from last: a request makes them again. A
-    /// request still waiting is answered first, by the job it waits on: a
-    /// device moving between versions as fast as its network changes may
-    /// still want it, and takes a failed one as a version it can't play.
+    /// Stops the job of a version that the device does not play.
+    ///
+    /// If a request waits for a segment, the job continues until the request
+    /// has its answer. A new request starts a new job.
     pub fn rest(&self) {
         let mut state = lock(&self.state);
         state.overlap = None;
@@ -867,7 +892,9 @@ impl Vod {
         })
     }
 
-    /// Stop making segments, for good.
+    /// Stops the job, and removes all segments.
+    ///
+    /// No new job can start after this.
     pub fn close(&self) {
         self.cuts.close();
         let mut state = lock(&self.state);

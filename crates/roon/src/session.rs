@@ -1,8 +1,9 @@
-//! A session on a zone: it plays the URLs it's given there, one after
-//! another, and says what each does. The zone goes back to Roon's own
-//! music once ours is over, and what's told to a zone acts on whatever it
-//! plays, so it's told to pause, play on or seek only while our track
-//! plays there.
+//! A session on a zone.
+//!
+//! A session plays one URL after another, and reports the state of each. When
+//! the session ends, the zone returns to Roon's own music. Commands to a zone
+//! act on anything that it plays. For this reason, a session pauses, resumes
+//! and seeks only while its own track plays there.
 
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -26,19 +27,24 @@ const SEEK: &str = "com.roonlabs.transport:2/seek";
 const VOLUME: &str = "com.roonlabs.transport:2/change_volume";
 const MUTE: &str = "com.roonlabs.transport:2/mute";
 
-/// What a session plays: each given its own number.
+/// The number of a track. Each track that a session is given has its own
+/// number.
 pub type Track = u64;
 
-/// What's given to a zone to play.
+/// A track to play, and the text that Roon shows for it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Media {
-    /// Fetched by the server, which takes no sound without its length.
+    /// The address of the audio, which the server fetches. The response must
+    /// have a `Content-Length` header.
     pub url: String,
+    /// The title of the track.
     pub title: String,
+    /// The artist of the track.
     pub artist: Option<String>,
+    /// The album that the track is on.
     pub album: Option<String>,
-    /// Where its cover is, fetched by the server and by Roon's apps, on
-    /// other computers.
+    /// The address of the cover image. The server fetches it, and so do the
+    /// Roon apps on other devices.
     pub cover: Option<String>,
 }
 
@@ -74,46 +80,54 @@ fn number(value: f64) -> Value {
     }
 }
 
-/// What a track does.
+/// The state of a track.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
-    /// Given to the server, which doesn't play it yet.
+    /// The server has the track, but does not play it yet.
     Loading,
+    /// The track is playing.
     Playing,
+    /// The track is paused.
     Paused,
-    /// Played to the end.
+    /// The track played to its end.
     Ended,
-    /// The server couldn't play it.
+    /// The server cannot play the track.
     Failed,
 }
 
-/// Where a session is with what it was last given to play.
+/// The progress of the current track.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Status {
+    /// The number of the track.
     pub track: Track,
+    /// The state of the track.
     pub state: State,
-    /// In seconds, as the server last said, or as it was sent there.
+    /// The position in seconds. This is the last position that the server
+    /// reported, or the target of the last seek.
     pub position: f64,
-    /// When it was there, once the server said.
+    /// The time when the server reported the position. It is `None` until the
+    /// server reports one.
     pub at: Option<Instant>,
-    /// How long it is in seconds, once the server said.
+    /// The duration in seconds. It is `None` until the server reports it.
     pub length: Option<f64>,
 }
 
-/// What a session says as it goes.
+/// A change that a session reports.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Event {
-    /// What the track does, whenever that changes.
+    /// The state or the position of the current track changed.
     Status(Status),
-    /// The session is over; nothing more comes.
+    /// The session is over. This is the last event.
     Ended(Ended),
 }
 
+/// The reason that a session is over.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ended {
-    /// The server went away, or the zone did.
+    /// The server or the zone is not available anymore.
     Gone,
-    /// It was stopped in Roon, or something else was played there.
+    /// The user stopped the session in Roon, or played something else on the
+    /// zone.
     Stopped,
 }
 
@@ -289,7 +303,7 @@ impl Heard {
     }
 }
 
-/// A session on a zone, ended once it's let go of.
+/// A session on a zone. The session ends when this value is dropped.
 pub struct Session {
     client: Client,
     zone: String,
@@ -363,15 +377,30 @@ impl Session {
         Ok(track)
     }
 
-    /// Play `media` from `start` seconds in, in place of what it plays and
-    /// what it was to play next. What comes of it, it says as it goes.
+    /// Plays `media`, starting at `start` seconds.
+    ///
+    /// It replaces the current track, and removes the track that was set with
+    /// [`set_next`](Self::set_next). Returns the number of the new track. The
+    /// session reports the progress as events.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the session is over, or if the server cannot be
+    /// reached or refuses.
     pub fn play(&self, media: &Media, start: f64) -> Result<Track> {
         self.set_next(None)?;
         self.give(media, "play", start)
     }
 
-    /// Go on to `next` once what it plays ends, or, with none, not to what
-    /// it was given to go on to before. The server fetches it at once.
+    /// Sets the track that plays after the current one.
+    ///
+    /// The server starts to fetch it immediately. Pass `None` to remove the
+    /// track that was set before. Returns the number of the new track.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the session is over, or if the server cannot be
+    /// reached or refuses.
     pub fn set_next(&self, next: Option<&Media>) -> Result<Option<Track>> {
         let cleared = {
             let mut kept = self.heard.kept();
@@ -404,18 +433,42 @@ impl Session {
         (self.client.inner().request(CONTROL, asked, "Success")).map(|()| true)
     }
 
-    /// Pause it, if it plays: whether it was told to.
+    /// Pauses the current track.
+    ///
+    /// Returns `false`, and does nothing, if no track of this session is
+    /// playing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the session is over, or if the server cannot be
+    /// reached or refuses.
     pub fn pause(&self) -> Result<bool> {
         self.control("pause", State::Playing)
     }
 
-    /// Play on, if it's paused: whether it was told to.
+    /// Resumes the current track.
+    ///
+    /// Returns `false`, and does nothing, if no track of this session is
+    /// paused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the session is over, or if the server cannot be
+    /// reached or refuses.
     pub fn resume(&self) -> Result<bool> {
         self.control("play", State::Paused)
     }
 
-    /// Go to `position` seconds, to a whole one, if it plays or is paused:
-    /// whether it was told to.
+    /// Moves to `position`, in seconds. The value is rounded down to a whole
+    /// second.
+    ///
+    /// Returns `false`, and does nothing, if no track of this session is
+    /// playing or paused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the session is over, or if the server cannot be
+    /// reached or refuses.
     pub fn seek(&self, position: f64) -> Result<bool> {
         if !self.is_ours(&[State::Playing, State::Paused])? {
             return Ok(false);
@@ -435,25 +488,39 @@ impl Session {
         Ok(true)
     }
 
-    /// What it does with what it was last given, or went on to.
+    /// Returns the progress of the current track, or `None` if the session has
+    /// not played a track.
     pub fn status(&self) -> Option<Status> {
         self.heard.kept().status
     }
 
-    /// The zone's outputs, each with its volume now.
+    /// Returns the outputs of the zone, with their current volume.
     pub fn outputs(&self) -> Vec<Output> {
         let zone = self.client.inner().zone(&self.zone);
         zone.map(|zone| zone.outputs).unwrap_or_default()
     }
 
-    /// Set the volume of `output` to `value`, on its own scale. The server
-    /// says it's there a moment later.
+    /// Sets the volume of the output with the id `output`.
+    ///
+    /// The `value` is on the [`Scale`](crate::Scale) of that output. The
+    /// server reports the new volume a moment later.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the session is over, or if the server cannot be
+    /// reached or refuses.
     pub fn set_volume(&self, output: &str, value: f64) -> Result<()> {
         self.heard.kept().on()?;
         let asked = json!({"output_id": output, "how": "absolute", "value": number(value)});
         self.client.inner().request(VOLUME, asked, "Success")
     }
 
+    /// Mutes or unmutes the output with the id `output`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the session is over, or if the server cannot be
+    /// reached or refuses.
     pub fn set_muted(&self, output: &str, muted: bool) -> Result<()> {
         self.heard.kept().on()?;
         let how = if muted { "mute" } else { "unmute" };
@@ -472,7 +539,10 @@ impl Session {
         }
     }
 
-    /// Stop what it plays, and end the session, once the server has.
+    /// Stops playback and ends the session, then waits for the server to
+    /// confirm.
+    ///
+    /// To end a session without the wait, drop it.
     pub fn stop(self) {
         let Some(session) = self.over() else {
             return;

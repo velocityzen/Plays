@@ -1,10 +1,12 @@
-//! Pairing with a TV or speaker that asks for the PIN it shows, as an
-//! AirPlay receiver does the first time, or for its password. It shows a
-//! PIN once pairing starts; a wrong one has it show another. A wrong
-//! password has it asked for again. Each step waits on the network, so
-//! each goes where a `Spawner` says, a thread of its own in the app, and
-//! says how pairing goes (`Step`); the sheet (`pairing_view`) looks at it
-//! as it goes, and hands it the PINs or passwords typed.
+//! Pairs with a device that asks for a PIN or a password.
+//!
+//! A device shows a PIN when the pairing starts. If the user enters a wrong
+//! PIN, the device shows a new one. If the user enters a wrong password, the
+//! pairing asks for it again.
+//!
+//! Each step waits for the network, so it runs where a [`Spawner`] says. In
+//! the app, this is a new thread. The sheet in `pairing_view` reads the
+//! current [`Step`] regularly, and passes on what the user enters.
 
 use std::sync::Arc;
 
@@ -15,29 +17,36 @@ use super::spawner::Spawner;
 use super::target::{Asks, Pairing};
 use ui::sentence::capitalized;
 
-/// Starts pairing, having the device show a PIN; waits on the network.
+/// A function that starts a pairing, which makes the device show a PIN. It
+/// waits for the network.
 pub type StartPairing = Arc<dyn Fn() -> Result<Box<dyn Pairing>, Error> + Send + Sync>;
 
-/// How pairing goes.
+/// The state of a pairing.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Step {
-    /// Asking the TV to show a PIN.
+    /// Plays asks the device to show a PIN, or connects to it for a password.
     Asking,
-    /// It shows one, to be typed; `wrong` is why the last didn't pair.
+    /// The device shows a PIN or waits for its password, and the user must
+    /// enter it.
+    ///
+    /// `wrong` is the reason that the last attempt failed. It is `None` for
+    /// the first attempt.
     Showing {
         wrong: Option<String>,
     },
-    /// Checking the PIN typed with the TV.
+    /// Plays checks what the user entered with the device.
     Checking,
     Paired,
-    /// It can't be paired with, for this reason.
+    /// The pairing failed for this reason, and cannot continue.
     Failed(String),
 }
 
 impl Step {
-    /// What pairing with what's called `name`, which `asks` for a PIN or
-    /// its password, says now, and whether it's a failure.
-    pub fn says(&self, name: &str, asks: Asks) -> (String, bool) {
+    /// Returns the text to show for this state, and whether it is a failure.
+    ///
+    /// `name` is the name of the device. `asks` says whether it needs a PIN or
+    /// a password.
+    pub fn message(&self, name: &str, asks: Asks) -> (String, bool) {
         match (self, asks) {
             (Step::Asking, Asks::Pin) => (format!("Asking {name} for a PIN…"), false),
             (Step::Asking, Asks::Password) => (format!("Connecting to {name}…"), false),
@@ -63,14 +72,16 @@ impl Step {
         }
     }
 
-    /// It's done, paired or not.
+    /// Returns `true` if the pairing is done, whether it succeeded or failed.
     pub fn is_over(&self) -> bool {
         matches!(self, Step::Paired | Step::Failed(_))
     }
 }
 
-/// Pairing going on, its steps where its `Spawner` says. It stops once
-/// this is let go of, with the PIN the device shows unchecked.
+/// A pairing in progress with one device.
+///
+/// If you drop it, the pairing stops, and nothing checks the PIN that the
+/// device shows.
 pub struct Pairer {
     name: String,
     start: StartPairing,
@@ -86,8 +97,10 @@ struct Going {
 }
 
 impl Pairer {
-    /// Pair with what's called `name`, starting with `start`, each step
-    /// where `spawner` says.
+    /// Starts to pair with the device that has this name.
+    ///
+    /// `start` starts the pairing, and runs again after each wrong PIN or
+    /// password. `spawner` decides where the steps run.
     pub fn start(name: &str, start: StartPairing, spawner: Spawner) -> Self {
         let pairer = Self {
             name: name.to_owned(),
@@ -102,13 +115,15 @@ impl Pairer {
         pairer
     }
 
-    /// How it goes now.
+    /// Returns the current state.
     pub fn step(&self) -> Step {
         self.going.lock().step.clone()
     }
 
-    /// Check `pin` with the device, while it shows one: once it's wrong,
-    /// the device is asked to show another.
+    /// Checks a PIN or a password with the device.
+    ///
+    /// If it is wrong, the pairing starts again, and the device shows a new
+    /// PIN. This does nothing unless the state is [`Step::Showing`].
     pub fn check(&self, pin: String) {
         let showing = {
             let mut going = self.going.lock();

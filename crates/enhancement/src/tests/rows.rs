@@ -19,7 +19,7 @@ fn each_row_is_given_its_own_y_once_the_last_short() {
     }
     assert_eq!(pixels.len() % row_len, 2);
     let bands = bands.into_inner();
-    assert!((1..=MOST_BANDS).contains(&bands), "{bands} bands");
+    assert!((1..=MAX_BANDS).contains(&bands), "{bands} bands");
 }
 
 #[test]

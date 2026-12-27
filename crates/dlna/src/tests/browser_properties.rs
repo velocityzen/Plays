@@ -1,6 +1,6 @@
 use hegel::TestCase;
 use hegel::generators as gs;
-use network::room::MOST_AT_ONE;
+use network::room::MAX_PER_ADDRESS;
 
 use super::tests::{advert, device};
 use super::*;
@@ -55,8 +55,8 @@ impl Hearing {
     fn flood(&mut self, tc: TestCase) {
         let count = tc.draw(
             gs::integers::<usize>()
-                .min_value(MOST_KEPT)
-                .max_value(MOST_KEPT + 32),
+                .min_value(MAX_KEPT)
+                .max_value(MAX_KEPT + 32),
         );
         let read = tc.draw(gs::optional(gs::booleans()));
         let one_host = tc.draw(gs::booleans());
@@ -116,13 +116,13 @@ impl Hearing {
 
     #[invariant]
     fn keeps_the_most_at_most(&self, _: TestCase) {
-        assert!(self.directory.entries.len() <= MOST_KEPT);
-        assert!(self.directory.addresses.0.len() <= MOST_ADDRESSES);
+        assert!(self.directory.entries.len() <= MAX_KEPT);
+        assert!(self.directory.addresses.0.len() <= MAX_ADDRESSES);
         let mut at: HashMap<Option<IpAddr>, usize> = HashMap::new();
         for entry in self.directory.entries.values() {
             *at.entry(entry.from).or_default() += 1;
         }
-        assert!(at.values().all(|&there| there <= MOST_AT_ONE), "{at:?}");
+        assert!(at.values().all(|&there| there <= MAX_PER_ADDRESS), "{at:?}");
     }
 
     #[invariant]

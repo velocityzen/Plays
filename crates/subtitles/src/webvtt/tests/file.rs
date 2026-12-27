@@ -48,7 +48,7 @@ fn a_cues_block_ends_at_a_blank_line_or_an_arrow() {
         ]
     );
     let placed = File::read(file).unwrap().cues.pop().unwrap();
-    assert_eq!(placed.text.cue_box, CueBox::of("line:0 align:start"));
+    assert_eq!(placed.text.cue_box, CueBox::parse("line:0 align:start"));
     // Lines ended by CRs, or CRs and LFs.
     for newline in ["\r", "\r\n"] {
         assert_eq!(shown(&file.replace('\n', newline)), shown(file));

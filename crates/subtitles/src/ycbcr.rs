@@ -1,19 +1,29 @@
-//! The Y'CbCr encodings pictures come in, and ASS colors carried from the
-//! one a script's YCbCr Matrix names to its video's, as VSFilter shows
-//! them: encoded in the script's, then decoded in the video's.
+//! Color encodings of video, and the conversion of subtitle colors between
+//! them.
+//!
+//! Video stores a color as brightness and two color differences (Y'CbCr). The
+//! authors of older ASS scripts chose their colors for one such encoding. If
+//! the video has another one, the colors must be converted to look as
+//! intended.
 
-/// The luma weights an encoding is named by.
+/// The standard that gives the weights of red, green and blue in the
+/// brightness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Matrix {
+    /// BT.601, for standard definition video.
     Bt601,
+    /// BT.709, for high definition video.
     Bt709,
+    /// SMPTE 240M, for early high definition video.
     Smpte240M,
+    /// FCC, for early analog color television.
     Fcc,
+    /// BT.2020, for ultra high definition video.
     Bt2020,
 }
 
 impl Matrix {
-    /// Its luma weights, Kr and Kb.
+    /// Returns the weights of red and blue, which are named Kr and Kb.
     #[must_use]
     pub const fn weights(self) -> (f32, f32) {
         match self {
@@ -26,11 +36,15 @@ impl Matrix {
     }
 }
 
-/// How a picture's R'G'B' is encoded: by a matrix, in 8-bit codes of the
-/// full range or (TV) from 16 to 235, and 240 for chroma.
+/// A color encoding: a matrix and the range of its values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct YCbCr {
+    /// Matrix of the encoding.
     pub matrix: Matrix,
+    /// Whether the values use the full range from 0 to 255.
+    ///
+    /// Otherwise, the brightness goes from 16 to 235 and the color differences
+    /// go from 16 to 240.
     pub full_range: bool,
 }
 
@@ -43,9 +57,11 @@ const NAMES: [(&str, Matrix); 4] = [
 ];
 
 impl YCbCr {
-    /// The encoding a script's YCbCr Matrix names, as libass reads it:
-    /// `TV.601`, `PC.709` and the rest, in any case; none for `None`, an
-    /// empty one or one it doesn't know, whose colors are drawn as written.
+    /// Returns the encoding that the `YCbCr Matrix` line of a script names.
+    ///
+    /// Examples are `TV.601` and `PC.709`, in upper or lower case. Returns
+    /// `None` for `None`, for an empty value and for an unknown name. The
+    /// colors of such a script are drawn as written.
     #[must_use]
     pub fn named(value: &str) -> Option<Self> {
         let (range, name) = value.trim().split_once('.')?;
@@ -62,12 +78,14 @@ impl YCbCr {
         Some(Self { matrix, full_range })
     }
 
-    /// `color` (0xRRGGBBAA, as a `Look` has them), chosen for a picture
-    /// in this encoding, as it shows on one in `video`'s: encoded in this
-    /// one and decoded in that one, rounded to 8 bits at each step, as mpv
-    /// carries them; its alpha as it is.
+    /// Converts a color that was chosen for this encoding to a video with the
+    /// encoding `video`.
+    ///
+    /// The color is `0xRRGGBBAA`, and its opacity does not change. It is
+    /// converted to Y'CbCr with this encoding, and back to RGB with the
+    /// encoding `video`, as VSFilter does.
     #[must_use]
-    pub fn carried(self, video: Self, color: u32) -> u32 {
+    pub fn convert(self, video: Self, color: u32) -> u32 {
         if self == video {
             return color;
         }

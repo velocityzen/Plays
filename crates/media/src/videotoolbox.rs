@@ -1,28 +1,22 @@
-//! Zero-copy video on macOS: frames decoded by VideoToolbox stay in GPU memory
-//! and gpui draws them with its `surface()` element, instead of being copied
-//! to memory, converted to BGRA and uploaded again as a texture.
+//! Video frames on macOS that stay in the memory of the GPU.
 //!
-//! gpui draws surfaces from full-range NV12 (`420f`) pixel buffers with a fixed
-//! BT.601 matrix, while VideoToolbox decodes to video-range buffers in the
-//! video's own matrix (usually BT.709 for HD). A `VTPixelTransferSession`
-//! converts between the two on the GPU, scaling to the display size on the
-//! way, into IOSurface-backed buffers from a pool.
+//! VideoToolbox is the video decoder of macOS. Its frames go to gpui without a
+//! copy to main memory, and gpui draws them with its `surface()` element. A
+//! [`Surface`] is such a frame, and a [`Converter`] creates it:
 //!
-//! HDR video (PQ or HLG) goes to 10-bit BT.2020 buffers (`x420`) instead,
-//! tagged with its primaries and transfer function. Plays' copy of gpui
-//! (vendor/gpui) draws those with its HDR shader, brighter than SDR white
-//! where the screen allows. A frame already in such a buffer, at the size
-//! it shows, is drawn from its own: copying an 8K frame takes about as long
-//! as it shows.
+//! - SDR video becomes an 8-bit surface in the full range, with the BT.601
+//!   matrix that gpui expects.
+//! - HDR video (PQ or HLG) becomes a 10-bit surface in BT.2020. The gpui fork
+//!   of Plays draws it brighter than SDR white if the screen can show that.
+//! - Dolby Vision without a compatible base layer (profiles 5 and 20) is only
+//!   scaled. gpui converts its colors with the metadata of each frame.
 //!
-//! Dolby Vision profiles 5 and 20 aren't YCbCr, so mustn't be converted:
-//! their frames are only scaled, into buffers of their own format, and go
-//! to gpui's Dolby Vision shader with the frame's reshaping (`dovi`).
+//! The conversion and the scaling run on the GPU. If a frame already has the
+//! correct format and size, it is used directly. Frames that the CPU decoded
+//! are first copied into a buffer of the GPU, and then follow the same way.
 //!
-//! HDR decoded in software goes the same way (`Converter::upload`), to be
-//! as bright: each frame is copied into a 10-bit 4:2:0 buffer in its own
-//! range (by swscale, or, already 10-bit 4:2:0, rows in parallel), which
-//! the session then converts as it would a VideoToolbox frame.
+//! ProRes RAW video is not converted here. [`Mosaics`] passes its sensor
+//! samples to gpui, which develops them.
 
 use std::ffi::{c_int, c_void};
 use std::sync::Arc;
@@ -64,9 +58,11 @@ use super::raw::{self, ForGpu};
 use super::{picture, still};
 use ffmpeg_safe::Colors;
 
-/// The pixel buffer attachment (`CFData`) that makes a 16-bit one-plane
-/// buffer ProRes RAW's mosaic, with how gpui develops it (`ForGpu`'s
-/// params). Matches `RAW_ATTACHMENT` in its metal_renderer.rs.
+/// The name of the attachment that marks a pixel buffer as a ProRes RAW
+/// mosaic.
+///
+/// Its value is a `CFData` with the parameters from [`ForGpu::params`]. The
+/// name must be the same as `RAW_ATTACHMENT` in the Metal renderer of gpui.
 pub const RAW_ATTACHMENT: &str = "PlaysRaw";
 
 type VTPixelTransferSessionRef = *mut c_void;
@@ -83,6 +79,14 @@ unsafe extern "C" {
         destination: CVPixelBufferRef,
     ) -> OSStatus;
     fn VTPixelTransferSessionInvalidate(session: VTPixelTransferSessionRef);
+    /// Sets a property of a VideoToolbox session. This is a function of the
+    /// VideoToolbox framework.
+    ///
+    /// # Safety
+    ///
+    /// `session` must be a valid VideoToolbox session. `key` must be a
+    /// property of it, and `value` must be a valid object of the type of that
+    /// property.
     pub fn VTSessionSetProperty(session: CFTypeRef, key: CFStringRef, value: CFTypeRef)
     -> OSStatus;
 
@@ -100,7 +104,8 @@ unsafe extern "C" {
     fn IOSurfaceGetAllocSize(surface: *const c_void) -> usize;
 }
 
-/// A decoded picture in GPU memory, in the format gpui's `surface()` draws.
+/// A decoded picture in the memory of the GPU, which the `surface()` element
+/// of gpui can draw.
 #[derive(Clone)]
 pub struct Surface {
     buffer: CVPixelBuffer,
@@ -140,14 +145,14 @@ unsafe impl Send for Surface {}
 unsafe impl Sync for Surface {}
 
 impl Surface {
-    /// Unique for the life of the process (pooled buffers are reused, so the
-    /// buffer's address isn't).
+    /// Returns the id of the surface, which is unique in this process. The
+    /// address of the buffer is not unique, because buffers are used again.
     pub fn id(&self) -> u64 {
         self.id
     }
 
-    /// Its width and height in pixels: as developed, for ProRes RAW's
-    /// mosaic.
+    /// Returns the width and height in pixels. For ProRes RAW, this is the
+    /// size of the developed picture.
     pub fn size(&self) -> (u32, u32) {
         if let Some(raw) = &self.raw {
             return raw.size;
@@ -158,15 +163,15 @@ impl Surface {
         )
     }
 
-    /// The buffer as it is, tagged with its colors: for Picture in
-    /// Picture, and to read back in tests. ProRes RAW's mosaic, which only
-    /// gpui develops, for one of its frames.
+    /// Returns the pixel buffer, with its colors as attachments.
+    ///
+    /// For ProRes RAW, the buffer contains the sensor samples, and only gpui
+    /// can develop them.
     pub fn buffer(&self) -> &CVPixelBuffer {
         &self.buffer
     }
 
-    /// How many bytes it takes: its IOSurface's, as allocated, else its
-    /// buffer's.
+    /// Returns the size of the surface in memory, in bytes.
     pub fn bytes(&self) -> usize {
         let raw = self.buffer.as_concrete_TypeRef();
         // SAFETY: the buffer is valid while it's held, and the surface it's
@@ -180,30 +185,31 @@ impl Surface {
         }
     }
 
-    /// Whether it's ProRes RAW's mosaic, which only gpui develops.
+    /// Returns `true` if the surface contains the sensor samples of ProRes
+    /// RAW, which only gpui can develop.
     pub fn is_raw(&self) -> bool {
         self.raw.is_some()
     }
 
-    /// The frame's reshaping, if it is Dolby Vision: only gpui's own
-    /// shader shows it right as it is.
+    /// Returns the color conversion of a Dolby Vision frame, which gpui
+    /// applies when it draws the frame. Returns `None` for other video.
     pub fn reshaping(&self) -> Option<&Reshaping> {
         self.reshaping.as_ref().map(|(reshaping, _)| &**reshaping)
     }
 
-    /// The gamma it is drawn with now, for its kind of video.
+    /// Returns the gamma that the surface is drawn with now.
     pub fn gamma(&self) -> f32 {
         picture::gamma(self.hdr)
     }
 
-    /// The buffer to draw now, as it is, and how to draw it: with the
-    /// current gamma for its kind of video, Dolby Vision's reshaping, its
-    /// video's peak, and tone mapped by HDR10+'s curve for its scene and
-    /// Dolby Vision's for its shot while `tone` follows them, else by the
-    /// curve of Plays' it gives. Handed over with it, not attached to it,
-    /// as gpui reads its attachments off the main thread, and another
-    /// frame may be the same buffer: a change shows at once, paused
-    /// surfaces included.
+    /// Returns the pixel buffer, and the settings to draw it with now.
+    ///
+    /// The settings contain the current gamma, the Dolby Vision conversion and
+    /// the peak brightness of the video. If `tone` follows the curves in the
+    /// video, they also contain the curve of the scene or the shot.
+    ///
+    /// Get the settings again for each drawing. A change then shows at once,
+    /// also in a paused video.
     pub fn for_drawing(&self, tone: hdr::ToneMapping) -> (CVPixelBuffer, gpui::SurfaceLook) {
         let on = tone.own;
         let look = gpui::SurfaceLook {
@@ -217,9 +223,16 @@ impl Surface {
         (self.buffer.clone(), look)
     }
 
-    /// Its samples, read back from GPU memory into a frame tagged with the
-    /// colors they're drawn in: for a screenshot of what shows. Dolby
-    /// Vision's are as decoded, for its reshaping.
+    /// Copies the picture from the GPU into a frame in main memory, with its
+    /// colors.
+    ///
+    /// The samples of Dolby Vision are returned as decoded, before the color
+    /// conversion. ProRes RAW is developed on the CPU.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the pixel format is not known, if the buffer cannot
+    /// be read, or if there is not enough memory.
     pub fn read(&self) -> Result<frame::Video> {
         // ProRes RAW's, developed on the CPU, as the GPU develops it.
         if let Some(raw) = &self.raw {
@@ -302,8 +315,8 @@ impl Surface {
     }
 }
 
-/// Hands ProRes RAW's mosaics to gpui, which develops them as it draws
-/// them. One per decoder.
+/// Creates surfaces from ProRes RAW frames, which gpui develops when it draws
+/// them. Use one for each decoder.
 #[derive(Default)]
 pub struct Mosaics {
     /// Buffers for mosaics of one size.
@@ -313,15 +326,22 @@ pub struct Mosaics {
 }
 
 impl Mosaics {
-    /// Whether the surfaces it makes from now on may be kept, as long as
-    /// the frame cache keeps them: each then of its own, not the pool's,
-    /// which holds those given back till it's asked for another.
+    /// Sets whether the next surfaces are kept for a long time, as in the
+    /// frame cache.
+    ///
+    /// Each of them then has its own buffer, which is released with the
+    /// surface. Otherwise the buffers come from a pool, which uses them again.
     pub fn set_kept(&mut self, kept: bool) {
         self.kept = kept;
     }
 
-    /// `frame`'s mosaic as a surface gpui develops as `raw` says, its
-    /// samples copied as they are.
+    /// Copies the sensor samples of `frame` into a surface. gpui develops them
+    /// with the values in `raw`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the samples of the frame are not complete, or if a
+    /// buffer cannot be created or written.
     pub fn upload(&mut self, frame: &frame::Video, raw: &ForGpu) -> Result<Surface> {
         let (width, height) = (frame.width(), frame.height());
         let (data, stride) = ffmpeg_safe::plane(frame, 0).context("ProRes RAW has no pictures")?;
@@ -394,8 +414,8 @@ fn next_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Converts VideoToolbox frames into surfaces, or frames decoded in
-/// software. One per decoder.
+/// Creates surfaces from the frames of VideoToolbox, and from frames that the
+/// CPU decoded. Use one for each decoder.
 pub struct Converter {
     session: TransferSession,
     /// What the session is set up for: HDR frames or not.
@@ -424,6 +444,12 @@ struct Pool {
 }
 
 impl Converter {
+    /// Creates a converter.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system cannot create the session that converts
+    /// on the GPU.
     pub fn new() -> Result<Self> {
         Ok(Self {
             session: TransferSession::new()?,
@@ -434,11 +460,12 @@ impl Converter {
         })
     }
 
-    /// Whether the surfaces it makes from now on may be kept, as long as
-    /// the frame cache keeps them: each then of its own, let go of as it's
-    /// dropped, not one of a pool's, which holds those given back till
-    /// it's asked for another, and outlives the converter for as long as
-    /// any of its own are kept.
+    /// Sets whether the next surfaces are kept for a long time, as in the
+    /// frame cache.
+    ///
+    /// Each of them then has its own buffer, which is released with the
+    /// surface. Otherwise the buffers come from a pool. The pool uses them
+    /// again, and stays in memory as long as one of them is in use.
     pub fn set_kept(&mut self, kept: bool) {
         self.kept = kept;
     }
@@ -468,7 +495,13 @@ impl Converter {
         Ok(())
     }
 
-    /// Convert a VideoToolbox frame into a `width` x `height` surface.
+    /// Converts a frame of VideoToolbox into a surface with this width and
+    /// height in pixels.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame does not come from VideoToolbox, or if
+    /// the conversion fails.
     pub fn convert(&mut self, frame: &frame::Video, width: u32, height: u32) -> Result<Surface> {
         // SAFETY: reading fields of a valid frame, through the pointer,
         // never a reference: it holds the file's numbers, which its Rust
@@ -483,9 +516,16 @@ impl Converter {
         self.convert_buffer(frame, source, width, height)
     }
 
-    /// Convert a frame decoded in software into a `width` x `height`
-    /// surface, as a VideoToolbox frame is: for HDR, to show as bright; for
-    /// SDR, drawn where it is, with no picture made of it in memory.
+    /// Converts a frame that the CPU decoded into a surface with this width
+    /// and height in pixels.
+    ///
+    /// HDR video is then as bright as the video from VideoToolbox, and SDR
+    /// video needs no BGRA picture in main memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the frame cannot be copied to a buffer of the GPU,
+    /// or if the conversion fails.
     pub fn upload(&mut self, frame: &frame::Video, width: u32, height: u32) -> Result<Surface> {
         let source = self.copy(frame)?;
         self.convert_buffer(frame, source.as_concrete_TypeRef(), width, height)
@@ -745,11 +785,16 @@ fn pixel_buffer(width: u32, height: u32, format: u32) -> Result<CVPixelBuffer> {
         .map_err(|status| anyhow!("couldn't create a pixel buffer (error {status})"))
 }
 
-/// VideoToolbox's `VTPixelTransferSession`, which converts and scales
-/// pixel buffers on the GPU, run in real time where the system knows to.
+/// A `VTPixelTransferSession` of VideoToolbox, which converts and scales pixel
+/// buffers on the GPU.
 pub struct TransferSession(VTPixelTransferSessionRef);
 
 impl TransferSession {
+    /// Creates a session, and requests that it works in real time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system cannot create the session.
     pub fn new() -> Result<Self> {
         let mut session = ptr::null_mut();
         // SAFETY: `session` receives a new reference or stays null.
@@ -770,11 +815,17 @@ impl TransferSession {
         Ok(session)
     }
 
-    /// Set its property `key` to `value`, which it retains.
+    /// Sets the property `key` of the session to `value`. The session keeps a
+    /// reference to the value.
+    ///
+    /// # Errors
+    ///
+    /// Returns the status of VideoToolbox if it does not accept the property.
     ///
     /// # Safety
-    /// `key` must be a pixel transfer property's, and `value` a live object
-    /// of the type it takes.
+    ///
+    /// `key` must be a property of a pixel transfer session. `value` must be a
+    /// valid object of the type of that property.
     pub unsafe fn set(&self, key: CFStringRef, value: CFTypeRef) -> Result<(), OSStatus> {
         // SAFETY: the session is valid until dropped, and the caller vouches
         // for the rest.
@@ -782,7 +833,12 @@ impl TransferSession {
         if status == 0 { Ok(()) } else { Err(status) }
     }
 
-    /// Convert or scale `source` into `destination`.
+    /// Copies `source` into `destination`, and converts and scales it to the
+    /// format and size of `destination`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the status of VideoToolbox if the conversion fails.
     pub fn transfer(
         &self,
         source: &CVPixelBuffer,

@@ -1,7 +1,8 @@
-//! A block's notes on what a shortcut did: a line of text, or a reel of
-//! what it goes through, tracks, speeds, shapes, upscalings or tone
-//! mappings, rolling to the one picked, as its view shows them for a
-//! moment (`osd_view`).
+//! Notes over a block that tell the user what a shortcut did.
+//!
+//! A note is a line of text, or a reel. A reel shows several values, such as
+//! tracks, speeds or aspect ratios, and rolls to the selected one. The view of
+//! the block draws the note for a moment (`osd_view`).
 
 use std::time::{Duration, Instant};
 
@@ -121,15 +122,17 @@ impl Roll {
 }
 
 impl Block {
-    /// Show a note on what's wrong, or why a shortcut did nothing: these
-    /// show with notes hidden too.
+    /// Shows a note about a problem, or about why a shortcut did nothing.
+    ///
+    /// These notes show even if the block hides its notes.
     pub fn note(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.overlays.note(text.into(), ui::now(cx));
         cx.notify();
     }
 
-    /// Show a note on what a shortcut changed, like the volume, unless the
-    /// block has notes hidden.
+    /// Shows a note about what a shortcut changed, such as the volume.
+    ///
+    /// The note does not show if the block hides its notes.
     pub fn note_change(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.overlays.note_change(text.into(), ui::now(cx));
         cx.notify();
@@ -153,7 +156,8 @@ impl Block {
         self.overlays.showing()
     }
 
-    /// The note showing, if it's a line of text.
+    /// Returns the text of the current note, or `None` if no note shows or if
+    /// it is a reel.
     #[cfg(test)]
     pub fn noted(&self) -> Option<String> {
         match self.osd() {
@@ -162,9 +166,9 @@ impl Block {
         }
     }
 
-    /// Whether a reel shows.
+    /// Returns `true` if a reel shows.
     #[cfg(test)]
-    pub fn reels(&self) -> bool {
+    pub fn shows_reel(&self) -> bool {
         matches!(self.osd(), Some((Osd::Reel(_), _)))
     }
 }

@@ -1,5 +1,5 @@
-//! Decoding video: packets into frames, on the GPU when it can, made into
-//! pictures to show.
+//! Decodes video packets into frames, on the GPU if possible, and makes
+//! pictures from them.
 
 use std::num::NonZero;
 use std::sync::Arc;
@@ -292,7 +292,7 @@ pub(crate) fn thread_count(
     if threading == Threading::One
         || (on_gpu
             && ((decoders::ONE_AT_A_TIME && threading == Threading::Playback)
-                || ffmpeg_safe::Described::of(parameters.id()).intra_only))
+                || ffmpeg_safe::CodecDescription::of(parameters.id()).intra_only))
     {
         return 1;
     }
@@ -540,7 +540,7 @@ impl VideoDecoder {
         self.passing = false;
         self.runs.clear();
         if let Some(twin) = self.runs.twin() {
-            twin.let_go();
+            twin.clear();
         }
         self.retarget();
     }
@@ -681,7 +681,7 @@ impl VideoDecoder {
             });
             return true;
         }
-        self.decoder.skip_frame(if left_out {
+        self.decoder.set_skip_frame(if left_out {
             Discard::NonReference
         } else {
             Discard::Default
@@ -702,7 +702,7 @@ impl VideoDecoder {
         if self.threading == Threading::One || !clock.is_running() {
             return;
         }
-        self.decoder.playing(clock.rate().max(1.0));
+        self.decoder.report_playing(clock.rate().max(1.0));
     }
 
     /// Whether `packet` is a leading picture of the keyframe decoding
@@ -902,7 +902,7 @@ impl VideoDecoder {
         self.report_size(size, session);
         // ProRes RAW, and Dolby Vision's two layers, are shown as they
         // are.
-        let filters = filtering::asked();
+        let filters = filtering::current_filters();
         self.filter.set(filters);
         if filters.any() && !raw && self.enhanced.is_none() {
             let made = self.filtered(pts, session.scrub);
@@ -1167,8 +1167,8 @@ impl VideoDecoder {
         // last frame shows.
         if !self.ending
             && self.enhanced.is_none()
-            && !filtering::asked().any()
-            && let Some(refresh) = session.shared.refresh()
+            && !filtering::current_filters().any()
+            && let Some(refresh) = session.shared.refresh_length()
             && superseded(pts, self.frame_duration, session.shared.clock(), refresh)
         {
             return Pass::Over;

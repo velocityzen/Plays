@@ -1,20 +1,30 @@
-//! What comes to a script as it runs, in one channel, in the order it
-//! comes, kept until the script takes it as it waits or listens: events,
-//! and what its programs write and how they end (`exec`).
+//! The inbox of a script: everything that comes in while the script runs.
 //!
-//! Events come on a connection of their own, read on a thread of its own
-//! and subscribed at the script's first call or wait, so calls and events
-//! don't wait on each other: everything's, or with `-w` that window's,
-//! where files are once a wait or a handler is for that, and the cues a
-//! wait or a handler is for, in whatever window. A wait hears what
-//! happens from the start of the last call before it, in a handler the
-//! last in it; with none, from its own start, or in a handler from its
-//! event; or from a mark it's given. Each event once, in order, those a
-//! wait passes over gone, for handlers too. A script with no handlers
-//! passes over those that come as it runs on.
+//! One channel collects the events of Plays and the output of other programs
+//! (`exec`), in the order in which they come. The inbox keeps them until the
+//! script waits or listens.
 //!
-//! It keeps when the script ends too, as `--for` says: a wait waits till
-//! then at most, and once it's up the script ends where it is.
+//! # Events
+//!
+//! Events come through their own connection, so that they do not delay calls.
+//! The first call or wait of the script opens this connection. By default, the
+//! script gets the events of all windows. With `-w`, it gets those of one
+//! window. The position of a playing block and cues are sent only if a wait or
+//! a handler asks for them. A cue can be in any window.
+//!
+//! A wait sees the events since the start of the last call before it. In a
+//! handler, only the calls of that handler count. If there was no such call,
+//! the wait sees the events since its own start, or in a handler since the
+//! event of the handler. A mark from [`Inbox::mark`] sets a different start.
+//!
+//! The script gets each event once, in order. Events that a wait skips are
+//! gone, also for the handlers. A script without handlers drops the events
+//! that come while it listens.
+//!
+//! # End of the script
+//!
+//! The inbox also knows when the script ends, from `--for`. No wait is longer
+//! than that. After that time, the script stops wherever it is.
 
 use std::collections::VecDeque;
 use std::io;
@@ -31,21 +41,22 @@ use crate::api::socket::Heard;
 use crate::api::socket::client::{ANSWER_WAIT, Failure, Reading, Said};
 use crate::api::socket::clock::Clock;
 
-/// Something come to a script.
+/// Something that came in for a script.
 pub enum Came {
-    /// What Plays said on the events' connection, or why it says no more.
+    /// A message from the event connection, or the reason that no more
+    /// messages come.
     Said(Result<Said, Failure>),
-    /// What a program did.
+    /// Something that a program did.
     Ran(Ran),
-    /// Ctrl-C, caught (`stopping`): what waits stops waiting.
+    /// The user pressed Ctrl-C (`stopping`). All waits end.
     Interrupted,
-    /// The clock passed what a wait waits for (`Clock::alarm`).
+    /// The clock reached the end of a wait (`Clock::alarm`).
     Woken,
 }
 
-/// What comes next as a script listens.
+/// The next thing for a script that listens.
 pub enum Next {
-    /// An event: its type and payload.
+    /// An event, with its type and its payload.
     Event(String, Value),
     Ran(Ran),
 }
@@ -59,7 +70,8 @@ struct Answered {
     answer: Result<Value, Failure>,
 }
 
-/// What's come to a script, and what's to come.
+/// The inbox of a script. The module documentation explains which events a
+/// wait sees.
 pub struct Inbox {
     socket: Option<PathBuf>,
     /// Whose events: everything's, or a window's.
@@ -92,8 +104,11 @@ pub struct Inbox {
 }
 
 impl Inbox {
-    /// For a script hearing `heard`'s events from the Plays answering at
-    /// `socket`, its waits going by `clock`: nothing come yet.
+    /// Creates an empty inbox.
+    ///
+    /// `socket` is the socket of the running Plays, and `heard` selects the
+    /// events to receive. Waits use `clock`. The connection opens later, at
+    /// the first call or wait.
     pub fn new(socket: Option<PathBuf>, heard: Heard, clock: Clock) -> Self {
         let (sender, receiver) = mpsc::channel();
         Self {
@@ -115,28 +130,31 @@ impl Inbox {
         }
     }
 
-    /// The time now, by its clock.
+    /// Returns the current time of the clock of this inbox.
     pub fn now(&self) -> Instant {
         self.clock.now()
     }
 
-    /// When `wait` from now is up, by its clock.
+    /// Returns the time that is `wait` from now, on the clock of this inbox.
     pub fn after(&self, wait: std::time::Duration) -> Instant {
         self.clock.after(wait)
     }
 
-    /// The script ends at `ends`, if given, as `--for` says.
+    /// Sets the time when the script ends (`--for`). `None` is no limit.
     pub fn end_at(&mut self, ends: Option<Instant>) {
         self.ends = ends;
     }
 
-    /// When the script ends, as `--for` says, if it does.
+    /// Returns the time when the script ends (`--for`), or `None` if there is
+    /// no limit.
     pub fn ends(&self) -> Option<Instant> {
         self.ends
     }
 
-    /// Fine, unless `--for` is up: then the script ends where it is, an
-    /// error raised again at each step on, so no `pcall` holds it.
+    /// Stops the script if the time of `--for` is over.
+    ///
+    /// It then returns an error, and Lua raises the same error again at each
+    /// later step. A `pcall` in the script therefore cannot catch it.
     pub fn unless_over(&mut self, lua: &Lua) -> mlua::Result<()> {
         if self.ends.is_none_or(|ends| self.clock.now() < ends) {
             return Ok(());
@@ -148,14 +166,15 @@ impl Inbox {
         Err(mlua::Error::runtime(OVER))
     }
 
-    /// Whether `--for` ended the script.
-    pub fn over(&self) -> bool {
+    /// Returns `true` if the script was stopped because the time of `--for`
+    /// was over.
+    pub fn is_over(&self) -> bool {
         self.over
     }
 
-    /// As the function run on stopping begins: it waits as it says,
-    /// though `--for` is up.
-    pub fn calm(&mut self) {
+    /// Removes the time limit. Call this before the `plays.on_stop` function
+    /// runs, so that it can wait after the time of `--for`.
+    pub fn remove_limit(&mut self) {
         self.ends = None;
     }
 
@@ -164,14 +183,17 @@ impl Inbox {
         [by, self.ends].into_iter().flatten().min()
     }
 
-    /// What a program's threads tell what it does with.
+    /// Returns the sender through which the threads of a program report to
+    /// this inbox.
     pub fn sender(&self) -> Sender<Came> {
         self.sender.clone()
     }
 
-    /// As a call begins: a wait after it hears what happens from now on,
-    /// and nothing told before. Failing, the call goes on: a wait after
-    /// says why.
+    /// Makes the next wait see only the events from now on. Call this at the
+    /// start of each call of a command.
+    ///
+    /// If the event connection fails, the call continues. The next wait then
+    /// reports the failure.
     pub fn hear_from_now(&mut self) {
         match self.mark() {
             Ok(now) => self.call_began = now,
@@ -179,8 +201,11 @@ impl Inbox {
         }
     }
 
-    /// The place of the first event told from now on, once all told
-    /// before has come: a wait given it hears from then.
+    /// Returns a mark for this moment.
+    ///
+    /// A wait with this mark sees the events that come after it. The mark is
+    /// the position of the next event, counted from 0. This function first
+    /// waits until all earlier events have arrived.
     pub fn mark(&mut self) -> Result<u64, Failure> {
         self.connect()?;
         let id = self.connection()?.hello()?;
@@ -188,7 +213,7 @@ impl Inbox {
         Ok(self.taken + self.events.len() as u64)
     }
 
-    /// Hear where files are as they play too, from now on.
+    /// Asks Plays to also send the positions of playing blocks, from now on.
     pub fn hear_positions(&mut self) -> Result<(), Failure> {
         if !self.positions {
             self.connect()?;
@@ -200,8 +225,10 @@ impl Inbox {
         Ok(())
     }
 
-    /// Hear the cue `name` from now on: its block reaching a time or a
-    /// frame, once. The block's id.
+    /// Sets the cue `name`, and returns the id of its block.
+    ///
+    /// Plays sends the event of the cue once, when the block reaches the time
+    /// or the frame.
     pub fn cue(&mut self, name: &str) -> Result<String, Failure> {
         self.connect()?;
         let id = self.connection()?.cue(name)?;
@@ -252,9 +279,10 @@ impl Inbox {
         }
     }
 
-    /// The next event heard, for a wait, by its type, with its payload,
-    /// waiting for it until `by`, if given, or the script's end: none by
-    /// then.
+    /// Waits for the next event, and returns its type and its payload.
+    ///
+    /// Returns `None` if no event comes before `by` or before the end of the
+    /// script. Without either limit, the wait is unlimited.
     pub fn next(&mut self, by: Option<Instant>) -> Result<Option<(String, Value)>, Failure> {
         self.connect()?;
         loop {
@@ -274,13 +302,14 @@ impl Inbox {
         }
     }
 
-    /// Whether Plays has gone, or is going, as the events say.
+    /// Returns `true` if the event connection is closed or Plays reported that
+    /// it quits.
     pub fn plays_gone(&self) -> bool {
         self.closed || self.quitting
     }
 
-    /// Pass over those told before `mark`, or else before the last call
-    /// began, heard already.
+    /// Drops the events before `mark`. Without a mark, drops the events from
+    /// before the start of the last call.
     pub fn pass_over_told(&mut self, mark: Option<u64>) {
         let from = mark.unwrap_or(self.call_began);
         while self.taken < from && self.events.pop_front().is_some() {
@@ -288,8 +317,10 @@ impl Inbox {
         }
     }
 
-    /// The next thing a program did, waiting for it until `by`, if given,
-    /// or the script's end: none by then. Events come meanwhile are kept.
+    /// Waits for the next thing that a program does.
+    ///
+    /// Returns `None` if nothing comes before `by` or before the end of the
+    /// script. Events that come during the wait are kept.
     pub fn next_ran(&mut self, by: Option<Instant>) -> Option<Ran> {
         loop {
             if let Some(ran) = self.ran.pop_front() {
@@ -304,10 +335,11 @@ impl Inbox {
         }
     }
 
-    /// The next thing come as the script listens, waiting for it until
-    /// `by`, if given: none by then. Events are for `handlers`, if any:
-    /// with none, those come are passed over. A wait in a handler hears
-    /// from its event on.
+    /// Waits for the next event or program output while the script listens.
+    ///
+    /// Returns `None` if nothing comes before `by`. If `handlers` is `false`,
+    /// the script has no handlers and events are dropped. A wait inside a
+    /// handler sees the events after the event of that handler.
     pub fn next_listening(
         &mut self,
         by: Option<Instant>,
@@ -344,8 +376,10 @@ impl Inbox {
         }
     }
 
-    /// Wait until `until`, or the script's end if sooner, what comes
-    /// meanwhile kept; less once Ctrl-C is caught.
+    /// Waits until `until` or until the end of the script, whichever is first.
+    ///
+    /// What comes in during the wait is kept. Ctrl-C ends the wait early if
+    /// the script catches it.
     pub fn sleep(&mut self, until: Instant) {
         let by = self.by(Some(until));
         while let Some(came) = self.receive(by) {

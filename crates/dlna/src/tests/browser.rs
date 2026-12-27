@@ -1,4 +1,4 @@
-use network::room::MOST_AT_ONE;
+use network::room::MAX_PER_ADDRESS;
 
 use super::*;
 use crate::device::Service;
@@ -49,8 +49,8 @@ pub(super) fn device(name: &str) -> Device {
 fn past_the_most_kept_the_renderer_heard_from_longest_ago_makes_room() {
     let mut directory = Directory::default();
     let now = Instant::now();
-    let tvs: Vec<_> = (0..=MOST_KEPT + 1).map(renderer_at).collect();
-    for (n, tv) in tvs[..MOST_KEPT].iter().enumerate() {
+    let tvs: Vec<_> = (0..=MAX_KEPT + 1).map(renderer_at).collect();
+    for (n, tv) in tvs[..MAX_KEPT].iter().enumerate() {
         let heard = now + Duration::from_millis(n as u64);
         assert!(asks(&mut directory, tv, heard).is_some());
     }
@@ -60,16 +60,16 @@ fn past_the_most_kept_the_renderer_heard_from_longest_ago_makes_room() {
     // longest ago.
     let later = |seconds| now + Duration::from_secs(seconds);
     asks(&mut directory, &tvs[0], later(1));
-    let one_more = &tvs[MOST_KEPT];
+    let one_more = &tvs[MAX_KEPT];
     assert!(asks(&mut directory, one_more, later(2)).is_some());
-    assert_eq!(directory.entries.len(), MOST_KEPT);
+    assert_eq!(directory.entries.len(), MAX_KEPT);
     assert!(directory.entries.contains_key("uuid:tv-0"));
     assert!(!directory.entries.contains_key("uuid:tv-1"));
     assert_eq!(
         std::mem::take(&mut directory.made_room),
         [Found::Removed(device("tv-1"))]
     );
-    assert!(asks(&mut directory, &tvs[MOST_KEPT + 1], later(3)).is_some());
+    assert!(asks(&mut directory, &tvs[MAX_KEPT + 1], later(3)).is_some());
     assert!(!directory.entries.contains_key("uuid:tv-2"));
 }
 
@@ -83,11 +83,11 @@ fn renderers_at_one_address_past_the_most_there_are_let_be() {
         location: format!("http://192.0.2.20/{n}.xml"),
         ..advert(&format!("uuid:tv-{n}"), MEDIA_RENDERER)
     };
-    for n in 0..MOST_AT_ONE {
+    for n in 0..MAX_PER_ADDRESS {
         assert!(asks(&mut directory, &at(n), minute(n)).is_some(), "{n}");
     }
-    let then = minute(MOST_AT_ONE + DESCRIBED_A_MINUTE);
-    let one_more = at(MOST_AT_ONE);
+    let then = minute(MAX_PER_ADDRESS + DESCRIBED_A_MINUTE);
+    let one_more = at(MAX_PER_ADDRESS);
     assert_eq!(asks(&mut directory, &one_more, then), None, "one too many");
     assert!(
         asks(&mut directory, &renderer_at(1), then).is_some(),
@@ -692,7 +692,7 @@ fn past_the_most_addresses_the_one_asked_of_longest_ago_is_forgotten() {
     let mut directory = Directory::default();
     let now = Instant::now();
     let failed = || Err(crate::Error::protocol("no"));
-    for n in 0..MOST_ADDRESSES {
+    for n in 0..MAX_ADDRESSES {
         let tv = renderer_at(n);
         let asked = now + Duration::from_millis(n as u64);
         assert!(
@@ -706,9 +706,9 @@ fn past_the_most_addresses_the_one_asked_of_longest_ago_is_forgotten() {
     // As forged adverts pointing anywhere would have it, one switched on
     // later is still described.
     let then = now + Duration::from_secs(2);
-    let one_more = renderer_at(MOST_ADDRESSES);
+    let one_more = renderer_at(MAX_ADDRESSES);
     assert!(asks(&mut directory, &one_more, then).is_some());
-    assert_eq!(directory.addresses.0.len(), MOST_ADDRESSES);
+    assert_eq!(directory.addresses.0.len(), MAX_ADDRESSES);
     let first = IpAddr::from([10, 0, 0, 0]);
     assert!(!directory.addresses.0.contains_key(&first));
     directory.expire(then + REST);
@@ -797,7 +797,7 @@ fn a_byebye_heard_from_elsewhere_is_let_be() {
 fn a_browser_searches_by_its_clock() {
     let fake = FakeRenderer::start(Renderer::Tv);
     let clock = Clock::stepped(Instant::now());
-    let (_browser, _found) = Browser::start_at_by(fake.search_at(), clock.clone()).unwrap();
+    let (_browser, _found) = Browser::start_at_with_clock(fake.search_at(), clock.clone()).unwrap();
     let searched = |count| {
         assert!(fake.wait_for(|state| state.searches >= count));
         assert_eq!(fake.state().searches, count);

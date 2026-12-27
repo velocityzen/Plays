@@ -32,7 +32,7 @@ impl Hooks for Hooked {
         let work = Work::current();
         move || {
             if let Some(work) = work {
-                work.here();
+                work.set_current();
             }
         }
     }

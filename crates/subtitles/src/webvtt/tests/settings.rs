@@ -2,11 +2,11 @@ use super::*;
 use crate::webvtt::Regions;
 
 fn line(settings: &str) -> Option<Line> {
-    CueBox::of(settings).expect(settings).line
+    CueBox::parse(settings).expect(settings).line
 }
 
 fn across(settings: &str) -> Option<(f32, f32)> {
-    CueBox::of(settings).expect(settings).across
+    CueBox::parse(settings).expect(settings).across
 }
 
 #[track_caller]
@@ -54,11 +54,11 @@ fn a_box_goes_where_its_position_and_size_say_as_wide_as_fits() {
     near(across("align:right position:80%"), (0.0, 0.8));
     near(across("position:auto,line-right size:40%"), (0.1, 0.4));
     // As wide as text is otherwise, its alignment still read.
-    let left = CueBox::of("align:start").unwrap();
+    let left = CueBox::parse("align:start").unwrap();
     assert_eq!((left.across, left.align), (None, Align::Left));
-    assert_eq!(CueBox::of("align:end").unwrap().align, Align::Right);
+    assert_eq!(CueBox::parse("align:end").unwrap().align, Align::Right);
     assert_eq!(
-        CueBox::of("align:center line:0").unwrap().align,
+        CueBox::parse("align:center line:0").unwrap().align,
         Align::Center
     );
 }
@@ -89,7 +89,7 @@ fn settings_that_dont_read_are_passed_over() {
         "align:middle",
         "line 0",
     ] {
-        assert_eq!(CueBox::of(settings), None, "{settings:?}");
+        assert_eq!(CueBox::parse(settings), None, "{settings:?}");
     }
 }
 
@@ -107,9 +107,13 @@ fn a_box_is_written_as_the_settings_that_place_it() {
         ("line:-1", " line:-1"),
         ("line:auto", ""),
     ] {
-        let placed = CueBox::of(settings).unwrap();
+        let placed = CueBox::parse(settings).unwrap();
         assert_eq!(placed.to_string(), written, "{settings:?}");
-        assert_eq!(CueBox::of(written).unwrap_or(placed), placed, "{written:?}");
+        assert_eq!(
+            CueBox::parse(written).unwrap_or(placed),
+            placed,
+            "{written:?}"
+        );
     }
 }
 
@@ -125,7 +129,7 @@ fn regions() -> Regions {
 }
 
 fn in_region(settings: &str) -> CueBox {
-    CueBox::of_in(settings, &regions()).expect(settings)
+    CueBox::parse_with_regions(settings, &regions()).expect(settings)
 }
 
 #[test]
@@ -163,7 +167,7 @@ fn a_cue_in_a_region_goes_across_it_without_a_line() {
     near(lined.across, (0.2, 0.2));
     // One it doesn't name leaves it in none.
     assert_eq!(in_region("region:low region:high").region, None);
-    assert_eq!(CueBox::of_in("region:high", &regions()), None);
+    assert_eq!(CueBox::parse_with_regions("region:high", &regions()), None);
 }
 
 #[test]

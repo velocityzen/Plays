@@ -1,11 +1,14 @@
-//! The icons PlayCast's window draws, compiled in: Plays' chevrons, of the
-//! device's dropdown and of the groups' and the log's headings; and its
-//! own, of the panels the status bar's buttons show and hide.
+//! The icons of the PlayCast window, compiled into the program.
+//!
+//! The chevrons come from Plays. The device menu and the headings of the
+//! groups and of the log use them. The icons of the status bar buttons, which
+//! show and hide the panels, belong to PlayCast.
 
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
 
+/// The source that gives gpui the compiled-in icons.
 pub struct Assets;
 
 const ICONS: &[(&str, &[u8])] = &[

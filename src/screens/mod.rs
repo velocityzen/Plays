@@ -1,18 +1,27 @@
-//! The screens a player window can show on, for Output Device (Video →
-//! Output Device, and the block's cast menu), and where new windows open. On
-//! macOS an AirPlay screen is one of them once it is connected (Control
-//! Center → Screen Mirroring, as a separate screen), and macOS sends the
-//! sound to it too; names and moves there go to AppKit. On X11 each monitor
-//! is a screen, by its product's name (EDID), and gpui moves windows; on
-//! Wayland a screen is an output, by the compositor's description of it,
-//! and the compositor places windows, so a window goes full screen on one
-//! only as far as it agrees.
+//! The screens of the computer, and the places of windows on them.
 //!
-//! New windows open on the screen in use, not always on the main one: a
-//! block's own window beside the window it left, or where it was dropped,
-//! and others on the screen of Plays' window in front, or with the mouse
-//! when none is. A window's
-//! bounds are relative to its screen, as gpui opens and reports them.
+//! The command Output Device, in the Video menu and in the cast menu of a
+//! block, shows a window on one of these screens. An AirPlay screen is one of
+//! them after the user connects it as a separate screen, in Control Center →
+//! Screen Mirroring. macOS then also sends the sound to it.
+//!
+//! The systems differ:
+//!
+//! - On macOS, AppKit gives the names of the screens and moves the windows.
+//! - On X11, each monitor is a screen. Its name comes from its product data
+//!   (EDID), and gpui moves the windows.
+//! - On Wayland, each output is a screen, with the description that the
+//!   compositor gives. The compositor is the program that shows all windows.
+//!   It also chooses their places, so it can refuse to show a window in full
+//!   screen on a given screen.
+//!
+//! A new window opens on the screen that is in use. This is the screen of the
+//! window in front, or else the screen with the mouse. The new window for a
+//! single block opens beside its old window, or where the user dropped the
+//! block.
+//!
+//! The coordinates are those of gpui. On macOS, the bounds of a window are
+//! relative to its screen. On X11, they are relative to the desktop.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -25,19 +34,26 @@ use gpui::{
 use crate::hooks::Unhooked;
 use ui::theme::layout::WINDOW_GAP;
 
-/// A screen, as the system names it.
+/// A screen of the computer.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Screen {
-    /// gpui's id for it: on macOS, its `CGDirectDisplayID`.
+    /// The id in gpui. On macOS, this is the `CGDirectDisplayID`.
     pub id: u32,
+    /// The name that the system gives. If it gives none, this is `Screen 1`,
+    /// `Screen 2` and so on.
     pub name: String,
-    /// Where it is, as gpui has screens' bounds.
+    /// The bounds in gpui. On macOS, the origin is always 0. On other systems,
+    /// it is the position on the desktop.
     pub bounds: Bounds<Pixels>,
-    /// It's the computer's own, a laptop's: as macOS says; never elsewhere.
+    /// Whether the screen is a part of the computer, as in a laptop. This is
+    /// known only on macOS, and `false` elsewhere.
     pub built_in: bool,
 }
 
-/// The screens connected, in the system's order.
+/// Returns the connected screens, in the order that the system gives.
+///
+/// This asks the system, which is slow on X11. Use [`connected`] for code that
+/// runs often.
 pub fn list(cx: &App) -> Vec<Screen> {
     let names = os::names();
     cx.displays()
@@ -61,10 +77,10 @@ pub fn list(cx: &App) -> Vec<Screen> {
         .collect()
 }
 
-/// The pixels across and down that `screen` shows: as macOS says, or as
-/// gpui says of its display where its bounds aren't that (a Wayland
-/// output's mode, its bounds being that at its scale), else as gpui has
-/// its bounds, as on X11.
+/// Returns the width and the height of `screen` in pixels.
+///
+/// If the system does not say how many pixels the screen shows, as on X11,
+/// this is the size of its bounds.
 pub fn pixels(screen: &Screen, cx: &App) -> (u32, u32) {
     os::pixels(screen.id)
         .or_else(|| display_pixels(screen.id, cx))
@@ -88,9 +104,11 @@ fn display_pixels(id: u32, cx: &App) -> Option<(u32, u32)> {
     ))
 }
 
-/// Whether `screen` shows HDR, as last looked (`watch`): as macOS says;
-/// never elsewhere, where Plays fits HDR to SDR. Asked now where nothing
-/// watches the screens.
+/// Returns `true` if `screen` shows HDR (high dynamic range).
+///
+/// Only macOS tells this. On other systems it is `false`, because Plays
+/// converts HDR to SDR there. The value is from the last look of [`watch`]. If
+/// nothing watches the screens, this asks the system.
 pub fn shows_hdr(screen: &Screen, cx: &App) -> bool {
     cx.try_global::<Connected>().map_or_else(
         || os::shows_hdr(screen.id),
@@ -109,18 +127,20 @@ struct Connected {
 }
 impl Global for Connected {}
 
-/// The screens connected, as last looked (`watch`); looked at now where
-/// nothing watches them, as in tests.
+/// Returns the connected screens from the last look of [`watch`].
+///
+/// This is fast enough to call for each frame. If nothing watches the screens,
+/// as in tests, this asks the system.
 pub fn connected(cx: &App) -> Vec<Screen> {
     cx.try_global::<Connected>()
         .map_or_else(|| list(cx), |connected| connected.screens.clone())
 }
 
-/// Look at the screens now, and again whenever the system says they
-/// changed (on macOS AppKit, on X11 RandR, on Wayland the outputs), drawing
-/// the windows again when one comes, goes, moves, or turns HDR on or off
-/// (macOS: an external screen's High Dynamic Range switch, an XDR
-/// screen's preset).
+/// Reads the connected screens now, and again each time the system reports a
+/// change.
+///
+/// All windows draw again if a screen is connected or removed, moves, or turns
+/// HDR on or off.
 pub fn watch(cx: &mut App) {
     let screens = list(cx);
     let hdr = showing_hdr(&screens);
@@ -155,13 +175,16 @@ pub(crate) fn seen(screens: Vec<Screen>, hdr: BTreeSet<u32>, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Run `then` whenever the screens connected change: one comes, goes,
-/// moves, or turns HDR on or off, as `watch` sees it.
+/// Calls `then` each time the connected screens change, until the returned
+/// subscription is dropped.
+///
+/// This includes a screen that moves, or that turns HDR on or off. It works
+/// only after a call of [`watch`].
 pub fn on_change(cx: &mut App, mut then: impl FnMut(&mut App) + 'static) -> Subscription {
     cx.observe_global::<Connected>(move |cx| then(cx))
 }
 
-/// gpui's id for screen `id`, while it is connected.
+/// Returns the gpui id of the screen `id`, or `None` if it is not connected.
 pub fn find(id: u32, cx: &App) -> Option<DisplayId> {
     cx.displays()
         .into_iter()
@@ -169,23 +192,28 @@ pub fn find(id: u32, cx: &App) -> Option<DisplayId> {
         .find(|&found| u32::from(found) == id)
 }
 
-/// The screen with the mouse and where on it the mouse is, relative to it,
-/// as windows' bounds are: where a test put it, else on macOS, which says;
-/// none elsewhere.
+/// Returns the screen with the mouse, and the position of the mouse from its
+/// top left corner.
+///
+/// Returns `None` on systems other than macOS, which do not tell the position.
 pub fn with_mouse_at(cx: &App) -> Option<(Rc<dyn PlatformDisplay>, Point<Pixels>)> {
     let (id, at) = Hooked::mouse_at(cx).or_else(os::mouse)?;
     Some((cx.find_display(find(id, cx)?)?, at))
 }
 
-/// The screen `window` is on.
+/// Returns the id of the screen that shows `window`, or `None` if no screen
+/// does.
 pub fn of(window: &Window, cx: &App) -> Option<u32> {
     window.display(cx).map(|screen| u32::from(screen.id()))
 }
 
-/// Put `window`, out of full screen, full screen on screen `id`. macOS
-/// goes full screen where a window is, so it moves there first, centered,
-/// at its size or as much of it as fits; on X11 gpui moves it, and Wayland
-/// asks the compositor, which may keep it where it is.
+/// Shows `window` in full screen on the screen `id`. The window must not be in
+/// full screen yet.
+///
+/// macOS uses the screen on which the window is, so the window first moves to
+/// the center of the screen `id`. On Wayland, the compositor can choose
+/// another screen. If the screen is not connected, the window goes to full
+/// screen where it is.
 pub fn full_screen_on(window: &Window, id: u32, cx: &App) {
     os::move_to(window, id, cx);
     match find(id, cx) {
@@ -195,24 +223,28 @@ pub fn full_screen_on(window: &Window, id: u32, cx: &App) {
     }
 }
 
-/// Put `window` at `bounds` on screen `id`, as gpui opens windows there.
-/// Not on Wayland, which places windows itself, and not for a window that
-/// is full screen. On macOS, once Plays is done with what it's doing.
+/// Moves `window` to `bounds` on the screen `id`, in the coordinates that gpui
+/// uses for windows.
+///
+/// The window must not be in full screen. On Wayland, this does nothing. On
+/// macOS, the window moves after the current work of the app ends.
 pub fn put(window: &Window, id: u32, bounds: Bounds<Pixels>, cx: &App) {
     os::put(window, id, bounds, cx);
 }
 
-/// Whether the compositor places windows, rather than Plays: on Wayland,
-/// where gpui runs when there is a Wayland display.
+/// Returns `true` if the compositor chooses the places of windows, as on
+/// Wayland.
 pub fn placed_by_compositor() -> bool {
     os::placed_by_compositor()
 }
 
-/// The screen a new window opens on: the one with Plays' window in front,
-/// or else, on macOS, the one with the mouse. `None` leaves it to the
-/// system, which opens it on the main screen. Ask it once whatever asked
-/// for the window is done with its own (`App::defer`), or the window in
-/// front can't say where it is.
+/// Returns the screen on which a new window opens.
+///
+/// This is the screen of the window in front, or else, on macOS, the screen
+/// with the mouse. `None` means that the system chooses the screen.
+///
+/// Do not call this during an update of the window in front, because its
+/// screen is then unknown. Use `App::defer` to call it afterward.
 pub fn in_use(cx: &mut App) -> Option<DisplayId> {
     let front = cx.active_window().and_then(|handle| {
         handle
@@ -231,10 +263,12 @@ pub fn in_use(cx: &mut App) -> Option<DisplayId> {
     })
 }
 
-/// Where a window of `size` goes beside the window at `from` on a screen
-/// of `room` (bounds relative to the screen): to its right, or else to its
-/// left, the tops level, or centered where neither side has room. On the
-/// screen, as far as it fits.
+/// Returns the bounds for a window of the given `size` beside the window at
+/// `from`, with the same top edge.
+///
+/// `room` is the bounds of the screen. The new window goes to the right, or
+/// else to the left. If neither side has enough space, it goes to the
+/// horizontal center of the screen. It always fits on the screen.
 pub fn beside(from: Bounds<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
     let right = from.right() + WINDOW_GAP;
     let left = from.left() - WINDOW_GAP - size.width;
@@ -248,10 +282,12 @@ pub fn beside(from: Bounds<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) ->
     inside(Bounds::new(point(x, from.top()), size), room)
 }
 
-/// Where a window of `size` goes beside the window at `from`, as `beside`
-/// has it, but a step down and to the right of it where that would cover
-/// it from its very corner, as windows opened one after another would
-/// all in the middle of the screen.
+/// Returns the bounds for a window of the given `size` near the window at
+/// `from`.
+///
+/// This is the result of [`beside`]. If that has the same top left corner as
+/// `from`, the window goes a step down and to the right instead. It always
+/// fits on the screen. `room` is the bounds of the screen.
 pub fn next_to(from: Bounds<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
     let bounds = beside(from, size, room);
     if bounds.origin != from.origin {
@@ -264,14 +300,19 @@ pub fn next_to(from: Bounds<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) -
     )
 }
 
-/// Where a window of `size` goes centered on `at`, on a screen of `room`
-/// (bounds relative to the screen), as far as it fits.
+/// Returns the bounds for a window of the given `size` with its center at
+/// `at`.
+///
+/// The window moves or gets smaller if it does not fit on the screen, whose
+/// bounds are `room`.
 pub fn centered_on(at: Point<Pixels>, size: Size<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
     inside(Bounds::centered_at(at, size), room)
 }
 
-/// `bounds` moved onto a screen of `room`, and made smaller where it is
-/// bigger than that.
+/// Returns `bounds` inside `room`, the bounds of a screen.
+///
+/// They move onto the screen, and get smaller only if they are larger than the
+/// screen.
 pub fn inside(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
     let size = bounds.size.min(&room.size);
     let x = bounds

@@ -26,7 +26,7 @@ fn curve_after(tc: &TestCase, first: &[Trim]) -> ShotCurve {
     let count = tc.draw(
         gs::integers::<usize>()
             .min_value(0)
-            .max_value(MOST_TRIMS + 2),
+            .max_value(MAX_TRIMS + 2),
     );
     let trims: Vec<Trim> = first
         .iter()

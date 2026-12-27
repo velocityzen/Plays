@@ -5,7 +5,7 @@ use super::tests::{prefetching, ticked_till};
 use crate::frame_cache::CACHE_BYTES;
 use crate::player::PlayerOptions;
 use crate::source::Source;
-use crate::testing::{changed_since, changes};
+use crate::testing::{changes, wait_for_change};
 use crate::tests::stepped_options;
 use crate::time::Seconds;
 
@@ -20,7 +20,7 @@ fn landed(player: &mut Player) -> Option<f64> {
         if landed || player.error().is_some() {
             break;
         }
-        changed_since(seen);
+        wait_for_change(seen);
     }
     assert_eq!(player.error(), None);
     player.frame_pts()

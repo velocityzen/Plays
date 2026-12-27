@@ -1,7 +1,9 @@
-//! What was used lately, the latest first, each once: the commands run
-//! from the palette, which it lists first, and the files and streams
-//! played, which File → Open Recent and Go to… offer. Each list is kept in
-//! a file of its own in the app's folder, for the next launch.
+//! Lists of the items that the user used last.
+//!
+//! There is a list of commands for the command palette, and a list of files
+//! and streams for File → Open Recent and Go to…. The newest item is first,
+//! and each item is in the list only once. Each list has its own private file,
+//! so it is still there after a restart.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -11,20 +13,20 @@ use gpui::{App, Global};
 use crate::files::{self, Folder};
 use media::Source;
 
-/// A list of what was used lately, and the file it's kept in.
+/// A list of the last used items, and the file that stores it.
 pub struct Recents {
     file: &'static str,
-    /// How many it keeps.
+    /// The largest number of items in the list.
     pub kept: usize,
 }
 
-/// The ids of the commands run from the palette.
+/// The commands that the user ran from the command palette, by id.
 pub const COMMANDS: Recents = Recents {
     file: "recent-commands.json",
     kept: 8,
 };
 
-/// The files and streams played, each by its address (`note_source`).
+/// The files and streams that played, by address. See [`note_source`].
 pub const FILES: Recents = Recents {
     file: "recent-files.json",
     kept: 20,
@@ -36,8 +38,8 @@ struct Kept(HashMap<&'static str, Vec<String>>);
 impl Global for Kept {}
 
 impl Recents {
-    /// What was used lately, the latest first, read from its file the
-    /// first time.
+    /// Returns the items, with the newest one first. The first call reads the
+    /// file.
     pub fn list(&self, cx: &mut App) -> Vec<String> {
         if let Some(list) = cx
             .try_global::<Kept>()
@@ -52,7 +54,7 @@ impl Recents {
         list
     }
 
-    /// Note that `item` was used, first now, and keep it.
+    /// Puts `item` at the start of the list, and saves the list.
     pub fn note(&self, item: &str, cx: &mut App) {
         let mut list = self.list(cx);
         list.retain(|other| other != item);
@@ -61,7 +63,7 @@ impl Recents {
         self.keep(list, cx);
     }
 
-    /// Forget them all, the file too.
+    /// Removes all items and the file.
     pub fn clear(&self, cx: &mut App) {
         self.keep(Vec::new(), cx);
     }
@@ -110,9 +112,10 @@ impl Recents {
     }
 }
 
-/// Note `source` among the files and streams played lately, by its address
-/// (`Source::address`), which opens it again: a file's full path, or a
-/// stream's URL, whole, with any user and password in it.
+/// Adds `source` to the list of files and streams.
+///
+/// The list contains the full path of a file, or the complete URL of a stream.
+/// The URL can contain a user name and a password.
 pub fn note_source(source: &Source, cx: &mut App) {
     let address = match source {
         Source::File(file) => {
@@ -124,9 +127,11 @@ pub fn note_source(source: &Source, cx: &mut App) {
     FILES.note(&address, cx);
 }
 
-/// What the file or stream `address` names is shown as: its name, and
-/// where it is, a file's folder, or a stream's URL without its user,
-/// password and query, which may be secret.
+/// Returns the name and the location of a file or a stream, as text for the
+/// user.
+///
+/// The location is the folder of a file, or the URL of a stream. The URL has
+/// no user name, password and query, because they can be secret.
 pub fn shown(address: &str) -> (String, Option<String>) {
     let source = Source::addressed(address);
     let place = match &source {
@@ -136,13 +141,13 @@ pub fn shown(address: &str) -> (String, Option<String>) {
     (source.name(), place)
 }
 
-/// Call `changed` whenever a list changes.
+/// Calls `changed` after each change of a list.
 pub fn observe(cx: &mut App, changed: impl FnMut(&mut App) + 'static) {
     cx.observe_global::<Kept>(changed).detach();
 }
 
-/// Forget every list, as the next launch starts: they're read from their
-/// files again.
+/// Removes the lists from memory, so that the next use reads the files again.
+/// This imitates a new start of the app.
 #[cfg(test)]
 pub fn forget(cx: &mut App) {
     if cx.has_global::<Kept>() {

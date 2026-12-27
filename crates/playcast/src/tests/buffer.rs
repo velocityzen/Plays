@@ -140,37 +140,37 @@ fn how_far_it_is_decoded_is_since_the_last_seek() {
     let buffer = Buffer::new();
     let told = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&told);
-    buffer.when_told(Box::new(move || {
+    buffer.on_change(Box::new(move || {
         count.fetch_add(1, Ordering::SeqCst);
     }));
     let told = || told.swap(0, Ordering::SeqCst);
     let to = |time, byte| Decoded::To(Place { time, byte });
     buffer.put_bytes(0, &[0; 100]);
     // Nothing decodes it.
-    buffer.gave(0, 1.0);
+    buffer.set_decoded_to(0, 1.0);
     assert_eq!((buffer.decoded(), told()), (Decoded::Unknown, 0));
     buffer.set_decodes(true);
     assert_eq!((buffer.decoded(), told()), (Decoded::Nothing, 1));
     read_all(&buffer, 0, 40);
-    buffer.gave(0, 1.0);
+    buffer.set_decoded_to(0, 1.0);
     assert_eq!((buffer.decoded(), told()), (to(1.0, 40), 1));
     read_all(&buffer, 40, 20);
-    buffer.gave(0, 2.0);
+    buffer.set_decoded_to(0, 2.0);
     // Sound a little behind the picture.
-    buffer.gave(0, 1.9);
-    buffer.went_on(0);
+    buffer.set_decoded_to(0, 1.9);
+    buffer.skip_seek_output(0);
     assert_eq!((buffer.decoded(), told()), (to(2.0, 60), 0), "told once");
 
     buffer.seek(30.0);
     assert_eq!((buffer.decoded(), told()), (Decoded::Nothing, 1));
     // Of before the seek.
-    buffer.gave(0, 2.1);
-    buffer.went_on(0);
+    buffer.set_decoded_to(0, 2.1);
+    buffer.skip_seek_output(0);
     assert_eq!((buffer.decoded(), told()), (Decoded::Nothing, 0));
-    buffer.went_on(1);
+    buffer.skip_seek_output(1);
     assert_eq!((buffer.decoded(), told()), (Decoded::Unknown, 1));
     // It gave something after all.
-    buffer.gave(1, 30.0);
+    buffer.set_decoded_to(1, 30.0);
     assert_eq!(buffer.decoded(), to(30.0, 60));
     // Its decoder stopped.
     buffer.set_decodes(false);
@@ -355,7 +355,7 @@ fn a_files_length_is_kept_and_told() {
     let buffer = Buffer::new();
     let told = Arc::new(AtomicUsize::new(0));
     let telling = Arc::clone(&told);
-    buffer.when_told(Box::new(move || {
+    buffer.on_change(Box::new(move || {
         telling.fetch_add(1, Ordering::Relaxed);
     }));
     assert_eq!(buffer.duration(), None);
@@ -371,7 +371,7 @@ fn seeks_stops_and_wants_are_told() {
     let buffer = Buffer::new();
     let told = Arc::new(AtomicUsize::new(0));
     let telling = Arc::clone(&told);
-    buffer.when_told(Box::new(move || {
+    buffer.on_change(Box::new(move || {
         telling.fetch_add(1, Ordering::Relaxed);
     }));
     let told = || told.load(Ordering::Relaxed);

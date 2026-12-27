@@ -453,7 +453,7 @@ fn what_two_plays_cast_plays_in_its_block_and_their_window(tc: TestCase) {
                 let block = blocks[at % blocks.len()].block;
                 cx.update(|_, cx| {
                     let blocks = windows_of(cx).into_iter().flat_map(|window| {
-                        window.read(cx).map(|w| w.players()).unwrap_or_default()
+                        window.read(cx).map(|w| w.all_blocks()).unwrap_or_default()
                     });
                     let found = blocks.collect::<Vec<_>>().into_iter();
                     for here in found.filter(|here| here.entity_id() == block) {
@@ -486,7 +486,7 @@ fn what_two_plays_cast_plays_in_its_block_and_their_window(tc: TestCase) {
         for (from, window) in their.iter().enumerate() {
             let Some(window) = *window else { continue };
             let mut held: Vec<_> = cx.update(|_, cx| {
-                let players = window.read(cx).unwrap().players();
+                let players = window.read(cx).unwrap().all_blocks();
                 players.iter().map(|block| block.entity_id()).collect()
             });
             let mut theirs: Vec<_> = (blocks.iter())

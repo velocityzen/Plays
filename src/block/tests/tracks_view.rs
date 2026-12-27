@@ -24,7 +24,7 @@ fn bitmap_subtitles_showing_have_a_row_for_their_forced_events_alone(cx: &mut Te
     let block = |cx: &mut VisualTestContext| -> Option<Entity<Block>> {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -65,9 +65,11 @@ fn a_videos_audio_and_subtitles_each_end_in_a_row_adding_a_file(cx: &mut TestApp
             player_window.open_paths(vec![testing::fixture("clip-one-key.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let name = block.read_with(&cx, |view, _| view.id().to_string());
     cx.update(|_, cx| api::hooks::intercept(cx));

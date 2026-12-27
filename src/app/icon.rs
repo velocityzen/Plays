@@ -1,27 +1,34 @@
-//! Plays' icon in the color Settings → Appearance picks
-//! (`Settings::icon_color`). On macOS the Dock shows it while Plays runs,
-//! and the app bundle keeps it as its own, as pasting one in Get Info does,
-//! so Finder and the Dock show it while Plays is closed too; Pink takes
-//! that off. The bundle has each color's icon as script/bundle-macos
-//! compiles them; a build that isn't bundled has none to show. On Linux
-//! it's the copy in the user's icon theme, which launchers and docks show.
+//! The app icon in the color from Settings → Appearance
+//! (`Settings::icon_color`).
+//!
+//! On macOS, the Dock shows this icon while Plays runs. The app bundle also
+//! keeps it as a custom icon, like an icon that is pasted in Get Info. Finder
+//! and the Dock therefore show it when Plays is closed. Pink is the original
+//! icon, so it removes the custom icon. `script/bundle-macos` puts the icon of
+//! each color into the bundle. A build without a bundle does not change its
+//! icon.
+//!
+//! On Linux, the icon is a file in the icon theme of the user, which launchers
+//! and docks show.
 
 use gpui::App;
 
 use crate::settings::{IconColor, Settings};
 
-/// When the icon is shown.
+/// The occasion on which the icon is set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Moment {
-    /// As Plays starts: on macOS the app bundle's is put back where an
-    /// update took it off, and one given it by hand is left be.
+    /// Plays starts.
+    ///
+    /// On macOS, this restores the icon of the app bundle if an update removed
+    /// it. A custom icon that the user set stays.
     Launch,
-    /// Just picked.
+    /// The user picked a color.
     Picked,
 }
 
-/// Show the icon in the color Settings have, as Plays starts and as
-/// another is picked.
+/// Sets the icon to the color in the settings, now and after each change of
+/// the color.
 pub fn follow(cx: &mut App) {
     follow_with(platform::show, cx);
 }
@@ -50,20 +57,22 @@ mod theme {
     use crate::files;
     use crate::settings::{IconColor, Rgb};
 
-    /// Plays' icon as resources/linux has it: Pink.
+    /// The original icon from `resources/linux`, which is pink.
     const INSTALLED: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/resources/linux/icons/hicolor/scalable/apps/plays.svg"
     ));
-    /// The glyph's lines in `INSTALLED`.
+    /// The color attribute of the symbol in `INSTALLED`.
     const WHITE_GLYPH: &str = r##"stroke="#fff""##;
 
     fn hex(color: Rgb) -> String {
         format!("#{:06x}", color.0)
     }
 
-    /// Plays' icon in `color`: the installed one, its gradient and glyph
-    /// `color`'s.
+    /// Returns the icon in `color`, as SVG text.
+    ///
+    /// This is the original icon with the gradient and the symbol in the new
+    /// colors.
     pub fn svg(color: IconColor) -> String {
         let stop = |color: Rgb| format!(r#"stop-color="{}""#, hex(color));
         let ((top, bottom), (pink_top, pink_bottom)) =
@@ -78,9 +87,12 @@ mod theme {
         }
     }
 
-    /// Where Plays' icon is in the user's icon theme, given
-    /// `$XDG_DATA_HOME` and `$HOME`: under the one, or else
-    /// `~/.local/share`, as the installer puts it.
+    /// Returns the path of the icon in the icon theme of the user.
+    ///
+    /// `data_home` and `home` are the values of `$XDG_DATA_HOME` and `$HOME`.
+    /// The path is in `data_home` if this is an absolute path, or else in
+    /// `~/.local/share`. The installer uses the same path. Returns `None` if
+    /// neither value is usable.
     pub fn path(data_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
         let data = data_home
             .filter(|data| Path::new(data).is_absolute())
@@ -92,9 +104,12 @@ mod theme {
         Some(data.join("icons/hicolor/scalable/apps/plays.svg"))
     }
 
-    /// Write Plays' icon in `color` at `path`, where it isn't so: Pink only
-    /// over one there, as where there's none launchers show the one
-    /// installed. Whether it was written.
+    /// Writes the icon in `color` to `path`, and returns whether the file
+    /// changed.
+    ///
+    /// Nothing is written if the file already has the same content. Pink is
+    /// written only over an existing file, because launchers otherwise show
+    /// the installed icon, which is pink.
     pub fn keep(path: &Path, color: IconColor) -> io::Result<bool> {
         let svg = svg(color);
         match std::fs::read(path) {
@@ -122,7 +137,7 @@ mod platform {
     use super::Moment;
     use crate::settings::IconColor;
 
-    /// Nowhere to show it.
+    /// Does nothing, because this system has no place for the icon.
     pub fn show(_: IconColor, _: Moment) {}
 }
 

@@ -1,6 +1,8 @@
-//! Mouse and key events posted as the HID system's, as a person's are, each
-//! logged with the host time it was posted at: the clock ScreenCaptureKit
-//! times the window's pictures by.
+//! Mouse and key events for the player, sent as if they came from real
+//! hardware.
+//!
+//! A log records what was done and when. The times are on the host clock of
+//! macOS, which also gives the times of the captured pictures.
 
 use std::thread;
 use std::time::Duration;
@@ -14,34 +16,52 @@ use objc2_core_media::CMClock;
 
 use crate::metrics::{Posted, Step};
 
-/// Now, in seconds, on the host clock.
+/// Returns the current time on the host clock, in seconds.
 pub fn now() -> f64 {
     // SAFETY: the host time clock is the system's, always there; reading
     // it is a plain call.
     unsafe { CMClock::host_time_clock().time().seconds() }
 }
 
-/// Wait `seconds`.
+/// Blocks the current thread for `seconds`.
+///
+/// # Panics
+///
+/// Panics if `seconds` is negative, not finite or too large for a
+/// [`Duration`].
 pub fn wait(seconds: f64) {
     thread::sleep(Duration::from_secs_f64(seconds));
 }
 
-/// Events posted, and what each did.
+/// A source of mouse and key events, with a log of the steps.
+///
+/// All modifier keys are released when this value is created and when it is
+/// dropped.
 pub struct Input {
     source: CFRetained<CGEventSource>,
+    /// The steps so far, with their times. [`Input::log`] adds them.
     pub posted: Vec<Posted>,
 }
 
-/// What a mouse event does.
+/// An action of the mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mouse {
+    /// A move without a pressed button.
     Move,
+    /// A press of the left button.
     Down,
+    /// A move with the left button pressed.
     Drag,
+    /// A release of the left button.
     Up,
 }
 
 impl Input {
+    /// Creates the event source and releases all modifier keys.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if macOS gives no event source.
     pub fn new() -> Result<Self, String> {
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
             .ok_or("no event source to post events from")?;
@@ -70,8 +90,8 @@ impl Input {
         CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
     }
 
-    /// The mouse at `at`, in the screen's points from its top left, doing
-    /// `what`.
+    /// Sends the mouse action `what` at the position `at`, in points from the
+    /// top left corner of the main display.
     pub fn mouse(&self, what: Mouse, at: (f64, f64)) {
         let kind = match what {
             Mouse::Move => CGEventType::MouseMoved,
@@ -87,8 +107,11 @@ impl Input {
         }
     }
 
-    /// The key `code` pressed (or let go of), repeating as held where
-    /// `repeat` says.
+    /// Sends a key event without modifier keys.
+    ///
+    /// `code` is the virtual key code of macOS. The key goes down if `down` is
+    /// `true`, else it goes up. Set `repeat` for the events that a held key
+    /// repeats.
     pub fn key(&self, code: u16, down: bool, repeat: bool) {
         let Some(event) = CGEvent::new_keyboard_event(Some(&self.source), code, down) else {
             return;
@@ -103,14 +126,14 @@ impl Input {
         self.post(&event);
     }
 
-    /// The key `code` pressed and let go of.
+    /// Presses the key `code` and releases it after 30 milliseconds.
     pub fn tap(&self, code: u16) {
         self.key(code, true, false);
         wait(0.03);
         self.key(code, false, false);
     }
 
-    /// `step` logged as done now.
+    /// Adds `step` to the log with the current time.
     pub fn log(&mut self, step: Step) {
         self.posted.push(Posted { time: now(), step });
     }

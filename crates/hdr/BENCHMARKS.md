@@ -5,21 +5,23 @@ cargo bench -p hdr --features testing
 script/kernel-code
 ```
 
-Each run's median: allocations, bytes allocated, time, and time per value
-or pixel over a row of a 4K picture (3,840), its values ramping from one
-end to the other. Divan's `AllocProfiler` counts the allocations;
-`benches/` has one file for each part of the crate. A row is one thread's
-share of a picture: Plays shares a picture's rows out among up to 8.
+The tables contain the median of each run: allocations, allocated bytes, time,
+and time per value or pixel. The input is one row of a 4K picture (3,840
+pixels), with values that go from one end of the range to the other. The
+`AllocProfiler` of divan counts the allocations. `benches/` has one file for
+each part of the crate. Plays converts the rows of a picture on up to 8
+threads.
 
 Measured with MM-682, on an Apple M4 Max, macOS 27.2, Rust 1.100.
 
 ## mapper, a 4K row fitted to an SDR screen or TV
 
-Measured with MM-683 to MM-686; a TV's rows with MM-697, which shares
-the rows' blocks with a screen's, which run no slower for it. A Dolby
-Vision shot's rows measured with MM-1781, in a run whose `pq_row` took
-19.7 µs. The row's colors are all strongly saturated, so the squeeze works
-out every one of them: a picture of fewer saturated colors takes less.
+Measured with MM-683 to MM-686. The rows for a TV were measured with MM-697.
+They use the same blocks as the rows for a screen, which are not slower. The
+rows of a Dolby Vision shot were measured with MM-1781, in a run in which
+`pq_row` took 19.7 µs. All colors in the row are strongly saturated, so each of
+them needs the change of gamut. A picture with fewer saturated colors takes
+less time.
 
 | | Allocations | Bytes | Time | Per pixel |
 |-|-:|-:|-:|-:|
@@ -54,9 +56,9 @@ Measured with MM-685 and MM-686.
 
 ## light, worked out
 
-`pq_to_nits` measured with MM-805, which works out `1 − p` apart.
-`nits_to_pq` and `sdr_to_pq` measured with MM-1581, which puts back what
-PQ's ratio loses to rounding.
+`pq_to_nits` measured with MM-805, which works out `1 − p` apart. `nits_to_pq`
+and `sdr_to_pq` measured with MM-1581, which puts back what PQ's ratio loses to
+rounding.
 
 | | Allocations | Bytes | Time | Per value |
 |-|-:|-:|-:|-:|
@@ -92,13 +94,13 @@ Measured with MM-683 and MM-684.
 
 ## The code
 
-`script/kernel-code`: what the compiler makes of each, as the benchmarks
-build it (release, thin LTO). Vector ops are NEON's, a pixel's channels
-in one vector or four pixels at once (`ld3.4s`, `fdiv.4s`); calls are
-each pass's, not counting panics. Instructions in a loop take in divan's
-timing around it. On x86-64 the rows are also built for AVX2 and FMA,
-picked at run time (MM-690). A row's calls copy a short last block, before
-its loop and after.
+`script/kernel-code` shows the machine code of each function, as the benchmarks
+build it (release, thin LTO). Vector ops are NEON instructions, with the
+channels of one pixel or with four pixels in a vector (`ld3.4s`, `fdiv.4s`).
+Calls are the calls in one pass, without panics. The instructions of a loop
+include the time measurement of divan. On x86-64, there is also a version for
+AVX2 and FMA, which is selected at run time (MM-690). The calls in a row copy
+the short last block, before and after the loop.
 
 | Kernel | Instructions | Vector ops | Scalar float ops | Divides, roots | Bounds checks | Calls |
 |-|-:|-:|-:|-:|-:|-|

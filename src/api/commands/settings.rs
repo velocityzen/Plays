@@ -1,5 +1,7 @@
-//! `app.settings`: the Settings window; every setting, read, changed and
-//! put back by its key, as the window changes it; and the settings file.
+//! Commands and events for the settings (`app.settings.`).
+//!
+//! They open the Settings window, read, change and reset each setting by its
+//! key, and work with the settings file.
 
 use gpui::App;
 use serde::Deserialize;
@@ -33,6 +35,7 @@ const SET: &[Arg] = &[
     ),
 ];
 
+/// The commands for the settings.
 pub const COMMANDS: &[Spec] = &[
     Spec::app(
         "app.settings.open",
@@ -143,7 +146,7 @@ pub const COMMANDS: &[Spec] = &[
     .returns("[key]: the keys of the settings that the file changed."),
 ];
 
-/// The settings' events.
+/// The events for the settings.
 pub const EVENTS: &[EventKind] = &[
     EventKind::app(
         "app.settings.changed",
@@ -165,7 +168,8 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&["Settings importing a settings file or resetting every setting"]),
 ];
 
-/// The protocols that look for devices to cast to, each a setting.
+/// Returns the protocols that can find devices to cast to. Each has its own
+/// setting.
 pub fn protocols(cx: &App) -> Vec<Protocol> {
     Casting::protocols(cx)
         .into_iter()
@@ -173,8 +177,8 @@ pub fn protocols(cx: &App) -> Vec<Protocol> {
         .collect()
 }
 
-/// Each setting changed from how Plays starts it out, with its value, in
-/// the order Settings has them.
+/// Returns the keys and the values of the settings that are not at their
+/// defaults, in the order of Settings.
 pub fn changed(cx: &App) -> Vec<(String, Value)> {
     let settings = Values::of(cx.global::<Settings>());
     let defaults = Values::of(&Settings::default());

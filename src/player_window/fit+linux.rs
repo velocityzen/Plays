@@ -1,12 +1,12 @@
 use gpui::{App, Pixels, Size, Window};
 
-/// None: the screen's size, less the desktop's panels and docks, is the
-/// room there is.
+/// Returns `None`. The caller then uses the size of the screen, minus a margin
+/// for panels and docks.
 pub fn room(_: &Window) -> Option<Size<Pixels>> {
     None
 }
 
-/// No: the window is resized as gpui resizes it.
+/// Returns `false`. The caller then resizes the window with gpui.
 pub fn set_content_size(_: &Window, _: Size<Pixels>, _: &App) -> bool {
     false
 }

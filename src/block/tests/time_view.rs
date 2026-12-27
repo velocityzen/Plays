@@ -202,9 +202,11 @@ fn times_drawn(file: &str, precision: TimePrecision, times: &[f64]) -> Vec<(Stri
             player_window.open_paths(vec![fixture(file)], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.update(&mut cx, |block, _| block.pause());
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.time.precision = precision));
@@ -290,10 +292,12 @@ fn right_clicked_the_time_picks_how_it_shows(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip-one-key.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     // Paused where it is, six seconds long, at 25 frames a second.
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let at = block.update(&mut cx, |block, _| {
         block.pause();
@@ -363,9 +367,11 @@ fn the_seek_bar_tells_the_time_under_the_mouse_and_its_chapter(cx: &mut TestAppC
             player_window.open_paths(vec![fixture("clip-chapters.mkv")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     // Paused, its controls show.
     let duration = block.update(&mut cx, |block, _| {

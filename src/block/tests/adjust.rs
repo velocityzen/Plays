@@ -120,7 +120,7 @@ fn opened(
         .unwrap();
     let blocks = |cx: &gpui::TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     crate::testing::wait_until(&mut cx, |cx| {
@@ -273,12 +273,12 @@ fn settings_fit_a_block_quietly_drawing_it_so(cx: &mut gpui::TestAppContext) {
     let block = |cx: &gpui::TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
     crate::testing::wait_until(&mut cx, |cx| {
-        crate::testing::all_started(window, 1, cx)
+        crate::testing::tick_and_check_started(window, 1, cx)
             && block(cx)
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
     });
@@ -421,12 +421,12 @@ fn a_paused_block_decodes_its_picture_again_once_its_filtered_otherwise(
     let block = |cx: &gpui::TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
     crate::testing::wait_until(&mut cx, |cx| {
-        crate::testing::all_started(window, 1, cx)
+        crate::testing::tick_and_check_started(window, 1, cx)
             && block(cx)
                 .is_some_and(|view| view.read_with(cx, |view, _| view.player().frame().is_some()))
     });

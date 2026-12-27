@@ -1,4 +1,4 @@
-//! bash: clap's script, with the words that take files offering them too.
+//! Adds files to the completion script for bash.
 
 use crate::Files;
 

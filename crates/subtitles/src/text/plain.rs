@@ -1,9 +1,11 @@
-//! Text as it is: what FFmpeg decodes of a text format that isn't turned
-//! into ASS.
+//! Reads plain text.
 
 use crate::cue::{Align, Placement, Span, Text, TextBuilder};
 
-/// Plain text, as it is: its lines trimmed, blank ones dropped.
+/// Reads plain text, in which nothing is markup.
+///
+/// Spaces at the start and end of the rows are removed, and so are blank rows.
+/// The text goes to the bottom center. Returns `None` if there is no text.
 pub fn parse_plain(source: &str) -> Option<Text> {
     let mut text = TextBuilder::with_capacity(source.len());
     let mut first = true;

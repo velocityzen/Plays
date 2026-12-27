@@ -1,28 +1,41 @@
-//! Frames decoded while a player is paused, kept to show again: a seek,
-//! step or drag that lands on one shows it at once, without decoding.
-//! Bounded in bytes, those for the earliest seek let go of first, of
-//! those the furthest from where it went; filled around the playhead
-//! while paused (`decoder::prefetch`), and emptied as it plays.
+//! A cache of decoded frames, to show them again without decoding.
 //!
-//! One cache for every player of a file (`join`), each a taker of its
-//! own. Each taker's frames are ranked by how many of its own seeks ago
-//! they were kept for, then by how far they are from its playhead then,
-//! so that no taker's later seeks push out another's frames. Frames made
-//! otherwise (another track, another look) are kept apart, for the takers
-//! that make them so. Its bound grows with the players joined.
+//! While a player is paused, the cache keeps the frames around its playhead,
+//! and [`Prefetch`](crate::decoder::Prefetch) adds more. A seek, step or drag
+//! to one of these frames shows it immediately. When the player plays, its
+//! frames are removed, unless another player of the same file can use them.
 //!
-//! Beside another player of the file, a player playing keeps its frames
-//! too, for one playing behind it to show rather than decode (`follow`).
-//! Those ahead of a playhead playing, within half each player's share of
-//! the bound (`reach`), are wanted as a paused one's, the nearer the
-//! more. Those behind every one, or past its reach, go at once. A player
-//! follows only one playing in front of it, and decodes its own again as
-//! soon as none plays in front.
+//! # Shared caches
 //!
-//! A frame is found as an exact seek finds it: the first whose time and
-//! its decoder's frame duration is past the time asked for, where the
-//! frame decoded before it isn't (`Decoded::after`). A skip is found as
-//! the demuxer lands it (`land`), from the keyframes known around it.
+//! All players of a file share one cache. A player has a [`Place`] in it, and
+//! a number that identifies it there, the taker. The size limit of the cache
+//! grows with the number of players.
+//!
+//! # Order of removal
+//!
+//! When the cache is full, it removes the least important frames. For each
+//! player, frames from older seeks go first, and then the frames that are
+//! furthest from the playhead. The age of a seek counts for each player
+//! separately, so the seeks of one player do not remove the frames of another.
+//! Frames that were made in another way, from another track or with other
+//! colors, are kept separately.
+//!
+//! # Several players that play
+//!
+//! If several players of a file play at once, one of them can show the frames
+//! that another decodes ([`FrameCache::follow`]). For this, the cache keeps
+//! frames ahead of each playhead, up to half of the share of one player.
+//! Frames that are behind every playhead or too far ahead are removed at once.
+//! A player follows only a player in front of it, and decodes its own frames
+//! again when there is none.
+//!
+//! # Search
+//!
+//! A search finds the same frame as an exact seek. This is the first frame
+//! that ends after the requested time. The cache finds no frame if an earlier
+//! one that belongs there can be missing. A search for a skip uses the
+//! keyframes that the cache knows, so it lands in the same place as the
+//! demuxer.
 
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
@@ -36,46 +49,58 @@ use super::picture::{Look, Picture};
 use super::source::Source;
 use test_hooks::{Count, Counting as _, Unhooked, changed};
 
-/// How many bytes of frames a player keeps: some 170 frames of 1080p, 40
-/// of 4K, 20 of 4K HDR.
+/// The size in bytes of the frames that the cache keeps for one player.
+///
+/// This is enough for about 170 frames in 1080p, 40 in 4K, or 20 in 4K HDR.
 pub const CACHE_BYTES: usize = 512 << 20;
 /// The longest a frame shows, in seconds, as far back as one is looked
 /// for from a time it may show at.
 const LONGEST_FRAME: f64 = 1.0;
 
-/// How a frame was made: of which pick of a video track, converted how.
-/// A frame made otherwise than the player's frames are now isn't shown.
+/// How a frame was made.
+///
+/// A player shows only cached frames that were made in the same way as its own
+/// frames are now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Made {
-    /// The video track's pick, as `Shared::select_track` numbers them.
+    /// The number of the video track selection, as the decoder counts the
+    /// selections.
     pub pick: u64,
+    /// The settings for the conversion of the picture.
     pub look: Look,
 }
 
-/// A frame decoded, to keep.
+/// A decoded frame to put into the cache.
 pub struct Decoded {
+    /// The media time of the frame, in seconds.
     pub pts: f64,
+    /// The time of the frame in the time base of its stream, if it is known.
     pub timestamp: Option<i64>,
+    /// The picture.
     pub picture: Picture,
-    /// How long a frame shows as its decoder has it: a seek to a time
-    /// that far past it shows the next.
+    /// How long the frame shows, in seconds. A seek to a later time shows the
+    /// next frame.
     pub duration: f64,
-    /// When the frame decoded before it shows, decoded on to this one;
-    /// none for the first decoded since a seek.
+    /// The media time of the frame that was decoded directly before this one.
+    ///
+    /// `None` for the first frame after a seek.
     pub after: Option<f64>,
 }
 
-/// Whom a frame is kept for: the playhead at `around` after the seek
-/// numbered `seek` of the player taking frames as `taker`, `playing` or
-/// paused. Of a taker's, those for later seeks are wanted more, and of
-/// those for one seek, those nearest its playhead. One kept while playing
-/// is wanted as it's ahead of a playhead playing, and less once none is
-/// before it.
+/// The player that a frame is kept for.
+///
+/// This decides how important the frame is. Frames of later seeks are more
+/// important, and for the same seek, frames near the playhead are. A frame
+/// that is kept during playback is important while it is ahead of a playhead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Keeper {
+    /// The number of the player in the cache.
     pub taker: u64,
+    /// The serial of the seek of the player.
     pub seek: u64,
+    /// The media time of the playhead, in seconds.
     pub around: f64,
+    /// Whether the player plays. If it is `false`, the player is paused.
     pub playing: bool,
 }
 
@@ -121,16 +146,19 @@ struct Rank {
     close: u32,
 }
 
-/// A frame kept, found.
+/// A frame that was found in the cache.
 #[derive(Clone)]
 pub struct Found {
+    /// The media time of the frame, in seconds.
     pub pts: f64,
+    /// The time of the frame in the time base of its stream, if it is known.
     pub timestamp: Option<i64>,
+    /// The picture.
     pub picture: Picture,
 }
 
 impl Found {
-    /// It, shown for the seek `serial`.
+    /// Returns the frame as a video frame for the seek `serial`.
     pub fn shown(self, serial: u64) -> VideoFrame {
         VideoFrame {
             pts: self.pts,
@@ -142,33 +170,39 @@ impl Found {
     }
 }
 
-/// A taker playing, after the frame it queued last: at `after`, made as
-/// `made`, for its seek `seek`, its playhead at `now`, at `rate` media
-/// seconds a second, `following` another already or not.
+/// The state of a player that looks for a frame that another player decoded.
 #[derive(Clone, Copy, Debug)]
 pub struct Follow {
+    /// The number of the player in the cache.
     pub taker: u64,
+    /// How the player makes its frames.
     pub made: Made,
+    /// The serial of the latest seek of the player.
     pub seek: u64,
+    /// The media time of its playhead, in seconds.
     pub now: f64,
+    /// Its speed in media seconds per second.
     pub rate: f64,
+    /// The media time of the last frame that it queued, in seconds.
     pub after: f64,
+    /// Whether the player already follows another one.
     pub following: bool,
 }
 
-/// What a taker following another finds after the frame it queued last.
+/// The result of a search for a frame that another player decoded.
 pub enum Followed {
-    /// The next frame, kept.
+    /// The next frame, which is in the cache.
     Frame(Found),
-    /// Not yet: another taker playing as it does, level with it, decodes
-    /// it.
+    /// The next frame is not ready yet. A player at the same position is about
+    /// to decode it.
     Coming,
-    /// Neither: it decodes its own.
-    Not,
+    /// There is no player to follow. The player must decode its own frames.
+    NoneToFollow,
 }
 
-/// What wakes a taker that follows another.
+/// Something that wakes a player that follows another one.
 pub trait Bell: Send + Sync {
+    /// Wakes the player.
     fn ring(&self);
 }
 
@@ -179,8 +213,10 @@ fn ring(bells: Vec<Arc<dyn Bell>>) {
     }
 }
 
-/// Frames decoded, kept while its players are paused, and while they play
-/// beside others of the file.
+/// The cached frames of one file.
+///
+/// The cache keeps frames while its players are paused, and while they play
+/// beside other players of the file.
 pub struct FrameCache {
     kept: parking_lot::Mutex<Kept>,
     /// How many players it's the cache of.
@@ -314,8 +350,9 @@ impl FrameCache {
         Locked(Some(self.kept.lock()))
     }
 
-    /// Keeping no more than `bound` bytes of frames, and none till it's
-    /// opened.
+    /// Creates an empty cache with a limit of `bound` bytes.
+    ///
+    /// It takes no frames until [`open_for`](Self::open_for) is called.
     pub fn new(bound: usize) -> Self {
         Self {
             kept: parking_lot::Mutex::new(Kept {
@@ -337,24 +374,27 @@ impl FrameCache {
         }
     }
 
-    /// Whether it's the cache of more players than one, of one file.
+    /// Returns `true` if more than one player uses the cache.
     pub fn shared(&self) -> bool {
         self.players.load(Atomic::Relaxed) > 1
     }
 
-    /// Whether it takes frames now: it's open for some taker.
+    /// Returns `true` if the cache takes frames for at least one player.
     pub fn takes(&self) -> bool {
         self.takes.load(Atomic::Relaxed)
     }
 
-    /// Note that a player of it was drawn now: over their budget, the
-    /// caches of players drawn latest keep most.
+    /// Records that a player of this cache is drawn now.
+    ///
+    /// If all caches together need too much memory, those that were drawn last
+    /// keep more.
     pub fn drawn_now(&self) {
         let draw = DRAWS.fetch_add(1, Atomic::Relaxed) + 1;
         self.drawn.store(draw, Atomic::Relaxed);
     }
 
-    /// Whether it keeps less than it wants, its files over their budget.
+    /// Returns `true` if the cache gets less memory than it wants, because all
+    /// caches together need too much.
     pub fn is_short(&self) -> bool {
         self.short.load(Atomic::Relaxed)
     }
@@ -371,8 +411,11 @@ impl FrameCache {
         }
     }
 
-    /// Take frames made as `made` for `taker` from now on: those it kept
-    /// made otherwise let go of, where no other taker makes them so.
+    /// Takes frames for the player `taker` from now on, if they are made as
+    /// `made`.
+    ///
+    /// If the player made its frames in another way before, those frames are
+    /// removed, unless another player still makes them so.
     pub fn open_for(&self, taker: u64, made: Made) {
         let mut kept = self.lock();
         let before = kept.takers.get(&taker).copied();
@@ -392,8 +435,10 @@ impl FrameCache {
         self.takes.store(true, Atomic::Relaxed);
     }
 
-    /// Take no more frames for `taker`: those no other taker makes so let
-    /// go of.
+    /// Stops taking frames for the player `taker`.
+    ///
+    /// Its frames are removed, unless another player makes frames in the same
+    /// way.
     pub fn close_for(&self, taker: u64) {
         let mut kept = self.lock();
         kept.bells.remove(&taker);
@@ -409,9 +454,12 @@ impl FrameCache {
         ring(bells);
     }
 
-    /// Note that `taker` plays at `rate` media seconds a second from its
-    /// playhead at `at` on, or that it doesn't, paused, or plays on from
-    /// a seek: what it kept before isn't ahead of it.
+    /// Records that the player `taker` plays from the media time `at`, or that
+    /// it is paused.
+    ///
+    /// `rate` is the speed in media seconds per second, or `None` for a pause.
+    /// Call this also after a seek during playback, because the frames from
+    /// before are then no longer ahead of the playhead.
     pub fn play_for(&self, taker: u64, rate: Option<f64>, at: f64) {
         let mut kept = self.lock();
         if let Some(t) = kept.takers.get_mut(&taker) {
@@ -426,9 +474,11 @@ impl FrameCache {
         ring(bells);
     }
 
-    /// Let go of every frame kept, whichever taker's: its takers take on,
-    /// and the keyframes known stay. Those following another are rung, to
-    /// find the frames they follow on to gone and decode their own.
+    /// Removes all frames of all players.
+    ///
+    /// The cache still takes new frames, and still knows the keyframes.
+    /// Players that follow another one are woken, so that they decode their
+    /// own frames.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn clear(&self) {
         let mut kept = self.lock();
@@ -438,8 +488,8 @@ impl FrameCache {
         ring(bells);
     }
 
-    /// Keep no more than `bound` bytes from now on, letting go of those
-    /// wanted least past it.
+    /// Changes the limit to `bound` bytes, and removes the least important
+    /// frames above it.
     pub fn set_bound(&self, bound: usize) {
         let mut kept = self.lock();
         kept.bound = bound;
@@ -454,10 +504,13 @@ impl FrameCache {
         }
     }
 
-    /// Keep `decoded`, made as `made`, for `keeper`, making room for it:
-    /// whether it's kept. Not one made otherwise than a taker takes now,
-    /// nor one it can't make room for without letting go of one kept or
-    /// wanted more.
+    /// Puts a frame into the cache for `keeper`, and returns whether the cache
+    /// has it.
+    ///
+    /// `made` says how the frame was made. The cache refuses the frame if no
+    /// player makes its frames in this way now. It also refuses the frame if
+    /// there is only room for it without a frame that is at least as
+    /// important.
     pub fn keep(&self, made: Made, decoded: Decoded, keeper: Keeper) -> bool {
         let mut kept = self.lock();
         let Some(slot) = kept.slot_of(made) else {
@@ -482,9 +535,10 @@ impl FrameCache {
         keeps
     }
 
-    /// Note that a seek lands on the keyframe at `key`, and the next it
-    /// lands on after it is the one at `next`, where that's known: an
-    /// infinite one, where there's none.
+    /// Records that a seek can land on the keyframe at the media time `key`.
+    ///
+    /// `next` is the time of the next such keyframe, or infinity if there is
+    /// none. Use `None` if it is not known.
     pub fn keyframe(&self, made: Made, key: f64, next: Option<f64>) {
         let mut kept = self.lock();
         if kept.slot_of(made).is_none() {
@@ -500,7 +554,11 @@ impl FrameCache {
         }
     }
 
-    /// As `find`, for `taker`.
+    /// Returns the frame that an exact seek to `time` shows, or `None` if it
+    /// is not in the cache.
+    ///
+    /// `seek` is the serial of the seek of the player `taker`. The frame
+    /// becomes as important as other frames of this seek.
     pub fn find_for(&self, taker: u64, made: Made, time: f64, seek: u64) -> Option<Found> {
         let mut kept = self.lock();
         let slot = kept.slot_of(made)?;
@@ -509,8 +567,13 @@ impl FrameCache {
         Some(kept.use_frame(slot, at, keeper_at(taker, seek, at.0)))
     }
 
-    /// What `follower` finds after the frame it queued last: as `Follow`
-    /// says, whose frame shows from `till` on.
+    /// Looks for the frame that comes after the last one that `follower`
+    /// queued.
+    ///
+    /// `till` is the media time in seconds when that last frame ends. A player
+    /// starts to follow only if a player in front of it has decoded enough
+    /// frames. It then continues for as long as one plays in front of it and
+    /// the next frame is in the cache.
     pub fn follow(&self, follower: Follow, till: f64) -> Followed {
         let mut kept = self.lock();
         let Follow {
@@ -524,7 +587,7 @@ impl FrameCache {
         } = follower;
         let open = kept.takers.get(&taker).is_some_and(|t| t.made == made);
         let Some(slot) = kept.slot_of(made).filter(|_| open) else {
-            return Followed::Not;
+            return Followed::NoneToFollow;
         };
         kept.saw(taker, seek);
         kept.played(taker, now, None);
@@ -559,12 +622,15 @@ impl FrameCache {
         // yet, as it plays.
         match ahead {
             Some(ahead) if following && (ahead - after).abs() < frame / 2.0 => Followed::Coming,
-            _ => Followed::Not,
+            _ => Followed::NoneToFollow,
         }
     }
 
-    /// Ring `taker`'s `bell` as another taker playing keeps a frame, plays
-    /// or not, or goes: while it follows, or no more, `None`.
+    /// Sets the bell that wakes the player `taker` while it follows another
+    /// one. Use `None` when it stops following.
+    ///
+    /// The bell rings when another player keeps a new frame during playback,
+    /// starts, pauses or leaves.
     pub fn follow_for(&self, taker: u64, bell: Option<Weak<dyn Bell>>) {
         let mut kept = self.lock();
         if let Some(t) = kept.takers.get_mut(&taker) {
@@ -576,7 +642,13 @@ impl FrameCache {
         };
     }
 
-    /// As `land`, for `taker`.
+    /// Returns where a skip to `time` lands, and the frame that shows there.
+    ///
+    /// The result is the same as that of the demuxer. The skip lands on `time`
+    /// if a keyframe is at most 1 second before it. Otherwise it lands on the
+    /// keyframe before `time`, or on the one after it if `forward` is `true`.
+    /// Returns `None` if the cache does not know the keyframes around `time`
+    /// or does not have the frame.
     pub fn land_for(
         &self,
         taker: u64,
@@ -604,17 +676,20 @@ impl FrameCache {
         Some((to, kept.use_frame(slot, at, keeper_at(taker, seek, at.0))))
     }
 
-    /// Whether an exact seek to `time` shows a frame kept, made as `made`.
+    /// Returns `true` if the cache has the frame that an exact seek to `time`
+    /// shows, made as `made`.
     pub fn has(&self, made: Made, time: f64) -> bool {
         let kept = self.lock();
         kept.slot_of(made)
             .is_some_and(|slot| kept.shown_at(slot, time).is_some())
     }
 
-    /// The picture an exact seek to `time` shows, of a frame kept of the
-    /// pick `pick` made any way a taker takes, with the time it shows
-    /// from, and till when it shows: for a preview, which makes its own
-    /// look.
+    /// Returns the frame that an exact seek to `time` shows, and the media
+    /// time when it ends.
+    ///
+    /// `pick` is the number of the video track selection. The frame can have
+    /// any look, because a preview, which uses this, applies its own. The call
+    /// does not change how important the frame is.
     pub fn peek(&self, pick: u64, time: f64) -> Option<(Found, f64)> {
         let kept = self.lock();
         (0..kept.mades.len())
@@ -631,8 +706,11 @@ impl FrameCache {
             })
     }
 
-    /// The times from `from` to `to` an exact seek shows no frame kept at,
-    /// made as `made`, in order: all of it if it takes none made so.
+    /// Returns the parts of the time from `from` to `to` that have no frame in
+    /// the cache, in order.
+    ///
+    /// Each part is a start and an end in seconds. If the cache takes no
+    /// frames that are made as `made`, the result is the whole time.
     pub fn gaps(&self, made: Made, from: f64, to: f64) -> Vec<(f64, f64)> {
         let kept = self.lock();
         if from >= to {
@@ -664,20 +742,20 @@ impl FrameCache {
         gaps
     }
 
-    /// How many bytes of frames it keeps, and may.
+    /// Returns the size of the cached frames and the limit, both in bytes.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn usage(&self) -> (usize, usize) {
         let kept = self.lock();
         (kept.used, kept.bound)
     }
 
-    /// How many frames it keeps.
+    /// Returns the number of frames in the cache.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn len(&self) -> usize {
         self.lock().frames.len()
     }
 
-    /// How many players it's the cache of, one at least.
+    /// Returns the number of players that use the cache, which is at least 1.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn players(&self) -> usize {
         self.players.load(Atomic::Relaxed)
@@ -1052,41 +1130,47 @@ fn keeper_at(taker: u64, seek: u64, at: f64) -> Keeper {
     }
 }
 
-/// How a cache's bound grows with the players joined to it: from
-/// `CACHE_BYTES`, by `more` bytes for each after the first.
+/// How the limit of a cache grows with the number of its players.
+///
+/// The limit for one player is [`CACHE_BYTES`]. Each further player adds a
+/// fixed number of bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Growth {
     more: usize,
 }
 
 impl Growth {
-    /// `CACHE_BYTES` for each: what they'd keep apart.
+    /// Adds [`CACHE_BYTES`] for each player.
     pub const EACH: Self = Self { more: CACHE_BYTES };
 
-    /// The bound of a cache `players` are joined to: one's, with none.
+    /// Returns the limit in bytes for a cache with `players` players. The
+    /// limit for no players is the same as for one.
     pub fn bound(self, players: usize) -> usize {
         CACHE_BYTES + self.more * players.saturating_sub(1)
     }
 }
 
-/// Whether players of one file share a cache, and how it grows.
+/// Whether the players of a file share a cache, and how its limit grows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sharing {
+    /// Whether the players of a file share one cache. If it is `false`, each
+    /// player has its own.
     pub shared: bool,
+    /// How the limit of a shared cache grows.
     pub growth: Growth,
 }
 
 impl Sharing {
-    /// One cache for the players of a file, `CACHE_BYTES` for each: the
-    /// app's.
+    /// One cache for each file, with [`CACHE_BYTES`] for each player. The app
+    /// uses this.
     pub const SHARED: Self = Self {
         shared: true,
         growth: Growth::EACH,
     };
 }
 
-/// The caches of the files players are joined to, each with how many
-/// players.
+/// The caches of all files that players use, with a common limit for their
+/// memory.
 pub struct Files {
     state: parking_lot::Mutex<FilesState>,
 }
@@ -1144,13 +1228,16 @@ static TAKERS: AtomicU64 = AtomicU64::new(1);
 /// drawn last, by this count.
 static DRAWS: AtomicU64 = AtomicU64::new(0);
 
-/// How many bytes of frames all caches keep together, on a machine with
-/// `memory` bytes of it: a quarter, and never less than one player's.
+/// Returns how many bytes all caches together can use on a machine with
+/// `memory` bytes of memory.
+///
+/// This is a quarter of the memory, but at least [`CACHE_BYTES`].
 pub fn budget_of(memory: usize) -> usize {
     (memory / 4).max(CACHE_BYTES)
 }
 
-/// How many bytes of memory the machine has, as the system says.
+/// Returns the size of the memory of this machine in bytes, or 0 if the system
+/// does not say.
 pub fn machine_memory() -> usize {
     // SAFETY: plain questions of the system.
     let (pages, size) = unsafe {
@@ -1163,17 +1250,22 @@ pub fn machine_memory() -> usize {
     count(pages).saturating_mul(count(size))
 }
 
-/// How much the system wants its memory back, as it says.
+/// How urgently the system needs memory back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pressure {
+    /// There is enough memory.
     Normal,
+    /// Memory becomes scarce.
     Warning,
+    /// Memory is almost used up.
     Critical,
 }
 
 impl Pressure {
-    /// How much of `budget` the caches keep under it: half at a warning, a
-    /// quarter once it's critical.
+    /// Returns how much of `budget` the caches can use.
+    ///
+    /// This is everything normally, half after a warning, and a quarter in a
+    /// critical state.
     pub fn part(self, budget: usize) -> usize {
         match self {
             Pressure::Normal => budget,
@@ -1183,20 +1275,23 @@ impl Pressure {
     }
 }
 
-/// Have the app's caches keep as much as the system's `pressure` lets
-/// them.
+/// Limits the caches of the app according to the memory pressure of the
+/// system.
 pub fn pressure(pressure: Pressure) {
     files().set_pressure(pressure);
 }
 
-/// What a cache wants of the budget: the bound its players would have it
-/// keep alone; whether it takes frames for any of them, and plays for any;
-/// and when it was drawn last, by the count of draws.
+/// How much memory a cache wants, and what decides its priority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Want {
+    /// The limit in bytes that the cache has if there is enough memory.
     pub bytes: usize,
+    /// Whether the cache takes frames for at least one player.
     pub takes: bool,
+    /// Whether at least one of its players plays.
     pub playing: bool,
+    /// When the cache was drawn last, as a count of all draws. A higher number
+    /// is later.
     pub drawn: u64,
 }
 
@@ -1208,10 +1303,14 @@ impl Want {
     }
 }
 
-/// The bounds of the caches that `wants`, keeping `budget` bytes in all:
-/// each the bound it wants where they fit, else as much as it wants, those
-/// wanted most first, while the budget lasts. Of those wanted alike, the
-/// first first.
+/// Returns the limit in bytes for each cache in `wants`, so that all together
+/// use at most `budget` bytes.
+///
+/// If there is enough for all, each cache gets what it wants. Otherwise the
+/// memory goes to the caches in order of priority, until nothing is left.
+/// Caches that take frames come first, then those that play, and then those
+/// that were drawn last. Caches with the same priority keep the order of
+/// `wants`.
 pub fn share(budget: usize, wants: &[Want]) -> Vec<usize> {
     let all = (wants.iter()).fold(0usize, |all, want| all.saturating_add(want.bytes));
     if all <= budget {
@@ -1228,10 +1327,14 @@ pub fn share(budget: usize, wants: &[Want]) -> Vec<usize> {
     bounds
 }
 
-/// A player's place in the cache of the file it plays: left once let go
-/// of, the cache shrinking back.
+/// The membership of a player in a cache.
+///
+/// When this value is dropped, the player leaves the cache, and the limit of
+/// the cache shrinks.
 pub struct Joined {
+    /// The cache.
     pub cache: Arc<FrameCache>,
+    /// The number of the player in the cache.
     pub taker: u64,
     /// The files whose budget it keeps within, if it does, and the file
     /// it's the cache of, if it's shared.
@@ -1239,10 +1342,14 @@ pub struct Joined {
     file: Option<String>,
 }
 
-/// What tells the file `source` is apart from others, to share its frame
-/// cache by: its whole path, size and time of change, and the resolution
-/// limit its frames are decoded at; none for a stream. Read from its disk,
-/// which may keep whoever reads it waiting.
+/// Returns a key that identifies the file of `source`, so that its players can
+/// share a cache.
+///
+/// The key contains the full path, the size and the time of the last change.
+/// It also contains `limit`, the largest size that the frames are decoded at.
+/// Returns `None` for a stream, and for a file that cannot be read.
+///
+/// This reads from the disk of the file, which can block.
 pub fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
     let Source::File(path) = source else {
         return None;
@@ -1263,12 +1370,11 @@ pub fn file_key(source: &Source, limit: Option<u32>) -> Option<String> {
     ))
 }
 
-/// A player's place in the frame cache of the file it plays, once it's
-/// joined it: what tells the file apart is read from its disk
-/// (`file_key`), which may keep whoever reads it waiting, so it's joined
-/// on the player's decode thread, not where it's opened. Shared by the
-/// player, its decode thread and its previews. Let go of, it's joined no
-/// more.
+/// The place of a player in the cache of its file.
+///
+/// The player, its decode thread and its previews share it. The decode thread
+/// joins the cache later, because [`file_key`] reads from the disk, which can
+/// block. When the place is dropped, the player leaves the cache.
 pub struct Place {
     /// The files whose caches it joins: those of the thread it was made on.
     files: &'static Files,
@@ -1288,8 +1394,7 @@ enum Seat {
 }
 
 impl Place {
-    /// One not joined yet, of the files of this thread's app: in a test,
-    /// its thread's.
+    /// Creates a place that has not joined a cache yet.
     pub fn waiting() -> Self {
         Self {
             files: files(),
@@ -1299,7 +1404,7 @@ impl Place {
         }
     }
 
-    /// One in `cache` alone, as its one taker.
+    /// Creates a place in `cache` for a player that uses the cache alone.
     pub fn of_its_own(cache: Arc<FrameCache>) -> Self {
         Self::in_cache(cache, 0)
     }
@@ -1319,9 +1424,11 @@ impl Place {
         }
     }
 
-    /// Join the cache of the file `file` tells apart, unless one's joined
-    /// or it's been let go of: `file` asked only then, and not with the
-    /// cache held from the player, which asks for it.
+    /// Joins the cache of the file whose key `file` returns.
+    ///
+    /// If `file` returns `None`, the player gets a cache of its own. The
+    /// function is called only if the place has not joined a cache and was not
+    /// left. Otherwise this does nothing.
     pub fn join(&self, file: impl FnOnce() -> Option<String>) {
         if !matches!(*self.seat.lock(), Seat::Waiting(_)) {
             return;
@@ -1345,7 +1452,8 @@ impl Place {
         drop(joined);
     }
 
-    /// The cache it's joined, if it has, and isn't let go of.
+    /// Returns the cache, or `None` before the place joins one and after it is
+    /// left.
     pub fn cache(&self) -> Option<Arc<FrameCache>> {
         match &*self.seat.lock() {
             Seat::Joined(joined) => Some(joined.cache.clone()),
@@ -1353,27 +1461,34 @@ impl Place {
         }
     }
 
-    /// Have the cache it joins take frames made as `made` for it from
-    /// then on, or none: as its player would have it opened now.
+    /// Sets which frames the cache takes for this player when the place joins
+    /// it. `None` means no frames.
+    ///
+    /// This does nothing after the place joined a cache.
     pub fn take_once_joined(&self, made: Option<Made>) {
         if let Seat::Waiting(takes) = &mut *self.seat.lock() {
             *takes = made;
         }
     }
 
-    /// Who it takes frames as, in its cache.
+    /// Returns the number of the player in its cache.
     pub fn taker(&self) -> u64 {
         self.taker
     }
 
-    /// Bound the caches of its files by their budget again, as its player
-    /// is now wanted more, or less.
+    /// Divides the memory between the caches again.
+    ///
+    /// Call this when the player becomes more or less important, for example
+    /// when it starts to play.
     pub fn balance(&self) {
         self.files.balance();
     }
 
-    /// Have its cache let go of its frames, and take none for it till its
-    /// player tells it to again: noted for the player once it has.
+    /// Removes the frames of the player from the cache, and stops taking new
+    /// ones.
+    ///
+    /// [`take_closed`](Self::take_closed) then tells the player, which can open
+    /// the cache again.
     pub fn close(&self) {
         if let Some(cache) = self.cache() {
             cache.close_for(self.taker);
@@ -1381,13 +1496,13 @@ impl Place {
         }
     }
 
-    /// Whether its cache let go of its frames, by `close`, since this was
-    /// last asked.
-    pub fn was_closed(&self) -> bool {
+    /// Returns `true` if [`close`](Self::close) was called since the last call
+    /// of this method, and resets this state.
+    pub fn take_closed(&self) -> bool {
         self.closed.swap(false, Atomic::Acquire)
     }
 
-    /// Leave the cache it joined, if it has, and join none from now on.
+    /// Leaves the cache. The place cannot join a cache after this.
     pub fn leave(&self) {
         let seat = std::mem::replace(&mut *self.seat.lock(), Seat::Left);
         // Left outside the lock: leaving takes the cache's and the files'.
@@ -1396,13 +1511,14 @@ impl Place {
 }
 
 impl Files {
-    /// None yet, shared as `sharing` says, within the machine's budget.
+    /// Creates an empty set of caches with a memory limit that fits this
+    /// machine.
     pub fn new(sharing: Sharing) -> Self {
         Self::with_budget(sharing, Hooked::budget())
     }
 
-    /// None yet, shared as `sharing` says, keeping `budget` bytes of
-    /// frames in all.
+    /// Creates an empty set of caches that use at most `budget` bytes
+    /// together.
     pub fn with_budget(sharing: Sharing, budget: usize) -> Self {
         Self {
             state: parking_lot::Mutex::new(FilesState {
@@ -1415,9 +1531,7 @@ impl Files {
         }
     }
 
-    /// Bound each cache players are joined to within the budget, as the
-    /// system's pressure leaves it: each as it would be alone, where they
-    /// fit; else those wanted least keep least (`share`).
+    /// Divides the memory between the caches again, as [`share`] does.
     pub fn balance(&self) {
         let caches = {
             let mut state = self.state.lock();
@@ -1440,7 +1554,7 @@ impl Files {
         drop(caches);
     }
 
-    /// Have its caches keep as much as the system's `pressure` lets them.
+    /// Limits the caches according to the memory pressure of the system.
     pub fn set_pressure(&self, pressure: Pressure) {
         self.state.lock().pressure = pressure;
         self.balance();

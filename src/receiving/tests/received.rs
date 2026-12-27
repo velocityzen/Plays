@@ -61,7 +61,7 @@ pub(super) fn playing(
                 .into_iter()
                 .filter_map(PlayerWindowHandle::of)
                 .find_map(|window| {
-                    let blocks = window.read(cx).ok()?.players();
+                    let blocks = window.read(cx).ok()?.all_blocks();
                     let block = blocks.into_iter().find(|block| {
                         let player = block.read(cx).player();
                         player.source() == source && player.info().is_some()
@@ -71,7 +71,7 @@ pub(super) fn playing(
         });
         got.is_some()
     });
-    testing::caught_up(cx, Duration::ZERO);
+    testing::wait_until_caught_up(cx, Duration::ZERO);
     got.unwrap()
 }
 
@@ -89,7 +89,7 @@ pub(super) fn named(
 
 /// How many blocks `window` has.
 fn blocks(cx: &mut TestAppContext, window: PlayerWindowHandle) -> usize {
-    cx.update(|cx| window.read(cx).unwrap().players().len())
+    cx.update(|cx| window.read(cx).unwrap().all_blocks().len())
 }
 
 /// The casts of the connections made from now on, as each is made.
@@ -926,7 +926,7 @@ fn sent_over_tls(
 
 /// Whether what's at `url` is fetched here now.
 fn fetches(url: &str) -> bool {
-    decoder::fetch_small(url, MOST_SUBTITLES).is_ok()
+    decoder::fetch_small(url, MAX_SUBTITLES).is_ok()
 }
 
 /// What another Plays sends over TLS plays here with its subtitles, told

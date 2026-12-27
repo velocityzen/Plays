@@ -1,19 +1,21 @@
-//! Colors squeezed from the gamut of the display a video was mastered on
-//! into a screen's, as Dolby Vision's level 9 gives that display's
-//! primaries (`Gamut`): in ICtCp (BT.2100), a color's chroma toward the
-//! gray of its intensity, at its hue. A color up to `SQUEEZE_FROM` of the
-//! way to the screen's edge, where its gamut ends on the way out from gray
-//! at that intensity and hue, stays as it is. Past that, chroma out to the
-//! most the mastering display's gamut has there goes into the rest of the
-//! way, by Reinhard's curve, as ACES's gamut compression squeezes it. The
-//! two are apart for blues of cameras' gamuts, which end and go on again
-//! farther out, as ICtCp bends them. The edges are worked out
-//! once for each mastering display and screen, into a table of intensities
-//! and hues (`GamutSqueeze`), which the CPU reads, and the shaders' prelude
-//! as a texture (`gamut_squeezed`). Beside where a gamut goes on, the table
-//! squeezes as hard as there (`hardened`), for the colors between its
-//! steps. Where the mastering display's gamut fits in the screen's, nothing
-//! is squeezed.
+//! Conversion of colors to the smaller gamut of a screen.
+//!
+//! A gamut is the range of colors that a display can show. Level 9 of the
+//! Dolby Vision metadata gives the gamut of the mastering display ([`Gamut`]).
+//! If it is wider than that of the screen, a [`GamutSqueeze`] moves the colors
+//! into the gamut of the screen.
+//!
+//! The conversion works in ICtCp (ITU-R BT.2100). The intensity and the hue of
+//! a color stay the same, and its chroma decreases toward gray. Colors up to
+//! [`SQUEEZE_FROM`] of the way to the edge of the screen gamut do not change.
+//! A Reinhard curve compresses the chroma past that point into the rest of the
+//! way, like the gamut compression of ACES.
+//!
+//! The edges are calculated once for a mastering display and a screen, into a
+//! table of intensities and hues. The CPU reads the table directly, and the
+//! shaders read it as a texture. In ICtCp, the blues of some camera gamuts
+//! end, and start again farther out. The table has a stronger squeeze next to
+//! these places, for the colors that are between two of its steps.
 
 use std::sync::{Arc, Mutex};
 
@@ -24,10 +26,14 @@ use crate::{
     Primaries, SQUEEZE_FROM, nits_to_pq, pq_to_nits,
 };
 
-/// Intensities in a squeeze's table: PQ signals from 0 to 1, evenly apart.
+/// The number of intensities in the table of a [`GamutSqueeze`].
+///
+/// They are PQ signals from 0 to 1, at equal distances.
 pub const INTENSITIES: usize = GAMUT_INTENSITIES as usize;
 
-/// Hues in a squeeze's table: from 0 round to a turn, evenly apart.
+/// The number of hues in the table of a [`GamutSqueeze`].
+///
+/// They start at an angle of 0 and divide a full turn into equal steps.
 pub const HUES: usize = GAMUT_HUES as usize;
 
 /// Level 9's index for primaries of their own.
@@ -36,8 +42,7 @@ const OWN_PRIMARIES: u8 = 255;
 /// A code of level 9's primaries is its x or y over this.
 const CODE_SCALE: f64 = 32767.0;
 
-/// D65's white, x and y: a screen's, and what level 9 of primaries of
-/// their own is written with.
+/// The x and y chromaticity of D65, the white point of screens.
 pub const D65: [f64; 2] = [0.3127, 0.3290];
 
 /// DCI's white, x and y: DCI-P3's.
@@ -75,7 +80,7 @@ const NUMBERED: [[[f64; 2]; 3]; 9] = [
 const EDGE_STEP: f32 = 1.0 / 32.0;
 
 /// The most chroma a gamut is taken to end at on the way out from gray.
-const MOST_CHROMA: f32 = 1.0;
+const MAX_CHROMA: f32 = 1.0;
 
 /// How many times the step a gamut's edge is found in is halved: to within
 /// 1e-5 of chroma.
@@ -94,8 +99,11 @@ const FITS_WITHIN: f32 = 1.001;
 /// The most pairs of gamuts whose squeezes are kept.
 const KEPT_SQUEEZES: usize = 8;
 
-/// The gamut of the display a video was mastered on, as level 9 gives it:
-/// primaries Dolby's tools number, or primaries of its own.
+/// The gamut of a display, as level 9 of the Dolby Vision metadata describes
+/// it.
+///
+/// It is one of the gamuts that the Dolby tools number, or a gamut with its
+/// own primaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Gamut {
     /// Level 9's index: 0 to 8 for numbered primaries, 255 for its own.
@@ -106,10 +114,14 @@ pub struct Gamut {
 }
 
 impl Gamut {
-    /// Level 9's: the primaries Dolby's tools number `index`, or, where it
-    /// is 255, `own`, red's, green's and blue's x and y, each a code over
-    /// 32767. None for any other number, and for primaries of its own that
-    /// make no gamut: all on a line, or D65's white outside them.
+    /// Creates a gamut from the values of level 9.
+    ///
+    /// An `index` from 0 to 8 selects a numbered gamut. For an `index` of 255,
+    /// the primaries come from `own`: the x and y of red, green and blue, each
+    /// multiplied by 32767.
+    ///
+    /// Returns `None` for any other index. For own primaries, also returns
+    /// `None` if they are on one line, or if the D65 white is outside them.
     pub fn of_level9(index: u8, own: [[i16; 2]; 3]) -> Option<Self> {
         match index {
             0..=8 => Some(Self {
@@ -124,7 +136,7 @@ impl Gamut {
         }
     }
 
-    /// A screen's of `primaries`.
+    /// Returns the gamut of a screen with these primaries.
     pub fn of_screen(primaries: Primaries) -> Self {
         Self {
             index: primaries.index(),
@@ -132,20 +144,24 @@ impl Gamut {
         }
     }
 
-    /// Its number in level 9: 0 to 8, or 255 for primaries of its own.
+    /// Returns the index in level 9: 0 to 8 for a numbered gamut, or 255 for
+    /// own primaries.
     pub fn index(&self) -> u8 {
         self.index
     }
 
-    /// Its primaries of its own, red's, green's and blue's x and y, each a
-    /// code over 32767; none where they're numbered.
+    /// Returns the own primaries of the gamut, or `None` if the gamut is
+    /// numbered.
+    ///
+    /// They are the x and y of red, green and blue, each multiplied by 32767.
     pub fn own(&self) -> Option<[[i16; 2]; 3]> {
         (self.index == OWN_PRIMARIES).then_some(self.own)
     }
 
-    /// The primaries of a screen these are: numbered as they are, or of
-    /// their own within a code of each of their x and y. None for any
-    /// others, DCI-P3's among them.
+    /// Returns the screen primaries that are the same as those of this gamut.
+    ///
+    /// Own primaries match if each x and y differs by at most one code.
+    /// Returns `None` for any other gamut, such as DCI-P3.
     pub fn screen_primaries(&self) -> Option<Primaries> {
         let Some(own) = self.own() else {
             return Primaries::of_index(self.index);
@@ -160,8 +176,9 @@ impl Gamut {
             })
     }
 
-    /// White's x and y: D65's but for DCI-P3's (5) and ACES's (6), and
-    /// D65's for primaries of their own, which level 9 is written with.
+    /// Returns the x and y chromaticity of the white point.
+    ///
+    /// It is [`D65`], except for DCI-P3 (index 5) and ACES (index 6).
     pub fn white(&self) -> [f64; 2] {
         match self.index {
             5 => DCI_WHITE,
@@ -170,7 +187,7 @@ impl Gamut {
         }
     }
 
-    /// Red's, green's and blue's x and y.
+    /// Returns the x and y chromaticity of red, green and blue.
     pub fn chromaticities(&self) -> [[f64; 2]; 3] {
         match self.own() {
             Some(own) => own.map(|xy| xy.map(|code| f64::from(code) / CODE_SCALE)),
@@ -179,18 +196,21 @@ impl Gamut {
     }
 }
 
-/// The code of level 9's primaries nearest `value`, an x or a y.
+/// Converts an x or y chromaticity to the nearest code of level 9.
+///
+/// The code is the value multiplied by 32767.
 pub fn primaries_code(value: f64) -> i16 {
     (value * CODE_SCALE).round().clamp(-CODE_SCALE, CODE_SCALE) as i16
 }
 
-/// How colors are squeezed from a mastering display's gamut into a
-/// screen's: for each of a table's intensities, then each of its hues, the
-/// screen's edge, as chroma in ICtCp, and how hard chroma past
-/// `SQUEEZE_FROM` of it is squeezed. That is Reinhard's curve's `1 / s`,
-/// which takes the most chroma of the mastering display's gamut to the
-/// screen's edge, 0 where that gamut is inside the screen's, and no less
-/// than beside it where that gamut goes on past its first end.
+/// A table that moves colors from the gamut of a mastering display into that
+/// of a screen.
+///
+/// For each intensity and hue, the table has two values. The first is the edge
+/// of the screen gamut, as ICtCp chroma. The second is the strength of the
+/// squeeze for chroma past [`SQUEEZE_FROM`] of that edge. It is the `1 / s` of
+/// a Reinhard curve, which moves the highest chroma of the mastering display
+/// to the edge. A strength of 0 changes nothing.
 #[derive(Debug, PartialEq)]
 pub struct GamutSqueeze {
     table: Box<[[f32; 2]]>,
@@ -204,16 +224,22 @@ pub struct GamutSqueeze {
 }
 
 impl GamutSqueeze {
-    /// The squeeze from `from` into a screen of `screen`'s primaries, made
-    /// once for each pair; none where `from` fits in the screen's gamut.
+    /// Returns the squeeze from the gamut `from` to a screen with the
+    /// primaries `screen`.
+    ///
+    /// The function keeps the last few results, because a table takes time to
+    /// make. Returns `None` if `from` fits in the gamut of the screen.
     pub fn of(from: Gamut, screen: Primaries) -> Option<Arc<Self>> {
         static KEPT: Mutex<KeptSqueezes> = Mutex::new(KeptSqueezes(Vec::new()));
         let mut kept = KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         kept.squeeze(from, screen)
     }
 
-    /// The squeeze from `from` into a screen of `screen`'s primaries, made
-    /// anew; none where `from` fits in the screen's gamut.
+    /// Creates the squeeze from the gamut `from` to a screen with the
+    /// primaries `screen`.
+    ///
+    /// This always calculates a new table, but [`of`](Self::of) can return an
+    /// existing one. Returns `None` if `from` fits in the gamut of the screen.
     pub fn new(from: Gamut, screen: Primaries) -> Option<Self> {
         let screens = Gamut::of_screen(screen);
         let to_screen = from_bt709(screens.chromaticities())?;
@@ -263,17 +289,21 @@ impl GamutSqueeze {
             })
     }
 
-    /// The table, for a texture `HUES` across and `INTENSITIES` down: at
-    /// each intensity, then each hue, the screen's edge and how hard it
-    /// squeezes.
+    /// Returns the table, for a texture with [`HUES`] columns and
+    /// [`INTENSITIES`] rows.
+    ///
+    /// Each entry has the edge of the screen gamut and the strength of the
+    /// squeeze.
     pub fn table(&self) -> &[[f32; 2]] {
         &self.table
     }
 
-    /// The screen's edge and how hard it squeezes at `intensity`, a PQ
-    /// signal, and `hue`, in radians, between the table's: read across its
-    /// two nearest intensities and hues, round past the last hue to the
-    /// first.
+    /// Returns the edge of the screen gamut and the strength of the squeeze
+    /// for a color.
+    ///
+    /// `intensity` is a PQ signal, and `hue` is an angle in radians. The
+    /// function interpolates between the entries of the table, and wraps
+    /// around after the last hue.
     pub fn at(&self, intensity: f32, hue: f32) -> [f32; 2] {
         let last = (INTENSITIES - 1) as f32;
         let down = (intensity * last).clamp(0.0, last);
@@ -292,17 +322,21 @@ impl GamutSqueeze {
         mix(first, second, below)
     }
 
-    /// The most of a color's brightest channel its dimmest has, in the
-    /// screen's RGB, for it to be squeezed, where it's no brighter than
-    /// `peak` nits: a color with more is left as it is.
+    /// Returns a limit for colors that the squeeze does not change, for a peak
+    /// of `peak` nits.
+    ///
+    /// Divide the dimmest channel of a color by its brightest channel, in the
+    /// linear RGB of the screen. If the result reaches the limit, the color is
+    /// close to gray, and the squeeze has no effect.
     pub fn protected_under(&self, peak: f32) -> f32 {
         let row = (nits_to_pq(peak) * (INTENSITIES - 1) as f32).ceil() as usize + 1;
         self.protected[row.min(INTENSITIES - 1)]
     }
 
-    /// `rgb`, linear BT.709 light relative to a screen's SDR white of
-    /// `white` nits, squeezed into the screen's gamut, PQ's curves worked
-    /// out.
+    /// Moves a color into the gamut of the screen.
+    ///
+    /// `rgb` is linear BT.709 light relative to the SDR white of the screen,
+    /// and so is the result. `white` is that SDR white in nits.
     pub fn squeezed(&self, rgb: [f32; 3], white: f32) -> [f32; 3] {
         self.squeezed_by(rgb, white, (nits_to_pq, pq_to_nits), |ct, cp| cp.atan2(ct))
     }
@@ -434,7 +468,7 @@ fn hardened(table: &[[f32; 2]], goes_on: &[bool]) -> Box<[[f32; 2]]> {
 /// The chroma in ICtCp of the edge of the gamut whose RGB `to_gamut`
 /// makes of BT.2100's LMS, at `intensity`, a PQ signal, and a hue's cosine
 /// and sine `turn`: the first chroma out from gray at which a channel is
-/// under 0. `MOST_CHROMA` where none is.
+/// under 0. `MAX_CHROMA` where none is.
 fn edge(to_gamut: &[[f32; 3]; 3], intensity: f32, turn: [f32; 2]) -> f32 {
     let inside = |chroma| {
         by_rows(*to_gamut, lms_at(intensity, turn, chroma))
@@ -442,11 +476,11 @@ fn edge(to_gamut: &[[f32; 3]; 3], intensity: f32, turn: [f32; 2]) -> f32 {
             .all(|&c| c >= 0.0)
     };
     let mut within = 0.0;
-    while within < MOST_CHROMA && inside(within + EDGE_STEP) {
+    while within < MAX_CHROMA && inside(within + EDGE_STEP) {
         within += EDGE_STEP;
     }
-    if within >= MOST_CHROMA {
-        return MOST_CHROMA;
+    if within >= MAX_CHROMA {
+        return MAX_CHROMA;
     }
     let mut past = within + EDGE_STEP;
     for _ in 0..EDGE_HALVINGS {

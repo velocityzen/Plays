@@ -1,7 +1,12 @@
-//! A picture drawn on, as a screenshot is: turned, reshaped and cropped
-//! as it shows, what's drawn over it laid over it, and encoded as a PNG or
-//! JPEG file. HDR keeps its signal, in a 16-bit PNG whose cICP chunk says
-//! it is BT.2020 PQ or HLG, what's laid over it at HDR reference white.
+//! A picture that can be reshaped, drawn on and saved, such as a screenshot.
+//!
+//! A [`Canvas`] can be turned, reshaped and cropped in the same way as the
+//! video on the screen. An overlay, such as subtitles, can be drawn over it.
+//! The result is encoded as a PNG or JPEG file.
+//!
+//! An HDR picture keeps its HDR signal. It is saved as a 16-bit PNG file, with
+//! a `cICP` chunk that marks its color as BT.2020 with PQ or HLG. White in an
+//! overlay gets the brightness of the HDR reference white.
 
 use anyhow::Result;
 
@@ -10,24 +15,36 @@ use super::hdr::{self, Transfer};
 use super::picture::rows;
 use super::still::Still;
 
-/// What a canvas is encoded as.
+/// The file format for a canvas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
-    /// 8 bits a sample in sRGB, or 16 in its HDR signal, with its alpha.
+    /// PNG with alpha. It has 8 bits per sample in sRGB, or 16 bits per sample
+    /// for an HDR signal.
     Png,
-    /// At this quality, up to 100, laid over black where it has alpha.
+    /// JPEG with a quality of up to 100. Transparent parts are drawn over
+    /// black.
+    ///
+    /// The samples of an HDR picture are not converted to SDR, so use PNG for
+    /// HDR.
     Jpeg(u8),
 }
 
-/// A picture being drawn on: RGB, 16 bits a sample, in sRGB or an HDR
-/// signal, and its alpha if it has one.
+/// A picture that can be reshaped, drawn on and encoded.
+///
+/// It has 16-bit RGB samples in sRGB or an HDR signal, with optional alpha.
 pub struct Canvas {
+    /// The width in pixels.
     pub width: usize,
+    /// The height in pixels.
     pub height: usize,
+    /// The red, green and blue samples of each pixel, row by row from the top.
     pub pixels: Vec<[u16; 3]>,
-    /// How opaque each pixel is, 16 bits, its color not multiplied by it:
-    /// `None` for an opaque picture.
+    /// The opacity of each pixel, from 0 to 65535, or `None` for an opaque
+    /// picture.
+    ///
+    /// The samples in `pixels` are not multiplied by it.
     pub alpha: Option<Vec<u16>>,
+    /// The transfer function of an HDR signal in BT.2020, or `None` for sRGB.
     pub hdr: Option<Transfer>,
 }
 
@@ -44,7 +61,8 @@ impl From<Still> for Canvas {
 }
 
 impl Canvas {
-    /// The picture as it shows: turned, reshaped and cropped.
+    /// Returns the picture as `framing` shows it: turned, reshaped and
+    /// cropped.
     pub fn framed(self, framing: &Framing) -> Self {
         let content = framing.content();
         let width = (framing.size.0.round() as usize).max(1);
@@ -126,7 +144,12 @@ impl Canvas {
         }
     }
 
-    /// The canvas as a file, encoded as `encoding` says.
+    /// Returns the canvas as the content of an image file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the format cannot store the picture, for example
+    /// because it is too large.
     pub fn encode(&self, encoding: Encoding) -> Result<Vec<u8>> {
         let (width, height) = (self.width as u32, self.height as u32);
         let mut bytes = Vec::new();
@@ -202,9 +225,11 @@ impl Canvas {
             .collect()
     }
 
-    /// Lay `overlay`, as big as the canvas, over it: row by row, each
-    /// pixel's color in sRGB premultiplied by its alpha, laid over the
-    /// canvas's pixel in its signal.
+    /// Draws `overlay` over the canvas.
+    ///
+    /// The overlay must have the size of the canvas, with its pixels row by
+    /// row from the top. Each pixel is red, green, blue and alpha, from 0 to
+    /// 1. The colors are in sRGB and are already multiplied by alpha.
     pub fn lay_over(&mut self, overlay: &[[f32; 4]]) {
         for (at, &[red, green, blue, alpha]) in overlay.iter().enumerate() {
             if alpha <= 0.0 {

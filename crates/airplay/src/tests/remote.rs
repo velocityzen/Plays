@@ -361,7 +361,7 @@ fn a_connection_turned_away_is_closed() {
 #[test]
 fn a_connection_that_sends_no_whole_request_in_time_is_closed() {
     let clock = Clock::stepped(Instant::now());
-    let remote = Remote::start_by(Ipv4Addr::LOCALHOST, clock.clone()).unwrap();
+    let remote = Remote::start_with_clock(Ipv4Addr::LOCALHOST, clock.clone()).unwrap();
     let (events, _heard) = events::events();
     let listening = remote.listen(events);
     let token = listening.token.to_string();
@@ -431,10 +431,11 @@ fn a_remote_control_dropped_closes_its_connections() {
 fn a_speaker_asks_the_stream_by_what_its_requests_name() {
     let remote = Arc::new(remote());
     let clock = Clock::stepped(Instant::now());
-    let fake = FakeReceiver::start_by(Kind::Speaker, clock.clone());
-    let sender = Sender::new("Plays test").answering_at(Arc::clone(&remote));
+    let fake = FakeReceiver::start_with_clock(Kind::Speaker, clock.clone());
+    let sender = Sender::new("Plays test").with_remote(Arc::clone(&remote));
     let (_stream, mut events) =
-        AudioStream::connect_by(&fake.device(), None, &sender, None, &|_| None, clock).unwrap();
+        AudioStream::connect_with_clock(&fake.device(), None, &sender, None, &|_| None, clock)
+            .unwrap();
     let state = fake.state();
     let setup = last_setup(&state.requests);
     assert_eq!(setup.header("DACP-ID"), Some(remote.id().as_str()));
@@ -450,8 +451,8 @@ fn a_speaker_asks_the_stream_by_what_its_requests_name() {
 fn a_stream_with_no_remote_control_names_none_that_answers() {
     let remote = remote();
     let clock = Clock::stepped(Instant::now());
-    let fake = FakeReceiver::start_by(Kind::Speaker, clock.clone());
-    let (_stream, _events) = AudioStream::connect_by(
+    let fake = FakeReceiver::start_with_clock(Kind::Speaker, clock.clone());
+    let (_stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &Sender::new("Plays test"),

@@ -118,7 +118,9 @@ fn new_opens_an_empty_window_in_front_numbered_last(cx: &mut TestAppContext) {
     assert_eq!(numbered(&cx), ids(&[first, new]));
     assert_eq!(front(&cx), Some(new.window_id()), "in front");
     let empty = new
-        .read_with(&cx, |player_window, _| player_window.players().is_empty())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks().is_empty()
+        })
         .unwrap();
     assert!(empty, "with nothing in it");
 

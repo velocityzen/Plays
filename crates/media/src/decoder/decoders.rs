@@ -1,6 +1,8 @@
-//! The decoders for the tracks playing, which switch to another track, or
-//! to the subtitles' forced events alone, as one is picked; and the tracks
-//! of other files: the subtitle files beside it, and those added to it.
+//! The decoders for the tracks that play.
+//!
+//! They change when the user selects another track, or only the forced events
+//! of the subtitles. This module also holds the tracks of other files, which
+//! are the subtitle files beside the video and the files that the user added.
 
 use std::path::PathBuf;
 use std::sync::Arc;

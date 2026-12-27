@@ -1,3 +1,5 @@
+//! Paired Bluetooth devices on macOS, through the IOBluetooth framework.
+
 use objc2::msg_send;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_foundation::{NSBundle, NSString};
@@ -8,8 +10,10 @@ use super::{Paired, plays_sound};
 /// What macOS wants an app that uses Bluetooth to say it's for.
 const USAGE_KEY: &str = "NSBluetoothAlwaysUsageDescription";
 
-/// Whether this process may use Bluetooth: its Info.plist says what
-/// for, as Plays.app's does. One that doesn't is stopped.
+/// Returns `true` if this process can use Bluetooth.
+///
+/// The `Info.plist` of the app must state a reason, as the one of Plays.app
+/// does. macOS stops a process that uses Bluetooth without a reason.
 pub fn may_use() -> bool {
     autoreleasepool(|_| {
         NSBundle::mainBundle()
@@ -26,6 +30,8 @@ fn name(device: &IOBluetoothDevice) -> Option<String> {
     name.map(|name| name.to_string())
 }
 
+/// Returns the paired devices that play sound, or an empty list if this
+/// process cannot use Bluetooth.
 pub fn paired() -> Vec<Paired> {
     if !may_use() {
         return Vec::new();
@@ -56,6 +62,7 @@ pub fn paired() -> Vec<Paired> {
     })
 }
 
+/// Connects the paired device at `address`, and waits for the result.
 pub fn connect(address: &str) -> Result<(), String> {
     if !may_use() {
         return Err("only Plays.app may use Bluetooth".into());

@@ -1,8 +1,9 @@
-//! About: the app's version, repository, copyright and license; where
-//! updating is, with what can be done about it, and once an update's found,
-//! what's new in it; and what the app is built with: FFmpeg, dav1d, GPUI,
-//! Lua and dash.js, from `resources/attributions.json` (which
-//! `script/attributions` writes), each opening to its license.
+//! The About pane.
+//!
+//! It shows the version, the repository, the copyright and the license of the
+//! app. It also shows the state of updates with their release notes, and the
+//! software that the app contains, with each license. That list comes from
+//! `resources/attributions.json`, which `script/attributions` writes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -29,7 +30,8 @@ use ui::theme::settings::{ABOUT_COLOR, CREDIT_LICENSE_MAX_WIDTH};
 use ui::theme::text::TextStyle;
 use ui::theme::{Theme, controls, radius};
 
-/// The pane's name, which Check for Updates opens Settings at.
+/// The name of the pane. The command Check for Updates opens Settings at this
+/// pane.
 pub const NAME: &str = "About";
 
 /// What `script/attributions` writes.

@@ -1,8 +1,9 @@
-//! Where the stream server listens: at each of this computer's addresses
-//! a cast's device reaches it at, on a port of its own there, while a cast
-//! there has a URL of the server's. Not at every address it has, so hosts
-//! on another network, over a VPN or another network card, can't reach it
-//! for devices it isn't the way to.
+//! The addresses at which the server listens.
+//!
+//! The server listens only at the addresses that the devices of its casts can
+//! reach. It stops listening at an address when no cast there has a URL of the
+//! server. A host on another network, for example a VPN, cannot connect if no
+//! device is there.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};

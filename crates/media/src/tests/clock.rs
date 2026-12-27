@@ -216,7 +216,7 @@ fn a_stepped_time_wakes_those_waiting_on_it_each_step_while_they_are_kept() {
     let (kept, gone) = (Arc::new(Woken::default()), Arc::new(Woken::default()));
     for woken in [&kept, &gone] {
         let waiting: Arc<dyn Wake> = woken.clone();
-        time.wakes(Arc::downgrade(&waiting));
+        time.register_wake(Arc::downgrade(&waiting));
     }
     time.step(Duration::from_millis(10));
     assert_eq!((kept.times(), gone.times()), (1, 1));
@@ -241,9 +241,9 @@ fn a_test_moving_an_executors_clock_wakes_those_waiting_on_its_time_not_the_syst
     let executor = cx.executor();
     let (on_it, on_system) = (Arc::new(Woken::default()), Arc::new(Woken::default()));
     let waiting: Arc<dyn Wake> = on_it.clone();
-    Time::Executor(executor).wakes(Arc::downgrade(&waiting));
+    Time::Executor(executor).register_wake(Arc::downgrade(&waiting));
     let waiting: Arc<dyn Wake> = on_system.clone();
-    Time::System.wakes(Arc::downgrade(&waiting));
+    Time::System.register_wake(Arc::downgrade(&waiting));
     executor_moved();
     assert!(on_it.times() >= 1);
     assert_eq!(on_system.times(), 0);

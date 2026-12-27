@@ -11,7 +11,7 @@ fn of(names: &[&str]) -> Around {
 /// A folder of three episodes, listed, `Show 2.mkv` playing.
 fn listed_folder(around: &mut Around) {
     let path = |name: &str| PathBuf::from("/tv").join(name);
-    around.listed(Neighbors {
+    around.set_neighbors(Neighbors {
         previous: Some(path("Show 1.mkv")),
         next: Some(path("Show 3.mkv")),
         next_episode: Some(path("Show 3.mkv")),
@@ -132,7 +132,7 @@ fn a_folder_listed_again_is_forgotten_till_it_is_and_past_its_end_is_nothing() {
         "nothing of the folder before"
     );
     assert!(around.folder_files().is_none());
-    around.listed(Neighbors {
+    around.set_neighbors(Neighbors {
         all: vec![PathBuf::from("/tv/Alone.mkv")],
         ..Neighbors::default()
     });
@@ -147,7 +147,7 @@ fn going_on_called_off_is_called_off_for_one_file() {
     assert!(!around.stays());
     around.stay();
     assert!(around.stays());
-    around.opened();
+    around.reset_stay();
     assert!(!around.stays(), "not for the next file");
 }
 

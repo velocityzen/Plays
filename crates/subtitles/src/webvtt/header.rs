@@ -1,15 +1,14 @@
-//! What a WebVTT header has before its first cue that FFmpeg drops: its
-//! STYLE blocks' rules and its REGION blocks' regions, read a line at a
-//! time (`Reading`), as a file read whole is (`File`) and as MP4 and
-//! Matroska keep a track's.
+//! The header of a WebVTT file or track, with its styles and regions.
 
 use super::{CueBox, Regions, Sheet, parse};
 use crate::Text;
 
-/// What a header's STYLE and REGION blocks say.
+/// The styles and regions of a WebVTT file or track.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Header {
+    /// Rules of the `STYLE` blocks.
     pub sheet: Sheet,
+    /// Regions of the `REGION` blocks.
     pub regions: Regions,
 }
 
@@ -34,8 +33,9 @@ pub(super) struct Reading {
 }
 
 impl Header {
-    /// The STYLE and REGION blocks a WebVTT header's `bytes` have before
-    /// their first cue. Bytes that aren't UTF-8 are replaced.
+    /// Reads the blocks before the first cue.
+    ///
+    /// Bytes that are not valid UTF-8 are replaced.
     pub fn read(bytes: &[u8]) -> Self {
         let text = String::from_utf8_lossy(bytes);
         let mut reading = Reading::default();
@@ -45,9 +45,11 @@ impl Header {
         reading.header()
     }
 
-    /// The text of a cue of this file's identified as `identifier`, as
-    /// its rules have it look, in the box its `settings` set among its
-    /// regions, where they set one; none if it's nothing but spaces.
+    /// Reads the text of a cue that belongs to this header.
+    ///
+    /// `payload` is the text of the cue with its markup. `identifier` is the
+    /// name of the cue, which styles can refer to. `settings` places the cue
+    /// on the picture. Returns `None` if only spaces are left.
     pub fn text(
         &self,
         payload: &str,
@@ -55,7 +57,8 @@ impl Header {
         settings: Option<&str>,
     ) -> Option<Text> {
         let mut text = parse(payload, &self.sheet, identifier)?;
-        text.cue_box = settings.and_then(|settings| CueBox::of_in(settings, &self.regions));
+        text.cue_box =
+            settings.and_then(|settings| CueBox::parse_with_regions(settings, &self.regions));
         Some(text)
     }
 }

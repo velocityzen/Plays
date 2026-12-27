@@ -1,5 +1,7 @@
-//! Variables a playlist defines with `EXT-X-DEFINE` (RFC 8216bis,
-//! 4.4.2.3), and their references, `{$name}`, replaced in the lines after.
+//! Playlist variables, as defined in RFC 8216bis, section 4.4.2.3.
+//!
+//! An `EXT-X-DEFINE` tag defines a variable. Each `{$name}` in a later line is
+//! a reference to it, which the parser replaces with the value.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -10,14 +12,14 @@ use crate::{Attributes, Error};
 
 /// How many bytes variables may put into one line: far more than an
 /// address or a tag takes.
-const LINE_MOST: usize = 64 << 10;
+const MAX_LINE: usize = 64 << 10;
 
 /// How many bytes variables may put into a playlist: as many as the
 /// longest playlist Plays reads has. Without an end, a playlist of a few
 /// thousand references to one long value would fill the memory.
-const PLAYLIST_MOST: usize = 16 << 20;
+const MAX_PLAYLIST: usize = 16 << 20;
 
-/// The variables a playlist defines, by name.
+/// The variables that a playlist defines.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Variables(BTreeMap<String, String>);
 
@@ -26,7 +28,7 @@ pub struct Variables(BTreeMap<String, String>);
 pub(crate) struct Replaced(usize);
 
 impl Variables {
-    /// The value of the variable `name`.
+    /// Returns the value of the variable `name`.
     pub fn get(&self, name: &str) -> Option<&str> {
         self.0.get(name).map(String::as_str)
     }
@@ -90,7 +92,7 @@ impl Variables {
                         .ok_or_else(|| Error::Undefined(name.to_owned()))?;
                     put += value.len();
                     so_far.0 += value.len();
-                    if put > LINE_MOST || so_far.0 > PLAYLIST_MOST {
+                    if put > MAX_LINE || so_far.0 > MAX_PLAYLIST {
                         return Err(Error::TooLong(name.to_owned()));
                     }
                     replaced.push_str(value);

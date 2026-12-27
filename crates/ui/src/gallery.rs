@@ -1,7 +1,8 @@
-//! The component gallery: every component in each of its sizes and states,
-//! side by side, to check them by eye. Debug builds only, opened from the
-//! Developer menu. The switches, segments, sliders and menu rows work, so
-//! hovering, pressing and dragging can be seen too.
+//! A window that shows every component in each size and state.
+//!
+//! Use it to check the appearance of the components. Most of the components
+//! react to the mouse, so you can also check hovers, clicks and drags. The
+//! module exists only in debug builds.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -51,6 +52,7 @@ const SEGMENTS: [(usize, &str); 3] = [(0, "One"), (1, "Two"), (2, "Three")];
 /// to tell its ids apart by.
 type Draw<'a> = &'a dyn Fn(ComponentSize, &str) -> AnyElement;
 
+/// The view of the gallery window.
 pub struct GalleryView {
     /// The switches' state.
     on: bool,
@@ -82,8 +84,11 @@ impl GalleryView {
         }
     }
 
-    /// Bring the gallery to the front, opening it on `screen` if it isn't
-    /// open. Whether it opened.
+    /// Shows the gallery, on the display `screen` if it is not open yet.
+    ///
+    /// If the gallery is already open, its window comes to the front. Returns
+    /// `true` if a new window opened. Returns `false` if the window was
+    /// already open or did not open, and logs the error.
     pub fn open_window(screen: Option<DisplayId>, cx: &mut App) -> bool {
         if let Some(handle) = cx.try_global::<GalleryWindow>().map(|open| open.0)
             && handle

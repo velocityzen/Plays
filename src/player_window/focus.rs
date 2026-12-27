@@ -1,10 +1,14 @@
-//! Going from block to block, and moving blocks about the grid, from the
-//! keyboard: to the block beside, above or below the one in front, or the
-//! one before or after it in the window's order. One that floats over the
-//! others moves about the window, and is gone to in that order, or by its
-//! number, after those in the grid. The block focused so shows a ring until
-//! the mouse moves, as the block under the mouse is in front from then on;
-//! or, where Settings have the block clicked in front, until a click.
+//! Moves the focus between blocks, and moves blocks in the grid, with the
+//! keyboard.
+//!
+//! The focus goes to the block beside, above or below the current one. It can
+//! also go to the previous or the next block in the order of the window.
+//! Blocks that float come after the blocks in the grid. A floating block moves
+//! around the window instead of in the grid.
+//!
+//! A block that gets the focus from the keyboard shows a ring until the mouse
+//! moves. The block under the mouse then gets the focus. If Settings give the
+//! focus only to a clicked block, the ring stays until a click.
 
 use gpui::{App, Context, EntityId};
 
@@ -19,7 +23,7 @@ pub(in crate::player_window) fn mouse_brings_blocks(cx: &App) -> bool {
     cx.global::<Settings>().block_focus == BlockFocus::UnderMouse
 }
 
-/// Where to go from the block in front.
+/// The direction from the block in front to another block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toward {
     Left,
@@ -31,8 +35,8 @@ pub enum Toward {
 }
 
 impl PlayerWindow {
-    /// Put the block `toward` the one in front in front. While one is
-    /// maximized, that one is shown instead.
+    /// Brings the block in the direction `toward` to the front. If a block is
+    /// maximized, the new one is maximized instead.
     pub fn focus_block(&mut self, toward: Toward, cx: &mut Context<Self>) {
         if let Some(to) = self.step(toward, cx) {
             let id = self.blocks[to].entity_id();
@@ -40,10 +44,12 @@ impl PlayerWindow {
         }
     }
 
-    /// Put block `number`, from 1, in front, counted as the blocks are read:
-    /// row by row from the top, each row from the left, then those that
-    /// float. While one is maximized, that one is shown instead. False if
-    /// there are fewer.
+    /// Brings the block with this number to the front. Returns `false` if
+    /// there are fewer blocks.
+    ///
+    /// Numbers count from 1 in reading order: row by row from the top, and
+    /// each row from the left. Floating blocks come last. If a block is
+    /// maximized, the new one is maximized instead.
     pub fn focus_block_number(&mut self, number: usize, cx: &mut Context<Self>) -> bool {
         let read = self.reading_order(cx);
         let Some(&id) = number.checked_sub(1).and_then(|at| read.get(at)) else {
@@ -66,8 +72,10 @@ impl PlayerWindow {
         read
     }
 
-    /// Put the block clicked or put in front from the keyboard last, before
-    /// the one in front, in front: twice over, the one in front first.
+    /// Brings the block that was in front before the current one to the front.
+    /// A second call returns to the current one.
+    ///
+    /// Only blocks that the user clicked or selected with the keyboard count.
     pub fn recent_block(&mut self, cx: &mut Context<Self>) {
         let blocks = self.block_ids();
         let front = self.active_block().map(|block| block.entity_id());
@@ -76,13 +84,15 @@ impl PlayerWindow {
         }
     }
 
-    /// Put the block in front before the one in front in front; run again,
-    /// with nothing else run between, the one before that, and so on,
-    /// passing those it has been to.
+    /// Goes back through the blocks that were in front.
+    ///
+    /// The first call brings the previous block to the front. If no other
+    /// command runs in between, each further call goes back one more. It skips
+    /// the blocks that it has already visited.
     pub fn back_block(&mut self, cx: &mut Context<Self>) {
         let blocks = self.block_ids();
         let front = self.active_block().map(|block| block.entity_id());
-        let walking = api::ran_before(cx) == Some("block.back");
+        let walking = api::previous_command(cx) == Some("block.back");
         if let Some(id) = self
             .block_history
             .back(front, walking, |id| blocks.contains(&id))
@@ -115,9 +125,11 @@ impl PlayerWindow {
         self.close_order.recent(None, |id| blocks.contains(&id))
     }
 
-    /// Put the block `id` in front from the keyboard, with a ring, over
-    /// those that float if it does; while one is maximized, that one is
-    /// shown instead.
+    /// Brings the block `id` to the front from the keyboard, and shows a ring
+    /// around it.
+    ///
+    /// A floating block goes above the other floating blocks. If a block is
+    /// maximized, this one is maximized instead.
     pub fn bring_block(&mut self, id: EntityId, cx: &mut Context<Self>) {
         if self.maximized.is_some() {
             self.maximized = Some(id);
@@ -151,10 +163,12 @@ impl PlayerWindow {
         self.blocks.iter().map(|block| block.entity_id()).collect()
     }
 
-    /// Swap the block in front with the one `toward` it, staying in front;
-    /// one that floats goes to the next of nine places there instead: the
-    /// corners, the middles of the sides and the middle. Not while one is
-    /// maximized, where it wouldn't be seen.
+    /// Moves the block in front in the direction `toward`, and keeps it in
+    /// front.
+    ///
+    /// A block in the grid swaps places with its neighbor. A floating block
+    /// moves to the next of nine positions: the corners, the middles of the
+    /// sides, and the center. Nothing happens while a block is maximized.
     pub fn move_front_block(&mut self, toward: Toward, cx: &mut Context<Self>) {
         let Some(id) = self.active_block().map(|block| block.entity_id()) else {
             return;

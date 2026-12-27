@@ -1,4 +1,4 @@
-//! An update swapped in by a rename over the executable.
+//! Replaces the executable with a rename.
 
 use std::fs;
 use std::path::Path;

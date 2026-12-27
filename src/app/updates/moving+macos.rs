@@ -1,4 +1,9 @@
-//! macOS's copy of a downloaded app, found out, and the Trash.
+//! The move of a downloaded app on macOS.
+//!
+//! macOS puts a mark on downloaded files, called quarantine. It runs an app
+//! with this mark from a temporary copy, which is called translocation. This
+//! module finds the original app, removes the mark, and moves files to the
+//! Trash.
 
 use std::ffi::CString;
 use std::fs;
@@ -14,9 +19,11 @@ use objc2_foundation::{NSFileManager, NSURL};
 
 use super::Moving;
 
-/// Plays where it was downloaded, if macOS runs it from a copy of that: to
-/// move to `/Applications`, or to `~/Applications` where that can't be
-/// written to.
+/// Returns the downloaded app if macOS runs Plays from a copy of it, or else
+/// `None`.
+///
+/// The destination is `/Applications`, or `~/Applications` if the user cannot
+/// write to the first one.
 pub fn offered() -> Option<Moving> {
     let exe = std::env::current_exe().ok()?;
     let bundle = exe
@@ -26,14 +33,15 @@ pub fn offered() -> Option<Moving> {
     let home = dirs::home_dir()?;
     Some(Moving {
         from,
-        into: vec!["/Applications".into(), home.join("Applications")],
+        destinations: vec!["/Applications".into(), home.join("Applications")],
         trash,
     })
 }
 
-/// What's in `app` let go of by macOS's quarantine of what was downloaded,
-/// so macOS doesn't run it from a copy again: it was opened once, so it
-/// was let run.
+/// Removes the quarantine mark from `app` and everything in it.
+///
+/// macOS then runs the app from its own place. The user already allowed the
+/// app to run when they opened it the first time.
 pub fn unquarantine(app: &Path) -> io::Result<()> {
     let path = CString::new(app.as_os_str().as_bytes())?;
     // SAFETY: both are C strings that live through the call.
@@ -69,8 +77,8 @@ unsafe extern "C" {
     ) -> CFURLRef;
 }
 
-/// Where the app `bundle` was downloaded, if macOS runs it from a copy
-/// of that.
+/// Returns the path of the downloaded app if `bundle` is a temporary copy of
+/// macOS, or else `None`.
 pub fn original(bundle: &Path) -> Option<PathBuf> {
     let url = CFURL::from_path(bundle, true)?;
     let mut translocated = false;
@@ -97,7 +105,7 @@ pub fn original(bundle: &Path) -> Option<PathBuf> {
     unsafe { CFURL::wrap_under_create_rule(original) }.to_path()
 }
 
-/// `path` put in the Trash, as Finder does.
+/// Moves `path` to the Trash.
 pub fn trash(path: &Path) -> io::Result<()> {
     let url = if path.is_dir() {
         NSURL::from_directory_path(path)

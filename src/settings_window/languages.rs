@@ -1,12 +1,11 @@
-//! The languages Audio and Subtitles prefer, first first, and how they
-//! change: a language moved to another's place, taken off, or added last
-//! from those a search finds.
+//! The lists of preferred languages on the Audio and Subtitles panes, and the
+//! functions that change them. The most preferred language is first.
 
 use crate::settings::Settings;
 use crate::settings::fields::{Field, setting};
 use media::tracks::{languages, same_language};
 
-/// Which list of languages: one pane's.
+/// One of the two lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum List {
     Audio,
@@ -14,7 +13,7 @@ pub enum List {
 }
 
 impl List {
-    /// The setting it is.
+    /// Returns the setting that stores the list.
     pub fn field(self) -> &'static Field {
         match self {
             Self::Audio => &setting::LANGUAGES_AUDIO,
@@ -22,7 +21,7 @@ impl List {
         }
     }
 
-    /// What its buttons and menu are tagged with.
+    /// Returns the id for the buttons and the menu.
     pub fn id(self) -> &'static str {
         match self {
             Self::Audio => "audio-languages",
@@ -30,7 +29,7 @@ impl List {
         }
     }
 
-    /// The languages it has, first first.
+    /// Returns the languages in the list.
     pub fn of(self, settings: &Settings) -> &[String] {
         match self {
             Self::Audio => &settings.languages.audio,
@@ -38,7 +37,7 @@ impl List {
         }
     }
 
-    /// What the first row's hint says.
+    /// Returns the description in the first row.
     pub fn hint(self) -> &'static str {
         match self {
             Self::Audio => "The first of these a file has, else its own",
@@ -47,7 +46,8 @@ impl List {
     }
 }
 
-/// `chosen` with the language at `at` moved to `to`.
+/// Returns `chosen` with the language at the index `at` moved to the index
+/// `to`.
 pub fn moved(chosen: &[String], at: usize, to: usize) -> Vec<String> {
     let mut languages = chosen.to_vec();
     let language = languages.remove(at);
@@ -55,17 +55,19 @@ pub fn moved(chosen: &[String], at: usize, to: usize) -> Vec<String> {
     languages
 }
 
-/// `chosen` with the language at `at` one up, the first staying first.
+/// Returns `chosen` with the language at the index `at` one place higher. The
+/// first language stays first.
 pub fn up(chosen: &[String], at: usize) -> Vec<String> {
     moved(chosen, at, at.saturating_sub(1))
 }
 
-/// `chosen` with the language at `at` one down, the last staying last.
+/// Returns `chosen` with the language at the index `at` one place lower. The
+/// last language stays last.
 pub fn down(chosen: &[String], at: usize) -> Vec<String> {
     moved(chosen, at, (at + 1).min(chosen.len() - 1))
 }
 
-/// `chosen` without the language at `at`.
+/// Returns `chosen` without the language at the index `at`.
 pub fn removed(chosen: &[String], at: usize) -> Vec<String> {
     chosen
         .iter()
@@ -75,17 +77,19 @@ pub fn removed(chosen: &[String], at: usize) -> Vec<String> {
         .collect()
 }
 
-/// `chosen` with `code` last.
+/// Returns `chosen` with the language `code` at the end.
 pub fn added(chosen: &[String], code: &str) -> Vec<String> {
     let mut added = chosen.to_vec();
     added.push(code.to_owned());
     added
 }
 
-/// The languages not in `chosen` that `query` finds, A to Z, as their
-/// codes and names: first those whose name starts with it or that it's a
-/// code of, then those with it elsewhere in their name or starting their
-/// code. Every one, for nothing typed.
+/// Returns the codes and names of the languages that match `query` and are not
+/// in `chosen`.
+///
+/// Languages with a name that starts with `query`, or with exactly this code,
+/// come first. Each part of the list is in alphabetical order. An empty query
+/// matches all languages.
 pub fn offered(chosen: &[String], query: &str) -> Vec<(&'static str, &'static str)> {
     let query = query.trim().to_lowercase();
     let mut found: Vec<_> = languages()

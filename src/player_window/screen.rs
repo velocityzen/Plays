@@ -1,5 +1,8 @@
-//! Output Device: putting the window full screen on a screen, such as an
-//! AirPlay one, or playing the block in front here again while it casts.
+//! The command Output Device for screens.
+//!
+//! It puts the window in full screen on a screen, for example an AirPlay
+//! screen. If the block in front casts to a device, the cast ends first, and
+//! the block plays here again.
 
 use gpui::{Context, Window};
 
@@ -8,9 +11,11 @@ use crate::screens;
 use media::nudge::Nudge;
 
 impl PlayerWindow {
-    /// Put the window full screen on screen `id`. One full screen
-    /// elsewhere leaves full screen first, as a window full screen can't
-    /// move, and goes on once it has (`finish_moving`).
+    /// Shows the window in full screen on the screen `id`.
+    ///
+    /// A window cannot move while it is in full screen. It therefore leaves
+    /// full screen first, and moves afterward. If the block in front casts and
+    /// the window is already on this screen, only the cast ends.
     pub fn show_on_screen(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         // While the block in front casts, picking the screen it is on plays
         // it here again, as it was.

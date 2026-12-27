@@ -194,7 +194,7 @@ fn a_files_sound_run_out_runs_straight_into_the_next_heard_once() {
             next.playing.load(Ordering::Relaxed),
             "it plays from then on"
         );
-        assert!(next.run_into.load(Ordering::Relaxed));
+        assert!(next.started_by_previous.load(Ordering::Relaxed));
         // On its own from where it was, once.
         mixer.mix(&mut mix, 0.0, Instant::now());
         assert_eq!([0, 1499].map(|frame| heard(&mix, frame)), [500.0, 1999.0]);
@@ -220,7 +220,7 @@ fn a_files_sound_run_out_at_a_mixs_end_runs_into_the_next_from_the_next_mix() {
         }
         mixer.mix(&mut mix, 0.0, Instant::now());
         assert_eq!(heard(&mix, 999), 999.0);
-        assert_eq!(next.run_into.load(Ordering::Relaxed), finished);
+        assert_eq!(next.started_by_previous.load(Ordering::Relaxed), finished);
         assert_eq!(next.playing.load(Ordering::Relaxed), finished);
         // Its player stops it, as it ran out.
         first.playing.store(false, Ordering::Relaxed);
@@ -268,7 +268,7 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
         [0, 1, 1499].map(|frame| heard(&mix, frame)),
         [0.0, 1.0, 1499.0]
     );
-    assert_eq!(next.run_into_from.load(Ordering::Relaxed), 0);
+    assert_eq!(next.previous_serial.load(Ordering::Relaxed), 0);
 
     // One playing already isn't run into, but plays on its own.
     let mixer = Mixer::detached(48_000);
@@ -281,7 +281,7 @@ fn a_sound_runs_into_the_next_only_at_its_files_end_and_once_that_has_some() {
         [999, 1001].map(|frame| heard(&mix, frame)),
         [1998.0, 1001.0]
     );
-    assert!(!next.run_into.load(Ordering::Relaxed));
+    assert!(!next.started_by_previous.load(Ordering::Relaxed));
 
     // Sought again after its file's end, it runs dry there for now: not
     // into the next.
@@ -355,10 +355,10 @@ fn without_a_tests_hooks_a_mixer_reaches_as_the_apps_and_nothing_is_told() {
 fn a_tests_mixer_reaches_as_the_apps_till_driven_and_tells_each_nap() {
     let mixer = Mixer::detached(48_000);
     assert_eq!(mixer.reach(), Some(LOCK_REACH));
-    assert!(!mixer.driven_by_test(), "on the system's time");
+    assert!(!mixer.hand_to_test(), "on the system's time");
     assert_eq!(mixer.reach(), Some(LOCK_REACH));
     let stepped = Mixer::on(48_000, 1.0, Time::stepped(Instant::now()));
-    assert!(stepped.driven_by_test());
+    assert!(stepped.hand_to_test());
     assert_eq!(stepped.reach(), None);
     stepped.let_go_by_test();
     assert_eq!(stepped.reach(), Some(LOCK_REACH));

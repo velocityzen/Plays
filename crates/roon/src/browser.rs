@@ -1,7 +1,8 @@
-//! Finding servers: a SOOD query sent on every interface now and then,
-//! which they answer. One that hasn't answered for a while is gone. How
-//! long that is, and when they're asked again, go by the browser's clock,
-//! which a test steps.
+//! Finds Roon Servers on the network.
+//!
+//! The browser regularly sends a SOOD query on every network interface, and
+//! servers answer it. A server that does not answer for some time counts as
+//! gone.
 
 use std::collections::HashMap;
 use std::io;
@@ -33,7 +34,7 @@ const LOOK_UP: Duration = Duration::from_secs(5);
 /// How long it lets be a socket that can't be read.
 const REST: Duration = Duration::from_secs(1);
 
-/// A change in what's found.
+/// A change in the list of servers.
 pub type Found = network::Found<Server>;
 
 /// A server that answered.
@@ -232,7 +233,9 @@ fn hear(socket: &UdpSocket, stop: &Stop, inputs: &clock::Sender<Input>) {
     }
 }
 
-/// Finds servers in the background, as they come and go.
+/// Finds servers in the background.
+///
+/// The search stops when the browser is dropped.
 pub struct Browser {
     directory: Arc<Mutex<Directory>>,
     inputs: clock::Sender<Input>,
@@ -242,14 +245,28 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Start looking on every interface; what's found comes over the
-    /// channel too.
+    /// Starts to search on every network interface.
+    ///
+    /// The receiver gets a message each time that a server appears, changes or
+    /// goes away.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no socket can be opened or if the search thread
+    /// cannot start.
     pub fn start() -> Result<(Self, Receiver<Found>)> {
         Self::start_on(Network::Everywhere, Clock::system())
     }
 
-    /// Start looking for the fake server that answers at `at`, timed by
-    /// `clock`, which a test steps.
+    /// Starts to search for one test server, which answers at the address
+    /// `at`.
+    ///
+    /// The browser measures time with `clock`, which the test controls.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no socket can be opened or if the search thread
+    /// cannot start.
     #[cfg(any(test, feature = "fake"))]
     pub fn start_at(at: SocketAddr, clock: Clock) -> Result<(Self, Receiver<Found>)> {
         Self::start_on(Network::At(at), clock)
@@ -297,7 +314,7 @@ impl Browser {
         Ok((browser, receiver))
     }
 
-    /// The servers found so far, by name.
+    /// Returns the servers that are known now, sorted by name.
     pub fn servers(&self) -> Vec<Server> {
         lock(&self.directory).servers()
     }

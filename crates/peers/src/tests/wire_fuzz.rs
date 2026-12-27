@@ -33,7 +33,7 @@ fn frames_read_are_the_pairing_messages_sent_whole(tc: TestCase) {
     let mut read = Cursor::new(sent.as_slice());
     let mut at = 0;
     while let Ok(Some((kind, message))) = read_frame(&mut read) {
-        assert!(message.len() <= MOST_FRAME);
+        assert!(message.len() <= MAX_FRAME);
         let frame = &sent[at..at + 3 + message.len()];
         assert_eq!(frame[0], kind.byte());
         assert_eq!(
@@ -51,7 +51,7 @@ fn lines_read_are_those_sent_within_the_bound(tc: TestCase) {
     for _ in 0..tc.draw(gs::integers::<usize>().max_value(5)) {
         let length = tc.draw(hegel::one_of!(
             gs::integers::<usize>().max_value(64),
-            gs::sampled_from(vec![MOST_LINE - 1, MOST_LINE, MOST_LINE + 1]),
+            gs::sampled_from(vec![MAX_LINE - 1, MAX_LINE, MAX_LINE + 1]),
         ));
         sent.extend(std::iter::repeat_n(b'a', length));
         if tc.draw(gs::weighted_booleans(0.9)) {
@@ -61,7 +61,7 @@ fn lines_read_are_those_sent_within_the_bound(tc: TestCase) {
     let mut lines = Lines::new(Cursor::new(sent.clone()));
     let mut read = Vec::new();
     while let Ok(Some(line)) = lines.next() {
-        assert!(line.len() <= MOST_LINE);
+        assert!(line.len() <= MAX_LINE);
         assert!(!line.contains(&b'\n'));
         read.extend(line);
         read.push(b'\n');

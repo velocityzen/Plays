@@ -1,7 +1,8 @@
-//! What goes over the channel: Chromium's `CastMessage` (from
-//! `cast_channel.proto`), each after its length in four bytes, big-endian.
-//! Every message here carries JSON, but those in which a device proves
-//! which it is.
+//! The binary format of Cast messages.
+//!
+//! A message is a `CastMessage` from the `cast_channel.proto` file of
+//! Chromium, with its length in front as four bytes (big-endian). All messages
+//! contain JSON, except those that prove the identity of a device.
 
 use prost::Message as _;
 use serde_json::Value;

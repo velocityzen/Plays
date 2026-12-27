@@ -1,19 +1,19 @@
-//! The settings of a playlist's rows, on the Playback pane: what each says
-//! of its file.
+//! The settings on the Playback pane for the rows of a playlist.
 
 use serde::{Deserialize, Serialize};
 
-/// What each row of a playlist's window says of its file.
+/// The text of each row in a playlist window.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaylistRows {
     pub format: RowFormat,
-    /// What `RowFormat::Custom` says, as `pattern::Pattern` reads it.
+    /// The pattern for [`RowFormat::Custom`]. See
+    /// [`Pattern`](crate::pattern::Pattern).
     pub pattern: String,
 }
 
-/// What a row says of its file, by its tags: its name, where they have no
-/// title.
+/// The content of a row, which comes from the tags of the file. If there is no
+/// title, the row shows the name of the file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RowFormat {
@@ -22,7 +22,7 @@ pub enum RowFormat {
     #[default]
     TitleArtist,
     TitleArtistAlbum,
-    /// What `PlaylistRows::pattern` says.
+    /// The text from [`PlaylistRows::pattern`].
     Custom,
 }
 
@@ -36,7 +36,7 @@ impl Default for PlaylistRows {
 }
 
 impl PlaylistRows {
-    /// The pattern a row's line is made by.
+    /// Returns the pattern for the selected format.
     pub fn pattern(&self) -> &str {
         match self.format {
             RowFormat::FileName => "{file}",

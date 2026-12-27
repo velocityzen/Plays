@@ -1,5 +1,5 @@
-//! Linux: Plays' icon in the user's icon theme, which launchers and docks
-//! show, written in the color picked.
+//! The app icon on Linux: a file in the icon theme of the user, in the color
+//! from the settings.
 
 use std::env;
 use std::path::Path;
@@ -9,9 +9,10 @@ use super::Moment;
 use super::theme;
 use crate::settings::IconColor;
 
-/// Write Plays' icon in the user's icon theme in `color`, where it isn't
-/// so already. Some desktops only show it once they next look at their
-/// icons.
+/// Writes the app icon in `color` to the icon theme of the user.
+///
+/// It does nothing if the file already has this content. Some desktops show
+/// the new icon only when they read their icons again.
 pub fn show(color: IconColor, _: Moment) {
     let Some(path) = theme::path(env::var_os("XDG_DATA_HOME"), env::var_os("HOME")) else {
         return;

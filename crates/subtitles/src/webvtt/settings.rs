@@ -1,7 +1,7 @@
-//! A WebVTT cue's settings, which FFmpeg leaves beside its words: where
-//! its box goes, as the WebVTT spec lays boxes out for text running left
-//! to right, and the region it's in. `vertical` is passed over, as text
-//! is laid out across only, but for taking a cue out of its region.
+//! The settings of a WebVTT cue, which place its box on the picture.
+//!
+//! Only horizontal text is laid out. The only effect of the `vertical` setting
+//! is that it takes a cue out of its region.
 
 use std::fmt;
 
@@ -12,43 +12,59 @@ use crate::cue::Align;
 /// the spec has it for a cast's cues, which a receiver lays out.
 const ROW: f32 = 0.06;
 
-/// Where a WebVTT cue's box goes, as its settings place it.
+/// The box in which the text of a cue goes.
+///
+/// `Display` writes the box as cue settings, with a space before each one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CueBox {
-    /// Its line; `None` for `auto`, at the bottom with cues of none.
+    /// Vertical position of the box.
+    ///
+    /// `None` means automatic: the box goes at the bottom, together with the
+    /// other boxes without a position.
     pub line: Option<Line>,
-    /// Its left and width, as shares of the picture's width, where its
-    /// position or size or region says; else as wide as text is, in the
-    /// middle.
+    /// Left and width of the box, as fractions of the width of the picture.
+    ///
+    /// `None` means that the box is centered and has the normal width of text.
     pub across: Option<(f32, f32)>,
-    /// How its text lines up in it.
+    /// Alignment of the text in the box.
     pub align: Align,
-    /// The region it stacks up in, from the bottom; where it has one, it
-    /// has no line, and its position and size are of the region's width.
+    /// Region in which the box is stacked, from the bottom.
+    ///
+    /// If it is set, `line` is `None`.
     pub region: Option<Region>,
 }
 
-/// Where a cue box's line is.
+/// The vertical position of a cue box.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Line {
-    /// So many rows down from the top, or, below none, up from the
-    /// bottom: -1 is the last.
+    /// A row number.
+    ///
+    /// It counts from 0 at the top. A negative number counts from the bottom,
+    /// where -1 is the last row.
     Rows(i32),
-    /// Its `anchor` a share of the way down.
+    /// A position as a fraction of the height of the picture.
+    ///
+    /// `at` is the fraction, counted from the top. `anchor` is the part of the
+    /// box that is at this position.
     Share { at: f32, anchor: Anchor },
 }
 
-/// Which part of a box a line or position is at: its top or left, its
-/// middle, its bottom or right.
+/// The part of a box that is at a position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
+    /// The top or the left of the box.
     Start,
+    /// The middle of the box.
     Center,
+    /// The bottom or the right of the box.
     End,
 }
 
 impl Anchor {
-    /// How far into a box it is, as a share of the box.
+    /// Returns the distance of the anchor from the start of the box, as a
+    /// fraction of its size.
+    ///
+    /// It is 0, 0.5 or 1.
     pub fn share(self) -> f32 {
         match self {
             Self::Start => 0.0,
@@ -67,17 +83,21 @@ impl Anchor {
 }
 
 impl CueBox {
-    /// The box a cue's `settings` place it in, in a file of no regions.
-    pub fn of(settings: &str) -> Option<Self> {
-        Self::of_in(settings, &Regions::default())
+    /// Reads the settings of a cue in a file without regions.
+    ///
+    /// Returns `None` if no setting that places the cue is valid.
+    pub fn parse(settings: &str) -> Option<Self> {
+        Self::parse_with_regions(settings, &Regions::default())
     }
 
-    /// The box a cue's `settings` place it in, in a file of `regions`;
-    /// `None` where they set none of its line, position, size, alignment
-    /// or region that reads. As the spec has it, a region is left for a
-    /// vertical cue, a line but `auto` or a size but 100%, if they come
-    /// after it.
-    pub fn of_in(settings: &str, regions: &Regions) -> Option<Self> {
+    /// Reads the settings of a cue in a file with `regions`.
+    ///
+    /// The settings are the text after the times of the cue, for example
+    /// `line:0 align:left`. A setting for the line, the size or vertical text
+    /// takes the cue out of its region if it comes after the region.
+    ///
+    /// Returns `None` if no setting that places the cue is valid.
+    pub fn parse_with_regions(settings: &str, regions: &Regions) -> Option<Self> {
         let mut said = false;
         let mut line = None;
         let mut position = None;

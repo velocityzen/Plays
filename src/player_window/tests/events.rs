@@ -369,7 +369,7 @@ fn a_file_set_to_play_is_told_playing_once_it_moves_where_it_is_then(cx: &mut Te
         "set to play, and waiting"
     );
 
-    wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     look(&mut cx);
     let told = told(&mut heard);
     assert_eq!(

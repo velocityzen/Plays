@@ -204,7 +204,7 @@ fn a_wait_for_where_a_file_is_hears_positions(cx: &mut TestAppContext) {
     plays(&mut cx, &path, &["open", "tests/fixtures/clip.mp4"]);
     wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
             == 1
     });
@@ -232,7 +232,7 @@ fn a_wait_for_a_cue_hears_its_block_reach_it_once(cx: &mut TestAppContext) {
     playing_the_clip(&mut cx, &path, window);
     let id = window
         .read_with(&cx, |player_window, cx| {
-            player_window.players()[0].read(cx).id()
+            player_window.all_blocks()[0].read(cx).id()
         })
         .unwrap();
     let ran = plays_stepping(
@@ -294,7 +294,7 @@ fn a_wait_for_a_cue_ends_as_its_block_closes_unless_it_waits_for_more(cx: &mut T
         playing_the_clip(&mut cx, &path, window);
         let id = window
             .read_with(&cx, |player_window, cx| {
-                player_window.players()[0].read(cx).id()
+                player_window.all_blocks()[0].read(cx).id()
             })
             .unwrap();
         let code = format!(

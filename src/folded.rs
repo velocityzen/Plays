@@ -1,7 +1,9 @@
-//! Which groups are folded to their headings in the windows whose groups
-//! fold: the console windows' and the telemetry window's. Every window of
-//! a kind folds the same groups. They're kept in a file in the app's
-//! folder, for the next launch.
+//! Remembers which groups of a window are folded.
+//!
+//! The console window and the telemetry window show their content in groups,
+//! and the user can fold each group to its title. All windows of the same kind
+//! have the same folded groups. A private file of the app stores them for the
+//! next start.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,13 +17,13 @@ use crate::files::{self, Folder};
 /// of window.
 const FILE: &str = "folded-groups.json";
 
-/// A kind of window whose groups fold, by its name in the file.
+/// A kind of window with groups. Contains its name in the file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Folds(&'static str);
 
-/// The console windows', of every block.
+/// The console windows of all blocks.
 pub const CONSOLE: Folds = Folds("console");
-/// The telemetry window's, which only a debug build has.
+/// The telemetry window, which exists only in debug builds.
 #[cfg(any(debug_assertions, test))]
 pub const TELEMETRY: Folds = Folds("telemetry");
 
@@ -31,8 +33,8 @@ struct Kept(BTreeMap<String, BTreeSet<String>>);
 impl Global for Kept {}
 
 impl Folds {
-    /// A group titled `title` that folds as this kind keeps it, and keeps
-    /// it as it's folded or opened. Its heading is tagged `fold-TITLE`.
+    /// Creates a group with this `title` that remembers whether it is folded.
+    /// The id of its heading is `fold-TITLE`.
     pub fn group(self, title: &'static str, cx: &mut App) -> FormGroup {
         let open = !self.folded(title, cx);
         FormGroup::new().title(title).foldable(
@@ -42,7 +44,7 @@ impl Folds {
         )
     }
 
-    /// Whether the group titled `title` is folded.
+    /// Returns `true` if the group with this `title` is folded.
     pub fn folded(self, title: &str, cx: &mut App) -> bool {
         kept(cx)
             .0
@@ -50,8 +52,8 @@ impl Folds {
             .is_some_and(|folded| folded.contains(title))
     }
 
-    /// Fold the group titled `title`, or open it, in every window of this
-    /// kind, and keep that.
+    /// Opens or folds the group with this `title` in all windows of this kind,
+    /// and saves the change.
     pub fn fold(self, title: &str, open: bool, cx: &mut App) {
         let mut all = kept(cx).0.clone();
         let folded = all.entry(self.0.to_owned()).or_default();
@@ -70,7 +72,7 @@ impl Folds {
     }
 }
 
-/// Draw `view` again whenever a group is folded or opened, in any window.
+/// Draws the view again when the user folds or opens a group in any window.
 pub fn observe<V: 'static>(cx: &mut Context<V>) {
     cx.observe_global::<Kept>(|_, cx| cx.notify()).detach();
 }
@@ -120,8 +122,8 @@ fn save(folded: &BTreeMap<String, BTreeSet<String>>, cx: &mut App) {
     }
 }
 
-/// Forget what's folded, as the next launch starts: it's read from the
-/// file again.
+/// Removes the folded groups from memory, so that the next use reads the file
+/// again. This imitates a new start of the app.
 #[cfg(test)]
 pub fn forget(cx: &mut App) {
     if cx.has_global::<Kept>() {

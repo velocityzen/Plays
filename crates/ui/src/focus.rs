@@ -1,10 +1,22 @@
-//! Going through a window's controls by keyboard, in a window that lets
-//! it, as Settings does: Tab and ⇧Tab go from control to control, each a
-//! tab stop of its own (`stop`), and the one focused shows a ring from
-//! then till the mouse is pressed, as on macOS. Space or Return presses
-//! the control focused (gpui clicks it), and some take arrows too. Gone to
-//! by keys, a control out of view scrolls into it, in a list that says so
-//! (`reveal_from`, `reveal_in`).
+//! Keyboard navigation through the controls of a window.
+//!
+//! A window opts in with [`navigate`]. Its controls are then tab stops: Tab
+//! and Shift+Tab move the focus from one control to the next. Space or Return
+//! clicks the focused control, and some controls also use the arrow keys.
+//!
+//! The focused control shows a ring after a key moved the focus, until the
+//! user presses a mouse button, as on macOS. The window must handle these
+//! events:
+//!
+//! 1. Call [`tab`] when the user presses Tab or Shift+Tab.
+//! 2. Call [`hide_ring`] when the user presses a mouse button.
+//! 3. Call [`forget`] when the window is closed.
+//!
+//! The components of this crate become tab stops by themselves. For another
+//! control, use [`tab_stop`], or [`tab_stop_handle`] with [`KeyFocus`]. A
+//! scrollable list can scroll the focused control into view with
+//! [`reveal_from`] and
+//! [`reveal_in`].
 
 use std::collections::HashMap;
 
@@ -50,7 +62,7 @@ fn keys_mut<'a>(window: &Window, cx: &'a mut App) -> Option<&'a mut Keys> {
     cx.global_mut::<Navigable>().0.get_mut(&id)
 }
 
-/// Let Tab go through `window`'s controls, till `forget`.
+/// Turns on keyboard navigation in a window, until [`forget`].
 pub fn navigate(window: &Window, cx: &mut App) {
     let id = window_id(window);
     cx.default_global::<Navigable>()
@@ -58,32 +70,37 @@ pub fn navigate(window: &Window, cx: &mut App) {
         .insert(id, Keys::default());
 }
 
-/// The window `id` is gone.
+/// Removes the state of a window that is closed.
 pub fn forget(id: WindowId, cx: &mut App) {
     if cx.has_global::<Navigable>() {
         cx.global_mut::<Navigable>().0.remove(&id);
     }
 }
 
-/// Whether Tab goes through `window`'s controls.
+/// Returns `true` if the window has keyboard navigation.
 pub fn navigable(window: &Window, cx: &App) -> bool {
     keys(window, cx).is_some()
 }
 
-/// Tab, or ⇧Tab: the next control, or the one before, the last after
-/// the first.
+/// Moves the focus to the next control, or to the previous one if `forward` is
+/// `false`.
+///
+/// After the last control comes the first one.
 pub fn tab(forward: bool, window: &mut Window, cx: &mut App) {
     if forward {
         window.focus_next();
     } else {
         window.focus_prev();
     }
-    moved(window, cx);
+    show_ring(window, cx);
 }
 
-/// Keys moved the focus: the control focused shows its ring, and scrolls
-/// into view.
-pub fn moved(window: &mut Window, cx: &mut App) {
+/// Reports that a key moved the focus.
+///
+/// The focused control then shows its ring and scrolls into view. [`tab`] and
+/// [`step_within`] call this. Call it yourself if you move the focus in
+/// another way.
+pub fn show_ring(window: &mut Window, cx: &mut App) {
     if let Some(keys) = keys_mut(window, cx) {
         keys.ring = true;
         keys.reveal = true;
@@ -91,9 +108,13 @@ pub fn moved(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// ↓ or ↑ in a menu, Tab or ⇧Tab too: the next tab stop in `within`, or
-/// the one before, the last after the first; from outside it, its first
-/// or last. Where there's none, the focus stays.
+/// Moves the focus to the next tab stop inside an element, or to the previous
+/// one if `forward` is `false`.
+///
+/// Use it for the arrow keys in a menu. After the last tab stop comes the
+/// first one. If the focus is outside `within`, it moves to the first or the
+/// last tab stop inside. If there is no tab stop inside, the focus does not
+/// change.
 pub fn step_within(within: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) {
     let Some(from) = window.focused(cx) else {
         return;
@@ -109,7 +130,7 @@ pub fn step_within(within: &FocusHandle, forward: bool, window: &mut Window, cx:
             break;
         };
         if within.contains(&at, window) {
-            moved(window, cx);
+            show_ring(window, cx);
             return;
         }
         // Round every tab stop, or back where it started.
@@ -121,8 +142,9 @@ pub fn step_within(within: &FocusHandle, forward: bool, window: &mut Window, cx:
     window.focus(&from);
 }
 
-/// The mouse was pressed: no ring till keys move the focus again.
-pub fn pressed(window: &mut Window, cx: &mut App) {
+/// Reports that the user pressed a mouse button. The ring disappears until a
+/// key moves the focus again.
+pub fn hide_ring(window: &mut Window, cx: &mut App) {
     if let Some(keys) = keys_mut(window, cx)
         && (keys.ring || keys.reveal)
     {
@@ -132,9 +154,16 @@ pub fn pressed(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The focus of the control `id`, its tab stop, in a window Tab goes
-/// through; it lasts as long as the control is drawn.
-pub fn stop(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Option<FocusHandle> {
+/// Returns the focus handle that makes a control a tab stop.
+///
+/// Returns `None` if the window has no keyboard navigation. `id` identifies
+/// the control, and the handle exists as long as the control is drawn in each
+/// frame. Pass the handle to [`KeyFocus::key_focus`].
+pub fn tab_stop_handle(
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<FocusHandle> {
     if !navigable(window, cx) {
         return None;
     }
@@ -142,15 +171,20 @@ pub fn stop(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) -> Opti
     Some(stop.read(cx).clone())
 }
 
-/// Whether `stop` shows its ring: it's focused, by keys.
-pub fn ringed(stop: &FocusHandle, window: &Window, cx: &App) -> bool {
+/// Returns `true` if the control shows the ring: it has the focus, and a key
+/// moved the focus to it.
+pub fn shows_ring(stop: &FocusHandle, window: &Window, cx: &App) -> bool {
     stop.is_focused(window) && keys(window, cx).is_some_and(|keys| keys.ring)
 }
 
-/// Focused by keys, through `stop`, where there's one: where it's drawn,
-/// for a list to scroll it into view, and with a ring round it, if
-/// `corner`, the radius of its corners, says it has one.
+/// Adds keyboard focus to an element.
 pub trait KeyFocus: InteractiveElement + ParentElement + FluentBuilder + Sized {
+    /// Makes the element take the focus of `stop`.
+    ///
+    /// While it has the focus, the element records its position, so that a
+    /// list can scroll it into view. `corner` is the corner radius of the
+    /// control, for the ring around it. `None` draws no ring. If `stop` is
+    /// `None`, the element does not change.
     fn key_focus(
         self,
         stop: Option<&FocusHandle>,
@@ -162,7 +196,7 @@ pub trait KeyFocus: InteractiveElement + ParentElement + FluentBuilder + Sized {
             return self;
         };
         let focused = stop.is_focused(window);
-        let corner = corner.filter(|_| ringed(stop, window, cx));
+        let corner = corner.filter(|_| shows_ring(stop, window, cx));
         self.track_focus(stop)
             .when(focused, |this| this.child(tracked()))
             .when_some(corner, |this, corner| this.child(ring(corner, window, cx)))
@@ -171,8 +205,10 @@ pub trait KeyFocus: InteractiveElement + ParentElement + FluentBuilder + Sized {
 
 impl<E: InteractiveElement + ParentElement + FluentBuilder> KeyFocus for E {}
 
-/// The ring round a control keys moved to, whose corners are `corner`
-/// round: outside it, over what's around.
+/// Returns the ring around a focused control.
+///
+/// Add it as a child of the control. It is drawn outside the bounds of the
+/// control. `corner` is the corner radius of the control.
 pub fn ring(corner: Pixels, window: &Window, cx: &App) -> impl IntoElement {
     div()
         .debug_selector(|| "focus-ring".into())
@@ -186,9 +222,11 @@ pub fn ring(corner: Pixels, window: &Window, cx: &App) -> impl IntoElement {
         .superellipse(corner + FOCUS_RING)
 }
 
-/// `control`, a tab stop under the name `id` in a window Tab goes
-/// through, ringed with corners `corner` round: for a control drawn where
-/// the window isn't at hand.
+/// Makes a control a tab stop, if the window has keyboard navigation.
+///
+/// Use this function where you have no access to the window. Otherwise,
+/// [`tab_stop_handle`] and [`KeyFocus::key_focus`] do the same. `corner` is the
+/// corner radius of the control, and `None` draws no ring.
 pub fn tab_stop<E>(id: impl Into<ElementId>, corner: Option<Pixels>, control: E) -> Stop<E>
 where
     E: InteractiveElement + ParentElement + FluentBuilder + IntoElement + 'static,
@@ -200,7 +238,7 @@ where
     }
 }
 
-/// A control made a tab stop by `tab_stop`.
+/// A control that [`tab_stop`] made a tab stop.
 pub struct Stop<E> {
     id: ElementId,
     corner: Option<Pixels>,
@@ -212,7 +250,7 @@ where
     E: InteractiveElement + ParentElement + FluentBuilder + IntoElement + 'static,
 {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let stop = stop(self.id, window, cx);
+        let stop = tab_stop_handle(self.id, window, cx);
         self.control
             .key_focus(stop.as_ref(), self.corner, window, cx)
     }
@@ -244,8 +282,11 @@ fn tracked() -> impl IntoElement {
     .inset_0()
 }
 
-/// The first child of a list that scrolls a control in it focused by keys
-/// into view: what's drawn before isn't in it. `reveal_in` is the last.
+/// Returns the element that must be the first child of a list that scrolls to
+/// the focused control.
+///
+/// It marks the start of the list, so that the list ignores controls outside
+/// it. The last child must be [`reveal_in`].
 pub fn reveal_from() -> impl IntoElement {
     canvas(
         |_, window, cx| {
@@ -258,9 +299,12 @@ pub fn reveal_from() -> impl IntoElement {
     .absolute()
 }
 
-/// The last child of a list `scroll` scrolls, after `reveal_from` and
-/// what's in it: a control in it that keys moved to scrolls into view, as
-/// much as it takes and a little more.
+/// Returns the element that must be the last child of a list that scrolls to
+/// the focused control.
+///
+/// If a key moved the focus to a control in the list, the list scrolls until
+/// the control is visible, with a small margin. `scroll` is the scroll handle
+/// of the list. The first child of the list must be [`reveal_from`].
 pub fn reveal_in(scroll: &ScrollHandle) -> impl IntoElement {
     let scroll = scroll.clone();
     canvas(

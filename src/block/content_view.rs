@@ -1,6 +1,9 @@
-//! What fills a block: the video; for audio, Music Mode: cover art, the
-//! file's tags and quality, over a visualizer and a blur of the cover, as
-//! Settings say; or a line on what is happening (opening, an error).
+//! The content that fills a block.
+//!
+//! For a video, this is the picture. For sound, it is Music Mode: the cover
+//! art, the tags and the quality of the file. Depending on Settings, a
+//! visualizer and a blurred cover are behind them. While a file opens or after
+//! an error, the block shows a line of text.
 
 use gpui::prelude::*;
 use std::cell::Cell;
@@ -28,7 +31,7 @@ use media::hdr::ToneMapping;
 use ui::components::{ComponentSize, Icon};
 use ui::theme::panel;
 use ui::theme::player::{
-    CHECKER_GREYS, CHECKER_SQUARE, COVER_BACKGROUND_SCRIM, COVER_MIN_SIZE, ERROR_MAX_WIDTH,
+    CHECKER_GRAYS, CHECKER_SQUARE, COVER_BACKGROUND_SCRIM, COVER_MIN_SIZE, ERROR_MAX_WIDTH,
     NO_COVER_ICON_SCALE, NO_COVER_SCALE, PIP_ICON, SOUND_SIDES,
 };
 use ui::theme::{Theme, radius};
@@ -348,7 +351,7 @@ impl Under {
     pub(super) fn background(self) -> Option<Background> {
         match self {
             Self::Checkerboard => {
-                let [first, second] = CHECKER_GREYS.map(rgb);
+                let [first, second] = CHECKER_GRAYS.map(rgb);
                 Some(checkerboard(first, second, CHECKER_SQUARE))
             }
             Self::Color(color) => Some(rgb(color.0).into()),

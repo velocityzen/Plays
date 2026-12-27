@@ -17,7 +17,8 @@ use crate::settings::{
     BlockFocus, ControlsVisibility, PanelLook, Save, Settings, SeveralFiles, VideoFit,
 };
 use crate::testing::{
-    self, A_MOMENT, QUICKLY, SLOWLY, fade_over, faded, find, fixture, hover, opacity_at, shows,
+    self, A_MOMENT, QUICKLY, SLOWLY, fade_over, find, finish_quick_fades, fixture, hover,
+    opacity_at, shows,
 };
 use crate::time::Seconds;
 use media::Source;
@@ -64,7 +65,7 @@ fn playing(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     (window, cx)
 }
@@ -80,16 +81,16 @@ fn open_in(
             player_window.open_paths(vec![fixture(file)], cx)
         })
         .unwrap();
-    testing::caught_up(cx, testing::STEP);
+    testing::wait_until_caught_up(cx, testing::STEP);
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 
 /// Pause the window's first block, as its keys do, the mouse where it is.
 fn pause(window: PlayerWindowHandle, cx: &mut VisualTestContext) {
     let block = window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap();
     let name = block.read_with(cx, |block, _| block.id().to_string());
     TestAppContext::update(cx, |cx| {
@@ -142,14 +143,14 @@ fn a_playing_blocks_bars_fade_in_as_the_mouse_comes_and_out_as_it_goes(cx: &mut 
 
     fade_over(&mut cx, QUICKLY);
     move_to(&mut cx, middle);
-    faded(&mut cx);
+    finish_quick_fades(&mut cx);
     assert_eq!(controls_in(&mut cx), 1., "all the way in");
     mouse_out(&mut cx);
-    faded(&mut cx);
+    finish_quick_fades(&mut cx);
     assert_eq!(drawn(&mut cx), NONE, "gone once out");
 
     move_to(&mut cx, middle);
-    faded(&mut cx);
+    finish_quick_fades(&mut cx);
     fade_over(&mut cx, SLOWLY);
     rest(&mut cx);
     cx.executor().advance_clock(A_MOMENT);
@@ -173,7 +174,9 @@ fn showing_video_only_fades_all_over_the_video_out_and_back(cx: &mut TestAppCont
     };
     // Shown always, the bars show wherever the mouse is.
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |s| s.controls = ControlsVisibility::Always)
@@ -206,10 +209,10 @@ fn showing_video_only_fades_all_over_the_video_out_and_back(cx: &mut TestAppCont
 
     fade_over(&mut cx, QUICKLY);
     video_only(false, &mut cx);
-    faded(&mut cx);
+    finish_quick_fades(&mut cx);
     assert_eq!(controls_in(&mut cx), 1., "back from where they got");
     video_only(true, &mut cx);
-    faded(&mut cx);
+    finish_quick_fades(&mut cx);
     assert_eq!(drawn(&mut cx), NONE, "gone once out");
 
     fade_over(&mut cx, SLOWLY);
@@ -232,7 +235,7 @@ fn only_the_block_the_mouse_is_over_shows_its_bars(cx: &mut TestAppContext) {
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 2, cx));
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     let views = (window.view())
         .read_with(&cx, |view, _| view.views())
@@ -289,17 +292,19 @@ fn a_new_file_takes_the_tracks_menu_away_at_once(cx: &mut TestAppContext) {
     );
     fade_over(&mut cx, QUICKLY);
     testing::click(&mut cx, "tracks");
-    faded(&mut cx);
+    finish_quick_fades(&mut cx);
     assert!(shows(&mut cx, "track-0"), "open");
 
     fade_over(&mut cx, SLOWLY);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.update(&mut cx, |block, cx| {
         block.play_instead(fixture("clip.mp4"), cx)
     });
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     assert!(shows(&mut cx, "tracks"), "its controls");
     assert!(!shows(&mut cx, "track-0"), "the old file's tracks gone");
 }
@@ -370,7 +375,9 @@ fn rests(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> bool {
 fn a_resting_block_is_drawn_for_each_frame_as_all_over_its_video_fades(cx: &mut TestAppContext) {
     let (window, mut cx) = playing(cx);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let name = block.read_with(&cx, |block, _| block.id().to_string());
     TestAppContext::update(&cx, |cx| {
@@ -422,7 +429,9 @@ fn a_paused_blocks_window_stands_still_till_something_changes(cx: &mut TestAppCo
 
     // Woken by what changes it, then still again.
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let run = |command: &str, cx: &mut VisualTestContext| {
         let name = block.read_with(cx, |block, _| block.id().to_string());
@@ -453,7 +462,9 @@ fn a_seek_wakes_a_paused_blocks_window_standing_still_till_its_frame_shows(
     pause(window, &mut cx);
     assert!(stands_still(&mut cx), "never stood still paused");
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let name = block.read_with(&cx, |block, _| block.id().to_string());
     TestAppContext::update(&cx, |cx| {
@@ -482,7 +493,7 @@ fn a_seek_wakes_a_paused_blocks_window_standing_still_till_its_frame_shows(
             block.player().has_what_is_due(Duration::ZERO)
         });
         if !decoded {
-            testing::changed_since(seen);
+            testing::wait_for_change(seen);
         }
     }
 }
@@ -493,7 +504,9 @@ fn the_pointer_reaching_a_paused_blocks_controls_wakes_its_decoder_resting(
 ) {
     let (window, mut cx) = playing(cx);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let rest = Duration::from_millis(200);
     block.read_with(&cx, |block, _| {
@@ -532,7 +545,7 @@ fn a_blocks_bars_are_drawn_only_while_they_can_show_playing_or_paused(cx: &mut T
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let middle = point(WINDOW_SIZE.width / 2., WINDOW_SIZE.height / 2.);
 
     move_to(&mut cx, middle);
@@ -693,13 +706,14 @@ fn a_click_bringing_a_block_in_front_leaves_its_bars_till_the_mouse_rests_or_cli
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 2, cx));
     cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.panels = PanelLook::Glass));
     let in_front = |cx: &VisualTestContext| {
         window
             .read_with(cx, |player_window, _| {
                 let front = (player_window.active_player()).map(|block| block.entity_id());
-                (player_window.players().iter()).position(|block| Some(block.entity_id()) == front)
+                (player_window.all_blocks().iter())
+                    .position(|block| Some(block.entity_id()) == front)
             })
             .unwrap()
     };
@@ -736,7 +750,7 @@ fn a_click_bringing_a_block_in_front_leaves_its_bars_till_the_mouse_rests_or_cli
 fn a_block_draws_its_picture_whole_or_filling_it(cx: &mut TestAppContext) {
     let (window, mut cx) = playing(cx);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players().remove(0))
+        .read_with(&cx, |player_window, _| player_window.all_blocks().remove(0))
         .unwrap();
     let view = testing::view_of(window, &block, &cx);
     let drawn = |cx: &mut VisualTestContext| {
@@ -832,7 +846,7 @@ fn a_stream_says_it_waits_only_while_it_plays(cx: &mut TestAppContext) {
     let played = |cx: &VisualTestContext| {
         window
             .read_with(cx, |player_window, cx| {
-                (player_window.players().first())
+                (player_window.all_blocks().first())
                     .is_some_and(|block| block.read(cx).bar_position() > 1.0)
             })
             .unwrap()
@@ -896,7 +910,7 @@ fn sound_files_sharing_a_cover_go_from_one_to_the_next_with_nothing_between(
     let first = |cx: &VisualTestContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -953,12 +967,13 @@ fn the_mouse_brings_a_block_in_front_or_only_a_click_as_settings_say(cx: &mut Te
             player_window.open_paths(vec![fixture("clip.mp4"), fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 2, cx));
     let in_front = |cx: &VisualTestContext| {
         window
             .read_with(cx, |player_window, _| {
                 let front = (player_window.active_player()).map(|block| block.entity_id());
-                (player_window.players().iter()).position(|block| Some(block.entity_id()) == front)
+                (player_window.all_blocks().iter())
+                    .position(|block| Some(block.entity_id()) == front)
             })
             .unwrap()
     };
@@ -990,7 +1005,9 @@ fn the_mouse_brings_a_block_in_front_or_only_a_click_as_settings_say(cx: &mut Te
 fn a_block_moved_away_lets_go_of_the_cover_it_held_here(cx: &mut TestAppContext) {
     let (window, mut cx) = playing(cx);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     let view = (window.view())
         .read_with(&cx, |view, _| view.view_of(&block))
@@ -1010,7 +1027,7 @@ fn a_block_moved_away_lets_go_of_the_cover_it_held_here(cx: &mut TestAppContext)
 /// The view drawing the window's only block.
 fn view_of_block(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<BlockView> {
     let block = window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap();
     (window.view())
         .read_with(cx, |view, _| view.view_of(&block))
@@ -1291,7 +1308,7 @@ fn a_sounds_cover_turns_over_into_none_and_back(cx: &mut TestAppContext) {
 fn with_motion_reduced_a_sounds_cover_changes_at_once(cx: &mut TestAppContext) {
     let (window, mut cx, block) = testing::playing_with_a_cover(cx, "cover-reduced-1");
     let view = view_of_block(window, &cx);
-    cx.update(|_, cx| ui::motion::reduce(true, cx));
+    cx.update(|_, cx| ui::motion::set_reduced(true, cx));
     let first = cover_frame(&view, &mut cx).faces.unwrap();
     let first_blur = cover_blur(&view, &mut cx).unwrap();
     let next = testing::sound_with_a_cover_of("cover-reduced-2", GREENS);

@@ -1,8 +1,10 @@
-//! Where a player's decoding, previewing and prefetching tell a test what
-//! they do, and ask how the test slows, holds or fails them: their hooks.
-//! Each does nothing but in a test, so a build that isn't one has none of
-//! a test's fields, and its hooks compile to nothing. A test's are in
-//! `tests/<file>_hooks.rs` beside the file that calls them.
+//! Hooks for tests in the decoding, the previews and the prefetching of a
+//! player.
+//!
+//! The code calls a hook to tell a test what happens, and to let a test slow
+//! it down, hold it or make it fail. In a normal build, the hooks have no data
+//! and compile to nothing. The versions for tests are in
+//! `tests/<file>_hooks.rs`, where `<file>` is the file that calls them.
 
 use std::path::Path;
 use std::sync::Arc;

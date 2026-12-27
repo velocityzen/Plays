@@ -1,6 +1,7 @@
-//! The connection to a server: MOO messages each way over a WebSocket,
-//! read on one thread while others write. A write that isn't taken in time
-//! closes it, as a frame half sent can't be gone on from.
+//! The connection to a server, which carries MOO messages over a WebSocket.
+//!
+//! One thread reads, and other threads can write. A write that takes too long
+//! closes the connection, because a partly sent frame cannot be continued.
 
 use std::io::{self, Write as _};
 use std::net::{Shutdown, SocketAddr, TcpStream};

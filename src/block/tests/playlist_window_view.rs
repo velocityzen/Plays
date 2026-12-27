@@ -96,7 +96,7 @@ fn opened(
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -1067,7 +1067,7 @@ fn two_blocks(
         })
         .unwrap();
     let blocks = |cx: &TestAppContext| {
-        (window.read_with(cx, |player_window, _| player_window.players())).unwrap()
+        (window.read_with(cx, |player_window, _| player_window.all_blocks())).unwrap()
     };
     testing::wait_until(&mut cx, |cx| {
         let blocks = blocks(cx);
@@ -1155,7 +1155,7 @@ fn a_right_click_opens_a_menu_for_the_rows_picked(cx: &mut TestAppContext) {
     assert!(item.right() <= list.right(), "kept in the window: {item:?}");
     assert_eq!(text_in(&mut playlist, "playlist-menu-copy"), "Copy Path");
     click(&mut playlist, "playlist-menu-top");
-    testing::faded(&mut playlist);
+    testing::finish_quick_fades(&mut playlist);
     assert!(offered(&mut playlist).is_empty(), "closed");
     assert_eq!(
         rows(&mut playlist),
@@ -1186,7 +1186,7 @@ fn a_right_click_opens_a_menu_for_the_rows_picked(cx: &mut TestAppContext) {
     // Escape closes it, then picks none.
     testing::right_click(&mut playlist, ROWS[0]);
     testing::press(&mut playlist, "escape");
-    testing::faded(&mut playlist);
+    testing::finish_quick_fades(&mut playlist);
     assert!(offered(&mut playlist).is_empty());
     assert_eq!(picked(&mut playlist), [0]);
     testing::press(&mut playlist, "escape");

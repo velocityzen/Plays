@@ -1,14 +1,18 @@
-//! Which frame of the clip a picture shows: its compared cells correlated
-//! with each frame's, as vectors of no mean and a length of one, which a
-//! player's brightness and contrast leave as they are.
+//! Matching of a captured picture to a frame of the clip.
+//!
+//! The score of a match is the correlation between the two thumbnails, which
+//! is a number from -1 to 1. Changes of brightness and contrast by the player
+//! do not change the score. Only the rows of
+//! [`COMPARED`](crate::thumb::COMPARED) count.
 
 use crate::metrics::Shown;
 use crate::thumb::{COMPARED_CELLS, Thumb};
 
-/// How well a picture must correlate with a frame to be taken for it. A
-/// frame shown correlates above 0.995 with itself, scaled and tone mapped
-/// as a player does; a picture of something else, or half of one frame
-/// and half of the next, stays far below.
+/// The lowest score at which a picture is accepted as a frame.
+///
+/// A correct match scores above 0.995, even if the player scales and tone maps
+/// the video. Another picture, or a mix of two frames, scores far below this
+/// limit.
 pub const MATCHED: f32 = 0.9;
 
 /// How much less than the best a frame may correlate and still be taken
@@ -23,20 +27,24 @@ const ALIKE: f32 = 0.0005;
 /// as a black frame is: it matches every frame alike, so none.
 const FLAT: f32 = 0.5;
 
-/// The frame a picture is, and how well it correlates with it.
+/// A frame that a picture was compared with, and its score.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Match {
+    /// The index of the frame in the clip.
     pub frame: usize,
+    /// The score, from -1 to 1. A higher score is a better match.
     pub score: f32,
 }
 
-/// A clip's frames, ready to be matched against.
+/// The frames of a clip, prepared for the comparison with pictures.
 pub struct Matcher {
     vectors: Vec<[f32; COMPARED_CELLS]>,
 }
 
 impl Matcher {
-    /// The frames `thumbs`, in order; a flat one matches nothing.
+    /// Creates a matcher for the frames `thumbs`, in the order of the clip.
+    ///
+    /// A frame with only one color, such as a black frame, never matches.
     pub fn new<'a>(thumbs: impl IntoIterator<Item = &'a Thumb>) -> Self {
         let vectors = thumbs
             .into_iter()
@@ -45,8 +53,12 @@ impl Matcher {
         Self { vectors }
     }
 
-    /// The frame `thumb` correlates with best, where it isn't flat; the
-    /// first of those that correlate as well.
+    /// Returns the frame with the highest score, even if that score is below
+    /// [`MATCHED`].
+    ///
+    /// If several frames have the same score, the first one is returned.
+    /// Returns `None` if the picture has only one color, or if there are no
+    /// frames.
     pub fn best(&self, thumb: &Thumb) -> Option<Match> {
         let picture = vector(thumb)?;
         let mut best: Option<Match> = None;
@@ -59,16 +71,23 @@ impl Matcher {
         best
     }
 
-    /// The frame `thumb` is, where it correlates well enough with one.
+    /// Returns the index of the frame with the best match, or `None` if no
+    /// frame reaches [`MATCHED`].
     pub fn frame(&self, thumb: &Thumb) -> Option<usize> {
         self.frame_near(thumb, None, None)
     }
 
-    /// The frame `thumb` is, where it correlates well enough with one. Of
-    /// frames that look the same: `last`, the frame shown before, if it's
-    /// one of them, as the picture hasn't changed; else the one nearest
-    /// `expected`, where it's known; else the one nearest `last`; else the
-    /// first.
+    /// Returns the index of the frame that the picture shows, or `None` if no
+    /// frame reaches [`MATCHED`].
+    ///
+    /// A clip can have several frames that look the same. The first of these
+    /// rules that applies then selects the frame:
+    ///
+    /// 1. The frame `last`, which was shown before, because the picture did
+    ///    not change.
+    /// 2. The frame nearest to `expected`.
+    /// 3. The frame nearest to `last`.
+    /// 4. The frame with the highest score.
     pub fn frame_near(
         &self,
         thumb: &Thumb,
@@ -102,12 +121,14 @@ impl Matcher {
         }
     }
 
-    /// The frame `thumb` is, playing on to `due`: of the frames that look
-    /// the same, those it correlates with as well as with the best and
-    /// those that look like the best, the one nearest `due`. Frames of a
-    /// still shot look like each other, but a picture of one correlates
-    /// better with some than others by chance: as the picture plays
-    /// through them, it's taken to.
+    /// Returns the index of the frame that the picture shows during playback,
+    /// or `None` if no frame reaches [`MATCHED`].
+    ///
+    /// `due` is the frame that playback must have reached. If several frames
+    /// look the same, the result is the one nearest to `due`. In a still shot,
+    /// a picture can score slightly higher with a wrong frame by chance, so
+    /// the score alone does not decide. If `due` is `None`, the result is the
+    /// frame with the highest score.
     pub fn frame_moving(&self, thumb: &Thumb, due: Option<usize>) -> Option<usize> {
         let picture = vector(thumb)?;
         let scores: Vec<f32> = self
@@ -133,8 +154,8 @@ impl Matcher {
     }
 }
 
-/// Whether frames `a` and `b` look alike, as compared: as like as frames
-/// whose pictures can't be told apart, or both flat.
+/// Returns `true` if a picture of `a` cannot be distinguished from a picture
+/// of `b`. Two frames with only one color also count as alike.
 pub fn looks_like(a: &Thumb, b: &Thumb) -> bool {
     match (vector(a), vector(b)) {
         (Some(a), Some(b)) => dot(&a, &b) >= 1.0 - ALIKE,
@@ -147,22 +168,25 @@ fn dot(a: &[f32; COMPARED_CELLS], b: &[f32; COMPARED_CELLS]) -> f32 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-/// What a picture is expected to show at a moment.
+/// The frame that a picture is expected to show.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Expected {
-    /// This frame: where a click landed, say.
+    /// This frame, for example the one at the position of a click.
     Frame(usize),
-    /// The picture moving on this many frames a second, playing: of frames
-    /// that look the same, the one it has got to is taken, rather than the
-    /// last, lest frames played that look like the one before be taken for
-    /// it showing still, and the next for one passed over.
+    /// A frame of a running playback that shows this many frames per second.
+    ///
+    /// If several frames look the same, the expected one is selected, and not
+    /// the last one. This prevents a false result in which the picture stands
+    /// still and then skips a frame.
     Moving(f64),
 }
 
-/// What the window showed: each picture taken, and when, matched to a
-/// frame as [`Matcher::frame_near`] does, from the last matched and what
-/// it's `expected` to show at its time; playing, as
-/// [`Matcher::frame_moving`] does.
+/// Matches each captured picture to a frame of the clip.
+///
+/// `taken` holds the pictures with their times. `expected` returns what a
+/// picture at a given time is expected to show, or `None` if this is not
+/// known. During playback, the match follows [`Matcher::frame_moving`]. At all
+/// other times, it follows [`Matcher::frame_near`].
 pub fn follow(
     taken: &[(f64, Thumb)],
     matcher: &Matcher,

@@ -1,25 +1,31 @@
-//! The AppKit side. The layer sits over the block in the window's layer
-//! tree, where AVKit wants it; `AVPictureInPictureController` shows what it
-//! is given in the floating window, and calls back a delegate of Plays' own
-//! (`PlaysPictureInPictureDelegate`) for its buttons and what happens to it.
+//! Picture in Picture with AppKit and AVKit.
 //!
-//! AVKit moves the layer's video into that window (one of this app's own),
-//! but at a size of its own rather than fitted to it, so while it is open
-//! the video is kept filling the window; the layer stays, hidden, over the
-//! block.
+//! A layer lies over the block in the layer tree of its window, as AVKit
+//! requires. An `AVPictureInPictureController` shows the content of this layer
+//! in the floating window. It reports the buttons and the state of that window
+//! to a delegate, `PlaysPictureInPictureDelegate`.
 //!
-//! Frames go over as sample buffers marked to show at once, as the block's
-//! player says they are due. The layer's timebase only follows playback for
-//! the window's progress bar. VideoToolbox surfaces go tagged with their
-//! colors (HDR included); converted frames are copied into BGRA buffers.
-//! Turned or mirrored videos are turned by VideoToolbox first, from macOS
-//! 13. Frames are cropped and shaped as the block shows them, on the GPU,
-//! and once the window is open scaled to its size in pixels, subtitles or
-//! not; then, in one pass on the GPU (`compose`), Dolby Vision is reshaped
-//! into plain HDR10, a surface's gamma bent into them, the subtitles
-//! showing laid over, and, before macOS 13, they're turned. Each time
-//! their size changes, AVKit lays the video out anew, zoomed, until
-//! `follow_window` puts it back.
+//! AVKit moves the video of the layer into the floating window, but at a size
+//! of its own. Plays therefore makes the video fill the window while it is
+//! open. The layer stays over the block, hidden.
+//!
+//! The player decides when each frame is due, and its sample buffer is marked
+//! to show immediately. The timebase of the layer is only for the progress bar
+//! of the window. A timebase is a clock that Core Media can follow.
+//!
+//! Each frame goes through these steps:
+//!
+//! - VideoToolbox surfaces keep their color tags, and HDR stays HDR. Converted
+//!   frames are copied into BGRA buffers.
+//! - VideoToolbox rotates and mirrors the frame. If it cannot, `compose` does
+//!   this later.
+//! - The GPU crops the frame, and scales it to the size of the window in
+//!   pixels.
+//! - One pass on the GPU (`compose`) changes Dolby Vision into plain HDR10,
+//!   applies the gamma, and draws the subtitles.
+//!
+//! When the size of the frames changes, AVKit lays out the video again, too
+//! large. `follow_window` corrects this.
 
 use std::ptr;
 use std::sync::{Arc, OnceLock};
@@ -91,10 +97,11 @@ fn close(a: CGRect, b: CGRect) -> bool {
     .all(|(a, b)| (a - b).abs() < 0.5)
 }
 
-/// Whether this Mac can show Picture in Picture of sample buffers, the
-/// frames Plays decodes itself: macOS 26 and later. AVKit says it can from
-/// macOS 12, but before 26 it never gets ready to, letting only iOS show
-/// such frames then; where it can't, Plays has no Picture in Picture.
+/// Returns `true` if this Mac can show frames that Plays decodes in Picture in
+/// Picture.
+///
+/// This needs macOS 26 or later. AVKit reports support from macOS 12, but on a
+/// Mac it never becomes ready before macOS 26.
 pub fn supported() -> bool {
     static SUPPORTED: OnceLock<bool> = OnceLock::new();
     *SUPPORTED.get_or_init(|| {
@@ -114,7 +121,8 @@ fn shows_its_own_frames(major: isize) -> bool {
     major >= 26 || major == 16
 }
 
-/// This Mac's system, as a note names it: "macOS 15.7.5".
+/// Returns the name and version of the system for a note, such as "macOS
+/// 15.7.5".
 pub fn system() -> String {
     let version = NSProcessInfo::processInfo().operatingSystemVersion();
     let (major, minor, patch) = (
@@ -180,8 +188,10 @@ fn describe(error: Option<&NSError>) -> String {
     )
 }
 
-/// A block in Picture in Picture: the layer its frames go to, and AVKit's
-/// controller showing it. Closes the window when dropped.
+/// A block in Picture in Picture.
+///
+/// It has the layer for the frames, and the controller of AVKit that shows the
+/// layer. When it is dropped, the floating window closes.
 pub struct Pip {
     layer: Retained<AVSampleBufferDisplayLayer>,
     controller: Retained<AVPictureInPictureController>,
@@ -218,10 +228,18 @@ pub struct Pip {
 }
 
 impl Pip {
-    /// Picture in Picture for a block whose picture shows at `frame` in
-    /// `window`, which plays a live stream if `live`. It shows once it has
-    /// frames (`show`) and AVKit is ready (`start_when_possible`); what
-    /// happens then comes through `events`.
+    /// Creates Picture in Picture for a block.
+    ///
+    /// `frame` is the area of the picture in `window`, and `live` is `true`
+    /// for a live stream. The floating window does not open yet. First pass a
+    /// frame to [`show`](Self::show), and then call
+    /// [`start_when_possible`](Self::start_when_possible). Everything that
+    /// happens to the window comes through `events`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system does not support Picture in Picture, or
+    /// if AVKit does not create a controller.
     pub fn new(
         window: &Window,
         frame: Bounds<Pixels>,
@@ -286,8 +304,10 @@ impl Pip {
         })
     }
 
-    /// Hand over `picture` as the block shows it, `framing` it so, unless
-    /// it is already showing so.
+    /// Shows `picture` with the crop, the shape and the rotation of `framing`.
+    ///
+    /// If the window already shows the same picture in the same way, the
+    /// method does nothing.
     pub fn show(&mut self, picture: &Picture, framing: &Framing) {
         // Converted frames have it already; surfaces get it as drawn.
         let gamma = match picture {
@@ -336,12 +356,13 @@ impl Pip {
         }
     }
 
-    /// Whether a frame has gone to the layer.
+    /// Returns `true` if at least one frame was given to the layer.
     pub fn has_shown(&self) -> bool {
         self.has_shown
     }
 
-    /// Keep the window's buttons and progress with playback.
+    /// Updates the buttons and the progress bar of the window with the state
+    /// of playback.
     pub fn update(&mut self, playback: Playback) {
         let told = &self.shared.playback;
         let changed = keep_up(self.timebase.as_deref(), &mut self.running, told, playback);
@@ -351,8 +372,10 @@ impl Pip {
         }
     }
 
-    /// Open the window once AVKit can (it needs a frame in the layer first).
-    /// Whether it was asked to.
+    /// Opens the window if AVKit is ready. AVKit needs a frame in the layer
+    /// first.
+    ///
+    /// Returns `true` if the window was asked to open, now or earlier.
     pub fn start_when_possible(&mut self) -> bool {
         // SAFETY: on the main thread, as AVKit's controller is used; the
         // layer's sublayers are layers.
@@ -369,10 +392,11 @@ impl Pip {
         self.asked
     }
 
-    /// While the window is open, keep the video filling it. AVKit moves the
-    /// layer's video into it at a size and scale of its own, bigger than the
-    /// window, which then shows only part of the picture, and puts an opaque
-    /// view over part of it.
+    /// Makes the video fill the open window. Call it regularly.
+    ///
+    /// AVKit gives the video a size that is larger than the window, so that
+    /// only a part of the picture shows. It also covers a part of the video
+    /// with an opaque view, which this method hides.
     pub fn follow_window(&mut self) {
         let Some(video) = &self.video else {
             return;
@@ -437,20 +461,22 @@ impl Pip {
         CATransaction::commit();
     }
 
-    /// The size frames of `picture` size (as they show, turned) go at,
-    /// framed so, which the subtitles are laid out for (`Fitting::size`).
+    /// Returns the size in pixels at which the subtitles must be laid out.
+    ///
+    /// `picture` is the size of the frames after they are rotated, and
+    /// `framing` is how the block shows them.
     pub fn subtitle_size(&self, picture: (u32, u32), framing: &Framing) -> (u32, u32) {
         self.fitting.size(picture, framing)
     }
 
-    /// Draw these subtitles into the frames from now on, or none.
+    /// Sets the subtitles to draw into the next frames. `None` removes them.
     pub fn set_subtitles(&mut self, subtitles: Option<Subtitles>) {
         self.fitting.set_subtitles(subtitles);
         self.revision += 1;
     }
 
-    /// Show or hide the layer over the block; hidden while the video is in
-    /// its own window.
+    /// Shows or hides the layer over the block. Hide it while the video is in
+    /// the floating window.
     pub fn set_layer_visible(&self, visible: bool) {
         CATransaction::begin();
         CATransaction::setDisableActions(true);

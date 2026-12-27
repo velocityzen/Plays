@@ -1,5 +1,7 @@
-//! macOS's own colors, read from AppKit: the window background, label and
-//! separator colors, the user's accent color and the system red.
+//! The colors of macOS, read from AppKit.
+//!
+//! These are the colors for the window background, labels and separators, the
+//! accent color of the user, and the system red.
 
 pub use os::palette;
 

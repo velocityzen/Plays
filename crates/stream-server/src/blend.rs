@@ -1,9 +1,11 @@
-//! Subtitles drawn into a cast's frames on the CPU: a display set's images
-//! scaled into patches of the frame, text drawn into tiles of it, in the
-//! frame's colors, and those blended into each NV12 or P010 frame while
-//! they show. Linux's casts draw so (`layer+linux.rs`); on macOS the GPU
-//! does (`layer+macos.rs`), and these are what it's checked against and
-//! measured by.
+//! Subtitles that the CPU draws and blends into frames.
+//!
+//! The images of a bitmap subtitle become patches, scaled and in the colors of
+//! the frame. Text goes into tiles, which also become patches. The patches are
+//! then blended into each NV12 or P010 frame.
+//!
+//! Casts on Linux use this module. On macOS the GPU does this work, and only
+//! tests and benchmarks use this module.
 
 use ffmpeg::format::Pixel;
 use ffmpeg::frame;
@@ -28,6 +30,10 @@ pub(crate) struct Patch {
 }
 
 impl Patch {
+    /// Creates a patch at a position in the frame.
+    ///
+    /// `pixels` has the pixels row by row, premultiplied, as `Coding::ycbcr`
+    /// gives them.
     pub fn new(x: usize, y: usize, width: usize, height: usize, pixels: Vec<[f32; 4]>) -> Self {
         let mut patch = Self {
             x,
@@ -403,7 +409,8 @@ fn blend_sample<D: Depth>(
 }
 
 impl Coding {
-    /// An sRGB color as these frames' transfer has it (`Transfer::encode`).
+    /// Converts an sRGB color to the signal of the frames, see
+    /// `Transfer::encode`.
     pub fn signal(&self, srgb: [f32; 3]) -> [f32; 3] {
         self.transfer.encode(srgb.map(f64::from))
     }
@@ -424,6 +431,7 @@ pub(crate) struct Tiles {
 }
 
 impl Tiles {
+    /// Creates empty tiles for frames of a size in pixels.
     pub fn new(size: (usize, usize), coding: Coding) -> Self {
         Self {
             size,
@@ -432,7 +440,7 @@ impl Tiles {
         }
     }
 
-    /// Each tile drawn into, as a patch of the frame in its colors.
+    /// Returns a patch for each tile that something was drawn into.
     pub fn patches(self) -> Vec<Patch> {
         let (frame_width, frame_height) = self.size;
         let across = frame_width.div_ceil(TILE);

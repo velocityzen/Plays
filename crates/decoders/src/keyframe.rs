@@ -1,15 +1,22 @@
-//! Which of an H.264 or HEVC stream's keyframes decoding can go on from
-//! after a seek with what it decoded before left as it was: those nothing
-//! decoded from on refers past. VideoToolbox keeps the frames it refers to
-//! through FFmpeg's flush, so a decoder there is kept on one of those, and
-//! opened again on any other, an open GOP's H.264 I-frame.
+//! Finds the keyframes of H.264 and HEVC streams where decoding can start
+//! without earlier frames.
+//!
+//! This is important after a seek. Some decoders, such as VideoToolbox, keep
+//! their old reference frames after a flush. Such a decoder can continue only
+//! at a keyframe after which no picture refers to an earlier one. At other
+//! keyframes, such as the I-frames of an open GOP in H.264, it must be opened
+//! again. An open GOP is a group of pictures that can refer to the group
+//! before it.
 
 use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
 use crate::base_layer::{Framing, layer, units};
 
-/// Tells which of a stream's keyframes start afresh.
+/// Examines the packets of one H.264 or HEVC stream.
+///
+/// All methods look at the first slice of the base layer in a packet. A slice
+/// is a part of a picture.
 #[derive(Debug)]
 pub struct Keyframes {
     codec: Codec,
@@ -36,7 +43,8 @@ const IRAP: std::ops::RangeInclusive<u8> = 16..=21;
 const CLOSED: std::ops::RangeInclusive<u8> = 16..=20;
 
 impl Keyframes {
-    /// For an H.264 or HEVC stream; `None` for any other.
+    /// Creates a value for a stream. Returns `None` if the stream is not H.264
+    /// or HEVC.
     pub fn of(parameters: &codec::Parameters) -> Option<Self> {
         let extradata = ffmpeg_safe::extradata(parameters);
         let (codec, framing) = match parameters.id() {
@@ -47,19 +55,25 @@ impl Keyframes {
         Some(Self { codec, framing })
     }
 
-    /// Whether the picture in `packet` starts afresh, its leading pictures
-    /// passed over: an H.264 IDR, or an HEVC IRAP; by the kind of its first
-    /// slice, of its base layer. Not a packet with no slice, or one that
-    /// can't be read.
+    /// Returns `true` if decoding can start at `packet`, apart from its
+    /// leading pictures.
+    ///
+    /// Leading pictures come after the keyframe in the stream, but are shown
+    /// before it. They can refer to earlier frames, and are not decoded after
+    /// a seek. The result is `true` for an IDR picture of H.264, and for an
+    /// IDR, BLA or CRA picture of HEVC. It is `false` for a packet without a
+    /// slice, or one that cannot be read.
     pub fn starts_afresh(&self, packet: &[u8]) -> bool {
         self.starts_with(packet, IRAP)
     }
 
-    /// Whether the picture in `packet` closes off those before it: none
-    /// decoded from it on refers to one before it, nor shows before one,
-    /// so a decoder that's decoded none of those decodes and shows all
-    /// it should from there. An H.264 IDR, or an HEVC IDR or BLA; by the
-    /// kind of its first slice, of its base layer.
+    /// Returns `true` if all pictures from `packet` on are independent of the
+    /// pictures before it.
+    ///
+    /// A new decoder can then start at this packet without the loss of a
+    /// picture. The result is `true` for an IDR picture of H.264, and for an
+    /// IDR or BLA picture of HEVC. It is `false` for a packet without a slice,
+    /// or one that cannot be read.
     pub fn closes(&self, packet: &[u8]) -> bool {
         self.starts_with(packet, CLOSED)
     }
@@ -75,12 +89,12 @@ impl Keyframes {
             })
     }
 
-    /// Whether the picture in `packet` may be referred to by others, and
-    /// so is decoded on the way to a seek's target: not an H.264 picture
-    /// not for reference (`nal_ref_idc` 0), nor an HEVC sub-layer
-    /// non-reference one (a kind under 16 and even), which FFmpeg passes
-    /// over there (`Discard::NonReference`); by its first slice, of its
-    /// base layer. One with no slice, or that can't be read, may be.
+    /// Returns `true` if other pictures can refer to the picture in `packet`.
+    ///
+    /// Such a picture must be decoded on the way to the target of a seek. All
+    /// others can be left out, as FFmpeg does with `Discard::NonReference`.
+    /// The result is also `true` for a packet without a slice, or one that
+    /// cannot be read.
     pub fn referred_to(&self, packet: &[u8]) -> bool {
         let Some((kind, &header)) = units(packet, self.framing).and_then(|units| {
             (units.iter()).find_map(|unit| Some((self.slice(unit)?, unit.first()?)))

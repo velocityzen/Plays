@@ -19,9 +19,11 @@ fn playing(
             player_window.open_paths(paths, cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, files.len(), cx));
+    testing::wait_until(&mut cx, |cx| {
+        testing::tick_and_check_started(window, files.len(), cx)
+    });
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     (cx, window, blocks)
 }

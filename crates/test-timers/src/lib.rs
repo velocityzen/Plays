@@ -1,60 +1,73 @@
-//! The timers in the workspace's test files. A test waits for a state,
-//! not for an amount of time: one that sleeps, times itself, waits at most
-//! so long or loops until a deadline fails when the machine is busy. The
-//! files that still have timers are listed in `allowed`, each with how
-//! many it has, and this crate's tests fail where a file has more, so no
-//! test gains a timer, or fewer, so the list goes down as timers go.
+//! Counts the timers in the test files of the workspace, so that no test gets
+//! a new one.
+//!
+//! A test must wait for a state, and not for an amount of time. A test that
+//! sleeps, measures time or has a time limit can fail when the computer is
+//! busy.
+//!
+//! The file `allowed` lists the test files that still have timers, with the
+//! number for each file. The tests of this crate fail if a file has more
+//! timers than the list allows. They also fail if it has fewer, so that the
+//! list stays correct.
+//!
+//! The type [`List`] and the function [`files`] are also useful for other
+//! searches of this kind.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 
-/// The list of the files that still have timers.
+/// The list of test files that still have timers.
 pub const LIST: List = List {
     path: "crates/test-timers/allowed",
     what: "timers",
     why: "a test waits for a state, not for time",
 };
 
-/// A list of the files that still have some of what's to go, each with how
-/// many: none gains one, and the list goes down as they go.
+/// A list of files that still contain something unwanted, with the number for
+/// each file.
+///
+/// No number can increase, and each number must be corrected when it
+/// decreases.
 #[derive(Clone, Copy, Debug)]
 pub struct List {
-    /// Where it is, from the workspace.
+    /// The path of the list, which starts at the root of the workspace.
     pub path: &'static str,
-    /// What the files have.
+    /// The unwanted things, in words. This text appears in the messages.
     pub what: &'static str,
-    /// Why no file is to gain one.
+    /// The reason that a file must not get more of them.
     pub why: &'static str,
 }
 
-/// How a test waits on the clock.
+/// The way in which a test depends on the clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// Sleeps, as `thread::sleep` and `sleep_until` do.
+    /// It sleeps, for example with `thread::sleep` or `sleep_until`.
     Sleep,
-    /// Times itself, with `.elapsed()`, or the clock read less a time
-    /// before, as `Instant::now().duration_since(start)` or
-    /// `Instant::now() - start`.
+    /// It measures time, for example with `.elapsed()` or `Instant::now() -
+    /// start`.
     Elapsed,
-    /// Waits at most so long, or till a time, as `recv_timeout`,
-    /// `set_read_timeout`, `wait_timeout_while` and `recv_deadline` do.
+    /// It waits with a time limit, for example with `recv_timeout`,
+    /// `set_read_timeout` or `recv_deadline`.
     Timeout,
-    /// Compares the clock with a deadline, as `Instant::now() < deadline`.
+    /// It compares the clock with a time, for example with `Instant::now() <
+    /// deadline`.
     Deadline,
 }
 
-/// A timer in a file: its line, counted from 1, and how it waits.
+/// A timer in a source file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timer {
+    /// The line of the timer. The first line has the number 1.
     pub line: usize,
+    /// The way in which the timer depends on the clock.
     pub kind: Kind,
 }
 
-/// The timers in a file's text, in order. Comments and the text of
-/// strings have none: a test script's `plays.sleep(1)` in a string isn't
-/// this test's.
+/// Returns the timers in the source code `text`, in the order of their lines.
+///
+/// Comments and the content of strings are ignored.
 pub fn timers(text: &str) -> Vec<Timer> {
     let mut found = Vec::new();
     for (index, code) in blanked(text).lines().enumerate() {
@@ -77,8 +90,10 @@ pub fn timers(text: &str) -> Vec<Timer> {
     found
 }
 
-/// `text` with its comments, strings and characters made spaces, so that
-/// only code is left, on the lines it was on.
+/// Returns the source code `text` with spaces in place of comments, strings
+/// and character literals.
+///
+/// The line breaks stay, so the remaining code keeps its line numbers.
 pub fn blanked(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut code = String::with_capacity(text.len());
@@ -316,8 +331,11 @@ fn deadlines(code: &str) -> usize {
         .count()
 }
 
-/// Whether a file, by its path in the workspace, is tests' code: in a
-/// `tests` or `testing` folder, or a `testing.rs` or `fake.rs`.
+/// Returns `true` if the file at `path` contains code for tests. The path
+/// starts at the root of the workspace.
+///
+/// These are the Rust files in folders with the name `tests` or `testing`, and
+/// all files with the name `testing.rs` or `fake.rs`.
 pub fn is_test_file(path: &str) -> bool {
     let Some(file) = path.strip_suffix(".rs") else {
         return false;
@@ -327,8 +345,15 @@ pub fn is_test_file(path: &str) -> bool {
     name == "testing" || name == "fake" || parts.any(|part| part == "tests" || part == "testing")
 }
 
-/// The timers in each test file in `src/` and `crates/` under `root`, by
-/// its path from there; files with none left out.
+/// Returns the timers in all test files of the workspace at `root`, by path.
+///
+/// The function reads the folders `src` and `crates`. The paths start at
+/// `root`. Files without timers are not included.
+///
+/// # Errors
+///
+/// Returns an error if a folder or a file cannot be read, or if a file is not
+/// UTF-8 text.
 pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Vec<Timer>>> {
     Ok(files(root, is_test_file)?
         .into_iter()
@@ -337,8 +362,16 @@ pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Vec<Timer>>> {
         .collect())
 }
 
-/// The text of each file in `src/` and `crates/` under `root` that's
-/// `wanted`, by its path from there.
+/// Returns the text of all files in `src` and `crates` for which `wanted`
+/// returns `true`, by path.
+///
+/// The paths start at `root`. Folders with the name `target` and hidden
+/// folders are ignored.
+///
+/// # Errors
+///
+/// Returns an error if a folder or a file cannot be read, or if a file is not
+/// UTF-8 text.
 pub fn files(root: &Path, wanted: fn(&str) -> bool) -> io::Result<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     for folder in ["src", "crates"] {
@@ -370,7 +403,10 @@ fn files_into(
     Ok(())
 }
 
-/// What's wrong with the timers found, against those `allowed`.
+/// Compares the timers in the files with the numbers in the list, and returns
+/// a message for each difference.
+///
+/// `found` comes from [`scan`], and `allowed` comes from [`List::allowed`].
 pub fn problems(
     found: &BTreeMap<String, Vec<Timer>>,
     allowed: &BTreeMap<String, usize>,
@@ -387,9 +423,16 @@ pub fn problems(
 }
 
 impl List {
-    /// The files of the list whose text is `list`, each with how many it
-    /// may have: a line each, `path count`; blank lines and `#` comments
-    /// skipped.
+    /// Reads the text of the list, and returns the allowed number for each
+    /// file.
+    ///
+    /// Each line contains a path, a space and a number. Empty lines and lines
+    /// that start with `#` are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message with the line number if a line does not have this
+    /// form.
     pub fn allowed(&self, list: &str) -> Result<BTreeMap<String, usize>, String> {
         let mut allowed = BTreeMap::new();
         for (index, line) in list.lines().enumerate() {
@@ -409,9 +452,12 @@ impl List {
         Ok(allowed)
     }
 
-    /// What's wrong with what's `found` in each file, each by its line and
-    /// its name, against how many are `allowed`: a file with more than it
-    /// lists, each named; one with fewer, or none, whose line is to change.
+    /// Compares the things in the files with the numbers in the list, and
+    /// returns a message for each difference.
+    ///
+    /// `found` contains the line and the name of each thing, by path. If a
+    /// file has more than `allowed`, the message names all of them. If a file
+    /// has fewer, the message says how to correct the list.
     pub fn problems(
         &self,
         found: &BTreeMap<String, Vec<(usize, String)>>,

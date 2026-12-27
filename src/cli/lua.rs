@@ -1,17 +1,26 @@
-//! The Lua scripts `plays do` runs: a file, `-e` code or stdin, run here,
-//! a client of the Plays running as the command line is. `plays` holds
-//! what a script is given, calls Plays' commands, on a block or a window
-//! it holds too (`handles`), waits (`waiting`),
-//! registers handlers (`handlers`), starts timers (`timers`), runs
-//! programs (`exec`), lists folders (`folders`) and reads and writes JSON
-//! (`json`); what the script returns is printed as JSON, and then, if it
-//! has handlers or timers, it runs on (`listening`). What it waits for
-//! comes to its inbox (`inbox`).
+//! The Lua scripts of `plays do`.
 //!
-//! JSON and Lua: null is nil, and `plays.null` sends one; an object or a
-//! list is a table, a list from Plays staying one, so a table is a list if
-//! it came as one or has items from 1, else an object; integers stay
-//! integers and other numbers floats, both ways.
+//! A script comes from a file, from `-e` or from stdin. It runs in this
+//! process, which is a client of the running Plays, like the rest of the
+//! command line. The global table `plays` gives a script the following:
+//!
+//! - the arguments of the script and the commands of Plays, also for one block
+//!   or window (`handles`)
+//! - waits for a time or an event (`waiting`)
+//! - event handlers (`handlers`) and timers (`timers`)
+//! - other programs (`exec`), lists of folders (`folders`) and JSON (`json`)
+//!
+//! The return value of the script is printed as JSON. If the script has
+//! handlers or timers, it then continues to run (`listening`). The inbox
+//! (`inbox`) collects everything that a script waits for.
+//!
+//! # Conversion between JSON and Lua
+//!
+//! - A JSON null becomes `nil`. To send a null, use `plays.null`.
+//! - A JSON object or list becomes a table. A table becomes a list if it came
+//!   from Plays as a list or has items from index 1. Any other table becomes
+//!   an object.
+//! - Integers stay integers, and other numbers are floats, in both directions.
 
 mod check;
 mod definitions;
@@ -42,8 +51,8 @@ use self::exec::Programs;
 use self::handlers::Handlers;
 use self::handles::Kind;
 use self::inbox::Inbox;
+pub use self::listening::Limits;
 use self::listening::Listener;
-pub use self::listening::Listening;
 use self::stopping::OnStop;
 use self::timers::Timers;
 use super::{Done, Session, Stop, show};
@@ -54,22 +63,27 @@ use crate::api::{self, Error, Scope, Target};
 /// What a script stopped by `plays.stop` fails with, step after step.
 const STOPPED: &str = "stopped";
 
-/// A script to run: its code, its name in what an error says, and the
-/// folder `require` looks in first.
+/// A script to run.
+///
+/// It holds the code, the name that error messages use, and the folder where
+/// `require` looks first.
 pub struct Script {
     code: Vec<u8>,
     name: String,
     folder: Option<PathBuf>,
 }
 
-/// Whether `name`, given to `plays do`, is a script: a file when it ends in
-/// .lua or has a slash, stdin when `-`; else a command's id.
+/// Returns `true` if the argument `name` of `plays do` is a script and not the
+/// id of a command.
+///
+/// A script is `-` for stdin, or a file name that ends in `.lua` or contains a
+/// slash.
 pub fn is_script(name: &str) -> bool {
     name == "-" || name.ends_with(".lua") || name.contains('/')
 }
 
 impl Script {
-    /// `code`, given with `-e`.
+    /// Creates a script from the code that was given with `-e`.
     pub fn inline(code: String) -> Self {
         Self {
             code: code.into_bytes(),
@@ -78,7 +92,8 @@ impl Script {
         }
     }
 
-    /// The script `name` names: read from `input` for `-`, else the file.
+    /// Reads the script `name`, from `input` if the name is `-`, or else from
+    /// the file.
     pub fn read(name: &str, input: &mut dyn Read) -> Result<Self, Stop> {
         if name == "-" {
             let mut code = Vec::new();
@@ -104,9 +119,10 @@ impl Script {
     }
 }
 
-/// `plays do --check`: the mistakes in `script`, found without running it
-/// or asking Plays, each a line on `out`, `FILE:LINE:COLUMN: WHAT`; exit
-/// status 1 if there are any.
+/// Prints the mistakes in `script` without running it, for `plays do --check`.
+///
+/// This does not connect to Plays. Each mistake is one line in the form
+/// `FILE:LINE:COLUMN: MESSAGE`. The exit status is 1 if there are mistakes.
 pub fn check(out: &mut dyn Write, script: &Script) -> Done {
     let name = script.name.strip_prefix(['@', '=']).unwrap_or(&script.name);
     let problems = check::check(&String::from_utf8_lossy(&script.code));
@@ -120,10 +136,13 @@ pub fn check(out: &mut dyn Write, script: &Script) -> Done {
     }
 }
 
-/// Run `script` with `args`, on the window and block `-w` and `-b` name,
-/// else the window in front and the block keys go to in it: print what it
-/// returns, then run on as `listening` says, if it has handlers or timers.
-pub fn run(session: &mut Session, script: Script, args: Value, listening: Listening) -> Done {
+/// Runs `script` with the arguments `args`.
+///
+/// The script acts on the window of `-w` and the block of `-b`. By default,
+/// these are the front window and its focused block. After the first run, this
+/// prints what the script returned. If the script has handlers or timers, it
+/// continues to run as `listening` says.
+pub fn run(session: &mut Session, script: Script, args: Value, listening: Limits) -> Done {
     let clock = session.clock.clone();
     let ends = listening.at_most.map(|at_most| clock.after(at_most));
     let here = whereabouts(session)?;
@@ -216,7 +235,7 @@ pub fn run(session: &mut Session, script: Script, args: Value, listening: Listen
     });
     let (ran, on_stop_ran, interrupted) = ran.map_err(failed)?;
     // Ended by `--for`, wherever it was, as listening ends by it.
-    let ran = if inbox.borrow().over() {
+    let ran = if inbox.borrow().is_over() {
         Ok(Ok(()))
     } else {
         ran
@@ -244,8 +263,8 @@ impl Stopping<'_> {
         if self.inbox.borrow().plays_gone() {
             return Ok(());
         }
-        stopping::calm(self.lua);
-        self.inbox.borrow_mut().calm();
+        stopping::clear_interrupt(self.lua);
+        self.inbox.borrow_mut().remove_limit();
         self.here.replace(script);
         self.programs.part(|| function.call::<()>(()))
     }
@@ -437,8 +456,10 @@ fn hold(
     Ok(Answer(Ok(LuaValue::Table(handle))))
 }
 
-/// What a call, a wait, a program or JSON hands a script: the value alone,
-/// or nil and why not, as Lua's own functions do.
+/// The result that a Lua function of `plays` gives to a script.
+///
+/// A success gives one value. A failure gives `nil` and the reason, like the
+/// standard functions of Lua.
 pub struct Answer(pub Result<LuaValue, String>);
 
 impl IntoLuaMulti for Answer {
@@ -542,8 +563,11 @@ fn timer(
     stopped: &Cell<Option<u8>>,
     session: &RefCell<&mut Session>,
 ) -> mlua::Result<AnyUserData> {
-    if timers.count() >= timers::MOST {
-        let line = format!("plays: a script has at most {} timers\n", timers::MOST);
+    if timers.count() >= timers::MAX_TIMERS {
+        let line = format!(
+            "plays: a script has at most {} timers\n",
+            timers::MAX_TIMERS
+        );
         write_all(&mut *session.borrow_mut().err, line.as_bytes())?;
         stop(lua, Some(1), stopped)?;
     }

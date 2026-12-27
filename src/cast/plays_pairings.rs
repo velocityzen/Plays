@@ -1,9 +1,9 @@
-//! What pairing with other Plays left, kept in the app's folder
-//! (`plays.json`, its owner's alone): each Plays paired with, by its id,
-//! with its name for Settings. What proves this computer to each, and
-//! tells each from another, is kept in the system's keychain (`Keys`), as
-//! the pairing's own id; or in the file, where the keychain doesn't take
-//! it.
+//! The stored pairings with other copies of Plays.
+//!
+//! They are in `plays.json` in the app folder, which only the owner can read.
+//! The file has the id and the name of each paired Plays. The secrets of a
+//! pairing are in the keychain of the system ([`Keys`]), under the id of the
+//! pairing. They are in the file if the keychain does not accept them.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -20,7 +20,7 @@ use crate::files::{self, Folder, Saver};
 
 const FILE: &str = "plays.json";
 
-/// The keychain's service pairings with other Plays are kept as.
+/// The name of the service under which the keychain stores the pairings.
 pub const SERVICE: &str = "Plays on Plays";
 
 /// A Plays paired with.
@@ -43,10 +43,10 @@ struct Kept {
     receivers: BTreeMap<String, Receiver>,
 }
 
-/// The pairings, shared by the Plays target, which connects with them, and
-/// Settings, which can forget them. Without a folder, as in tests, they're
-/// kept while the app runs. Saved at once, or soon, off the UI thread, with
-/// the app's `Saver`.
+/// The pairings with other copies of Plays.
+///
+/// The Plays target connects with them, and Settings can remove them. Without
+/// a folder, as in tests, they stay in memory while the app runs.
 pub struct PlaysPairings {
     file: Option<PathBuf>,
     kept: Mutex<Kept>,
@@ -56,16 +56,18 @@ pub struct PlaysPairings {
     spawner: Spawner,
 }
 
-/// The app's pairings with other Plays, for Settings.
+/// The pairings of the app with other copies of Plays, for Settings.
 #[derive(Clone)]
 pub struct AppPlaysPairings(pub Arc<PlaysPairings>);
 
 impl gpui::Global for AppPlaysPairings {}
 
 impl PlaysPairings {
-    /// Those kept in `folder`, what proves this computer kept in `keys`,
-    /// where there are any: none if there's no file, or it can't be read,
-    /// in which case it's saved over once there's a pairing to keep.
+    /// Loads the pairings from `folder`, and uses `keys` for their secrets.
+    ///
+    /// If the file does not exist or cannot be read, there are none. An
+    /// unreadable file is kept with the suffix `.bad`. Without `keys`, the
+    /// secrets are stored in the file.
     pub fn load(folder: &Folder, keys: Option<Arc<dyn Keys>>) -> Self {
         let file = folder.file(FILE);
         let kept = file.as_deref().map(files::read_json).unwrap_or_default();
@@ -78,13 +80,14 @@ impl PlaysPairings {
         }
     }
 
-    /// These, what the keychain kept deleted where `spawner` says.
+    /// Sets where secrets are deleted from the keychain.
     #[cfg(test)]
     pub fn deleting_by(self, spawner: Spawner) -> Self {
         Self { spawner, ..self }
     }
 
-    /// These, saved soon, off the UI thread, by `saver`.
+    /// Saves later changes with `saver`, which writes them soon and not on the
+    /// UI thread. Without this, each change is written at once.
     pub fn saved_by(self, saver: Saver) -> Self {
         Self {
             saver: Some(saver),
@@ -92,19 +95,22 @@ impl PlaysPairings {
         }
     }
 
-    /// What pairing with the Plays `id` left, if it was paired with and it
-    /// can be read: none where the keychain no longer has it, or won't say,
-    /// so it's paired with again. The keychain may ask the user first, so
-    /// it's asked off the UI thread, as connecting is.
+    /// Returns the pairing with the Plays that has this id.
+    ///
+    /// Returns `None` if there is none, or if the keychain does not provide
+    /// it. The user must then pair again. The keychain can ask the user for
+    /// permission, so do not call this on the UI thread.
     pub fn paired(&self, id: &str) -> Option<Paired> {
         // Not held while the keychain's asked.
         let receiver = self.kept.lock().receivers.get(id)?.clone();
         read(&receiver, self.keys.as_ref())
     }
 
-    /// Keep what pairing with the Plays `id`, called `name`, left: in the
-    /// keychain, or where it doesn't take it, the file. What an earlier
-    /// pairing with it left is let go of.
+    /// Stores the pairing with the Plays that has this id and name, and
+    /// replaces an earlier one.
+    ///
+    /// The secrets go into the keychain, or into the file if the keychain does
+    /// not accept them.
     pub fn keep(&self, id: &str, name: &str, paired: &Paired) {
         let text = to_text(paired);
         let key = paired.id.clone();
@@ -140,17 +146,22 @@ impl PlaysPairings {
         }
     }
 
-    /// Forget the Plays `id`, which then asks for a PIN again.
+    /// Removes the pairing with the Plays that has this id. A later cast needs
+    /// the PIN again.
     pub fn forget(&self, id: &str) {
         if let Some(key) = self.take(id).and_then(|receiver| receiver.key) {
             let_go_of(key, "plays", self.keys.as_ref(), self.spawner);
         }
     }
 
-    /// Forget the Plays `id`, as `forget` does, and give `tell` what
-    /// pairing with it left, to ask it to forget this one too: where the
-    /// spawner says, off the UI thread, as the keychain may ask the user
-    /// first. What the keychain kept is deleted once `tell` is done.
+    /// Removes a pairing in the same way as [`forget`](Self::forget), and
+    /// passes it to `tell`.
+    ///
+    /// `tell` can then ask the other Plays to remove its side of the pairing.
+    /// It does not run on the UI thread, because the keychain can ask the user
+    /// for permission first. The secrets are deleted from the keychain after
+    /// `tell` returns. `tell` does not run if there is no pairing, or if the
+    /// keychain does not provide it.
     pub fn forget_telling(&self, id: &str, tell: impl FnOnce(Paired) + Send + 'static) {
         let Some(receiver) = self.take(id) else {
             return;
@@ -182,7 +193,7 @@ impl PlaysPairings {
         removed
     }
 
-    /// The Plays paired with, by name: id and name.
+    /// Returns the id and the name of each paired Plays, sorted by name.
     pub fn receivers(&self) -> Vec<(String, String)> {
         let kept = self.kept.lock();
         let mut receivers: Vec<(String, String)> = kept

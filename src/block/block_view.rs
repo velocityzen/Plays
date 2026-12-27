@@ -1,8 +1,10 @@
-//! What draws a block: the picture (or cover art) and subtitles, and over
-//! them a header with the file's name (`BlockHeaderView`), the controls
-//! (`BlockControlsView`), and notes on what shortcuts did. Each part is in
-//! its own file; `render` puts them together. It holds only what drawing
-//! needs; what the block plays, and how, is its `Block`'s.
+//! The view that draws a block.
+//!
+//! It draws the picture or the cover art, and the subtitles. Over them it
+//! draws a header with the file name (`BlockHeaderView`), the controls
+//! (`BlockControlsView`), and notes about what a shortcut did. Each part is in
+//! its own file, and `render` puts them together. The view holds only what is
+//! needed to draw. What the block plays, and how, is in its [`Block`].
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -40,63 +42,75 @@ use ui::fade::{Fade, Fades};
 use ui::theme::Theme;
 use ui::theme::motion::{COVER_TURN, LEVEL_FALLOFF};
 
-/// What a block's view tells its window. What its controls do, they run
-/// as commands (`send`).
+/// An event that the view of a block sends to its window.
+///
+/// The controls do not use these events. They run commands (`send`).
 pub enum BlockViewEvent {
-    /// The mouse came over it, or it was clicked: shortcuts go to this
-    /// block now.
+    /// The mouse moved over the block, or clicked it. Shortcuts apply to this
+    /// block from now on.
     Activate,
-    /// It was clicked: it's the block Go Back One Block comes back to.
+    /// The block was clicked. The command Go Back One Block can return to it.
     Pressed,
-    /// Its picture was clicked once: once the double-click time passes
-    /// with no move or press, the mouse counts as resting, so the bars and
-    /// the pointer go until it moves; but where the click brought the
-    /// block or its window in front (`to_front`), as moved, so they show
-    /// till it rests.
+    /// The picture was clicked once.
+    ///
+    /// If no second click or move follows in the double-click time, the
+    /// header, the controls and the pointer hide until the mouse moves. If the
+    /// click brought the block or its window to the front (`to_front`), they
+    /// stay until the mouse rests.
     PictureClicked { to_front: bool },
-    /// It started or stopped showing what's behind the window where its
-    /// video is see-through (`BlockView::see_through`).
+    /// The block started or stopped showing what is behind the window
+    /// (`BlockView::see_through`).
     SeeThrough,
-    /// What the menus show of its block changed by itself
+    /// Something changed that the menus show about the block
     /// (`BlockEvent::Changed`).
     Changed,
 }
 
-/// Where a block is in its window, and where the mouse is, as the window
-/// last said (`BlockView::set_layout`).
+/// The place of a block in its window, and the state of the mouse.
+///
+/// The window sets it with [`BlockView::set_layout`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlockLayout {
-    /// Shortcuts go to this block: the one the mouse was last over, or
-    /// clicked, or the keys went to.
+    /// Whether shortcuts apply to this block.
+    ///
+    /// This is the block that the mouse last moved over or clicked, or that
+    /// the keyboard selected.
     pub active: bool,
-    /// It was put in front from the keyboard, among other blocks, and the
-    /// mouse hasn't moved since: a ring shows which it is.
+    /// Whether a ring marks the block.
+    ///
+    /// The ring shows after the keyboard selected this block among others,
+    /// until the mouse moves.
     pub focus_ring: bool,
-    /// The block put in front as it opened, until another is.
+    /// The block that came to the front when it opened, until another block
+    /// comes to the front.
     pub opened: Option<EntityId>,
-    /// It fills the grid, the other blocks hidden.
+    /// Whether the block fills the grid and hides the other blocks.
     pub maximized: bool,
-    /// The only block in its window: there is nowhere to expand it to, and
-    /// popping it out would leave the window empty.
+    /// Whether this is the only block in its window. It then cannot be
+    /// maximized in the grid or moved to a new window.
     pub alone: bool,
-    /// It floats over the others: its picture and its header drag it about
-    /// the window.
+    /// Whether the block floats over the others. The user moves it by its
+    /// picture or its header.
     pub floating: bool,
-    /// In its window's top-left corner, where the macOS traffic lights are.
+    /// Whether the block is in the top left corner of the window, where macOS
+    /// shows the traffic lights.
     pub top_left: bool,
-    /// The controls show only while the mouse is over the block, which needs
-    /// the mouse in the window, and not resting (`mouse_idle`) unless it is
-    /// on the header or controls.
+    /// Whether the mouse is in the window.
+    ///
+    /// The controls show only while the mouse is over the block. If the mouse
+    /// rests (`mouse_idle`), they hide, unless it is on the header or the
+    /// controls.
     pub mouse_in_window: bool,
     pub mouse_idle: bool,
-    /// The window is being resized: the controls show wherever the mouse
-    /// is, so they're seen fitting it, until it rests.
+    /// Whether the user resizes the window now. The controls then show until
+    /// the mouse rests, wherever the mouse is.
     pub resizing: bool,
-    /// Its window shows video only: no panel over it, nor notes, nor
-    /// Skip, whatever it's set to show.
+    /// Whether the window shows only video. The panels, the notes and the Skip
+    /// button are then hidden.
     pub video_only: bool,
 }
 
+/// The view that draws a [`Block`] in its window.
 pub struct BlockView {
     /// What it draws.
     pub(super) block: Entity<Block>,
@@ -163,8 +177,8 @@ pub struct BlockView {
 impl EventEmitter<BlockViewEvent> for BlockView {}
 
 impl BlockView {
-    /// What draws `block` in `window`, whose frames are released through
-    /// `graveyard`.
+    /// Creates the view that draws `block` in `window`. The view releases its
+    /// pictures through `graveyard`.
     pub fn new(
         block: Entity<Block>,
         graveyard: Graveyard,
@@ -274,8 +288,8 @@ impl BlockView {
         }
     }
 
-    /// Take where the block is in its window, and where the mouse is, as
-    /// the window says; it redraws if that changed.
+    /// Sets the place of the block in its window, and the state of the mouse.
+    /// The view is drawn again if they changed.
     pub fn set_layout(&mut self, layout: BlockLayout, cx: &mut Context<Self>) {
         if self.layout.opened != layout.opened {
             self.stays_behind = layout.opened.is_some() && self.hovered;
@@ -315,16 +329,20 @@ impl BlockView {
         }
     }
 
-    /// Keeps its block playing (frame queues, end of file, looping) while
-    /// the window isn't drawing, for example when it is minimized, and
-    /// playing on once it has played to its end (`Block::background_tick`),
-    /// releasing the frames it retires.
+    /// Advances playback while the window does not draw, for example when it
+    /// is minimized.
+    ///
+    /// This also starts the next file after the end of the current one, and
+    /// releases the pictures that are no longer needed
+    /// (`Block::background_tick`).
     pub fn background_tick(&mut self, cx: &mut Context<Self>) {
         self.tick_unless_failing(cx);
     }
 
-    /// Its block moved to another window, which draws it from now on: what
-    /// it drew here goes. Call before letting go of the view.
+    /// Closes Picture in Picture and releases what the view drew, because the
+    /// block moved to another window.
+    ///
+    /// Call it before you drop the view.
     pub fn moved_away(&mut self, cx: &mut Context<Self>) {
         // Picture in Picture's layer is in the old window.
         self.close_picture_in_picture(cx);
@@ -343,8 +361,10 @@ impl BlockView {
         }
     }
 
-    /// Hand every frame its block drew to the graveyard; call before
-    /// letting go of the block.
+    /// Closes Picture in Picture, and moves all pictures that the block drew
+    /// to the graveyard.
+    ///
+    /// Call it before you drop the block.
     pub fn release_pictures(&mut self, cx: &mut Context<Self>) {
         self.close_picture_in_picture(cx);
         let pictures = self.block.update(cx, |block, _| block.take_pictures());
@@ -389,8 +409,8 @@ impl BlockView {
         }
     }
 
-    /// Whether the mouse is on the header or the controls, which keeps them
-    /// showing while it rests there.
+    /// Returns `true` if the mouse is on the header or the controls. They then
+    /// stay visible while the mouse rests.
     pub fn over_bars(&self) -> bool {
         self.header.hovered || self.controls.hovered
     }
@@ -586,7 +606,7 @@ impl BlockView {
         self.overlays.show(!self.layout.video_only, now, fades);
         self.bars
             .show(pinned || (mouse_in_window && self.hovered), now, fades);
-        if self.overlays.fading(now) || self.bars.fading(now) {
+        if self.overlays.is_fading(now) || self.bars.is_fading(now) {
             window.request_animation_frame();
         }
         let overlays = self.overlays.at(now);
@@ -717,7 +737,7 @@ impl BlockView {
         if !mode.cover_background {
             gone.extend(self.cover_background.take());
         }
-        let (now, over) = (ui::now(cx), ui::motion::taking(COVER_TURN, cx));
+        let (now, over) = (ui::now(cx), ui::motion::duration(COVER_TURN, cx));
         let block = self.block.read(cx);
         let cover = block.cover();
         if cover.is_some() || block.player().cover_known() {
@@ -754,8 +774,10 @@ impl BlockView {
         }
     }
 
-    /// Whether it shows what's behind the window where its video is
-    /// see-through, as Settings can say: its window has to let it.
+    /// Returns `true` if the transparent parts of the video show what is
+    /// behind the window.
+    ///
+    /// This depends on Settings, and the window must then be transparent too.
     pub fn see_through(&self) -> bool {
         self.see_through
     }

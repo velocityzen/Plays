@@ -844,15 +844,15 @@ fn a_stream_opened_is_in_open_recent_which_opens_it_again(cx: &mut TestAppContex
     let url = format!("http://{at}/clip.mp4");
     let open = Invocation::new("app.open").with_args(json!({"urls": [url]}));
     TestAppContext::update(&cx, |cx| api::run(open, cx)).unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     cx.run_until_parked();
     assert_eq!(open_recent_in_the_menu_bar(&cx), [format!("{at}/clip.mp4")]);
 
     cx.dispatch_action(OpenRecent(url.clone()));
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 2, cx));
     let played = window
         .read_with(&cx, |player_window, cx| {
-            let blocks = player_window.players().into_iter();
+            let blocks = player_window.all_blocks().into_iter();
             let sources = blocks.map(|block| block.read(cx).player().source().clone());
             sources.collect::<Vec<_>>()
         })
@@ -878,7 +878,7 @@ fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_s
             player_window.open_paths(vec![clip], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let windows = |cx: &TestAppContext| {
         cx.windows()
             .into_iter()
@@ -893,13 +893,13 @@ fn open_recent_with_command_held_adds_to_the_window_in_front_whatever_settings_s
     cx.dispatch_action(OpenRecent(recent.clone()));
     cx.run_until_parked();
     assert_eq!(windows(&cx), 1, "added to the window in front");
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 2, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 2, cx));
 
     cx.simulate_modifiers_change(Modifiers::none());
     cx.dispatch_action(OpenRecent(recent));
     testing::wait_until(&mut cx, |cx| windows(cx) == 2);
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players().len())
+        .read_with(&cx, |player_window, _| player_window.all_blocks().len())
         .unwrap();
     assert_eq!(blocks, 2);
 }
@@ -977,7 +977,7 @@ fn a_key_in_the_menu_bar_runs_only_what_it_would_in_the_window_in_front(cx: &mut
             player_window.open_paths(vec![testing::fixture("clip.mp4")], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let seek = api::Run::command("block.playback.seek_forward");
     let settings = api::Run::command("app.settings.open");
     cx.update(|window, _| window.activate_window());
@@ -1986,7 +1986,7 @@ fn checks_what_is_on_and_enables_what_can_run(cx: &mut TestAppContext) {
         window
             .read_with(cx, |player_window, cx| {
                 player_window
-                    .players()
+                    .all_blocks()
                     .iter()
                     .all(|block| block.read(cx).player().has_video())
             })
@@ -2074,7 +2074,7 @@ fn use_the_app(cx: &mut TestAppContext) -> VisualTestContext {
         api::run(Invocation::new("block.playback.pause"), cx)
     })
     .unwrap();
-    let block = TestAppContext::update(&cx, |cx| all::views(cx))[0].entity_id();
+    let block = TestAppContext::update(&cx, |cx| all::blocks(cx))[0].entity_id();
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.bring_block(block, cx)
@@ -2128,7 +2128,7 @@ fn two_blocks(
         })
         .unwrap();
     testing::wait_in_window(&mut cx, |cx| testing::shows(cx, "block-1"));
-    let blocks = TestAppContext::update(&cx, |cx| all::views(cx));
+    let blocks = TestAppContext::update(&cx, |cx| all::blocks(cx));
     let Ok(blocks) = <[_; 2]>::try_from(blocks) else {
         panic!("two blocks");
     };
@@ -2140,7 +2140,7 @@ fn two_blocks(
             player_window.bring_block(blocks[0].entity_id(), cx)
         })
         .unwrap();
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     (window, cx, blocks)
 }
 
@@ -2322,7 +2322,7 @@ fn the_menus_list_a_subtitle_file_found_beside_a_file_after_it_shows(cx: &mut Te
     testing::wait_until(&mut cx, |cx| front_is(window, Player::is_known, cx));
     // Started, and ticked as it started, so its record has nothing left to
     // tell but the subtitle file.
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     held.wait_reached(1);
     let subtitles = |cx: &mut VisualTestContext| menus_shown(cx).tracks[2].clone();
     assert_eq!(subtitles(&mut cx), Vec::<String>::new(), "none found yet");
@@ -2352,7 +2352,7 @@ fn the_menus_follow_a_block_playing_into_another_chapter(cx: &mut TestAppContext
     // Started too, and ticked as it started, so its record tells nothing
     // more as it plays on in the chapter.
     assert!(testing::play_until(&mut cx, |cx| {
-        chapter(cx) == json!(1) && testing::all_started(window, 1, cx)
+        chapter(cx) == json!(1) && testing::tick_and_check_started(window, 1, cx)
     }));
 
     let looked = looks(&mut cx);
@@ -2373,7 +2373,7 @@ fn cast_until(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestCo
         if done(cx) {
             return;
         }
-        testing::changed_since(seen);
+        testing::wait_for_change(seen);
     }
 }
 

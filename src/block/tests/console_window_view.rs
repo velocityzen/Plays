@@ -29,9 +29,11 @@ fn console_at(
             player_window.open_paths(vec![path], cx)
         })
         .unwrap();
-    testing::wait_until(&mut cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     run(&mut cx, &block, "block.console.window.on", Value::Null);
     let handle = cx
@@ -190,9 +192,11 @@ fn a_group_folded_in_one_console_window_folds_in_every_one(cx: &mut TestAppConte
             player_window.open_paths(files, cx)
         })
         .unwrap();
-    testing::wait_until(&mut player, |cx| testing::all_started(window, 2, cx));
+    testing::wait_until(&mut player, |cx| {
+        testing::tick_and_check_started(window, 2, cx)
+    });
     let blocks = window
-        .read_with(&player, |player_window, _| player_window.players())
+        .read_with(&player, |player_window, _| player_window.all_blocks())
         .unwrap();
     for block in &blocks {
         run(&mut player, block, "block.console.window.on", Value::Null);

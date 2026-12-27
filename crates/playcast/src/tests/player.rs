@@ -188,11 +188,11 @@ fn what_plays_is_decoded_onto_its_screen() {
         let known = until(&showing, |playback| playback.duration.is_some()).unwrap();
         let duration = known.duration.unwrap();
         assert!((duration - 27.4).abs() < 0.1, "{duration} of {url}");
-        let first = screen.picture_at(0.0).unwrap();
+        let first = screen.advance_to(0.0).unwrap();
         assert!(first.time.abs() < frame, "{} of {url}", first.time);
         player.seek(15.0);
         assert!(screen.wait_held(1), "{url}");
-        let sought = screen.picture_at(15.0).unwrap();
+        let sought = screen.advance_to(15.0).unwrap();
         assert!(
             (sought.time - 15.0).abs() < frame,
             "{} of {url}",
@@ -238,7 +238,7 @@ fn what_plays_goes_on_with_nothing_drawing_it() {
             break;
         }
         let to = position + step.as_secs_f64();
-        assert!(screen.decodes_to(to), "stuck short of {to} s");
+        assert!(screen.wait_decoded_to(to), "stuck short of {to} s");
         screen.fill(&mut heard, RATE, 0.0, clock.now());
         let silent = heard.iter().all(|&sample| sample == 0.0);
         assert!(!silent || position == 0.0, "silent at {position} s");

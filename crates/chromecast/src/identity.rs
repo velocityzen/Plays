@@ -1,10 +1,13 @@
-//! What a device is known by. Its TLS certificate lasts it a few days, and
-//! then it makes another, so it's asked for more (`DEVICE_AUTH`): the
-//! certificate it was made with, and what that one's key signed, a number
-//! of ours and the TLS certificate it shows. What shows a certificate of
-//! its own can't have that signed, so the key says which device it is,
-//! however often it makes another. A device that proves nothing is known by
-//! its TLS certificate. Whether the key is one of Google's isn't looked at.
+//! The lasting identity of a device.
+//!
+//! A device replaces its TLS certificate after some days, so the certificate
+//! alone cannot identify it for long. For this reason, the crate asks the
+//! device for its permanent certificate, with the `DEVICE_AUTH` messages. The
+//! device signs a random number and its current TLS certificate with the
+//! permanent key. Another device cannot create this signature.
+//!
+//! A device that proves nothing is identified by its TLS certificate. The
+//! crate does not test whether Google signed the permanent certificate.
 
 use std::io;
 use std::time::Duration;
@@ -161,7 +164,7 @@ fn read(message: &CastMessage) -> DeviceAuth {
     DeviceAuth::decode(message.payload_binary.as_deref().unwrap_or_default()).unwrap_or_default()
 }
 
-/// What a device here proves which it is with: a certificate, and its key.
+/// The permanent certificate and key of a device, which prove its identity.
 #[cfg(any(test, feature = "receiver"))]
 #[derive(Clone, Debug)]
 pub struct Identity {
@@ -171,8 +174,13 @@ pub struct Identity {
 
 #[cfg(any(test, feature = "receiver"))]
 impl Identity {
-    /// One of `key`, an RSA key as PKCS #8's DER, its certificate signed by
-    /// that key too.
+    /// Creates an identity from an RSA `key` in PKCS #8 DER format. The key
+    /// signs its own certificate.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the key cannot be read, or if the certificate
+    /// cannot be created.
     pub fn new(key: &[u8]) -> io::Result<Self> {
         use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 

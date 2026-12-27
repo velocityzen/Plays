@@ -172,11 +172,11 @@ fn values_still_waiting_to_be_counted_count_toward_the_most() {
     // A text list of a value and an array of `inner`: 3 + `inner` values,
     // the first counted last.
     let list = |inner: usize| format!("(1,({}))", vec!["1"; inner].join(",")).into_bytes();
-    assert!(read(&list(MOST_VALUES - 3)).is_some());
-    assert_eq!(read(&list(MOST_VALUES - 2)), None);
+    assert!(read(&list(MAX_VALUES - 3)).is_some());
+    assert_eq!(read(&list(MAX_VALUES - 2)), None);
     // Three levels of about the most each, well within 64 KiB.
     let levels = format!("({0},({0},({0})))", vec!["1"; 9_000].join(","));
-    assert!(levels.len() <= MOST_BYTES);
+    assert!(levels.len() <= MAX_BYTES);
     assert_eq!(read(levels.as_bytes()), None);
 }
 
@@ -206,7 +206,7 @@ fn an_array_named_deeper_than_where_it_was_first_measured_is_measured_there_too(
 #[test]
 fn a_text_list_nested_as_deep_as_64_kib_allows_is_refused_without_recursing() {
     let bytes = xml_nested(4300);
-    assert!(bytes.len() <= MOST_BYTES);
+    assert!(bytes.len() <= MAX_BYTES);
     // A small stack, which dropping it by recursion would overflow.
     let read = std::thread::Builder::new()
         .stack_size(64 * 1024)
@@ -220,10 +220,10 @@ fn a_text_list_nested_as_deep_as_64_kib_allows_is_refused_without_recursing() {
 #[test]
 fn a_list_past_64_kib_is_refused() {
     let mut bytes = Vec::new();
-    plist::to_writer_binary(&mut bytes, &Value::Data(vec![0; MOST_BYTES])).unwrap();
+    plist::to_writer_binary(&mut bytes, &Value::Data(vec![0; MAX_BYTES])).unwrap();
     assert_eq!(read(&bytes), None);
     let mut bytes = Vec::new();
-    plist::to_writer_binary(&mut bytes, &Value::Data(vec![0; MOST_BYTES - 100])).unwrap();
+    plist::to_writer_binary(&mut bytes, &Value::Data(vec![0; MAX_BYTES - 100])).unwrap();
     assert!(read(&bytes).is_some());
 }
 

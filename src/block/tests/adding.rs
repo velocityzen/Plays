@@ -19,9 +19,9 @@ fn opened(window: PlayerWindowHandle, path: PathBuf, cx: &mut VisualTestContext)
             player_window.open_paths(vec![path], cx)
         })
         .unwrap();
-    testing::wait_until(cx, |cx| testing::all_started(window, 1, cx));
+    testing::wait_until(cx, |cx| testing::tick_and_check_started(window, 1, cx));
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 

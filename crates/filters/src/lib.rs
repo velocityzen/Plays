@@ -1,22 +1,54 @@
-//! Video cleaned up on the GPU before anything scales it, for a player and
-//! a stream server alike (`Filter`):
+//! Deinterlaces and deblocks video on the GPU.
 //!
-//! - deinterlaced, motion-adaptively, as FFmpeg's yadif does: each field
-//!   its own picture, at twice the frame rate, still parts keeping both
-//!   fields' rows and moving parts made from one field's
-//! - deblocked, the edges of the 8 × 8 blocks older codecs leave at low
-//!   bitrates smoothed, as H.264's loop filter smooths them, lightly or
-//!   strongly
+//! Interlaced video stores two fields in each frame. A field has every second
+//! row of a picture, and the two fields show different times. Deinterlacing
+//! makes one complete frame from each field, which doubles the frame rate. The
+//! method is the one of the FFmpeg filter `yadif`. It keeps the rows of both
+//! fields where the picture does not move, and calculates the missing rows
+//! where it moves.
 //!
-//! Frames go in and come out as FFmpeg's: in memory, or on macOS in the
-//! IOSurface pixel buffers VideoToolbox decodes into, which stay on the
-//! GPU. The shaders are Metal's (`filter.metal`) and Blade's
-//! (`filter.wgsl`), each doing the same integer sums as yadif and the
-//! loop filter, sample for sample.
+//! Older codecs encode each picture in blocks of 8 × 8 pixels. At low
+//! bitrates, the edges of these blocks become visible. Deblocking smooths
+//! them, in the same way as the loop filter of H.264.
 //!
-//! How a frame's samples lie in its planes (`Layout`), in memory or, on
-//! macOS, in a pixel buffer (`buffer_layout`), is had by the stream
-//! server's conversion too.
+//! To filter a video:
+//!
+//! 1. Create a [`Filter`] with the [`Filters`] that you need.
+//! 2. Give each frame and its time to [`Filter::push`], which returns the
+//!    frames that are ready.
+//! 3. At the end, take the last frames with [`Filter::finish`].
+//!
+//! Frames can be in main memory. On macOS, they can also be in the GPU memory
+//! of VideoToolbox, and stay there. The shaders use Metal on macOS and Vulkan
+//! on Linux.
+//!
+//! [`Layout`] describes how the samples of a frame are stored. It is public
+//! because other code that reads frames on the GPU needs it too. On macOS,
+//! there are also functions for the pixel buffers of VideoToolbox.
+//!
+//! # Examples
+//!
+//! ```
+//! use ffmpeg_next::frame;
+//! use filters::{Deblock, Filter, Filtered, Filters};
+//!
+//! /// Filters decoded frames, which come with their times in seconds.
+//! fn filter_all(decoded: &[(frame::Video, f64)]) -> Vec<Filtered> {
+//!     let filters = Filters {
+//!         deinterlace: true,
+//!         deblock: Deblock::Light,
+//!     };
+//!     let mut filter = Filter::new(filters, 1.0 / 25.0);
+//!     let mut ready = Vec::new();
+//!     for (frame, time) in decoded {
+//!         ready.extend(filter.push(frame, *time));
+//!     }
+//!     ready.extend(filter.finish());
+//!     ready
+//! }
+//!
+//! assert!(filter_all(&[]).is_empty());
+//! ```
 
 mod filter;
 mod layout;
@@ -26,32 +58,36 @@ pub use filter::{Filter, Filtered};
 pub use filter::{buffer_layout, pixel_buffer, pixel_buffer_pool};
 pub use layout::{Layout, Plane};
 
-/// What's done to frames.
+/// The filters to use. By default, all are off.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Filters {
-    /// Whether frames marked interlaced are deinterlaced, each field its
-    /// own frame. Frames marked progressive pass as they are.
+    /// Whether to make two frames from each frame that is marked as
+    /// interlaced. Progressive frames, which are complete pictures, are not
+    /// changed.
     pub deinterlace: bool,
+    /// The strength of the deblocking.
     pub deblock: Deblock,
 }
 
 impl Filters {
-    /// Whether they do anything.
+    /// Returns `true` if at least one filter is on.
     pub fn any(self) -> bool {
         self.deinterlace || self.deblock != Deblock::Off
     }
 }
 
-/// How hard blocks' edges are smoothed.
+/// The strength of the deblocking.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Deblock {
+    /// No deblocking.
     #[default]
     Off,
-    /// The samples either side of an edge only nudged, as H.264 filters
+    /// Changes the samples next to an edge only a little, as H.264 does for
     /// the edges inside a macroblock.
     Light,
-    /// Three samples either side averaged, where both sides are flat, as
-    /// H.264 filters a macroblock's own edges, at a step twice as big.
+    /// Averages three samples on each side of an edge if both sides are flat,
+    /// as H.264 does for the edges of a macroblock. It also accepts larger
+    /// steps as block edges.
     Strong,
 }
 
@@ -75,9 +111,12 @@ pub(crate) struct Edges {
 }
 
 impl Edges {
-    /// `deblock`'s, for a plane of `bits` samples, chroma's or not; None
-    /// for `Off`. The levels are H.264's at a quantizer of 36 (`Light`)
-    /// and 42 (`Strong`), scaled up past 8 bits as H.264's are.
+    /// Returns the values for a plane with `bits` bits per sample, or `None`
+    /// for [`Deblock::Off`].
+    ///
+    /// `chroma` is whether the plane contains chroma. The values are the ones
+    /// that H.264 uses at the quantizer 36 for [`Deblock::Light`] and 42 for
+    /// [`Deblock::Strong`].
     pub fn of(deblock: Deblock, bits: u32, chroma: bool) -> Option<Self> {
         let (alpha, beta, tc0, strong) = match deblock {
             Deblock::Off => return None,

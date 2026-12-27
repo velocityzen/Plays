@@ -1,9 +1,11 @@
-//! Having a TV play a URL: AirPlay 2's session, then a remote-control
-//! stream on it, where the URL is queued and commands drive it; what it's
-//! doing it answers on the event connection, asked as often as wanted.
-//! tvOS 18 and later want it so: they take `/play` and play nothing. A TV
-//! that refuses the stream is told with `/play`, driven with `/rate`,
-//! `/scrub` and `/stop`, and asked with `/playback-info`.
+//! Plays a URL on a TV.
+//!
+//! A [`VideoSession`] opens a remote-control stream, puts the URL in the queue
+//! of the TV, and controls it with commands. The TV reports its status on the
+//! event connection. tvOS 18 and later support only this way.
+//!
+//! Some TVs refuse the stream. For them, the session uses the older requests
+//! `/play`, `/rate`, `/scrub`, `/stop` and `/playback-info`.
 
 use network::clock::Clock;
 use network::events::Receiver;
@@ -24,49 +26,68 @@ const END: f64 = 0.5;
 const REMOTE_CONTROL: u64 = 130;
 const REMOTE_CONTROL_CLIENT: &str = "A6B27562-B43A-4F2D-B75F-82391E250194";
 
-/// What a TV is doing with what it was told to play.
+/// The playback status of a TV.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PlaybackInfo {
+    /// The playback state.
     pub state: PlaybackState,
-    /// Seconds in.
+    /// The position, in seconds.
     pub position: f64,
-    /// Seconds, once it knows.
+    /// The duration in seconds, if the TV knows it.
     pub duration: Option<f64>,
-    /// Seconds in, how far it's loaded on from where it is, without a
-    /// gap, if it says.
+    /// The position up to which the media is loaded without a gap, in seconds,
+    /// if the TV reports it.
     pub loaded: Option<f64>,
 }
 
+/// The state of the playback on a TV.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlaybackState {
-    /// Getting it, or waiting for more of it.
+    /// The TV loads the media, or waits for more of it.
     Loading,
+    /// The media is playing.
     Playing,
+    /// The media is paused.
     Paused,
-    /// Played to the end, or stopped.
+    /// The media played to its end, or was stopped.
     Ended,
 }
 
-/// Pairing with the PIN a TV shows: started, which has it show the PIN,
-/// then finished with the PIN.
+/// Pairs with a TV that shows a PIN.
+///
+/// First call [`start`](Self::start), which makes the TV show the PIN. Then
+/// ask the user for it, and call [`finish`](Self::finish).
 pub struct PinPairing {
     connection: Connection,
 }
 
 impl PinPairing {
+    /// Connects to `device`, and asks it to show a PIN.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TV cannot be reached, or refuses this computer.
     pub fn start(device: &Device) -> Result<Self> {
         let mut connection = Connection::open(&device.addresses)?;
         connection.start_pin()?;
         Ok(Self { connection })
     }
 
+    /// Pairs with the `pin` from the user, and returns the credentials to
+    /// store.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the PIN is wrong, or if the TV is busy or gone.
     pub fn finish(mut self, pin: &str) -> Result<Credentials> {
         self.connection.pair_pin(pin)
     }
 }
 
-/// Giving a receiver its password: started, which reaches it, then
-/// finished with the password, which it checks.
+/// Gives a password to a receiver that needs one.
+///
+/// First call [`start`](Self::start), which connects to the receiver. Then ask
+/// the user for the password, and call [`finish`](Self::finish).
 pub struct PasswordPairing {
     connection: Connection,
     /// Whether it takes the password as the PIN of transient pairing.
@@ -74,6 +95,11 @@ pub struct PasswordPairing {
 }
 
 impl PasswordPairing {
+    /// Connects to `device`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver cannot be reached.
     pub fn start(device: &Device) -> Result<Self> {
         let connection = Connection::open(&device.addresses)?;
         Ok(Self {
@@ -82,7 +108,12 @@ impl PasswordPairing {
         })
     }
 
-    /// The password, once the receiver takes it: a wrong one fails.
+    /// Tests the `password` from the user, and returns the credentials to
+    /// store.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the password is wrong, or if the receiver is gone.
     pub fn finish(mut self, password: &str) -> Result<Credentials> {
         self.connection.try_password(password, self.airplay2)?;
         Ok(Credentials::password(password))
@@ -97,6 +128,7 @@ enum Way {
     Play,
 }
 
+/// A session that plays media on one TV.
 pub struct VideoSession {
     control: Control,
     way: Way,
@@ -124,7 +156,15 @@ fn int(n: i64) -> Value {
 }
 
 impl VideoSession {
-    /// Connect to `device`, verified with what pairing left.
+    /// Connects to `device` with the `credentials` from an earlier pairing.
+    ///
+    /// `credentials` can be `None` if [`Device::pairing`] is `None` or
+    /// `Transient`. The returned channel gets the events of the session.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TV cannot be reached, needs other credentials,
+    /// or refuses the session.
     pub fn connect(
         device: &Device,
         credentials: Option<&Credentials>,
@@ -133,10 +173,17 @@ impl VideoSession {
         Self::timed_by(device, credentials, sender, Clock::system())
     }
 
-    /// As `connect`, the session going by `clock`: when feedback is due,
-    /// and how long the TV has to answer.
+    /// Connects in the same way as [`connect`](Self::connect), but measures
+    /// time with `clock`.
+    ///
+    /// The clock controls when the feedback is sent, and how long the TV can
+    /// take to answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases as [`connect`](Self::connect).
     #[cfg(any(test, feature = "fake"))]
-    pub fn connect_by(
+    pub fn connect_with_clock(
         device: &Device,
         credentials: Option<&Credentials>,
         sender: &Sender,
@@ -193,7 +240,7 @@ impl VideoSession {
         ))
     }
 
-    /// The clock the session goes by.
+    /// Returns the clock that the session uses.
     #[cfg(any(test, feature = "fake"))]
     pub fn clock(&self) -> &Clock {
         self.control.clock()
@@ -233,8 +280,16 @@ impl VideoSession {
         Ok(())
     }
 
-    /// Play `url` from `start` seconds in, of its `duration` where that's
-    /// known; paused there unless `autoplay`.
+    /// Plays the media at `url`, from the position `start`.
+    ///
+    /// `start` and `duration` are in seconds. Give the `duration` if you know
+    /// it, because some older TVs need it to find the start position. If
+    /// `autoplay` is `false`, the media stays paused at the start position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TV refuses, does not answer in time, or is
+    /// gone.
     pub fn play(
         &mut self,
         url: &str,
@@ -340,15 +395,32 @@ impl VideoSession {
         }
     }
 
+    /// Continues playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TV refuses, does not answer in time, or is
+    /// gone.
     pub fn resume(&mut self) -> Result<()> {
         self.set_rate(1.0)
     }
 
+    /// Pauses playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TV refuses, does not answer in time, or is
+    /// gone.
     pub fn pause(&mut self) -> Result<()> {
         self.set_rate(0.0)
     }
 
-    /// Go to `position` seconds in.
+    /// Moves to `position`, in seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TV refuses, does not answer in time, or is
+    /// gone.
     pub fn seek(&mut self, position: f64) -> Result<()> {
         match self.way {
             // Its item named, or it goes nowhere.
@@ -360,6 +432,12 @@ impl VideoSession {
         }
     }
 
+    /// Changes the volume, from 0.0 to 1.0, or mutes the TV.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TV refuses, does not answer in time, or is
+    /// gone.
     pub fn set_volume(&mut self, volume: f32, muted: bool) -> Result<()> {
         let uri = self.control.uri();
         self.control.exchange(
@@ -369,8 +447,13 @@ impl VideoSession {
         Ok(())
     }
 
-    /// What it's doing now; why not, if it couldn't play what it was told
-    /// to.
+    /// Asks the TV for its playback status.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Unplayable`] if the TV cannot play the media. Also
+    /// returns an error if the TV refuses, does not answer in time, or is
+    /// gone.
     pub fn playback_info(&mut self) -> Result<PlaybackInfo> {
         if matches!(self.way, Way::Queue { .. }) {
             let info = self.ask_queue()?;
@@ -435,8 +518,8 @@ impl VideoSession {
             .unwrap_or_default())
     }
 
-    /// Stop playing, and end the session, asking nothing of a receiver
-    /// that's gone or ended it.
+    /// Stops playback and ends the session. A TV that is gone, or that ended
+    /// the session itself, gets no requests.
     pub fn stop(self) {
         if !self.control.gone()
             && let Err(err) = self.post("/stop".into())

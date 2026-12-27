@@ -1,20 +1,20 @@
-//! Property lists a device sends, read only within limits. plist reads a
-//! binary list's array or dictionary again each time it's named, so 200
-//! bytes whose arrays each name the next twice expand to 2⁴⁰ values; and a
-//! list nested a million deep is built without recursion but dropped with
-//! it.
+//! Reads the property lists that a device sends, with limits.
+//!
+//! The limits protect against two attacks. In a binary property list, arrays
+//! can name each other, so that 200 bytes expand to 2⁴⁰ values. A list with a
+//! very deep nesting can overflow the stack when it is dropped.
 
 use std::io::Cursor;
 
 use plist::{Dictionary, Value};
 
 /// The longest property list read.
-pub(crate) const MOST_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_BYTES: usize = 64 * 1024;
 /// The most values in one, keys included, a binary list's shared ones
 /// counted each time they're named.
-pub(crate) const MOST_VALUES: usize = 10_000;
+pub(crate) const MAX_VALUES: usize = 10_000;
 /// How deep arrays and dictionaries nest in one at most.
-pub(crate) const MOST_DEPTH: usize = 32;
+pub(crate) const MAX_DEPTH: usize = 32;
 /// How many bytes plist reads first to tell a list's format: it reads a
 /// shorter one, which only OpenStep's text can be, with spaces after it.
 const FORMAT_BYTES: usize = 8;
@@ -27,7 +27,7 @@ pub(crate) fn dictionary(bytes: &[u8]) -> Option<Dictionary> {
 
 /// `bytes` as a property list, if they're one within the limits.
 pub(crate) fn read(bytes: &[u8]) -> Option<Value> {
-    if bytes.len() > MOST_BYTES || bytes.starts_with(b"bplist00") && !Binary::fits(bytes) {
+    if bytes.len() > MAX_BYTES || bytes.starts_with(b"bplist00") && !Binary::fits(bytes) {
         return None;
     }
     let padded;
@@ -48,7 +48,7 @@ pub(crate) fn read(bytes: &[u8]) -> Option<Value> {
 
 /// `value` on one line, for logs: data as its length alone. Recursive, so
 /// for a list read within the limits, which nests no deeper than
-/// `MOST_DEPTH`.
+/// `MAX_DEPTH`.
 pub(crate) fn brief(value: &Value) -> String {
     match value {
         Value::Dictionary(dictionary) => brief_dictionary(dictionary),
@@ -91,7 +91,7 @@ fn fits(value: &Value) -> bool {
             _ => continue,
         };
         values += children.len();
-        if depth >= MOST_DEPTH || values > MOST_VALUES {
+        if depth >= MAX_DEPTH || values > MAX_VALUES {
             return false;
         }
         stack.extend(children.into_iter().map(|child| (child, depth + 1)));
@@ -159,8 +159,8 @@ impl Binary<'_> {
     /// How many values object `index` expands to, `depth` collections
     /// down; `None` past the limits, or if it can't be read. Each object is
     /// measured again wherever it's named, as plist reads it, which takes
-    /// no longer than [`MOST_VALUES`] objects do, as each is a value; and
-    /// it recurses no deeper than [`MOST_DEPTH`], so one named inside
+    /// no longer than [`MAX_VALUES`] objects do, as each is a value; and
+    /// it recurses no deeper than [`MAX_DEPTH`], so one named inside
     /// itself, which plist refuses too, is past it.
     fn measure(&self, index: usize, depth: usize) -> Option<usize> {
         if index >= self.objects {
@@ -169,14 +169,14 @@ impl Binary<'_> {
         let Some((at, count)) = self.collection(index)? else {
             return Some(1);
         };
-        if depth >= MOST_DEPTH {
+        if depth >= MAX_DEPTH {
             return None;
         }
         let mut values = 1;
         for n in 0..count {
             let child = self.int(at + n * self.ref_size, self.ref_size)?;
             values += self.measure(child, depth + 1)?;
-            if values > MOST_VALUES {
+            if values > MAX_VALUES {
                 return None;
             }
         }

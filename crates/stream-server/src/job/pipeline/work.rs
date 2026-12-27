@@ -1,6 +1,7 @@
-//! What's done to each track's packets, set up as the plan says: copying
-//! them, or decoding them and encoding them again with subtitles drawn in.
-//! A job's video is decoded once for each version it re-encodes.
+//! The processing of each track, as the plan says.
+//!
+//! A track is copied, or it is decoded and encoded again. Subtitles are drawn
+//! into re-encoded video.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -542,7 +543,7 @@ fn open_video_decoder(
     let decoder = Decoder::open(media.decoders, parameters, true, setup)
         .map_err(|err| Error::Source(format!("can't decode the video: {err:#}")))?;
     let options = Options {
-        most_ahead: FRAMES_AHEAD,
+        max_ahead: FRAMES_AHEAD,
         // On macOS frames stay on the GPU, where they're converted for
         // the encoder (`convert`); elsewhere the CPU converts them.
         in_memory: in_memory || !cfg!(target_os = "macos"),

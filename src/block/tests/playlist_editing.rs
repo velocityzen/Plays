@@ -238,7 +238,7 @@ fn saves_its_playlist_to_be_read_back_and_says_why_not(cx: &mut TestAppContext) 
     assert_eq!(fs::read_to_string(&before).unwrap(), "clip.mp4\n");
     assert_eq!(
         fs::read_to_string(&saved).unwrap(),
-        playlist_file::written(&both, &folder),
+        playlist_file::to_m3u(&both, &folder),
         "each from its folder"
     );
     assert_eq!(

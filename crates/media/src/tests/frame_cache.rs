@@ -476,7 +476,7 @@ fn follows_as(cache: &FrameCache, taker: u64, after: f64, following: bool) -> Se
     match cache.follow(follower, after + FRAME) {
         Followed::Frame(found) => Seen::Frame(found.pts),
         Followed::Coming => Seen::Coming,
-        Followed::Not => Seen::Not,
+        Followed::NoneToFollow => Seen::Not,
     }
 }
 

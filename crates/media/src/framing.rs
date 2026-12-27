@@ -1,8 +1,10 @@
-//! How a block shows its video: turned and mirrored as the file says and
-//! then as the viewer asks, at another aspect ratio if asked, and cropped to
-//! another shape. All of it happens as the picture is drawn (gpui samples
-//! its texture turned and cropped), so a change shows at once, paused or
-//! not, and costs nothing per frame.
+//! How a block shows its video.
+//!
+//! The picture is first turned and mirrored as the file says, and then as the
+//! user chooses. It can be shown at another aspect ratio and cropped to
+//! another shape. All of this happens while the picture is drawn, so a change
+//! is visible immediately, also during a pause, and costs nothing for each
+//! frame.
 
 use ::hdr::ActiveArea;
 use gpui::{Bounds, ContentTransform, Pixels, px, size};
@@ -15,10 +17,12 @@ use crate::Orientation;
 #[path = "framing+macos.rs"]
 mod macos;
 
-/// A shape, width over height, as the menus name it.
+/// A shape with a name for the menus.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ratio {
+    /// The name, such as "16:9".
     pub name: &'static str,
+    /// The width divided by the height.
     pub value: f32,
 }
 
@@ -26,7 +30,8 @@ const fn ratio(name: &'static str, value: f32) -> Ratio {
     Ratio { name, value }
 }
 
-/// The aspect ratios a picture can be shown at instead of its own.
+/// The aspect ratios that the user can choose instead of the ratio of the
+/// video.
 pub const ASPECT_RATIOS: [Ratio; 6] = [
     ratio("1:1", 1.0),
     ratio("4:3", 4.0 / 3.0),
@@ -36,11 +41,13 @@ pub const ASPECT_RATIOS: [Ratio; 6] = [
     ratio("2.35:1", 2.35),
 ];
 
-/// The crop to the part of the frame the shot's picture fills, as Dolby
-/// Vision's level 5 gives it, its bars cut: no shape of its own.
+/// The crop that removes the black bars of the current shot.
+///
+/// The metadata of Dolby Vision (level 5) says which part of the frame the
+/// picture fills. This crop has no fixed shape, so its value is 0.
 pub const BARS_CUT: Ratio = ratio("Bars cut", 0.0);
 
-/// The shapes a picture can be cropped to.
+/// The crops that the user can choose.
 pub const CROPS: [Ratio; 6] = [
     BARS_CUT,
     ratio("1:1", 1.0),
@@ -50,8 +57,11 @@ pub const CROPS: [Ratio; 6] = [
     ratio("2.39:1", 2.39),
 ];
 
-/// The one after `current` in `ratios` (`back`, the one before it), going
-/// round through none (as the file is) between the last and the first.
+/// Returns the ratio after `current` in `ratios`, or the one before it if
+/// `back` is `true`.
+///
+/// The order is a cycle. `None`, which means that the picture is not changed,
+/// comes between the last and the first ratio.
 pub fn step_ratio(current: Option<Ratio>, ratios: &[Ratio], back: bool) -> Option<Ratio> {
     let count = ratios.len() + 1;
     let at = ratio_place(current, ratios);
@@ -59,31 +69,36 @@ pub fn step_ratio(current: Option<Ratio>, ratios: &[Ratio], back: bool) -> Optio
     at.checked_sub(1).map(|at| ratios[at])
 }
 
-/// Where `current` is among none and then `ratios`: 0 for none, or for one
-/// not among them.
+/// Returns the position of `current` in a list that starts with `None` and
+/// continues with `ratios`.
+///
+/// The position is 0 for `None`, and for a ratio that is not in `ratios`.
 pub fn ratio_place(current: Option<Ratio>, ratios: &[Ratio]) -> usize {
     current
         .and_then(|current| ratios.iter().position(|ratio| *ratio == current))
         .map_or(0, |at| at + 1)
 }
 
-/// What the viewer changed about a block's picture.
+/// The changes that the user made to the picture of a block.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Adjustments {
-    /// Turned and mirrored, after the file's own orientation.
+    /// The rotation and mirroring, which are applied after the orientation
+    /// that the file gives.
     pub orientation: Orientation,
-    /// The width over height to show the picture at, as decoded (before
-    /// it's turned), instead of its own.
+    /// The aspect ratio of the picture before it is turned. `None` keeps the
+    /// ratio of the video.
     pub aspect: Option<Ratio>,
-    /// The shape to crop the picture to as it shows (turned), centered;
-    /// or, `BARS_CUT`, the shot's picture without its bars.
+    /// The shape to crop the picture to after it is turned. The visible part
+    /// is centered. [`BARS_CUT`] removes the black bars of the shot, and
+    /// `None` shows the whole picture.
     pub crop: Option<Ratio>,
 }
 
-/// How a picture of some size shows, with its adjustments.
+/// How a picture of a certain size is shown, with all adjustments.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Framing {
-    /// Width and height shown, in the video's display pixels.
+    /// The width and height of the visible picture, in display pixels of the
+    /// video.
     pub size: (f32, f32),
     /// The file's orientation, then the viewer's.
     orientation: Orientation,
@@ -98,9 +113,11 @@ pub struct Framing {
 }
 
 impl Framing {
-    /// For a video of display size `video` (as decoded, after its pixel
-    /// aspect ratio) that the file says to turn to `stream`. `None` without
-    /// a size.
+    /// Creates the framing for a video with the display size `video`.
+    ///
+    /// The size is the one before the picture is turned, with the pixel aspect
+    /// ratio applied. `stream` is the orientation that the file gives. Returns
+    /// `None` if the width or height is 0.
     pub fn new(video: (u32, u32), stream: Orientation, adjustments: &Adjustments) -> Option<Self> {
         let (width, height) = (video.0 as f32, video.1 as f32);
         if width <= 0.0 || height <= 0.0 {
@@ -110,7 +127,7 @@ impl Framing {
             .aspect
             .map_or(width, |aspect| height * aspect.value);
         let orientation = adjustments.orientation.after(stream);
-        let (width, height) = if orientation.sideways() {
+        let (width, height) = if orientation.is_sideways() {
             (height, width)
         } else {
             (width, height)
@@ -132,9 +149,12 @@ impl Framing {
         })
     }
 
-    /// The same, where it cuts the bars of the shot's picture
-    /// (`BARS_CUT`), keeping the part of the frame `active` says the
-    /// picture fills, centered. As it is otherwise, or without bars.
+    /// Returns the framing without the black bars of the shot, if the crop is
+    /// [`BARS_CUT`].
+    ///
+    /// `active` is the part of the frame that the picture of the shot fills.
+    /// The visible part is always centered. With another crop, or without
+    /// `active`, the framing does not change.
     #[must_use]
     pub fn with_bars(self, active: Option<ActiveArea>) -> Self {
         let Some(active) = active.filter(|_| self.cuts_bars) else {
@@ -142,7 +162,7 @@ impl Framing {
         };
         let [left, top, right, bottom] = active.edges();
         let (across, down) = (right - left, bottom - top);
-        let kept = if self.orientation.sideways() {
+        let kept = if self.orientation.is_sideways() {
             (down, across)
         } else {
             (across, down)
@@ -154,45 +174,57 @@ impl Framing {
         }
     }
 
-    /// The same, its pictures encoded as `ycbcr` says.
+    /// Returns the framing for pictures with the Y'CbCr encoding `ycbcr`. Use
+    /// `None` for RGB pictures.
     #[must_use]
     pub fn with_ycbcr(self, ycbcr: Option<YCbCr>) -> Self {
         Self { ycbcr, ..self }
     }
 
-    /// Where the picture goes in `bounds`: fitted in them, or covering them.
+    /// Returns where to draw the picture in `bounds`.
+    ///
+    /// The picture is centered. It fits inside `bounds`, or covers them
+    /// completely if `cover` is `true`.
     pub fn fit(&self, bounds: Bounds<Pixels>, cover: bool) -> Bounds<Pixels> {
         fit(bounds, self.size, cover)
     }
 
-    /// How the decoded picture is turned: the file's way, then the viewer's.
+    /// Returns the orientation of the picture, from the file and the user
+    /// together.
     pub fn orientation(&self) -> Orientation {
         self.orientation
     }
 
-    /// How wide and tall the decoded picture is when what's kept of it
-    /// shows at `shown`: before it's turned, and with what's cropped away.
+    /// Returns the width and height of the whole decoded picture, if its
+    /// visible part is drawn at `shown`.
+    ///
+    /// The size is the one before the picture is turned, and includes the
+    /// cropped parts.
     pub fn decoded(&self, shown: Bounds<Pixels>) -> (f32, f32) {
         let (width, height) = (
             f32::from(shown.size.width) / self.kept.0,
             f32::from(shown.size.height) / self.kept.1,
         );
-        if self.orientation.sideways() {
+        if self.orientation.is_sideways() {
             (height, width)
         } else {
             (width, height)
         }
     }
 
-    /// How to sample the decoded picture to draw it in its place.
+    /// Returns how to sample the decoded picture, so that it is drawn turned
+    /// and cropped.
     pub fn content(&self) -> ContentTransform {
         sampling(self.orientation, self.kept)
     }
 
-    /// Where a part of the decoded picture (`[x, y, width, height]`, in
-    /// fractions of it, as bitmap subtitles are placed) shows, in fractions
-    /// of the shown picture (past 0 to 1 where cropped away), and how to
-    /// sample a picture of just that part to draw it there.
+    /// Returns where a part of the decoded picture is shown, and how to sample
+    /// a picture of only that part.
+    ///
+    /// `rect` is the part as `[x, y, width, height]`, in fractions of the
+    /// decoded picture. The result has the same form, in fractions of the
+    /// visible picture. Values below 0 or above 1 are in the cropped area.
+    /// Bitmap subtitles are placed with this.
     pub fn place(&self, rect: [f32; 4]) -> ([f32; 4], ContentTransform) {
         let [x, y, width, height] = rect;
         let m = self.orientation.matrix();
@@ -211,7 +243,7 @@ impl Framing {
     }
 }
 
-/// Subtitles go on the picture as it shows.
+/// Subtitles are placed on the visible picture.
 impl subtitles::render::Framing for Framing {
     fn fit(&self, bounds: Bounds<Pixels>, cover: bool) -> Bounds<Pixels> {
         Framing::fit(self, bounds, cover)
@@ -251,10 +283,12 @@ fn sampling(orientation: Orientation, (fx, fy): (f32, f32)) -> ContentTransform 
     }
 }
 
-/// A picture of `picture` size fitted in `bounds` (letterboxed) or
-/// covering them (overflowing), centered. Where that leaves less than a
-/// pixel over, as in a window sized for it, which is sized in whole ones,
-/// it fills them.
+/// Returns where to draw a picture of the given size in `bounds`, centered.
+///
+/// The picture fits inside `bounds`, or covers them completely if `cover` is
+/// `true`. If the difference in shape is less than one pixel, the picture
+/// fills `bounds` exactly. This happens in a window that was sized for the
+/// video, because a window has a size in whole pixels.
 pub fn fit(bounds: Bounds<Pixels>, (width, height): (f32, f32), cover: bool) -> Bounds<Pixels> {
     if width <= 0.0 || height <= 0.0 {
         return bounds;

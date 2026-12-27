@@ -1,7 +1,9 @@
-//! Files added to what a block plays, from anywhere and whatever they're
-//! called: their subtitles, or their sound, as tracks after its own,
-//! picked as they're added. They're kept with its file, as the tracks
-//! picked in it are, and added again as it opens again.
+//! Subtitle and sound files that the user adds to what a block plays.
+//!
+//! An added file can be anywhere and can have any name. Its tracks come after
+//! the tracks of the media, and the first one is selected. The block remembers
+//! added files together with the selected tracks, and adds them again when the
+//! media opens again.
 
 use std::path::PathBuf;
 
@@ -14,9 +16,12 @@ use media::added::{self, Added, AddedKind};
 use media::tracks::{Track, TrackKind};
 
 impl Block {
-    /// Add the `kind` of tracks of the file at `path`, subtitles or sound,
-    /// and play the first: opened to see what it holds off the main
-    /// thread, as that can take a while. A note says why not, if not.
+    /// Adds the tracks of `kind` from the file at `path`, and plays the first
+    /// one.
+    ///
+    /// `kind` must be subtitles or sound. For video, the method does nothing.
+    /// The file opens in the background, because that can take a while. If the
+    /// file cannot be added, a note says why.
     pub fn add_file(&mut self, path: PathBuf, kind: TrackKind, cx: &mut Context<Self>) {
         let Some(added_kind) = AddedKind::of(kind) else {
             return;
@@ -46,7 +51,8 @@ impl Block {
         .detach();
     }
 
-    /// Ask for a file to add the `kind` of tracks of, as `add_file` does.
+    /// Asks the user for a file, and adds its tracks of `kind` as
+    /// [`add_file`](Self::add_file) does.
     pub fn ask_to_add_file(&mut self, kind: TrackKind, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,

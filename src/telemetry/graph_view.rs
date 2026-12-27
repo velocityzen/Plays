@@ -1,6 +1,7 @@
-//! A number's last minute, drawn as a line: now at the right edge, a
-//! minute ago at the left, none at the bottom, and the most of the minute
-//! at the top.
+//! A graph of the last minute of a number.
+//!
+//! The right edge is now, and the left edge is a minute ago. The bottom is
+//! zero, and the top is the highest value in the minute.
 
 use std::time::{Duration, Instant};
 
@@ -11,12 +12,12 @@ use super::history::{History, MINUTE};
 use ui::theme::Theme;
 use ui::theme::telemetry::{GRAPH_LINE, GRAPH_SIZE};
 
-/// `history`'s minute up to `now`, in the accent color, on the
-/// background a minute takes.
+/// Returns the element that draws the graph of `history` for the minute before
+/// `now`.
 pub fn graph(history: &History, now: Instant, theme: &Theme) -> impl IntoElement {
     let color = theme.accent;
     let values: Vec<(Duration, f64)> = history.minute(now).collect();
-    let top = history.most().unwrap_or(0.);
+    let top = history.max().unwrap_or(0.);
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {

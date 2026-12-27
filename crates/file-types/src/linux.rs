@@ -1,10 +1,12 @@
-//! What Linux is told of the formats: the MIME types in Plays' desktop
-//! file, which Open With offers it for, and an icon for each, named as an
-//! icon theme names a MIME type's.
+//! Descriptions of the formats for Linux desktops.
+//!
+//! A desktop file lists the MIME types that an app opens. An icon theme has an
+//! icon for each MIME type.
 
 use crate::{FORMATS, Format};
 
-/// The desktop file's `MimeType=` value: every format's MIME types.
+/// Returns the MIME types of all formats as the value for `MimeType=` in a
+/// desktop file. A semicolon follows each one.
 pub fn mime_types() -> String {
     FORMATS
         .iter()
@@ -13,8 +15,10 @@ pub fn mime_types() -> String {
         .collect()
 }
 
-/// The desktop file `desktop_file` with its `MimeType=` line, or a new
-/// one at the end, giving `mime_types`.
+/// Returns the content of a desktop file with the current MIME types.
+///
+/// The new `MimeType=` line replaces the first existing one. If there is none,
+/// it is added at the end.
 pub fn desktop_file(desktop_file: &str) -> String {
     let line = format!("MimeType={}", mime_types());
     let mut lines: Vec<&str> = desktop_file.lines().collect();
@@ -25,8 +29,10 @@ pub fn desktop_file(desktop_file: &str) -> String {
     lines.iter().map(|l| format!("{l}\n")).collect()
 }
 
-/// Each MIME type's icon, by file name (`video/x-matroska` is
-/// `video-x-matroska.svg`), and its format.
+/// Returns the file name of the icon for each MIME type, with the format.
+///
+/// The slash becomes a hyphen, as icon themes require. For example, the icon
+/// for `video/x-matroska` is `video-x-matroska.svg`.
 pub fn icons() -> Vec<(String, &'static Format)> {
     FORMATS
         .iter()

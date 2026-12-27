@@ -1,14 +1,17 @@
-//! Subtitle tracks made for other crates' tests.
+//! Makes small subtitle tracks and files for tests.
 
-/// A PGS track, as a `.sup` file holds it, of an opaque box, `size` at
-/// `at` on a canvas of `canvas`, shown at a second and cleared at two.
+/// Returns a PGS track with one opaque box, in the form of a `.sup` file.
+///
+/// The box is at `at` and has the size `size`, on a canvas of the size
+/// `canvas`. It shows from second 1 to second 2.
 pub fn pgs(canvas: (u16, u16), at: (u16, u16), size: (u16, u16)) -> Vec<u8> {
     pgs_shown(canvas, (at, size), false, (1.0, 2.0))
 }
 
-/// A PGS track, as a `.sup` file holds it, of an opaque box at `at` of
-/// `size` on a canvas of `canvas`, `forced` or not, shown from `shown`
-/// till `cleared`, in seconds. Tracks so made follow one another.
+/// Returns a PGS track with one opaque box, with a choice of its times.
+///
+/// The box shows from `shown` to `cleared`, in seconds. `forced` marks it as a
+/// forced subtitle. Several results can be joined to one track.
 pub fn pgs_shown(
     canvas: (u16, u16),
     (at, size): ((u16, u16), (u16, u16)),
@@ -18,9 +21,10 @@ pub fn pgs_shown(
     pgs_track(canvas, (at, size), (forced, None), (shown, cleared))
 }
 
-/// A PGS track, as a `.sup` file holds it, of an opaque box `size` on a
-/// canvas of `canvas`, its part `crop` (left, top, width and height of
-/// it) shown at `at`, from a second till two.
+/// Returns a PGS track with one opaque box, of which only a part shows.
+///
+/// `crop` is the left, top, width and height of the part, and `at` is its
+/// position on the canvas. It shows from second 1 to second 2.
 pub fn pgs_cropped(
     canvas: (u16, u16),
     (at, size): ((u16, u16), (u16, u16)),
@@ -80,8 +84,8 @@ fn pgs_track(
     out
 }
 
-/// A DVD title set's IFO (`VTS_01_0.IFO` and the like), as FFmpeg reads
-/// its palette: every one of its 16 colors `ycrcb`.
+/// Returns the `.IFO` file of a DVD, in which all 16 colors of the palette are
+/// `ycrcb`.
 pub fn ifo(ycrcb: [u8; 3]) -> Vec<u8> {
     // Its program chains a sector in, the first right after their table.
     const CHAINS: usize = 2048;
@@ -96,13 +100,14 @@ pub fn ifo(ycrcb: [u8; 3]) -> Vec<u8> {
     ifo
 }
 
-/// A WebVTT cue of an MP4's or a Matroska file's: its identifier,
-/// settings and payload.
+/// A WebVTT cue: its identifier, its settings and its text.
 pub type VttCue<'a> = (Option<&'a str>, Option<&'a str>, &'a str);
 
-/// An MP4 of a WebVTT track alone (`wvtt`), its header `header`, its
-/// samples one after another, each its milliseconds and the cues it
-/// shows: an empty one (`vtte`) where it shows none.
+/// Returns an MP4 file with one WebVTT track.
+///
+/// `header` is the WebVTT header of the track. The samples follow each other,
+/// and each has its duration in milliseconds and its cues. A sample without
+/// cues shows nothing.
 pub fn webvtt_mp4(header: &str, samples: &[(u32, &[VttCue])]) -> Vec<u8> {
     let data: Vec<(u32, Vec<u8>)> = samples
         .iter()
@@ -111,28 +116,32 @@ pub fn webvtt_mp4(header: &str, samples: &[(u32, &[VttCue])]) -> Vec<u8> {
     text_mp4((b"wvtt", &mp4_box(b"vttC", header.as_bytes())), &data, None)
 }
 
-/// An MP4 of a timed text track alone (`tx3g`), its sample entry's
-/// fields from its display flags on `entry`, its samples one after
-/// another, each its milliseconds and its bytes.
+/// Returns an MP4 file with one timed text track.
+///
+/// `entry` is the description of the track, for example from
+/// [`mov_text_entry`]. The samples follow each other, and each has its
+/// duration in milliseconds and its contents.
 pub fn mov_text_mp4(entry: &[u8], samples: &[(u32, Vec<u8>)]) -> Vec<u8> {
     text_mp4((b"tx3g", entry), samples, None)
 }
 
-/// Where a test MP4's text track is: its movie's picture's width and
-/// height, and the track's region on it, its left, top, width and
-/// height.
+/// The place of a text track in a test file.
+///
+/// It has the width and height of the picture, and the left, top, width and
+/// height of the track on it.
 pub type Placed = ((u32, u32), [i32; 4]);
 
-/// `mov_text_mp4`'s movie, its track `placed` on a picture, which a
-/// track of no media after it is as big as.
+/// Returns the file of [`mov_text_mp4`], with its track at a place on a
+/// picture.
 pub fn mov_text_mp4_on(entry: &[u8], samples: &[(u32, Vec<u8>)], placed: Placed) -> Vec<u8> {
     text_mp4((b"tx3g", entry), samples, Some(placed))
 }
 
-/// A timed text sample entry's fields, its display flags on: `flags`,
-/// justified as `justified` says across then down (0 at the start, 1 the
-/// middle, -1 the end), its default style white, on black, its font
-/// table empty.
+/// Returns the description of a timed text track.
+///
+/// `flags` has the display flags. `justified` is the alignment across and
+/// down: 0 for the start, 1 for the middle and -1 for the end. The text is
+/// white on black, and there are no fonts.
 pub fn mov_text_entry(flags: u32, justified: [i8; 2]) -> Vec<u8> {
     let style = [&[0; 4][..], &[0, 1, 0, 18], &[0xFF; 4]].concat();
     [
@@ -146,8 +155,13 @@ pub fn mov_text_entry(flags: u32, justified: [i8; 2]) -> Vec<u8> {
     .concat()
 }
 
-/// A timed text sample of `text` (UTF-8), then `boxes`, each its type and
-/// content.
+/// Returns a timed text sample with `text`, followed by `boxes`.
+///
+/// Each box has a type and its contents.
+///
+/// # Panics
+///
+/// Panics if `text` is longer than 65,535 bytes.
 pub fn mov_text_sample(text: &str, boxes: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
     let length = u16::try_from(text.len()).unwrap().to_be_bytes();
     let boxes = boxes.iter().map(|(kind, content)| mp4_box(kind, content));
@@ -158,8 +172,11 @@ pub fn mov_text_sample(text: &str, boxes: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         .collect()
 }
 
-/// A track header of `version` (1 its times in 64 bits, else 32): track
-/// `id`, `duration` long, moved to `at` and `size` big, 16.16.
+/// Returns the header of an MP4 track.
+///
+/// `version` is 1 for times with 64 bits, and any other value for times with
+/// 32 bits. `at` is the position of the track and the last argument is its
+/// size, both as 16.16 fixed-point numbers.
 pub fn mp4_tkhd(
     version: u8,
     id: u32,
@@ -318,16 +335,22 @@ fn vtt_sample(cues: &[VttCue]) -> Vec<u8> {
     cues.iter().flat_map(cue).collect()
 }
 
-/// An MP4 box of `kind` holding `content`.
+/// Returns an MP4 box with the type `kind` and the given contents.
+///
+/// # Panics
+///
+/// Panics if the size of the box does not fit in 32 bits.
 pub fn mp4_box(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
     let size = u32::try_from(content.len() + 8).unwrap();
     [&size.to_be_bytes()[..], kind, content].concat()
 }
 
-/// A Matroska file of a WebVTT track alone (`S_TEXT/WEBVTT`), its header
-/// `header`, each block its start and length in milliseconds (none where
-/// it's 0), its payload, and its addition of ID 1, its cue's settings
-/// and identifier a line each, where it has one.
+/// Returns a Matroska file with one WebVTT track.
+///
+/// `header` is the WebVTT header of the track. Each block has its start and
+/// its duration in milliseconds, its text, and an optional addition. A
+/// duration of 0 means that the block gives none. The addition has the
+/// settings and the identifier of the cue, each on its own line.
 pub fn webvtt_mkv(header: &str, blocks: &[(i16, u32, &str, Option<&str>)]) -> Vec<u8> {
     let end = blocks
         .iter()

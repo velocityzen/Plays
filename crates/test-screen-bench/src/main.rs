@@ -1,5 +1,5 @@
-//! `test-screen-bench`: a player timed by what its window shows. See the
-//! library for how.
+//! The command line program of the benchmark. The library of this crate
+//! describes how it measures.
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
@@ -28,10 +28,10 @@ mod macos {
     use test_screen_bench::report::{self, Measured, Record};
     use test_screen_bench::run::{self, Bar, Keys, Outcome, Setup};
 
-    /// How many times a run is tried when it has to be done again.
+    /// The number of tries for a run that must be done again.
     const TRIES: usize = 3;
-    /// How far into a clip, in seconds, a key held is taken to start: past
-    /// where a run pauses it.
+    /// The position in seconds from which a held seek key is assumed to start.
+    /// It is after the position where a run pauses the clip.
     const HOLD_FROM: f64 = 5.0;
 
     /// A video player timed by what its window shows: real input posted to
@@ -112,6 +112,8 @@ mod macos {
         clips: Vec<PathBuf>,
     }
 
+    /// Runs the scenarios, or reads earlier results from a file, and prints
+    /// the tables.
     pub fn main() -> ExitCode {
         let args = Args::parse();
         let records = match &args.report {
@@ -134,8 +136,8 @@ mod macos {
         let (Some(player), Some(bar), Some(label)) = (&args.player, args.bar, &args.label) else {
             return Err("--player, --bar and --label are needed to run".to_owned());
         };
-        test_screen_bench::player::permitted()?;
-        test_screen_bench::player::unlocked()?;
+        test_screen_bench::player::check_permissions()?;
+        test_screen_bench::player::check_unlocked()?;
         fs::create_dir_all(&args.frames)
             .map_err(|err| format!("{}: {err}", args.frames.display()))?;
         let setup = Setup {
@@ -227,7 +229,7 @@ mod macos {
                             "{}: {}× skipped: too short to play at it for {} s",
                             path.display(),
                             speed.speed,
-                            plan::PLAY_SHORTEST
+                            plan::MIN_PLAY_SECONDS
                         );
                     }
                 }
@@ -238,7 +240,7 @@ mod macos {
                     "{}: {} skipped: too short to play for {} s",
                     path.display(),
                     scenario.name(),
-                    plan::PLAY_SHORTEST
+                    plan::MIN_PLAY_SECONDS
                 );
                 false
             }
@@ -278,7 +280,7 @@ mod macos {
         let mut why = String::new();
         for _ in 0..TRIES {
             // Locked meanwhile, none of it runs.
-            test_screen_bench::player::unlocked()?;
+            test_screen_bench::player::check_unlocked()?;
             eprintln!("{}: {}…", path.display(), scenario.name());
             match run::once(setup, path, clip, matcher, scenario)? {
                 Outcome::Measured(ran) => return Ok(ran),

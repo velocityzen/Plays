@@ -1,11 +1,13 @@
-//! What pairing with AirPlay receivers left, kept in the app's folder
-//! (`airplay.json`, its owner's alone): each receiver, by its id, with its
-//! name for Settings; and the id Plays goes by, which receivers know it
-//! again by. Each receiver's credentials, the key Plays proves itself with
-//! among them, are kept in the system's keychain (`Keys`), as the
-//! pairing's own id; or in the file, where the keychain doesn't take them.
-//! The code each receiver showed is kept while the app runs, never saved,
-//! as a TV that asks for it again changes it.
+//! The stored pairings with AirPlay receivers.
+//!
+//! They are in `airplay.json` in the app folder, which only the owner can
+//! read. The file has the id and the name of each receiver, and the id by
+//! which receivers know Plays. The credentials of a pairing are in the
+//! keychain of the system ([`Keys`]), under the id of the pairing. They are in
+//! the file if the keychain does not accept them.
+//!
+//! The code that a receiver showed is only in memory and is never saved,
+//! because a TV that asks for a code again changes it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -25,17 +27,19 @@ const FILE: &str = "airplay.json";
 /// What receivers are told the sender is called.
 const SENDER: &str = "Plays";
 
-/// The keychain's service credentials are kept as.
+/// The name of the service under which the keychain stores the credentials.
 pub const SERVICE: &str = "Plays AirPlay";
 
-/// Where credentials are kept, apart from the file: the system's keychain
-/// (`keychain`), or in tests one of their own.
+/// A store for secrets, apart from the files of the app.
+///
+/// This is the keychain of the system. Tests use their own store.
 pub trait Keys: Send + Sync {
-    /// What's kept as `account`, if anything is.
+    /// Returns the secret stored under `account`, or `None` if there is none.
     fn get(&self, account: &str) -> Result<Option<String>, keychain::Error>;
-    /// Keep `secret` as `account`, called `label`.
+    /// Stores `secret` under `account`. The keychain shows `label` to the
+    /// user.
     fn set(&self, account: &str, label: &str, secret: &str) -> Result<(), keychain::Error>;
-    /// No longer keep what's kept as `account`.
+    /// Deletes the secret stored under `account`.
     fn delete(&self, account: &str) -> Result<(), keychain::Error>;
 }
 
@@ -53,10 +57,12 @@ impl Keys for Keychain {
     }
 }
 
-/// The system's keychain, what's kept there kept as `service`. None in
-/// tests and smoke runs, which never touch the user's; nor in a debug
-/// build on macOS, whose keychain asks whether each new build may read
-/// what an earlier one kept.
+/// Returns the keychain of the system, which stores secrets under the name
+/// `service`.
+///
+/// Returns `None` in tests and smoke runs, so that they do not change the
+/// keychain of the user. Also returns `None` in debug builds on macOS, where
+/// the keychain asks the user for permission after each new build.
 pub fn system_keys(service: &str) -> Option<Arc<dyn Keys>> {
     if cfg!(any(
         test,
@@ -89,12 +95,14 @@ struct Paired {
     said: Option<Said>,
 }
 
-/// What a receiver says of itself, as anyone on the network could: the key
-/// it says it has (`pk`), and whether it speaks AirPlay 2. A password goes
-/// only to one that says what it said as the password was kept, so another
-/// that takes its id, or says it's AirPlay 1, which asks for the password
-/// by HTTP Digest, where it was AirPlay 2, is asked for it again instead.
-/// A pairing goes by the key the receiver proved it has, so not by this.
+/// What a receiver reports about itself: its public key, and whether it
+/// supports AirPlay 2.
+///
+/// Any device on the network can report the same, so this proves nothing. It
+/// protects a stored password: the password goes only to a receiver that
+/// reports the same as when it was stored. Otherwise the user must enter the
+/// password again. A pairing with a PIN does not need this, because the
+/// receiver proves that it has its key.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Said {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -104,6 +112,7 @@ pub struct Said {
 }
 
 impl Said {
+    /// Returns what `receiver` reports now.
     pub fn of(receiver: &airplay::Device) -> Self {
         Self {
             key: receiver
@@ -123,10 +132,10 @@ struct Kept {
     receivers: BTreeMap<String, Paired>,
 }
 
-/// The pairings, shared by the AirPlay target, which connects with them,
-/// and Settings, which can forget them. Without a folder, as in tests,
-/// they're kept while the app runs. Saved at once, or soon, off the UI
-/// thread, with the app's `Saver`.
+/// The pairings with AirPlay receivers.
+///
+/// The AirPlay target connects with them, and Settings can remove them.
+/// Without a folder, as in tests, they stay in memory while the app runs.
 pub struct Pairings {
     file: Option<PathBuf>,
     kept: Mutex<Kept>,
@@ -138,16 +147,19 @@ pub struct Pairings {
     spawner: Spawner,
 }
 
-/// The app's pairings, for Settings.
+/// The AirPlay pairings of the app, for Settings.
 #[derive(Clone)]
 pub struct AppPairings(pub Arc<Pairings>);
 
 impl Global for AppPairings {}
 
 impl Pairings {
-    /// Those kept in `folder`, their credentials in `keys`, where there
-    /// are any: none if there's no file, or it can't be read, in which case
-    /// it's saved over once there's a pairing to keep.
+    /// Loads the pairings from `folder`, and uses `keys` for their
+    /// credentials.
+    ///
+    /// If the file does not exist or cannot be read, there are none. An
+    /// unreadable file is kept with the suffix `.bad`. Without `keys`, the
+    /// credentials are stored in the file.
     pub fn load(folder: &Folder, keys: Option<Arc<dyn Keys>>) -> Self {
         let file = folder.file(FILE);
         let kept = file.as_deref().map(files::read_json).unwrap_or_default();
@@ -161,13 +173,14 @@ impl Pairings {
         }
     }
 
-    /// These, what the keychain kept deleted where `spawner` says.
+    /// Sets where credentials are deleted from the keychain.
     #[cfg(test)]
     pub fn deleting_by(self, spawner: Spawner) -> Self {
         Self { spawner, ..self }
     }
 
-    /// These, saved soon, off the UI thread, by `saver`.
+    /// Saves later changes with `saver`, which writes them soon and not on the
+    /// UI thread. Without this, each change is written at once.
     pub fn saved_by(self, saver: Saver) -> Self {
         Self {
             saver: Some(saver),
@@ -175,8 +188,11 @@ impl Pairings {
         }
     }
 
-    /// Plays, as receivers know it: the same id each time.
-    pub fn sender(&self) -> Sender {
+    /// Returns the name and the id by which receivers know Plays.
+    ///
+    /// The first call creates the id and saves it. All later calls return the
+    /// same id.
+    pub fn sender_or_create(&self) -> Sender {
         let mut kept = self.kept.lock();
         if let Some(id) = &kept.sender {
             return Sender {
@@ -191,11 +207,13 @@ impl Pairings {
         sender
     }
 
-    /// What pairing with the receiver `id` left, if it was paired with and
-    /// it can be read: none where the keychain no longer has it, or won't
-    /// say, so it's paired with again. With the code it showed, if it was
-    /// paired with while the app runs. The keychain may ask the user
-    /// first, so it's asked off the UI thread, as connecting is.
+    /// Returns the credentials for the receiver with this id.
+    ///
+    /// They include the code that the receiver showed, if the pairing was made
+    /// since the app started. Returns `None` if there is no pairing, or if the
+    /// keychain does not provide it. The user must then pair again. The
+    /// keychain can ask the user for permission, so do not call this on the UI
+    /// thread.
     pub fn credentials(&self, id: &str) -> Option<Credentials> {
         let credentials = self.kept_credentials(id)?;
         Some(match self.codes.lock().get(id) {
@@ -204,9 +222,12 @@ impl Pairings {
         })
     }
 
-    /// What's kept for `receiver`, as `credentials` gives it, where it may
-    /// be given it: its password only where it says of itself what it said
-    /// as that was kept; none, so it's asked for again, where it doesn't.
+    /// Returns the credentials that are safe to send to `receiver`.
+    ///
+    /// This is the same as [`credentials`](Self::credentials), except for a
+    /// password. A password is returned only if the receiver reports the same
+    /// about itself as when the password was stored. Otherwise the result is
+    /// `None`, and the user must enter the password again.
     pub fn credentials_for(&self, receiver: &airplay::Device) -> Option<Credentials> {
         {
             let kept = self.kept.lock();
@@ -245,10 +266,12 @@ impl Pairings {
         }
     }
 
-    /// Keep what pairing with the receiver `id`, called `name`, which said
-    /// of itself `said`, left: in the keychain, or where it doesn't take
-    /// it, the file; and the code it showed, while the app runs. What an
-    /// earlier pairing with it left is let go of.
+    /// Stores the credentials for the receiver with this id and name, and
+    /// replaces earlier ones.
+    ///
+    /// `said` is what the receiver reports about itself now. The credentials
+    /// go into the keychain, or into the file if the keychain does not accept
+    /// them. The code that the receiver showed stays in memory only.
     pub fn keep(&self, id: &str, name: &str, said: Said, credentials: &Credentials) {
         match credentials.code() {
             Some(code) => self.codes.lock().insert(id.to_owned(), code.to_owned()),
@@ -296,8 +319,8 @@ impl Pairings {
         }
     }
 
-    /// Forget the receiver `id`, which then asks for its PIN, or its
-    /// password, again.
+    /// Removes the pairing with the receiver that has this id. A later
+    /// connection needs the PIN or the password again.
     pub fn forget(&self, id: &str) {
         self.codes.lock().remove(id);
         let removed = {
@@ -313,7 +336,7 @@ impl Pairings {
         }
     }
 
-    /// The receivers paired with, by name: id and name.
+    /// Returns the id and the name of each paired receiver, sorted by name.
     pub fn paired(&self) -> Vec<(String, String)> {
         let kept = self.kept.lock();
         let mut paired: Vec<(String, String)> = kept

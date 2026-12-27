@@ -1,22 +1,25 @@
-//! Linux draws a frame as its Y'CbCr planes, which gpui converts.
+//! The frames that Linux draws: Y'CbCr planes, which gpui converts when it
+//! draws them.
 
 pub use crate::yuv::YuvPicture as Frame;
 
 impl Frame {
-    /// What it is, as the console says.
+    /// The name of this kind of picture, for diagnostics.
     pub const KIND: &str = "Y'CbCr planes";
 
+    /// Returns the id of the frame.
     pub fn id(&self) -> u64 {
         self.frame.id()
     }
 
-    /// How many bytes its planes take.
+    /// Returns the size of the planes in memory, in bytes.
     pub fn bytes(&self) -> usize {
         self.frame.planes().iter().map(Vec::len).sum()
     }
 
-    /// The part of it its shot's picture fills, where Dolby Vision's level
-    /// 5 says it has bars.
+    /// Returns the part of the frame that is not black bars, as the Dolby
+    /// Vision metadata of the shot describes it. Returns `None` if there is no
+    /// such description.
     pub fn active_area(&self) -> Option<hdr::ActiveArea> {
         self.shot_curve.as_ref().and_then(|curve| curve.active)
     }

@@ -1,13 +1,20 @@
-//! `plays do --check`: a script's mistakes, found without running it or
-//! asking Plays. It's read as Lua 5.4 (crate `full_moon`), and each
-//! `plays.…` it names, and each `b.…` of a handle it holds, `local b =
-//! plays.block(…)` or `assert(plays.block(…))`, is checked against the
-//! commands this program has: that there's such a command, and of the
-//! arguments a table written out gives it, that it takes each, that none
-//! it needs is left out, and that each literal is a value it takes, as
-//! Plays would say; and that the types `plays.wait`, `plays.on` and a
-//! handle's `wait` are given are events' or cues. Only what it can see:
-//! a table built elsewhere, or a name it can't follow, passes.
+//! The option `plays do --check`, which finds mistakes in a script without
+//! running it.
+//!
+//! It does not connect to Plays. The crate `full_moon` parses the script as
+//! Lua 5.4. The check then compares the script with the commands and events in
+//! this program:
+//!
+//! - Each name under `plays`, and under a handle in a local variable such as
+//!   `local b = plays.block(…)`, must exist.
+//! - The arguments of a command are checked if they are written as a table.
+//!   Each one must be known, none can be missing, and literal values must be
+//!   valid.
+//! - The types for `plays.wait`, `plays.on` and the method `wait` of a handle
+//!   must be events or cues.
+//!
+//! The check reports only what it can see in the code. It ignores a table that
+//! is built elsewhere and a name that it cannot follow.
 
 use std::fmt;
 
@@ -46,7 +53,7 @@ const OWN: [(&str, &[&str]); 16] = [
     ("json", &["encode", "decode"]),
 ];
 
-/// A mistake in a script: where, from 1, and what.
+/// A mistake in a script. The line and the column count from 1.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Problem {
     pub line: usize,
@@ -60,8 +67,9 @@ impl fmt::Display for Problem {
     }
 }
 
-/// The mistakes in `code`, in order: if it isn't Lua, why; else those in
-/// what it asks of Plays.
+/// Returns the mistakes in `code`, in the order of their position.
+///
+/// If the code is not valid Lua, the result has only the syntax errors.
 pub fn check(code: &str) -> Vec<Problem> {
     let parsed = full_moon::parse_fallible(code, LuaVersion::lua54());
     let mut problems: Vec<Problem> = parsed

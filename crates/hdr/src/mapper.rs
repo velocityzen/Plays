@@ -1,14 +1,14 @@
-//! HDR pictures fitted to SDR on the CPU, a row at a time: PQ and HLG in
-//! BT.2020, as RGB48 from swscale, or Dolby Vision's IPT reshaped. Into
-//! 8-bit BGRA for an SDR screen (`ToneMapper`); or into 16-bit RGB48 for
-//! an SDR TV, or Dolby Vision's into HDR10's, as a cast sends them
-//! (`TvMapper`). A caller may share the rows out among its threads.
+//! Conversion of HDR pictures on the CPU, one row at a time.
 //!
-//! A row goes a block of pixels at a time, each channel's apart, so the
-//! compiler works out the matrix, the tone curve and the encoding's index
-//! for four pixels at once; only the tables are read a pixel at a time. On
-//! x86_64, built for SSE2's four, a row is built for AVX2's eight too, and
-//! runs so where the CPU has them.
+//! [`ToneMapper`] makes 8-bit BGRA for an SDR screen. [`TvMapper`] makes
+//! 16-bit RGB48 for a TV, in SDR or in HDR10. The input is RGB48 in BT.2020
+//! with PQ or HLG signals, or the three planes of a Dolby Vision picture in
+//! IPT. Rows do not depend on each other, so a caller can divide them among
+//! threads.
+//!
+//! A row is converted in blocks of pixels, with separate channels, so that the
+//! compiler can use vector instructions. On x86_64, the code is also compiled
+//! for AVX2 and FMA, and uses them if the CPU has them.
 
 use crate::curve::CurveTable;
 use crate::detail::{Detail, DetailRows};
@@ -34,8 +34,16 @@ type Block = [[f32; BLOCK]; 3];
 /// keeps (`DetailRows::at`).
 type DetailBlock = [[f32; BLOCK]; 2];
 
-/// Turns HDR pictures, as nonlinear BT.2020 RGB48 from swscale, into 8-bit
-/// BGRA for an SDR screen.
+/// Converts HDR pictures to 8-bit BGRA for an SDR screen.
+///
+/// Set the peak and the curves of a picture first, and then convert its rows.
+/// One of these curves applies, in this order:
+///
+/// 1. The Dolby Vision curve of the shot, from
+///    [`set_shot_curve`](Self::set_shot_curve).
+/// 2. The HDR10+ curve of the scene, from [`set_curve`](Self::set_curve), if
+///    the scene is brighter than SDR white.
+/// 3. The general curve, from [`set_tone_curve`](Self::set_tone_curve).
 pub struct ToneMapper {
     transfer: Transfer,
     tables: &'static Tables,
@@ -57,6 +65,10 @@ pub struct ToneMapper {
 }
 
 impl ToneMapper {
+    /// Creates a mapper for pictures with the signal curve `transfer`.
+    ///
+    /// At first, the general curve is [`ToneCurve::Reinhard`], the peak is not
+    /// known, and the gamma is 1.
     pub fn new(transfer: Transfer) -> Self {
         Self {
             transfer,
@@ -85,39 +97,48 @@ impl ToneMapper {
         })
     }
 
-    /// Fit pictures from now on to their video's peak, in nits
-    /// (`peak_nits`), if it's known.
+    /// Sets the peak of the video in nits, or `None` if it is not known.
+    ///
+    /// The general curve uses it. [`peak_nits`](crate::peak_nits) reads it
+    /// from a frame.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
         self.own.set(self.own.curve, nits);
     }
 
-    /// Fit pictures from now on by HDR10+'s curve for their scene, if
-    /// given, rather than by its own curve.
+    /// Sets the HDR10+ curve of the scene, or removes it with `None`.
+    ///
+    /// It replaces the general curve.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
     }
 
-    /// Fit pictures from now on by Dolby Vision's curve for their shot and
-    /// its trims for an SDR screen, if given, rather than HDR10+'s or its
-    /// own curve; set for each picture, whose tone detail is then readied
-    /// (`ready_detail`).
+    /// Sets the Dolby Vision curve of the shot, or removes it with `None`.
+    ///
+    /// It replaces the HDR10+ curve and the general curve, and includes the
+    /// trims for an SDR screen. Call this function for each picture. It
+    /// discards the tone detail of the picture before, so call
+    /// [`ready_detail`](Self::ready_detail) after it.
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
         self.detail.forget();
     }
 
-    /// Fit pictures from now on by `curve` where neither of their video's
-    /// own curves does: Reinhard's to their peak at first.
+    /// Sets the general curve, for pictures without a curve in their metadata.
     pub fn set_tone_curve(&mut self, curve: ToneCurve) {
         self.own.set(curve, self.own.peak);
     }
 
-    /// Ready the tone detail of a `width` x `height` picture of RGB48LE
-    /// rows, `rows(y)` each, as `row` takes them, on the CPU's cores, after
-    /// its shot's curve is set (`set_shot_curve`) and before its rows: its
-    /// rows get it where the curve has some. Rows of another picture get
-    /// none.
+    /// Prepares the tone detail of a picture.
+    ///
+    /// Tone detail is the local contrast that Dolby Vision adds back after its
+    /// tone curve. Call this function after
+    /// [`set_shot_curve`](Self::set_shot_curve) and before [`row`](Self::row).
+    /// If the curve has no tone detail, the rows get none.
+    ///
+    /// `rows(y)` returns the row `y` in the format of [`row`](Self::row). The
+    /// function calls it from several threads, because it divides the work
+    /// among the CPU cores.
     pub fn ready_detail<'a>(
         &mut self,
         width: usize,
@@ -140,8 +161,11 @@ impl ToneMapper {
         );
     }
 
-    /// As `ready_detail`, for Dolby Vision's IPT, reshaped by `reshaping`,
-    /// in three planes, `rows(y)` their rows as `reshaped_row` takes them.
+    /// Prepares the tone detail of a Dolby Vision picture in IPT.
+    ///
+    /// This is the same as [`ready_detail`](Self::ready_detail), but for
+    /// [`reshaped_row`](Self::reshaped_row). `rows(y)` returns the row `y` of
+    /// each of the three planes.
     pub fn ready_reshaped_detail<'a>(
         &mut self,
         reshaping: &Reshaping,
@@ -165,8 +189,9 @@ impl ToneMapper {
         );
     }
 
-    /// Apply `gamma` (see `apply_gamma`) to pictures from now on. For an
-    /// SDR screen it comes after tone mapping, as on the GPU.
+    /// Sets the gamma adjustment, where 1 changes nothing.
+    ///
+    /// It applies after the tone curve. See [`apply_gamma`].
     pub fn set_gamma(&mut self, gamma: f32) {
         if gamma != self.gamma {
             self.encode = Self::encode_table(gamma);
@@ -183,14 +208,15 @@ impl ToneMapper {
         bgra
     }
 
-    /// Linear light relative to SDR white, for a PQ signal in 0..=1.
+    /// Converts a PQ signal from 0 to 1 to linear light relative to SDR white.
     #[inline(always)]
     pub fn pq_light(&self, signal: f32) -> f32 {
         pq_light(self.tables, signal)
     }
 
-    /// Linear BT.2020 light, relative to SDR white, to a BGRA pixel, as in
-    /// a row.
+    /// Converts one color to a BGRA pixel, as in a row without tone detail.
+    ///
+    /// The color is linear BT.2020 light relative to SDR white.
     pub fn output(&self, light: [f32; 3]) -> [u8; 4] {
         let mut block = [[0.0; BLOCK]; 3];
         for (channel, light) in block.iter_mut().zip(light) {
@@ -201,9 +227,14 @@ impl ToneMapper {
         bgra[0]
     }
 
-    /// The row `y` of a picture, RGB48LE pixels, 6 bytes each, into BGRA,
-    /// as far as both go, with its tone detail where it's readied
-    /// (`ready_detail`).
+    /// Converts the row `y` of a picture to BGRA.
+    ///
+    /// `rgb48` has 6 bytes for each pixel: red, green and blue as 16-bit
+    /// little-endian values. `bgra` has 4 bytes for each pixel. The conversion
+    /// stops at the end of the shorter one.
+    ///
+    /// `y` selects the tone detail from [`ready_detail`](Self::ready_detail),
+    /// if there is any.
     pub fn row(&self, y: usize, rgb48: &[u8], bgra: &mut [u8]) {
         let (pixels, _) = rgb48.as_chunks::<6>();
         let (out, _) = bgra.as_chunks_mut::<4>();
@@ -214,10 +245,16 @@ impl ToneMapper {
         run_blocks([pixels], out, &signals, &Srgb(self), self.detail.rows(y));
     }
 
-    /// The row `y` of a picture of Dolby Vision's IPT, from its three
-    /// 16-bit planes' rows (swscale's 4:4:4), reshaped by `reshaping` into
-    /// BGRA, as far as all go, with its tone detail where it's readied
-    /// (`ready_reshaped_detail`). This is a PQ tone mapper.
+    /// Converts the row `y` of a Dolby Vision picture in IPT to BGRA.
+    ///
+    /// `rows` has the row from each of the three planes, with 16-bit
+    /// little-endian samples and full chroma resolution (4:4:4). The
+    /// conversion stops at the end of the shortest row. Dolby Vision always
+    /// uses PQ here, so the signal curve of the mapper has no effect.
+    ///
+    /// `y` selects the tone detail from
+    /// [`ready_reshaped_detail`](Self::ready_reshaped_detail), if there is
+    /// any.
     pub fn reshaped_row(&self, reshaping: &Reshaping, y: usize, rows: [&[u8]; 3], bgra: &mut [u8]) {
         let planes = rows.map(|row| row.as_chunks::<2>().0);
         let (out, _) = bgra.as_chunks_mut::<4>();
@@ -229,10 +266,13 @@ impl ToneMapper {
     }
 }
 
-/// Turns HDR pictures into what a cast sends a device: fitted to SDR, as
-/// `ToneMapper` fits them for an SDR screen, into 16-bit RGB48 in BT.709's
-/// primaries coded for a TV's BT.1886 (`TV_GAMMA`); or Dolby Vision's IPT
-/// reshaped into HDR10's PQ.
+/// Converts HDR pictures to 16-bit RGB48 for a TV.
+///
+/// For an SDR TV, the pictures get the same tone curves as in [`ToneMapper`].
+/// They have BT.709 primaries and the signal curve of ITU-R BT.1886
+/// ([`TV_GAMMA`]). For an HDR10 TV,
+/// [`reshaped_hdr10_row`](Self::reshaped_hdr10_row) converts Dolby Vision
+/// pictures to HDR10.
 pub struct TvMapper {
     tables: &'static Tables,
     /// Linear light in 0..=1 to a 16-bit BT.1886 sample.
@@ -258,6 +298,10 @@ impl Default for TvMapper {
 }
 
 impl TvMapper {
+    /// Creates a mapper.
+    ///
+    /// At first, the general curve is [`ToneCurve::Reinhard`], and the peak is
+    /// not known.
     pub fn new() -> Self {
         Self {
             tables: Tables::get(),
@@ -270,33 +314,43 @@ impl TvMapper {
         }
     }
 
-    /// Fit pictures from now on to their video's peak, in nits
-    /// (`peak_nits`), if it's known.
+    /// Sets the peak of the video in nits, or `None` if it is not known.
+    ///
+    /// The general curve uses it. [`peak_nits`](crate::peak_nits) reads it
+    /// from a frame.
     pub fn set_peak(&mut self, nits: Option<f32>) {
         self.peak = nits.map(|nits| nits / REFERENCE_WHITE_NITS);
         self.own.set(self.own.curve, nits);
     }
 
-    /// Fit pictures from now on by HDR10+'s curve for their scene, if
-    /// given, rather than by its own curve.
+    /// Sets the HDR10+ curve of the scene, or removes it with `None`.
+    ///
+    /// It replaces the general curve.
     pub fn set_curve(&mut self, curve: Option<&SceneCurve>) {
         self.curve.set(curve);
     }
 
-    /// Fit pictures from now on by Dolby Vision's curve for their shot and
-    /// its trims for an SDR TV, if given, rather than HDR10+'s or its own
-    /// curve; set for each picture, whose tone detail is then readied
-    /// (`ready_detail`).
+    /// Sets the Dolby Vision curve of the shot, or removes it with `None`.
+    ///
+    /// It replaces the HDR10+ curve and the general curve, and includes the
+    /// trims for an SDR TV. Call this function for each picture. It discards
+    /// the tone detail of the picture before, so call
+    /// [`ready_detail`](Self::ready_detail) after it.
     pub fn set_shot_curve(&mut self, curve: Option<&ShotCurve>) {
         self.shot.set(curve);
         self.detail.forget();
     }
 
-    /// Ready the tone detail of a `width` x `height` picture of RGB48LE
-    /// rows in PQ or HLG (`transfer`), `rows(y)` each, as `row` takes them,
-    /// on the CPU's cores, after its shot's curve is set (`set_shot_curve`)
-    /// and before its rows: its rows get it where the curve has some. Rows
-    /// of another picture get none.
+    /// Prepares the tone detail of a picture with the signal curve `transfer`.
+    ///
+    /// Tone detail is the local contrast that Dolby Vision adds back after its
+    /// tone curve. Call this function after
+    /// [`set_shot_curve`](Self::set_shot_curve) and before [`row`](Self::row).
+    /// If the curve has no tone detail, the rows get none.
+    ///
+    /// `rows(y)` returns the row `y` in the format of [`row`](Self::row). The
+    /// function calls it from several threads, because it divides the work
+    /// among the CPU cores.
     pub fn ready_detail<'a>(
         &mut self,
         transfer: Transfer,
@@ -320,8 +374,11 @@ impl TvMapper {
         );
     }
 
-    /// As `ready_detail`, for Dolby Vision's IPT, reshaped by `reshaping`,
-    /// in three planes, `rows(y)` their rows as `reshaped_row` takes them.
+    /// Prepares the tone detail of a Dolby Vision picture in IPT.
+    ///
+    /// This is the same as [`ready_detail`](Self::ready_detail), but for
+    /// [`reshaped_row`](Self::reshaped_row). `rows(y)` returns the row `y` of
+    /// each of the three planes.
     pub fn ready_reshaped_detail<'a>(
         &mut self,
         reshaping: &Reshaping,
@@ -345,16 +402,20 @@ impl TvMapper {
         );
     }
 
-    /// Fit pictures from now on by `curve` where neither of their video's
-    /// own curves does: Reinhard's to their peak at first.
+    /// Sets the general curve, for pictures without a curve in their metadata.
     pub fn set_tone_curve(&mut self, curve: ToneCurve) {
         self.own.set(curve, self.own.peak);
     }
 
-    /// The row `y` of a picture, RGB48LE pixels in PQ or HLG (`transfer`),
-    /// nonlinear BT.2020 as swscale makes them, fitted to SDR in place, as
-    /// far as it goes in whole pixels, with its tone detail where it's
-    /// readied (`ready_detail`).
+    /// Converts the row `y` of a picture to SDR, in place.
+    ///
+    /// `transfer` is the signal curve of the picture, which has BT.2020
+    /// primaries. `rgb48` has 6 bytes for each pixel: red, green and blue as
+    /// 16-bit little-endian values. Bytes after the last whole pixel do not
+    /// change.
+    ///
+    /// `y` selects the tone detail from [`ready_detail`](Self::ready_detail),
+    /// if there is any.
     pub fn row(&self, transfer: Transfer, y: usize, rgb48: &mut [u8]) {
         let (pixels, _) = rgb48.as_chunks_mut::<6>();
         let signals = Signals {
@@ -364,10 +425,15 @@ impl TvMapper {
         run_in_place(pixels, &signals, &Bt1886(self), self.detail.rows(y));
     }
 
-    /// The row `y` of a picture of Dolby Vision's IPT, from its three
-    /// 16-bit planes' rows (swscale's 4:4:4), reshaped by `reshaping` and
-    /// fitted to SDR into RGB48, as far as all go, with its tone detail
-    /// where it's readied (`ready_reshaped_detail`).
+    /// Converts the row `y` of a Dolby Vision picture in IPT to SDR.
+    ///
+    /// `rows` has the row from each of the three planes, with 16-bit
+    /// little-endian samples and full chroma resolution (4:4:4). The
+    /// conversion stops at the end of the shortest row.
+    ///
+    /// `y` selects the tone detail from
+    /// [`ready_reshaped_detail`](Self::ready_reshaped_detail), if there is
+    /// any.
     pub fn reshaped_row(
         &self,
         reshaping: &Reshaping,
@@ -384,8 +450,11 @@ impl TvMapper {
         run_blocks(planes, out, &reshaped, &Bt1886(self), self.detail.rows(y));
     }
 
-    /// As `reshaped_row`, but into HDR10: RGB48 in BT.2020's primaries,
-    /// coded in PQ, as it was mastered.
+    /// Converts a row of a Dolby Vision picture in IPT to HDR10.
+    ///
+    /// The input is the same as for [`reshaped_row`](Self::reshaped_row). The
+    /// output has BT.2020 primaries and PQ signals, with the brightness of the
+    /// original.
     pub fn reshaped_hdr10_row(&self, reshaping: &Reshaping, rows: [&[u8]; 3], rgb48: &mut [u8]) {
         let planes = rows.map(|row| row.as_chunks::<2>().0);
         let (out, _) = rgb48.as_chunks_mut::<6>();
@@ -967,9 +1036,11 @@ fn exp_neg(x: f32) -> f32 {
     power * f32::from_bits(((n + 127) as u32) << 23)
 }
 
-/// Gamma bends an encoded signal between black and SDR white, which stay
-/// put: `signal^(1/gamma)`. Above 1 lifts shadows and midtones, below 1
-/// sinks them. Signals above white (HDR highlights) bend the same way.
+/// Applies a gamma adjustment to an encoded signal.
+///
+/// The result is `signal^(1/gamma)`. A gamma above 1 makes shadows and
+/// midtones brighter, and a gamma below 1 makes them darker. Black and SDR
+/// white do not change. The same formula applies to signals above SDR white.
 pub fn apply_gamma(signal: f32, gamma: f32) -> f32 {
     signal.signum() * signal.abs().powf(1.0 / gamma)
 }

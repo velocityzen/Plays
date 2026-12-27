@@ -1,24 +1,36 @@
-//! What the tests share: JSON of any shape for properties (`values`),
-//! and driving the app's windows in `#[gpui::test]`s, as someone at the
-//! screen would, with `ui::testing`'s helpers, which find what's shown by
-//! its `debug_selector`, click it and press keys, and waiting for files to
-//! open. gpui's test platform draws nothing, so tests check what happens
-//! and where things are, not pixels.
-//! Files decode on threads of their own, outside gpui's test executor: a
-//! test waiting for them looks again each time one changes something
-//! (`changes`), with no deadline. Media for tests is made as the engine's
-//! tests make theirs (`media::testing`).
+//! Helpers for the tests of the app.
+//!
+//! They start the app, open windows and files in it, and play files. The
+//! helpers of `ui::testing` find elements by their `debug_selector`, click
+//! them and press keys, as a user does. The test platform of gpui draws
+//! nothing, so tests examine what happens and where elements are, and not
+//! pixels.
+//!
+//! # Waiting
+//!
+//! Files decode on their own threads, outside the test executor of gpui. A
+//! test that waits for them ([`wait_until`]) tries again after each change
+//! that a thread reports ([`changed`]). It has no deadline, so a slow machine
+//! does not make it fail.
+//!
+//! # Test data
+//!
+//! Media for tests comes from `tests/fixtures` ([`fixture`]), from the folder
+//! `ignore` ([`ignored`]), or from FFmpeg, which makes it (`media::testing`).
+//! [`json`] generates JSON values for property tests.
 
 pub mod sources;
 mod tests;
 mod values;
 
-pub use test_hooks::testing::{Ending, Gate, changed, changed_since, changes, changes_here, until};
+pub use test_hooks::testing::{
+    Ending, Gate, changed, changes, changes_here, until, wait_for_change,
+};
 pub use ui::testing::{
-    A_MOMENT, HANDLES, QUICKLY, SLOWLY, buttons_in_place, checked, click, decorated, double_click,
-    drag, drag_by, drag_from, draw, fade_over, faded, find, handles_shown, hold_from, hover, lit,
-    opacity_at, painted, press, right_click, ringed, says_nothing_over_its_menu, scroll_to,
-    scroll_to_top, shows, tab_to, tooltip,
+    A_MOMENT, HANDLES, QUICKLY, SLOWLY, assert_buttons_in_place, assert_tooltip_hidden_over_menu,
+    checked, click, decorated, double_click, drag, drag_by, drag_from, draw, fade_over, find,
+    finish_quick_fades, handles_shown, hold_from, hover, lit, opacity_at, painted, press,
+    right_click, ringed, scroll_to, scroll_to_top, shows, tab_to, tooltip,
 };
 pub use values::{json, key, keys_in};
 
@@ -41,22 +53,26 @@ use crate::settings_window::SettingsView;
 use media::testing::made::{made_from, media};
 use ui::theme::layout::WINDOW_SIZE;
 
-/// A file in `tests/fixtures`.
+/// Returns the path of a file in `tests/fixtures`.
 pub fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
 }
 
-/// A copy of tone.m4a in a folder of its own, `folder`, with a small
-/// cover.png beside it, wider than tall: red on its left half and blue on
-/// its right.
+/// Makes a folder with a sound file and a cover image, and returns the path of
+/// the sound file.
+///
+/// The sound is a copy of `tone.m4a`. The image is `cover.png`, 48 by 32
+/// pixels, with a red left half and a blue right half.
 pub fn sound_with_a_cover(folder: &str) -> PathBuf {
     sound_with_a_cover_of(folder, [[220, 40, 40], [40, 40, 220]])
 }
 
-/// `sound_with_a_cover`, its cover's halves, left and right, of those
-/// colors, red, green and blue.
+/// Makes the same folder as [`sound_with_a_cover`], but with other colors.
+///
+/// The colors of the left and the right half of the cover are red, green and
+/// blue, from 0 to 255.
 pub fn sound_with_a_cover_of(folder: &str, [left, right]: [[u8; 3]; 2]) -> PathBuf {
     let folder = crate::files::test_folder(folder);
     std::fs::create_dir_all(&folder).unwrap();
@@ -76,8 +92,12 @@ pub fn sound_with_a_cover_of(folder: &str, [left, right]: [[u8; 3]; 2]) -> PathB
     path
 }
 
-/// A file put in `ignore/`, as big or someone else's to give out, where
-/// it has been; none, said so, where it hasn't.
+/// Returns the path of a file in the folder `ignore`, or `None` if it is not
+/// there.
+///
+/// This folder is not in the repository. It holds files that are too large to
+/// share, or that belong to others. If the file is missing, the call reports
+/// that the test is skipped.
 pub fn ignored(name: &str) -> Option<PathBuf> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("ignore")
@@ -92,8 +112,8 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
-/// A video over a minute long, one of the Dolby Vision samples in
-/// `ignore/`, where it's been put.
+/// Returns the path of a video that is longer than a minute, or `None` if it
+/// is not in the folder `ignore`.
 pub fn long_video() -> Option<PathBuf> {
     ignored("DV FEL Test DT DL P7 CMV4.0 4000nits v3.mp4")
 }
@@ -107,8 +127,11 @@ const EPISODE_CHAPTERS: &str = ";FFMETADATA1\n\
 
 const EPISODE_PICTURE: &str = "testsrc=size=160x120:rate=25:duration=6";
 
-/// An episode, `1.mkv` in `folder` of the media made for tests, in the
-/// chapters of `EPISODE_CHAPTERS`.
+/// Makes an episode, a video of 6 seconds with chapters, and returns its path.
+///
+/// The chapters are Intro from 0 seconds, Story from 1 second, and Credits
+/// from 2 seconds. The file is `1.mkv` in `folder`, in the folder for media
+/// that tests make.
 pub fn episode(folder: &str) -> PathBuf {
     made_from(
         "ffmpeg",
@@ -131,8 +154,8 @@ pub fn episode(folder: &str) -> PathBuf {
     )
 }
 
-/// Two episodes in a folder of their own: the first, an `episode`, and the
-/// second, without chapters.
+/// Makes two episodes in the same folder, and returns their paths. Only the
+/// first has chapters.
 pub fn episodes() -> (PathBuf, PathBuf) {
     let second = media(
         "episodes/2.mkv",
@@ -141,8 +164,8 @@ pub fn episodes() -> (PathBuf, PathBuf) {
     (episode("episodes"), second)
 }
 
-/// The app as it starts (default settings, silent audio), and its first
-/// window, empty and in front.
+/// Starts the app with default settings and without sound output, and opens an
+/// empty window in front.
 pub fn start(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext) {
     cx.update(app::set_up_for_tests);
     let window = cx
@@ -155,8 +178,11 @@ pub fn start(cx: &mut TestAppContext) -> (PlayerWindowHandle, VisualTestContext)
     (window, visual)
 }
 
-/// A window with clip.mp4 cast to a video device of a fake target's, once
-/// it's told to play it; its block, the target and the device.
+/// Opens a window with `clip.mp4`, and casts it to a fake TV. Returns after
+/// the TV gets its first call.
+///
+/// The values are the window, its context, the block, the fake target and the
+/// TV.
 pub fn casting_a_clip(
     cx: &mut TestAppContext,
 ) -> (
@@ -175,17 +201,22 @@ pub fn casting_a_clip(
             player_window.open_paths(vec![fixture("clip.mp4")], cx)
         })
         .unwrap();
-    wait_until(&mut cx, |cx| all_started(window, 1, cx));
+    wait_until(&mut cx, |cx| tick_and_check_started(window, 1, cx));
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.update(&mut cx, |block, cx| block.cast_to(Some(tv.clone()), cx));
     wait_until(&mut cx, |_| !fake.screen(&tv).lock().calls.is_empty());
     (window, cx, block, fake, tv)
 }
 
-/// A window playing a sound with a cover beside it, made in `folder`
-/// (`sound_with_a_cover`), once its cover shows, and its block.
+/// Opens a window that plays a sound file with a cover image beside it.
+/// Returns after the block has its cover.
+///
+/// `folder` is the folder to make for the files, as [`sound_with_a_cover`]
+/// does.
 pub fn playing_with_a_cover(
     cx: &mut TestAppContext,
     folder: &str,
@@ -200,7 +231,7 @@ pub fn playing_with_a_cover(
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -211,7 +242,7 @@ pub fn playing_with_a_cover(
     (window, cx, block)
 }
 
-/// Open the Settings window and bring it to the front.
+/// Opens the Settings window, and brings it to the front.
 pub fn open_settings(cx: &mut VisualTestContext) -> VisualTestContext {
     cx.update(|_, cx| SettingsView::open_window(cx));
     cx.run_until_parked();
@@ -226,7 +257,7 @@ pub fn open_settings(cx: &mut VisualTestContext) -> VisualTestContext {
     settings
 }
 
-/// Open the About window and bring it to the front.
+/// Opens the About window, and brings it to the front.
 pub fn open_about(cx: &mut VisualTestContext) -> VisualTestContext {
     cx.update(|_, cx| AboutView::open_window(cx));
     cx.run_until_parked();
@@ -241,17 +272,19 @@ pub fn open_about(cx: &mut VisualTestContext) -> VisualTestContext {
     about
 }
 
-/// Run what's ready until `done`, looked at now and again after each
-/// change (`changes`), however long the machine takes. What never comes
-/// holds the test till its job runs out of time.
+/// Runs the app until `done` returns `true`.
+///
+/// It calls `done` at once, and again after each change that a thread reports.
+/// There is no deadline. If the change never comes, the test does not end.
 pub fn wait_until(cx: &mut TestAppContext, done: impl FnMut(&mut TestAppContext) -> bool) {
     wait(cx, done);
 }
 
-/// How `child` ended, and what it wrote, what's ready run meanwhile, so
-/// the app answers what the child asks of it. Its end is a change
-/// (`Ending`): the app's last may come before it.
-pub fn ended(cx: &mut TestAppContext, child: Child) -> Output {
+/// Runs the app until the process `child` ends, and returns its exit status
+/// and output.
+///
+/// The app can answer requests of the process in the meantime.
+pub fn wait_for_exit(cx: &mut TestAppContext, child: Child) -> Output {
     let ending = Ending::of(child);
     let mut output = None;
     wait_until(cx, |_| {
@@ -261,7 +294,8 @@ pub fn ended(cx: &mut TestAppContext, child: Child) -> Output {
     output.expect("ended")
 }
 
-/// As `wait_until`, given the window, to look at what it draws.
+/// Runs the app in the same way as [`wait_until`], but gives `done` the
+/// context of a window.
 pub fn wait_in_window(
     cx: &mut VisualTestContext,
     done: impl FnMut(&mut VisualTestContext) -> bool,
@@ -277,7 +311,7 @@ fn wait<C: Steps>(cx: &mut C, mut done: impl FnMut(&mut C) -> bool) {
         if done(cx) {
             return;
         }
-        changed_since(seen);
+        wait_for_change(seen);
     }
 }
 
@@ -288,25 +322,32 @@ fn hear_tasks_woken() {
     HEARD.call_once(|| gpui::TestDispatcher::on_task_from_another_thread(changed));
 }
 
-/// Whether every block in `window` set to play has started, `count` of
-/// them: ticking each, as the window does while it doesn't draw, which
-/// the test platform does only when asked. One set to play starts once
-/// what it plays from is there.
-pub fn all_started(window: PlayerWindowHandle, count: usize, cx: &mut TestAppContext) -> bool {
+/// Ticks the blocks of `window`, and returns `true` if there are `count`
+/// blocks and all of them started to play.
+///
+/// A block starts to play when it has the first data from its file. A window
+/// ticks its blocks when it draws, but the test platform draws only on
+/// request.
+pub fn tick_and_check_started(
+    window: PlayerWindowHandle,
+    count: usize,
+    cx: &mut TestAppContext,
+) -> bool {
     tick(window, cx);
     window
         .read_with(cx, |player_window, cx| {
-            let players = player_window.players();
+            let players = player_window.all_blocks();
             players.len() == count && players.iter().all(|block| block.read(cx).has_started())
         })
         .unwrap()
 }
 
-/// The app's clock, a step on, as tests play: the app ticks its players,
-/// which play on once they have what they need.
+/// The time by which [`play_until`] and [`play_on`] move the clock of the app
+/// in each step.
 pub const STEP: Duration = Duration::from_millis(100);
 
-/// What a test moves the app's clock in: the app, or a window of it.
+/// A context whose app clock a test can move: that of the app, or that of a
+/// window.
 pub trait Steps {
     fn app(&mut self) -> &mut TestAppContext;
 }
@@ -323,9 +364,10 @@ impl Steps for VisualTestContext {
     }
 }
 
-/// Let what plays play on until `done`, the app's clock moving a `STEP`
-/// at a time once what plays has what's due (`step_clock`); whether it
-/// was done in 10 seconds of it.
+/// Plays until `done` returns `true`, for at most 10 seconds of the app clock.
+///
+/// It moves the clock in steps of [`STEP`], and calls `done` after each.
+/// Returns `false` if the 10 seconds passed.
 pub fn play_until<C: Steps>(cx: &mut C, mut done: impl FnMut(&mut C) -> bool) -> bool {
     for _ in 0..100 {
         step_clock(cx.app(), STEP);
@@ -336,21 +378,20 @@ pub fn play_until<C: Steps>(cx: &mut C, mut done: impl FnMut(&mut C) -> bool) ->
     false
 }
 
-/// Let what plays play on for `steps` of the app's clock, a second all
-/// told for 10.
+/// Plays for a number of steps of [`STEP`]. Ten steps are one second.
 pub fn play_on(cx: &mut TestAppContext, steps: usize) {
     for _ in 0..steps {
         step_clock(cx, STEP);
     }
 }
 
-/// Move the app's clock on by `by`, as it moves between a display's
-/// frames, once every player in its windows has what's due now
-/// (`caught_up`): however long the machine takes to decode, none of it
-/// shows in what plays. Their decoders look again at the time, and the
-/// sound of `by` is mixed.
+/// Moves the clock of the app by `by`, after every player has the frames and
+/// the sound for that time.
+///
+/// The speed of the machine therefore does not change what plays. The call
+/// also mixes the sound for that time.
 pub fn step_clock(cx: &mut TestAppContext, by: Duration) {
-    caught_up(cx, by);
+    wait_until_caught_up(cx, by);
     cx.executor().advance_clock(by);
     media::clock::executor_moved();
     // Heard meanwhile, as an output playing nowhere hears it.
@@ -358,11 +399,12 @@ pub fn step_clock(cx: &mut TestAppContext, by: Duration) {
     cx.run_until_parked();
 }
 
-/// Once every player in the app's windows, and each one a block opened
-/// ahead, has what's due now and the sound of the `next` of the app's
-/// time, or failed, their blocks ticked meanwhile as their windows tick
-/// them.
-pub fn caught_up(cx: &mut TestAppContext, next: Duration) {
+/// Waits until every player has the frame that is due now, and the sound for
+/// the duration `next`.
+///
+/// It ticks the blocks while it waits. It also waits for the files that blocks
+/// opened in advance. A player that failed does not count.
+pub fn wait_until_caught_up(cx: &mut TestAppContext, next: Duration) {
     hear_tasks_woken();
     loop {
         let seen = changes();
@@ -376,7 +418,7 @@ pub fn caught_up(cx: &mut TestAppContext, next: Duration) {
         let due = windows.iter().all(|window| {
             window
                 .read_with(cx, |player_window, cx| {
-                    (player_window.players().iter()).all(|block| {
+                    (player_window.all_blocks().iter()).all(|block| {
                         let block = block.read(cx);
                         // And what it opened ahead, to go on to.
                         block.player().has_what_is_due(next)
@@ -389,12 +431,13 @@ pub fn caught_up(cx: &mut TestAppContext, next: Duration) {
         if due {
             return;
         }
-        changed_since(seen);
+        wait_for_change(seen);
     }
 }
 
-/// Tick every block in `window`, as the window does while it doesn't
-/// draw, which the test platform does only when asked.
+/// Ticks every block in `window`, as a window does while it is hidden.
+///
+/// Tests need this, because the test platform draws only on request.
 pub fn tick(window: PlayerWindowHandle, cx: &mut TestAppContext) {
     window
         .view()
@@ -406,7 +449,7 @@ pub fn tick(window: PlayerWindowHandle, cx: &mut TestAppContext) {
         .unwrap();
 }
 
-/// What draws `block` in `window`.
+/// Returns the view that draws `block` in `window`.
 pub fn view_of(
     window: PlayerWindowHandle,
     block: &Entity<Block>,
@@ -419,7 +462,7 @@ pub fn view_of(
         .expect("the block is in the window")
 }
 
-/// Whether `window` takes the keys, no sheet over it taking them.
+/// Returns `true` if `window` gets the keys, and no sheet over it takes them.
 pub fn takes_keys(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> bool {
     window
         .update(cx, |player_window, window, _| {
@@ -428,8 +471,14 @@ pub fn takes_keys(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> boo
         .unwrap()
 }
 
-/// Keep the errors logged on this thread from now on, for `errors_logged`
-/// to return: a test's own, each test running on a thread of its own.
+/// Starts to keep the errors that this thread logs, for [`errors_logged`]. It
+/// removes those from before.
+///
+/// Each test runs on its own thread, so a test sees only its own errors.
+///
+/// # Panics
+///
+/// Panics if another logger is set.
 pub fn keep_errors() {
     static KEEPS: OnceLock<bool> = OnceLock::new();
     let keeps = KEEPS.get_or_init(|| {
@@ -441,7 +490,7 @@ pub fn keep_errors() {
     KEPT.with_borrow_mut(|kept| *kept = Some(Vec::new()));
 }
 
-/// The errors logged on this thread since `keep_errors`.
+/// Returns the errors that this thread logged since [`keep_errors`].
 pub fn errors_logged() -> Vec<String> {
     KEPT.with_borrow(|kept| kept.clone().unwrap_or_default())
 }

@@ -1,10 +1,12 @@
-//! Pairing with what asked for the PIN it shows, or its password: the TV a
-//! block was cast to, cast there again once it's paired, or a speaker the
-//! sound was to
-//! play through, played through then, and not paired with, no longer
-//! picked. A sheet over the window, which its `PlayerWindow` asks for and
-//! what draws it holds while it's up (`sheets_view`). And trusting a TV
-//! that shows another certificate than before, once the user says to.
+//! Pairs with a device that needs a PIN or a password.
+//!
+//! The device is a TV to which a block was cast, or a speaker for the sound.
+//! After the pairing, the block casts to the TV again, or the sound plays
+//! through the speaker. If the user does not pair with a speaker, it is no
+//! longer selected. A sheet over the window asks for the PIN or the password.
+//!
+//! This module also asks the user whether to trust a device that shows another
+//! certificate than before.
 
 use std::sync::Arc;
 
@@ -18,8 +20,8 @@ use crate::cast::{Casting, Device};
 use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent};
 use crate::settings::AudioDevice;
 
-/// What to pair with: what it's called, what it asks for, how pairing
-/// starts, and what's done once paired.
+/// A pairing that the user must finish: the name of the device, what it needs,
+/// how to start, and what to do afterward.
 #[derive(Clone)]
 pub struct Pin {
     pub(in crate::player_window) name: String,
@@ -39,10 +41,11 @@ pub(in crate::player_window) enum Then {
 }
 
 impl PlayerWindow {
-    /// Ask whether to trust `device`, which the block `view` was cast to
-    /// and which shows another certificate than when Plays last played on
-    /// it. Once the user says to, the one it shows next is taken, and the
-    /// block is cast there again (`cast.to`).
+    /// Asks the user whether to trust `device`, which shows another
+    /// certificate than before. `view` is the block that was cast to it.
+    ///
+    /// If the user agrees, the certificate that the device shows next is
+    /// accepted, and the block casts to it again.
     pub fn trust(
         &mut self,
         view: &Entity<Block>,
@@ -74,9 +77,11 @@ impl PlayerWindow {
         .detach();
     }
 
-    /// Pair with `device`, which the block `view` was cast to; it's cast
-    /// there again (`cast.to`), from where it is then, once paired. Another
-    /// TV asked for meanwhile takes the sheet's place.
+    /// Asks the user to pair with `device`, to which the block `view` was
+    /// cast.
+    ///
+    /// After the pairing, the block casts there again from its current
+    /// position. A request for another TV replaces the sheet.
     pub fn pair(&mut self, view: &Entity<Block>, device: Device, cx: &mut Context<Self>) {
         let target = match Casting::target(cx, &device) {
             Ok(target) => target,
@@ -102,10 +107,11 @@ impl PlayerWindow {
         })));
     }
 
-    /// Pair with audio output `device`, which wants the PIN it shows, or
-    /// its password, as `asks` says, starting with `start`; the outputs
-    /// that want it play through it once paired. Not while another sheet
-    /// asking for a PIN is up.
+    /// Asks the user to pair with an audio output.
+    ///
+    /// `asks` says what the device needs, and `start` starts the pairing.
+    /// After the pairing, all outputs that use `device` play through it.
+    /// Nothing happens while another sheet asks for a PIN.
     pub fn pair_output(
         &mut self,
         device: AudioDevice,

@@ -173,7 +173,7 @@ impl Played {
     #[invariant]
     fn says_nothing_with_the_one_playing_alone_or_none(&self, _: TestCase) {
         let alone = matches!(self.files.as_slice(), [] | [(_, true)]);
-        assert_eq!(self.list.says_nothing(), alone);
+        assert_eq!(self.list.is_redundant(), alone);
     }
 }
 

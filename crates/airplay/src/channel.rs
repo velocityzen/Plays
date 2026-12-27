@@ -1,15 +1,19 @@
-//! AirPlay's encrypted connections, sealed as pairing's channel has it,
-//! with the keys AirPlay names.
+//! The keys of the encrypted AirPlay connections. The encryption itself is in
+//! the `pairing` crate.
 
 pub use pairing::channel::{Keys, Sealed};
 
-/// The control connection's keys: RTSP and HTTP to the receiver.
+/// Returns the keys of the control connection, which carries RTSP and HTTP
+/// requests to the receiver.
 pub fn control(secret: &[u8]) -> Keys {
     Keys::control(secret)
 }
 
-/// The event connection's, which the receiver writes on: named from its
-/// side, so ours are the other way round.
+/// Returns the keys of the event connection, on which the receiver sends
+/// requests.
+///
+/// AirPlay names these keys from the point of view of the receiver, so the
+/// read key and the write key are exchanged.
 pub fn events(secret: &[u8]) -> Keys {
     Keys::derive(
         secret,

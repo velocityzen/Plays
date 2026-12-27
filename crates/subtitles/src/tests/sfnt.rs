@@ -227,7 +227,7 @@ fn size(faces: &[Face]) -> usize {
 fn a_face_whose_tables_overlap_to_more_than_its_file_is_none() {
     // As many tables as a face may have, each of the whole file: copied,
     // as renaming it copies them, 512 times its size.
-    assert!(Face::all(&spanning(1, MOST_TABLES, 100_000)).is_empty());
+    assert!(Face::all(&spanning(1, MAX_TABLES, 100_000)).is_empty());
     assert!(Face::all(&spanning(1, 2, 100_000)).is_empty());
     assert_eq!(Face::all(&spanning(1, 1, 100_000)).len(), 1);
 }
@@ -235,7 +235,7 @@ fn a_face_whose_tables_overlap_to_more_than_its_file_is_none() {
 #[test]
 fn a_collections_faces_are_kept_up_to_a_multiple_of_its_size() {
     // Each of the whole file, as a collection's faces may share tables.
-    let bytes = spanning(MOST_TABLES, 1, 100_000);
+    let bytes = spanning(MAX_TABLES, 1, 100_000);
     let faces = Face::all(&bytes);
     assert_eq!(faces.len(), KEPT);
     assert_eq!(size(&faces), KEPT * bytes.len());

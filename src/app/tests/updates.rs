@@ -144,7 +144,7 @@ fn without_a_source_updates_are_off_and_say_why(cx: &mut TestAppContext) {
             State::Off("Flatpak installed it, and updates it".into())
         );
     });
-    cx.executor().advance_clock(EVERY * 2);
+    cx.executor().advance_clock(CHECK_INTERVAL * 2);
     cx.run_until_parked();
     assert!(matches!(state_now(cx), State::Off(_)));
 }
@@ -221,7 +221,7 @@ fn an_update_ready_isnt_checked_past(cx: &mut TestAppContext) {
     start(&fake, Settings::default(), cx);
     check_now(cx);
     check_now(cx);
-    cx.executor().advance_clock(EVERY * 3);
+    cx.executor().advance_clock(CHECK_INTERVAL * 3);
     cx.run_until_parked();
     assert_eq!(fake.checked(), 1);
     assert_eq!(state_now(cx), State::Ready(found()));
@@ -232,16 +232,16 @@ fn plays_checks_a_minute_after_starting_then_once_a_day(cx: &mut TestAppContext)
     let fake = Fake::finding(None);
     start(&fake, Settings::default(), cx);
     cx.executor()
-        .advance_clock(FIRST_CHECK - Duration::from_secs(1));
+        .advance_clock(FIRST_CHECK_DELAY - Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(fake.checked(), 0);
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
     assert_eq!(fake.checked(), 1);
-    cx.executor().advance_clock(EVERY - LOOK_EVERY);
+    cx.executor().advance_clock(CHECK_INTERVAL - POLL_INTERVAL);
     cx.run_until_parked();
     assert_eq!(fake.checked(), 1, "not until a day's gone by");
-    cx.executor().advance_clock(LOOK_EVERY);
+    cx.executor().advance_clock(POLL_INTERVAL);
     cx.run_until_parked();
     assert_eq!(fake.checked(), 2);
 }
@@ -251,7 +251,8 @@ fn a_check_by_hand_puts_the_next_off_a_day(cx: &mut TestAppContext) {
     let fake = Fake::finding(None);
     start(&fake, Settings::default(), cx);
     check_now(cx);
-    cx.executor().advance_clock(FIRST_CHECK + LOOK_EVERY);
+    cx.executor()
+        .advance_clock(FIRST_CHECK_DELAY + POLL_INTERVAL);
     cx.run_until_parked();
     assert_eq!(fake.checked(), 1);
 }
@@ -264,7 +265,7 @@ fn plays_doesnt_check_by_itself_once_settings_say_not_to(cx: &mut TestAppContext
         ..Settings::default()
     };
     start(&fake, settings, cx);
-    cx.executor().advance_clock(EVERY * 2);
+    cx.executor().advance_clock(CHECK_INTERVAL * 2);
     cx.run_until_parked();
     assert_eq!(fake.checked(), 0);
     check_now(cx);
@@ -433,7 +434,7 @@ fn downloaded(test: &str, cx: &mut TestAppContext) -> Moving {
     fs::create_dir_all(from.join("Contents")).unwrap();
     let moving = Moving {
         from,
-        into: vec![folder.join("Applications")],
+        destinations: vec![folder.join("Applications")],
         trash: |path| Err(io::Error::other(format!("{} stays", path.display()))),
     };
     cx.update(|cx| {
@@ -467,10 +468,13 @@ fn plays_moved_to_applications_starts_again_from_there(cx: &mut TestAppContext) 
     let before = restarts();
     testing::click(&mut window, "move-to-applications");
     cx.run_until_parked();
-    assert!(moving.into[0].join("Plays.app/Contents").is_dir());
+    assert!(moving.destinations[0].join("Plays.app/Contents").is_dir());
     assert!(!moving.from.exists());
     assert_eq!(restarts(), before + 1);
-    assert_eq!(restarted_from(), Some(moving.into[0].join("Plays.app")));
+    assert_eq!(
+        restarted_from(),
+        Some(moving.destinations[0].join("Plays.app"))
+    );
     assert!(!cx.update(|cx| offers_move(cx)));
     assert!(!testing::shows(&mut window, "move-offer"));
 }
@@ -478,14 +482,14 @@ fn plays_moved_to_applications_starts_again_from_there(cx: &mut TestAppContext) 
 #[gpui::test]
 fn plays_that_cant_be_moved_says_why_and_offers_again(cx: &mut TestAppContext) {
     let moving = downloaded("updates-not-moved", cx);
-    fs::create_dir_all(moving.into[0].join("Plays.app")).unwrap();
+    fs::create_dir_all(moving.destinations[0].join("Plays.app")).unwrap();
     let before = restarts();
     cx.update(move_to_applications);
     assert!(!cx.update(|cx| offers_move(cx)), "not while it's moved");
     cx.run_until_parked();
     let why = format!(
         "it can't be moved to Applications: {}/Plays.app stays",
-        moving.into[0].display()
+        moving.destinations[0].display()
     );
     assert_eq!(state_now(cx), State::Off(why));
     assert_eq!(restarts(), before);

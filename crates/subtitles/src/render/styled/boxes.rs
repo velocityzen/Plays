@@ -1,6 +1,4 @@
-//! A line's shadow and outline, as copies of its text around itself, as
-//! one shape each, or as boxes behind its runs, and the box behind the
-//! whole of a line of BorderStyle 4.
+//! The outline and the shadow of a line, and the boxes behind it.
 
 use std::f32::consts::TAU;
 use std::iter;
@@ -13,7 +11,7 @@ use super::place::{Part, Placed, Run, glyphs};
 use super::project::{Piece, Rows, Turning, drawings_layer, layer, moved};
 use super::{Line, PLAIN, carried, cut_of, outline_of};
 use crate::render::layout::TextMark;
-use crate::render::theme::{OUTLINE_RING, OUTLINE_RINGS};
+use crate::render::theme::{MAX_OUTLINE_RING_DISTANCE, MAX_OUTLINE_RINGS};
 
 /// Copies of a text drawn around itself, `across` and `down` from it at
 /// most, in rings close enough together that nothing shows between them.
@@ -22,7 +20,9 @@ fn ring([across, down]: [f32; 2]) -> Vec<(f32, f32)> {
     if widest <= 0.0 {
         return Vec::new();
     }
-    let rings = (widest / OUTLINE_RING).ceil().clamp(1.0, OUTLINE_RINGS);
+    let rings = (widest / MAX_OUTLINE_RING_DISTANCE)
+        .ceil()
+        .clamp(1.0, MAX_OUTLINE_RINGS);
     let mut offsets = Vec::new();
     for ring in 1..=rings as usize {
         let part = ring as f32 / rings;

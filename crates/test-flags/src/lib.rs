@@ -1,15 +1,25 @@
-//! The flags kept beside a lock in files that start threads. What a thread
-//! does is part of the state it works on, kept under that state's lock
-//! (`crates/threads`): where a flag beside the lock says it, whoever reads
-//! both can find one changed and the other not yet. The files that still
-//! have such flags are listed in `allowed`, each with how many it has, and
-//! this crate's tests fail where a file has more, so no file gains one, or
-//! fewer, so the list goes down as flags go.
+//! Counts the thread flags in the source code of the workspace, so that no
+//! file gets a new one.
 //!
-//! A flag that only tells a thread to stop, called `stop` or `stopping`,
-//! isn't counted, nor is a number only ever added to, as one for the next
-//! id. Nor is one in a file that starts no thread or has no lock: the
-//! threads and the state are looked for in the same file.
+//! A thread flag is an atomic variable that tells what a thread does. The
+//! state of the thread is usually under a lock. If the flag is separate from
+//! this lock, a reader can see that one of them changed and the other one did
+//! not. The flag must therefore be under the lock too. The crate `threads`
+//! helps with this.
+//!
+//! The file `allowed` lists the files that still have such flags, with the
+//! number for each file. The tests of this crate fail if a file has more flags
+//! than the list allows. They also fail if it has fewer, so that the list
+//! stays correct.
+//!
+//! The search is per file, and only in files that both start threads and have
+//! a lock. These atomic variables are not counted:
+//!
+//! - a flag that tells a thread to stop, with a name that starts with `stop`
+//!   or `stopping`
+//! - a number that is only increased, such as the next free id
+//!
+//! The module [`booleans`] does the same for boolean fields under a lock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -25,15 +35,18 @@ const LOCKS: [&str; 3] = ["Mutex", "RwLock", "Watched"];
 /// What's found in a file: each by its line and its name.
 type Found = Vec<(usize, String)>;
 
-/// The list of the files that still have flags beside a lock.
+/// The list of files that still have flags beside a lock.
 pub const LIST: List = List {
     path: "crates/test-flags/allowed",
     what: "flags beside a lock",
     why: "what a thread does is kept under the lock of what it works on (crates/threads)",
 };
 
-/// The flags in a file's text, each by its line, counted from 1, and its
-/// name: those kept beside a lock, where it starts threads.
+/// Returns the flags in the source code `text`, each with its line and its
+/// name.
+///
+/// The first line has the number 1. The result is empty if the file starts no
+/// thread or has no lock.
 pub fn flags(text: &str) -> Found {
     let code = blanked(text);
     let starts = ["thread::Builder", "thread::spawn", "threads::start", "Runs"];
@@ -186,15 +199,25 @@ fn only_counts(code: &str, name: &str) -> bool {
     added
 }
 
-/// Whether a file, by its path in the workspace, is read: Plays' own code
-/// and its crates', not tests' or what measures it.
+/// Returns `true` if the file at `path` must be examined. The path starts at
+/// the root of the workspace.
+///
+/// These are the Rust files of the app and its crates. Tests, benchmarks and
+/// the crates for tests are not included.
 pub fn is_read(path: &str) -> bool {
     let measures = path.split('/').any(|part| part == "bench");
     path.ends_with(".rs") && !is_test_file(path) && !path.starts_with("crates/test-") && !measures
 }
 
-/// The flags beside a lock in each file in `src/` and `crates/` under
-/// `root`, by its path from there; files with none left out.
+/// Returns the flags in all files of the workspace at `root`, by path.
+///
+/// The function reads the folders `src` and `crates`. The paths start at
+/// `root`. Files without flags are not included.
+///
+/// # Errors
+///
+/// Returns an error if a folder or a file cannot be read, or if a file is not
+/// UTF-8 text.
 pub fn scan(root: &Path) -> io::Result<BTreeMap<String, Found>> {
     scan_for(root, flags)
 }

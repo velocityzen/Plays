@@ -3,7 +3,7 @@ use hegel::generators as gs;
 
 use super::*;
 use crate::shot::{GRADED_WHITE_NITS, TABLE_STEPS, saturated, six_vectored};
-use crate::{CmVersion, MOST_ANCHORS, Primaries, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
+use crate::{CmVersion, MAX_ANCHORS, Primaries, ShotCurve, Trim, nits_to_pq, pq_to_nits, testing};
 
 fn close(a: f32, b: f32, tolerance: f32) -> bool {
     (a - b).abs() <= tolerance
@@ -283,7 +283,7 @@ fn scene_curve(tc: &TestCase) -> Option<SceneCurve> {
             )
         };
         let unit = || tc.draw(gs::floats::<f32>().min_value(0.0).max_value(1.0));
-        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(MOST_ANCHORS));
+        let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(MAX_ANCHORS));
         let mut anchors: Vec<f32> = (0..count).map(|_| unit()).collect();
         anchors.sort_by(f32::total_cmp);
         let knee = [

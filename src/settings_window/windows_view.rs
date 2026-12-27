@@ -1,5 +1,5 @@
-//! Windows: how windows lay out their blocks, how they go full screen, what
-//! Plays does with none open, and the empty window's screensaver.
+//! The Windows pane: the layout of blocks, full screen, what happens without a
+//! window, and the screensaver of an empty window.
 
 use gpui::{Context, Window};
 

@@ -1,5 +1,5 @@
 use network::events::wait;
-use network::room::{MOST_AT_ONE, MOST_KEPT};
+use network::room::{MAX_KEPT, MAX_PER_ADDRESS};
 
 use super::*;
 use crate::fake::FakeServer;
@@ -125,13 +125,13 @@ fn a_server_stays_where_it_was_first_heard_while_it_answers_there() {
 fn no_more_are_kept_than_there_is_room_for() {
     let mut directory = Directory::default();
     let now = Instant::now();
-    for n in 0..=MOST_AT_ONE {
+    for n in 0..=MAX_PER_ADDRESS {
         let found = directory.heard(server_at(&n.to_string(), [192, 0, 2, 7]), now);
-        assert_eq!(found.is_empty(), n == MOST_AT_ONE, "{n}");
+        assert_eq!(found.is_empty(), n == MAX_PER_ADDRESS, "{n}");
     }
-    for n in 0..MOST_KEPT * 2 {
+    for n in 0..MAX_KEPT * 2 {
         let [_, _, high, low] = u32::try_from(n).unwrap().to_be_bytes();
         directory.heard(server_at(&format!("server {n}"), [10, 0, high, low]), now);
     }
-    assert_eq!(directory.servers().len(), MOST_KEPT);
+    assert_eq!(directory.servers().len(), MAX_KEPT);
 }

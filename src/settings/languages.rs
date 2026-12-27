@@ -1,10 +1,12 @@
-//! The languages files open in, set on the Audio and Subtitles panes.
+//! The preferred languages for sound and subtitles, from the Audio and
+//! Subtitles panes.
 
 use serde::{Deserialize, Serialize};
 
-/// The languages to play a file's audio and show its subtitles in, first
-/// first, each by its code (`tracks::language`): a file opens with the
-/// first it has. None leaves it to the file.
+/// The preferred languages for sound and for subtitles, as language codes.
+///
+/// The most preferred language comes first. A file opens with the first
+/// language that it contains. If a list is empty, the file decides.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Languages {

@@ -90,7 +90,7 @@ fn pairing_with_the_pin_it_shows_lets_it_be_cast_to() {
         [(device.id.clone(), "Den".to_owned())]
     );
     let mut session = target.connect(&device).unwrap();
-    assert!(session.profile().player);
+    assert!(session.profile().is_player);
     session.play().unwrap();
     fake.wait_until(|played| played.senders.len() == 1);
     assert_eq!(fake.played().senders, [computer::name()]);
@@ -286,13 +286,13 @@ fn what_another_plays_can_do_is_its_profile_and_is_shown() {
     let (target, device) = found(&fake, able.clone(), &pairings());
     assert_eq!(target.capabilities(&device), Some(able.clone()));
     let profile = profile(&able);
-    assert!(profile.player);
+    assert!(profile.is_player);
     let kinds = [ProRes::Standard, ProRes::Hq].map(VideoCodec::ProRes);
     assert_eq!(profile.video, [&[VideoCodec::Hevc][..], &kinds].concat());
     assert_eq!(profile.hdr, [Hdr::Hdr10]);
 
     assert_eq!(
-        said(&able),
+        describe(&able),
         "HEVC, ProRes 422/HQ · PQ · 3840×2160 · 2 channels"
     );
     let all = Capabilities {
@@ -300,18 +300,18 @@ fn what_another_plays_can_do_is_its_profile_and_is_shown() {
         ..Capabilities::default()
     };
     assert_eq!(
-        said(&all),
+        describe(&all),
         "H.264, HEVC, VP9, AV1, ProRes Proxy/LT/422/HQ/4444/XQ"
     );
     let bare = Capabilities::default();
-    assert_eq!(said(&bare), "no hardware decoding");
+    assert_eq!(describe(&bare), "no hardware decoding");
     let mono = Capabilities {
         channels: Some(1),
         ..Capabilities::default()
     };
-    assert_eq!(said(&mono), "no hardware decoding · 1 channel");
+    assert_eq!(describe(&mono), "no hardware decoding · 1 channel");
     assert_eq!(
-        listed(&able),
+        to_json(&able),
         serde_json::json!({
             "decodes": ["HEVC", "ProRes 422", "ProRes 422 HQ"],
             "hdr": ["PQ"],
@@ -320,7 +320,7 @@ fn what_another_plays_can_do_is_its_profile_and_is_shown() {
         })
     );
     assert_eq!(
-        listed(&bare),
+        to_json(&bare),
         serde_json::json!({"decodes": [], "hdr": [], "screen": null, "channels": null})
     );
 }

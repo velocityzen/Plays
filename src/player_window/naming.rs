@@ -1,11 +1,11 @@
-//! Labels: a window's (`window.rename`), which its title shows, and a
-//! block's (`block.rename`), which its header shows; what the API names
-//! either by besides its id. No two windows have the same one, nor two
-//! blocks, in whichever windows. A window without one is titled after its
-//! block in front, so that the Window menu tells them apart. A label not
-//! given is asked for in a sheet over the window, which its
-//! `PlayerWindow` asks for and what draws it holds while it's up
-//! (`sheets_view`).
+//! The labels that the user gives to windows and blocks.
+//!
+//! A window shows its label in its title (`window.rename`), and a block shows
+//! it in its header (`block.rename`). The API accepts a label in place of an
+//! id, so two windows cannot have the same label, and neither can two blocks.
+//! A window without a label has the title of the block in front.
+//!
+//! If a command has no label, a sheet over the window asks for it.
 
 use gpui::{App, Context, EntityId, SharedString, Window};
 
@@ -13,15 +13,18 @@ use crate::app::player_windows;
 use crate::player_window::{Ask, PlayerWindow, PlayerWindowEvent, PlayerWindowHandle, TITLE};
 
 impl PlayerWindow {
-    /// Label the window `label`, trimmed, its title showing it; a blank one
-    /// takes its label away. Why not, if another window has it or none can.
+    /// Sets the label of the window, without spaces at the start and the end.
+    /// An empty label removes it.
+    ///
+    /// Returns the reason as text if the label is not valid, or if another
+    /// window has it.
     pub fn set_label(
         &mut self,
         label: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        let label = label_given(label)?;
+        let label = parse_label(label)?;
         if Self::label_taken(label, cx) {
             return Err(format!("another window is called {label}"));
         }
@@ -31,9 +34,10 @@ impl PlayerWindow {
         Ok(())
     }
 
-    /// What its title bar shows: its label, or else what its block in
-    /// front is called, as its top bar calls it, or else, empty, the app's
-    /// name.
+    /// Returns the title of the window.
+    ///
+    /// This is its label, or else the title of the block in front. An empty
+    /// window without a label has the name of the app.
     pub fn title(&self, cx: &App) -> SharedString {
         match (&self.label, self.active_block()) {
             (Some(label), _) => label.clone().into(),
@@ -53,13 +57,12 @@ impl PlayerWindow {
         }
     }
 
-    /// Ask what to call the window, in a sheet over it, holding its label.
+    /// Opens a sheet that asks for the label of the window.
     pub fn ask_for_label(&mut self, cx: &mut Context<Self>) {
         cx.emit(PlayerWindowEvent::Ask(Ask::Label));
     }
 
-    /// Ask what to call the block `id`, in a sheet over the window, holding
-    /// its label.
+    /// Opens a sheet that asks for the label of the block `id`.
     pub fn ask_for_block_label(&mut self, id: EntityId, cx: &mut Context<Self>) {
         cx.emit(PlayerWindowEvent::Ask(Ask::BlockLabel(id)));
     }
@@ -91,22 +94,25 @@ impl PlayerWindow {
     }
 }
 
-/// The label `given` for a window or a block, trimmed. Why not, if it has a
-/// null character in it: titling a window with one on Wayland panics.
-pub fn label_given(given: &str) -> Result<&str, String> {
+/// Returns `given` without spaces at the start and the end, if it is a valid
+/// label.
+///
+/// A label cannot have a null character, because a window title with one
+/// panics on Wayland. The error is text for the user.
+pub fn parse_label(given: &str) -> Result<&str, String> {
     if given.contains('\0') {
         return Err("a label can't have a null character in it".into());
     }
     Ok(given.trim())
 }
 
-/// Whether a block but `id`, in any player window that can be read, is
-/// labeled `label`. Blank, none is, as no block is labeled so.
+/// Returns `true` if a block other than `id` has this label, in any player
+/// window that can be read. An empty label is never taken.
 pub fn block_label_taken(label: &str, id: EntityId, cx: &App) -> bool {
     player_windows(cx)
         .into_iter()
         .filter_map(|window| PlayerWindowHandle::of(window)?.read(cx).ok())
-        .flat_map(PlayerWindow::players)
+        .flat_map(PlayerWindow::all_blocks)
         .any(|block| block.entity_id() != id && block.read(cx).label() == Some(label))
 }
 

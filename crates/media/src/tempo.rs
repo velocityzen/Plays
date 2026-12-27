@@ -1,22 +1,25 @@
-//! Sound played faster or slower at the same pitch: WSOLA, waveform
-//! similarity overlap-add. Each window of what's heard is taken from about
-//! where the speed says in the sound, nudged to where it goes on best from
-//! the window before, and the windows are faded into each other.
+//! The change of the playback speed of sound without a change of its pitch.
 //!
-//! It runs in the mixer, on the output's real-time thread, so it allocates
-//! only as it's made: for a rate, and the fastest speed there is.
+//! The method is WSOLA (waveform similarity overlap-add). It takes short
+//! windows of the sound at the distance that the speed requires. It moves each
+//! window a little to the place where it continues the window before it best,
+//! and then blends the two.
+//!
+//! [`Stretch`] runs in the mixer on the real-time thread of the audio output.
+//! It allocates memory only when it is created.
 
 use super::audio::SOURCE_CHANNELS;
 
-/// The slowest a file plays.
+/// The lowest playback speed.
 pub const MIN_SPEED: f64 = 0.25;
-/// The fastest a file plays.
+/// The highest playback speed.
 pub const MAX_SPEED: f64 = 4.0;
 
-/// The speeds Faster and Slower go through, and the Speed menu lists.
+/// The speeds to offer to the user, from the lowest to the highest.
+/// [`next_speed`] goes through them.
 pub const SPEEDS: [f64; 10] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0];
 
-/// How near two speeds are to be the same.
+/// The largest difference between two speeds that count as the same.
 pub const SAME_SPEED: f64 = 1e-6;
 
 /// How long each window is, in seconds.
@@ -27,7 +30,18 @@ const SEARCH_SECONDS: f64 = 0.01;
 /// Every how many frames the first, rough search looks, and compares.
 const ROUGH: usize = 4;
 
-/// Sound fed in at one speed, heard at another.
+/// A buffer that takes sound at one speed and returns it at another.
+///
+/// To use it, repeat these steps:
+///
+/// 1. Give it as many frames as [`wants`](Self::wants) returns, with
+///    [`feed`](Self::feed).
+/// 2. Call [`step`](Self::step) with the speed.
+/// 3. Play the sound that [`ready`](Self::ready) returns, and report it with
+///    [`take`](Self::take).
+///
+/// Call [`finish`](Self::finish) when no more sound comes. A frame is one
+/// sample for each of the two channels.
 pub struct Stretch {
     rate: u32,
     /// Frames in a window; even.
@@ -66,6 +80,8 @@ pub struct Stretch {
 }
 
 impl Stretch {
+    /// Creates a buffer for sound with this sample rate in Hz. It allocates
+    /// all the memory that it needs for any speed.
     pub fn new(rate: u32) -> Self {
         let window = ((f64::from(rate) * WINDOW_SECONDS) as usize / 2 * 2).max(2 * ROUGH);
         let hop = window / 2;
@@ -97,13 +113,15 @@ impl Stretch {
         }
     }
 
-    /// Whether it holds any sound: once it has, what plays goes through it
-    /// until it's reset, at any speed, so none is lost.
+    /// Returns `true` if the buffer contains sound.
+    ///
+    /// While this is `true`, play all sound through the buffer, also at normal
+    /// speed. Otherwise the sound in the buffer is lost.
     pub fn is_active(&self) -> bool {
         self.held > 0 || self.ready > self.taken
     }
 
-    /// Let go of everything fed in, to start again elsewhere.
+    /// Removes all sound from the buffer, for example after a seek.
     pub fn reset(&mut self) {
         self.held = 0;
         self.next = 0.0;
@@ -114,24 +132,28 @@ impl Stretch {
         self.end = None;
     }
 
-    /// Whether nothing more is coming, and it's heard to its end.
+    /// Returns `true` after [`finish`](Self::finish), until the buffer has
+    /// played its sound to the end.
     pub fn is_finishing(&self) -> bool {
         self.end.is_some()
     }
 
-    /// Nothing more is coming: what it holds is heard to its end, silence
-    /// after it fed in as it wants, and it takes no more. Nothing, if it
-    /// holds nothing.
+    /// Marks the end of the sound.
+    ///
+    /// The buffer then plays the sound that it contains to the end, and
+    /// accepts no more. This does nothing if the buffer is empty.
     pub fn finish(&mut self) {
         if self.held > 0 && self.end.is_none() {
             self.end = Some(self.input_pts + self.held as f64 / f64::from(self.rate));
         }
     }
 
-    /// Media seconds of the sound it holds still to be heard: to its end,
-    /// if `all` of it will be, as it will once nothing more is coming;
-    /// else what it plays without being fed more, what's ready and the
-    /// window it has all it wants for.
+    /// Returns the length of the sound in the buffer that is not yet played,
+    /// in seconds of the media.
+    ///
+    /// If `all` is `true`, this is the length to the end of the sound. Use it
+    /// when no more sound comes. Otherwise it is only the part that the buffer
+    /// can play without more input.
     pub fn queued(&self, all: bool) -> f64 {
         let Some(at) = self.read_pts() else {
             return 0.0;
@@ -148,8 +170,8 @@ impl Stretch {
         }
     }
 
-    /// How many more frames it needs before the next window at `speed`,
-    /// once what's ready has been heard.
+    /// Returns the number of frames that the buffer needs before the next
+    /// [`step`](Self::step).
     pub fn wants(&self) -> usize {
         self.needed().saturating_sub(self.held)
     }
@@ -160,9 +182,13 @@ impl Stretch {
         self.after.map_or(last, |after| last.max(after + self.hop))
     }
 
-    /// Take `frames` (interleaved stereo) of what plays from `pts`, if it
-    /// starts afresh, or just after what it has, up to what it wants; none
-    /// once finished. How many frames it took.
+    /// Adds interleaved stereo samples to the buffer, and returns the number
+    /// of frames that it took.
+    ///
+    /// It takes at most as many frames as it [`wants`](Self::wants), and none
+    /// after [`finish`](Self::finish). The samples must continue the sound
+    /// that is already in the buffer. `pts` is their time in the media, in
+    /// seconds. The buffer uses it only if it is empty.
     pub fn feed(&mut self, pts: f64, frames: &[f32]) -> usize {
         if self.end.is_some() {
             return 0;
@@ -179,19 +205,18 @@ impl Stretch {
         count
     }
 
-    /// What's ready to be heard, interleaved stereo.
+    /// Returns the sound that is ready to play, as interleaved stereo samples.
     pub fn ready(&self) -> &[f32] {
         &self.sum[self.taken * SOURCE_CHANNELS..self.ready * SOURCE_CHANNELS]
     }
 
-    /// Note `frames` of what's ready as heard.
+    /// Marks this number of [`ready`](Self::ready) frames as played.
     pub fn take(&mut self, frames: usize) {
         self.taken = self.taken.saturating_add(frames).min(self.ready);
     }
 
-    /// Media time of the next frame to be heard: the first ready, else the
-    /// next window's. None while it holds nothing, or nothing more of the
-    /// sound.
+    /// Returns the time in the media of the next frame to play, in seconds.
+    /// Returns `None` if the buffer is empty or has played all of its sound.
     pub fn read_pts(&self) -> Option<f64> {
         if self.taken < self.ready {
             let heard = self.taken as f64 * self.ready_speed / f64::from(self.rate);
@@ -208,10 +233,13 @@ impl Stretch {
         self.input_pts + self.next / f64::from(self.rate)
     }
 
-    /// Fade the next window in at `speed`, once what's ready has been
-    /// heard, making the next half window ready. Whether it could: not
-    /// before it's fed what it `wants`, nor once the sound has ended
-    /// before it, when it lets go of everything.
+    /// Makes the next part of the sound [`ready`](Self::ready) at `speed`, and
+    /// returns `true` if it did.
+    ///
+    /// Returns `false` if frames are still ready, or if the buffer needs more
+    /// input. Also returns `false` at the end of a finished sound, and then
+    /// clears the buffer. The speed is limited to the range from [`MIN_SPEED`]
+    /// to [`MAX_SPEED`].
     pub fn step(&mut self, speed: f64) -> bool {
         if self.taken < self.ready {
             return false;
@@ -336,8 +364,11 @@ thread_local! {
     static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The speed after `speed` in `SPEEDS`, `faster` or slower; the fastest
-/// or slowest there is past them.
+/// Returns the next higher speed in [`SPEEDS`] if `faster` is `true`,
+/// otherwise the next lower one.
+///
+/// After the last speed in that direction, it returns [`MAX_SPEED`] or
+/// [`MIN_SPEED`].
 pub fn next_speed(speed: f64, faster: bool) -> f64 {
     if faster {
         SPEEDS
@@ -353,7 +384,8 @@ pub fn next_speed(speed: f64, faster: bool) -> f64 {
     }
 }
 
-/// A speed as notes and menus say it: `1×`, `1.5×`, `0.25×`.
+/// Returns a speed as text to show to the user, such as `1×`, `1.5×` or
+/// `0.25×`. It has at most two decimals.
 pub fn speed_text(speed: f64) -> String {
     let rounded = (speed * 100.0).round() / 100.0;
     format!("{rounded}×")

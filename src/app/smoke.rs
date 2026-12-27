@@ -1,14 +1,17 @@
-//! Smoke runs: the real app, with its own windows, GPU and sound, driven
-//! through a scenario that checks what headless tests can't reach, as
-//! their windows have no native window behind them. After a window fits
-//! its files, gpui must lay it out at the size it really is;
-//! playing blocks must show frames; the sound must have a device to go
-//! to; and nothing may log an error, whatever `RUST_LOG` lets through.
+//! Smoke runs: short scenarios in the real app, with real windows, a GPU and
+//! sound.
 //!
-//! Built with the `smoke` feature, whose settings are the defaults and
-//! never saved, and run one scenario a process (`script/smoke` runs them
-//! all): `plays --smoke first-open`. It prints what failed and exits with
-//! 1, or 0 when all went well. `plays --smoke list` lists them.
+//! They check what headless tests cannot check, because the windows of those
+//! tests have no native window. For example, a window must have its real size
+//! after it fits its files. A playing block must show frames, and the sound
+//! must have an output device. No crate can log an error, not even an error
+//! that `RUST_LOG` hides.
+//!
+//! The feature `smoke` adds them to the build. Such a build uses the default
+//! settings and never saves them. Each process runs one scenario, such as
+//! `plays --smoke first-open`. It prints what failed and exits with 1, or
+//! exits with 0 after a success. `plays --smoke list` prints the names, and
+//! `script/smoke` runs all scenarios.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -67,7 +70,7 @@ const FRAME: f64 = 1.0 / 25.0;
 #[cfg(target_os = "macos")]
 const HELD_UP: Duration = Duration::from_millis(600);
 
-/// When the process started, for the times a scenario says.
+/// The time when the process started. Scenarios measure from it.
 pub static LAUNCHED: OnceLock<Instant> = OnceLock::new();
 /// How often a scenario timing something looks.
 const TIMING: Duration = Duration::from_millis(2);
@@ -101,65 +104,71 @@ const MACHINE_ERRORS: &[(&str, &str)] = if cfg!(target_os = "linux") {
     &[]
 };
 
+/// A scenario of a smoke run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scenario {
-    /// A video opened into the empty window, which fits it, its first
-    /// picture showing as the window grows, the main thread going on.
+    /// Opens a video in the empty window. The window fits the video, the first
+    /// picture shows during the resize, and the main thread stays responsive.
     FirstOpen,
-    /// Two videos and a sound in one window.
+    /// Plays two videos and a sound file in one window.
     Several,
-    /// ⌘W closes the blocks, then the window, and the app quits.
+    /// Closes the blocks and then the window with ⌘W, after which the app
+    /// quits.
     Close,
-    /// Subtitles beside the video turn off and on again.
+    /// Turns the subtitles from a file beside the video off and on.
     Subtitles,
-    /// The same of libass's own ASS test file.
+    /// Turns subtitles off and on with an ASS test file of libass.
     SubtitlesAss,
-    /// The same of web-platform-tests' WebVTT cue that its settings place.
+    /// Turns subtitles off and on with a WebVTT test file of
+    /// web-platform-tests, whose cue settings define its position.
     SubtitlesWebvttLine,
-    /// The same of web-platform-tests' WebVTT file whose blocks have no
-    /// blank lines between them.
+    /// Turns subtitles off and on with a WebVTT test file of
+    /// web-platform-tests that has no blank lines between its blocks.
     SubtitlesWebvttStyle,
-    /// The same of libpgs-js's own PGS test file.
+    /// Turns subtitles off and on with a PGS test file of libpgs-js.
     SubtitlesPgs,
-    /// Stepping a frame forward and back, through B-frames.
+    /// Steps one frame forward and back in a video with B-frames, which are
+    /// frames that depend on later frames.
     StepBack,
-    /// Floating on top while playing, as the system sees the windows.
+    /// Keeps the windows above other windows during playback, and checks this
+    /// with the system.
     FloatOnTop,
-    /// ⌥⌘1 and Ctrl+Tab bringing player windows to the front.
+    /// Brings player windows to the front with ⌥⌘1 and Ctrl+Tab.
     Windows,
-    /// The command line, run as another process, asking this Plays over
-    /// its socket.
+    /// Runs the command line in another process, which sends requests to this
+    /// app over its socket.
     Cli,
-    /// An episode's intro skipped, and the next episode playing once it
-    /// ends.
+    /// Skips the intro of an episode, and plays the next episode at the end.
     NextEpisode,
-    /// The Help menu, which macOS puts its own search of the menus' items
-    /// in; macOS only.
+    /// Checks that macOS adds its search field to the Help menu. macOS only.
     HelpMenu,
-    /// The Dock menu given to macOS as the Dock asks for it, and what's
-    /// picked in it done; macOS only.
+    /// Checks the menu that the Dock gets from the app, and runs an item of
+    /// it. macOS only.
     DockMenu,
-    /// ⌘A selecting all that's typed in a text field of macOS's own, as the
-    /// Help menu's search is, which no Edit menu gives it; macOS only.
+    /// Selects all text with ⌘A in a native text field of macOS, such as the
+    /// search field of the Help menu. Plays has no Edit menu that provides
+    /// this key. macOS only.
     EditingKeys,
-    /// A video playing on while the main thread is held up, as a menu
-    /// opening holds it; macOS only.
+    /// Checks that a video continues while the main thread is blocked, as it
+    /// is when a menu opens. macOS only.
     HeldUp,
-    /// A video playing on while each dialog that adds to a block opens and
-    /// closes, which holds the main thread up; macOS only.
+    /// Checks that a video continues while each dialog that adds something to
+    /// a block opens and closes. These dialogs block the main thread. macOS
+    /// only.
     AddDialogs,
-    /// A video opened, closed partway and opened again, showing first the
-    /// frame where it was left; how long each took said.
+    /// Closes a video partway and opens it again. The first frame must be the
+    /// one where it was closed. The run prints how long each step took.
     Resume,
-    /// A player window's traffic lights where it puts them as they fade
-    /// out and in again; macOS only.
+    /// Checks that the traffic lights, which are the window buttons of macOS,
+    /// keep their position while they fade out and in. macOS only.
     TrafficLights,
-    /// A window locked to its media, its sides and a corner dragged, keeping
-    /// its video's shape; macOS only.
+    /// Drags the sides and a corner of a window that is locked to its media.
+    /// The window must keep the shape of the video. macOS only.
     Locked,
 }
 
 impl Scenario {
+    /// All scenarios, in the order in which `plays --smoke list` prints them.
     pub const ALL: [Self; 21] = [
         Self::FirstOpen,
         Self::Several,
@@ -184,6 +193,7 @@ impl Scenario {
         Self::Locked,
     ];
 
+    /// Returns the name of the scenario on the command line.
     pub fn name(self) -> &'static str {
         match self {
             Self::FirstOpen => "first-open",
@@ -251,9 +261,13 @@ impl Sample {
     }
 }
 
-/// The scenario `--smoke <name>` asks for, if it is the first argument,
-/// and the arguments after it. Exits, listing them, for `list` or one not
-/// known.
+/// Reads the scenario from the arguments, and returns it with the arguments
+/// that follow it.
+///
+/// If the first argument is not `--smoke`, this returns `None` and all
+/// arguments. The process exits here for `--smoke list` and for an unknown
+/// name, after it printed the names. It also exits, with status 0, if the
+/// scenario cannot run on this system or its test file is missing.
 pub fn from_args(args: Vec<OsString>) -> (Option<Scenario>, Vec<OsString>) {
     if args.first().is_none_or(|arg| arg != "--smoke") {
         return (None, args);
@@ -313,8 +327,11 @@ fn run_folder() -> PathBuf {
         .join(format!("plays-smoke-{}", std::process::id()))
 }
 
-/// Log as `RUST_LOG` says, defaulting to Plays' info, and keep every
-/// error, from any crate, whatever it says.
+/// Starts the logger, which also collects each error for the result of the
+/// run.
+///
+/// `RUST_LOG` selects what is printed. The default is the level `info` for
+/// Plays. Errors from any crate are always printed and collected.
 pub fn init_logging() {
     let inner =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("plays=info"))
@@ -361,7 +378,10 @@ impl log::Log for Logger {
 struct QuitExpected;
 impl Global for QuitExpected {}
 
-/// Run `scenario` in the app `app::run` started, then exit.
+/// Runs `scenario` and exits the process with the result.
+///
+/// Call this after `app::run`. The run fails if it takes longer than 60
+/// seconds.
 pub fn start(scenario: Scenario, cx: &mut App) {
     // The tiny fixtures run out in 2 seconds: keep them playing. The sound
     // goes to the device all the same, but at no volume.
@@ -953,7 +973,7 @@ async fn dock_menu(cx: &mut AsyncApp) -> Result<(), String> {
     settle(cx).await?;
     check_playing(cx).await?;
     for (pick, then) in [("Pause", "Play"), ("Play", "Pause")] {
-        let menu = system::DockMenu::asked().ok_or("the Dock is given no menu")?;
+        let menu = system::DockMenu::request().ok_or("the Dock is given no menu")?;
         let listed = menu.listed();
         let first: Vec<_> = (listed.iter().take(2))
             .map(|(title, enabled)| (title.as_str(), *enabled))
@@ -963,7 +983,7 @@ async fn dock_menu(cx: &mut AsyncApp) -> Result<(), String> {
         }
         menu.pick(1);
         wait_for(cx, &format!("the Dock menu to list {then}"), |_| {
-            system::DockMenu::asked().is_some_and(|menu| menu.title(1).as_deref() == Some(then))
+            system::DockMenu::request().is_some_and(|menu| menu.title(1).as_deref() == Some(then))
         })
         .await?;
     }
@@ -1064,7 +1084,9 @@ fn check_traffic_lights(cx: &mut AsyncApp, when: &str) -> Result<(), String> {
 fn traffic_lights_placed(cx: &mut App) -> Option<(Point<Pixels>, bool)> {
     let window = in_front(cx).ok()?;
     window
-        .update(cx, |_, window, _| traffic_lights::placed(window))
+        .update(cx, |_, window, _| {
+            traffic_lights::close_button_position(window)
+        })
         .ok()
         .flatten()
 }
@@ -1661,7 +1683,7 @@ fn players(cx: &App) -> Vec<Entity<Block>> {
     in_front(cx)
         .ok()
         .and_then(|window| window.read(cx).ok())
-        .map_or(Vec::new(), |player_window| player_window.players())
+        .map_or(Vec::new(), |player_window| player_window.all_blocks())
 }
 
 /// Press `key` in the window, as typed on the keyboard. Through the

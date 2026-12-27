@@ -1,6 +1,8 @@
-//! What Default Player shows and has picked: each format and the app that
-//! opens its files, once read; the formats picked for Plays to open from
-//! then on; and asking the system for them, and what it came to.
+//! The state of the Default Player pane.
+//!
+//! It contains each file format with the app that opens it, and the formats
+//! that the user selected for Plays. It also asks the system to change the
+//! default app, and keeps the result.
 
 use std::collections::BTreeSet;
 
@@ -9,38 +11,40 @@ use file_types::{Format, Kind};
 use crate::app::default_player::{Made, Opener, Openers};
 use ui::sentence::capitalized;
 
-/// What the pane shows and has picked, which the Settings window keeps.
+/// The state of the pane, which the Settings window keeps.
 #[derive(Default)]
 pub struct State {
-    /// Each format and the app that opens it, once read: again each time
-    /// the pane shows, and after Plays is made the default.
+    /// Each format with the app that opens it, or `None` if this was not read
+    /// yet. The app reads it again each time the pane opens, and after each
+    /// change of the default app.
     pub openers: Option<Openers>,
     reading: bool,
     /// The formats picked for Plays, by extension.
     picked: BTreeSet<&'static str>,
-    /// Whether the system is being asked now.
+    /// Whether a request to the system runs now.
     pub asking: bool,
     /// What asking came to last.
     made: Option<String>,
 }
 
 impl State {
-    /// Start reading which app opens each format, unless it's read or
-    /// being read; whether to.
+    /// Marks the formats as being read. Returns `true` if the caller must read
+    /// them, and `false` if they are known or another read runs.
     pub fn start_reading(&mut self) -> bool {
         let read = self.openers.is_none() && !self.reading;
         self.reading |= read;
         read
     }
 
-    /// Which app opens each format, read.
+    /// Stores the formats with the apps that open them.
     pub fn read(&mut self, openers: Openers) {
         self.openers = Some(openers);
         self.reading = false;
     }
 
-    /// What the row that asks says: why Plays can't be the default
-    /// player (`cant`), what asking came to, or what to do.
+    /// Returns the text under the button. It contains the reason why Plays
+    /// cannot be the default player (`cant`), the result of the last request,
+    /// or an instruction.
     pub fn hint(&self, cant: Option<&str>) -> String {
         let mac = cfg!(target_os = "macos");
         match (cant, self.asking, &self.made) {
@@ -58,7 +62,7 @@ impl State {
         }
     }
 
-    /// What the button that asks says: how many formats it asks for.
+    /// Returns the title of the button, with the number of selected formats.
     pub fn label(&self) -> String {
         match self.picked.len() {
             0 | 1 => "Use Plays".to_owned(),
@@ -66,19 +70,19 @@ impl State {
         }
     }
 
-    /// Whether the button that asks can be pressed: something picked, and
-    /// nothing in the way.
+    /// Returns `true` if the user can press the button. This needs at least
+    /// one selected format, and no obstacle.
     pub fn can_ask(&self, cant: bool) -> bool {
         !self.picked.is_empty() && !cant && !self.asking
     }
 
-    /// Whether the formats can't be picked now: Plays can't be the
-    /// default (`cant`), or the system is being asked.
+    /// Returns `true` if the user cannot select formats now, because Plays
+    /// cannot be the default player (`cant`) or a request runs.
     pub fn locked(&self, cant: bool) -> bool {
         cant || self.asking
     }
 
-    /// The formats of `kind` Plays doesn't open yet, by extension.
+    /// Returns the extensions of the formats that another app opens.
     pub fn others(openers: &[&Opener]) -> Vec<&'static str> {
         openers
             .iter()
@@ -87,14 +91,16 @@ impl State {
             .collect()
     }
 
-    /// Whether every one of `others` is picked: none counts as all.
+    /// Returns `true` if all formats in `others` are selected. This is also
+    /// the result for an empty list.
     pub fn all_picked(&self, others: &[&'static str]) -> bool {
         others
             .iter()
             .all(|extension| self.picked.contains(extension))
     }
 
-    /// Pick the formats `extensions` for Plays, or take them back.
+    /// Selects the formats with these `extensions`, or removes them from the
+    /// selection.
     pub fn pick(&mut self, extensions: &[&'static str], on: bool) {
         for extension in extensions {
             if on {
@@ -105,12 +111,13 @@ impl State {
         }
     }
 
-    /// Whether `opener`'s format is on: Plays opens it, or it's picked.
+    /// Returns `true` if Plays opens the format already, or if the user
+    /// selected it.
     pub fn is_on(&self, opener: &Opener) -> bool {
         opener.plays || self.picked.contains(opener.format.extension())
     }
 
-    /// The openers read of `kind`, in their order.
+    /// Returns the formats of this `kind`, in their order.
     pub fn of_kind(openers: &[Opener], kind: Kind) -> Vec<&Opener> {
         openers
             .iter()
@@ -118,8 +125,10 @@ impl State {
             .collect()
     }
 
-    /// Start asking the system for Plays to open the formats picked: the
-    /// formats, or `None` with none picked, or while asking already.
+    /// Starts a request to make Plays the default app for the selected
+    /// formats, and returns these formats.
+    ///
+    /// Returns `None` if no format is selected, or if another request runs.
     pub fn ask(&mut self) -> Option<Vec<&'static Format>> {
         let Some(Ok(openers)) = &self.openers else {
             return None;
@@ -137,16 +146,17 @@ impl State {
         Some(formats)
     }
 
-    /// What asking came to: said, nothing picked, and each format's app
-    /// to be read again.
+    /// Stores the result of the request, clears the selection, and marks the
+    /// formats to be read again.
     pub fn asked(&mut self, made: &Made) {
         self.asking = false;
-        self.made = Some(made.says());
+        self.made = Some(made.summary());
         self.picked.clear();
         self.openers = None;
     }
 
-    /// Another pane is picked: read again when it shows, nothing picked.
+    /// Clears the selection when the user opens another pane. The formats are
+    /// read again the next time.
     pub fn leave(&mut self) {
         self.openers = None;
         self.picked.clear();

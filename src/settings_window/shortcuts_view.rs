@@ -1,6 +1,9 @@
-//! Shortcuts: every command that takes keys, a group for each namespace,
-//! found by its title, its keywords and its keys, as saved (`cmd-o`) and
-//! shown (`⌘O`). Click + and press keys to add one.
+//! The Shortcuts pane.
+//!
+//! It lists all commands that can have shortcuts, in a group for each topic.
+//! The search finds a command by its title, its keywords and its keys, in both
+//! forms: `cmd-o` and `⌘O`. To add a shortcut, the user clicks + and presses
+//! the keys.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Div, KeyDownEvent, SharedString, Stateful, Window, div};

@@ -1,10 +1,12 @@
-//! A `Decoder` on a thread of its own, between a queue of packets and a
-//! queue of frames: whoever gives it packets goes on with other work while
-//! it decodes them, and takes its frames as they come out. It decodes no
-//! packet while so many frames are out, not taken: one packet's frames may
-//! take it past them, as all its end's do at once. Let go of, as after a
-//! seek, what it was given and hasn't decoded goes, and so do the frames
-//! of it, whenever they come out.
+//! A video decoder on its own thread, with a queue of packets and a queue of
+//! frames.
+//!
+//! [`Decoding`] accepts packets without delay, and the caller takes the frames
+//! when they are ready. The thread pauses while too many frames wait in the
+//! queue ([`Options::max_ahead`]). The number of frames can be higher than
+//! this limit, because one packet can give several frames.
+//!
+//! After a seek, [`Decoding::clear`] removes all waiting packets and frames.
 
 use std::collections::VecDeque;
 use std::panic::{self, AssertUnwindSafe};
@@ -17,55 +19,62 @@ use parking_lot::{Condvar, Mutex};
 
 use crate::{Decoder, thread_name};
 
-/// What the decoder's given: a packet, of which only the frames others
-/// refer to are decoded where it's `left_out`; or the end of the packets
-/// given till now, after which it decodes afresh.
+/// A task for the decoding thread.
 pub enum Job {
+    /// Decode `packet`. If `left_out` is `true`, the picture is decoded only
+    /// if other pictures refer to it.
     Packet { packet: Packet, left_out: bool },
+    /// Return all frames of the packets so far. The decoder then starts again
+    /// for new packets.
     End,
 }
 
-/// What comes out: a frame, in turn, or the end given, once every frame
-/// before it is out.
+/// A result of the decoding thread.
 pub enum Out {
+    /// A decoded frame. The frames come in the order in which they are shown.
     Frame(frame::Video),
+    /// The answer to [`Job::End`], after all frames before it.
     Ended,
 }
 
-/// Told what the thread does, on the thread.
+/// Gets reports from the decoding thread. The methods run on that thread, and
+/// do nothing by default.
 pub trait Watch: Send + Sync {
-    /// A job's done, its frames out, or the thread's gone.
+    /// Runs after a job is done and its frames are in the queue. It also runs
+    /// when the thread ends.
     fn ring(&self) {}
-    /// The thread stopped on a panic, which said `why`.
+    /// Runs if the thread stops because of a panic. `why` is the message of
+    /// the panic.
     fn failed(&self, why: &str) {
         let _ = why;
     }
-    /// A packet's about to be decoded.
+    /// Runs before a packet is decoded.
     fn packet(&self) {}
-    /// A frame came out.
+    /// Runs after a frame is decoded.
     fn frame(&self) {}
-    /// Its decoder went on in software, where it's to decode on the GPU
-    /// alone: it stops once what came out is to be taken.
+    /// Runs if the decoder changed to software although [`Options::gpu_only`]
+    /// is set. The thread stops after the current job.
     fn declined(&self) {}
 }
 
-/// How the thread decodes.
+/// The options of the decoding thread.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
-    /// How many frames out, not taken, keep it from decoding the next
-    /// packet: one at least.
-    pub most_ahead: usize,
-    /// Its frames copied back to memory from the GPU.
+    /// The number of frames in the queue at which the thread stops taking
+    /// packets. The minimum is 1.
+    pub max_ahead: usize,
+    /// Whether to copy the frames from the GPU to main memory.
     pub in_memory: bool,
-    /// Its thread stops once its decoder goes on in software, or where it
-    /// opened there.
+    /// Whether the thread stops if the decoder works in software, from the
+    /// start or after a change.
     pub gpu_only: bool,
-    /// It tells the pool it's played at real time, as it decodes on the
-    /// GPU.
+    /// Whether the video plays at normal speed. The thread then tells the
+    /// pool, so that decoding in the background leaves enough capacity.
     pub playing: bool,
 }
 
-/// The thread, stopped once this is let go of.
+/// A decoder that runs on its own thread. The thread stops when this value is
+/// dropped.
 pub struct Decoding {
     control: Arc<Control>,
     thread: Option<JoinHandle<()>>,
@@ -74,7 +83,7 @@ pub struct Decoding {
 struct Control {
     state: Mutex<State>,
     changed: Condvar,
-    most_ahead: usize,
+    max_ahead: usize,
 }
 
 #[derive(Default)]
@@ -122,36 +131,45 @@ impl State {
     }
 }
 
-/// What another thread sees of it, while the thread that gives it packets
-/// waits on it: for a test that steps a time as it decodes.
+/// A view of a decoding thread for another thread.
+///
+/// It is useful for tests that advance a clock while the thread decodes.
 #[derive(Clone)]
 pub struct Seen(Arc<Control>);
 
 impl Seen {
-    /// Whether the thread has work: a job it decodes, or one it can take,
-    /// fewer frames out than it decodes ahead.
-    pub fn at_work(&self) -> bool {
+    /// Returns `true` if the thread decodes a job, or can start one now. It
+    /// cannot start one while too many frames wait in the queue.
+    pub fn is_working(&self) -> bool {
         let state = self.0.state.lock();
         match state.stage {
             Stage::Opening | Stage::Ready => {
-                !state.jobs.is_empty() && state.frames_out() < self.0.most_ahead
+                !state.jobs.is_empty() && state.frames_out() < self.0.max_ahead
             }
             Stage::Decoding => true,
             Stage::Stopping | Stage::Gone => false,
         }
     }
 
-    /// How many jobs the thread took and did, and whether it's gone: what
-    /// it holds and lets out changes with each.
+    /// Returns a number that grows each time the thread starts or completes a
+    /// job, and when it ends.
+    ///
+    /// The content of the queues changes with each of these steps.
     pub fn changes(&self) -> u64 {
         self.0.state.lock().changes
     }
 }
 
 impl Decoding {
-    /// Decode with the decoder `open` gives, on a thread named for `name`,
-    /// as `options` say, telling `watch`. The thread's gone at once where
-    /// `open` gives none.
+    /// Starts a thread that decodes with the decoder from `open`.
+    ///
+    /// `open` runs on the new thread. If it returns `None`, the thread ends
+    /// immediately. `name` is a part of the thread name and of the log
+    /// messages. `watch` gets the reports of the thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system cannot start the thread.
     pub fn spawn(
         name: &str,
         open: impl FnOnce() -> Option<Decoder> + Send + 'static,
@@ -161,7 +179,7 @@ impl Decoding {
         let control = Arc::new(Control {
             state: Mutex::default(),
             changed: Condvar::new(),
-            most_ahead: options.most_ahead.max(1),
+            max_ahead: options.max_ahead.max(1),
         });
         let thread_control = control.clone();
         let own_name = name.to_owned();
@@ -188,7 +206,8 @@ impl Decoding {
         })
     }
 
-    /// Give it `job`: whether it's taken, not where it's gone.
+    /// Adds a job to the queue. Returns `false` if the thread has ended, and
+    /// does not add the job in that case.
     pub fn give(&self, job: Job) -> bool {
         let mut state = self.control.state.lock();
         if state.stage == Stage::Gone {
@@ -199,7 +218,7 @@ impl Decoding {
         true
     }
 
-    /// What's come out first, if anything has.
+    /// Takes the next result, or returns `None` if none is ready.
     pub fn take(&self) -> Option<Out> {
         let mut state = self.control.state.lock();
         let out = state.out.pop_front();
@@ -209,8 +228,10 @@ impl Decoding {
         out
     }
 
-    /// What comes out first, once something has; `None` once the thread's
-    /// gone, or all it was given is out and taken.
+    /// Waits for the next result and takes it.
+    ///
+    /// Returns `None` if the thread has ended, or if all jobs are done and all
+    /// results are taken.
     pub fn next_out(&self) -> Option<Out> {
         let mut state = self.control.state.lock();
         loop {
@@ -225,8 +246,9 @@ impl Decoding {
         }
     }
 
-    /// Wait till its decoder's open: false where the thread's gone instead.
-    pub fn opened(&self) -> bool {
+    /// Waits until the decoder is open. Returns `false` if the thread ended
+    /// instead.
+    pub fn wait_until_open(&self) -> bool {
         let mut state = self.control.state.lock();
         while state.stage == Stage::Opening {
             self.control.changed.wait(&mut state);
@@ -234,7 +256,7 @@ impl Decoding {
         state.stage != Stage::Gone
     }
 
-    /// How many packets it's given that it hasn't started decoding.
+    /// Returns the number of packets that wait in the queue.
     pub fn waiting(&self) -> usize {
         let state = self.control.state.lock();
         (state.jobs.iter())
@@ -242,22 +264,26 @@ impl Decoding {
             .count()
     }
 
-    /// How many frames out, not taken, keep it from decoding the next
-    /// packet.
-    pub fn most_ahead(&self) -> usize {
-        self.control.most_ahead
+    /// Returns the number of frames in the queue at which the thread stops
+    /// taking packets.
+    pub fn max_ahead(&self) -> usize {
+        self.control.max_ahead
     }
 
-    /// Whether everything given is out and taken, or the thread's gone, as
-    /// far as it goes: what
-    /// it decodes is in its frames' order, and a packet's frame may come
-    /// out after the next is given.
-    pub fn idle(&self) -> bool {
+    /// Returns `true` if all jobs are done and all results are taken, or if
+    /// the thread has ended.
+    ///
+    /// The decoder can still hold frames in this state, because some frames
+    /// come out only after later packets.
+    pub fn is_idle(&self) -> bool {
         self.control.state.lock().idle()
     }
 
-    /// Let go of what it's given and hasn't taken: after a seek.
-    pub fn let_go(&self) {
+    /// Removes all jobs and all results from the queues. Call this after a
+    /// seek.
+    ///
+    /// The result of a job that runs at this moment is discarded too.
+    pub fn clear(&self) {
         let mut state = self.control.state.lock();
         state.jobs.clear();
         state.out.clear();
@@ -265,12 +291,12 @@ impl Decoding {
         self.control.changed.notify_all();
     }
 
-    /// Whether the thread's ended.
-    pub fn gone(&self) -> bool {
+    /// Returns `true` if the thread has ended.
+    pub fn is_finished(&self) -> bool {
         self.control.state.lock().stage == Stage::Gone
     }
 
-    /// What another thread sees of it.
+    /// Returns a view of the thread that other threads can use.
     pub fn seen(&self) -> Seen {
         Seen(self.control.clone())
     }
@@ -295,7 +321,7 @@ impl Drop for Decoding {
 
 impl Control {
     /// The next job given, with what's given's generation then, once
-    /// there's one and fewer than `most_ahead` frames out; `None` once it
+    /// there's one and fewer than `max_ahead` frames out; `None` once it
     /// stops.
     fn next(&self) -> Option<(Job, u64)> {
         let mut state = self.state.lock();
@@ -303,7 +329,7 @@ impl Control {
             if state.stage == Stage::Stopping {
                 return None;
             }
-            if state.frames_out() < self.most_ahead
+            if state.frames_out() < self.max_ahead
                 && let Some(job) = state.jobs.pop_front()
             {
                 state.stage = Stage::Decoding;
@@ -380,7 +406,7 @@ fn run(
         match job {
             Job::Packet { packet, left_out } => {
                 watch.packet();
-                decoder.skip_frame(if left_out {
+                decoder.set_skip_frame(if left_out {
                     Discard::NonReference
                 } else {
                     Discard::Default
@@ -397,7 +423,7 @@ fn run(
         } {
             watch.frame();
             if options.playing {
-                decoder.playing(1.0);
+                decoder.report_playing(1.0);
             }
             out.push(Out::Frame(std::mem::replace(
                 &mut decoded,

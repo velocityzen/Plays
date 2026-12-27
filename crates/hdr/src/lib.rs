@@ -1,28 +1,62 @@
-//! HDR video's light, for a player and a stream server alike:
+//! Converts HDR video to the light that a screen can show.
 //!
-//! - PQ (HDR10) and HLG both ways, BT.2020's and BT.709's primaries, sRGB
-//!   (`light`), and by table (`tables`)
-//! - brightness fitted under a screen's headroom, by the video's peak or
-//!   its scene's (`tone`), by HDR10+'s curve for the scene (`curve`), by
-//!   Dolby Vision's for the shot and its trims (`shot`), or by one of
-//!   its own curves (`profile`)
-//! - colors squeezed from the gamut of the display Dolby Vision was
-//!   mastered on into a screen's (`gamut`)
-//! - Dolby Vision's IPT reshaped by its RPU (`dovi`)
-//! - pictures fitted to an SDR screen, a row of BGRA at a time, or to an
-//!   SDR TV, or Dolby Vision's reshaped into HDR10, a row of RGB48 at a time
-//!   (`mapper`)
-//! - the same light, curves and reshaping for the GPU: preludes for Metal's
-//!   and WGSL's shaders, made of the constants here and the shaders'
-//!   functions (`shaders`)
+//! HDR (high dynamic range) video is brighter and has more colors than most
+//! screens can show. This crate decodes its signals, reads its metadata, and
+//! fits its brightness and colors to a screen. It does this for a player, and
+//! for a server that sends video to a TV.
 //!
-//! Brightness is measured against SDR white: HDR's reference white of 203
-//! nits (ITU-R BT.2408) lands there.
+//! To convert pictures to SDR (standard dynamic range) on the CPU:
 //!
-//! Without the `frames` feature, on by default, it has no FFmpeg: no
-//! metadata read from frames or put on them, no Dolby Vision reshaping and
-//! no tone mapping of rows, but the light, the curves fitted to a screen and
-//! the preludes, as gpui takes them.
+//! 1. Read the signal curve of a frame with [`Transfer::of`], and create a
+//!    [`ToneMapper`] for it.
+//! 2. For each frame, give the metadata to the mapper: the peak from
+//!    [`peak_nits`], the HDR10+ curve from [`SceneCurve::of`], and the Dolby
+//!    Vision curve from [`ShotCurve::of`].
+//! 3. Convert each row with [`ToneMapper::row`]. For Dolby Vision pictures in
+//!    the IPT color space, read a [`Reshaping`] and use
+//!    [`ToneMapper::reshaped_row`].
+//!
+//! A [`TvMapper`] does the same for a TV.
+//!
+//! To convert pictures on the GPU, compile the shader after a prelude from
+//! [`shaders`]. The prelude has the same functions as this crate. Give it the
+//! parameters from [`ToneCurve::params`], [`SceneCurve::params`] or
+//! [`ShotFit::params`].
+//!
+//! # Units
+//!
+//! Absolute brightness is in nits (candela per square meter). Relative
+//! brightness is a multiple of SDR white, which is [`REFERENCE_WHITE_NITS`]
+//! unless the documentation of a function says otherwise. The headroom of a
+//! screen is its peak relative to its SDR white.
+//!
+//! # Features
+//!
+//! - `frames` (default) reads and writes the metadata of FFmpeg frames, and
+//!   adds the row mappers and Dolby Vision reshaping. Without it, the crate
+//!   does not need FFmpeg.
+//! - `testing` adds functions that create HDR frames for tests.
+//!
+//! # Examples
+//!
+//! ```
+//! use hdr::{REFERENCE_WHITE_NITS, bt2020_to_bt709, pq_to_nits, srgb_encode, tone_map};
+//!
+//! // A pixel of an HDR10 video: BT.2020 RGB, coded in PQ.
+//! let signal = [0.6, 0.5, 0.4];
+//!
+//! // Linear light, where 1.0 is SDR white.
+//! let light = signal.map(|c| pq_to_nits(c) / REFERENCE_WHITE_NITS);
+//! let light = bt2020_to_bt709(light);
+//! assert!(light[0] > 1.0);
+//!
+//! // Fit it to an SDR screen, for a video with a peak of 1000 nits.
+//! let peak = Some(1000.0 / REFERENCE_WHITE_NITS);
+//! let fitted = tone_map(light, 1.0, peak);
+//! assert!(fitted[0] < 1.0);
+//!
+//! let srgb = fitted.map(|c| srgb_encode(c.max(0.0)));
+//! ```
 
 mod constants;
 mod curve;
@@ -55,7 +89,7 @@ use ffmpeg_next::util::color::TransferCharacteristic;
 use ffmpeg_safe::Colors;
 
 pub use constants::*;
-pub use curve::{Fitted, MOST_ANCHORS, SCENE_PARAMS, SceneCurve};
+pub use curve::{Fitted, MAX_ANCHORS, SCENE_PARAMS, SceneCurve};
 #[cfg(feature = "frames")]
 pub use dovi::{Reshaping, ShaderParams, hdr10_values, mastered_peak, rpu_peak};
 pub use gamut::{D65, Gamut, GamutSqueeze, HUES, INTENSITIES, primaries_code};
@@ -67,7 +101,7 @@ pub use light::{
 pub use mapper::{ToneMapper, TvMapper, apply_gamma};
 pub use profile::{Bt2390, Fit, TONE_PARAMS, ToneCurve, ToneMapping, UNKNOWN_PEAK_NITS};
 pub use shot::{
-    ActiveArea, CmVersion, DEFAULT_BLACK, GRADED_WHITE_NITS, MOST_TRIMS, Primaries,
+    ActiveArea, CmVersion, DEFAULT_BLACK, GRADED_WHITE_NITS, MAX_TRIMS, Primaries,
     SHOT_DETAIL_PARAM, SHOT_PARAMS, ShotCurve, ShotFit, ShotShape, TRIM_VALUES, Trim,
     WHOLE_PICTURE, fit,
 };
@@ -76,17 +110,19 @@ pub use tables::Tables;
 pub use tone::{attach_peak, hdr10_plus_peak, peak_nits};
 pub use tone::{plausible_peak, reinhard, scene_peak, tone_curve, tone_map};
 
-/// How an HDR picture codes light.
+/// The signal curve of an HDR picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
-    /// SMPTE ST 2084: HDR10, HDR10+ and most Dolby Vision.
+    /// PQ (SMPTE ST 2084), the curve of HDR10, HDR10+ and most Dolby Vision
+    /// video.
     Pq,
-    /// Hybrid log-gamma (ARIB STD-B67), used by broadcasters.
+    /// HLG (hybrid log-gamma, ARIB STD-B67), the curve of HDR broadcasts.
     Hlg,
 }
 
 impl Transfer {
-    /// `frame`'s, as its tags say, or `None` for SDR.
+    /// Returns the signal curve from the color tags of `frame`, or `None` for
+    /// SDR.
     #[cfg(feature = "frames")]
     pub fn of(frame: &frame::Video) -> Option<Self> {
         match Colors::of_frame(frame).transfer {

@@ -138,7 +138,7 @@ pub(in crate::palette) fn open(
     wait_until(cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                let players = player_window.players();
+                let players = player_window.all_blocks();
                 players.len() == files.len()
                     && players
                         .iter()
@@ -320,7 +320,7 @@ fn the_all_commands_run_from_it_aimed_at_no_window_as_they_reach_every_one(
     );
     let playing = window
         .read_with(&cx, |player_window, cx| {
-            player_window.players()[0].read(cx).is_playing()
+            player_window.all_blocks()[0].read(cx).is_playing()
         })
         .unwrap();
     assert!(playing, "it ran");
@@ -368,7 +368,7 @@ fn a_command_taking_a_choice_asks_for_it_from_a_list(cx: &mut TestAppContext) {
     assert_eq!(ran(&mut cx), [went]);
     let position = window
         .read_with(&cx, |player_window, cx| {
-            player_window.players()[0].read(cx).position()
+            player_window.all_blocks()[0].read(cx).position()
         })
         .unwrap();
     assert!((position - 1.4).abs() < 1e-6, "at {position}");
@@ -1058,7 +1058,7 @@ fn lists_offer_what_there_is_with_what_is_picked_now(cx: &mut TestAppContext) {
     wait_until(&mut cx, |cx| {
         window
             .read_with(cx, |player_window, cx| {
-                player_window.players()[0].read(cx).knows_neighbors()
+                player_window.all_blocks()[0].read(cx).knows_neighbors()
             })
             .unwrap()
     });
@@ -1135,7 +1135,7 @@ fn a_block_goes_beside_or_swaps_with_one_of_the_others_on_a_side_picked(cx: &mut
     };
     let ids: Vec<String> = window
         .read_with(&cx, |player_window, cx| {
-            let players = player_window.players();
+            let players = player_window.all_blocks();
             players
                 .iter()
                 .map(|block| block.read(cx).id().to_string())

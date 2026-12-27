@@ -1,35 +1,40 @@
-//! WebVTT in MP4 (`wvtt`, ISO/IEC 14496-30), which FFmpeg demuxes but
-//! doesn't name: a track's header in its sample entry's `vttC` box, and
-//! each sample's cues in `vttc` boxes, each its identifier (`iden`),
-//! settings (`sttg`) and payload (`payl`); a sample of `vtte` shows
-//! nothing.
+//! Reads WebVTT in MP4 (ISO/IEC 14496-30).
+//!
+//! FFmpeg can demux these samples but does not recognize the format. A sample
+//! has the cues that show while it lasts, or says that nothing shows.
 
 use std::borrow::Cow;
 
 use super::Header;
 use crate::mp4::boxes;
 
-/// A sample entry's or a sample's code: `wvtt`, as FFmpeg gives it.
+/// Codec tag of WebVTT in MP4, `wvtt`, as FFmpeg gives it.
 pub const TAG: u32 = u32::from_le_bytes(*b"wvtt");
 
-/// A cue of a sample's, each part as it's written, bytes that aren't
-/// UTF-8 replaced.
+/// The parts of a cue in a sample.
+///
+/// Bytes that are not valid UTF-8 are replaced.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Parts<'a> {
+    /// Name of the cue, if it has one.
     pub identifier: Option<Cow<'a, str>>,
+    /// Settings that place the cue, if it has any.
     pub settings: Option<Cow<'a, str>>,
+    /// Text of the cue, with its markup.
     pub payload: Cow<'a, str>,
 }
 
-/// The header of the track whose sample entry holds `boxes` after its
-/// own fields: its `vttC` box's STYLE and REGION blocks. FFmpeg keeps
-/// none.
+/// Reads the header of a track from the boxes in its sample entry.
+///
+/// FFmpeg does not give these boxes.
+/// [`moov::read_file`](crate::moov::read_file) reads them from the file.
 pub fn header(boxes: &[u8]) -> Header {
     of_kind(boxes, *b"vttC").map_or_else(Header::default, Header::read)
 }
 
-/// The cues `sample` shows, in order; none where it's an empty one
-/// (`vtte`).
+/// Returns the cues of a sample, in order.
+///
+/// There are none if the sample says that nothing shows.
 pub fn cues(sample: &[u8]) -> impl Iterator<Item = Parts<'_>> {
     boxes(sample)
         .filter(|(kind, _)| kind == b"vttc")

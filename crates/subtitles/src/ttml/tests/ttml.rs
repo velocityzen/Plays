@@ -608,7 +608,7 @@ fn what_shows_is_kept_to_a_multiple_of_what_is_read() {
         let read = builder.text.len() + builder.runs.len() * size_of::<Span>();
         let shown = Document::read(document.as_bytes()).expect("TTML");
         let kept = kept(&shown.cues);
-        assert!(kept <= KEPT * read + KEPT_AT_LEAST, "{kept} of {read}");
+        assert!(kept <= KEPT * read + MIN_KEPT, "{kept} of {read}");
         // As far as it's kept, it shows as it would.
         assert!(shown.cues.len() > 10, "{}", shown.cues.len());
         assert_eq!(shown.cues[0].start, 0.0);

@@ -1,14 +1,19 @@
-//! Bluetooth headphones and speakers paired with this computer, as outputs
-//! while they aren't connected (macOS): listed under the id macOS gives
-//! their output once they are (`coreaudio:`, their address, `:output`), so
-//! a device picked is the same one either way. Picking one connects it, as
-//! Control Center does, and its sound goes there once its output is up.
-//! Nothing else connects one: not starting the app, nor it going away.
+//! Bluetooth headphones and speakers that are paired with this computer but
+//! not connected. macOS only.
 //!
-//! Only in Plays.app, whose Info.plist says what it uses Bluetooth for:
-//! macOS stops a process that uses it without saying, as tests and smoke
-//! runs would be. Elsewhere none are listed; on Linux they're connected
-//! from the desktop.
+//! The user can pick such a device as an output. Plays then connects it, as
+//! Control Center does, and plays through it when its output is ready. Only a
+//! pick connects a device. The start of the app, or a device that disconnects,
+//! does not.
+//!
+//! A paired device is listed under the id that macOS gives to its output after
+//! the connection. The same pick is therefore valid before and after the
+//! device connects.
+//!
+//! This works only in Plays.app, because its `Info.plist` states why it uses
+//! Bluetooth. macOS stops a process that uses Bluetooth without a reason, such
+//! as a test or a smoke run. Other processes list no devices. On Linux, the
+//! desktop connects Bluetooth devices.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -19,22 +24,25 @@ use media::output::DeviceInfo;
 const ID_START: &str = "coreaudio:";
 const ID_END: &str = ":output";
 
-/// A device paired with this computer that plays sound.
+/// A paired device that plays sound.
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct Paired {
-    /// As macOS writes it: `00-00-5e-00-53-01`.
+    /// The Bluetooth address in the notation of macOS, such as
+    /// `00-00-5e-00-53-01`.
     pub address: String,
     pub name: String,
 }
 
-/// The id of the output macOS makes for the device at `address` once it's
-/// connected.
+/// Returns the id of the output that macOS creates when the device at
+/// `address` connects.
 pub fn output_id(address: &str) -> String {
     format!("{ID_START}{}{ID_END}", address.to_ascii_uppercase())
 }
 
-/// The address of the Bluetooth device output `id` is, if it's one's.
+/// Returns the Bluetooth address in the output id `id`.
+///
+/// Returns `None` if `id` is not the id of a Bluetooth device.
 pub fn address(id: &str) -> Option<&str> {
     let address = id.strip_prefix(ID_START)?.strip_suffix(ID_END)?;
     let bytes: Vec<&str> = address.split('-').collect();
@@ -45,8 +53,8 @@ pub fn address(id: &str) -> Option<&str> {
     is_address.then_some(address)
 }
 
-/// The `paired` devices whose outputs aren't among `outputs`, as outputs to
-/// pick.
+/// Returns the devices of `paired` that have no output in `outputs`, in the
+/// form of outputs that the user can pick.
 pub fn not_connected(paired: &[Paired], outputs: &[DeviceInfo]) -> Vec<DeviceInfo> {
     paired
         .iter()
@@ -60,25 +68,31 @@ pub fn not_connected(paired: &[Paired], outputs: &[DeviceInfo]) -> Vec<DeviceInf
         .collect()
 }
 
-/// Whether a device of this class (its major and minor parts) plays sound:
-/// headsets, headphones, speakers, car and hi-fi audio, a TV's speakers.
-/// Not microphones, set-top boxes or cameras.
+/// Returns `true` if a device of this Bluetooth class plays sound.
+///
+/// `major` and `minor` are the two parts of the class. Headsets, headphones,
+/// speakers, car audio, hi-fi audio and TV speakers play sound. Microphones,
+/// set-top boxes and cameras do not count.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn plays_sound(major: u32, minor: u32) -> bool {
-    /// Audio/Video, and its minor classes that play sound.
+    /// The major class "Audio/Video". `PLAYS` holds its minor classes that
+    /// play sound.
     const AUDIO: u32 = 0x04;
     const PLAYS: [u32; 8] = [0x01, 0x02, 0x05, 0x06, 0x07, 0x08, 0x0A, 0x0F];
     major == AUDIO && PLAYS.contains(&minor)
 }
 
-/// The Bluetooth devices paired with this computer that play sound. Slow,
-/// so not for the UI thread.
+/// Returns the paired Bluetooth devices that play sound.
+///
+/// This call is slow. Do not call it on the UI thread.
 pub fn paired() -> Vec<Paired> {
     FIRST.ask(os::paired)
 }
 
-/// Connect the paired device at `address`. Waits until it is, or it
-/// couldn't be, so not for the UI thread.
+/// Connects the paired device at `address`.
+///
+/// This call waits until the device is connected or the connection fails. Do
+/// not call it on the UI thread.
 pub fn connect(address: &str) -> Result<(), String> {
     FIRST.ask(|| os::connect(address))
 }

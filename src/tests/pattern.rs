@@ -171,15 +171,15 @@ fn a_tag_shows_in_one_line() {
     };
     let shown = line("{title} {artist}", &odd);
     assert!(shown.starts_with("Tear drop live aaa"), "{shown:?}");
-    assert_eq!(shown.chars().count(), "Tear drop live ".len() + MOST_SHOWN);
+    assert_eq!(shown.chars().count(), "Tear drop live ".len() + MAX_SHOWN);
 }
 
 #[test]
 fn a_pattern_is_fitted_to_what_settings_keep() {
     assert_eq!(fitted("{title}\n\u{0}{artist}"), "{title}{artist}");
     assert_eq!(fitted("  {title} "), "  {title} ", "its spaces its own");
-    let long = "é".repeat(MOST_IN_A_PATTERN + 1);
-    assert_eq!(fitted(&long).chars().count(), MOST_IN_A_PATTERN);
+    let long = "é".repeat(MAX_PATTERN_CHARS + 1);
+    assert_eq!(fitted(&long).chars().count(), MAX_PATTERN_CHARS);
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! What the tests share: a folder of a test's own, an HTTP server and what
-//! it serves, and what a player shows.
+//! Helpers that the tests share: a temporary folder, an HTTP server with its
+//! content, and playback states.
 
 use std::collections::HashMap;
 use std::fs;
@@ -21,10 +21,11 @@ use crate::loader::{Loader, Playback, Start};
 use crate::session::Session;
 use crate::speed::{Set, Speed};
 
-/// A folder of a test's own, gone once it's dropped.
+/// A temporary folder for one test. It is deleted when this value is dropped.
 pub struct Scratch(pub PathBuf);
 
 impl Scratch {
+    /// Picks a new path. The folder itself is not created yet.
     pub fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
@@ -36,12 +37,12 @@ impl Scratch {
         Self(path)
     }
 
-    /// What PlayCast keeps its files in, here.
+    /// Returns this folder as the place for the files of PlayCast.
     pub fn folder(&self) -> Folder {
         Folder::at(&self.0)
     }
 
-    /// The file `name` in it.
+    /// Returns the path of the file `name` in this folder.
     pub fn file(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
@@ -53,28 +54,32 @@ impl Drop for Scratch {
     }
 }
 
-/// An HTTP server on this computer's loopback, for tests: it answers each
-/// path with what it's given, in the range asked for, and keeps what it
-/// was asked. It's gone once dropped.
+/// An HTTP server on the loopback address of this computer.
+///
+/// It answers each path with a given answer, limited to the requested range,
+/// and records the requests. The server stops when this value is dropped.
 pub struct Served {
     address: SocketAddr,
     state: Arc<Mutex<Asked>>,
     gone: Arc<AtomicBool>,
 }
 
-/// What a path answers.
+/// The answer of the server for a path.
 #[derive(Clone)]
 pub struct Answer {
+    /// The HTTP status.
     pub status: u16,
+    /// The content type.
     pub kind: &'static str,
+    /// The body.
     pub body: Arc<Vec<u8>>,
-    /// Whether it says how long it is and takes ranges; a stream does
-    /// neither.
+    /// Whether the server gives the length and accepts ranges. A live stream
+    /// does neither.
     pub ranged: bool,
 }
 
 impl Answer {
-    /// A playlist.
+    /// Returns an answer with the HLS playlist `text`.
     pub fn playlist(text: &str) -> Self {
         Self {
             status: 200,
@@ -84,7 +89,8 @@ impl Answer {
         }
     }
 
-    /// `bytes` of media: answers cloned share them.
+    /// Returns an answer with `bytes` zero bytes as media. Clones of the
+    /// answer share the bytes.
     pub fn media(bytes: usize) -> Self {
         Self {
             status: 200,
@@ -94,7 +100,7 @@ impl Answer {
         }
     }
 
-    /// No body, with `status`.
+    /// Returns an answer with the HTTP status `status` and no body.
     pub fn status(status: u16) -> Self {
         Self {
             status,
@@ -113,6 +119,7 @@ struct Asked {
 }
 
 impl Served {
+    /// Starts the server on a free port.
     pub fn start() -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let address = listener.local_addr().unwrap();
@@ -137,23 +144,23 @@ impl Served {
         }
     }
 
-    /// Its URL for `path`.
+    /// Returns the URL of `path` on this server.
     pub fn url(&self, path: &str) -> Url {
         Url::parse(&format!("http://{}/{path}", self.address)).unwrap()
     }
 
-    /// Answer `path` with `answer`.
+    /// Sets the answer for `path`.
     pub fn answer(&self, path: &str, answer: Answer) {
         lock(&self.state).answers.insert(format!("/{path}"), answer);
     }
 
-    /// Do `act`, nothing asked answered till it's done.
+    /// Runs `act`. The server does not answer requests until `act` returns.
     pub fn holding(&self, act: impl FnOnce()) {
         let _state = lock(&self.state);
         act();
     }
 
-    /// The paths asked, in turn, and the range asked of each.
+    /// Returns the requested paths in order, each with its requested range.
     pub fn asked(&self) -> Vec<(String, Option<String>)> {
         lock(&self.state).asked.clone()
     }
@@ -234,7 +241,8 @@ fn answer(stream: TcpStream, state: &Mutex<Asked>) {
 /// How long each segment of the streams served lasts.
 const SEGMENT: f64 = 2.0;
 
-/// A stream of `segments` segments, served at `video.m3u8`.
+/// Starts a server with an HLS stream of `segments` segments at `video.m3u8`.
+/// Each segment lasts 2 seconds.
 pub fn stream(segments: usize) -> Served {
     let served = Served::start();
     let mut playlist = String::from(
@@ -251,7 +259,8 @@ pub fn stream(segments: usize) -> Served {
     served
 }
 
-/// Whether all of what plays is loaded, and it waits for no more.
+/// Returns `true` if all media of `session` is loaded and playback does not
+/// wait.
 pub fn loaded(session: &Session) -> bool {
     session
         .playback
@@ -259,8 +268,10 @@ pub fn loaded(session: &Session) -> bool {
         .is_some_and(|playback| playback.to_end && !playback.playhead.waiting)
 }
 
-/// What a test makes a player show: of `duration` seconds, all loaded,
-/// at `position` and `rate` from `now`.
+/// Returns the state of a player with everything loaded.
+///
+/// `duration` and `position` are in seconds. Playback continues from
+/// `position` at `rate`, starting at `now`.
 pub fn playback(duration: f64, position: f64, rate: f64, now: Instant) -> Playback {
     let url = Url::parse("http://192.0.2.1/video.m3u8").unwrap();
     let set = Set {
@@ -275,14 +286,16 @@ pub fn playback(duration: f64, position: f64, rate: f64, now: Instant) -> Playba
     playback
 }
 
-/// A film whose parts take each their own bytes a second.
+/// A film whose parts have different bit rates. It has times and byte
+/// positions, but no content.
 pub struct Film {
     /// Where each part ends, in seconds and in bytes.
     ends: Vec<(f64, u64)>,
 }
 
 impl Film {
-    /// Of `parts`, each as long, and of as many bytes.
+    /// Creates a film from `parts`, each with a duration in seconds and a
+    /// number of bytes.
     pub fn of(parts: &[(f64, u64)]) -> Self {
         let mut end = (0.0, 0);
         let ends = parts.iter().map(|&(seconds, bytes)| {
@@ -294,10 +307,12 @@ impl Film {
         }
     }
 
+    /// Returns the duration in seconds.
     pub fn duration(&self) -> f64 {
         self.ends.last().unwrap().0
     }
 
+    /// Returns the length in bytes.
     pub fn bytes(&self) -> u64 {
         self.ends.last().unwrap().1
     }
@@ -308,45 +323,48 @@ impl Film {
         starts.zip(self.ends.iter().copied())
     }
 
-    /// Where `byte` plays.
+    /// Returns the time at which the byte at position `byte` plays, in
+    /// seconds.
     pub fn time(&self, byte: u64) -> f64 {
         let (from, to) = self.parts().find(|(_, to)| byte <= to.1).unwrap();
         from.0 + (byte - from.1) as f64 / (to.1 - from.1) as f64 * (to.0 - from.0)
     }
 
-    /// The byte that plays at `time`.
+    /// Returns the position of the byte that plays at `time`, in seconds.
     pub fn byte(&self, time: f64) -> u64 {
         let (from, to) = self.parts().find(|(_, to)| time <= to.0).unwrap();
         from.1 + ((time - from.0) / (to.0 - from.0) * (to.1 - from.1) as f64) as u64
     }
 }
 
-/// What reads a film from a buffer as its decoder does, a second ahead of
-/// where it plays, on the test's own thread.
+/// A stand-in for the decoder of a file, which runs on the thread of the test.
+///
+/// It reads a [`Film`] from a buffer, up to one second ahead of the playback
+/// position.
 pub struct Decoder {
     film: Film,
     seeks: u64,
-    /// Where it reads next.
+    /// The byte position of the next read.
     pub at: u64,
 }
 
 impl Decoder {
-    /// One of what `buffer` holds of `film`, from `to`, for the seek
-    /// `seeks`.
+    /// Creates a decoder that reads `film` from `buffer`, starting at the time
+    /// `to` in seconds. `seeks` is the seek count that it works for.
     pub fn start(buffer: &Buffer, film: Film, seeks: u64, to: f64) -> Self {
         buffer.set_decodes(true);
         let at = film.byte(to);
         Self { film, seeks, at }
     }
 
-    /// Read on from where `to` plays, for the seek `seeks`.
+    /// Continues at the time `to` in seconds, for the seek count `seeks`.
     pub fn seek(&mut self, seeks: u64, to: f64) {
         self.seeks = seeks;
         self.at = self.film.byte(to);
     }
 
-    /// Decode what's there, to a second ahead of `position`: whether any
-    /// was.
+    /// Reads the bytes in the buffer up to one second after `position`.
+    /// Returns `true` if it read any.
     pub fn go_on(&mut self, buffer: &Buffer, position: f64) -> bool {
         let mut piece = [0; 32 * 1024];
         let mut decoded = false;
@@ -354,11 +372,11 @@ impl Decoder {
             match buffer.read(self.at, &mut piece) {
                 Some(Read::Bytes(count)) => {
                     self.at += count as u64;
-                    buffer.gave(self.seeks, self.film.time(self.at));
+                    buffer.set_decoded_to(self.seeks, self.film.time(self.at));
                     decoded = true;
                 }
                 Some(Read::End | Read::Interrupted) => {
-                    buffer.went_on(self.seeks);
+                    buffer.skip_seek_output(self.seeks);
                     break;
                 }
                 None => break,
@@ -368,8 +386,10 @@ impl Decoder {
     }
 }
 
-/// A file in `ignore/`, other projects' test files, said to be skipped
-/// where it isn't there.
+/// Returns the path of the test file `name` in the folder `ignore/`.
+///
+/// The folder holds test files of other projects. If the file is missing, this
+/// reports that the test is skipped and returns `None`.
 pub fn ignored(name: &str) -> Option<PathBuf> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../ignore")
@@ -384,16 +404,18 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
-/// The clip of Plays' own tests, served as Plays casts it to another
-/// Plays: over TLS.
+/// The clip of the Plays tests, served over TLS as Plays serves it to another
+/// Plays.
 pub struct Sent {
     _server: stream_server::Server,
+    /// The URL of the clip.
     pub url: Url,
-    /// What its server proves itself with, as PEM.
+    /// The certificate of the server, as PEM text.
     pub certificate: String,
 }
 
 impl Sent {
+    /// Starts the server.
     pub fn start() -> Self {
         let local = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
         let server = stream_server::Server::on(local);
@@ -409,25 +431,28 @@ impl Sent {
         }
     }
 
-    /// The file it serves, as it is.
+    /// Returns the path of the clip.
     pub fn file() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/clip.mp4")
     }
 }
 
-/// What the stream server makes of a file as Plays casts it to an Apple
-/// TV 4K: HLS of fMP4 segments, with lighter versions where this computer
-/// has an encoder for them.
+/// A file that the stream server serves as for an Apple TV 4K.
+///
+/// It is an HLS stream with segments in fragmented MP4. It has lighter
+/// versions if this computer has a hardware encoder for them.
 pub struct Cast {
     _server: stream_server::Server,
     client: crate::fetch::Client,
-    /// Its master playlist.
+    /// The URL of the master playlist.
     pub url: Url,
+    /// The parsed master playlist.
     pub master: crate::loader::Master,
 }
 
 impl Cast {
-    /// Its subtitles too where `subtitles` gives their stream.
+    /// Serves the file at `path`. `subtitles` is the index of the subtitle
+    /// track to include.
     pub fn of(path: PathBuf, subtitles: Option<usize>) -> Self {
         use stream_server::{
             CastRequest, Hdr, Profile, Segments, Server, Source, SubtitleSource, VideoCodec,
@@ -458,14 +483,16 @@ impl Cast {
         }
     }
 
-    /// The media playlist of `version`, lightest first.
+    /// Fetches the media playlist of the version with the index `version`. The
+    /// lightest version is first.
     pub fn media(&self, version: usize) -> hls::MediaPlaylist {
         let url = &self.master.versions[version].url;
         let text = String::from_utf8(get(&self.client, url)).expect("a playlist");
         crate::loader::read_media(&text, url, &self.master.variables).expect("a media playlist")
     }
 
-    /// Segments `which` of `version`, as the loader keeps them.
+    /// Fetches the segments `which` of the version with the index `version`,
+    /// in the form that the loader stores.
     pub fn segments(
         &self,
         version: usize,
@@ -492,7 +519,7 @@ impl Cast {
         segments
     }
 
-    /// The cues' WebVTT of its subtitles, each as it's fetched.
+    /// Fetches the WebVTT text of each subtitle segment.
     pub fn cues(&self) -> Vec<String> {
         let Some(subtitles) = &self.master.subtitles else {
             return Vec::new();

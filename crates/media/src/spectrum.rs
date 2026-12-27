@@ -1,14 +1,18 @@
-//! What a player's sound is made of as it's heard: the last samples of it
-//! the mixer played (`Heard`), and how loud each band of pitches in them
-//! is (`Spectrum`), for what shows it.
+//! The frequency spectrum of the sound that a player plays, for a
+//! visualization.
+//!
+//! [`Heard`] keeps the last samples that the mixer played. [`Spectrum`]
+//! calculates the loudness of each frequency band in them.
 
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::audio::{AtomicF32, SOURCE_CHANNELS};
 
-/// The bands of a spectrum, from the lowest pitches to the highest, each as
-/// many times higher than the one before.
+/// The number of bands of a spectrum.
+///
+/// The first band has the lowest frequencies. The frequency grows by the same
+/// factor from each band to the next.
 pub const BANDS: usize = 32;
 /// The pitches in the middle of the lowest band and the highest, in Hz.
 const PITCHES: [f32; 2] = [45., 14_000.];
@@ -31,9 +35,12 @@ const LOUDNESS: [f32; 2] = [-54., -10.];
 const TILT: f32 = 2.;
 const EVEN: f32 = 500.;
 
-/// The last of what the mixer played of a sound, both channels as one, for
-/// others to look at as it plays on. Neither waits for the other: what's
-/// read as it's written is some of both, a click no one hears.
+/// The last samples that the mixer played of a sound, with both channels mixed
+/// into one.
+///
+/// The mixer writes and another thread reads at the same time, and neither
+/// waits for the other. A read during a write can return a mix of old and new
+/// samples. This is good enough for a visualization.
 pub struct Heard {
     samples: Box<[AtomicF32]>,
     /// How many were kept, ever: where the next goes, around `samples`.
@@ -84,8 +91,9 @@ impl Heard {
     }
 }
 
-/// What makes spectrums of what's heard, a fast Fourier transform: its
-/// tables, and room to work in, kept from one to the next.
+/// A calculator for spectrums, which uses a fast Fourier transform.
+///
+/// It keeps its tables and buffers between calls, so use one for many calls.
 pub struct Spectrum {
     /// How much each sample counts: the ones in the middle the most, so
     /// that where a look starts and ends makes no sound of its own.
@@ -109,8 +117,11 @@ impl Default for Spectrum {
 }
 
 impl Spectrum {
-    /// How loud each band of `heard` is now, from 0 to 1, at `volume`: it
-    /// was played at `rate`.
+    /// Returns the loudness of each band of the sound that is heard now, from
+    /// 0.0 to 1.0.
+    ///
+    /// `rate` is the sample rate that `heard` was played at, in Hz. `volume`
+    /// is a factor for the samples.
     pub fn bands(&mut self, heard: &Heard, rate: u32, volume: f32) -> [f32; BANDS] {
         let step = (rate / RATE).max(1);
         let samples = heard.last(step as usize, LOOK);

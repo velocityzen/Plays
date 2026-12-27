@@ -43,7 +43,7 @@ pub(in crate::player_window) fn open_in_turn(
             .unwrap()
     });
     let blocks = window
-        .read_with(cx, |player_window, _| player_window.players())
+        .read_with(cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     assert_eq!(blocks.len(), 1, "all in one block");
     let block = blocks[0].clone();
@@ -128,7 +128,7 @@ fn several_files_open_in_a_block_each_by_default(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip.mp4", "tone.m4a"], true);
     let blocks = window
-        .read_with(&cx, |player_window, _| player_window.players())
+        .read_with(&cx, |player_window, _| player_window.all_blocks())
         .unwrap();
     assert_eq!(
         blocks
@@ -348,12 +348,12 @@ fn open_takes_a_folder_s_videos_or_sound_files_together_or_in_turn_whatever_sett
         wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, _| {
-                    player_window.players().len() == count
+                    player_window.all_blocks().len() == count
                 })
                 .unwrap()
         });
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
 

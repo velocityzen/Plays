@@ -1,6 +1,8 @@
-//! What a block has done to its video's frames as they're decoded,
-//! before anything scales them: deinterlaced and deblocked on the GPU
-//! (`filters`), as the block asks, from frame to frame.
+//! The video filters of a block, which is one video pane of the window.
+//!
+//! Frames are deinterlaced and deblocked on the GPU by the `filters` crate,
+//! right after they are decoded and before they are scaled. The user can
+//! change the filters during playback, and the next frame uses the new choice.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -14,8 +16,7 @@ thread_local! {
     static PLAYER_FILTERS: RefCell<Option<SharedFilters>> = const { RefCell::new(None) };
 }
 
-/// A block's filters, shared with its players' decoder threads, which
-/// filter its frames by them as they're decoded.
+/// The filters of a block, shared with the decoder threads of its players.
 #[derive(Clone, Default)]
 pub struct SharedFilters(Arc<AtomicU8>);
 
@@ -25,6 +26,7 @@ const LIGHT: u8 = 2;
 const STRONG: u8 = 4;
 
 impl SharedFilters {
+    /// Returns the current filters.
     pub fn get(&self) -> Filters {
         let bits = self.0.load(Ordering::Relaxed);
         let deblock = match bits & (LIGHT | STRONG) {
@@ -38,6 +40,7 @@ impl SharedFilters {
         }
     }
 
+    /// Changes the filters for the frames that are decoded from now on.
     pub fn set(&self, filters: Filters) {
         let deblock = match filters.deblock {
             Deblock::Off => 0,
@@ -48,16 +51,21 @@ impl SharedFilters {
         self.0.store(deinterlace | deblock, Ordering::Relaxed);
     }
 
-    /// Filter frames decoded on this thread by them from now on: a
-    /// player's decoder thread.
+    /// Applies these filters to all frames that the current thread decodes
+    /// from now on.
+    ///
+    /// The decoder thread of a player calls this once. Later calls of
+    /// [`set`](Self::set) also reach that thread.
     pub fn follow(&self) {
         PLAYER_FILTERS.set(Some(self.clone()));
     }
 }
 
-/// How frames decoded on this thread are filtered: as the block whose
-/// decoder thread it is asks, or not at all on any other.
-pub fn asked() -> Filters {
+/// Returns the filters for the frames that the current thread decodes.
+///
+/// These are the filters that the thread follows. A thread that follows none
+/// gets no filters.
+pub fn current_filters() -> Filters {
     PLAYER_FILTERS
         .with_borrow(|filters| filters.as_ref().map(SharedFilters::get).unwrap_or_default())
 }

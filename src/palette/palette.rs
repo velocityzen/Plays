@@ -1,8 +1,9 @@
-//! What the palette shows and where it is, drawn by `PaletteView`: what
-//! it lists, the rows what's typed finds under their headings, the row
-//! picked, the command asking for its arguments, and the keys of the one
-//! whose shortcut is changing. Picking comes to what to do next (`Pick`),
-//! which the view does.
+//! The content and the state of the palette, which `PaletteView` draws.
+//!
+//! The state has the list, the rows that match the search, and the selected
+//! row. It also has the command that asks for its arguments, and the command
+//! whose keys are being changed. A pick returns the next step ([`Pick`]),
+//! which the view carries out.
 
 use serde_json::{Map, Value};
 
@@ -21,12 +22,13 @@ pub(super) const KEYS_HEADING: &str = "Choose a Key to Remove It";
 /// What a palette lists.
 #[derive(Clone)]
 pub enum Listing {
-    /// Commands (⇧⌘P), those run from it lately first.
+    /// The commands (⇧⌘P). `recents` has the ids of the commands that ran last
+    /// from the palette, starting with the latest.
     Commands {
         entries: Vec<Entry>,
         recents: Vec<String>,
     },
-    /// Places to go to (Go to…, ⌘P): windows, blocks and files.
+    /// The places of "Go to…" (⌘P): windows, blocks and files.
     Places(Vec<Place>),
 }
 
@@ -57,23 +59,24 @@ impl Listing {
     }
 }
 
-/// A line of the list: a heading, or a row by its place among those
-/// listed.
+/// A line of the list: a heading, or the index of a row.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Line {
     Heading(&'static str),
     Row(usize),
 }
 
-/// A row: an entry, a place or a choice, by its place among them, and
-/// where the letters typed are in its name.
+/// A row that matches the search.
+///
+/// `index` is the index of the command, the place or the choice in its own
+/// list. `at` has the byte offsets of the matching letters in its name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     pub index: usize,
-    pub at: Vec<usize>,
+    pub offsets: Vec<usize>,
 }
 
-/// The command picked, while asking for its arguments.
+/// A picked command that still needs arguments, and the current question.
 pub struct Asking {
     pub spec: &'static Spec,
     /// Those given so far.
@@ -83,33 +86,37 @@ pub struct Asking {
     pub question: Question,
 }
 
-/// The command whose keys are changing, and what it has.
+/// A command whose keys are being changed.
 pub struct Changing {
     pub spec: &'static Spec,
-    /// Its keys now, as saved.
+    /// The current keys, in the form of the settings.
     pub keys: Vec<String>,
-    /// Whose the key pressed last was, if another command's.
+    /// The other command that had the last pressed key, or `None` if the key
+    /// was free.
     pub note: Option<String>,
 }
 
-/// What picking a row, or what's typed, comes to.
+/// The next step after the user picked a row or confirmed a typed value.
 pub enum Pick {
-    /// Nothing more: there's no row, or what's typed won't do, which the
-    /// palette says.
+    /// There is nothing to do. No row is selected, or the typed value is not
+    /// valid. In the second case, the palette shows the reason.
     Nothing,
-    /// Go to the place picked, running its command.
+    /// Run the command that goes to the picked place.
     Go(Invocation),
-    /// Go on with `spec`, given `args`, those in `asked` asked for: ask
-    /// for what it takes next, or run it.
+    /// Continue with the command `spec`: ask for its next argument, or run it.
+    ///
+    /// `args` are the arguments so far. `asked` has the names of the arguments
+    /// that the palette already asked for, with or without a value.
     GoOn {
         spec: &'static Spec,
         args: Map<String, Value>,
         asked: Vec<&'static str>,
     },
-    /// Take this key from the command's keys.
+    /// Remove this key from the command whose keys are being changed.
     Remove(String),
 }
 
+/// The state of an open palette.
 pub struct Palette {
     /// The window it's over, which what it runs is aimed at.
     window: Target,
@@ -128,7 +135,8 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// A palette listing `listing`, whose commands act on `window`.
+    /// Creates a palette with the content `listing`. Its commands act on
+    /// `window`.
     pub fn new(window: Target, listing: Listing) -> Self {
         let rows = listing.order("");
         let mut palette = Self {
@@ -145,7 +153,7 @@ impl Palette {
         palette
     }
 
-    /// The window it's over.
+    /// Returns the window that the palette is over.
     pub fn window(&self) -> &Target {
         &self.window
     }
@@ -169,13 +177,15 @@ impl Palette {
         lines
     }
 
-    /// Whether its rows are under headings.
+    /// Returns `true` if the rows are in groups under headings.
     pub fn headed(&self) -> bool {
         matches!(self.lines.first(), Some(Line::Heading(_)))
     }
 
-    /// The line to scroll into view for the row `row`: the heading over
-    /// it, when it's the first under one and the list goes up.
+    /// Returns the index of the line to scroll to, so that `row` is visible.
+    ///
+    /// With `upward`, this is the heading if the row is the first one below
+    /// it.
     pub fn line_of(&self, row: usize, upward: bool) -> usize {
         let line = self
             .lines
@@ -188,9 +198,11 @@ impl Palette {
         }
     }
 
-    /// Forget the files played lately that it lists, as they've been
-    /// cleared, and list what `query` finds of the rest; the line to bring
-    /// into view.
+    /// Removes the recent files from the list, and applies the search `query`
+    /// again.
+    ///
+    /// Call this after the recent files are cleared. Returns the line to
+    /// scroll to.
     pub fn forget_recent(&mut self, query: &str) -> usize {
         if let Listing::Places(listed) = &mut self.listing {
             listed.retain(|place| place.kind != places::Kind::Recent);
@@ -198,8 +210,11 @@ impl Palette {
         self.filter(query)
     }
 
-    /// List what `query` finds, the best picked, or with nothing typed
-    /// the choice that's picked now; the line to bring into view.
+    /// Lists what matches the search `query`, and returns the line to scroll
+    /// to.
+    ///
+    /// The best match is selected. If the query is empty and the palette shows
+    /// choices, the current choice is selected.
     pub fn filter(&mut self, query: &str) -> usize {
         self.error = None;
         self.rows = match &self.asking {
@@ -227,8 +242,8 @@ impl Palette {
         self.line_of(self.selected, true)
     }
 
-    /// Pick the row before, or from the first the last; the line to
-    /// bring into view.
+    /// Selects the previous row, and returns the line to scroll to. The last
+    /// row follows the first one.
     pub fn select_previous(&mut self) -> usize {
         let row = self
             .selected
@@ -237,36 +252,40 @@ impl Palette {
         self.select(row)
     }
 
-    /// Pick the row after, or from the last the first; the line to bring
-    /// into view.
+    /// Selects the next row, and returns the line to scroll to. The first row
+    /// follows the last one.
     pub fn select_next(&mut self) -> usize {
         let next = self.selected + 1;
         self.select(if next < self.rows.len() { next } else { 0 })
     }
 
-    /// Pick `row`; the line to bring into view.
+    /// Selects `row`, and returns the line to scroll to.
     pub fn select(&mut self, row: usize) -> usize {
         let upward = row < self.selected;
         self.selected = row;
         self.line_of(row, upward)
     }
 
-    /// Pick the row pointed at; whether it wasn't picked already.
+    /// Selects the row under the pointer, and returns `true` if this changed
+    /// the selection.
     pub fn point_at(&mut self, row: usize) -> bool {
         let moved = self.selected != row;
         self.selected = row;
         moved
     }
 
-    /// The command of the row picked, while commands are listed.
-    /// Whether the place picked is one ⌘ picks otherwise (`Place::added`):
-    /// a file, in the folder or played lately.
-    pub fn selected_adds(&self) -> bool {
+    /// Returns `true` if ⌘ has a different effect on the selected place
+    /// ([`Place::added`]).
+    ///
+    /// This is the case for the files in the folder and for the recent files
+    /// and streams.
+    pub fn selected_has_add_command(&self) -> bool {
         self.selected_place()
             .is_some_and(|place| place.added.is_some())
     }
 
-    /// As `pick`, but ⌘'s: a file picked is added to this window.
+    /// Picks the selected row with ⌘. A file is added to this window, and any
+    /// other row acts as in [`pick`](Self::pick).
     pub fn pick_added(&mut self, typed: &str) -> Pick {
         match self.selected_place().and_then(|place| place.added.clone()) {
             Some(added) => Pick::Go(added),
@@ -283,6 +302,10 @@ impl Palette {
         places.get(row.index)
     }
 
+    /// Returns the selected command.
+    ///
+    /// Returns `None` if the palette lists places, asks for an argument, or
+    /// changes the keys of a command.
     pub fn selected_spec(&self) -> Option<&'static Spec> {
         let Listing::Commands { entries, .. } = &self.listing else {
             return None;
@@ -294,14 +317,17 @@ impl Palette {
         Some(entries[row.index].spec)
     }
 
-    /// Whether it lists commands, not places.
+    /// Returns `true` if the palette lists commands, and `false` if it lists
+    /// places.
     pub fn lists_commands(&self) -> bool {
         matches!(self.listing, Listing::Commands { .. })
     }
 
-    /// Take the row picked, or `typed`, while asking for that: go on with
-    /// the command, or go to the place; the key picked, while keys are
-    /// changing.
+    /// Picks the selected row or the value `typed`, and returns the next step.
+    ///
+    /// `typed` counts only if the palette asks for a typed argument. If the
+    /// value is not valid, the palette keeps the reason to show it. If the
+    /// keys of a command are being changed, the step removes the selected key.
     pub fn pick(&mut self, typed: &str) -> Pick {
         if let Some(changing) = &self.changing {
             return self
@@ -354,9 +380,12 @@ impl Palette {
         }
     }
 
-    /// Ask `question` before running `spec`, given `args`, those in
-    /// `asked` asked for; list its choices once `filter` is told what's
-    /// typed.
+    /// Starts to ask for an argument of `spec`.
+    ///
+    /// `args` are the arguments so far, and `asked` has the names of the
+    /// arguments that the palette already asked for. Call
+    /// [`filter`](Self::filter) after this to list the choices of the
+    /// question.
     pub fn ask(
         &mut self,
         spec: &'static Spec,
@@ -372,8 +401,8 @@ impl Palette {
         });
     }
 
-    /// Running `spec` with `args` from the palette, aimed at its window if
-    /// it acts on one.
+    /// Returns the invocation of `spec` with `args`. It acts on the window of
+    /// the palette if the command takes a target.
     pub fn invocation(&self, spec: &Spec, args: Map<String, Value>) -> Invocation {
         let args = if args.is_empty() {
             Value::Null
@@ -383,8 +412,10 @@ impl Palette {
         invocation(spec.id, args, aimed(spec, &self.window))
     }
 
-    /// List `spec`'s keys, `keys`, in place of the commands, the first
-    /// picked; the line to bring into view.
+    /// Starts to change the keys of `spec`, and returns the line to scroll to.
+    ///
+    /// The list shows `keys`, the current keys of the command, and the first
+    /// one is selected.
     pub fn start_changing(&mut self, spec: &'static Spec, keys: Vec<String>) -> usize {
         self.changing = Some(Changing {
             spec,
@@ -405,7 +436,7 @@ impl Palette {
         self.rows = (0..count)
             .map(|index| Row {
                 index,
-                at: Vec::new(),
+                offsets: Vec::new(),
             })
             .collect();
         self.lines = if count == 0 {
@@ -419,8 +450,11 @@ impl Palette {
         self.line_of(self.selected, true)
     }
 
-    /// The command's keys are `keys`, one pressed added last, which was
-    /// `note`'s; it's picked. The line to bring into view.
+    /// Updates the list after a key was added, and returns the line to scroll
+    /// to.
+    ///
+    /// `keys` are the new keys of the command, with the added key at the end,
+    /// which is now selected. `note` is the other command that had this key.
     pub fn keys_added(&mut self, keys: Vec<String>, note: Option<String>) -> usize {
         let Some(changing) = &mut self.changing else {
             return 0;
@@ -430,8 +464,11 @@ impl Palette {
         self.list_keys(usize::MAX)
     }
 
-    /// The command's keys are `keys`, the one picked taken away; the one
-    /// after it is picked. The line to bring into view.
+    /// Updates the list after the selected key was removed, and returns the
+    /// line to scroll to.
+    ///
+    /// `keys` are the remaining keys. The key after the removed one is
+    /// selected.
     pub fn key_removed(&mut self, keys: Vec<String>) -> usize {
         let Some(changing) = &mut self.changing else {
             return 0;
@@ -441,9 +478,12 @@ impl Palette {
         self.list_keys(self.selected)
     }
 
-    /// Back to what `query` finds of the commands, each with its keys as
-    /// `keys` says they are now, the one whose keys changed picked; the
-    /// line to bring into view. `None` if they weren't changing.
+    /// Ends the change of keys, and lists the commands that match `query`
+    /// again.
+    ///
+    /// `keys` returns the current keys of a command. The command whose keys
+    /// changed is selected. Returns the line to scroll to, or `None` if no
+    /// keys were being changed.
     pub fn stop_changing(
         &mut self,
         keys: impl Fn(&str) -> Vec<String>,
@@ -471,9 +511,10 @@ impl Palette {
 
 #[cfg(test)]
 impl Palette {
-    /// What it lists, in order: the commands' ids, or the places' or
-    /// choices' names.
-    /// While keys are changing, the keys, as saved.
+    /// Returns what the palette lists, in order.
+    ///
+    /// This is the ids of commands, or the names of places or choices. If keys
+    /// are being changed, it is the keys, in the form of the settings.
     pub fn listed(&self) -> Vec<String> {
         if let Some(changing) = &self.changing {
             return self
@@ -495,8 +536,9 @@ impl Palette {
             .collect()
     }
 
-    /// Each heading and what it lists under it, as `listed` names them;
-    /// with no headings, all of it under "".
+    /// Returns each heading with what is below it, in the form of
+    /// [`listed`](Self::listed). Without headings, everything is under an
+    /// empty heading.
     pub fn sections(&self) -> Vec<(String, Vec<String>)> {
         let listed = self.listed();
         let mut sections: Vec<(String, Vec<String>)> = Vec::new();
@@ -512,19 +554,20 @@ impl Palette {
         sections
     }
 
-    /// The row Return picks, as `listed` names it.
+    /// Returns the selected row, in the form of [`listed`](Self::listed).
     pub fn picked(&self) -> Option<String> {
         self.listed().into_iter().nth(self.selected)
     }
 
-    /// The command and the argument asked for, while asking.
+    /// Returns the id of the command and the name of the argument that the
+    /// palette asks for.
     pub fn asking(&self) -> Option<(&'static str, &'static str)> {
         self.asking
             .as_ref()
             .map(|asking| (asking.spec.id, asking.question.arg))
     }
 
-    /// What `command` changes, as it was when the palette opened.
+    /// Returns the state of `command` from the time when the palette opened.
     pub fn state(&self, command: &str) -> Option<commands::State> {
         let Listing::Commands { entries, .. } = &self.listing else {
             return None;
@@ -535,8 +578,7 @@ impl Palette {
             .map(|entry| entry.state.clone())
     }
 
-    /// The choices, or places, that are what's picked now, or where it
-    /// is.
+    /// Returns the names of the current choices or places.
     pub fn current(&self) -> Vec<String> {
         match (
             self.asking.as_ref().map(|asking| &asking.question.ask),
@@ -556,7 +598,7 @@ impl Palette {
         }
     }
 
-    /// What it lists, while places are: each one's kind and name.
+    /// Returns the kind and the name of each listed place.
     #[cfg(test)]
     pub fn places_listed(&self) -> Vec<(places::Kind, String)> {
         let Listing::Places(places) = &self.listing else {
@@ -571,7 +613,7 @@ impl Palette {
             .collect()
     }
 
-    /// The place picked, as `places_listed` names it, and where it is.
+    /// Returns the kind, the name and the detail of the selected place.
     #[cfg(test)]
     pub fn picked_place(&self) -> Option<(places::Kind, String, Option<String>)> {
         let Listing::Places(places) = &self.listing else {
@@ -581,12 +623,12 @@ impl Palette {
         Some((place.kind, place.label.clone(), place.detail.clone()))
     }
 
-    /// The command whose keys are changing.
+    /// Returns the id of the command whose keys are being changed.
     pub fn changing(&self) -> Option<&'static str> {
         self.changing.as_ref().map(|changing| changing.spec.id)
     }
 
-    /// Why what's typed won't do.
+    /// Returns the reason that the typed value is not valid.
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }

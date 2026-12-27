@@ -1,13 +1,16 @@
-//! The telemetry window: the whole app's state at once, read again twice
-//! a second, for working on Plays. Debug builds only. Ctrl-` opens and
-//! closes it (`app.telemetry.toggle`).
+//! The telemetry window, which shows the state of the whole app for the
+//! development of Plays.
 //!
-//! What it reads is plain (`telemetry`, the facts read at once, and
-//! `process`, the memory, CPU and threads); each number kept for its
-//! graph keeps its peak and last minute (`history`); `TelemetryView`
-//! draws it, a graph beside each of those numbers (`graph_view`).
-//! `app.caches.clear` empties the frame caches and the decoder pool
-//! (`caches`), to see what they hold come back.
+//! It exists only in debug builds. Ctrl with the backtick key opens and closes
+//! it (`app.telemetry.toggle`). It reads the state twice a second, and shows a
+//! graph of the last minute for the most important numbers.
+//!
+//! - `telemetry` reads the state of the app and lists it as lines of text.
+//! - `process` reads the memory, the CPU time and the threads of the process.
+//! - `history` and `graph_view` keep the numbers and draw the graphs.
+//! - `telemetry_view` is the window.
+//! - `caches` empties the frame caches and the decoder pool
+//!   (`app.caches.clear`), so that you can see how they fill again.
 
 mod caches;
 mod graph_view;
@@ -23,8 +26,8 @@ pub use telemetry_view::{is_open, turn_window};
 /// When Plays started, as `started` marked it.
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
-/// Mark now as when Plays started, for the window to tell how long it
-/// has run.
+/// Sets the current time as the start of Plays. The window shows the time
+/// since then.
 pub fn started() {
     STARTED.get_or_init(std::time::Instant::now);
 }

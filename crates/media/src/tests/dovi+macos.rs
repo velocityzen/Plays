@@ -99,7 +99,7 @@ fn profile5_rpu_unit() -> Vec<u8> {
 /// file is, each with `profile5`'s RPU. Its left half is
 /// `renders_a_known_frame`'s skin tone, its right half its green.
 fn profile_20_media() -> std::path::PathBuf {
-    use crate::testing::made::{kept, made_in, media};
+    use crate::testing::made::{made_in, media, media_folder};
 
     let ipt = media(
         "ten-frames-ipt.mp4",
@@ -120,7 +120,7 @@ fn profile_20_media() -> std::path::PathBuf {
     );
     let recipe = std::fs::read_to_string(ipt.with_added_extension("made")).unwrap();
     made_in(
-        &kept(),
+        &media_folder(),
         "profile-20.mp4",
         &format!("{recipe:?} as profile 20, with profile 5's RPU"),
         |out| as_profile_20(&ipt, out).map_err(|err| err.to_string()),

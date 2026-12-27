@@ -1,9 +1,13 @@
-//! Markdown, as release notes are written, drawn: headings, paragraphs,
-//! lists, block quotes, code blocks and rules; in them strong, emphasis,
-//! struck-through and code text, and links to `https` pages, which open:
-//! one going anywhere else shows as its text, as what it would open, a
-//! script, a file or another app, isn't a page to read. HTML is left out,
-//! and an image shows as its text.
+//! Draws Markdown text, such as release notes.
+//!
+//! [`parse`] splits the text into blocks, and [`render`] draws them. The
+//! blocks are headings, paragraphs, lists, block quotes, code blocks and
+//! rules. The text in them can be strong, emphasized, struck through, code or
+//! a link.
+//!
+//! Only links to `https` pages open. Other links show as plain text, because
+//! they can open a script, a file or another app. HTML is left out, and an
+//! image shows as its text.
 
 use std::ops::Range;
 
@@ -26,23 +30,30 @@ const CODE_FONT: &str = if cfg!(target_os = "macos") {
 /// How far each list in a list goes in.
 const INDENT: f32 = 16.0;
 
-/// How a run of text looks.
+/// The style of a part of a text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
+    /// Whether the text is strong (bold).
     pub strong: bool,
+    /// Whether the text is emphasized (italic).
     pub emphasis: bool,
+    /// Whether the text is struck through.
     pub struck: bool,
+    /// Whether the text is code.
     pub code: bool,
+    /// Whether the text is a link that opens.
     pub link: bool,
 }
 
-/// A block's text, and how each run of it looks.
+/// The text of a block, with its styles and links.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Text {
+    /// The text without the Markdown syntax.
     pub text: String,
-    /// The runs that aren't plain, in order, none overlapping.
+    /// The styled parts of the text, as byte ranges in order. They do not
+    /// overlap. Plain text has no entry.
     pub runs: Vec<(Range<usize>, Look)>,
-    /// Each link's run, in order, and where it goes.
+    /// The byte range and the address of each link that opens, in order.
     pub links: Vec<(Range<usize>, String)>,
 }
 
@@ -56,24 +67,32 @@ impl Text {
     }
 }
 
+/// A block of a Markdown text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
-    /// Its level, 1 to 6.
+    /// A heading with its level, from 1 to 6.
     Heading(u8, Text),
+    /// A paragraph.
     Paragraph(Text),
-    /// A list's item: how many lists it's in past the first, and its
-    /// number, in a numbered list.
+    /// An item of a list.
     Item {
+        /// The number of lists around the list of this item. It is 0 for a
+        /// list that is not in another list.
         depth: usize,
+        /// The number of the item, or `None` in a list without numbers.
         number: Option<u64>,
+        /// The text of the item.
         text: Text,
     },
+    /// A paragraph in a block quote.
     Quote(Text),
+    /// A code block, without the line break at its end.
     Code(String),
+    /// A horizontal line.
     Rule,
 }
 
-/// The blocks `markdown` has.
+/// Splits a Markdown text into its blocks.
 pub fn parse(markdown: &str) -> Vec<Block> {
     let mut parsing = Parsing::default();
     let options = Options::ENABLE_STRIKETHROUGH;
@@ -300,7 +319,10 @@ fn trim(range: &mut Range<usize>, end: usize) -> bool {
     range.start < range.end
 }
 
-/// `blocks`, drawn, each element's id from `id`.
+/// Draws the blocks, one under the other.
+///
+/// `id` is the prefix of the element ids. Use a different one for each text in
+/// a window.
 pub fn render(blocks: &[Block], id: &str, theme: &Theme) -> AnyElement {
     div()
         .flex()

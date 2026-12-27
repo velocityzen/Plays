@@ -1,7 +1,8 @@
-//! SubRip's text, and the HTML-like markup SAMI's shares: tags, entities,
-//! and the ASS override blocks SubRip files carry, as an ASS line for
-//! `ass::parse` to read without a script; and cues written as SubRip
-//! (`write`).
+//! Reads the markup of SubRip, and writes SubRip files.
+//!
+//! [`to_ass`] converts the text of a cue to an ASS line, which
+//! [`parse_ass`](crate::ass::parse_ass) reads. [`write_cue`] writes a cue to a
+//! SubRip file.
 
 mod colors;
 mod markup;

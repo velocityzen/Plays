@@ -416,7 +416,7 @@ fn a_curve_keeps_the_first_trims_for_each_display_the_dimmest_first_as_many_as_i
         [2081, 2851, 3079]
     );
     assert_eq!(curve.trims()[0].codes, [2602, 2079, 2580, 2048, 2048]);
-    let many: Vec<Trim> = (1..=MOST_TRIMS as u16 + 2)
+    let many: Vec<Trim> = (1..=MAX_TRIMS as u16 + 2)
         .rev()
         .map(|target| trim(target * 300, NONE))
         .chain([trim(0, NONE)])

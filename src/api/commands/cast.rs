@@ -1,4 +1,8 @@
-//! `cast`: playing a block on a TV or speaker found on the network.
+//! Commands and events for casting (`cast.`), which plays a block on a TV or a
+//! speaker on the network.
+//!
+//! They list the devices, start and stop casting, and pair with a device. They
+//! also turn on or off whether other Plays can cast to this one.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +30,7 @@ const DEVICE: &[Arg] = &[
     ),
 ];
 
+/// The commands for casting.
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "cast.ls",
@@ -169,7 +174,7 @@ fn switch_receiving(switch: Switch, cx: &mut App) {
     });
 }
 
-/// Casting's events.
+/// The events for casting.
 pub const EVENTS: &[EventKind] = &[
     EventKind::app(
         "cast.devices_changed",
@@ -212,7 +217,10 @@ pub const EVENTS: &[EventKind] = &[
     .causes(&[RECEIVING_SET]),
 ];
 
-/// The devices found, by protocol, each protocol's by name.
+/// Returns the devices found to cast to, in the form that `cast.ls` returns.
+///
+/// This is an object with a list for each protocol that has devices. Each list
+/// is sorted by name.
 pub fn found(cx: &App) -> Value {
     // `Casting` keeps them by name, so each protocol's are too.
     let mut found: BTreeMap<Protocol, Vec<&Device>> = BTreeMap::new();
@@ -232,7 +240,7 @@ pub fn found(cx: &App) -> Value {
                     };
                     let mut listed = json!({"id": device.id, "name": device.name, "shows": shows});
                     if let Some(capabilities) = Casting::capabilities(cx, device) {
-                        listed["capabilities"] = plays::listed(&capabilities);
+                        listed["capabilities"] = plays::to_json(&capabilities);
                     }
                     listed
                 })
@@ -267,8 +275,8 @@ fn find(args: Args, casting: Option<&Device>, cx: &App) -> Result<Device, Error>
         .ok_or_else(|| Error::not_found("device", device.clone()))
 }
 
-/// Ask for the PIN the device shows, over the block's window, then cast the
-/// block there.
+/// Asks the user whether to trust the new certificate of the device, over the
+/// window of the block. If the user agrees, the block casts there again.
 fn trust_with(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let device = find(args, block.read(cx).casting(), cx)?;
@@ -280,6 +288,8 @@ fn trust_with(args: Args, target: &Target, cx: &mut App) -> Outcome {
     done()
 }
 
+/// Asks for the PIN that the device shows, over the window of the block. The
+/// block then casts there.
 fn pair_with(args: Args, target: &Target, cx: &mut App) -> Outcome {
     let (window, block) = target::block(target, cx)?;
     let device = find(args, block.read(cx).casting(), cx)?;

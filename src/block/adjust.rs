@@ -1,9 +1,12 @@
-//! What the picture shortcuts and menu items do to a block: turning and
-//! flipping it, another aspect ratio, a crop, and back to as the file is;
-//! filling the block with it or fitting it whole; how it's scaled up;
-//! whether it's deinterlaced and how it's deblocked; and how its HDR is
-//! tone mapped. Aspect ratios, crops, upscalings, deblockings and tone
-//! mappings roll a reel of them.
+//! Changes to the picture of a block, for the shortcuts and the menu items.
+//!
+//! These are rotation, mirroring, the aspect ratio, the crop, the fit,
+//! upscaling, deinterlacing, deblocking and HDR tone mapping. Tone mapping
+//! fits the brightness of HDR video to the screen. Deblocking smooths the
+//! edges of compression blocks.
+//!
+//! A shortcut that steps through several values shows them on a reel, which is
+//! a short list that rolls to the new value.
 
 use gpui::Context;
 
@@ -16,7 +19,8 @@ use media::hdr::ToneMapping;
 use media::picture::{Offered, Tone};
 
 impl Block {
-    /// A quarter turn clockwise (`1`) or the other way (`-1`).
+    /// Rotates the picture by a quarter turn, clockwise (`1`) or
+    /// counterclockwise (`-1`).
     pub fn rotate(&mut self, quarter_turns: i32, cx: &mut Context<Self>) {
         let note = if quarter_turns > 0 {
             "Rotated right"
@@ -28,56 +32,69 @@ impl Block {
         });
     }
 
-    /// Mirror the picture as it shows, left to right.
+    /// Mirrors the picture left to right, as it shows now.
     pub fn flip_horizontally(&mut self, cx: &mut Context<Self>) {
         self.adjust_noting("Flipped horizontally", cx, |a| {
             a.orientation = a.orientation.flipped_horizontally();
         });
     }
 
-    /// Mirror the picture as it shows, upside down.
+    /// Mirrors the picture top to bottom, as it shows now.
     pub fn flip_vertically(&mut self, cx: &mut Context<Self>) {
         self.adjust_noting("Flipped vertically", cx, |a| {
             a.orientation = a.orientation.flipped_vertically();
         });
     }
 
-    /// Show the picture at `aspect`, or as the file is, and the reel at it.
+    /// Shows the picture at the aspect ratio `aspect`, and shows the reel at
+    /// that value.
+    ///
+    /// `None` uses the aspect ratio of the file.
     pub fn set_aspect_ratio(&mut self, aspect: Option<Ratio>, cx: &mut Context<Self>) {
         self.reshape(Shape::Aspect, aspect, Roll::Still, cx);
     }
 
-    /// Show the picture at the next aspect ratio (`back`, the one before),
-    /// as the file is between the last and the first, rolling the reel.
+    /// Changes to the next aspect ratio, or to the previous one if `back` is
+    /// `true`, and rolls the reel.
+    ///
+    /// The aspect ratio of the file comes between the last value and the
+    /// first.
     pub fn step_aspect_ratio(&mut self, back: bool, cx: &mut Context<Self>) {
         let aspect = step_ratio(self.adjustments.aspect, &ASPECT_RATIOS, back);
         self.reshape(Shape::Aspect, aspect, Roll::going(back), cx);
     }
 
+    /// Changes to the next aspect ratio, and rolls the reel.
     pub fn next_aspect_ratio(&mut self, cx: &mut Context<Self>) {
         self.step_aspect_ratio(false, cx);
     }
 
+    /// Changes to the previous aspect ratio, and rolls the reel.
     pub fn previous_aspect_ratio(&mut self, cx: &mut Context<Self>) {
         self.step_aspect_ratio(true, cx);
     }
 
-    /// Crop the picture to `crop`, or not at all, and show the reel at it.
+    /// Crops the picture to `crop`, and shows the reel at that value. `None`
+    /// removes the crop.
     pub fn set_crop(&mut self, crop: Option<Ratio>, cx: &mut Context<Self>) {
         self.reshape(Shape::Crop, crop, Roll::Still, cx);
     }
 
-    /// Crop the picture to the next shape (`back`, the one before), not at
-    /// all between the last and the first, rolling the reel.
+    /// Changes to the next crop, or to the previous one if `back` is `true`,
+    /// and rolls the reel.
+    ///
+    /// No crop comes between the last value and the first.
     pub fn step_crop(&mut self, back: bool, cx: &mut Context<Self>) {
         let crop = step_ratio(self.adjustments.crop, &CROPS, back);
         self.reshape(Shape::Crop, crop, Roll::going(back), cx);
     }
 
+    /// Changes to the next crop, and rolls the reel.
     pub fn next_crop(&mut self, cx: &mut Context<Self>) {
         self.step_crop(false, cx);
     }
 
+    /// Changes to the previous crop, and rolls the reel.
     pub fn previous_crop(&mut self, cx: &mut Context<Self>) {
         self.step_crop(true, cx);
     }
@@ -92,8 +109,7 @@ impl Block {
         }
     }
 
-    /// Back to the picture as the file has it, fitting the block as
-    /// Settings start blocks.
+    /// Removes all adjustments of the picture, and uses the fit from Settings.
     pub fn reset_picture(&mut self, cx: &mut Context<Self>) {
         if self.adjust(cx, |a| *a = Adjustments::default()) {
             self.fit = cx.global::<Settings>().video_fit;
@@ -101,18 +117,20 @@ impl Block {
         }
     }
 
-    /// How its picture fits it: whole, or filling it.
+    /// Returns how the picture fits the block: whole, or filling the block.
     pub fn fit(&self) -> VideoFit {
         self.fit
     }
 
-    /// Whether its picture fills it, cropped at the edges.
+    /// Returns `true` if the picture fills the block and is cut at the edges.
     pub fn fills(&self) -> bool {
         self.fit == VideoFit::Fill
     }
 
-    /// Fit the whole picture in it, or fill it with the picture, as `fit`
-    /// says, if it shows a video; from file to file.
+    /// Sets how the picture fits the block, and shows a note.
+    ///
+    /// The choice stays when another file opens. If the block shows no video,
+    /// a note says so and nothing changes.
     pub fn set_fit(&mut self, fit: VideoFit, cx: &mut Context<Self>) {
         if !self.playback.local().has_video() {
             self.note("No video", cx);
@@ -127,41 +145,48 @@ impl Block {
         self.note_change(note, cx);
     }
 
-    /// Fit its picture as Settings now start blocks, without a note; the
-    /// menus check it once the command that set them has run.
+    /// Sets how the picture fits the block, without a note. This is for a
+    /// change in Settings.
     pub fn set_fit_quietly(&mut self, fit: VideoFit, cx: &mut Context<Self>) {
         self.fit = fit;
         cx.notify();
     }
 
-    /// How its picture is scaled up, as picked: kept from file to file.
+    /// Returns how the picture is scaled up. The choice stays when another
+    /// file opens.
     pub fn upscaling(&self) -> Upscaling {
         self.upscaling
     }
 
-    /// Scale its picture up as `upscaling` says, and show the reel at it,
-    /// if it shows a video.
+    /// Sets how the picture is scaled up, and shows the reel at that value.
+    ///
+    /// If the block shows no video, a note says so and nothing changes.
     pub fn set_upscaling(&mut self, upscaling: Upscaling, cx: &mut Context<Self>) {
         self.upscale_rolling(upscaling, Roll::Still, cx);
     }
 
-    /// Scale its picture up the next way (`back`, the one before), the
-    /// first after the last, rolling the reel, if it shows a video.
+    /// Changes to the next way to scale up, or to the previous one if `back`
+    /// is `true`, and rolls the reel.
+    ///
+    /// The first value follows the last. If the block shows no video, a note
+    /// says so and nothing changes.
     pub fn step_upscaling(&mut self, back: bool, cx: &mut Context<Self>) {
         let upscaling = self.upscaling.step(back);
         self.upscale_rolling(upscaling, Roll::going(back), cx);
     }
 
+    /// Changes to the next way to scale up, and rolls the reel.
     pub fn next_upscaling(&mut self, cx: &mut Context<Self>) {
         self.step_upscaling(false, cx);
     }
 
+    /// Changes to the previous way to scale up, and rolls the reel.
     pub fn previous_upscaling(&mut self, cx: &mut Context<Self>) {
         self.step_upscaling(true, cx);
     }
 
-    /// Scale its picture up as Settings now start blocks, without a reel;
-    /// the menus check it once the command that set them has run.
+    /// Sets how the picture is scaled up, without a reel. This is for a change
+    /// in Settings.
     pub fn set_upscaling_quietly(&mut self, upscaling: Upscaling, cx: &mut Context<Self>) {
         self.upscaling = upscaling;
         cx.notify();
@@ -176,19 +201,22 @@ impl Block {
         self.roll_reel(upscaling_reel(upscaling, roll), cx);
     }
 
-    /// How its frames are deinterlaced and deblocked, as picked: kept from
-    /// file to file.
+    /// Returns how frames are deinterlaced and deblocked. The choice stays
+    /// when another file opens.
     pub fn filters(&self) -> filters::Filters {
         self.filters.get()
     }
 
-    /// Whether it deinterlaces video marked interlaced.
+    /// Returns `true` if the block deinterlaces video that is marked as
+    /// interlaced.
     pub fn deinterlaces(&self) -> bool {
         self.filters().deinterlace
     }
 
-    /// Deinterlace its video, or not, as `turn` has it, given whether it
-    /// does, saying which, if it shows a video.
+    /// Turns deinterlacing on or off, and shows a note.
+    ///
+    /// `turn` gets the current state and returns the new one. If the block
+    /// shows no video, a note says so and nothing changes.
     pub fn turn_deinterlace(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         if !self.playback.local().has_video() {
             self.note("No video", cx);
@@ -206,8 +234,8 @@ impl Block {
         );
     }
 
-    /// Deinterlace its video, or not, as Settings now start blocks,
-    /// without a note.
+    /// Turns deinterlacing on or off, without a note. This is for a change in
+    /// Settings.
     pub fn set_deinterlace_quietly(&mut self, deinterlace: bool, cx: &mut Context<Self>) {
         self.refilter(
             filters::Filters {
@@ -218,33 +246,41 @@ impl Block {
         );
     }
 
-    /// How hard its video's blocks are smoothed.
+    /// Returns how strongly the blocks of the video are smoothed.
     pub fn deblocking(&self) -> Deblocking {
         Deblocking::of(self.filters().deblock)
     }
 
-    /// Deblock its video as `deblocking` says, and show the reel at it, if
-    /// it shows a video.
+    /// Sets how strongly the blocks of the video are smoothed, and shows the
+    /// reel at that value.
+    ///
+    /// If the block shows no video, a note says so and nothing changes.
     pub fn set_deblocking(&mut self, deblocking: Deblocking, cx: &mut Context<Self>) {
         self.deblock_rolling(deblocking, Roll::Still, cx);
     }
 
-    /// Deblock its video the next way (`back`, the one before), the first
-    /// after the last, rolling the reel, if it shows a video.
+    /// Changes to the next strength of deblocking, or to the previous one if
+    /// `back` is `true`, and rolls the reel.
+    ///
+    /// The first value follows the last. If the block shows no video, a note
+    /// says so and nothing changes.
     pub fn step_deblocking(&mut self, back: bool, cx: &mut Context<Self>) {
         let deblocking = self.deblocking().step(back);
         self.deblock_rolling(deblocking, Roll::going(back), cx);
     }
 
+    /// Changes to the next strength of deblocking, and rolls the reel.
     pub fn next_deblocking(&mut self, cx: &mut Context<Self>) {
         self.step_deblocking(false, cx);
     }
 
+    /// Changes to the previous strength of deblocking, and rolls the reel.
     pub fn previous_deblocking(&mut self, cx: &mut Context<Self>) {
         self.step_deblocking(true, cx);
     }
 
-    /// Deblock its video as Settings now start blocks, without a reel.
+    /// Sets the strength of deblocking, without a reel. This is for a change
+    /// in Settings.
     pub fn set_deblocking_quietly(&mut self, deblocking: Deblocking, cx: &mut Context<Self>) {
         self.refilter(
             filters::Filters {
@@ -300,24 +336,29 @@ impl Block {
         true
     }
 
-    /// How it is turned, shaped and cropped.
+    /// Returns how the picture is rotated, mirrored, shaped and cropped.
     pub fn adjustments(&self) -> Adjustments {
         self.adjustments
     }
 
-    /// How it tone maps HDR, as picked: kept from file to file.
+    /// Returns how the block tone maps HDR. The choice stays when another file
+    /// opens.
     pub fn tone(&self) -> Tone {
         self.tone.get()
     }
 
-    /// How it fits HDR to the screen now.
+    /// Returns the tone mapping that fits HDR to the screen now.
     pub fn tone_mapping(&self) -> ToneMapping {
         self.tone().mapping()
     }
 
-    /// Tone map HDR by the next curve (`back`, the one before): from Auto,
-    /// the video's own, to each of Plays' in turn, then back to Auto; where
-    /// the video has none, Auto is BT.2390's. The reel rolls to it.
+    /// Changes to the next tone mapping, or to the previous one if `back` is
+    /// `true`, and rolls the reel.
+    ///
+    /// The order is Auto, then each curve of Plays, then Auto again. Auto uses
+    /// the curves of the video itself. If the video has none, Auto uses the
+    /// BT.2390 curve. If the video is not HDR, a note says so and nothing
+    /// changes.
     pub fn step_tone_mapping(&mut self, back: bool, cx: &mut Context<Self>) {
         match self.tone().step(self.tone.offered(), back) {
             Some(tone) => self.set_tone_rolling(tone, Roll::going(back), cx),
@@ -325,20 +366,23 @@ impl Block {
         }
     }
 
+    /// Changes to the next tone mapping, and rolls the reel.
     pub fn next_tone_mapping(&mut self, cx: &mut Context<Self>) {
         self.step_tone_mapping(false, cx);
     }
 
+    /// Changes to the previous tone mapping, and rolls the reel.
     pub fn previous_tone_mapping(&mut self, cx: &mut Context<Self>) {
         self.step_tone_mapping(true, cx);
     }
 
-    /// Tone map HDR as `tone` says, and show the reel at it.
+    /// Sets how HDR is tone mapped, and shows the reel at that value.
     pub fn set_tone(&mut self, tone: Tone, cx: &mut Context<Self>) {
         self.set_tone_rolling(tone, Roll::Still, cx);
     }
 
-    /// Tone map HDR as Settings now start blocks on, without a reel.
+    /// Sets how HDR is tone mapped, without a reel. This is for a change in
+    /// Settings.
     pub fn set_tone_quietly(&mut self, tone: Tone, cx: &mut Context<Self>) {
         self.tone.set(tone);
         self.picture_settings_changed(cx);

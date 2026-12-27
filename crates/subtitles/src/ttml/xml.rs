@@ -1,25 +1,27 @@
-//! XML as TTML is written: its tags, their attributes and the text
-//! between, read in order, with the names of each resolved to the
-//! namespace their prefix is bound to. Comments, processing instructions
-//! and a document type pass by; character data and references are read.
+//! A small XML reader for TTML.
+//!
+//! It returns the tags and the text in order. The prefix of each name is
+//! replaced by its namespace. Comments, processing instructions and the
+//! document type are skipped.
 
 use std::borrow::Cow;
 
-/// The namespaces of TTML's elements, styles and parameters, as TTML 1
-/// and 2 and the drafts before them (DFXP's `ttaf1`) name them.
+/// The namespace of a name in a TTML document.
+///
+/// The names of TTML 1, of TTML 2 and of the older DFXP drafts are recognized.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Namespace {
-    /// Its elements' (`tt`, `p`, `span`).
+    /// Elements of TTML, such as `tt`, `p` and `span`.
     Ttml,
-    /// Its styles' (`tts:color`).
+    /// Style attributes, such as `tts:color`.
     Styling,
-    /// Its parameters' (`ttp:frameRate`).
+    /// Parameters, such as `ttp:frameRate`.
     Parameter,
-    /// `xml:`'s (`xml:id`, `xml:lang`, `xml:space`).
+    /// Attributes of XML itself, such as `xml:id` and `xml:lang`.
     Xml,
-    /// None: an attribute without a prefix.
+    /// No namespace, for an attribute without a prefix.
     None,
-    /// Another's: metadata, an extension, a profile's own.
+    /// Any other namespace, for example that of metadata.
     Other,
 }
 
@@ -48,23 +50,25 @@ impl Namespace {
     }
 }
 
-/// What's read next.
+/// A part of a document, as [`Reader::next`] returns it.
 #[derive(Debug, PartialEq)]
 pub enum Token<'r, 'a> {
-    /// A tag opening an element, with its attributes; `empty` if it ends
-    /// it too (`<br/>`).
+    /// Start of an element.
+    ///
+    /// `empty` is `true` if the tag also ends the element, as in `<br/>`. An
+    /// [`End`](Self::End) token follows in this case too.
     Start {
         name: Name<'a>,
         attributes: Attributes<'r, 'a>,
         empty: bool,
     },
-    /// A tag ending one.
+    /// End of an element.
     End(Name<'a>),
-    /// Text, its references read.
+    /// Text between the tags, with its references already replaced.
     Text(Cow<'a, str>),
 }
 
-/// An element's or attribute's name: its namespace and local part.
+/// The name of an element or an attribute, with its namespace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Name<'a> {
     pub namespace: Namespace,
@@ -72,13 +76,13 @@ pub struct Name<'a> {
 }
 
 impl Name<'_> {
-    /// Whether it's TTML's element `local`.
+    /// Returns `true` if this is the TTML element `local`.
     pub fn is(&self, local: &str) -> bool {
         self.namespace == Namespace::Ttml && self.local == local
     }
 }
 
-/// A start tag's attributes, read as they're asked for.
+/// The attributes of a start tag, which are read when they are needed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attributes<'r, 'a> {
     source: &'a str,
@@ -87,7 +91,8 @@ pub struct Attributes<'r, 'a> {
 }
 
 impl<'a> Attributes<'_, 'a> {
-    /// Each attribute's name and value, but the namespace declarations.
+    /// Returns the name and the value of each attribute, without the namespace
+    /// declarations.
     pub fn iter(&self) -> impl Iterator<Item = (Name<'a>, Cow<'a, str>)> + '_ {
         pairs(self.source)
             .filter(|(name, _)| !is_declaration(name))
@@ -102,7 +107,8 @@ impl<'a> Attributes<'_, 'a> {
             })
     }
 
-    /// The value of the attribute in `namespace` named `local`.
+    /// Returns the value of an attribute, or `None` if the tag does not have
+    /// it.
     pub fn get(&self, namespace: Namespace, local: &str) -> Option<Cow<'a, str>> {
         self.iter()
             .find(|(name, _)| name.namespace == namespace && name.local == local)
@@ -152,8 +158,10 @@ fn pairs(mut rest: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// `text` with its character and entity references read: XML's five,
-/// and characters by number; others are left as written.
+/// Replaces the character and entity references in `text`.
+///
+/// It knows the five entities of XML and the references by number. Other
+/// references stay as they are.
 pub fn unescape(text: &str) -> Cow<'_, str> {
     if !text.contains('&') {
         return Cow::Borrowed(text);
@@ -212,7 +220,7 @@ thread_local! {
     pub(crate) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// A document's tokens, in order.
+/// A reader that returns the tokens of a document in order.
 pub struct Reader<'a> {
     rest: &'a str,
     /// The prefixes bound, each with how deep in elements it was.
@@ -223,6 +231,8 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// Creates a reader for a document. A byte order mark at the start is
+    /// skipped.
     pub fn new(document: &'a str) -> Self {
         Self {
             rest: document.strip_prefix('\u{FEFF}').unwrap_or(document),
@@ -232,7 +242,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The next token, if there's one.
+    /// Returns the next token, or `None` at the end of the document.
     pub fn next(&mut self) -> Option<Token<'_, 'a>> {
         if let Some(name) = self.ended.take() {
             self.close();

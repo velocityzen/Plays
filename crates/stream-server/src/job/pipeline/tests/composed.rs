@@ -128,19 +128,19 @@ fn at(time: i64) -> frame::Video {
 fn frames_wait_for_their_enhancement_layer_while_few_do() {
     let (input, video) = opened(Layout::TwoTracks);
     let mut composed = Composed::of(&input, video, TEN_A_SECOND).unwrap();
-    let waiting: Vec<frame::Video> = (0..MOST_WAITING as i64).map(at).collect();
+    let waiting: Vec<frame::Video> = (0..MAX_WAITING as i64).map(at).collect();
     assert!(
         composed.compose(waiting, false, 0.0).is_empty(),
         "none read"
     );
     // One more, and the first goes as it is.
-    let ready = composed.compose(vec![at(MOST_WAITING as i64)], false, 0.0);
+    let ready = composed.compose(vec![at(MAX_WAITING as i64)], false, 0.0);
     assert_eq!(ready.len(), 1);
     assert_eq!(ready[0].timestamp(), Some(0));
     // At the end, all of them.
     let ready = composed.compose(Vec::new(), true, 0.0);
     let times: Vec<_> = ready.iter().filter_map(|frame| frame.timestamp()).collect();
-    assert_eq!(times, (1..=MOST_WAITING as i64).collect::<Vec<_>>());
+    assert_eq!(times, (1..=MAX_WAITING as i64).collect::<Vec<_>>());
     // A frame of no time goes as it is.
     let mut none = frame::Video::empty();
     // SAFETY: as above.

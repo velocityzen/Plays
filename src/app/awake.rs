@@ -1,5 +1,8 @@
-//! Keeping the screen awake while a video plays, and the computer while only
-//! sound does. Once nothing plays, the system sleeps as it would.
+//! Prevents sleep during playback.
+//!
+//! The screen stays on while a video plays. The computer stays awake, but the
+//! screen can turn off, while only sound plays. When nothing plays, the normal
+//! sleep settings of the system apply.
 
 use std::time::Duration;
 
@@ -11,20 +14,21 @@ use crate::player_window::PlayerWindowHandle;
 const POLL: Duration = Duration::from_secs(1);
 /// The most looks between tries to keep awake what couldn't be, as the
 /// tries that failed in a row double them: about a minute.
-const MOST_BETWEEN_TRIES: u32 = 63;
+const MAX_LOOKS_BETWEEN_TRIES: u32 = 63;
 
-/// What playing keeps awake.
+/// What must stay awake, in ascending order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub enum Awake {
     #[default]
     Nothing,
-    /// The computer, but the screen may sleep: only sound plays.
+    /// The computer, but not the screen. Only sound plays.
     Computer,
-    /// The screen, and so the computer: a video plays.
+    /// The screen, and therefore the computer. A video plays.
     Screen,
 }
 
-/// Look at what plays in every window, and keep awake what it needs.
+/// Starts a task that checks every second what plays, and keeps the screen or
+/// the computer awake as needed.
 pub fn watch(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut keeping = Keeping::default();
@@ -89,11 +93,11 @@ impl Keeping {
         self.waits = 2_u32
             .saturating_pow(self.failed)
             .saturating_sub(1)
-            .min(MOST_BETWEEN_TRIES);
+            .min(MAX_LOOKS_BETWEEN_TRIES);
     }
 }
 
-/// What the players in every window keep awake.
+/// Returns what must stay awake for the players in all windows.
 pub fn playing(cx: &App) -> Awake {
     cx.windows()
         .into_iter()
@@ -122,11 +126,15 @@ mod tests;
 mod platform {
     use super::Awake;
 
+    /// A request to stay awake. This system does not support it.
     pub struct Hold;
 
+    /// Always returns `None`, because this system does not support the
+    /// request.
     pub async fn hold(_awake: Awake) -> Option<Hold> {
         None
     }
 
+    /// Does nothing.
     pub async fn release(_hold: Hold) {}
 }

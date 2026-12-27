@@ -42,7 +42,7 @@ struct Folder(PathBuf);
 impl Folder {
     fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("plays-{name}-files-{}", std::process::id()));
-        let path = files::gone_as_test_ends(path);
+        let path = files::remove_after_test(path);
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -77,11 +77,11 @@ fn open(
     plays(cx, path, &args);
     wait_until(cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
             == blocks
     });
-    wait_until(cx, |cx| testing::all_started(window, blocks, cx));
+    wait_until(cx, |cx| testing::tick_and_check_started(window, blocks, cx));
 }
 
 /// Whether `times` are two, each within a frame of `time`.
@@ -242,7 +242,7 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
         let second = |cx: &mut TestAppContext| {
             window
                 .read_with(cx, |player_window, cx| {
-                    player_window.players()[1].read(cx).has_started()
+                    player_window.all_blocks()[1].read(cx).has_started()
                 })
                 .unwrap()
         };
@@ -277,7 +277,7 @@ fn the_scripts_the_events_guide_names_do_as_it_says(cx: &mut TestAppContext) {
         wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, cx| {
-                    let players = player_window.players();
+                    let players = player_window.all_blocks();
                     players.len() == 3 && players[2].read(cx).seen().opened.is_some()
                 })
                 .unwrap()
@@ -363,7 +363,7 @@ fn the_cue_the_events_guide_sets_pauses_the_block_at_its_frame(cx: &mut TestAppC
     playing_the_clip(&mut cx, &path, window);
     let id = window
         .read_with(&cx, |player_window, cx| {
-            player_window.players()[0].read(cx).id()
+            player_window.all_blocks()[0].read(cx).id()
         })
         .unwrap();
     // Played from its start once the script has set its cue, as slow as

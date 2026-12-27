@@ -1,6 +1,8 @@
-//! Floating player windows above other apps' windows, as Settings say:
-//! always, or while something in them plays. Settings, About and the open
-//! and save dialogs float along with them, so they don't open underneath.
+//! Keeps player windows above the windows of other apps, as Settings say:
+//! always, or while they play.
+//!
+//! The Settings window, the About window, and the open and save dialogs then
+//! also stay above, so that they do not open behind a player.
 
 use gpui::{App, Context, Window};
 
@@ -29,8 +31,10 @@ impl PlayerWindow {
     }
 }
 
-/// Keep the windows that aren't players (Settings, About), and the open
-/// and save dialogs, on top while any player window is.
+/// Keeps all other windows of the app, and the open and save dialogs, above
+/// other apps while a player window is there.
+///
+/// Otherwise it puts them back.
 pub fn float_with_players(cx: &mut App) {
     let windows = cx.windows();
     let on_top = windows

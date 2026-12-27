@@ -1,7 +1,8 @@
-//! What a player's UI thread and its decoder threads share. Each seek
-//! starts a generation, numbered by a serial; what was decoded or found
-//! for an earlier one is never handed out once the next has started, so
-//! nothing that takes from here has to check the serial itself.
+//! The state that the UI thread and the decoder threads of a player share.
+//!
+//! Each seek has a number, its serial. A new seek makes all results of earlier
+//! seeks invalid, and [`Shared`] no longer returns them. A caller therefore
+//! does not have to check the serial.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -24,16 +25,23 @@ use crate::tracks::{Track, TrackKind};
 /// The seek generation it opens with, before any seek.
 pub(crate) const FIRST_SERIAL: u64 = 1;
 
+/// A decoded video frame that is ready to show.
 pub struct VideoFrame {
+    /// The media time of the frame, in seconds.
     pub pts: f64,
-    /// When it shows in its stream's own time base, to find it again.
+    /// The time of the frame in the time base of its stream, to find the frame
+    /// again.
     pub timestamp: Option<i64>,
+    /// The serial of the seek that the frame belongs to.
     pub serial: u64,
+    /// The picture.
     pub picture: Picture,
-    /// A frame on a scrub's way, shown while the frame where it goes
-    /// decodes only where it's nearer that than the frame shown: the
-    /// keyframe it decodes from, far before it, or a frame of a scrub
-    /// before, carried over or waited for.
+    /// Whether this frame only fills the time until the requested frame of a
+    /// scrub is ready.
+    ///
+    /// Such a frame is a keyframe far before the requested one, or a frame of
+    /// an earlier scrub. It shows only if it is nearer to the requested
+    /// position than the frame on the screen.
     pub lead: bool,
 }
 
@@ -169,17 +177,17 @@ enum Sent {
 /// The most of a cover a speaker is sent as its file holds it, in bytes:
 /// sending one holds the sound up, and Apple's senders send a JPEG of 600
 /// pixels a side, of about 200 kB.
-const SPEAKER_MOST: usize = 512 * 1024;
+const MAX_SPEAKER: usize = 512 * 1024;
 
 /// The longest side of a cover made smaller for a speaker, in pixels.
 const SPEAKER_SIDE: u32 = 600;
 
 /// A cover for a speaker: `coded`, as its file holds it, if that's a JPEG
-/// or a PNG of at most `SPEAKER_MOST` bytes; else `image`, as it shows, as
+/// or a PNG of at most `MAX_SPEAKER` bytes; else `image`, as it shows, as
 /// a JPEG of at most `SPEAKER_SIDE` pixels a side.
 fn for_speakers(image: &RenderImage, coded: Arc<[u8]>) -> Option<Arc<[u8]>> {
     let shown = coded.starts_with(&[0xff, 0xd8, 0xff]) || coded.starts_with(b"\x89PNG\r\n\x1a\n");
-    if shown && coded.len() <= SPEAKER_MOST {
+    if shown && coded.len() <= MAX_SPEAKER {
         return Some(coded);
     }
     let size = image.size(0);
@@ -206,7 +214,7 @@ fn for_speakers(image: &RenderImage, coded: Arc<[u8]>) -> Option<Arc<[u8]>> {
     Some(jpeg.into())
 }
 
-/// Everything the UI thread and the decoder threads share for one player.
+/// The state that the UI thread and the decoder threads of one player share.
 pub struct Shared {
     clock: Arc<Clock>,
     /// The seek generation the UI wants; frames and samples from older
@@ -332,14 +340,16 @@ impl frame_cache::Bell for Shared {
 }
 
 impl Shared {
-    /// For a player that has decoded nothing yet. Its sound is resampled
-    /// to `sample_rate`, when there is a mixer to play it, and plays at
-    /// `volume`.
+    /// Creates the state of a player that has not decoded anything yet.
+    ///
+    /// `sample_rate` is the rate of the mixer in Hz, or `None` if there is no
+    /// mixer to play the sound. `volume` is from 0 to 1.
     pub fn new(sample_rate: Option<u32>, volume: f32) -> Self {
         Self::on(sample_rate, volume, Time::System)
     }
 
-    /// As `new`, its clock and its decoder reading the time from `time`.
+    /// Creates the state in the same way as [`new`](Self::new), but the clock
+    /// and the decoder read the time from `time`.
     pub fn on(sample_rate: Option<u32>, volume: f32, time: Time) -> Self {
         let cache = Arc::new(FrameCache::new(CACHE_BYTES));
         Self::caching(
@@ -350,13 +360,15 @@ impl Shared {
         )
     }
 
-    /// As `on`, keeping frames in the cache `place` joins: the cache of
-    /// the file it plays, which other players of it may share, once its
-    /// decode thread joins it.
+    /// Creates the state in the same way as [`on`](Self::on), but keeps frames
+    /// in the cache that `place` joins.
+    ///
+    /// This is the cache of the file, which other players can share. The
+    /// decode thread joins it when it starts.
     pub fn caching(sample_rate: Option<u32>, volume: f32, time: Time, place: Arc<Place>) -> Self {
         let wake = Arc::new(Doorbell::default());
         let waiting: Arc<dyn Wake> = wake.clone();
-        time.wakes(Arc::downgrade(&waiting));
+        time.register_wake(Arc::downgrade(&waiting));
         let clock = Arc::new(Clock::on(time));
         let serial = Arc::new(AtomicU64::new(FIRST_SERIAL));
         // The mixer checks what it plays against the serial itself, so the
@@ -405,14 +417,16 @@ impl Shared {
         }
     }
 
-    /// Nudge `nudge`'s windows as what the file holds changes.
+    /// Sets the signal that is sent when the media information changes.
     pub fn nudging(self, nudge: Nudge) -> Self {
         Self { nudge, ..self }
     }
 
-    /// Note that a screen refresh its frames are drawn for shows `at`: how
-    /// long one lasts is known from those before. Only macOS draws by
-    /// refresh, from its display link.
+    /// Records that a screen refresh, for which a frame of this player is
+    /// drawn, shows at `at`.
+    ///
+    /// [`refresh_length`](Self::refresh_length) uses these times. Only macOS
+    /// draws by refresh.
     #[cfg(any(target_os = "macos", test, feature = "testing"))]
     pub fn note_refresh(&self, at: Instant) {
         let mut refreshes = self.refreshes.lock();
@@ -438,22 +452,25 @@ impl Shared {
         }
     }
 
-    /// How long a refresh of the screen its frames are drawn on lasts, in
-    /// seconds: the middle of those it was drawn for lately; `None` till
-    /// it's known.
-    pub fn refresh(&self) -> Option<f64> {
+    /// Returns how long a refresh of the screen lasts, in seconds.
+    ///
+    /// This is the median of the latest refreshes. Returns `None` until it is
+    /// known.
+    pub fn refresh_length(&self) -> Option<f64> {
         self.refreshes.lock().middle
     }
 
-    /// Whether the decode thread rests, its video decoder let go of till
-    /// its next seek.
+    /// Returns `true` if the decode thread closed its video decoder during a
+    /// long pause.
     pub fn is_resting(&self) -> bool {
         self.rest.lock().stage == Stage::Resting
     }
 
-    /// Have the decode thread keep its video decoder, to play or step on
-    /// from what it decodes: whether it rests, and has to be woken by a
-    /// seek. One that was about to rest doesn't.
+    /// Keeps the video decoder open, because the player is about to play or
+    /// step.
+    ///
+    /// Returns `true` if the decoder is already closed. The caller must then
+    /// wake it with a [`Command`](super::Command).
     pub fn stir(&self) -> bool {
         let mut rest = self.rest.lock();
         let resting = rest.stage == Stage::Resting;
@@ -463,8 +480,9 @@ impl Shared {
         resting
     }
 
-    /// Never rest from now on, `awake`, as while its block casts; or rest
-    /// again, paused.
+    /// Sets whether the video decoder stays open during a long pause.
+    ///
+    /// This is needed, for example, while the block casts.
     pub fn stay_awake(&self, awake: bool) {
         self.rest.lock().awake = awake;
     }
@@ -551,18 +569,18 @@ impl Shared {
         queue.frames.back().map(|frame| frame.pts)
     }
 
-    /// The frames decoded while paused, kept to show again: none till its
-    /// decode thread joins its file's cache, nor once its player's gone.
+    /// Returns the frame cache, or `None` before the decode thread joins it
+    /// and after the player is gone.
     pub fn cache(&self) -> Option<Arc<FrameCache>> {
         self.place.cache()
     }
 
-    /// Its place in its file's frame cache.
+    /// Returns the place of the player in the frame cache of its file.
     pub fn place(&self) -> &Arc<Place> {
         &self.place
     }
 
-    /// Who it takes frames as, in its cache.
+    /// Returns the number of the player in its frame cache.
     pub fn taker(&self) -> u64 {
         self.place.taker()
     }
@@ -578,34 +596,35 @@ impl Shared {
         self.start_offset.store(bits, Ordering::Relaxed);
     }
 
-    /// The number of the latest pick of a track of `kind`
-    /// (`select_track`): none, 0.
-    pub fn pick(&self, kind: TrackKind) -> u64 {
+    /// Returns the number of the latest selection for `kind`, or 0 if there
+    /// was none.
+    pub fn pick_number(&self, kind: TrackKind) -> u64 {
         self.picks[pick_slot(kind)].load(Ordering::Relaxed)
     }
 
-    /// The playback clock, which the picture follows and the sound nudges.
+    /// Returns the playback clock.
     pub fn clock(&self) -> &Clock {
         &self.clock
     }
 
-    /// Where it and its decoder read the time.
+    /// Returns the time that the player and its decoder use.
     pub fn time(&self) -> &Time {
         self.clock.time()
     }
 
-    /// The seek generation the UI wants.
+    /// Returns the serial of the latest seek.
     pub fn serial(&self) -> u64 {
         self.serial.load(Ordering::Acquire)
     }
 
-    /// Start a new seek generation, and say its serial. Nothing decoded
-    /// for an earlier one is handed out from now on.
+    /// Starts a new seek and returns its serial.
+    ///
+    /// Results of earlier seeks are not returned after this.
     pub fn new_serial(&self) -> u64 {
         self.serial.fetch_add(1, Ordering::AcqRel) + 1
     }
 
-    /// What the file holds, once it is known: shared, not copied.
+    /// Returns what is known about the media, or `None` until it is open.
     pub fn info(&self) -> Option<Arc<MediaInfo>> {
         self.info.lock().clone()
     }
@@ -633,8 +652,10 @@ impl Shared {
         self.next_track.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// Number `tracks`, other files' added to it, and say it has them,
-    /// unless what the file holds isn't known yet. Whether it is.
+    /// Gives indices to `tracks` from other files, and adds them to the media
+    /// information.
+    ///
+    /// Returns `false` and does nothing if the media is not open yet.
     pub fn add_tracks(&self, tracks: &mut [Track]) -> bool {
         let mut info = self.info.lock();
         let Some(info) = info.as_mut() else {
@@ -649,11 +670,14 @@ impl Shared {
         true
     }
 
-    /// Say track `index` plays for `kind`, unless it does already or what
-    /// the file holds isn't known yet. The pick's number if it changed, to
-    /// send the decode thread with (see `played`). Subtitles chosen while
-    /// it picks those it opens with are a pick however they compare with
-    /// what's said to show: what it picked may be said only after.
+    /// Records that the track `index` plays for `kind`, and returns the number
+    /// of this selection.
+    ///
+    /// Send the number to the decode thread with
+    /// [`Command::Select`](super::Command::Select). Returns `None` if the
+    /// media is not open yet, or if the track already plays. Subtitles are an
+    /// exception. Until [`subtitles_settled`](Self::subtitles_settled) returns
+    /// `true`, each choice of subtitles counts as a new selection.
     pub fn select_track(&self, kind: TrackKind, index: Option<usize>) -> Option<u64> {
         let mut info = self.info.lock();
         let subtitles = kind == TrackKind::Subtitle && info.is_some();
@@ -676,7 +700,10 @@ impl Shared {
         changed();
     }
 
-    /// Whether the subtitles it opens with are picked.
+    /// Returns `true` if the subtitles to show at the start are chosen.
+    ///
+    /// This can take a while, because the subtitle files beside the video must
+    /// be found first.
     pub fn subtitles_settled(&self) -> bool {
         self.subtitles_settled.load(Ordering::Relaxed)
     }
@@ -689,9 +716,12 @@ impl Shared {
             || self.picks[pick_slot(TrackKind::Subtitle)].load(Ordering::Relaxed) != 0
     }
 
-    /// Say the subtitles playing show their forced events `alone`, or all
-    /// of them, unless they do already or none play. The pick's number if
-    /// it changed, to send the decode thread with (see `played_subtitles`).
+    /// Records whether the current subtitles show only their forced events,
+    /// and returns the number of this selection.
+    ///
+    /// Send the number to the decode thread with
+    /// [`Command::Forced`](super::Command::Forced). Returns `None` if nothing
+    /// changes or no subtitles play.
     pub fn select_forced(&self, alone: bool) -> Option<u64> {
         let mut info = self.info.lock();
         let info = info
@@ -702,9 +732,11 @@ impl Shared {
         Some(self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1)
     }
 
-    /// The number of a pick of how the subtitles playing are read, which
-    /// changes nothing said of them, to send the decode thread with (see
-    /// `played_subtitles`).
+    /// Returns the number of a new selection of how the current subtitles are
+    /// read.
+    ///
+    /// Send the number to the decode thread with
+    /// [`Command::Whole`](super::Command::Whole).
     pub fn select_whole(&self) -> u64 {
         let slot = pick_slot(TrackKind::Subtitle);
         self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1
@@ -740,12 +772,13 @@ impl Shared {
         }
     }
 
-    /// Why it can't play, once a decoder thread has failed.
+    /// Returns the reason that the media cannot play, after a decoder thread
+    /// failed.
     pub fn error(&self) -> Option<String> {
         self.error.lock().clone()
     }
 
-    /// Whether a decoder thread has failed.
+    /// Returns `true` if a decoder thread failed.
     pub fn has_failed(&self) -> bool {
         self.error.lock().is_some()
     }
@@ -827,9 +860,11 @@ impl Shared {
         self.video.lock().frames.len()
     }
 
-    /// The frames decoded for the current seek and not yet taken, held
-    /// while taking from them. `None` while the queue is still an earlier
-    /// seek's, before the decode thread has started it again.
+    /// Locks and returns the frames that are decoded for the current seek and
+    /// were not taken yet.
+    ///
+    /// Returns `None` while the queue still belongs to an earlier seek. The
+    /// decode thread waits while you hold the lock, so release it quickly.
     pub fn frames(&self) -> Option<MappedMutexGuard<'_, VecDeque<VideoFrame>>> {
         let serial = self.serial();
         MutexGuard::try_map(self.video.lock(), |queue| {
@@ -838,13 +873,16 @@ impl Shared {
         .ok()
     }
 
-    /// The player's sound, when there is a mixer to play it.
+    /// Returns the sound of the player, or `None` if there is no mixer to play
+    /// it.
     pub fn audio(&self) -> Option<&Arc<AudioSource>> {
         self.audio.as_ref()
     }
 
-    /// Seconds of sound decoded for the current seek and not yet heard,
-    /// taking no lock the mixer waits on.
+    /// Returns how many seconds of sound are decoded for the current seek and
+    /// were not heard yet.
+    ///
+    /// This does not lock the queue that the mixer reads.
     pub fn queued_audio(&self) -> f64 {
         self.audio.as_ref().map_or(0.0, |audio| {
             let (serial, seconds) = audio.queued();
@@ -856,18 +894,19 @@ impl Shared {
         })
     }
 
-    /// Embedded cover art (for example in an MP3 or M4A).
+    /// Returns the cover art, if there is one.
     pub fn cover(&self) -> Option<Arc<RenderImage>> {
         self.cover.lock().clone()
     }
 
-    /// Whether it has looked for its cover art: till then, one may come.
+    /// Returns `true` if the search for cover art is finished. Until then, a
+    /// cover can still appear.
     pub fn cover_known(&self) -> bool {
         self.cover_known.load(Ordering::Acquire)
     }
 
-    /// Its cover art, for a speaker, or a device it's cast to, to show: a
-    /// JPEG or a PNG (`for_speakers`).
+    /// Returns the cover art as a small JPEG or PNG file, for a speaker or a
+    /// cast device.
     pub fn speaker_cover(&self) -> Option<Arc<[u8]>> {
         self.speaker_cover.lock().clone()
     }
@@ -931,18 +970,20 @@ impl Shared {
         changed();
     }
 
-    /// The cover art, to let go of.
+    /// Removes the cover art and returns it, so that the caller can free it.
     pub fn take_cover(&self) -> Option<Arc<RenderImage>> {
         self.cover.lock().take()
     }
 
-    /// Subtitle cues decoded ahead of the playhead, held while working on
-    /// them. Seeks keep them, so they have no serial to check.
+    /// Locks and returns the subtitle cues around the playhead.
+    ///
+    /// A seek does not remove them, so they have no serial.
     pub fn subtitles(&self) -> MutexGuard<'_, CueQueue> {
         self.subtitles.lock()
     }
 
-    /// Whether every frame and sample for the current seek has been queued.
+    /// Returns `true` if all frames and all sound for the current seek are
+    /// queued.
     pub fn eof(&self) -> bool {
         self.eof_serial.load(Ordering::Acquire) == self.serial()
     }
@@ -953,8 +994,10 @@ impl Shared {
         self.eof_serial.store(serial, Ordering::Release);
     }
 
-    /// Whether every frame for the current seek has been queued, or there
-    /// is none for as far as the demuxer reads ahead.
+    /// Returns `true` if no more frames come for the current seek for now.
+    ///
+    /// All frames are then queued, or there are none in the part that the
+    /// demux thread reads ahead.
     pub fn video_ended(&self) -> bool {
         self.video_ended.load(Ordering::Acquire) == self.serial()
     }
@@ -965,8 +1008,10 @@ impl Shared {
         self.video_ended.store(serial, Ordering::Release);
     }
 
-    /// Whether every sample for the current seek has been queued, or there
-    /// is none for as far as the demuxer reads ahead.
+    /// Returns `true` if no more sound comes for the current seek for now.
+    ///
+    /// All sound is then queued, or there is none in the part that the demux
+    /// thread reads ahead.
     pub fn audio_ended(&self) -> bool {
         self.audio_ended.load(Ordering::Acquire) == self.serial()
     }
@@ -992,8 +1037,10 @@ impl Shared {
         }
     }
 
-    /// Seconds of packets read ahead, infinite once the demuxer reached
-    /// the end. Network streams wait for some before playing.
+    /// Returns how many seconds of packets are read ahead, or infinity if the
+    /// end was reached.
+    ///
+    /// A network stream waits for some packets before it plays.
     pub fn read_ahead(&self) -> f64 {
         f64::from_bits(self.read_ahead.load(Ordering::Relaxed))
     }
@@ -1002,8 +1049,7 @@ impl Shared {
         self.read_ahead.store(seconds.to_bits(), Ordering::Relaxed);
     }
 
-    /// Stop the decoder threads, as the player goes away; aborts network
-    /// reads that are blocking.
+    /// Tells the decoder threads to stop, and ends network reads that block.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -1031,9 +1077,10 @@ impl Shared {
         self.seek_waits.store(waits, Ordering::Relaxed);
     }
 
-    /// Where the current seek landed, when it was a skip that landed away
-    /// from where it was asked to, for the clock; once. One for an earlier
-    /// seek is let go of.
+    /// Returns the media time where the current seek landed, if a skip landed
+    /// on another position than requested.
+    ///
+    /// The position is returned only once. The player moves its clock to it.
     pub fn take_landed(&self) -> Option<f64> {
         let serial = self.serial();
         let landed = self.landed.lock().take();
@@ -1053,7 +1100,8 @@ impl Shared {
         *self.partway.lock() = partway;
     }
 
-    /// Whether the player is yet to go where the stream asks to start.
+    /// Returns `true` if the stream asks to start at another position than its
+    /// beginning, and the player did not go there yet.
     pub fn starts_partway(&self) -> bool {
         self.partway.lock().is_some()
     }
@@ -1063,8 +1111,10 @@ impl Shared {
         self.partway.lock().take()
     }
 
-    /// Wake the decode thread: by the player when it sends a command or
-    /// takes a frame, and by the demux thread when it reads.
+    /// Wakes the decode thread.
+    ///
+    /// The player calls this after it sends a command or takes a frame. The
+    /// demux thread calls it after it reads packets.
     pub fn ring(&self) {
         self.wake.ring();
     }
@@ -1082,8 +1132,10 @@ impl Shared {
         self.picture_waits.store(waits, Ordering::Relaxed);
     }
 
-    /// Whether the picture's next packet is yet to be read: a slow disk's,
-    /// not a slow decoder's.
+    /// Returns `true` if the decode thread waits for the next video packet.
+    ///
+    /// If playback stops in this state, the disk or the network is too slow,
+    /// not the decoder.
     pub fn picture_waits(&self) -> bool {
         self.picture_waits.load(Ordering::Relaxed)
     }

@@ -1,13 +1,17 @@
-//! The app's pool of hardware decoders (`decoders::pool`).
+//! The hardware decoders that all players of the app share.
 
 use std::sync::LazyLock;
 
 use decoders::pool::{Admission, Policy, Pool};
 
-/// Decoders kept for reuse, as starting one afresh takes 5 to 25 ms more,
-/// and closed on a thread of their own, as a close holds its thread 2 to
-/// 14 ms; the background given less room the more playback takes, so it
-/// drops no frames of what plays.
+/// The rules of the pool.
+///
+/// - Decoders are kept for a while and used again, because a new decoder takes
+///   5 to 25 ms longer to start.
+/// - Decoders are closed on a separate thread, because this blocks the thread
+///   for 2 to 14 ms.
+/// - Background work gets less of the hardware while playback needs more, so
+///   that playback does not drop frames.
 pub const POLICY: Policy = Policy {
     admission: Admission::Adaptive,
     ..Policy::POOLED
@@ -15,7 +19,7 @@ pub const POLICY: Policy = Policy {
 
 static GLOBAL: LazyLock<Pool> = LazyLock::new(|| Pool::new(POLICY));
 
-/// The app's pool.
+/// Returns the pool of the app.
 pub fn global() -> &'static Pool {
     &GLOBAL
 }

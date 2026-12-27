@@ -1,5 +1,7 @@
-//! `audio`: a block's sound and its tracks; and every block's in a window,
-//! or in every window.
+//! Commands and events for the sound of a block (`block.audio.`).
+//!
+//! They change the volume, mute the block, select an audio track, add one from
+//! a file, and change the delay of the sound.
 
 use gpui::App;
 use serde::Deserialize;
@@ -20,6 +22,7 @@ const VOLUME_STEP: f32 = 0.05;
 /// How far the delay commands move the sound.
 const DELAY_STEP: f64 = 0.05;
 
+/// The commands for the sound of a block.
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.audio.volume_up",
@@ -186,7 +189,7 @@ pub const COMMANDS: &[Spec] = &[
     .in_window("Play the sound of every file in {window} with its picture again."),
 ];
 
-/// The blocks' events about their sound.
+/// The events for the sound of a block.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.audio.volume_changed",

@@ -1,9 +1,10 @@
-//! Opening files, the media files in folders, what playlist files list,
-//! and streams, from the open panel, a drop or the "Open URL" form: several
-//! at once in a block each, in one playing them in turn, or in a window
-//! each, as Settings → Playback say; what a playlist file lists, in one
-//! playing them in turn. What's opened, not dropped, goes to a new window
-//! where Settings say so.
+//! Opens files, folders, playlist files and streams in a window.
+//!
+//! They come from the open panel, from a drop, or from the form for URLs. If
+//! the user opens several files, Settings → Playback decides where they play:
+//! each in its own block, all in one block, or each in its own window. The
+//! files of a playlist file always play in one block. Files that are opened
+//! and not dropped go to a new window, if Settings say so.
 
 use std::path::PathBuf;
 
@@ -25,41 +26,46 @@ use ui::theme::layout::WINDOW_SIZE;
 
 /// The most files that open in a block or a window each at once, a decoder
 /// each: macOS lets an app have 256 files open.
-const MOST_AT_ONCE: usize = 32;
+const MAX_AT_ONCE: usize = 32;
 
-/// How what's opened plays, where not as Settings say.
+/// How opened files play, if this is different from the settings.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Opening {
-    /// Whether each plays from the moment it opens: as Settings →
-    /// Playback say if `None`.
+    /// Whether each file plays as soon as it opens. `None` uses the value in
+    /// Settings → Playback.
     pub autoplay: Option<bool>,
-    /// Several files in a block each, in one playing them in turn, or in a
-    /// window each: as Settings → Playback say if `None`.
+    /// Where several files play: in one block each, all in one block, or in
+    /// one window each. `None` uses the value in Settings → Playback.
     pub several_files: Option<SeveralFiles>,
-    /// Only a folder's video files, or only its sound files: all its
-    /// media files if `None`.
+    /// Which files of a folder open: only videos, or only sound files. `None`
+    /// opens all media files.
     pub kind: Option<file_types::Kind>,
-    /// Whether another Plays casts it here (`Block::set_received`).
+    /// Whether another Plays casts the media to this one.
     pub received: bool,
 }
 
 impl PlayerWindow {
+    /// Opens files and folders. See [`open_sources`](Self::open_sources).
     pub fn open_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         self.open_sources(paths.into_iter().map(Source::File).collect(), cx);
     }
 
-    /// Open files, the media files in folders, what playlist files list,
-    /// and streams. What is a folder, and what is in it or in a playlist, is
-    /// found in the background (it may be on a network drive), then the
-    /// blocks open in the order given.
+    /// Opens files, the media files in folders, the content of playlist files,
+    /// and streams.
+    ///
+    /// A background task reads the folders and the playlist files, because
+    /// they can be on a network drive. The blocks then open in the given
+    /// order.
     pub fn open_sources(&mut self, sources: Vec<Source>, cx: &mut Context<Self>) {
         drop(self.open_as(sources, Opening::default(), cx));
     }
 
-    /// Open `sources` as `open_sources` does, but as `opening` says:
-    /// what's handed back comes to the blocks made, in order, once they
-    /// are, none if nothing was found to open; or is cancelled, if the
-    /// window closes first.
+    /// Opens `sources` in the same way as
+    /// [`open_sources`](Self::open_sources), but as `opening` says.
+    ///
+    /// The receiver gets the ids of the new blocks, in order. It gets an empty
+    /// list if there is nothing to open, and it is canceled if the window
+    /// closes first.
     pub fn open_as(
         &mut self,
         sources: Vec<Source>,
@@ -78,9 +84,11 @@ impl PlayerWindow {
         blocks
     }
 
-    /// A block for `source`, as it is, here and now, as `opening` says:
-    /// a stream's URL, which lists no folder or playlist to open. The
-    /// block, unless it opened in a window of its own.
+    /// Opens `source` at once, as `opening` says, and returns its block.
+    ///
+    /// The source is not read as a folder or a playlist file, so use this for
+    /// the URL of a stream. Returns `None` if the block opened in its own
+    /// window.
     pub fn open_now(
         &mut self,
         source: Source,
@@ -89,14 +97,14 @@ impl PlayerWindow {
     ) -> Option<Entity<Block>> {
         let ids = self.add_players(vec![Listed::One(source)], opening, cx);
         let id = *ids.first()?;
-        let blocks = self.players();
+        let blocks = self.all_blocks();
         blocks.into_iter().find(|block| block.read(cx).id() == id)
     }
 
     /// A block for each of `listed`, one playing them all one after
     /// another, or a window for each, as Settings → Playback say, unless
     /// `opening` says else; a playlist file's in one block either way, and
-    /// more than `MOST_AT_ONCE` in one too, with a note saying so. A
+    /// more than `MAX_AT_ONCE` in one too, with a note saying so. A
     /// window each, the first opens here if nothing is open here yet, and
     /// each other in a window of its own beside the one before. The first
     /// opened here is in front, kept there though the mouse rests on
@@ -111,7 +119,7 @@ impl PlayerWindow {
         let several = opening.several_files.unwrap_or(settings.several_files);
         let autoplay = opening.autoplay.unwrap_or(settings.autoplay);
         let count = listed.len();
-        let too_many = several != SeveralFiles::Playlist && count > MOST_AT_ONCE;
+        let too_many = several != SeveralFiles::Playlist && count > MAX_AT_ONCE;
         let blocks = if too_many || several == SeveralFiles::Playlist {
             to_blocks_as_playlist(listed).into_iter().collect()
         } else {
@@ -184,8 +192,10 @@ impl PlayerWindow {
         ids
     }
 
-    /// Ask for files and folders to open: here, or in a new window where
-    /// Settings say so (`to_open_in`).
+    /// Shows the open panel, and opens the files and folders that the user
+    /// selects.
+    ///
+    /// They open here, or in a new window if Settings say so.
     pub fn prompt_open(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
@@ -202,9 +212,12 @@ impl PlayerWindow {
         .detach();
     }
 
-    /// The window to open in, given `window`, where it would open: a new
-    /// one beside it where `new_window` says so, or else Settings
-    /// (`open_in_new_window`), unless `window` is empty.
+    /// Returns the window in which files open, if they are opened from
+    /// `window`.
+    ///
+    /// This is `window` itself if it is empty. Otherwise `new_window` decides
+    /// whether a new window opens beside it, and `None` uses the value in
+    /// Settings. Returns an error if no window can open.
     pub fn to_open_in(
         window: PlayerWindowHandle,
         new_window: Option<bool>,
@@ -221,7 +234,7 @@ impl PlayerWindow {
         .unwrap_or_else(|_| Self::open_window(WINDOW_SIZE, cx))
     }
 
-    /// Show Open URL's sheet over the window.
+    /// Shows the sheet that asks for a URL over the window.
     pub fn show_open_url(&mut self, cx: &mut Context<Self>) {
         cx.emit(PlayerWindowEvent::Ask(Ask::OpenUrl));
     }
@@ -352,10 +365,11 @@ fn expand(sources: Vec<Source>, kind: Option<file_types::Kind>) -> Vec<Listed> {
     listed
 }
 
-/// `sources` as they'd play one after another in a block: folders as the
-/// media files directly inside them, and playlist files as what they
-/// list, as opening them has them. Looks at the disk and the network, so
-/// not for the UI thread.
+/// Returns the media in `sources`, in the order in which one block plays them.
+///
+/// Folders are replaced by the media files directly in them, and playlist
+/// files by their content. This reads the disk and the network, so do not call
+/// it on the UI thread.
 pub fn expanded(sources: Vec<Source>) -> Vec<Source> {
     to_blocks_as_playlist(expand(sources, None)).map_or_else(Vec::new, |open| open.playlist)
 }

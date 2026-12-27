@@ -1,5 +1,7 @@
-//! Decoding audio: packets resampled to the mixer's rate, as interleaved
-//! stereo `f32`, into the player's audio source.
+//! Decodes audio packets.
+//!
+//! The sound is resampled to interleaved stereo `f32` at the sample rate of
+//! the mixer, and then goes into the audio source of the player.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -24,11 +26,11 @@ const AUDIO_ROOM_WAIT: Duration = Duration::from_millis(10);
 /// picture over it.
 const GAP: f64 = 0.1;
 /// The most silence a gap plays as, in seconds: the clock jumps the rest.
-const MOST_SILENCE: f64 = 10.0;
+const MAX_SILENCE: f64 = 10.0;
 /// The fewest samples a second sound can have to play. Telephones take
 /// 8000; fewer than this is a broken or hostile file, a frame of which,
 /// resampled, would take gigabytes.
-const LEAST_RATE: u32 = 1000;
+const MIN_RATE: u32 = 1000;
 /// The longest a frame of sound lasts, in seconds. A longer one is from a
 /// broken or hostile file, and resampled whole, as it is, would take
 /// gigabytes; a block of a second or so is as long as files give.
@@ -63,7 +65,7 @@ impl AudioDecoder {
             .context("opening the audio decoder")?;
         let rate = decoder.rate();
         // Not yet known is learned from the first frame.
-        if rate != 0 && rate < LEAST_RATE {
+        if rate != 0 && rate < MIN_RATE {
             bail!("its sound has {rate} samples a second, too few to play");
         }
         Ok(Self {
@@ -152,7 +154,7 @@ impl AudioDecoder {
     fn process(&mut self, session: &Session) -> Result<()> {
         let out_rate = self.source.sample_rate();
         let in_rate = self.decoded.rate();
-        if in_rate < LEAST_RATE {
+        if in_rate < MIN_RATE {
             bail!("sound with {in_rate} samples a second, too few to play");
         }
         let in_samples = self.decoded.samples();
@@ -193,7 +195,7 @@ impl AudioDecoder {
         if let Some(due) = due
             && pts - due > GAP
         {
-            let silence = ((pts - due).min(MOST_SILENCE) * f64::from(out_rate)) as usize;
+            let silence = ((pts - due).min(MAX_SILENCE) * f64::from(out_rate)) as usize;
             self.push(due, vec![0.0; silence * SOURCE_CHANNELS], out_rate, session);
         }
 

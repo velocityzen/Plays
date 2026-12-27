@@ -1,8 +1,8 @@
-//! The side that casts: pairing with a receiver with the PIN it shows
-//! (`pair`), then sessions with it, each verified, which say what to play
-//! and how, and hear how it goes (`Sender`). Requests wait for their
-//! answers, matched by number. A thread of the session's reads what the
-//! receiver says, and tells what happens over a channel.
+//! The sender, which is the side that controls the playback.
+//!
+//! Use [`pair`] once with each receiver. Then use [`Sender::connect`] for each
+//! cast. A request waits for its answer. Another thread reads from the
+//! connection and reports events through a channel.
 
 use std::collections::HashMap;
 use std::io;
@@ -23,7 +23,7 @@ use threads::Ended;
 
 use crate::error::{Error, Result};
 use crate::message::{
-    Changes, Command, Event, Load, MOST_NAME, MOST_SPEED, Opening, Pick, Request, Said, Status,
+    Changes, Command, Event, Load, MAX_NAME, MAX_SPEED, Opening, Pick, Request, Said, Status,
     Subtitles, shown,
 };
 use crate::wire::{self, Kind, Lines, expect, write_frame, write_line};
@@ -38,15 +38,21 @@ const MAX_TRIES: u8 = 5;
 const BUSY: u8 = 7;
 const BACKOFF: u8 = 3;
 
-/// Start pairing, as the Plays called `name`, with the receiver at
-/// `addresses`, which shows a PIN for it and the name: `Pairing::finish`
-/// with the PIN shown. It refuses while another pairs with it.
+/// Starts to pair with the receiver at `addresses`.
+///
+/// The receiver shows a PIN together with `name`, the name of this sender.
+/// Pass the PIN to [`Pairing::finish`].
+///
+/// # Errors
+///
+/// Returns an error if the receiver cannot be reached or refuses. It refuses
+/// while another sender is pairing.
 pub fn pair(addresses: &[SocketAddr], name: &str) -> Result<Pairing> {
     let (mut stream, _) = connect_first(addresses, CONNECT)?;
     stream.set_read_timeout(Some(ANSWER))?;
     stream.set_write_timeout(Some(ANSWER))?;
     // M1 is the same whatever the PIN.
-    let m1 = Tlv::decode(&Setup::new("").m1())?.with(Tag::Name, shown(name, MOST_NAME));
+    let m1 = Tlv::decode(&Setup::new("").m1())?.with(Tag::Name, shown(name, MAX_NAME));
     write_frame(&mut stream, Kind::Setup, &m1.encode())?;
     let m2 = expect(&mut stream, Kind::Setup)?;
     let refused = Tlv::decode(&m2)?
@@ -66,10 +72,12 @@ pub fn pair(addresses: &[SocketAddr], name: &str) -> Result<Pairing> {
     }
 }
 
-/// Ask the receiver at `addresses`, paired with as `paired`, to forget
-/// this Plays, proven as it by pair-verify as `connect` is: it pairs with a
-/// PIN again. One that forgot it already says so as it verifies
-/// (`pairing::Error::Forgotten`).
+/// Asks the receiver at `addresses` to remove the pairing `paired`.
+///
+/// # Errors
+///
+/// Returns an error if the receiver cannot be reached. Returns
+/// [`pairing::Error::Forgotten`] if the receiver already removed the pairing.
 pub fn forget(addresses: &[SocketAddr], paired: &Paired) -> Result<()> {
     let (mut stream, _) = connect_first(addresses, CONNECT)?;
     stream.set_nodelay(true)?;
@@ -96,16 +104,21 @@ pub fn forget(addresses: &[SocketAddr], paired: &Paired) -> Result<()> {
     Err(Error::Ended)
 }
 
-/// Pairing with a receiver, which shows a PIN for it.
+/// A pairing that waits for the PIN.
 pub struct Pairing {
     stream: TcpStream,
     m2: Vec<u8>,
 }
 
 impl Pairing {
-    /// Pair with `pin`, the PIN the receiver shows. A wrong one fails
-    /// (`pairing::Error::WrongPin`), and the receiver shows that PIN no
-    /// more: pair again for another.
+    /// Completes the pairing with the `pin` that the receiver shows.
+    ///
+    /// Store the result, because each [`Sender::connect`] needs it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`pairing::Error::WrongPin`] if the PIN is wrong. That PIN is
+    /// not valid anymore, so call [`pair`] again for a new one.
     pub fn finish(mut self, pin: &str) -> Result<Paired> {
         let mut setup = Setup::new(pin);
         let m3 = setup.m3(&self.m2)?;
@@ -152,18 +165,27 @@ enum Stage {
     Over,
 }
 
-/// A session with a receiver paired with.
+/// A connection to a paired receiver, which controls one cast.
 pub struct Sender {
     inner: Arc<Inner>,
     reader: Option<JoinHandle<()>>,
 }
 
 impl Sender {
-    /// Connect to the receiver at `addresses` paired with as `paired`, as
-    /// the Plays called `name` of `version`. What it tells comes over the
-    /// channel, the last of it how the cast ended. A receiver that forgot
-    /// this Plays fails with `pairing::Error::Forgotten`: pair again. One
-    /// that isn't the receiver paired with fails with `Unproven`.
+    /// Connects to the receiver at `addresses`.
+    ///
+    /// Pass the result of the pairing as `paired`, and the `name` and the
+    /// `version` of this sender. The returned channel reports events. Its last
+    /// event says why the cast ended.
+    ///
+    /// # Errors
+    ///
+    /// - [`pairing::Error::Forgotten`]: the receiver removed the pairing. Pair
+    ///   again.
+    /// - [`pairing::Error::Unproven`]: another device answered, not the paired
+    ///   receiver.
+    /// - Another error: the receiver cannot be reached or did not answer in
+    ///   time.
     pub fn connect(
         addresses: &[SocketAddr],
         paired: &Paired,
@@ -197,54 +219,116 @@ impl Sender {
         Ok((sender, heard))
     }
 
-    /// Play `load` in place of what it played.
+    /// Loads media, and replaces the current media.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn load(&self, load: &Load) -> Result<()> {
         self.tell(Command::Load(Box::new(load.clone())))
     }
 
+    /// Starts or resumes playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn play(&self) -> Result<()> {
         self.tell(Command::Play)
     }
 
+    /// Pauses playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn pause(&self) -> Result<()> {
         self.tell(Command::Pause)
     }
 
-    /// Go to `time` seconds in.
+    /// Moves to the position `time`, in seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn seek(&self, time: f64) -> Result<()> {
         self.tell(Command::Seek { time })
     }
 
-    /// Play `speed` times as fast: 1 at its own speed.
+    /// Changes the playback speed. The normal speed is 1.0.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn set_speed(&self, speed: f64) -> Result<()> {
         self.tell(Command::Speed { speed })
     }
 
-    /// Pause, and show the next frame, or the one before where not
-    /// `forward`.
+    /// Pauses and shows the next frame, or the previous frame if `forward` is
+    /// `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn step(&self, forward: bool) -> Result<()> {
         self.tell(Command::Step { forward })
     }
 
-    /// 0 to 1.
+    /// Changes the volume, from 0.0 to 1.0, and mutes or unmutes the sound.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn set_volume(&self, volume: f32, muted: bool) -> Result<()> {
         self.tell(Command::Volume { volume, muted })
     }
 
+    /// Changes the video stream and the audio stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn set_tracks(&self, video: Pick, audio: Pick) -> Result<()> {
         self.tell(Command::Tracks { video, audio })
     }
 
+    /// Changes the subtitles. `None` hides them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn set_subtitles(&self, subtitles: Option<Subtitles>) -> Result<()> {
         self.tell(Command::Subtitles { subtitles })
     }
 
+    /// Changes how the picture, the sound and the subtitles are shown.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn set_changes(&self, changes: &Changes) -> Result<()> {
         self.tell(Command::Changes(changes.clone()))
     }
 
-    /// What it's doing now, at the nearest speed Plays plays at, whatever
-    /// it says.
+    /// Asks for the current status.
+    ///
+    /// The speed in the result is rounded to the nearest speed that Plays
+    /// supports.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the receiver refuses, does not answer in time, or
+    /// is gone.
     pub fn status(&self) -> Result<Status> {
         match self.ask(Command::Status)? {
             Said::Status { status, .. } => Ok(Status {
@@ -255,7 +339,7 @@ impl Sender {
         }
     }
 
-    /// Stop playing there, which ends the cast.
+    /// Stops playback and ends the cast.
     pub fn stop(mut self) {
         // The receiver lets the connection go as it stops: no news here.
         lock(&self.inner.state).end();
@@ -424,12 +508,12 @@ pub(crate) fn heard(line: &[u8]) -> std::result::Result<Option<Said>, String> {
     Ok(serde_json::from_value(value).ok())
 }
 
-/// `speed`, as a sender takes it: no more than `MOST_SPEED` times faster
+/// `speed`, as a sender takes it: no more than `MAX_SPEED` times faster
 /// or slower, and its own where it isn't a number.
 fn played_speed(speed: f64) -> f64 {
     match speed.is_nan() {
         true => 1.0,
-        false => speed.clamp(1.0 / MOST_SPEED, MOST_SPEED),
+        false => speed.clamp(1.0 / MAX_SPEED, MAX_SPEED),
     }
 }
 

@@ -1,9 +1,12 @@
-//! NVENC, which takes frames as they are scaled, and VA-API, which takes
-//! them in the GPU's memory: a pool of them, each uploaded from the scaled
-//! frame before it is encoded, with its HDR10 values. NVENC writes HDR10's
-//! values only where it has some as it opens, before any frame's are
-//! known, so an encoding in PQ opens with unknown ones, which each frame's
-//! replace. VA-API writes a frame's own only, with each keyframe.
+//! The hardware encoders on Linux: NVENC and VA-API.
+//!
+//! NVENC takes frames from memory. VA-API takes them from the memory of the
+//! GPU, so each frame goes into a pool there first.
+//!
+//! NVENC writes the HDR10 values of the frames only if it has some when it
+//! opens. An encoder for PQ video opens with unknown values, and the values of
+//! each frame replace them. VA-API writes the values of a frame with each
+//! keyframe.
 
 use std::ptr;
 
@@ -30,6 +33,12 @@ pub(super) fn video_encoders(codec: VideoCodec) -> &'static [&'static str] {
 pub(super) struct Upload(Option<Frames>);
 
 impl Upload {
+    /// Prepares an encoder that is not open yet, and creates the frame pool
+    /// for VA-API.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no memory, or if VA-API is not available.
     pub fn new(
         settings: &VideoSettings,
         format: Pixel,
@@ -52,9 +61,10 @@ impl Upload {
         Ok(Self(Some(frames)))
     }
 
-    /// `frame`, with `layer` blended in where it shows, uploaded and
-    /// handed to the encoder, for VA-API; none for NVENC, which is handed
-    /// frames itself.
+    /// Blends the layer into a frame, and for VA-API also sends the frame to
+    /// the encoder.
+    ///
+    /// Returns `None` for NVENC. The caller then sends the frame itself.
     pub fn send(
         &self,
         encoder: &mut ffmpeg::encoder::Video,
@@ -65,7 +75,7 @@ impl Upload {
         self.0.as_ref().map(|frames| frames.send(encoder, frame))
     }
 
-    /// Nothing's held back from the encoder.
+    /// Does nothing, because no frame waits for the encoder on Linux.
     pub fn flush(&mut self, _: &mut ffmpeg::encoder::Video) -> Result<(), Error> {
         Ok(())
     }
@@ -130,6 +140,7 @@ unsafe fn copy_hdr10(from: *const ffi::AVFrame, to: *mut ffi::AVFrame) -> bool {
     })
 }
 
+/// A pool of frames in the memory of the GPU, for VA-API.
 pub struct Frames {
     device: *mut ffi::AVBufferRef,
     pub frames: *mut ffi::AVBufferRef,
@@ -146,6 +157,11 @@ impl Drop for Frames {
 }
 
 impl Frames {
+    /// Creates a pool for frames of a format and a size in pixels.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if VA-API is not available.
     pub fn new(format: Pixel, width: u32, height: u32) -> Result<Self, Error> {
         // SAFETY: FFmpeg's hardware context API, each result checked
         // before use; what is made is released on drop or failure.
@@ -181,7 +197,11 @@ impl Frames {
         }
     }
 
-    /// Upload `frame` and hand it to the encoder.
+    /// Copies a frame to the GPU, and sends it to the encoder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the copy or the encoding fails.
     pub fn send(
         &self,
         encoder: &mut ffmpeg::encoder::Video,

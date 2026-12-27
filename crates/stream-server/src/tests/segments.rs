@@ -68,7 +68,7 @@ fn unindexed() -> (Input, MediaInfo) {
 #[test]
 fn a_file_claiming_to_last_for_ever_has_no_more_than_the_most_segments() {
     let target = 6.0;
-    let most = MOST_SEGMENTS as f64 * target;
+    let most = MAX_SEGMENTS as f64 * target;
     // Cut every target length, and at the video's keyframes.
     for (name, plan) in [("clip.mp4", copied(0)), ("tone.m4a", sound())] {
         let (mut input, mut info) = opened(name);
@@ -81,7 +81,7 @@ fn a_file_claiming_to_last_for_ever_has_no_more_than_the_most_segments() {
             (&source(name), &Default::default()),
         );
         let cut = whole(&cuts);
-        assert!(cut.len() <= MOST_SEGMENTS, "{name}: {} segments", cut.len());
+        assert!(cut.len() <= MAX_SEGMENTS, "{name}: {} segments", cut.len());
         assert!(cut.end - info.start <= most, "{name}: ends at {}", cut.end);
     }
 }

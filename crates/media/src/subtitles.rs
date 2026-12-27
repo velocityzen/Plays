@@ -1,10 +1,11 @@
-//! Subtitles: text and bitmap subtitle streams decoded by FFmpeg into the
-//! cues of the `subtitles` crate, which the block draws over the video.
+//! The decoding of subtitle streams into the cues of the `subtitles` crate.
 //!
-//! Text is read as a cast reads it (`decoders::subtitles`); a WebVTT file
-//! is read whole by the crate, as FFmpeg splits its cues only at blank
-//! lines (`external`). Bitmap formats (PGS, VobSub, DVB) become images
-//! placed on the picture as fractions of its size.
+//! A cue is a subtitle with its start time and end time. Text formats become
+//! styled text. Bitmap formats (PGS, VobSub and DVB) become images, with a
+//! position relative to the size of the picture.
+//!
+//! FFmpeg decodes most formats. The `subtitles` crate decodes the formats that
+//! FFmpeg can read but not decode.
 
 use std::path::Path;
 use std::slice;
@@ -20,7 +21,9 @@ use subtitles::captions::Cea708;
 use subtitles::demuxed::Demuxed;
 use subtitles::{Bitmap, Cue, CueContent, Fonts};
 
+/// A decoder for one subtitle track.
 pub struct SubtitleDecoder {
+    /// The index of the track.
     pub index: usize,
     /// FFmpeg's decoder of it, unless its cues are given decoded or it's
     /// read by the crate (`demuxed`).
@@ -46,12 +49,21 @@ pub struct SubtitleDecoder {
 }
 
 impl SubtitleDecoder {
-    /// A decoder for a subtitle stream. Text in another `encoding` than
-    /// UTF-8 (an iconv name) is converted, where FFmpeg can; told none, it's
-    /// read in the encoding it looks to be in. An ASS or SSA
-    /// track's lines are drawn with the fonts its script brings, then
-    /// `fonts`, its file's. A DVD's subpictures are drawn in the palette
-    /// of the IFO at `palette`, where one's given.
+    /// Creates a decoder for a subtitle stream.
+    ///
+    /// - `parameters` and `time_base` are those of the stream.
+    /// - `canvas` is the coded size of the video. Bitmaps are placed on it if
+    ///   the stream does not state a size.
+    /// - `encoding` is the text encoding by its iconv name. With `None`, the
+    ///   encoding is detected.
+    /// - `fonts` are the fonts of the file. The lines of an ASS or SSA track
+    ///   use them after the fonts of its own script.
+    /// - `palette` is the path of the IFO file of a DVD. It gives the colors
+    ///   of the subtitles.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot open a decoder for the stream.
     pub fn new(
         index: usize,
         parameters: &codec::Parameters,
@@ -65,7 +77,7 @@ impl SubtitleDecoder {
             return Ok(Self {
                 demuxed: Some(demuxed),
                 time_base: f64::from(time_base),
-                ..Self::given(index)
+                ..Self::predecoded(index)
             });
         }
         let decoder = ffmpeg_safe::subtitle_decoder(parameters, time_base, encoding, palette)
@@ -85,17 +97,18 @@ impl SubtitleDecoder {
         })
     }
 
-    /// As it is, its bitmaps' forced events shown `alone`, if so, as well
-    /// as where its VobSub index says they are.
+    /// Shows only the forced events of a bitmap track if `alone` is `true`.
+    /// With `false`, nothing changes. The index of a VobSub track can also
+    /// request this.
     #[must_use]
     pub fn forced_alone(mut self, alone: bool) -> Self {
         self.vobsub.forced_only |= alone;
         self
     }
 
-    /// A decoder for a track read whole, whose cues are given decoded (a
-    /// TTML file's), with nothing to decode itself.
-    pub fn given(index: usize) -> Self {
+    /// Creates a decoder that decodes nothing, for a track whose cues are
+    /// already decoded, for example from a TTML file.
+    pub fn predecoded(index: usize) -> Self {
         Self {
             index,
             decoder: None,
@@ -111,39 +124,43 @@ impl SubtitleDecoder {
         }
     }
 
-    /// As it is, each line of its file `given` its length, or not, so
-    /// one of no length shows nothing where it is.
+    /// Sets whether the file states the length of each line. If `given` is
+    /// `true`, a line without a length shows nothing.
     #[must_use]
-    pub fn lengths_given(mut self, given: bool) -> Self {
-        self.words = self.words.lengths_given(given);
+    pub fn with_durations(mut self, given: bool) -> Self {
+        self.words = self.words.with_durations(given);
         self
     }
 
-    /// Decoding the DTVCC packets of a picture's pairs, CEA-708's
-    /// captions, on a picture `wide` (16:9) or not, rather than CEA-608's.
+    /// Decodes the CEA-708 captions in the packets, and not the CEA-608
+    /// captions. `wide` is whether the picture has the shape 16:9.
     #[must_use]
     pub fn cea708(mut self, wide: bool) -> Self {
         self.cea708 = Some(Cea708::new(wide));
         self
     }
 
-    /// Showing a SAMI file's paragraphs of `class` alone, if it's given
-    /// one, rather than all of them.
+    /// Shows only the paragraphs of this class of a SAMI file. A class is
+    /// usually one language. With `None`, all paragraphs show.
     #[must_use]
-    pub fn showing(mut self, class: Option<String>) -> Self {
-        self.words = self.words.showing(class);
+    pub fn with_class(mut self, class: Option<String>) -> Self {
+        self.words = self.words.with_class(class);
         self
     }
 
-    /// As it is, read as its stream of ID `id` (FFmpeg's) in the file at
-    /// `path` is, where the file's movie says more of it than FFmpeg gives
-    /// (`Demuxed::in_file`).
+    /// Reads details of the track from the MP4 file at `path` that FFmpeg does
+    /// not report. `id` is the id of the stream in FFmpeg.
+    ///
+    /// This only has an effect on a track that the `subtitles` crate decodes.
     #[must_use]
     pub fn in_file(mut self, path: &Path, id: i32) -> Self {
-        self.demuxed = self.demuxed.map(|demuxed| demuxed.in_file(path, id));
+        self.demuxed = self
+            .demuxed
+            .map(|demuxed| demuxed.with_file_details(path, id));
         self
     }
 
+    /// Clears the state of the decoder. Call this after a seek.
     pub fn reset(&mut self) {
         if let Some(decoder) = &mut self.decoder {
             decoder.flush();
@@ -154,10 +171,12 @@ impl SubtitleDecoder {
         self.showing = None;
     }
 
-    /// Decode a packet into the cues it gives, timed on the media's
-    /// timeline (which starts at `offset` in the file's timestamps), to
-    /// `each`: one, if any, but a TTML sample's in MP4, one each time what
-    /// it shows changes.
+    /// Decodes `packet`, and calls `each` with each cue in it.
+    ///
+    /// The times of the cues are positions in the media. `offset` is the time
+    /// in the file where the media starts, in seconds. A packet usually has
+    /// one cue or none. A TTML packet in an MP4 file has one cue for each
+    /// change of the text.
     pub fn decode(&mut self, packet: &Packet, offset: f64, mut each: impl FnMut(Cue)) {
         let at = Timeline {
             time_base: self.time_base,

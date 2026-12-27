@@ -1,35 +1,40 @@
 use std::fmt;
 use std::io;
 
-/// What went wrong talking to a receiver.
+/// The reason that a request to a receiver failed.
 #[derive(Debug)]
 pub enum Error {
-    /// It couldn't be reached, or the connection broke.
+    /// The receiver cannot be reached, or the connection closed.
     Io(io::Error),
-    /// It answered a request with this status.
+    /// The receiver answered `request` with the status code `status`, which is
+    /// not a success.
     Status { request: String, status: u16 },
-    /// It wants to be paired with a PIN first.
+    /// The receiver needs pairing with a PIN. Use
+    /// [`PinPairing`](crate::PinPairing).
     NeedsPin,
-    /// It asks for its password, and isn't given it, or refused it.
+    /// The receiver needs a password, or refused the one that it got. Use
+    /// [`PasswordPairing`](crate::PasswordPairing).
     NeedsPassword,
-    /// Pairing failed: a wrong PIN, or the receiver turned it down for
-    /// now, busy or asking to wait.
+    /// The pairing failed. The PIN was wrong, or the receiver is busy or asks
+    /// to wait. Contains a description.
     Pairing(String),
-    /// It no longer takes the pairing it was asked to verify, as after
-    /// it's reset, or it isn't the receiver paired with: paired again with
-    /// its PIN, it plays.
+    /// The receiver does not accept an earlier pairing anymore, for example
+    /// after a reset. It can also be another receiver at the same address.
+    /// Pair again with a PIN.
     Forgotten(String),
-    /// It turned this computer away before pairing (`403 Forbidden`): it
-    /// lets only some senders play to it, as its settings say, such as a
-    /// Mac's own user's devices or a home's people.
+    /// The receiver refused this computer before pairing (`403 Forbidden`).
+    /// Its settings allow only some senders, such as the devices of its own
+    /// user.
     Refused,
-    /// It couldn't play what it was told to: its player's error, by
-    /// domain and code.
+    /// The receiver cannot play the media. Contains the domain and the code of
+    /// the error in its player.
     Unplayable(String),
-    /// It said something unexpected.
+    /// The receiver sent something that does not follow the protocol. Contains
+    /// a description.
     Protocol(String),
 }
 
+/// The result of a request to a receiver.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
@@ -41,7 +46,8 @@ impl Error {
         Self::Pairing(what.into())
     }
 
-    /// The receiver is gone: off, or off the network.
+    /// Returns `true` if the error means that the receiver is off, or not on
+    /// the network.
     pub fn is_gone(&self) -> bool {
         matches!(self, Self::Io(_))
     }

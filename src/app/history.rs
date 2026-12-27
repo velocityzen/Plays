@@ -1,10 +1,14 @@
-//! When each of some things, windows or the blocks in one, was last in
-//! front, to go back to them: the newest but the one in front
-//! (`recent`), or walking back from it (`back`). As on a desktop, going
-//! back to one puts it in front, newest of all: this isn't undo.
+//! The order in which things were in front, such as windows or the blocks of a
+//! window.
+//!
+//! [`FocusHistory`] returns the last one that was in front
+//! ([`recent`](FocusHistory::recent)), or goes back one step at a time
+//! ([`back`](FocusHistory::back)). A thing that comes back to the front is the
+//! newest entry again, as on a desktop. The history is therefore not an undo
+//! list.
 
-/// When each was last in front, by a count that only goes up, and a walk
-/// back through them under way.
+/// A history of the things that were in front, and the current walk back
+/// through it.
 #[derive(Debug)]
 pub struct FocusHistory<T> {
     count: u64,
@@ -32,8 +36,11 @@ impl<T> Default for FocusHistory<T> {
 }
 
 impl<T: Copy + PartialEq> FocusHistory<T> {
-    /// `front` came to the front: a walk back that didn't bring it there
-    /// is over. Those `gone` are forgotten.
+    /// Records that `front` came to the front.
+    ///
+    /// Call this each time something comes to the front. It ends a walk back
+    /// that did not lead to `front`. Entries for which `gone` returns `true`
+    /// are removed.
     pub fn note(&mut self, front: T, gone: impl Fn(T) -> bool) {
         if self.walk.as_ref().is_some_and(|walk| walk.at != front) {
             self.walk = None;
@@ -44,20 +51,26 @@ impl<T: Copy + PartialEq> FocusHistory<T> {
         self.fronts.push((front, self.count));
     }
 
-    /// Each, the newest in front first.
+    /// Returns all entries, starting with the one that was in front last.
     pub fn newest_first(&self) -> impl Iterator<Item = T> + '_ {
         self.fronts.iter().rev().map(|&(each, _)| each)
     }
 
-    /// The newest in front but `front`, of those `open`.
+    /// Returns the entry that was in front last, without `front` itself.
+    ///
+    /// Only entries for which `open` returns `true` count. Returns `None` if
+    /// there is none.
     pub fn recent(&self, front: Option<T>, open: impl Fn(T) -> bool) -> Option<T> {
         self.last_before(u64::MAX, front, &open)
     }
 
-    /// The one in front before `front`, of those `open`; walking on, while
-    /// `front` is where the walk last went, the one before that, and so
-    /// on. Noted as the walk's next step; bring it to the front, and note
-    /// it there.
+    /// Returns the entry that was in front before `front`, and records it as
+    /// the next step of the walk.
+    ///
+    /// If `walking` is `true` and `front` is the last step of the walk, the
+    /// walk continues to the entry before that. Otherwise a new walk starts.
+    /// Only entries for which `open` returns `true` count. The caller must
+    /// bring the result to the front and then call [`note`](Self::note).
     pub fn back(&mut self, front: Option<T>, walking: bool, open: impl Fn(T) -> bool) -> Option<T> {
         let before = self
             .walk

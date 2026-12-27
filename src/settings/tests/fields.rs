@@ -145,10 +145,10 @@ fn takes_whether_other_plays_cast_here_and_the_name_they_see() {
     let named = |value: Value| with(&settings, &name, value, &[]).map(|s| s.casting.receive_name);
     assert_eq!(named(json!("  Den  ")).unwrap(), "Den", "trimmed");
     assert_eq!(named(json!("")).unwrap(), "");
-    let longest = "é".repeat(MOST_IN_A_NAME / 2) + "x";
+    let longest = "é".repeat(MAX_NAME_BYTES / 2) + "x";
     assert_eq!(named(json!(longest)).unwrap(), longest);
     for refused in [
-        json!("é".repeat(MOST_IN_A_NAME / 2 + 1)),
+        json!("é".repeat(MAX_NAME_BYTES / 2 + 1)),
         json!("Den\nTwo"),
         json!("Den\u{0}"),
         json!("\u{202e}Den"),

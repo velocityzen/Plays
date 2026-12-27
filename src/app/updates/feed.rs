@@ -1,6 +1,7 @@
-//! Updates from the feed `resources/updates.json` names, for where Plays
-//! is installed; or, in a debug build, from a try of updating
-//! (`script/try-updates`).
+//! The updates from the feed in `resources/updates.json`.
+//!
+//! A debug build can also use a test feed on this computer, which
+//! `script/try-updates` creates.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use updater::{Config, Install, Keys, NotInstalled, Staged, Updater, Url};
 
-use super::{Error, FIRST_CHECK, Found, Source};
+use super::{Error, FIRST_CHECK_DELAY, Found, Source};
 use crate::files::Folder;
 use ui::sentence::capitalized;
 
@@ -112,7 +113,7 @@ pub(super) fn open() -> Result<Arc<dyn Source>, Off> {
         }
     })?;
     let kept = kept_in(dirs::cache_dir(), &Folder::app())?;
-    Ok(made(feed, keys, install, kept, FIRST_CHECK))
+    Ok(made(feed, keys, install, kept, FIRST_CHECK_DELAY))
 }
 
 /// The file in the app's folder when the newest feed read was published

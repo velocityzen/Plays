@@ -1,23 +1,34 @@
-//! The API: every command Plays has, by id, run one way. Keys, menus and
-//! the controls that send actions run them through here, sending one
-//! action, `Run`, which carries the command; the command palette and the
-//! command line run them here too.
+//! The API: every command that Plays has, by its id.
 //!
-//! A command (`registry`, with the commands themselves in `commands`) has
-//! an id such as `block.playback.play_pause`, a title, a description, keywords,
-//! its keys, the arguments it takes (`args`) and what it acts on: the app,
-//! a window, every block in a window, or a block, by default the window in
-//! front and the block in it that keys go to, or as an invocation names
-//! them (`target`). It hands back a JSON value, or an `Error`; over the
-//! socket, one may answer later, once what it started is done
-//! (`answer_later`).
+//! Keys, menus, controls, the command palette and the command line all run
+//! commands through this module. Keys, menu items and most controls send one
+//! gpui action, [`Run`], which carries the command.
 //!
-//! What a command, or anything else, changes is told to whoever listens
-//! (`events`), with each command run.
+//! # Commands
 //!
-//! One Plays runs, and the command line reaches it over a socket
-//! (`socket`), only this user's, which runs commands as keys do and tells
-//! events to those who ask for them.
+//! A [`Spec`] defines a command. It has an id such as
+//! `block.playback.play_pause`, a title, a description, keywords, keys and
+//! arguments ([`args`]). The commands themselves are in [`commands`].
+//!
+//! A command acts on the app, on a window, on every block in a window, or on
+//! one block. An [`Invocation`] can name the window or the block with a
+//! [`Target`]. Without a name, the command acts on the window in front, or on
+//! the active block in it. The active block is the one that gets the keys.
+//!
+//! A command returns a JSON value or an [`Error`]. Over the socket, a command
+//! can answer later, when the work that it started is done ([`answer_later`]).
+//!
+//! # Events
+//!
+//! The [`events`] report what changes, whether a command or something else
+//! caused the change. They also report each command that runs, except queries,
+//! which only read.
+//!
+//! # Socket
+//!
+//! Only one Plays runs for each user. The command line reaches it over a
+//! [`socket`]. The socket runs commands in the same way as keys do, and sends
+//! events to the clients that ask for them.
 
 pub mod args;
 pub mod commands;
@@ -39,20 +50,23 @@ pub use target::{Target, front_window, read_block};
 use crate::hooks::Unhooked;
 use crate::player_window::{self, PlayerWindow, PlayerWindowHandle};
 
-/// What keys, menu items and the controls that send actions send: run
-/// this. One action for every command, so a command needs nothing more
-/// to take keys or be in a menu.
+/// The action that runs a command.
+///
+/// Keys, menu items and controls send it. There is one action for all
+/// commands, so a new command needs no other code to have keys or a menu item.
 #[derive(Clone, PartialEq, Debug, gpui::Action)]
 #[action(namespace = plays, no_json)]
 pub struct Run(pub Invocation);
 
 impl Run {
-    /// `command`, with no arguments, on what's in front.
+    /// Returns the action that runs `command` without arguments, on the window
+    /// or the block in front.
     pub fn command(command: &str) -> Self {
         Self(Invocation::new(command).from(Source::Action))
     }
 
-    /// `command`, given `args`, on what's in front.
+    /// Returns the action that runs `command` with `args`, on the window or
+    /// the block in front.
     pub fn with(command: &str, args: Value) -> Self {
         Self(
             Invocation::new(command)
@@ -62,8 +76,10 @@ impl Run {
     }
 }
 
-/// Run every `Run` sent, and enable a menu item only when its command can
-/// run; tell what settings change to whoever listens.
+/// Sets up the API. Call it once, as the app starts.
+///
+/// From then on, each [`Run`] action runs its command. A menu item is enabled
+/// only while its command can run. Changes of settings are sent as events.
 pub fn register(cx: &mut App) {
     events::register(cx);
     cx.on_action(|run: &Run, cx| dispatch(run.0.clone(), cx));
@@ -73,12 +89,11 @@ pub fn register(cx: &mut App) {
     });
 }
 
-/// A command to run, with its arguments, what it's aimed at, and where it
-/// came from.
+/// A command to run, with its arguments, its target and its source.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Invocation {
     pub command: String,
-    /// An object of them, or null for none.
+    /// The arguments as a JSON object, or null for no arguments.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub args: Value,
     #[serde(default, skip_serializing_if = "Target::is_empty")]
@@ -86,24 +101,26 @@ pub struct Invocation {
     pub source: Source,
 }
 
-/// Where an invocation came from.
+/// The place that a command was run from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
-    /// A key, a menu item, or a control that sends `Run`.
+    /// A key, a menu item, or a control that sends [`Run`].
     Action,
-    /// A control that runs it itself.
+    /// A control that runs the command directly.
     Ui,
     Palette,
     Cli,
-    /// An AirPlay speaker: its own buttons, its touch, Siri on it, or a
+    /// An AirPlay speaker: its buttons, its touch surface, Siri on it, or a
     /// remote that controls it.
     Speaker,
 }
 
 impl Invocation {
-    /// `command`, with no arguments, aimed at the window in front, as if
-    /// from a control.
+    /// Creates an invocation of `command` without arguments, on the window or
+    /// the block in front.
+    ///
+    /// The source is [`Source::Ui`]. Change it with [`from`](Self::from).
     pub fn new(command: impl Into<String>) -> Self {
         Self {
             command: command.into(),
@@ -113,23 +130,27 @@ impl Invocation {
         }
     }
 
+    /// Sets the arguments, as a JSON object.
     pub fn with_args(mut self, args: Value) -> Self {
         self.args = args;
         self
     }
 
-    /// Aimed at the window `name` names.
+    /// Sets the window to act on. `name` is an id, a label or a number, as
+    /// [`Target`] explains.
     pub fn in_window(mut self, name: impl Into<String>) -> Self {
         self.target.window = Some(name.into());
         self
     }
 
-    /// Aimed at the block `name` names.
+    /// Sets the block to act on. `name` is an id, a label or a number, as
+    /// [`Target`] explains.
     pub fn on_block(mut self, name: impl Into<String>) -> Self {
         self.target.block = Some(name.into());
         self
     }
 
+    /// Sets the source.
     pub fn from(mut self, source: Source) -> Self {
         self.source = source;
         self
@@ -149,28 +170,34 @@ impl Global for Ran {}
 struct Done;
 impl Global for Done {}
 
-/// Call `f` once each command that changes something is done, however it
-/// ran: from a key, a menu, a control, a script or the command line.
-/// Queries, which only read, and commands that can't run, don't.
+/// Calls `f` after each command that can change something, wherever the
+/// command was run from.
+///
+/// Queries do not count, because they only read. A command with an unknown id,
+/// wrong arguments or the wrong kind of target does not count either. Drop the
+/// subscription to stop.
 pub fn observe_done(cx: &mut App, f: impl FnMut(&mut App) + 'static) -> Subscription {
     cx.observe_global::<Done>(f)
 }
 
-/// The command run before the one running now, for one that goes on
-/// from where it left off when run again with nothing run between, as Go
-/// Back One Window walks back. Queries, which only read, don't count.
-pub fn ran_before(cx: &App) -> Option<&'static str> {
+/// Returns the id of the command that ran before the current one.
+///
+/// A command can use it to find out whether it runs twice in a row, and then
+/// continue from where it stopped. For example, Go Back One Window goes back
+/// one more window each time. Queries do not count.
+pub fn previous_command(cx: &App) -> Option<&'static str> {
     cx.try_global::<Ran>().and_then(|ran| ran.before)
 }
 
-/// Run `invocation` now, handing back what the command does. One that
-/// changes something is told to whoever listens as it runs, and what it
-/// changed once that has settled; and, once done, to what observes
-/// commands done (`observe_done`).
+/// Runs a command now, and returns its result.
 ///
-/// Not while a window is being updated: not from an action's or a view's
-/// listener, where gpui holds the window the event came to, which the
-/// command may need. `dispatch` runs it once the event is handled.
+/// If the command is not a query, listeners get the event `app.command_run`
+/// before it runs. After it, the functions of [`observe_done`] run, and
+/// listeners get events for what it changed.
+///
+/// Do not call this function while a window is being updated, for example in a
+/// listener of a view or of an action. gpui holds that window at that time,
+/// and the command can need it. Use [`dispatch`] there.
 pub fn run(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     let done = run_now(invocation, cx);
     // With no one to send it to, an answer later goes.
@@ -178,7 +205,7 @@ pub fn run(invocation: Invocation, cx: &mut App) -> Result<Value, Error> {
     done
 }
 
-/// What a command comes back with: now, or once what it started is done.
+/// The answer to a command: now, or after the work that it started is done.
 pub enum Answer {
     Now(Result<Value, Error>),
     Later(Task<Result<Value, Error>>),
@@ -190,15 +217,19 @@ struct Later(Option<Task<Result<Value, Error>>>);
 
 impl Global for Later {}
 
-/// From a command as it runs: what `answer` comes to is its answer over
-/// the socket, in place of what it hands back, which keys, the palette
-/// and menus go on with.
+/// Sets the answer that the current command gives later.
+///
+/// Call it from a command while it runs. Over the socket, the client gets the
+/// result of `answer` in place of the value that the command returns. Keys,
+/// menus and the palette ignore `answer`.
 pub fn answer_later(answer: Task<Result<Value, Error>>, cx: &mut App) {
     cx.default_global::<Later>().0 = Some(answer);
 }
 
-/// Run `invocation` as `run` does, its answer later if the command says
-/// so (`answer_later`) and runs.
+/// Runs a command in the same way as [`run`], and returns its answer.
+///
+/// The answer is [`Answer::Later`] if the command succeeded and called
+/// [`answer_later`].
 pub fn run_answered(invocation: Invocation, cx: &mut App) -> Answer {
     let checks = Hooked::checks(&invocation);
     let done = run_now(invocation, cx);
@@ -343,8 +374,10 @@ trait Hooks {
     fn ran(_spec: &Spec, _done: &Result<Value, Error>, _cx: &App) {}
 }
 
-/// Run `invocation` once the current event is handled, as keys, menus and
-/// controls do, noting why if it doesn't run.
+/// Runs a command after the current event is handled.
+///
+/// Keys, menus and controls use this function. If the command fails, it writes
+/// the error to the log.
 pub fn dispatch(invocation: Invocation, cx: &mut App) {
     cx.defer(move |cx| {
         let command = invocation.command.clone();
@@ -357,9 +390,12 @@ pub fn dispatch(invocation: Invocation, cx: &mut App) {
     });
 }
 
-/// Run `f` on the window `target` names, or the one in front, once the
-/// current event is handled, as `dispatch` runs a command: for what the app
-/// does there that is no command, asking for an output's PIN, say.
+/// Runs `f` on a window after the current event is handled.
+///
+/// The window is the one that `target` names, or the one in front. Use this
+/// for work on a window that is not a command, such as asking for the PIN of
+/// an audio output. If there is no such window, it writes a warning to the
+/// log.
 pub fn in_window_later(
     target: Target,
     cx: &mut App,
@@ -376,8 +412,10 @@ pub fn in_window_later(
     });
 }
 
-/// What `command` changes, aimed at `target`, as it is now: whether Loop
-/// is on, say. Null for a command that changes nothing it can read.
+/// Returns the current state of what a command changes, such as whether a
+/// block loops.
+///
+/// Returns null if the command has no state to read.
 pub fn state(command: &str, target: &Target, cx: &mut App) -> Result<Value, Error> {
     let spec = find(command).ok_or_else(|| Error::NoSuchCommand {
         command: command.to_owned(),
@@ -389,8 +427,10 @@ pub fn state(command: &str, target: &Target, cx: &mut App) -> Result<Value, Erro
     }
 }
 
-/// Whether `command` can run now, aimed at `target`: this system has what
-/// it does, and there's what it acts on.
+/// Returns `true` if `command` can run on `target` now.
+///
+/// This system must support the command, and there must be a window or a block
+/// for it to act on.
 pub fn can_run(command: &str, target: &Target, cx: &mut App) -> bool {
     let Some(spec) = find(command) else {
         return false;
@@ -404,7 +444,7 @@ pub fn can_run(command: &str, target: &Target, cx: &mut App) -> bool {
         registry::Scope::Window | registry::Scope::Blocks => {
             spec.opens_window && target.window.is_none() || target::window(target, cx).is_ok()
         }
-        registry::Scope::EveryBlock => !player_window::all::views(cx).is_empty(),
+        registry::Scope::EveryBlock => !player_window::all::blocks(cx).is_empty(),
         registry::Scope::Block => target::block(target, cx).is_ok(),
     };
     there && spec.check_target(target).is_ok()

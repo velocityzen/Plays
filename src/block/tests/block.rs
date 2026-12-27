@@ -15,7 +15,7 @@ pub(super) fn opened(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> 
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -52,7 +52,7 @@ fn a_live_stream_is_recorded_to_seek_back_in_as_settings_say(cx: &mut TestAppCon
     };
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     let open = |cx: &mut VisualTestContext| {
@@ -638,7 +638,7 @@ fn opened_or_failed(window: PlayerWindowHandle, cx: &mut VisualTestContext) -> E
     let block = |cx: &TestAppContext| {
         window
             .read_with(cx, |player_window, _| {
-                player_window.players().first().cloned()
+                player_window.all_blocks().first().cloned()
             })
             .unwrap()
     };
@@ -716,7 +716,7 @@ fn played_on_to(block: &Entity<Block>, file: &str, cx: &mut VisualTestContext) -
         view.is_playing() && view.file() == Some(&fixture(file))
     });
     assert!(on, "it plays on to {file}");
-    block.read_with(cx, |view, _| view.player().run_into_from().is_some())
+    block.read_with(cx, |view, _| view.player().previous_serial().is_some())
 }
 
 /// A window whose blocks play files opened at once as a playlist, each
@@ -799,14 +799,14 @@ fn what_a_sound_file_runs_into_is_let_go_of_as_it_moves_away(cx: &mut TestAppCon
     block.update(&mut cx, |view, _| view.play());
     let ran_on = testing::play_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| {
-            (view.opened_ahead()).is_some_and(|(_, player, _)| player.run_into_from().is_some())
+            (view.opened_ahead()).is_some_and(|(_, player, _)| player.previous_serial().is_some())
         })
     });
     assert!(ran_on, "it ran on");
     block.update(&mut cx, |view, _| view.seek(Seconds(0.0)));
     block.update(&mut cx, |view, cx| view.background_tick(cx));
     let ran_into = block.read_with(&cx, |view, _| {
-        (view.opened_ahead()).map(|(_, player, _)| player.run_into_from().is_some())
+        (view.opened_ahead()).map(|(_, player, _)| player.previous_serial().is_some())
     });
     assert_ne!(ran_into, Some(true), "let go of");
     assert_eq!(
@@ -915,7 +915,7 @@ fn a_block_tells_once_each_change_to_its_record(cx: &mut TestAppContext) {
     let block = opened(window, &mut cx);
     block.update(&mut cx, |block, _| block.pause());
     // What it has to show is decoded, and what that says of the file told.
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     let told = Rc::new(Cell::new(0));
     let heard = Rc::clone(&told);
     let _subscription = cx.update(|_, cx| {
@@ -993,7 +993,7 @@ fn a_block_played_to_its_end_tells_so_then_nothing_more(cx: &mut TestAppContext)
         .unwrap();
     let block = opened(window, &mut cx);
     block.update(&mut cx, |block, _| block.pause());
-    testing::caught_up(&mut cx, testing::STEP);
+    testing::wait_until_caught_up(&mut cx, testing::STEP);
     // Whether it had played out, as it told of each change.
     let told = Rc::new(RefCell::new(Vec::new()));
     let heard = Rc::clone(&told);

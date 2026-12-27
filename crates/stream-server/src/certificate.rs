@@ -1,7 +1,9 @@
-//! What the server proves itself with to another Plays, which gets media
-//! over TLS: a certificate for one of this computer's addresses, signed by
-//! its own key. The other Plays is told it over the connection that pairing
-//! seals, and takes no other for the server's. The key stays in memory.
+//! The certificate with which the server proves its identity over TLS.
+//!
+//! Only a complete media player uses it, see `Profile::is_player`. The
+//! certificate is for one address of this computer, and the server signs it
+//! with its own key. The player gets the certificate before it connects, and
+//! trusts no other. The key stays in memory.
 
 use std::fmt;
 use std::net::IpAddr;

@@ -1,6 +1,7 @@
-//! `playback`: playing a block, its chapters, the files beside it in its
-//! folder, and how fast; and every block in a window, or in every window,
-//! at once.
+//! Commands and events for playback (`block.playback.`).
+//!
+//! They play, pause and seek, and change the speed. They also go to other
+//! chapters, and to other files in the same folder.
 
 use std::path::PathBuf;
 
@@ -18,9 +19,10 @@ use crate::block::Direction;
 use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
 use crate::time::Seconds;
-use media::source::{self, has_zero};
+use media::source::{self, contains_nul};
 use media::tempo::{MAX_SPEED, MIN_SPEED};
 
+/// The commands for playback.
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.play_pause",
@@ -486,7 +488,7 @@ const PLAYHEAD: &[EventField] = &[
     ),
 ];
 
-/// How files play: the blocks' events about them.
+/// The events for playback.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.playback.loop.on",
@@ -692,7 +694,7 @@ struct PlayFile {
 fn file(args: Args) -> Result<PathBuf, Error> {
     let PlayFile { path: given } = args.read()?;
     let path = source::addressed(&given);
-    if !path.is_absolute() || has_zero(&path) {
+    if !path.is_absolute() || contains_nul(&path) {
         let why = format!("{given}: give a file's full path");
         return Err(Error::bad_args(args.command, why));
     }
@@ -747,17 +749,20 @@ fn seek_step(cx: &App) -> Seconds {
     Seconds(f64::from(cx.global::<Settings>().seek_step_seconds))
 }
 
-/// Play the block in front at `speed`.
+/// Returns the action that sets the playback speed of the active block. Normal
+/// speed is 1.
 pub fn set_speed(speed: f64) -> Run {
     Run::with("block.playback.set_speed", json!({"speed": speed}))
 }
 
-/// Play the block in front from the start of chapter `number`, from 1.
+/// Returns the action that moves the active block to the start of a chapter.
+/// The first chapter is 1.
 pub fn go_to_chapter(number: usize) -> Run {
     Run::with("block.playback.go_to_chapter", json!({"number": number}))
 }
 
-/// Play the block in front from `percent` of the way through its file.
+/// Returns the action that moves the active block to `percent` of the duration
+/// of its file, from 0 to 100.
 pub fn seek_to_percent(percent: usize) -> Run {
     Run::with(
         "block.playback.seek_to_percent",

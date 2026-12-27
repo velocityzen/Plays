@@ -1,8 +1,10 @@
-//! This computer's name, as people know it: on macOS the name Sharing
-//! settings give it (the System Configuration framework's computer name),
-//! elsewhere its host name, up to the first dot.
+//! The name of this computer, as its user knows it.
+//!
+//! On macOS, this is the computer name in the Sharing settings. On other
+//! systems, it is the host name up to the first dot.
 
-/// What this computer is called, or "Plays" where the system won't say.
+/// Returns the name of this computer, or "Plays" if the system does not
+/// provide one.
 pub fn name() -> String {
     let named = platform_name()
         .map(|name| name.trim().to_owned())

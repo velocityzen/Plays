@@ -1,10 +1,16 @@
-//! CEA-608 and CEA-708 captions carried in a video's own packets: ATSC
-//! A/53 Part 4's `cc_data` in H.264's and HEVC's SEI and in MPEG-2's user
-//! data, and MPEG-2's SCTE-20 and DVD forms of 608's. They're read as
-//! FFmpeg's decoders read them onto frames (`packet`), without decoding
-//! the video, and put in the order the pictures show in (`order`): each
-//! pair three bytes, as FFmpeg's `eia_608` decoder takes them, of the
-//! first field and of DTVCC packets, which `Cea708` decodes.
+//! Reads CEA-608 and CEA-708 closed captions from the packets of a video.
+//!
+//! Broadcast video carries captions inside the video stream. This module finds
+//! them without decoding the video.
+//!
+//! 1. [`Captions`] reads the captions of each packet, in decoding order.
+//! 2. [`Ordered`] puts them in the order in which the pictures show.
+//! 3. [`Cea708`] decodes CEA-708 captions to text. FFmpeg can decode CEA-608
+//!    captions.
+//!
+//! The data between these steps consists of triplets. A triplet has three
+//! bytes: a byte of flags and two bytes of data. [`Kind`] says which triplets
+//! belong to which captions.
 
 mod cea708;
 mod order;

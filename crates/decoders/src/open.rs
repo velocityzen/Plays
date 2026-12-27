@@ -1,28 +1,27 @@
-//! A decoder opened for a stream: on the GPU where that's asked and it
-//! can, else in software; and one from a pool, HEVC of more than one layer
-//! given its base layer alone on the GPU.
+//! Functions that open a decoder, on the GPU or in software.
 
 use ffmpeg::codec;
 use ffmpeg_next as ffmpeg;
 
 use crate::base_layer::BaseLayer;
 use crate::pool::{Key, Pool, Pooled};
-use crate::{Error, Hardware, Result, attach, instead_of};
+use crate::{Error, Hardware, Result, attach, hardware_alternative};
 
-/// How a decoder is opened.
+/// The options for opening a decoder.
 #[derive(Clone, Copy)]
 pub struct Opening<'a> {
-    /// On the GPU, where it can.
+    /// Whether to use the GPU if possible.
     pub hardware: bool,
-    /// How many threads it decodes on, on the GPU or not.
+    /// Returns the number of threads for the decoder. The argument is whether
+    /// the decoder uses the GPU.
     pub threads: &'a dyn Fn(bool) -> usize,
-    /// What's set on its context before it opens, besides its threads and
-    /// a ProRes tag.
+    /// Changes the context of the decoder before it opens. The number of
+    /// threads is set after this.
     pub set_up: &'a dyn Fn(&mut codec::context::Context),
 }
 
 impl Opening<'_> {
-    /// As this, in software.
+    /// Returns the same options without the GPU.
     pub fn in_software(self) -> Self {
         Self {
             hardware: false,
@@ -31,15 +30,20 @@ impl Opening<'_> {
     }
 }
 
-/// A decoder for the stream of `parameters`, opened as `opening` says,
-/// and the hardware it decodes on: on the GPU where it asks and the GPU
-/// opens the stream, else in software.
+/// Opens a decoder for a stream, and returns it with the hardware that it
+/// uses.
 ///
-/// FFmpeg picks libdav1d for AV1, which decodes only in software; its own
-/// AV1 decoder, which decodes only on the GPU (`Hardware::only`), is
-/// taken where the GPU decodes AV1. FFmpeg's format negotiation falls
-/// back to software by itself where the GPU opens a stream it can't
-/// decode (a profile or size it lacks).
+/// The decoder uses the GPU if `opening` allows it and the GPU accepts the
+/// stream. Otherwise it works in software, and the hardware is `None`.
+///
+/// FFmpeg can change to software by itself later, for example if the GPU does
+/// not support the profile or the size of the stream. Use
+/// [`is_hardware_frame`](crate::is_hardware_frame) to check a frame.
+///
+/// # Errors
+///
+/// Returns [`Error::NoDecoder`] if FFmpeg has no decoder for the codec.
+/// Returns [`Error::Open`] if the decoder cannot be opened in software either.
 pub fn open(
     parameters: &codec::Parameters,
     opening: Opening<'_>,
@@ -51,7 +55,10 @@ pub fn open(
     }
     (opening.set_up)(&mut context);
     let default = ffmpeg::decoder::find(context.id()).ok_or(Error::NoDecoder(parameters.id()))?;
-    let instead = opening.hardware.then(|| instead_of(&default)).flatten();
+    let instead = opening
+        .hardware
+        .then(|| hardware_alternative(&default))
+        .flatten();
     let only = instead.is_some();
     let codec = instead.unwrap_or(default);
     let api = if opening.hardware {
@@ -80,11 +87,21 @@ pub fn open(
     }
 }
 
-/// A decoder of the stream of `parameters` from `pool`: one it keeps, of
-/// the stream's key, where `reuse` and the GPU's asked for, else one
-/// opened as `opening` says and held by it. With it, the hardware it
-/// decodes on, and what keeps HEVC of more than one layer to its base
-/// layer on the GPU, which takes that alone.
+/// Gets a decoder for a stream from `pool`, or opens a new one that returns to
+/// `pool` later.
+///
+/// If `reuse` is `true` and `opening` allows the GPU, the function first looks
+/// for a decoder that the pool kept for the same stream. If there is none, it
+/// opens one in the same way as [`open`].
+///
+/// The result has three parts: the decoder, the hardware that it uses, and a
+/// filter. If there is a filter, the decoder accepts only the base layer of
+/// the stream. Pass each packet through [`BaseLayer::packet`] first.
+///
+/// # Errors
+///
+/// Returns [`Error::NoDecoder`] if FFmpeg has no decoder for the codec.
+/// Returns [`Error::Open`] if the decoder cannot be opened in software either.
 pub fn open_pooled(
     pool: &'static Pool,
     parameters: &codec::Parameters,
@@ -107,7 +124,7 @@ pub fn open_pooled(
         return Ok((kept, on, base.map(|(base, _)| base)));
     }
     let (decoder, on) = open(used, opening)?;
-    let decoder = pool.opened(decoder, key, on);
+    let decoder = pool.register(decoder, key, on);
     let base = base.filter(|_| on.is_some()).map(|(base, _)| base);
     Ok((decoder, on, base))
 }

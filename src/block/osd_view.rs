@@ -1,9 +1,12 @@
-//! Notes over a block on what a shortcut did: a line of text, or a reel of
-//! tracks or tone mappings rolling to the one picked. They show for a
-//! moment, a reel longer, then fade out; where motion is reduced, reels
-//! don't roll and notes go at once.
-//! Over the block keys go to, the note that an update is ready stays above
-//! them until it's dismissed, or Plays restarts to install it.
+//! The view of the notes over a block (`osd`).
+//!
+//! A note is a line of text, or a reel that rolls to the selected value. It
+//! shows for a moment and then fades out. A reel shows longer than a text. If
+//! the system reduces motion, reels do not roll, and notes disappear at once.
+//!
+//! The active block also shows the note that an update is ready. It stays
+//! above the other notes until the user dismisses it, or until Plays restarts
+//! for the update.
 
 use std::time::Duration;
 
@@ -80,11 +83,13 @@ fn notes_column() -> Div {
         .gap(panel::NOTES_GAP)
 }
 
-/// The note saying what `notice` says of updating, with its buttons: an
-/// update ready's Dismiss and Restart Now, or, for Plays where it was
-/// downloaded, Not Now and Move to Applications. Pills as round as it is,
-/// it takes the mouse, for its buttons, so a click on it doesn't reach the
-/// block.
+/// Creates the note about updates that `notice` describes, with its two
+/// buttons.
+///
+/// If an update is ready, the buttons are Dismiss and Restart Now. If Plays
+/// runs from the folder where it was downloaded, they are Not Now and Move to
+/// Applications. The note takes all mouse events, so a click on it does not
+/// reach the block.
 pub fn update_note(notice: &Notice) -> Div {
     let (selector, said, buttons) = match notice {
         Notice::Ready(found) => (

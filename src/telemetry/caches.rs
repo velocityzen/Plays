@@ -1,6 +1,9 @@
-//! Letting go of what the app keeps to be quicker: every player's frames
-//! kept to seek onto, and the decoders the pool keeps for reuse. Each
-//! fills again as the app goes on.
+//! The contents of the caches that make playback faster, and the command that
+//! empties them.
+//!
+//! These are the frames that each player keeps for quick seeks, and the
+//! decoders that the decoder pool keeps for reuse. Both fill again as the app
+//! runs.
 
 use std::sync::Arc;
 
@@ -9,11 +12,11 @@ use gpui::{App, Task};
 use media::decoder::pool;
 use media::frame_cache::FrameCache;
 
-/// The frame cache of every player, each once, however many players
-/// share it.
+/// Returns the frame caches of all players. A cache that several players share
+/// is in the list once.
 pub fn frame_caches(cx: &App) -> Vec<Arc<FrameCache>> {
     let mut caches: Vec<Arc<FrameCache>> = Vec::new();
-    for block in crate::player_window::all::views(cx) {
+    for block in crate::player_window::all::blocks(cx) {
         let Some(cache) = block.read(cx).player().frame_cache() else {
             continue;
         };
@@ -24,9 +27,11 @@ pub fn frame_caches(cx: &App) -> Vec<Arc<FrameCache>> {
     caches
 }
 
-/// Let go of every frame each player's cache keeps, and close the
-/// decoders the pool keeps, off the main thread: closing one waits on the
-/// GPU.
+/// Removes all frames from the frame caches, and closes the unused decoders in
+/// the pool.
+///
+/// The work runs in the background, because closing a decoder waits for the
+/// GPU. Keep or detach the task, because dropping it cancels the work.
 pub fn clear(cx: &mut App) -> Task<()> {
     let caches = frame_caches(cx);
     cx.background_executor().spawn(async move {

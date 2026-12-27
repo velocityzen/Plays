@@ -1,9 +1,12 @@
-//! The panels a window's blocks show over their videos: the window's own,
-//! which blocks opened in it start out with; each changed for every block
-//! in the window as the window's change, and for every window and block as
-//! Settings' do. Showing video only, a window shows none of them, nor its
-//! own buttons, whatever they're set to, nor the toolbar, whose height it
-//! sheds where it's free to.
+//! The panels that the blocks of a window show over their videos.
+//!
+//! A window has its own set of panels, which new blocks in it start with. If
+//! the set of the window changes, all its blocks change. If Settings change,
+//! all windows and blocks change.
+//!
+//! A window can also show only its video. It then hides all panels, its
+//! buttons and the toolbar. It also gets smaller by the height of the toolbar,
+//! if it is not in full screen, maximized or tiled.
 
 use gpui::{App, Context, Decorations, Pixels, Tiling, Window, size};
 
@@ -12,20 +15,22 @@ use crate::settings::{OverVideo, Panel, Settings};
 use ui::theme::layout::WINDOW_MIN_SIZE;
 
 impl PlayerWindow {
-    /// The panels its blocks show over their videos, as those opened in it
-    /// start out.
+    /// Returns the panels that new blocks in this window show over their
+    /// videos.
     pub fn over_video(&self) -> OverVideo {
         self.over_video
     }
 
-    /// Whether it shows its video and nothing else.
+    /// Returns `true` if the window shows only its video.
     pub fn video_only(&self) -> bool {
         self.video_only
     }
 
-    /// Show its video and nothing else, or what it's set to again, as `on`
-    /// says. Free to, the window sheds the toolbar's height, keeping its
-    /// top, and takes it back after, however it was resized meanwhile.
+    /// Sets whether the window shows only its video.
+    ///
+    /// If possible, the window gets smaller by the height of the toolbar, and
+    /// its top edge stays in place. It gets the height back when this is
+    /// turned off, even if the user has resized it.
     pub fn set_video_only(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.video_only == on {
             return;
@@ -54,8 +59,10 @@ impl PlayerWindow {
         cx.notify();
     }
 
-    /// Show `panel`, or with none every panel, as `shown` has it, in it and
-    /// each of its blocks, whatever each showed; the others as they are.
+    /// Sets whether the window and all its blocks show `panel`, as in `shown`.
+    /// The other panels do not change.
+    ///
+    /// If `panel` is `None`, this sets all panels.
     pub fn show_panel(&mut self, panel: Option<Panel>, shown: OverVideo, cx: &mut Context<Self>) {
         self.over_video = self.over_video.with(panel, shown);
         for block in &self.blocks {
@@ -67,8 +74,7 @@ impl PlayerWindow {
         cx.notify();
     }
 
-    /// Show the panels `shown` has, and hide the others, in it and each of
-    /// its blocks, whatever each showed.
+    /// Sets all panels of the window and of its blocks to `shown`.
     pub fn show_over_video(&mut self, shown: OverVideo, cx: &mut Context<Self>) {
         self.show_panel(None, shown, cx);
     }
@@ -108,8 +114,8 @@ fn sheddable(window: &Window) -> Pixels {
     TOOLBAR_SPACE.min(room).max(Pixels::ZERO)
 }
 
-/// Show or hide each panel Settings show or hide, as they do, in every
-/// window and block.
+/// Applies later changes of the panels in Settings to all windows and blocks.
+/// Panels that did not change in Settings stay as they are.
 pub fn follow_settings(cx: &mut App) {
     let mut last = cx.global::<Settings>().over_video;
     cx.observe_global::<Settings>(move |cx| {

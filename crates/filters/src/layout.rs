@@ -1,44 +1,49 @@
-//! How a frame's samples lie in its planes, for the shaders to read them
-//! by: each plane's size, how many channels its pixels interleave, and
-//! the bits its samples hold. Frames the filters can't take have none:
-//! RGB, a palette's, those with alpha, big-endian or packed ones, and
-//! those stored bottom up.
+//! The memory layout of a frame, which the shaders need to read its samples.
 
 use ffmpeg_next::{ffi, frame};
 
-/// One of a frame's planes.
+/// The memory layout of one plane of a frame. A plane contains the samples of
+/// one or two color components.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plane {
-    /// Its size in samples, each way.
+    /// The number of pixels in a row.
     pub width: u32,
+    /// The number of rows.
     pub height: u32,
-    /// One, or two for both chroma interleaved, as NV12's.
+    /// The number of samples for each pixel. It is 2 if the plane contains
+    /// both chroma components, as in NV12, and 1 otherwise.
     pub channels: u32,
-    /// Bytes a sample: one, or two, little-endian.
+    /// The number of bytes for each sample: 1, or 2 in little-endian order.
     pub bytes: u32,
-    /// Bits a sample's value has.
+    /// The number of bits in the value of a sample.
     pub bits: u32,
-    /// How far up its container a value sits: 6 for P010's.
+    /// The number of unused bits below the value. It is 6 for P010.
     pub shift: u32,
-    /// Whether it holds chroma, whose edges are smoothed more gently.
+    /// Whether the plane contains chroma. Its edges are smoothed less.
     pub chroma: bool,
 }
 
 impl Plane {
-    /// The bytes a row of it takes, padding left out.
+    /// Returns the number of bytes in a row, without the padding at its end.
     pub fn row_bytes(&self) -> usize {
         (self.width * self.channels * self.bytes) as usize
     }
 }
 
-/// A frame's planes, in the frame's order.
+/// The memory layout of all planes of a frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layout {
+    /// The planes, in the order of the frame.
     pub planes: Vec<Plane>,
 }
 
 impl Layout {
-    /// A frame in memory's, if the filters take it.
+    /// Returns the layout of a frame in main memory, or `None` if the filters
+    /// do not support its format.
+    ///
+    /// RGB, palettes, transparency, floating point samples, big-endian samples
+    /// and packed formats are not supported. Frames that are stored with the
+    /// last row first are not supported either.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         // SAFETY: the frame is valid while borrowed; its format is read as
         // the number it is, and a descriptor looked up for it, FFmpeg's

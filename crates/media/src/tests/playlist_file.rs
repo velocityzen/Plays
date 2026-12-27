@@ -352,7 +352,7 @@ fn written_names_files_from_its_folder_and_streams_by_their_urls() {
     let mut sources = made(&lists, &["here.mp3", "in/1.mp3"]);
     sources.extend(made(&dir, &["album/2 two.flac"]));
     sources.push(stream("https://radio.example/live?id=1"));
-    let text = written(&sources, &lists);
+    let text = to_m3u(&sources, &lists);
     assert_eq!(
         text,
         "#EXTM3U\nhere.mp3\nin/1.mp3\n../album/2 two.flac\nhttps://radio.example/live?id=1\n"
@@ -370,7 +370,7 @@ fn written_names_files_on_another_disk_or_gone_in_full() {
     // The devices' folder is a file system of its own.
     let far = Source::File(PathBuf::from("/dev/null"));
     let gone = dir.join("gone.mp3");
-    let text = written(&[far, Source::File(gone.clone())], &dir);
+    let text = to_m3u(&[far, Source::File(gone.clone())], &dir);
     assert_eq!(text, format!("#EXTM3U\n/dev/null\n{}\n", gone.display()));
 }
 
@@ -386,7 +386,7 @@ fn written_names_a_file_read_back_as_another_by_its_url() {
         "C:drive.mp3",
     ];
     let sources = made(&dir, &names);
-    let text = written(&sources, &dir);
+    let text = to_m3u(&sources, &dir);
     for line in text.lines().skip(1) {
         assert!(line.starts_with("file:///"), "{line:?}");
     }

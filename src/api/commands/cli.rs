@@ -1,4 +1,5 @@
-//! `cli`: the command line, put where a terminal finds it.
+//! The command that installs the command line tool (`cli.`) in a folder where
+//! a terminal finds it.
 
 use std::fmt;
 use std::fs;
@@ -43,6 +44,7 @@ fn folder() -> PathBuf {
     PathBuf::from(FOLDER)
 }
 
+/// The command that installs the command line tool.
 pub const COMMANDS: &[Spec] = &[Spec::app_with(
     "cli.install",
     "Install Command Line Tool",

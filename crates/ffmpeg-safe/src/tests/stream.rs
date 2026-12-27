@@ -6,8 +6,8 @@ use ffmpeg_next::format::context::Input;
 use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
 use super::{
-    Described, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size, container_aspect,
-    frame_rate, is_subtitles, language, reordered, set_codec_tag,
+    CodecDescription, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size,
+    container_aspect, frame_rate, is_subtitles, language, reordered, set_codec_tag,
 };
 use crate::input_file;
 
@@ -32,7 +32,7 @@ fn takes_subtitles_for_text_as_ffmpeg_does() {
         Id::MICRODVD,
         Id::EIA_608,
     ] {
-        assert!(Described::of(id).text, "{id:?}");
+        assert!(CodecDescription::of(id).text, "{id:?}");
     }
     for id in [
         Id::HDMV_PGS_SUBTITLE,
@@ -41,25 +41,31 @@ fn takes_subtitles_for_text_as_ffmpeg_does() {
         Id::XSUB,
         Id::H264,
     ] {
-        assert!(!Described::of(id).text, "{id:?}");
+        assert!(!CodecDescription::of(id).text, "{id:?}");
     }
 }
 
 #[test]
 fn describes_a_codec_by_its_id_or_its_name() {
-    let h264 = Described::of(Id::H264);
+    let h264 = CodecDescription::of(Id::H264);
     assert_eq!(
         h264.long_name.as_deref(),
         Some("H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10")
     );
-    assert_eq!(Described::named("h264"), h264);
+    assert_eq!(CodecDescription::named("h264"), h264);
     assert!(!h264.intra_only);
-    assert!(Described::of(Id::PRORES).intra_only);
-    assert!(Described::named("subrip").text);
-    assert!(!Described::named("hdmv_pgs_subtitle").text);
-    assert_eq!(Described::named("no such codec"), Described::default());
-    assert_eq!(Described::named("sub\0rip"), Described::default());
-    assert_eq!(Described::of(Id::None), Described::default());
+    assert!(CodecDescription::of(Id::PRORES).intra_only);
+    assert!(CodecDescription::named("subrip").text);
+    assert!(!CodecDescription::named("hdmv_pgs_subtitle").text);
+    assert_eq!(
+        CodecDescription::named("no such codec"),
+        CodecDescription::default()
+    );
+    assert_eq!(
+        CodecDescription::named("sub\0rip"),
+        CodecDescription::default()
+    );
+    assert_eq!(CodecDescription::of(Id::None), CodecDescription::default());
 }
 
 /// The fixture's video, its stream's frame rates and pixels' shape set as

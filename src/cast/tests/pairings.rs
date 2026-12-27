@@ -86,13 +86,17 @@ fn pairings_are_saved_in_the_apps_folder_and_read_back() {
     let folder = Folder::for_test("airplay-pairings");
     let credentials = credentials();
     let pairings = Pairings::load(&folder, None);
-    let sender = pairings.sender();
+    let sender = pairings.sender_or_create();
     assert_eq!(sender.name, "Plays");
     pairings.keep("TV2", "Bedroom", Said::default(), &credentials);
     pairings.keep("TV1", "living room", Said::default(), &credentials);
 
     let again = Pairings::load(&folder, None);
-    assert_eq!(again.sender().id, sender.id, "known again by the same id");
+    assert_eq!(
+        again.sender_or_create().id,
+        sender.id,
+        "known again by the same id"
+    );
     assert_eq!(again.credentials("TV1"), Some(credentials.clone()));
     assert_eq!(again.credentials("TV3"), None);
     assert_eq!(
@@ -150,8 +154,8 @@ fn a_broken_file_is_no_pairings_and_is_kept_aside() {
 #[test]
 fn without_a_folder_they_are_kept_while_the_app_runs() {
     let pairings = Pairings::load(&Folder::default(), None);
-    let id = pairings.sender().id;
-    assert_eq!(pairings.sender().id, id);
+    let id = pairings.sender_or_create().id;
+    assert_eq!(pairings.sender_or_create().id, id);
     pairings.keep("TV1", "Den", Said::default(), &credentials());
     assert!(pairings.credentials("TV1").is_some());
 }

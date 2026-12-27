@@ -1,7 +1,9 @@
-//! Where the mixer's sound goes: an output device, through cpal, an AirPlay
-//! speaker, or nowhere. With no device to play through (none connected, or
-//! the one wanted isn't), the mixer is still run in time, so players keep
-//! playing, silently, and pick up where they are once a device is back.
+//! The place where the sound of a mixer goes.
+//!
+//! An [`AudioOutput`] plays a mixer through an output device of the system,
+//! through an AirPlay speaker, or nowhere. If no device is available, the
+//! output still runs the mixer in time. The players then continue without
+//! sound, and are at the correct position when a device is available again.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -27,7 +29,7 @@ const FIRST_RATE: u32 = 48_000;
 const SILENT_PERIOD: Duration = Duration::from_millis(10);
 /// Frames an output callback mixes at a time: what most devices ask for
 /// at once, and more.
-const MOST_CALLBACK_FRAMES: usize = 8192;
+const MAX_CALLBACK_FRAMES: usize = 8192;
 /// Frames in each packet sent to an AirPlay speaker, mixed at a time.
 const SPEAKER_FRAMES: usize = 352;
 /// How long an AirPlay speaker plays without an error before the format it
@@ -37,29 +39,39 @@ const SETTLED_AFTER: u32 = 10;
 /// with: `bluealsa`, `bluealsa:DEV=…,PROFILE=a2dp`.
 const BLUEALSA: &str = "bluealsa";
 
-/// An output device, as the system names it.
+/// An output device of the system.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct DeviceInfo {
-    /// What the system knows it by, the same from run to run (cpal's
-    /// `DeviceId` as text).
+    /// The id of the device. It stays the same when the program starts again.
+    /// It is the text form of the `DeviceId` of the `cpal` crate.
     pub id: String,
+    /// The name of the device, to show to the user.
     pub name: String,
-    /// It's connected by Bluetooth.
+    /// Whether the device is connected by Bluetooth. On Linux, this is only
+    /// known for the outputs of BlueALSA.
     pub bluetooth: bool,
-    /// It's the computer's own speakers, a laptop's, rather than headphones
-    /// plugged into it: as macOS says; never elsewhere.
+    /// Whether the device is the built-in speakers of the computer, and not
+    /// headphones that are plugged into it. This is always `false` on systems
+    /// other than macOS.
     pub built_in_speakers: bool,
 }
 
-/// A mixer for an output, at `master_volume`, made before the output so
-/// that players can play into it while the output is made elsewhere. It
-/// plays nowhere by `time`.
+/// Creates a mixer for an [`AudioOutput`].
+///
+/// You can create the mixer first, so that players can use it while another
+/// thread creates the output. The mixer starts at 48,000 Hz and changes to the
+/// sample rate of the device when the output opens it.
+///
+/// `master_volume` is from 0.0 to 1.0. `time` is the clock for the times when
+/// the mixer plays nowhere.
 pub fn mixer(master_volume: f32, time: Time) -> Arc<Mixer> {
     Mixer::on(FIRST_RATE, master_volume, time)
 }
 
-/// Every output device connected now that can play. Slow on some systems
-/// (ALSA opens each to see what it plays), so not for the UI thread.
+/// Returns every connected output device that can play.
+///
+/// This can be slow, because ALSA on Linux opens each device to check it. Do
+/// not call it on the UI thread.
 pub fn devices() -> Vec<DeviceInfo> {
     os::devices()
 }
@@ -116,8 +128,8 @@ fn can_play(device: &cpal::Device) -> bool {
     }
 }
 
-/// Whether device `id` is connected, or with `None` whether there is a
-/// default output.
+/// Returns `true` if the device with this id is connected. With `None`,
+/// returns `true` if the system has a default output device.
 pub fn is_connected(id: Option<&str>) -> bool {
     find(id).is_some()
 }
@@ -147,10 +159,11 @@ fn stream_latency(device: &cpal::Device) -> u32 {
     os::device_latency(device)
 }
 
-/// Call `changed` whenever an output device is connected or disconnected,
-/// from a thread of the system's, for as long as the app runs. Only on
-/// macOS, where nothing else tells; elsewhere the list is read again when
-/// it is shown.
+/// Calls `changed` each time an output device is connected or disconnected.
+///
+/// The calls come from a thread of the system, for as long as the program
+/// runs. Only macOS reports these changes. On other systems `changed` is never
+/// called, so read the list of [`devices`] again when you show it.
 pub fn watch_devices(changed: Box<dyn Fn() + Send + Sync>) {
     os::watch_devices(changed);
 }
@@ -162,49 +175,58 @@ mod os;
 #[path = "output+linux.rs"]
 mod os;
 
-/// What an output plays through.
+/// The device or speaker that an output plays through.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Playing {
-    /// The device asked for; `None` for the system's default, which the
-    /// stream follows as it changes where the system can.
+    /// The id of the requested device. `None` is the default device of the
+    /// system. Where the system supports it, the sound then follows a change
+    /// of the default device.
     pub id: Option<String>,
+    /// The name of the device, to show to the user.
     pub name: String,
+    /// The sample rate in Hz.
     pub rate: u32,
+    /// The number of channels.
     pub channels: u16,
 }
 
-/// Something that happened to the device an output plays through, for the
-/// app to act on. Reported from an audio thread.
+/// Something that happened to the device that an output plays through.
+///
+/// An audio thread reports these events, and the application must act on them.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum DeviceEvent {
-    /// It was disconnected or its stream broke: play through another, or
-    /// open it again.
+    /// The device was disconnected, or its stream failed. Play through another
+    /// device, or open this one again.
     Lost,
-    /// The system's default output changed, and the stream went with it.
+    /// The default device of the system changed, and the stream moved to the
+    /// new device. Call [`AudioOutput::followed_default`].
     Followed,
-    /// An AirPlay speaker played ten seconds without an error: the format
-    /// it plays in works there. Said once.
+    /// An AirPlay speaker played for ten seconds without an error, so its
+    /// audio format works. This event comes once.
     Settled,
-    /// An AirPlay speaker asks for this, by its own buttons, its touch or
-    /// its remote.
+    /// The user requested this command on an AirPlay speaker, with its
+    /// buttons, its touch surface or its remote control.
     Asked(Command),
-    /// An AirPlay speaker that leaves its volume to us was set to this, 0
-    /// to 1, on the speaker itself. Its sound is scaled to it from now on;
-    /// a stream opened to it later isn't, unless it's told.
+    /// The user changed the volume on an AirPlay speaker that leaves its
+    /// volume to the sender. The value is from 0.0 to 1.0.
+    ///
+    /// The current stream uses the new volume from now on. A later stream does
+    /// not know it, so the application must pass it on.
     Volume(f32),
 }
 
-/// Why an output can't play through a device.
+/// The reason that an output cannot play through a device.
 #[derive(Debug)]
 pub enum OpenError {
-    /// It isn't connected (or, for the default, there is no output at all).
+    /// The device is not connected. For the default device, the system has no
+    /// output device.
     Missing,
-    /// It is there, but wants to be paired with the PIN it shows first, as
-    /// an AirPlay receiver may.
+    /// The device is connected, but it must first be paired with the PIN that
+    /// it shows. Some AirPlay receivers require this.
     NeedsPin,
-    /// It is there, but asks for its password first.
+    /// The device is connected, but it requires its password first.
     NeedsPassword,
-    /// It is there but wouldn't play.
+    /// The device is connected, but it did not play, for the reason given.
     Failed(anyhow::Error),
 }
 
@@ -219,10 +241,11 @@ impl std::fmt::Display for OpenError {
     }
 }
 
-/// What plays through an output, for the speaker it plays through to
-/// show: set by whoever knows, from any thread, and read by the speaker's
-/// as it sends, which tells the speaker each change, once, and a speaker
-/// played through later what it is then.
+/// The media information that a speaker shows while it plays.
+///
+/// Any thread can set it. The thread that sends sound to the speaker reads it,
+/// and tells the speaker about each change once. A speaker that is connected
+/// later gets the current information.
 #[derive(Default)]
 pub struct Showing {
     now: Mutex<Option<NowPlaying>>,
@@ -231,7 +254,7 @@ pub struct Showing {
 }
 
 impl Showing {
-    /// What plays is `now`, or nothing.
+    /// Sets what plays now. `None` means that nothing plays.
     pub fn set(&self, now: Option<NowPlaying>) {
         let mut shown = self.now.lock();
         if *shown != now {
@@ -240,7 +263,7 @@ impl Showing {
         }
     }
 
-    /// What plays.
+    /// Returns what plays now, or `None` if nothing plays.
     pub fn now(&self) -> Option<NowPlaying> {
         self.now.lock().clone()
     }
@@ -257,9 +280,11 @@ impl Showing {
     }
 }
 
-/// The mixer and where its sound goes. Not `Send` (a cpal stream isn't
-/// everywhere), so it stays on the thread that made it, which waits while
-/// it opens a device: the app gives each a thread of its own.
+/// A mixer, and the device or speaker that plays it.
+///
+/// The type is not `Send`, because the audio stream of some systems is not. It
+/// must stay on the thread that created it. That thread blocks while a device
+/// opens, so give each output its own thread.
 pub struct AudioOutput {
     mixer: Arc<Mixer>,
     sink: Sink,
@@ -281,8 +306,8 @@ enum Sink {
 }
 
 impl AudioOutput {
-    /// An output of `mixer` (from `mixer`), playing nowhere until told
-    /// where.
+    /// Creates an output for a mixer that [`mixer`] creates. It plays nowhere
+    /// until you select a device or a speaker.
     pub fn with_mixer(mixer: Arc<Mixer>) -> Self {
         let sink = Sink::Silent(Silent::start(mixer.clone()));
         Self {
@@ -292,13 +317,14 @@ impl AudioOutput {
         }
     }
 
-    /// As it is, a speaker it plays through showing what `showing` says
-    /// plays.
-    pub fn showing(self, showing: Arc<Showing>) -> Self {
+    /// Sets the media information that an AirPlay speaker shows. It applies to
+    /// speakers that are connected after this call.
+    pub fn with_showing(self, showing: Arc<Showing>) -> Self {
         Self { showing, ..self }
     }
 
-    /// The device it plays through, if any.
+    /// Returns the device or speaker that the output plays through, or `None`
+    /// if it plays nowhere.
     pub fn playing(&self) -> Option<&Playing> {
         match &self.sink {
             Sink::Device { playing, .. } => Some(playing),
@@ -307,10 +333,17 @@ impl AudioOutput {
         }
     }
 
-    /// Play through device `id`, or the system's default with `None`, in its
-    /// own format: the mixer changes rate to it if it must. `on_event` hears
-    /// what happens to the device from then on. If it can't, it plays
-    /// nowhere.
+    /// Plays through the device with this id, or through the default device of
+    /// the system if `id` is `None`.
+    ///
+    /// The id is the [`DeviceInfo::id`] of the device. The mixer changes to
+    /// the sample rate of the device. From now on, `on_event` gets the events
+    /// of the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device is not connected or does not play. The
+    /// output then plays nowhere.
     pub fn play_through(
         &mut self,
         id: Option<&str>,
@@ -347,10 +380,17 @@ impl AudioOutput {
         Ok(self.playing().expect("it was just set"))
     }
 
-    /// Play through an AirPlay speaker, connected as `stream`, which says
-    /// through `events` if it goes; as device `id`, called `name`. The
-    /// mixer changes rate to the speaker's format's, and mixes a packet at
-    /// a time as each is due. `on_event` hears it go, or settle.
+    /// Plays through an AirPlay speaker that is connected as `stream`.
+    ///
+    /// `events` reports the events of the connection, and `on_event` gets the
+    /// ones that the application must act on. `id` and `name` describe the
+    /// speaker in [`playing`](Self::playing). The mixer changes to the sample
+    /// rate of the stream, and mixes each packet when it is due.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the system cannot start the thread that sends the
+    /// sound. The output then plays nowhere.
     pub fn play_to_speaker(
         &mut self,
         stream: AudioStream,
@@ -399,7 +439,8 @@ impl AudioOutput {
         }
     }
 
-    /// Play nowhere, keeping time, until told where.
+    /// Disconnects from the device or speaker. The mixer continues in time
+    /// without sound until you select another output.
     pub fn play_nowhere(&mut self) {
         if !matches!(self.sink, Sink::Silent(_)) {
             // The old one stops before the new one starts, so the two
@@ -409,9 +450,10 @@ impl AudioOutput {
         }
     }
 
-    /// The system's default output changed and the stream followed it:
-    /// what it plays through is called something else now, and is heard
-    /// that much later.
+    /// Reads the name and the latency of the new default device.
+    ///
+    /// Call this after [`DeviceEvent::Followed`]. It does nothing if the
+    /// output does not play through the default device.
     pub fn followed_default(&mut self) {
         if let Sink::Device {
             playing,
@@ -525,7 +567,7 @@ where
     let channels = config.channels as usize;
     let sample_rate = f64::from(config.sample_rate);
     // Made before, so the callback doesn't allocate.
-    let mut mix = vec![0.0f32; MOST_CALLBACK_FRAMES * SOURCE_CHANNELS];
+    let mut mix = vec![0.0f32; MAX_CALLBACK_FRAMES * SOURCE_CHANNELS];
 
     let stream = device.build_output_stream::<T, _, _>(
         config,
@@ -603,7 +645,7 @@ impl Speaker {
         on_event: impl Fn(DeviceEvent) + Send + 'static,
     ) -> std::io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        stream.give_up_once(Arc::clone(&stop));
+        stream.set_cancel_flag(Arc::clone(&stop));
         let name = playing.name.clone();
         let thread = std::thread::Builder::new()
             .name("airplay speaker".into())
@@ -677,7 +719,7 @@ fn speak(
             match event {
                 ReceiverEvent::Command(command) => on_event(DeviceEvent::Asked(command)),
                 ReceiverEvent::Volume(volume) => {
-                    if stream.set_by_speaker(volume) {
+                    if stream.note_speaker_volume(volume) {
                         on_event(DeviceEvent::Volume(volume));
                     }
                 }
@@ -732,7 +774,7 @@ impl Silent {
         let stop = Arc::new(AtomicBool::new(false));
         // In a test, on the time of its UI or a time the test steps, it
         // plays as far as the test moves that time on, which mixes it then.
-        if mixer.driven_by_test() {
+        if mixer.hand_to_test() {
             return Self {
                 stop,
                 mixer: Some(mixer),

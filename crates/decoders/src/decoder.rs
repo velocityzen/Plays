@@ -1,10 +1,4 @@
-//! A video decoder from a pool: on the GPU where it can, in software where
-//! the GPU can't open the stream, or from the next keyframe on where it
-//! keeps failing on it. Opened again after a seek where one on the GPU
-//! would show pictures from before it. Started on the GPU at an H.264
-//! keyframe of an open GOP, it passes over the pictures shown before that
-//! keyframe, which refer to pictures it never had. Its frames come out as decoded,
-//! on the GPU or in memory, or all in memory (`receive_in_memory`).
+//! A video decoder that changes to software if the GPU fails.
 
 use std::collections::VecDeque;
 use std::ops::Deref;
@@ -19,38 +13,47 @@ use crate::open::{Opening, open_pooled};
 use crate::pool::{self, Pool, Pooled};
 use crate::{Hardware, KEEPS_REFERENCES, ONE_AT_A_TIME, download, is_hardware_frame};
 
-/// How many errors in a row a decoder on the GPU makes before it's given
-/// up for one in software: one that only decodes on the GPU, or of a codec
-/// whose frames stand alone, at its first.
+/// The number of errors in a row after which a [`Decoder`] stops using the
+/// GPU.
+///
+/// It stops after the first error if the decoder works only on the GPU, or if
+/// each frame of the codec can be decoded alone.
 pub const ERROR_LIMIT: u32 = 8;
 
-/// How a `Decoder` opens, each time it does.
+/// The settings that a [`Decoder`] uses each time it opens.
 #[derive(Clone, Copy, Debug)]
 pub struct Setup {
-    /// What its packets' times are counted in.
+    /// The unit of the packet times.
     pub time_base: Rational,
-    /// Frames a second of its stream, for the pool to count playback by.
+    /// The number of frames per second in the stream. The pool uses it to
+    /// estimate the load of playback.
     pub frame_rate: f64,
-    /// The threads it decodes on.
+    /// The number of threads.
     pub threads: Threads,
-    /// What's set on its context before it opens, besides.
+    /// Changes the context of the decoder before it opens.
     pub set_up: fn(&mut codec::context::Context),
 }
 
-/// The threads a decoder decodes on, in software and on the GPU.
+/// The number of threads that a decoder uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Threads {
+    /// The number of threads in software.
     pub in_software: usize,
+    /// The number of threads on the GPU.
     pub on_gpu: usize,
 }
 
 impl Threads {
-    /// `in_software` in software; on the GPU one where it decodes a frame
-    /// at a time, whose frames threads would hold back, or of a codec
-    /// whose frames stand alone, a frame it can't decode failing as it's
-    /// given, not threads later; else as many.
+    /// Returns good thread counts for a stream, with `in_software` threads in
+    /// software.
+    ///
+    /// On the GPU, the count is 1 in two cases, and `in_software` in all
+    /// others. The first case is hardware that decodes one frame at a time,
+    /// where more threads only delay the frames. The second is a codec whose
+    /// frames can each be decoded alone, so that an error appears at the
+    /// packet that caused it.
     pub fn of(parameters: &codec::Parameters, in_software: usize) -> Self {
-        let intra_only = ffmpeg_safe::Described::of(parameters.id()).intra_only;
+        let intra_only = ffmpeg_safe::CodecDescription::of(parameters.id()).intra_only;
         Self {
             in_software,
             on_gpu: if ONE_AT_A_TIME || intra_only {
@@ -62,6 +65,21 @@ impl Threads {
     }
 }
 
+/// Decodes the video of one stream.
+///
+/// The decoder uses the GPU if possible. It changes to software if the GPU
+/// cannot open the stream or keeps failing. In the second case, decoding
+/// continues at the next keyframe.
+///
+/// After a seek, call [`reset`](Self::reset). A decoder on the GPU can still
+/// have pictures from before the seek. If the next keyframe depends on them,
+/// the decoder opens again by itself.
+///
+/// Decoding on the GPU can start at a keyframe of an open GOP in H.264. The
+/// decoder then leaves out the pictures that are shown before that keyframe,
+/// because they refer to pictures that it does not have.
+///
+/// The settings of the current FFmpeg decoder are available through [`Deref`].
 pub struct Decoder {
     pool: &'static Pool,
     parameters: codec::Parameters,
@@ -113,8 +131,15 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    /// For the stream of `parameters`, from `pool`, as `setup` says: on the
-    /// GPU where `hardware` asks and it can, else in software.
+    /// Opens a decoder for the stream with `parameters`.
+    ///
+    /// The decoder comes from `pool` and returns to it later. `hardware` is
+    /// whether to use the GPU if possible.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg has no decoder for the codec, or cannot open
+    /// it in software either.
     pub fn open(
         pool: &'static Pool,
         parameters: &codec::Parameters,
@@ -146,7 +171,8 @@ impl Decoder {
         })
     }
 
-    /// The hardware it decodes on now.
+    /// Returns the hardware that the decoder uses now, or `None` if it works
+    /// in software.
     pub fn hardware(&self) -> Option<Hardware> {
         self.hardware
     }
@@ -159,29 +185,31 @@ impl Decoder {
         self.hardware = Some(hardware);
     }
 
-    /// Whether the GPU declined it or failed on it since it opened.
+    /// Returns `true` if the GPU has refused the stream or failed since the
+    /// decoder opened. This is only for tests.
     #[cfg(any(test, feature = "testing"))]
     pub fn refused(&self) -> bool {
         self.refused
     }
 
-    /// Whether it takes each packet's base layer alone: HEVC of more than
-    /// one layer, on the GPU.
+    /// Returns `true` if the decoder uses only the base layer of each packet.
+    /// This is the case for HEVC streams with several layers on the GPU.
     pub fn base_layer_only(&self) -> bool {
         self.base.is_some()
     }
 
-    /// Which of its stream's keyframes start afresh, and which pictures
-    /// others refer to, where it can tell.
+    /// Returns the value that examines the keyframes of the stream, or `None`
+    /// if the stream is not H.264 or HEVC.
     pub fn keyframes(&self) -> Option<&Keyframes> {
         self.keyframes.as_ref()
     }
 
-    /// Let go of what it holds, for a seek. One on the GPU that keeps the
-    /// frames it refers to itself (VideoToolbox) still has them: it's
-    /// opened again at the next keyframe unless that one starts afresh,
-    /// as it would make frames after one that doesn't, an open GOP's, of
-    /// pictures from before the seek.
+    /// Removes all packets and frames that the decoder holds. Call this after
+    /// a seek, or to continue after [`send_eof`](Self::send_eof).
+    ///
+    /// VideoToolbox keeps its reference frames in spite of this. In that case,
+    /// the decoder opens again at the next keyframe, unless decoding can start
+    /// there without earlier frames.
     pub fn reset(&mut self) {
         self.decoder.flush();
         self.drained.clear();
@@ -189,15 +217,22 @@ impl Decoder {
         self.starting = true;
     }
 
-    /// Pass over the frames `discard` says, from the next packet on.
-    pub fn skip_frame(&mut self, discard: Discard) {
+    /// Sets which frames the decoder leaves out, starting with the next
+    /// packet.
+    pub fn set_skip_frame(&mut self, discard: Discard) {
         self.discard = discard;
         self.decoder.skip_frame(discard);
     }
 
-    /// Give it `packet`, once the frames it decoded are taken: one given
-    /// while it holds frames not taken, or after its end, is passed over. A
-    /// packet the GPU can't decode counts against it.
+    /// Sends a packet to the decoder.
+    ///
+    /// Take all available frames first. The packet is ignored if the decoder
+    /// still holds frames that nobody took, or if [`send_eof`](Self::send_eof)
+    /// was called before. After a change to software, all packets before the
+    /// next keyframe are also ignored.
+    ///
+    /// If the packet cannot be decoded, the function logs the error. Too many
+    /// errors on the GPU make the decoder change to software.
     pub fn send(&mut self, packet: &Packet) {
         if self.keyframe_wanted {
             if !packet.is_key() {
@@ -237,13 +272,17 @@ impl Decoder {
         }
     }
 
-    /// Tell it the stream has ended: what it holds comes out.
+    /// Tells the decoder that the stream has ended, so that it returns the
+    /// frames that it still holds.
     pub fn send_eof(&mut self) {
         let _ = self.decoder.send_eof();
     }
 
-    /// The next frame it decoded, as decoded, on the GPU or in memory, if
-    /// one is ready.
+    /// Writes the next decoded frame to `frame`, and returns `true` if there
+    /// is one.
+    ///
+    /// The pixels can be in GPU memory or in main memory. Use
+    /// [`is_hardware_frame`] to find out.
     pub fn receive(&mut self, frame: &mut frame::Video) -> bool {
         if let Some(drained) = self.drained.pop_front() {
             *frame = drained;
@@ -267,8 +306,11 @@ impl Decoder {
         }
     }
 
-    /// As `receive`, a frame on the GPU copied back to memory. Where that
-    /// fails, it goes on in software.
+    /// Writes the next decoded frame to `frame` in main memory, and returns
+    /// `true` if there is one.
+    ///
+    /// A frame in GPU memory is copied. If this fails, the decoder changes to
+    /// software, and the frame is lost.
     pub fn receive_in_memory(&mut self, frame: &mut frame::Video) -> bool {
         if !self.receive(frame) {
             return false;
@@ -287,20 +329,25 @@ impl Decoder {
         }
     }
 
-    /// Tell the pool it's played at `rate` times real time, where it
-    /// decodes on the GPU: playback the background makes room for.
-    pub fn playing(&self, rate: f64) {
+    /// Tells the pool that this decoder is used for playback, at `rate` times
+    /// the normal speed.
+    ///
+    /// Decoding in the background then leaves enough capacity for it. Call
+    /// this regularly while the video plays, because the pool forgets it after
+    /// 250 ms. The call has no effect if the decoder works in software.
+    pub fn report_playing(&self, rate: f64) {
         if self.hardware.is_none() {
             return;
         }
         let pixels = f64::from(self.decoder.width()) * f64::from(self.decoder.height());
         self.pool
-            .playing(self.id, pixels * self.setup.frame_rate * rate);
+            .report_playing(self.id, pixels * self.setup.frame_rate * rate);
     }
-    /// Open its decoder again, where it decodes now, holding nothing
-    /// decoded before: it goes on from the next keyframe, the packets till
-    /// then referring to pictures it doesn't hold. Kept as it was where it
-    /// can't be.
+    /// Opens the decoder again, in the same place (GPU or software) and
+    /// without any earlier pictures.
+    ///
+    /// Decoding continues at the next keyframe, and all packets before it are
+    /// ignored. If the decoder cannot be opened, the old one stays.
     pub fn reopen(&mut self) {
         if self.reopened() {
             self.keyframe_wanted = true;
@@ -346,16 +393,17 @@ impl Decoder {
         self.reopen_due = self.setup.threads.in_software != self.setup.threads.on_gpu;
     }
 
-    /// Decode on `threads` from now on, its decoder opened again on them.
+    /// Changes the number of threads. This opens the decoder again, as
+    /// [`reopen`](Self::reopen) does.
     pub fn set_threads(&mut self, threads: Threads) {
         self.setup.threads = threads;
         self.reopen();
     }
 
-    /// Go on in software from the next keyframe: where its decoder on the
-    /// GPU keeps failing, or a frame of it can't be copied back. Says
-    /// whether it does; not where it's in software already, or no decoder
-    /// there opens.
+    /// Changes to a decoder in software, and returns `true` if this succeeded.
+    ///
+    /// Decoding continues at the next keyframe. Returns `false` if the decoder
+    /// already works in software, or if no software decoder can be opened.
     pub fn give_up_gpu(&mut self) -> bool {
         if self.hardware.is_none() {
             return false;
@@ -470,7 +518,7 @@ impl Decoder {
         }
         self.errors += 1;
         self.decoder.spoil();
-        let at_once = only || ffmpeg_safe::Described::of(self.parameters.id()).intra_only;
+        let at_once = only || ffmpeg_safe::CodecDescription::of(self.parameters.id()).intra_only;
         if !at_once && self.errors < ERROR_LIMIT {
             return false;
         }
@@ -497,7 +545,8 @@ impl Deref for Decoder {
 /// frames stand alone, and VP9's and AV1's, whose keyframes replace every
 /// picture they refer to.
 fn every_keyframe_afresh(id: codec::Id) -> bool {
-    ffmpeg_safe::Described::of(id).intra_only || matches!(id, codec::Id::VP9 | codec::Id::AV1)
+    ffmpeg_safe::CodecDescription::of(id).intra_only
+        || matches!(id, codec::Id::VP9 | codec::Id::AV1)
 }
 
 /// A decoder of the stream of `parameters` from `pool`, as `setup` says:

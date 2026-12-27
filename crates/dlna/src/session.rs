@@ -1,11 +1,9 @@
-//! A session with a renderer: what it's to play set with its DIDL-Lite,
-//! then played, paused, sought and its volume set, each a SOAP action that
-//! waits for its answer. What it does comes from its events, through GENA
-//! subscriptions to a listener of the session's own, and from asking where
-//! it is every second and when an event says it does something else, which
-//! also tells when it's gone; both are told over a channel. When it's asked,
-//! and when what it says was heard, go by the session's clock, which a test
-//! steps.
+//! A session with a renderer.
+//!
+//! Each command is a request that waits for its answer. The session learns the
+//! state of the renderer in two ways. It subscribes to events, and it also
+//! asks for the position once a second. If the renderer stops answering, the
+//! session ends. All changes go to a channel.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener};
@@ -52,22 +50,23 @@ const LONGEST_SUBSCRIPTION: Duration = Duration::from_secs(3600);
 const EVENT_WITHIN: Duration = Duration::from_secs(10);
 /// How long an event or an unsubscribing has.
 const BRIEF: Duration = Duration::from_secs(2);
-/// What a session says as it goes.
+/// A change that a session reports.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
-    /// What it's doing, whenever that changes.
+    /// The playback status changed.
     Status(Status),
-    /// Its volume changed.
+    /// The volume changed.
     Volume(Volume),
-    /// The session is over; nothing more comes.
+    /// The session is over. This is the last event.
     Ended(Ended),
 }
 
+/// The reason that a session is over.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ended {
-    /// The renderer went away, or stopped answering.
+    /// The renderer is gone, or does not answer anymore.
     Gone,
-    /// It plays something it wasn't given here.
+    /// The renderer plays something that this session did not set.
     Replaced,
 }
 
@@ -976,7 +975,7 @@ fn poll(inner: &Inner, wake: &clock::Receiver<()>) -> Option<Ended> {
     None
 }
 
-/// A session with a renderer.
+/// A session with one renderer.
 pub struct Session {
     inner: Arc<Inner>,
     closing: Arc<Stopper>,
@@ -985,17 +984,30 @@ pub struct Session {
 }
 
 impl Session {
-    /// Start one with `device`: its events subscribed to where it has
-    /// them, and asked where it is from now on.
+    /// Starts a session with `device`.
+    ///
+    /// The session subscribes to events if the renderer has them, and starts
+    /// to ask for the position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer cannot be reached, or if a thread
+    /// cannot start.
     pub fn connect(device: &Device) -> Result<(Self, Receiver<Event>)> {
         Self::timed_by(device, Clock::system())
     }
 
-    /// As `connect`, timed by `clock`: when it's asked where it is, when
-    /// what it says was heard, and when its subscriptions are renewed. A
-    /// test steps the clock to have it asked.
+    /// Starts a session in the same way as [`connect`](Self::connect), but
+    /// measures time with `clock`.
+    ///
+    /// The clock controls when the session asks for the position, when it
+    /// renews its subscriptions, and the times in [`Status`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases as [`connect`](Self::connect).
     #[cfg(any(test, feature = "fake"))]
-    pub fn connect_by(device: &Device, clock: Clock) -> Result<(Self, Receiver<Event>)> {
+    pub fn connect_with_clock(device: &Device, clock: Clock) -> Result<(Self, Receiver<Event>)> {
         Self::timed_by(device, clock)
     }
 
@@ -1057,15 +1069,23 @@ impl Session {
         ))
     }
 
-    /// Ask where it is now, and this often from then on, as for a picture
-    /// that follows its sound; `None` goes back to once a second.
+    /// Asks for the position now, and then again after each interval `every`.
+    ///
+    /// Use a short interval if a picture must follow the sound of the
+    /// renderer. `None` restores the default of one second.
     pub fn poll_every(&self, every: Option<Duration>) {
         let every = every.map(|every| every.max(Duration::from_millis(10)));
         self.inner.state().poll_every = every;
         self.inner.wake();
     }
 
-    /// Give it `media` to play, as play then plays.
+    /// Sets the current media, without starting it. Call [`play`](Self::play)
+    /// to start it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer refuses, does not answer in time, or
+    /// is gone.
     pub fn load(&self, media: &Media) -> Result<()> {
         let given = {
             let mut state = self.inner.state();
@@ -1101,9 +1121,15 @@ impl Session {
         }
     }
 
-    /// Have it go on to `next` by itself once what it plays ends, or with
-    /// `None` to nothing: `Status::url` says when it did. Many renderers
-    /// can't, and refuse it.
+    /// Sets the media to play after the current media. `None` removes it.
+    ///
+    /// When the renderer starts the next media, [`Status::url`] changes. Many
+    /// renderers do not support this and refuse it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer refuses, does not answer in time, or
+    /// is gone.
     pub fn set_next(&self, next: Option<&Media>) -> Result<()> {
         // Ours before it has it, as it may go on to it at once; and still
         // once it's called off, as it may have gone on to it by then.
@@ -1117,7 +1143,12 @@ impl Session {
             .map(drop)
     }
 
-    /// Play it: paused before, it gets going till it's heard to play.
+    /// Starts or resumes playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer refuses, does not answer in time, or
+    /// is gone.
     pub fn play(&self) -> Result<()> {
         // Before it's told, as its event may come before its answer.
         self.inner.state().tells_to_play(self.inner.now());
@@ -1128,8 +1159,12 @@ impl Session {
         Ok(())
     }
 
-    /// Pause it: it's paused once it has taken that, though it may be yet
-    /// to be heard that it played.
+    /// Pauses playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer refuses, does not answer in time, or
+    /// is gone.
     pub fn pause(&self) -> Result<()> {
         self.inner.transport("Pause", &[])?;
         self.inner.state().tells(self.inner.now());
@@ -1138,7 +1173,13 @@ impl Session {
         Ok(())
     }
 
-    /// Go to `position` seconds in.
+    /// Moves to `position`, in seconds. The value is changed to a whole
+    /// second.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer refuses, does not answer in time, or
+    /// is gone.
     pub fn seek(&self, position: f64) -> Result<()> {
         let target = media::clock(position);
         let seek = |unit| {
@@ -1155,29 +1196,49 @@ impl Session {
         })
     }
 
-    /// Where it is now, as it says.
+    /// Asks for the current position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer refuses, does not answer in time, or
+    /// is gone.
     pub fn position(&self) -> Result<Position> {
         self.inner.position(soap::ANSWER)
     }
 
-    /// What it's doing now, as it says.
+    /// Asks for the current playback state.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer refuses, does not answer in time, or
+    /// is gone.
     pub fn transport_state(&self) -> Result<TransportState> {
         self.inner.transport_state(soap::ANSWER)
     }
 
-    /// What it's doing, as last told.
+    /// Returns the last known status, without a request.
     pub fn status(&self) -> Status {
         self.inner.state().status.clone()
     }
 
-    /// Its volume now, as it says.
+    /// Asks for the current volume.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer has no volume control, refuses, or
+    /// does not answer in time.
     pub fn volume(&self) -> Result<Volume> {
         let volume = self.inner.volume(soap::ANSWER)?;
         self.inner.update_volume(|it| *it = volume);
         Ok(volume)
     }
 
-    /// Its volume, 0 to 1.
+    /// Changes the volume, from 0.0 to 1.0.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer has no volume control, refuses, or
+    /// does not answer in time.
     pub fn set_volume(&self, level: f32) -> Result<()> {
         let level = level.clamp(0.0, 1.0);
         let percent = ((level * 100.0).round() as u32).to_string();
@@ -1191,6 +1252,12 @@ impl Session {
         Ok(())
     }
 
+    /// Mutes or unmutes the renderer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the renderer has no volume control, refuses, or
+    /// does not answer in time.
     pub fn set_muted(&self, muted: bool) -> Result<()> {
         self.inner.call(
             self.inner.rendering_control()?,
@@ -1205,7 +1272,7 @@ impl Session {
         Ok(())
     }
 
-    /// Stop it playing, and end the session.
+    /// Stops playback and ends the session.
     pub fn stop(self) {
         if let Err(err) = self.inner.transport("Stop", &[]) {
             log::debug!("dlna: stop: {err}");

@@ -106,13 +106,13 @@ fn a_frame_longer_than_any_plays_is_refused_before_it_is_resampled() {
     let session = session(&shared);
     // Ten seconds at the least rate, resampled to 48 kHz, but for what
     // the resampler holds back.
-    decoder.decoded = silence(10_000, LEAST_RATE);
+    decoder.decoded = silence(10_000, MIN_RATE);
     decoder.process(&session).unwrap();
     let resampled = queued(&source);
     assert!((479_000..=480_000).contains(&resampled), "{resampled}");
     // A sample more, or a thousand seconds' worth, isn't.
     for samples in [10_001, 1_000_000] {
-        decoder.decoded = silence(samples, LEAST_RATE);
+        decoder.decoded = silence(samples, MIN_RATE);
         assert!(decoder.process(&session).is_err(), "{samples}");
         assert_eq!(queued(&source), resampled);
     }
@@ -220,7 +220,7 @@ fn files_of_one_sound_resampled_run_into_each_other_as_one() {
     let frames = (split + rest) * 48_000 / 44_100 - 100;
     let mut mix = vec![0.0; frames * SOURCE_CHANNELS];
     mixer.mix(&mut mix, 0.0, Instant::now());
-    assert!(next_source.run_into.load(Ordering::Relaxed));
+    assert!(next_source.started_by_previous.load(Ordering::Relaxed));
     // Each of its samples as near the tone as it moves in a frame: each
     // file is resampled on its own, so the next's may be off by part of
     // one. A sample lost or added at the join is that far off.

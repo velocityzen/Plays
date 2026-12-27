@@ -1,6 +1,8 @@
-//! What Settings' search finds: rows with each word typed, case aside, in
-//! their label, their hint or their choices' names, or in their card's
-//! heading or their pane's name, which find all theirs.
+//! The search in the Settings window.
+//!
+//! It finds the rows that contain every word of the query in the label, the
+//! description or the choices. If the title of a card or the name of a pane
+//! matches, all of its rows match. Upper and lower case are equal.
 
 use super::form::Group;
 

@@ -1,8 +1,13 @@
-//! What PlayCast keeps between runs, in `playcast` in the user's config
-//! folder: what it acts as, who it is to the senders that paired with it,
-//! on AirPlay and as a Plays, so a restart does not ask them to pair
-//! again, what DLNA and Google Cast senders know it by, and how its window
-//! is laid out.
+//! The files that PlayCast keeps between runs, in the folder `playcast` of the
+//! user's config folder.
+//!
+//! The files hold these things:
+//!
+//! - the settings
+//! - the identities for AirPlay and for Plays, with the paired senders, so
+//!   that senders do not pair again after a restart
+//! - the ids that DLNA and Google Cast senders know PlayCast by
+//! - the layout of the window
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -18,17 +23,18 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::device::{Device, SignIn};
 use crate::speed::{Late, Speed};
 
-/// The folder it keeps its files in.
+/// The folder that holds the files of PlayCast.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Folder(PathBuf);
 
 impl Folder {
-    /// The user's: `playcast` in the system's config folder, if it has one.
+    /// Returns the folder of the user, or `None` if the system has no config
+    /// folder.
     pub fn user() -> Option<Self> {
         dirs::config_dir().map(|config| Self(config.join("playcast")))
     }
 
-    /// The one at `path`.
+    /// Returns the folder at `path`.
     #[cfg(test)]
     pub fn at(path: impl Into<PathBuf>) -> Self {
         Self(path.into())
@@ -39,21 +45,25 @@ impl Folder {
     }
 }
 
-/// What it acts as.
+/// The settings of PlayCast.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The device to emulate. The default is an Apple TV 4K.
     pub device: Device,
-    /// What senders list it as.
+    /// The name that senders show for the device. The default is "PlayCast".
     pub name: String,
+    /// The way that senders sign in to an AirPlay device. The default is a
+    /// PIN.
     pub sign_in: SignIn,
-    /// Its password, when senders sign in with one.
+    /// The password for [`SignIn::Password`]. The default is empty.
     pub password: String,
-    /// How fast it fetches what it plays.
+    /// The speed limit for fetches. The default is no limit.
     pub speed: Speed,
-    /// How late it answers senders.
+    /// The delay of the answers to senders. The default is no delay.
     pub late: Late,
-    /// What it says it can do, acting as a Plays.
+    /// The capabilities to report when PlayCast emulates a Plays. The default
+    /// is [`plays_default`].
     #[serde(with = "told")]
     pub plays: Capabilities,
 }
@@ -72,8 +82,10 @@ impl Default for Settings {
     }
 }
 
-/// What it says it can do as a Plays till that's set: every codec and
-/// kind of ProRes decoded on its GPU, PQ and HLG, a 4K screen and stereo.
+/// Returns the default capabilities of an emulated Plays.
+///
+/// It decodes every codec and every kind of ProRes on the GPU. It shows PQ and
+/// HLG on a 4K screen, and plays stereo sound.
 pub fn plays_default() -> Capabilities {
     Capabilities {
         decodes: Codec::ALL.into(),
@@ -88,11 +100,14 @@ pub fn plays_default() -> Capabilities {
 mod told {
     use super::{BTreeMap, Capabilities, Deserialize, Deserializer, Serialize, Serializer};
 
+    /// Writes capabilities in the form of the TXT record that advertises them.
     pub fn serialize<S: Serializer>(told: &Capabilities, to: S) -> Result<S::Ok, S::Error> {
         let txt: BTreeMap<&str, String> = told.txt().into_iter().collect();
         txt.serialize(to)
     }
 
+    /// Reads capabilities that [`serialize`] wrote. Values that cannot be read
+    /// are left out.
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Capabilities, D::Error> {
         let txt = BTreeMap::<String, String>::deserialize(from)?;
         Ok(Capabilities::from_txt(|key| {
@@ -109,26 +124,29 @@ const CHROMECAST: &str = "chromecast.json";
 const LAYOUT: &str = "layout.json";
 
 impl Settings {
-    /// As kept in `folder`; the defaults where none are, or they can't be
-    /// read.
+    /// Reads the settings from `folder`. Returns the defaults if there is no
+    /// file, or if it cannot be read.
     pub fn read(folder: &Folder) -> Self {
         read(folder, SETTINGS).unwrap_or_default()
     }
 
+    /// Saves the settings in `folder`.
     pub fn write(&self, folder: &Folder) -> io::Result<()> {
         write(folder, SETTINGS, self)
     }
 }
 
-/// How its window is laid out: the groups folded to their headings, by
-/// their headings, and whether the log shows.
+/// The layout of the window.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Layout {
+    /// The headings of the groups that are folded.
     pub folded: BTreeSet<String>,
+    /// Whether the log is shown.
     pub log: bool,
-    /// Whether the columns beside the video show.
+    /// Whether the column to the left of the video is shown.
     pub left: bool,
+    /// Whether the column to the right of the video is shown.
     pub right: bool,
 }
 
@@ -143,21 +161,24 @@ impl Default for Layout {
     }
 }
 
-/// A panel of the window's, which can be hidden: a column beside the
-/// video, or the log under it.
+/// A panel of the window that the user can hide.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pane {
+    /// The column to the left of the video.
     Left,
+    /// The log under the video.
     Log,
+    /// The column to the right of the video.
     Right,
 }
 
 impl Pane {
+    /// All panels, from left to right.
     pub const ALL: [Self; 3] = [Self::Left, Self::Log, Self::Right];
 }
 
 impl Layout {
-    /// Whether `pane` shows.
+    /// Returns `true` if `pane` is shown.
     pub fn shows(&self, pane: Pane) -> bool {
         match pane {
             Pane::Left => self.left,
@@ -166,7 +187,7 @@ impl Layout {
         }
     }
 
-    /// Show `pane`, or hide it; whether that changed it.
+    /// Shows or hides `pane`. Returns `true` if this changed the layout.
     pub fn show(&mut self, pane: Pane, shown: bool) -> bool {
         let at = match pane {
             Pane::Left => &mut self.left,
@@ -176,19 +197,24 @@ impl Layout {
         std::mem::replace(at, shown) != shown
     }
 
-    /// As kept in `folder`; every group open and every panel shown where
-    /// none is, or it can't be read.
+    /// Reads the layout from `folder`.
+    ///
+    /// If there is no file, or if it cannot be read, every group is open and
+    /// every panel is shown.
     pub fn read(folder: &Folder) -> Self {
         read(folder, LAYOUT).unwrap_or_default()
     }
 
+    /// Saves the layout in `folder`.
     pub fn write(&self, folder: &Folder) -> io::Result<()> {
         write(folder, LAYOUT, self)
     }
 }
 
-/// Who it is on AirPlay as kept in `folder`; a new one where none is, or
-/// it can't be read, which is kept from then on.
+/// Reads the AirPlay identity from `folder`.
+///
+/// If there is no file, or if it cannot be read, this creates a new identity
+/// and saves it.
 pub fn airplay_identity(folder: &Folder) -> Identity {
     if let Some(kept) = read::<KeptIdentity>(folder, AIRPLAY).and_then(KeptIdentity::identity) {
         return kept;
@@ -200,7 +226,7 @@ pub fn airplay_identity(folder: &Folder) -> Identity {
     identity
 }
 
-/// Keep `identity` in `folder`, for the next run.
+/// Saves the AirPlay identity in `folder` for the next run.
 pub fn keep_airplay_identity(folder: &Folder, identity: &Identity) -> io::Result<()> {
     write(folder, AIRPLAY, &KeptIdentity::of(identity))
 }
@@ -255,17 +281,18 @@ impl KeptIdentity {
     }
 }
 
-/// Who it is to other Plays: the seed of its key (`peers::identity`), and
-/// the senders that paired with it, oldest first, each with the name it
-/// said as it paired.
+/// The identity of an emulated Plays, with the senders that paired with it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct PlaysIdentity {
+    /// The secret that the key pair is made from. See [`peers::identity`].
     pub secret: [u8; 32],
+    /// The paired senders, with the oldest first. Each has the name that it
+    /// gave when it paired, or `None` if it gave no name.
     pub senders: Vec<(Controller, Option<String>)>,
 }
 
 impl PlaysIdentity {
-    /// A new one, its key made at random, that no sender paired with.
+    /// Creates an identity with a random key and no paired senders.
     pub fn new() -> Self {
         Self {
             secret: peers::Identity::new("").secret(),
@@ -274,8 +301,10 @@ impl PlaysIdentity {
     }
 }
 
-/// Who it is to other Plays as kept in `folder`; a new one where none is,
-/// or it can't be read, which is kept from then on.
+/// Reads the identity of the emulated Plays from `folder`.
+///
+/// If there is no file, or if it cannot be read, this creates a new identity
+/// and saves it.
 pub fn plays_identity(folder: &Folder) -> PlaysIdentity {
     if let Some(kept) = read::<KeptPlays>(folder, PLAYS).and_then(KeptPlays::identity) {
         return kept;
@@ -287,7 +316,7 @@ pub fn plays_identity(folder: &Folder) -> PlaysIdentity {
     identity
 }
 
-/// Keep `identity` in `folder`, for the next run.
+/// Saves the identity of the emulated Plays in `folder` for the next run.
 pub fn keep_plays_identity(folder: &Folder, identity: &PlaysIdentity) -> io::Result<()> {
     write(folder, PLAYS, &KeptPlays::of(identity))
 }
@@ -346,7 +375,8 @@ struct KeptRenderer {
     udn: String,
 }
 
-/// A new UDN: `uuid:` and a UUID made at random.
+/// Returns a new UDN, the unique name of a DLNA device. It is `uuid:` with a
+/// random UUID.
 pub fn new_udn() -> String {
     // Version 4's, and its variant.
     let bits = fastrand::u128(..) & !(0xf << 76) & !(0b11 << 62) | 4 << 76 | 0b10 << 62;
@@ -366,8 +396,10 @@ fn is_udn(udn: &str) -> bool {
     })
 }
 
-/// The UDN kept in `folder`; a new one where none is, or it can't be read,
-/// which is kept from then on.
+/// Reads the UDN from `folder`.
+///
+/// If there is no file, or if it holds no valid UDN, this creates a new one
+/// and saves it.
 pub fn udn(folder: &Folder) -> String {
     let kept = read::<KeptRenderer>(folder, DLNA).map(|kept| kept.udn);
     if let Some(udn) = kept.filter(|udn| is_udn(udn)) {
@@ -380,16 +412,19 @@ pub fn udn(folder: &Folder) -> String {
     udn
 }
 
-/// What Google Cast senders know it by: its id, 32 hex digits, and the
-/// certificate it shows.
+/// The identity that Google Cast senders know PlayCast by.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CastIdentity {
+    /// The id of the device, which is 32 hexadecimal digits.
     pub id: String,
+    /// The certificate that the device shows to senders.
     pub certificate: Certificate,
 }
 
 impl CastIdentity {
-    /// A new one, both made at random.
+    /// Creates an identity with a random id and a new certificate.
+    ///
+    /// Returns an error if the certificate cannot be created.
     pub fn new() -> io::Result<Self> {
         Ok(Self {
             id: format!("{:032x}", fastrand::u128(..)),
@@ -397,8 +432,11 @@ impl CastIdentity {
         })
     }
 
-    /// As kept in `folder`; a new one where none is, or it can't be read,
-    /// which is kept from then on.
+    /// Reads the identity from `folder`.
+    ///
+    /// If there is no file, or if it cannot be read, this creates a new
+    /// identity and saves it. Returns an error if the new certificate cannot
+    /// be created.
     pub fn read(folder: &Folder) -> io::Result<Self> {
         let kept = read::<KeptCast>(folder, CHROMECAST).and_then(KeptCast::identity);
         if let Some(kept) = kept {
@@ -409,7 +447,8 @@ impl CastIdentity {
         Ok(identity)
     }
 
-    /// Keep it in `folder`, for the next run.
+    /// Saves the identity in `folder` for the next run. A failure is only
+    /// logged.
     pub fn keep(&self, folder: &Folder) {
         let kept = KeptCast {
             id: self.id.clone(),

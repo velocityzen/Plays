@@ -1,4 +1,4 @@
-//! What the playback shortcuts do to a block.
+//! Changes to the playback of a block, for the shortcuts and the menu items.
 
 use gpui::{App, ClipboardItem, Context};
 
@@ -15,6 +15,7 @@ use media::tracks::TrackKind;
 const CHAPTER_RESTART: f64 = 2.0;
 
 impl Block {
+    /// Pauses the block if it plays, and otherwise starts it.
     pub fn play_pause(&mut self, cx: &mut Context<Self>) {
         if self.is_playing() {
             self.pause();
@@ -24,22 +25,26 @@ impl Block {
         cx.notify();
     }
 
+    /// Moves playback by a number of seconds. A negative number moves it back.
+    ///
+    /// The local player lands on the nearest keyframe in that direction. A
+    /// cast device seeks to the exact time.
     pub fn seek_by(&mut self, by: Seconds, cx: &mut Context<Self>) {
         self.playback.seek_by(by);
         cx.notify();
     }
 
-    /// Play from `time`, in seconds, here or there (each stops at the
-    /// end): where the seek bar was let go, say, which shows it until then.
+    /// Moves playback to `time`, here or on the cast device, and ends a drag
+    /// of the seek bar.
     pub fn seek_to(&mut self, time: Seconds, cx: &mut Context<Self>) {
         self.scrub = None;
         self.playback.seek(time);
         cx.notify();
     }
 
-    /// Play from `percent` of the way through its file, here or there, as
-    /// its seek bar has it there; with no length known, as for a live
-    /// stream, it says so.
+    /// Moves playback to `percent` of the length of the file, from 0 to 100.
+    ///
+    /// If the length is not known, as for a live stream, a note says so.
     pub fn seek_to_percent(&mut self, percent: f64, cx: &mut Context<Self>) {
         match self.duration() {
             Some(duration) => self.seek_to(Seconds(duration * percent / 100.0), cx),
@@ -47,9 +52,11 @@ impl Block {
         }
     }
 
-    /// Show the seek bar at `time` as it's dragged there, the picture
-    /// following it here (or, while it casts, waiting for it): from where
-    /// the drag `starts`, it plays on once it's let go if it played.
+    /// Shows the seek bar at `time` while the user drags it.
+    ///
+    /// The local picture follows the drag. A cast device seeks only when the
+    /// drag ends. `starts` is `true` for the first call of a drag. If the
+    /// block played then, it resumes after the drag.
     pub fn scrub(&mut self, time: Seconds, starts: bool, cx: &mut Context<Self>) {
         self.scrub = Some(time.0);
         if starts {
@@ -60,43 +67,51 @@ impl Block {
         cx.notify();
     }
 
-    /// Show the seek bar at `time` as a swipe takes it there, as `scrub`
-    /// does, noting where it is.
+    /// Shows the seek bar at `time` while a swipe moves it, and shows the time
+    /// in a note.
+    ///
+    /// Otherwise this is the same as [`scrub`](method@Self::scrub).
     pub fn swipe_to(&mut self, time: Seconds, starts: bool, cx: &mut Context<Self>) {
         self.scrub(time, starts, cx);
         self.note_change(time.to_string(), cx);
     }
 
-    /// The seek bar was let go at `time`: it shows there until it plays
-    /// from there, as `seek_to` has it.
+    /// Keeps the seek bar at `time` after a drag ends, until
+    /// [`seek_to`](Self::seek_to) moves playback there.
     pub fn let_go_of_bar(&mut self, Seconds(time): Seconds, cx: &mut Context<Self>) {
         self.scrub = Some(time);
         cx.notify();
     }
 
-    /// Copy the file's path, or the stream's URL as it was opened, its
-    /// user and password too; what was copied.
+    /// Copies the path of the file, or the URL of the stream, and returns the
+    /// copied text.
+    ///
+    /// The URL is the one that was opened, so it can contain a user name and a
+    /// password.
     pub fn copy_path(&self, cx: &mut App) -> String {
         let address = self.playback.local().source().address();
         cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
         address
     }
 
-    /// Copy where it is, as its bar says, such as 1:23:45; what was copied.
+    /// Copies the playback position, such as `1:23:45`, and returns the copied
+    /// text.
     pub fn copy_time(&self, cx: &mut App) -> String {
         let time = Seconds(self.position()).to_string();
         cx.write_to_clipboard(ClipboardItem::new_string(time.clone()));
         time
     }
 
-    /// Play a live stream from where it is now, if it's behind.
+    /// Moves a live stream to its live edge, which is the newest part, if
+    /// playback is behind.
     pub fn go_live(&mut self, cx: &mut Context<Self>) {
         self.playback.go_live();
         cx.notify();
     }
 
-    /// How far behind its live edge a live stream plays, in seconds; none
-    /// for a file.
+    /// Returns how far a live stream plays behind its live edge, in seconds.
+    ///
+    /// Returns `None` for a file, and while the block casts.
     pub fn behind_live(&self) -> Option<f64> {
         self.playback
             .local()
@@ -104,12 +119,14 @@ impl Block {
             .filter(|_| self.casting().is_none())
     }
 
+    /// Moves playback to the start of the file.
     pub fn restart(&mut self, cx: &mut Context<Self>) {
         self.seek(Seconds(0.0));
         cx.notify();
     }
 
-    /// The file's chapters, once it's open.
+    /// Returns the chapters of the file. The list is empty until the file is
+    /// open.
     pub fn chapters(&self) -> Chapters {
         self.playback
             .local()
@@ -118,12 +135,13 @@ impl Block {
             .unwrap_or_default()
     }
 
-    /// The chapter it's in.
+    /// Returns the index of the current chapter, or `None` if there is none.
     pub fn chapter(&self) -> Option<usize> {
         chapters::at(&self.chapters(), self.position())
     }
 
-    /// Go to the start of the next chapter.
+    /// Moves playback to the start of the next chapter. If there is none, a
+    /// note says so.
     pub fn next_chapter(&mut self, cx: &mut Context<Self>) {
         let chapters = self.chapters();
         match chapters::next(&chapters, self.position()) {
@@ -133,8 +151,11 @@ impl Block {
         }
     }
 
-    /// Back to the start of this chapter, or of the one before near its
-    /// start.
+    /// Moves playback to the start of the current chapter, or of the previous
+    /// one.
+    ///
+    /// The previous chapter is used in the first two seconds of a chapter. If
+    /// the file has no chapters, a note says so.
     pub fn previous_chapter(&mut self, cx: &mut Context<Self>) {
         let chapters = self.chapters();
         match chapters::previous(&chapters, self.position(), CHAPTER_RESTART) {
@@ -147,7 +168,10 @@ impl Block {
         }
     }
 
-    /// Play from the start of chapter `index`, saying which it is.
+    /// Moves playback to the start of the chapter at `index`, and shows its
+    /// name in a note.
+    ///
+    /// If there is no such chapter, the method does nothing.
     pub fn go_to_chapter(&mut self, index: usize, cx: &mut Context<Self>) {
         let chapters = self.chapters();
         let Some(chapter) = chapters.get(index) else {
@@ -157,8 +181,10 @@ impl Block {
         self.note_change(chapter.name(index), cx);
     }
 
-    /// Pause and show the next frame or the one before, as `direction`
-    /// says: here, or on another Plays it casts to.
+    /// Pauses, and shows the next or the previous frame.
+    ///
+    /// This works here, and on another Plays that the block casts to. For any
+    /// other device, a note says that it is not possible.
     pub fn step_frame(&mut self, direction: Direction, cx: &mut Context<Self>) {
         if let Some(device) = self.casting()
             && !device.kind.plays_itself()
@@ -172,13 +198,19 @@ impl Block {
         }
     }
 
+    /// Changes the volume by `delta`, where the full volume is 1, and shows a
+    /// note.
+    ///
+    /// If `delta` is positive, this also unmutes the block.
     pub fn change_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
         let volume = (self.playback.local().volume() + delta).clamp(0.0, 1.0);
         self.turn_volume(volume, delta > 0.0, cx);
     }
 
-    /// Turn the volume to `volume`, from 0 to 1, noting it; turned `up`,
-    /// it's no longer muted.
+    /// Sets the volume, from 0 to 1, and shows a note.
+    ///
+    /// `up` says whether the volume goes up. If it is `true`, this also
+    /// unmutes the block.
     pub fn turn_volume(&mut self, volume: f32, up: bool, cx: &mut Context<Self>) {
         self.set_volume(volume);
         if up && self.playback.local().is_muted() {
@@ -187,7 +219,8 @@ impl Block {
         self.note_change(format!("Volume {}%", (volume * 100.0).round()), cx);
     }
 
-    /// Set the volume, from 0 to 1; above none, it's no longer muted.
+    /// Sets the volume, from 0 to 1, without a note. A volume above 0 also
+    /// unmutes the block.
     pub fn set_volume_to(&mut self, volume: f32, cx: &mut Context<Self>) {
         self.set_volume(volume);
         if volume > 0.0 && self.playback.local().is_muted() {
@@ -196,38 +229,46 @@ impl Block {
         cx.notify();
     }
 
+    /// Returns `true` if the block is muted.
     pub fn is_muted(&self) -> bool {
         self.playback.local().is_muted()
     }
 
-    /// Mute the block, or play its sound again, as `turn` has it, given
-    /// whether it's muted; noted either way.
+    /// Mutes or unmutes the block, and shows a note.
+    ///
+    /// `turn` gets the current state and returns the new one.
     pub fn turn_mute(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         let muted = turn(self.is_muted());
         self.set_muted(muted);
         self.note_change(if muted { "Muted" } else { "Unmuted" }, cx);
     }
 
+    /// Returns `true` if the file repeats when it ends.
     pub fn is_looping(&self) -> bool {
         self.playback.local().is_looping()
     }
 
-    /// Play the file again from the start at its end, or stop there, as
-    /// `turn` has it, given whether it does; noted either way.
+    /// Sets whether the file repeats when it ends, and shows a note.
+    ///
+    /// `turn` gets the current state and returns the new one.
     pub fn turn_loop(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         let looping = turn(self.is_looping());
         self.set_looping(looping);
         self.note_change(if looping { "Loop on" } else { "Loop off" }, cx);
     }
 
-    /// Play the next track of a kind, after the last one going back to the
-    /// first (and, for subtitles, to none), and roll the reel to it.
+    /// Changes to the next track of `kind`, and rolls the reel to it.
+    ///
+    /// The first track follows the last. For subtitles, "Off" comes between
+    /// them.
     pub fn next_track(&mut self, kind: TrackKind, cx: &mut Context<Self>) {
         self.step_track(kind, false, cx);
     }
 
-    /// Play the track of a kind before this one, before the first going
-    /// to the last (and, for subtitles, from none), and roll the reel to it.
+    /// Changes to the previous track of `kind`, and rolls the reel to it.
+    ///
+    /// The last track comes before the first. For subtitles, "Off" comes
+    /// between them.
     pub fn previous_track(&mut self, kind: TrackKind, cx: &mut Context<Self>) {
         self.step_track(kind, true, cx);
     }
@@ -262,8 +303,11 @@ impl Block {
         self.roll_reel(Reel::round(rows, at, Roll::going(back)), cx);
     }
 
-    /// Play track `number` (from 1) of a kind, as the tracks menu numbers
-    /// them, or no subtitles (`None`). Whether the file has that track.
+    /// Plays the track with this number, as the tracks menu counts the tracks
+    /// of `kind` from 1.
+    ///
+    /// `None` turns the subtitles off, and is valid only for subtitles.
+    /// Returns `false` if the file does not have the track.
     pub fn select_track_number(
         &mut self,
         kind: TrackKind,
@@ -290,34 +334,39 @@ impl Block {
         true
     }
 
-    /// Whether the file has subtitles, showing or not.
+    /// Returns `true` if the file has subtitles, even if they do not show.
     pub fn has_subtitles(&self) -> bool {
         let info = self.playback.local().info();
         info.is_some_and(|info| info.tracks(TrackKind::Subtitle).next().is_some())
     }
 
-    /// Whether a subtitle track shows.
+    /// Returns `true` if a subtitle track shows.
     pub fn shows_subtitles(&self) -> bool {
         let info = self.playback.local().info();
         info.is_some_and(|info| info.subtitle_track.is_some())
     }
 
-    /// Whether the subtitles showing show their forced events alone.
+    /// Returns `true` if only the forced events of the current subtitles show.
     pub fn shows_forced_alone(&self) -> bool {
         let info = self.playback.local().info();
         info.is_some_and(|info| info.forced_subtitles)
     }
 
-    /// Whether the subtitles showing are bitmaps whose events FFmpeg
-    /// marks forced, which can show alone.
-    pub fn shows_pictures(&self) -> bool {
+    /// Returns `true` if the current subtitles are bitmaps that can show only
+    /// their forced events.
+    ///
+    /// For this, FFmpeg must be able to mark the forced events of their
+    /// format.
+    pub fn can_show_forced_alone(&self) -> bool {
         let info = self.playback.local().info();
         info.is_some_and(|info| shows_forced(&info))
     }
 
-    /// Show the forced events alone of the bitmap subtitles showing, or
-    /// all of them, as `turn` has it, given whether they do: nothing if
-    /// they're as it has them, or none show that FFmpeg marks forced.
+    /// Shows only the forced events of the current subtitles, or all events,
+    /// and shows a note.
+    ///
+    /// `turn` gets the current state and returns the new one. If the current
+    /// subtitles have no marked forced events, a note says so.
     pub fn turn_forced(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         let Some(info) = self.playback.local().info() else {
             return;
@@ -339,9 +388,11 @@ impl Block {
         self.note_change(note, cx);
     }
 
-    /// Hide the subtitles showing, or show the ones hidden (or the first),
-    /// as `turn` has it, given whether any show: nothing if they're as
-    /// it has them.
+    /// Shows or hides the subtitles, and shows a note.
+    ///
+    /// `turn` gets the current state and returns the new one. To show
+    /// subtitles, the method uses the track that was hidden before, or else
+    /// the first track.
     pub fn turn_subtitles(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         let Some(info) = self.playback.local().info() else {
             return;

@@ -1,37 +1,45 @@
-//! How splitting out, decoding or composing the enhancement layer fails.
+//! The errors of this crate.
 
 use std::fmt;
 
 use ffmpeg_next as ffmpeg;
 
+/// The reason that the enhancement layer cannot be decoded or composed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    /// A layer's frame isn't 10-bit 4:2:0, stored top down.
+    /// A frame of this layer is not 10-bit 4:2:0 video in main memory, with
+    /// its first row at the top.
     NotTenBit(Layer),
-    /// The enhancement layer is neither as big as the base layer nor half
-    /// as wide and as high: each one's width and height.
+    /// The sizes of the two layers do not match. The enhancement layer must
+    /// have the size of the base layer, or half its width and height.
     Sizes {
+        /// The width and the height of the enhancement layer in pixels.
         enhancement: (usize, usize),
+        /// The width and the height of the base layer in pixels.
         base: (usize, usize),
     },
-    /// FFmpeg had no memory for what this names.
+    /// FFmpeg has no memory for the named object.
     NoMemory(&'static str),
-    /// This FFmpeg can't split a track's enhancement layer out: what it
-    /// lacks.
+    /// This version of FFmpeg cannot separate the two layers of a track. The
+    /// text names what is missing.
     NoSplit(&'static str),
-    /// `dovi_split` couldn't start, as FFmpeg says.
+    /// The FFmpeg filter `dovi_split`, which separates the two layers, cannot
+    /// start.
     SplitStart(ffmpeg::Error),
-    /// The enhancement layer's decoder couldn't be opened.
+    /// The decoder for the enhancement layer cannot be opened.
     Decoder(decoders::Error),
 }
 
-/// One of Dolby Vision profile 7's two layers.
+/// One of the two layers of Dolby Vision profile 7.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
+    /// The base layer, which is a complete HDR10 picture.
     Base,
+    /// The enhancement layer, which contains the differences to the master.
     Enhancement,
 }
 
+/// A result with the [`Error`] of this crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl fmt::Display for Error {

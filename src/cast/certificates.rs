@@ -1,10 +1,15 @@
-//! What each Cast device is known by, kept in the app's folder
-//! (`chromecast.json`) by the device's id, with its name: the certificate
-//! it was made with, by its key, which it proves it has, or where it proves
-//! none, the one it showed the first time Plays cast to it. A device that's
-//! another later is not cast to till the user trusts it (`cast.trust`), as
-//! something on the network may pose as it to get what's cast. Without a
-//! folder, as in tests, they're kept while the app runs.
+//! The certificates that identify Cast devices.
+//!
+//! They are stored in `chromecast.json` in the app folder, by device id, with
+//! the name of each device. A certificate is stored as its fingerprint. It is
+//! the permanent certificate of the device, if the device proves that it has
+//! the key. Otherwise it is the certificate that the device showed in the
+//! first cast.
+//!
+//! If a device shows another certificate later, another device on the network
+//! can be posing as it. Plays does not cast to it until the user trusts it
+//! with the command `cast.trust`. Without a folder, as in tests, the
+//! certificates stay in memory while the app runs.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -33,6 +38,7 @@ struct Kept {
     devices: BTreeMap<String, Known>,
 }
 
+/// The certificates of all Cast devices that Plays has cast to.
 pub struct Certificates {
     file: Option<PathBuf>,
     kept: Mutex<Kept>,
@@ -40,8 +46,10 @@ pub struct Certificates {
 }
 
 impl Certificates {
-    /// Those kept in `folder`: none if there's no file, or it can't be
-    /// read, in which case it's kept aside (`files::read_json`).
+    /// Loads the certificates from `folder`.
+    ///
+    /// If the file does not exist or cannot be read, there are none. An
+    /// unreadable file is kept with the suffix `.bad`.
     pub fn load(folder: &Folder) -> Self {
         let file = folder.file(FILE);
         let kept = file.as_deref().map(files::read_json).unwrap_or_default();
@@ -52,7 +60,8 @@ impl Certificates {
         }
     }
 
-    /// These, saved soon, off the UI thread, by `saver`.
+    /// Saves later changes with `saver`, which writes them soon and not on the
+    /// UI thread. Without this, each change is written at once.
     pub fn saved_by(self, saver: Saver) -> Self {
         Self {
             saver: Some(saver),
@@ -60,9 +69,10 @@ impl Certificates {
         }
     }
 
-    /// What device `id` is known by, if it is.
-    /// One that can't be read is taken for none, so the device is known
-    /// again by the one it shows next.
+    /// Returns the fingerprint of the certificate of the device with this id.
+    ///
+    /// Returns `None` if there is none, or if it cannot be read. The device is
+    /// then identified by the certificate that it shows next.
     pub fn known(&self, id: &str) -> Option<Fingerprint> {
         let kept = self.kept.lock();
         let certificate = &kept.devices.get(id)?.certificate;
@@ -72,7 +82,7 @@ impl Certificates {
             .ok()
     }
 
-    /// Know device `id`, called `name`, by `certificate` from now on.
+    /// Stores the certificate of the device with this id and name.
     pub fn keep(&self, id: &str, name: &str, certificate: Fingerprint) {
         let mut kept = self.kept.lock();
         let known = Known {
@@ -85,7 +95,8 @@ impl Certificates {
         }
     }
 
-    /// Know device `id` no longer, so whatever it shows next is taken.
+    /// Removes the certificate of the device with this id. Any certificate
+    /// that the device shows next is then accepted.
     pub fn forget(&self, id: &str) {
         let mut kept = self.kept.lock();
         if kept.devices.remove(id).is_some() {

@@ -1,26 +1,32 @@
-//! Where work that waits on a device or the keychain is done, away from
-//! the windows: on a thread of its own, as the app does it, or, in a test,
-//! on the caller's thread at once, so it's done once the call returns and
-//! the test has nothing to wait for.
+//! Runs work that waits for a device or for the keychain, away from the
+//! windows.
+//!
+//! In the app, each piece of work runs on its own thread. In a test, it can
+//! run at once on the thread of the caller. The work is then done when the
+//! call returns, and the test has nothing to wait for.
 
 use std::io;
 use std::thread;
 
-/// Where work is done.
+/// Where work runs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Spawner {
-    /// On a thread of its own, each piece of work.
+    /// On a new thread for each piece of work.
     #[default]
     Threads,
-    /// On the caller's thread, at once: for tests.
+    /// On the thread of the caller, at once. This is for tests.
     #[cfg(test)]
     Here,
 }
 
 impl Spawner {
-    /// Do `work`, on a thread named for `what` it does with the device
-    /// called `name` (`decoders::thread_name`) where it goes on a thread.
-    /// Where no thread can be had, it's dropped undone, and the error said.
+    /// Runs `work`.
+    ///
+    /// A new thread is named after the work and the device: `what` describes
+    /// the work, and `name` is the name of the device.
+    ///
+    /// Returns an error if no thread can start. The work is then dropped and
+    /// does not run.
     pub fn spawn(
         self,
         what: &str,

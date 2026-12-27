@@ -1,21 +1,28 @@
-//! AirPlay receivers that show video, through the `airplay` crate: Apple
-//! TVs, and TVs with AirPlay built in. They're told to play a URL, as
-//! iPhones tell them, and driven while they do. One that wants it is paired
-//! with the PIN it shows, the first time: what that leaves is kept
-//! (`Pairings`), and verified on each connection after. One that hasn't
-//! started playing what it was given within `START_LIMIT`, or can't play
-//! it, is stopped, which takes it back to where it was.
+//! Casts to AirPlay receivers that show video, which are Apple TVs and TVs
+//! with AirPlay.
 //!
-//! What one plays goes by its model: an Apple TV 4K HEVC and HDR, as Apple
-//! lists. A TV that plays files (feature bit 0) is given an MP4 or MOV it
-//! plays as it is, without subtitles. One that says it can't play such a
-//! file, or doesn't start it within `START_LIMIT`, is given it as HLS from
-//! where it was, and HLS alone from then on (`HlsOnly`). Everything else
-//! goes as HLS, with subtitles in its playlist, which the receiver draws in
-//! its own style; other subtitles have it play the media again from where
-//! it is, as it reads the playlist only once. A TV of another make
-//! stretches every picture to fill its screen, so video of another shape
-//! goes to it fitted to its screen's, black around it.
+//! This adapts the `airplay` crate. The receiver gets a URL and plays it
+//! itself. If the receiver needs a PIN or a password, the user pairs with it
+//! once. [`Pairings`] stores the result, which is verified on each later
+//! connection.
+//!
+//! The model of a receiver decides which formats it gets:
+//!
+//! - An Apple TV gets the formats that Apple lists for its model. For example,
+//!   an Apple TV 4K gets HEVC and HDR.
+//! - A TV that plays files gets an MP4 or MOV file as it is, if it can play
+//!   the content and no subtitles are on.
+//! - All other media goes as HLS (HTTP Live Streaming), with the subtitles in
+//!   the playlist.
+//!
+//! The receiver draws the subtitles in its own style. It reads the playlist
+//! only once, so other subtitles make it load the media again at the current
+//! position. TVs that are not from Apple stretch each picture to fill the
+//! screen. They get a video of another shape with black bars around it.
+//!
+//! A receiver has 30 seconds to start the media. If a file does not start or
+//! cannot be played, the receiver gets HLS instead, now and in all later casts
+//! ([`HlsOnly`]). If other media does not start, the receiver is stopped.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -40,6 +47,7 @@ use crate::time::Seconds;
 /// can't get it says nothing of why, and shows a spinner till stopped.
 pub(crate) const START_LIMIT: Duration = Duration::from_secs(30);
 
+/// Finds AirPlay receivers that show video, and connects to them.
 pub struct AirPlayTarget {
     /// Looking for receivers until dropped; tests have their fakes instead.
     browser: Option<Browser>,
@@ -51,8 +59,10 @@ pub struct AirPlayTarget {
 }
 
 impl AirPlayTarget {
-    /// Look for receivers on every network this computer is on, connecting
-    /// to them as `pairings` say, giving HLS alone to those `hls_only` has.
+    /// Starts to look for receivers on all networks of this computer.
+    ///
+    /// Connections use the stored `pairings`. The receivers in `hls_only` get
+    /// only HLS.
     pub fn start(pairings: Arc<Pairings>, hls_only: Arc<HlsOnly>) -> ::airplay::Result<Self> {
         // What's found is asked for when wanted, so news of it goes unheard.
         let (browser, _found) = Browser::start()?;
@@ -108,7 +118,7 @@ impl Target for AirPlayTarget {
     fn connect(&self, device: &Device) -> Result<Box<dyn Session>, Error> {
         let receiver = self.receiver(device)?;
         let credentials = self.pairings.credentials_for(&receiver);
-        let sender = self.pairings.sender();
+        let sender = self.pairings.sender_or_create();
         // Only a TV that stretches pictures to its screen is asked its shape.
         let screen = (!by_apple(&receiver.model))
             .then(|| Screen::ask(&receiver))

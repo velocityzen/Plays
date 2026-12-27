@@ -1,26 +1,35 @@
-//! An ASS event's fields, as FFmpeg decodes it.
+//! The fields of an ASS event, as FFmpeg gives it.
 
 use super::script::{Script, integer};
 use crate::cue::{Scroll, ScrollDirection};
 
-/// A dialogue line as FFmpeg gives it: its ReadOrder and Layer, then the
-/// fields its script's `[Events]` Format line lists after Layer, Start
-/// and End, `Style,Name,MarginL,MarginR,MarginV,Effect,Text` unless it
-/// says otherwise (older versions gave the whole `Dialogue:` line, with
-/// its times).
+/// One event of an ASS or SSA track, split into its fields.
+///
+/// FFmpeg gives an event as the `ReadOrder` and the `Layer`, followed by the
+/// other fields without the times. The `Format` line of the `[Events]` section
+/// gives the order of these fields. The default order is
+/// `Style,Name,MarginL,MarginR,MarginV,Effect,Text`.
+///
+/// Older versions of FFmpeg give a whole `Dialogue:` line, which this type
+/// reads too.
 #[derive(Debug, PartialEq)]
 pub struct Dialogue<'a> {
-    /// Which of its track's lines it is, as FFmpeg numbers them in the
-    /// order they're in the file; none in an older one's whole line.
+    /// Number of the line in its track, in the order of the file.
+    ///
+    /// `None` if the event is a whole `Dialogue:` line.
     pub read_order: Option<i32>,
-    /// Drawn over lines on lower layers, and kept out of the way of only
-    /// those on its own.
+    /// Layer of the line. It is drawn over the lines on lower layers.
     pub layer: i32,
+    /// Name of the style of the line.
     pub style: &'a str,
-    /// Margins the line sets in place of its style's: none where it says 0.
+    /// Left, right and vertical margins, in script units.
+    ///
+    /// `None` means that the margin of the style applies, which a line says
+    /// with 0.
     pub margins: [Option<f32>; 3],
-    /// Its Effect: a Banner or Scroll that moves it, say.
+    /// Effect of the line, for example a `Banner` or `Scroll` that moves it.
     pub effect: &'a str,
+    /// Text of the line, with its override tags.
     pub text: &'a str,
 }
 
@@ -76,13 +85,17 @@ impl Fields {
 }
 
 impl<'a> Dialogue<'a> {
-    /// `line`, in FFmpeg's fields.
+    /// Splits an event into its fields, in the default order.
+    ///
+    /// If there are too few fields, the whole of `line` becomes the text.
     pub fn parse(line: &'a str) -> Self {
         Self::read(line, Fields::FFMPEG)
     }
 
-    /// `line`, in the fields `script`'s `[Events]` Format line lists.
-    pub fn of(line: &'a str, script: &Script) -> Self {
+    /// Splits an event into its fields, in the order that `script` gives.
+    ///
+    /// If there are too few fields, the whole of `line` becomes the text.
+    pub fn parse_with_script(line: &'a str, script: &Script) -> Self {
         Self::read(line, script.events)
     }
 

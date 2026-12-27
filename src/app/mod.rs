@@ -1,6 +1,8 @@
-//! The app: starting it. Its commands are the API's (`crate::api`), whose
-//! keys are bound in `keymap` and which the menu bar (`menus`) runs; going
-//! from window to window is in `windows`.
+//! The app: how it starts, runs in the background and quits.
+//!
+//! The commands of the app are in the API (`crate::api`). `keymap` binds their
+//! keys, and `menus` shows them in the menu bar. `windows` moves between
+//! windows.
 
 pub mod about;
 mod awake;
@@ -54,9 +56,15 @@ use ui::fade::Fades;
 use ui::motion;
 use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 
-/// With `settings` from the app's folder: `opened` brings the URLs the
-/// system asks the app to open; `listener`, if it took the socket, the
-/// command line's and other Plays' requests.
+/// Starts the app inside gpui, and opens the first window.
+///
+/// - `settings` are the settings from the folder of the app.
+/// - `sources` are the files and streams to open. If there are none, the
+///   settings decide whether an empty window opens.
+/// - `opened` receives the URLs that the system asks the app to open.
+/// - `listener` is the socket for requests from the command line and from
+///   other processes of Plays. It is `None` if this process does not own the
+///   socket.
 pub fn run(
     cx: &mut App,
     settings: Settings,
@@ -134,9 +142,10 @@ fn quit_with_last_window(cx: &mut App) {
     .detach();
 }
 
-/// Plays, running with no window open, launched again from the Dock or
-/// Finder: a new window opens, as one does launched again from the command
-/// line (`api::socket`).
+/// Opens a new window if no player window is open.
+///
+/// Call this when the user opens the running app again from the Dock or
+/// Finder.
 pub fn reopened(cx: &mut App) {
     if api::front_window(cx).is_none() {
         api::dispatch(Invocation::new("window.new"), cx);
@@ -217,7 +226,9 @@ fn serve_audio(cx: &mut App) {
         }),
         unpick: Rc::new(|id, cx| {
             for window in cx.windows().into_iter().filter_map(PlayerWindowHandle::of) {
-                let _ = window.update(cx, |player_window, _, cx| player_window.unpick(id, cx));
+                let _ = window.update(cx, |player_window, _, cx| {
+                    player_window.stop_using_output(id, cx)
+                });
             }
         }),
         speaker_asks: Rc::new(now_playing::asked),
@@ -239,10 +250,11 @@ fn follow_look(cx: &mut App) {
     cx.observe_global::<Settings>(look_as_set).detach();
 }
 
-/// For `#[gpui::test]`s: the app as it starts, with default settings
-/// (never saved), silent audio, no devices to cast to, nothing fading,
-/// and without keeping the computer awake; with a menu bar, as macOS
-/// has, wherever they run, unless a test has said otherwise.
+/// Sets up the app for a `#[gpui::test]`.
+///
+/// The settings are the defaults and are never saved. Audio is silent, there
+/// are no devices to cast to, nothing fades, and the computer can sleep. There
+/// is a menu bar on every system, unless the test sets [`MenuBar`] first.
 #[cfg(test)]
 pub fn set_up_for_tests(cx: &mut App) {
     if !cx.has_global::<MenuBar>() {

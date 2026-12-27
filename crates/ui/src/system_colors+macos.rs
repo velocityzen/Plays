@@ -6,7 +6,8 @@ use objc2_app_kit::{
 
 use crate::theme::Palette;
 
-/// The system's colors as they look in dark or light mode.
+/// Returns the system colors for dark or light mode, or `None` if a color is
+/// not available.
 #[allow(
     deprecated,
     reason = "what replaces it, performAsCurrentDrawingAppearance, is macOS 11's"

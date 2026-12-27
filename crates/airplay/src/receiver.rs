@@ -1,9 +1,9 @@
-//! The receiver's side of AirPlay: a TV or a speaker that senders pair
-//! with and play to. It listens, pairs, encrypts, answers as a receiver
-//! does, takes sound, and announces itself over mDNS. What senders do and
-//! say it tells its owner, and it asks the owner what it's doing with what
-//! plays: PlayCast's devices are owners, and so is the fake receiver tests
-//! use.
+//! A TV or speaker that other devices play to.
+//!
+//! A [`Receiver`] accepts connections, pairs, decrypts, decodes the sound, and
+//! announces itself with mDNS. It does not play media itself. Your
+//! implementation of [`Owner`] gets everything that senders do, and reports
+//! what plays.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -35,38 +35,41 @@ use crate::rtp::{self, receiver};
 use crate::session::{command_body, command_in, unsigned};
 use crate::video::{seconds, time};
 
-/// What a receiver is.
+/// The kind of receiver.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// An Apple TV, or a TV with AirPlay 2 built in: what to play comes on
-    /// its remote-control stream, as tvOS has it, or with `/play`.
+    /// An Apple TV, or a TV with AirPlay 2. It gets the media on a
+    /// remote-control stream or with `/play`.
     Tv(Access),
-    /// An AirPlay 1 TV, as an Apple TV 3: never paired with but by the code
-    /// it shows, and asked for that code or its password by HTTP Digest
-    /// once on each connection, before all but pairing. It takes AirPlay
-    /// 2's session plain, a remote-control stream answered with nothing,
-    /// and is told what to play with `/play`.
+    /// An AirPlay 1 TV, such as an Apple TV 3.
+    ///
+    /// It gets the media with `/play`. It asks for its code or its password
+    /// with HTTP Digest, once on each connection. It accepts a session of
+    /// AirPlay 2 without encryption, but does not answer on a remote-control
+    /// stream.
     OldTv(Access),
-    /// An AirPlay 2 speaker, open to everyone: transient pairing.
+    /// An AirPlay 2 speaker that is open to everyone.
     Speaker,
-    /// An AirPlay 1 speaker: no pairing, unencrypted sound.
+    /// An AirPlay 1 speaker without pairing and without encryption.
     OldSpeaker,
-    /// An AirPlay 1 speaker that takes sound only encrypted, as the first
-    /// AirPort Express: the key comes wrapped with the fakes' RSA key, as
-    /// only a sender here sending to a fake wraps it, not the AirPort's.
+    /// An AirPlay 1 speaker that accepts only encrypted sound, such as the
+    /// first AirPort Express.
+    ///
+    /// It uses a test key and not the key of the AirPort, so only this crate
+    /// can send sound to it.
     EncryptedSpeaker,
 }
 
-/// Who a TV lets play to it.
+/// The rule for who can play to a TV.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Access {
-    /// Everyone: by transient pairing on AirPlay 2, with none on AirPlay 1.
+    /// Everyone.
     Open,
-    /// Who gives the PIN it shows: paired once on AirPlay 2, verified after,
-    /// never for a session only; on AirPlay 1, the code by HTTP Digest too.
+    /// Senders that give the PIN that the TV shows. With AirPlay 2, this is
+    /// necessary once. With AirPlay 1, the TV also asks for it on each
+    /// connection.
     Pin,
-    /// Who gives its password: as transient pairing's PIN on AirPlay 2, by
-    /// HTTP Digest on AirPlay 1.
+    /// Senders that give the password.
     Password,
 }
 
@@ -101,27 +104,32 @@ impl Kind {
     }
 }
 
-/// A sender paired with a receiver's PIN: its id and long-term public key.
+/// A sender that paired with the PIN of a receiver.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Paired {
+    /// The id of the sender.
     pub id: String,
+    /// The long-term public key of the sender.
     pub key: [u8; 32],
 }
 
-/// Who a receiver is, and who it has paired: kept, so it's the same
-/// receiver to its senders after a restart.
+/// The identity of a receiver, and the senders that paired with it.
+///
+/// Store it, so that senders recognize the receiver after a restart.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Identity {
-    /// Its id: a MAC address, as `02:11:22:33:44:55`.
+    /// The id, which has the form of a MAC address, such as
+    /// `02:11:22:33:44:55`.
     pub id: String,
-    /// Its Ed25519 signing key.
+    /// The Ed25519 signing key. Keep it secret.
     pub key: [u8; 32],
+    /// The senders that paired with the receiver.
     pub paired: Vec<Paired>,
 }
 
 impl Identity {
-    /// A new one: a MAC address of no one's, a key of its own, and none
-    /// paired.
+    /// Creates an identity with a random id and a new key, and without paired
+    /// senders.
     pub fn new() -> Self {
         let mut mac: [u8; 6] = rand::random();
         // Set locally, and for one device alone, as no maker's is.
@@ -145,36 +153,42 @@ impl Default for Identity {
     }
 }
 
-/// How a receiver starts.
+/// The configuration of a receiver.
 #[derive(Clone)]
 pub struct Config {
+    /// The kind of receiver.
     pub kind: Kind,
-    /// Where it takes connections: one of this computer's addresses, or
-    /// `0.0.0.0` for every one.
+    /// The address to accept connections at. Use `0.0.0.0` for all addresses
+    /// of this computer.
     pub address: IpAddr,
+    /// The identity of the receiver.
     pub identity: Identity,
-    /// The PIN or code it pairs with, or its password, as its access is.
-    /// An empty PIN: a new one each time a sender asks it to show one, as
-    /// a TV has.
+    /// The PIN, the code or the password, depending on [`Access`]. If it is
+    /// empty and the receiver uses a PIN, the receiver chooses a new PIN each
+    /// time.
     pub secret: String,
-    /// When sound comes is read off it, and how long a sender has to
-    /// answer.
+    /// The clock that measures the arrival time of the sound, and the time
+    /// that a sender has to answer.
     pub clock: Clock,
 }
 
-/// A request it was sent.
+/// A request from a sender.
 #[derive(Clone, Debug)]
 pub struct Received {
+    /// The method, such as `POST`.
     pub method: String,
-    /// The URI as sent, query and all.
+    /// The URI with its query.
     pub uri: String,
+    /// The names and values of the headers.
     pub headers: Vec<(String, String)>,
+    /// The body.
     pub body: Vec<u8>,
-    /// Whether it came encrypted.
+    /// Whether the request was encrypted.
     pub sealed: bool,
 }
 
 impl Received {
+    /// Returns the value of the header `name`.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -182,12 +196,12 @@ impl Received {
             .map(|(_, value)| value.as_str())
     }
 
-    /// The URI without its query.
+    /// Returns the URI without its query.
     pub fn path(&self) -> &str {
         self.uri.split('?').next().unwrap_or_default()
     }
 
-    /// A number in the query.
+    /// Returns the number with the name `key` in the query, if there is one.
     pub fn query(&self, key: &str) -> Option<f64> {
         let (_, query) = self.uri.split_once('?')?;
         query
@@ -197,7 +211,8 @@ impl Received {
             .and_then(|(_, value)| value.parse().ok())
     }
 
-    /// The body, a property list dictionary.
+    /// Returns the body as a dictionary. The result is empty if the body is
+    /// not a property list with a dictionary.
     pub fn dictionary(&self) -> Dictionary {
         Value::from_reader(io::Cursor::new(&self.body))
             .ok()
@@ -205,138 +220,175 @@ impl Received {
             .unwrap_or_default()
     }
 
-    /// The command it carries, if it's one for the remote-control stream.
+    /// Returns the command for the remote-control stream, if the request
+    /// contains one.
     pub fn command(&self) -> Option<Dictionary> {
         command_in(&self.body)
     }
 }
 
-/// An audio packet it took.
+/// A packet of sound.
 #[derive(Clone, Debug)]
 pub struct Packet {
+    /// The sequence number.
     pub seq: u16,
-    /// Its sound's format; the sound as it was coded, decrypted; and
-    /// decoded, interleaved, from -1 to 1.
+    /// The format of the sound.
     pub format: Format,
+    /// The encoded sound after decryption.
     pub frame: Vec<u8>,
+    /// The decoded samples, interleaved, from -1.0 to 1.0.
     pub samples: Vec<f32>,
-    /// The frames of earlier packets that came in it, coded, each with its
-    /// RTP time.
+    /// The encoded frames of earlier packets that this packet also contains,
+    /// each with its RTP time.
     pub earlier: Vec<(u32, Vec<u8>)>,
-    /// When it came, on the receiver's clock.
+    /// The arrival time, on the clock of the receiver.
     pub at: Instant,
 }
 
-/// Where what's played with `/play` starts.
+/// The start position of media from `/play`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Start {
-    /// At this many seconds in.
+    /// A position in seconds.
     Seconds(f64),
-    /// At this share of its length, as an Apple TV 3 goes by alone.
+    /// A fraction of the duration, from 0.0 to 1.0. An Apple TV 3 uses only
+    /// this form.
     Share(f64),
 }
 
-/// What a sender told it to do with what plays.
+/// A playback command from a sender.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Told {
-    /// Play `url` from `start` at `rate`, with `/play`.
+    /// Play media. This comes from `/play`.
     Play {
+        /// The address of the media.
         url: String,
+        /// The start position.
         start: Start,
+        /// The playback rate. 0.0 means paused.
         rate: f64,
     },
-    /// Queue `url`, known as `uuid`, from `start` seconds: the first queued
-    /// plays.
+    /// Add media to the queue. The first media in the queue plays.
     Queue {
+        /// The id of the media in the queue.
         uuid: String,
+        /// The address of the media.
         url: String,
+        /// The start position, in seconds.
         start: f64,
     },
-    /// Take the item `uuid` names off the queue.
+    /// Remove media from the queue.
     Unqueue {
+        /// The id of the media.
         uuid: Option<String>,
     },
+    /// Change the playback rate. 0.0 means paused.
     Rate(f64),
-    /// Go to `to` seconds in what plays, or, on the queue, in the item
-    /// `uuid` names: only the one playing goes anywhere.
+    /// Move to another position.
     Seek {
+        /// The id of the media in the queue. If this is not the media that
+        /// plays, ignore the command.
         item: Option<String>,
+        /// The new position, in seconds.
         to: f64,
     },
+    /// Stop playback.
     Stop,
-    /// Asked what it's doing, on the queue.
+    /// Report the playback status. This comes from the queue.
     Asked,
 }
 
-/// What a receiver heard.
+/// Something that a receiver reports to its [`Owner`].
 #[derive(Clone, Debug)]
 pub enum Heard {
-    /// A connection taken, and one closed.
+    /// A sender opened a control connection.
     Connected,
+    /// A sender closed a control connection.
     Closed,
-    /// A request, as it came, before it's answered.
+    /// A request arrived. The receiver has not answered it yet.
     Request(Received),
-    /// A sender pairing with it asked it to show `pin`.
+    /// A sender wants to pair. Show this PIN to the user.
     ShowPin(String),
-    /// A sender paired with its PIN: one to keep with its identity.
+    /// A sender paired with the PIN. Store it with the [`Identity`].
     Paired(Paired),
-    /// What it was told with `/play`, `/rate`, `/scrub` and `/stop`.
+    /// A playback command from `/play`, `/rate`, `/scrub` or `/stop`.
     Told(Told),
-    /// Its volume, in dB.
+    /// A new volume, in decibels.
     Volume(f32),
-    /// Where the sender's clock is, and when it was asked the time and its
-    /// answer, if it gave one.
+    /// The result of a request for the time of the sender.
     Clock {
+        /// The address of the clock of the sender.
         at: SocketAddr,
+        /// The time of the request and the bytes of the answer, or `None` if
+        /// there was no answer.
         answer: Option<(u64, Vec<u8>)>,
     },
-    /// The sender answered what it said on the event connection: first, to
-    /// it saying nothing, as receivers do at first, then to each command.
+    /// The sender answered a message on the event connection.
     EventAnswer {
+        /// The status code of the answer.
         status: u16,
+        /// Whether this is the answer to the empty message that a receiver
+        /// sends first.
         first: bool,
     },
     /// The sender closed the event connection.
     EventsClosed,
-    /// Sound at an RTP time, a sync packet (RTP time less latency, NTP
-    /// time, RTP time), and the sequence number of a packet sent again.
+    /// A packet of sound arrived.
     Sound {
+        /// The RTP time of the packet.
         timestamp: u32,
+        /// The packet.
         packet: Packet,
     },
+    /// A sync packet arrived. It contains the RTP time without the latency,
+    /// the NTP time, and the RTP time.
     Sync((u32, u64, u32)),
+    /// The sender sent a packet again. Contains the sequence number.
     Resent(u16),
-    /// A buffered packet dropped, as its SSRC names no format: the SSRC.
+    /// The receiver dropped a buffered packet, because its SSRC does not name
+    /// a format. Contains the SSRC.
     Unnamed(u32),
-    /// What plays, as a sender told it.
+    /// The sender sent information about the current media.
     Shown(Shown),
 }
 
-/// What plays, as a sender told it: by SET_PARAMETER, its title, artist
-/// and album, a DMAP listing's items by tag, and its cover, each with the
-/// RTP time it holds from, and how far through it is in RTP time; or by
-/// POST /command, a MediaRemote message.
+/// The information about the current media that a sender sent.
+///
+/// `MediaRemote` comes from `POST /command`, and the other variants come from
+/// SET_PARAMETER.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Shown {
+    /// The title, artist and album, as a DMAP listing.
     Listing {
+        /// The four-letter tag and the text of each item.
         items: Vec<([u8; 4], String)>,
+        /// The RTP time from which the listing is valid.
         rtptime: Option<u32>,
     },
+    /// The cover.
     Artwork {
+        /// The MIME type.
         kind: String,
+        /// The contents of the image file.
         bytes: Vec<u8>,
+        /// The RTP time from which the cover is valid.
         rtptime: Option<u32>,
     },
+    /// The progress, in RTP time.
     Progress {
+        /// The start of the media.
         start: u32,
+        /// The current position.
         current: u32,
+        /// The end of the media.
         end: u32,
     },
+    /// All information in one message, in the format of the MediaRemote
+    /// framework from Apple.
     MediaRemote(Dictionary),
 }
 
 impl Shown {
-    /// A listing's item `tag`, as text.
+    /// Returns the text of the item `tag` in a listing.
     pub fn item(&self, tag: &[u8; 4]) -> Option<&str> {
         let Self::Listing { items, .. } = self else {
             return None;
@@ -345,8 +397,9 @@ impl Shown {
         Some(text)
     }
 
-    /// A MediaRemote message's now playing info, and whether it takes the
-    /// place of what was shown.
+    /// Returns the media information in a MediaRemote message, and whether it
+    /// replaces all earlier information. If it does not, it only changes some
+    /// fields.
     pub fn now_playing_info(&self) -> Option<(&Dictionary, bool)> {
         let Self::MediaRemote(message) = self else {
             return None;
@@ -356,12 +409,13 @@ impl Shown {
         Some((params.get("params")?.as_dictionary()?, replace))
     }
 
-    /// A MediaRemote now playing info's field `name`.
+    /// Returns the field `name` of the media information in a MediaRemote
+    /// message.
     pub fn info(&self, name: &str) -> Option<&Value> {
         self.now_playing_info()?.0.get(&now_playing::key(name))
     }
 
-    /// A MediaRemote message's playback state.
+    /// Returns the playback state in a MediaRemote message.
     pub fn playback_state(&self) -> Option<u64> {
         let Self::MediaRemote(message) = self else {
             return None;
@@ -416,77 +470,91 @@ fn media_remote_in(body: &[u8]) -> Option<Dictionary> {
     kind.starts_with("updateMR").then_some(message)
 }
 
-/// How an answer goes.
+/// How to send an answer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Delivery {
+    /// The complete answer.
     Whole,
-    /// Short of its last byte, as a receiver that stops partway.
+    /// The answer without its last byte. A test uses this to imitate a broken
+    /// connection.
     Cut,
 }
 
-/// What a receiver's owner hears from it, and decides for it.
+/// Reacts to senders, and reports what plays.
+///
+/// The receiver calls these methods on its own threads. Only the first three
+/// methods are required. The others have defaults for a normal receiver.
 pub trait Owner: Send + Sync + 'static {
-    /// What a sender did or said, as it comes.
+    /// Gets a report about something that a sender did.
     fn heard(&self, heard: Heard);
 
-    /// What it answers `/playback-info` with: what it's doing with what
-    /// plays, as `ready` makes it, empty when nothing does; or a status to
-    /// refuse with.
+    /// Returns the playback status for `/playback-info`.
+    ///
+    /// [`ready`] creates a suitable dictionary. Return an empty one if nothing
+    /// plays.
+    ///
+    /// # Errors
+    ///
+    /// Returns the HTTP status code to send if the receiver refuses to answer.
     fn playback_info(&self) -> std::result::Result<Dictionary, u16>;
 
-    /// A command on the remote-control stream, as it came, and what it
-    /// told; and what to answer it with on the event connection: asked
-    /// (`Told::Asked`), what it's doing, as `queue_info` makes it. None
-    /// answers nothing.
+    /// Carries out a command from the remote-control stream.
+    ///
+    /// `command` is the command as the sender sent it. `told` is its meaning,
+    /// if this crate knows it. The receiver sends the returned dictionary on
+    /// the event connection. For [`Told::Asked`], return the playback status
+    /// from [`queue_info`]. `None` sends no answer.
     fn command(&self, command: Dictionary, told: Option<Told>) -> Option<Dictionary>;
 
-    /// What it answers `GET /info` with, before pairing too, as TVs with
-    /// AirPlay built in do: none says nothing.
+    /// Returns the answer to `GET /info`, which a sender can request before
+    /// pairing. The default is `None`, which sends the status 404.
     fn info(&self) -> Option<Dictionary> {
         None
     }
 
-    /// Its volume, in dB.
+    /// Returns the volume in decibels.
     fn volume_db(&self) -> f32 {
         0.0
     }
 
-    /// The delay it says it adds, in frames, on AirPlay 1.
+    /// Returns the delay that an AirPlay 1 receiver reports, in frames.
     fn audio_latency(&self) -> u32 {
         0
     }
 
-    /// A status to answer `request` with in place of its own answer, as a
-    /// receiver busy or broken does: none.
+    /// Returns an HTTP status code to refuse a request with. The default is
+    /// `None`, which answers the request normally.
     fn refuses(&self, _request: &Received) -> Option<u16> {
         None
     }
 
-    /// Asked with its answer to `request` ready, before it's sent: it may
-    /// wait, as a receiver answering late does, and says how it goes.
+    /// Runs before an answer is sent, and chooses how to send it. The answer
+    /// waits until this method returns.
     fn deliver(&self, _request: &Received) -> Delivery {
         Delivery::Whole
     }
 
-    /// Whether a TV takes a remote-control stream, as tvOS does. One that
-    /// refuses it is told what to play with `/play`.
+    /// Returns `true` if a TV accepts a remote-control stream. If not, senders
+    /// use `/play`.
     fn takes_queue(&self) -> bool {
         true
     }
 
-    /// Asked once the sender's on the event connection, before it's taken:
-    /// it may wait, as a receiver slow to take it does.
+    /// Runs after a sender opened the event connection, and before the
+    /// receiver accepts it. The connection waits until this method returns.
     fn taking_events(&self) {}
 
-    /// Whether SETUP gives an event connection, where the answers on the
-    /// queue come.
+    /// Returns `true` if SETUP gives an event connection. The answers to
+    /// commands from the queue use this connection.
     fn gives_events(&self) -> bool {
         true
     }
 }
 
-/// What it's doing with an item it was just given, from `start`, as
-/// `/playback-info` says it.
+/// Creates the playback status of media that just started, in the format of
+/// `/playback-info`.
+///
+/// `start` and `duration` are in seconds. A `rate` of 0.0 means paused.
 pub fn ready(start: f64, duration: f64, rate: f64) -> Dictionary {
     let mut playback = Dictionary::new();
     playback.insert("duration".into(), duration.into());
@@ -508,10 +576,14 @@ fn queue_ranges(ranges: &[Value]) -> Value {
     Value::Array(ranges.collect())
 }
 
-/// What it's doing, as the queue says it, from what `/playback-info`
-/// would say: of the item `item`, whether it's `ready`, as tvOS says no
-/// more till it is, and, still, whether it was set a rate since it was
-/// ready, as tvOS says it's loading till then.
+/// Converts a playback status from the format of `/playback-info` into the
+/// format of the queue.
+///
+/// - `item` is the id of the media in the queue.
+/// - `ready` tells whether the media is ready. If not, the result contains
+///   only this fact.
+/// - `rated_ready` tells whether the sender set a rate after the media was
+///   ready. If not, paused media is reported as loading, as tvOS does.
 pub fn queue_info(
     item: Option<&str>,
     playback: &Dictionary,
@@ -737,14 +809,22 @@ impl Shared {
     }
 }
 
-/// An AirPlay receiver, listening till dropped.
+/// An AirPlay receiver, which accepts senders until it is dropped.
 pub struct Receiver {
     address: SocketAddr,
     shared: Arc<Shared>,
 }
 
 impl Receiver {
-    /// Listen as `config` says, telling `owner` what's heard.
+    /// Starts to accept connections, and reports everything to `owner`.
+    ///
+    /// Senders cannot find the receiver until you call
+    /// [`announce`](Self::announce).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the address cannot be used, or if a thread cannot
+    /// start.
     pub fn start(config: Config, owner: Arc<dyn Owner>) -> io::Result<Self> {
         let listener = TcpListener::bind((config.address, 0))?;
         let address = listener.local_addr()?;
@@ -826,17 +906,18 @@ impl Receiver {
         Ok(Self { address, shared })
     }
 
-    /// Where it takes connections.
+    /// Returns the address of the receiver, with the port that is in use.
     pub fn address(&self) -> SocketAddr {
         self.address
     }
 
-    /// Its long-term public key, which senders verify it by.
+    /// Returns the long-term public key, with which senders recognize the
+    /// receiver.
     pub fn public_key(&self) -> [u8; 32] {
         lock(&self.shared.accessory).identity().public()
     }
 
-    /// The senders paired with its PIN.
+    /// Returns the senders that paired with the PIN.
     pub fn paired(&self) -> Vec<Paired> {
         lock(&self.shared.accessory)
             .paired()
@@ -848,19 +929,18 @@ impl Receiver {
             .collect()
     }
 
-    /// Forget the sender `id` paired with, which must pair again.
+    /// Removes the pairing of the sender `id`. The sender must pair again.
     pub fn forget(&self, id: &str) {
         lock(&self.shared.accessory).forget(id);
     }
 
-    /// Ask for `code` from now on, as an AirPlay 1 TV showing another does
-    /// after a while, and pair with it: the PIN it shows on AirPlay 2.
+    /// Changes the PIN or the code that the receiver shows and accepts.
     pub fn show_code(&self, code: &str) {
         code.clone_into(&mut lock(&self.shared.digest));
         lock(&self.shared.accessory).keep_pin(code);
     }
 
-    /// Ask for `password` from now on, as a TV whose password is changed.
+    /// Changes the password.
     pub fn change_password(&self, password: &str) {
         password.clone_into(&mut lock(&self.shared.digest));
         if self.shared.kind == Kind::Tv(Access::Password) {
@@ -868,16 +948,15 @@ impl Receiver {
         }
     }
 
-    /// Say `command` on the event connection, once the sender's on it.
+    /// Sends `command` on the event connection, as soon as the sender is
+    /// connected to it.
     pub fn say(&self, command: Dictionary) {
         if let Some(outbox) = lock(&self.shared.outbox).as_mut() {
             outbox.say(command);
         }
     }
 
-    /// End the session, as a receiver does by closing the event
-    /// connection: now, or as it's taken, if the sender's on it already
-    /// and it's not taken yet.
+    /// Ends the session. A receiver does this by closing the event connection.
     pub fn end_session(&self) {
         let link = std::mem::replace(&mut *lock(&self.shared.events), EventLink::Ended);
         if let EventLink::Open(stream) = link {
@@ -885,7 +964,13 @@ impl Receiver {
         }
     }
 
-    /// Ask the sender for packets again, as a receiver missing them does.
+    /// Asks the sender to send `count` packets again, from the sequence number
+    /// `first`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no stream of sound, or if the request
+    /// cannot be sent.
     pub fn ask_again(&self, first: u16, count: u16) -> io::Result<()> {
         let resends = lock(&self.shared.resends).clone();
         let (to, socket) = resends.ok_or_else(|| io::Error::other("no stream set up"))?;
@@ -893,14 +978,15 @@ impl Receiver {
         Ok(())
     }
 
-    /// Whether the sender's clock answers, as it does while the session's
-    /// threads run; not once nothing's there to, nor before a session.
-    pub fn tells_the_time(&self) -> bool {
+    /// Returns `true` if the clock of the sender answers. It answers as long
+    /// as a session runs.
+    pub fn has_clock(&self) -> bool {
         let at = *lock(&self.shared.sender_clock);
         at.and_then(time_at).is_some()
     }
 
-    /// Go off the network: every connection closed, and no more taken.
+    /// Removes the receiver from the network. It closes all connections and
+    /// accepts no new ones.
     pub fn stop(&self) {
         if self.shared.stopping.swap(true, Ordering::Relaxed) {
             return;
@@ -916,10 +1002,14 @@ impl Receiver {
         }
     }
 
-    /// Announce it over mDNS as `name`, a `model` saying `features`, as
-    /// `0x4A7FDFD5,0x3C177FDE`: on `_airplay._tcp` and on `_raop._tcp`, or,
-    /// an AirPlay 1 speaker, on `_raop._tcp` alone; till what's given back
-    /// is dropped.
+    /// Announces the receiver with mDNS until the returned value is dropped.
+    ///
+    /// `features` has the format `0x4A7FDFD5,0x3C177FDE`. See
+    /// [`Features`](crate::Features).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the announcement cannot start.
     pub fn announce(&self, name: &str, model: &str, features: &str) -> Result<Announced> {
         let services = self.services(name, model, features);
         Ok(Announced::start(&self.host(), &services)?)
@@ -947,9 +1037,10 @@ impl Receiver {
         format!("airplay-{}.local.", id.to_lowercase())
     }
 
-    /// Its records, as an Apple TV's: what it is on `_airplay._tcp`, and how
-    /// it takes sound on `_raop._tcp`, which alone an AirPlay 1 speaker has.
-    /// What `announce` announces, as `name`, a `model` saying `features`.
+    /// Returns the mDNS services that [`announce`](Self::announce) announces.
+    ///
+    /// An AirPlay 1 speaker has only `_raop._tcp`. All other receivers also
+    /// have `_airplay._tcp`.
     pub fn services(&self, name: &str, model: &str, features: &str) -> Vec<Service> {
         let (id, public_key) = {
             let accessory = lock(&self.shared.accessory);
@@ -1095,7 +1186,7 @@ fn serve(stream: TcpStream, shared: &Arc<Shared>) {
         here: here.ip(),
         sender: sender.ip(),
     };
-    let mut link = Link::timed_by(stream, shared.clock.clone());
+    let mut link = Link::with_clock(stream, shared.clock.clone());
     let mut reader = Reader::default();
     // The session's secret, for the event connection's keys.
     let mut secret: Option<Vec<u8>> = None;

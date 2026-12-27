@@ -1,25 +1,33 @@
-//! A picture's colors, as its decoder, stream and frames carry them.
-//! ffmpeg-next reads them as the Rust enums bound to FFmpeg's, which have
-//! gaps, but a file can put any number there: Matroska's demuxer passes its
-//! Colour element's on unchecked, to the decoder and every frame. As one of
-//! those enums, a number no variant has is undefined behavior (a debug
-//! build traps), so they're read here as the C ints they are (`Tags`), and
-//! a number FFmpeg has no name for is taken to be unspecified (`Colors`).
+//! The color properties of a picture, from its decoder, stream or frame.
+//!
+//! `ffmpeg-next` reads these properties as Rust enums that do not cover every
+//! number. A file can contain any number, because FFmpeg does not check all of
+//! them. A number without a variant is undefined behavior in such an enum.
+//! This module reads the numbers as integers ([`Tags`]). It then converts each
+//! number that FFmpeg has no name for to "unspecified" ([`Colors`]).
 
 use ffmpeg_next::format::Pixel;
 use ffmpeg_next::util::color;
 use ffmpeg_next::{codec, decoder, ffi, frame};
 
-/// How a picture's colors are tagged, as the numbers FFmpeg keeps them as.
+/// The color properties of a picture, as the numbers that FFmpeg stores.
+///
+/// The numbers can come unchecked from a file. The methods with the same names
+/// as the fields return a value only if FFmpeg has a name for the number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tags {
+    /// The range of the sample values, as a number of `AVColorRange`.
     pub range: u32,
+    /// The matrix between Y'CbCr and R'G'B', as a number of `AVColorSpace`.
     pub space: u32,
+    /// The color primaries, as a number of `AVColorPrimaries`.
     pub primaries: u32,
+    /// The transfer function, as a number of `AVColorTransferCharacteristic`.
     pub transfer: u32,
 }
 
 impl Tags {
+    /// Reads the color properties of a decoded frame.
     pub fn of_frame(frame: &frame::Video) -> Self {
         // SAFETY: the frame is valid while borrowed, and its fields are read
         // as the C ints they are, not as the Rust enums bound to them.
@@ -34,6 +42,7 @@ impl Tags {
         }
     }
 
+    /// Reads the color properties that a decoder currently reports.
     pub fn of_decoder(decoder: &decoder::Video) -> Self {
         // SAFETY: as for a frame, with the decoder's context.
         unsafe {
@@ -47,7 +56,8 @@ impl Tags {
         }
     }
 
-    /// As a stream's parameters say, before anything is decoded.
+    /// Reads the color properties from the parameters of a stream. This works
+    /// before anything is decoded.
     pub fn of_parameters(parameters: &codec::Parameters) -> Self {
         // SAFETY: as for a frame, with the stream's parameters.
         unsafe {
@@ -61,31 +71,44 @@ impl Tags {
         }
     }
 
-    /// The range, if one FFmpeg has a name for other than unspecified.
+    /// Returns the range of the sample values.
+    ///
+    /// Returns `None` if the range is unspecified, or if FFmpeg has no name
+    /// for the number.
     pub fn range(&self) -> Option<ffi::AVColorRange> {
         RANGES.into_iter().find(|&named| named as u32 == self.range)
     }
 
-    /// The matrix, as `range` reads it.
+    /// Returns the matrix between Y'CbCr and R'G'B'.
+    ///
+    /// Returns `None` if the matrix is unspecified, or if FFmpeg has no name
+    /// for the number.
     pub fn space(&self) -> Option<ffi::AVColorSpace> {
         SPACES.into_iter().find(|&named| named as u32 == self.space)
     }
 
-    /// The primaries, as `range` reads them.
+    /// Returns the color primaries.
+    ///
+    /// Returns `None` if the primaries are unspecified, or if FFmpeg has no
+    /// name for the number.
     pub fn primaries(&self) -> Option<ffi::AVColorPrimaries> {
         PRIMARIES
             .into_iter()
             .find(|&named| named as u32 == self.primaries)
     }
 
-    /// The transfer, as `range` reads it.
+    /// Returns the transfer function.
+    ///
+    /// Returns `None` if the function is unspecified, or if FFmpeg has no name
+    /// for the number.
     pub fn transfer(&self) -> Option<ffi::AVColorTransferCharacteristic> {
         TRANSFERS
             .into_iter()
             .find(|&named| named as u32 == self.transfer)
     }
 
-    /// As ffmpeg-next's enums, unspecified where FFmpeg has no name.
+    /// Converts the numbers to the enums of `ffmpeg-next`. A number that
+    /// FFmpeg has no name for becomes "unspecified".
     pub fn named(&self) -> Colors {
         Colors {
             range: self.range().map_or(color::Range::Unspecified, Into::into),
@@ -100,31 +123,41 @@ impl Tags {
     }
 }
 
-/// How a picture's colors are coded. Each is unspecified where the file
-/// doesn't say, or says something FFmpeg has no name for.
+/// The color properties of a picture, as enums of `ffmpeg-next`.
+///
+/// A property is unspecified if the file does not contain it, or if FFmpeg has
+/// no name for its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Colors {
+    /// The range of the sample values.
     pub range: color::Range,
+    /// The matrix between Y'CbCr and R'G'B'.
     pub space: color::Space,
+    /// The color primaries.
     pub primaries: color::Primaries,
+    /// The transfer function.
     pub transfer: color::TransferCharacteristic,
 }
 
 impl Colors {
+    /// Reads the color properties of a decoded frame.
     pub fn of_frame(frame: &frame::Video) -> Self {
         Tags::of_frame(frame).named()
     }
 
+    /// Reads the color properties that a decoder currently reports.
     pub fn of_decoder(decoder: &decoder::Video) -> Self {
         Tags::of_decoder(decoder).named()
     }
 
-    /// As a stream's parameters say, before anything is decoded.
+    /// Reads the color properties from the parameters of a stream. This works
+    /// before anything is decoded.
     pub fn of_parameters(parameters: &codec::Parameters) -> Self {
         Tags::of_parameters(parameters).named()
     }
 
-    /// These, with what they leave unspecified as `fallback` has it.
+    /// Returns these properties, with each unspecified one replaced by the one
+    /// of `fallback`.
     pub fn or(self, fallback: Colors) -> Colors {
         fn either<T: PartialEq>(own: T, fallback: T, unspecified: T) -> T {
             if own == unspecified { fallback } else { own }
@@ -146,8 +179,8 @@ impl Colors {
     }
 }
 
-/// Whether pictures in `format` are R'G'B' rather than Y'CbCr, as its
-/// descriptor's flags say; ffmpeg-next doesn't read them.
+/// Returns `true` if pixels in `format` contain R'G'B' values, and not Y'CbCr
+/// values.
 pub fn is_rgb(format: Pixel) -> bool {
     format.descriptor().is_some_and(|descriptor| {
         // SAFETY: a descriptor is FFmpeg's own, static and never null.

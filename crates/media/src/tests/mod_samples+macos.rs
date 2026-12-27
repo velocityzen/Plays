@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::player::{Player, PlayerOptions};
 use crate::source::Source;
-use crate::testing::made::kept;
+use crate::testing::made::media_folder;
 use crate::testing::until;
 use crate::tests::macos::{SurfaceRgb, block_differences, decoded_first_frame_of, first_frame};
 use crate::tests::options;
@@ -55,7 +55,7 @@ fn shown_alike(
     use crate::picture::Picture;
     use crate::still;
 
-    let out_dir = kept();
+    let out_dir = media_folder();
     std::fs::create_dir_all(&out_dir).unwrap();
     let shown = |hardware| {
         let picture = first_frame(path, hardware);
@@ -159,7 +159,7 @@ fn dolby_vision_profile_7_shows_both_layers() {
         );
         save_still(
             &base_layer,
-            &kept().join(format!("profile-7-{name}-base-layer.png")),
+            &media_folder().join(format!("profile-7-{name}-base-layer.png")),
         );
         let (mean, p90) =
             block_differences(width, height, channel(&base_layer), channel(&software));
@@ -272,7 +272,7 @@ fn dolby_vision_surfaces_of(path: &std::path::Path) {
     use crate::picture::Picture;
 
     let file = path.file_name().unwrap().to_string_lossy();
-    let out_dir = kept();
+    let out_dir = media_folder();
     std::fs::create_dir_all(&out_dir).unwrap();
     for share in [0.2, 0.5] {
         let frame_at = |hardware| {

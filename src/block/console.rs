@@ -1,7 +1,8 @@
-//! The console: what plays in a block, stream by stream as the file has
-//! them, and how playback is going, kept up to date while it shows. `~`
-//! shows and hides it on the block in front; ⌥~ shows it in a window of
-//! its own (`console_window`).
+//! The console, which shows technical details of what a block plays.
+//!
+//! It lists the streams of the file and the state of playback, and it updates
+//! while it shows. The `~` key shows or hides it over the block in front. ⌥~
+//! shows it in a window of its own (`console_window`).
 
 use filters::{Deblock, Filters};
 use gpui::Context;
@@ -37,12 +38,14 @@ pub(in crate::block) type Section = (Topic, Vec<Row>);
 pub(in crate::block) const DELAY: &str = "Delay";
 
 impl Block {
+    /// Returns `true` if the console shows over the block.
     pub fn shows_console(&self) -> bool {
         self.console.is_some()
     }
 
-    /// Show the console on this block, or hide it, as `turn` has it, given
-    /// whether it shows.
+    /// Shows or hides the console over the block.
+    ///
+    /// `turn` gets the current state and returns the new one.
     pub fn turn_console(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
         let shown = self.shows_console();
         if turn(shown) == shown {

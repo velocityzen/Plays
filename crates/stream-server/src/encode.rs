@@ -1,7 +1,8 @@
-//! Re-encoding, for tracks a device doesn't decode as they are. Video goes
-//! through the computer's hardware encoder only: VideoToolbox on macOS,
-//! NVENC or VA-API on Linux. Sound goes through FFmpeg's own AAC, AC-3 and
-//! E-AC-3 encoders.
+//! The encoders for tracks that a device cannot decode.
+//!
+//! Video uses only the hardware encoder of the computer: VideoToolbox on
+//! macOS, and NVENC or VA-API on Linux. Sound uses the AAC, AC-3, E-AC-3 and
+//! FLAC encoders of FFmpeg, or goes out as PCM samples.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
@@ -124,8 +125,10 @@ pub(crate) struct Colors {
 }
 
 impl Colors {
-    /// A stream's colors, as its parameters give them: ones unspecified,
-    /// reserved or without a name in FFmpeg are left unknown.
+    /// Reads the color tags of a stream.
+    ///
+    /// A tag is `None` if the stream does not give it, or if FFmpeg does not
+    /// know it.
     pub fn of(parameters: &codec::Parameters) -> Self {
         let tags = ffmpeg_safe::Tags::of_parameters(parameters);
         Self {
@@ -135,19 +138,19 @@ impl Colors {
         }
     }
 
-    /// HDR10's: BT.2020 and PQ.
+    /// The colors of HDR10: BT.2020 primaries and matrix, with the PQ curve.
     pub const HDR10: Self = Self {
         primaries: Some(ffi::AVColorPrimaries::AVCOL_PRI_BT2020),
         transfer: Some(ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084),
         space: Some(ffi::AVColorSpace::AVCOL_SPC_BT2020_NCL),
     };
 
-    /// Whether these are PQ's, as HDR10 is.
+    /// Returns `true` if the colors use the PQ curve, as HDR10 does.
     pub fn is_pq(&self) -> bool {
         self.transfer == Some(ffi::AVColorTransferCharacteristic::AVCOL_TRC_SMPTE2084)
     }
 
-    /// Whether these are HDR's, PQ or HLG.
+    /// Returns `true` if the colors are HDR, with the PQ or the HLG curve.
     pub fn is_hdr(&self) -> bool {
         use ffi::AVColorTransferCharacteristic::{AVCOL_TRC_ARIB_STD_B67, AVCOL_TRC_SMPTE2084};
         matches!(
@@ -188,9 +191,10 @@ pub(crate) struct Hdr10 {
 }
 
 impl Hdr10 {
-    /// `decoded`'s own, as FFmpeg's decoders give each frame its stream's
-    /// and its coded video sequence's; Dolby Vision's IPT that's
-    /// `reshaped` into HDR10 has its RPU's instead (`hdr10_values`).
+    /// Reads the HDR10 values of a decoded frame.
+    ///
+    /// If `reshaped` is `true`, the values come from the Dolby Vision metadata
+    /// (the RPU) of the frame.
     pub fn of(decoded: &frame::Video, reshaped: bool) -> Self {
         if reshaped {
             return ffmpeg_safe::rpu(decoded).map_or_else(Self::default, |rpu| {
@@ -207,8 +211,9 @@ impl Hdr10 {
         }
     }
 
-    /// Put on `frame`, in place of any of their kinds it had, and none of
-    /// a kind that's unknown. False without memory.
+    /// Puts the values on a frame, and removes the old values that it has.
+    ///
+    /// Returns `false` if there is no memory.
     pub fn put(self, frame: &mut frame::Video) -> bool {
         fn set<T: ffmpeg_safe::Framed + Copy>(frame: &mut frame::Video, value: Option<T>) -> bool {
             match value {
@@ -315,6 +320,12 @@ pub(crate) struct VideoEncoder {
 unsafe impl Send for VideoEncoder {}
 
 impl VideoEncoder {
+    /// Opens a hardware encoder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg does not have the encoder, or if the encoder
+    /// does not open.
     pub fn open(settings: &VideoSettings) -> Result<Self, Error> {
         let codec = ffmpeg::encoder::find_by_name(settings.encoder).ok_or(Error::NoEncoder)?;
         let mut context = codec::context::Context::new_with_codec(codec)
@@ -404,8 +415,10 @@ impl VideoEncoder {
         })
     }
 
-    /// Its stream's parameters: with a global header, its parameter sets,
-    /// rewritten as its packets are.
+    /// Returns the parameters of the encoded stream.
+    ///
+    /// If the settings ask for a global header, they include the parameter
+    /// sets.
     pub fn parameters(&self) -> codec::Parameters {
         self.square
             .as_ref()
@@ -413,44 +426,53 @@ impl VideoEncoder {
             .unwrap_or_else(|| codec::Parameters::from(&self.encoder))
     }
 
+    /// Returns the time base of the timestamps of the frames and the packets.
     pub fn time_base(&self) -> Rational {
         self.encoder.time_base()
     }
 
-    /// The size it encodes pictures at.
+    /// Returns the width and height of the encoded picture in pixels.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
 
-    /// The GPU's pass, once it's made, for tests to make it fail.
+    /// Returns the GPU pass, so that a test can make it fail.
+    ///
+    /// `None` if the pass does not exist yet, or if it failed.
     #[cfg(all(test, target_os = "macos"))]
     pub fn gpu(&mut self) -> Option<&mut crate::convert::Gpu> {
         self.upload.gpu()
     }
 
-    /// What the subtitles are drawn into, blended into each frame encoded.
+    /// Returns the subtitle layer, which is blended into each frame.
     pub fn layer(&mut self) -> &mut Layer {
         &mut self.layer
     }
 
-    /// Its subtitles drawn over just `picture`, the part of its frames the
-    /// video's fitted in, bars around it: its left and top, even, width and
-    /// height.
+    /// Limits the subtitle layer to the part of the frame that the picture
+    /// fills.
+    ///
+    /// `picture` gives the left, top, width and height in pixels. The left and
+    /// the top must be even. The new layer is empty.
     pub fn fit(&mut self, picture: [u32; 4]) {
         self.layer = Layer::over(picture);
     }
 
-    /// Fit HDR to SDR as `tone` says: by the video's own curves, where it
-    /// gives them and that says (Dolby Vision's for each shot, with its
-    /// trims, else HDR10+'s for each scene), else by one of Plays'.
+    /// Sets the tone mapping that converts HDR to SDR.
     pub fn set_tone(&mut self, tone: ToneMapping) {
         self.tone = tone;
     }
 
-    /// `decoded` on its way to the encoder, with `adjustments` done and,
-    /// where it's `fitted`, there, black around it: converted on the GPU
-    /// as it's encoded, where it can be (on macOS), else made on the CPU
-    /// now.
+    /// Prepares a decoded frame for the encoder.
+    ///
+    /// On macOS, the GPU converts the frame later, during
+    /// [`encode`](Self::encode), if it can. Otherwise the CPU converts it now.
+    /// `fitted` gives the left, top, width and height of the picture in the
+    /// frame. `None` fills the frame.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the CPU cannot convert the frame.
     pub fn prepare(
         &mut self,
         decoded: frame::Video,
@@ -482,12 +504,17 @@ impl VideoEncoder {
             .map(Prepared::Frame)
     }
 
-    /// `decoded` at the encoder's size and in its format, made on the CPU,
-    /// with `adjustments` done and, where it's `fitted`, there, black
-    /// around it; a frame on the GPU copied into memory first. Encoded in
-    /// PQ, it has HDR10's static values (`Hdr10::of`), for the encoders
-    /// that write them: `decoded`'s own, or, for Dolby Vision's IPT
-    /// reshaped into HDR10, its RPU's.
+    /// Converts a decoded frame to the size and format of the encoder, on the
+    /// CPU.
+    ///
+    /// The function first copies a frame on the GPU into memory. It then
+    /// crops, scales, mirrors and turns the picture, and adds black borders.
+    /// For PQ video, the new frame gets HDR10 values, see `Hdr10::of`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the copy or the scaling fails, or if there is no
+    /// memory.
     pub fn on_cpu(
         &mut self,
         mut decoded: frame::Video,
@@ -524,16 +551,25 @@ impl VideoEncoder {
         Ok(frame)
     }
 
-    /// A decoded frame at the encoder's size and in its format, NV12 or
-    /// P010, to draw on before it is encoded.
+    /// Scales a decoded frame to the size and format of the encoder.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot scale the frame.
     pub fn scale(&mut self, decoded: &frame::Video) -> Result<frame::Video, Error> {
         self.scale_to(decoded, self.width, self.height)
     }
 
-    /// A decoded frame at `width` × `height`, in the encoder's format. One
-    /// tagged BT.709 has HDR frames fitted to SDR's BT.709, not only
-    /// scaled, and Dolby Vision's IPT is reshaped by its RPU, into HDR10
-    /// where that's kept.
+    /// Scales a decoded frame to a size in pixels, in the format of the
+    /// encoder.
+    ///
+    /// If the encoder does not keep the colors of the source, this also
+    /// converts HDR to SDR. Dolby Vision in the IPT color space becomes HDR10
+    /// or SDR.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if FFmpeg cannot scale the frame.
     pub fn scale_to(
         &mut self,
         decoded: &frame::Video,
@@ -620,9 +656,16 @@ impl VideoEncoder {
         Some(frame)
     }
 
-    /// Encode a frame [`prepare`](Self::prepare) gave at `pts` (in the
-    /// encoder's time base), the subtitles drawn into its layer blended
-    /// in; `key` asks for a keyframe, where a segment starts.
+    /// Encodes a frame from [`prepare`](Self::prepare), with the subtitle
+    /// layer.
+    ///
+    /// `pts` is the timestamp of the frame in the time base of the encoder.
+    /// `key` asks for a keyframe, which each segment must start with.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if this frame or the previous frame cannot be
+    /// converted or encoded.
     pub fn encode(&mut self, prepared: Prepared, pts: i64, key: bool) -> Result<(), Error> {
         // The frame before handed over first, once the GPU's done with it.
         self.flush()?;
@@ -687,6 +730,13 @@ impl VideoEncoder {
         Ok(())
     }
 
+    /// Sends the last frame, and ends the video.
+    ///
+    /// After this, call [`receive`](Self::receive) until it returns `false`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the last frame cannot be encoded.
     pub fn send_eof(&mut self) -> Result<(), Error> {
         self.flush()?;
         self.encoder
@@ -694,7 +744,8 @@ impl VideoEncoder {
             .map_err(|err| Error::Encode(format!("encoding: {err}")))
     }
 
-    /// The next encoded packet, if one is ready.
+    /// Puts the next encoded packet into `packet`, and returns `false` if
+    /// there is none.
     pub fn receive(&mut self, packet: &mut Packet) -> bool {
         if self.encoder.receive_packet(packet).is_err() {
             return false;
@@ -768,7 +819,7 @@ const MAX_DRIFT: f64 = 0.02;
 /// the sound is encoded on from where it goes on, leaving the gap, as a
 /// job started in it would, not after silence for all of it, an hour of
 /// which is gigabytes.
-const MOST_SILENCE: f64 = 10.0;
+const MAX_SILENCE: f64 = 10.0;
 
 /// What makes packets of the sound's samples.
 enum Encoding {
@@ -807,6 +858,14 @@ impl Drop for AudioEncoder {
 }
 
 impl AudioEncoder {
+    /// Opens an audio encoder.
+    ///
+    /// For PCM, FFmpeg is not necessary, and the packets are the samples.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there is no encoder for the codec, or if the
+    /// encoder does not open.
     pub fn open(settings: &AudioSettings) -> Result<Self, Error> {
         if settings.codec == AudioCodec::Pcm {
             return Self::for_pcm(settings);
@@ -890,6 +949,7 @@ impl AudioEncoder {
         })
     }
 
+    /// Returns the parameters of the encoded stream, which are empty for PCM.
     pub fn parameters(&self) -> codec::Parameters {
         match &self.encoding {
             Encoding::Codec(encoder) => codec::Parameters::from(encoder),
@@ -898,17 +958,25 @@ impl AudioEncoder {
         }
     }
 
+    /// Returns the time base of the packets, which is one sample.
     pub fn time_base(&self) -> Rational {
         Rational::new(1, self.rate as i32)
     }
 
-    /// Take a decoded frame whose first sample plays at `time` seconds;
-    /// sound before `start` is dropped.
+    /// Encodes a decoded frame whose first sample plays at `time`.
+    ///
+    /// `time` and `start` are in seconds. The encoder drops the sound before
+    /// `start`. It fills a gap in the sound with silence if the gap is not
+    /// longer than 10 seconds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sound cannot be resampled or encoded.
     pub fn send(&mut self, decoded: &mut frame::Audio, time: f64, start: f64) -> Result<(), Error> {
         if decoded.samples() == 0 {
             return Ok(());
         }
-        if self.next_pts.is_some() && time - self.reached() > MOST_SILENCE {
+        if self.next_pts.is_some() && time - self.reached() > MAX_SILENCE {
             self.break_off()?;
         }
         if self.next_pts.is_none() {
@@ -924,7 +992,7 @@ impl AudioEncoder {
             .is_none_or(|resampler| *resampler.input() != input)
         {
             // The resampler keeps the sound where its times put it, padding
-            // a gap in it, up to MOST_SILENCE, with silence and dropping
+            // a gap in it, up to MAX_SILENCE, with silence and dropping
             // sound that overlaps what came before, past MAX_DRIFT; one
             // made partway carries on from where the sound sent so far
             // reaches, in its samples.
@@ -942,7 +1010,7 @@ impl AudioEncoder {
             .resampler
             .as_mut()
             .expect("the resampler was just made");
-        resampler.next_pts((time * in_rate * f64::from(self.rate)).round() as i64);
+        resampler.set_next_pts((time * in_rate * f64::from(self.rate)).round() as i64);
         let pending = resampler
             .delay()
             .map_or(0, |delay| delay.output.max(0) as usize);
@@ -1069,7 +1137,12 @@ impl AudioEncoder {
         Ok(())
     }
 
-    /// Encode what is left, then end the stream.
+    /// Encodes the remaining sound, with silence to fill the last frame, and
+    /// ends the stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sound cannot be encoded.
     pub fn send_eof(&mut self) -> Result<(), Error> {
         self.encode_whole_frames()?;
         // SAFETY: the FIFO is valid.
@@ -1085,6 +1158,8 @@ impl AudioEncoder {
         }
     }
 
+    /// Puts the next encoded packet into `packet`, and returns `false` if
+    /// there is none.
     pub fn receive(&mut self, packet: &mut Packet) -> bool {
         match self.made.pop_front() {
             Some(made) => {

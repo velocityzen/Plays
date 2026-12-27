@@ -1,15 +1,18 @@
+//! The parts of the socket that are specific to Linux.
+
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
-/// `$XDG_RUNTIME_DIR`, where the socket goes when there is one.
+/// Returns the folder in `$XDG_RUNTIME_DIR`, or `None` if it is not set. The
+/// socket goes in a folder there.
 pub fn runtime_dir() -> Option<PathBuf> {
     dirs::runtime_dir()
 }
 
-/// The user whose process is at the other end of `stream`, as it
-/// connected.
+/// Returns the id of the user that the process at the other end of `stream`
+/// ran as when it connected.
 pub fn peer(stream: &UnixStream) -> io::Result<libc::uid_t> {
     let mut found = libc::ucred {
         pid: 0,

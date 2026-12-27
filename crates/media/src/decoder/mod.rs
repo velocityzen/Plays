@@ -1,26 +1,39 @@
-//! Demuxing and decoding for one file or stream.
+//! Reads and decodes one file or stream for a player.
 //!
-//! Each player gets two threads. The demux thread reads compressed packets
-//! ahead into one queue per stream: about a second for files, and up to
-//! `STREAM_READ_AHEAD` for network streams so a slow or bursty connection
-//! doesn't stall playback. The decode thread turns those packets into a small
-//! queue of display-ready video frames and keeps the player's audio source
-//! topped up with resampled stereo `f32`. Frames are BGRA images, except on
-//! macOS, where those decoded in hardware stay on the GPU and HDR and SDR
-//! 4:2:0 ones decoded in software are copied to it (`videotoolbox`), and on
-//! Linux, where most are handed over as their Y'CbCr planes for the GPU to
-//! convert (`yuv`). HDR frames that become images are tone mapped for
-//! an SDR screen (`hdr`), Dolby Vision ones reshaped first (`dovi`).
-//! Subtitles are decoded into cues as soon as they are read (`subtitles`),
-//! or, from a subtitle file beside the video, a little ahead of the playhead
-//! (`external`). The other subtitle tracks' packets are kept for a few
-//! seconds, so one picked shows without a seek that would drop the frames
-//! queued. Cover art in a file's tags shows for sound, an MP4's that FFmpeg
-//! passes over read here (`cover_tag`); for sound with none, a cover file
-//! beside it does (`cover_file`).
-//! It only decodes while an output queue has room, so memory stays bounded
-//! however much is read ahead. One video, one audio and one subtitle track
-//! play at a time; another can be picked while playing.
+//! Each player has two threads. The demux thread reads compressed packets into
+//! one queue for each stream. It reads about 1 second ahead for a file. For a
+//! network stream, it reads up to 15 seconds ahead, so that a slow connection
+//! does not interrupt playback. The decode thread turns the packets into
+//! frames that are ready to show, and into sound for the
+//! [`AudioSource`](crate::audio::AudioSource) of the player. It decodes only
+//! while there is room in a queue, so the memory use stays limited.
+//!
+//! [`spawn`] starts the threads. The player sends each [`Command`] to them
+//! through a channel, and reads the results from [`Shared`].
+//!
+//! # Pictures
+//!
+//! A frame is normally a BGRA image. On macOS, frames that were decoded in
+//! hardware stay on the GPU, and most frames that were decoded in software are
+//! copied to it. On Linux, the GPU gets most frames as Y'CbCr planes and
+//! converts them. An HDR frame that becomes an image is tone mapped for an SDR
+//! screen, after the reshaping that some Dolby Vision video needs.
+//!
+//! # Tracks
+//!
+//! One video, one audio and one subtitle track play at a time, and each can be
+//! changed during playback. Subtitles are decoded into cues as soon as they
+//! are read. Subtitles from a separate file are decoded a little ahead of the
+//! playhead.
+//!
+//! The latest packets of the other subtitle tracks are kept for a few seconds.
+//! A newly selected subtitle track can therefore show without a seek, which
+//! drops the queued frames.
+//!
+//! # Cover art
+//!
+//! Media without video shows the cover art from its tags, or a cover file from
+//! the same folder.
 
 mod audio;
 mod captions;
@@ -113,103 +126,145 @@ const RESTING_WAIT: Duration = Duration::from_secs(1);
 const AV_TIME_BASE: f64 = 1_000_000.0;
 const NO_PTS: i64 = i64::MIN;
 
+/// A request to the decode thread.
 pub enum Command {
+    /// Move to another position.
     Seek {
+        /// The new position in seconds.
         time: f64,
+        /// The serial of the seek, from [`Shared::new_serial`].
         serial: u64,
+        /// How the seek lands.
         mode: SeekMode,
     },
-    /// Play another track (by stream index), or no subtitles. An audio or
-    /// video track's packets are read from wherever the demuxer is, so a
-    /// seek to the playhead should follow; subtitles start with the packets
-    /// kept of them.
+    /// Play another track, or none.
+    ///
+    /// The packets of a new audio or video track are read from the current
+    /// position of the demux thread. Send a seek to the playhead after this
+    /// command, so that the track starts there. Subtitles start with the
+    /// packets that were kept, and need no seek.
     Select {
+        /// The kind of the track.
         kind: TrackKind,
+        /// The index of the track, or `None` to play no track of this kind.
         index: Option<usize>,
-        /// Its number, as `Shared::select_track` gave it.
+        /// The number of the selection, from [`Shared::select_track`].
         pick: u64,
     },
-    /// Play the tracks of other files too, numbered already
-    /// (`Shared::add_tracks`): subtitle and sound files added to it.
+    /// Add the tracks of other files, such as subtitle and sound files.
     Add {
+        /// The tracks, with the indices from [`Shared::add_tracks`].
         tracks: Vec<Track>,
     },
-    /// Show the subtitles playing's forced events alone, or all of them:
-    /// they start again with the packets kept of them.
+    /// Show only the forced events of the current subtitles, or all events.
+    ///
+    /// Forced events are lines that every viewer needs, such as translations
+    /// of signs. The subtitles start again with the packets that were kept.
     Forced {
+        /// Whether only the forced events are shown.
         alone: bool,
-        /// Its number, as `Shared::select_forced` gave it.
+        /// The number of the selection, from [`Shared::select_forced`].
         pick: u64,
     },
-    /// Play the video's own subtitles read whole, as a file's are, or as
-    /// the demuxer reads them: to show sooner than their packets come, as
-    /// those timed for another frame rate do.
+    /// Read the subtitles in the video file as a whole, or together with the
+    /// video.
+    ///
+    /// Subtitles must be read as a whole if they show earlier than their
+    /// packets arrive. This happens, for example, if they were timed for
+    /// another frame rate.
     Whole {
+        /// Whether the subtitles are read as a whole.
         whole: bool,
-        /// Its number, as `Shared::select_whole` gave it.
+        /// The number of the selection, from [`Shared::select_whole`].
         pick: u64,
     },
-    /// Open the video decoder again where it rests, paused, to play on
-    /// from the frames queued (`Decoders::wake_on`), as the player is to
-    /// play or step.
+    /// Open the video decoder again after it was closed during a long pause.
+    ///
+    /// The player sends this before it plays or steps, so that playback
+    /// continues from the queued frames.
     Wake,
+    /// Stop decoding and end the thread.
     Stop,
 }
 
+/// What is known about an open file or stream.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaInfo {
+    /// The duration in seconds, or `None` if it is not known.
     pub duration: Option<f64>,
-    /// A network stream without an end.
+    /// Whether this is a network stream without an end.
     pub live: bool,
-    /// A live stream that seeks within what its server keeps of it: HLS.
+    /// Whether a live stream can go back.
+    ///
+    /// This is possible within the part that an HLS server keeps, or within
+    /// the recording that Plays makes of other live streams.
     pub seeks_back: bool,
+    /// Whether there is video that can play. Cover art does not count.
     pub has_video: bool,
+    /// Whether there is audio that can play.
     pub has_audio: bool,
-    /// Display size of the video, after aspect-ratio correction and any cap,
-    /// before it's turned to `orientation`.
+    /// The width and height that the video is shown at, in pixels.
+    ///
+    /// The pixel aspect ratio and the size limit are applied, but not the
+    /// rotation in `orientation`.
     pub video_size: Option<(u32, u32)>,
-    /// Which way up the video goes, as the file says.
+    /// The rotation and mirroring of the video that the file gives.
     pub orientation: Orientation,
+    /// The frame rate of the video in frames per second.
     pub frame_rate: Option<f64>,
+    /// The name of the video codec in lowercase, such as "hevc".
     pub video_codec: Option<String>,
+    /// The name of the audio codec in lowercase, such as "aac".
     pub audio_codec: Option<String>,
-    /// The hardware decoding API in use, once frames come out of it.
+    /// The name of the hardware decoding API, such as "VideoToolbox".
+    ///
+    /// `None` if the video is decoded in software, and until the first frame
+    /// is decoded.
     pub hardware: Option<&'static str>,
-    /// Whether the video's pictures say how opaque each pixel is, once
-    /// frames come out: ProRes 4444's alpha, say.
+    /// Whether the pictures have transparency, as in ProRes 4444. This is
+    /// known after the first frame is decoded.
     pub alpha: bool,
+    /// The tags of the file, such as the title and the artist.
     pub tags: Tags,
-    /// Every track that can be played, in the file's order, then the
-    /// subtitle files beside it.
+    /// All tracks that can play.
+    ///
+    /// The tracks of the file come first, in the order of the file. The tracks
+    /// of subtitle files beside it, tracks that were added, and captions that
+    /// were found during playback follow.
     pub tracks: Vec<Track>,
-    /// The tracks playing, by stream index.
+    /// The index of the video track that plays.
     pub video_track: Option<usize>,
+    /// The index of the audio track that plays.
     pub audio_track: Option<usize>,
+    /// The index of the subtitle track that plays.
     pub subtitle_track: Option<usize>,
-    /// Whether the subtitles playing show their forced events alone.
+    /// Whether the current subtitles show only their forced events.
     pub forced_subtitles: bool,
-    /// The file's format and the streams playing, as it has them.
+    /// Details of the file or stream as a whole.
     pub container: ContainerDetails,
+    /// Details of the video stream that plays.
     pub video_details: Option<VideoDetails>,
+    /// Details of the audio stream that plays.
     pub audio_details: Option<AudioDetails>,
-    /// The file's parts, in order, as its chapters say.
+    /// The chapters of the file, in order.
     pub chapters: Chapters,
-    /// Where the media starts in the file, in its timestamps: what its
-    /// tracks' times are taken from.
+    /// The time in the timestamps of the file where the media starts, in
+    /// seconds. The times of all tracks count from here.
     pub start: f64,
 }
 
 impl MediaInfo {
-    /// The video's display size, turned as the file says.
+    /// Returns the size of the video after the rotation that the file gives.
     pub fn upright_size(&self) -> Option<(u32, u32)> {
         let (width, height) = self.video_size?;
-        Some(if self.orientation.sideways() {
+        Some(if self.orientation.is_sideways() {
             (height, width)
         } else {
             (width, height)
         })
     }
 
+    /// Returns the index of the track of `kind` that plays.
     pub fn selected(&self, kind: TrackKind) -> Option<usize> {
         match kind {
             TrackKind::Video => self.video_track,
@@ -218,8 +273,10 @@ impl MediaInfo {
         }
     }
 
-    /// Say track `index` plays for `kind`: for subtitles another track
-    /// whole.
+    /// Records that the track `index` plays for `kind`.
+    ///
+    /// A new subtitle track shows all its events, so this also resets
+    /// `forced_subtitles`.
     pub fn select(&mut self, kind: TrackKind, index: Option<usize>) {
         match kind {
             TrackKind::Video => self.video_track = index,
@@ -231,24 +288,34 @@ impl MediaInfo {
         }
     }
 
+    /// Returns the tracks of `kind`.
     pub fn tracks(&self, kind: TrackKind) -> impl Iterator<Item = &Track> {
         self.tracks.iter().filter(move |track| track.kind == kind)
     }
 }
 
+/// How a player decodes its media.
 #[derive(Clone, Copy)]
 pub struct DecodeOptions {
-    /// Cap on the shorter side of decoded video, in pixels.
+    /// The limit for the shorter side of the video, in pixels. Larger video is
+    /// scaled down. `None` means no limit.
     pub max_short_side: Option<u32>,
-    /// Decode video on the GPU when possible.
+    /// Whether to decode video on the GPU if it can.
     pub hardware: bool,
-    /// How much of a live stream but HLS is recorded to seek back in, in
-    /// bytes: none, it isn't.
+    /// The size in bytes of the recording of a live stream, which makes it
+    /// possible to go back.
+    ///
+    /// It is not used for HLS, where the server keeps a part of the stream. 0
+    /// turns the recording off.
     pub live_recording: u64,
 }
 
-/// Decode `source` on a thread of its own, filtering its frames as its
-/// block's `filters` say and converting its pictures as its `tone` says.
+/// Starts to decode `source` on a new thread.
+///
+/// The thread carries out the requests from `commands`, and puts frames, sound
+/// and errors into `shared`. `wanted` says which tracks to play first. `tone`
+/// and `filters` are the settings of the block, and a change of them applies
+/// to the next frame.
 pub fn spawn(
     source: Source,
     shared: Arc<Shared>,
@@ -319,22 +386,29 @@ pub(crate) enum Partway {
 /// How a seek lands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SeekMode {
-    /// On the frame asked for, however much has to be decoded to get there.
+    /// Land on the requested frame, even if many frames must be decoded first.
     Exact,
-    /// A skip by some seconds, forward or back: on the frame asked for when
-    /// a keyframe is near before it, else on the nearest keyframe its way,
-    /// which shows at once.
+    /// Skip some seconds, forward or back.
+    ///
+    /// The seek lands on the requested frame if a keyframe is at most 1 second
+    /// before it. Otherwise it lands on the nearest keyframe in the direction
+    /// of the skip, which shows immediately.
     Skip { forward: bool },
-    /// The slider being dragged: on the frame asked for, which alone
-    /// shows, and nothing after it, with no sound; far past the keyframe
-    /// it decodes from, that keyframe first. One while the scrub under way
-    /// is still to reach its frame waits for that frame, the latest
-    /// waiting going next, so the picture follows a drag faster than
-    /// frames decode; then one a little ahead of the frame decoded last
-    /// decodes on from there.
+    /// Follow the slider while the user drags it.
+    ///
+    /// Only the requested frame shows, without sound, and decoding stops
+    /// there. If its keyframe is far before it, the keyframe shows first.
+    ///
+    /// A new request during a scrub waits until the current one has reached
+    /// its frame, and only the latest request is kept. The picture can
+    /// therefore follow a drag that is faster than the decoder. If the new
+    /// position is a little ahead, decoding continues to it from the current
+    /// one.
     Scrub,
-    /// A live stream, to where it is now: opened again, from the first
-    /// keyframe read; the time asked for is what it was.
+    /// Go to the live edge of a live stream.
+    ///
+    /// The stream is opened again and starts at the first keyframe. The time
+    /// in the command is the position before the seek.
     Live,
 }
 
@@ -399,9 +473,14 @@ impl<'a> Session<'a> {
     }
 }
 
-/// The small file at `url`, such as a playlist, read whole as a stream is
-/// read; `None` if it holds more than `limit` bytes. Waits on the network
-/// as long as a stream would.
+/// Downloads the small file at `url`, such as a playlist.
+///
+/// Returns `None` if the file has more than `limit` bytes. This blocks until
+/// the network answers or the usual timeout of a stream ends.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read.
 pub fn fetch_small(url: &str, limit: usize) -> Result<Option<fetch::Fetched>> {
     fetch::fetch(url, ffmpeg_safe::network_options(), limit, || false)
 }

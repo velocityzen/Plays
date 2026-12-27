@@ -1,22 +1,19 @@
-//! Profile 7's two layers composed. Each frame's RPU maps the base layer's
-//! samples by curves (the ones the `hdr` crate reshapes profile 5 by) and
-//! dequantizes the enhancement layer's into a residual added to them: the
-//! highlights past the base layer's peak, and the detail and precision it
-//! lost. A minimal enhancement layer (MEL) adds nothing; a full one (FEL)
-//! is what makes profile 7 more than HDR10.
+//! Combines the two layers of a Dolby Vision profile 7 picture.
 //!
-//! The math is ETSI GS CCM 001's composer (clause 5.4), in its integer
-//! arithmetic, with the enhancement layer brought to the base layer's size
-//! by the filters of its annex B; but for MMR, which is in floating point
-//! as libplacebo reshapes on the GPU, rows at a time: in integers it took
-//! too long for 4K at 24 frames a second. MMR maps chroma by luma taken
-//! over the six luma samples nearest each chroma sample, as the spec has
-//! it; their weights didn't survive its PDF, and are taken as [1 2 1]
-//! across and an even split down.
+//! The RPU of each picture contains curves for the base layer, and factors for
+//! the enhancement layer. The curves map the samples of the base layer to a
+//! higher precision. The factors turn the samples of the enhancement layer
+//! into a residual, which is a correction that is added to the mapped samples.
 //!
-//! What comes out is a plain HDR10 frame: BT.2020 PQ in limited range, as
-//! the RPU's own matrix has it, at 10 bits as screens take it, with the
-//! peak of the display it was mastered on. Whatever shows HDR10 shows it.
+//! The calculation follows ETSI GS CCM 001, clause 5.4. It uses integers as
+//! the standard does, with one exception. The polynomials with several
+//! components (MMR), which map the chroma, use floating point numbers, because
+//! integers are too slow for 4K video. The filters of annex B enlarge an
+//! enhancement layer with half the size.
+//!
+//! The standard does not say clearly which weights reduce the luma to the size
+//! of the chroma for MMR. This module uses the weights 1, 2 and 1 across, and
+//! equal weights down.
 
 use ffmpeg::ffi;
 use ffmpeg::frame;
@@ -105,7 +102,10 @@ struct Nlq {
     threshold: i64,
 }
 
-/// A frame's composing, from its RPU.
+/// Composes pictures as the RPU of one frame describes.
+///
+/// To make a composer is slow, because it calculates tables for all sample
+/// values. Use [`Composing`] to keep it for the next frames.
 #[derive(Clone, Debug)]
 pub struct Composer {
     bl_depth: u32,
@@ -127,9 +127,12 @@ pub struct Composer {
 }
 
 impl Composer {
-    /// The composing a frame's RPU says, if it has an enhancement layer
-    /// this can compose: one residual over the whole picture, dequantized
-    /// linearly with a dead zone, onto Y'CbCr.
+    /// Creates a composer from the RPU of a frame.
+    ///
+    /// FFmpeg attaches the RPU to the frame of the layer that contains it.
+    /// Returns `None` if `frame` has no RPU, or if this crate does not support
+    /// its method. The supported method is the one of Blu-ray discs: two
+    /// 10-bit layers, and a linear residual with a dead zone.
     pub fn of(frame: &frame::Video) -> Option<Self> {
         Self::of_rpu(&ffmpeg_safe::rpu(frame)?)
     }
@@ -140,10 +143,11 @@ impl Composer {
         Some(composer)
     }
 
-    /// Whether its enhancement layer adds to the base layer: a full one
-    /// (FEL) does, and a minimal one's (MEL) residual is nothing for every
-    /// code.
-    pub fn adds(&self) -> bool {
+    /// Returns `true` if the enhancement layer changes the picture.
+    ///
+    /// This is the case for a full enhancement layer (FEL). The residual of a
+    /// minimal one (MEL) is always 0.
+    pub fn changes_picture(&self) -> bool {
         self.residuals
             .iter()
             .flatten()
@@ -222,10 +226,25 @@ impl Composer {
         })
     }
 
-    /// Compose the base and enhancement layers of one picture into `out`,
-    /// made anew unless it is a frame this made before, which isn't shared.
-    /// The enhancement layer is as big as the base layer, or half as wide
-    /// and as high.
+    /// Composes the two layers of one picture and writes the result to `out`.
+    ///
+    /// Both layers must be 10-bit 4:2:0 frames in main memory. The enhancement
+    /// layer must have the size of the base layer, or half its width and
+    /// height. Use the same `out` for each picture. The function then uses its
+    /// memory again, unless the size changes or another reference to the frame
+    /// exists.
+    ///
+    /// The result is an HDR10 frame in the format `YUV420P10LE`, with BT.2020
+    /// colors, the PQ curve and limited range. It has the times and the
+    /// metadata of `base`, with two differences. If the RPU contains the peak
+    /// brightness of the mastering display, the result has that peak. The RPU
+    /// itself is not included, except for the tone curve of the shot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotTenBit`] or [`Error::Sizes`] if the layers do not
+    /// have the correct format or size. Returns [`Error::NoMemory`] if FFmpeg
+    /// cannot allocate the frame or its metadata.
     pub fn compose(
         &self,
         base: &frame::Video,
@@ -414,15 +433,17 @@ impl Composer {
     }
 }
 
-/// The composing of the frames before, kept while their RPU says the same,
-/// as it does for a shot or a whole film: making it maps each component's
-/// every code, which would otherwise be done for each frame.
+/// Keeps the [`Composer`] of the last frame for the next one.
+///
+/// The RPU often stays the same for a shot or for the full video. The composer
+/// is made again only if it changes.
 #[derive(Default)]
 pub struct Composing(Option<Composer>);
 
 impl Composing {
-    /// The composing `frame`'s RPU says, as `Composer::of`: the last's
-    /// again where it says the same of it, at this frame's peak.
+    /// Returns the composer for the RPU of a frame.
+    ///
+    /// Returns `None` in the same cases as [`Composer::of`].
     pub fn of(&mut self, frame: &frame::Video) -> Option<&Composer> {
         let rpu = ffmpeg_safe::rpu(frame)?;
         match &mut self.0 {

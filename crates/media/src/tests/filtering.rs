@@ -34,17 +34,21 @@ fn a_decoder_thread_filters_as_its_block_asks() {
         deblock: Deblock::Strong,
     };
     shared.set(wanted);
-    assert_eq!(asked(), Filters::default(), "this thread follows none");
+    assert_eq!(
+        current_filters(),
+        Filters::default(),
+        "this thread follows none"
+    );
     let followed = shared.clone();
     let seen = thread::spawn(move || {
-        let before = asked();
+        let before = current_filters();
         followed.follow();
-        let first = asked();
+        let first = current_filters();
         followed.set(Filters::default());
-        (before, first, asked())
+        (before, first, current_filters())
     })
     .join()
     .unwrap();
     assert_eq!(seen, (Filters::default(), wanted, Filters::default()));
-    assert_eq!(asked(), Filters::default(), "nor does it now");
+    assert_eq!(current_filters(), Filters::default(), "nor does it now");
 }

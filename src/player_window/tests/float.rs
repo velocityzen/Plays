@@ -218,13 +218,13 @@ fn from_the_keyboard_one_goes_to_the_next_of_nine_places() {
 
 #[test]
 fn its_place_and_size_are_told_to_a_hundredth_of_a_percent() {
-    let told = frame(100. / 3., 100., 33.3, None).told();
+    let told = frame(100. / 3., 100., 33.3, None).to_json();
     assert_eq!(
         told,
         json!({"x": 33.33, "y": 100.0, "width": 33.3, "height": null})
     );
     assert_eq!(
-        frame(0., 0., 25., Some(12.345_67)).told()["height"],
+        frame(0., 0., 25., Some(12.345_67)).to_json()["height"],
         json!(12.35)
     );
 }

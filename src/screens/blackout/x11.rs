@@ -1,9 +1,10 @@
-//! The covers on X11: a black window over each monitor, which the window
-//! manager leaves alone (override-redirect), so it is never framed or
-//! focused. On a connection of its own, made the first time there is
-//! something to cover. Where none can be made, it says why once and
-//! covers nothing. Not on Wayland, where gpui runs then and `wayland.rs`
-//! covers.
+//! The covers on X11.
+//!
+//! Each cover is a black window over a monitor. The window manager ignores it
+//! (override-redirect), so it never gets a frame or the focus. The covers have
+//! their own connection to the X server, which is made when it is first
+//! needed. If this fails, the app writes the reason to the log once, and
+//! covers nothing. On Wayland, `wayland.rs` makes the covers instead.
 
 use gpui::{point, px};
 use x11rb::connection::Connection;
@@ -17,6 +18,7 @@ use super::{Area, Mouse, Spot};
 /// Buttons 1 to 5 down, in a pointer's state.
 const BUTTONS: u16 = 0x1f00;
 
+/// The black windows over the monitors, with their connection to the X server.
 #[derive(Default)]
 pub struct Covers {
     /// The X display to cover, or the one `DISPLAY` names.
@@ -43,7 +45,11 @@ impl Covers {
         self.x.as_ref()
     }
 
-    /// Where the mouse is, and whether a button is down.
+    /// Returns the place of the mouse, and whether a button is down.
+    ///
+    /// `scale` is the number of pixels for each point of gpui. If the mouse is
+    /// on none of `screens`, the first screen is used. Returns `None` without
+    /// a connection.
     pub fn mouse(&mut self, screens: &[Area], scale: f32) -> Option<Mouse> {
         let x = self.x()?;
         let pointer = x.connection.query_pointer(x.root).ok()?.reply().ok()?;
@@ -65,7 +71,8 @@ impl Covers {
         })
     }
 
-    /// Cover `covers`, and nothing else.
+    /// Covers the screens in `covers`, and removes all other covers. `scale`
+    /// is the number of pixels for each point of gpui.
     pub fn show(&mut self, covers: &[Area], scale: f32) {
         self.x();
         let Some(x) = &self.x else {

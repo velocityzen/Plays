@@ -1,9 +1,10 @@
-//! Helpers for tests of the media engine, and with the `testing` feature
-//! for other crates' tests: the files they play (`fixture`, `ignored`,
-//! `sample`), media made for them with the `ffmpeg` tool (`made`), served
-//! over HTTP (`http`) or at `tcp://` (`tcp`), and what holds a subtitle
-//! file shut (`held_open`).
-//! What a test waits for is the test hooks' (`test_hooks::testing`).
+//! Helpers for tests of the media engine. Other crates can use them with the
+//! `testing` feature.
+//!
+//! - [`fixture`], [`sample`] and [`ignored`] return files that the tests play.
+//! - [`made`] creates media with the `ffmpeg` tool.
+//! - [`http`] and [`tcp`] serve files as network streams.
+//! - [`held_open`] and [`held_cover`] make a file wait before it opens.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,33 +16,37 @@ pub mod tcp;
 
 pub use stream_server::testing::ffmpeg;
 pub use test_hooks::testing::{
-    Ending, Gate, HoldingBack, Work, changed, changed_since, changes, changes_here,
-    gone_as_test_ends, holds_back, test_folder, until,
+    Ending, Gate, HoldingBack, Work, changed, changes, changes_here, holds_back, remove_after_test,
+    test_folder, until, wait_for_change,
 };
 
 use crate::canvas::Canvas;
 use crate::external;
-use made::{kept, made_from, made_in, media};
+use made::{made_from, made_in, media, media_folder};
 
-/// The repository's folder, where the files tests play are.
+/// Returns the root folder of the repository.
 pub fn root() -> PathBuf {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     crates.parent().unwrap().to_path_buf()
 }
 
-/// `tests/fixtures`, the small media files the tests play.
+/// Returns the folder `tests/fixtures`, which contains small media files for
+/// the tests.
 pub fn fixtures() -> PathBuf {
     root().join("tests/fixtures")
 }
 
-/// A file in `tests/fixtures`.
+/// Returns the path of a file in `tests/fixtures`.
 pub fn fixture(name: &str) -> PathBuf {
     fixtures().join(name)
 }
 
-/// One of FFmpeg's samples of subtitles (`fate-suite.ffmpeg.org/sub`),
-/// where it's been put in `ignore/subtitles`, as they're FFmpeg's to give
-/// out; none, said so, where it hasn't.
+/// Returns a file in `ignore/subtitles`, which contains subtitle samples of
+/// the FFmpeg project.
+///
+/// They are not part of the repository, and you can get them from
+/// `fate-suite.ffmpeg.org/sub`. If the file is missing, the function reports
+/// that the test is skipped, and returns `None`.
 pub fn sample(name: &str) -> Option<PathBuf> {
     let path = root().join("ignore/subtitles").join(name);
     let there = path.is_file();
@@ -54,8 +59,11 @@ pub fn sample(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
-/// A file put in `ignore/`, as big or someone else's to give out, where
-/// it has been; none, said so, where it hasn't.
+/// Returns a file in `ignore`, which contains large files and files that the
+/// repository cannot include.
+///
+/// If the file is missing, the function reports that the test is skipped, and
+/// returns `None`.
 pub fn ignored(name: &str) -> Option<PathBuf> {
     let path = root().join("ignore").join(name);
     let there = path.is_file();
@@ -68,8 +76,8 @@ pub fn ignored(name: &str) -> Option<PathBuf> {
     there.then_some(path)
 }
 
-/// Whether the system says a GPU here decodes H.264: where none does, as
-/// where tests are told to do without one, said, the test going unchecked.
+/// Returns `true` if the system reports a GPU that decodes H.264. Otherwise it
+/// reports that the test is skipped.
 pub fn gpu_decodes() -> bool {
     let says = decoders::hardware_decodes(ffmpeg_next::codec::Id::H264);
     if !says {
@@ -81,12 +89,18 @@ pub fn gpu_decodes() -> bool {
     says
 }
 
-/// Part `part` of Apple's HLS stream in `ignore/hls/apple-bipbop-fmp4`
-/// (`a1`, 30 s of its sound, or `s1/en`, its English subtitles), copied
-/// to the test's folder, with its playlist written again as
-/// `defined.m3u8`: its files' names are given by a variable, for `file`
-/// in them. FFmpeg's reader can't follow it, and Plays' can. None, said
-/// so, where the stream isn't there.
+/// Copies a part of an HLS stream of Apple to the folder of `test`, and
+/// returns the path of its new playlist `defined.m3u8`.
+///
+/// `part` is the folder of the part in `ignore/hls/apple-bipbop-fmp4`: `a1`
+/// for sound, or `s1/en` for English subtitles. In the new playlist, a
+/// variable replaces the file name `file`. Plays can read such a playlist, and
+/// FFmpeg cannot. If the stream is missing, the function reports that the test
+/// is skipped, and returns `None`.
+///
+/// # Panics
+///
+/// Panics if the files cannot be copied.
 pub fn defined_hls(test: &str, part: &str, file: &str) -> Option<PathBuf> {
     let playlist = ignored(&format!("hls/apple-bipbop-fmp4/{part}/prog_index.m3u8"))?;
     let folder = test_folder(test);
@@ -103,14 +117,16 @@ pub fn defined_hls(test: &str, part: &str, file: &str) -> Option<PathBuf> {
     Some(defined)
 }
 
-/// Four seconds of video, English sound, and English PGS, not the
-/// default: a box from 1 to 2, then a forced one from 3 to 4.
+/// Returns a video of four seconds with English sound and English PGS
+/// subtitles, which are not the default track.
+///
+/// The subtitles are a box from second 1 to 2, and a forced box from second 3
+/// to 4.
 pub fn forced_media() -> PathBuf {
-    forced_media_in(&kept())
+    forced_media_in(&media_folder())
 }
 
-/// As `forced_media`, made in `folder`. Its picture file is written where
-/// it's made, for it alone, and makes part of how it's made.
+/// Creates the same video as [`forced_media`] in `folder`.
 pub fn forced_media_in(folder: &Path) -> PathBuf {
     let shape = ((100, 400), (200, 20));
     let sets = [
@@ -162,16 +178,16 @@ pub fn forced_media_in(folder: &Path) -> PathBuf {
     )
 }
 
-/// Have the subtitle file at `path` wait to open till the gate given is
-/// opened, as on a share slow to answer.
+/// Makes the subtitle file at `path` wait when it is opened, until you open
+/// the returned gate. It simulates a slow disk or network share.
 pub fn held_open(path: PathBuf) -> Arc<Gate> {
     let gate = Arc::new(Gate::default());
     (external::hooks::HELD.lock().unwrap()).push((path, gate.clone()));
     gate
 }
 
-/// Have the cover file at `path` wait to open till the gate given is
-/// opened, as `held_open` has a subtitle file wait.
+/// Makes the cover file at `path` wait when it is opened, until you open the
+/// returned gate. It simulates a slow disk or network share.
 pub fn held_cover(path: PathBuf) -> Arc<Gate> {
     let gate = Arc::new(Gate::default());
     (crate::decoder::HELD_COVERS.lock().unwrap()).push((path, gate.clone()));
@@ -216,7 +232,16 @@ const HLS: &[&str] = &[
     "vod",
 ];
 
-/// A short video with sound, as MPEG-TS, plus an HLS version of it in `hls/`.
+/// Returns a folder with a short video with sound, in three forms:
+///
+/// - `stream.ts` is an MPEG-TS file.
+/// - `hls/vod.m3u8` is an HLS stream that ends.
+/// - `hls/live.m3u8` is the same HLS stream without an end, as a live stream
+///   has it.
+///
+/// # Panics
+///
+/// Panics if `ffmpeg` cannot create the files.
 pub fn stream_media() -> PathBuf {
     let ts = media("stream.ts", STREAM);
     let dir = ts.parent().unwrap().to_path_buf();
@@ -252,12 +277,18 @@ const CHAPTERS: &str = ";FFMETADATA1\ntitle=Probed\n\
     [CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=One\n\
     [CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=Two\n";
 
-/// A Matroska file of each kind of stream, titled and in two chapters:
-/// H.264 in BT.709, FLAC in French titled "Commentary", SubRip in English
-/// and forced, and a text file kept in it; with English subtitles beside
-/// it.
+/// Returns a Matroska file with a title, two chapters, and one stream of each
+/// kind:
+///
+/// - H.264 video in BT.709.
+/// - FLAC sound in French with the title "Commentary".
+/// - SubRip subtitles in English, marked as forced and for people with a
+///   hearing impairment.
+/// - A text file as an attachment.
+///
+/// A file with English subtitles is next to it.
 pub fn everything() -> PathBuf {
-    made_in(&kept(), "probe/everything.en.srt", CUES, |out| {
+    made_in(&media_folder(), "probe/everything.en.srt", CUES, |out| {
         std::fs::write(out, CUES).map_err(|err| err.to_string())
     });
     made_from(
@@ -319,7 +350,8 @@ pub fn everything() -> PathBuf {
     )
 }
 
-/// A canvas `width` × `height`, opaque, its pixels as `pixel` says.
+/// Creates an opaque canvas. `pixel` returns the color of each pixel from its
+/// column and its row.
 pub fn canvas(width: usize, height: usize, pixel: impl Fn(usize, usize) -> [u16; 3]) -> Canvas {
     Canvas {
         width,

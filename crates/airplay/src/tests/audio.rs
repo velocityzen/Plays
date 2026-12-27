@@ -136,8 +136,8 @@ fn silence(packets: usize) -> Vec<f32> {
 fn a_writer_behind_its_time_sends_what_is_past_due_at_once() {
     let start = Instant::now();
     let clock = Clock::stepped(start);
-    let fake = FakeReceiver::start_by(Kind::Speaker, clock.clone());
-    let (mut stream, _events) = AudioStream::connect_by(
+    let fake = FakeReceiver::start_with_clock(Kind::Speaker, clock.clone());
+    let (mut stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &Sender::new("Plays test"),
@@ -199,7 +199,7 @@ fn me() -> ptp::ClockId {
 /// said to a follower here; and the clock both go by, from now.
 fn buffering(realtime: u64, buffered: u64) -> (FakeReceiver, Clock, Arc<Ptp>) {
     let clock = Clock::stepped(Instant::now());
-    let fake = FakeReceiver::start_by(Kind::Speaker, clock.clone());
+    let fake = FakeReceiver::start_with_clock(Kind::Speaker, clock.clone());
     let here = std::net::Ipv4Addr::LOCALHOST.into();
     let ptp = Ptp::listen(clock.clone(), me(), here, (0, 0), fake.ptp_port()).unwrap();
     let ptp = Arc::new(ptp);
@@ -348,7 +348,7 @@ fn a_speaker_that_buffers_gets_sound_from_a_time_on_its_clock() {
 /// no SSRC names, gets PCM in realtime, and no peers are sent.
 #[test]
 fn each_buffered_packet_names_its_format_and_one_none_names_goes_in_realtime() {
-    let deep = Format::named("ALAC/48000/24/2").unwrap();
+    let deep = Format::from_name("ALAC/48000/24/2").unwrap();
     let (fake, clock, ptp) = buffering(deep.audio_format(), deep.audio_format());
     let (mut stream, _events) = connect(&fake.device(), &clock, &ptp);
     assert_eq!(stream.sound(), Sound::buffered(deep));
@@ -382,7 +382,7 @@ fn a_speaker_that_takes_no_more_sound_is_not_waited_on() {
     let (fake, clock, ptp) = buffering(alac, alac);
     let (mut stream, mut events) = connect(&fake.device(), &clock, &ptp);
     let unwanted = Arc::new(AtomicBool::new(false));
-    stream.give_up_once(Arc::clone(&unwanted));
+    stream.set_cancel_flag(Arc::clone(&unwanted));
     let noise = noise(16, 16);
     stream
         .write(&noise[..FRAMES_PER_PACKET * CHANNELS])
@@ -553,7 +553,7 @@ fn without_ptp_here_or_there_sound_goes_in_realtime() {
     let alac = Format::ALAC.audio_format();
     let (fake, clock, ptp) = buffering(alac, alac);
     let sender = Sender::new("Plays test");
-    let (stream, _events) = AudioStream::connect_by(
+    let (stream, _events) = AudioStream::connect_with_clock(
         &fake.device(),
         None,
         &sender,
@@ -604,10 +604,10 @@ fn a_speaker_that_takes_setpeersx_is_told_its_peers_in_it() {
 /// from now.
 fn speaking_to(kind: Kind, device: impl FnOnce(&mut Device)) -> (FakeReceiver, AudioStream, Clock) {
     let clock = Clock::stepped(Instant::now());
-    let fake = FakeReceiver::start_by(kind, clock.clone());
+    let fake = FakeReceiver::start_with_clock(kind, clock.clone());
     let mut found = fake.device();
     device(&mut found);
-    let (stream, _events) = AudioStream::connect_by(
+    let (stream, _events) = AudioStream::connect_with_clock(
         &found,
         None,
         &Sender::new("Plays test"),
@@ -665,11 +665,11 @@ fn a_speaker_that_leaves_its_volume_to_us_gets_its_sound_scaled() {
     assert!((stream.volume().unwrap() - 1.0 / 3.0).abs() < 1e-6);
     stream.set_volume(1.0 / 3.0, true).unwrap();
     assert!(scaled(&write(&mut stream), &sent, 0.0));
-    assert!(stream.set_by_speaker(1.0 / 3.0));
+    assert!(stream.note_speaker_volume(1.0 / 3.0));
     assert!(scaled(&write(&mut stream), &sent, 0.1));
-    assert!(stream.set_by_speaker(0.0));
+    assert!(stream.note_speaker_volume(0.0));
     assert!(scaled(&write(&mut stream), &sent, 0.0));
-    assert!(stream.set_by_speaker(7.0));
+    assert!(stream.note_speaker_volume(7.0));
     assert_eq!(stream.volume().unwrap(), 1.0);
     assert!(
         scaled(&write(&mut stream), &sent, 1.0),
@@ -692,9 +692,9 @@ fn a_speaker_that_leaves_muting_to_us_is_sent_silence() {
     stream.set_volume(0.5, true).unwrap();
     assert_eq!(fake.state().volume_db, -30.0);
     assert!(scaled(&write(&mut stream), &sent, 0.0));
-    assert!(stream.set_by_speaker(0.2));
+    assert!(stream.note_speaker_volume(0.2));
     assert!(scaled(&write(&mut stream), &sent, 1.0));
-    assert!(stream.set_by_speaker(0.0));
+    assert!(stream.note_speaker_volume(0.0));
     assert!(scaled(&write(&mut stream), &sent, 0.0));
 }
 
@@ -705,7 +705,7 @@ fn a_speaker_that_does_its_volume_itself_gets_its_sound_as_it_is() {
     let (fake, mut stream, clock) = speaking_to(Kind::OldSpeaker, |_| {});
     let sent = tone(1);
     stream.set_volume(0.5, false).unwrap();
-    assert!(!stream.set_by_speaker(0.2));
+    assert!(!stream.note_speaker_volume(0.2));
     let heard = heard_of(&fake, &mut stream, &clock, &sent);
     assert!(scaled(&heard, &sent, 1.0));
     assert_eq!(fake.state().volume_db, -15.0);

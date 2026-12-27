@@ -44,142 +44,156 @@ pub use self::video::{
     Deblocking, GAMMA_RANGE, MaxResolution, TRANSPARENCY_COLORS, Transparency, Upscaling, VideoFit,
 };
 
+/// All settings of the app.
+///
+/// The settings are a GPUI global. Change them with [`Settings::update`]. The
+/// settings file stores them as JSON, with the names of these fields.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub theme: ThemeMode,
-    /// Plays' icon's color, as `app::icon` shows it.
+    /// The color of the app icon.
     pub icon_color: IconColor,
-    /// Volume applied on top of every player's own volume.
+    /// The volume of the app, from 0.0 to 1.0. It is multiplied with the
+    /// volume of each player.
     pub master_volume: f32,
     pub audio_output: AudioOutputSettings,
-    /// A window Output Device puts full screen on another screen plays
-    /// through that screen's speakers while it is there, and one dragged
-    /// to another screen takes its sound from one screen's speakers to
-    /// the other's, unless it plays through an output picked for it.
+    /// Whether the sound of a window follows it to another screen.
+    ///
+    /// The window then plays through the speakers of that screen. This happens
+    /// when the user drags the window there, or shows it full screen there. A
+    /// window with its own audio output does not change.
     pub sound_follows_screen: bool,
-    /// What a window moved to each screen, by its name, does with its
-    /// sound; one not here as `sound_follows_screen` says. An output named
-    /// after a screen can have no speakers behind it, as a monitor's over
-    /// HDMI, which macOS can't tell from a TV's.
+    /// The choice for each screen, by its name. A screen that is not in the
+    /// map uses [`sound_follows_screen`](Self::sound_follows_screen).
+    ///
+    /// This is useful for a monitor without speakers. macOS lists an audio
+    /// output for it, and cannot tell it from a TV.
     pub screen_speakers: BTreeMap<String, ScreenSpeakers>,
     pub music_mode: MusicMode,
     pub casting: CastingSettings,
-    /// Volume new players start at.
+    /// The volume of a new player, from 0.0 to 1.0.
     pub default_volume: f32,
     pub autoplay: bool,
-    /// Several files opened at once play together or one after another.
+    /// What happens when the user opens several files.
     pub several_files: SeveralFiles,
-    /// What's opened goes to a new window, unless the window it would go
-    /// to is empty; what's dropped on a window plays there.
+    /// Whether files open in a new window. If the current window is empty,
+    /// they open there. A file that the user drops on a window always plays in
+    /// that window.
     pub open_in_new_window: bool,
-    /// A video played to its end, not in a playlist, goes on to its next
-    /// episode in its folder (`Neighbors::next_episode`), where there's one.
+    /// Whether the next episode in the folder plays after a video ends. This
+    /// does not apply to a playlist.
     pub play_next_episode: bool,
-    /// Over a video's last seconds as it goes on to the next file, Next
-    /// Episode shows them counting down; else it goes on without showing
-    /// anything.
+    /// Whether a countdown shows during the last seconds of a video, before
+    /// the next file starts.
     pub next_episode_countdown: bool,
-    /// A sound file runs straight into the sound file that plays on after
-    /// it, with no gap between them (`Playback::run_on`).
+    /// Whether a sound file starts without a gap after the previous sound
+    /// file.
     pub gapless: bool,
     pub loop_by_default: bool,
-    /// Start a file opened again where it was left, as it was set to play,
-    /// within a while (`progress::KEEP_DAYS`).
+    /// Whether a file continues from its last position, with its last tracks
+    /// and adjustments. The app keeps them for
+    /// [`KEEP_DAYS`](crate::progress::KEEP_DAYS) days.
     pub resume_files: bool,
-    /// Files in a playlist resume too, as `resume_files` says; else each
-    /// opens there as if it had never played.
+    /// Whether files in a playlist also continue from their last position.
+    /// This needs [`resume_files`](Self::resume_files).
     pub resume_in_playlists: bool,
     pub seek_step_seconds: u32,
-    /// How much of a live stream but HLS is recorded as it plays, to seek
-    /// back and pause in, in megabytes: none, it isn't.
+    /// The size of the recording of a live stream in megabytes, or 0 for no
+    /// recording.
+    ///
+    /// The recording makes it possible to pause and to seek back. HLS streams
+    /// do not need it.
     pub live_recording_megabytes: u32,
-    /// Mark where a file's chapters start on its seek bar.
+    /// Whether the seek bar shows where chapters start.
     pub chapter_marks: bool,
-    /// Hovering a block's seek bar shows a picture of the frame under the
-    /// pointer over its time; off, its players decode none (`Preview`).
+    /// Whether a small picture of the frame shows when the mouse is over the
+    /// seek bar.
     pub seek_preview: bool,
-    /// How blocks start fitting their pictures; Video → Fill changes one.
+    /// How a picture fits into a new block.
     pub video_fit: VideoFit,
-    /// How blocks start scaling their pictures up, every open one too as
-    /// it changes; Video → Upscaling changes one.
+    /// How new blocks enlarge a picture. A change also applies to all open
+    /// blocks.
     pub upscaling: Upscaling,
-    /// Whether blocks start deinterlacing video marked interlaced, a
-    /// frame each field, every open one too as it changes; Video →
-    /// Deinterlace changes one.
+    /// Whether new blocks deinterlace video that is marked as interlaced. Each
+    /// field becomes one frame. A change also applies to all open blocks.
     pub deinterlace: bool,
-    /// How blocks start deblocking video, every open one too as it
-    /// changes; Video → Deblocking changes one.
+    /// How new blocks smooth the edges of blocks in old video. A change also
+    /// applies to all open blocks.
     pub deblocking: Deblocking,
-    /// The most a block decodes its video to, Full by default; lower
-    /// limits save CPU and memory with many videos.
+    /// The largest resolution for decoded video. A lower limit saves processor
+    /// time and memory when many videos play.
     pub max_resolution: MaxResolution,
-    /// Decode video on the GPU when the hardware supports it.
+    /// Whether the GPU decodes video, if it supports the codec.
     pub hardware_decoding: bool,
     pub languages: Languages,
-    /// 0 picks a column count automatically.
+    /// The number of columns in a window with several blocks, or 0 to select
+    /// it automatically.
     pub columns: u32,
-    /// Player windows keep the shape of their media as they're resized,
-    /// each block's cell as its video is, and take the new one as that
-    /// changes.
+    /// Whether a player window keeps the aspect ratio of its video when its
+    /// size changes.
     pub lock_to_media: bool,
     pub block_focus: BlockFocus,
-    /// In a window of several blocks, the name of the one in front glows
-    /// in the accent color while its top bar shows.
+    /// Whether the name of the block with the focus has the accent color, in a
+    /// window with several blocks.
     pub mark_block_in_front: bool,
     pub controls: ControlsVisibility,
     pub controls_size: ControlsSize,
     pub file_names: FileNames,
-    /// What the file is, beside its name in a block's top bar: its
-    /// picture's size, frame rate and codecs.
+    /// Whether the top bar shows the picture size, the frame rate and the
+    /// codecs.
     pub file_details: bool,
-    /// The time under each block's seek bar.
+    /// The content of the time display under the seek bar.
     pub time: TimeShown,
-    /// What the rows of a playlist's window say.
+    /// The text of the rows in a playlist window.
     pub playlist_rows: PlaylistRows,
     pub panels: PanelLook,
     pub over_video: OverVideo,
     pub float_on_top: FloatOnTop,
     pub full_screen: FullScreen,
-    /// Cover the other screens in black while a window is full screen.
+    /// Whether the other screens are black while a window is full screen.
     pub black_out_screens: bool,
-    /// Launched with nothing to open, Plays opens an empty window; else
-    /// none, till something opens one.
+    /// Whether the app opens an empty window when it starts without a file.
     pub empty_window_at_launch: bool,
-    /// Closing the last player window quits Plays; else it keeps running
-    /// with no window open, and a window closes with the last file closed
-    /// in it.
+    /// Whether the app quits when the last player window closes.
+    ///
+    /// If this is `false`, the app continues to run without a window. A window
+    /// then also closes when its last file closes.
     pub quit_with_last_window: bool,
-    /// Kept running with no window open, Plays has an icon in the menu bar,
-    /// whose menu controls it (macOS): see `in_menu_bar`.
+    /// Whether the app has an icon in the menu bar of macOS. See
+    /// [`in_menu_bar`](Self::in_menu_bar).
     pub menu_bar_icon: bool,
-    /// With that icon, Plays isn't in the Dock (macOS): see `leaves_dock`.
+    /// Whether the app is hidden from the Dock of macOS. See
+    /// [`leaves_dock`](Self::leaves_dock).
     pub hide_from_dock: bool,
-    /// An empty window left alone in front for `screensaver_minutes` fades
-    /// its buttons out and bounces its logo off its edges.
+    /// Whether an empty window shows a screensaver after
+    /// [`screensaver_minutes`](Self::screensaver_minutes) without use. The
+    /// buttons disappear, and the logo moves around in the window.
     pub screensaver: bool,
     pub screensaver_minutes: u32,
-    /// Gamma for SDR video, for every open video at once; 1 leaves it be.
+    /// The gamma for SDR video. It applies to all open videos, and 1.0 changes
+    /// nothing.
     pub sdr_gamma: f32,
-    /// Gamma for HDR video (Dolby Vision included).
+    /// The gamma for HDR video, which includes Dolby Vision.
     pub hdr_gamma: f32,
-    /// How blocks tone map HDR at first, every open one too as it changes:
-    /// Auto, by the video's own curves, where it has them, else BT.2390's;
-    /// or by one of Plays'. B and Shift+B change it in each.
+    /// How new blocks tone map HDR video. A change also applies to all open
+    /// blocks.
     pub tone_mapping: Tone,
-    /// What shows where video is see-through.
+    /// What shows in the transparent areas of a video.
     pub transparency: Transparency,
-    /// What `Transparency::Color` shows.
+    /// The color for [`Transparency::Color`].
     pub transparency_color: Rgb,
     pub subtitles: SubtitleStyle,
     pub screenshots: ScreenshotSettings,
     pub hotkeys: ChangedKeys,
-    /// Let a command line, `plays` and scripts, run commands and hear what
-    /// changes, over the socket. Off until turned on in Settings: a command
-    /// line can't turn it on, as it's refused.
+    /// Whether the command line and scripts can control the app through its
+    /// socket.
+    ///
+    /// The default is `false`. Only the user can turn this on in Settings,
+    /// because the app refuses every command until then.
     pub command_line_control: bool,
-    /// Check for updates a minute after starting and once a day, and
-    /// download what's found.
+    /// Whether the app looks for updates one minute after its start and then
+    /// once a day. It also downloads them.
     pub check_for_updates: bool,
 }
 
@@ -253,27 +267,27 @@ impl Default for Settings {
 
 impl Global for Settings {}
 
-/// When changed settings are written to disk.
+/// When to write changed settings to the disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Save {
     Now,
-    /// With the next change saved now, if any: a slider's while it's
-    /// dragged, or those just read from disk.
+    /// Together with the next change that is saved. Use this while the user
+    /// drags a slider, or for settings that just came from the disk.
     Later,
 }
 
 impl Settings {
-    /// Whether a window moved to the screen named `screen` plays through
-    /// its speakers.
+    /// Returns the choice for a window that moves to the screen with the name
+    /// `screen`.
     pub fn speakers_of_screen(&self, screen: &str) -> ScreenSpeakers {
         let choice = self.screen_speakers.get(screen);
         choice.copied().unwrap_or_default()
     }
 
-    /// Change the settings, re-render every window, and write them to disk
-    /// when `save` says. A change that leaves them as they were, as a
-    /// slider moved less than a step, tells nothing and re-renders
-    /// nothing, though it's still saved if asked.
+    /// Changes the settings and draws all windows again.
+    ///
+    /// `save` decides when to write the file. If `change` changes nothing, the
+    /// windows are not drawn again, but [`Save::Now`] still writes the file.
     pub fn update(cx: &mut App, save: Save, change: impl FnOnce(&mut Settings)) {
         let mut changed = cx.global::<Settings>().clone();
         change(&mut changed);
@@ -292,19 +306,18 @@ impl Settings {
         cx.refresh_windows();
     }
 
-    /// Volume on top of every player's own, full at most whatever the file
-    /// says.
+    /// Returns the volume of the app, limited to the range from 0.0 to 1.0.
     pub fn master_volume(&self) -> f32 {
         self.master_volume.clamp(0.0, 1.0)
     }
 
-    /// Volume new players start at, full at most whatever the file says.
+    /// Returns the volume of a new player, limited to the range from 0.0 to
+    /// 1.0.
     pub fn default_volume(&self) -> f32 {
         self.default_volume.clamp(0.0, 1.0)
     }
 
-    /// How blocks start filtering their video's frames as they're
-    /// decoded.
+    /// Returns the filters for the video of new blocks.
     pub fn filters(&self) -> filters::Filters {
         filters::Filters {
             deinterlace: self.deinterlace,
@@ -312,20 +325,21 @@ impl Settings {
         }
     }
 
-    /// Whether Plays has its icon in the menu bar: only where it keeps
-    /// running with no window open.
+    /// Returns `true` if the app shows its icon in the menu bar. This happens
+    /// only if the app can run without a window.
     pub fn in_menu_bar(&self) -> bool {
         self.menu_bar_icon && !self.quit_with_last_window
     }
 
-    /// Whether Plays leaves the Dock: only with its icon in the menu bar, as
-    /// nothing would show it runs with no window open.
+    /// Returns `true` if the app is hidden from the Dock. This happens only if
+    /// it has an icon in the menu bar, because the user must be able to find
+    /// it.
     pub fn leaves_dock(&self) -> bool {
         self.hide_from_dock && self.in_menu_bar()
     }
 
-    /// Gamma for SDR and HDR video, within `GAMMA_RANGE` whatever the file
-    /// says.
+    /// Returns the gamma for SDR and for HDR video, limited to
+    /// [`GAMMA_RANGE`].
     pub fn gamma(&self) -> [f32; 2] {
         [self.sdr_gamma, self.hdr_gamma].map(|gamma| {
             if gamma.is_finite() {
@@ -336,18 +350,19 @@ impl Settings {
         })
     }
 
-    /// How much of a live stream but HLS is recorded, in bytes: none, it
-    /// isn't.
+    /// Returns the size of the recording of a live stream in bytes, or 0 for
+    /// no recording.
     pub fn live_recording(&self) -> u64 {
         u64::from(self.live_recording_megabytes) * 1024 * 1024
     }
 
-    /// How long an empty window rests before its screensaver starts: a
-    /// minute at least.
+    /// Returns how long an empty window waits before the screensaver starts.
+    /// This is at least one minute.
     pub fn screensaver_after(&self) -> Duration {
         Duration::from_secs(u64::from(self.screensaver_minutes.max(1)) * 60)
     }
 
+    /// Returns the number of columns for `count` blocks.
     pub fn columns_for(&self, count: usize) -> usize {
         match self.columns {
             0 => (count as f64).sqrt().ceil().max(1.0) as usize,

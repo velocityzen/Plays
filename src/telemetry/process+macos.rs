@@ -1,5 +1,7 @@
-//! The process's footprint and threads, and those of the VideoToolbox
-//! decoder processes started for it, from the kernel's accounts of them.
+//! The resources that the process uses on macOS, from the kernel.
+//!
+//! They include the decoder processes that VideoToolbox, the video decoder of
+//! macOS, runs for Plays.
 
 use std::ffi::{c_int, c_void};
 use std::mem::{MaybeUninit, size_of};

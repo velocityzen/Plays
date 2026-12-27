@@ -5,23 +5,23 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// A protocol Plays casts with, in the order of its name.
+/// A protocol for casting. The variants are in the order of their names.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Serialize, Deserialize)]
 pub enum Protocol {
     AirPlay,
     Chromecast,
     #[serde(rename = "DLNA")]
     Dlna,
-    /// Other copies of Plays.
+    /// The protocol between two copies of Plays.
     Plays,
     Roon,
-    /// For tests: `fake`'s devices.
+    /// A protocol for tests, with the devices of the module `fake`.
     #[cfg(test)]
     Fake,
 }
 
 impl Protocol {
-    /// What Settings and the commands call it.
+    /// Returns the name of the protocol in Settings and in the commands.
     pub const fn name(self) -> &'static str {
         match self {
             Self::AirPlay => "AirPlay",
@@ -34,7 +34,8 @@ impl Protocol {
         }
     }
 
-    /// What it finds, as Settings say.
+    /// Returns a description of the devices that the protocol finds, for
+    /// Settings.
     pub const fn finds(self) -> &'static str {
         match self {
             Self::AirPlay => "Apple TVs and TVs with AirPlay",
@@ -54,28 +55,37 @@ impl fmt::Display for Protocol {
     }
 }
 
-/// Which protocols look for devices to cast to, and how subtitles go.
+/// The protocols that look for devices, the subtitles of a cast, and the
+/// settings for receiving.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CastingSettings {
-    /// Each protocol turned on or off, kept by its name ("Chromecast",
-    /// "DLNA"). One left out is on.
+    /// Whether each protocol looks for devices. A protocol that is not in the
+    /// map does.
     pub look_with: BTreeMap<Protocol, bool>,
-    /// Text subtitles are always drawn into the video, looking just as they
-    /// do in Plays, even where the video would otherwise go as it is: it's
-    /// re-encoded to draw them. They're drawn in anyway where the video is
-    /// re-encoded, and where the device can't show them as Plays does: ASS
-    /// and SSA subtitles, and any sent to a DLNA TV.
+    /// Whether text subtitles are always drawn into the video, so that they
+    /// look the same as in Plays.
+    ///
+    /// This needs a new encoding of the video, also when the device could play
+    /// the original. Even if this is `false`, Plays draws the subtitles in
+    /// these cases:
+    ///
+    /// - The video needs a new encoding for another reason.
+    /// - The subtitles have the format ASS or SSA.
+    /// - The device is a DLNA TV.
     pub draw_text_subtitles: bool,
-    /// Other Plays on the network can cast here: this one advertises itself
-    /// and listens for them. Off, as listening has macOS ask whether Plays
-    /// may use the network first.
+    /// Whether other copies of Plays can cast to this one.
+    ///
+    /// The default is `false`, because macOS asks the user for permission when
+    /// an app starts to listen on the network.
     pub receive: bool,
-    /// What other Plays show this one as; empty for this computer's name.
+    /// The name that other copies of Plays show for this one. If it is empty,
+    /// they show the name of the computer.
     pub receive_name: String,
 }
 
 impl CastingSettings {
+    /// Returns `true` if `protocol` looks for devices.
     pub fn looks_with(&self, protocol: Protocol) -> bool {
         self.look_with.get(&protocol).copied().unwrap_or(true)
     }

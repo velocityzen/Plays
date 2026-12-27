@@ -1,38 +1,46 @@
-//! What the workspace's hooks share: where code tells a test that
-//! something may have changed, counts a test reads, and no hooks at all.
-//! Each does nothing but in tests, which turn on the `testing` feature:
-//! then a test waits for what other threads do (`testing`). A file's own
-//! hooks are in its `hooks` trait, and a test's in `tests/<file>_hooks.rs`
-//! beside it.
+//! Hooks that let a test follow and control the threads of the code under
+//! test.
+//!
+//! The code calls [`changed`] after each step that a test can wait for. It
+//! counts events with a [`Count`]. Without the feature `testing`, both do
+//! nothing.
+//!
+//! With the feature `testing`, the module `testing` contains the other side
+//! for tests. A test can wait for a state, stop a thread at a gate, or read a
+//! count. No test needs a time limit for this.
+//!
+//! A source file can also have a trait with its own hooks. [`Unhooked`] is
+//! then the implementation that does nothing.
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-/// Tell a test waiting for something to change that it may have: nothing,
-/// but in tests.
+/// Tells waiting tests that something has changed. Does nothing without the
+/// feature `testing`.
 pub fn changed() {
     #[cfg(any(test, feature = "testing"))]
     testing::changed();
 }
 
-/// A count a test reads, such as of a thread waiting: none, but in
-/// tests.
+/// A counter that tests can read, such as the number of waiting threads.
+/// Without the feature `testing`, it counts nothing.
 #[cfg(not(any(test, feature = "testing")))]
 pub type Count = Unhooked;
 #[cfg(any(test, feature = "testing"))]
 pub use testing::Count;
 
-/// No hooks: each does nothing.
+/// Hooks that do nothing.
 #[derive(Clone, Copy, Default)]
 pub struct Unhooked;
 
 impl Counting for Unhooked {}
 
-/// What a count a test reads is told.
+/// A counter for events in the code under test. By default, its methods do
+/// nothing.
 pub trait Counting {
-    /// It's one more.
+    /// Adds one to the count.
     fn up(&self) {}
 
-    /// It's one less.
+    /// Subtracts one from the count.
     fn down(&self) {}
 }

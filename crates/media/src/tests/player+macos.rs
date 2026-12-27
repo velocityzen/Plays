@@ -174,6 +174,6 @@ fn a_feed_notes_when_each_refresh_its_drawn_for_shows_for_how_long_they_last() {
     }
     // Drawn as the window draws, for no refresh.
     feed.frame(None);
-    let refresh = shared.refresh().unwrap();
+    let refresh = shared.refresh_length().unwrap();
     assert!((refresh - 0.008_333).abs() < 1e-6, "{refresh}");
 }

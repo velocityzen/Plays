@@ -18,19 +18,24 @@ use crate::theme::controls::{
 use crate::theme::text::TextStyle;
 use crate::theme::{Theme, menu};
 
-/// Where a drag is.
+/// The phase of a change to a slider.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Slide {
+    /// The user pressed the mouse button on the slider.
     Start,
+    /// The user moved the mouse during a drag.
     Move,
+    /// The user released the mouse button, or moved the slider with an arrow
+    /// key.
     End,
 }
 
-/// What a slider reports while it is dragged.
+/// A change that a slider reports.
 #[derive(Clone, Copy, Debug)]
 pub struct SliderEvent {
-    /// From 0 to 1.
+    /// The new value, from 0 to 1.
     pub value: f32,
+    /// The phase of the change.
     pub slide: Slide,
 }
 
@@ -41,9 +46,14 @@ const KEY_STEP: f32 = 0.05;
 type Tip = Box<dyn Fn(f32) -> Option<SharedString> + 'static>;
 type OverTip = Box<dyn Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>;
 
-/// A horizontal 0..1 slider that keeps tracking the mouse while dragging,
-/// even outside its own bounds. Its knob stays within the track, so at
-/// either end it lines up with what is above or below the slider.
+/// A horizontal slider for a value from 0 to 1.
+///
+/// During a drag, the slider follows the mouse, also outside its bounds. The
+/// knob stays inside the track, so at either end it lines up with the content
+/// above and below the slider.
+///
+/// In a window with keyboard navigation, each arrow key changes the value by
+/// 0.05.
 #[derive(IntoElement)]
 pub struct Slider {
     id: ElementId,
@@ -63,8 +73,12 @@ pub struct Slider {
 }
 
 impl Slider {
-    /// `dragging` is set while the slider is dragged; it must live as long as
-    /// the view, which can also read it.
+    /// Creates a slider of the medium size. A `value` outside the range from 0
+    /// to 1 is clamped.
+    ///
+    /// The slider sets `dragging` to `true` during a drag. Store `dragging` in
+    /// the view, because it must live longer than one frame. The view can also
+    /// read it.
     pub fn new(id: impl Into<ElementId>, value: f32, dragging: Rc<Cell<bool>>) -> Self {
         Self {
             id: id.into(),
@@ -81,43 +95,55 @@ impl Slider {
         }
     }
 
-    /// The color of its knob and the part of the track up to it, in place
-    /// of the accent.
+    /// Sets the color of the knob and of the filled part of the track. The
+    /// default is [`Theme::accent`].
     pub fn fill(mut self, color: Hsla) -> Self {
         self.fill = Some(color);
         self
     }
 
-    /// The part of the track that's loaded, from 0 to 1, as of a stream:
-    /// brighter than the rest.
+    /// Marks a part of the track as loaded, such as the buffered part of a
+    /// stream.
+    ///
+    /// `loaded` is a range from 0 to 1. The part is brighter than the rest of
+    /// the track.
     pub fn loaded(mut self, loaded: Range<f32>) -> Self {
         self.loaded = Some(loaded);
         self
     }
 
-    /// Notches cut across the track at these points, from 0 to 1, as where
-    /// a chapter starts; they line up with the knob there.
+    /// Cuts notches across the track, such as the starts of chapters.
+    ///
+    /// The values are from 0 to 1. The center of the knob is on the notch when
+    /// the slider has the same value.
     pub fn notches(mut self, notches: Vec<f32>) -> Self {
         self.notches = notches;
         self
     }
 
-    /// Pressed or dragged within `within` of a notch, it's on the notch:
-    /// the knob lands on it, and the tip is of it.
+    /// Makes the slider snap to its [`notches`](Self::notches).
+    ///
+    /// If the mouse is at most `within` from a notch, the value and the tip
+    /// are those of the notch.
     pub fn snap(mut self, within: Pixels) -> Self {
         self.snap = Some(within);
         self
     }
 
-    /// A tip over the point the mouse is at while it's over the slider or
-    /// drags it: what `tip` says of that point, from 0 to 1, if anything.
+    /// Shows a tip above the slider, at the position of the mouse.
+    ///
+    /// The tip shows while the mouse is over the slider or drags it. The
+    /// function gets the value at the mouse, from 0 to 1, and returns the
+    /// text. It returns `None` for no tip.
     pub fn tip(mut self, tip: impl Fn(f32) -> Option<SharedString> + 'static) -> Self {
         self.tip = Some(Box::new(tip));
         self
     }
 
-    /// What shows over the tip, centered, for the point it's of: what
-    /// `over_tip` makes for that point, from 0 to 1, if anything.
+    /// Shows an element above the tip, such as a preview picture.
+    ///
+    /// The function gets the same value as the function of [`tip`](Self::tip).
+    /// It returns `None` for no element. It is called only while a tip shows.
     pub fn over_tip(
         mut self,
         over_tip: impl Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static,
@@ -126,7 +152,10 @@ impl Slider {
         self
     }
 
-    /// Called when a drag starts, moves and ends.
+    /// Sets the function to call when the user changes the value.
+    ///
+    /// It is called when a drag starts, moves and ends, and when an arrow key
+    /// changes the value.
     pub fn on_change(
         mut self,
         handler: impl Fn(&SliderEvent, &mut Window, &mut App) + 'static,
@@ -154,12 +183,12 @@ impl RenderOnce for Slider {
         let stop = self
             .on_change
             .is_some()
-            .then(|| focus::stop(self.id.clone(), window, cx))
+            .then(|| focus::tab_stop_handle(self.id.clone(), window, cx))
             .flatten();
         let on_change = self.on_change.unwrap_or_else(|| Rc::new(|_, _, _| {}));
         let ringed = stop
             .as_ref()
-            .is_some_and(|stop| focus::ringed(stop, window, cx));
+            .is_some_and(|stop| focus::shows_ring(stop, window, cx));
         let arrows = arrows(value, on_change.clone());
         let size = self.size;
         let height = size.pick(SLIDER_HEIGHT);

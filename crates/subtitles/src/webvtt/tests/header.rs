@@ -65,7 +65,10 @@ fn a_cues_text_is_styled_and_placed_as_its_file_says() {
     let text = header.text("Hi", Some("hi"), Some("line:0")).unwrap();
     assert_eq!(text.spans[0].color, Some(0xFF_00_00));
     assert!(text.cue_box.is_some());
-    assert_eq!(text.cue_box, CueBox::of_in("line:0", &header.regions));
+    assert_eq!(
+        text.cue_box,
+        CueBox::parse_with_regions("line:0", &header.regions)
+    );
     let in_region = header.text("Hi", None, Some("region:r")).unwrap();
     assert!(
         in_region

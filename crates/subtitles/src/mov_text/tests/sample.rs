@@ -419,7 +419,7 @@ fn a_sample_sings_its_first_karaoke_events_each_in_its_time_and_no_more() {
     let letters = 64;
     let text = "x".repeat(letters);
     // A letter sung a millisecond, over and over, more than are sung.
-    let events: Vec<(u32, u16, u16)> = (0..2 * MOST_EVENTS)
+    let events: Vec<(u32, u16, u16)> = (0..2 * MAX_EVENTS)
         .map(|n| {
             let sung = u16::try_from(n % letters).unwrap();
             (u32::try_from(n).unwrap() + 1, sung, sung + 1)
@@ -427,8 +427,8 @@ fn a_sample_sings_its_first_karaoke_events_each_in_its_time_and_no_more() {
         .collect();
     let sample = mov_text_sample(&text, &[(b"krok", karaoke(0, &events))]);
     let shown = shown(&sample, &entry, (0.0, Some(10.0)));
-    assert_eq!(shown.len(), MOST_EVENTS + 1);
-    for (n, (start, end, looks)) in shown[..MOST_EVENTS].iter().enumerate() {
+    assert_eq!(shown.len(), MAX_EVENTS + 1);
+    for (n, (start, end, looks)) in shown[..MAX_EVENTS].iter().enumerate() {
         let at = |n: usize| n as f64 * 0.001;
         assert_eq!((*start, *end), (at(n), Some(at(n + 1))));
         let before = n % letters;
@@ -437,8 +437,8 @@ fn a_sample_sings_its_first_karaoke_events_each_in_its_time_and_no_more() {
         assert_eq!(marked(looks), sung);
     }
     // Then as it is, the rest not sung.
-    let (start, end, looks) = &shown[MOST_EVENTS];
-    assert_eq!((*start, *end), (0.001 * MOST_EVENTS as f64, Some(10.0)));
+    let (start, end, looks) = &shown[MAX_EVENTS];
+    assert_eq!((*start, *end), (0.001 * MAX_EVENTS as f64, Some(10.0)));
     assert_eq!(marked(looks), text);
 }
 
@@ -463,7 +463,7 @@ fn a_sample_that_takes_too_much_to_sing_shows_unsung_to_its_end() {
     let shown = shown(&bytes, &Entry::default(), (0.0, Some(10.0)));
     let size = |looks: &[Look]| usize::from(letters) + looks.len() * size_of::<Span>();
     let whole: usize = shown.iter().map(|(.., looks)| size(looks)).sum();
-    let most = (KEPT * bytes.len()).max(KEPT_AT_LEAST) + 2 * size(&shown[0].2);
+    let most = (KEPT * bytes.len()).max(MIN_KEPT) + 2 * size(&shown[0].2);
     assert!(whole <= most, "{whole} bytes, {most} at most");
     let (last, sung) = shown.split_last().unwrap();
     assert!(sung.len() > 1, "it's sung till then");
@@ -481,7 +481,7 @@ fn a_sample_that_takes_too_much_to_sing_shows_unsung_to_its_end() {
 #[test]
 fn a_sample_links_and_blinks_its_first_ranges_and_no_more() {
     let entry = Entry::default();
-    let letters = MOST_RANGES + 44;
+    let letters = MAX_RANGES + 44;
     let text = "x".repeat(letters);
     let each = |kind: &'static [u8; 4]| {
         (0..u16::try_from(letters).unwrap()).map(move |n| match kind {
@@ -491,7 +491,7 @@ fn a_sample_links_and_blinks_its_first_ranges_and_no_more() {
     };
     let links: Vec<_> = each(b"href").collect();
     let linked = (
-        "x".repeat(MOST_RANGES),
+        "x".repeat(MAX_RANGES),
         [false, false, true],
         Some(LINK),
         None,

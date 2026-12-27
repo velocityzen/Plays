@@ -1,59 +1,73 @@
-//! A server's zones, as it says them: each plays one thing, on one output
-//! or a few grouped, each with a volume of its own.
+//! The zones of a server.
+//!
+//! A zone plays one thing at a time, on one output or on a group of outputs.
+//! Each output has its own volume.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 /// The most zones kept: more than any house has.
-const MOST: usize = 256;
+const MAX_ZONES: usize = 256;
 
-/// What plays one thing: an output, or a few grouped.
+/// One output, or a group of outputs that play the same thing.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Zone {
-    /// Its id, another once its outputs are grouped anew.
+    /// The id of the zone. It changes when the user groups the outputs in a
+    /// different way.
     pub id: String,
+    /// The name of the zone.
     pub name: String,
+    /// The outputs in the zone.
     pub outputs: Vec<Output>,
 }
 
-/// A device that plays sound: a DAC, a speaker, a computer.
+/// A device that plays sound, such as an amplifier, a speaker or a computer.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Output {
+    /// The id of the output.
     pub id: String,
+    /// The name of the output.
     pub name: String,
-    /// None where Roon can't set it.
+    /// The volume, or `None` if Roon cannot control it.
     pub volume: Option<Volume>,
 }
 
-/// An output's volume, as Roon sets it.
+/// The volume of an output.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Volume {
-    /// None for one with a button for louder and one for quieter alone,
-    /// which doesn't say where it is.
+    /// The current value and its limits. It is `None` for a device that has
+    /// only buttons for louder and quieter, because Roon does not know its
+    /// volume.
     pub scale: Option<Scale>,
+    /// Whether the output is muted.
     pub muted: bool,
 }
 
-/// Where a volume is, in steps or in decibels.
+/// A volume and its limits, in steps or in decibels.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Scale {
+    /// The current volume.
     pub value: f64,
+    /// The lowest volume.
     pub min: f64,
-    /// The loudest it's to go: the user can set less in Roon than the
-    /// output has.
+    /// The highest volume that is allowed. The user can set this lower in Roon
+    /// than the device permits.
     pub max: f64,
+    /// The difference between two neighboring values.
     pub step: f64,
 }
 
 impl Scale {
-    /// Where it is, from 0, its quietest, to 1, the loudest it's to go.
+    /// Returns the volume as a number from 0.0 (the lowest) to 1.0 (the
+    /// highest that is allowed).
     pub fn level(&self) -> f32 {
         ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0) as f32
     }
 
-    /// Its value at `level`, on a step.
-    pub fn at(&self, level: f32) -> f64 {
+    /// Converts a number from 0.0 to 1.0 into a value on this scale, rounded
+    /// to the nearest step.
+    pub fn value_at(&self, level: f32) -> f64 {
         let up = f64::from(level.clamp(0.0, 1.0)) * (self.max - self.min);
         let up = if self.step > 0.0 {
             (up / self.step).round() * self.step
@@ -132,7 +146,7 @@ impl Zones {
             .flat_map(|name| list(&said[*name]))
             .filter_map(Zone::read);
         for zone in zones {
-            if self.0.len() < MOST || self.0.contains_key(&zone.id) {
+            if self.0.len() < MAX_ZONES || self.0.contains_key(&zone.id) {
                 self.0.insert(zone.id.clone(), zone);
             }
         }

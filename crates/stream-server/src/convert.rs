@@ -1,9 +1,13 @@
-//! A cast's frame converted for its encoder on the GPU, in one pass
-//! (`convert.metal`), as the CPU converts it otherwise: cropped, scaled,
-//! turned and mirrored, fitted in with black around it; HDR fitted to SDR,
-//! or Dolby Vision's IPT reshaped into HDR10 or SDR; luma bent by gamma;
-//! the subtitles' layer blended in. What the pass is told (`Convert`,
-//! `Tone`) is worked out here; the pass is Metal's (`os`).
+//! The conversion of a frame for the encoder, in one pass on the GPU.
+//!
+//! The pass does the same work as the CPU does in `VideoEncoder::on_cpu`:
+//!
+//! - It crops, scales, mirrors and turns the picture, and adds black borders.
+//! - It converts HDR to SDR, or applies the reshaping of Dolby Vision.
+//! - It applies the gamma to the luma.
+//! - It blends the subtitle layer.
+//!
+//! This module calculates the parameters of the pass, `Convert` and `Tone`.
 
 use std::sync::Arc;
 
@@ -57,9 +61,11 @@ pub(crate) enum Chroma {
 }
 
 impl Source {
-    /// `frame`'s, its samples lying as `layout` says, if the pass reads
-    /// them: luma, then chroma in one plane or two, every plane's samples
-    /// alike.
+    /// Describes the samples of a frame for the pass.
+    ///
+    /// Returns `None` if the pass cannot read the frame. It needs a luma plane
+    /// with at least 8 bits, and then no chroma, or chroma in one or two
+    /// planes. All planes must have the same kind of samples.
     pub fn of(frame: &frame::Video, layout: &Layout) -> Option<Self> {
         let luma = layout.planes.first()?;
         let chroma_plane = layout.planes.get(1).unwrap_or(luma);
@@ -139,11 +145,13 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
-    /// What `decoded` is converted as, into an encoding tagged with the
-    /// source's colors where it `keeps_colors`, else BT.709, reshaping
-    /// Dolby Vision's IPT where it `reshapes`, as `VideoEncoder::scale_to`
-    /// converts it on the CPU; with its reshaping and its video's peak, in
-    /// nits, where known.
+    /// Returns the conversion that a frame needs, with its reshaping and the
+    /// peak brightness of the video.
+    ///
+    /// `keeps_colors` tells if the encoder keeps the color tags of the source,
+    /// and does not use BT.709. `reshapes` tells if the source is Dolby Vision
+    /// in the IPT color space. The peak is in nits, or `None` if it is not
+    /// known.
     pub fn of(
         decoded: &frame::Video,
         keeps_colors: bool,
@@ -229,9 +237,10 @@ pub(crate) struct Convert {
 }
 
 impl Convert {
-    /// For `source`, made into `target` as `mode` says, with `adjustments`
-    /// done, for a video whose peak is `peak` nits, where known; nothing
-    /// blended in.
+    /// Calculates the parameters to convert a frame, without a subtitle layer.
+    ///
+    /// `peak` is the peak brightness of the video in nits, or `None` if it is
+    /// not known.
     pub fn new(
         source: &Source,
         mode: Mode,
@@ -315,12 +324,12 @@ impl Convert {
         }
     }
 
-    /// Whether it fits HDR, or IPT reshaped, to SDR.
+    /// Returns `true` if the pass converts HDR to SDR.
     pub fn fits(&self) -> bool {
         matches!(self.kind[0], 1 | 2)
     }
 
-    /// The picture's width and height in the frame.
+    /// Returns the width and height of the picture in the frame, in pixels.
     pub fn picture_size(&self) -> (u64, u64) {
         let [left, top, right, bottom] = self.picture;
         (
@@ -329,16 +338,20 @@ impl Convert {
         )
     }
 
-    /// Blend in a layer whose top left is `at` in the frame, in which
-    /// what's drawn is in `drawn`: its left, top, right and bottom.
+    /// Adds a subtitle layer to the pass.
+    ///
+    /// `at` is the position of the layer in the frame. `drawn` gives the left,
+    /// top, right and bottom of the part that has content, in pixels of the
+    /// frame.
     pub fn blending(&mut self, at: (u32, u32), drawn: [u32; 4]) {
         self.frame[2..].copy_from_slice(&[at.0, at.1]);
         self.drawn = drawn;
     }
 
-    /// Where the pass samples the source for a point of the picture,
-    /// `across` and `down` as parts of its width and height: as parts of
-    /// the source's planes'.
+    /// Returns the point of the source that the pass samples for a point of
+    /// the picture.
+    ///
+    /// All values are fractions of the width or the height.
     #[cfg(test)]
     pub fn sampled_at(&self, across: f32, down: f32) -> (f32, f32) {
         let at = |row: [f32; 4]| row[0] * across + row[1] * down + row[2];
@@ -481,11 +494,12 @@ pub(crate) struct Tone {
 const _: () = assert!(SCENE_PARAMS == 20 && SHOT_PARAMS == 32 && TONE_PARAMS == 32);
 
 impl Tone {
-    /// For `decoded`, made as `mode` says, fitted as `tone` says for a
-    /// video whose peak is `peak` nits, where known: by its own curves,
-    /// Dolby Vision's for the shot, else HDR10+'s for the scene, where it
-    /// gives them and `tone` says, else by `tone`'s curve, under SDR
-    /// white.
+    /// Calculates the tone mapping parameters for a frame.
+    ///
+    /// If `tone.own` is `true`, the frame uses its own curves: first those of
+    /// Dolby Vision, then those of HDR10+. Without them, it uses `tone.curve`.
+    /// `peak` is the peak brightness of the video in nits, or `None` if it is
+    /// not known.
     pub fn of(decoded: &frame::Video, mode: Mode, tone: ToneMapping, peak: Option<f32>) -> Self {
         let own = mode.fits() && tone.own;
         let scene = own
@@ -509,9 +523,12 @@ impl Tone {
         }
     }
 
-    /// How `decoded`'s shot squeezes its colors from the gamut of the
-    /// display it was mastered on into BT.709's, where `mode` fits it, by
-    /// its own curves as `tone` says, and the shot's gamut is wider.
+    /// Returns the table that reduces the colors of a Dolby Vision shot to the
+    /// BT.709 gamut.
+    ///
+    /// A gamut is the range of colors that a display can show. Returns `None`
+    /// if the shot does not use its own curve, or if the gamut of its
+    /// mastering display is not wider than BT.709.
     pub fn squeeze(
         decoded: &frame::Video,
         mode: Mode,
@@ -520,22 +537,27 @@ impl Tone {
         own_shot(decoded, mode, tone)?.squeeze(Primaries::Bt709)
     }
 
-    /// Whether the shot's colors are squeezed into BT.709's gamut.
+    /// Returns `true` if the pass reduces the colors of the shot to the BT.709
+    /// gamut.
     pub fn squeezes(&self) -> bool {
         self.gamut_white > 0.0
     }
 
-    /// Squeeze none of the shot's colors, where their table isn't bound.
+    /// Turns off the reduction to the BT.709 gamut, for a pass without its
+    /// table.
     pub fn without_gamut_squeeze(&mut self) {
         self.gamut_white = 0.0;
     }
 
-    /// Whether the shot keeps tone detail.
+    /// Returns `true` if the shot keeps tone detail.
+    ///
+    /// Tone detail is the small differences in brightness that the tone
+    /// mapping removes without this step.
     pub fn keeps_tone_detail(&self) -> bool {
         self.shot[SHOT_DETAIL_PARAM] > 0.0
     }
 
-    /// Keep none of the shot's tone detail, where it isn't worked out.
+    /// Turns off the tone detail, for a pass that does not calculate it.
     pub fn without_tone_detail(&mut self) {
         self.shot[SHOT_DETAIL_PARAM] = 0.0;
     }

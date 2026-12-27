@@ -101,7 +101,7 @@ fn its_keys_list_the_windows_their_blocks_the_files_in_the_folder_and_those_play
         .unwrap();
     wait_until(&mut cx, |cx| {
         stage
-            .read_with(cx, |player_window, _| player_window.players().len() == 1)
+            .read_with(cx, |player_window, _| player_window.all_blocks().len() == 1)
             .unwrap()
     });
     wait_for_folder(window, &mut cx);
@@ -269,7 +269,7 @@ fn return_goes_to_a_block_or_window_plays_a_file_in_the_folder_or_opens_one_play
     let other_id = window
         .read_with(&cx, |player_window, cx| {
             player_window
-                .players()
+                .all_blocks()
                 .into_iter()
                 .find(|player| player.read(cx).file().map(files::name).as_deref() == Some(other))
                 .map(|player| player.read(cx).id().to_string())
@@ -307,7 +307,7 @@ fn return_goes_to_a_block_or_window_plays_a_file_in_the_folder_or_opens_one_play
     assert_eq!(front_file(window, &cx).as_deref(), Some("clip-opus.mkv"));
     let blocks = |cx: &VisualTestContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
     };
     assert_eq!(blocks(&cx), 2, "none added");
@@ -362,7 +362,7 @@ fn command_return_or_click_adds_a_recent_file_to_this_window_whatever_settings_s
     };
     let blocks = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
     };
     let windows = |cx: &TestAppContext| {
@@ -450,7 +450,7 @@ fn command_click_or_return_adds_a_file_in_the_folder_to_this_window_a_click_play
         window
             .read_with(cx, |player_window, cx| {
                 let mut playing: Vec<String> = player_window
-                    .players()
+                    .all_blocks()
                     .iter()
                     .filter_map(|player| player.read(cx).file().map(files::name))
                     .collect();
@@ -616,7 +616,7 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
         wait_until(cx, |cx| {
             window
                 .read_with(cx, |player_window, _| {
-                    player_window.players().len() == blocks
+                    player_window.all_blocks().len() == blocks
                 })
                 .unwrap()
         });
@@ -633,7 +633,9 @@ fn files_opened_or_played_in_place_are_noted_once_the_latest_first(cx: &mut Test
 
     // The next file in clip.mp4's folder, in its place.
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[1].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[1].clone()
+        })
         .unwrap();
     wait_until(&mut cx, |cx| {
         block.read_with(cx, |view, _| view.knows_neighbors())

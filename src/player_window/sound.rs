@@ -1,19 +1,25 @@
-//! Where a block's sound goes: through the app's output, or a device of
-//! its own, picked from its menu or Audio → Block Output Device, which it
-//! takes along to another window.
+//! Selects the audio output for the blocks of a window.
 //!
-//! A window Output Device puts full screen on another screen plays
-//! through that screen's speakers, such as a TV's, until it comes back,
-//! as Settings → Audio says: the output named after the screen, as macOS
-//! names an HDMI or DisplayPort output. Not its blocks with an output of
-//! their own, picked before or while there. A window moved to another
-//! screen otherwise, dragged there, takes its sound along from one
-//! screen's speakers to the other's, a laptop's own its screen's; not
-//! from headphones, Bluetooth or AirPlay. Settings → Audio may say Never
-//! for a screen, as an output named after it can have no speakers behind
-//! it, which Same as the App picked there says too; or Always, from
-//! anything. A window that opens on a screen plays as one dragged there
-//! from the screen whose speakers the app plays through would.
+//! A block plays through the output of its window, unless the user selected an
+//! output for this block. The user does this in the menu of the block, or with
+//! Audio → Block Output Device. The block keeps that output when it moves to
+//! another window.
+//!
+//! A window plays through the output of the app, or through the speakers of a
+//! screen. The speakers of a screen are the output with its name, because
+//! macOS names HDMI and DisplayPort outputs after their screens. The speakers
+//! of a laptop also belong to its own screen.
+//!
+//! If the command Output Device sends the window to another screen, the window
+//! uses the speakers of that screen until it comes back. For the screen of a
+//! laptop, this is so only if Settings say Always. If the window moves in a
+//! different way, it uses the speakers there only if it used those of a screen
+//! before. The sound therefore stays on headphones, Bluetooth and AirPlay
+//! outputs. For a new window, the output of the app decides this.
+//!
+//! Settings → Audio can turn this off, or set a single screen to Never or
+//! Always. With Always, the window uses the speakers of that screen, whatever
+//! it used before. Never is for screens whose output has no speakers.
 
 use std::sync::Arc;
 
@@ -28,7 +34,8 @@ use media::Mixer;
 use media::output::DeviceInfo;
 
 impl PlayerWindow {
-    /// The speakers it plays through, sent to their screen, if any.
+    /// Returns the speakers of a screen that the window plays through, or
+    /// `None` if it uses the output of the app.
     pub fn screen_sound(&self) -> Option<&AudioDevice> {
         self.screen_sound.as_ref().map(OutputLease::device)
     }
@@ -41,8 +48,13 @@ impl PlayerWindow {
         }
     }
 
-    /// Play block `id` through `device` from now on, or with `None` as the
-    /// window's other blocks do.
+    /// Sets the audio output of the block `id`. If `device` is `None`, the
+    /// block uses the output of its window.
+    ///
+    /// If the block already uses the output of its window, `None` applies to
+    /// the window. If the window uses the speakers of a screen, that screen is
+    /// then set to Never in Settings. All windows that use these speakers go
+    /// back to the output of the app.
     pub fn set_block_sound(
         &mut self,
         id: EntityId,
@@ -234,10 +246,12 @@ impl PlayerWindow {
         }
     }
 
-    /// What picked output `id` no longer does: its blocks playing through
-    /// it play as the others do, and following a screen's speakers that
-    /// are it, they play through the app's output.
-    pub fn unpick(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Stops using the audio output `id` in this window.
+    ///
+    /// Blocks that the user set to this output use the output of the window
+    /// again. If the output is the speakers of a screen that the window uses,
+    /// the window goes back to the output of the app.
+    pub fn stop_using_output(&mut self, id: &str, cx: &mut Context<Self>) {
         let picked: Vec<EntityId> = self
             .blocks
             .iter()
@@ -300,7 +314,12 @@ fn app_output(cx: &App) -> Option<String> {
     }
 }
 
-/// The name of the output that is `screen`'s speakers, if any.
+/// Returns the name of the audio output that plays through the speakers of
+/// `screen`, or `None` if there is none.
+///
+/// This is the output with the name of the screen, or else the only output
+/// with a similar name. For the screen of a laptop, it can also be the
+/// speakers of the laptop.
 pub fn screen_speakers(screen: &Screen, cx: &App) -> Option<String> {
     speakers(screen, AudioEngine::devices(cx)).map(|device| device.name.clone())
 }

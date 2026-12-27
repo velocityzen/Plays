@@ -1,9 +1,13 @@
-//! Where windows are: the first window of a launch opens where the last
-//! one closed was, on its screen and at its size; a screen the system
-//! numbered anew is known by its name, as the Settings window's place is
-//! (`settings_window::place`). A window Output Device put full screen on another
-//! screen comes back where it was once out of full screen, unless its
-//! screen has gone. Wayland places windows itself, whatever is asked.
+//! The places of windows on the screens.
+//!
+//! The first window of a launch opens where the last window was closed, on the
+//! same screen and in the same size. A screen is identified by its id, or by
+//! its name if the system gave it a new id.
+//!
+//! The command Output Device can put a window in full screen on another
+//! screen. When that window leaves full screen, it goes back to its old place,
+//! if the screen is still there. On Wayland, the system chooses the places of
+//! windows itself.
 
 use std::fs;
 
@@ -16,18 +20,23 @@ use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::screens::{self, Screen};
 use ui::theme::layout::WINDOW_SIZE;
 
-/// Where a window was: its screen, and its bounds there.
+/// The place of a window: its screen, and its bounds in the coordinates of
+/// [`Screen::bounds`].
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Place {
-    /// The screen's id, as gpui has it: on macOS, its `CGDirectDisplayID`.
+    /// The id of the screen in gpui. On macOS, this is the
+    /// `CGDirectDisplayID`.
     pub screen: u32,
-    /// The screen's name, to know it by when its id has changed.
+    /// The name of the screen, which identifies it if its id has changed.
     #[serde(default)]
     pub name: Option<String>,
-    /// The window's bounds, relative to the screen.
+    /// The left edge of the window.
     pub x: f32,
+    /// The top edge of the window.
     pub y: f32,
+    /// The width of the window.
     pub width: f32,
+    /// The height of the window.
     pub height: f32,
 }
 
@@ -46,6 +55,8 @@ impl Place {
         })
     }
 
+    /// Returns the bounds of the window, in the coordinates of
+    /// [`Screen::bounds`].
     pub fn bounds(&self) -> Bounds<Pixels> {
         Bounds::new(
             point(px(self.x), px(self.y)),
@@ -56,7 +67,7 @@ impl Place {
     /// Where a window opens at this place: on its screen, or the one with
     /// its name, as much of it as fits; `None` with that screen gone.
     pub(crate) fn on_its_screen(&self, cx: &App) -> Option<(DisplayId, Bounds<Pixels>)> {
-        let id = self.find(&screens::list(cx))?;
+        let id = self.find_screen(&screens::list(cx))?;
         let screen = cx
             .displays()
             .into_iter()
@@ -65,9 +76,11 @@ impl Place {
         Some((screen.id(), bounds))
     }
 
-    /// Its screen among those connected: the one with its id, or else the
-    /// only one with its name.
-    pub fn find(&self, connected: &[Screen]) -> Option<u32> {
+    /// Returns the id of the screen in `connected` on which the window was.
+    ///
+    /// This is the screen with the same id, or else the only screen with the
+    /// same name. Returns `None` if there is none.
+    pub fn find_screen(&self, connected: &[Screen]) -> Option<u32> {
         if connected.iter().any(|screen| screen.id == self.screen) {
             return Some(self.screen);
         }
@@ -139,8 +152,7 @@ fn keep(place: Place, cx: &mut App) {
     cx.set_global(LastPlace(Some(place)));
 }
 
-/// Save the last place as the app quits. (Settings saves its own as its
-/// window closes, which quitting does too.)
+/// Saves the last place of a window when the app quits.
 pub fn save_place_on_quit(cx: &mut App) {
     cx.on_app_quit(|cx| {
         if let Some(place) = cx.try_global::<LastPlace>().and_then(|last| last.0.clone()) {
@@ -152,9 +164,10 @@ pub fn save_place_on_quit(cx: &mut App) {
 }
 
 impl PlayerWindow {
-    /// Open the first window of a launch where the last one closed was
-    /// (`load`), or as a new window opens when there's none or its screen
-    /// is gone, at its size.
+    /// Opens the first window of a launch, where the last window was closed.
+    ///
+    /// If there is no saved place, the window opens like any new window. If
+    /// the screen is gone, it opens on the current screen in its old size.
     pub fn open_first_window(cx: &mut App) -> Result<PlayerWindowHandle> {
         Self::open_window_where(Place::load(PLAYER_FILE, cx), cx)
     }
@@ -252,7 +265,7 @@ impl PlayerWindow {
             };
             self.play_through_screen(None, cx);
             let screen = place
-                .find(&screens::list(cx))
+                .find_screen(&screens::list(cx))
                 .and_then(|id| cx.find_display(screens::find(id, cx)?));
             if let Some(screen) = screen {
                 let id = u32::from(screen.id());

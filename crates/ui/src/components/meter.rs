@@ -7,9 +7,12 @@ use super::{ComponentSize, Sizable};
 use crate::theme::Theme;
 use crate::theme::controls::METER_HEIGHT;
 
-/// A rounded bar filled from the left to show a value from 0 to 1, such as
-/// a sound's level; a slider's track is one. It is as wide as it can be
-/// unless it is given a width; styles set on it win over its own.
+/// A rounded bar that is filled from the left to show a value from 0 to 1.
+///
+/// It can show the level of a sound, for example. The track of a
+/// [`Slider`](super::Slider) is also a meter. The bar fills the available
+/// width if you do not set a width. Styles that you set replace the styles of
+/// the bar.
 #[derive(IntoElement)]
 pub struct Meter {
     value: f32,
@@ -22,6 +25,8 @@ pub struct Meter {
 }
 
 impl Meter {
+    /// Creates a bar for a value from 0 to 1. Values outside this range are
+    /// clamped.
     pub fn new(value: f32) -> Self {
         Self {
             value,
@@ -33,20 +38,24 @@ impl Meter {
         }
     }
 
-    /// The part of the bar that's loaded, from 0 to 1, under the fill, and
-    /// its color over the bar's.
+    /// Marks a part of the bar as loaded, such as the buffered part of a
+    /// stream.
+    ///
+    /// `loaded` is a range from 0 to 1. The part is drawn in `color`, over the
+    /// bar and under the fill.
     pub fn loaded(mut self, loaded: Range<f32>, color: Hsla) -> Self {
         self.loaded = Some((loaded, color));
         self
     }
 
-    /// The color of the bar behind the fill; defaults to the theme's track.
+    /// Sets the color of the bar behind the fill. The default is
+    /// [`Theme::track`].
     pub fn track(mut self, color: Hsla) -> Self {
         self.track = Some(color);
         self
     }
 
-    /// The fill's color; defaults to the accent.
+    /// Sets the color of the fill. The default is [`Theme::accent`].
     pub fn fill(mut self, color: Hsla) -> Self {
         self.fill = Some(color);
         self

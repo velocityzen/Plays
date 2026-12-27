@@ -23,7 +23,7 @@ const FRENCH_SUBTITLES: usize = 4;
 /// `window`'s first block.
 fn block(window: PlayerWindowHandle, cx: &VisualTestContext) -> Entity<Block> {
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 

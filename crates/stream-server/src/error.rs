@@ -1,18 +1,27 @@
-//! Why serving fails.
+//! The error type of the crate.
 
 use std::fmt;
 
+/// An error from the stream server.
+///
+/// The text in a variant gives the reason.
 #[derive(Debug)]
 pub enum Error {
-    /// The media couldn't be opened or read.
+    /// The server cannot open or read the media, or a file beside it.
+    ///
+    /// A canceled [`Server::add_cancellable`](crate::Server::add_cancellable)
+    /// also returns this error.
     Source(String),
-    /// The device can't play it, however it is served.
+    /// The device cannot play the media in any form that the server can make.
     Unsupported(String),
-    /// The device needs video re-encoded, and this computer has no hardware
-    /// encoder for a codec it decodes.
+    /// The device needs re-encoded video, and this computer has no hardware
+    /// encoder for a codec that the device decodes.
     NoEncoder,
+    /// The server cannot encode the video or the sound.
     Encode(String),
+    /// The server cannot write the container or a segment in time.
     Mux(String),
+    /// An input or output error, for example a port that is already in use.
     Io(std::io::Error),
 }
 

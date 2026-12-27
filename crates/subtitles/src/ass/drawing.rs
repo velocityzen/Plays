@@ -1,9 +1,11 @@
-//! ASS drawings, the shapes after `\p` and those vector `\clip`s and
-//! `\iclip`s clip to, read as libass reads them, sized as it sizes them,
-//! cut into straight edges, and filled as libass fills them.
+//! ASS drawings: the shapes of `\p`, and of `\clip` and `\iclip` with a
+//! drawing.
+//!
+//! They are read, measured and filled as libass does it.
 
-/// A drawing, in its script's units: contours of straight lines and
-/// cubic Béziers, each closed by a straight line back to its start.
+/// A shape made of straight lines and cubic Bézier curves, in script units.
+///
+/// Each contour of the shape is closed with a straight line to its start.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drawing {
     segments: Vec<Segment>,
@@ -12,7 +14,7 @@ pub struct Drawing {
     bounds: Option<[f32; 4]>,
 }
 
-/// A straight edge, from one point to another.
+/// A straight edge from one point to another, each as `[x, y]`.
 pub type Edge = [[f32; 2]; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,9 +46,11 @@ struct Token {
 }
 
 impl Drawing {
-    /// The drawing `source`'s commands make, as libass reads them, its
-    /// coordinates whole numbers divided by 2^(`scale` − 1), at least 1:
-    /// nothing if its first point is an `n`'s.
+    /// Reads the drawing commands in `source`.
+    ///
+    /// The coordinates are divided by 2 to the power of `scale - 1`, where
+    /// `scale` is the value of `\p`. A `scale` below 1 counts as 1. The
+    /// drawing is empty if its first command is `n`.
     pub fn parse(source: &str, scale: i32) -> Self {
         let tokens = tokens(source).unwrap_or_default();
         let unit = Self::unit(scale);
@@ -54,33 +58,41 @@ impl Drawing {
         Self { segments, bounds }
     }
 
-    /// How much of the script's units each of a drawing's whole numbers
-    /// is at `scale`: 1 / 2^(`scale` − 1), at least 1.
+    /// Returns the size of one drawing coordinate at `scale`, in script units.
+    ///
+    /// It is 1 divided by 2 to the power of `scale - 1`. A `scale` below 1
+    /// counts as 1.
     pub fn unit(scale: i32) -> f32 {
         0.5_f32.powi(scale.max(1) - 1)
     }
 
-    /// Whether it draws nothing.
+    /// Returns `true` if the drawing has nothing to draw.
     pub fn is_empty(&self) -> bool {
         self.segments.is_empty()
     }
 
-    /// Around the points it's drawn through, as libass sizes a drawing by
-    /// them: those its pen moves to, its lines go to, and its curves are
-    /// drawn toward, a B-spline's own rather than its Béziers'; as left,
-    /// top, right and bottom. None without any.
+    /// Returns the left, top, right and bottom of the drawing, in script
+    /// units.
+    ///
+    /// The box also contains the control points of the curves, as in libass,
+    /// so it can be larger than the visible shape. Returns `None` if there are
+    /// no points.
     pub fn bounds(&self) -> Option<[f32; 4]> {
         self.bounds
     }
 
-    /// Its edges, its points put where `map` puts them, an affine map, as
-    /// Béziers are cut into lines after it, no further than `tolerance`
-    /// from them; added to `edges`. No more than `MOST_EDGES`, where its
-    /// curves can be cut more coarsely: cut no further once past them.
+    /// Cuts the drawing into straight edges and adds them to `edges`.
+    ///
+    /// `map` changes the position of each point. It must be an affine map,
+    /// such as a scale and a move. `tolerance` is the largest distance between
+    /// a curve and its edges, in the units after `map`.
+    ///
+    /// If the result has more than [`MAX_EDGES`] edges, the curves are cut
+    /// less exactly.
     pub fn edges(&self, map: impl Fn([f32; 2]) -> [f32; 2], tolerance: f32, edges: &mut Vec<Edge>) {
         let from = edges.len();
         let mut tolerance = tolerance;
-        while !self.cut(&map, tolerance, edges, from + MOST_EDGES) {
+        while !self.cut(&map, tolerance, edges, from + MAX_EDGES) {
             edges.truncate(from);
             tolerance *= 4.0;
         }
@@ -139,10 +151,10 @@ impl Drawing {
     }
 }
 
-/// Edges a drawing is cut into at most, as long as its curves can be cut
-/// more coarsely: a drawing of thousands of curves, each up to 256 lines,
-/// would otherwise take millions to fill.
-pub const MOST_EDGES: usize = 16_384;
+/// Number of edges above which the curves of a drawing are cut less exactly.
+///
+/// The limit keeps the time to fill a drawing with thousands of curves short.
+pub const MAX_EDGES: usize = 16_384;
 
 /// How many lines a cubic Bézier through `points` is cut into to be
 /// within `tolerance` of it: its chords are no further from it than 3/4
@@ -333,11 +345,11 @@ fn from_spline([p0, p1, p2, p3]: [[i64; 2]; 4]) -> [[i64; 2]; 4] {
     ]
 }
 
-/// How much of the pixel whose top left corner is (`x`, `y`) `edges`
-/// cover, as libass's rasterizer fills them: each edge counted with its
-/// direction for what of the pixel is right of it, and their sum's size
-/// no more than all of it, so what's covered twice the same way is
-/// covered once, and twice opposite ways not at all.
+/// Returns how much of one pixel the shape inside `edges` covers, from 0 to 1.
+///
+/// `x` and `y` are the top left corner of the pixel. Contours in the same
+/// direction add up to at most 1 where they overlap. Contours in opposite
+/// directions cancel each other, which makes a hole.
 pub fn coverage(edges: &[Edge], x: f32, y: f32) -> f32 {
     edges
         .iter()
@@ -347,11 +359,12 @@ pub fn coverage(edges: &[Edge], x: f32, y: f32) -> f32 {
         .min(1.0)
 }
 
-/// How much of each pixel of the box `width` by `height` from (`left`,
-/// `top`) `edges` cover, row by row, as `coverage` has it, though worked
-/// out for them all at once: each edge adds, along each row it crosses,
-/// how much more of each pixel it passes is right of it than of the one
-/// before, so a row's sum from its left is what of each pixel is.
+/// Returns how much of each pixel in a box the shape inside `edges` covers,
+/// from 0 to 1.
+///
+/// The values are in rows from the top, each from left to right. The result is
+/// the same as that of [`coverage`] for each pixel, but the calculation is
+/// faster.
 pub fn coverage_mask(
     edges: &[Edge],
     [left, top]: [i64; 2],

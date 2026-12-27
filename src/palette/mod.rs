@@ -1,25 +1,36 @@
-//! The command palette: a sheet over a player window listing every
-//! command that can run there, which ⇧⌘P (`window.command_palette`)
-//! opens. With nothing typed, each group of commands is under its heading,
-//! those run from it lately (`recents`) first under Recent; typing finds
-//! commands by their titles, groups and keywords (`search`), best first
-//! with no headings, each saying its group. A row shows what a command
-//! changes as it is (✓ Loop) and its keys. The row picked is in the
-//! accent color, and pointing at a row picks it. Return runs the one
-//! picked, through the API as from the palette, asking first for the
-//! arguments it takes (`asking`), picked from a list or typed. ⌘Return
-//! changes its keys, there in the palette (`shortcut_view`). The footer
-//! says what both do, and either can be clicked. Escape, or a click
-//! outside, closes it.
+//! The command palette, a sheet over a player window that lists commands or
+//! places.
 //!
-//! Go to… (⌘P, `window.go_to`) is the same sheet listing places instead
-//! (`places`): the windows, their blocks, the files in the front block's
-//! folder and those played lately, under a heading for each, found as
-//! commands are; Return goes there, running the command each has.
+//! # Commands
 //!
-//! What it lists, finds and asks is plain (`commands`, `places`,
-//! `asking`, and `Palette`, what it shows and where it is), reading the
-//! app through `Lookup`; `PaletteView` draws it and sends what's picked.
+//! ⇧⌘P (`window.command_palette`) opens the palette with every command that
+//! can run in the window. Without a search, the commands are in groups under
+//! headings, and the group Recent (`recents`) is first. A search looks at the
+//! titles, groups and keywords of the commands (`search`). The best match is
+//! first, and there are no headings.
+//!
+//! Each row shows the keys of the command and the current state of what it
+//! changes, such as a check mark for Loop. The selected row has the accent
+//! color, and the pointer also selects a row.
+//!
+//! - Return runs the selected command. If the command takes arguments, the
+//!   palette first asks for them (`asking`).
+//! - ⌘Return changes the keys of the selected command (`shortcut_view`).
+//! - Escape, or a click outside the sheet, closes the palette.
+//!
+//! The footer shows the first two actions as buttons.
+//!
+//! # Places
+//!
+//! ⌘P (`window.go_to`, "Go to…") opens the same sheet with places (`places`).
+//! These are the windows, their blocks, the files in the folder of the focused
+//! block, and the recent files. Return runs the command of the selected place.
+//!
+//! # Structure
+//!
+//! `commands`, `places`, `asking` and `Palette` hold the content and the
+//! state, without any drawing. They read the app through the trait `Lookup`.
+//! [`PaletteView`] draws the palette and reports what the user picked.
 
 mod asking;
 mod commands;
@@ -40,10 +51,11 @@ pub use palette::Listing;
 pub use palette_view::{PaletteEvent, PaletteView, bind_keys};
 pub use places::places;
 
-/// The command that opens it, which it doesn't list.
+/// The id of the command that opens the command palette. The palette does not
+/// list this command.
 pub const COMMAND: &str = "window.command_palette";
 
-/// The command that opens Go to….
+/// The id of the command that opens "Go to…".
 pub const GO_TO: &str = "window.go_to";
 
 /// `command` from the palette, with `args`, aimed at `target`.

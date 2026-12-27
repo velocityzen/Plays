@@ -1,13 +1,15 @@
-//! Bytes as hex digits, as keys and ids are written, and the random UUIDs
-//! sessions and pairings are known by.
+//! Converts bytes to and from hexadecimal text, and creates random UUIDs.
 
-/// `bytes` as lower-case hex digits, two a byte.
+/// Converts `bytes` to lowercase hexadecimal text.
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// The bytes `text` gives as hex digits, two a byte, of either case: none
-/// if it has anything else, a sign or space too, or a digit left over.
+/// Converts hexadecimal text to bytes. The digits can be uppercase or
+/// lowercase.
+///
+/// Returns `None` if the text has an odd length, or if it contains anything
+/// other than hexadecimal digits.
 pub fn unhex(text: &str) -> Option<Vec<u8>> {
     let digits = text
         .chars()
@@ -23,7 +25,7 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
     Some(digits.chunks(2).map(|two| (two[0] << 4) | two[1]).collect())
 }
 
-/// A random UUID, version 4, upper case.
+/// Returns a random UUID (version 4) in uppercase.
 pub fn uuid() -> String {
     let mut bytes: [u8; 16] = rand::random();
     bytes[6] = (bytes[6] & 0x0f) | 0x40;

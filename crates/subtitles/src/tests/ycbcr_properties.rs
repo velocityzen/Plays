@@ -21,8 +21,8 @@ fn encoding(tc: &TestCase) -> YCbCr {
 fn a_colour_carried_keeps_its_alpha_and_is_itself_in_the_same_encoding(tc: TestCase) {
     let (script, video) = (tc.draw(encoding()), tc.draw(encoding()));
     let color = tc.draw(gs::integers::<u32>());
-    assert_eq!(script.carried(script, color), color);
-    assert_eq!(script.carried(video, color) & 0xFF, color & 0xFF);
+    assert_eq!(script.convert(script, color), color);
+    assert_eq!(script.convert(video, color) & 0xFF, color & 0xFF);
 }
 
 #[hegel::test]

@@ -1,10 +1,16 @@
-//! A player's block. `Block` is what it plays and how: its file or stream,
-//! here or on the device it casts to, its playlist, the tracks picked, its
-//! picture's adjustments, its delays, Skip and its notes. `BlockView`
-//! draws a block: the picture (or cover art) and subtitles, and over them
-//! its header (`BlockHeaderView`), its controls (`BlockControlsView`), and
-//! notes on what shortcuts did. The API, the menus and the palette reach a
-//! block through its `Block`; only its window draws it.
+//! A block, which is one player inside a window.
+//!
+//! [`Block`] holds what the block plays, and how. This includes the file or
+//! stream, the device that it casts to, the playlist, the selected tracks, the
+//! picture adjustments, the delays and the notes. To cast means to play on
+//! another device, such as a TV or a speaker.
+//!
+//! [`BlockView`] draws a block: the picture or the cover art, and the
+//! subtitles. Over them it draws the header (`BlockHeaderView`), the controls
+//! (`BlockControlsView`), and notes about what a shortcut did.
+//!
+//! The API, the menus and the command palette use a block through its
+//! [`Block`]. Only the window of the block draws it.
 
 mod around;
 #[allow(clippy::module_inception)]
@@ -59,7 +65,7 @@ pub use osd_view::update_note;
 pub use playlist_editing::PlaylistRow;
 pub use playlist_window::{ask_for_playlist_urls, turn_playlist_window};
 
-/// The keys of the playlist window.
+/// Binds the keys of the playlist window.
 pub fn bind_keys(cx: &mut gpui::App) {
     playlist_window_view::bind_keys(cx);
 }

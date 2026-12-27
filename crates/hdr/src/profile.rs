@@ -1,8 +1,8 @@
-//! The crate's own tone curves, which fit HDR to a screen where its video gives
-//! no curves of its own or they aren't followed (`ToneCurve`), and which
-//! of them, or the video's own, pictures are fitted by (`ToneMapping`).
-//! The shaders' prelude follows them by their parameters
-//! (`ToneCurve::params`), which vendor/gpui and the stream server hand it.
+//! The tone curves for video that has no curves of its own.
+//!
+//! [`ToneCurve`] lists the curves of this crate. [`ToneMapping`] selects
+//! between them and the curves in the metadata of the video. The shaders
+//! follow a curve through [`ToneCurve::params`].
 
 use serde::{Deserialize, Serialize};
 
@@ -13,42 +13,50 @@ use crate::{
     CmVersion, GRADED_WHITE_NITS, KNEE, REFERENCE_WHITE_NITS, ShotFit, nits_to_pq, pq_to_nits,
 };
 
-/// Floats in a tone curve's shader parameters.
+/// The number of values that [`ToneCurve::params`] returns.
 pub const TONE_PARAMS: usize = 32;
 
-/// The peak taken for a video whose peak nothing says, in nits, by the
-/// curves that fit one to the screen's.
+/// The peak that a tone curve uses if the peak of the video is not known, in
+/// nits.
 pub const UNKNOWN_PEAK_NITS: f32 = 1000.0;
 
 /// Steps in a curve's table, over PQ signals.
 #[cfg(feature = "frames")]
 const TABLE_STEPS: usize = 4096;
 
-/// One of the crate's own tone curves.
+/// A tone curve that does not come from the metadata of the video.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ToneCurve {
-    /// ITU-R BT.2390's EETF in PQ: left alone up to a knee, then a spline
-    /// to the screen's peak at the video's; HDR's reference white (203
-    /// nits) is SDR white.
+    /// The EETF of ITU-R BT.2390, which works on PQ signals.
+    ///
+    /// An EETF (electrical-electrical transfer function) converts one signal
+    /// to another. Signals below a knee do not change. From there, a spline
+    /// leads to the peak of the screen, which it reaches at the peak of the
+    /// video. SDR white is 203 nits.
     #[default]
     #[serde(rename = "bt2390")]
     Bt2390,
-    /// SMPTE ST 2094-10's curve, as Dolby Vision's for a shot, with no
-    /// shot's metadata: in PQ through black, the screen's middle and the
-    /// video's peak; 100 nits, as Dolby grades, is SDR white.
+    /// The curve of SMPTE ST 2094-10, without the metadata of a shot.
+    ///
+    /// It works on PQ signals, and goes through black, the middle of the
+    /// screen range, and the peak of the video. SDR white is 100 nits, as
+    /// Dolby grades it.
     #[serde(rename = "dolby-static")]
     DolbyStatic,
-    /// As `DolbyStatic`, reference white's 203 nits SDR white.
+    /// The same curve as [`DolbyStatic`](Self::DolbyStatic), with an SDR white
+    /// of 203 nits.
     #[serde(rename = "dolby-static-203")]
     DolbyStatic203,
-    /// Left alone up to half the headroom, then Reinhard's curve to it at
-    /// the video's peak (`tone_curve`).
+    /// The Reinhard curve of [`tone_curve`](crate::tone_curve).
+    ///
+    /// Brightness up to half of the headroom does not change. From there, the
+    /// curve leads to the headroom, which it reaches at the peak of the video.
     #[serde(rename = "reinhard")]
     Reinhard,
 }
 
 impl ToneCurve {
-    /// Every one, in the order they're gone through.
+    /// All curves, in the order in which a user steps through them.
     pub const ALL: [Self; 4] = [
         Self::Bt2390,
         Self::DolbyStatic,
@@ -56,7 +64,7 @@ impl ToneCurve {
         Self::Reinhard,
     ];
 
-    /// Its name, as a person reads it.
+    /// Returns the name to show to a user.
     pub fn name(self) -> &'static str {
         match self {
             Self::Bt2390 => "BT.2390",
@@ -66,7 +74,7 @@ impl ToneCurve {
         }
     }
 
-    /// Its name in settings, commands and on the command line.
+    /// Returns the name for settings, commands and the command line.
     pub fn key(self) -> &'static str {
         match self {
             Self::Bt2390 => "bt2390",
@@ -76,13 +84,18 @@ impl ToneCurve {
         }
     }
 
-    /// The one `key` names.
+    /// Returns the curve with this [`key`](Self::key), or `None` if there is
+    /// none.
     pub fn from_key(key: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|curve| curve.key() == key)
     }
 
-    /// Fitted under `headroom` over SDR white, for a video whose peak is
-    /// `peak_nits` where that's known.
+    /// Fits the curve to a screen.
+    ///
+    /// `headroom` is the peak of the screen relative to its SDR white.
+    /// `peak_nits` is the peak of the video. If it is `None`, the curve uses
+    /// [`UNKNOWN_PEAK_NITS`]. The result for [`Reinhard`](Self::Reinhard) does
+    /// not depend on either value.
     pub fn fitted(self, headroom: f32, peak_nits: Option<f32>) -> Fit {
         let peak = peak_nits.unwrap_or(UNKNOWN_PEAK_NITS);
         match self {
@@ -93,19 +106,28 @@ impl ToneCurve {
         }
     }
 
-    /// For the shaders, fitted under `headroom` for a video whose peak is
-    /// `peak_nits` where known (`Fit::params`).
+    /// Returns the parameters for the shaders, fitted to a screen.
+    ///
+    /// This is the same as [`fitted`](Self::fitted), followed by
+    /// [`Fit::params`].
     pub fn params(self, headroom: f32, peak_nits: Option<f32>) -> [f32; TONE_PARAMS] {
         self.fitted(headroom, peak_nits).params()
     }
 }
 
-/// How pictures' HDR is fitted to a screen: by their video's own curves,
-/// where it gives them and `own` says (Dolby Vision's for each shot, else
-/// HDR10+'s for each scene), else by `curve`.
+/// The choice of tone curves for a video.
+///
+/// The default uses the curves of the video, and [`ToneCurve::Bt2390`] where
+/// it has none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ToneMapping {
+    /// Whether to use the curves in the metadata of the video.
+    ///
+    /// Dolby Vision has a curve for each shot, and HDR10+ has one for each
+    /// scene. If a video has both, the Dolby Vision curve applies.
     pub own: bool,
+    /// The curve for pictures without their own curve, or for all pictures if
+    /// `own` is `false`.
     pub curve: ToneCurve,
 }
 
@@ -119,20 +141,30 @@ impl Default for ToneMapping {
     }
 }
 
-/// A tone curve fitted to a screen.
+/// A [`ToneCurve`] that is fitted to a screen.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fit {
-    /// Reinhard's past this share of the headroom, to the video's peak.
+    /// The Reinhard curve, with the start of its roll-off as a share of the
+    /// headroom.
     Reinhard(f32),
+    /// The curve of ITU-R BT.2390.
     Bt2390(Bt2390),
-    /// ST 2094-10's, its SDR white the screen's.
+    /// The curve of SMPTE ST 2094-10, with the SDR white of the screen.
     Shot(ShotFit),
 }
 
 impl Fit {
-    /// For the shaders: what it is, 1 for Reinhard's, 2 for BT.2390's, 3
-    /// for ST 2094-10's; then Reinhard's knee, BT.2390's parameters
-    /// (`Bt2390::params`), or the rest of ST 2094-10's (`ShotFit::params`).
+    /// Returns the parameters for the shaders.
+    ///
+    /// The first value is the type of the curve. The values after it depend on
+    /// the type:
+    ///
+    /// - 1 is Reinhard, followed by the start of the roll-off.
+    /// - 2 is BT.2390, followed by the values of [`Bt2390::params`].
+    /// - 3 is ST 2094-10, followed by the values of [`ShotFit::params`]
+    ///   without the first one.
+    ///
+    /// All other values are 0.
     pub fn params(&self) -> [f32; TONE_PARAMS] {
         let mut params = [0.0; TONE_PARAMS];
         match self {
@@ -150,18 +182,21 @@ impl Fit {
     }
 }
 
-/// BT.2390's EETF (ITU-R BT.2390-11, 5.4.1) in PQ, from a video's peak to a
-/// screen's, as signals relative to the video's peak's.
+/// The EETF of ITU-R BT.2390-11 (section 5.4.1), fitted to a screen.
+///
+/// It converts signals from the peak of a video to the peak of a screen.
+/// `black`, `top` and `knee` are PQ signals divided by `peak`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bt2390 {
-    /// The video's peak as a PQ signal: what signals are relative to.
+    /// The peak of the video, as a PQ signal.
     pub peak: f32,
-    /// The screen's black and peak.
+    /// The black of the screen, relative to `peak`.
     pub black: f32,
+    /// The peak of the screen, relative to `peak`.
     pub top: f32,
-    /// Where the spline to the screen's peak starts, 0 at least.
+    /// The start of the spline, relative to `peak` and not below 0.
     pub knee: f32,
-    /// The screen's SDR white, in nits.
+    /// The SDR white of the screen, in nits.
     pub white: f32,
 }
 
@@ -181,14 +216,16 @@ impl Bt2390 {
         }
     }
 
-    /// The video's peak, the screen's black and peak, the knee, then SDR
-    /// white in nits.
+    /// Returns the parameters for the shaders: `peak`, `black`, `top`, `knee`
+    /// and `white`.
     pub fn params(&self) -> [f32; 5] {
         [self.peak, self.black, self.top, self.knee, self.white]
     }
 
-    /// Light relative to SDR white (203 nits), fitted, relative to the
-    /// screen's SDR white.
+    /// Fits a brightness to the screen.
+    ///
+    /// The input is relative to an SDR white of 203 nits. The result is
+    /// relative to the SDR white of the screen.
     pub fn light(&self, light: f32) -> f32 {
         let e1 = nits_to_pq(light * REFERENCE_WHITE_NITS) / self.peak;
         let e2 = if e1 < self.knee {

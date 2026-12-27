@@ -1,19 +1,25 @@
-//! Handles, `plays.block(name)` and `plays.window(name)`: a block or a
-//! window named as `-b` and `-w` name one, or with no name the script's,
-//! held by its id as it's asked for, so it stays that one as blocks are
-//! numbered anew. A handle has the commands that act on what it holds,
-//! under their ids, `block.` or `window.` left off, each run on it
-//! (`b.playback.play()`, `w.block.ls()`); its id (`h.id`); and `h.wait`,
-//! as `plays.wait`, for its events alone, their types as its commands are
-//! named (`b.wait("playback.ended")`), a block's cues too
-//! (`b.wait("position@+10s")`).
+//! The functions `plays.block(name)` and `plays.window(name)`, which return a
+//! handle.
+//!
+//! A handle stands for one block or window. The name has the same form as for
+//! `-b` and `-w`. Without a name, the handle is for the block or window of the
+//! script. A handle keeps the id, so it stays valid when the numbers of the
+//! blocks change. A handle has the following:
+//!
+//! - The commands for its block or window, without the prefix `block.` or
+//!   `window.`, such as `b.playback.play()` and `w.block.ls()`.
+//! - The id, as `h.id`.
+//! - `h.wait`, which works like `plays.wait` for the events of this block or
+//!   window only. The types also have no prefix, such as
+//!   `b.wait("playback.ended")`. A block also accepts cues, such as
+//!   `b.wait("position@+10s")`.
 
 use mlua::{Function, Lua, LuaString, MultiValue, Table, Value as LuaValue};
 
 use super::add_commands;
 use crate::api::{self, Scope};
 
-/// What a handle holds.
+/// The kind of thing that a handle stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Block,
@@ -21,9 +27,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// All kinds.
     pub const ALL: [Self; 2] = [Self::Block, Self::Window];
 
-    /// Its namespace, under `plays`.
+    /// Returns the name of the function and namespace under `plays`: `block`
+    /// or `window`.
     pub fn namespace(self) -> &'static str {
         match self {
             Self::Block => "block",
@@ -31,7 +39,8 @@ impl Kind {
         }
     }
 
-    /// The argument that names one.
+    /// Returns the argument that names a block or a window in a command:
+    /// `block_id` or `window_id`.
     pub fn key(self) -> &'static str {
         match self {
             Self::Block => "block_id",
@@ -39,7 +48,8 @@ impl Kind {
         }
     }
 
-    /// The command that says what one is, its id among it.
+    /// Returns the id of the command that describes a block or a window. Its
+    /// result includes the id.
     pub fn inspect(self) -> &'static str {
         match self {
             Self::Block => "block.inspect",
@@ -47,8 +57,8 @@ impl Kind {
         }
     }
 
-    /// Where its handle has the command `id`: under its id, `block.` or
-    /// `window.` left off.
+    /// Returns the path of the command `id` in a handle. This is the id
+    /// without the prefix `block.` or `window.`.
     pub fn path(self, id: &'static str) -> &'static str {
         id.strip_prefix(self.namespace())
             .and_then(|rest| rest.strip_prefix('.'))
@@ -64,10 +74,12 @@ impl Kind {
         }
     }
 
-    /// The type of the event `kind` names, on the handle of the one whose
-    /// id is `id`: as its commands are named, its namespace left off; in
-    /// full, starting with `block.` or `window.`; or a block's cue, from
-    /// `position@`.
+    /// Returns the full event type for `kind`, as given to the `wait` of the
+    /// handle with the id `id`.
+    ///
+    /// A type that starts with `block.` or `window.` stays as it is. For a
+    /// block, a type that starts with `position@` becomes the cue of that
+    /// block. Any other type gets the prefix of the handle.
     pub fn event(self, id: &str, kind: &str) -> String {
         if kind.starts_with("block.") || kind.starts_with("window.") {
             kind.to_owned()
@@ -79,8 +91,10 @@ impl Kind {
     }
 }
 
-/// The handle of the one of `kind` whose id is `id`: its commands, each
-/// called through `command`, and its waits, through `wait`.
+/// Creates the handle of the block or window with the id `id`.
+///
+/// `command` is the Lua function that runs a command, and `wait` is
+/// `plays.wait`.
 pub fn handle(
     lua: &Lua,
     kind: Kind,
@@ -183,8 +197,11 @@ fn only(lua: &Lua, filter: LuaValue, key: &'static str, id: &str) -> mlua::Resul
     }
 }
 
-/// `plays.<namespace>` called, with a name or none: `named`, which hands
-/// back the handle. No command is the namespace's own, so it's free.
+/// Makes the table `plays.block` or `plays.window` callable, so that it
+/// returns a handle.
+///
+/// A call of the table runs `named`, with or without a name. The table still
+/// holds the commands of its namespace.
 pub fn callable(lua: &Lua, plays: &Table, kind: Kind, named: Function) -> mlua::Result<()> {
     let namespace: Table = plays.raw_get(kind.namespace())?;
     let calls = lua.create_table()?;

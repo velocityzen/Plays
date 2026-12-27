@@ -100,7 +100,7 @@ fn a_click_outside_it_cancels_and_one_in_it_does_not(cx: &mut TestAppContext) {
 #[gpui::test]
 fn cancelled_it_fades_out_taking_nothing(cx: &mut TestAppContext) {
     let (sheet, events, cx) = sheet(cx, None);
-    let gone = |cx: &mut VisualTestContext| cx.update(|_, cx| sheet.read(cx).sheet.gone(cx));
+    let gone = |cx: &mut VisualTestContext| cx.update(|_, cx| sheet.read(cx).sheet.is_gone(cx));
     testing::fade_over(cx, SLOWLY);
     cx.simulate_input("typed");
     testing::click(cx, "addresses-cancel");

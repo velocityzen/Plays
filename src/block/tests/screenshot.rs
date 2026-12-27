@@ -77,13 +77,13 @@ fn a_blocks_screenshot_is_saved_as_the_format_picked(cx: &mut TestAppContext) {
         .unwrap();
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
     testing::wait_until(&mut cx, |cx| {
-        testing::all_started(window, 1, cx)
+        testing::tick_and_check_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
     });
     let saved = || fs::read_dir(&folder).map_or(0, |files| files.count());
@@ -137,13 +137,13 @@ fn a_live_stream_is_screenshotted_as_it_shows(cx: &mut TestAppContext) {
         .unwrap();
     let players = |cx: &TestAppContext| {
         window
-            .read_with(cx, |player_window, _| player_window.players())
+            .read_with(cx, |player_window, _| player_window.all_blocks())
             .unwrap()
     };
     testing::wait_until(&mut cx, |cx| players(cx).len() == 1);
     let block = players(&cx).remove(0);
     testing::wait_until(&mut cx, |cx| {
-        testing::all_started(window, 1, cx)
+        testing::tick_and_check_started(window, 1, cx)
             && block.read_with(cx, |view, _| view.player().frame().is_some())
     });
     let size = block.read_with(&cx, |view, _| {

@@ -142,7 +142,7 @@ fn a_movie_cut_or_changed_anywhere_reads_as_far_as_its_whole(tc: TestCase) {
     assert!(movie.tracks.len() <= 1);
     for track in &movie.tracks {
         assert!(CODES.contains(&track.code));
-        assert!(track.entry.len() as u64 <= MOST);
+        assert!(track.entry.len() as u64 <= MAX_DESCRIPTION_BYTES);
     }
 }
 
@@ -177,6 +177,6 @@ fn sample_descriptions_however_deep_are_read_only_as_deep_as_ffmpeg_reads(tc: Te
     // Below moov, trak and mdia.
     assert_eq!(
         movie.tracks.len(),
-        usize::from(wrappers.len() + 4 <= MOST_DEPTH)
+        usize::from(wrappers.len() + 4 <= MAX_DEPTH)
     );
 }

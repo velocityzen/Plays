@@ -1,18 +1,18 @@
-//! TTML's time expressions, in seconds: clock times (`00:01:02.5`,
-//! `00:01:02:12` in frames), and offsets (`2.5s`, `1500ms`, `90f`,
-//! `10000000t`), counted as the document's parameters say.
+//! Reads the time expressions of TTML.
+//!
+//! A time is a clock time, such as `00:01:02.5` or `00:01:02:12` with frames,
+//! or an offset, such as `2.5s`, `90f` or `10000000t`.
 
 use super::xml::{Attributes, Namespace};
 
-/// How a document counts frames and ticks, as its root's parameters
-/// say.
+/// The rates at which a document counts frames and ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rates {
-    /// Frames a second, its multiplier applied.
+    /// Frames in a second. The default is 30.
     pub frames: f64,
-    /// Sub-frames a frame.
+    /// Sub-frames in a frame. The default is 1.
     pub sub_frames: f64,
-    /// Ticks a second.
+    /// Ticks in a second. The default is 1.
     pub ticks: f64,
 }
 
@@ -27,9 +27,10 @@ impl Default for Rates {
 }
 
 impl Rates {
-    /// As the root element's `ttp:frameRate`, `ttp:frameRateMultiplier`,
-    /// `ttp:subFrameRate` and `ttp:tickRate` say; ticks a second are its
-    /// frames' and sub-frames' where it doesn't say.
+    /// Reads the rates from the attributes of the root element.
+    ///
+    /// If the document gives a frame rate but no tick rate, there is one tick
+    /// for each sub-frame.
     pub fn of(root: &Attributes<'_, '_>) -> Self {
         let parameter = |name| root.get(Namespace::Parameter, name);
         let positive = |name| {
@@ -63,7 +64,9 @@ impl Rates {
         }
     }
 
-    /// The time `expression` says, in seconds, if it's one.
+    /// Converts a time expression to seconds.
+    ///
+    /// Returns `None` if the expression is not valid.
     pub fn seconds(&self, expression: &str) -> Option<f64> {
         let expression = expression.trim();
         let seconds = if expression.contains(':') {

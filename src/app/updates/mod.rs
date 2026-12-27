@@ -1,17 +1,22 @@
-//! Updates: Plays checks its feed a minute after it starts and once a day
-//! while Settings → About says to, or when asked; downloads what it finds
-//! in the background, as a delta from this version where the feed has
-//! one; and swaps it in as Plays restarts for it, or quits.
+//! Updates of the app.
 //!
-//! The feed's URL and the keys it's signed with are in
-//! `resources/updates.json` (`feed`); with no feed there, updates are off.
-//! An update ready is said in a note over the block keys go to, or at the
-//! top of an empty window, with Dismiss and Restart Now: it stays until
-//! it's dismissed or installed, and none shows where notes are hidden.
+//! Plays checks its feed one minute after the start and then once a day, if
+//! Settings → About allows it. The user can also start a check. If there is a
+//! new version, Plays downloads it in the background. The download is a delta,
+//! which has only the differences from this version, if the feed offers one.
+//! The update is installed when Plays restarts for it or quits.
 //!
-//! Plays opened where it was downloaded, which macOS runs from a copy of
-//! its own and Plays can't update, offers to move itself to Applications
-//! in a note of its own, and in About.
+//! `resources/updates.json` has the URL of the feed and its public keys
+//! (`feed`). Without a feed, updates are off.
+//!
+//! When an update is ready, a note says so, with the buttons Dismiss and
+//! Restart Now. It is above the focused block, or at the top of an empty
+//! window. It stays until the user dismisses it or the update is installed. If
+//! the settings hide notes, it does not show.
+//!
+//! macOS runs a downloaded app from a temporary copy until the user moves the
+//! app. Plays cannot update such a copy. It then offers to move itself to the
+//! Applications folder, in a note and in About (`moving`).
 
 mod feed;
 mod moving;
@@ -30,31 +35,34 @@ use updater::{Release, Version};
 use crate::settings::Settings;
 pub use moving::Moving;
 
-/// How long after starting Plays first checks.
-pub const FIRST_CHECK: Duration = Duration::from_secs(60);
-/// How long after a check the next is.
-pub const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-/// How often it looks whether the next check is due: a computer asleep
-/// past it checks soon after it wakes.
-pub const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
+/// The time between the start of Plays and the first check.
+pub const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
+/// The shortest time between two automatic checks.
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// The time between two looks at whether the next check is due.
+///
+/// This is shorter than [`CHECK_INTERVAL`], so that a check soon follows if the
+/// computer slept when it was due.
+pub const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// A version newer than this one, which the feed has an update to.
+/// A version in the feed that is newer than this one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub version: Version,
-    /// Each release since this one, newest first, its notes in Markdown.
+    /// Every release since this version, starting with the newest. The release
+    /// notes are in Markdown.
     pub releases: Vec<Release>,
-    /// How many bytes it takes to download.
+    /// The size of the download in bytes.
     pub size: u64,
 }
 
-/// Why a source couldn't check, download or install.
+/// The reason that a check, a download or an installation failed.
 #[derive(Debug)]
 pub enum Error {
     Updater(updater::Error),
-    /// Asked to download with nothing found to.
+    /// A download started before a check found a new version.
     NothingFound,
-    /// Asked to install with nothing ready to.
+    /// An installation started before a download was ready.
     NothingReady,
 }
 
@@ -83,35 +91,42 @@ impl From<updater::Error> for Error {
     }
 }
 
-/// Where updates come from: the feed, or a test's. Each but `install` runs
-/// off the main thread, and may take a while.
+/// A source of updates: the feed, or a replacement in a test.
+///
+/// `check` and `download` can take a while, so they run outside the main
+/// thread.
 pub trait Source: Send + Sync + 'static {
-    /// The newer version the feed has, if it has one.
+    /// Checks for a newer version, and returns `None` if there is none.
     fn check(&self) -> Result<Option<Found>, Error>;
-    /// What `check` found last, downloaded and put together beside the
-    /// install; `progress` told how many of how many bytes have come.
+    /// Downloads the version from the last [`check`](Self::check), and
+    /// prepares it beside the installed app.
+    ///
+    /// `progress` receives the number of downloaded bytes and the total
+    /// number. The download stops when `cancel` becomes `true`.
     fn download(
         &self,
         progress: &mut dyn FnMut(u64, u64),
         cancel: &AtomicBool,
     ) -> Result<(), Error>;
-    /// What `download` put together swapped in for the install: quick, as
-    /// it's a rename.
+    /// Replaces the installed app with the version that
+    /// [`download`](Self::download) prepared. This is quick, because it only
+    /// renames files.
     fn install(&self) -> Result<(), Error>;
-    /// Where Plays is installed, to start again from.
+    /// Returns the path of the installed app, for the restart.
     fn installed_at(&self) -> PathBuf;
-    /// How long after starting Plays first checks.
+    /// Returns the time between the start of Plays and the first check. The
+    /// default is [`FIRST_CHECK_DELAY`].
     fn first_check(&self) -> Duration {
-        FIRST_CHECK
+        FIRST_CHECK_DELAY
     }
 }
 
-/// Where updating is.
+/// The state of the updates.
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
-    /// Plays doesn't update itself here: why.
+    /// Plays does not update itself here, for this reason.
     Off(String),
-    /// Not checked yet.
+    /// There was no check yet.
     Idle,
     Checking,
     UpToDate,
@@ -119,17 +134,17 @@ pub enum State {
         found: Found,
         done: u64,
     },
-    /// Put together beside the install, to swap in as Plays restarts or
-    /// quits.
+    /// The update is downloaded. It is installed when Plays restarts or quits.
     Ready(Found),
-    /// Swapped in: Plays runs it once it starts again.
+    /// The update is installed. It runs after the next start of Plays.
     Installed(Found),
-    /// Why it couldn't check, download or install.
+    /// A check, a download or an installation failed, for this reason.
     Failed(String),
 }
 
 impl State {
-    /// The update found, if there's one.
+    /// Returns the version that is being downloaded, is ready or is installed,
+    /// or `None` in any other state.
     pub fn found(&self) -> Option<&Found> {
         match self {
             Self::Downloading { found, .. } | Self::Ready(found) | Self::Installed(found) => {
@@ -146,7 +161,7 @@ impl State {
     }
 }
 
-/// Updating, which the app keeps.
+/// The updates of the app, as a global.
 pub struct Updates {
     source: Option<Arc<dyn Source>>,
     state: State,
@@ -164,8 +179,10 @@ pub struct Updates {
     not_now: bool,
 }
 
-/// What a note says of updating: an update ready, or that Plays can't
-/// update itself where it was downloaded.
+/// The content of a note about updates.
+///
+/// Either an update is ready, or Plays cannot update itself because it still
+/// runs from where it was downloaded.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Ready(Found),
@@ -174,12 +191,16 @@ pub enum Notice {
 
 impl Global for Updates {}
 
-/// This version of Plays.
+/// Returns the version of this build of Plays.
 pub fn version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).expect("Plays' version is one")
 }
 
-/// Updates from the feed, if Plays has one and updates itself here.
+/// Starts the updates from the feed.
+///
+/// If Plays cannot update itself here, the state is [`State::Off`] with the
+/// reason. If it still runs from where it was downloaded, it offers to move
+/// itself.
 pub fn start(cx: &mut App) {
     #[cfg(debug_assertions)]
     if let Some(trying) = feed::trying() {
@@ -240,7 +261,7 @@ pub(crate) fn start_with(
             {
                 return;
             }
-            cx.background_executor().timer(LOOK_EVERY).await;
+            cx.background_executor().timer(POLL_INTERVAL).await;
         }
     })
     .detach();
@@ -251,7 +272,7 @@ pub(crate) fn start_with(
     .detach();
 }
 
-/// Where updating is now.
+/// Returns the current state of the updates.
 pub fn state(cx: &App) -> State {
     cx.try_global::<Updates>().map_or_else(
         || State::Off("this build of Plays doesn't update itself".into()),
@@ -268,11 +289,13 @@ fn due(cx: &App) -> bool {
         && updates.state.may_check()
         && updates
             .checked
-            .is_none_or(|checked| now.duration_since(checked) >= EVERY)
+            .is_none_or(|checked| now.duration_since(checked) >= CHECK_INTERVAL)
 }
 
-/// Check for an update, and download it if there's one, unless a check is
-/// under way or an update waits to be installed.
+/// Starts a check for an update, and downloads the update if there is one.
+///
+/// It does nothing if a check or a download is in progress, or if an update is
+/// ready or installed.
 pub fn check(cx: &mut App) {
     let Some(updates) = cx.try_global::<Updates>() else {
         return;
@@ -342,8 +365,10 @@ pub fn check(cx: &mut App) {
     .detach();
 }
 
-/// What a note says of updating, if it isn't put away: none where notes
-/// are hidden.
+/// Returns the note to show about updates.
+///
+/// Returns `None` if there is nothing to say, if the user dismissed the note,
+/// or if the settings hide notes.
 pub fn notice(cx: &App) -> Option<Notice> {
     if !cx.global::<Settings>().over_video.notes {
         return None;
@@ -358,8 +383,10 @@ pub fn notice(cx: &App) -> Option<Notice> {
     }
 }
 
-/// The note put away, in every window: the update ready's, or the offer to
-/// move Plays, till it starts again. About still says it.
+/// Hides the current note in every window.
+///
+/// The note about a ready update stays hidden for this version. The offer to
+/// move Plays stays hidden until the next start. About still shows both.
 pub fn dismiss(cx: &mut App) {
     set(cx, |updates| {
         updates.dismissed = updates.state.found().map(|found| found.version.clone());
@@ -372,15 +399,18 @@ pub(crate) fn offer_move(moving: Moving, cx: &mut App) {
     set(cx, |updates| updates.moving = Some(moving));
 }
 
-/// Whether Plays offers to move itself to Applications.
+/// Returns `true` if Plays offers to move itself to the Applications folder.
 pub fn offers_move(cx: &App) -> bool {
     cx.try_global::<Updates>()
         .is_some_and(|updates| updates.moving.is_some())
 }
 
-/// Move Plays from where it was downloaded to Applications, off the main
-/// thread, as it may be copied, and start it again from there, where it
-/// updates itself; About says why, if it can't.
+/// Moves Plays from where it was downloaded to the Applications folder, and
+/// starts it again from there.
+///
+/// The move runs in the background, because it can be a copy. If it fails, the
+/// state becomes [`State::Off`] with the reason, which About shows, and the
+/// offer returns.
 pub fn move_to_applications(cx: &mut App) {
     let Some(updates) = cx.try_global::<Updates>() else {
         return;
@@ -394,7 +424,7 @@ pub fn move_to_applications(cx: &mut App) {
     set(cx, |updates| updates.moving = None);
     let going = cx
         .background_executor()
-        .spawn(async move { (moving.go(), moving) });
+        .spawn(async move { (moving.move_app(), moving) });
     cx.spawn(async move |cx| {
         let (gone, moving) = going.await;
         cx.update(|cx| match gone {
@@ -416,7 +446,12 @@ pub fn move_to_applications(cx: &mut App) {
     .detach();
 }
 
-/// Install the update that's ready, and start Plays again to run it.
+/// Installs the update that is ready, and restarts Plays.
+///
+/// # Errors
+///
+/// Returns the reason if no update is ready or the installation fails. Plays
+/// then continues to run.
 pub fn restart(cx: &mut App) -> Result<(), String> {
     match state(cx) {
         State::Ready(_) => install(cx)?,

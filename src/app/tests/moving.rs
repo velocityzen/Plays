@@ -71,7 +71,7 @@ fn downloaded(folder: &Path) -> Moving {
     app(&from);
     Moving {
         from,
-        into: vec![
+        destinations: vec![
             folder.join("Applications"),
             folder.join("Home Applications"),
         ],
@@ -89,7 +89,7 @@ fn read_only(folder: &Path) {
 fn plays_moves_to_applications_from_where_it_was_downloaded() {
     let folder = test_folder("moving-moves");
     let moving = downloaded(&folder);
-    let to = moving.go().unwrap();
+    let to = moving.move_app().unwrap();
     assert_eq!(to, folder.join("Applications/Plays.app"));
     is_app(&to);
     assert!(!folder.join("Downloads/Plays.app").exists(), "nothing left");
@@ -103,7 +103,7 @@ fn plays_moves_to_the_home_folders_applications_where_the_other_cant_be_written_
     let folder = test_folder("moving-home");
     let moving = downloaded(&folder);
     read_only(&folder.join("Applications"));
-    let to = moving.go().unwrap();
+    let to = moving.move_app().unwrap();
     assert_eq!(to, folder.join("Home Applications/Plays.app"));
     is_app(&to);
 }
@@ -115,10 +115,10 @@ fn plays_moves_nowhere_where_no_applications_can_be_written_to() {
     }
     let folder = test_folder("moving-nowhere");
     let moving = downloaded(&folder);
-    for into in &moving.into {
+    for into in &moving.destinations {
         read_only(into);
     }
-    let err = moving.go().unwrap_err();
+    let err = moving.move_app().unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
     is_app(&moving.from);
 }
@@ -132,12 +132,12 @@ fn a_plays_already_in_applications_goes_to_the_trash_for_it() {
     fs::write(there.join("older"), b"").unwrap();
 
     moving.trash = no_trash;
-    assert!(moving.go().is_err(), "kept, as it can't go");
+    assert!(moving.move_app().is_err(), "kept, as it can't go");
     assert!(there.join("older").exists());
     is_app(&moving.from);
 
     moving.trash = trash_here;
-    is_app(&moving.go().unwrap());
+    is_app(&moving.move_app().unwrap());
     assert!(folder.join("Trash/Plays.app/older").exists());
 }
 
@@ -203,10 +203,13 @@ fn an_app_that_cant_be_copied_whole_leaves_no_part_of_it() {
 fn an_app_with_no_name_isnt_moved() {
     let moving = Moving {
         from: PathBuf::from("/"),
-        into: vec![test_folder("moving-unnamed")],
+        destinations: vec![test_folder("moving-unnamed")],
         trash: no_trash,
     };
-    assert_eq!(moving.go().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    assert_eq!(
+        moving.move_app().unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
 }
 
 #[cfg(target_os = "macos")]

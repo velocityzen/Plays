@@ -5,24 +5,26 @@ cargo bench -p stream-server --features testing
 script/kernel-code
 ```
 
-Each run's median: allocations, grows (reallocations), bytes allocated,
-time, and time per pixel of what's blended or converted. Divan's
-`AllocProfiler` counts them. A cast's re-encoded frames are 1080p here, NV12 in SDR or
-P010 in HDR10. What shows is drawn once, when it starts showing, and
-blended into each frame while it shows: on Linux, into patches of a
-frame on the CPU; on macOS, into a layer on the GPU (`gpu::`).
+The tables contain the median of each run: allocations, grows (reallocations),
+allocated bytes, time, and time per blended or converted pixel. The
+`AllocProfiler` of divan counts the allocations. The frames of a re-encoded
+cast are 1080p here, in NV12 for SDR and in P010 for HDR10. The server draws a
+subtitle once, when it appears, and then blends it into each frame. On Linux,
+it blends parts of a frame on the CPU. On macOS, it blends a layer on the GPU
+(`gpu::`).
 
-Measured with MM-695 and MM-696, on an Apple M4 Max, macOS 27.2, Rust
-1.100; the GPU's with MM-703; HDR's with MM-697.
+Measured with MM-695 and MM-696, on an Apple M4 Max, macOS 27.2, Rust 1.100.
+The GPU rows were measured with MM-703, and the HDR rows with MM-697.
 
 ## hdr, a frame's rows converted for a device
 
-A frame as swscale scales it, into RGB48 or Dolby Vision's 16-bit planes,
-converted in place on one thread, as each core does its share of the
-rows: fitted to SDR and coded for a TV's BT.1886, or reshaped into HDR10.
-HDR10 mastered at 1,000 nits; Dolby Vision, profile 5's first frame's
-curves. Before, a pixel at a time; now, the hdr crate's rows (`TvMapper`),
-eight at a time.
+The input is a scaled frame from swscale, in RGB48 or in the 16-bit planes of
+Dolby Vision. One thread converts it in place, as each core does with its part
+of the rows. The output is SDR in BT.1886 for a TV, or HDR10. The HDR10 input
+has a mastering peak of 1,000 nits. The Dolby Vision input uses the curves of
+the first frame of a profile 5 video. The column Before is for one pixel at a
+time. The other numbers are for the rows of the crate `hdr` (`TvMapper`), eight
+at a time.
 
 | | Allocations | Time | Per pixel | Before |
 |-|-:|-:|-:|-:|
@@ -56,8 +58,8 @@ eight at a time.
 
 ## On the GPU, drawn when it shows
 
-Each pass waited for. The median of three runs of 300 samples: a pass's
-time swings with the GPU's clocks.
+Each pass waited for. The median of three runs of 300 samples: a pass's time
+swings with the GPU's clocks.
 
 | | Allocations | Grows | Bytes | Time |
 |-|-:|-:|-:|-:|
@@ -68,10 +70,10 @@ time swings with the GPU's clocks.
 
 ## On the GPU, blended into a frame
 
-Each frame copied into a pixel buffer, and the layer blended into it
-where something's drawn, while the next is copied. The copy alone is
-what FFmpeg's VideoToolbox encoders did with a frame before; before, a
-frame took it and the CPU's blend above.
+The server copies each frame into a pixel buffer. It then blends the parts of
+the layer that contain something, while it copies the next frame. Before, the
+VideoToolbox encoders of FFmpeg made the same copy, and the CPU did the blend
+from the table above. The column Before contains both.
 
 | | Allocations | Time | Before |
 |-|-:|-:|-:|
@@ -84,9 +86,9 @@ frame took it and the CPU's blend above.
 
 ## The code
 
-`script/kernel-code`, as in the hdr crate's. A patch keeps its chroma
-samples, worked out once, for every frame it's blended into. On x86-64
-the blend is also built for AVX2, picked at run time (MM-690).
+`script/kernel-code`, as in the hdr crate's. A patch keeps its chroma samples,
+worked out once, for every frame it's blended into. On x86-64 the blend is also
+built for AVX2, picked at run time (MM-690).
 
 | Kernel | Instructions | Vector ops | Scalar float ops | Divides, roots | Bounds checks | Calls |
 |-|-:|-:|-:|-:|-:|-|

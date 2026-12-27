@@ -1,5 +1,7 @@
-//! The system's memory pressure, from PSI triggers on
-//! `/proc/pressure/memory`, where its kernel has them.
+//! The memory pressure of Linux, from PSI triggers on `/proc/pressure/memory`.
+//!
+//! PSI (pressure stall information) reports how long tasks waited for memory.
+//! Not every kernel has it.
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};

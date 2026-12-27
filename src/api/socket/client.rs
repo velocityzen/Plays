@@ -1,8 +1,10 @@
-//! The other end of the socket: what the command line, and a Plays handing
-//! over the files it was started with, reach the one running with. It
-//! asks, waits for each answer, and keeps the events that come meanwhile
-//! for `next_event`; or, `Reading`, reads all Plays says on a thread of its
-//! own.
+//! The client side of the socket.
+//!
+//! The command line uses it, and so does a Plays that hands its files to the
+//! one that already runs. A [`Client`] sends a request and waits for the
+//! answer. It keeps the events that arrive meanwhile for
+//! [`Client::next_event`]. A [`Reading`] does not wait. It reads everything on
+//! a separate thread and passes it to a function.
 
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
@@ -25,8 +27,8 @@ use super::protocol::{Ask, Heard, Incoming, Refusal, Request};
 use crate::api::{self, Target};
 use crate::files;
 
-/// How long an answer may take: a command runs as a key's does, at once,
-/// but the app may be busy.
+/// The longest wait for an answer. Plays answers most commands at once, but it
+/// can be busy.
 pub const ANSWER_WAIT: Duration = Duration::from_secs(30);
 
 /// How long to wait for Plays to have said why it shut a client out, as
@@ -39,26 +41,32 @@ pub(super) const START_WAIT: Duration = Duration::from_secs(10);
 /// How often to look whether it does.
 pub(super) const START_POLL: Duration = Duration::from_millis(50);
 
-/// Why a request didn't do what it asked.
+/// The reason that a request failed.
 #[derive(Debug)]
 pub enum Failure {
-    /// No Plays answers.
+    /// No Plays can be reached.
     Unreachable(io::Error),
-    /// Plays closed the connection: it quit, say, before answering, or
-    /// while listened to.
+    /// Plays closed the connection, for example because it quit.
     Closed,
-    /// The command didn't run, or couldn't do it.
+    /// The command did not run, or it failed.
     Command(api::Error),
-    /// Plays couldn't read the request, or this its answer.
+    /// Plays did not understand the request, or this client did not understand
+    /// the answer.
     BadRequest(String),
-    /// No answer came in time: Plays was asked, and may still do it.
+    /// No answer came in time. Plays got the request, and can still carry it
+    /// out.
     TimedOut,
 }
 
 impl Failure {
-    /// The exit status the command line gives it, as Rex's does: those of
-    /// `api::Error`, 1 for what Plays couldn't read, 4 for no Plays, or
-    /// none any more, 6 for no answer in time.
+    /// Returns the exit status of the command line for this failure.
+    ///
+    /// - [`Command`](Self::Command) has the status of its error
+    ///   ([`exit_status`](api::Error::exit_status)).
+    /// - [`BadRequest`](Self::BadRequest) is 1.
+    /// - [`Unreachable`](Self::Unreachable) and [`Closed`](Self::Closed) are
+    ///   4.
+    /// - [`TimedOut`](Self::TimedOut) is 6.
     pub fn exit_status(&self) -> u8 {
         match self {
             Self::Unreachable(_) | Self::Closed => 4,
@@ -91,7 +99,9 @@ impl From<io::Error> for Failure {
     }
 }
 
-/// Connected to a Plays.
+/// A connection to a Plays that waits for each answer.
+///
+/// It closes the connection when it is dropped.
 pub struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
@@ -111,13 +121,16 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connect to the Plays answering at `path`.
+    /// Connects to the Plays that listens at `path`.
+    ///
+    /// Fails if a Plays of another user listens there.
     pub fn connect(path: &Path) -> io::Result<Self> {
-        Self::connect_by(path, Clock::System)
+        Self::connect_with_clock(path, Clock::System)
     }
 
-    /// Connect to the Plays answering at `path`, waiting by `clock`.
-    pub fn connect_by(path: &Path, clock: Clock) -> io::Result<Self> {
+    /// Connects in the same way as [`connect`](Self::connect), but measures
+    /// its waits with `clock`.
+    pub fn connect_with_clock(path: &Path, clock: Clock) -> io::Result<Self> {
         let writer = connected(path, super::this_user())?;
         Ok(Self {
             reader: BufReader::new(writer.try_clone()?),
@@ -130,7 +143,11 @@ impl Client {
         })
     }
 
-    /// Ask, and wait for the answer: one not come in time may still.
+    /// Sends a request and waits for the answer, for at most [`ANSWER_WAIT`].
+    ///
+    /// After [`Failure::TimedOut`], Plays can still carry out the request.
+    /// Events that arrive meanwhile are kept for
+    /// [`next_event`](Self::next_event).
     pub fn request(&mut self, ask: Ask) -> Result<Value, Failure> {
         let id = match send(&mut self.writer, &mut self.asked, ask) {
             Ok(id) => id,
@@ -170,25 +187,29 @@ impl Client {
         }
     }
 
-    /// What Plays is: its version, its process id, and this client's
-    /// number.
+    /// Asks for the version of Plays, its process id and the number of this
+    /// client, as `{version, pid, client_id}`.
     pub fn hello(&mut self) -> Result<Value, Failure> {
         self.request(Ask::Hello)
     }
 
-    /// Every command, described, by id.
+    /// Asks for the descriptions of all commands, sorted by id.
     pub fn commands(&mut self) -> Result<Value, Failure> {
         self.request(Ask::Commands)
     }
 
-    /// The command `command`, described.
+    /// Asks for the description of `command`.
     pub fn describe(&mut self, command: &str) -> Result<Value, Failure> {
         self.request(Ask::Describe {
             command: command.to_owned(),
         })
     }
 
-    /// Run `command`, with `args` (null for none), on what `target` names.
+    /// Runs `command` on `target`, and returns its result.
+    ///
+    /// `args` is a JSON object, or null for no arguments. Paths in it can
+    /// start from the current folder or from `~`. The client sends them as
+    /// full paths.
     pub fn call(&mut self, command: &str, args: Value, target: Target) -> Result<Value, Failure> {
         self.request(Ask::Call {
             command: command.to_owned(),
@@ -197,7 +218,10 @@ impl Client {
         })
     }
 
-    /// Hear `heard`'s events from now on, positions too with `positions`.
+    /// Starts to hear the events that `heard` names, in place of those that it
+    /// heard before.
+    ///
+    /// If `positions` is `true`, it also hears the positions of blocks.
     pub fn subscribe(&mut self, heard: Heard, positions: bool) -> Result<Value, Failure> {
         self.request(Ask::Subscribe {
             scope: heard,
@@ -205,27 +229,32 @@ impl Client {
         })
     }
 
-    /// Hear, once subscribed, the cue `name`: its block reaching a time or
-    /// a frame. The block's id and its window's.
+    /// Sets a cue, which reports once that a block reached a time or a frame.
+    /// Call [`subscribe`](Self::subscribe) first.
+    ///
+    /// Returns the ids of the block and of its window, as `{block, window}`.
+    /// The event of the cue has `name` as its type.
     pub fn cue(&mut self, name: &str) -> Result<Value, Failure> {
         self.request(Ask::Cue {
             name: name.to_owned(),
         })
     }
 
-    /// The next event heard, by type, with its payload, waiting for it as
-    /// long as it takes.
+    /// Returns the type and the payload of the next event. It waits without a
+    /// limit.
     pub fn next_event(&mut self) -> Result<(String, Value), Failure> {
         loop {
-            if let Some(event) = self.next_event_by(None)? {
+            if let Some(event) = self.next_event_with_clock(None)? {
                 return Ok(event);
             }
         }
     }
 
-    /// The next event heard, waiting for it until `by`, if given; none if
-    /// none came by then.
-    pub fn next_event_by(
+    /// Returns the type and the payload of the next event, or `None` if there
+    /// is no event until `by`.
+    ///
+    /// If `by` is `None`, it waits without a limit.
+    pub fn next_event_with_clock(
         &mut self,
         by: Option<Instant>,
     ) -> Result<Option<(String, Value)>, Failure> {
@@ -241,14 +270,15 @@ impl Client {
         }
     }
 
-    /// How many events came while waiting for answers, waiting for
-    /// `next_event`.
+    /// Returns the number of events that are kept for
+    /// [`next_event`](Self::next_event).
     #[cfg(test)]
     pub fn events_waiting(&self) -> usize {
         self.events.len()
     }
 
-    /// Its socket, for a test to hand to another process.
+    /// Returns the stream of the connection, so that a test can hand it to
+    /// another process.
     #[cfg(test)]
     pub fn socket(&self) -> &UnixStream {
         &self.writer
@@ -363,20 +393,21 @@ impl Drop for Client {
     }
 }
 
-/// What Plays says on a connection read on a thread of its own.
+/// Something that Plays sent on the connection of a [`Reading`].
 #[derive(Debug)]
 pub enum Said {
-    /// An event: its type and payload.
+    /// An event, with its type and payload.
     Event(String, Value),
-    /// The answer to the request with this id: what it comes to.
+    /// The answer to a request, with the id of the request and the result.
     Answer(Value, Result<Value, Failure>),
 }
 
-/// A connection to a Plays read on a thread of its own, for a client
-/// waiting on other things too: what Plays says goes to `heard` as it
-/// comes, answers to its requests too, until the connection closes or
-/// `heard` wants no more. An error answering no request is why it does,
-/// as Plays has as many clients as it takes.
+/// A connection to a Plays that is read on a separate thread.
+///
+/// Use it if the client also waits for other things. Its methods send a
+/// request and return the id of the request at once. The answer arrives later,
+/// as [`Said::Answer`] with this id. The connection closes when the value is
+/// dropped.
 pub struct Reading {
     writer: UnixStream,
     /// The last request's id.
@@ -384,7 +415,15 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// Connect to the Plays answering at `path`.
+    /// Connects to the Plays that listens at `path`, and starts the thread
+    /// that reads.
+    ///
+    /// The thread calls `heard` with everything that Plays sends, until
+    /// `heard` returns `false` or the connection closes. The last call then
+    /// gets [`Failure::Closed`] or [`Failure::Unreachable`]. If Plays has too
+    /// many clients, `heard` first gets an error that says so.
+    ///
+    /// Fails if a Plays of another user listens at `path`.
     pub fn connect(
         path: &Path,
         mut heard: impl FnMut(Result<Said, Failure>) -> bool + Send + 'static,
@@ -414,14 +453,17 @@ impl Reading {
         Ok(Self { writer, asked: 0 })
     }
 
-    /// Ask what Plays is: the id its answer comes with, after every event
-    /// told before.
+    /// Asks for the same as [`Client::hello`], and returns the id of the
+    /// request.
+    ///
+    /// The answer arrives after all events that Plays sent before it. A client
+    /// can use it to find out that it heard them all.
     pub fn hello(&mut self) -> Result<Value, Failure> {
         send(&mut self.writer, &mut self.asked, Ask::Hello)
     }
 
-    /// Hear `heard`'s events from now on, positions too with `positions`:
-    /// the id its answer comes with.
+    /// Starts to hear events, as [`Client::subscribe`] does, and returns the
+    /// id of the request.
     pub fn subscribe(&mut self, heard: Heard, positions: bool) -> Result<Value, Failure> {
         let ask = Ask::Subscribe {
             scope: heard,
@@ -430,8 +472,7 @@ impl Reading {
         send(&mut self.writer, &mut self.asked, ask)
     }
 
-    /// Hear the cue `name`, as `Client::cue` does: the id its answer comes
-    /// with.
+    /// Sets a cue, as [`Client::cue`] does, and returns the id of the request.
     pub fn cue(&mut self, name: &str) -> Result<Value, Failure> {
         let ask = Ask::Cue {
             name: name.to_owned(),
@@ -497,18 +538,21 @@ pub(super) fn connected(path: &Path, user: libc::uid_t) -> io::Result<UnixStream
     Ok(stream)
 }
 
-/// Hand `args`, the files, folders and URLs a Plays was started with, to
-/// the one answering at `path`, which opens them and comes to the front;
-/// with none, it comes to the front.
+/// Hands `args` to the Plays that listens at `path`.
+///
+/// `args` holds files, folders and URLs. The other Plays opens them and comes
+/// to the front. If `args` is empty, it only comes to the front.
 pub fn hand_over(path: &Path, args: &[OsString]) -> Result<(), Failure> {
     let urls = args.iter().map(|arg| address(arg)).collect();
     Client::connect(path)?.request(Ask::HandOver { urls })?;
     Ok(())
 }
 
-/// What opens `arg` in a Plays that may have started elsewhere: a URL as
-/// given, which it opens or says why it can't, or a file by its full path,
-/// from here or from `~`, whole, as `media::source::address` has it.
+/// Returns the text that opens `arg` in a Plays that can run in another
+/// folder.
+///
+/// A URL stays as it is. A path becomes a full path, from the current folder
+/// or from `~`. If the path is not valid UTF-8, it becomes a `file://` URL.
 pub fn address(arg: &OsStr) -> String {
     if let Some(text) = arg.to_str()
         && text.contains("://")
@@ -539,26 +583,28 @@ fn full_paths(command: &str, mut args: Value) -> Value {
     args
 }
 
-/// Connect to the Plays answering at `path`, waiting by `clock`; with
-/// none answering, start one with `start`, if given, and wait for it to
-/// answer, for at most `START_WAIT`.
+/// Connects to the Plays that listens at `path`, and starts one if none does.
+///
+/// `start` starts Plays. If it is `None`, the call fails when no Plays
+/// listens. After the start, it tries to connect for at most 10 seconds.
+/// `clock` measures all waits, also those of the client that it returns.
 pub fn connect_or_start(
     path: &Path,
     start: Option<&dyn Fn() -> io::Result<()>>,
     clock: &Clock,
 ) -> Result<Client, Failure> {
-    let err = match Client::connect_by(path, clock.clone()) {
+    let err = match Client::connect_with_clock(path, clock.clone()) {
         Ok(client) => return Ok(client),
         Err(err) => err,
     };
-    let Some(start) = start.filter(|_| none_answers(&err)) else {
+    let Some(start) = start.filter(|_| is_not_running(&err)) else {
         return Err(err.into());
     };
     start()?;
     let until = clock.after(START_WAIT);
     loop {
         clock.sleep(START_POLL);
-        match Client::connect_by(path, clock.clone()) {
+        match Client::connect_with_clock(path, clock.clone()) {
             Ok(client) => return Ok(client),
             Err(err) if clock.now() >= until => return Err(err.into()),
             Err(_) => {}
@@ -566,23 +612,26 @@ pub fn connect_or_start(
     }
 }
 
-/// Whether `err`, connecting, says no Plays answers there: there's no
-/// socket, or one left by a Plays that's gone.
-pub fn none_answers(err: &io::Error) -> bool {
+/// Returns `true` if the connection failed because no Plays listens there.
+///
+/// There is no socket, or it was left by a Plays that no longer runs.
+pub fn is_not_running(err: &io::Error) -> bool {
     matches!(
         err.kind(),
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
     )
 }
 
-/// Start Plays, this program, apart from this process: it outlives it,
-/// out of the terminal's way, its output going nowhere. By its own path,
-/// not the link a terminal ran it by; on macOS, as the app it's in, if it's
-/// in one (`opening`). Not in tests, which would start themselves.
+/// Starts Plays as a separate process that continues after this one ends. Its
+/// output is discarded.
+///
+/// If this program is in a macOS app, the call opens the app
+/// ([`open_command`]). If that fails, and on Linux, it runs the program itself.
+/// Do not call it in tests, because it starts the test program again.
 pub fn start_plays() -> io::Result<()> {
     let program = std::env::current_exe()?.canonicalize()?;
     let socket = std::env::var_os(super::VARIABLE).filter(|socket| !socket.is_empty());
-    if let Some(mut open) = opening(&program, socket.as_deref()) {
+    if let Some(mut open) = open_command(&program, socket.as_deref()) {
         match quietly(&mut open).status() {
             Ok(opened) if opened.success() => return Ok(()),
             Ok(opened) => log::debug!("open couldn't start Plays: {opened}"),
@@ -603,12 +652,17 @@ fn quietly(command: &mut Command) -> &mut Command {
         .stderr(Stdio::null())
 }
 
-/// On macOS, what opens the app `program` is in, if it's in one, as the
-/// Finder does, so what the system lets it do (the local network, folders
-/// it asks for) is asked for and kept as Plays', not the terminal's it was
-/// started from: a new one, as the one running may answer on another
-/// socket, kept in the background, with `socket` named if it's given.
-pub fn opening(program: &Path, socket: Option<&OsStr>) -> Option<Command> {
+/// Returns the command that opens the macOS app that contains `program`.
+///
+/// Returns `None` if `program` is not in an app, and on Linux. If Plays opens
+/// as an app, macOS asks for permissions, such as the local network and
+/// folders, in the name of Plays. If a terminal runs it, macOS uses the
+/// permissions of the terminal.
+///
+/// The command opens a new instance in the background, because one that
+/// already runs can listen on another socket. `socket` is the value of
+/// `PLAYS_SOCKET` for the new instance.
+pub fn open_command(program: &Path, socket: Option<&OsStr>) -> Option<Command> {
     if !cfg!(target_os = "macos") {
         return None;
     }

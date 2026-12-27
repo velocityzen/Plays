@@ -1,7 +1,9 @@
-//! What a TV's screen shows, as `GET /info` says, which a receiver answers
-//! before pairing: the largest picture it plays, the HDR it shows, and the
-//! Dolby Vision profiles it decodes. TVs with AirPlay built in list it; one
-//! that doesn't is taken as showing SDR.
+//! What the screen of a TV can show.
+//!
+//! A receiver describes its screen in the answer to `GET /info`, which works
+//! before pairing. The answer has the largest picture size, the HDR formats
+//! and the Dolby Vision profiles. If a TV does not describe its screen, treat
+//! it as an SDR screen.
 
 use std::net::SocketAddr;
 
@@ -11,11 +13,14 @@ use crate::connection::{Connection, Request};
 use crate::device::Device;
 use crate::property_list::brief_dictionary;
 
-/// High dynamic range, as a screen lists what it shows.
+/// A format for high dynamic range (HDR).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hdr {
+    /// HDR10.
     Hdr10,
+    /// Hybrid log-gamma (HLG).
     Hlg,
+    /// Dolby Vision.
     DolbyVision,
 }
 
@@ -32,33 +37,38 @@ impl Hdr {
     }
 }
 
-/// A TV's screen.
+/// The screen of a TV.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Screen {
-    /// The largest picture it plays, in pixels: its own, which may be more
-    /// than it shows now.
+    /// The width and height of the largest picture that the TV plays, in
+    /// pixels. It can be larger than the current resolution of the screen.
     pub max_size: Option<(u32, u32)>,
-    /// The HDR it shows, in the order it lists them.
+    /// The HDR formats that the screen shows, in the order of the TV.
     pub hdr: Vec<Hdr>,
-    /// The Dolby Vision profiles it decodes, as the codecs it lists for
-    /// Dolby Vision say, `dvhe.05.09` profile 5 and `hev1.08.09` 8: none
-    /// where it lists none.
+    /// The numbers of the Dolby Vision profiles that the TV decodes. The list
+    /// is empty if the TV names none.
     pub dolby_vision: Vec<u8>,
 }
 
 impl Screen {
-    /// Where nearly every TV's AirPlay listens: to ask a screen at an
-    /// address without looking for its receiver first.
+    /// The port that almost every TV uses for AirPlay. With it, you can ask a
+    /// TV at a known address without a [`Browser`](crate::Browser).
     pub const PORT: u16 = 7000;
 
-    /// Ask `device`, on a connection of its own; `None` if it doesn't say.
+    /// Asks `device` about its screen, on a new connection.
+    ///
+    /// Returns `None` if the device cannot be reached, or does not describe
+    /// its screen.
     pub fn ask(device: &Device) -> Option<Self> {
-        Self::at(&device.addresses)
+        Self::ask_at(&device.addresses)
     }
 
-    /// Ask whatever answers AirPlay at the first of `addresses` that takes
-    /// a connection; `None` if none does, or it doesn't say.
-    pub fn at(addresses: &[SocketAddr]) -> Option<Self> {
+    /// Asks the receiver at the first of the `addresses` that accepts a
+    /// connection.
+    ///
+    /// Returns `None` if there is no receiver, or if it does not describe its
+    /// screen.
+    pub fn ask_at(addresses: &[SocketAddr]) -> Option<Self> {
         let info = Connection::open(addresses).and_then(|mut connection| {
             connection
                 .exchange(Request::http("GET", "/info"))
@@ -79,7 +89,8 @@ impl Screen {
         }
     }
 
-    /// Its first display, as `/info` describes it, if it does.
+    /// Reads the first display in the answer to `GET /info`. Returns `None` if
+    /// there is no display in it.
     pub fn from_info(info: &Dictionary) -> Option<Self> {
         let display = info.get("displays")?.as_array()?.first()?.as_dictionary()?;
         let pixels =

@@ -1,16 +1,23 @@
-//! A video frame's planes, sliced soundly. ffmpeg-next takes a plane's
-//! linesize for a `usize` and slices a whole linesize a row: a frame stored
-//! bottom up, whose linesize is negative, makes a slice far longer than
-//! memory, and a cropped one's last row can run past its buffer.
+//! The planes of a video frame, as slices with checked sizes.
+//!
+//! A plane holds one component of the picture, or several interleaved ones.
+//! `ffmpeg-next` computes the wrong size if the rows are stored from bottom to
+//! top, or if the picture is cropped. The slice can then reach past the memory
+//! of the frame.
 
 use std::{ptr, slice};
 
 use ffmpeg_next::{ffi, frame};
 
-/// `frame`'s plane `index`: its bytes, and the stride from the start of
-/// one row to the next. Its last row is only as long as the picture is
-/// wide. None where the frame has no such plane, keeps it on a hardware
-/// surface or as a palette, or stores it bottom up (`bottom_up`).
+/// Returns the bytes of a plane, and its stride.
+///
+/// The stride is the number of bytes from the start of one row to the start of
+/// the next. The last row ends where the picture ends, so it can be shorter
+/// than the stride.
+///
+/// Returns `None` if the frame does not have this plane, or if [`bottom_up`]
+/// returns `true` for it. It also returns `None` for frames on a hardware
+/// surface and for the palette of a frame.
 pub fn plane(frame: &frame::Video, index: usize) -> Option<(&[u8], usize)> {
     let (length, stride) = extent(frame, index)?;
     // SAFETY: `extent` found the plane's start, and by FFmpeg's own sums
@@ -19,9 +26,13 @@ pub fn plane(frame: &frame::Video, index: usize) -> Option<(&[u8], usize)> {
     Some((data, stride))
 }
 
-/// `frame`'s plane `index`, as `plane` gives it, to write. A frame sharing
-/// its pictures with another gets a copy of its own first, so the other
-/// is left as it is.
+/// Returns the bytes of a plane for writing, and its stride.
+///
+/// If the frame shares its memory with another frame, this function first
+/// copies the picture, so that the other frame does not change.
+///
+/// Returns `None` in the same cases as [`plane()`], and if there is no memory
+/// for the copy.
 pub fn plane_mut(frame: &mut frame::Video, index: usize) -> Option<(&mut [u8], usize)> {
     extent(frame, index)?;
     // SAFETY: the frame is valid and borrowed mutably; FFmpeg copies its
@@ -36,8 +47,13 @@ pub fn plane_mut(frame: &mut frame::Video, index: usize) -> Option<(&mut [u8], u
     Some((data, stride))
 }
 
-/// `frame`'s first `N` planes, as `plane_mut` gives each, to write at
-/// once: None unless it has each, nowhere sharing its bytes with another.
+/// Returns the first `N` planes for writing, each with its stride.
+///
+/// If the frame shares its memory with another frame, this function first
+/// copies the picture, so that the other frame does not change.
+///
+/// Returns `None` if [`plane_mut`] returns `None` for one of the planes, or if
+/// two planes overlap.
 pub fn planes_mut<const N: usize>(frame: &mut frame::Video) -> Option<[(&mut [u8], usize); N]> {
     for index in 0..N {
         extent(frame, index)?;
@@ -72,24 +88,28 @@ pub fn planes_mut<const N: usize>(frame: &mut frame::Video) -> Option<[(&mut [u8
     }))
 }
 
-/// Whether `frame` stores a plane bottom up, its rows going back through
-/// memory (a negative linesize): `plane` slices none of those, and
-/// swscale turns them the right way up.
+/// Returns `true` if the frame stores the rows of a plane from bottom to top,
+/// which means that the plane has a negative stride.
+///
+/// [`plane()`] does not support such frames. Convert them with the software
+/// scaler of FFmpeg first.
 pub fn bottom_up(frame: &frame::Video) -> bool {
     // SAFETY: the frame is valid while borrowed, its linesizes numbers.
     let linesizes = unsafe { (*frame.as_ptr()).linesize };
     linesizes[..4].iter().any(|&linesize| linesize < 0)
 }
 
-/// Whether `frame`'s pixels say how opaque each is: its format has an
-/// alpha channel, or, for one kept on a hardware surface, the format its
-/// surfaces copy back to has. A palette's alpha doesn't count.
+/// Returns `true` if the pixels of the frame have an alpha channel.
+///
+/// For a frame on a hardware surface, this describes the format that the
+/// surface is copied to. The alpha values of a palette do not count.
 pub fn has_alpha(frame: &frame::Video) -> bool {
     alpha_depth(frame).is_some()
 }
 
-/// How many bits `frame` keeps each pixel's alpha in, where it has alpha
-/// (`has_alpha`).
+/// Returns the number of bits of each alpha value.
+///
+/// Returns `None` if [`has_alpha`] returns `false` for the frame.
 pub fn alpha_depth(frame: &frame::Video) -> Option<u8> {
     let descriptor = descriptor(frame)?;
     let flags = |flag: i32| descriptor.flags & flag as u64 != 0;
@@ -101,16 +121,20 @@ pub fn alpha_depth(frame: &frame::Video) -> Option<u8> {
     u8::try_from(descriptor.comp.get(last)?.depth).ok()
 }
 
-/// How many bits `frame` keeps each sample of its first component in (its
-/// luma, or its red): 10 for ProRes 422's, 8 for NV12's.
+/// Returns the number of bits of each sample of the first component, which is
+/// luma or red. Examples are 10 for ProRes 422 and 8 for NV12.
+///
+/// For a frame on a hardware surface, this describes the format that the
+/// surface is copied to. Returns `None` if FFmpeg does not know the format.
 pub fn depth(frame: &frame::Video) -> Option<u8> {
     u8::try_from(descriptor(frame)?.comp.first()?.depth).ok()
 }
 
-/// Whether `frame` keeps a quarter as many samples of each of its two
-/// chroma as of its luma, half across and half down: 4:2:0, as NV12 and
-/// P010 do; not 4:2:2 or 4:4:4, nor RGB or grey. As `depth`, for one kept
-/// on a hardware surface, the format its surfaces copy back to.
+/// Returns `true` if the frame has 4:2:0 chroma, such as NV12 and P010.
+///
+/// In 4:2:0, each chroma component has half the width and half the height of
+/// the luma. For a frame on a hardware surface, this describes the format that
+/// the surface is copied to.
 pub fn is_420(frame: &frame::Video) -> bool {
     descriptor(frame).is_some_and(|descriptor| {
         descriptor.nb_components >= 3

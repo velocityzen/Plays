@@ -10,9 +10,10 @@ enum Content {
     Label(SharedString),
 }
 
-/// A small tag in a color with white on it: an icon on a square, as for a
-/// pane in the Settings sidebar, or a word, such as LIVE. Place it like a
-/// `div`; styles set on it win over its own.
+/// A small tag with white content on a color.
+///
+/// The content is an icon on a square, or a word such as LIVE. Style the badge
+/// like a `div`. Styles that you set replace the styles of the badge.
 #[derive(IntoElement)]
 pub struct Badge {
     content: Content,
@@ -22,10 +23,17 @@ pub struct Badge {
 }
 
 impl Badge {
+    /// Creates a square badge with an icon.
+    ///
+    /// `name` is the name of the icon, as in [`Icon::new`]. `color` is the
+    /// background color.
     pub fn icon(name: impl Into<SharedString>, color: impl Into<Hsla>) -> Self {
         Self::build(Content::Icon(name.into()), color.into())
     }
 
+    /// Creates a badge with a word.
+    ///
+    /// `color` is the background color.
     pub fn label(text: impl Into<SharedString>, color: impl Into<Hsla>) -> Self {
         Self::build(Content::Label(text.into()), color.into())
     }

@@ -113,7 +113,7 @@ fn a_speaker_gets_its_best_format_or_starts_where_it_played_before() {
         "a format down, which it takes in realtime"
     );
 
-    formats.played(&receiver, Sound::realtime(Format::ALAC));
+    formats.record_success(&receiver, Sound::realtime(Format::ALAC));
     let playing = speakers.open(&mut output, id, |_| {}).expect("playing");
     assert_eq!(playing.rate, 44_100, "where it played before");
     assert!(speaker.wait_for(|state| {

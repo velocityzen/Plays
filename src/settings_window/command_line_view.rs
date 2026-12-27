@@ -1,7 +1,8 @@
-//! Command Line: whether a command line, `plays` and scripts, may run
-//! commands and hear what changes, which is off until turned on here, and
-//! why this Plays doesn't answer it, if it doesn't; and, on macOS,
-//! installing `plays` where a terminal finds it.
+//! The Command Line pane.
+//!
+//! It turns control from the command line on and off, and shows a problem if
+//! the app cannot answer. On macOS, it also installs the command `plays` for
+//! the terminal.
 
 use gpui::prelude::*;
 use gpui::{Context, Window, div};

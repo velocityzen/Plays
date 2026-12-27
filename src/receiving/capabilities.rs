@@ -1,21 +1,25 @@
-//! What this Plays tells other Plays it can do: the codecs its GPU
-//! decodes, as the system says; the HDR its screens show; its largest
-//! screen, in pixels; and the channels of the device its sound plays on.
+//! What this Plays can do, as it tells other copies of Plays.
+//!
+//! It reports the codecs that the GPU decodes and the HDR formats that the
+//! screens show. It also reports the size of the largest screen in pixels, and
+//! the number of audio channels.
 
 use std::collections::BTreeSet;
 
 use ffmpeg::codec::Id;
 use gpui::App;
-use peers::{Capabilities, Codec, Hdr, MOST_CHANNELS, MOST_PIXELS};
+use peers::{Capabilities, Codec, Hdr, MAX_CHANNELS, MAX_PIXELS};
 
 use crate::audio::{AudioEngine, Route};
 use crate::cast::plays;
 use crate::ffmpeg;
 use crate::screens::{self, Screen};
 
-/// The codecs this computer's GPU decodes, as its system says, ProRes by
-/// each of its kinds: slow to ask, as it opens the GPU, so asked once and
-/// off the main thread.
+/// Returns the codecs that the GPU of this computer decodes. Each kind of
+/// ProRes is a separate codec.
+///
+/// This call is slow, because it opens the GPU. Call it once, and not on the
+/// main thread.
 pub fn hardware_decodes() -> BTreeSet<Codec> {
     said_decoded(
         decoders::hardware_decodes,
@@ -38,7 +42,7 @@ pub(super) fn said_decoded(
         .collect()
 }
 
-/// FFmpeg's id of `codec`.
+/// Returns the FFmpeg id of `codec`. All kinds of ProRes have the same id.
 pub fn id(codec: Codec) -> Id {
     match codec {
         Codec::H264 => Id::H264,
@@ -54,7 +58,8 @@ pub fn id(codec: Codec) -> Id {
     }
 }
 
-/// What it can do now, its GPU decoding `decodes`.
+/// Returns what this Plays can do now. `decodes` is the result of
+/// [`hardware_decodes`].
 pub fn now(decodes: &BTreeSet<Codec>, cx: &App) -> Capabilities {
     let channels = match AudioEngine::route(cx) {
         Some(Route::Device { playing, .. }) => Some(playing.channels),
@@ -69,9 +74,12 @@ pub fn now(decodes: &BTreeSet<Codec>, cx: &App) -> Capabilities {
     )
 }
 
-/// What it can do with `screens`, of these `pixels`, where those that
-/// `show_hdr` show HDR, and sound of `channels`: each as much as an advert
-/// says (`peers::MOST_PIXELS`, `peers::MOST_CHANNELS`), where it has more.
+/// Returns what a Plays with these codecs, screens and audio channels can do.
+///
+/// `pixels` returns the size of a screen, and `show_hdr` returns whether it
+/// shows HDR. One HDR screen is enough to report all HDR formats. The size and
+/// the number of channels are limited to what an announcement can contain
+/// (`peers::MAX_PIXELS` and `peers::MAX_CHANNELS`).
 pub fn of(
     decodes: &BTreeSet<Codec>,
     screens: &[Screen],
@@ -89,14 +97,14 @@ pub fn of(
         .map(pixels)
         .filter(|&(across, down)| across > 0 && down > 0)
         .max_by_key(|&(across, down)| u64::from(across) * u64::from(down))
-        .map(|(across, down)| (across.min(MOST_PIXELS), down.min(MOST_PIXELS)));
+        .map(|(across, down)| (across.min(MAX_PIXELS), down.min(MAX_PIXELS)));
     Capabilities {
         decodes: decodes.clone(),
         hdr,
         screen,
         channels: channels
             .filter(|&channels| channels > 0)
-            .map(|channels| channels.min(MOST_CHANNELS)),
+            .map(|channels| channels.min(MAX_CHANNELS)),
     }
 }
 

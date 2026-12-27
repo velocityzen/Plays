@@ -19,7 +19,7 @@ fn a_wav_holds_all_of_its_sound_and_says_so(tc: TestCase) {
     let Some(pcm) = Pcm::fitting(channels, rate, deep, duration) else {
         // Nothing there, or too long for the least there is of it.
         let least = f64::from(channels.max(1)) * 2.0 * 44_100.0;
-        assert!(duration == 0.0 || duration * least * 1.1 > MOST as f64);
+        assert!(duration == 0.0 || duration * least * 1.1 > MAX_DATA as f64);
         return;
     };
     assert_eq!(pcm.channels, channels.max(1));

@@ -20,7 +20,7 @@ fn what_came_of_it_reads_as_sentences() {
         not_set: vec![(format("m4v"), "VLC still opens them".to_owned())],
     };
     assert_eq!(
-        made.says(),
+        made.summary(),
         "Plays opens 3 of the 4 formats picked now. \
          Not MPEG-4 video (.m4v): VLC still opens them."
     );
@@ -28,12 +28,12 @@ fn what_came_of_it_reads_as_sentences() {
         set: vec![format("mkv"), format("flac")],
         not_set: Vec::new(),
     };
-    assert_eq!(all.says(), "Plays opens the 2 formats picked now.");
+    assert_eq!(all.summary(), "Plays opens the 2 formats picked now.");
     let one = Made {
         set: vec![format("mkv")],
         not_set: Vec::new(),
     };
-    assert_eq!(one.says(), "Plays opens the format picked now.");
+    assert_eq!(one.summary(), "Plays opens the format picked now.");
     let none = Made {
         set: Vec::new(),
         not_set: vec![
@@ -42,11 +42,11 @@ fn what_came_of_it_reads_as_sentences() {
         ],
     };
     assert_eq!(
-        none.says(),
+        none.summary(),
         "Not MP3 audio (.mp3): VLC still opens them. \
          Not FLAC audio (.flac): macOS didn't change it."
     );
-    assert_eq!(Made::default().says(), "");
+    assert_eq!(Made::default().summary(), "");
 }
 
 #[test]
@@ -56,9 +56,12 @@ fn a_format_says_who_opens_its_files() {
         app: app.map(str::to_owned),
         plays,
     };
-    assert_eq!(opener(Some("VLC"), false).says(), "VLC opens them");
-    assert_eq!(opener(Some("Plays"), true).says(), "Plays opens them");
-    assert_eq!(opener(None, false).says(), "No app opens them");
+    assert_eq!(opener(Some("VLC"), false).description(), "VLC opens them");
+    assert_eq!(
+        opener(Some("Plays"), true).description(),
+        "Plays opens them"
+    );
+    assert_eq!(opener(None, false).description(), "No app opens them");
 }
 
 /// A stand-in for `xdg-mime` in `folder`, keeping each MIME type's
@@ -185,14 +188,14 @@ fn linux_needs_plays_desktop_file_installed() {
     let folder = test_folder("default-player-desktop-file");
     fs::create_dir_all(&folder).unwrap();
     let xdg = stand_in(&folder);
-    let cant = xdg.cant().expect("no plays.desktop");
+    let cant = xdg.unavailable_reason().expect("no plays.desktop");
     assert!(cant.contains("script/install-linux"), "{cant}");
     fs::write(
         folder.join("applications/plays.desktop"),
         "[Desktop Entry]\n",
     )
     .unwrap();
-    assert_eq!(xdg.cant(), None);
+    assert_eq!(xdg.unavailable_reason(), None);
 }
 
 /// What `script/file-types` writes, from the workspace, for macOS and

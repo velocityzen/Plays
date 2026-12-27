@@ -1,6 +1,9 @@
-//! HTTP Digest, as an AirPlay 1 TV set to ask for the code it shows asks
-//! for it, once on each connection: the code is the password, `AirPlay`
-//! the user. RFC 2069's, with no `qop`, as the TV's challenge has none.
+//! HTTP Digest authentication.
+//!
+//! An AirPlay 1 TV can ask for a code or a password this way, once on each
+//! connection. The password is the code or the password, and the user name is
+//! `AirPlay`. The module implements RFC 2069, because the challenge of these
+//! TVs has no `qop` value.
 
 use md5::{Digest, Md5};
 
@@ -17,8 +20,10 @@ pub(crate) struct Challenge {
 }
 
 impl Challenge {
-    /// From a `WWW-Authenticate` header, if it asks for Digest with a
-    /// nonce.
+    /// Reads a `WWW-Authenticate` header.
+    ///
+    /// Returns `None` if the header does not ask for Digest authentication, or
+    /// has no nonce.
     pub fn parse(header: &str) -> Option<Self> {
         let (scheme, rest) = header.trim().split_once(' ')?;
         if !scheme.eq_ignore_ascii_case("Digest") {
@@ -37,8 +42,8 @@ impl Challenge {
         })
     }
 
-    /// The `Authorization` header that answers it, for `method` on `uri`,
-    /// with the code `password`.
+    /// Returns the value of the `Authorization` header for the request
+    /// `method` to `uri`, with `password`.
     pub fn answer(&self, method: &str, uri: &str, password: &str) -> String {
         format!(
             "Digest username=\"{USER}\", realm=\"{}\", nonce=\"{}\", uri=\"{uri}\", response=\"{}\"",

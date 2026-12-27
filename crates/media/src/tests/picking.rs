@@ -287,14 +287,14 @@ fn the_languages_picked_go_on_past_files_nothing_is_picked_in() {
         audio: Some(2),
         subtitles: Some(Subtitles::Track(4)),
     };
-    let carried = Carried::default().on(picked, &tracks);
+    let carried = Carried::default().updated_by(picked, &tracks);
     let japanese_french = Carried {
         audio: Some("jpn".to_owned()),
         subtitles: Some(Shown::In("fre".to_owned())),
     };
     assert_eq!(carried, japanese_french);
     assert_eq!(
-        carried.clone().on(Picked::default(), &[]),
+        carried.clone().updated_by(Picked::default(), &[]),
         carried,
         "on past a file nothing is picked in"
     );
@@ -308,7 +308,7 @@ fn the_languages_picked_go_on_past_files_nothing_is_picked_in() {
         subtitles: Some(Shown::Off),
     };
     assert_eq!(
-        carried.on(hidden, &tracks),
+        carried.updated_by(hidden, &tracks),
         unknown,
         "hidden, and in no language known"
     );
@@ -317,7 +317,7 @@ fn the_languages_picked_go_on_past_files_nothing_is_picked_in() {
         subtitles: None,
     };
     assert_eq!(
-        Carried::default().on(not_audio, &tracks),
+        Carried::default().updated_by(not_audio, &tracks),
         Carried::default(),
         "a track of its kind"
     );
@@ -428,7 +428,7 @@ fn forced_events_alone_go_on_in_their_language_before_those_preferred() {
         audio: None,
         subtitles: Some(Subtitles::Forced(3)),
     };
-    let carried = Carried::default().on(picked, &tracks);
+    let carried = Carried::default().updated_by(picked, &tracks);
     assert_eq!(carried.subtitles, Some(Shown::Forced("fre".to_owned())));
     let wanted = wanting(&[], &["eng"]).carrying(&carried);
     assert_eq!(wanted.forced_language.as_deref(), Some("fre"));
@@ -459,7 +459,7 @@ fn forced_events_alone_go_on_in_their_language_before_those_preferred() {
         audio: None,
         subtitles: Some(Subtitles::Forced(6)),
     };
-    assert_eq!(carried.on(picked, &unknown).subtitles, None);
+    assert_eq!(carried.updated_by(picked, &unknown).subtitles, None);
 }
 
 #[test]

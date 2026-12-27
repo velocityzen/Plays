@@ -322,7 +322,7 @@ impl Hooks for Hooked {
     /// The search held at a gate on this thread is settled for now.
     fn looking_here(&self) {
         if let Some(work) = &*self.looking.lock() {
-            work.here();
+            work.set_current();
         }
     }
 }

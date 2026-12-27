@@ -86,8 +86,8 @@ fn after_a_masters_first_second_samples_move_the_time_a_little() {
     let before = Some((1_000_000, since));
     assert_eq!(smoothed(before, 1_160_000, at).0, 1_010_000);
     assert_eq!(smoothed(before, 1_000_000 - 25_600, at).0, 1_000_000 - 100);
-    let far_back = smoothed(before, 1_000_000 - 10 * MOST_PULLED_BACK, at).0;
-    assert_eq!(far_back, 1_000_000 - MOST_PULLED_BACK / 256);
+    let far_back = smoothed(before, 1_000_000 - 10 * MAX_PULLED_BACK, at).0;
+    assert_eq!(far_back, 1_000_000 - MAX_PULLED_BACK / 256);
 }
 
 /// A master on this computer: where it listens, and what it heard.

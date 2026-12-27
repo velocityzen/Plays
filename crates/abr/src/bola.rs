@@ -1,29 +1,41 @@
-//! BOLA: the version by how much is fetched ahead.
+//! The BOLA rule, which picks a version by the amount of media that is already
+//! fetched.
 //!
-//! BOLA (Buffer Occupancy based Lyapunov Algorithm) gives each version a
-//! utility, the log of its bitrate, and picks the version whose utility
-//! less a cost for what is ahead is the most for each bit it fetches. The
-//! more is ahead, the heavier the version. Spiteri, Urgaonkar and
-//! Sitaraman describe it in "BOLA: Near-Optimal Bitrate Adaptation for
-//! Online Videos", <https://arxiv.org/abs/1601.06748>.
+//! BOLA stands for Buffer Occupancy based Lyapunov Algorithm. It gives each
+//! version a utility, which is the logarithm of its bitrate. For each version,
+//! it subtracts a cost for the media that is already fetched, then divides by
+//! the size of the segment. The version with the highest result wins, so the
+//! bitrate goes up as more media is fetched.
 //!
-//! Its placeholder is time it counts as ahead though it is not. It grows by
-//! the time BOLA waited, and by a segment fetched again, so that neither
-//! makes BOLA move down. It shrinks once it is more than the version
-//! picked needs.
+//! Spiteri, Urgaonkar and Sitaraman describe the algorithm in [BOLA:
+//! Near-Optimal Bitrate Adaptation for Online Videos][paper].
+//!
+//! # The placeholder
+//!
+//! The rule sometimes has less media ahead than it expects, for a reason that
+//! is not a slow network. This happens after a deliberate wait, or when a
+//! segment is fetched again. To avoid a drop in bitrate, the rule adds that
+//! time to a placeholder, which counts as fetched media. The placeholder
+//! becomes smaller when it is larger than the picked version needs.
+//!
+//! [paper]: https://arxiv.org/abs/1601.06748
 
 use std::time::{Duration, Instant};
 
 use crate::{STABLE, Segment, within};
 
-/// What is ahead, in seconds, at which BOLA picks the lightest version and
-/// never waits: dash.js's `MINIMUM_BUFFER_S`.
-pub const LEAST: f64 = 10.0;
-/// What each version adds to what BOLA keeps ahead at the heaviest, in
-/// seconds: `MINIMUM_BUFFER_PER_BITRATE_LEVEL_S`.
+/// The amount of fetched media, in seconds, at which the rule picks the lowest
+/// bitrate and never waits.
+///
+/// This is `MINIMUM_BUFFER_S` in dash.js.
+pub const MIN_BUFFER: f64 = 10.0;
+/// The extra media that the rule keeps ahead for each version, in seconds.
+///
+/// This is `MINIMUM_BUFFER_PER_BITRATE_LEVEL_S` in dash.js.
 pub const PER_VERSION: f64 = 2.0;
-/// What the placeholder keeps of itself each segment:
-/// `PLACEHOLDER_BUFFER_DECAY`.
+/// The part of the placeholder that remains after each segment.
+///
+/// This is `PLACEHOLDER_BUFFER_DECAY` in dash.js.
 pub const DECAY: f64 = 0.99;
 
 /// BOLA's parameters for a set of versions.
@@ -52,12 +64,12 @@ impl Parameters {
         if highest == 0 {
             return None;
         }
-        let target = STABLE.max(LEAST + PER_VERSION * bitrates.len() as f64);
-        let gp = (utilities[highest] - 1.0) / (target / LEAST - 1.0);
+        let target = STABLE.max(MIN_BUFFER + PER_VERSION * bitrates.len() as f64);
+        let gp = (utilities[highest] - 1.0) / (target / MIN_BUFFER - 1.0);
         Some(Self {
             bitrates: bitrates.to_vec(),
             utilities,
-            vp: LEAST / gp,
+            vp: MIN_BUFFER / gp,
             gp,
         })
     }
@@ -257,7 +269,7 @@ impl Bola {
         let wanted = if version > 0 {
             parameters.least_ahead(version)
         } else {
-            LEAST
+            MIN_BUFFER
         };
         self.placeholder = self.placeholder.min((wanted - ahead).max(0.0));
     }

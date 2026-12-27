@@ -85,9 +85,9 @@ fn add(view: &Entity<Block>, cx: &mut VisualTestContext, file: &str) -> PathBuf 
 /// Have what `fake` plays near its end, and wait for it to be given what's
 /// to play next: its URL.
 fn given_next(cx: &mut VisualTestContext, fake: &FakeServer, target: &RoonTarget) -> String {
-    fake.plays();
+    fake.report_playing();
     let length = fake.state().length;
-    fake.is_at(length / 1000 - 10);
+    fake.report_position(length / 1000 - 10);
     wait(cx, "Roon to be given the next", |_| {
         // It has heard all that Plays said once Plays hears it again.
         target.catch_up();
@@ -131,8 +131,8 @@ fn a_song_roon_plays_goes_as_it_is_and_plays_there(cx: &mut TestAppContext) {
     assert_eq!(status, 200);
     assert_eq!(body, std::fs::read(testing::fixture("tune.flac")).unwrap());
 
-    fake.plays();
-    fake.is_at(0);
+    fake.report_playing();
+    fake.report_position(0);
     target.catch_up();
     wait(&mut cx, "the block to say where it plays", |cx| {
         shows(cx, "play-here") && view.read_with(cx, |view, _| view.is_playing())
@@ -190,7 +190,7 @@ fn a_next_song_roon_doesnt_go_on_to_is_played_there_all_the_same(cx: &mut TestAp
     let next = add(&view, &mut cx, "tone.m4a");
     let first = cast(&mut cx, &fake);
     given_next(&mut cx, &fake, &target);
-    fake.go_no_further();
+    fake.discard_next();
     target.catch_up();
     wait(&mut cx, "the block to go on", |cx| {
         view.read_with(cx, |view, _| view.file() == Some(&next))

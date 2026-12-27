@@ -108,7 +108,7 @@ fn what_comes_after_the_other_side_closes_is_dropped() {
         written.send(tcp).expect("the test");
     });
     let (_channel, mut incoming, _) =
-        Channel::connect_timed_by(&[address], &stepped()).expect("a connection");
+        Channel::connect_with_clock(&[address], &stepped()).expect("a connection");
     let _tcp = wrote.recv().expect("the burst written");
     let mut next = || incoming.next().map_err(|err| err.to_string());
     assert_eq!(next(), Ok(Some(ping)));
@@ -135,7 +135,7 @@ fn a_device_that_takes_nothing_more_is_given_up_on() {
     });
     let clock = stepped();
     let (channel, mut incoming, _) =
-        Channel::connect_timed_by(&[address], &clock).expect("a connection");
+        Channel::connect_with_clock(&[address], &clock).expect("a connection");
     let channel = Arc::new(channel);
     let _tcp = hands.recv().expect("the handshake");
     let padding = "x".repeat(60_000);
@@ -179,7 +179,7 @@ fn a_write_waiting_as_long_as_it_may_shuts_the_connection() {
     let (address, device) = echoing();
     let clock = stepped();
     let (channel, mut incoming, _) =
-        Channel::connect_timed_by(&[address], &clock).expect("a connection");
+        Channel::connect_with_clock(&[address], &clock).expect("a connection");
     let channel = Arc::new(channel);
     let sending = held_send(&channel);
     clock.step(WRITE_TIMEOUT);
@@ -201,7 +201,7 @@ fn a_write_done_in_time_isnt_given_up_on_after() {
     let (address, _device) = echoing();
     let clock = stepped();
     let (channel, mut incoming, _) =
-        Channel::connect_timed_by(&[address], &clock).expect("a connection");
+        Channel::connect_with_clock(&[address], &clock).expect("a connection");
     let channel = Arc::new(channel);
     let sending = held_send(&channel);
     clock.step(WRITE_TIMEOUT - Duration::from_millis(1));
@@ -222,7 +222,7 @@ fn a_write_done_in_time_isnt_given_up_on_after() {
 fn a_channel_let_go_of_ends_its_watch_and_its_connection() {
     let (address, device) = echoing();
     let (channel, incoming, _) =
-        Channel::connect_timed_by(&[address], &stepped()).expect("a connection");
+        Channel::connect_with_clock(&[address], &stepped()).expect("a connection");
     drop((channel, incoming));
     let _ended = device.join().unwrap();
 }
@@ -318,7 +318,7 @@ fn what_a_device_says_is_read_while_a_send_waits_for_it_to_take_more() {
         let _ = said.recv();
     });
     let (channel, mut incoming, _) =
-        Channel::connect_timed_by(&[address], &stepped()).expect("a connection");
+        Channel::connect_with_clock(&[address], &stepped()).expect("a connection");
     let channel = Arc::new(channel);
     channel.held.lock().held = true;
     let pong = CastMessage::json("sender-0", PLATFORM, HEARTBEAT, &json!({"type": "PONG"}));
@@ -366,7 +366,7 @@ fn a_device_shaking_hands_a_byte_at_a_time_is_given_up_on_in_time() {
     });
     let connecting = {
         let clock = clock.clone();
-        thread::spawn(move || Channel::connect_timed_by(&[address], &clock).err())
+        thread::spawn(move || Channel::connect_with_clock(&[address], &clock).err())
     };
     hello.recv().expect("its hello");
     // Five bytes a tenth of the time apart, then one as the time's up,
@@ -406,7 +406,7 @@ fn a_device_shaking_hands_slowly_but_in_time_is_connected_to() {
     });
     let connecting = {
         let clock = clock.clone();
-        thread::spawn(move || Channel::connect_timed_by(&[address], &clock))
+        thread::spawn(move || Channel::connect_with_clock(&[address], &clock))
     };
     clock.step(HANDSHAKE_TIMEOUT * 3 / 5);
     go.send(()).expect("the device");
@@ -469,7 +469,7 @@ fn the_certificate_a_device_shows_comes_with_the_connection() {
     let (address, device) = shaking_hands(config, 2);
     for _ in 0..2 {
         let (_channel, _, shown) =
-            Channel::connect_timed_by(&[address], &stepped()).expect("a connection");
+            Channel::connect_with_clock(&[address], &stepped()).expect("a connection");
         assert_eq!(*shown, *certificate);
     }
     assert_eq!(device.join().unwrap(), [true, true]);
@@ -483,7 +483,7 @@ fn one_message_is_waited_for_till_its_time_is_up() {
     let (address, device) = echoing();
     let clock = stepped();
     let (channel, mut incoming, _) =
-        Channel::connect_timed_by(&[address], &clock).expect("a connection");
+        Channel::connect_with_clock(&[address], &clock).expect("a connection");
     let text = |text: &str| CastMessage::json("sender-0", PLATFORM, HEARTBEAT, &json!(text));
     let within = Duration::from_secs(5);
     channel.send(&ping()).unwrap();

@@ -1,10 +1,14 @@
-//! PlayCast's window, in three columns. On the left, what it acts as and,
-//! as a Plays, what it says it can do; who it is, the senders paired with
-//! it, and the network it fetches through.
-//! In the center, the video, black till there's a picture, and under it
-//! the log, which slides down out of view and up again. On the right, what
-//! senders do, graphs of the last 2 minutes, the stream and what it
-//! fetched. Each group of a column folds to its heading.
+//! The window of PlayCast, with three columns.
+//!
+//! - The left column has the settings of the device. These are its kind, its
+//!   capabilities as a Plays, its identity, the paired senders and the
+//!   emulated network.
+//! - The center column has the video, which is black until there is a picture.
+//!   The log is under it, and can slide out of view.
+//! - The right column has the actions of the senders, the graphs of the last 2
+//!   minutes, the stream and the list of fetches.
+//!
+//! The user can fold each group of a column to its heading.
 
 use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr};
@@ -50,7 +54,7 @@ use crate::logged::{Line, Logged};
 use crate::plays::Plays;
 use crate::session::{Given, Session, Shared, Shown, Taken};
 use crate::speaker::{self, Speaker};
-use crate::speed::{FASTEST, Late, Network, SLOWEST, Speed, rate};
+use crate::speed::{Late, MAX_SPEED, MIN_SPEED, Network, Speed, rate};
 use crate::video::Video;
 
 /// How often it takes a sample for the graphs, and draws again, while
@@ -127,9 +131,11 @@ const CHANNELS: [(Option<u16>, &str); 4] = [
 
 actions!(playcast, [Leave]);
 
-/// The UI set up as Plays sets it up, its font, the system's colors and
-/// the text field's keys; and Return and Escape leaving a text field,
-/// which gives what's typed.
+/// Prepares the user interface. Call this function once, before [`open`].
+///
+/// It sets the font, the system colors and the keys of the text fields as in
+/// Plays. It also lets Return and Escape leave a text field, which applies the
+/// text.
 pub fn set_up(cx: &mut App) {
     cx.set_global(UiFont(pick_ui_font(cx)));
     refresh_system_colors(cx);
@@ -140,21 +146,26 @@ pub fn set_up(cx: &mut App) {
     ]);
 }
 
-/// Where it keeps its files, where it takes connections, and whether it's
-/// announced over mDNS: the user's folder, every address, and announced,
-/// but in tests.
+/// The options to open the window with. [`Setup::app`] returns the options of
+/// the program, and tests use their own.
 pub struct Setup {
+    /// The folder for the files of PlayCast. With `None`, nothing is saved.
     pub folder: Option<Folder>,
+    /// The address that accepts connections.
     pub at: IpAddr,
+    /// Whether the device is announced on the network.
     pub announces: bool,
-    /// Whether it plays sound through the default output.
+    /// Whether sound plays through the default output.
     pub sound: bool,
-    /// What's logged, for the log.
+    /// The lines for the log in the window.
     pub logged: Arc<Logged>,
 }
 
 impl Setup {
-    /// The app's, its log showing what's `logged`.
+    /// Returns the options of the program, with `logged` as its log.
+    ///
+    /// They use the folder of the user and all network addresses. The device
+    /// is announced, and sound plays.
     pub fn app(logged: Arc<Logged>) -> Self {
         Self {
             folder: Folder::user(),
@@ -183,7 +194,7 @@ fn toggle<T: Ord>(set: &mut std::collections::BTreeSet<T>, item: T, on: bool) {
     }
 }
 
-/// Open the window.
+/// Opens the window. A failure is only logged.
 pub fn open(setup: Setup, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(WINDOW_SIZE.0), px(WINDOW_SIZE.1)), cx);
     let opened = cx.open_window(
@@ -205,7 +216,7 @@ pub fn open(setup: Setup, cx: &mut App) {
     }
 }
 
-/// The window's view.
+/// The view of the window, which also runs the emulated device.
 pub struct PlayCast {
     setup: Setup,
     settings: Settings,
@@ -253,6 +264,7 @@ pub struct PlayCast {
 }
 
 impl PlayCast {
+    /// Creates the view, reads the saved settings, and starts the device.
     pub fn new(setup: Setup, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = setup
             .folder
@@ -338,13 +350,13 @@ impl PlayCast {
         cx.notify();
     }
 
-    /// What it acts as.
+    /// Returns the current settings.
     #[cfg(test)]
     pub fn settings(&self) -> &Settings {
         &self.settings
     }
 
-    /// The device on the network, if it's AirPlay's.
+    /// Returns the running device if it is an AirPlay device.
     #[cfg(test)]
     pub fn airplay(&self) -> Option<&AirPlay> {
         match &self.device {
@@ -353,7 +365,7 @@ impl PlayCast {
         }
     }
 
-    /// The device on the network, if it's a DLNA renderer.
+    /// Returns the running device if it is a DLNA renderer.
     #[cfg(test)]
     pub fn dlna(&self) -> Option<&Dlna> {
         match &self.device {
@@ -362,7 +374,7 @@ impl PlayCast {
         }
     }
 
-    /// The device on the network, if it's a Google Cast one.
+    /// Returns the running device if it is a Google Cast device.
     #[cfg(test)]
     pub fn chromecast(&self) -> Option<&Chromecast> {
         match &self.device {
@@ -371,7 +383,7 @@ impl PlayCast {
         }
     }
 
-    /// The device on the network, if it's a Plays.
+    /// Returns the running device if it is a Plays.
     #[cfg(test)]
     pub fn plays(&self) -> Option<&Plays> {
         match &self.device {
@@ -380,14 +392,16 @@ impl PlayCast {
         }
     }
 
-    /// The network what plays is fetched through.
+    /// Returns the emulated network that the device fetches media through.
     #[cfg(test)]
     pub fn network(&self) -> &Arc<Network> {
         &self.network
     }
 
-    /// Take a sample of what plays at `now` for the graphs, and draw it
-    /// again, if something plays.
+    /// Adds a sample at the time `now` to the graphs, and draws the window
+    /// again.
+    ///
+    /// The call has no effect if nothing plays.
     pub fn tick(&mut self, now: Instant, cx: &mut Context<Self>) {
         let Some(playback) = self.session.get().playback else {
             return;
@@ -414,7 +428,7 @@ impl PlayCast {
         cx.notify();
     }
 
-    /// What the graphs show.
+    /// Returns the samples that the graphs show.
     #[cfg(test)]
     pub fn history(&self) -> &History {
         &self.history
@@ -544,6 +558,8 @@ impl PlayCast {
         }
     }
 
+    /// Changes the device to emulate. This saves the setting and restarts the
+    /// device.
     pub fn pick_device(&mut self, device: Device, cx: &mut Context<Self>) {
         if device == self.settings.device {
             return;
@@ -554,6 +570,8 @@ impl PlayCast {
         cx.notify();
     }
 
+    /// Changes the way senders sign in. This saves the setting and restarts
+    /// the device.
     pub fn pick_sign_in(&mut self, sign_in: SignIn, cx: &mut Context<Self>) {
         if sign_in == self.settings.sign_in {
             return;
@@ -564,6 +582,11 @@ impl PlayCast {
         cx.notify();
     }
 
+    /// Changes the name of the device. This saves the setting and announces
+    /// the device again.
+    ///
+    /// If `name` is empty, the old name stays and the text field shows it
+    /// again.
     pub fn rename(&mut self, name: &str, cx: &mut Context<Self>) {
         let name = name.trim();
         if name.is_empty() {
@@ -580,6 +603,8 @@ impl PlayCast {
         cx.notify();
     }
 
+    /// Changes the password and saves it. A running AirPlay device that uses a
+    /// password asks for the new one from now on.
     pub fn set_password(&mut self, password: &str, cx: &mut Context<Self>) {
         if password == self.settings.password {
             return;
@@ -594,7 +619,10 @@ impl PlayCast {
         cx.notify();
     }
 
-    /// Fetch at `speed` from now on; kept once it's `done` sliding.
+    /// Changes the speed limit of the emulated network.
+    ///
+    /// The setting is saved only if `done` is `true`. Pass `false` while the
+    /// user drags the slider.
     pub fn set_speed(&mut self, speed: Speed, done: bool, cx: &mut Context<Self>) {
         self.network.set_speed(speed);
         self.settings.speed = speed;
@@ -604,8 +632,10 @@ impl PlayCast {
         cx.notify();
     }
 
-    /// Answer senders as late as `late` says from now on; kept once it's
-    /// `done` sliding.
+    /// Changes the delay of the answers to senders.
+    ///
+    /// The setting is saved only if `done` is `true`. Pass `false` while the
+    /// user drags the slider.
     pub fn set_late(&mut self, late: Late, done: bool, cx: &mut Context<Self>) {
         self.network.set_late(late);
         self.settings.late = late;
@@ -615,13 +645,15 @@ impl PlayCast {
         cx.notify();
     }
 
-    /// Cut the network, or connect it again: it's connected again as it
-    /// starts.
+    /// Cuts the emulated network, or connects it again. This is not saved, so
+    /// the network is connected at the next start.
     pub fn set_cut(&mut self, cut: bool, cx: &mut Context<Self>) {
         self.network.set_cut(cut);
         cx.notify();
     }
 
+    /// Removes the pairing with the sender `id`. Only AirPlay devices and a
+    /// Plays have paired senders.
     pub fn forget(&mut self, id: &str, cx: &mut Context<Self>) {
         match &self.device {
             Ok(Running::AirPlay(airplay)) => airplay.forget(id),
@@ -632,9 +664,11 @@ impl PlayCast {
         cx.notify();
     }
 
-    /// Show another certificate as a Google Cast device from now on, as one
-    /// reset does, or another posing as it: senders know it by the one
-    /// before.
+    /// Gives the Google Cast device a new certificate and restarts it.
+    ///
+    /// The device keeps its id. To a sender that knows the old certificate, it
+    /// now looks like a device after a reset, or like another device that uses
+    /// its id. The call has no effect for other kinds of device.
     pub fn change_certificate(&mut self, cx: &mut Context<Self>) {
         let Ok(Running::Chromecast(chromecast)) = &self.device else {
             return;
@@ -658,8 +692,8 @@ impl PlayCast {
         cx.notify();
     }
 
-    /// Say, as a Plays, it can do what `capabilities` say, from now on;
-    /// and keep that.
+    /// Changes the capabilities that the device reports as a Plays, and saves
+    /// them.
     pub fn set_capabilities(&mut self, capabilities: Capabilities, cx: &mut Context<Self>) {
         if capabilities == self.settings.plays {
             return;
@@ -694,7 +728,7 @@ impl PlayCast {
             .child(input.clone())
     }
 
-    /// Whether the menu of devices is open.
+    /// Returns `true` if the device menu is open.
     #[cfg(test)]
     pub fn device_menu_open(&self) -> bool {
         self.device_menu.is_open()
@@ -718,7 +752,7 @@ impl PlayCast {
                 this.device_menu.set_open(false, cx);
                 cx.notify();
             }));
-        match self.device_menu.drawn(cx) {
+        match self.device_menu.is_visible(cx) {
             true => picker.menu(self.device_menu(cx), self.device_menu),
             false => picker,
         }
@@ -944,11 +978,11 @@ impl PlayCast {
             info(
                 theme,
                 "Picture",
-                format!("{width}×{height}, {}", light.said()),
+                format!("{width}×{height}, {}", light.label()),
             )
         });
-        let taken = session.taken.iter().flat_map(Taken::said);
-        let given = session.given.iter().flat_map(Given::said);
+        let taken = session.taken.iter().flat_map(Taken::rows);
+        let given = session.given.iter().flat_map(Given::rows);
         group
             .children(picture)
             .children(given.map(|(what, said)| info(theme, what, said)))
@@ -1047,7 +1081,7 @@ impl PlayCast {
         };
         marks
             .into_iter()
-            .filter(|&(bits, _)| (SLOWEST..FASTEST).contains(&bits))
+            .filter(|&(bits, _)| (MIN_SPEED..MAX_SPEED).contains(&bits))
             .map(|(bits, said)| Mark {
                 at: Speed::Limited(bits).share() as f32,
                 bits,
@@ -1167,8 +1201,8 @@ impl PlayCast {
         )
     }
 
-    /// Fold the group under `title` to its heading, or open it, and keep
-    /// that.
+    /// Opens the group with the heading `title`, or folds it to its heading.
+    /// This is saved with the layout.
     pub fn fold(&mut self, title: &str, open: bool, cx: &mut Context<Self>) {
         let changed = match open {
             true => self.layout.folded.remove(title),
@@ -1180,7 +1214,7 @@ impl PlayCast {
         }
     }
 
-    /// Slide `pane` into view, or out of it, and keep that.
+    /// Slides `pane` into view or out of view. This is saved with the layout.
     pub fn show(&mut self, pane: Pane, shown: bool, cx: &mut Context<Self>) {
         if !self.layout.show(pane, shown) {
             return;
@@ -1251,7 +1285,7 @@ impl PlayCast {
                 .count()
         };
         let (errors, warnings) = (count(Level::Error), count(Level::Warn));
-        let stop = focus::stop("log-toggle", window, cx);
+        let stop = focus::tab_stop_handle("log-toggle", window, cx);
         // Dim till the mouse is over it, which lights it, as a group's.
         let color = if self.log_over {
             theme.text
@@ -1320,7 +1354,8 @@ impl PlayCast {
                     .small()
                     .disabled(empty)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let copied: Vec<String> = this.log_lines.iter().map(Line::said).collect();
+                        let copied: Vec<String> =
+                            this.log_lines.iter().map(Line::to_text).collect();
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.join("\n")));
                     })),
             )
@@ -1690,7 +1725,7 @@ impl Render for PlayCast {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(window, cx);
         let now = ui::now(cx);
-        if self.slides.iter().any(|slide| slide.fading(now)) {
+        if self.slides.iter().any(|slide| slide.is_fading(now)) {
             window.request_animation_frame();
         }
         let center = div()
@@ -1733,7 +1768,7 @@ impl Render for PlayCast {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
             // The mouse takes the focus ring away till keys move again.
-            .capture_any_mouse_down(|_, window, cx| focus::pressed(window, cx))
+            .capture_any_mouse_down(|_, window, cx| focus::hide_ring(window, cx))
             .size_full()
             .flex()
             .bg(theme.background)

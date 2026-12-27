@@ -1,25 +1,37 @@
-//! Answering on the socket. A thread takes each client that connects, a
-//! process of this user's, and two more each read what it asks and write
-//! what it's told; the app answers on the UI thread, as a key's command
-//! runs, in the order asked, but for a command answering once what it
-//! started is done, as `app.open` does once its blocks are made: as that
-//! comes. Events a client hears go out as they're told, those told before
-//! an answer before it. A client that stops reading, with `OUTBOX`
-//! lines waiting for it, is cut off rather than kept in memory; one
-//! asking faster than the app takes it is read no further while `WAITING`
-//! of its lines wait for the app, its writes waiting in turn. Past
-//! `MOST_CLIENTS` connected, one more is told why, and shut out. As the
-//! app quits, each client is sent what it was told, the windows closing
-//! and `app.quit` among it, before its connection closes (`end_on_quit`).
-//! A connection ends both ways (`shutdown`), not only closed here: on
-//! macOS a process Plays starts as a client connects may have it too, and
-//! would keep it open.
+//! The server side of the socket, which answers the clients.
 //!
-//! With control from the command line off in Settings, only files handed
-//! over are taken: all else is refused (`allowed`), and turning it off
-//! cuts every client off. A Plays not listening, as another answers there
-//! or the socket can't be taken, says why in Settings (`NotListening`),
-//! and tries again as control is turned on.
+//! # Threads
+//!
+//! One thread accepts the clients. Each client has two more threads, one that
+//! reads its requests and one that writes to it. The app itself answers on the
+//! UI thread, one request at a time and in order. The exception is a command
+//! that answers when the work that it started is done, such as `app.open`.
+//!
+//! A client gets its events as they happen. Events from before an answer are
+//! written before the answer.
+//!
+//! # Limits
+//!
+//! - A client that does not read, and has 1,024 lines waiting for it, is
+//!   disconnected.
+//! - Plays reads at most 64 requests of a client ahead of the app. After that,
+//!   the client must wait to send more.
+//! - A client that sends a line of more than 1 MiB is disconnected.
+//! - At most 64 clients can be connected. The next one gets an error, and its
+//!   connection closes.
+//!
+//! # Control from the command line
+//!
+//! If control from the command line is off in Settings, Plays accepts only
+//! files that another Plays hands over. All other requests get an error. When
+//! the user turns it off, all clients are disconnected. When the user turns it
+//! on, Plays tries to take the socket if it does not have it yet.
+//! [`NotListening`] holds the reason if it cannot listen.
+//!
+//! # Quitting
+//!
+//! As the app quits, each client gets the last events, including `app.quit`,
+//! before its connection closes.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -66,7 +78,7 @@ const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 /// How many clients may be connected at once, each with two threads: a
 /// script leaking connections takes no more.
-const MOST_CLIENTS: usize = 64;
+const MAX_CLIENTS: usize = 64;
 
 /// How often the app, quitting, looks whether each client has been sent
 /// all it was told.
@@ -78,8 +90,11 @@ type ClientId = u64;
 /// The clients connected, by number.
 type Clients = Rc<RefCell<HashMap<ClientId, Client>>>;
 
-/// Why this Plays doesn't listen on its socket, while it doesn't: another
-/// answers there, or it can't be taken. For Settings to say.
+/// The reason that Plays does not listen on its socket, for Settings to show.
+/// `None` means that it listens.
+///
+/// This happens if another Plays has the socket, or if the socket cannot be
+/// taken.
 #[derive(Default)]
 pub struct NotListening(pub Option<String>);
 
@@ -173,10 +188,10 @@ impl Socket {
 struct Seats(Mutex<usize>);
 
 impl Seats {
-    /// A client's seat, unless `MOST_CLIENTS` have one.
+    /// A client's seat, unless `MAX_CLIENTS` have one.
     fn take(self: &Arc<Self>) -> Option<Seat> {
         let mut taken = self.0.lock();
-        (*taken < MOST_CLIENTS).then(|| {
+        (*taken < MAX_CLIENTS).then(|| {
             *taken += 1;
             Seat(Arc::clone(self))
         })
@@ -322,9 +337,10 @@ fn tell(out: &Out, event: &Event) {
     }
 }
 
-/// Answer what clients ask on the socket at `path`, taken as Plays
-/// started (`listener`), else now: with control from the command line off,
-/// only files handed over. Removed as the app quits.
+/// Starts to answer clients on the socket at `path`.
+///
+/// `listener` is the socket that Plays took as it started. If it is `None`,
+/// this call tries to take the socket. The socket is removed as the app quits.
 pub fn serve(path: PathBuf, listener: Option<Listener>, cx: &mut App) {
     let (messages, mut received) = unbounded();
     let mut socket = Socket {
@@ -460,7 +476,7 @@ fn accept(
             continue;
         }
         let Some(seat) = seats.take() else {
-            log::warn!("shutting out a socket client: {MOST_CLIENTS} are connected");
+            log::warn!("shutting out a socket client: {MAX_CLIENTS} are connected");
             shut_out(&stream);
             continue;
         };
@@ -480,7 +496,7 @@ fn accept(
 /// request, if it takes it in time, and close its connection.
 fn shut_out(stream: &UnixStream) {
     let why =
-        format!("{MOST_CLIENTS} clients are connected to Plays: one has to go before another can");
+        format!("{MAX_CLIENTS} clients are connected to Plays: one has to go before another can");
     let line = protocol::answer(&Value::Null, Err(Error::failed(why)));
     stream.set_write_timeout(Some(ACCEPT_PAUSE)).ok();
     let mut writing = stream;

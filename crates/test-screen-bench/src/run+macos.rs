@@ -1,7 +1,9 @@
-//! One run: the player started with the clip, its window placed and brought
-//! to the front, paused, a scenario done to it while its window is
-//! captured and what it uses read, and what showed matched to the clip's
-//! frames.
+//! One run of the benchmark.
+//!
+//! A run starts the player with the clip, places its window and brings it to
+//! the front. It then does the steps of a scenario while it captures the
+//! window and reads the used resources. At the end, it matches the captured
+//! pictures to the frames of the clip.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -41,59 +43,94 @@ const LOOK_EVERY: f64 = 1.0;
 /// paused, in points: off it, so its controls hide as they do unused.
 const AWAY: f64 = 20.0;
 
-/// The player and how it's driven.
+/// The player, with everything that is needed to control it.
 pub struct Setup {
+    /// The path of the executable.
     pub program: PathBuf,
+    /// The arguments before the path of the clip.
     pub args: Vec<OsString>,
+    /// Environment variables to add, as pairs of a name and a value.
     pub env: Vec<(OsString, OsString)>,
-    /// The window's size, in points.
+    /// The width and height of the window, in points.
     pub window: (f64, f64),
+    /// The position of the seek bar in the window.
     pub bar: Bar,
+    /// The keys of the player.
     pub keys: Keys,
-    /// The speeds played at.
+    /// The speeds to play at.
     pub speeds: Vec<Speed>,
-    /// Where what the player writes goes.
+    /// The file for the output of the player. Each run overwrites it.
     pub log: PathBuf,
 }
 
-/// Where the seek bar is in the window, in points: from its left edge to
-/// where it starts, from its right edge to where it ends, and from its
-/// bottom edge up to its middle.
+/// The position of the seek bar in the window, in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bar {
+    /// The distance from the left edge of the window to the start of the bar.
     pub left: f64,
+    /// The distance from the end of the bar to the right edge of the window.
     pub right: f64,
+    /// The distance from the middle of the bar to the bottom edge of the
+    /// window.
     pub above_bottom: f64,
 }
 
-/// The player's keys, as macOS's virtual key codes.
+/// The keys of the player, as virtual key codes of macOS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keys {
+    /// The key that pauses and resumes playback.
     pub pause: u16,
+    /// The key that seeks forward.
     pub seek: u16,
+    /// The key that steps one frame forward.
     pub step: u16,
+    /// The key that steps one frame back.
     pub back: u16,
-    /// Plays faster, a step at a time; plays at normal speed.
+    /// The key that makes playback one step faster.
     pub faster: u16,
+    /// The key that returns to normal speed.
     pub normal_speed: u16,
 }
 
-/// What a run saw, what it did, and what the player used.
+/// The records of a run.
 pub struct Ran {
+    /// The captured pictures, matched to the frames of the clip.
     pub shown: Vec<Shown>,
+    /// The steps that were done, with their times.
     pub posted: Vec<Posted>,
+    /// The readings of the resources that the player used.
     pub samples: Vec<Sample>,
-    /// How many times a second the display refreshed.
+    /// The refresh rate of the display, in Hz.
     pub refresh: f64,
 }
 
-/// How a run went: measured, or to be done again, and why.
+/// The outcome of a run.
 pub enum Outcome {
+    /// The run is valid.
     Measured(Ran),
+    /// The run was disturbed and must be done again. The text is the reason.
     Redo(String),
 }
 
-/// `scenario` done to the player playing `path`, whose frames are `clip`.
+/// Does `scenario` once with the clip at `path`.
+///
+/// `clip` holds the frames of that clip, and `matcher` must be made from them.
+/// The function starts the player and quits it at the end.
+///
+/// The outcome is [`Outcome::Redo`] in these cases:
+///
+/// - another program encodes video at the same time
+/// - the player is not in front, or another app covers its window
+/// - the picture never moves
+///
+/// # Errors
+///
+/// Returns an error if the player does not start or does not pause, or if its
+/// window cannot be placed or captured. Also returns an error if the window
+/// never shows a frame of the clip.
+///
+/// The last error is that fewer than half of the captured pictures match a
+/// frame. The video is then probably not where it is expected in the window.
 pub fn once(
     setup: &Setup,
     path: &Path,
@@ -251,7 +288,7 @@ fn disturbed(pid: i32) -> Option<String> {
     let Some(window) = Screen::now().ok()?.window_of(pid, 200.0) else {
         return Some("the player's window went".to_owned());
     };
-    let app = Screen::over(&window, window.frame).ok()??;
+    let app = Screen::covering_app(&window, window.frame).ok()??;
     Some(format!("{app}'s window was over the player's"))
 }
 

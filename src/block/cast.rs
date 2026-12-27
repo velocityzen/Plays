@@ -1,12 +1,15 @@
-//! Casting a block: playing its file on a TV or a speaker instead, from
-//! where it is, paused or not, with its tracks. While it casts, the
-//! block's controls and shortcuts drive the device and its bar follows the
-//! device; its own playback waits, paused, and goes on from where the
-//! device was once the cast ends. A video cast to a speaker sends only its
-//! sound, and the picture plays on here, following the speaker.
+//! Casting, which plays the file of a block on a TV or a speaker.
 //!
-//! The cast button's menu, which says where the block plays, is its
-//! view's (`cast_view`).
+//! The device starts at the position of the block, paused or not, with the
+//! same tracks. During the cast, the controls and the shortcuts of the block
+//! control the device. The seek bar follows the device. The local player
+//! waits, paused, and continues from the position of the device when the cast
+//! ends.
+//!
+//! If a video is cast to a speaker, only its sound goes there. The picture
+//! plays here and follows the speaker.
+//!
+//! The menu of the cast button is in the view (`cast_view`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -142,9 +145,12 @@ impl Block {
         });
     }
 
-    /// Cast to `device`, which plays from where the block is, paused or not,
-    /// or from the start where it ended; or with none, play here again from
-    /// where the device was.
+    /// Casts to `device`, or ends the cast and continues here if `device` is
+    /// `None`.
+    ///
+    /// The device starts at the position of the block, paused or not. If the
+    /// file has ended, the device starts from the beginning. If the block
+    /// already casts to this device, nothing changes.
     pub fn cast_to(&mut self, device: Option<Device>, cx: &mut Context<Self>) {
         cx.emit(BlockEvent::CastTo);
         match device {
@@ -213,7 +219,7 @@ impl Block {
         } else {
             None
         };
-        match Casting::link(cx, &device, request) {
+        match Casting::start_cast(cx, &device, request) {
             Ok(link) => {
                 // With the picture there, its view closes Picture in
                 // Picture: it plays there now, not in a window here.
@@ -261,7 +267,7 @@ impl Block {
     /// one that doesn't play, or one with a picture for a speaker.
     pub(super) fn give_next(&mut self, cx: &App) {
         let left = self.duration().unwrap_or_default() - self.position();
-        let Some(player) = self.playback.yet_to_give() else {
+        let Some(player) = self.playback.next_to_give() else {
             return;
         };
         let Some(info) = player.info().filter(|_| player.subtitles_settled()) else {
@@ -293,7 +299,7 @@ impl Block {
     /// changed as the device did, the device plays that instead; and where
     /// none is, this one again, paused.
     pub(super) fn follow_on(&mut self, cx: &mut Context<Self>) {
-        let Some(there) = self.playback.take_went_on() else {
+        let Some(there) = self.playback.take_device_advance() else {
             return;
         };
         // The device played this one to its end.
@@ -389,9 +395,11 @@ impl Block {
         self.playback.set_cast_changes(changes);
     }
 
-    /// Play here again, from where the device was, playing if it was; or
-    /// wait as it did, where the device never played it. Whether the block
-    /// was casting.
+    /// Ends the cast, and continues here from the position of the device.
+    ///
+    /// Playback continues if the device played. If the device never played a
+    /// block that was paused, the block stays paused. Returns `true` if the
+    /// block was casting.
     pub fn end_cast(&mut self, cx: &mut Context<Self>) -> bool {
         let ended = self.playback.end_cast();
         if ended {
@@ -400,9 +408,11 @@ impl Block {
         ended
     }
 
-    /// Stop the device as the app quits, handing back the task stopping
-    /// it, to wait for. The player here is left where the device was, so
-    /// that's where it resumes.
+    /// Stops the cast when the app quits, and returns the task to wait for.
+    ///
+    /// The local player moves to the position of the device, so the file
+    /// resumes there the next time. Returns `None` if there is nothing to wait
+    /// for.
     pub fn stop_cast(&mut self) -> Option<Task<()>> {
         self.playback.stop_cast()
     }
@@ -473,13 +483,16 @@ impl Block {
         true
     }
 
-    /// Whether it waits again, paused, if its cast ends now.
+    /// Returns `true` if the block stays paused when its cast ends now.
     #[cfg(test)]
     pub fn would_wait(&self) -> bool {
         (self.playback.cast.as_ref()).is_some_and(|cast| cast.waited)
     }
 
-    /// What of the block the device doesn't get, while it casts.
+    /// Returns what the device cannot do, so that it stays on this computer.
+    /// Each entry is a sentence for the user.
+    ///
+    /// The list is empty if the block does not cast.
     #[cfg(test)]
     pub fn cast_stays_here(&self, cx: &App) -> Vec<&'static str> {
         self.playback
@@ -564,7 +577,8 @@ pub(crate) struct CastTypesetter(Arc<dyn Typesetter>);
 impl Global for CastTypesetter {}
 
 impl CastTypesetter {
-    /// With the app's text system, in `font`.
+    /// Sets the typesetter for the app. It uses the text system of the app,
+    /// and `font`.
     pub fn set(font: SharedString, cx: &mut App) {
         let typesetter = subtitles::render::Typesetter::new(cx.text_system().clone(), font);
         cx.set_global(Self(Arc::new(typesetter)));
@@ -678,8 +692,10 @@ fn picture_adjustments(
     })
 }
 
-/// Cast the block in front to `device`, or play it here again: the
-/// commands `cast.to` and `cast.stop`.
+/// Returns the command that casts the block in front to `device`, or that
+/// plays it here again.
+///
+/// The commands are `cast.to` and, if `device` is `None`, `cast.stop`.
 pub fn cast_to(device: Option<&Device>) -> Run {
     match device {
         Some(device) => Run::with("cast.to", json!({"device": device.id, "kind": device.kind})),
@@ -687,7 +703,8 @@ pub fn cast_to(device: Option<&Device>) -> Run {
     }
 }
 
-/// Pair with `device`, then cast the block in front to it: `cast.pair`.
+/// Returns the command `cast.pair`, which pairs with `device` and then casts
+/// the block in front to it.
 pub fn pair_and_cast(device: &Device) -> Run {
     Run::with(
         "cast.pair",
@@ -695,9 +712,11 @@ pub fn pair_and_cast(device: &Device) -> Run {
     )
 }
 
-/// Ask whether to trust `device`, which shows another certificate than
-/// before, then cast the block in front to it once the user says to:
-/// `cast.trust`.
+/// Returns the command `cast.trust`, which asks the user whether to trust
+/// `device`.
+///
+/// This is for a device that shows a different certificate than before. If the
+/// user agrees, the block in front is cast to it.
 pub fn trust_and_cast(device: &Device) -> Run {
     Run::with(
         "cast.trust",

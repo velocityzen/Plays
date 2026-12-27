@@ -1,6 +1,7 @@
-//! What the commands for many blocks do: to every block in a window, or in
-//! every player window, so a block popped out onto another screen stays
-//! with the others, whether it plays here or on a device it casts to.
+//! Commands for many blocks at once: all blocks of a window, or of all player
+//! windows.
+//!
+//! They also work for blocks that cast to a device.
 
 use gpui::{App, Context, Entity, Window, WindowId};
 
@@ -55,26 +56,26 @@ fn views_but(except: Option<WindowId>, cx: &App) -> Vec<Entity<Block>> {
     views
 }
 
-/// The blocks in every player window.
-pub fn views(cx: &App) -> Vec<Entity<Block>> {
+/// Returns the blocks of all player windows.
+pub fn blocks(cx: &App) -> Vec<Entity<Block>> {
     views_but(None, cx)
 }
 
-/// Whether a block plays in a player window other than `window`: as that
-/// window draws, its own can't be read through it.
+/// Returns `true` if a block plays in a player window other than `window`.
+///
+/// Use this while `window` draws, because its own state cannot be read then.
 pub fn playing_elsewhere(window: WindowId, cx: &App) -> bool {
     views_but(Some(window), cx)
         .iter()
         .any(|view| view.read(cx).is_playing())
 }
 
-/// Some blocks, each with its window, to do the same to them all: those in
-/// a window, or in every player window.
+/// A set of blocks with their windows, to do the same to all of them.
 pub struct Blocks(Vec<(PlayerWindowHandle, Entity<Block>)>);
 
 impl Blocks {
-    /// Those in every player window, window by window as ⌥⌘1 to ⌥⌘9 count
-    /// them.
+    /// Returns the blocks of all player windows. The windows are in the order
+    /// of the shortcuts ⌥⌘1 to ⌥⌘9.
     pub fn everywhere(cx: &App) -> Self {
         Self(
             player_windows(cx)
@@ -85,24 +86,27 @@ impl Blocks {
         )
     }
 
-    /// Those in `window`, in its grid's order.
+    /// Returns the blocks of `window`, in the order of its grid. The result is
+    /// empty if the window is closed.
     pub fn of(window: PlayerWindowHandle, cx: &App) -> Self {
         let blocks = window
             .read(cx)
-            .map(PlayerWindow::players)
+            .map(PlayerWindow::all_blocks)
             .unwrap_or_default();
         Self(blocks.into_iter().map(|block| (window, block)).collect())
     }
 
-    /// Do `f` to each.
+    /// Calls `f` for each block.
     pub fn each(&self, cx: &mut App, mut f: impl FnMut(&mut Block, &mut Context<Block>)) {
         for (_, view) in &self.0 {
             view.update(cx, |view, cx| f(view, cx));
         }
     }
 
-    /// Do `f` to each, in its window: for what it draws there, as a
-    /// screenshot's subtitles.
+    /// Calls `f` for each block, together with its window.
+    ///
+    /// Use this if `f` needs the window to draw, for example the subtitles of
+    /// a screenshot. A block is skipped if its window is closed.
     pub fn each_in_window(
         &self,
         cx: &mut App,
@@ -123,7 +127,7 @@ impl Blocks {
         self.0.iter().all(|(_, view)| f(view.read(cx)))
     }
 
-    /// Play each, or pause each (`false`).
+    /// Plays all blocks, or pauses them if `playing` is `false`.
     pub fn set_playing(&self, playing: bool, cx: &mut App) {
         self.each(cx, |view, cx| {
             if playing {
@@ -135,14 +139,17 @@ impl Blocks {
         });
     }
 
-    /// Pause them all if any plays, else play them all.
+    /// Pauses all blocks if at least one plays. Otherwise plays all of them.
     pub fn play_pause(&self, cx: &mut App) {
         let play = self.all(cx, |view| !view.is_playing());
         self.set_playing(play, cx);
     }
 
-    /// Play each that has chapter `index` from its start; whether any has
-    /// it.
+    /// Moves each block to the start of the chapter `index`, which counts from
+    /// 0.
+    ///
+    /// Blocks without this chapter do not change. Returns `true` if at least
+    /// one block has it.
     pub fn go_to_chapter(&self, index: usize, cx: &mut App) -> bool {
         let mut any = false;
         self.each(cx, |view, cx| {
@@ -154,8 +161,11 @@ impl Blocks {
         any
     }
 
-    /// Play each one's track `number` of a kind, from 1, or no subtitles
-    /// (`None`); whether any has that track.
+    /// Selects a track of this `kind` by its number in each block. Numbers
+    /// count from 1.
+    ///
+    /// `None` turns off the subtitles. Returns `true` if at least one block
+    /// has the track.
     pub fn select_track_number(
         &self,
         kind: TrackKind,
@@ -169,15 +179,18 @@ impl Blocks {
         any
     }
 
-    /// Loop them all, or stop them all looping, as `turn` has it, given
-    /// whether all loop.
+    /// Turns looping on or off for all blocks.
+    ///
+    /// `turn` gets `true` if all blocks loop, and returns the new state.
     pub fn turn_loop(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
         let looping = turn(self.all(cx, Block::is_looping));
         self.each(cx, |view, cx| view.turn_loop(|_| looping, cx));
     }
 
-    /// Fill each with its picture, unless every one showing video does
-    /// already; else show each's whole.
+    /// Changes how all blocks fit their pictures.
+    ///
+    /// If all videos already fill their blocks, each block shows the whole
+    /// picture. Otherwise each picture fills its block.
     pub fn toggle_fit(&self, cx: &mut App) {
         let filled = self.all(cx, |view| !view.player().has_video() || view.fills());
         let fit = if filled {
@@ -188,29 +201,35 @@ impl Blocks {
         self.each(cx, |view, cx| view.set_fit(fit, cx));
     }
 
-    /// Show subtitles in them all, or hide them in all, as `turn` has it,
-    /// given whether every one that has subtitles shows them.
+    /// Shows or hides the subtitles in all blocks.
+    ///
+    /// `turn` gets `true` if all blocks that have subtitles show them, and
+    /// returns the new state.
     pub fn turn_subtitles(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
         let shown = turn(self.all(cx, |view| !view.has_subtitles() || view.shows_subtitles()));
         self.each(cx, |view, cx| view.turn_subtitles(|_| shown, cx));
     }
 
-    /// Show the forced events alone of the bitmap subtitles showing in
-    /// them all, or all their events in all, as `turn` has it, given
-    /// whether each showing bitmap subtitles shows their forced alone.
+    /// Sets whether bitmap subtitles show only their forced events, in all
+    /// blocks that show bitmap subtitles.
+    ///
+    /// `turn` gets `true` if all these blocks show only the forced events, and
+    /// returns the new state.
     pub fn turn_forced(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
         let alone = turn(self.all(cx, |view| {
-            !view.shows_pictures() || view.shows_forced_alone()
+            !view.can_show_forced_alone() || view.shows_forced_alone()
         }));
         self.each(cx, |view, cx| {
-            if view.shows_pictures() {
+            if view.can_show_forced_alone() {
                 view.turn_forced(|_| alone, cx);
             }
         });
     }
 
-    /// Deinterlace the video of them all, or of none, as `turn` has it,
-    /// given whether each showing video deinterlaces it.
+    /// Turns deinterlacing on or off for all blocks with video.
+    ///
+    /// `turn` gets `true` if all these blocks deinterlace, and returns the new
+    /// state.
     pub fn turn_deinterlace(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
         let on = turn(self.all(cx, |view| !view.player().has_video() || view.deinterlaces()));
         self.each(cx, |view, cx| {
@@ -220,16 +239,20 @@ impl Blocks {
         });
     }
 
-    /// Mute them all, or unmute them all, as `turn` has it, given whether
-    /// all are muted.
+    /// Mutes or unmutes all blocks.
+    ///
+    /// `turn` gets `true` if all blocks are muted, and returns the new state.
     pub fn turn_mute(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
         let muted = turn(self.all(cx, Block::is_muted));
         self.each(cx, |view, cx| view.turn_mute(|_| muted, cx));
     }
 }
 
-/// Every block to where `to` is, playing or paused as it is. It seeks
-/// there too, so they all go on from the same time.
+/// Moves all blocks to the position of `to`, and plays or pauses them as `to`
+/// does.
+///
+/// `to` also seeks to its own position, so that all blocks continue from the
+/// same time.
 pub fn sync_to(to: &Entity<Block>, cx: &mut App) {
     let (time, playing) = {
         let to = to.read(cx);

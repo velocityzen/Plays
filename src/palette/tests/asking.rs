@@ -106,7 +106,9 @@ fn the_speeds_are_listed_as_the_menu_lists_them_the_one_playing_picked(
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-subs.mkv"]);
     let block = window
-        .read_with(&cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
         .unwrap();
     block.update(&mut cx, |view, cx| view.set_speed(1.5, cx));
     let here = aimed_at(window, &cx);
@@ -163,12 +165,12 @@ fn choices_are_found_by_name_or_detail_best_first() {
     assert_eq!(indices("two"), [1, 0], "side by side first");
     assert_eq!(indices("1:30"), [1], "by its detail");
     assert_eq!(
-        order_choices("two", &choices)[0].at,
+        order_choices("two", &choices)[0].offsets,
         [0, 1, 2],
         "the letters of its name found"
     );
     assert!(
-        order_choices("1:30", &choices)[0].at.is_empty(),
+        order_choices("1:30", &choices)[0].offsets.is_empty(),
         "none in its name"
     );
 }

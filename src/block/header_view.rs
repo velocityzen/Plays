@@ -1,8 +1,12 @@
-//! The bar over the top of a block: the file's name, where it is in its
-//! playlist and what it is, and buttons for Picture in Picture, to pop the
-//! block out, expand it and close it. Where the block is too narrow for
-//! them all, what the file is goes first, then the name's extension, then
-//! the name is cut short, and then it goes (`fitting`).
+//! The header at the top of a block.
+//!
+//! It shows the file name, the place in the playlist, and details of the file.
+//! Its buttons control Picture in Picture, move the block to a new window,
+//! maximize it and close it.
+//!
+//! If the block is too narrow, the header first hides the details of the file,
+//! and then the extension of the name. Then it cuts the name short, and at
+//! last it hides the name (`fitting`).
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -30,7 +34,7 @@ const NAMES_GAP: Rems = Rems(0.5);
 /// pill round the name rather than the name's own box.
 const MARK_ROOM: Pixels = px(10.);
 
-/// The header's own part of drawing a block.
+/// The state that the header keeps between frames.
 #[derive(Default)]
 pub struct BlockHeaderView {
     /// The mouse is over it, which keeps it showing while the mouse rests

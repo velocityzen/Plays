@@ -121,7 +121,7 @@ fn a_receiver_that_stops_reading_holds_a_request_no_longer_than_an_answer() {
     let clock = Clock::stepped(Instant::now());
     let mut stopped = Slow::new(&clock, Duration::ZERO, ANSWER);
     stopped.takes = false;
-    let link = Link::Plain(Deadline::timed_by(stopped, clock.clone()));
+    let link = Link::Plain(Deadline::with_clock(stopped, clock.clone()));
     let (answer, took) = answered(link, &clock);
     assert!(timed_out(&answer), "{answer:?}");
     assert_eq!(took, REPLY_TIMEOUT);
@@ -137,7 +137,8 @@ fn over_tcp_the_socket_waits_no_longer_than_the_time_left() {
     let address = receiver(|stream| {
         let _ = stream.write_all(ANSWER);
     });
-    let mut connection = Connection::open_by(&[address], Clock::stepped(Instant::now())).unwrap();
+    let mut connection =
+        Connection::open_with_clock(&[address], Clock::stepped(Instant::now())).unwrap();
     let socket = connection.tcp().unwrap().try_clone().unwrap();
     assert_eq!(socket.write_timeout().unwrap(), None, "none till it's sent");
     assert_eq!(
@@ -184,13 +185,19 @@ fn an_answer_sent_a_byte_at_a_time_takes_no_longer_than_a_whole_one_may() {
     let mut never_whole = b"RTSP/1.0 200 OK\r\n".to_vec();
     never_whole.resize(1000, b'X');
     let slow = Slow::new(&clock, REPLY_TIMEOUT / 20, &never_whole);
-    let (answer, took) = answered(Link::Plain(Deadline::timed_by(slow, clock.clone())), &clock);
+    let (answer, took) = answered(
+        Link::Plain(Deadline::with_clock(slow, clock.clone())),
+        &clock,
+    );
     assert!(timed_out(&answer), "{answer:?}");
     assert_eq!(took, REPLY_TIMEOUT);
 
     let every = REPLY_TIMEOUT / ANSWER.len() as u32;
     let slow = Slow::new(&clock, every, ANSWER);
-    let (answer, took) = answered(Link::Plain(Deadline::timed_by(slow, clock.clone())), &clock);
+    let (answer, took) = answered(
+        Link::Plain(Deadline::with_clock(slow, clock.clone())),
+        &clock,
+    );
     assert_eq!(answer.unwrap().status(), 200);
     assert_eq!(took, every * ANSWER.len() as u32);
 }
@@ -234,7 +241,7 @@ fn an_encrypted_answer_sent_a_byte_at_a_time_takes_no_longer_either() {
     let clock = Clock::stepped(Instant::now());
     let sealed = |every| {
         let slow = Slow::new(&clock, every, &frame);
-        Link::Sealed(Sealed::new(Deadline::timed_by(slow, clock.clone()), keys))
+        Link::Sealed(Sealed::new(Deadline::with_clock(slow, clock.clone()), keys))
     };
     let (answer, took) = answered(sealed(REPLY_TIMEOUT / 20), &clock);
     assert!(timed_out(&answer), "{answer:?}");

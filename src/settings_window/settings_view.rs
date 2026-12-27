@@ -1,6 +1,5 @@
-//! `SettingsView`, the Settings window's root: the sidebar of panes, with
-//! the search over them, the pane picked under its title, and what the
-//! panes keep open between frames.
+//! The main view of the Settings window: the search field, the sidebar, the
+//! selected pane, and the state that the panes keep between two frames.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -36,6 +35,7 @@ use ui::theme::settings::{
 use ui::theme::text::TextStyle;
 use ui::theme::{Theme, radius};
 
+/// The main view of the Settings window.
 pub struct SettingsView {
     pub(super) focus_handle: FocusHandle,
     /// The sidebar's, a tab stop on the pane showing, which ↑ and ↓
@@ -95,9 +95,10 @@ struct SettingsWindow(WindowHandle<SettingsView>);
 impl Global for SettingsWindow {}
 
 impl SettingsView {
-    /// Bring the Settings window to the front, opening it if it isn't open:
-    /// where it was last, at its size, or centered on the screen in use
-    /// (`screens::in_use`) the first time, or with its screen gone.
+    /// Opens the Settings window, or brings it to the front if it is open.
+    ///
+    /// The window has its last position and size. The first time, or if its
+    /// screen is gone, it opens in the center of the current screen.
     pub fn open_window(cx: &mut App) {
         if let Some(handle) = cx.try_global::<SettingsWindow>().map(|open| open.0)
             && handle
@@ -144,8 +145,8 @@ impl SettingsView {
         }
     }
 
-    /// Bring the Settings window to the front at the pane named `name`,
-    /// with nothing typed in the search, which might not find it.
+    /// Opens the Settings window at the pane with this `name`, with an empty
+    /// search field.
     pub fn open_at(name: &str, cx: &mut App) {
         Self::open_window(cx);
         let Some(index) = PANES.iter().position(|pane| pane.name() == name) else {
@@ -162,6 +163,7 @@ impl SettingsView {
         }
     }
 
+    /// Creates the view.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle);
@@ -306,7 +308,7 @@ impl SettingsView {
             "]" if command => self.step(1, window, cx),
             "f" if command => {
                 window.focus(&self.search.focus_handle(cx));
-                focus::moved(window, cx);
+                focus::show_ring(window, cx);
             }
             "escape" if !modifiers.modified() && !self.search.read(cx).text().is_empty() => {
                 self.search.update(cx, |search, cx| search.set_text("", cx));
@@ -456,7 +458,7 @@ impl SettingsView {
                                 };
                                 cx.stop_propagation();
                                 this.step(by, window, cx);
-                                focus::moved(window, cx);
+                                focus::show_ring(window, cx);
                             }))
                     })
                     // White on the selected row, where the pane's color
@@ -603,7 +605,7 @@ impl Render for SettingsView {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::key_down))
             // The mouse takes the ring away till keys move again.
-            .capture_any_mouse_down(|_, window, cx| focus::pressed(window, cx))
+            .capture_any_mouse_down(|_, window, cx| focus::hide_ring(window, cx))
             .size_full()
             .flex()
             .bg(theme.background)

@@ -1,8 +1,12 @@
-//! Naming something: a modal sheet over the window with one field, holding
-//! the name it has, if any, to type over. Return names it, a blank name
-//! taking the name away; Escape, Cancel or a click outside leaves it as it
-//! was. What it names says whether the name will do, the sheet showing why
-//! not and staying up, or closes it.
+//! A modal sheet that asks for a name.
+//!
+//! The sheet covers the window and has one text field with the current name.
+//! Return or the Rename button confirms the name. Escape, the Cancel button or
+//! a click outside the card cancels.
+//!
+//! The sheet reports the result as a [`NameEvent`] and stays open. The owner
+//! then calls [`NameSheet::close`], or [`NameSheet::show_error`] if the name is
+//! not valid.
 
 use gpui::prelude::*;
 use gpui::{
@@ -19,6 +23,11 @@ actions!(name_sheet, [Confirm, Cancel]);
 
 const CONTEXT: &str = "NameSheet";
 
+/// Binds Return and Escape for name sheets.
+///
+/// Call it once when the app starts. Also call
+/// [`text_input::bind_keys`](crate::text_input::bind_keys), because the sheet
+/// contains a text field.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm, Some(CONTEXT)),
@@ -26,13 +35,22 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// The answer of the user to a name sheet.
 #[derive(Clone, Debug)]
 pub enum NameEvent {
-    /// The name typed, as it is: blank for none.
+    /// The user confirmed this name.
+    ///
+    /// The text is exactly what the user typed. If it is blank, remove the
+    /// name.
     Name(String),
+    /// The user canceled.
     Dismiss,
 }
 
+/// The view of a modal sheet that asks for a name.
+///
+/// It emits a [`NameEvent`]. Draw it as a child of the root element of the
+/// window, over the other content.
 pub struct NameSheet {
     /// What tests find it by, and its error by, with `-error`.
     id: &'static str,
@@ -46,8 +64,15 @@ pub struct NameSheet {
 impl EventEmitter<NameEvent> for NameSheet {}
 
 impl NameSheet {
-    /// A sheet titled `title`, its field holding `name`, all selected, in
-    /// the place of the one as far in as `before`, if any.
+    /// Creates a sheet, focuses its text field, and starts to fade it in.
+    ///
+    /// - `id` is the debug selector of the sheet for tests. The selector of
+    ///   the error message is `{id}-error`.
+    /// - `title` is the title on the card.
+    /// - `name` is the current name, which is selected in the field. `None`
+    ///   leaves the field empty.
+    /// - `before` is the sheet that this sheet replaces, if any. The new sheet
+    ///   continues from its opacity.
     pub fn new(
         id: &'static str,
         title: impl Into<SharedString>,
@@ -77,23 +102,27 @@ impl NameSheet {
         }
     }
 
-    /// Whether it's up, and how far in it is.
+    /// Returns the state of the sheet: whether it is open, and its fade.
     pub fn sheet(&self) -> Sheet {
         self.sheet
     }
 
-    /// Done with, as the name typed will do or it's dismissed: fade out.
+    /// Closes the sheet, which then fades out.
+    ///
+    /// Keep the view until [`Sheet::is_gone`] returns `true`.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.sheet.close(cx);
         cx.notify();
     }
 
+    /// Moves the keyboard focus to the text field.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.input.focus_handle(cx));
     }
 
-    /// Why the name typed won't do; typing takes it away.
-    pub fn refuse(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
+    /// Shows why the name is not valid. The message disappears when the user
+    /// edits the name.
+    pub fn show_error(&mut self, why: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.error = Some(why.into());
         cx.notify();
     }

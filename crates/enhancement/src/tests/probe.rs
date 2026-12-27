@@ -8,7 +8,7 @@ use crate::testing::{Layout, pq_media, profile_7_media};
 fn adds(path: &std::path::Path, index: usize) -> bool {
     ffmpeg::init().unwrap();
     let mut input = ffmpeg_safe::input_file(path).unwrap();
-    let adds = adds_to(&mut input, index);
+    let adds = changes_picture(&mut input, index);
     let (_, packet) = input.packets().next().expect("from the start again");
     assert!(packet.pts().is_some_and(|pts| pts <= 0));
     adds

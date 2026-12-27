@@ -1,13 +1,20 @@
-//! AirPlay speakers as outputs of Plays' mixer, beside this computer's own:
-//! found on the network, listed with the other outputs as they come and
-//! go, and played through with the mixer's sound, straight from it, while
-//! the pictures stay here, in step. Apple TVs are listed too, for their
-//! sound. One that wants it is paired with the PIN it shows, the first
-//! time, as a TV cast to is: what that leaves is kept in the same
-//! `Pairings`, until Settings forget it. One a block is cast to is held
-//! (`hold_receiver`): a receiver plays one thing at a time, and opening its
-//! output again would take it back from the cast. Each is sent the best
-//! format it lists, from where it played before (`SpeakerFormats`).
+//! AirPlay speakers as outputs of the mixer.
+//!
+//! The speakers are found on the network and listed beside the outputs of this
+//! computer. A speaker plays the sound of the mixer directly. The picture
+//! stays on this computer and is synchronized with the sound. Apple TVs are
+//! also listed, for their sound.
+//!
+//! Some speakers must be paired with a PIN or a password the first time. The
+//! pairing is kept in the same `Pairings` as the pairing with a TV, until the
+//! user removes it in Settings.
+//!
+//! A receiver plays one thing at a time. An output that connects to a receiver
+//! takes it away from a cast. While a block is cast to a receiver,
+//! [`hold_receiver`] therefore keeps the outputs away from it.
+//!
+//! Each speaker gets the best format that it lists, but starts with the format
+//! that worked before (`SpeakerFormats`).
 
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -34,22 +41,27 @@ use network::mdns::Advert;
 /// its id among AirPlay receivers.
 const PREFIX: &str = "airplay:";
 
-/// The id among AirPlay receivers of output `id`, if it's an AirPlay
-/// speaker.
+/// Returns the id of the AirPlay receiver behind the output `id`.
+///
+/// Returns `None` if the output is not an AirPlay speaker.
 pub fn airplay_id(id: &str) -> Option<&str> {
     id.strip_prefix(PREFIX)
 }
 
-/// The protocol output `id` is reached by: AirPlay for an AirPlay speaker,
-/// none for this computer's own outputs. A device found by another
-/// protocol too, as a speaker with DLNA, is told apart by it.
+/// Returns the protocol of the output `id`: AirPlay for an AirPlay speaker, or
+/// `None` for an output of this computer.
+///
+/// One device can support several protocols, such as AirPlay and DLNA. The
+/// protocol tells the entries of the same device apart.
 pub fn output_kind(id: &str) -> Option<Protocol> {
     airplay_id(id).map(|_| Protocol::AirPlay)
 }
 
-/// Forget AirPlay receiver `id`, which then asks for its PIN, or its
-/// password, again, and play through it no longer: what picked it as an
-/// output no longer does (`AudioEngine::unpick`).
+/// Removes the pairing with the AirPlay receiver `id`, and stops the use of it
+/// as an output.
+///
+/// The receiver asks for its PIN or its password at the next connection. See
+/// [`AudioEngine::unpick`] for what happens to the sound.
 pub fn forget_receiver(id: &str, cx: &mut App) {
     if let Some(pairings) = cx.try_global::<AppPairings>() {
         pairings.0.forget(id);
@@ -57,9 +69,12 @@ pub fn forget_receiver(id: &str, cx: &mut App) {
     AudioEngine::unpick(&format!("{PREFIX}{id}"), cx);
 }
 
-/// Hold AirPlay receiver `id` while a block is cast to it: outputs playing
-/// through it let go of it, and wait for it or play through the system's
-/// default, as while it's gone, until the `Held` handed back is dropped.
+/// Reserves the AirPlay receiver `id` for a cast.
+///
+/// Outputs that play through the receiver release it. Until the returned
+/// [`Held`] is dropped, they behave as if the receiver was not connected: they
+/// wait for it, or play through the default device of the system. Returns
+/// `None` if Plays does not look for AirPlay speakers.
 pub fn hold_receiver(id: &str, cx: &mut App) -> Option<Held> {
     let speakers = AudioEngine::speakers(cx)?;
     speakers.held.lock().push(id.to_owned());
@@ -70,8 +85,10 @@ pub fn hold_receiver(id: &str, cx: &mut App) -> Option<Held> {
     })
 }
 
-/// An AirPlay receiver held for a cast (`hold_receiver`), let go of when
-/// dropped: outputs waiting for it find it again.
+/// The reservation of an AirPlay receiver for a cast, from [`hold_receiver`].
+///
+/// When it is dropped, the outputs that wait for the receiver can use it
+/// again.
 pub struct Held {
     speakers: Arc<Speakers>,
     id: String,
@@ -86,6 +103,7 @@ impl Drop for Held {
     }
 }
 
+/// The AirPlay speakers on the network, and the connections to them.
 pub struct Speakers {
     /// Looking for them until dropped; tests have their fakes instead.
     browser: Option<Browser>,
@@ -117,9 +135,10 @@ struct Asked {
 }
 
 impl Speakers {
-    /// Look for them on every network this computer is on, connecting as
-    /// `pairings` say, in the formats `formats` keep; `None` if it can't
-    /// look.
+    /// Starts to look for speakers on every network of this computer.
+    ///
+    /// `pairings` holds the pairings to connect with, and `formats` the format
+    /// to start each speaker with. Returns `None` if the search cannot start.
     pub fn start(pairings: Arc<Pairings>, formats: Arc<SpeakerFormats>) -> Option<Self> {
         match Browser::start() {
             Ok((browser, found)) => Some(Self {
@@ -140,8 +159,10 @@ impl Speakers {
         }
     }
 
-    /// Call `changed` whenever one is found, changes or goes, from a thread
-    /// of its own, as long as it looks.
+    /// Calls `changed` each time a speaker is found, changes or disappears.
+    ///
+    /// The calls come from a separate thread, for as long as the search runs.
+    /// Only the first call of this function has an effect.
     pub fn watch(&self, changed: Box<dyn Fn() + Send + Sync>) {
         let Some(mut found) = self.found.lock().take() else {
             return;
@@ -167,7 +188,7 @@ impl Speakers {
         found
     }
 
-    /// The receivers that play sound, as outputs.
+    /// Returns the receivers that play sound, in the form of outputs.
     pub fn list(&self) -> Vec<DeviceInfo> {
         self.found()
             .into_iter()
@@ -181,7 +202,7 @@ impl Speakers {
             .collect()
     }
 
-    /// Whether output `id` is one of these.
+    /// Returns `true` if the output `id` is an AirPlay speaker.
     pub fn owns(id: &str) -> bool {
         airplay_id(id).is_some()
     }
@@ -197,7 +218,8 @@ impl Speakers {
             .find(|receiver| receiver.id == id && receiver.plays_audio())
     }
 
-    /// Whether output `id` is found now.
+    /// Returns `true` if the output `id` is on the network now and is not
+    /// reserved for a cast.
     pub fn is_there(&self, id: &str) -> bool {
         self.receiver(id).is_some()
     }
@@ -224,13 +246,23 @@ impl Speakers {
         asked.as_ref().map(|asked| Arc::clone(&asked.remote))
     }
 
-    /// Play `output` through speaker `id`, connected with what pairing
-    /// with it left, if it was, in the best format it takes from where it
-    /// played before. Its own volume is set once, to where it says it is,
-    /// as senders tell it as they start; the master volume and each
-    /// player's set the level from then on. One that leaves its volume to
-    /// us (`sv`) is told none: it starts where it was last set on the
-    /// speaker itself, or at full. Waits on the network.
+    /// Plays `output` through speaker `id`.
+    ///
+    /// The connection uses the saved pairing, if there is one, and starts with
+    /// the format that worked before. `on_event` receives what happens to the
+    /// speaker later. This call waits for the network.
+    ///
+    /// The volume of the speaker stays as it is. After that, the master volume
+    /// and the volume of each player control the level. Some speakers leave
+    /// the volume to the sender. Such a speaker starts at the volume that was
+    /// last set on the speaker itself, or at full volume.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OpenError::NeedsPin`] or [`OpenError::NeedsPassword`] if the
+    /// speaker must be paired first. This includes a speaker that does not
+    /// accept the saved pairing anymore. Returns [`OpenError::Missing`] if the
+    /// speaker is not found or is reserved for a cast.
     pub fn open(
         &self,
         output: &mut AudioOutput,
@@ -240,8 +272,8 @@ impl Speakers {
         let receiver = self.receiver(id).ok_or(OpenError::Missing)?;
         let credentials = self.pairings.credentials_for(&receiver);
         let sender = match self.remote() {
-            Some(remote) => self.pairings.sender().answering_at(remote),
-            None => self.pairings.sender(),
+            Some(remote) => self.pairings.sender_or_create().with_remote(remote),
+            None => self.pairings.sender_or_create(),
         };
         let start = self.formats.start_for(&receiver.id);
         let (mut stream, events) = match AudioStream::connect_from(
@@ -267,7 +299,7 @@ impl Speakers {
             Err(err) => return Err(OpenError::Failed(anyhow::Error::new(err))),
         };
         if let Some(&volume) = self.volumes.lock().get(&receiver.id) {
-            stream.set_by_speaker(volume);
+            stream.note_speaker_volume(volume);
         }
         match stream.volume() {
             Ok(volume) => {
@@ -294,8 +326,9 @@ impl Speakers {
             .cloned()
     }
 
-    /// Start pairing with speaker `id`, which said it needs its PIN, which
-    /// it shows then, or its password. Waits on the network.
+    /// Starts to pair with speaker `id`, which asked for a PIN or a password.
+    ///
+    /// A speaker with a PIN shows it now. This call waits for the network.
     pub fn pair(&self, id: &str) -> Result<Box<dyn Pairing>, Error> {
         let receiver = self.receiver(id).ok_or(Error::Gone)?;
         AirPlayPairing::start(receiver, Arc::clone(&self.pairings))

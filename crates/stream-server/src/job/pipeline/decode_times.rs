@@ -1,9 +1,10 @@
-//! When the video's packets are decoded, where what's read doesn't say, as
-//! a muxer takes each only after the one before. Matroska keeps when
-//! pictures show alone, and FFmpeg works the rest out from those it read:
-//! where it starts to, it has no time for the first few, or has a keyframe
-//! decoded as it shows, though in an open GOP pictures shown before it are
-//! decoded after it.
+//! Decode times for video packets that have none.
+//!
+//! A muxer needs packets with increasing decode times, but Matroska stores
+//! only the times at which pictures show. FFmpeg calculates the decode times
+//! from the packets that it reads. After a seek, the first packets have no
+//! decode time, or a keyframe has one that is too late. This module supplies
+//! the correct times.
 
 use ffmpeg::Packet;
 use ffmpeg::format::context::Input;
@@ -11,10 +12,10 @@ use ffmpeg_next as ffmpeg;
 
 /// The most pictures held for one whose time is known: as many as FFmpeg
 /// reorders.
-const MOST_HELD: usize = 16;
+const MAX_HELD: usize = 16;
 /// The most packets beside them held with them, as the picture may stand
 /// still.
-const MOST_BESIDE: usize = 512;
+const MAX_BESIDE: usize = 512;
 
 /// Gives a video stream's packets the times they lack, as they're read.
 pub(super) struct DecodeTimes {
@@ -77,7 +78,7 @@ impl DecodeTimes {
         let pictures = (held.iter())
             .filter(|packet| packet.stream() == self.stream)
             .count();
-        if pictures >= MOST_HELD || held.len() - pictures >= MOST_BESIDE {
+        if pictures >= MAX_HELD || held.len() - pictures >= MAX_BESIDE {
             return self.rest();
         }
         Vec::new()

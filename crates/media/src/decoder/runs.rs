@@ -1,6 +1,8 @@
-//! The runs of frames a player's own decoder and its second one (`twin`)
-//! decode by turns: whose each is, and what's out of them, taken in the
-//! order they were given out in, however far either is ahead.
+//! Divides the frames of a video between two decoders.
+//!
+//! The frames are split into runs, and the decoder of the player and the
+//! second one (`twin`) take turns. The frames are then queued in their
+//! original order, even if one decoder is far ahead.
 
 use std::collections::VecDeque;
 
@@ -65,7 +67,7 @@ impl Runs {
     /// the first.
     pub(super) fn ready(&mut self, spawn: impl FnOnce() -> Option<Twin>) -> bool {
         match self.twin.get_or_insert_with(|| spawn().ok_or(())) {
-            Ok(twin) if twin.gone() => {
+            Ok(twin) if twin.is_finished() => {
                 self.twin = Some(Err(()));
                 false
             }
@@ -145,7 +147,9 @@ impl Runs {
         let run = *self.given.front()?;
         let out = if run.twin {
             match self.twin() {
-                Some(twin) => twin.take().or_else(|| twin.gone().then_some(Out::Ended)),
+                Some(twin) => twin
+                    .take()
+                    .or_else(|| twin.is_finished().then_some(Out::Ended)),
                 None => Some(Out::Ended),
             }
         } else {
@@ -176,7 +180,7 @@ impl Runs {
         let held = (self.held.iter())
             .filter(|out| matches!(out, Out::Frame(_)))
             .count();
-        Some(self.twin().is_none_or(|twin| held < twin.most_ahead()))
+        Some(self.twin().is_none_or(|twin| held < twin.max_ahead()))
     }
 
     /// Whether every frame of the packets given is out and taken, as far
@@ -185,7 +189,7 @@ impl Runs {
         self.held.is_empty()
             && self
                 .twin()
-                .is_none_or(|twin| !self.given.iter().any(|run| run.twin) || twin.idle())
+                .is_none_or(|twin| !self.given.iter().any(|run| run.twin) || twin.is_idle())
     }
 }
 

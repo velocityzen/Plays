@@ -1,7 +1,10 @@
-//! macOS draws frames as surfaces: those decoded on the GPU, and those in
-//! memory, HDR and SDR 4:2:0, copied into pooled buffers rather than made
-//! pictures of anew; ProRes RAW's mosaics among them, which gpui develops
-//! as it draws them.
+//! Prepares frames for the screen on macOS.
+//!
+//! macOS draws a frame as a surface, which is a picture in GPU memory. Frames
+//! that were decoded on the GPU already are surfaces. HDR frames and SDR
+//! frames in 4:2:0 that are in memory are copied into reused surfaces. The
+//! sensor data of ProRes RAW also becomes a surface, and gpui develops it when
+//! it draws the frame.
 
 use ffmpeg::frame;
 use ffmpeg_next as ffmpeg;
@@ -29,20 +32,22 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    /// Whether the frames it makes from now on may be kept, as long as
-    /// the frame cache keeps them: each then a surface of its own.
+    /// Sets whether the frame cache can keep the next frames. Each frame then
+    /// gets its own surface.
     pub fn set_kept(&mut self, kept: bool) {
         self.kept = kept;
     }
 
-    /// Whether ProRes RAW's mosaics are handed to the GPU to develop: till
-    /// that fails.
+    /// Returns `true` if the GPU develops the sensor data of ProRes RAW. This
+    /// is the case until an attempt fails.
     pub fn develops_raw(&self) -> bool {
         !matches!(self.mosaics, Some(Err(())))
     }
 
-    /// A hardware frame converted without it leaving the GPU. `None` if
-    /// that isn't possible, in which case it never is again for this video.
+    /// Converts a frame that was decoded on the GPU, without a copy to memory.
+    ///
+    /// Returns `None` if this fails. It is then not tried again for this
+    /// video.
     pub fn on_gpu(
         &mut self,
         frame: &frame::Video,
@@ -79,11 +84,12 @@ impl Frames {
         }
     }
 
-    /// A frame in memory as a surface, as one decoded on the GPU is: HDR
-    /// as bright, and SDR 4:2:0 drawn where it is, with no picture made of
-    /// it in memory. `None` for SDR of more chroma, whose picture keeps it
-    /// where a surface's 4:2:0 wouldn't, or if that isn't possible, in
-    /// which case it never is again for this video.
+    /// Copies a frame in memory to a surface.
+    ///
+    /// HDR keeps its brightness in this way. Returns `None` for an SDR frame
+    /// that is not in 4:2:0, because it loses color detail in a surface. Also
+    /// returns `None` if the copy fails. It is then not tried again for this
+    /// video.
     pub fn in_memory(
         &mut self,
         frame: &frame::Video,

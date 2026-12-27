@@ -1,7 +1,9 @@
-//! The mouse in and out of the window, and resting in it, and the traffic
-//! lights, which fade out with the controls while it is away or resting.
-//! In full screen, the toolbar comes over the video as it reaches the
-//! screen's top.
+//! Follows the mouse in a window, to show and hide the controls.
+//!
+//! The controls fade out when the mouse leaves the window or rests in it,
+//! unless Settings always show them. The traffic lights, which are the window
+//! buttons of macOS, fade out with them. On systems with a toolbar, a window
+//! in full screen shows it over the video when the mouse reaches the top edge.
 
 use std::time::Instant;
 

@@ -297,7 +297,7 @@ fn a_message_sent_a_byte_at_a_time_takes_no_longer_than_its_deadline() {
     let mut never_whole = b"HTTP/1.1 200 OK\r\n".to_vec();
     never_whole.resize(1000, b'X');
     let slow = Slow::new(&clock, MS * 50).sending(&never_whole);
-    let mut stream = Deadline::timed_by(slow, clock.clone());
+    let mut stream = Deadline::with_clock(slow, clock.clone());
     stream.start(MS * 500);
     let read = Reader::default().read(&mut stream, true);
     assert_eq!(read.unwrap_err().kind(), io::ErrorKind::TimedOut);
@@ -312,17 +312,17 @@ fn a_message_sent_a_byte_at_a_time_takes_no_longer_than_its_deadline() {
 #[test]
 fn each_deadline_started_is_counted_on_its_clock() {
     let clock = Clock::stepped(Instant::now());
-    let mut stream = Deadline::timed_by(std::io::empty(), clock.clone());
+    let mut stream = Deadline::with_clock(std::io::empty(), clock.clone());
     assert_eq!(clock.deadlines(), 0, "none yet");
     stream.start(MS);
     assert_eq!(clock.deadlines(), 1);
     stream.start_from(clock.now(), MS);
-    let _new = Deadline::timed_by(std::io::empty(), clock.clone());
+    let _new = Deadline::with_clock(std::io::empty(), clock.clone());
     assert_eq!(clock.deadlines(), 2, "each started, and only those");
     clock.until_deadlines(2);
 
     let system = Clock::system();
-    Deadline::timed_by(std::io::empty(), system.clone()).start(MS);
+    Deadline::with_clock(std::io::empty(), system.clone()).start(MS);
     assert_eq!(system.deadlines(), 0);
     system.until_deadlines(1);
 }
@@ -337,7 +337,7 @@ fn a_message_ending_at_its_deadline_is_read_and_a_moment_after_isnt() {
         let start = Instant::now();
         let clock = Clock::stepped(start);
         let slow = Slow::new(&clock, MS * 10).sending(message);
-        let mut stream = Deadline::timed_by(slow, clock.clone());
+        let mut stream = Deadline::with_clock(slow, clock.clone());
         stream.start(within);
         let read = Reader::default().read(&mut stream, false);
         if whole {
@@ -361,14 +361,14 @@ fn a_write_to_a_stream_that_stops_taking_it_ends_by_the_deadline() {
     let clock = Clock::stepped(start);
     let mut stopped = Slow::new(&clock, MS * 100);
     stopped.takes = false;
-    let mut stream = Deadline::timed_by(stopped, clock.clone());
+    let mut stream = Deadline::with_clock(stopped, clock.clone());
     stream.start(MS * 300);
     let err = stream.write_all(&[b'x'; 64]).unwrap_err().kind();
     assert_eq!(err, io::ErrorKind::WouldBlock);
     assert_eq!(clock.now() - start, MS * 300);
 
     let start = clock.now();
-    let mut stream = Deadline::timed_by(Slow::new(&clock, MS * 100), clock.clone());
+    let mut stream = Deadline::with_clock(Slow::new(&clock, MS * 100), clock.clone());
     stream.start(MS * 300);
     let err = stream.write_all(&[b'x'; 64]).unwrap_err().kind();
     assert_eq!(err, io::ErrorKind::TimedOut);
@@ -388,7 +388,7 @@ fn a_deadline_started_again_counts_from_then() {
     let clock = Clock::stepped(start);
     let two = b"RTSP/1.0 200 OK\r\n\r\nRTSP/1.0 200 OK\r\n\r\n";
     let slow = Slow::new(&clock, Duration::ZERO).sending(two);
-    let mut stream = Deadline::timed_by(slow, clock.clone());
+    let mut stream = Deadline::with_clock(slow, clock.clone());
     let mut reader = Reader::default();
     assert!(reader.read(&mut stream, false).unwrap().is_some());
     assert!(stream.get_ref().waits.borrow().is_empty(), "none set");
@@ -410,7 +410,7 @@ fn a_deadline_started_from_a_time_before_counts_from_it() {
     let clock = Clock::stepped(start);
     let slow = Slow::new(&clock, Duration::ZERO).sending(b"RTSP/1.0 200 OK\r\n\r\n");
     clock.step(MS * 40);
-    let mut stream = Deadline::timed_by(slow, clock.clone());
+    let mut stream = Deadline::with_clock(slow, clock.clone());
     stream.start_from(start, MS * 100);
     assert!(
         Reader::default()
@@ -431,7 +431,7 @@ fn a_deadline_started_from_a_time_already_past_it_is_over() {
     let clock = Clock::stepped(start);
     let slow = Slow::new(&clock, Duration::ZERO).sending(b"RTSP/1.0 200 OK\r\n\r\n");
     clock.step(MS * 100);
-    let mut stream = Deadline::timed_by(slow, clock.clone());
+    let mut stream = Deadline::with_clock(slow, clock.clone());
     stream.start_from(start, MS * 100);
     let late = Reader::default()
         .read(&mut stream, false)
@@ -458,7 +458,7 @@ fn a_tcp_streams_reads_wait_only_as_long_as_is_left() {
     });
     let tcp = TcpStream::connect(address).unwrap();
     let clock = Clock::stepped(Instant::now());
-    let mut stream = Deadline::timed_by(&tcp, clock.clone());
+    let mut stream = Deadline::with_clock(&tcp, clock.clone());
     let mut reader = Reader::default();
     stream.start(Duration::from_secs(60));
     assert!(reader.read(&mut stream, false).unwrap().is_some());

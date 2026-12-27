@@ -81,9 +81,7 @@ fn turns_down_too_few_of_their_lines_without_hearing_the_sound() {
         return;
     };
     let lines = lines(&episode);
-    let file = retimed("turns_down_too_few", &lines[..FEWEST_LINES - 1], |time| {
-        time
-    });
+    let file = retimed("turns_down_too_few", &lines[..MIN_LINES - 1], |time| time);
     let stop = AtomicBool::new(false);
     // Not its sound, which would fail.
     let none = (Path::new("/nowhere/at/all.mkv"), 0, 0.0);

@@ -338,7 +338,7 @@ fn a_receiver_on_every_address_plays_and_stops() {
     let device = device(&receiver, TV);
     assert_eq!(device.pairing(), Pairing::Transient);
     let (session, _events) = VideoSession::connect(&device, None, &sender()).unwrap();
-    assert!(receiver.tells_the_time());
+    assert!(receiver.has_clock());
     // Answered as the session goes on, not as it's set up.
     kept.waits_to_hear(|heard| {
         matches!(
@@ -519,7 +519,7 @@ fn a_buffered_packet_is_decoded_in_the_format_its_ssrc_names() {
     let sound: Vec<f32> = (0..crate::rtp::FRAMES_PER_PACKET * 2)
         .map(|at| (at as f32 * 0.01).sin() / 2.0)
         .collect();
-    let deep = Format::named("ALAC/48000/24/2").unwrap();
+    let deep = Format::from_name("ALAC/48000/24/2").unwrap();
     let packet = |format: Format, ssrc: u32| {
         let first = crate::rtp::FIRST_BUFFERED | 5;
         let mut packet = crate::rtp::buffered_header(first, 352, ssrc).to_vec();

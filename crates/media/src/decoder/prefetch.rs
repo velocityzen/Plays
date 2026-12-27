@@ -1,10 +1,13 @@
-//! Prefetching: filling a player's frame cache around the playhead while
-//! it's paused, by a decoder of its own on a thread of its own, decoding
-//! on that one thread alone, the file opened again. The frames within a second of the playhead first, those
-//! within five next, nearest first; then the keyframes skips land on,
-//! outward from it, as many as there's room for. It gives way at once
-//! to playback and to a seek the player waits on, and lets go of its
-//! decoder once it has nothing to do.
+//! Fills the frame cache around the playhead while a player is paused.
+//!
+//! A separate thread opens the file again and decodes it with its own decoder.
+//! It starts with the frames within 1 second of the playhead, and continues
+//! with those within 5 seconds, the nearest first. After that, it adds the
+//! keyframes that skips land on, from the playhead outward, while there is
+//! room.
+//!
+//! Playback and seeks of the player always come first. When there is nothing
+//! left to do, the thread closes its decoder.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,23 +39,28 @@ const NEARER: f64 = 0.002;
 /// `AV_TIME_BASE` as seconds.
 const AV_TIME_BASE: f64 = ffmpeg::ffi::AV_TIME_BASE as f64;
 
-/// What to fill the cache around: `time`, where the player's seek
-/// numbered `seek` went, on video stream `stream`, its frames made as
-/// `made`; where the media `start`s on its streams' timeline, and where
-/// it ends, if it's known.
+/// The position to fill the cache around.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Around {
+    /// The media time of the playhead, in seconds.
     pub time: f64,
-    /// Whose playhead it is, in the cache.
+    /// The number of the player in the cache.
     pub taker: u64,
+    /// The serial of the latest seek of the player.
     pub seek: u64,
+    /// The index of the video stream.
     pub stream: usize,
+    /// How the player makes its frames.
     pub made: Made,
+    /// The time in the timestamps of the file where the media starts, in
+    /// seconds.
     pub start: f64,
+    /// The media time of the end in seconds, or `None` if it is not known.
     pub end: Option<f64>,
 }
 
-/// A player's prefetching thread, stopped once this is let go of.
+/// The thread that fills the frame cache for a player. It stops when this
+/// value is dropped.
 pub struct Prefetch {
     control: Arc<Control>,
 }
@@ -75,9 +83,11 @@ struct Wanted {
 }
 
 impl Prefetch {
-    /// Prefetch frames of `source` into `cache`, decoded as `options`
-    /// say, filtered and converted as its block's `filters` and `tone`
-    /// say, once something's wanted.
+    /// Starts a thread that decodes frames of `source` into `cache`.
+    ///
+    /// The thread waits until [`want`](Self::want) gives it a position.
+    /// `options` says how to decode. `tone` and `filters` are the settings of
+    /// the block, so that the frames look the same as those of the player.
     pub fn spawn(
         source: Source,
         cache: Arc<FrameCache>,
@@ -106,7 +116,7 @@ impl Prefetch {
         Self { control }
     }
 
-    /// Fill the cache around `around` from now on, or nothing.
+    /// Sets the position to fill the cache around. `None` stops the filling.
     pub fn want(&self, around: Option<Around>) {
         self.control.hooks.wanting();
         let mut wanted = self.control.wanted.lock();
@@ -117,7 +127,7 @@ impl Prefetch {
         }
     }
 
-    /// Whether it's decoding now.
+    /// Returns `true` if the thread decodes now.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn is_busy(&self) -> bool {
         self.control.wanted.lock().busy

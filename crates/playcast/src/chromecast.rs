@@ -1,8 +1,11 @@
-//! PlayCast as a Google Cast device: a Chromecast or a Google TV,
-//! advertised over mDNS as the device picked, whose Default Media Receiver
-//! plays what senders load. A player fetches that, over HTTP and HTTPS
-//! alone, and senders are told what it does. Its volumes, the subtitles
-//! and what a sender says of the media, it takes and shows.
+//! The emulated Google Cast device: a Chromecast or a Google TV.
+//!
+//! The device is advertised over mDNS as the device that the user picked. Its
+//! Default Media Receiver, the standard player app of Google Cast, plays what
+//! senders load. A player fetches the media, only over HTTP and HTTPS, and the
+//! device reports the playback state to the senders. The device also accepts
+//! and shows the volume, the chosen subtitles and the information that a
+//! sender gives about the media.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr};
@@ -43,7 +46,9 @@ const FULL: Volume = Volume {
     muted: false,
 };
 
-/// A Google Cast device, on the network till it's dropped.
+/// A Google Cast device on the network.
+///
+/// The device leaves the network when this value is dropped.
 pub struct Chromecast {
     identity: CastIdentity,
     receiver: Arc<Receiver>,
@@ -52,11 +57,17 @@ pub struct Chromecast {
 }
 
 impl Chromecast {
-    /// Act as `settings` says, taking senders at `at`, known to them by
-    /// `identity`. What senders do goes to `session`, and what it plays is
-    /// fetched through `network`, its sound decoded at `rate`, by `clock`.
-    /// Not advertised till `announce`. Any other device isn't started as
-    /// one.
+    /// Starts the device that `settings` describes, and accepts senders at
+    /// `at`.
+    ///
+    /// Senders know the device by `identity`. The device writes what senders
+    /// do to `session`, and fetches media through `network`. `rate` is the
+    /// sample rate of the decoded sound, in Hz. `clock` gives the time for
+    /// playback.
+    ///
+    /// The device is not advertised until [`Chromecast::announce`] is called.
+    /// Returns an error if the device in `settings` is not a Google Cast
+    /// device, or if the receiver cannot start.
     pub fn start(
         settings: &Settings,
         identity: CastIdentity,
@@ -107,7 +118,9 @@ impl Chromecast {
         })
     }
 
-    /// Advertise it over mDNS as `name`, or as it's named now.
+    /// Advertises the device over mDNS as `name`.
+    ///
+    /// If the device is already advertised, only its name changes.
     pub fn announce(&mut self, name: &str) -> Result<(), AdvertError> {
         self.announce_with(name, |host, service| {
             Ok(Box::new(Advert::start(host, service)?))
@@ -136,21 +149,22 @@ impl Chromecast {
         Ok(())
     }
 
-    /// What senders know it by.
+    /// Returns the identity that senders know the device by.
     pub fn identity(&self) -> &CastIdentity {
         &self.identity
     }
 
+    /// Returns the id of the device, which is 32 hexadecimal digits.
     pub fn id(&self) -> &str {
         self.receiver.id()
     }
 
-    /// What its certificate is known by.
+    /// Returns the fingerprint of the certificate of the device.
     pub fn fingerprint(&self) -> Fingerprint {
         self.identity.certificate.fingerprint()
     }
 
-    /// Where it takes senders.
+    /// Returns the address that accepts senders.
     pub fn address(&self) -> SocketAddr {
         self.receiver.address()
     }

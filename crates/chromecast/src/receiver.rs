@@ -1,9 +1,9 @@
-//! A Cast device for senders to cast to, as a Chromecast is: over TLS, with
-//! a certificate of its own, the platform, which launches the Default Media
-//! Receiver, and that app, which plays what it's told to load. What it does
-//! is its owner's (`Owner`), which is told what a sender asks, does it or
-//! refuses it, and says what it does now, as each status then says.
-//! PlayCast's Cast devices are its owners, and so is the tests' fake.
+//! A Cast device that senders can cast to.
+//!
+//! A [`Receiver`] acts like a Chromecast. It accepts encrypted connections,
+//! starts the Default Media Receiver, and handles the messages of senders. It
+//! does not play media itself. Your implementation of [`Owner`] gets each
+//! command, carries it out or refuses it, and reports what plays.
 
 use std::collections::VecDeque;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
@@ -35,139 +35,171 @@ use crate::session::{DEFAULT_MEDIA_RECEIVER, HEARTBEAT_EVERY, SILENCE};
 /// Who a message to every sender is for.
 const EVERYONE: &str = "*";
 
-/// What it is.
+/// The description of a receiver.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Its id, which senders know it by: 32 hex digits.
+    /// The id, which must have 32 hexadecimal digits. Senders recognize the
+    /// receiver by it.
     pub id: String,
-    /// The model it says it is, as senders tell what it plays by.
+    /// The name of the model. Senders use it to find out which media the
+    /// receiver can play.
     pub model: String,
+    /// The features of the receiver.
     pub capabilities: Capabilities,
+    /// The certificate for the encrypted connections.
     pub certificate: Certificate,
-    /// What it proves which it is with: one with none is known by its
-    /// certificate.
+    /// The permanent identity. Without one, senders recognize the receiver by
+    /// its certificate.
     pub identity: Option<Identity>,
-    /// Where it takes senders, on any port for 0.
+    /// The address to accept connections at. Port 0 lets the system choose a
+    /// port.
     pub address: SocketAddr,
-    /// When senders are pinged, and given up on once silent, go by it.
+    /// The clock that controls when the receiver pings its senders, and when
+    /// it closes a silent connection.
     pub clock: Clock,
 }
 
-/// A message a sender sent it.
+/// A message from a sender.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Received {
+    /// The namespace, which says what the message is about.
     pub namespace: String,
+    /// The id of the sender.
     pub source: String,
+    /// The id of the destination, which is the device or an application.
     pub destination: String,
+    /// The content of the message.
     pub payload: Value,
 }
 
-/// The app running on it: the Default Media Receiver, the only one it has.
+/// The application that runs on the receiver. This is always the Default Media
+/// Receiver.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct App {
+    /// The id of the application session.
     pub session: String,
-    /// Where messages to it go.
+    /// The id that senders use as the destination of messages to the
+    /// application.
     pub transport: String,
 }
 
-/// What a sender has it load.
+/// The media that a sender loads.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Loaded {
-    /// The number it's known by till the next.
+    /// The number of the media session.
     pub media_session: u64,
+    /// The media to play.
     pub media: Media,
-    /// The media as LOAD gave it.
+    /// The original media object from the `LOAD` message.
     pub said: Value,
-    /// Seconds in to start at.
+    /// The position where playback starts, in seconds.
     pub start: f64,
-    /// Play at once, or wait paused.
+    /// Whether playback starts immediately. If it is `false`, the media is
+    /// loaded and paused.
     pub autoplay: bool,
-    /// The text tracks to show.
+    /// The ids of the text tracks to show.
     pub active_tracks: Vec<u32>,
 }
 
-/// What a sender tells it to do.
+/// A command from a sender.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Told {
-    /// To load something, in place of what it has.
+    /// Load this media, and replace the current media.
     Load(Box<Loaded>),
+    /// Start or resume playback.
     Play,
+    /// Pause playback.
     Pause,
-    /// To go so many seconds in.
+    /// Move to this position, in seconds.
     Seek(f64),
-    /// To play nothing: told so, or its app closed.
+    /// Stop playback. The sender asked for it, or the application was closed.
     Stop,
-    /// To show these text tracks, looking as `style` says, or as they did.
+    /// Change the text tracks that are shown.
     Tracks {
+        /// The ids of the text tracks to show.
         active: Vec<u32>,
+        /// The new style. `None` keeps the current style.
         style: Option<Value>,
     },
-    /// The volume of what it plays.
+    /// Change the volume of the media.
     StreamVolume(Volume),
-    /// Its own.
+    /// Change the volume of the device.
     Volume(Volume),
 }
 
-/// It can't do what it was told.
+/// The error of an [`Owner`] that cannot carry out a command.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Refused;
 
-/// What else it hears.
+/// Something that a receiver reports to its [`Owner`].
 #[derive(Clone, PartialEq, Debug)]
 pub enum Heard {
-    /// A sender connected from an address, as the `id`th.
+    /// A sender connected from the address `at`. The connection has the number
+    /// `id`.
     Connected { id: u64, at: IpAddr },
-    /// A message, before it's answered.
+    /// A message arrived. The receiver has not answered it yet.
     Message(Received),
-    /// A sender launched its app.
+    /// A sender started the application.
     Launched(App),
-    /// The app closed.
+    /// The application was closed.
     Closed,
-    /// The `id`th sender is gone.
+    /// The connection with the number `id` ended.
     Gone { id: u64 },
 }
 
-/// What its owner does now with what's loaded.
+/// The current state of the loaded media.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Playback {
+    /// The state of the player.
     pub state: PlayerState,
-    /// Seconds.
+    /// The position in seconds.
     pub position: f64,
-    /// Once it's known: till then it's as the sender said.
+    /// The duration in seconds. While it is `None`, the receiver reports the
+    /// duration that the sender gave.
     pub duration: Option<f64>,
 }
 
-/// Whose receiver it is: what does what senders ask. Each is called on the
-/// thread that serves the sender, one command at a time. What takes a lock
-/// of the owner's here isn't to call the receiver back with it held.
+/// Carries out the commands of senders.
+///
+/// The receiver calls these methods on the thread of the sender, one command
+/// at a time. If a method locks data of the owner, do not call the receiver
+/// while the lock is held, because this can cause a deadlock.
 pub trait Owner: Send + Sync + 'static {
-    /// Do what a sender tells it to, or say it can't.
+    /// Carries out a command.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refused`] if the command is not possible.
     fn told(&self, told: Told) -> Result<(), Refused>;
 
-    /// What it does with what's loaded.
+    /// Returns the current state of the loaded media.
     fn playback(&self) -> Playback;
 
-    /// Its own volume.
+    /// Returns the volume of the device.
     fn volume(&self) -> Volume;
 
+    /// Gets a report about something that happened. The default implementation
+    /// does nothing.
     fn heard(&self, _heard: Heard) {}
 
-    /// Whether it takes what's to play next: one that doesn't refuses it.
+    /// Returns `true` if senders can queue the next media. If it is `false`,
+    /// the receiver refuses such requests.
     fn queues(&self) -> bool {
         true
     }
 
-    /// Whether it answers at all: one that doesn't has hung.
+    /// Returns `true` if the receiver answers messages. A test returns `false`
+    /// to imitate a device that hangs.
     fn answers(&self) -> bool {
         true
     }
 
-    /// Called as it's about to answer, with what's asked done: it answers
-    /// once this returns.
+    /// Runs after a request is done and before its answer is sent. The answer
+    /// waits until this method returns.
     fn deliver(&self) {}
 
-    /// Whether the app it launched is still starting, as it's about to say
-    /// how it is.
+    /// Returns `true` if a launched application is not ready yet. The receiver
+    /// calls this method before it sends a status.
     fn starting(&self) -> bool {
         false
     }
@@ -997,15 +1029,22 @@ impl Shared {
     }
 }
 
-/// A Cast device, taking senders till it's dropped.
+/// A Cast device that accepts senders until it is dropped.
 pub struct Receiver {
     shared: Arc<Shared>,
     accepting: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Receiver {
-    /// Take senders as `config` says, for `owner`. It's not found till
-    /// `service` is advertised.
+    /// Starts to accept senders, and sends their commands to `owner`.
+    ///
+    /// Senders cannot find the receiver yet. Announce the
+    /// [`service`](Self::service) with [`network::mdns`] for that.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the address cannot be used, or if a thread cannot
+    /// start.
     pub fn start(config: Config, owner: Arc<dyn Owner>) -> io::Result<Self> {
         let tls = config.certificate.config()?;
         let listener = TcpListener::bind(config.address)?;
@@ -1036,16 +1075,17 @@ impl Receiver {
         })
     }
 
-    /// Where it takes senders.
+    /// Returns the address of the receiver, with the port that is in use.
     pub fn address(&self) -> SocketAddr {
         self.shared.address
     }
 
+    /// Returns the id of the receiver.
     pub fn id(&self) -> &str {
         &self.shared.config.id
     }
 
-    /// Its record, as it's advertised as `name`.
+    /// Returns the mDNS service that announces the receiver under this `name`.
     pub fn service(&self, name: &str) -> Service {
         let Config {
             id,
@@ -1073,15 +1113,15 @@ impl Receiver {
         }
     }
 
-    /// Have senders told what its owner does with what's loaded, if that
-    /// changed.
+    /// Sends the state of the [`Owner`] to all senders, if it changed.
     pub fn changed(&self) {
         self.shared.have_told(Tell::Changed { by: None });
     }
 
-    /// Go on to the first of what senders queued, as what's loaded ends,
-    /// its owner told to load it: false if nothing's queued, or it can't.
-    /// Not to be called with a lock of the owner's held.
+    /// Loads the next media from the queue, because the current media ended.
+    ///
+    /// Returns `false` if the queue is empty, or if the [`Owner`] refuses the
+    /// media. Do not call this method while you hold a lock of the owner.
     pub fn go_on(&self) -> bool {
         let went_on = self.shared.go_on(&mut lock(&self.shared.running));
         if went_on {
@@ -1159,8 +1199,8 @@ impl Receiver {
         self.told();
     }
 
-    /// Go off the network: every connection closed, and no more taken, its
-    /// listener closed once this returns.
+    /// Removes the receiver from the network. All connections and the listener
+    /// are closed when this function returns.
     pub fn stop(&self) {
         if self.shared.stopping.swap(true, Ordering::Relaxed) {
             return;

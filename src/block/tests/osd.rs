@@ -49,9 +49,11 @@ fn opened(
             player_window.open_paths(vec![crate::testing::fixture(name)], cx)
         })
         .unwrap();
-    crate::testing::wait_until(cx, |cx| crate::testing::all_started(window, 1, cx));
+    crate::testing::wait_until(cx, |cx| {
+        crate::testing::tick_and_check_started(window, 1, cx)
+    });
     window
-        .read_with(cx, |player_window, _| player_window.players()[0].clone())
+        .read_with(cx, |player_window, _| player_window.all_blocks()[0].clone())
         .unwrap()
 }
 
@@ -100,7 +102,7 @@ fn the_block_lets_a_note_go_as_it_draws_once_its_time_is_up(cx: &mut gpui::TestA
     let drawn_after = |after: Duration, cx: &mut gpui::VisualTestContext| {
         cx.executor().advance_clock(after);
         assert!(crate::testing::shows(cx, "block-0"));
-        block.read_with(cx, |block, _| (block.noted(), block.reels()))
+        block.read_with(cx, |block, _| (block.noted(), block.shows_reel()))
     };
 
     block.update(&mut cx, |block, cx| block.roll_reel(reel(3, 1, false), cx));

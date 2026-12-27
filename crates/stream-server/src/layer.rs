@@ -1,13 +1,9 @@
-//! What a cast's subtitles are drawn into before they're blended into its
-//! frames: a layer the frames' size, or the picture's where it's fitted in
-//! them, bars around it, in their colors, drawn again only when what shows
-//! changes, and blended into each frame while it shows, text by the app's
-//! typesetter (`subtitles::typeset`). On macOS it's drawn and blended on
-//! the GPU (`layer+macos.rs`): text rendered by the typesetter as the
-//! player paints it, a display set's images scaled from their indices and
-//! palette, and blended into the pixel buffer each frame goes to
-//! VideoToolbox in. Elsewhere it's drawn and blended on the CPU
-//! (`layer+linux.rs`, `blend`).
+//! The layer into which the server draws subtitles.
+//!
+//! The layer has the size of the frames, or of the picture if the frame has
+//! black borders. The server draws into it only when the subtitles change, and
+//! blends it into each frame while they show. This happens on the GPU on
+//! macOS, and on the CPU on other systems.
 
 use std::sync::Arc;
 

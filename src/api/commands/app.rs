@@ -1,4 +1,7 @@
-//! `app`: the app's own, and opening files and streams.
+//! Commands and events of the app (`app.`).
+//!
+//! They open files and streams, open the windows of the app such as About,
+//! show or hide panels in every window, and quit the app.
 
 use std::path::Path;
 
@@ -21,10 +24,11 @@ use crate::settings::{Panel, Save, Settings, SeveralFiles};
 use crate::settings_window::{ABOUT, DEFAULT_PLAYER, SettingsView};
 use media::Source;
 use media::ffmpeg_version;
-use media::source::has_zero;
+use media::source::contains_nul;
 use ui::sentence::capitalized;
 use ui::theme::layout::WINDOW_SIZE;
 
+/// The commands of the app.
 pub const COMMANDS: &[Spec] = &[
     Spec::query(
         "app.inspect",
@@ -512,7 +516,7 @@ const TELLS_ALL_OFF: [&str; 16] = panels_told(
     Switch::Off,
 );
 
-/// The app's events.
+/// The events of the app.
 pub const EVENTS: &[EventKind] = &[
     EventKind::app(
         "app.command_run",
@@ -779,7 +783,7 @@ fn open(args: Args, target: &Target, cx: &mut App) -> Outcome {
 /// a stream; or why it's neither.
 pub(super) fn source(url: &str) -> Result<Source, String> {
     let path = Path::new(url);
-    if path.is_absolute() && !has_zero(path) {
+    if path.is_absolute() && !contains_nul(path) {
         return Ok(Source::File(path.into()));
     }
     if let Some(source) = Source::from_open_url(url) {

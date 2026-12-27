@@ -1,15 +1,23 @@
-//! The sketches of what commands hand back, as their reference writes
-//! them before saying what it is: read for the Lua types (`plays
-//! completions lua`), and, in tests, to check what each command hands
-//! back.
+//! A reader for the sketches in the descriptions of return values.
+//!
+//! The description of what a command returns ([`Spec::returns`](super::Spec))
+//! can start with a sketch of the JSON value. `plays completions lua` makes
+//! types for Lua from the sketches. The tests compare the sketches with what
+//! the commands return.
 
-/// What a command hands back, as its reference sketches it before saying
-/// what it is: `{a, b: {c}}` an object, `[{a}]` a list, `[…]` as the field
-/// before, `as block.ls` an item of what that command hands back, `or
-/// null` if there may be none, and `b?` a field that may not be there.
+/// The shape of a JSON value, as a sketch describes it.
+///
+/// - `{a, b: {c}}` is an object with the fields `a` and `b`.
+/// - `{as window.ls, a}` is an object with the fields of an item of
+///   `window.ls`, and `a`.
+/// - `[{a}]` is a list.
+/// - `[…]` has the same shape as the field before it, which is a list.
+/// - `as block.ls` is an item of the list that `block.ls` returns.
+/// - `or null` after a shape means that the value can be null.
+/// - `b?` is a field that can be absent.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
-    /// A value, unsketched.
+    /// A value that the sketch does not describe further.
     Value,
     Null,
     Object {
@@ -18,16 +26,19 @@ pub enum Shape {
         fields: Vec<(String, Shape)>,
     },
     List(Box<Shape>),
-    /// An item of what the command hands back.
+    /// An item of the list that this command returns.
     As(String),
-    /// As the field before.
+    /// The same shape as the field before.
     Same,
     Or(Vec<Shape>),
-    /// An object's field that may not be there.
+    /// A field of an object that can be absent.
     Optional(Box<Shape>),
 }
 
-/// What `returns` sketches, if it starts with one.
+/// Reads the sketch at the start of `returns`.
+///
+/// Returns `None` if the text does not start with a valid sketch of an object
+/// or a list.
 pub fn sketch(returns: &str) -> Option<Shape> {
     if !returns.starts_with(['{', '[']) {
         return None;

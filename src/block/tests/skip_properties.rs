@@ -19,12 +19,12 @@ fn any_countdown_is_of_a_video_over_a_minute_in_its_last_15_seconds(tc: TestCase
             countdown: Some(counted),
         }) => {
             assert_eq!(counted, left);
-            assert!(duration > LEAST && left > 0. && left <= COUNTDOWN);
+            assert!(duration > MIN_DURATION && left > 0. && left <= COUNTDOWN);
             assert!((1..=15).contains(&seconds(left)), "{left} s left");
             assert!(ring(left) > 0. && ring(left) <= 1.);
         }
         Some(other) => panic!("not called off: {other:?}"),
-        None => assert!(duration <= LEAST || left <= 0. || left > COUNTDOWN),
+        None => assert!(duration <= MIN_DURATION || left <= 0. || left > COUNTDOWN),
     }
     // Called off, Next Episode shows wherever the countdown would, and at
     // the end, not counting.
@@ -33,7 +33,10 @@ fn any_countdown_is_of_a_video_over_a_minute_in_its_last_15_seconds(tc: TestCase
         called_off,
         None | Some(Skip::Next { countdown: None })
     ));
-    assert_eq!(called_off.is_some(), duration > LEAST && left <= COUNTDOWN);
+    assert_eq!(
+        called_off.is_some(),
+        duration > MIN_DURATION && left <= COUNTDOWN
+    );
 }
 
 #[hegel::test]

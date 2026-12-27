@@ -1,5 +1,7 @@
-//! A receiver, as its mDNS records describe it: `_airplay._tcp` for what
-//! it is and does, `_raop._tcp` for how it takes sound.
+//! A receiver, as its mDNS records describe it.
+//!
+//! The record `_airplay._tcp` says what the receiver is and what it can do.
+//! The record `_raop._tcp` says how it accepts sound.
 
 use std::net::{IpAddr, SocketAddr};
 
@@ -7,30 +9,44 @@ pub use network::mdns::Record;
 
 use pairing::hex::unhex;
 
-/// What a receiver says it does: the `features` bits, low word first.
+/// The features that a receiver announces, as a set of bits. The constants are
+/// bit numbers for [`has`](Self::has).
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Features(pub u64);
 
 impl Features {
+    /// Plays video.
     pub const VIDEO: u32 = 0;
+    /// Plays sound.
     pub const AUDIO: u32 = 9;
-    /// Each packet of sound taken more than once.
+    /// Accepts each packet of sound more than once.
     pub const AUDIO_REDUNDANT: u32 = 11;
+    /// Supports the unified media control of AirPlay 2.
     pub const UNIFIED_MEDIA_CONTROL: u32 = 38;
+    /// Accepts buffered sound.
     pub const BUFFERED_AUDIO: u32 = 40;
+    /// Has a PTP clock.
     pub const PTP: u32 = 41;
+    /// Supports HomeKit pairing.
     pub const HOMEKIT_PAIRING: u32 = 46;
+    /// Supports system pairing and transient pairing.
     pub const COREUTILS_PAIRING: u32 = 48;
+    /// Plays video with the second version of the video protocol.
     pub const VIDEO_V2: u32 = 49;
-    /// What plays told as MediaRemote does, in a property list by POST
-    /// /command.
+    /// Accepts information about the current media as one property list, with
+    /// `POST /command`.
     pub const NOW_PLAYING_PLIST: u32 = 50;
-    /// SETPEERSX, which names each PTP peer in a dictionary.
+    /// Supports the request SETPEERSX, which describes each PTP peer with a
+    /// dictionary.
     pub const PEERS_EXTENDED: u32 = 52;
-    /// Earlier frames taken beside a packet's own, as RFC 2198 packs them.
+    /// Accepts copies of earlier frames in a packet, in the format of RFC
+    /// 2198.
     pub const RFC2198_REDUNDANT: u32 = 61;
 
-    /// From `0xLOW` or `0xLOW,0xHIGH`.
+    /// Reads the text from an mDNS record, which is `0xLOW` or `0xLOW,0xHIGH`.
+    /// Each part has 32 bits.
+    ///
+    /// Returns `None` if the text is not valid.
     pub fn parse(text: &str) -> Option<Self> {
         let word = |part: &str| {
             let digits = part
@@ -51,6 +67,7 @@ impl Features {
             .then_some(Self(u64::from(high) << 32 | u64::from(low)))
     }
 
+    /// Returns `true` if the receiver has the feature with the number `bit`.
     pub fn has(self, bit: u32) -> bool {
         self.0 & (1 << bit) != 0
     }
@@ -61,51 +78,59 @@ const PIN_REQUIRED: u32 = 0x8;
 const PASSWORD_REQUIRED: u32 = 0x80;
 const ONE_TIME_PAIRING: u32 = 0x200;
 
-/// How a sender gets to play on it.
+/// How a receiver lets a sender in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pairing {
-    /// Nothing: it plays what it's sent.
+    /// No pairing. The receiver accepts everyone.
     None,
-    /// Transient pairing, with the PIN everyone knows.
+    /// Transient pairing, which needs no credentials.
     Transient,
-    /// Pairing once with the PIN it shows; verifying with that after.
+    /// Pairing with a PIN that the receiver shows. This is necessary once. Use
+    /// [`PinPairing`](crate::PinPairing).
     Pin,
-    /// A password set on it: by HTTP Digest on AirPlay 1, the PIN of
-    /// transient pairing on AirPlay 2.
+    /// A password that the owner of the receiver chose. Use
+    /// [`PasswordPairing`](crate::PasswordPairing).
     Password,
 }
 
-/// What a speaker shows of what plays through it, and how it's told: as
-/// MediaRemote does, all in one; else each kind by SET_PARAMETER, those it
-/// lists alone, as one told what it doesn't list can drop the stream.
+/// The information about the current media that a speaker can show.
+///
+/// If `media_remote` is `true`, the speaker accepts all of it in one message.
+/// If not, it accepts only the kinds that are `true` here. Some speakers end
+/// the stream if they get another kind.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Shows {
+    /// Whether it shows the title, the artist and the album.
     pub listing: bool,
+    /// Whether it shows the cover.
     pub artwork: bool,
+    /// Whether it shows the progress.
     pub progress: bool,
+    /// Whether it accepts all information in one message, in the format of the
+    /// MediaRemote framework from Apple.
     pub media_remote: bool,
 }
 
-/// How a receiver takes realtime sound again, so that a packet lost on the
-/// way is not missed.
+/// How to repeat realtime sound, so that a lost packet causes no gap.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Redundancy {
-    /// Only as it asks.
+    /// Send a packet again only when the receiver asks for it.
     #[default]
     None,
-    /// Each packet again, whole, before the next.
+    /// Send each packet a second time, before the next packet.
     Repeated,
-    /// Earlier packets' frames in each, as RFC 2198 packs them.
+    /// Add the frames of earlier packets to each packet, in the format of RFC
+    /// 2198.
     Carried,
 }
 
-/// What a speaker leaves to the sender of how loud it plays: done to the
-/// samples, before they're sent.
+/// The parts of the volume control that a speaker leaves to the sender. The
+/// sender then scales the samples before it sends them.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Leaves {
-    /// Its volume (`sv`), and muting with it.
+    /// Whether the sender controls the volume (`sv`). This includes muting.
     pub volume: bool,
-    /// Muting alone (`sm`).
+    /// Whether the sender controls only muting (`sm`).
     pub mute: bool,
 }
 
@@ -121,32 +146,42 @@ impl Leaves {
     }
 }
 
-/// A receiver found on the network.
+/// A receiver on the network.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Device {
-    /// Its id, which stays as its name and address change: its MAC
-    /// address in hex, as `_raop._tcp` names it.
+    /// The id, which is a MAC address in hex without colons. It does not
+    /// change when the name or the address changes.
     pub id: String,
+    /// The name of the receiver, as text for the user.
     pub name: String,
+    /// The model, such as `AppleTV14,1`.
     pub model: String,
+    /// The manufacturer, if the receiver announces it.
     pub manufacturer: Option<String>,
-    /// Where it takes AirPlay, in the order to try: on more than one
-    /// network, it has an address on each, and not all reach it from here.
+    /// The addresses of the receiver, in the order to try them. A receiver on
+    /// several networks has one or more on each, and this computer cannot
+    /// always reach all of them.
     pub addresses: Vec<SocketAddr>,
+    /// The features that the receiver announces.
     pub features: Features,
     flags: u32,
-    /// The audio codecs it takes (`cn`): 0 PCM, 1 ALAC, 2 AAC, 3 AAC-ELD.
+    /// The codecs that the receiver accepts (`cn`): 0 is PCM, 1 is ALAC, 2 is
+    /// AAC-LC, and 3 is AAC-ELD.
     pub codecs: Vec<u8>,
-    /// The audio encryptions it takes (`et`): 0 none, 1 RSA, others.
+    /// The kinds of encryption that the receiver accepts for sound (`et`): 0
+    /// is none, and 1 is RSA. There are other values.
     pub encryptions: Vec<u8>,
-    /// What it shows of what plays, told by SET_PARAMETER (`md`): 0 the
-    /// title, artist and album, 1 the cover, 2 the progress.
+    /// The information that the receiver shows (`md`): 0 is the title, artist
+    /// and album, 1 is the cover, and 2 is the progress.
     pub metadata: Vec<u8>,
-    /// What it leaves to the sender of how loud it plays (`sv`, `sm`).
+    /// The parts of the volume control that the receiver leaves to the sender
+    /// (`sv` and `sm`).
     pub leaves: Leaves,
-    /// The long-term public key it says it has (`pk`), as anyone on the
-    /// network could say it: nothing goes by it. Pairing keeps the key it
-    /// proves it has, in its credentials, and verifying goes by that.
+    /// The public key that the receiver announces (`pk`).
+    ///
+    /// Do not trust this value, because any device on the network can announce
+    /// it. This crate does not use it. The [`Credentials`](crate::Credentials)
+    /// contain the key that the receiver proved during pairing.
     pub public_key: Option<[u8; 32]>,
 }
 
@@ -182,7 +217,10 @@ fn flags(text: Option<&str>) -> u32 {
 }
 
 impl Device {
-    /// The receiver both records describe, or the one there is.
+    /// Creates a device from its mDNS records. One of the two records is
+    /// enough.
+    ///
+    /// Returns `None` if the records do not describe a receiver.
     pub fn from_records(airplay: Option<&Record>, raop: Option<&Record>) -> Option<Self> {
         let main = airplay.or(raop)?;
         let get = |airplay_key: &str, raop_key: &str| {
@@ -225,38 +263,40 @@ impl Device {
         })
     }
 
-    /// Whether it takes AirPlay at one of `ips`.
+    /// Returns `true` if the receiver has one of the addresses in `ips`.
     pub fn is_at(&self, ips: &[IpAddr]) -> bool {
         self.addresses
             .iter()
             .any(|address| ips.contains(&address.ip()))
     }
 
-    /// Whether it shows pictures: a TV, or a box on one. Apple TVs say so
-    /// with AirPlay video's first bit; TVs with AirPlay 2 built in, as
-    /// LG's, Samsung's and some Google TVs, with only its second.
+    /// Returns `true` if the receiver shows video, as a TV or a set-top box
+    /// does.
     pub fn shows_video(&self) -> bool {
         self.features.has(Features::VIDEO) || self.features.has(Features::VIDEO_V2)
     }
 
+    /// Returns `true` if the receiver plays sound.
     pub fn plays_audio(&self) -> bool {
         self.features.has(Features::AUDIO)
     }
 
-    /// Whether it takes buffered sound, timed by PTP.
+    /// Returns `true` if the receiver accepts buffered sound. This needs
+    /// AirPlay 2 and a PTP clock.
     pub fn takes_buffered(&self) -> bool {
         self.airplay2()
             && self.features.has(Features::BUFFERED_AUDIO)
             && self.features.has(Features::PTP)
     }
 
-    /// Whether it speaks AirPlay 2, which pairs before anything else.
+    /// Returns `true` if the receiver supports AirPlay 2.
     pub fn airplay2(&self) -> bool {
         self.features.has(Features::UNIFIED_MEDIA_CONTROL)
             || self.features.has(Features::COREUTILS_PAIRING)
     }
 
-    /// What it shows of what plays, and how it's told.
+    /// Returns the information about the current media that the receiver can
+    /// show.
     pub fn shows(&self) -> Shows {
         Shows {
             listing: self.metadata.contains(&0),
@@ -266,8 +306,7 @@ impl Device {
         }
     }
 
-    /// How it takes realtime sound again: as AirPlay 2 has it, where it
-    /// lists that.
+    /// Returns how to repeat realtime sound for this receiver.
     pub fn redundancy(&self) -> Redundancy {
         if self.airplay2() && self.features.has(Features::RFC2198_REDUNDANT) {
             Redundancy::Carried
@@ -278,6 +317,7 @@ impl Device {
         }
     }
 
+    /// Returns how the receiver lets a sender in.
     pub fn pairing(&self) -> Pairing {
         if self.flags & (ONE_TIME_PAIRING | PIN_REQUIRED) != 0 {
             Pairing::Pin

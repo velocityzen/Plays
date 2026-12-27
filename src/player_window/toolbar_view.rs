@@ -1,8 +1,13 @@
-//! The toolbar, where there is no menu bar: the open buttons and how much
-//! is open. Where the app draws the window's decorations, it's the window's
-//! title bar, which moves it, its buttons at its end the frame's. In full
-//! screen it shows over the video, the window's buttons with it, from when
-//! the pointer reaches the screen's top edge till it leaves the toolbar.
+//! Draws the toolbar of a window, on systems where the app has no menu bar.
+//!
+//! The toolbar has buttons that open media and control all blocks, and shows
+//! how many files and streams are open. If the app draws the frame of the
+//! window, the toolbar is also its title bar. The user can then drag the
+//! window by the toolbar, and the window buttons are at its end.
+//!
+//! In full screen, the toolbar shows over the video when the pointer reaches
+//! the top edge of the screen. It hides again when the pointer leaves the
+//! toolbar.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, Window, div};

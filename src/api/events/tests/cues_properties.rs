@@ -108,7 +108,7 @@ fn a_cue_is_never_reached_before_it(tc: TestCase) {
     for _ in 0..tc.draw(gs::integers::<usize>().max_value(20)) {
         moves += u64::from(tc.draw(gs::booleans()));
         let now = moment(time(&tc), moves, duration, frame_rate(&tc));
-        if watch.reached(&now) {
+        if watch.update(&now) {
             assert!(at_or_past(cue, &now), "{now:?}");
         }
     }

@@ -1,8 +1,9 @@
-//! What shows over a block's video: the panels it shows, as Settings start
-//! it, and the note on what a shortcut did (`osd`). Only these methods
-//! change them: a note on a change shows only while notes show, a reel
-//! only while the switcher shows, and a note goes once it has shown as
-//! long as it lasts, or as another file opens.
+//! The panels over the video of a block, and the current note.
+//!
+//! Settings decide which panels a new block shows. A note about a change shows
+//! only if the block shows notes. A reel shows only if the block shows the
+//! track switcher. The note goes away after its time, or when another file
+//! opens.
 
 use std::time::Instant;
 

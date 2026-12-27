@@ -1,7 +1,9 @@
-//! `video`: a block's picture: its track, how it's turned, shaped,
-//! cropped and fitted in the block, scaled up, deinterlaced, deblocked and
-//! tone mapped, and a screenshot of it; and every block's in a window, or
-//! in every window.
+//! Commands and events for the picture of a block (`block.video.` and
+//! `block.fit`).
+//!
+//! They select a video track, take a screenshot, and rotate, flip, crop and
+//! fit the picture. They also set its aspect ratio, upscaling, deinterlacing,
+//! deblocking and tone mapping.
 
 use gpui::App;
 use serde::Deserialize;
@@ -19,6 +21,7 @@ use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::picture::Tone;
 use media::tracks::TrackKind;
 
+/// The commands for the picture of a block, except those for its fit.
 pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.video.next_track",
@@ -380,7 +383,7 @@ pub const COMMANDS: &[Spec] = &[
     ),
 ];
 
-/// How blocks show their video: their events about it.
+/// The events for the picture of a block.
 pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.video.deinterlace.on",
@@ -439,7 +442,8 @@ const TONE_MAPPING: &[&str] = &[
     "metadata",
 ];
 
-/// `block.fit`, listed with the block's commands.
+/// The command `block.fit`. Its id is in the namespace of
+/// [`block`](super::block), which lists it.
 pub const BLOCK_FIT: Spec = Spec::block_with(
     "block.fit",
     "Fit or Fill",
@@ -458,7 +462,8 @@ pub const BLOCK_FIT: Spec = Spec::block_with(
     set_fit_of_each,
 );
 
-/// `block.fit.toggle`, listed with the block's commands.
+/// The command `block.fit.toggle`. Its id is in the namespace of
+/// [`block`](super::block), which lists it.
 pub const BLOCK_FIT_TOGGLE: Spec = Spec::block(
     "block.fit.toggle",
     "Fit/Fill",
@@ -650,7 +655,8 @@ fn named(ratios: &[Ratio], name: Option<String>) -> Option<Ratio> {
     ratios.iter().copied().find(|ratio| ratio.name == name)
 }
 
-/// Show the block in front at `ratio`, or as the file is.
+/// Returns the action that sets the aspect ratio of the active block. `None`
+/// restores the ratio of the file.
 pub fn set_aspect_ratio(ratio: Option<Ratio>) -> Run {
     Run::with(
         "block.video.set_aspect_ratio",
@@ -658,7 +664,8 @@ pub fn set_aspect_ratio(ratio: Option<Ratio>) -> Run {
     )
 }
 
-/// Crop the block in front to `crop`, or not at all.
+/// Returns the action that crops the picture of the active block to a ratio.
+/// `None` removes the crop.
 pub fn set_crop(crop: Option<Ratio>) -> Run {
     Run::with(
         "block.video.set_crop",
@@ -666,12 +673,14 @@ pub fn set_crop(crop: Option<Ratio>) -> Run {
     )
 }
 
-/// Fit the block in front's picture as `fit` says.
+/// Returns the action that sets whether the picture of the active block fits
+/// in the block or fills it.
 pub fn set_fit(fit: VideoFit) -> Run {
     Run::with("block.fit", json!({"fit": fit.key()}))
 }
 
-/// Scale the block in front's picture up as `upscaling` says.
+/// Returns the action that sets the upscaling of the active block, which
+/// enlarges a small picture.
 pub fn set_upscaling(upscaling: Upscaling) -> Run {
     Run::with(
         "block.video.set_upscaling",
@@ -679,7 +688,8 @@ pub fn set_upscaling(upscaling: Upscaling) -> Run {
     )
 }
 
-/// Deblock the block in front's video as `deblocking` says.
+/// Returns the action that sets the deblocking of the active block, which
+/// smooths the square edges that strong compression leaves.
 pub fn set_deblocking(deblocking: Deblocking) -> Run {
     Run::with(
         "block.video.set_deblocking",
@@ -687,7 +697,8 @@ pub fn set_deblocking(deblocking: Deblocking) -> Run {
     )
 }
 
-/// Tone map the block in front as `tone` says.
+/// Returns the action that sets the tone mapping of the active block, which
+/// shows HDR video on a screen with less range.
 pub fn set_tone_mapping(tone: Tone) -> Run {
     Run::with("block.video.set_tone_mapping", json!({"curve": tone.key()}))
 }

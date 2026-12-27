@@ -1,8 +1,10 @@
-//! A cast: the Default Media Receiver launched on a device, given a URL
-//! and driven while it plays it. Requests wait for their answers, matched
-//! by request id; a thread of the session's reads everything the device
-//! says, and tells what happens over a channel. Another keeps the
-//! heartbeat by the session's clock, which a test steps.
+//! A cast to a device.
+//!
+//! A session starts the Default Media Receiver on the device, then loads and
+//! controls media. Each request waits for its answer. One thread reads the
+//! messages of the device and reports events through a channel. Another thread
+//! sends a regular heartbeat, so that both sides know that the connection
+//! works.
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -26,7 +28,8 @@ use crate::identity;
 use crate::media::{IdleReason, Media, MediaStatus, PlayerState, TextTrackStyle, Volume};
 use crate::proto::{CONNECTION, CastMessage, HEARTBEAT, MEDIA, PLATFORM, RECEIVER, SENDER, kind};
 
-/// The Default Media Receiver, Google's app that plays a URL.
+/// The id of the Default Media Receiver, which is Google's standard player
+/// application.
 pub const DEFAULT_MEDIA_RECEIVER: &str = "CC1AD845";
 
 /// How often to ping the device, and how long it may say nothing before
@@ -45,17 +48,19 @@ const ASK_AGAIN: Duration = Duration::from_millis(250);
 /// seconds.
 const PRELOAD: f64 = 10.0;
 /// How many of what was loaded before are known to have been ours.
-const MOST_BEFORE: usize = 8;
+const MAX_BEFORE: usize = 8;
 
-/// How a LOAD plays.
+/// How to start loaded media.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Load {
-    /// Seconds in to start at.
+    /// The position where playback starts, in seconds.
     pub start: f64,
-    /// Play at once, or wait paused.
+    /// Whether playback starts immediately. If it is `false`, the media is
+    /// loaded and paused.
     pub autoplay: bool,
-    /// The text tracks to show.
+    /// The ids of the text tracks to show.
     pub active_tracks: Vec<u32>,
+    /// The style of the text tracks. `None` uses the setting of the device.
     pub style: Option<TextTrackStyle>,
 }
 
@@ -70,24 +75,26 @@ impl Default for Load {
     }
 }
 
-/// What a session says as it goes.
+/// A change that a session reports.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
-    /// What's playing, whenever it changes.
+    /// The status of the media changed.
     Media(MediaStatus),
-    /// The device's volume changed.
+    /// The volume of the device changed.
     Volume(Volume),
-    /// The cast is over; nothing more comes.
+    /// The cast is over. This is the last event.
     Ended(Ended),
 }
 
+/// The reason that a cast is over.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ended {
-    /// The device went away, or stopped answering.
+    /// The device is gone, or does not answer anymore.
     Gone,
-    /// The app closed: on the device, or another sender launched another.
+    /// The application was closed on the device, or another sender started a
+    /// different application.
     Stopped,
-    /// Another sender played something else in its place.
+    /// Another sender loaded different media.
     Replaced,
 }
 
@@ -146,7 +153,7 @@ impl State {
         if let Some(old) = self.media_session.replace(media_session)
             && old != media_session
         {
-            if self.before.len() == MOST_BEFORE {
+            if self.before.len() == MAX_BEFORE {
                 self.before.pop_front();
             }
             self.before.push_back(old);
@@ -462,7 +469,7 @@ fn keep_heartbeat(inner: &Inner, pinged: Instant) {
     }
 }
 
-/// A cast to a device.
+/// A cast to one device.
 pub struct Session {
     inner: Arc<Inner>,
     reader: Option<JoinHandle<()>>,
@@ -473,23 +480,32 @@ pub struct Session {
 }
 
 impl Session {
-    /// Connect to `device` and launch the Default Media Receiver on it.
-    /// The device is the one `known`, if one is, or fails as
-    /// `CertificateChanged` before it's told anything; the first time, any
-    /// is taken (`identity`).
+    /// Connects to `device` and starts the Default Media Receiver on it.
+    ///
+    /// Pass the fingerprint from an earlier session as `known`. Pass `None`
+    /// for the first connection, which accepts any device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::CertificateChanged`] if the device does not match
+    /// `known`. No command was sent in that case. Returns another error if the
+    /// device cannot be reached, refuses, or does not answer in time.
     pub fn connect(device: &Device, known: Option<Fingerprint>) -> Result<(Self, Receiver<Event>)> {
         Self::timed_by(device, known, Clock::system())
     }
 
-    /// As `connect`, with the heartbeat, the silence after which the cast
-    /// ends, and the launch's wait for the app read off `clock`: as a test
-    /// has it, stepping the clock. The heartbeat starts once connected, and
-    /// waits on the clock till the cast is over. The connection, and
-    /// each request's wait for its answer, go by the system's time still:
-    /// a write under way as a test stepped past how long it may wait would
-    /// be taken for a device that takes nothing.
+    /// Connects in the same way as [`connect`](Self::connect), but measures
+    /// time with `clock`.
+    ///
+    /// The clock controls the heartbeat, the time after which a silent device
+    /// counts as gone, and the wait for the application. The connection itself
+    /// and the answers to requests always use the clock of the system.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error in the same cases as [`connect`](Self::connect).
     #[cfg(any(test, feature = "fake"))]
-    pub fn connect_by(
+    pub fn connect_with_clock(
         device: &Device,
         known: Option<Fingerprint>,
         clock: Clock,
@@ -504,7 +520,7 @@ impl Session {
     ) -> Result<(Self, Receiver<Event>)> {
         let system = Clock::system();
         let (channel, mut incoming, certificate) =
-            Channel::connect_timed_by(&device.addresses, &system)?;
+            Channel::connect_with_clock(&device.addresses, &system)?;
         let identity = identity::of(&channel, &mut incoming, &certificate, known, &system)
             .inspect_err(|_| channel.close())?;
         let (events, receiver) = network::events::events();
@@ -612,7 +628,12 @@ impl Session {
         Ok(status)
     }
 
-    /// Have it play `media`, as `load` says.
+    /// Loads `media`, and replaces the current media.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn load(&self, media: &Media, load: &Load) -> Result<MediaStatus> {
         let transport = self.transport()?;
         let payload = json!({
@@ -642,9 +663,16 @@ impl Session {
         self.media_answer(&answer)
     }
 
-    /// Have it go on to `media` by itself, as `load` says, once what it
-    /// plays ends: `MediaStatus::url` says when it did. It's one item at
-    /// most: what was to be next is taken back first (`take_back_next`).
+    /// Queues `media` to play after the current media.
+    ///
+    /// The queue has at most one item, so this replaces an item that was
+    /// queued before. When the device starts the queued media,
+    /// [`MediaStatus::url`] changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn queue_next(&self, media: &Media, load: &Load) -> Result<()> {
         let insert = json!({
             "type": "QUEUE_INSERT",
@@ -663,8 +691,12 @@ impl Session {
         self.command(insert).map(drop)
     }
 
-    /// Have it end with what it plays, not go on to what `queue_next` gave
-    /// it.
+    /// Removes the media that [`queue_next`](Self::queue_next) queued.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn take_back_next(&self) -> Result<()> {
         let Some(next) = self.inner.state().next.take() else {
             return Ok(());
@@ -674,21 +706,46 @@ impl Session {
             .map(drop)
     }
 
+    /// Starts or resumes playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn play(&self) -> Result<MediaStatus> {
         self.command(json!({"type": "PLAY"}))
     }
 
+    /// Pauses playback.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn pause(&self) -> Result<MediaStatus> {
         self.command(json!({"type": "PAUSE"}))
     }
 
-    /// Go to `position` seconds in, playing or paused as it was.
+    /// Moves to `position`, in seconds. The media stays paused if it was
+    /// paused.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn seek(&self, position: f64) -> Result<MediaStatus> {
         self.command(json!({"type": "SEEK", "currentTime": position}))
     }
 
-    /// Show these text tracks (none for no subtitles), looking as `style`
-    /// says, or as they did.
+    /// Changes the text tracks that are shown.
+    ///
+    /// Pass an empty list to hide all subtitles. If `style` is `None`, the
+    /// current style stays.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn set_tracks(
         &self,
         active: &[u32],
@@ -701,14 +758,18 @@ impl Session {
         self.command(payload)
     }
 
-    /// What to know the device by when it's connected to again.
+    /// Returns the fingerprint of the device. Store it, and pass it to the
+    /// next [`connect`](Self::connect).
     pub fn identity(&self) -> Fingerprint {
         self.identity
     }
 
-    /// What it's doing now, if anything is loaded: in whichever media
-    /// session, as it may go on to what's next in another, and refuse to
-    /// say anything of the one before.
+    /// Asks for the current status. Returns `None` if no media is loaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn status(&self) -> Result<Option<MediaStatus>> {
         let transport = self.transport()?;
         let payload = json!({"type": "GET_STATUS"});
@@ -716,7 +777,13 @@ impl Session {
         Ok(self.media_answer(&answer).ok())
     }
 
-    /// The volume of what it plays, 0 to 1, apart from the device's own.
+    /// Changes the volume of the media, from 0.0 to 1.0. The volume of the
+    /// device does not change.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn set_stream_volume(&self, level: f32, muted: bool) -> Result<MediaStatus> {
         self.command(json!({
             "type": "SET_VOLUME",
@@ -724,7 +791,7 @@ impl Session {
         }))
     }
 
-    /// The device's volume, as it last said.
+    /// Returns the last volume that the device reported.
     pub fn volume(&self) -> Option<Volume> {
         self.inner.state().volume
     }
@@ -738,16 +805,27 @@ impl Session {
         Ok(volume)
     }
 
-    /// The device's volume, 0 to 1.
+    /// Changes the volume of the device, from 0.0 to 1.0.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn set_volume(&self, level: f32) -> Result<Volume> {
         self.set_device_volume(json!({"level": level.clamp(0.0, 1.0)}))
     }
 
+    /// Mutes or unmutes the device.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the device refuses, does not answer in time, or is
+    /// gone.
     pub fn set_muted(&self, muted: bool) -> Result<Volume> {
         self.set_device_volume(json!({"muted": muted}))
     }
 
-    /// End the cast: the app closed on the device, and the connection.
+    /// Closes the application on the device and ends the cast.
     pub fn stop(self) {
         let app = {
             let mut state = self.inner.state();

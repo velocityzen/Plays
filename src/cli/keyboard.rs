@@ -1,8 +1,10 @@
-//! `plays actions --keyboard DIR`: the keys commands start out with, as
-//! `docs/keyboard.md` has them: drawn where they are on a Mac's keyboard,
-//! a drawing for each set of ⌘, ⌥ and ⌃ held with them, each key saying
-//! what it does alone and with ⇧, colored by what it's about, and listed
-//! under each drawing.
+//! The command `plays actions --keyboard DIR`, which writes `docs/keyboard.md`
+//! and its drawings.
+//!
+//! The page shows the default keys of the commands. There is one drawing of a
+//! Mac keyboard for each combination of ⌘, ⌥ and ⌃. Each key says what it does
+//! alone and with ⇧, and its color shows the topic. A list of the same keys
+//! follows each drawing.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;

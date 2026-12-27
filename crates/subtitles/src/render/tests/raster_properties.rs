@@ -353,7 +353,7 @@ fn a_shape_grown_keeps_what_it_covered_and_reaches_no_further_than_it_grew(tc: T
     }
 }
 
-/// Any box, in a color of any alpha, anywhere on a block `TEXT_HEIGHT`
+/// Any box, in a color of any alpha, anywhere on a block `LAYOUT_HEIGHT`
 /// tall.
 fn any_box(tc: &TestCase) -> Paint {
     box_within(tc, 800.0)
@@ -381,10 +381,10 @@ fn box_within(tc: &TestCase, far: f32) -> Paint {
 fn a_shape_is_laid_over_each_pixel_once_at_most(tc: TestCase) {
     let (width, height) = target_size(&tc, 1, 30);
     // As far past the target as it's wide, in its pixels.
-    let far = 2.0 * width.max(height) as f32 * TEXT_HEIGHT / height as f32;
+    let far = 2.0 * width.max(height) as f32 * LAYOUT_HEIGHT / height as f32;
     // Some across all of the target, as a run longer than a span is laid
     // in more than one, and random boxes are seldom that long.
-    let across = width as f32 * TEXT_HEIGHT / height as f32;
+    let across = width as f32 * LAYOUT_HEIGHT / height as f32;
     let paints = (0..tc.draw(gs::integers::<usize>().max_value(4)))
         .map(|_| {
             let mut paint = box_within(&tc, far);
@@ -446,9 +446,9 @@ fn a_turned_box_shows_only_where_it_shows_from_and_all_of_it_in_front(tc: TestCa
     let height = tc.draw(
         gs::integers::<usize>()
             .min_value(1)
-            .max_value(2 * TEXT_HEIGHT as usize),
+            .max_value(2 * LAYOUT_HEIGHT as usize),
     );
-    let per_unit = height as f32 / TEXT_HEIGHT;
+    let per_unit = height as f32 / LAYOUT_HEIGHT;
     let mut target = Recorder::new(width, height);
     let [left, top] = [small(&tc, 10.0) + 15.0, small(&tc, 10.0) + 15.0];
     let [across, down] = [unit(&tc) * 30.0, unit(&tc) * 30.0];
@@ -545,7 +545,7 @@ fn a_blurred_box_spreads_no_further_than_its_blur_reaches(tc: TestCase) {
     );
     // A box and a blur in the target's pixels, around and on it, the blur
     // as wide as it takes boxes to blur as wide some of the time.
-    let scale = height as f32 / TEXT_HEIGHT;
+    let scale = height as f32 / LAYOUT_HEIGHT;
     let pixels = |least: f32, most: f32| {
         tc.draw(gs::floats::<f32>().min_value(least).max_value(most)) / scale
     };
@@ -623,7 +623,7 @@ fn a_blurred_box_spreads_no_further_than_its_blur_reaches(tc: TestCase) {
 #[hegel::test]
 fn a_blurred_box_keeps_what_it_covered_where_all_its_blur_lands_on_its_target(tc: TestCase) {
     let height = tc.draw(gs::integers::<usize>().min_value(30).max_value(80));
-    let scale = height as f32 / TEXT_HEIGHT;
+    let scale = height as f32 / LAYOUT_HEIGHT;
     let pixels =
         |least: f32, most: f32| tc.draw(gs::floats::<f32>().min_value(least).max_value(most));
     // No pass past what libass pads, so none of it's cut.
@@ -698,7 +698,7 @@ fn a_shape_grown_and_blurred_however_far_is_drawn_in_bounded_room(tc: TestCase) 
     let cx = gpui::TestAppContext::single();
     let text_system = cx.update(|cx| cx.text_system().clone());
     let mut drawing = Drawing {
-        scale: height as f32 / TEXT_HEIGHT,
+        scale: height as f32 / LAYOUT_HEIGHT,
         shift: [0; 2],
         stretch: 1.0,
         glyphs: GlyphCache::default(),

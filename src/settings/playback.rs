@@ -1,35 +1,34 @@
-//! The settings on the Playback pane: what several files do, and what
-//! the time under a seek bar shows.
+//! The settings on the Playback pane for several files and for the time under
+//! the seek bar.
 
 use serde::{Deserialize, Serialize};
 
-/// How the time under a block's seek bar shows: how precisely, what it
-/// shows after where the file is, and when the file ends.
+/// The content of the time display under the seek bar of a block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TimeShown {
     pub precision: TimePrecision,
     pub duration: TimeDuration,
-    /// The time of day the file ends, at the speed it plays.
+    /// Whether the display contains the time of day at which the file ends.
+    /// The calculation uses the current playback speed.
     pub ends: bool,
 }
 
-/// How precisely the time under a seek bar shows.
+/// The precision of the time display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimePrecision {
-    /// Whole seconds: `1:23`.
+    /// Whole seconds, such as `1:23`.
     #[default]
     Seconds,
-    /// `1:23.456`.
+    /// Milliseconds, such as `1:23.456`.
     Milliseconds,
-    /// A video's frames, as timecode, its hours always: `0:01:23:12`.
-    /// Sound, which has none, shows milliseconds.
+    /// Frames as a timecode, such as `0:01:23:12`. The hours always show. A
+    /// file without video shows milliseconds.
     Frames,
 }
 
-/// What the time under a seek bar shows after where the file is: how long
-/// it is, or how long is left of it.
+/// The second time in the time display, after the position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimeDuration {
@@ -38,15 +37,15 @@ pub enum TimeDuration {
     Left,
 }
 
-/// What several files opened at once, or a folder's, do.
+/// What happens when the user opens several files or a folder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SeveralFiles {
-    /// Each opens in a block of its own, all playing.
+    /// Each file opens in its own block, and all of them play.
     #[default]
     Together,
-    /// They open in one block, which plays them one after another.
+    /// All files open in one block, which plays them one after another.
     Playlist,
-    /// Each opens in a window of its own, all playing.
+    /// Each file opens in its own window, and all of them play.
     Windows,
 }

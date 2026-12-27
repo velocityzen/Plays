@@ -1,6 +1,9 @@
-//! A WebSocket (RFC 6455), as much of one as the server's connection
-//! needs: the handshake that turns an HTTP connection into one, and the
-//! frames that messages come in. What's taken is bounded.
+//! The part of the WebSocket protocol (RFC 6455) that the connection to a
+//! server needs.
+//!
+//! It contains the handshake that changes an HTTP connection into a WebSocket,
+//! and the frames that carry messages. The size of a received message has a
+//! limit.
 
 use std::io::{self, Read, Write};
 

@@ -1,20 +1,21 @@
-//! What lets Plays in to an AirPlay receiver, kept to connect with each
-//! time: what pairing with the PIN it shows left (`pairing::Paired`), or
-//! its password. Pairing itself, HomeKit's, is the `pairing` crate's.
+//! The credentials that a receiver accepts.
+//!
+//! They come from pairing with a PIN, or contain a password. Store them, and
+//! use them for each connection. The pairing itself is in the `pairing` crate.
 
 use std::fmt;
 
 use pairing::Paired;
 use pairing::hex::{hex, unhex, uuid};
 
-/// The PIN of transient pairing, which receivers open to everyone take.
+/// The PIN for transient pairing, which every receiver that is open to
+/// everyone accepts.
 pub const TRANSIENT_PIN: &str = "3939";
 
-/// What lets Plays in to a receiver, kept to connect with each time: what
-/// pairing with the PIN it shows left, verified on each connection, or the
-/// password it asks for on each connection. With a pairing, the code it
-/// showed, which an AirPlay 1 TV may ask for on each connection too: never
-/// kept as text, as the TV changes it. Never shown in a log.
+/// The credentials for one receiver.
+///
+/// They are either the keys from pairing with a PIN, or a password. The debug
+/// output does not contain secrets.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Credentials {
     pub(crate) by: By,
@@ -35,7 +36,7 @@ pub(crate) enum By {
 const PASSWORD: &str = "password:";
 
 impl Credentials {
-    /// A receiver's password, with an id of its own.
+    /// Creates credentials from a password, with a new random id.
     pub fn password(password: impl Into<String>) -> Self {
         Self {
             by: By::Password {
@@ -51,8 +52,8 @@ impl Credentials {
         }
     }
 
-    /// Their own id, one of its own each time: a pairing's, which the
-    /// receiver keeps, or a password's.
+    /// Returns the id of the credentials, which is different for each pairing
+    /// and each password. For a pairing, the receiver also stores it.
     pub fn id(&self) -> &str {
         match &self.by {
             By::Pin { paired, .. } => &paired.id,
@@ -68,13 +69,15 @@ impl Credentials {
         }
     }
 
-    /// Whether they're a password.
+    /// Returns `true` if the credentials are a password.
     pub fn is_password(&self) -> bool {
         matches!(self.by, By::Password { .. })
     }
 
-    /// A pairing, with the code the receiver showed when paired with; a
-    /// password as it is.
+    /// Adds the code that the receiver showed during pairing.
+    ///
+    /// An AirPlay 1 TV can ask for this code again on each connection. A
+    /// password does not change.
     pub fn with_code(self, code: impl Into<String>) -> Self {
         match self.by {
             By::Pin { paired, .. } => Self {
@@ -87,7 +90,8 @@ impl Credentials {
         }
     }
 
-    /// The code the receiver showed when paired with, if it's known.
+    /// Returns the code that the receiver showed during pairing, if it is
+    /// known.
     pub fn code(&self) -> Option<&str> {
         match &self.by {
             By::Pin { code, .. } => code.as_deref(),
@@ -104,9 +108,11 @@ impl Credentials {
         }
     }
 
-    /// As text to keep: a pairing's four fields in hex, by colons, the code
-    /// not among them; or a password's id and password in hex, after
-    /// `password:`.
+    /// Converts the credentials to text that you can store. Keep the text
+    /// secret.
+    ///
+    /// The text does not contain the [`code`](Self::code), because the TV
+    /// changes it.
     pub fn to_text(&self) -> String {
         match &self.by {
             By::Pin { paired, .. } => [
@@ -126,7 +132,10 @@ impl Credentials {
         }
     }
 
-    /// From what `to_text` gave.
+    /// Reads credentials from the text that [`to_text`](Self::to_text)
+    /// returned.
+    ///
+    /// Returns `None` if the text is not valid.
     pub fn from_text(text: &str) -> Option<Self> {
         let text = text.trim();
         let text_of = |bytes: Vec<u8>| String::from_utf8(bytes).ok();

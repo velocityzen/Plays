@@ -1,9 +1,12 @@
-//! An encrypted connection, once pairing has given a secret: each frame is
-//! two bytes of length, little-endian, then that many bytes sealed with
-//! the length as associated data, up to 1024 as it's written. Each
-//! direction has its key, and counts its frames for their nonces, so a
-//! frame left out, repeated or out of order doesn't open. An empty frame
-//! has nothing to read: the stream goes on.
+//! An encrypted connection, which starts when pairing is complete.
+//!
+//! The data is split into frames of up to 1024 bytes. A frame has a length of
+//! two bytes (little-endian), then the encrypted data. The length is also
+//! authenticated.
+//!
+//! Each direction has its own key and counts its frames. A frame that is
+//! missing, repeated or out of order therefore fails to decrypt. An empty
+//! frame is valid and contains no data.
 
 use std::io::{self, Read, Write};
 
@@ -13,16 +16,18 @@ use crate::crypto::{self, counter_nonce};
 const FRAME: usize = 1024;
 const TAG: usize = 16;
 
-/// A channel's keys, from our side.
+/// The two keys of an encrypted connection, as this side uses them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Keys {
+    /// The key that encrypts the data that this side sends.
     pub write: [u8; 32],
+    /// The key that decrypts the data that this side receives.
     pub read: [u8; 32],
 }
 
 impl Keys {
-    /// Ours from `secret`: written with the key of `write`, read with the
-    /// key of `read`, both under `salt`.
+    /// Derives both keys from `secret` and `salt`. The strings `write` and
+    /// `read` are the names of the two keys.
     pub fn derive(secret: &[u8], salt: &str, write: &str, read: &str) -> Self {
         Self {
             write: crypto::derive(secret, salt, write),
@@ -30,8 +35,10 @@ impl Keys {
         }
     }
 
-    /// The control connection's, from the controller's side, as HomeKit
-    /// names them; the accessory's are these `swapped`.
+    /// Derives the keys of the HomeKit control connection, for the controller.
+    ///
+    /// The accessory uses the same keys in the other direction. Call
+    /// [`swapped`](Self::swapped) to get them.
     pub fn control(secret: &[u8]) -> Self {
         Self::derive(
             secret,
@@ -41,7 +48,7 @@ impl Keys {
         )
     }
 
-    /// The other side's.
+    /// Returns the keys of the other side.
     pub fn swapped(self) -> Self {
         Self {
             write: self.read,
@@ -63,6 +70,8 @@ impl Direction {
     }
 }
 
+/// A stream that encrypts everything that you write, and decrypts everything
+/// that you read.
 pub struct Sealed<S> {
     stream: S,
     write: Direction,
@@ -73,6 +82,7 @@ pub struct Sealed<S> {
 }
 
 impl<S> Sealed<S> {
+    /// Wraps `stream`, and encrypts it with `keys`.
     pub fn new(stream: S, keys: Keys) -> Self {
         Self {
             stream,
@@ -89,10 +99,13 @@ impl<S> Sealed<S> {
         }
     }
 
+    /// Returns the wrapped stream.
     pub fn get_ref(&self) -> &S {
         &self.stream
     }
 
+    /// Returns the wrapped stream for changes. Do not read from it or write to
+    /// it directly, because this breaks the encryption.
     pub fn get_mut(&mut self) -> &mut S {
         &mut self.stream
     }

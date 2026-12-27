@@ -187,7 +187,7 @@ fn what_a_plays_asked_is_said_as_it_is() {
     let load = Load::new("http://192.0.2.1/film.mkv");
     let as_cast = Taken::of(&load);
     assert_eq!(
-        as_cast.said(),
+        as_cast.rows(),
         [
             ("Volume", "100%".into()),
             ("Tracks", "video default, audio default".into()),
@@ -223,7 +223,7 @@ fn what_a_plays_asked_is_said_as_it_is() {
         stepped: (3, 0),
     };
     assert_eq!(
-        changed.said(),
+        changed.rows(),
         [
             ("Volume", "25%, muted".into()),
             ("Tracks", "video stream 0, audio off".into()),
@@ -243,7 +243,7 @@ fn what_a_plays_asked_is_said_as_it_is() {
         stepped: (1, 2),
         ..changed
     };
-    assert_eq!(back.said()[5].1, "1 forward, 2 back");
+    assert_eq!(back.rows()[5].1, "1 forward, 2 back");
 }
 
 /// Subtitles are said by where they come from, and whether only their
@@ -255,7 +255,7 @@ fn subtitles_asked_are_said_by_where_they_come_from() {
             subtitles: Some(subtitles),
             ..Taken::of(&Load::new("http://192.0.2.1/film.mkv"))
         };
-        taken.said()[2].1.clone()
+        taken.rows()[2].1.clone()
     };
     let stream = Subtitles::Stream {
         index: 2,
@@ -298,7 +298,7 @@ fn what_a_sender_said_of_the_media_is_said() {
     };
     let said = |what: &'static str, said: &str| (what, said.to_owned());
     assert_eq!(
-        given.said(),
+        given.rows(),
         [
             said("Type", "audio/flac"),
             said("Title", "Song"),
@@ -318,7 +318,7 @@ fn what_a_sender_said_of_the_media_is_said() {
     given.subtitles = None;
     given.muted = true;
     let brief = [said("Title", "Song"), said("Volume", "40%, muted")];
-    assert_eq!(given.said(), brief);
+    assert_eq!(given.rows(), brief);
 }
 
 /// Stopped, nothing plays, and a player started before is no longer the

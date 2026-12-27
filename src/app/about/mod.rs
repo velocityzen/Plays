@@ -1,6 +1,8 @@
-//! About Plays: its name, version, the day it was built, its repository
-//! and its copyright (`about`), which the About window shows with the
-//! app's icon (`about_view`), as Settings → About and Copy Version Info do.
+//! Information about Plays.
+//!
+//! `about` has the version, the build date, the repository, the copyright and
+//! the license. `about_view` is the About window. Settings → About and the
+//! command Copy Version Info use the same information.
 
 #[allow(clippy::module_inception)]
 mod about;

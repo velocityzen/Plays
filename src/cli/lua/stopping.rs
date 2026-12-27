@@ -1,10 +1,15 @@
-//! `plays.on_stop`: a function a script runs once as it ends, however it
-//! ends but as Plays goes; and Ctrl-C, caught while a script has one, so
-//! it stops where it is and the function runs. A second Ctrl-C, or one
-//! with no function to run, ends it at once, as it would uncaught.
+//! The function `plays.on_stop`, and Ctrl-C in a script.
 //!
-//! Ctrl-C is the process's: the signal handler writes a byte to a pipe,
-//! and a thread of its own reads it and wakes what waits.
+//! `plays.on_stop` registers a function that runs once at the end of the
+//! script. It runs for each kind of end, except when Plays quits.
+//!
+//! While such a function is registered, Ctrl-C does not end the process
+//! immediately. The script stops where it is, and the function runs. A second
+//! Ctrl-C ends the process immediately. So does the first one if no function
+//! is registered.
+//!
+//! The signal handler belongs to the whole process. It only writes a byte to a
+//! pipe. A separate thread reads the pipe and wakes the scripts that wait.
 
 use std::cell::RefCell;
 use std::ffi::CStr;
@@ -19,7 +24,8 @@ use mlua::{Function, Lua, ffi};
 
 use super::inbox::Came;
 
-/// What a script stopped by Ctrl-C fails with, step after step.
+/// The error message of a script that Ctrl-C stopped. Lua raises it again
+/// until the script has ended.
 pub const INTERRUPTED: &str = match RAISED.to_str() {
     Ok(text) => text,
     Err(_) => panic!("INTERRUPTED is UTF-8"),
@@ -28,8 +34,8 @@ pub const INTERRUPTED: &str = match RAISED.to_str() {
 /// `INTERRUPTED`, as Lua's hook raises it.
 const RAISED: &CStr = c"interrupted";
 
-/// The exit status of a script Ctrl-C stopped, as the shell gives one a
-/// signal ends.
+/// The exit status of a script that Ctrl-C stopped. A shell uses the same
+/// value for a program that this signal ended.
 pub const INTERRUPTED_STATUS: u8 = 130;
 
 /// How many instructions Lua runs between looks at whether Ctrl-C came.
@@ -100,8 +106,8 @@ impl Scripts {
     }
 }
 
-/// The function a script runs as it stops, if it gave one, and whether
-/// Ctrl-C is caught for it.
+/// The function that a script runs at its end, and whether the script catches
+/// Ctrl-C.
 #[derive(Default)]
 pub struct OnStop {
     function: RefCell<Option<Function>>,
@@ -110,8 +116,12 @@ pub struct OnStop {
 }
 
 impl OnStop {
-    /// `plays.on_stop(fn)`: run `fn` as the script ends, in place of any
-    /// given before; nil runs none. Ctrl-C is caught from then on.
+    /// Sets the function to run at the end of the script. This is
+    /// `plays.on_stop(fn)`.
+    ///
+    /// It replaces an earlier function. With a function, the script catches
+    /// Ctrl-C from now on. `None` removes the function, and Ctrl-C ends the
+    /// process again.
     pub fn set(
         &self,
         lua: &Lua,
@@ -128,8 +138,9 @@ impl OnStop {
         Ok(())
     }
 
-    /// The function to run as the script stops, if any, taken: it runs
-    /// once. Ctrl-C isn't caught as it runs.
+    /// Removes the function and returns it, so that it runs only once.
+    ///
+    /// From now on, Ctrl-C ends the process, also while the function runs.
     pub fn take(&self) -> Option<Function> {
         self.let_go();
         self.function.take()
@@ -149,13 +160,13 @@ impl Drop for OnStop {
     }
 }
 
-/// Whether Ctrl-C was caught, and what runs is to stop.
+/// Returns `true` if Ctrl-C was caught and the script must stop.
 pub fn caught() -> bool {
     SCRIPTS.stopping()
 }
 
-/// Fine, unless Ctrl-C was caught: then failing, so what runs stops
-/// there, and nothing more is asked of Plays.
+/// Returns an error if Ctrl-C was caught, so that the script stops and sends
+/// no more commands to Plays.
 pub fn unless_caught() -> mlua::Result<()> {
     if caught() {
         Err(mlua::Error::runtime(INTERRUPTED))
@@ -164,9 +175,12 @@ pub fn unless_caught() -> mlua::Result<()> {
     }
 }
 
-/// As the function run on stopping begins: it waits and sleeps as it says,
-/// though Ctrl-C was caught. Taking the function let go of the script.
-pub fn calm(lua: &Lua) {
+/// Clears a caught Ctrl-C. Call this before the `plays.on_stop` function runs,
+/// so that the function can wait and sleep.
+///
+/// Call [`OnStop::take`] first. After it, another Ctrl-C does not stop the
+/// script but ends the process.
+pub fn clear_interrupt(lua: &Lua) {
     SCRIPTS.calm();
     lua.remove_hook();
 }

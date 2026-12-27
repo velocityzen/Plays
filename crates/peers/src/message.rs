@@ -1,124 +1,139 @@
-//! What goes over the control channel once it's sealed: a JSON object a
-//! line. The sender asks, each request numbered (`id`), and says who it
-//! is first (`hello`). The receiver answers each by its number (`re`),
-//! and tells what happens as it plays. These are plain types, which the
-//! app maps its own to. A receiver acts only on what it's asked once it's
-//! checked (`Command::checked`).
+//! The messages between a sender and a receiver.
+//!
+//! Each message is a JSON object on a line of its own. The first message of a
+//! sender says who it is. After that, each request has a number, and the
+//! answer has the same number. The receiver also sends events while it plays.
+//!
+//! These types are independent of the player. The application converts them to
+//! its own types. A receiver checks each command with [`Command::checked`]
+//! before it uses it.
 
 use serde::{Deserialize, Serialize};
 
-/// The version of the protocol spoken here.
+/// The version of the protocol that this crate uses.
 pub const PROTOCOL: u32 = 1;
 
 /// The longest delay asked for either way, in seconds.
-const MOST_DELAY: f64 = 3600.0;
+const MAX_DELAY: f64 = 3600.0;
 /// The most a receiver plays sped up or slowed down by, and subtitles'
 /// times are.
-pub(crate) const MOST_SPEED: f64 = 4.0;
+pub(crate) const MAX_SPEED: f64 = 4.0;
 /// The widest shape, or the narrowest as one over it, that a picture is
 /// shown at or cropped to.
-const MOST_SHAPE: f64 = 16.0;
+const MAX_SHAPE: f64 = 16.0;
 /// The longest title or name kept, in characters.
-const MOST_TITLE: usize = 256;
+const MAX_TITLE: usize = 256;
 /// The longest name of a tone curve or of deblocking, in bytes.
-const MOST_WORD: usize = 32;
+const MAX_WORD: usize = 32;
 /// The longest class of a subtitle file's lines, in bytes.
-const MOST_CLASS: usize = 64;
+const MAX_CLASS: usize = 64;
 /// The longest certificate taken (`Load::certificate`), in bytes.
-const MOST_CERTIFICATE: usize = 4096;
-/// The longest id of a sender block's casts (`Load::cast`), in bytes.
-pub const MOST_CAST: usize = 64;
+const MAX_CERTIFICATE: usize = 4096;
+/// The maximum length of [`Load::cast`], in bytes.
+pub const MAX_CAST: usize = 64;
 
-/// Whether a receiver takes `class` as the class of a subtitle file's
-/// lines to show: as the file names it, with any characters but control
-/// ones, `MOST_CLASS` bytes at most.
+/// Returns `true` if a receiver accepts `class` as the class of a subtitle
+/// file.
+///
+/// A class must not contain control characters, and its length is limited.
 pub fn takes_class(class: &str) -> bool {
-    class.len() <= MOST_CLASS && !class.chars().any(char::is_control)
+    class.len() <= MAX_CLASS && !class.chars().any(char::is_control)
 }
 
-/// Which stream of a kind plays.
+/// The choice of a video stream or an audio stream.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Pick {
-    /// The one the media marks to play, as the receiver picks it.
+    /// The stream that the media marks as its default.
     #[default]
     Default,
-    /// None. A receiver refuses it (`Command::checked`): it plays the
-    /// picture and the sound while there are any.
+    /// No stream. A receiver refuses this value. See [`Command::checked`].
     Off,
-    /// This one, by its index in the media.
+    /// The stream with this index in the media.
     Stream(u32),
 }
 
-/// Subtitles to show.
+/// The subtitles to show.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum Subtitles {
-    /// A subtitle stream of the media, by its index: its forced events
-    /// alone where `forced`.
+    /// A subtitle stream of the media.
     Stream {
+        /// The index of the stream in the media.
         index: u32,
+        /// Whether to show only the forced subtitles, which translate foreign
+        /// speech and signs.
         #[serde(default)]
         forced: bool,
     },
-    /// The captions the packets of the media's video stream `video` carry:
-    /// CEA-708's where `cea708`, else CEA-608's.
+    /// Closed captions that are part of a video stream.
     Captions {
+        /// The index of the video stream.
         video: u32,
+        /// Whether to show the CEA-708 captions. If it is `false`, the
+        /// receiver shows the CEA-608 captions.
         #[serde(default)]
         cea708: bool,
     },
-    /// A stream of a subtitle file beside the media, at `url`: its forced
-    /// events alone where `forced`, and of a SAMI file, the class of the
-    /// paragraphs to show.
+    /// A subtitle file beside the media.
     File {
+        /// The address of the file.
         url: String,
         /// What its server proves itself with, as `Load::certificate`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         certificate: Option<String>,
+        /// The index of the stream in the file.
         #[serde(default)]
         stream: u32,
+        /// Whether to show only the forced subtitles, which translate foreign
+        /// speech and signs.
         #[serde(default)]
         forced: bool,
+        /// The class of the paragraphs to show, for a SAMI file. A SAMI file
+        /// uses classes for its languages.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         class: Option<String>,
     },
 }
 
-/// What the block cast changed of how it plays, which the receiver does
-/// itself. Left out, each is as the media has it.
+/// The changes that the sender makes to the picture, the sound and the
+/// subtitles.
+///
+/// The receiver applies them. The default value changes nothing.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Changes {
-    /// Seconds the sound is held back; before the picture where it's less
-    /// than 0.
+    /// The delay of the sound, in seconds. If it is negative, the sound is
+    /// earlier than the picture.
     pub audio_delay: f64,
-    /// Seconds the subtitles are held back.
+    /// The delay of the subtitles, in seconds.
     pub subtitle_delay: f64,
-    /// What the subtitles' times are multiplied by, before their delay.
+    /// The factor for the times of the subtitles. It is applied before the
+    /// delay.
     pub subtitle_speed: f64,
-    /// Quarter turns clockwise, 0 to 3, after mirroring: the viewer's,
-    /// after the media's own.
+    /// The number of clockwise quarter turns, from 0 to 3. The turns are
+    /// applied after the rotation of the media and after the mirroring.
     pub turns: u8,
-    /// Mirrored left to right, before it's turned.
+    /// Whether left and right are swapped. This is applied before the turns.
     pub mirrored: bool,
-    /// The width over height to show the picture at, as decoded, instead
-    /// of its own.
+    /// The aspect ratio (width divided by height) of the decoded picture.
+    /// `None` keeps the ratio of the media.
     pub aspect: Option<f64>,
-    /// The shape to crop the turned picture to, centered; 0 to cut the
-    /// bars around each shot's picture, as Dolby Vision's level 5 gives
-    /// them.
+    /// The aspect ratio to crop the turned picture to, around its center.
+    ///
+    /// The value 0 removes the black bars of each shot, based on the metadata
+    /// of Dolby Vision. `None` does not crop.
     pub crop: Option<f64>,
-    /// Whether HDR is fitted to the screen by the video's own curves where
-    /// it has them.
+    /// Whether to use the brightness curves in the HDR metadata of the video,
+    /// if it has them.
     pub own_curves: bool,
-    /// The tone curve HDR is fitted by otherwise, by its name; empty for
-    /// the receiver's own.
+    /// The name of the tone curve for all other HDR video. If it is empty, the
+    /// receiver uses its own setting.
     pub tone_curve: String,
-    /// Whether interlaced frames are deinterlaced.
+    /// Whether to deinterlace interlaced video.
     pub deinterlace: bool,
-    /// How frames are deblocked, by its name; empty for the receiver's
-    /// own.
+    /// The name of the deblocking level. If it is empty, the receiver uses its
+    /// own setting.
     pub deblock: String,
 }
 
@@ -140,71 +155,83 @@ impl Default for Changes {
     }
 }
 
-/// Cover art: a JPEG or a PNG the receiver fetches at an `http` or `https`
-/// URL.
+/// A cover image, which the receiver fetches. It must be a JPEG or a PNG file.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Cover {
+    /// The address of the image, with the scheme `http` or `https`.
     pub url: String,
-    /// What its server proves itself with, as `Load::certificate`.
+    /// The certificate of the server. See [`Load::certificate`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate: Option<String>,
 }
 
-/// What to play, and how.
+/// The media to play, and how to play it.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Load {
-    /// Where the receiver plays it from: a network stream's URL at a scheme
-    /// Plays plays (`file_types::STREAM_SCHEMES`).
+    /// The address of the media. Its scheme must be one that Plays can play.
     pub url: String,
-    /// The certificate, as PEM, that the server at `url` proves itself
-    /// with, where the sender serves it over TLS: the receiver takes no
-    /// other there. Without one, an authority the computer trusts signed
-    /// it.
+    /// The certificate of the server at [`url`](Self::url), in PEM format.
+    ///
+    /// If it is set, the receiver accepts only this certificate. If it is
+    /// `None`, the certificate must come from an authority that the computer
+    /// of the receiver trusts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate: Option<String>,
+    /// The title of the media.
     #[serde(default)]
     pub title: String,
-    /// Who made it, the album it's on, and whose that is, as the sender
-    /// shows them.
+    /// The artist of the media.
     #[serde(default)]
     pub artist: Option<String>,
+    /// The album that the media is on.
     #[serde(default)]
     pub album: Option<String>,
+    /// The artist of the album.
     #[serde(default)]
     pub album_artist: Option<String>,
-    /// The media's cover art, shown where the media served holds none.
+    /// The cover image. The receiver shows it if the media has no cover of its
+    /// own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover: Option<Cover>,
-    /// Where to start, in seconds.
+    /// The position where playback starts, in seconds.
     #[serde(default)]
     pub start: f64,
+    /// Whether playback starts immediately. If it is `false`, the media is
+    /// loaded and paused.
     #[serde(default = "yes")]
     pub autoplay: bool,
-    /// 0 to 1.
+    /// The volume, from 0.0 to 1.0.
     #[serde(default = "full")]
     pub volume: f32,
+    /// Whether the sound is muted.
     #[serde(default)]
     pub muted: bool,
-    /// How fast it plays: 1 at its own speed.
+    /// The playback speed. The normal speed is 1.0.
     #[serde(default = "own_speed")]
     pub speed: f64,
+    /// The video stream to play.
     #[serde(default)]
     pub video: Pick,
+    /// The audio stream to play.
     #[serde(default)]
     pub audio: Pick,
+    /// The subtitles to show, if any.
     #[serde(default)]
     pub subtitles: Option<Subtitles>,
+    /// The changes to the picture, the sound and the subtitles.
     #[serde(default)]
     pub changes: Changes,
-    /// Which of the sender's blocks casts it (`cast_id`): the same for
-    /// each file that block plays, so the receiver plays them all in one
-    /// block. Empty, it plays in a block of its own.
+    /// The id of the block in the sender that casts this media. A block is one
+    /// player in a window of Plays.
+    ///
+    /// Media with the same id plays in the same block of the receiver. If the
+    /// id is empty, the media gets a block of its own. Use [`cast_id`] to
+    /// create an id.
     #[serde(default)]
     pub cast: String,
 }
 
-/// A new id for what one of a sender's blocks casts (`Load::cast`): one
-/// no other block, nor any Plays, is likely ever to have.
+/// Creates a random id for [`Load::cast`].
 pub fn cast_id() -> String {
     let bytes: [u8; 16] = rand::random();
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -223,7 +250,7 @@ fn own_speed() -> f64 {
 }
 
 impl Load {
-    /// `url` from its start, with nothing changed.
+    /// Creates a request that plays `url` from its start, without changes.
     pub fn new(url: impl Into<String>) -> Self {
         Self {
             url: url.into(),
@@ -247,53 +274,72 @@ impl Load {
     }
 }
 
-/// What a sender asks of a receiver.
+/// A request from a sender to a receiver.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Command {
-    /// Play this in place of what it played.
+    /// Load this media, and replace the current media.
     Load(Box<Load>),
+    /// Start or resume playback.
     Play,
+    /// Pause playback.
     Pause,
-    /// Go to this many seconds in.
+    /// Move to another position.
     Seek {
+        /// The new position, in seconds.
         time: f64,
     },
-    /// Play this many times as fast: 1 at its own speed.
+    /// Change the playback speed.
     Speed {
+        /// The new speed. The normal speed is 1.0.
         speed: f64,
     },
-    /// Pause, and show the next frame, or the one before where not
-    /// `forward`.
+    /// Pause, and move by one frame.
     Step {
+        /// Whether to show the next frame. If it is `false`, the receiver
+        /// shows the previous frame.
         forward: bool,
     },
+    /// Change the volume.
     Volume {
+        /// The new volume, from 0.0 to 1.0.
         volume: f32,
+        /// Whether the sound is muted.
         muted: bool,
     },
-    /// Play these streams.
+    /// Change the streams that play.
     Tracks {
+        /// The new video stream.
         video: Pick,
+        /// The new audio stream.
         audio: Pick,
     },
-    /// Show these subtitles, or none.
+    /// Change the subtitles.
     Subtitles {
+        /// The new subtitles, or `None` to hide them.
         subtitles: Option<Subtitles>,
     },
-    /// Play it so changed.
+    /// Change how the picture, the sound and the subtitles are shown.
     Changes(Changes),
-    /// Say what it's doing.
+    /// Report the current status.
     Status,
-    /// Stop playing: the cast is over.
+    /// Stop playback and end the cast.
     Stop,
 }
 
 impl Command {
-    /// It, as a receiver acts on it, else why not: URLs only of a network
-    /// stream, subtitles only from `http` and `https`, numbers
-    /// finite and in their ranges, the picture and the sound never off,
-    /// and titles and names cut short.
+    /// Makes sure that a receiver can safely use this command.
+    ///
+    /// Titles and names that are too long are cut.
+    ///
+    /// # Errors
+    ///
+    /// Returns the reason in these cases:
+    ///
+    /// - An address does not have an accepted scheme. Media must come from the
+    ///   network, and subtitles must use `http` or `https`.
+    /// - A number is not finite or is out of range.
+    /// - The video stream or the audio stream is [`Pick::Off`].
     pub fn checked(self) -> Result<Self, String> {
         match self {
             Self::Load(load) => Ok(Self::Load(Box::new(checked_load(*load)?))),
@@ -338,22 +384,22 @@ fn checked_load(mut load: Load) -> Result<Load, String> {
         certificate_checked(cover.certificate.as_deref(), &cover.url)?;
     }
     played_checked(load.video, load.audio)?;
-    load.title = shown(&load.title, MOST_TITLE);
+    load.title = shown(&load.title, MAX_TITLE);
     for tag in [&mut load.artist, &mut load.album, &mut load.album_artist] {
-        let text = tag.take().map(|text| shown(&text, MOST_TITLE));
+        let text = tag.take().map(|text| shown(&text, MAX_TITLE));
         *tag = text.filter(|text| !text.is_empty());
     }
     load.changes = checked_changes(load.changes)?;
-    if load.cast.len() > MOST_CAST {
+    if load.cast.len() > MAX_CAST {
         return Err(format!("a cast id of {} bytes", load.cast.len()));
     }
     Ok(load)
 }
 
-/// Whether a receiver plays at `speed`: no more than `MOST_SPEED` times
+/// Whether a receiver plays at `speed`: no more than `MAX_SPEED` times
 /// faster or slower than its own.
 fn played_speed_checked(speed: f64) -> Result<(), String> {
-    if speed.is_finite() && (1.0 / MOST_SPEED..=MOST_SPEED).contains(&speed) {
+    if speed.is_finite() && (1.0 / MAX_SPEED..=MAX_SPEED).contains(&speed) {
         return Ok(());
     }
     Err(format!("played {speed} times as fast"))
@@ -375,12 +421,12 @@ fn checked_changes(changes: Changes) -> Result<Changes, String> {
         (changes.audio_delay, "a sound delay"),
         (changes.subtitle_delay, "a subtitle delay"),
     ] {
-        if !(delay.is_finite() && delay.abs() <= MOST_DELAY) {
+        if !(delay.is_finite() && delay.abs() <= MAX_DELAY) {
             return Err(format!("{what} of {delay} seconds"));
         }
     }
     let speed = changes.subtitle_speed;
-    if !(speed.is_finite() && (1.0 / MOST_SPEED..=MOST_SPEED).contains(&speed)) {
+    if !(speed.is_finite() && (1.0 / MAX_SPEED..=MAX_SPEED).contains(&speed)) {
         return Err(format!("subtitles sped up {speed} times"));
     }
     if changes.turns > 3 {
@@ -389,7 +435,7 @@ fn checked_changes(changes: Changes) -> Result<Changes, String> {
     // A crop of 0 cuts the bars.
     let crop = changes.crop.filter(|&crop| crop != 0.0);
     for shape in [changes.aspect, crop].into_iter().flatten() {
-        if !(shape.is_finite() && (1.0 / MOST_SHAPE..=MOST_SHAPE).contains(&shape)) {
+        if !(shape.is_finite() && (1.0 / MAX_SHAPE..=MAX_SHAPE).contains(&shape)) {
             return Err(format!("a picture's shape of {shape}"));
         }
     }
@@ -403,7 +449,7 @@ fn checked_changes(changes: Changes) -> Result<Changes, String> {
 /// letters, digits, `_` and `-`, a few of them.
 fn word_checked(word: &str) -> Result<(), String> {
     let letter = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
-    if word.len() > MOST_WORD || !word.bytes().all(letter) {
+    if word.len() > MAX_WORD || !word.bytes().all(letter) {
         return Err(format!("a setting called {word:?}"));
     }
     Ok(())
@@ -440,7 +486,7 @@ fn certificate_checked(certificate: Option<&str>, url: &str) -> Result<(), Strin
     let inside = certificate
         .strip_prefix("-----BEGIN CERTIFICATE-----\n")
         .and_then(|rest| rest.strip_suffix("\n-----END CERTIFICATE-----\n"));
-    if certificate.len() > MOST_CERTIFICATE
+    if certificate.len() > MAX_CERTIFICATE
         || !inside.is_some_and(|inside| !inside.is_empty() && inside.bytes().all(base64))
     {
         return Err("a certificate that isn't one".into());
@@ -500,7 +546,7 @@ fn subtitles_checked(subtitles: Option<&Subtitles>) -> Result<(), String> {
 }
 
 /// The longest name or version a Plays is shown by, in characters.
-pub(crate) const MOST_NAME: usize = 64;
+pub(crate) const MAX_NAME: usize = 64;
 
 /// `text` as it's shown, at most `most` characters, with no space after
 /// where it's cut.
@@ -509,48 +555,52 @@ pub(crate) fn shown(text: &str, most: usize) -> String {
     cut.trim_end().to_owned()
 }
 
-/// What a receiver is doing.
+/// The playback state of a receiver.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
-    /// Opening the media, or waiting for more of it.
+    /// The receiver opens the media, or waits for more data.
     Buffering,
+    /// The media is playing.
     Playing,
+    /// The media is paused.
     Paused,
-    /// Played to the end.
+    /// The media played to its end.
     Ended,
 }
 
-/// What a receiver is doing, and where.
+/// The playback status of a receiver.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Status {
+    /// The playback state.
     pub state: State,
-    /// Where it is in the media, in seconds.
+    /// The position in the media, in seconds.
     pub position: f64,
-    /// How long the media is, once it knows.
+    /// The duration of the media, in seconds, if it is known.
     #[serde(default)]
     pub duration: Option<f64>,
-    /// How fast it plays: 1 at its own speed.
+    /// The playback speed. The normal speed is 1.0.
     #[serde(default = "own_speed")]
     pub speed: f64,
 }
 
-/// What a sender hears as the receiver plays.
+/// Something that happened on the receiver.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Event {
-    /// It played to the end. The cast goes on: it's loaded again, or sent
-    /// elsewhere in it, to play on.
+    /// The media played to its end. The cast continues, so the sender can load
+    /// other media or seek.
     Ended,
-    /// Its window was closed there. The cast is over.
+    /// The window on the receiver was closed. The cast is over.
     Stopped,
-    /// It plays something else there now. The cast is over.
+    /// The receiver plays something else now. The cast is over.
     Replaced,
-    /// It couldn't play it, as this says. The cast is over.
+    /// The receiver cannot play the media. Contains the reason. The cast is
+    /// over.
     Failed(String),
-    /// The connection to it ended. The cast is over.
+    /// The connection to the receiver ended. The cast is over.
     Gone,
-    /// It forgot this Plays, which pairs with it again to cast to it. The
-    /// cast is over.
+    /// The receiver removed the pairing with this sender. The cast is over,
+    /// and the sender must pair again.
     Forgotten,
 }
 

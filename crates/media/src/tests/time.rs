@@ -120,8 +120,8 @@ fn a_time_is_read_as_far_as_its_minutes_can_be_counted() {
 
 #[test]
 fn a_whole_number_is_only_digits() {
-    assert_eq!(whole("2000"), Some(2000));
+    assert_eq!(parse_whole_number("2000"), Some(2000));
     for given in ["", "+1", "-1", "1.5", " 1", "1e3"] {
-        assert_eq!(whole(given), None, "{given:?}");
+        assert_eq!(parse_whole_number(given), None, "{given:?}");
     }
 }

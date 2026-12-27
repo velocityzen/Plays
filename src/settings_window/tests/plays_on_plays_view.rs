@@ -64,10 +64,11 @@ fn its_switches_set_receiving_and_looking_and_it_shows_what_it_tells(cx: &mut Te
     click(&mut settings, "plays-receive");
     assert!(casting(&mut settings).receive);
     wait_until(&mut settings, |cx| {
-        cx.update(|cx| Receiving::told(cx).is_some())
+        cx.update(|cx| Receiving::advertised_capabilities(cx).is_some())
     });
     settings.run_until_parked();
-    let said = settings.update(|_, cx| plays::said(&Receiving::told(cx).unwrap()));
+    let said =
+        settings.update(|_, cx| plays::describe(&Receiving::advertised_capabilities(cx).unwrap()));
     let shown = text_in(&mut settings, "plays-told");
     assert!(shown.contains(&said), "{shown:?} says {said:?}");
     click(&mut settings, "plays-receive");
@@ -98,7 +99,7 @@ fn it_says_why_other_plays_cant_cast_here(cx: &mut TestAppContext) {
     cx.update(|_, cx| Receiving::keep_in(kept(), cx));
     click(&mut settings, "plays-receive");
     wait_until(&mut settings, |cx| {
-        cx.update(|cx| Receiving::failed(cx).is_some())
+        cx.update(|cx| Receiving::failure(cx).is_some())
     });
     settings.run_until_parked();
     let shown = text_in(&mut settings, "plays-told");

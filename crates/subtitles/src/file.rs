@@ -1,26 +1,38 @@
-//! Subtitle files read from disk: whole, as most are, if they're no
-//! longer than a subtitle file is; or the start of one alone, enough to
-//! say what it is.
+//! Reads subtitle files from disk, with a limit on their size.
 
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
 
-/// A subtitle file longer than this isn't read: a long film's are a few
-/// megabytes.
+/// Largest size of a subtitle file that [`read`] accepts, in bytes.
+///
+/// The limit is 64 MiB. The subtitles of a long film are a few megabytes.
 pub const MAX_BYTES: u64 = 64 << 20;
 
-/// How much of a file says what it is: a TTML file's root, with its
-/// language, past any prolog.
+/// Number of bytes that [`start`] reads, which is 64 KiB.
+///
+/// It is enough to recognize the format of a file, and the language of a TTML
+/// file.
 pub const START_BYTES: u64 = 64 << 10;
 
-/// The file at `path` read whole, if it's no longer than `MAX_BYTES`.
+/// Reads the whole file at `path`.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be opened or read. Returns an error of
+/// the kind [`io::ErrorKind::FileTooLarge`] if the file is longer than
+/// [`MAX_BYTES`].
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     read_at_most(path, MAX_BYTES)
 }
 
-/// The first `START_BYTES` of the file at `path`, all of it where it's
-/// shorter.
+/// Reads the first [`START_BYTES`] of the file at `path`.
+///
+/// The result is shorter if the file is shorter.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be opened or read.
 pub fn start(path: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(path)?

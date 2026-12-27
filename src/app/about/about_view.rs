@@ -1,7 +1,9 @@
-//! The About window: the app's icon, name, version, the day it was built,
-//! a link to its repository and its copyright, in a small window of its
-//! own, as macOS apps have it. On macOS the icon is the app bundle's, when
-//! it runs from one (`about_view+macos.rs`); otherwise it's drawn.
+//! The About window.
+//!
+//! It shows the app icon, the name, the version, the build date, a link to the
+//! repository, and the copyright. On macOS, the icon comes from the app bundle
+//! if Plays runs from one (`about_view+macos.rs`). Otherwise the window draws
+//! the icon itself.
 
 use std::sync::Arc;
 
@@ -30,8 +32,9 @@ mod os;
 #[path = "about_view+linux.rs"]
 mod os;
 
-/// The link to the app's repository, which opens it in the browser:
-/// "github.com/velocityzen/Plays".
+/// Creates a link that opens the repository in the browser.
+///
+/// `id` is the id of the element. The text is the URL without `https://`.
 pub fn repository_link(id: &'static str) -> Button {
     let shown = REPOSITORY
         .trim_start_matches("https://")
@@ -42,6 +45,7 @@ pub fn repository_link(id: &'static str) -> Button {
         .on_click(|_, _, cx| cx.open_url(REPOSITORY))
 }
 
+/// The content of the About window.
 pub struct AboutView {
     /// The icon the app bundle has, when it runs from one.
     icon: Option<Arc<Image>>,
@@ -54,8 +58,10 @@ struct AboutWindow(WindowHandle<AboutView>);
 impl Global for AboutWindow {}
 
 impl AboutView {
-    /// Bring the About window to the front, opening it if it isn't open,
-    /// on the screen in use (`screens::in_use`).
+    /// Brings the About window to the front.
+    ///
+    /// If the window is not open, it opens on the screen in use
+    /// (`screens::in_use`).
     pub fn open_window(cx: &mut App) {
         if let Some(handle) = cx.try_global::<AboutWindow>().map(|open| open.0)
             && handle

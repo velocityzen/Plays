@@ -211,7 +211,7 @@ fn a_script_calls_commands_on_its_window_and_block(cx: &mut TestAppContext) {
     );
     wait_until(&mut cx, |cx| {
         window
-            .read_with(cx, |player_window, _| player_window.players().len())
+            .read_with(cx, |player_window, _| player_window.all_blocks().len())
             .unwrap()
             == 2
     });

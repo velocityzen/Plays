@@ -1,6 +1,6 @@
-//! The settings file, at the foot of the sidebar, and its menu (`file`):
-//! show it in its folder, save a copy of it somewhere else, take the
-//! settings from such a copy, or put every setting back as Plays came.
+//! The settings file at the bottom of the sidebar, with its menu. The user can
+//! show the file, export a copy, import a copy, and reset all settings. See
+//! `file`.
 
 use std::path::Path;
 
@@ -60,7 +60,7 @@ pub(super) fn file_menu(
     let row = focus::tab_stop("settings-file", Some(radius::ROW), row);
     Popover::new("settings-file-backdrop", row)
         .anchor(Corner::BottomLeft, point(px(0.), -menu::GAP))
-        .when(view.file_menu.drawn(cx), |this| {
+        .when(view.file_menu.is_visible(cx), |this| {
             this.menu(menu(theme, cx), view.file_menu)
         })
         .on_dismiss(cx.listener(|view, _, _, cx| {

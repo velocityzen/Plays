@@ -1,32 +1,38 @@
-//! Events: what changes in the app, its windows and their blocks, told to
-//! whoever listens (`listen`), as the command line does through the
-//! socket. Each is a JSON object, `{type, payload}`; the payload of one
-//! about a window or a block has its `window_id` and `window_title`, and
-//! `block_id` and `block_title`: each id with the title it shows.
+//! Events, which report what changes in the app, its windows and their blocks.
 //!
-//! A listener hears the app's events (`Scope::App`: windows opening,
-//! closing, renamed and coming to the front, outputs, devices, settings,
-//! the panels shown over the video, keys, commands run, and the socket's
-//! clients connecting and leaving), one window's (`Scope::Window`: its own,
-//! its blocks' and how they play), or all of them. Where a file plays is
-//! told as how far through it is, from 0 to 1, in seconds and by frame
-//! (`playhead`). A block's position is told only to those who ask for it,
-//! at most once a second. Readers ignore events and fields they don't
-//! know, so later versions can add them.
+//! An event is a JSON object, `{type, payload}`. The payload of an event about
+//! a window starts with `window_id` and `window_title`. For an event about a
+//! block, `block_id` and `block_title` follow. Readers must ignore events and
+//! fields that they do not know, so that later versions can add more.
 //!
-//! What changed is found by looking (`look`): at what the app, its windows
-//! and blocks are like, against what the last look saw (`seen`), as
-//! whatever changes tells of it (`crate::app::changes`): a command done, a
-//! window, or a block's change record as it ticks. So each change is told
-//! once, whatever made it: a command, a click, or the file itself, opening
-//! or ending. Settings, which change where they're kept, are told as they
-//! change. Nothing is looked at while no one listens, nor while nothing
-//! changes. A block that plays tells where it is as it ticks (`moved`).
-//! As the app quits (`quit`), each window still open is told closing, then
-//! `app.quit`, which every listener hears, one window's too.
+//! # Listeners
 //!
-//! A listener may set cues too (`cues`): a block reaching a time or a
-//! frame, told to it alone, once, as the block ticks there.
+//! A listener hears the events of a [`Scope`]: the app, one window, or
+//! everything. The command line listens over the socket.
+//!
+//! A listener hears the positions of blocks only if it asks for them, at most
+//! once a second for each block. An event gives a position as a part of the
+//! file from 0 to 1, in seconds, and as the number of a frame ([`playhead`]).
+//!
+//! A listener can also set a cue ([`cues`]). A cue reports once that a block
+//! reached a time or a frame, and only the listener that set it hears it.
+//!
+//! # How changes are found
+//!
+//! [`look`] compares the app with what it saw the last time, and sends an
+//! event for each difference. The app calls it after anything that can change
+//! a window, a block, an output or a device (`crate::app::changes`). Each
+//! change is therefore reported once, whether a command, a click or the file
+//! itself caused it. Nothing is compared while no one listens.
+//!
+//! Some events do not come from [`look`]:
+//!
+//! - Changes of settings are sent as soon as the settings change.
+//! - A block that plays reports its position as it ticks ([`moved`]).
+//! - Commands and clients of the socket are reported directly
+//!   ([`command_run`], [`client_connected`], [`client_left`]).
+//! - As the app quits, [`quit`] reports that each window closes. Then it sends
+//!   `app.quit` to every listener.
 
 pub mod cues;
 pub mod kinds;
@@ -53,13 +59,13 @@ use crate::hotkeys::{self, Hotkeys};
 use crate::id::Id;
 use crate::settings::{FloatOnTop, Settings, fields};
 
-/// How often a block's position is told, at most, to those who ask.
+/// The shortest time between two reports of the position of one block.
 pub const POSITION_EVERY: Duration = Duration::from_secs(1);
 
-/// The kind of a cue's event, whose type is the cue's name.
+/// The kind of the event of a cue. Its type in JSON is the name of the cue.
 pub const CUE: &str = "cue";
 
-/// Something that changed: `{type, payload}`, as it goes out.
+/// A change in the app. In JSON, it is `{type, payload}`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub kind: &'static str,
@@ -89,7 +95,8 @@ struct Reach {
 }
 
 impl Event {
-    /// Its type: its kind, or a cue's name.
+    /// Returns the type of the event in JSON. This is the name of the cue for
+    /// a cue, and `kind` for other events.
     pub fn name(&self) -> &str {
         self.cue.as_deref().unwrap_or(self.kind)
     }
@@ -166,7 +173,7 @@ impl Event {
         }
     }
 
-    /// Whether a listener to `scope` hears it.
+    /// Returns `true` if a listener with the scope `scope` hears this event.
     pub fn heard_in(&self, scope: Scope) -> bool {
         match scope {
             Scope::All => true,
@@ -191,16 +198,18 @@ fn with_ids(payload: Value, window: &WindowSeen, block: Option<&BlockSeen>) -> V
     Value::Object(ids)
 }
 
-/// Whose events a listener hears.
+/// The events that a listener hears.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// The app's: windows opening, closing, renamed and coming to the
-    /// front; outputs, where the sound goes, devices to cast to, settings,
-    /// keys, and commands run.
+    /// The events of the app.
+    ///
+    /// They cover the windows that open, close, get a label or come to the
+    /// front, the audio outputs, and the devices to cast to. They also cover
+    /// settings, keys, commands that run, and clients of the socket.
     App,
-    /// One window's: its own, its blocks', and how they play.
+    /// The events of one window, of its blocks, and of how they play.
     Window(Id),
-    /// Everything.
+    /// All events.
     All,
 }
 
@@ -232,14 +241,16 @@ struct Events {
 
 impl Global for Events {}
 
-/// Tell what settings change, and the keys with them, as they change.
+/// Starts to send events for changes of the settings and of the keys. Call it
+/// once, as the app starts.
 pub fn register(cx: &mut App) {
     cx.observe_global::<Settings>(settings_changed).detach();
 }
 
-/// Hear `scope`'s events from now on, and, with `positions`, where each
-/// block is, to start with and as it plays. Dropping what this hands back
-/// stops them.
+/// Starts to listen to the events of `scope`, and returns the receiver for
+/// them.
+///
+/// `positions` is the same as in [`listen_into`]. Drop the receiver to stop.
 #[cfg(test)]
 pub fn listen(
     scope: Scope,
@@ -251,8 +262,12 @@ pub fn listen(
     receiver
 }
 
-/// Hear `scope`'s events from now on, as `listen` does, sent to `sender`,
-/// to which the cues it sets are told too (`cues::cue`).
+/// Starts to listen to the events of `scope`, and sends them to `sender`.
+///
+/// If `positions` is `true`, the listener also hears the positions of blocks,
+/// from their current positions on. It does not hear a current position that
+/// was already sent to another listener. Pass a clone of `sender` to
+/// [`cues::cue`] to set cues for this listener. Close the receiver to stop.
 pub fn listen_into(scope: Scope, positions: bool, sender: UnboundedSender<Event>, cx: &mut App) {
     if !listened(cx) {
         // What changes is told from now on.
@@ -292,8 +307,8 @@ fn listened(cx: &mut App) -> bool {
     !events.listening.is_empty()
 }
 
-/// How many listen, forgetting those who stopped: a test goes on once
-/// what it runs on another thread does.
+/// Returns the number of listeners. It removes those that stopped before it
+/// counts.
 #[cfg(test)]
 pub fn listeners(cx: &mut App) -> usize {
     if !listened(cx) {
@@ -314,10 +329,14 @@ fn tell(event: &Event, cx: &App) {
     }
 }
 
-/// Look at the app, and tell what changed since it was last looked at.
+/// Compares the app with what it saw the last time, and sends an event for
+/// each difference.
 ///
-/// Not while a window or a block is being updated: it reads every one, as
-/// `api::run` runs a command.
+/// It also sends the positions that are due, and removes the cues of blocks
+/// that closed. It does nothing if no one listens.
+///
+/// Do not call it while a window or a block is being updated, because it reads
+/// all of them.
 pub fn look(cx: &mut App) {
     if !listened(cx) {
         return;
@@ -365,10 +384,12 @@ fn see(cx: &mut App) -> Seen {
     }
 }
 
-/// The app quits: what changed since the last look is told, then each
-/// window still open closing, its blocks first, as closing it would, then
-/// `app.quit`, which every listener hears. The socket writes them out as it
-/// quits (`socket::server`), as nothing else runs then.
+/// Sends the last events, as the app quits.
+///
+/// It sends what changed since the last look. Then it reports that each block
+/// and each window closes. Last, it sends `app.quit`, which every listener
+/// hears. The socket must write these events itself, because no other task
+/// runs after this.
 pub fn quit(cx: &mut App) {
     if !listened(cx) {
         return;
@@ -388,7 +409,7 @@ pub fn quit(cx: &mut App) {
     tell(&Event::to_everyone("app.quit", json!({})), cx);
 }
 
-/// For tests: how often the app was looked at for what changed.
+/// The number of times that the app was compared, for tests.
 #[cfg(test)]
 #[derive(Default)]
 pub struct Looked(pub usize);
@@ -422,7 +443,7 @@ fn positions(seen: &Seen, cx: &mut App) {
     cx.global_mut::<Events>().told = told;
 }
 
-/// Whether anyone listening asked where each block is.
+/// Returns `true` if a listener asked for the positions of blocks.
 pub fn positions_wanted(cx: &App) -> bool {
     cx.try_global::<Events>().is_some_and(|events| {
         (events.listening.iter())
@@ -430,8 +451,12 @@ pub fn positions_wanted(cx: &App) -> bool {
     })
 }
 
-/// The block `id` is at `position` as it ticks: told to those who asked,
-/// as `positions` tells it, once it has opened, as the last look saw.
+/// Reports that the block `id` is at `position`, in seconds.
+///
+/// A block calls it as it ticks. The event goes to the listeners that asked
+/// for positions, at most once in [`POSITION_EVERY`], and only if the position
+/// changed. It does nothing until [`look`] saw that the file of the block
+/// opened.
 pub fn moved(id: Id, position: f64, cx: &mut App) {
     let now = ui::now(cx);
     let Some(events) = cx.try_global::<Events>() else {
@@ -469,8 +494,10 @@ fn position_at(window: &WindowSeen, block: &BlockSeen, position: f64) -> Event {
     Event::block("block.playback.position", window, block, payload)
 }
 
-/// `invocation` is about to run, from where it came: told to the app's
-/// listeners before anything it changes.
+/// Reports that `invocation` is about to run. Call it before the command
+/// changes anything.
+///
+/// `command` is the id of the command.
 pub fn command_run(invocation: &Invocation, command: &'static str, cx: &App) {
     let mut payload = json!({
         "command": command,
@@ -485,14 +512,14 @@ pub fn command_run(invocation: &Invocation, command: &'static str, cx: &App) {
     tell(&Event::app("app.command_run", payload), cx);
 }
 
-/// A client connected to the socket, numbered `client`: told to the
-/// app's listeners.
+/// Reports that a client connected to the socket. `client` is its number.
 pub fn client_connected(client: u64, cx: &App) {
     let payload = json!({"client_id": client});
     tell(&Event::app("app.client_connected", payload), cx);
 }
 
-/// The client numbered `client` went: told to the app's listeners.
+/// Reports that the client with the number `client` disconnected from the
+/// socket.
 pub fn client_left(client: u64, cx: &App) {
     tell(
         &Event::app("app.client_left", json!({"client_id": client})),

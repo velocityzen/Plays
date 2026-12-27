@@ -1,5 +1,4 @@
-//! Whether a video's enhancement layer is worth composing, from its first
-//! picture: what a cast is planned by, before any of it is sent.
+//! Finds out whether the enhancement layer of a video changes the picture.
 
 use ffmpeg::format::context::Input;
 use ffmpeg::{Packet, Rational, frame};
@@ -10,15 +9,18 @@ use decoders::Opening;
 use crate::{Composer, Found, Layers};
 
 /// Packets read at most for the first picture of both layers.
-const MOST_READ: usize = 256;
+const MAX_READ: usize = 256;
 
-/// Whether the enhancement layer of `input`'s video `stream` adds to its
-/// base layer, as the RPU of its first picture says (`Composer::adds`): a
-/// full enhancement layer (FEL) does, a minimal one (MEL) adds nothing.
-/// False where it has no enhancement layer, one that isn't there after
-/// all, or one this doesn't compose. Reads `input` from its start where
-/// the video has an enhancement layer, and goes back there.
-pub fn adds_to(input: &mut Input, stream: usize) -> bool {
+/// Returns `true` if the enhancement layer of a video changes the picture.
+///
+/// `stream` is the index of the video in `input`. The answer comes from the RPU
+/// of the first picture, as in [`Composer::changes_picture`]. The result is
+/// `false` if there is no enhancement layer, or if this crate cannot compose
+/// it.
+///
+/// If the video has an enhancement layer, the function reads packets from the
+/// start of `input`, and then seeks to the start again.
+pub fn changes_picture(input: &mut Input, stream: usize) -> bool {
     let Some((base, layer)) = first_pictures(input, stream) else {
         return false;
     };
@@ -26,7 +28,7 @@ pub fn adds_to(input: &mut Input, stream: usize) -> bool {
     // enhancement layer in two.
     Composer::of(&base)
         .or_else(|| Composer::of(&layer))
-        .is_some_and(|composer| composer.adds())
+        .is_some_and(|composer| composer.changes_picture())
 }
 
 /// The first picture of `input`'s video `stream`, and of its enhancement
@@ -64,7 +66,7 @@ fn read_first(
 ) -> Option<(frame::Video, frame::Video)> {
     let mut first: Option<frame::Video> = None;
     let mut packet = Packet::empty();
-    for _ in 0..MOST_READ {
+    for _ in 0..MAX_READ {
         packet.read(input).ok()?;
         let index = packet.stream();
         if index == stream {

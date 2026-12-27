@@ -1,5 +1,7 @@
-//! MP4's boxes (ISO/IEC 14496-12): their headers, each its type and size,
-//! and the boxes a run of bytes, or a file, holds.
+//! Reads the boxes that an MP4 file consists of (ISO/IEC 14496-12).
+//!
+//! A box has a type of four bytes, a size and its contents, which can be more
+//! boxes.
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -38,7 +40,10 @@ pub(crate) fn boxes(mut rest: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
     })
 }
 
-/// Into `buffer`, as much of `span` as it holds; none if it can't be read.
+/// Reads a span of a file into `buffer` and returns the bytes.
+///
+/// The span is a start and an end, in bytes. If it is longer than `buffer`,
+/// only its first part is read. Returns `None` if the file cannot be read.
 pub fn read_span<'a, F: Read + Seek>(
     file: &mut F,
     (start, end): (u64, u64),
@@ -52,8 +57,11 @@ pub fn read_span<'a, F: Read + Seek>(
     Some(buffer)
 }
 
-/// `each` box from `span`'s start to its end, its type and the span of
-/// its content, as far as they're whole and their headers can be read.
+/// Calls `each` for every box in a span of a file.
+///
+/// `each` gets the file, the type of the box, and the start and end of its
+/// contents in the file. The function stops at the first box that is
+/// incomplete or not valid.
 pub fn each_box<F: Read + Seek>(
     file: &mut F,
     (mut at, end): (u64, u64),

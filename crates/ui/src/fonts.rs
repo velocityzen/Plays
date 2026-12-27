@@ -1,12 +1,11 @@
-//! The fonts installed: what a font setting can name, the subtitles' in
-//! Plays' Settings window, palette and API, and what the UI's font is
-//! picked from.
+//! The installed fonts.
 
 use gpui::{App, SharedString};
 
-/// The font families installed, sorted, for a font setting's choices. It
-/// leaves out the system's hidden fonts, and the fonts gpui falls back to
-/// on other systems, which it lists whether they are installed or not.
+/// Returns the names of the installed font families, in alphabetical order.
+///
+/// The list does not contain the hidden fonts of the system. It also does not
+/// contain fallback fonts that gpui reports but that are not installed.
 pub fn installed_fonts(cx: &App) -> Vec<SharedString> {
     const FALLBACKS: &[&str] = &[
         "Helvetica",

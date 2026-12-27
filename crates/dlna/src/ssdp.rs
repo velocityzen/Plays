@@ -1,6 +1,8 @@
-//! SSDP, how UPnP devices are found: a search multicast to the group, which
-//! devices answer, and the NOTIFYs they multicast as they come and go. Each
-//! is a datagram with an HTTP head and no body. There's a group for IPv4,
+//! SSDP, the protocol that finds UPnP devices.
+//!
+//! A program sends a search to a multicast group, and devices answer it.
+//! Devices also announce when they appear and when they go away. Each message
+//! is one datagram with HTTP headers and no body. There is one group for IPv4,
 //! and one for IPv6 on each link.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};

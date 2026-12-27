@@ -927,7 +927,7 @@ fn about_offers_to_move_plays_where_it_was_downloaded(cx: &mut TestAppContext) {
     assert!(!shows(&mut settings, "updates-move"), "not offered");
     let moving = updates::Moving {
         from: "/Downloads/Plays.app".into(),
-        into: Vec::new(),
+        destinations: Vec::new(),
         trash: |_| Ok(()),
     };
     settings.update(|_, cx| updates::offer_move(moving, cx));
@@ -1637,5 +1637,5 @@ fn settings_are_resized_by_their_frame_with_their_buttons_where_every_windows_ar
     testing::click(&mut settings, "resize-bottom-right");
     settings.run_until_parked();
     assert_eq!(settings.resized_from(), [ResizeEdge::BottomRight]);
-    testing::buttons_in_place(&mut settings, "settings-title", "minimize-window");
+    testing::assert_buttons_in_place(&mut settings, "settings-title", "minimize-window");
 }

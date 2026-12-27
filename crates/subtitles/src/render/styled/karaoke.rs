@@ -1,5 +1,5 @@
-//! Karaoke sweeps part way through: as far across a syllable as it's sung,
-//! its letters, rules and drawings in their fills.
+//! Karaoke syllables that are partly sung, with the sung part in the fill
+//! color.
 
 use gpui::{Bounds, Pixels, point, px};
 

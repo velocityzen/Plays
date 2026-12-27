@@ -1,8 +1,9 @@
-//! The PIN sheet: a modal sheet over the window whose block was cast to
-//! a TV or speaker that asks for the PIN it shows, or its password, or in
-//! front as it's played through. It shows how pairing goes (`pairing`),
-//! looking at its thread as it goes, and takes the PIN typed, or the
-//! password, hidden as it's typed.
+//! The sheet for a PIN or a password.
+//!
+//! It opens over a window when a device needs to be paired before Plays can
+//! cast to it or play sound through it. The sheet shows the state of the
+//! pairing, and takes the PIN or the password. A password is hidden while the
+//! user types it.
 
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ actions!(pairing, [Confirm, Cancel]);
 
 const CONTEXT: &str = "Pairing";
 
+/// Binds the keys of the sheet: Enter confirms, and Escape cancels.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", Confirm, Some(CONTEXT)),
@@ -31,13 +33,15 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// An event that the sheet emits when it closes.
 #[derive(Clone, Debug)]
 pub enum PairingEvent {
-    /// Paired: what wanted it goes on.
+    /// The pairing succeeded, so the cast or the output can continue.
     Paired,
     Dismiss,
 }
 
+/// The sheet that pairs with one device.
 pub struct PairingSheet {
     /// What it pairs with is called.
     name: String,
@@ -58,9 +62,11 @@ pub struct PairingSheet {
 impl EventEmitter<PairingEvent> for PairingSheet {}
 
 impl PairingSheet {
-    /// Pair with what's called `name`, which `asks` for a PIN or its
-    /// password, starting with `start`, in the place of the sheet as far in
-    /// as `before`, if any.
+    /// Opens the sheet, and starts to pair with the device that has this name.
+    ///
+    /// `asks` says whether the device needs a PIN or a password, and `start`
+    /// starts the pairing. `before` is the sheet that this one replaces, if
+    /// any. The new sheet starts with the opacity of that one.
     pub fn new(
         name: String,
         asks: Asks,
@@ -94,7 +100,8 @@ impl PairingSheet {
         }
     }
 
-    /// Whether it's up, and how far in it is.
+    /// Returns the state of the sheet: whether it is open, and how far it has
+    /// faded in.
     pub fn sheet(&self) -> Sheet {
         self.sheet
     }
@@ -109,19 +116,20 @@ impl PairingSheet {
         }
     }
 
-    /// What it says now.
+    /// Returns the text that the sheet shows.
     #[cfg(test)]
     pub fn says(&self) -> String {
-        self.step.says(&self.name, self.asks).0
+        self.step.message(&self.name, self.asks).0
     }
 
-    /// Its field, for tests to type into and look at.
+    /// Returns the text field of the sheet.
     #[cfg(test)]
     pub fn input(&self) -> &Entity<TextInput> {
         &self.input
     }
 
-    /// The TV shows a PIN, and the sheet waits for it to be typed.
+    /// Returns `true` if the sheet waits for the user to enter the PIN or the
+    /// password.
     #[cfg(test)]
     pub fn wants_pin(&self) -> bool {
         matches!(self.step, Step::Showing { .. })
@@ -182,7 +190,7 @@ impl Render for PairingSheet {
             self.focused = true;
             window.focus(&self.input.focus_handle(cx));
         }
-        let (says, failure) = self.step.says(&self.name, self.asks);
+        let (says, failure) = self.step.message(&self.name, self.asks);
         let failed = matches!(self.step, Step::Failed(_));
         let field = matches!(self.step, Step::Showing { .. } | Step::Checking);
 

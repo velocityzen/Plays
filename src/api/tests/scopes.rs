@@ -314,7 +314,7 @@ fn states(case: &Case, windows: &[PlayerWindowHandle], cx: &mut TestAppContext) 
         windows
             .iter()
             .map(|&window| {
-                let blocks = window.read(cx).unwrap().players();
+                let blocks = window.read(cx).unwrap().all_blocks();
                 blocks
                     .iter()
                     .map(|block| state(case, window, block, cx))
@@ -369,7 +369,7 @@ fn names(windows: &[PlayerWindowHandle], cx: &mut TestAppContext) -> Vec<Vec<Str
         windows
             .iter()
             .map(|window| {
-                let blocks = window.read(cx).unwrap().players();
+                let blocks = window.read(cx).unwrap().all_blocks();
                 blocks
                     .iter()
                     .map(|block| block.read(cx).id().to_string())
@@ -421,7 +421,7 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
                     .unwrap();
                 testing::wait_until(cx, |cx| {
                     cx.update(|cx| {
-                        let blocks = window.read(cx).unwrap().players();
+                        let blocks = window.read(cx).unwrap().all_blocks();
                         blocks.len() == count + 1
                             && blocks
                                 .iter()
@@ -451,7 +451,7 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
 /// drawn.
 fn settle(cx: &mut TestAppContext) {
     // Once what plays has what's due, however long the machine takes.
-    testing::caught_up(cx, Duration::ZERO);
+    testing::wait_until_caught_up(cx, Duration::ZERO);
     // Again while a block's video has yet to show its first frame, or a
     // seek or frame step is on its way, as its window goes on drawing it
     // till it's there: one opening alongside others, prefetching, may
@@ -473,7 +473,7 @@ fn settle(cx: &mut TestAppContext) {
             return;
         }
         if was.as_ref() == Some(&now) {
-            testing::changed_since(seen);
+            testing::wait_for_change(seen);
         }
         was = Some(now);
     }
@@ -486,7 +486,7 @@ fn opened(cx: &mut TestAppContext) -> bool {
         let windows = cx.windows().into_iter();
         windows
             .filter_map(PlayerWindowHandle::of)
-            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
+            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::all_blocks))
             .flatten()
             .all(|block| {
                 let player = block.read(cx).player();
@@ -503,7 +503,7 @@ fn drawing(cx: &mut TestAppContext) -> Vec<(Option<f64>, Option<f64>)> {
         let windows = cx.windows().into_iter();
         windows
             .filter_map(PlayerWindowHandle::of)
-            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::players))
+            .filter_map(|window| window.read(cx).ok().map(PlayerWindow::all_blocks))
             .flatten()
             .filter_map(|block| {
                 let player = block.read(cx).player();
@@ -616,7 +616,7 @@ fn a_block_playing_on_while_others_are_run_on_is_seen_as_it_was(cx: &mut TestApp
     };
     let windows = world(&case, cx);
     let before = states(&case, &windows, cx);
-    let chapters = cx.update(|cx| windows[0].read(cx).unwrap().players()[1].clone());
+    let chapters = cx.update(|cx| windows[0].read(cx).unwrap().all_blocks()[1].clone());
     // Longer than the file of chapters is, at its own speed.
     let long = Duration::from_secs_f64(2.1);
     let mut played = Duration::ZERO;

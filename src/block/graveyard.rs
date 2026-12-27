@@ -1,4 +1,5 @@
-//! Frames that went off screen, kept a moment before they are released.
+//! Pictures that are no longer on screen, which are kept for a moment before
+//! they are released.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,10 +10,11 @@ use gpui::{BackgroundExecutor, Window};
 use crate::hooks::Unhooked;
 use media::Picture;
 
-/// Frames that were on screen wait here for a few display frames before they
-/// are released, so a frame still in flight on the GPU keeps its texture (or,
-/// for a surface, its buffer isn't refilled with a newer frame). The time
-/// they wait is the UI's (`ui::now`).
+/// A place where pictures wait after they leave the screen.
+///
+/// The GPU can still use a picture for a few display frames. The wait keeps
+/// the texture or the buffer of the picture unchanged until then. It is
+/// measured with the clock of the UI (`ui::now`).
 #[derive(Clone)]
 pub struct Graveyard {
     buried: Rc<RefCell<Vec<Buried>>>,
@@ -28,7 +30,8 @@ type Buried = (Picture, Instant);
 const RELEASE_DELAY: Duration = Duration::from_millis(60);
 
 impl Graveyard {
-    /// Empty, waiting by the time of the UI on `executor`.
+    /// Creates an empty graveyard. It uses the time of the UI that runs on
+    /// `executor`.
     pub fn new(executor: &BackgroundExecutor) -> Self {
         Self {
             buried: Rc::default(),
@@ -42,20 +45,22 @@ impl Graveyard {
         Hooked::now(&self.executor)
     }
 
+    /// Adds a picture that left the screen.
     pub fn bury(&self, picture: Picture) {
         let now = self.now();
         self.buried.borrow_mut().push((picture, now));
     }
 
-    /// Keep `image` in gpui's atlas, buried but drawn again before it
-    /// went.
+    /// Takes `image` out of the graveyard, because it is drawn again. It then
+    /// stays in the texture atlas of gpui.
     pub fn unbury(&self, image: gpui::ImageId) {
         (self.buried.borrow_mut()).retain(
             |(picture, _)| !matches!(picture, Picture::Image(buried) if buried.id == image),
         );
     }
 
-    /// Release frames that have been off screen long enough. Returns whether any are left.
+    /// Releases the pictures that have waited long enough. Returns `true` if
+    /// any pictures are left.
     pub fn collect(&self, window: &mut Window) -> bool {
         let now = self.now();
         let mut pictures = self.buried.borrow_mut();

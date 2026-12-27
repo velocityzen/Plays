@@ -1,10 +1,9 @@
-//! Subtitles drawn into pixels by Plays rather than by gpui: into a
-//! cast's video as it's re-encoded on Linux.
-//! Text is laid out as on a block showing just the picture, `TEXT_HEIGHT` pixels tall,
-//! then drawn at the size of the pixels with the glyphs gpui draws on
-//! screen, clipped lines only within or outside their rectangles, and as
-//! much as their drawings cover each pixel or don't, turned lines drawn
-//! apart and warped where they show.
+//! Draws text subtitles into pixels on the CPU.
+//!
+//! [`text_overlay`] lays the text out for a picture that is `LAYOUT_HEIGHT`
+//! pixels tall and returns a list of [`Paint`] items. [`draw_text`] then draws
+//! the items at the size of a [`Target`], for example a frame of a video. The
+//! letters are the same as those that gpui draws on the screen.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,60 +16,80 @@ use gpui::{
 use crate::ass::{Edge, coverage_mask};
 use crate::render::layout::TextMark;
 use crate::render::paint::{CueLayout, picture_marks};
-use crate::render::theme::TEXT_HEIGHT;
+use crate::render::theme::LAYOUT_HEIGHT;
 pub use crate::typeset::Target;
 
-/// Something text subtitles draw.
+/// One item to draw.
+///
+/// Positions and sizes are in the pixels of the layout, which is
+/// `LAYOUT_HEIGHT` pixels tall. [`draw_text`] scales them to its target.
 pub enum Paint {
-    /// A rounded box behind a row of text.
+    /// A filled box with round corners, for a background or a line under the
+    /// text.
     Box {
+        /// Position and size of the box.
         bounds: Bounds<Pixels>,
+        /// Radius of the corners.
         radius: Pixels,
+        /// Color of the box, with its opacity.
         color: Hsla,
     },
+    /// One letter or emoji.
     Glyph(LineGlyph),
-    /// Paints that show only within `bounds`, or (`inverse`) only outside
-    /// them.
+    /// Items that a rectangle clips.
     Clipped {
+        /// Rectangle that clips the items.
         bounds: Bounds<Pixels>,
+        /// Whether the items show only outside the rectangle.
         inverse: bool,
+        /// Items to draw, in order.
         paints: Vec<Paint>,
     },
-    /// Paints that show only within the shape `edges` outline, or
-    /// (`inverse`) only outside it, as much as it covers each pixel.
+    /// Items that a shape clips.
+    ///
+    /// At the edge of the shape, an item shows by the part of the pixel that
+    /// the shape covers.
     Shaped {
+        /// Edges of the shape.
         edges: Arc<[Edge]>,
+        /// Whether the items show only outside the shape.
         inverse: bool,
+        /// Items to draw, in order.
         paints: Vec<Paint>,
     },
-    /// Paints that make one shape, `grown` by an ellipse as wide across and
-    /// down: drawn apart, each pixel in the color of the paint that covers
-    /// it most, an emoji by its outline, cut out where `cut` covers it, and
-    /// laid over what's under it once.
+    /// Items that form one shape, for example the outline of a line.
+    ///
+    /// The shape is drawn once, so its opacity does not add up where items
+    /// overlap. Each pixel has the color of the item that covers it most.
     Shape {
+        /// Items that form the shape.
         paints: Vec<Paint>,
+        /// Distance by which the shape grows on each side, across and down.
         grown: [f32; 2],
+        /// Items that are cut out of the shape.
         cut: Vec<Paint>,
     },
-    /// Paints drawn through `projection`, in the units they're given in:
-    /// drawn apart as they are, glyphs as much wider about their origins
-    /// as it stretches them, then warped onto what's under them.
+    /// Items that are rotated, slanted or stretched together.
     Turned {
+        /// Transformation of the items, in the pixels of the layout.
         projection: Projection,
+        /// Items to draw, in order.
         paints: Vec<Paint>,
     },
-    /// Paints drawn apart as they are, blurred as `blur` says, in the
-    /// target's pixels as they're scaled to it, then laid over what's
-    /// under them once.
+    /// Items that are blurred together.
     Blurred {
+        /// Kind and strength of the blur.
         blur: Blur,
+        /// Items to draw, in order.
         paints: Vec<Paint>,
     },
 }
 
-/// Lay out the text of `layout`'s cues for a picture shown at `picture`
-/// size, as on a block showing just that picture, `TEXT_HEIGHT` pixels
-/// tall.
+/// Lays out the text of the cues in `layout` and returns the items to draw.
+///
+/// `picture` is the width and height at which the picture shows. Only their
+/// ratio matters, because the layout is always `LAYOUT_HEIGHT` pixels tall. The
+/// result is empty if one of them is not above 0.
 pub fn text_overlay(layout: CueLayout, picture: (f32, f32)) -> Vec<Paint> {
     let (width, height) = picture;
     if width <= 0.0 || height <= 0.0 {
@@ -78,7 +97,7 @@ pub fn text_overlay(layout: CueLayout, picture: (f32, f32)) -> Vec<Paint> {
     }
     let block = Bounds {
         origin: point(px(0.), px(0.)),
-        size: size(px(TEXT_HEIGHT * width / height), px(TEXT_HEIGHT)),
+        size: size(px(LAYOUT_HEIGHT * width / height), px(LAYOUT_HEIGHT)),
     };
     let marks = picture_marks(layout, block, true);
     let mut paints = Vec::new();
@@ -247,10 +266,12 @@ fn blend_kept(
     }
 }
 
-/// Draw text subtitles laid out `TEXT_HEIGHT` tall, scaled to the target.
+/// Draws the items of [`text_overlay`] into `target`, scaled to its height.
+///
+/// `text_system` must be the one that laid out the text.
 pub fn draw_text(target: &mut dyn Target, paints: &[Paint], text_system: &TextSystem) {
     let mut drawing = Drawing {
-        scale: target.size().1 as f32 / TEXT_HEIGHT,
+        scale: target.size().1 as f32 / LAYOUT_HEIGHT,
         shift: [0; 2],
         stretch: 1.0,
         glyphs: GlyphCache::default(),
@@ -1496,7 +1517,10 @@ impl Target for Shaped<'_> {
     }
 }
 
-/// A rounded box, given at `1 / scale` of the target's size.
+/// Draws a filled box with round corners into `target`.
+///
+/// `bounds` and `radius` are multiplied by `scale` to get pixels of the
+/// target. The edges are smooth.
 pub fn fill_rounded(
     target: &mut (impl Target + ?Sized),
     bounds: Bounds<Pixels>,

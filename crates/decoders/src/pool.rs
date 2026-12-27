@@ -1,21 +1,22 @@
-//! A pool of hardware video decoders.
+//! Keeps hardware decoders for later use, and limits decoding in the
+//! background.
 //!
-//! A decoder on the GPU costs more to start than to keep: VideoToolbox
-//! makes its session at the first frame, and closing one blocks for 3 to
-//! 13 ms, with the next session made meanwhile waiting on it. The pool
-//! keeps decoders let go of, flushed, for the next task that decodes a
-//! stream of the same parameters, and closes the rest on a thread of its
-//! own. Where the hardware keeps the pictures a decoder refers to past a
-//! flush (`KEEPS_REFERENCES`), one taken from the pool counts as flushed
-//! by a seek: it's opened anew where decoding starts from a keyframe that
-//! doesn't start afresh (`keyframe::Keyframes::starts_afresh`).
+//! It takes time to start and to close a decoder on the GPU. The pool keeps a
+//! decoder that is no longer used, and gives it to the next task with a stream
+//! of the same parameters. It closes the other decoders on its own thread,
+//! because closing one with VideoToolbox blocks for 3 to 13 ms.
 //!
-//! It also says when background decoding (prefetching, previews) may
-//! decode a packet: the hardware decodes about as many pixels a second in
-//! all whatever the number of decoders, so the background slows
-//! playback once playback takes much of it.
+//! If [`KEEPS_REFERENCES`](crate::KEEPS_REFERENCES) is `true`, a decoder from
+//! the pool can still have pictures of its earlier stream. Treat it like a
+//! decoder after a seek: open it again if the first keyframe does not [start
+//! afresh](crate::keyframe::Keyframes::starts_afresh).
 //!
-//! What it does is set by a `Policy`, which may change as it goes.
+//! The hardware can decode only a certain number of pixels per second, for all
+//! decoders together. Too much decoding in the background, for example for
+//! previews, slows playback down. A background task therefore asks for a
+//! [`Permit`] before each packet, with [`Pool::admit`].
+//!
+//! A [`Policy`] sets what the pool does. It can change at any time.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,37 +38,40 @@ const CAPACITY: f64 = 6.0e9;
 /// How long a playing decoder counts as playing after its last packet.
 const PLAYING_FOR: Duration = Duration::from_millis(250);
 
-/// When background decoding may decode.
+/// The limit for decoding in the background.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Admission {
-    /// Whenever it likes.
+    /// There is no limit.
     Free,
-    /// No more than this many packets decode at once in the background,
-    /// one at least.
+    /// The maximum number of packets that are decoded at the same time. The
+    /// minimum is 1.
     Cap(usize),
-    /// As many as playback leaves room for: 4 while it takes less than a
-    /// sixth of the hardware, 2 below a third, else 1.
+    /// The limit depends on the share of the hardware that playback uses.
+    ///
+    /// At most 4 packets are decoded at the same time if the share is less
+    /// than 1/6. The limit is 2 if it is less than 1/3, and 1 otherwise.
     Adaptive,
 }
 
-/// What the pool does.
+/// The settings of a [`Pool`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Policy {
-    /// Decoders let go of are kept for the next task.
+    /// Whether to keep decoders for the next task.
     pub reuse: bool,
-    /// How many are kept at most, the oldest closed past them.
+    /// The maximum number of decoders to keep. The pool closes the oldest ones
+    /// first.
     pub idle_max: usize,
-    /// How long one is kept unused.
+    /// The maximum time to keep a decoder that nobody uses.
     pub idle_ttl: Duration,
-    /// Decoders are closed on a thread of their own, not the one letting
-    /// go of them.
+    /// Whether to close decoders on a separate thread. If it is `false`, the
+    /// thread that drops a decoder also closes it.
     pub close_apart: bool,
+    /// The limit for decoding in the background.
     pub admission: Admission,
 }
 
 impl Policy {
-    /// None kept: every decoder opened for its task, and closed by the
-    /// thread letting go of it.
+    /// Keeps no decoders. The thread that drops a decoder also closes it.
     pub const NONE: Self = Self {
         reuse: false,
         idle_max: 0,
@@ -75,12 +79,13 @@ impl Policy {
         close_apart: false,
         admission: Admission::Free,
     };
-    /// Decoders closed apart, nothing else.
+    /// Keeps no decoders, but closes them on a separate thread.
     pub const CLOSE_APART: Self = Self {
         close_apart: true,
         ..Self::NONE
     };
-    /// Kept for reuse, four at most, for ten seconds, closed apart.
+    /// Keeps up to four decoders for ten seconds, and closes them on a
+    /// separate thread.
     pub const POOLED: Self = Self {
         reuse: true,
         idle_max: 4,
@@ -90,10 +95,11 @@ impl Policy {
     };
 }
 
-/// What tells decoders of one stream from another's: what VideoToolbox
-/// makes its session of, what FFmpeg puts on each frame from the stream's
-/// parameters where the stream doesn't say (its colors, and its side data,
-/// as a rotation or HDR's mastering), and the threads decoding.
+/// Identifies the stream that a decoder was opened for.
+///
+/// Two streams with the same key can use the same decoder. The key contains
+/// the codec, the size, the pixel format, the extradata, the colors, the side
+/// data and the number of threads.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
     id: u32,
@@ -110,7 +116,8 @@ pub struct Key {
 }
 
 impl Key {
-    /// Of a decoder for the stream of `parameters`, on `threads` threads.
+    /// Creates the key of a decoder for the stream with `parameters`, on
+    /// `threads` threads.
     pub fn new(parameters: &codec::Parameters, threads: usize) -> Self {
         let tags = ffmpeg_safe::Tags::of_parameters(parameters);
         // SAFETY: reading fields of valid parameters; the extradata is as
@@ -153,27 +160,31 @@ impl Key {
     }
 }
 
-/// What a pool has done since its counts were last reset.
+/// The activity of a pool since the last call of [`Pool::reset_stats`]. All
+/// decoders here are on the GPU.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
-    /// Decoders opened on the GPU anew.
+    /// The number of new decoders.
     pub opened: u64,
-    /// Decoders taken from those kept.
+    /// The number of times that a kept decoder was used again.
     pub reused: u64,
-    /// Decoders on the GPU closed.
+    /// The number of closed decoders.
     pub closed: u64,
-    /// Decoders closed by the thread letting go of them, and how long it
-    /// waited for them in all.
+    /// The number of decoders that were not closed on the separate thread, so
+    /// that their caller waited.
     pub close_waits: u64,
+    /// The total time of these waits.
     pub close_waited: Duration,
-    /// Decoders closed for being kept too long, or past how many are.
+    /// The number of kept decoders that were closed because of
+    /// [`Policy::idle_ttl`] or [`Policy::idle_max`].
     pub expired: u64,
-    /// The most decoders on the GPU at once, at work and kept.
+    /// The highest number of open decoders at one time, both used and kept.
     pub peak_open: usize,
-    /// The most kept at once.
+    /// The highest number of kept decoders at one time.
     pub peak_idle: usize,
-    /// Background packets that waited to be decoded, and how long in all.
+    /// The number of background packets that waited for a [`Permit`].
     pub admission_waits: u64,
+    /// The total time of these waits.
     pub admission_waited: Duration,
 }
 
@@ -217,8 +228,10 @@ enum Job {
     Look,
 }
 
-/// Decoders kept, and what's decoding. It's taken as `'static`, as its
-/// decoders give themselves back to it: kept in a static, or leaked.
+/// Keeps decoders, and counts the ones that decode now.
+///
+/// Most methods need a `'static` reference, because each decoder keeps a
+/// reference to its pool. Store the pool in a `static`, or leak it.
 pub struct Pool {
     state: Mutex<State>,
     admitted: Condvar,
@@ -228,15 +241,15 @@ pub struct Pool {
     waits: Condvar,
 }
 
-/// A pool that keeps none, each decoder closed where it's let go of: for
-/// decoding that shares none.
+/// Returns a shared pool that keeps no decoders. Use it if you do not need a
+/// pool.
 pub fn keeping_none() -> &'static Pool {
     static NONE: LazyLock<Pool> = LazyLock::new(|| Pool::new(Policy::NONE));
     &NONE
 }
 
-/// Tells one decoding task from the others, as `Pool::playing` has them,
-/// whichever pool they decode with.
+/// Returns a new id for [`Pool::report_playing`]. Each id is unique in the
+/// process.
 pub fn new_id() -> u64 {
     static IDS: AtomicU64 = AtomicU64::new(1);
     IDS.fetch_add(1, Ordering::Relaxed)
@@ -251,6 +264,7 @@ impl fmt::Debug for Pool {
 }
 
 impl Pool {
+    /// Creates an empty pool.
     pub fn new(policy: Policy) -> Self {
         Self {
             state: Mutex::new(State {
@@ -269,8 +283,8 @@ impl Pool {
         }
     }
 
-    /// Do as `policy` says from now on; decoders kept past what it keeps
-    /// are closed.
+    /// Changes the policy. The pool closes kept decoders that the new policy
+    /// does not allow.
     pub fn set_policy(&'static self, policy: Policy) {
         let closed: Vec<_> = {
             let mut state = self.state.lock();
@@ -289,38 +303,43 @@ impl Pool {
         self.admitted.notify_all();
     }
 
+    /// Returns the current policy.
     pub fn policy(&self) -> Policy {
         self.state.lock().policy
     }
 
+    /// Returns the activity of the pool.
     pub fn stats(&self) -> Stats {
         self.state.lock().stats
     }
 
-    /// Start counting afresh, the peaks from what's open now.
+    /// Sets all counts to 0. The two highest numbers start again with the
+    /// decoders that are open now.
     pub fn reset_stats(&self) {
         let mut state = self.state.lock();
         state.stats = Stats::default();
         state.note_open();
     }
 
-    /// How many decoders on the GPU are at work, and how many kept.
+    /// Returns the number of decoders on the GPU that are used, and the number
+    /// that are kept.
     pub fn counts(&self) -> (usize, usize) {
         let state = self.state.lock();
         (state.active, state.idle.len())
     }
 
-    /// How many background packets wait for room now.
+    /// Returns the number of background packets that wait for a permit.
     pub fn waiting(&self) -> usize {
         self.state.lock().waiting
     }
 
-    /// How many background packets decode now.
+    /// Returns the number of background packets that have a permit.
     pub fn background(&self) -> usize {
         self.state.lock().background
     }
 
-    /// Close every decoder kept, and wait for those closing apart.
+    /// Closes all kept decoders, and waits until the separate thread has
+    /// closed its decoders too.
     pub fn drain(&'static self) {
         let idle = std::mem::take(&mut self.state.lock().idle);
         for idle in idle {
@@ -334,9 +353,11 @@ impl Pool {
         }
     }
 
-    /// Hold `decoder`, opened anew, on the GPU as `hardware` says, as a
-    /// decoder of `key`'s.
-    pub fn opened(
+    /// Adds a new decoder to the pool, and returns it in a [`Pooled`].
+    ///
+    /// `hardware` is the hardware that it uses. The pool keeps the decoder
+    /// later only if this is not `None`. `key` identifies its stream.
+    pub fn register(
         &'static self,
         decoder: ffmpeg::decoder::Video,
         key: Key,
@@ -358,7 +379,9 @@ impl Pool {
         }
     }
 
-    /// One kept for a stream of `key`'s, where the policy reuses them.
+    /// Takes the newest kept decoder with this key.
+    ///
+    /// Returns `None` if there is none, or if the policy does not allow reuse.
     pub fn take(&'static self, key: &Key) -> Option<Pooled> {
         let mut state = self.state.lock();
         if !state.policy.reuse {
@@ -532,9 +555,13 @@ impl Pool {
         drop(expired);
     }
 
-    /// Note that the playing decoder `id` (`new_id`) decodes `pixels` a
-    /// second: playback the background makes room for.
-    pub fn playing(&self, id: u64, pixels: f64) {
+    /// Reports that a decoder is used for playback and decodes `pixels` pixels
+    /// per second.
+    ///
+    /// `id` comes from [`new_id`] and identifies the decoder. Repeat the call
+    /// while the video plays, because the pool forgets the decoder after 250
+    /// ms.
+    pub fn report_playing(&self, id: u64, pixels: f64) {
         self.playing_at(id, pixels, Instant::now());
     }
 
@@ -552,13 +579,14 @@ impl Pool {
         }
     }
 
-    /// The share of the hardware playback takes at `now`, those that
-    /// stopped a while before it let go of.
+    /// Returns the share of the hardware that playback uses at the time `now`.
+    /// The value 1.0 means the full estimated capacity.
     pub fn playing_share(&self, now: Instant) -> f64 {
         share(&mut self.state.lock(), now)
     }
 
-    /// Wait till a background packet may decode, as the policy says.
+    /// Waits until the policy allows the background to decode a packet. Keep
+    /// the permit until the packet is decoded.
     pub fn admit(&'static self) -> Permit {
         let mut state = self.state.lock();
         let started = Instant::now();
@@ -634,7 +662,10 @@ fn share(state: &mut State, now: Instant) -> f64 {
         / CAPACITY
 }
 
-/// A decoder of a pool's: given back to it once let go of.
+/// A decoder that belongs to a [`Pool`].
+///
+/// When this value is dropped, the decoder returns to the pool, which keeps or
+/// closes it.
 pub struct Pooled {
     pool: &'static Pool,
     decoder: Option<ffmpeg::decoder::Video>,
@@ -648,18 +679,20 @@ pub struct Pooled {
 }
 
 impl Pooled {
+    /// Returns the hardware that the decoder uses, or `None` if it works in
+    /// software.
     pub fn hardware(&self) -> Option<Hardware> {
         self.hardware
     }
 
-    /// Whether it was taken from those kept: it holds pictures of the
-    /// stream decoded before, as one flushed by a seek does.
+    /// Returns `true` if the pool kept this decoder from an earlier task. It
+    /// can still have pictures from that task, like a decoder after a seek.
     pub fn reused(&self) -> bool {
         self.reused
     }
 
-    /// Note that it failed to decode something: it isn't kept for another
-    /// task, which would start with whatever state that left it in.
+    /// Marks the decoder as damaged, so that the pool closes it instead of
+    /// keeping it. Call this after a decoding error.
     pub fn spoil(&mut self) {
         self.spoiled = true;
     }
@@ -688,8 +721,8 @@ impl Drop for Pooled {
     }
 }
 
-/// Room for a background packet to decode, while held: counted whatever
-/// the admission, so that one capped later counts those decoding.
+/// The permission to decode one packet in the background. It counts against
+/// the limit until it is dropped.
 pub struct Permit {
     pool: &'static Pool,
 }

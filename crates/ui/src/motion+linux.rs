@@ -1,5 +1,8 @@
-//! The desktop portal's settings, as the desktop has them: KDE and GNOME
-//! say to reduce motion, and GNOME and GTK's desktops whether to animate.
+//! The motion settings of the desktop, from the desktop portal.
+//!
+//! The portal is a service that gives apps access to the settings of the
+//! desktop. KDE and GNOME have a setting to reduce motion. GNOME and other GTK
+//! desktops also have a setting to turn animations off.
 
 use std::pin::pin;
 
@@ -12,8 +15,10 @@ use gpui::App;
 const REDUCED_MOTION: (&str, &str) = (APPEARANCE_NAMESPACE, "reduced-motion");
 const ANIMATIONS: (&str, &str) = ("org.gnome.desktop.interface", "enable-animations");
 
-/// Tell `told` whether the desktop is set to reduce motion, now and each
-/// time either setting changes. With no portal, it's told nothing.
+/// Sends whether the desktop reduces motion, now and after each change of a
+/// setting.
+///
+/// Sends nothing if there is no desktop portal.
 pub fn watch(told: UnboundedSender<bool>, cx: &App) {
     cx.background_executor()
         .spawn(async move {

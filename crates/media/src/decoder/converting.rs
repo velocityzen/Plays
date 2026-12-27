@@ -1,7 +1,10 @@
-//! A player's frames decoded on the GPU made into pictures on a thread of
-//! their own, the next frame decoding meanwhile: one comes out as often as
-//! the slower of the two takes, not as both do. A frame at a time, queued
-//! in the order given; one of a seek since let go of, unmade.
+//! Turns frames that were decoded on the GPU into pictures, on a separate
+//! thread.
+//!
+//! The decoder works on the next frame at the same time. The slower of the two
+//! steps therefore sets the speed, not both together. The thread handles one
+//! frame at a time and keeps their order. A frame of an earlier seek is
+//! dropped.
 
 use std::mem;
 use std::sync::Arc;
@@ -261,7 +264,7 @@ fn make(pictures: &mut Pictures, job: Job, shared: &Arc<Shared>, name: &str) {
     shared.hooks().making_apart();
     let session = Session::apart(shared, name, job.serial);
     pictures.show.frames.set_kept(job.keep.is_some());
-    let made = picture::looking(job.look, || {
+    let made = picture::with_look(job.look, || {
         pictures.picture(&job.frame, job.on_gpu, &session)
     });
     let Some(picture) = made else {

@@ -1,13 +1,19 @@
-//! Which rows of a playlist window are picked (`Selection`), kept by what
-//! they list as the rows change, and the row the keys are at: a click
-//! picks one, ⌘ adds or drops one, and ⇧ picks a run from the row last
-//! picked alone; ↑ and ↓ move, ⇧ stretching the run. Each row is known by
-//! a key, `K`, that stays with it as rows are moved, added and taken out.
+//! The selected rows of a playlist window ([`Selection`]), and the row that
+//! the arrow keys start from.
+//!
+//! A click selects one row. A click with ⌘ adds or removes a row. A click with
+//! ⇧ selects all rows between the last clicked row and this one. The arrow
+//! keys move the selection, and with ⇧ they extend it.
+//!
+//! Each row has a key, `K`, that stays the same when rows are moved, added or
+//! removed. The selection stores these keys.
 
 use std::collections::HashSet;
 use std::hash::Hash;
 
-/// The rows picked, by their keys.
+/// The selected rows, stored by their keys.
+///
+/// Most methods take `keys`, the keys of all rows in order.
 #[derive(Clone, Debug)]
 pub struct Selection<K> {
     picked: HashSet<K>,
@@ -29,12 +35,12 @@ impl<K> Default for Selection<K> {
 }
 
 impl<K: Clone + Eq + Hash> Selection<K> {
+    /// Returns `true` if the row with this key is selected.
     pub fn is_picked(&self, key: &K) -> bool {
         self.picked.contains(key)
     }
 
-    /// The places among `keys`, the rows' keys in order, of the rows
-    /// picked, in order.
+    /// Returns the indexes in `keys` of the selected rows, in order.
     pub fn places(&self, keys: &[K]) -> Vec<usize> {
         (keys.iter().enumerate())
             .filter(|(_, key)| self.picked.contains(key))
@@ -42,12 +48,13 @@ impl<K: Clone + Eq + Hash> Selection<K> {
             .collect()
     }
 
-    /// The place among `keys` of the row the keys are at.
+    /// Returns the index in `keys` of the row that was last clicked or reached
+    /// with the keys.
     pub fn lead(&self, keys: &[K]) -> Option<usize> {
         place(keys, self.lead.as_ref())
     }
 
-    /// Pick the row at `at` alone.
+    /// Selects only the row at `at`.
     pub fn pick(&mut self, keys: &[K], at: usize) {
         let Some(key) = keys.get(at) else {
             return;
@@ -57,8 +64,8 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         self.lead = Some(key.clone());
     }
 
-    /// Pick the row at `at` too, or no longer if it's picked: a click with
-    /// ⌘.
+    /// Selects the row at `at` too, or removes it from the selection. This is
+    /// a click with ⌘.
     pub fn toggle(&mut self, keys: &[K], at: usize) {
         let Some(key) = keys.get(at) else {
             return;
@@ -70,8 +77,11 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         self.lead = Some(key.clone());
     }
 
-    /// Pick the run from the row last picked alone to the row at `at`, and
-    /// only that: a click with ⇧. With no such row, the row at `at` alone.
+    /// Selects the rows from the anchor to the row at `at`, and no others.
+    /// This is a click with ⇧.
+    ///
+    /// The anchor is the row that was last clicked or reached without ⇧. If
+    /// there is none, only the row at `at` is selected.
     pub fn stretch_to(&mut self, keys: &[K], at: usize) {
         let Some(from) = place(keys, self.anchor.as_ref()) else {
             return self.pick(keys, at);
@@ -84,9 +94,12 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         self.lead = Some(key.clone());
     }
 
-    /// Move the keys a row `down`, or up, picking the row there alone, or,
-    /// `stretching`, the run to it. With the keys at no row, down goes to
-    /// the first and up to the last.
+    /// Moves one row down (`down`) or up, and selects only the row there.
+    ///
+    /// If `stretching` is `true`, the method selects the rows from the anchor
+    /// to that row, as [`stretch_to`](Self::stretch_to) does. If no row was
+    /// reached before, it goes to the first row for down, and to the last row
+    /// for up.
     pub fn step(&mut self, keys: &[K], down: bool, stretching: bool) {
         let Some(last) = keys.len().checked_sub(1) else {
             return;
@@ -104,15 +117,17 @@ impl<K: Clone + Eq + Hash> Selection<K> {
         }
     }
 
+    /// Selects all rows.
     pub fn pick_all(&mut self, keys: &[K]) {
         self.picked = keys.iter().cloned().collect();
     }
 
+    /// Removes the selection, the anchor and the current row.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
 
-    /// Keep only what `keys` still list.
+    /// Removes everything from the selection that is not in `keys`.
     pub fn keep(&mut self, keys: &[K]) {
         let listed: HashSet<&K> = keys.iter().collect();
         self.picked.retain(|key| listed.contains(key));
@@ -130,8 +145,12 @@ fn place<K: Eq>(keys: &[K], key: Option<&K>) -> Option<usize> {
     keys.iter().position(|listed| listed == key)
 }
 
-/// The row to pick of `len` once those at `taken`, in order, are taken
-/// out: the one after the last of them, else the last before it that
+/// Returns the row to select after the rows at `taken` are removed from a list
+/// of `len` rows.
+///
+/// `taken` must be sorted. The result is an index in the list before the
+/// removal. It is the row after the last removed one, or else the last row
+/// before it that stays. Returns `None` if `taken` is empty or if no row
 /// stays.
 pub fn next_after(len: usize, taken: &[usize]) -> Option<usize> {
     let &last = taken.last()?;

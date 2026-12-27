@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::Folder;
 
-pub use test_hooks::testing::{gone_as_test_ends, test_folder};
+pub use test_hooks::testing::{remove_after_test, test_folder};
 
 impl Folder {
     /// A folder of a test's own, named for it: see `test_folder`.

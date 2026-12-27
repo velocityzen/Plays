@@ -1,4 +1,7 @@
-//! What a player plays: a local file or a network stream.
+//! The source of a player: a local file or a network stream.
+//!
+//! This module also lists the media files of a folder, and finds the file
+//! before and after a file.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -7,12 +10,10 @@ use std::path::{Path, PathBuf};
 
 use file_types::STREAM_SCHEMES;
 
-/// The media files directly in `folder`, by name.
+/// Returns the media files directly in `folder`, sorted by path. Hidden files
+/// are left out. The result is empty if the folder cannot be read.
 ///
-/// It reads the folder once, and looks no further at entries without a
-/// media file's name, nor (usually) at those with one: the listing says
-/// what they are, so a folder on a network drive takes one trip, not one a
-/// file. Slow there all the same, so not for the UI thread.
+/// This can be slow on a network drive. Do not call it on the UI thread.
 pub fn media_in(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(folder) else {
         return Vec::new();
@@ -27,14 +28,16 @@ pub fn media_in(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Whether a folder's `entry` is a file, as its listing says: only a link
-/// is looked at again, to see what it points at. Each look is a trip to a
-/// share far away, so entries are picked by name first.
+/// Returns `true` if `entry` is a file, or a link to a file.
+///
+/// The answer comes from the listing of the folder, which is fast on a network
+/// drive. Only a link needs one more access.
 pub fn is_file(entry: &DirEntry) -> bool {
     is(entry, FileType::is_file, Path::is_file)
 }
 
-/// Whether a folder's `entry` is a folder, as `is_file` tells a file.
+/// Returns `true` if `entry` is a folder, or a link to a folder. It works in
+/// the same way as [`is_file`].
 pub fn is_folder(entry: &DirEntry) -> bool {
     is(entry, FileType::is_dir, Path::is_dir)
 }
@@ -52,12 +55,12 @@ fn is(entry: &DirEntry, listed: fn(&FileType) -> bool, followed: fn(&Path) -> bo
     }
 }
 
-/// For tests: the links `is_file` and `is_folder` followed.
+/// The links that [`is_file`] and [`is_folder`] followed, for tests.
 #[cfg(any(test, feature = "testing"))]
 pub static FOLLOWED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
-/// Whether `path` is a video file or a sound file, by its name; `None` if
-/// Plays doesn't open its format.
+/// Returns whether `path` is a video file or an audio file, from its
+/// extension. Returns `None` if Plays does not open this format.
 pub fn kind_of(path: &Path) -> Option<file_types::Kind> {
     let extension = path.extension()?.to_str()?;
     file_types::format_of(extension).map(|format| format.kind)
@@ -76,16 +79,19 @@ fn is_media(path: &Path) -> bool {
     known && !hidden
 }
 
-/// The media files before and after a file in its folder, by name, its
-/// next episode, and all of them.
+/// The media files around a file in its folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Neighbors {
+    /// The media file before it, by name.
     pub previous: Option<PathBuf>,
+    /// The media file after it, by name.
     pub next: Option<PathBuf>,
-    /// The episode after it (`next_episode`), found once, as a block asks
-    /// with each frame it draws.
+    /// The next episode of the same series.
+    ///
+    /// Its name is the same up to a number, and that number is one higher. For
+    /// example, `Show 10.mkv` comes after `Show 9.mkv`.
     pub next_episode: Option<PathBuf>,
-    /// Every media file in the folder, by name.
+    /// Every media file in the folder, sorted by name.
     pub all: Vec<PathBuf>,
 }
 
@@ -125,14 +131,27 @@ fn digits<'a>(bytes: impl Iterator<Item = &'a u8>) -> usize {
     bytes.take_while(|byte| byte.is_ascii_digit()).count()
 }
 
+/// A file or stream to play.
+///
+/// The [`Display`](fmt::Display) output is safe for logs. It leaves out the
+/// user name, the password and the query of a URL, because these can contain
+/// secrets. Use [`address`](Self::address) for the complete URL.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
+    /// The path of a local file.
     File(PathBuf),
+    /// The URL of a network stream. Its scheme is in lower case.
     Url(String),
 }
 
 impl Source {
-    /// Parse a stream URL that was typed or pasted.
+    /// Reads the URL of a stream that the user typed or pasted. Spaces around
+    /// it are removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message for the user if the text is not the URL of a stream
+    /// that can be opened.
     pub fn parse_url(text: &str) -> Result<Self, String> {
         let text = text.trim();
         if text.is_empty() {
@@ -159,7 +178,8 @@ impl Source {
         Ok(Self::Url(format!("{scheme}://{rest}")))
     }
 
-    /// A file path, or a URL when given one (for example on the command line).
+    /// Creates a source from a command line argument: the URL of a stream, or
+    /// else the path of a file.
     pub fn from_arg(arg: PathBuf) -> Self {
         match arg.to_str().map(Self::parse_url) {
             Some(Ok(url)) => url,
@@ -167,8 +187,11 @@ impl Source {
         }
     }
 
-    /// A URL the system asked the app to open: a `file://` URL for a file
-    /// or folder opened from Finder or dropped on the Dock icon, or a stream.
+    /// Creates a source from a URL that the system asked the application to
+    /// open.
+    ///
+    /// A `file://` URL becomes a file, or a folder. Returns `None` if the URL
+    /// is not supported.
     pub fn from_open_url(text: &str) -> Option<Self> {
         match url::Url::parse(text) {
             Ok(url) if url.scheme() == "file" => file_at(&url).map(Self::File),
@@ -176,9 +199,11 @@ impl Source {
         }
     }
 
-    /// What opens it again (`app.open`): the file's path, whole, as
-    /// `address` has it, or the URL as given, with any user and
-    /// password in it, which showing it leaves out.
+    /// Returns the text that opens this source again with
+    /// [`addressed`](Self::addressed).
+    ///
+    /// This is the path of the file, or the complete URL. The URL can contain
+    /// a user name and a password, so do not show it or write it to a log.
     pub fn address(&self) -> String {
         match self {
             Self::File(path) => address(path),
@@ -186,17 +211,17 @@ impl Source {
         }
     }
 
-    /// The file or stream `address` names, as `Self::address` has it.
+    /// Creates a source from a text that [`address`](Self::address) returned.
     pub fn addressed(address: &str) -> Self {
         Self::from_open_url(address).unwrap_or_else(|| Self::File(address.into()))
     }
 
+    /// Returns `true` if the source is a network stream.
     pub fn is_network(&self) -> bool {
         matches!(self, Self::Url(_))
     }
 
-    /// The folder this file is in, to list for `neighbors_among`; none for
-    /// a stream.
+    /// Returns the folder that contains the file. Returns `None` for a stream.
     pub fn folder(&self) -> Option<&Path> {
         let Self::File(path) = self else {
             return None;
@@ -210,9 +235,11 @@ impl Source {
         })
     }
 
-    /// The media files before and after this file in its folder, by name,
-    /// its next episode, and all of them, given `files`, the folder's (`media_in`); none for
-    /// a stream. It needn't be a media file itself.
+    /// Returns the media files around this file.
+    ///
+    /// `files` are the sorted media files of the same folder, from
+    /// [`media_in`]. This file does not need to be one of them. The result is
+    /// empty for a stream.
     pub fn neighbors_among(&self, files: &[PathBuf]) -> Neighbors {
         let Self::File(path) = self else {
             return Neighbors::default();
@@ -231,7 +258,7 @@ impl Source {
         }
     }
 
-    /// What FFmpeg opens.
+    /// Returns the path or URL in the form that FFmpeg opens.
     pub fn location(&self) -> &Path {
         match self {
             Self::File(path) => path,
@@ -239,8 +266,8 @@ impl Source {
         }
     }
 
-    /// A short name for the block: the file name, or the host and last path
-    /// segment of a URL.
+    /// Returns a short name to show to the user: the name of the file, or the
+    /// host and the last part of the path of a URL.
     pub fn name(&self) -> String {
         match self {
             Self::File(path) => path
@@ -257,8 +284,8 @@ impl Source {
         }
     }
 
-    /// Its name without its extension, as a header short of room shows
-    /// it: none where its name has none, as a URL's host alone.
+    /// Returns the short [`name`](Self::name) without the file name extension.
+    /// Returns `None` if the name has no extension.
     pub fn name_without_extension(&self) -> Option<String> {
         let stem = |name: &str| {
             let name = Path::new(name);
@@ -277,8 +304,8 @@ impl Source {
     }
 }
 
-/// Paths are shown in full. URLs leave out credentials and the query string,
-/// which often carries access tokens, so they are safe to log.
+/// Writes the path of a file, or a URL without its user name, password and
+/// query.
 impl fmt::Display for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -304,9 +331,12 @@ fn url_parts(url: &str) -> (&str, &str) {
     (host, path)
 }
 
-/// `path` as text that names it whole, as `app.open` takes it: itself,
-/// or, its name not UTF-8, its `file://` URL, its bytes percent-encoded.
-/// Relative and not UTF-8, it's as near as text comes.
+/// Returns `path` as text that [`addressed`] can read back.
+///
+/// This is the path itself if it is valid UTF-8. Otherwise it is a `file://`
+/// URL with encoded bytes. A relative path that is not valid UTF-8 cannot
+/// become a URL. Its invalid bytes are replaced, and the text no longer names
+/// the file.
 pub fn address(path: &Path) -> String {
     match path.to_str() {
         Some(text) => text.to_owned(),
@@ -315,19 +345,22 @@ pub fn address(path: &Path) -> String {
     }
 }
 
-/// Whether `path` has a zero in it, as no file's path has: one that comes
-/// from outside, as `%00` in a `file://` URL does, is refused there, as
-/// naming a thread for it panics, and titling a window on Wayland.
-pub fn has_zero(path: &Path) -> bool {
+/// Returns `true` if `path` contains a zero byte.
+///
+/// No real path contains one, but a `file://` URL with `%00` does. Refuse such
+/// a path, because the program panics if it uses the name for a thread or for
+/// a window on Wayland.
+pub fn contains_nul(path: &Path) -> bool {
     path.as_os_str().as_encoded_bytes().contains(&0)
 }
 
-/// The file on this computer the `file://` URL `url` names, if it does.
+/// Returns the path of the local file that a `file://` URL names. Returns
+/// `None` if the URL names no local file, or if the path contains a zero byte.
 pub fn file_at(url: &url::Url) -> Option<PathBuf> {
-    url.to_file_path().ok().filter(|path| !has_zero(path))
+    url.to_file_path().ok().filter(|path| !contains_nul(path))
 }
 
-/// The path `address` names.
+/// Returns the path from a text that [`address`] returned.
 pub fn addressed(address: &str) -> PathBuf {
     match url::Url::parse(address) {
         Ok(url) if url.scheme() == "file" => file_at(&url).unwrap_or_else(|| address.into()),
@@ -335,17 +368,29 @@ pub fn addressed(address: &str) -> PathBuf {
     }
 }
 
-/// A path in JSON (`#[serde(with)]`), as `address` has it: one whose name
-/// isn't UTF-8 can't be there as itself.
+/// Stores a path in a serialized form such as JSON, for `#[serde(with)]`.
+///
+/// The path has the form that [`address`] returns, so that a path that is not
+/// valid UTF-8 can be stored too.
 pub mod as_address {
     use std::path::{Path, PathBuf};
 
     use serde::{Deserialize, Deserializer, Serializer};
 
+    /// Writes `path` as text.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the serializer fails.
     pub fn serialize<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
         to.serialize_str(&super::address(path))
     }
 
+    /// Reads a path from text.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not text.
     pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<PathBuf, D::Error> {
         String::deserialize(from).map(|text| super::addressed(&text))
     }

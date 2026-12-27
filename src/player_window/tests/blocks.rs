@@ -52,7 +52,7 @@ fn in_window(command: &str, window: PlayerWindowHandle, cx: &VisualTestContext) 
 /// The blocks' players, in order.
 fn blocks(window: PlayerWindowHandle, cx: &VisualTestContext) -> Vec<Entity<Block>> {
     window
-        .read_with(cx, |player_window, _| player_window.players())
+        .read_with(cx, |player_window, _| player_window.all_blocks())
         .unwrap()
 }
 

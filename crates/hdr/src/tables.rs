@@ -1,6 +1,8 @@
-//! PQ's curve both ways, HLG's inverse OETF and its OOTF's gain by table,
-//! read between their steps: too slow to work out per pixel, and the same
-//! for every picture, so made once a process.
+//! Lookup tables for the signal curves of PQ and HLG.
+//!
+//! The functions in `light` are too slow for each pixel of a picture. The
+//! process makes the tables once, and reads them with interpolation between
+//! their steps.
 
 use std::sync::LazyLock;
 
@@ -13,7 +15,10 @@ const STEPS: usize = 4096;
 /// last step's next at 1. One load reads both.
 type Table = Box<[[f32; 2]; STEPS]>;
 
-/// The tables.
+/// Lookup tables for the signal curves of PQ and HLG.
+///
+/// They replace functions such as [`pq_to_nits`] where speed is important. The
+/// results have a small error.
 pub struct Tables {
     /// The nits at the PQ signals `0, 1 / STEPS, …, 1`.
     pq_nits: Table,
@@ -30,7 +35,7 @@ pub struct Tables {
 }
 
 impl Tables {
-    /// The tables, made the first time they're asked for.
+    /// Returns the tables, and makes them on the first call.
     pub fn get() -> &'static Self {
         static TABLES: LazyLock<Tables> = LazyLock::new(|| {
             let table = |at: &dyn Fn(f32) -> f32| -> Table {
@@ -53,13 +58,13 @@ impl Tables {
         &TABLES
     }
 
-    /// PQ's EOTF: a signal in 0..=1 to nits.
+    /// Converts a PQ signal from 0 to 1 to brightness in nits.
     #[inline(always)]
     pub fn pq_nits(&self, signal: f32) -> f32 {
         between(&self.pq_nits, signal)
     }
 
-    /// PQ's inverse EOTF: nits to a signal in 0..=1.
+    /// Converts brightness in nits to a PQ signal from 0 to 1.
     #[inline(always)]
     pub fn pq_signal(&self, nits: f32) -> f32 {
         between(
@@ -68,14 +73,17 @@ impl Tables {
         )
     }
 
-    /// HLG's inverse OETF: a signal in 0..=1 to scene light in 0..=1.
+    /// Converts an HLG signal to scene light, both from 0 to 1.
     #[inline(always)]
     pub fn hlg_scene(&self, signal: f32) -> f32 {
         between(&self.hlg_scene, signal)
     }
 
-    /// The gain of HLG's OOTF for a scene's luma in 0..=1, its light to
-    /// nits on HLG's nominal display (`hlg_scene_to_nits`).
+    /// Returns the factor from HLG scene light to nits on the nominal HLG
+    /// display.
+    ///
+    /// `luma` is the BT.2020 luma of the scene light, from 0 to 1. See
+    /// [`hlg_scene_to_nits`](crate::hlg_scene_to_nits).
     #[inline(always)]
     pub fn hlg_gain(&self, luma: f32) -> f32 {
         between(&self.hlg_gain, luma.max(0.0).sqrt())

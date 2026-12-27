@@ -3,7 +3,7 @@ use super::*;
 use crate::player::Player;
 use crate::source::Source;
 use crate::testing::made::media;
-use crate::testing::{changed_since, changes, until};
+use crate::testing::{changes, until, wait_for_change};
 use crate::tests::{play_until, stepped_options};
 use crate::time::Seconds;
 
@@ -161,14 +161,14 @@ fn what_cant_be_read_is_read_past_a_few_times_in_a_row_then_taken_as_the_end() {
     // Here and there, and as many in a row as it reads past.
     let reads = [read(0), Err(ffmpeg::Error::InvalidData), read(1)]
         .into_iter()
-        .chain(damaged(MOST_DAMAGED))
+        .chain(damaged(MAX_DAMAGED))
         .chain([read(2)])
         .collect();
     assert_eq!(queued_of(reads), 3);
     // One more is the end.
     let reads = [read(0)]
         .into_iter()
-        .chain(damaged(MOST_DAMAGED + 1))
+        .chain(damaged(MAX_DAMAGED + 1))
         .chain([read(1)])
         .collect();
     assert_eq!(queued_of(reads), 1);
@@ -217,9 +217,9 @@ fn the_picture_is_read_ahead_as_far_as_the_sound_is_moved_from_it() {
 
     read(6, MAX_QUEUED_BYTES);
     assert!(!waits(-5.0), "as far ahead as the furthest");
-    read(3, MOST_DELAYED_BYTES - 1);
+    read(3, MAX_DELAYED_BYTES - 1);
     assert!(waits(-5.0));
-    read(3, MOST_DELAYED_BYTES);
+    read(3, MAX_DELAYED_BYTES);
     assert!(!waits(-5.0), "the most bytes for it");
     read(3, 0);
     assert!(waits(0.0), "fewer bytes than a badly interleaved file's");
@@ -829,7 +829,7 @@ fn decode_to(demuxer: &Demuxer, kind: TrackKind, to: i64) {
             Next::Packet(packet) if packet.pts() >= Some(to) => return,
             Next::Packet(_) => {}
             Next::End => panic!("never read to {to}"),
-            _ => changed_since(seen),
+            _ => wait_for_change(seen),
         }
     }
 }

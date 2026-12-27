@@ -1,7 +1,5 @@
-//! Playback: what files do when they open, several at once too, the next
-//! episode, how far seeking goes, and the seek bar: its frame preview,
-//! chapters and the time under it; and playlists: what their rows say of
-//! their files, and how those play.
+//! The Playback pane: how files open and continue, the next episode, the seek
+//! steps, the seek bar, and playlists.
 
 use gpui::prelude::*;
 use gpui::{Context, KeyDownEvent, SharedString, Window, div};

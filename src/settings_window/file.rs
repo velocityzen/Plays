@@ -1,6 +1,5 @@
-//! The settings file's menu, apart from its dialogs: what it offers,
-//! where a copy is saved unless the dialog says otherwise, and writing a
-//! copy and reading the settings back from one.
+//! The menu for the settings file, without its dialogs: its items, the default
+//! folder for a copy, and the code that writes and reads a copy.
 
 use std::fs;
 use std::io;
@@ -9,22 +8,22 @@ use std::path::{Path, PathBuf};
 use crate::files;
 use crate::settings::Settings;
 
-/// What a copy is called unless it is named otherwise.
+/// The default name of a copy.
 pub const EXPORT_NAME: &str = "Plays Settings.json";
 
-/// What the menu offers, in its order.
+/// An item of the menu. The variants are in the order of the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
-    /// Show the file in its folder.
+    /// Shows the file in its folder.
     Show,
     Export,
     Import,
-    /// Put every setting back as Plays came, once the user says so.
+    /// Returns all settings to their defaults, after the user confirms it.
     Reset,
 }
 
 impl Item {
-    /// What the menu's row says.
+    /// Returns the title of the item.
     pub fn label(self) -> &'static str {
         match self {
             Self::Show => "Open Folder",
@@ -34,7 +33,7 @@ impl Item {
         }
     }
 
-    /// What its row is tagged with.
+    /// Returns the id of the row.
     pub fn id(self) -> &'static str {
         match self {
             Self::Show => "settings-file-show",
@@ -44,14 +43,14 @@ impl Item {
         }
     }
 
-    /// Whether a line goes above it, setting it apart.
+    /// Returns `true` if there is a line above the item.
     pub fn apart(self) -> bool {
         self == Self::Reset
     }
 }
 
-/// What the menu offers: showing the file only where there is one to
-/// show, as there isn't with no folder to keep it in.
+/// Returns the items of the menu. [`Item::Show`] is there only if `has_file`
+/// is `true`.
 pub fn items(has_file: bool) -> Vec<Item> {
     let show = has_file.then_some(Item::Show);
     show.into_iter()
@@ -59,19 +58,20 @@ pub fn items(has_file: bool) -> Vec<Item> {
         .collect()
 }
 
-/// Where the dialog saving a copy opens: Documents, else home.
+/// Returns the folder that the dialog for a copy opens first. This is the
+/// Documents folder, or the home folder.
 pub fn export_folder() -> PathBuf {
     dirs::document_dir()
         .or_else(dirs::home_dir)
         .unwrap_or_default()
 }
 
-/// Write `json`, the settings, as a copy at `path`.
+/// Writes the settings in `json` to a copy at `path`.
 pub fn write_copy(path: &Path, json: &str) -> io::Result<()> {
     files::write_theirs(path, json.as_bytes())
 }
 
-/// The settings in the copy at `path`.
+/// Reads the settings from the copy at `path`.
 pub fn read_copy(path: &Path) -> anyhow::Result<Settings> {
     let text = fs::read_to_string(path)?;
     Settings::import(&text)

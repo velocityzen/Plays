@@ -1,5 +1,5 @@
-//! What plays behind a sound file's cover and lines: a visualizer, drawn by
-//! a shader of its own, fed what's playing.
+//! The visualizers behind the cover of a sound file. Each one has a shader of
+//! its own, and follows the sound.
 
 use gpui::prelude::*;
 use gpui::{Div, Hsla, Pixels, VisualizerShader, canvas, div, relative};

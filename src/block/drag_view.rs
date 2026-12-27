@@ -1,10 +1,15 @@
-//! Dragging a block by its picture: onto another block in its window, to
-//! take that one's place, or out of it, into a window of its own; or, one
-//! that floats, about its window, by its header too; or, as the only block
-//! there or maximized, the window with it, as its title bar does. Dragging
-//! the window by a block's header, as by its title bar, from its buttons
-//! too, or on macOS by the block's top without one. Not in full screen,
-//! where the window stays put.
+//! Dragging a block with the mouse.
+//!
+//! The result depends on the block:
+//!
+//! - A block in the grid can be dragged by its picture onto another block, to
+//!   take its place. Outside the window, it moves to a window of its own.
+//! - A block that floats moves inside its window. The header drags it too.
+//! - A block that is alone or maximized moves the whole window.
+//!
+//! The header of a block also moves the window, as a title bar does. On macOS,
+//! the top of a block without a header does the same. In full screen, the
+//! window does not move.
 
 use std::cell::Cell;
 
@@ -19,7 +24,8 @@ use super::block_view::{BlockView, Hooks as _};
 use ui::components::Panel;
 use ui::theme::layout::{DRAG_START, DRAG_TITLE_MAX_WIDTH, DRAG_TITLE_OFFSET, WINDOW_DRAG_HEIGHT};
 
-/// A block being dragged: onto another's place, or about its window.
+/// A block that the user drags to another place in the grid, or around its
+/// window.
 #[derive(Clone)]
 pub struct DraggedBlock {
     pub block: EntityId,
@@ -27,7 +33,8 @@ pub struct DraggedBlock {
 }
 
 impl DraggedBlock {
-    /// How far across and down the block it was pressed.
+    /// Returns the point where the block was pressed, measured from its top
+    /// left corner.
     pub fn pressed(&self) -> Point<Pixels> {
         self.pressed.get()
     }
@@ -205,11 +212,12 @@ impl BlockView {
     }
 }
 
-/// With the left button pressed at `press`, and the mouse moved to where
-/// `event` says, move the window once it has gone further than a click
-/// would, as from its title bar; whether it did. The press is forgotten
-/// then, as the system has the mouse until its button is up, or once the
-/// button is up.
+/// Moves the window if the mouse was dragged far enough from `press`, where
+/// the left button was pressed.
+///
+/// A short move counts as a click. Returns `true` if the window started to
+/// move. The system then follows the mouse, so `press` becomes `None`. It also
+/// becomes `None` when the button is no longer pressed.
 pub fn move_window_once_dragged(
     press: &mut Option<Point<Pixels>>,
     event: &MouseMoveEvent,

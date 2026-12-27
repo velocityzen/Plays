@@ -205,9 +205,12 @@ fn an_mp4_webvtt_tracks_header_is_its_files_sample_entrys() {
     let path = folder.join("webvtt.mp4");
     let header = "WEBVTT\n\nSTYLE\n::cue { color: red }\n";
     std::fs::write(&path, webvtt_mp4(header, &[(500, &[])])).unwrap();
-    assert_eq!(given_header.clone().in_file(&path, 1), read);
-    assert_eq!(given_header.clone().in_file(&path, 2), given_header);
-    assert_eq!(ttml.clone().in_file(&path, 1), ttml);
+    assert_eq!(given_header.clone().with_file_details(&path, 1), read);
+    assert_eq!(
+        given_header.clone().with_file_details(&path, 2),
+        given_header
+    );
+    assert_eq!(ttml.clone().with_file_details(&path, 1), ttml);
 }
 
 #[test]
@@ -267,15 +270,15 @@ fn a_timed_text_tracks_region_on_its_picture_is_its_files() {
         ((640, 480), [0, 240, 640, 240]),
     );
     std::fs::write(&path, file).unwrap();
-    assert_eq!(given_entry.clone().in_file(&path, 1), framed);
-    assert_eq!(given_entry.clone().in_file(&path, 2), given_entry);
+    assert_eq!(given_entry.clone().with_file_details(&path, 1), framed);
+    assert_eq!(given_entry.clone().with_file_details(&path, 2), given_entry);
     let unplaced = folder.join("unplaced-timed-text.mp4");
     std::fs::write(
         &unplaced,
         mov_text_mp4(&mov_text_entry(0, [0, 0]), &samples),
     )
     .unwrap();
-    let Demuxed::MovText(read) = given_entry.clone().in_file(&unplaced, 1) else {
+    let Demuxed::MovText(read) = given_entry.clone().with_file_details(&unplaced, 1) else {
         panic!("timed text");
     };
     assert_eq!(read.frame, None, "a track as big as nothing");

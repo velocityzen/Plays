@@ -1,6 +1,7 @@
-//! Waits and work that go on past a thread that panicked holding a lock
-//! (which `network::lock` locks): what it left is still served, or fails
-//! as a request.
+//! Helpers for threads that share a lock with a thread that can panic.
+//!
+//! After a panic, the other threads continue with the data under the lock. A
+//! request that needed the work gets an error.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Condvar, MutexGuard, PoisonError};

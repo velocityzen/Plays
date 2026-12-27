@@ -1,5 +1,7 @@
-//! A progressive MPEG-TS stream, made for each request from where it asks
-//! and sent to the device in chunks as it is made.
+//! A continuous stream of MPEG-TS, AAC or FLAC.
+//!
+//! A new stream starts for each request, at the time that the request gives.
+//! The device gets the data in chunks.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,19 +69,19 @@ impl Stream {
         }
     }
 
-    /// Stop it, waking it if it waits for room.
+    /// Stops the stream, also while it waits for the device to take more data.
     pub fn stop(&self) {
         let _queue = lock(&self.queue);
         self.stop.store(true, Ordering::Relaxed);
         self.changed.notify_all();
     }
 
-    /// Whether it's been told to stop.
+    /// Returns `true` if [`stop`](Self::stop) was called.
     pub fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
 
-    /// Whether what makes it has let go of it, ended or stopped.
+    /// Returns `true` if the job of the stream ended or stopped.
     pub fn made(&self) -> bool {
         lock(&self.queue).stage == Stage::Made
     }
@@ -89,7 +91,7 @@ impl Stream {
 pub(crate) struct Chunks(Arc<Stream>);
 
 impl Chunks {
-    /// None at all, as of a stream not made.
+    /// Creates a stream without chunks.
     pub fn none() -> Self {
         let stream = Stream::holding(0);
         lock(&stream.queue).stage = Stage::Made;

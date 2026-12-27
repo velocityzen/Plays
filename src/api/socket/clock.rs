@@ -1,11 +1,12 @@
-//! The time the socket's waits and the command line go by: the system's,
-//! or in tests one that moves only as the test steps it, so that what
-//! waits on it waits for the test, however busy the machine is.
+//! The clock that measures the waits of the socket and of the command line.
 //!
-//! A wait on the system's clock ends by a timeout `left` gives. One on a
-//! stepped clock has none: it ends as the clock is stepped past it, and
-//! what waits is woken then by the `alarm` it set, for as long as it
-//! waits.
+//! The app uses the clock of the system. A test can use a stepped clock, whose
+//! time changes only when the test steps it. The result of the test then does
+//! not depend on the speed of the machine.
+//!
+//! On the system clock, a wait ends with a timeout ([`Clock::left`]). On a
+//! stepped clock, it ends when an alarm wakes it ([`Clock::alarm`]). Code that
+//! waits must therefore use both.
 
 #[cfg(test)]
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,19 +17,19 @@ use std::time::{Duration, Instant};
 /// lasts as long as it takes.
 const LONGEST_WAIT: Duration = Duration::from_secs(100 * 365 * 24 * 60 * 60);
 
-/// What a wait goes by.
+/// A clock to measure waits with.
 #[derive(Clone, Default)]
 pub enum Clock {
-    /// The system's.
+    /// The clock of the system.
     #[default]
     System,
-    /// A test's, moved only as it steps it.
+    /// A clock for tests, whose time changes only when the test steps it.
     #[cfg(test)]
     Stepped(Arc<Mutex<Stepped>>),
 }
 
-/// A stepped clock: where it is, where it started, and what to wake as
-/// it's stepped to when, by each alarm's number.
+/// The state of a stepped clock: its time, its start, and the alarms that are
+/// set.
 #[cfg(test)]
 pub struct Stepped {
     now: Instant,
@@ -41,8 +42,8 @@ pub struct Stepped {
 #[cfg(test)]
 type Wake = Box<dyn FnOnce() + Send>;
 
-/// An alarm set on a stepped clock: dropped, as its wait ends, it's
-/// waited for no more, and wakes nothing.
+/// An alarm on a stepped clock. Drop it when the wait ends, and it wakes
+/// nothing anymore.
 #[must_use]
 pub struct Alarm {
     #[cfg(test)]
@@ -50,7 +51,7 @@ pub struct Alarm {
 }
 
 impl Clock {
-    /// The time now.
+    /// Returns the current time.
     pub fn now(&self) -> Instant {
         match self {
             Self::System => Instant::now(),
@@ -59,15 +60,16 @@ impl Clock {
         }
     }
 
-    /// When `wait` from now is up: a wait longer than a century is taken
-    /// as one.
+    /// Returns the time after `wait` from now. A wait of more than 100 years
+    /// counts as 100 years.
     pub fn after(&self, wait: Duration) -> Instant {
         self.now() + wait.min(LONGEST_WAIT)
     }
 
-    /// How long a wait for `at` may last at most, as a timeout: on the
-    /// system's clock till then, none on a stepped clock, as stepping it
-    /// wakes the wait; once `at` is past, nothing.
+    /// Returns the timeout for a wait until `at`. It is zero after `at`.
+    ///
+    /// On a stepped clock, it returns `None` before `at`, which means no
+    /// timeout. An [`alarm`](Self::alarm) must end that wait.
     pub fn left(&self, at: Instant) -> Option<Duration> {
         match self {
             Self::System => Some(at.saturating_duration_since(Instant::now())),
@@ -76,9 +78,12 @@ impl Clock {
         }
     }
 
-    /// Call `wake` once a stepped clock is stepped to `at`, or at once if
-    /// it's past, while the alarm is kept: what waits on it wakes. A wait
-    /// on the system's clock ends by its timeout, so `wake` isn't called.
+    /// Calls `wake` when a stepped clock reaches `at`, or at once if it is
+    /// past `at`.
+    ///
+    /// Keep the alarm for as long as you wait, because dropping it cancels the
+    /// call. On the system clock, `wake` is never called, because the wait
+    /// ends with the timeout from [`left`](Self::left).
     pub fn alarm(&self, at: Instant, wake: impl FnOnce() + Send + 'static) -> Alarm {
         match self {
             Self::System => {
@@ -105,7 +110,7 @@ impl Clock {
         }
     }
 
-    /// Wait `wait`.
+    /// Blocks the thread for the duration `wait`.
     pub fn sleep(&self, wait: Duration) {
         match self {
             Self::System => thread::sleep(wait),
@@ -140,7 +145,7 @@ impl Drop for Alarm {
 
 #[cfg(test)]
 impl Clock {
-    /// A clock that stands where the system's is now, until stepped.
+    /// Creates a stepped clock that starts at the current time of the system.
     pub fn stepped() -> Self {
         let now = Instant::now();
         Self::Stepped(Arc::new(Mutex::new(Stepped {
@@ -151,8 +156,8 @@ impl Clock {
         })))
     }
 
-    /// Step it to `at`, if that's later, waking what waits for that time
-    /// or sooner, soonest first.
+    /// Moves the clock to `at`, unless it is already later. Alarms that are
+    /// due wake in order of their times.
     pub fn step_to(&self, at: Instant) {
         let mut due = {
             let mut held = lock(self.steps());
@@ -170,43 +175,44 @@ impl Clock {
         }
     }
 
-    /// Step it on by `by`.
+    /// Moves the clock forward by `by`.
     pub fn step(&self, by: Duration) {
         self.step_to(self.now() + by);
     }
 
-    /// How far it has been stepped from where it started.
+    /// Returns how far the clock was moved since it was created.
     pub fn stepped_by(&self) -> Duration {
         let held = lock(self.steps());
         held.now - held.started
     }
 
-    /// Where it started.
+    /// Returns the time at which the clock was created.
     pub fn started(&self) -> Instant {
         lock(self.steps()).started
     }
 
-    /// The soonest time something waits on it for, if anything does.
+    /// Returns the time of the next alarm, or `None` if no alarm is set.
     pub fn soonest_alarm(&self) -> Option<Instant> {
         let held = lock(self.steps());
         held.alarms.iter().map(|(_, when, _)| *when).min()
     }
 
-    /// The soonest time something waits on it for, waiting for something
-    /// to, as long as that takes.
+    /// Waits until an alarm is set, and returns the time of the next one.
     pub fn waited_on(&self) -> Instant {
         loop {
             let seen = crate::testing::changes();
             if let Some(at) = self.soonest_alarm() {
                 return at;
             }
-            crate::testing::changed_since(seen);
+            crate::testing::wait_for_change(seen);
         }
     }
 
-    /// Step it to each time something waits on it for, as it waits for
-    /// it, until `done`: done once what waits on it says it changed
-    /// something as it ends (`testing::changed`).
+    /// Moves the clock from alarm to alarm until `done` returns `true`.
+    ///
+    /// If no alarm is set, it waits for a change. The code under test must
+    /// therefore call `testing::changed` after the change that `done` looks
+    /// for.
     pub fn step_out(&self, done: impl Fn() -> bool) {
         loop {
             let seen = crate::testing::changes();
@@ -215,7 +221,7 @@ impl Clock {
             }
             match self.soonest_alarm() {
                 Some(at) => self.step_to(at),
-                None => crate::testing::changed_since(seen),
+                None => crate::testing::wait_for_change(seen),
             }
         }
     }

@@ -1,16 +1,20 @@
-//! The empty window's screensaver. Left alone in front for a while
-//! (Settings → Windows), the window fades its buttons out and its logo
-//! sets off across it, bouncing off its edges and taking the next color at
-//! each, as old DVD players' did. Used again (the mouse moved, pressed or
-//! scrolled in it, a key pressed, the window brought to the front or sent
-//! behind), the logo flies back to its place and the buttons fade back in.
-//! It keeps the color it had then. Clicked in its place, the logo takes
-//! the next of those colors, and after the last its own again; it bounces
-//! on from the one it has. Where the system is set to reduce motion, it
-//! doesn't set off.
+//! The screensaver of an empty window.
 //!
-//! Where the logo is follows from the time alone, read from gpui's
-//! executor, so tests on its fake clock see it where it would be.
+//! If nobody uses the window in front for some time, its buttons fade out and
+//! its logo moves across it. The logo turns back at each edge, and gets the
+//! next color there. When someone uses the window again, the logo returns to
+//! its place in its current color, and the buttons fade in.
+//!
+//! A window is in use when the mouse moves, clicks or scrolls in it, or when a
+//! key is pressed. It is also in use when it comes to the front or goes behind
+//! another window. The time is in Settings → Windows. The screensaver does not
+//! start if the system reduces motion.
+//!
+//! A click on the logo in its place gives it the next color. After the last
+//! color, it gets its own color again.
+//!
+//! The position of the logo depends only on the time from the executor of
+//! gpui. Tests with a fake clock therefore get exact positions.
 
 use std::time::{Duration, Instant};
 
@@ -72,6 +76,8 @@ pub(super) struct Frame {
 }
 
 impl Screensaver {
+    /// Returns a screensaver with the logo in its place. The time without use
+    /// counts from `now`.
     pub fn new(now: Instant) -> Self {
         Self {
             state: State::Resting,
@@ -86,11 +92,14 @@ impl Screensaver {
         }
     }
 
+    /// Returns `true` if the logo moves across the window. This is `false`
+    /// while the logo returns to its place.
     pub fn bouncing(&self) -> bool {
         matches!(self.state, State::Bouncing { .. })
     }
 
-    /// The color the logo was last drawn in.
+    /// Returns the index of the color in which the logo was last drawn. `None`
+    /// is the own color of the logo.
     #[cfg(test)]
     pub fn shown_color(&self) -> Option<usize> {
         self.shown_color

@@ -1,7 +1,8 @@
-//! What the files in a playlist's window say in their tags: read in the
-//! background as their rows show, one after another, and kept till the
-//! window closes. A stream's are known only once it plays, as they come
-//! over the network.
+//! The tags of the files in a playlist window.
+//!
+//! The tags are read in the background, one file after another, when the rows
+//! of the files show. They are kept until the window closes. The tags of a
+//! stream are known only after it plays, because they come over the network.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,18 +21,22 @@ pub(super) struct RowTags {
 }
 
 impl RowTags {
-    /// What `source` says: nothing, while that's not known.
+    /// Returns the tags of `source`. They are empty if they are not known.
     pub fn of(&self, source: &Source) -> Tags {
         self.known.get(source).cloned().unwrap_or_default()
     }
 
-    /// `source` says `tags`.
+    /// Stores the tags of `source`.
     pub fn note(&mut self, source: Source, tags: Tags) {
         self.known.insert(source, tags);
     }
 
-    /// Read those of `sources`, in order, that aren't known, in place of
-    /// those wanted before. Whether to start reading them (`next`).
+    /// Replaces the list of files to read with those of `sources` whose tags
+    /// are not known.
+    ///
+    /// Returns `true` if the caller must start to read them, with
+    /// [`next`](Self::next). Returns `false` if there is nothing to read, or
+    /// if reading is already in progress.
     pub fn want<'a>(&mut self, sources: impl Iterator<Item = &'a Source>) -> bool {
         self.wanted = sources
             .filter(|source| !self.known.contains_key(source))
@@ -43,8 +48,8 @@ impl RowTags {
         !self.wanted.is_empty() && !std::mem::replace(&mut self.reading, true)
     }
 
-    /// The file to read next; none once all that's wanted is known, and
-    /// reading ends.
+    /// Returns the next file to read. Returns `None` if there is nothing left
+    /// to read, and reading then ends.
     pub fn next(&mut self) -> Option<PathBuf> {
         let next = (self.wanted.iter())
             .position(|path| !self.known.contains_key(&Source::File(path.clone())))

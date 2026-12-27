@@ -1,13 +1,15 @@
-//! `plays completions SHELL`: the script that has bash, zsh, fish or
-//! Nushell complete the command line, its subcommands and options, the ids of
-//! Plays' commands for `do` and `api`, and with their namespaces for
-//! `actions`, setting keys, files to open, and Lua scripts for `do`; or,
-//! for `lua`, the definitions lua-language-server has a script's `plays`
-//! from (`lua::definitions`).
-//! It's written from what clap knows of the command line and the registry
-//! this program has, so Plays needn't be running; one built with other
-//! commands writes them. What clap's scripts leave out, crate
-//! `completions` fills in; what each word can be is Plays' own.
+//! The command `plays completions SHELL`, which prints a completion script for
+//! a shell.
+//!
+//! The script completes the subcommands and options in bash, zsh, fish or
+//! Nushell. It also completes command ids, setting keys, files to open, and
+//! Lua scripts for `do`. With `lua` as the shell, the output is the
+//! definitions file that lua-language-server uses for the table `plays`
+//! (`lua::definitions`).
+//!
+//! The script comes from the clap definition of the command line and the
+//! command registry in this program, so Plays does not have to run. The crate
+//! `completions` adds what the scripts of clap leave out.
 
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -23,7 +25,7 @@ use crate::cast::{self, Certificates, Known, Pairings, PlaysPairings, Protocol, 
 use crate::files::Folder;
 use crate::settings::fields;
 
-/// Print the script that completes `plays` in `shell`.
+/// Prints the script that completes `plays` in `shell`.
 pub fn completions(out: &mut dyn Write, shell: Shell) -> io::Result<()> {
     let shell = match shell {
         Shell::Bash => ::completions::Shell::Bash,

@@ -1,5 +1,7 @@
-//! `plays info`: what files and streams hold, read with FFmpeg in this
-//! process, without asking Plays, as text or JSON.
+//! The command `plays info`, which prints what files and streams contain.
+//!
+//! It reads them with FFmpeg in this process and does not connect to Plays.
+//! The output is text or JSON.
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -15,8 +17,10 @@ use media::Source;
 use media::probe::{Kind, Probe, StreamProbe, VideoProbe};
 use media::tracks::{codec_display_name, language_name};
 
-/// Print what each of `paths` holds to `out`, as JSON if `json`, saying
-/// why to `err` for those that can't be read. It fails if any can't.
+/// Prints what each of `paths` contains to `out`, as JSON if `json` is `true`.
+///
+/// If a file or stream cannot be read, the reason goes to `err`. The others
+/// are still printed, and the exit status is 1.
 pub fn info(out: &mut dyn Write, err: &mut dyn Write, json: bool, paths: &[OsString]) -> Done {
     let sources: Vec<Source> = paths
         .iter()

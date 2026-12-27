@@ -1,14 +1,18 @@
-//! How a player's playhead moves: the last seek, scrub or step on, and the
-//! step and skips pressed while one was on its way, to go on with once it
-//! lands. Each change is a method that only looks at the value and what it
-//! is told: what the player has to do then, it gives back (`Go`).
+//! The movement of a player's playhead.
 //!
-//! Only what can be is built: a step on is never a scrub, and skips wait
-//! after a step that waits, never before it.
+//! `Moving` keeps the last seek, scrub or frame step. It also keeps a step and
+//! skips that were requested while that movement was not complete, so that
+//! they can follow it. A scrub is a seek while the user drags the slider.
+//!
+//! The methods only change this state. If the player must do something, the
+//! method returns it as a `Go` value.
+//!
+//! The types can only hold valid states. A step is never a scrub, and waiting
+//! skips always come after a waiting step.
 
 /// The least skips waiting go on by, in seconds: those that add up to
 /// less leave it where it is.
-const SKIP_LEAST: f64 = 1e-9;
+const MIN_SKIP: f64 = 1e-9;
 
 /// How a player's playhead moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -193,7 +197,7 @@ impl Moving {
         let by = self.skip.take()?;
         // Back as far as on: none, where a skip back to where it is would
         // go back to the keyframe before.
-        Some(if by.abs() > SKIP_LEAST {
+        Some(if by.abs() > MIN_SKIP {
             Go::Skip(by)
         } else {
             Go::Stay

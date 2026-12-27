@@ -1,9 +1,11 @@
-//! H.264's decoder configuration record (avcC), which holds the parameter
-//! sets that MP4's and Matroska's packets may leave out. MPEG-TS has none,
-//! so its keyframes carry them; FFmpeg's muxer adds them to IDR pictures
-//! alone, not to an open GOP's keyframe, another that decoding can start
-//! at, and nothing shows of a segment that starts with one. Here it's given
-//! them.
+//! Parameter sets for the keyframes of H.264 video in MPEG-TS.
+//!
+//! Parameter sets are the settings that a decoder needs before the first
+//! picture. In MP4 and Matroska, they are in the header of the file (the avcC
+//! record), but MPEG-TS has no such header. FFmpeg adds them only to IDR
+//! pictures, and a segment can also start with another kind of keyframe.
+//! Without the parameter sets, a device shows nothing of such a segment. This
+//! module adds them.
 
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::{Packet, codec, ffi};
