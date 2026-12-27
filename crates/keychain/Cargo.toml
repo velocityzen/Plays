@@ -13,11 +13,11 @@ workspace = true
 core-foundation = { workspace = true }
 security-framework = { version = "3.7", default-features = false }
 
-# The Secret Service over D-Bus, on the zbus and async-io gpui's portal
+# The Secret Service over D-Bus, on the zbus and the runtime gpui's portal
 # already takes.
 [target.'cfg(target_os = "linux")'.dependencies]
 serde = { workspace = true }
-zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt"] }
 
 [dev-dependencies]
 test-skipped = { workspace = true }

@@ -59,9 +59,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 raw-window-handle = "0.6"
 
 # Whether to reduce motion, from the desktop portal's settings; the same
-# version and features gpui uses.
+# version and runtime gpui uses.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "settings"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

@@ -360,9 +360,15 @@ package = "gpui_util"
 version = "1"
 optional = true
 
+# Plays: 0.14, for a zbus that no message can cut off (RUSTSEC-2026-0724).
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.ashpd]
-version = "0.11"
-features = ["async-std"]
+version = "0.14"
+features = [
+    "async-io",
+    "file_chooser",
+    "open_uri",
+    "settings",
+]
 optional = true
 default-features = false
 

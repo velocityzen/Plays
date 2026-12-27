@@ -2,7 +2,8 @@
 //! bus, and found on a bus of a test's own.
 
 use std::collections::BTreeSet;
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -12,8 +13,7 @@ use airplay::{NowPlaying, Progress};
 use futures::executor::block_on;
 use test_skipped::Need;
 use zbus::fdo::{DBusProxy, PropertiesProxy};
-use zbus::zvariant::OwnedValue;
-use zbus::{Guid, Proxy};
+use zbus::{Guid, OwnedVariant, Proxy};
 
 use super::*;
 use crate::app::media_session::{Beside, Kind};
@@ -91,11 +91,10 @@ impl Served {
     fn alone(folder: Option<PathBuf>) -> Self {
         let (player, desktop) = UnixStream::pair().unwrap();
         Self::start(
-            connection::Builder::async_io_unix_stream(player)
+            connection::Builder::unix_stream(player)
                 .server(Guid::generate())
-                .unwrap()
                 .p2p(),
-            connection::Builder::async_io_unix_stream(desktop).p2p(),
+            connection::Builder::unix_stream(desktop).p2p(),
             folder,
         )
     }
@@ -103,9 +102,9 @@ impl Served {
     fn proxy(&self, interface: &'static str) -> Proxy<'static> {
         block_on(async {
             zbus::proxy::Builder::new(&self.desktop)
-                .destination(NAME)?
-                .path(PATH)?
-                .interface(interface)?
+                .destination(NAME)
+                .path(PATH)
+                .interface(interface)
                 .cache_properties(zbus::proxy::CacheProperties::No)
                 .build()
                 .await
@@ -138,7 +137,7 @@ impl Served {
     /// Call `method`, and return once it's done.
     fn call<B>(&self, method: &str, with: &B) -> zbus::Result<()>
     where
-        B: serde::Serialize + zbus::zvariant::DynamicType,
+        B: serde::Serialize + zbus::DynamicType,
     {
         block_on(self.player().call_method(method, with)).map(drop)
     }
@@ -157,13 +156,12 @@ impl Served {
 
 fn get<T>(player: &Proxy<'_>, property: &str) -> T
 where
-    T: TryFrom<OwnedValue>,
-    T::Error: Into<zbus::Error>,
+    T: serde::de::DeserializeOwned + zbus::Type,
 {
     block_on(player.get_property(property)).unwrap()
 }
 
-fn metadata(player: &Proxy<'_>) -> HashMap<String, OwnedValue> {
+fn metadata(player: &Proxy<'_>) -> HashMap<String, OwnedVariant> {
     get(player, "Metadata")
 }
 
@@ -180,15 +178,15 @@ fn a_song_is_told_as_mpris_has_it() {
     assert!(!get::<bool>(&player, "CanGoPrevious"));
     assert!(get::<bool>(&player, "CanSeek"));
     let expected = HashMap::from([
-        ("mpris:trackid", Value::from(path_of(paused(3).track))),
-        ("mpris:length", Value::from(60_000_000_i64)),
-        ("xesam:title", Value::from("Tone")),
-        ("xesam:artist", Value::from(vec!["Plays"])),
-        ("xesam:album", Value::from("Fixtures")),
+        ("mpris:trackid", Variant::from(path_of(paused(3).track))),
+        ("mpris:length", Variant::from(60_000_000_i64)),
+        ("xesam:title", Variant::from("Tone")),
+        ("xesam:artist", Variant::from(vec!["Plays"])),
+        ("xesam:album", Variant::from("Fixtures")),
     ]);
     let told = metadata(&player);
-    let told: HashMap<&str, Value<'_>> = (told.iter())
-        .map(|(key, value)| (key.as_str(), Value::try_from(value).unwrap()))
+    let told: HashMap<&str, Variant<'_>> = (told.iter())
+        .map(|(key, value)| (key.as_str(), Variant::try_from(value).unwrap()))
         .collect();
     assert_eq!(told, expected);
     let app = served.proxy("org.mpris.MediaPlayer2");
@@ -348,6 +346,59 @@ fn a_cover_with_nowhere_to_go_is_left_out() {
     served.end();
 }
 
+/// A D-Bus message, in its bytes, that asks for an answer. Its header has a
+/// field besides, with a code that D-Bus does not have.
+fn ping_with_an_unknown_field() -> Vec<u8> {
+    let mut fields = Vec::new();
+    for (code, kind, text) in [
+        (1, b'o', PATH),
+        (2, b's', "org.freedesktop.DBus.Peer"),
+        (3, b's', "Ping"),
+        (200, b's', "unknown"),
+    ] {
+        fields.resize(fields.len().next_multiple_of(8), 0);
+        fields.extend([code, 1, kind, 0]);
+        fields.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+        fields.extend(text.as_bytes());
+        fields.push(0);
+    }
+    // Little-endian, a method call, no flags, version 1, no body, serial 1.
+    let mut message = vec![b'l', 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0];
+    message.extend(u32::try_from(fields.len()).unwrap().to_le_bytes());
+    message.extend(fields);
+    message.resize(message.len().next_multiple_of(8), 0);
+    message
+}
+
+/// Any program on the bus can send a header field that no one knows. It is
+/// passed over, and the media controls stay.
+#[test]
+fn a_message_with_an_unknown_header_field_is_answered() {
+    let (player, desktop) = UnixStream::pair().unwrap();
+    let player = connection::Builder::unix_stream(player)
+        .server(Guid::generate())
+        .p2p();
+    let (changes, changed) = mpsc::unbounded();
+    let (asks, _asked) = mpsc::unbounded();
+    let thread = thread::spawn(move || block_on(serve(player, Covers::new(None), changed, asks)));
+
+    let mut told = BufReader::new(&desktop);
+    let user = std::fs::metadata("/proc/self").unwrap().uid().to_string();
+    let user: String = user.bytes().map(|digit| format!("{digit:x}")).collect();
+    write!(&desktop, "\0AUTH EXTERNAL {user}\r\n").unwrap();
+    let mut accepted = String::new();
+    told.read_line(&mut accepted).unwrap();
+    assert!(accepted.starts_with("OK "), "{accepted}");
+    (&desktop).write_all(b"BEGIN\r\n").unwrap();
+
+    (&desktop).write_all(&ping_with_an_unknown_field()).unwrap();
+    let mut answer = [0; 2];
+    told.read_exact(&mut answer).unwrap();
+    assert_eq!(answer, [b'l', 2], "not a method's return");
+    drop(changes);
+    thread.join().unwrap().unwrap();
+}
+
 /// A bus of a test's own.
 struct Bus {
     daemon: Child,
@@ -382,7 +433,7 @@ impl Bus {
     }
 
     fn connect(&self) -> connection::Builder<'static> {
-        connection::Builder::address(self.address.as_str()).unwrap()
+        connection::Builder::address(self.address.as_str())
     }
 }
 

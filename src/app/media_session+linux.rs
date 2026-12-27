@@ -17,8 +17,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui::{App, AppContext as _, Task};
 use zbus::fdo::{self, RequestNameFlags};
 use zbus::object_server::{InterfaceRef, SignalEmitter};
-use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
-use zbus::{Connection, connection};
+use zbus::{Connection, ObjectPath, OwnedObjectPath, Variant, connection};
 
 use super::{Ask, Controls, Showing, Track};
 use crate::files;
@@ -47,7 +46,7 @@ pub fn controls(asks: UnboundedSender<Ask>, cx: &App) -> Box<dyn Controls> {
     let (changes, changed) = mpsc::unbounded();
     let serving = cx.background_spawn(async move {
         let served = async {
-            let connection = connection::Builder::session()?;
+            let connection = connection::Builder::session();
             let covers = Covers::new(covers_folder());
             serve(connection, covers, changed, asks).await
         };
@@ -86,8 +85,8 @@ async fn serve(
         asks,
     };
     let connection = connection
-        .serve_at(PATH, root)?
-        .serve_at(PATH, player)?
+        .serve_at(PATH, root)
+        .serve_at(PATH, player)
         .build()
         .await?;
     let player = connection
@@ -124,7 +123,7 @@ async fn take_name(connection: &Connection) -> zbus::Result<Option<String>> {
     }
     let own = format!("{NAME}.instance{}", std::process::id());
     for name in [NAME, &own] {
-        let flags = RequestNameFlags::DoNotQueue.into();
+        let flags = RequestNameFlags::DO_NOT_QUEUE;
         match connection.request_name_with_flags(name, flags).await {
             Ok(_) => return Ok(Some(name.to_owned())),
             Err(zbus::Error::NameTaken) => {}
@@ -347,27 +346,27 @@ impl Player {
     }
 
     #[zbus(property)]
-    fn metadata(&self) -> HashMap<&str, Value<'_>> {
+    fn metadata(&self) -> HashMap<&str, Variant<'_>> {
         let Some(showing) = &self.showing else {
             let none = ObjectPath::from_static_str_unchecked(NO_TRACK);
-            return HashMap::from([("mpris:trackid", Value::from(none))]);
+            return HashMap::from([("mpris:trackid", Variant::from(none))]);
         };
         let now = &showing.now;
         let mut metadata = HashMap::from([
-            ("mpris:trackid", Value::from(path_of(showing.track))),
-            ("xesam:title", Value::from(now.title.as_str())),
+            ("mpris:trackid", Variant::from(path_of(showing.track))),
+            ("xesam:title", Variant::from(now.title.as_str())),
         ]);
         if let Some(progress) = &now.progress {
-            metadata.insert("mpris:length", Value::from(micros(progress.duration)));
+            metadata.insert("mpris:length", Variant::from(micros(progress.duration)));
         }
         if let Some(artist) = &now.artist {
-            metadata.insert("xesam:artist", Value::from(vec![artist.as_str()]));
+            metadata.insert("xesam:artist", Variant::from(vec![artist.as_str()]));
         }
         if let Some(album) = &now.album {
-            metadata.insert("xesam:album", Value::from(album.as_str()));
+            metadata.insert("xesam:album", Variant::from(album.as_str()));
         }
         if let Some(cover) = &self.cover {
-            metadata.insert("mpris:artUrl", Value::from(cover.as_str()));
+            metadata.insert("mpris:artUrl", Variant::from(cover.as_str()));
         }
         metadata
     }

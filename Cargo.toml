@@ -272,12 +272,12 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 ] }
 
 # The desktop portal's Inhibit, to keep the screen awake while a video
-# plays; the same version and features gpui uses.
+# plays; the same version and runtime gpui uses.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
-# The media controls of the desktop, over D-Bus (MPRIS); the zbus and
-# async-io gpui's portal already takes. They find a cover by its URL.
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "inhibit"] }
+# The media controls of the desktop, over D-Bus (MPRIS); the zbus and the
+# runtime gpui's portal already takes. They find a cover by its URL.
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "service"] }
 url = { workspace = true }
 # The mouse, and black windows over the other monitors, for Black out other
 # screens; the version gpui uses.
@@ -340,7 +340,7 @@ url = { workspace = true }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "0.13", features = ["xtest"] }
 # The media controls asked over a connection of a test's own, with no bus.
-zbus = { version = "5", default-features = false, features = ["async-io", "p2p"] }
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "p2p", "proxy"] }
 
 [profile.dev]
 # Video decoding and pixel conversion are painfully slow without optimizations.

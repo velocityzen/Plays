@@ -8,8 +8,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use zbus::blocking::Connection;
-use zbus::zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Type, Value};
+use zbus::{Connection, DynamicType, OwnedObjectPath, OwnedVariant, Type, Variant, block_on};
 
 use crate::Error;
 
@@ -32,15 +31,27 @@ struct Opened {
 }
 
 impl Opened {
-    fn new() -> Result<Self, Error> {
-        let connection = Connection::session()?;
-        let (_, session): (OwnedValue, OwnedObjectPath) = call(
+    /// Does `work` over a session, which is closed after it, and waits for
+    /// both.
+    fn with<T>(work: impl AsyncFnOnce(&Self) -> Result<T, Error>) -> Result<T, Error> {
+        block_on(async {
+            let opened = Self::new().await?;
+            let done = work(&opened).await;
+            opened.close().await;
+            done
+        })
+    }
+
+    async fn new() -> Result<Self, Error> {
+        let connection = Connection::session().await?;
+        let (_, session): (OwnedVariant, OwnedObjectPath) = call(
             &connection,
             SERVICE,
             SERVICE_INTERFACE,
             "OpenSession",
-            &("plain", Value::from("")),
-        )?;
+            &("plain", Variant::from("")),
+        )
+        .await?;
         Ok(Self {
             connection,
             session,
@@ -48,24 +59,23 @@ impl Opened {
     }
 
     /// The item kept for `service` and `account`, if there's one.
-    fn item(&self, service: &str, account: &str) -> Result<Option<OwnedObjectPath>, Error> {
+    async fn item(&self, service: &str, account: &str) -> Result<Option<OwnedObjectPath>, Error> {
         let (unlocked, locked): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) = call(
             &self.connection,
             SERVICE,
             SERVICE_INTERFACE,
             "SearchItems",
             &(attributes(service, account),),
-        )?;
+        )
+        .await?;
         match unlocked.into_iter().next() {
             Some(item) => Ok(Some(item)),
             None if locked.is_empty() => Ok(None),
             None => Err(Error::new("the keyring is locked")),
         }
     }
-}
 
-impl Drop for Opened {
-    fn drop(&mut self) {
+    async fn close(self) {
         // Not closed, it goes with the bus all the same.
         let _: Result<(), Error> = call(
             &self.connection,
@@ -73,65 +83,72 @@ impl Drop for Opened {
             "org.freedesktop.Secret.Session",
             "Close",
             &(),
-        );
+        )
+        .await;
     }
 }
 
 pub(crate) fn get(service: &str, account: &str) -> Result<Option<String>, Error> {
-    let opened = Opened::new()?;
-    let Some(item) = opened.item(service, account)? else {
-        return Ok(None);
-    };
-    let (secret,): (Secret,) = call(
-        &opened.connection,
-        item.as_str(),
-        ITEM_INTERFACE,
-        "GetSecret",
-        &(&opened.session,),
-    )?;
-    String::from_utf8(secret.2)
-        .map(Some)
-        .map_err(|_| Error::new("what's kept isn't text"))
+    Opened::with(async |opened| {
+        let Some(item) = opened.item(service, account).await? else {
+            return Ok(None);
+        };
+        let (secret,): (Secret,) = call(
+            &opened.connection,
+            item.as_str(),
+            ITEM_INTERFACE,
+            "GetSecret",
+            &(&opened.session,),
+        )
+        .await?;
+        String::from_utf8(secret.2)
+            .map(Some)
+            .map_err(|_| Error::new("what's kept isn't text"))
+    })
 }
 
 pub(crate) fn set(service: &str, account: &str, label: &str, secret: &str) -> Result<(), Error> {
-    let opened = Opened::new()?;
-    let properties: HashMap<&str, Value<'_>> = HashMap::from([
-        ("org.freedesktop.Secret.Item.Label", Value::from(label)),
-        (
-            "org.freedesktop.Secret.Item.Attributes",
-            Value::from(attributes(service, account)),
-        ),
-    ]);
-    let secret: Secret = (
-        opened.session.clone(),
-        Vec::new(),
-        secret.as_bytes().to_vec(),
-        "text/plain".into(),
-    );
-    let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = call(
-        &opened.connection,
-        DEFAULT,
-        COLLECTION_INTERFACE,
-        "CreateItem",
-        &(properties, secret, true),
-    )?;
-    no_prompt(&prompt)
+    Opened::with(async |opened| {
+        let properties: HashMap<&str, Variant<'_>> = HashMap::from([
+            ("org.freedesktop.Secret.Item.Label", Variant::from(label)),
+            (
+                "org.freedesktop.Secret.Item.Attributes",
+                Variant::from(attributes(service, account)),
+            ),
+        ]);
+        let secret: Secret = (
+            opened.session.clone(),
+            Vec::new(),
+            secret.as_bytes().to_vec(),
+            "text/plain".into(),
+        );
+        let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = call(
+            &opened.connection,
+            DEFAULT,
+            COLLECTION_INTERFACE,
+            "CreateItem",
+            &(properties, secret, true),
+        )
+        .await?;
+        no_prompt(&prompt)
+    })
 }
 
 pub(crate) fn delete(service: &str, account: &str) -> Result<(), Error> {
-    let opened = Opened::new()?;
-    let Some(item) = opened.item(service, account)? else {
-        return Ok(());
-    };
-    let (prompt,): (OwnedObjectPath,) = call(
-        &opened.connection,
-        item.as_str(),
-        ITEM_INTERFACE,
-        "Delete",
-        &(),
-    )?;
-    no_prompt(&prompt)
+    Opened::with(async |opened| {
+        let Some(item) = opened.item(service, account).await? else {
+            return Ok(());
+        };
+        let (prompt,): (OwnedObjectPath,) = call(
+            &opened.connection,
+            item.as_str(),
+            ITEM_INTERFACE,
+            "Delete",
+            &(),
+        )
+        .await?;
+        no_prompt(&prompt)
+    })
 }
 
 /// What an item is found by: Plays', the service's and the account's.
@@ -153,7 +170,7 @@ fn no_prompt(prompt: &OwnedObjectPath) -> Result<(), Error> {
 }
 
 /// `method` of `interface` at `path`, called with `body`.
-fn call<B, R>(
+async fn call<B, R>(
     connection: &Connection,
     path: &str,
     interface: &str,
@@ -164,7 +181,9 @@ where
     B: Serialize + DynamicType,
     R: DeserializeOwned + Type,
 {
-    let reply = connection.call_method(Some(BUS), path, Some(interface), method, body)?;
+    let reply = connection
+        .call_method(Some(BUS), path, Some(interface), method, body)
+        .await?;
     Ok(reply.body().deserialize()?)
 }
 

@@ -1,5 +1,5 @@
 use ashpd::desktop::Request;
-use ashpd::desktop::inhibit::{InhibitFlags, InhibitProxy};
+use ashpd::desktop::inhibit::{InhibitFlags, InhibitOptions, InhibitProxy};
 
 use super::Awake;
 
@@ -14,13 +14,13 @@ pub struct Hold(Request<()>);
 pub async fn hold(awake: Awake) -> Option<Hold> {
     let (flags, reason) = match awake {
         Awake::Nothing => return None,
-        Awake::Computer => (InhibitFlags::Suspend, "Playing sound"),
-        Awake::Screen => (InhibitFlags::Idle, "Playing a video"),
+        Awake::Computer => (InhibitFlags::SUSPEND, "Playing sound"),
+        Awake::Screen => (InhibitFlags::IDLE, "Playing a video"),
     };
     let request = async {
         InhibitProxy::new()
             .await?
-            .inhibit(None, flags.into(), reason)
+            .inhibit(None, flags, InhibitOptions::default().set_reason(reason))
             .await
     };
     match request.await {

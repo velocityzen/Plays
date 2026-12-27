@@ -1085,6 +1085,9 @@ credentials fails and none are found. Cargo.lock still lists the client's
 crates, as a lockfile does every optional one; nothing builds them.
 wayland-protocols is 0.32, and wayland-protocols-plasma 0.3, as ashpd and
 Plays use, so it's built once.
+ashpd is 0.14, on zbus 6.9: one message could cut an earlier zbus off from
+D-Bus (RUSTSEC-2026-0724). Its URIs are its own, so the paths of the files
+picked are read from them with the url crate, in `platform/picked_file.rs`.
 
 `src/taffy.rs`: two float literals are typed as `f32`, which newer Rust
 warns about otherwise.

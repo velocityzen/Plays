@@ -1,21 +1,25 @@
-use zbus::zvariant::OwnedValue;
+use zbus::OwnedVariant;
 
 use super::{ITEM_INTERFACE, Opened, call};
 use crate::Keychain;
 
 /// The label the keyring shows `account` kept as.
 fn label(service: &str, account: &str) -> Option<String> {
-    let opened = Opened::new().ok()?;
-    let item = opened.item(service, account).ok()??;
-    let (label,): (OwnedValue,) = call(
-        &opened.connection,
-        item.as_str(),
-        "org.freedesktop.DBus.Properties",
-        "Get",
-        &(ITEM_INTERFACE, "Label"),
-    )
-    .ok()?;
-    String::try_from(label).ok()
+    let label = Opened::with(async |opened| {
+        let Some(item) = opened.item(service, account).await? else {
+            return Ok(None);
+        };
+        let (label,): (OwnedVariant,) = call(
+            &opened.connection,
+            item.as_str(),
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            &(ITEM_INTERFACE, "Label"),
+        )
+        .await?;
+        Ok(Some(label))
+    });
+    String::try_from(label.ok()??).ok()
 }
 
 /// What's kept as an account, deleted however the test ends.
