@@ -12,7 +12,7 @@ use gpui::{
 
 use super::slider_effects::{SliderEffects, render_effects};
 use super::slider_part::{
-    PartDrag, PartEvent, PartHandler, Sizes, bright, dot_area, render_dots, render_part,
+    Part, PartDrag, PartEvent, PartHandler, Sizes, bright, dot_area, render_dots, render_part,
 };
 use super::slider_wave::{Bend, Track, render_bent};
 use super::{ComponentSize, Meter, Panel, Sizable};
@@ -73,7 +73,9 @@ pub struct Slider {
     /// Points from 0 to 1, and how near one the mouse lands it on the point.
     snap: Option<(Vec<f32>, Pixels)>,
     /// Where a part of the track marked starts and ends, from 0 to 1.
-    part: Option<(f32, Option<f32>)>,
+    part: Part,
+    /// The part is only marked, and does nothing now.
+    part_dimmed: bool,
     /// The drag of its ends, and who hears of it.
     part_drag: Option<(PartDrag, PartHandler)>,
     effects: Option<SliderEffects>,
@@ -99,7 +101,8 @@ impl Slider {
             loaded: None,
             notches: Vec::new(),
             snap: None,
-            part: None,
+            part: Part::default(),
+            part_dimmed: false,
             part_drag: None,
             effects: None,
             tip: None,
@@ -146,11 +149,19 @@ impl Slider {
 
     /// Marks a part of the track, such as the part of a video that repeats.
     ///
-    /// `start` and `end` are from 0 to 1. Each has a dot on the track, and
-    /// the track between them is brighter. Without an `end`, only the dot at
-    /// the start shows.
-    pub fn part(mut self, start: f32, end: Option<f32>) -> Self {
-        self.part = Some((start, end));
+    /// `start` and `end` are from 0 to 1. Each has a dot on the track, unless
+    /// it is `None`. With both, the track between them is brighter.
+    pub fn part(mut self, start: Option<f32>, end: Option<f32>) -> Self {
+        self.part = (start, end);
+        self
+    }
+
+    /// Dims the dots of the [`part`](Self::part), and leaves the track between
+    /// them as it is.
+    ///
+    /// Use it while the part has no effect. The user can still drag the dots.
+    pub fn part_dimmed(mut self, dimmed: bool) -> Self {
+        self.part_dimmed = dimmed;
         self
     }
 
@@ -276,11 +287,20 @@ impl RenderOnce for Slider {
             loaded: self.loaded,
             value: (value, fill),
             notches: (self.notches, theme.background),
-            part: self.part.and_then(|part| bright(part, theme.text)),
+            part: bright(self.part, theme.text).filter(|_| !self.part_dimmed),
+        };
+        let dot_color = if self.part_dimmed {
+            theme.text_muted
+        } else {
+            theme.text
         };
         let bend = (self.effects.as_ref()).and_then(|effects| effects.bend(crate::now(cx)));
-        let dot_area = (self.part.zip(self.part_drag))
-            .map(|(part, drag)| dot_area(part, drag, inset, (value, knob / 2.), on_change.clone()));
+        let dot_area = (self.part_drag)
+            .filter(|_| self.part != Part::default())
+            .map(|drag| {
+                let knob = (value, knob / 2.);
+                dot_area(self.part, drag, inset, knob, on_change.clone())
+            });
         div()
             .id(self.id)
             .debug_selector(|| selector.to_string())
@@ -296,10 +316,7 @@ impl RenderOnce for Slider {
             }))
             .child(
                 over_travel(inset)
-                    .children(
-                        (self.part)
-                            .map(|part| render_dots(part, part_drag.as_ref(), dots, theme.text)),
-                    )
+                    .child(render_dots(self.part, part_drag.as_ref(), dots, dot_color))
                     .child(
                         render_knob(value, knob, height, fill)
                             .debug_selector(|| format!("{selector}-knob"))

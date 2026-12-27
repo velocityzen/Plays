@@ -37,6 +37,8 @@ This page shows the keys that commands have by default, at their places on a Mac
 | J | [Sync All to This Block](commands.md#sync-all-to-this-block) |
 | L | [Loop](commands.md#loop) |
 | ⇧L | [A-B Loop](commands.md#a-b-loop) |
+| ; | [Set A-B Loop Start](commands.md#set-a-b-loop-start) |
+| ' | [Set A-B Loop End](commands.md#set-a-b-loop-end) |
 | ⇟ | [Next Chapter](commands.md#next-chapter) |
 | Z | [Take Screenshot](commands.md#take-screenshot) |
 | X | [Next Aspect Ratio](commands.md#next-aspect-ratio) |
@@ -103,6 +105,7 @@ This page shows the keys that commands have by default, at their places on a Mac
 | --- | --- |
 | ⌥\` | [Show/Hide Console Window](commands.md#showhide-console-window) |
 | ⌥~ | [Show/Hide Console Window](commands.md#showhide-console-window) |
+| ⌥⇧L | [Clear A-B Loop](commands.md#clear-a-b-loop) |
 | ⌥← | [Previous Frame](commands.md#previous-frame) |
 | ⌥⇧← | [Previous Frame in Every Window](commands.md#previous-frame-in-every-window) |
 | ⌥→ | [Next Frame](commands.md#next-frame) |

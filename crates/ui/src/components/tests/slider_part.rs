@@ -7,19 +7,20 @@ use gpui::{
     point, px,
 };
 
-use super::{DRAG_STARTS, PartDrag, PartEnd, PartEvent, taken};
+use super::{DRAG_STARTS, Part, PartDrag, PartEnd, PartEvent, taken};
 use crate::components::{ComponentSize, Slide, Slider, SliderEvent};
 use crate::testing::{drag_from, find, hold_from, painted, set_up, shows};
 use crate::theme::controls::{SLIDER_DOT, SLIDER_DOT_DRAGGED, SLIDER_KNOB};
 
-/// The furthest left its end goes.
+/// The furthest left its end goes, while the start is left of that.
 const LEAST_END: f32 = 0.4;
 
 /// A slider with a part marked, whose dots go where they're dragged, the
-/// end no further left than `LEAST_END`.
+/// end no further left than `LEAST_END`. A start dragged past the end is
+/// the end from there on.
 struct Parted {
     value: f32,
-    part: Option<(f32, Option<f32>)>,
+    part: Part,
     drag: PartDrag,
     dragging: Rc<Cell<bool>>,
     /// What the drags of its dots reported, and those of its knob.
@@ -31,17 +32,18 @@ impl Render for Parted {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div().size_full().flex().items_center().p_4().child(
             Slider::new("bar", self.value, self.dragging.clone())
-                .when_some(self.part, |slider, (start, end)| slider.part(start, end))
+                .part(self.part.0, self.part.1)
                 .on_part_change(
                     self.drag.clone(),
                     cx.listener(|this, event: &PartEvent, _, cx| {
                         this.dots.push(*event);
-                        match (event.end, &mut this.part) {
-                            (PartEnd::Start, Some((start, _))) => *start = event.value,
-                            (PartEnd::End, Some((_, Some(end)))) => {
-                                *end = event.value.max(LEAST_END);
+                        match (event.end, this.part) {
+                            (PartEnd::Start, (_, Some(end))) if event.value > end => {
+                                this.part = (Some(end), Some(event.value));
+                                this.drag.switch_ends();
                             }
-                            _ => {}
+                            (PartEnd::Start, _) => this.part.0 = Some(event.value),
+                            (PartEnd::End, _) => this.part.1 = Some(event.value.max(LEAST_END)),
                         }
                         cx.notify();
                     }),
@@ -62,7 +64,7 @@ fn open(cx: &mut TestAppContext) -> (gpui::Entity<Parted>, &mut VisualTestContex
     cx.update(set_up);
     let (view, cx) = cx.add_window_view(|_, _| Parted {
         value: 0.5,
-        part: Some((0.25, Some(0.75))),
+        part: (Some(0.25), Some(0.75)),
         drag: PartDrag::default(),
         dragging: Rc::default(),
         dots: Vec::new(),
@@ -166,6 +168,58 @@ fn a_dot_dragged_follows_the_mouse_and_the_knob_stays(cx: &mut TestAppContext) {
     }
 }
 
+/// It reports the other dot from there on, under the mouse all the way.
+#[gpui::test]
+fn a_dot_dragged_past_the_other_goes_on_as_the_other(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let from = find(cx, "part-start").center();
+    let travel = travel(cx);
+    let at = hold_from(cx, from, right_by(travel * 0.6));
+    let widths = ["part-start", "part-end"].map(|dot| find(cx, dot).size.width);
+    assert!(widths[1] > widths[0], "the one held is the end now");
+    assert_eq!(tip(cx), "85");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.part.0, Some(0.75), "where the end was");
+        assert!(view.drag.is_dragging());
+    });
+    let further = at + right_by(travel * 0.05);
+    cx.simulate_mouse_move(further, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(further, MouseButton::Left, Modifiers::none());
+    view.read_with(cx, |view, _| {
+        let last = view.dots.last().unwrap();
+        assert_eq!((last.end, last.slide), (PartEnd::End, Slide::End));
+        assert!(near(last.value, 0.9), "{last:?}");
+        assert_eq!(view.part.0, Some(0.75));
+        assert!(!view.drag.is_dragging());
+    });
+
+    // With no dot held, there's nothing to switch.
+    let drag = PartDrag::default();
+    drag.switch_ends();
+    assert!(!drag.is_dragging());
+}
+
+#[gpui::test]
+fn a_dot_alone_at_the_end_is_dragged_too(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update(cx, |view, cx| {
+        view.part = (None, Some(0.75));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let from = find(cx, "part-end").center();
+    let by = travel(cx) * 0.1;
+    drag_from(cx, from, right_by(by));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.part.0, None);
+        assert!(
+            view.part.1.is_some_and(|end| near(end, 0.85)),
+            "{:?}",
+            view.part
+        );
+    });
+}
+
 #[gpui::test]
 fn a_dot_only_clicked_moves_the_knob_to_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
@@ -189,7 +243,7 @@ fn a_dot_only_clicked_moves_the_knob_to_it(cx: &mut TestAppContext) {
     for step in 1_u8..40 {
         let at = f32::from(step) / 41.;
         view.update(cx, |view, cx| {
-            (view.value, view.part) = (1., Some((at, None)));
+            (view.value, view.part) = (1., (Some(at), None));
             cx.notify();
         });
         cx.run_until_parked();
@@ -244,9 +298,9 @@ fn a_button_let_go_unseen_ends_the_drag(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_part_cleared_during_a_drag_lets_go(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
-    for left in [None, Some((0.25, None))] {
+    for left in [(None, None), (Some(0.25), None)] {
         view.update(cx, |view, cx| {
-            view.part = Some((0.25, Some(0.75)));
+            view.part = (Some(0.25), Some(0.75));
             cx.notify();
         });
         cx.run_until_parked();

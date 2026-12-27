@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use gpui::App;
+use gpui::{App, Context};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
 use crate::api::{Error, Run};
-use crate::block::{Direction, Refused};
+use crate::block::{Block, Direction, LoopPoint, Refused};
 use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
 use crate::time::Seconds;
@@ -395,68 +395,102 @@ pub const COMMANDS: &[Spec] = &[
     .in_window_by("Stop every file in {window} at its end.", |blocks, cx| {
         blocks.turn_loop(|on| Switch::Off.turn(on), cx)
     }),
-    Spec::block(
-        "block.playback.ab_loop.mark",
+    Spec::block_with(
+        "block.playback.ab_loop.toggle",
         "A-B Loop",
-        "Repeat a part of the file. The first time, set the start of the part (A) where the file \
-         is. The second time, set its end (B) there and repeat the part. The third time, clear \
-         both points. The points are not kept once another file opens in the block. A live stream \
-         shows a note and does not repeat.",
-        |block, _, cx| block.mark_ab_loop(cx),
+        "Repeat the part of the file between two points, A and B, or play on past B. The points \
+         stay either way. It fails if a point is not set, and for a live stream.",
+        &[],
+        |_, block, _, cx| turn_ab_loop(Switch::Toggle, block, cx),
     )
-    .tells(&["block.playback.ab_loop_changed"])
+    .tells(AB_LOOP_TURNED)
     .keywords(&["repeat", "section", "part", "segment", "practice"])
     .keys(&["shift-l"])
-    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.ab_loop().is_set())))
-    .in_window("Set the next point of the A-B loop of every file in {window}, where each file is."),
+    .state(|target, cx| target::read_block(target, cx, |block, _| json!(block.ab_loop().is_on())))
+    .in_window_by(
+        "Repeat the part between A and B of every file in {window}, unless all files with both \
+         points do so already. If they do, play them all on past B. A file without both points \
+         shows a note and does not repeat.",
+        |blocks, cx| blocks.turn_ab_loop(|on| Switch::Toggle.turn(on), cx),
+    ),
+    Spec::block_with(
+        "block.playback.ab_loop.on",
+        "Start A-B Loop",
+        "Repeat the part of the file between A and B, unless it repeats already. Each time the \
+         file plays to B, it goes back to A. A seek past B plays on from there, until the file is \
+         before B again. It fails if a point is not set, and for a live stream.",
+        &[],
+        |_, block, _, cx| turn_ab_loop(Switch::On, block, cx),
+    )
+    .tells(&["block.playback.ab_loop.on"])
+    .keywords(&["repeat", "section", "part", "segment", "practice"])
+    .in_window_by(
+        "Repeat the part between A and B of every file in {window}. A file without both points \
+         shows a note and does not repeat.",
+        |blocks, cx| blocks.turn_ab_loop(|on| Switch::On.turn(on), cx),
+    ),
+    Spec::block_with(
+        "block.playback.ab_loop.off",
+        "Stop A-B Loop",
+        "Play the file on past B, unless it does so already. The points stay.",
+        &[],
+        |_, block, _, cx| turn_ab_loop(Switch::Off, block, cx),
+    )
+    .tells(&["block.playback.ab_loop.off"])
+    .keywords(&["repeat", "section", "part", "segment"])
+    .in_window_by(
+        "Play every file in {window} on past B. The points stay.",
+        |blocks, cx| blocks.turn_ab_loop(|on| Switch::Off.turn(on), cx),
+    ),
     Spec::block_with(
         "block.playback.ab_loop.set_a",
         "Set A-B Loop Start",
-        "Set where the part that repeats starts (A). If B is not at least 0.1 seconds after it, \
-         clear B. It fails for a live stream.",
+        "Set where the part between A and B starts (A). If A is then after B, the two change \
+         places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). It \
+         fails if A is less than 0.1 seconds from B, and for a live stream.",
         POINT,
-        |args, block, _, cx| {
-            let Point { time } = args.read()?;
-            block.set_point_a(time, cx).map_err(refused)?;
-            done()
-        },
+        |args, block, _, cx| set_point(LoopPoint::A, args, block, cx),
     )
     .tells(&["block.playback.ab_loop_changed"])
     .keywords(&["repeat", "section", "part", "segment", "begin", "point a"])
+    .works_without_args()
+    .keys(&[";"])
     .in_window_with(
-        "Set where the part that repeats starts (A) in every file in {window}. A live stream \
-         shows a note and does not repeat.",
-        set_point_a_in_each,
+        "Set where the part between A and B starts (A) in every file in {window}. A file whose B \
+         is less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.",
+        |args, blocks, cx| set_point_in_each(LoopPoint::A, args, blocks, cx),
     ),
     Spec::block_with(
         "block.playback.ab_loop.set_b",
         "Set A-B Loop End",
-        "Set where the part that repeats ends (B). Each time the file plays to B, it goes back to \
-         A, or to the start of the file if A is not set. A seek past B plays on from there, until \
-         the file is before B again. It fails if B is not at least 0.1 seconds after A, and for a \
-         live stream.",
+        "Set where the part between A and B ends (B). If B is then before A, the two change \
+         places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). It \
+         fails if B is less than 0.1 seconds from A, and for a live stream.",
         POINT,
-        |args, block, _, cx| {
-            let Point { time } = args.read()?;
-            block.set_point_b(time, cx).map_err(refused)?;
-            done()
-        },
+        |args, block, _, cx| set_point(LoopPoint::B, args, block, cx),
     )
     .tells(&["block.playback.ab_loop_changed"])
     .keywords(&["repeat", "section", "part", "segment", "stop", "point b"])
+    .works_without_args()
+    .keys(&["'"])
     .in_window_with(
-        "Set where the part that repeats ends (B) in every file in {window}. A file whose A is not \
-         at least 0.1 seconds before it, or a live stream, shows a note and stays as it is.",
-        set_point_b_in_each,
+        "Set where the part between A and B ends (B) in every file in {window}. A file whose A is \
+         less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.",
+        |args, blocks, cx| set_point_in_each(LoopPoint::B, args, blocks, cx),
     ),
     Spec::block(
         "block.playback.ab_loop.clear",
         "Clear A-B Loop",
-        "Clear both points of the A-B loop. The file plays on from where it is.",
+        "Clear both points of the A-B loop, which also turns it off. The file plays on from where \
+         it is.",
         |block, _, cx| block.clear_ab_loop(cx),
     )
-    .tells(&["block.playback.ab_loop_changed"])
+    .tells(&[
+        "block.playback.ab_loop_changed",
+        "block.playback.ab_loop.off",
+    ])
     .keywords(&["repeat", "section", "part", "off", "stop"])
+    .keys(&["alt-shift-l"])
     .in_window("Clear both points of the A-B loop of every file in {window}."),
     Spec::block(
         "block.playback.faster",
@@ -565,9 +599,20 @@ pub const EVENTS: &[EventKind] = &[
         &[],
     ),
     EventKind::block(
+        "block.playback.ab_loop.on",
+        "The part between A and B of a block's file now repeats.",
+        &[],
+    ),
+    EventKind::block(
+        "block.playback.ab_loop.off",
+        "A block's file now plays on past B.",
+        &[],
+    )
+    .causes(&["another file that opens in the block, which clears both points"]),
+    EventKind::block(
         "block.playback.ab_loop_changed",
-        "A point of the A-B loop of a block changed. The part from A to B repeats while both \
-         points are set.",
+        "A point of the A-B loop of a block changed. The part from A to B repeats while the loop \
+         is on.",
         &[
             EventField::new(
                 "a",
@@ -696,6 +741,9 @@ const TIME: &[Arg] = &[Arg::required(
     "Seconds from the start, where a time past the end means the end.",
 )];
 
+/// What turning the A-B loop on or off tells.
+const AB_LOOP_TURNED: &[&str] = &["block.playback.ab_loop.on", "block.playback.ab_loop.off"];
+
 /// A point of the A-B loop.
 const POINT: &[Arg] = &[Arg::optional(
     "time",
@@ -804,25 +852,32 @@ fn seek_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     done()
 }
 
-/// The error for a point of the A-B loop that wasn't set.
+/// Turn the A-B loop of `block` as `switch` says.
+fn turn_ab_loop(switch: Switch, block: &mut Block, cx: &mut Context<Block>) -> Outcome {
+    block
+        .turn_ab_loop(|on| switch.turn(on), cx)
+        .map_err(refused)?;
+    done()
+}
+
+/// Set `point` of `block`, as `args` say.
+fn set_point(point: LoopPoint, args: Args, block: &mut Block, cx: &mut Context<Block>) -> Outcome {
+    let Point { time } = args.read()?;
+    block.set_loop_point(point, time, cx).map_err(refused)?;
+    done()
+}
+
+/// The error for a change to the A-B loop that wasn't made.
 fn refused(why: Refused) -> Error {
     Error::failed(why.note())
 }
 
-/// Set A in each, as `args` say. Those that refuse say so in their notes.
-fn set_point_a_in_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
+/// Set `point` in each, as `args` say. Those that refuse say so in their
+/// notes.
+fn set_point_in_each(point: LoopPoint, args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     let Point { time } = args.read()?;
     blocks.each(cx, |block, cx| {
-        let _ = block.set_point_a(time, cx);
-    });
-    done()
-}
-
-/// Set B in each, as `args` say. Those that refuse say so in their notes.
-fn set_point_b_in_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
-    let Point { time } = args.read()?;
-    blocks.each(cx, |block, cx| {
-        let _ = block.set_point_b(time, cx);
+        let _ = block.set_loop_point(point, time, cx);
     });
     done()
 }

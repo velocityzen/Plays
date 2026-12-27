@@ -79,6 +79,11 @@ fn every_command_that_takes_keys_has_its_own_and_they_dont_clash() {
     // Needing what they act on named, or arguments, they take none.
     assert!(!hotkeys.0.contains_key("window.focus"));
     assert!(!hotkeys.0.contains_key("window.show_on_display"));
+    assert!(!hotkeys.0.contains_key("block.video.set_crop"));
+    // Unless they do what they say without them, as their twins do.
+    assert_eq!(hotkeys.keys("block.playback.ab_loop.set_a"), [";"]);
+    assert_eq!(hotkeys.keys("block.playback.ab_loop.set_b"), ["'"]);
+    assert!(hotkeys.0.contains_key("app.playback.ab_loop.set_a"));
 
     let mut seen = HashSet::new();
     for spec in commands() {

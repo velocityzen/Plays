@@ -19,6 +19,10 @@ const PART_OPACITY: f32 = 0.35;
 /// How far the mouse moves before it drags a dot: less is a click on it.
 const DRAG_STARTS: Pixels = px(2.);
 
+/// Where the marked part of a slider starts and ends, from 0 to 1, each if
+/// it's set.
+pub(super) type Part = (Option<f32>, Option<f32>);
+
 /// An end of the marked part of a slider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PartEnd {
@@ -34,7 +38,8 @@ pub struct PartEvent {
     /// The dot that the user drags.
     pub end: PartEnd,
     /// The new value of the dot, from 0 to 1. The slider does not keep the
-    /// two dots in order, so the function that gets the event does.
+    /// two dots in order, so the function that gets the event does. If it
+    /// makes them change places, it calls [`PartDrag::switch_ends`].
     pub value: f32,
     /// The phase of the change.
     pub slide: Slide,
@@ -54,6 +59,21 @@ impl PartDrag {
         self.0.get().is_some()
     }
 
+    /// Makes the user hold the other dot, without the end of the drag.
+    ///
+    /// Call it when a dot was dragged past the other one, and the two changed
+    /// places. It does nothing without a drag.
+    pub fn switch_ends(&self) {
+        let switched = self.0.get().map(|grab| Grab {
+            end: match grab.end {
+                PartEnd::Start => PartEnd::End,
+                PartEnd::End => PartEnd::Start,
+            },
+            ..grab
+        });
+        self.0.set(switched);
+    }
+
     /// Whether the dot held is `end`.
     fn holds(&self, end: PartEnd) -> bool {
         self.0.get().is_some_and(|grab| grab.end == end)
@@ -61,9 +81,9 @@ impl PartDrag {
 
     /// The value of the dot held, one of `part`. One that's no longer there
     /// is let go, as a part cleared during a drag has nothing to drag.
-    pub(super) fn held(&self, part: Option<(f32, Option<f32>)>) -> Option<f32> {
-        let held = part.and_then(|(start, end)| match self.0.get()?.end {
-            PartEnd::Start => Some(start),
+    pub(super) fn held(&self, (start, end): Part) -> Option<f32> {
+        let held = self.0.get().and_then(|grab| match grab.end {
+            PartEnd::Start => start,
             PartEnd::End => end,
         });
         if held.is_none() {
@@ -95,10 +115,10 @@ pub(super) struct Sizes {
     pub dot_dragged: Pixels,
 }
 
-/// The track between `start` and `end`, from 0 to 1, if it has both, and
-/// what makes it brighter in the color of the `text`.
-pub(super) fn bright((start, end): (f32, Option<f32>), text: Hsla) -> Option<(Range<f32>, Hsla)> {
-    let start = start.clamp(0.0, 1.0);
+/// The track between `start` and `end`, if it has both, and what makes it
+/// brighter in the color of the `text`.
+pub(super) fn bright((start, end): Part, text: Hsla) -> Option<(Range<f32>, Hsla)> {
+    let start = start?.clamp(0.0, 1.0);
     Some((start..end?.clamp(start, 1.0), text.opacity(PART_OPACITY)))
 }
 
@@ -114,10 +134,10 @@ pub(super) fn render_part(part: Range<f32>, sizes: Sizes, color: Hsla) -> impl I
         .bg(color)
 }
 
-/// A dot at `start`, and one at `end` if there is one, from 0 to 1, the
-/// one that `drag` holds larger.
+/// A dot at `start` and one at `end`, each if it's set, the one that `drag`
+/// holds larger.
 pub(super) fn render_dots(
-    (start, end): (f32, Option<f32>),
+    (start, end): Part,
     drag: Option<&PartDrag>,
     sizes: Sizes,
     color: Hsla,
@@ -135,12 +155,13 @@ pub(super) fn render_dots(
             .rounded_full()
             .bg(color)
     };
-    let start = start.clamp(0.0, 1.0);
+    let start = start.map(|start| start.clamp(0.0, 1.0));
+    let end = end.map(|end| end.clamp(start.unwrap_or(0.0), 1.0));
     div()
         .absolute()
         .size_full()
-        .child(dot("part-start", PartEnd::Start, start))
-        .children(end.map(|end| dot("part-end", PartEnd::End, end.clamp(start, 1.0))))
+        .children(start.map(|start| dot("part-start", PartEnd::Start, start)))
+        .children(end.map(|end| dot("part-end", PartEnd::End, end)))
 }
 
 /// The dot that a press at `mouse` takes, and its center, each of `dots`
@@ -172,14 +193,14 @@ fn taken(
 /// mouse first. The `knob`, by its value and radius, lies over them. A dot
 /// that is only clicked moves the knob to it, as `on_change` hears.
 pub(super) fn dot_area(
-    (start, end): (f32, Option<f32>),
+    (start, end): Part,
     (drag, on_part): (PartDrag, PartHandler),
     inset: Pixels,
     knob: (f32, Pixels),
     on_change: ChangeHandler,
 ) -> impl IntoElement {
     let reach = SLIDER_DOT_REACH;
-    let ends = [(PartEnd::Start, Some(start)), (PartEnd::End, end)];
+    let ends = [(PartEnd::Start, start), (PartEnd::End, end)];
     let values: Vec<(PartEnd, f32)> = (ends.into_iter())
         .filter_map(|(end, at)| Some((end, at?.clamp(0.0, 1.0))))
         .collect();
@@ -252,7 +273,7 @@ fn press(
 /// worked out from where it's drawn can be a hair beside.
 fn follow(
     drag: PartDrag,
-    part: (f32, Option<f32>),
+    part: Part,
     (on_part, on_change): (PartHandler, ChangeHandler),
     travel: Travel,
     window: &mut Window,
@@ -262,7 +283,7 @@ fn follow(
             let Some(mut grab) = drag.0.get() else {
                 return;
             };
-            let clicked = drag.held(Some(part)).filter(|_| released);
+            let clicked = drag.held(part).filter(|_| released);
             let starts = !grab.moves && (mouse - grab.from).abs() > DRAG_STARTS;
             grab.moves |= starts;
             drag.0.set((!released).then_some(grab));

@@ -249,19 +249,38 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 
 #### A-B Loop
 
-`block.playback.ab_loop.mark`: Repeat a part of the file. The first time, set the start of the part (A) where the file is. The second time, set its end (B) there and repeat the part. The third time, clear both points. The points are not kept once another file opens in the block. A live stream shows a note and does not repeat.
+`block.playback.ab_loop.toggle`: Repeat the part of the file between two points, A and B, or play on past B. The points stay either way. It fails if a point is not set, and for a live stream.
 
 - Acts on a block.
 - Keys: ⇧L
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed).
+- Events: [`block.playback.ab_loop.on`](#blockplaybackab_loopon), [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
+
+#### Start A-B Loop
+
+`block.playback.ab_loop.on`: Repeat the part of the file between A and B, unless it repeats already. Each time the file plays to B, it goes back to A. A seek past B plays on from there, until the file is before B again. It fails if a point is not set, and for a live stream.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.ab_loop.on`](#blockplaybackab_loopon).
+
+#### Stop A-B Loop
+
+`block.playback.ab_loop.off`: Play the file on past B, unless it does so already. The points stay.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
 
 #### Set A-B Loop Start
 
-`block.playback.ab_loop.set_a`: Set where the part that repeats starts (A). If B is not at least 0.1 seconds after it, clear B. It fails for a live stream.
+`block.playback.ab_loop.set_a`: Set where the part between A and B starts (A). If A is then after B, the two change places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). It fails if A is less than 0.1 seconds from B, and for a live stream.
 
 - Acts on a block.
+- Keys: ;
 - Arguments:
   - `time` (a number, at least 0, optional): Seconds from the start, where a time past the end means the end. Without it, the point is where the file is.
 - Returns: nothing.
@@ -269,9 +288,10 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 
 #### Set A-B Loop End
 
-`block.playback.ab_loop.set_b`: Set where the part that repeats ends (B). Each time the file plays to B, it goes back to A, or to the start of the file if A is not set. A seek past B plays on from there, until the file is before B again. It fails if B is not at least 0.1 seconds after A, and for a live stream.
+`block.playback.ab_loop.set_b`: Set where the part between A and B ends (B). If B is then before A, the two change places. The part repeats only while the loop is on (`block.playback.ab_loop.on`). It fails if B is less than 0.1 seconds from A, and for a live stream.
 
 - Acts on a block.
+- Keys: '
 - Arguments:
   - `time` (a number, at least 0, optional): Seconds from the start, where a time past the end means the end. Without it, the point is where the file is.
 - Returns: nothing.
@@ -279,12 +299,13 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 
 #### Clear A-B Loop
 
-`block.playback.ab_loop.clear`: Clear both points of the A-B loop. The file plays on from where it is.
+`block.playback.ab_loop.clear`: Clear both points of the A-B loop, which also turns it off. The file plays on from where it is.
 
 - Acts on a block.
+- Keys: ⌥⇧L
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed).
+- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed), [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
 
 #### Faster
 
@@ -524,16 +545,34 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 
 #### A-B Loop in Window
 
-`window.playback.ab_loop.mark`: Set the next point of the A-B loop of every file in the window, where each file is.
+`window.playback.ab_loop.toggle`: Repeat the part between A and B of every file in the window, unless all files with both points do so already. If they do, play them all on past B. A file without both points shows a note and does not repeat.
 
 - Acts on every block in a window.
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed).
+- Events: [`block.playback.ab_loop.on`](#blockplaybackab_loopon), [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
+
+#### Start A-B Loop in Window
+
+`window.playback.ab_loop.on`: Repeat the part between A and B of every file in the window. A file without both points shows a note and does not repeat.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.ab_loop.on`](#blockplaybackab_loopon).
+
+#### Stop A-B Loop in Window
+
+`window.playback.ab_loop.off`: Play every file in the window on past B. The points stay.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
 
 #### Set A-B Loop Start in Window
 
-`window.playback.ab_loop.set_a`: Set where the part that repeats starts (A) in every file in the window. A live stream shows a note and does not repeat.
+`window.playback.ab_loop.set_a`: Set where the part between A and B starts (A) in every file in the window. A file whose B is less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.
 
 - Acts on every block in a window.
 - Arguments:
@@ -543,7 +582,7 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 
 #### Set A-B Loop End in Window
 
-`window.playback.ab_loop.set_b`: Set where the part that repeats ends (B) in every file in the window. A file whose A is not at least 0.1 seconds before it, or a live stream, shows a note and stays as it is.
+`window.playback.ab_loop.set_b`: Set where the part between A and B ends (B) in every file in the window. A file whose A is less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.
 
 - Acts on every block in a window.
 - Arguments:
@@ -558,7 +597,7 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 - Acts on every block in a window.
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed).
+- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed), [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
 
 #### Faster in Window
 
@@ -792,16 +831,34 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 
 #### A-B Loop in Every Window
 
-`app.playback.ab_loop.mark`: Set the next point of the A-B loop of every file in every window, where each file is.
+`app.playback.ab_loop.toggle`: Repeat the part between A and B of every file in every window, unless all files with both points do so already. If they do, play them all on past B. A file without both points shows a note and does not repeat.
 
 - Acts on every block in every window.
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed).
+- Events: [`block.playback.ab_loop.on`](#blockplaybackab_loopon), [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
+
+#### Start A-B Loop in Every Window
+
+`app.playback.ab_loop.on`: Repeat the part between A and B of every file in every window. A file without both points shows a note and does not repeat.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.ab_loop.on`](#blockplaybackab_loopon).
+
+#### Stop A-B Loop in Every Window
+
+`app.playback.ab_loop.off`: Play every file in every window on past B. The points stay.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
 
 #### Set A-B Loop Start in Every Window
 
-`app.playback.ab_loop.set_a`: Set where the part that repeats starts (A) in every file in every window. A live stream shows a note and does not repeat.
+`app.playback.ab_loop.set_a`: Set where the part between A and B starts (A) in every file in every window. A file whose B is less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.
 
 - Acts on every block in every window.
 - Arguments:
@@ -811,7 +868,7 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 
 #### Set A-B Loop End in Every Window
 
-`app.playback.ab_loop.set_b`: Set where the part that repeats ends (B) in every file in every window. A file whose A is not at least 0.1 seconds before it, or a live stream, shows a note and stays as it is.
+`app.playback.ab_loop.set_b`: Set where the part between A and B ends (B) in every file in every window. A file whose A is less than 0.1 seconds from it, or a live stream, shows a note and stays as it is.
 
 - Acts on every block in every window.
 - Arguments:
@@ -826,7 +883,7 @@ A cue marks a time or a frame that a block reaches, for example `block.<block>.p
 - Acts on every block in every window.
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed).
+- Events: [`block.playback.ab_loop_changed`](#blockplaybackab_loop_changed), [`block.playback.ab_loop.off`](#blockplaybackab_loopoff).
 
 #### Faster in Every Window
 
@@ -885,16 +942,34 @@ A block's file now stops at its end.
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.playback.loop.toggle`](#loop), [`block.playback.loop.off`](#stop-looping), [`window.playback.loop.toggle`](#loop-in-window), [`window.playback.loop.off`](#stop-looping-in-window), [`app.playback.loop.toggle`](#loop-in-every-window), or [`app.playback.loop.off`](#stop-looping-in-every-window).
 
+#### block.playback.ab_loop.on
+
+The part between A and B of a block's file now repeats.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.playback.ab_loop.toggle`](#a-b-loop), [`block.playback.ab_loop.on`](#start-a-b-loop), [`window.playback.ab_loop.toggle`](#a-b-loop-in-window), [`window.playback.ab_loop.on`](#start-a-b-loop-in-window), [`app.playback.ab_loop.toggle`](#a-b-loop-in-every-window), or [`app.playback.ab_loop.on`](#start-a-b-loop-in-every-window).
+
+#### block.playback.ab_loop.off
+
+A block's file now plays on past B.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.playback.ab_loop.toggle`](#a-b-loop), [`block.playback.ab_loop.off`](#stop-a-b-loop), [`block.playback.ab_loop.clear`](#clear-a-b-loop), [`window.playback.ab_loop.toggle`](#a-b-loop-in-window), [`window.playback.ab_loop.off`](#stop-a-b-loop-in-window), [`window.playback.ab_loop.clear`](#clear-a-b-loop-in-window), [`app.playback.ab_loop.toggle`](#a-b-loop-in-every-window), [`app.playback.ab_loop.off`](#stop-a-b-loop-in-every-window), [`app.playback.ab_loop.clear`](#clear-a-b-loop-in-every-window), or another file that opens in the block, which clears both points.
+
 #### block.playback.ab_loop_changed
 
-A point of the A-B loop of a block changed. The part from A to B repeats while both points are set.
+A point of the A-B loop of a block changed. The part from A to B repeats while the loop is on.
 
 - Heard by listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `a`: Where the part starts, in seconds, or none if A is not set.
   - `b`: Where the part ends, in seconds, or none if B is not set.
-- Caused by: [`block.playback.ab_loop.mark`](#a-b-loop), [`block.playback.ab_loop.set_a`](#set-a-b-loop-start), [`block.playback.ab_loop.set_b`](#set-a-b-loop-end), [`block.playback.ab_loop.clear`](#clear-a-b-loop), [`window.playback.ab_loop.mark`](#a-b-loop-in-window), [`window.playback.ab_loop.set_a`](#set-a-b-loop-start-in-window), [`window.playback.ab_loop.set_b`](#set-a-b-loop-end-in-window), [`window.playback.ab_loop.clear`](#clear-a-b-loop-in-window), [`app.playback.ab_loop.mark`](#a-b-loop-in-every-window), [`app.playback.ab_loop.set_a`](#set-a-b-loop-start-in-every-window), [`app.playback.ab_loop.set_b`](#set-a-b-loop-end-in-every-window), [`app.playback.ab_loop.clear`](#clear-a-b-loop-in-every-window), or another file that opens in the block, which clears both points.
+- Caused by: [`block.playback.ab_loop.set_a`](#set-a-b-loop-start), [`block.playback.ab_loop.set_b`](#set-a-b-loop-end), [`block.playback.ab_loop.clear`](#clear-a-b-loop), [`window.playback.ab_loop.set_a`](#set-a-b-loop-start-in-window), [`window.playback.ab_loop.set_b`](#set-a-b-loop-end-in-window), [`window.playback.ab_loop.clear`](#clear-a-b-loop-in-window), [`app.playback.ab_loop.set_a`](#set-a-b-loop-start-in-every-window), [`app.playback.ab_loop.set_b`](#set-a-b-loop-end-in-every-window), [`app.playback.ab_loop.clear`](#clear-a-b-loop-in-every-window), or another file that opens in the block, which clears both points.
 
 #### block.playback.opened
 
@@ -3469,7 +3544,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
 - Events: none.
 
 #### Go to Block

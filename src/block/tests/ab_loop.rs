@@ -11,12 +11,14 @@ use crate::api::{self, Error, Invocation, Target};
 use crate::block::Block;
 use crate::cast::fake::{Call, FakeTarget};
 use crate::cast::target::State;
+use crate::hotkeys::{self, Hotkeys};
 use crate::player_window::PlayerWindowHandle;
 use crate::settings::{Save, Settings, SeveralFiles};
 use crate::testing::{self, fixture};
 use crate::time::Seconds;
 use media::Source;
 
+const OFF: AbLoop = AbLoop::Off { a: 1.0, b: 2.0 };
 const PART: AbLoop = AbLoop::Repeats { a: 1.0, b: 2.0 };
 const PASSED: AbLoop = AbLoop::Passed { a: 1.0, b: 2.0 };
 
@@ -52,10 +54,25 @@ fn run(command: &str, args: Value, cx: &mut VisualTestContext) -> Result<Value, 
     TestAppContext::update(cx, |cx| api::run(command, cx))
 }
 
-/// Set the part from `a` to `b` to repeat.
-fn repeat(a: f64, b: f64, cx: &mut VisualTestContext) {
+/// Set the part from `a` to `b`, with nothing to repeat yet.
+fn mark(a: f64, b: f64, cx: &mut VisualTestContext) {
+    run("block.playback.ab_loop.clear", Value::Null, cx).unwrap();
     run("block.playback.ab_loop.set_a", json!({"time": a}), cx).unwrap();
     run("block.playback.ab_loop.set_b", json!({"time": b}), cx).unwrap();
+}
+
+/// Set the part from `a` to `b` to repeat.
+fn repeat(a: f64, b: f64, cx: &mut VisualTestContext) {
+    mark(a, b, cx);
+    run("block.playback.ab_loop.on", Value::Null, cx).unwrap();
+}
+
+/// Whether the loop is on, as a menu or a script asks.
+fn is_on(cx: &mut VisualTestContext) -> Value {
+    TestAppContext::update(cx, |cx| {
+        api::state("block.playback.ab_loop.toggle", &Target::default(), cx)
+    })
+    .unwrap()
 }
 
 fn position(block: &Entity<Block>, cx: &VisualTestContext) -> f64 {
@@ -89,28 +106,74 @@ fn played(block: &Entity<Block>, steps: usize, cx: &mut VisualTestContext) -> (u
 const LATE: f64 = 0.2 + 1e-6;
 
 #[test]
-fn marks_set_a_then_b_then_clear_both() {
-    let a = AbLoop::Off.marked(1.0);
-    assert_eq!(a, AbLoop::Starts(1.0));
-    assert_eq!(a.marked(2.0), PART);
-    assert_eq!(PART.marked(5.0), AbLoop::Off);
-    assert_eq!(PASSED.marked(5.0), AbLoop::Off);
-    // Nothing to repeat up to there: A goes there instead.
-    assert_eq!(a.marked(0.5), AbLoop::Starts(0.5));
-    assert_eq!(a.marked(1.0), AbLoop::Starts(1.0));
+fn points_are_set_in_any_order_and_change_places_when_a_is_after_b() {
+    let (a, b) = (LoopPoint::A, LoopPoint::B);
+    let set = |points: &[(LoopPoint, f64)]| {
+        points.iter().fold(AbLoop::Unset, |ab_loop, &(point, at)| {
+            ab_loop.with_point(point, at).expect("far enough apart")
+        })
+    };
+    assert_eq!(set(&[(a, 1.0)]), AbLoop::One(a, 1.0));
+    assert_eq!(set(&[(b, 2.0)]), AbLoop::One(b, 2.0), "with no A yet");
+    assert_eq!(set(&[(a, 5.0), (a, 1.0)]), AbLoop::One(a, 1.0));
+    for points in [
+        [(a, 1.0), (b, 2.0)],
+        [(b, 2.0), (a, 1.0)],
+        // A after B, and B before A.
+        [(b, 1.0), (a, 2.0)],
+        [(a, 2.0), (b, 1.0)],
+    ] {
+        assert_eq!(set(&points), OFF, "{points:?}, not repeating by itself");
+    }
 }
 
 #[test]
-fn a_point_set_keeps_the_other_only_if_b_stays_after_a() {
-    assert_eq!(PART.with_a(1.5), AbLoop::Repeats { a: 1.5, b: 2.0 });
-    assert_eq!(PART.with_a(2.0), AbLoop::Starts(2.0), "B is let go of");
-    assert_eq!(PART.with_a(1.95), AbLoop::Starts(1.95), "too short");
-    assert_eq!(PART.with_b(1.5), Some(AbLoop::Repeats { a: 1.0, b: 1.5 }));
-    assert_eq!(PART.with_b(1.0), None);
-    assert_eq!(PART.with_b(1.0 + MIN_PART / 2.0), None, "too short");
-    let from_the_start = AbLoop::Repeats { a: 0.0, b: 2.0 };
-    assert_eq!(AbLoop::Off.with_b(2.0), Some(from_the_start));
-    assert_eq!(AbLoop::Off.with_b(0.0), None);
+fn a_point_set_again_keeps_the_other_and_whether_the_loop_is_on() {
+    let (a, b) = (LoopPoint::A, LoopPoint::B);
+    let part = |from: f64, to: f64| (Some(from), Some(to));
+    for (point, at, points) in [
+        (a, 1.5, part(1.5, 2.0)),
+        (a, 0.0, part(0.0, 2.0)),
+        (a, 5.0, part(2.0, 5.0)),
+        (b, 1.5, part(1.0, 1.5)),
+        (b, 5.0, part(1.0, 5.0)),
+        (b, 0.0, part(0.0, 1.0)),
+    ] {
+        for before in [OFF, PART, PASSED] {
+            let now = before.with_point(point, at).unwrap();
+            assert_eq!(now.points(), points, "{point:?} of {before:?} at {at}");
+            assert_eq!(now.is_on(), before.is_on());
+            assert_eq!(now.repeats(), before.is_on(), "past B, it goes back to A");
+        }
+    }
+    // Too near the other, on either side of it or on it.
+    for near in [2.0, 2.0 - MIN_PART / 2.0, 2.0 + MIN_PART / 2.0] {
+        assert_eq!(PART.with_point(a, near), None, "{near}");
+        assert_eq!(AbLoop::One(b, 2.0).with_point(a, near), None, "{near}");
+    }
+    assert_eq!(PART.with_point(b, 1.0), None);
+}
+
+#[test]
+fn the_loop_is_turned_on_and_off_with_its_points_kept() {
+    assert_eq!(OFF.turned(true), Some(PART));
+    assert_eq!(PART.turned(false), Some(OFF));
+    assert_eq!(PASSED.turned(false), Some(OFF));
+    // As it is already.
+    assert_eq!(PART.turned(true), Some(PART));
+    assert_eq!(PASSED.turned(true), Some(PASSED), "left to play on");
+    assert_eq!(OFF.turned(false), Some(OFF));
+    // Without both points, it's off, and can't be on.
+    for unset in [
+        AbLoop::Unset,
+        AbLoop::One(LoopPoint::A, 1.0),
+        AbLoop::One(LoopPoint::B, 1.0),
+    ] {
+        assert_eq!(unset.turned(true), None, "{unset:?}");
+        assert_eq!(unset.turned(false), Some(unset));
+        assert!(!unset.is_set() && !unset.is_on());
+    }
+    assert!([OFF, PART, PASSED].into_iter().all(AbLoop::is_set));
 }
 
 #[test]
@@ -128,35 +191,42 @@ fn a_part_repeats_at_b_till_its_sought_past() {
     assert_eq!(PASSED.sought(1.5), PART);
     assert_eq!(PASSED.sought(2.0), PART);
     assert_eq!(PASSED.played(0.0, false), (PART, None), "round again");
-    for never in [AbLoop::Off, AbLoop::Starts(1.0)] {
+    for never in [AbLoop::Unset, AbLoop::One(LoopPoint::A, 1.0), OFF] {
         assert_eq!(never.played(5.0, true), (never, None));
         assert_eq!(never.sought(5.0), never);
+        assert_eq!(never.sought(0.0), never);
     }
 }
 
 #[test]
-fn a_point_moves_up_to_the_other_and_no_further() {
+fn a_point_dragged_past_the_other_becomes_it() {
     let (a, b) = (LoopPoint::A, LoopPoint::B);
-    assert_eq!(PART.moved(a, 0.5), AbLoop::Repeats { a: 0.5, b: 2.0 });
-    assert_eq!(PART.moved(b, 3.0), AbLoop::Repeats { a: 1.0, b: 3.0 });
+    let repeats = |a: f64, b: f64| AbLoop::Repeats { a, b };
+    assert_eq!(PART.moved(a, 0.5), (repeats(0.5, 2.0), a));
+    assert_eq!(PART.moved(b, 3.0), (repeats(1.0, 3.0), b));
+    assert_eq!(PART.moved(a, 3.0), (repeats(2.0, 3.0), b), "A past B");
+    assert_eq!(PART.moved(b, 0.0), (repeats(0.0, 1.0), a), "B before A");
+    assert_eq!(OFF.moved(a, 3.0), (AbLoop::Off { a: 2.0, b: 3.0 }, b));
     assert_eq!(
         PASSED.moved(b, 3.0),
-        AbLoop::Passed { a: 1.0, b: 3.0 },
+        (AbLoop::Passed { a: 1.0, b: 3.0 }, b),
         "past B till it's played"
     );
-    for (point, to) in [(a, 1.95), (a, 5.0), (b, 1.05), (b, 0.0)] {
-        for before in [PART, PASSED] {
-            let (Some(a), Some(b)) = before.moved(point, to).points() else {
+    // Near the other, it stays a shortest part from it, on its side.
+    for (point, to) in [(a, 1.95), (a, 2.05), (b, 1.05), (b, 0.95)] {
+        for before in [OFF, PART, PASSED] {
+            let (moved, held) = before.moved(point, to);
+            let (Some(a), Some(b)) = moved.points() else {
                 panic!("both stay")
             };
+            assert_eq!(held, point, "not past it yet");
             assert!((MIN_PART..MIN_PART + 1e-9).contains(&(b - a)), "{a} to {b}");
         }
     }
-    // What isn't set isn't there to move.
-    assert_eq!(AbLoop::Starts(1.0).moved(a, 3.0), AbLoop::Starts(3.0));
-    assert_eq!(AbLoop::Starts(1.0).moved(b, 3.0), AbLoop::Starts(1.0));
-    assert_eq!(AbLoop::Off.moved(a, 3.0), AbLoop::Off);
-    assert_eq!(AbLoop::Off.moved(b, 3.0), AbLoop::Off);
+    // One alone goes anywhere, and what isn't set isn't there to move.
+    assert_eq!(AbLoop::One(b, 1.0).moved(b, 3.0), (AbLoop::One(b, 3.0), b));
+    assert_eq!(AbLoop::One(a, 1.0).moved(b, 3.0), (AbLoop::One(a, 1.0), b));
+    assert_eq!(AbLoop::Unset.moved(a, 3.0), (AbLoop::Unset, a));
 }
 
 #[gpui::test]
@@ -189,18 +259,17 @@ fn a_point_dragged_is_noted_once_let_go(cx: &mut TestAppContext) {
         assert_eq!(block.ab_loop().points(), (Some(0.0), end));
     });
     let note = noted(&block, &cx).expect("a note");
-    assert!(note.starts_with("A-B loop: 0:00 to "), "{note}");
+    assert!(note.starts_with("A at 0:00, B at "), "{note}");
 }
 
 #[gpui::test]
 fn a_block_repeats_the_part_between_its_points(cx: &mut TestAppContext) {
     let (_, block, mut cx) = playing(&["clip-one-key.mp4"], cx);
     let seeks = block.read_with(&cx, |block, _| block.seen().seeks);
-    repeat(1.0, 2.0, &mut cx);
-    assert_eq!(
-        noted(&block, &cx).as_deref(),
-        Some("A-B loop: 0:01 to 0:02")
-    );
+    mark(1.0, 2.0, &mut cx);
+    assert_eq!(noted(&block, &cx).as_deref(), Some("A at 0:01, B at 0:02"));
+    run("block.playback.ab_loop.on", Value::Null, &mut cx).unwrap();
+    assert_eq!(noted(&block, &cx).as_deref(), Some("A-B loop on"));
 
     // Up to B, then from A to B over and over.
     let reached = testing::play_until(&mut cx, |cx| position(&block, cx) >= 1.5);
@@ -211,10 +280,22 @@ fn a_block_repeats_the_part_between_its_points(cx: &mut TestAppContext) {
     let told = block.read_with(&cx, |block, _| block.seen().seeks);
     assert_eq!(told, seeks, "going back is no seek of the user's");
 
-    // Cleared, it plays on past B.
-    run("block.playback.ab_loop.clear", Value::Null, &mut cx).unwrap();
+    // Turned off, it plays on past B, and its points stay.
+    run("block.playback.ab_loop.off", Value::Null, &mut cx).unwrap();
     assert_eq!(noted(&block, &cx).as_deref(), Some("A-B loop off"));
     assert!(testing::play_until(&mut cx, |cx| position(&block, cx) > 3.0));
+    assert_eq!(ab_loop(&block, &cx), OFF);
+
+    // Turned on again past B, it goes back to A at once.
+    let repeats = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.loop_repeats());
+    let before = repeats(&cx);
+    run("block.playback.ab_loop.on", Value::Null, &mut cx).unwrap();
+    let (_, least, most) = played(&block, 5, &mut cx);
+    assert_eq!(repeats(&cx), before + 1);
+    assert!(least >= 1.0 && most <= 2.0 + LATE, "{least} to {most}");
+    run("block.playback.ab_loop.clear", Value::Null, &mut cx).unwrap();
+    assert_eq!(noted(&block, &cx).as_deref(), Some("A and B cleared"));
+    assert_eq!(ab_loop(&block, &cx), AbLoop::Unset);
 }
 
 #[gpui::test]
@@ -276,64 +357,138 @@ fn points_set_once_a_file_ended_wait_till_its_played(cx: &mut TestAppContext) {
     let (back, least, most) = played(&block, 15, &mut cx);
     assert!(back >= 2, "{back} times");
     assert!(least >= 1.0 && most <= 1.5 + LATE, "{least} to {most}");
+
+    // Off, it's played again from its start, not from A.
+    run("block.playback.ab_loop.off", Value::Null, &mut cx).unwrap();
+    assert!(testing::play_until(&mut cx, |cx| ended(&block, cx)));
+    run("block.playback.play", Value::Null, &mut cx).unwrap();
+    let (_, least, _) = played(&block, 3, &mut cx);
+    assert!(least < 1.0, "from {least}");
+}
+
+/// `block` paused at `time`, then `key` pressed: the note it shows.
+fn pressed_at(
+    block: &Entity<Block>,
+    time: f64,
+    key: &str,
+    cx: &mut VisualTestContext,
+) -> Option<String> {
+    block.update(cx, |block, _| {
+        block.pause();
+        block.seek(Seconds(time));
+    });
+    testing::press(cx, key);
+    noted(block, cx)
 }
 
 #[gpui::test]
-fn the_shortcut_marks_the_points_where_the_file_is(cx: &mut TestAppContext) {
+fn its_keys_set_each_point_turn_it_on_and_off_and_clear_it(cx: &mut TestAppContext) {
     let (_, block, mut cx) = playing(&["clip-one-key.mp4"], cx);
-    let is_set = |cx: &mut VisualTestContext| {
-        TestAppContext::update(cx, |cx| {
-            api::state("block.playback.ab_loop.mark", &Target::default(), cx)
-        })
+    let press =
+        |time, key, cx: &mut VisualTestContext| pressed_at(&block, time, key, cx).expect("a note");
+    let inspected = |cx: &mut VisualTestContext| {
+        run("block.inspect", Value::Null, cx).unwrap()["ab_loop"].clone()
     };
-    let mark_at = |time: f64, cx: &mut VisualTestContext| {
-        block.update(cx, |block, _| {
-            block.pause();
-            block.seek(Seconds(time));
-        });
-        testing::press(cx, "shift-l");
-        noted(&block, cx)
-    };
-    assert_eq!(mark_at(2.0, &mut cx).as_deref(), Some("A at 0:02"));
-    assert_eq!(is_set(&mut cx), Ok(json!(false)));
-    assert_eq!(
-        mark_at(4.0, &mut cx).as_deref(),
-        Some("A-B loop: 0:02 to 0:04")
-    );
-    assert_eq!(is_set(&mut cx), Ok(json!(true)));
-    // Paused at B, it stays there till it's played.
-    testing::play_on(&mut cx, 3);
-    assert_eq!(position(&block, &cx), 4.0);
-    let inspected = run("block.inspect", Value::Null, &mut cx).unwrap();
-    assert_eq!(inspected["ab_loop"], json!({"a": 2.0, "b": 4.0}));
+    assert_eq!(press(2.0, ";", &mut cx), "A at 0:02");
+    assert_eq!(press(4.0, "'", &mut cx), "A at 0:02, B at 0:04");
+    assert_eq!(is_on(&mut cx), json!(false), "not by itself");
+    assert_eq!(inspected(&mut cx), json!({"a": 2.0, "b": 4.0, "on": false}));
 
-    assert_eq!(mark_at(5.0, &mut cx).as_deref(), Some("A-B loop off"));
-    assert_eq!(is_set(&mut cx), Ok(json!(false)));
-    let inspected = run("block.inspect", Value::Null, &mut cx).unwrap();
-    assert_eq!(inspected["ab_loop"], Value::Null);
+    assert_eq!(press(3.0, "shift-l", &mut cx), "A-B loop on");
+    assert_eq!(is_on(&mut cx), json!(true));
+    assert_eq!(inspected(&mut cx), json!({"a": 2.0, "b": 4.0, "on": true}));
+    assert_eq!(press(3.0, "shift-l", &mut cx), "A-B loop off");
+    assert_eq!(is_on(&mut cx), json!(false));
+    assert_eq!(inspected(&mut cx), json!({"a": 2.0, "b": 4.0, "on": false}));
+
+    // A after B, then B before A: they change places.
+    assert_eq!(press(5.0, ";", &mut cx), "A at 0:04, B at 0:05");
+    assert_eq!(press(1.0, "'", &mut cx), "A at 0:01, B at 0:04");
+
+    assert_eq!(press(3.0, "alt-shift-l", &mut cx), "A and B cleared");
+    assert_eq!(inspected(&mut cx), Value::Null);
 }
 
 #[gpui::test]
-fn a_b_not_after_a_is_refused_and_the_points_stay(cx: &mut TestAppContext) {
+fn without_both_points_a_note_says_how_to_set_them(cx: &mut TestAppContext) {
+    let (_, block, mut cx) = playing(&["clip-one-key.mp4"], cx);
+    let toggled = |cx: &mut VisualTestContext| {
+        let note = pressed_at(&block, 2.0, "shift-l", cx);
+        assert!(!ab_loop(&block, cx).is_on());
+        note.expect("a note")
+    };
+    assert_eq!(toggled(&mut cx), "Set A with ; and B with '");
+    run("block.playback.ab_loop.set_b", Value::Null, &mut cx).unwrap();
+    assert_eq!(toggled(&mut cx), "Set A with ;");
+    run("block.playback.ab_loop.clear", Value::Null, &mut cx).unwrap();
+    run("block.playback.ab_loop.set_a", Value::Null, &mut cx).unwrap();
+    assert_eq!(toggled(&mut cx), "Set B with '");
+
+    // By the keys Settings have for them, if any.
+    let set_b = "block.playback.ab_loop.set_b";
+    let change = |how: fn(&mut Hotkeys, &str), cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Settings::update(cx, Save::Later, |s| {
+                hotkeys::change(s, |keys| how(keys, set_b));
+            });
+        });
+    };
+    change(
+        |keys, set_b| {
+            keys.remove(set_b, "'");
+            keys.add(set_b, "alt-b");
+        },
+        &mut cx,
+    );
+    let key = hotkeys::display("alt-b");
+    assert_eq!(toggled(&mut cx), format!("Set B with {key}"));
+    change(|keys, set_b| keys.remove(set_b, "alt-b"), &mut cx);
+    assert_eq!(toggled(&mut cx), "Set B first");
+
+    // A script hears why, and turning it off is fine.
+    let on = run("block.playback.ab_loop.on", Value::Null, &mut cx);
+    assert_eq!(on, Err(Error::failed("Set A and B first")));
+    assert!(run("block.playback.ab_loop.off", Value::Null, &mut cx).is_ok());
+}
+
+#[gpui::test]
+fn a_point_too_near_the_other_is_refused_and_the_points_stay(cx: &mut TestAppContext) {
     let (_, block, mut cx) = playing(&["clip-one-key.mp4"], cx);
     repeat(2.0, 3.0, &mut cx);
-    let refused = Err(Error::failed("B must come after A"));
-    for time in [0.0, 2.0, 2.05] {
+    let refused = Err(Error::failed("A and B are too close"));
+    for time in [1.95, 2.0, 2.05] {
         let set = run(
             "block.playback.ab_loop.set_b",
             json!({ "time": time }),
             &mut cx,
         );
         assert_eq!(set, refused, "{time}");
-        assert_eq!(noted(&block, &cx).as_deref(), Some("B must come after A"));
+        assert_eq!(noted(&block, &cx).as_deref(), Some("A and B are too close"));
     }
     assert_eq!(ab_loop(&block, &cx), AbLoop::Repeats { a: 2.0, b: 3.0 });
     let before_the_start = run("block.playback.ab_loop.set_a", json!({"time": -1}), &mut cx);
     assert!(matches!(before_the_start, Err(Error::BadArgs { .. })));
     // In every block at once, one that refuses says so, and holds up none.
-    let everywhere = run("app.playback.ab_loop.set_b", json!({"time": 1}), &mut cx);
+    let everywhere = run("app.playback.ab_loop.set_b", json!({"time": 2}), &mut cx);
     assert!(everywhere.is_ok(), "{everywhere:?}");
     assert_eq!(ab_loop(&block, &cx), AbLoop::Repeats { a: 2.0, b: 3.0 });
+}
+
+/// While it's on, a point set past B makes that B, so it goes back to A,
+/// which was B.
+#[gpui::test]
+fn a_point_set_past_the_part_while_it_repeats_repeats_up_to_there(cx: &mut TestAppContext) {
+    let (_, block, mut cx) = playing(&["clip-one-key.mp4"], cx);
+    repeat(1.0, 2.0, &mut cx);
+    run("block.playback.seek", json!({"time": 3.0}), &mut cx).unwrap();
+    testing::play_on(&mut cx, 3);
+    run("block.playback.ab_loop.set_a", Value::Null, &mut cx).unwrap();
+    let (a, b) = ab_loop(&block, &cx).points();
+    let b = b.expect("where it was");
+    assert_eq!(a, Some(2.0), "what was B");
+    let (back, least, most) = played(&block, 20, &mut cx);
+    assert!(back >= 1);
+    assert!(least >= 2.0 && most <= b + LATE, "{least} to {most}");
 }
 
 #[gpui::test]
@@ -351,10 +506,11 @@ fn a_live_stream_repeats_no_part(cx: &mut TestAppContext) {
     let block = crate::block::block::tests::opened(window, &mut cx);
     block.update(&mut cx, |block, cx| {
         assert!(block.player().is_live());
-        assert_eq!(block.set_point_a(None, cx), Err(Refused::Live));
-        assert_eq!(block.set_point_b(None, cx), Err(Refused::Live));
-        block.mark_ab_loop(cx);
-        assert_eq!(block.ab_loop(), AbLoop::Off);
+        for point in [LoopPoint::A, LoopPoint::B] {
+            assert_eq!(block.set_loop_point(point, None, cx), Err(Refused::Live));
+        }
+        assert_eq!(block.turn_ab_loop(|on| !on, cx), Err(Refused::Live));
+        assert_eq!(block.ab_loop(), AbLoop::Unset);
         assert_eq!(block.noted().as_deref(), Some("A live stream can't loop"));
     });
 }
@@ -369,15 +525,16 @@ fn nothing_plays_next_while_a_part_repeats(cx: &mut TestAppContext) {
     let file = |cx: &VisualTestContext| {
         block.read_with(cx, |block, _| block.file().map(ToOwned::to_owned))
     };
-    assert!(goes_on(&cx));
-    repeat(1.0, 2.0, &mut cx);
+    mark(1.0, 2.0, &mut cx);
+    assert!(goes_on(&cx), "only marked");
+    run("block.playback.ab_loop.on", Value::Null, &mut cx).unwrap();
     assert!(!goes_on(&cx));
     testing::play_on(&mut cx, 40);
     assert_eq!(file(&cx), Some(fixture("clip.mp4")));
 
     run("block.playback.next_file", Value::Null, &mut cx).unwrap();
     assert_eq!(file(&cx), Some(fixture("clip-one-key.mp4")));
-    assert_eq!(ab_loop(&block, &cx), AbLoop::Off);
+    assert_eq!(ab_loop(&block, &cx), AbLoop::Unset);
 }
 
 /// The TV's calls to seek and to play, in turn.

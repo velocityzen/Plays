@@ -747,3 +747,45 @@ fn open_plays_each_as_it_opens_or_opens_it_paused_whatever_settings_say(cx: &mut
         Err(Error::bad_args("app.open", "autoplay is true or false"))
     );
 }
+
+/// The blocks with both points turn on together, and off once all of them
+/// are on; one without them says how to set them, and holds up none.
+#[gpui::test]
+fn the_ab_loop_of_every_block_is_turned_on_unless_all_are(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let paths = ["clip.mp4", "clip-ip.mkv", "clip-subs.mkv"].map(fixture);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(paths.to_vec(), cx)
+        })
+        .unwrap();
+    wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 3, cx));
+    let blocks = blocks(window, &cx);
+    let toggle = |cx: &mut VisualTestContext| {
+        let toggle = Invocation::new("window.playback.ab_loop.toggle");
+        TestAppContext::update(cx, |cx| api::run(toggle, cx)).unwrap();
+        blocks
+            .iter()
+            .map(|block| block.read_with(cx, |block, _| block.ab_loop().is_on()))
+            .collect::<Vec<_>>()
+    };
+    // With no points anywhere, none can be on.
+    assert_eq!(toggle(&mut cx), [false; 3]);
+    for block in &blocks[..2] {
+        for (command, time) in [("set_a", 0.5), ("set_b", 1.0)] {
+            let command = format!("block.playback.ab_loop.{command}");
+            run_on(&mut cx, block, &command, json!({"time": time})).unwrap();
+        }
+    }
+    run_on(
+        &mut cx,
+        &blocks[0],
+        "block.playback.ab_loop.on",
+        Value::Null,
+    )
+    .unwrap();
+    assert_eq!(toggle(&mut cx), [true, true, false], "one was on");
+    let note = blocks[2].read_with(&cx, |block, _| block.noted());
+    assert!(note.is_some_and(|note| note.starts_with("Set A")));
+    assert_eq!(toggle(&mut cx), [false; 3], "all that could be were on");
+}

@@ -427,22 +427,23 @@ fn tip(cx: &mut VisualTestContext, id: &'static str) -> Vec<String> {
 }
 
 /// A slider half full, with the part `.0` says marked.
-struct Marked((f32, Option<f32>));
+struct Marked((Option<f32>, Option<f32>), bool);
 
 impl Render for Marked {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let (start, end) = self.0;
-        div()
-            .size_full()
-            .p_4()
-            .child(Slider::new("bar", 0.5, Rc::default()).part(start, end))
+        div().size_full().p_4().child(
+            Slider::new("bar", 0.5, Rc::default())
+                .part(start, end)
+                .part_dimmed(self.1),
+        )
     }
 }
 
 #[gpui::test]
 fn a_part_is_marked_where_it_starts_and_ends(cx: &mut TestAppContext) {
     cx.update(set_up);
-    let (view, cx) = cx.add_window_view(|_, _| Marked((0.25, Some(0.75))));
+    let (view, cx) = cx.add_window_view(|_, _| Marked((Some(0.25), Some(0.75)), false));
     cx.run_until_parked();
     let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
     for (name, share) in [("part-start", 0.25), ("part-end", 0.75)] {
@@ -458,18 +459,25 @@ fn a_part_is_marked_where_it_starts_and_ends(cx: &mut TestAppContext) {
     );
     assert!(near(part.left(), start.center().x) && near(part.right(), end.center().x));
 
-    // With no end, its start alone.
-    view.update(cx, |view, cx| {
-        view.0 = (0.25, None);
-        cx.notify();
-    });
-    cx.run_until_parked();
-    assert!(shows(cx, "part-start"));
-    assert!(!shows(cx, "part-end") && !shows(cx, "part"));
+    // With one end alone, that alone; dimmed, both ends but nothing between.
+    let mut marked = |part, dimmed| {
+        view.update(cx, |view, cx| {
+            (view.0, view.1) = (part, dimmed);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        ["part-start", "part-end", "part"].map(|mark| shows(cx, mark))
+    };
+    assert_eq!(marked((Some(0.25), None), false), [true, false, false]);
+    assert_eq!(marked((None, Some(0.75)), false), [false, true, false]);
+    assert_eq!(marked((None, None), false), [false; 3]);
+    let both = (Some(0.25), Some(0.75));
+    assert_eq!(marked(both, true), [true, true, false]);
+    assert_eq!(marked(both, false), [true; 3]);
 
     // Past the track, it's kept on it.
     view.update(cx, |view, cx| {
-        view.0 = (-1.0, Some(2.0));
+        view.0 = (Some(-1.0), Some(2.0));
         cx.notify();
     });
     cx.run_until_parked();

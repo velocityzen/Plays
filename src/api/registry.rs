@@ -170,6 +170,9 @@ pub struct Spec {
     /// Whether the caller must name a target, because the command does nothing
     /// to the window or the block in front. Such a command has no keys.
     pub needs_target: bool,
+    /// Whether a key can run the command without its arguments, which are all
+    /// optional.
+    pub works_without_args: bool,
     /// Whether the command opens a player window if none is open and the
     /// target names none.
     ///
@@ -248,6 +251,7 @@ impl Spec {
             keys: &[],
             reach: scope.reach(),
             needs_target: false,
+            works_without_args: false,
             opens_window: false,
             run,
             state: None,
@@ -536,6 +540,15 @@ impl Spec {
         self
     }
 
+    /// Lets keys run the command without its arguments.
+    ///
+    /// Use it only if all arguments are optional, and the command does what
+    /// its title says without them. Its twins get the same.
+    pub const fn works_without_args(mut self) -> Self {
+        self.works_without_args = true;
+        self
+    }
+
     /// Lets the command open a player window and act on it if none is open.
     pub const fn opens_window(mut self) -> Self {
         self.opens_window = true;
@@ -586,10 +599,12 @@ impl Spec {
 
     /// Returns `true` if the user can give keys to the command.
     ///
-    /// This is not possible for a query, for a command with arguments, or for
-    /// one that needs a target.
+    /// This is not possible for a query, for a command that needs a target, or
+    /// for one with arguments, unless it
+    /// [works without them](Self::works_without_args).
     pub fn takes_keys(&self) -> bool {
-        !self.query && self.args.is_empty() && !self.needs_target
+        let without_args = self.args.is_empty() || self.works_without_args;
+        !self.query && without_args && !self.needs_target
     }
 
     /// Checks that the command can act on the kind of thing that `target`

@@ -374,7 +374,10 @@ impl GalleryView {
                     slider(size, id, &|slider| slider.loaded(value..0.8))
                 }),
                 row("Slider, part", theme, &|size, id| {
-                    slider(size, id, &|slider| slider.part(0.25, Some(0.75)))
+                    slider(size, id, &|slider| slider.part(Some(0.25), Some(0.75)))
+                }),
+                row("Slider, part dimmed", theme, &|size, id| {
+                    slider(size, id, &dimmed_part)
                 }),
                 row("Meter", theme, &|size, _| {
                     Meter::new(value)
@@ -437,6 +440,11 @@ impl GalleryView {
             ],
         )
     }
+}
+
+/// `slider` with a part marked that does nothing now.
+fn dimmed_part(slider: Slider) -> Slider {
+    slider.part(Some(0.25), Some(0.75)).part_dimmed(true)
 }
 
 impl Render for GalleryView {

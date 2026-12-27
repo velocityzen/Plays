@@ -3,8 +3,8 @@ use gpui::{
 };
 
 use super::{Control, PRIORITY, by_priority, clearance, compact_width, fitting, height, row_width};
-use crate::block::Block;
 use crate::block::block_view::BlockView;
+use crate::block::{Block, LoopPoint};
 use crate::settings::{ControlsSize, ControlsVisibility, Save, Settings};
 use crate::testing::{self, find, fixture, shows};
 use crate::time::Seconds;
@@ -342,23 +342,35 @@ fn compact_the_transport_stands_apart_from_the_buttons_after_it(cx: &mut TestApp
 #[gpui::test]
 fn the_seek_bar_marks_the_part_that_repeats(cx: &mut TestAppContext) {
     let (_, mut cx, block, ..) = testing::casting_a_clip(cx);
-    let set = |a: f64, b: Option<f64>, cx: &mut VisualTestContext| {
+    let set = |a: Option<f64>, b: Option<f64>, cx: &mut VisualTestContext| {
         block.update(cx, |block, cx| {
             block.clear_ab_loop(cx);
-            block.set_point_a(Some(Seconds(a)), cx).unwrap();
-            if let Some(b) = b {
-                block.set_point_b(Some(Seconds(b)), cx).unwrap();
+            for (point, at) in [(LoopPoint::A, a), (LoopPoint::B, b)] {
+                if let Some(at) = at {
+                    block.set_loop_point(point, Some(Seconds(at)), cx).unwrap();
+                }
             }
         });
     };
     let marks = ["part-start", "part-end", "part"];
     let marked = |cx: &mut VisualTestContext| marks.map(|mark| shows(cx, mark));
     assert_eq!(marked(&mut cx), [false; 3]);
-    set(0.5, None, &mut cx);
+    set(Some(0.5), None, &mut cx);
     assert_eq!(marked(&mut cx), [true, false, false]);
-    // Of its 2 s.
-    set(0.5, Some(1.0), &mut cx);
+    set(None, Some(0.5), &mut cx);
+    assert_eq!(marked(&mut cx), [false, true, false]);
+    // Of its 2 s: its points alone, until it repeats.
+    set(Some(0.5), Some(1.0), &mut cx);
+    assert_eq!(marked(&mut cx), [true, true, false]);
+    let turn = |on, cx: &mut VisualTestContext| {
+        block
+            .update(cx, |block, cx| block.turn_ab_loop(|_| on, cx))
+            .unwrap();
+    };
+    turn(true, &mut cx);
     assert_eq!(marked(&mut cx), [true; 3]);
+    turn(false, &mut cx);
+    assert_eq!(marked(&mut cx), [true, true, false]);
     let [seek, start, end] = ["seek", "part-start", "part-end"].map(|name| find(&mut cx, name));
     let along = (end.center().x - seek.left()) / seek.size.width;
     assert!((along - 0.5).abs() < 0.01, "halfway: {along}");
@@ -389,8 +401,10 @@ fn with_a_part(
     block.update(&mut cx, |block, cx| {
         block.pause();
         block.seek(Seconds(at));
-        block.set_point_a(Some(Seconds(a)), cx).unwrap();
-        block.set_point_b(Some(Seconds(b)), cx).unwrap();
+        for (point, at) in [(LoopPoint::A, a), (LoopPoint::B, b)] {
+            block.set_loop_point(point, Some(Seconds(at)), cx).unwrap();
+        }
+        block.turn_ab_loop(|_| true, cx).unwrap();
     });
     let view = testing::view_of(window, &block, &cx);
     (block, view, cx)
@@ -430,13 +444,30 @@ fn a_point_of_the_loop_is_dragged_along_the_seek_bar(cx: &mut TestAppContext) {
     assert!((b - 4.0).abs() < 0.1, "a second further: {b}");
     let (position, note) = block.read_with(&cx, |block, _| (block.bar_position(), block.noted()));
     assert_eq!(position, 2.0, "playback stays where it is");
-    assert_eq!(note.as_deref(), Some("A-B loop: 0:01 to 0:04"));
+    assert_eq!(note.as_deref(), Some("A at 0:01, B at 0:04"));
 
-    // A stops at B, however far the mouse goes on.
-    testing::drag_by(&mut cx, "part-start", right_by(second * 4.5));
+    // A dragged past B is B from there on, and B is A, and back again
+    // without a new press.
+    let from = find(&mut cx, "part-start").center();
+    let at = testing::hold_from(&mut cx, from, right_by(second * 4.));
+    let (a, further) = points(&block, &cx);
+    assert_eq!(a, b, "what was B");
+    assert!((further - 5.0).abs() < 0.1, "{further}");
+    let held = ["part-start", "part-end"].map(|dot| find(&mut cx, dot).size.width);
+    assert!(held[1] > held[0], "it holds the dot that is B now");
+    let back = from + right_by(second);
+    cx.simulate_mouse_move(back, MouseButton::Left, Modifiers::none());
     let (a, still) = points(&block, &cx);
     assert_eq!(still, b);
-    assert!(a < b && b - a < 0.11, "{a} to {b}");
+    assert!((a - 2.0).abs() < 0.1, "{a}");
+    cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(points(&block, &cx).0, b);
+    assert!(!view.read_with(&cx, |view, _| view.controls.point_drag.is_dragging()));
+    assert!(
+        block.read_with(&cx, |block, _| block.ab_loop().is_on()),
+        "still on"
+    );
 }
 
 #[gpui::test]

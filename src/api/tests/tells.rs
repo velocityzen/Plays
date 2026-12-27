@@ -250,8 +250,8 @@ fn ways(spec: &Spec, world: &World) -> Vec<Way> {
     let plan = Plan { id: spec.id, world };
     let ways = forced_ways(&plan)
         .or_else(|| float_ways(&plan))
-        .or_else(|| switch_ways(&plan))
-        .or_else(|| ab_loop_ways(&plan));
+        .or_else(|| ab_loop_ways(&plan))
+        .or_else(|| switch_ways(&plan));
     if let Some(ways) = ways {
         return ways;
     }
@@ -293,18 +293,21 @@ fn forced_ways(plan: &Plan) -> Option<Vec<Way>> {
     Some(vec![way(before, vec![plan.it(), plan.it()])])
 }
 
-/// The end of the A-B loop set past the start of the file, where each
-/// starts out, and its points cleared once one is set.
+/// A point of the A-B loop set, and set again; the loop turned on and off,
+/// or its points cleared, once both are set.
 fn ab_loop_ways(plan: &Plan) -> Option<Vec<Way>> {
     let (scope, name) = plan.id.split_once(".playback.ab_loop.")?;
+    let ab_loop = |name: &str| command(&format!("{scope}.playback.ab_loop.{name}"));
+    let mut before = vec![
+        ab_loop("set_a").with_args(json!({"time": 0.0})),
+        ab_loop("set_b").with_args(json!({"time": 0.5})),
+    ];
     match name {
-        "set_b" => Some(Plan::twice(plan.with(json!({"time": 0.5})))),
-        "clear" => {
-            let mark = command(&format!("{scope}.playback.ab_loop.mark"));
-            Some(vec![way(vec![mark], vec![plan.it(), plan.it()])])
-        }
-        _ => None,
+        "toggle" | "on" => {}
+        "off" | "clear" => before.push(ab_loop("on")),
+        _ => return None,
     }
+    Some(vec![way(before, vec![plan.it(), plan.it()])])
 }
 
 /// A block floated twice, and the one block left in the grid floated: the

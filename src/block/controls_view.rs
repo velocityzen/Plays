@@ -314,8 +314,7 @@ impl BlockControlsView {
             Some(d) if cx.global::<Settings>().chapter_marks => chapters::marks(chapters, d),
             _ => Vec::new(),
         };
-        let (start, end) = points_along(block);
-        let part = start.map(|start| (start, end));
+        let part = (points_along(block), block.ab_loop().is_on());
         let tip = seek_tip(block, duration, cx);
         let over_tip = (!live)
             .then(|| {
@@ -372,30 +371,30 @@ impl BlockControlsView {
     }
 
     /// The seek bar, brighter where the device it casts to has loaded
-    /// ahead, with a notch where each chapter starts, the `part` that
-    /// repeats marked with a dot at A and at B to drag and to snap to, and
-    /// the time under the mouse, with the name of its chapter, under a
-    /// picture of the frame there.
+    /// ahead, with a notch where each chapter starts, the part between A and
+    /// B marked with a dot at each to drag and to snap to, dimmed unless it
+    /// repeats, and the time under the mouse, with the name of its chapter,
+    /// under a picture of the frame there.
     fn render_seek_bar(
         &self,
         progress: f32,
         loaded: Option<Range<f32>>,
         notches: Vec<f32>,
-        part: Option<(f32, Option<f32>)>,
+        ((start, end), repeats): ((Option<f32>, Option<f32>), bool),
         (tip, over_tip): (
             Option<impl Fn(f32) -> Option<SharedString> + 'static>,
             Option<impl Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>,
         ),
         cx: &Context<BlockView>,
     ) -> Div {
+        let points = [start, end].into_iter().flatten().collect();
         div().px_1().debug_selector(|| "seek".into()).child(
             Slider::new("seek", progress, self.seek_drag.clone())
                 .when_some(loaded, Slider::loaded)
                 .notches(notches)
-                .when_some(part, |slider, (start, end)| {
-                    let points = [Some(start), end].into_iter().flatten().collect();
-                    slider.part(start, end).snap(points, controls::SEEK_SNAP)
-                })
+                .part(start, end)
+                .part_dimmed(!repeats)
+                .snap(points, controls::SEEK_SNAP)
                 .on_part_change(
                     self.point_drag.clone(),
                     cx.listener(BlockView::on_loop_point),
@@ -662,7 +661,8 @@ impl BlockView {
     }
 
     /// A point of the A-B loop follows the mouse, throwing sparkles behind
-    /// it; let go, a note says where the part is.
+    /// it; let go, a note says where the points are. Dragged past the other,
+    /// it's the other from there on.
     fn on_loop_point(&mut self, event: &PartEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(duration) = self.block.read(cx).duration() else {
             return;
@@ -671,22 +671,26 @@ impl BlockView {
             PartEnd::Start => LoopPoint::A,
             PartEnd::End => LoopPoint::B,
         };
-        let along = |view: &Self, cx: &App| {
+        let along = |view: &Self, point: LoopPoint, cx: &App| {
             let (a, b) = points_along(view.block.read(cx));
             match point {
                 LoopPoint::A => a,
                 LoopPoint::B => b,
             }
         };
-        let before = along(self, cx);
+        let before = along(self, point, cx);
         let time = Seconds(f64::from(event.value) * duration);
-        self.block.update(cx, |block, cx| {
-            block.drag_point(point, time, cx);
+        let held = self.block.update(cx, |block, cx| {
+            let held = block.drag_point(point, time, cx);
             if event.slide == Slide::End {
                 block.let_go_of_point(cx);
             }
+            held
         });
-        if let (Some(before), Some(now)) = (before, along(self, cx)) {
+        if held != point {
+            self.controls.point_drag.switch_ends();
+        }
+        if let (Some(before), Some(now)) = (before, along(self, held, cx)) {
             self.controls.effects.rub(now, now - before, cx);
         }
     }

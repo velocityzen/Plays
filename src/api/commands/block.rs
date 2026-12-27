@@ -49,9 +49,9 @@ pub const COMMANDS: &[Spec] = &[
         "Tell all about the block: what it plays, where it is, and how it is set to play.",
         Scope::Block,
         "{as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, \
-         volume, muted, speed, behind_live, looping, ab_loop: {a, b} or null, tracks: {video, audio, subtitles: [{number, \
-         label, language, title, codec, format, default, forced, hearing_impaired, file}]}, \
-         picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
+         volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, \
+         tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, \
+         default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
          subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, \
          upscaling, deinterlace, deblocking, tone_mapping}, \
          chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
@@ -62,8 +62,8 @@ pub const COMMANDS: &[Spec] = &[
          so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 \
          to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. \
          `behind_live` is how many seconds a live stream plays behind its live edge, and null for \
-         a file. `ab_loop` gives the points of the A-B loop, each null if it is not set. Tracks \
-         and chapters have numbers from 1. `picked` and `chapter` give the picked \
+         a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and \
+         whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked \
          tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles \
          on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives \
          the frame rate that the subtitles were timed for, and the frame rate of the video. It is \

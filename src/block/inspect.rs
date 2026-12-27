@@ -102,7 +102,7 @@ impl Block {
             "looping": self.is_looping(),
             "ab_loop": match self.ab_loop().points() {
                 (None, None) => Value::Null,
-                (a, b) => json!({"a": a, "b": b}),
+                (a, b) => json!({"a": a, "b": b, "on": self.ab_loop().is_on()}),
             },
             "tracks": KINDS
                 .iter()
@@ -210,6 +210,7 @@ impl Block {
             floats: false,
             looping: self.is_looping(),
             ab_loop: self.ab_loop().points(),
+            ab_loops: self.ab_loop().is_on(),
             deinterlace: self.deinterlaces(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),

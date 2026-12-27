@@ -187,6 +187,23 @@ impl Blocks {
         self.each(cx, |view, cx| view.turn_loop(|_| looping, cx));
     }
 
+    /// Turns the A-B loop on or off for all blocks.
+    ///
+    /// `turn` gets `true` if the loop is on in all blocks that have both
+    /// points, and there is one. It returns the new state. A block without
+    /// both points stays as it is, and shows a note if the loop is turned on.
+    pub fn turn_ab_loop(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let is_set = |view: &Block| view.ab_loop().is_set();
+        let every = self.all(cx, |view| !is_set(view) || view.ab_loop().is_on());
+        let on = turn(every && !self.all(cx, |view| !is_set(view)));
+        self.each(cx, |view, cx| {
+            if on || is_set(view) {
+                // The note says why not.
+                let _ = view.turn_ab_loop(|_| on, cx);
+            }
+        });
+    }
+
     /// Changes how all blocks fit their pictures.
     ///
     /// If all videos already fill their blocks, each block shows the whole

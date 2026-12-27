@@ -34,7 +34,7 @@ GPU-accelerated UI framework of Zed.
 - Open URL takes many URLs and paths at once, one a line or separated by commas
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - The keys 1 to 9 seek to 10% to 90% of the file
-- Loop (`L`) repeats the file, and A-B Loop (⇧L) repeats the part between two points. You can drag the points on the seek bar
+- Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. You can drag the points on the seek bar
 - Two fingers on a trackpad: up and down change the volume, left and right seek. A mouse wheel does the same
 - Frame-accurate scrubbing and frame stepping
 - Hardware decoding: VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on Linux

@@ -379,7 +379,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "position": 1.0,
         "duration": 2.021,
         "frame_rate": 25.0,
-        "ended": false, "buffering": false, "ab_loop": {"a": 0.5, "b": null},
+        "ended": false, "buffering": false, "ab_loop": {"a": 0.5, "b": null, "on": false},
         "volume": 50.0, "muted": true, "speed": 1.5, "looping": true, "behind_live": null,
         "tracks": {
             "video": [track("h264", Some("160×120"))],

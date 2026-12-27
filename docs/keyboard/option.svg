@@ -111,8 +111,10 @@
 <text class="legend" x="514" y="267">J</text>
 <rect class="cap free" x="572" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="578" y="267">K</text>
-<rect class="cap free" x="636" y="252" width="60" height="76" rx="6"/>
+<rect class="cap playback" x="636" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="642" y="267">L</text>
+<text class="label shifted" x="642" y="280">⇧ Clear</text>
+<text class="label shifted" x="642" y="290.5">A-B Loop</text>
 <rect class="cap free" x="700" y="252" width="60" height="76" rx="6"/>
 <text class="legend" x="706" y="267">;</text>
 <rect class="cap free" x="764" y="252" width="60" height="76" rx="6"/>

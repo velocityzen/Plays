@@ -89,6 +89,11 @@ fn every_command_has_an_id_of_its_own_a_title_and_a_description() {
             );
         }
     }
+    // Run by a key, one gets no arguments, so it can't require any.
+    for spec in registry::all().filter(|spec| spec.works_without_args) {
+        assert!(!spec.args.is_empty(), "{} takes none anyway", spec.id);
+        assert!(!spec.args.iter().any(|arg| arg.required), "{}", spec.id);
+    }
     // One that takes none has none.
     for spec in registry::all().filter(|spec| !spec.takes_keys()) {
         assert!(spec.keys.is_empty(), "{} takes no keys", spec.id);

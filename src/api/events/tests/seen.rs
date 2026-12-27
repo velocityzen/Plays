@@ -30,6 +30,7 @@ fn block(id: Id) -> BlockSeen {
         floats: false,
         looping: false,
         ab_loop: (None, None),
+        ab_loops: false,
         deinterlace: false,
         console: false,
         console_window: false,
@@ -949,6 +950,28 @@ fn a_point_of_the_part_that_repeats_changing_is_told_with_both() {
         changed(Value::Null, Value::Null)
     );
     assert_eq!(said(&block_changes(&repeats, &repeats)), []);
+}
+
+#[test]
+fn the_part_that_repeats_turned_on_or_off_is_told_apart_from_its_points() {
+    let off = BlockSeen {
+        ab_loop: (Some(1.5), Some(4.0)),
+        ..opened(block(Id::next()))
+    };
+    let on = BlockSeen {
+        ab_loops: true,
+        ..off.clone()
+    };
+    let turned = |to: &'static str| [(to, json!({}))];
+    assert_eq!(
+        said(&block_changes(&off, &on)),
+        turned("block.playback.ab_loop.on")
+    );
+    assert_eq!(
+        said(&block_changes(&on, &off)),
+        turned("block.playback.ab_loop.off")
+    );
+    assert_eq!(said(&block_changes(&on, &on)), []);
 }
 
 #[test]

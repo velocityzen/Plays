@@ -102,7 +102,7 @@ impl Playback {
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         Self {
             looping: options.looping,
-            ab_loop: AbLoop::Off,
+            ab_loop: AbLoop::Unset,
             repeats: 0,
             player: Player::open(source, mixer, options),
             cast: None,
@@ -126,7 +126,7 @@ impl Playback {
         self.cast.take_if(|_| !there);
         self.next_cast = None;
         self.looping = options.looping;
-        self.ab_loop = AbLoop::Off;
+        self.ab_loop = AbLoop::Unset;
         if let Some(cast) = &mut self.cast {
             cast.gave_next = false;
         }
@@ -484,11 +484,12 @@ impl Playback {
 
     /// Starts or resumes playback, here or on the cast device.
     ///
-    /// After the end, playback starts again from A of the A-B loop, or from
-    /// the beginning if no part is set to repeat.
+    /// After the end, playback starts again from A if the A-B loop is on, or
+    /// else from the beginning.
     pub fn play(&mut self) {
         if self.played_out()
-            && let (Some(a), Some(_)) = self.ab_loop.points()
+            && self.ab_loop.is_on()
+            && let (Some(a), _) = self.ab_loop.points()
         {
             self.turn_ab_loop(self.ab_loop.sought(a));
             self.go_to(Seconds(a));

@@ -3,10 +3,14 @@
 //! [`AbLoop`] has the two points, and says when playback goes back to A. The
 //! playback of a block asks it at each tick, so a part repeats in the same way
 //! here and on a cast device.
+//!
+//! The points and the loop are separate. A point only marks a place, and the
+//! loop is turned on and off without a change to the points.
 
-use gpui::Context;
+use gpui::{App, Context};
 
 use super::Block;
+use crate::hotkeys;
 use crate::time::Seconds;
 
 /// The shortest part that can repeat, in seconds.
@@ -17,13 +21,16 @@ pub const MIN_PART: f64 = 0.1;
 pub enum AbLoop {
     /// No point is set.
     #[default]
-    Off,
-    /// Only A is set. Nothing repeats until B is set too.
-    Starts(f64),
+    Unset,
+    /// Only this point is set, at this time. Nothing can repeat until the
+    /// other one is set too.
+    One(LoopPoint, f64),
+    /// Both points are set, but the loop is off.
+    Off { a: f64, b: f64 },
     /// The part from `a` to `b` repeats.
     Repeats { a: f64, b: f64 },
-    /// The user moved playback past B, so it continues there. The part repeats
-    /// again when playback is before B.
+    /// The loop is on, but the user moved playback past B, so it continues
+    /// there. The part repeats again when playback is before B.
     Passed { a: f64, b: f64 },
 }
 
@@ -36,18 +43,55 @@ pub enum LoopPoint {
     B,
 }
 
+impl LoopPoint {
+    /// Returns the other point.
+    #[must_use]
+    pub fn other(self) -> Self {
+        match self {
+            Self::A => Self::B,
+            Self::B => Self::A,
+        }
+    }
+
+    /// Returns the command that sets the point.
+    fn command(self) -> &'static str {
+        match self {
+            Self::A => "block.playback.ab_loop.set_a",
+            Self::B => "block.playback.ab_loop.set_b",
+        }
+    }
+}
+
 impl AbLoop {
     /// Returns A and B, each `None` if it is not set.
     pub fn points(self) -> (Option<f64>, Option<f64>) {
         match self {
-            Self::Off => (None, None),
-            Self::Starts(a) => (Some(a), None),
-            Self::Repeats { a, b } | Self::Passed { a, b } => (Some(a), Some(b)),
+            Self::Unset => (None, None),
+            Self::One(LoopPoint::A, a) => (Some(a), None),
+            Self::One(LoopPoint::B, b) => (None, Some(b)),
+            Self::Off { a, b } | Self::Repeats { a, b } | Self::Passed { a, b } => {
+                (Some(a), Some(b))
+            }
         }
     }
 
-    /// Returns `true` if both points are set.
+    /// Returns the time of `point`, or `None` if it is not set.
+    pub fn point(self, point: LoopPoint) -> Option<f64> {
+        let (a, b) = self.points();
+        match point {
+            LoopPoint::A => a,
+            LoopPoint::B => b,
+        }
+    }
+
+    /// Returns `true` if both points are set, so that the loop can be turned
+    /// on.
     pub fn is_set(self) -> bool {
+        matches!(self.points(), (Some(_), Some(_)))
+    }
+
+    /// Returns `true` if the loop is on, also while playback is past B.
+    pub fn is_on(self) -> bool {
         matches!(self, Self::Repeats { .. } | Self::Passed { .. })
     }
 
@@ -56,66 +100,71 @@ impl AbLoop {
         matches!(self, Self::Repeats { .. })
     }
 
-    /// Returns the loop with A at `a`.
+    /// Returns the loop turned on or off. The points stay.
     ///
-    /// B stays if it is at least [`MIN_PART`] after A. Otherwise it is
-    /// cleared.
+    /// Playback that is past B goes back to A when the loop is turned on.
+    /// Returns `None` if it cannot be on, because a point is not set.
     #[must_use]
-    pub fn with_a(self, a: f64) -> Self {
-        match self.points() {
-            (_, Some(b)) if b - a >= MIN_PART => Self::Repeats { a, b },
-            _ => Self::Starts(a),
+    pub fn turned(self, on: bool) -> Option<Self> {
+        match (self, on) {
+            (Self::Off { a, b }, true) => Some(Self::Repeats { a, b }),
+            (Self::Repeats { a, b } | Self::Passed { a, b }, false) => Some(Self::Off { a, b }),
+            (Self::Unset | Self::One(..), true) => None,
+            (as_it_is, _) => Some(as_it_is),
         }
     }
 
-    /// Returns the loop with B at `b`. Without A, the part starts at the start
-    /// of the file.
+    /// Returns the loop with `point` at `at`. The loop stays on or off.
     ///
-    /// Returns `None` if `b` is not at least [`MIN_PART`] after A.
+    /// If A is then after B, the two change places. Returns `None` if `at` is
+    /// less than [`MIN_PART`] from the other point.
     #[must_use]
-    pub fn with_b(self, b: f64) -> Option<Self> {
-        let a = self.points().0.unwrap_or(0.0);
-        (b - a >= MIN_PART).then_some(Self::Repeats { a, b })
-    }
-
-    /// Returns the loop with `point` moved to `to`, as the user drags it.
-    ///
-    /// The point stops [`MIN_PART`] before it reaches the other one. A point
-    /// that is not set stays so. If playback is past B, it stays past B.
-    #[must_use]
-    pub fn moved(self, point: LoopPoint, to: f64) -> Self {
-        // One step further apart, as either sum may be rounded.
-        let before = |b: f64| (b - MIN_PART).next_down().max(0.0);
-        let after = |a: f64| (a + MIN_PART).next_up();
-        let part = |a: f64, b: f64| match point {
-            LoopPoint::A => (to.min(before(b)), b),
-            LoopPoint::B => (a, to.max(after(a))),
+    pub fn with_point(self, point: LoopPoint, at: f64) -> Option<Self> {
+        let Some(other) = self.point(point.other()) else {
+            return Some(Self::One(point, at));
         };
-        match self {
-            Self::Starts(_) if point == LoopPoint::A => Self::Starts(to),
-            Self::Off | Self::Starts(_) => self,
-            Self::Repeats { a, b } => {
-                let (a, b) = part(a, b);
-                Self::Repeats { a, b }
-            }
-            Self::Passed { a, b } => {
-                let (a, b) = part(a, b);
-                Self::Passed { a, b }
-            }
-        }
+        let (a, b) = (at.min(other), at.max(other));
+        (b - a >= MIN_PART).then_some(match self.is_on() {
+            true => Self::Repeats { a, b },
+            false => Self::Off { a, b },
+        })
     }
 
-    /// Returns the loop after the user marks the position `at`.
+    /// Returns the loop with `point` moved to `to`, as the user drags it, and
+    /// the point that the user then drags.
     ///
-    /// The first mark sets A, the second sets B, and the third clears both. If
-    /// the second is not after A, it moves A there.
+    /// This is the other point if `point` was dragged past it, because the two
+    /// then change places. Near the other point, the dragged one stays
+    /// [`MIN_PART`] away from it. A point that is not set stays so. If
+    /// playback is past B, it stays past B.
     #[must_use]
-    pub fn marked(self, at: f64) -> Self {
-        match self {
-            Self::Off => Self::Starts(at),
-            Self::Starts(_) => self.with_b(at).unwrap_or(Self::Starts(at)),
-            Self::Repeats { .. } | Self::Passed { .. } => Self::Off,
+    pub fn moved(self, point: LoopPoint, to: f64) -> (Self, LoopPoint) {
+        if self.point(point).is_none() {
+            return (self, point);
         }
+        let Some(other) = self.point(point.other()) else {
+            return (Self::One(point, to), point);
+        };
+        // How far past the other it is.
+        let past = match point {
+            LoopPoint::A => to - other,
+            LoopPoint::B => other - to,
+        };
+        // Beside it, one step further apart, as either sum may be rounded.
+        let (a, b, point) = match point {
+            _ if past >= MIN_PART => (to.min(other), to.max(other), point.other()),
+            LoopPoint::A => {
+                let least = (other - MIN_PART).next_down().max(0.0);
+                (to.min(least), other, point)
+            }
+            LoopPoint::B => (other, to.max((other + MIN_PART).next_up()), point),
+        };
+        let moved = match self {
+            Self::Repeats { .. } => Self::Repeats { a, b },
+            Self::Passed { .. } => Self::Passed { a, b },
+            _ => Self::Off { a, b },
+        };
+        (moved, point)
     }
 
     /// Returns the loop with playback past B, so that it does not go back to
@@ -164,13 +213,15 @@ impl AbLoop {
     }
 }
 
-/// Why a point of the A-B loop was not set.
+/// Why the A-B loop did not change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     /// A live stream does not repeat.
     Live,
-    /// B is not after A, or is less than [`MIN_PART`] after it.
-    TooShort,
+    /// A and B are less than [`MIN_PART`] apart.
+    TooClose,
+    /// The loop cannot be on until both points are set.
+    Unset,
 }
 
 impl Refused {
@@ -178,7 +229,8 @@ impl Refused {
     pub fn note(self) -> &'static str {
         match self {
             Self::Live => "A live stream can't loop",
-            Self::TooShort => "B must come after A",
+            Self::TooClose => "A and B are too close",
+            Self::Unset => "Set A and B first",
         }
     }
 }
@@ -196,91 +248,68 @@ impl Block {
         self.playback.repeats()
     }
 
-    /// Marks the playback position for the A-B loop, and shows a note.
+    /// Turns the A-B loop on or off, and shows a note. The points stay.
     ///
-    /// The first mark sets A, the second sets B, and the third clears both. A
-    /// live stream only shows a note.
-    pub fn mark_ab_loop(&mut self, cx: &mut Context<Self>) {
-        let marked = self.ab_loop().marked(self.position());
-        // The note says why not.
-        let _ = self.change_ab_loop(Ok(marked), cx);
-    }
-
-    /// Sets point A of the A-B loop at `time`, or at the playback position,
-    /// and shows a note. B is cleared if it is not after A.
+    /// `turn` gets the current state and returns the new one.
     ///
     /// # Errors
     ///
-    /// Returns an error for a live stream, and a note says so.
-    pub fn set_point_a(
+    /// Returns an error if the loop cannot be on: for a live stream, or if a
+    /// point is not set. A note says why, or how to set the points.
+    pub fn turn_ab_loop(
         &mut self,
-        time: Option<Seconds>,
+        turn: impl FnOnce(bool) -> bool,
         cx: &mut Context<Self>,
     ) -> Result<(), Refused> {
-        let set = self.ab_loop().with_a(self.point_at(time));
-        self.change_ab_loop(Ok(set), cx)
-    }
-
-    /// Sets point B of the A-B loop at `time`, or at the playback position,
-    /// and shows a note. Without A, the part starts at the start of the file.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if B is not after A, and for a live stream. A note
-    /// says why, and the points stay as they are.
-    pub fn set_point_b(
-        &mut self,
-        time: Option<Seconds>,
-        cx: &mut Context<Self>,
-    ) -> Result<(), Refused> {
-        let set = self.ab_loop().with_b(self.point_at(time));
-        self.change_ab_loop(set.ok_or(Refused::TooShort), cx)
-    }
-
-    /// Moves `point` of the A-B loop to `time` while the user drags it.
-    ///
-    /// It stops before it reaches the other point. No note shows until
-    /// [`let_go_of_point`](Self::let_go_of_point).
-    pub fn drag_point(&mut self, point: LoopPoint, time: Seconds, cx: &mut Context<Self>) {
-        let to = self.point_at(Some(time)).max(0.0);
-        let moved = self.ab_loop().moved(point, to);
-        self.playback.set_ab_loop(moved);
-        cx.notify();
-    }
-
-    /// Shows a note with the points of the A-B loop after the user dragged
-    /// one.
-    pub fn let_go_of_point(&mut self, cx: &mut Context<Self>) {
-        self.note_ab_loop(cx);
-    }
-
-    /// Clears both points of the A-B loop, and shows a note. Playback
-    /// continues from its position.
-    pub fn clear_ab_loop(&mut self, cx: &mut Context<Self>) {
-        self.playback.set_ab_loop(AbLoop::Off);
-        self.note_ab_loop(cx);
-    }
-
-    /// Where a point asked for at `time`, or here, goes: within the file.
-    fn point_at(&self, time: Option<Seconds>) -> f64 {
-        let time = time.map_or_else(|| self.position(), |time| time.0);
-        time.min(self.duration().unwrap_or(f64::INFINITY))
-    }
-
-    /// Repeat the part `to` says, or say why not.
-    fn change_ab_loop(
-        &mut self,
-        to: Result<AbLoop, Refused>,
-        cx: &mut Context<Self>,
-    ) -> Result<(), Refused> {
-        let to = match self.playback.local().is_live() {
-            true => Err(Refused::Live),
-            false => to,
+        let on = turn(self.ab_loop().is_on());
+        let turned = match self.ab_loop().turned(on) {
+            _ if on && self.playback.local().is_live() => Err(Refused::Live),
+            Some(turned) => Ok(turned),
+            None => Err(Refused::Unset),
         };
-        match to {
-            Ok(to) => {
-                self.playback.set_ab_loop(to);
-                self.note_ab_loop(cx);
+        let note = match turned {
+            Ok(_) if on => "A-B loop on".to_owned(),
+            Ok(_) => "A-B loop off".to_owned(),
+            Err(Refused::Unset) => self.how_to_set(cx),
+            Err(why) => why.note().to_owned(),
+        };
+        match turned {
+            Ok(turned) => {
+                self.playback.set_ab_loop(turned);
+                self.note_change(note, cx);
+                Ok(())
+            }
+            Err(why) => {
+                self.note(note, cx);
+                Err(why)
+            }
+        }
+    }
+
+    /// Sets `point` of the A-B loop at `time`, or at the playback position,
+    /// and shows a note. The loop stays on or off.
+    ///
+    /// If A is then after B, the two change places.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the points are too close to each other, and for a
+    /// live stream. A note says why, and the points stay as they are.
+    pub fn set_loop_point(
+        &mut self,
+        point: LoopPoint,
+        time: Option<Seconds>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Refused> {
+        let set = self.ab_loop().with_point(point, self.point_at(time));
+        let set = match set {
+            _ if self.playback.local().is_live() => Err(Refused::Live),
+            set => set.ok_or(Refused::TooClose),
+        };
+        match set {
+            Ok(set) => {
+                self.playback.set_ab_loop(set);
+                self.note_points(cx);
                 Ok(())
             }
             Err(why) => {
@@ -290,13 +319,71 @@ impl Block {
         }
     }
 
-    fn note_ab_loop(&mut self, cx: &mut Context<Self>) {
+    /// Moves `point` of the A-B loop to `time` while the user drags it, and
+    /// returns the point that the user then drags.
+    ///
+    /// This is the other point after a drag past it, because the two then
+    /// change places. No note shows until
+    /// [`let_go_of_point`](Self::let_go_of_point).
+    pub fn drag_point(
+        &mut self,
+        point: LoopPoint,
+        time: Seconds,
+        cx: &mut Context<Self>,
+    ) -> LoopPoint {
+        let to = self.point_at(Some(time)).max(0.0);
+        let (moved, point) = self.ab_loop().moved(point, to);
+        self.playback.set_ab_loop(moved);
+        cx.notify();
+        point
+    }
+
+    /// Shows a note with the points of the A-B loop after the user dragged
+    /// one.
+    pub fn let_go_of_point(&mut self, cx: &mut Context<Self>) {
+        self.note_points(cx);
+    }
+
+    /// Clears both points of the A-B loop, which also turns it off, and shows
+    /// a note. Playback continues from its position.
+    pub fn clear_ab_loop(&mut self, cx: &mut Context<Self>) {
+        self.playback.set_ab_loop(AbLoop::Unset);
+        self.note_points(cx);
+    }
+
+    /// Where a point asked for at `time`, or here, goes: within the file.
+    fn point_at(&self, time: Option<Seconds>) -> f64 {
+        let time = time.map_or_else(|| self.position(), |time| time.0);
+        time.min(self.duration().unwrap_or(f64::INFINITY))
+    }
+
+    /// Say where the points are.
+    fn note_points(&mut self, cx: &mut Context<Self>) {
         let note = match self.ab_loop().points() {
-            (Some(a), Some(b)) => format!("A-B loop: {} to {}", Seconds(a), Seconds(b)),
+            (Some(a), Some(b)) => format!("A at {}, B at {}", Seconds(a), Seconds(b)),
             (Some(a), None) => format!("A at {}", Seconds(a)),
-            _ => "A-B loop off".to_owned(),
+            (None, Some(b)) => format!("B at {}", Seconds(b)),
+            (None, None) => "A and B cleared".to_owned(),
         };
         self.note_change(note, cx);
+    }
+
+    /// How to set the points that aren't, by the keys Settings have for them.
+    fn how_to_set(&self, cx: &App) -> String {
+        let missing = [(LoopPoint::A, "A"), (LoopPoint::B, "B")]
+            .into_iter()
+            .filter(|&(point, _)| self.ab_loop().point(point).is_none());
+        let (names, by_key): (Vec<_>, Vec<_>) = missing
+            .map(|(point, name)| {
+                let keys = hotkeys::keys(point.command(), cx);
+                let key = keys.first().map(|key| hotkeys::display(key));
+                (name, key.map(|key| format!("{name} with {key}")))
+            })
+            .unzip();
+        match by_key.into_iter().collect::<Option<Vec<_>>>() {
+            Some(by_key) => format!("Set {}", by_key.join(" and ")),
+            None => format!("Set {} first", names.join(" and ")),
+        }
     }
 }
 

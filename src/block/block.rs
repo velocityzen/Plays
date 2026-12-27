@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, EventEmitter, RenderImage, SharedString, Task};
 
+use self::ab_loop::AbLoop;
 use self::playback::Playback;
 use self::sync::Delays;
 use super::around::{Around, Folders, Step};
@@ -154,7 +155,7 @@ struct Shown {
     speed: f64,
     picture_in_picture: bool,
     looping: bool,
-    ab_loop: (Option<f64>, Option<f64>),
+    ab_loop: AbLoop,
     deinterlace: bool,
     console: bool,
     console_window: bool,
@@ -1008,7 +1009,7 @@ impl Block {
             speed: player.speed(),
             picture_in_picture: self.in_picture_in_picture(),
             looping: self.is_looping(),
-            ab_loop: self.ab_loop().points(),
+            ab_loop: self.ab_loop(),
             deinterlace: self.deinterlaces(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),

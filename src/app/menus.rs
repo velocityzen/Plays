@@ -244,7 +244,10 @@ fn playback_menu(state: &MenuState) -> Menu {
             "block.playback.restart",
             "block.playback.go_live",
             "block.playback.loop.toggle",
-            "block.playback.ab_loop.mark",
+            "block.playback.ab_loop.toggle",
+            "block.playback.ab_loop.set_a",
+            "block.playback.ab_loop.set_b",
+            "block.playback.ab_loop.clear",
         ],
         state,
     );

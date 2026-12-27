@@ -119,6 +119,8 @@ pub struct BlockSeen {
     /// Points A and B of the A-B loop, in seconds. Each is `None` if it is not
     /// set.
     pub ab_loop: (Option<f64>, Option<f64>),
+    /// Whether the A-B loop is on.
+    pub ab_loops: bool,
     /// Whether the block shows interlaced video as one frame for each field.
     pub deinterlace: bool,
     /// Whether the block shows its console, which lists details of the file
@@ -463,6 +465,7 @@ fn block_changes(
         let console_window = ["block.console.window.on", "block.console.window.off"];
         let playlist_window = ["block.playlist.window.on", "block.playlist.window.off"];
         let looping = ["block.playback.loop.on", "block.playback.loop.off"];
+        let ab_loops = ["block.playback.ab_loop.on", "block.playback.ab_loop.off"];
         let deinterlace = ["block.video.deinterlace.on", "block.video.deinterlace.off"];
         let float = ["block.float.on", "block.float.off"];
         let switches = panels_switched(old.over_video, block.over_video, &BLOCK_PANELS)
@@ -480,6 +483,7 @@ fn block_changes(
                 playlist_window,
             ))
             .chain(switched(old.looping, block.looping, looping))
+            .chain(switched(old.ab_loops, block.ab_loops, ab_loops))
             .chain(switched(old.deinterlace, block.deinterlace, deinterlace));
         for kind in switches {
             tell(kind, json!({}));
