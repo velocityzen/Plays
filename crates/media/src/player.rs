@@ -1659,6 +1659,11 @@ impl Player {
         }
     }
 
+    /// Returns when each frame of the last second was shown, the oldest first.
+    pub fn shown_at(&self) -> Vec<Instant> {
+        self.recent.shown.iter().map(|&(at, _)| at).collect()
+    }
+
     /// Removes the cover art from the player and returns it, so that you can
     /// release it.
     pub fn take_cover(&mut self) -> Option<Arc<RenderImage>> {

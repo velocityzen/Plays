@@ -327,6 +327,7 @@ pub fn inside(bounds: Bounds<Pixels>, room: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 pub mod blackout;
+pub mod refresh_rate;
 
 // What it asks of AppKit, the blackout asks too.
 #[cfg(target_os = "macos")]
@@ -355,6 +356,10 @@ trait Hooks {
 #[cfg(test)]
 #[path = "tests/mod_hooks.rs"]
 pub(crate) mod hooks;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "tests/xvfb.rs"]
+mod xvfb;
 
 #[cfg(test)]
 mod tests;

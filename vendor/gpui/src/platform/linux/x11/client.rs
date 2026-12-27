@@ -101,6 +101,10 @@ impl Deref for WindowRef {
     }
 }
 
+// Plays: how often a window draws (see PLAYS.md).
+#[path = "client/refresh_rate.rs"]
+mod refresh_rate;
+
 enum RefreshState {
     Hidden {
         refresh_rate: Duration,
@@ -656,6 +660,7 @@ impl X11Client {
             }
 
             if displays_changed {
+                self.0.borrow_mut().update_refresh_rates();
                 self.handle_displays_change();
             }
 
@@ -1800,42 +1805,8 @@ impl X11ClientState {
                 });
             }
             (true, None) => {
-                let Some(screen_resources) = get_reply(
-                    || "Failed to get screen resources",
-                    self.xcb_connection
-                        .randr_get_screen_resources_current(x_window),
-                )
-                .log_err() else {
-                    return;
-                };
-
-                // Ideally this would be re-queried when the window changes screens, but there
-                // doesn't seem to be an efficient / straightforward way to do this. Should also be
-                // updated when screen configurations change.
-                let mode_info = screen_resources.crtcs.iter().find_map(|crtc| {
-                    let crtc_info = self
-                        .xcb_connection
-                        .randr_get_crtc_info(*crtc, x11rb::CURRENT_TIME)
-                        .ok()?
-                        .reply()
-                        .ok()?;
-
-                    screen_resources
-                        .modes
-                        .iter()
-                        .find(|m| m.id == crtc_info.mode)
-                });
-                let refresh_rate = match mode_info {
-                    Some(mode_info) => mode_refresh_rate(mode_info),
-                    None => {
-                        log::error!(
-                            "Failed to get screen mode info from xrandr, \
-                            defaulting to 60hz refresh rate."
-                        );
-                        Duration::from_micros(1_000_000 / 60)
-                    }
-                };
-
+                // Plays: the rate of the monitor it is on (`refresh_rate_of`).
+                let refresh_rate = self.refresh_rate_of(x_window);
                 let event_loop_token = self.start_refresh_loop(x_window, refresh_rate);
                 let Some(window_ref) = self.windows.get_mut(&x_window) else {
                     return;
@@ -1874,6 +1845,8 @@ impl X11ClientState {
                     };
                     client.process_x11_events(&xcb_connection).log_err();
 
+                    // Plays: its monitor can have another rate since.
+                    let refresh_rate = client.window_refresh_rate(x_window, refresh_rate);
                     // Take into account that some frames have been skipped
                     let now = Instant::now();
                     while instant < now {

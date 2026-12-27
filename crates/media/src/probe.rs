@@ -393,16 +393,10 @@ impl StreamProbe {
 
 impl VideoProbe {
     fn of(stream: &Stream, parameters: &codec::Parameters) -> Self {
-        // SAFETY: as for the stream's codec. Its field order is read as the
-        // number it is.
-        let (width, height, format, field_order) = unsafe {
+        // SAFETY: as for the stream's codec.
+        let (width, height, format) = unsafe {
             let raw = parameters.as_ptr();
-            (
-                (*raw).width,
-                (*raw).height,
-                (*raw).format,
-                (&raw const (*raw).field_order).cast::<u32>().read(),
-            )
+            ((*raw).width, (*raw).height, (*raw).format)
         };
         let (width, height) = (
             u32::try_from(width).unwrap_or(0),
@@ -445,7 +439,7 @@ impl VideoProbe {
             max_fall,
             rotation: u16::from(orientation.clockwise_turns()) * 90,
             mirrored: orientation.is_mirrored(),
-            first_field: first_field(field_order),
+            first_field: first_field(ffmpeg_safe::field_order(parameters)),
             developed: None,
         }
     }
@@ -492,7 +486,7 @@ fn pixel_format(format: c_int) -> (Option<String>, Option<u32>) {
 
 /// Which field of an interlaced picture shows first, by FFmpeg's field
 /// order: none for progressive video, or video that doesn't say.
-fn first_field(order: u32) -> Option<&'static str> {
+pub(super) fn first_field(order: u32) -> Option<&'static str> {
     use ffi::AVFieldOrder::*;
     match order {
         _ if order == AV_FIELD_TT as u32 || order == AV_FIELD_BT as u32 => Some("top"),

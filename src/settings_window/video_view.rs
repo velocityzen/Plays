@@ -1,10 +1,11 @@
 //! The Video pane: how the picture fits into its block, filters, transparent
 //! areas, tone mapping, gamma, and decoding.
 
-use gpui::{AnyElement, Context, Window};
+use gpui::{AnyElement, App, Context, Window};
 
 use super::form::{Group, Row, group, labeled_slider, row_for, select, set, slide, swatches};
 use super::{Pane, SettingsView};
+use crate::screens::refresh_rate;
 use crate::settings::fields::{Field, setting};
 use crate::settings::{GAMMA_RANGE, Settings, TRANSPARENCY_COLORS, Transparency, fields};
 use ui::components::{Segmented, Slider, Switch};
@@ -35,7 +36,7 @@ impl Pane for VideoPane {
         cx: &mut Context<SettingsView>,
     ) -> Vec<Group> {
         vec![
-            group(Some("Picture"), picture_rows(s)),
+            group(Some("Picture"), picture_rows(s, cx)),
             group(Some("HDR and gamma"), color_rows(view, s, cx)),
             group(Some("Decoding"), decoding_rows(s)),
         ]
@@ -43,8 +44,18 @@ impl Pane for VideoPane {
 }
 
 /// How the picture fills its block, what's done to it on the way, and what
-/// shows where it's see-through.
-fn picture_rows(s: &Settings) -> Vec<Row> {
+/// shows where it's see-through; and, where a screen can, that it refreshes in
+/// step with it.
+fn picture_rows(s: &Settings, cx: &App) -> Vec<Row> {
+    let match_refresh_rate = refresh_rate::is_possible(cx).then(|| {
+        row_for(
+            &setting::MATCH_REFRESH_RATE,
+            Some("In full screen, the screen refreshes in step with the video".into()),
+            Switch::new("match-refresh-rate", s.match_refresh_rate)
+                .on_toggle(|&on, _, cx| set(&setting::MATCH_REFRESH_RATE, on, cx)),
+        )
+        .found_by(["frame rate", "judder", "Hz", "24p"])
+    });
     let color = (s.transparency == Transparency::Color).then(|| {
         row_for(
             &setting::TRANSPARENCY_COLOR,
@@ -93,6 +104,7 @@ fn picture_rows(s: &Settings) -> Vec<Row> {
     ]
     .into_iter()
     .chain(color)
+    .chain(match_refresh_rate)
     .collect()
 }
 
@@ -169,3 +181,7 @@ fn gamma_slider(
         format!("{value:.2}"),
     )
 }
+
+#[cfg(test)]
+#[path = "tests/video_view.rs"]
+mod tests;

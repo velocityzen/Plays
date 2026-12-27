@@ -67,6 +67,7 @@ fn shows_the_file_its_streams_and_how_they_play() {
             full_range: Some(false),
             ycbcr: None,
             bit_rate: Some(2_300_000),
+            interlaced: false,
             dolby_vision: false,
             developed: None,
         }),

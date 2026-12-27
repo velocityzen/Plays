@@ -555,6 +555,7 @@ settings! {
         "Video",
         Kind::Choice(|| choices(&TRANSPARENCY_COLORS)),
     ),
+    MATCH_REFRESH_RATE = ("match_refresh_rate", "Match refresh rate", "Video", Kind::Toggle),
     TONE_MAPPING = (
         "tone_mapping",
         "Tone mapping",

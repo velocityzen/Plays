@@ -4,13 +4,48 @@
 //! screen. If the block in front casts to a device, the cast ends first, and
 //! the block plays here again.
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 
 use crate::player_window::PlayerWindow;
 use crate::screens;
+use crate::screens::refresh_rate::Shows;
 use media::nudge::Nudge;
 
+/// What counts for the refresh rate, of what each block `.0` shows, and
+/// whether it plays, `.1`. While several videos are paused, the screen stays
+/// as it is.
+fn that_counts(blocks: impl IntoIterator<Item = (Shows, bool)>) -> Shows {
+    let videos: Vec<(Shows, bool)> = (blocks.into_iter())
+        .filter(|(shows, _)| *shows != Shows::Nothing)
+        .collect();
+    if let [(only, _)] = videos[..] {
+        return only;
+    }
+    let mut playing = videos.iter().filter(|(_, plays)| *plays);
+    match (playing.next(), playing.next()) {
+        (Some((only, _)), None) => *only,
+        (None, _) if !videos.is_empty() => Shows::Unknown,
+        _ => Shows::Nothing,
+    }
+}
+
 impl PlayerWindow {
+    /// Returns what the refresh rate of the screen must match while the window
+    /// is in full screen.
+    ///
+    /// This is the maximized block, or else the only video, or else the only
+    /// one that plays.
+    pub fn shows_in_full_screen(&self, cx: &App) -> Shows {
+        let maximized = self.maximized();
+        let blocks = (self.blocks().iter())
+            .filter(|block| maximized.is_none_or(|maximized| maximized == block.entity_id()))
+            .map(|block| {
+                let block = block.read(cx);
+                (block.shows_on_screen(), block.is_playing())
+            });
+        that_counts(blocks)
+    }
+
     /// Shows the window in full screen on the screen `id`.
     ///
     /// A window cannot move while it is in full screen. It therefore leaves
@@ -66,3 +101,7 @@ impl PlayerWindow {
         self.come_home(window, moved, cx);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/screen.rs"]
+mod tests;

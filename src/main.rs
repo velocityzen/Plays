@@ -71,6 +71,12 @@ fn main() {
     #[cfg(not(feature = "smoke"))]
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG)).init();
 
+    // Started by another Plays to change the screens back as it ends.
+    #[cfg(target_os = "linux")]
+    if screens::refresh_rate::guard::ran() {
+        return;
+    }
+
     // One Plays runs: another, started with files, hands them to it and
     // goes, before setting anything up.
     let listener = match api::socket::start(&args) {

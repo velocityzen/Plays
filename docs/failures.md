@@ -12,6 +12,9 @@ Plays does not do yet but that are possible, see
 - Full screen on another screen depends on the compositor.
 - Plays blacks out other screens only where the compositor has wlr
   layer-shell (Sway, KDE, Hyprland), and not on GNOME.
+- Plays matches the refresh rate of the screen to the video only where the
+  compositor has wlr output management (Sway, Hyprland), and not on GNOME
+  or KDE. They leave the rate to their own settings.
 
 ## AirPlay
 

@@ -138,6 +138,18 @@ pub fn coded_size(parameters: &codec::Parameters) -> Option<(u32, u32)> {
     (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
+/// Returns the order of the fields of a video stream, as a number of
+/// `AVFieldOrder`. The value is 0 if the parameters do not specify it.
+pub fn field_order(parameters: &codec::Parameters) -> u32 {
+    // SAFETY: as above, for the parameters. The order is read as the number
+    // it is, because a new FFmpeg can have orders that Rust does not know.
+    unsafe {
+        (&raw const (*parameters.as_ptr()).field_order)
+            .cast::<u32>()
+            .read()
+    }
+}
+
 /// Returns the code that the container uses for the codec, such as the type of
 /// the sample entry in MP4.
 ///

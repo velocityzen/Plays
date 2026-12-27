@@ -12,11 +12,23 @@ use gpui::Context;
 
 use super::Block;
 use super::osd::{Reel, ReelRow, Roll};
+use crate::screens::refresh_rate::Shows;
 use crate::settings::fields::{DEBLOCKINGS, UPSCALINGS};
 use crate::settings::{Deblocking, Settings, Upscaling, VideoFit};
+use media::decoder::MediaInfo;
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio, ratio_place, step_ratio};
 use media::hdr::ToneMapping;
 use media::picture::{Offered, Tone};
+
+/// The number of frames per second that the video of a file shows, if it has
+/// video with a frame rate. Deinterlaced video shows two for each frame of the
+/// file, one for each field.
+fn frames_shown(info: &MediaInfo, deinterlaces: bool) -> Option<f64> {
+    let frame_rate = info.frame_rate.filter(|_| info.has_video)?;
+    let interlaced = (info.video_details.as_ref()).is_some_and(|video| video.interlaced);
+    let fields = if interlaced && deinterlaces { 2.0 } else { 1.0 };
+    Some(frame_rate * fields)
+}
 
 impl Block {
     /// Rotates the picture by a quarter turn, clockwise (`1`) or
@@ -211,6 +223,19 @@ impl Block {
     /// interlaced.
     pub fn deinterlaces(&self) -> bool {
         self.filters().deinterlace
+    }
+
+    /// Returns what the refresh rate of a screen must match, to show the
+    /// video of this block evenly at its normal speed.
+    pub fn shows_on_screen(&self) -> Shows {
+        let player = self.playback.local();
+        if self.casts_picture() || player.error().is_some() {
+            return Shows::Nothing;
+        }
+        let Some(info) = player.info() else {
+            return Shows::Unknown;
+        };
+        frames_shown(&info, self.deinterlaces()).map_or(Shows::Nothing, Shows::Video)
     }
 
     /// Turns deinterlacing on or off, and shows a note.

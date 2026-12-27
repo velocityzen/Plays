@@ -917,6 +917,12 @@ no bounds); Windows a window's `WM_DISPLAYCHANGE`, so only while one is
 open; the test platform `TestAppContext::add_display` and
 `remove_display`.
 
+`src/platform/linux/x11/client.rs`: a window draws as often as the monitor
+with its middle refreshes (`client/refresh_rate.rs`), not the first monitor
+RandR lists, and looks again once the displays change: a refresh loop
+running takes the new rate from its next frame on. gpui read the rate
+once, as the window first showed.
+
 `src/platform/linux/wayland/window.rs`: a window leaving full screen takes
 back the size it had before when the compositor gives it no size: Weston
 gives none (0×0) after `unset_fullscreen`, leaving the size to the window,

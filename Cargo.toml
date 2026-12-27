@@ -206,11 +206,18 @@ objc2-av-kit = { version = "0.3", default-features = false, features = [
 ] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = [
     "std",
+    "CFArray",
     "CFCGTypes",
+    "CFDictionary",
+    "CFNumber",
+    "CFString",
 ] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
     "std",
     "CGColor",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGError",
     "CGImage",
 ] }
 objc2-core-media = { version = "0.3", default-features = false, features = [
@@ -339,6 +346,9 @@ url = { workspace = true }
 # A mouse button pressed on a test's own X server (XTEST).
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "0.13", features = ["xtest"] }
+# A compositor of a test's own, with screens that change their rate.
+wayland-server = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["server"] }
 # The media controls asked over a connection of a test's own, with no bus.
 zbus = { version = "6.9", default-features = false, features = ["default-rt", "p2p", "proxy"] }
 

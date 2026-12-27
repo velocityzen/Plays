@@ -88,7 +88,7 @@ pub use side_data::{
 };
 pub use stream::{
     CodecDescription, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size,
-    container_aspect, frame_rate, is_subtitles, language, reordered, set_codec_tag,
+    container_aspect, field_order, frame_rate, is_subtitles, language, reordered, set_codec_tag,
 };
 pub use subtitle::{
     SubtitleText, ass_line, block_addition, cue_identifier, cue_settings, encoding_of,

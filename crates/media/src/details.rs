@@ -11,6 +11,7 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{Colors, DolbyVision};
 use subtitles::{Matrix, YCbCr};
 
+use super::probe::first_field;
 use super::raw::Developed;
 
 /// Details of the file or stream as a whole.
@@ -54,6 +55,9 @@ pub struct VideoDetails {
     pub ycbcr: Option<YCbCr>,
     /// The bit rate in bits per second, or `None` if it is not known.
     pub bit_rate: Option<u64>,
+    /// Whether the stream says that its pictures are interlaced. Deinterlaced,
+    /// each of them becomes two frames.
+    pub interlaced: bool,
     /// Whether the video is Dolby Vision.
     ///
     /// Plays then shows it as HDR, whatever `transfer` says. Profile 5, for
@@ -97,6 +101,7 @@ impl ContainerDetails {
 
 impl VideoDetails {
     pub(super) fn of(decoder: &ffmpeg::decoder::Video) -> Self {
+        let parameters = codec::Parameters::from(decoder);
         let colors = Colors::of_decoder(decoder);
         let full_range = match colors.range {
             color::Range::JPEG => Some(true),
@@ -122,7 +127,8 @@ impl VideoDetails {
             full_range,
             ycbcr: ycbcr(decoder.format(), colors, decoder.height()),
             bit_rate: positive(decoder.bit_rate() as i64),
-            dolby_vision: DolbyVision::of(&codec::Parameters::from(decoder)).is_some(),
+            interlaced: first_field(ffmpeg_safe::field_order(&parameters)).is_some(),
+            dolby_vision: DolbyVision::of(&parameters).is_some(),
             developed: None,
         }
     }

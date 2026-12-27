@@ -167,7 +167,7 @@ fn with_hdr_metadata(from: &Path, to: &Path) -> Result<(), ffmpeg_next::Error> {
 
 /// Interlaced H.264, the top field first, of 4:3 pixels, in MPEG-TS,
 /// which keeps no shape of its own.
-fn interlaced() -> PathBuf {
+pub fn interlaced() -> PathBuf {
     media(
         "probe/interlaced.ts",
         &[

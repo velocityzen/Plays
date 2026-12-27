@@ -1,12 +1,19 @@
+use std::path::Path;
+
 use ffmpeg_next::{codec, media};
 
 use super::*;
+use crate::probe::tests::interlaced;
 use crate::testing::fixture;
 
 /// What the console is told of the video in `name`, in `tests/fixtures`.
 fn of(name: &str) -> VideoDetails {
+    of_file(&fixture(name))
+}
+
+fn of_file(path: &Path) -> VideoDetails {
     ffmpeg::init().unwrap();
-    let input = ffmpeg_safe::input_file(&fixture(name)).unwrap();
+    let input = ffmpeg_safe::input_file(path).unwrap();
     let stream = input.streams().best(media::Type::Video).unwrap();
     let context = codec::Context::from_parameters(stream.parameters()).unwrap();
     VideoDetails::of(&context.decoder().video().unwrap())
@@ -19,6 +26,12 @@ fn a_video_says_if_its_dolby_vision() {
     assert_eq!(profile_20.transfer, Some("smpte2084"));
     assert!(!of("clip-hdr10.mkv").dolby_vision);
     assert!(!of("clip.mp4").dolby_vision);
+}
+
+#[test]
+fn a_video_says_if_its_pictures_are_interlaced() {
+    assert!(of_file(&interlaced()).interlaced);
+    assert!(!of("clip.mp4").interlaced);
 }
 
 #[test]

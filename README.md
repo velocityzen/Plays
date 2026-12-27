@@ -83,6 +83,7 @@ GPU-accelerated UI framework of Zed.
 ### Screens and sound
 
 - Full screen on any screen. You can black out the other screens
+- In full screen, the screen can refresh in step with the video
 - An output device for the app, and for each block
 - The sound of a window follows it to a screen with speakers, as you set for each screen
 - AirPlay speakers as outputs

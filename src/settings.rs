@@ -118,6 +118,9 @@ pub struct Settings {
     /// Whether new blocks deinterlace video that is marked as interlaced. Each
     /// field becomes one frame. A change also applies to all open blocks.
     pub deinterlace: bool,
+    /// Whether a screen refreshes in step with the frame rate of the video in
+    /// full screen on it.
+    pub match_refresh_rate: bool,
     /// How new blocks smooth the edges of blocks in old video. A change also
     /// applies to all open blocks.
     pub deblocking: Deblocking,
@@ -226,6 +229,7 @@ impl Default for Settings {
             video_fit: VideoFit::Fit,
             upscaling: Upscaling::Smooth,
             deinterlace: false,
+            match_refresh_rate: false,
             deblocking: Deblocking::Off,
             max_resolution: MaxResolution::Original,
             hardware_decoding: true,

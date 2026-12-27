@@ -7,7 +7,7 @@ use ffmpeg_next::{Dictionary, Rational, ffi, media};
 
 use super::{
     CodecDescription, attached_fonts, chroma_shift, codec_tag, coded_aspect, coded_size,
-    container_aspect, frame_rate, is_subtitles, language, reordered, set_codec_tag,
+    container_aspect, field_order, frame_rate, is_subtitles, language, reordered, set_codec_tag,
 };
 use crate::input_file;
 
@@ -191,6 +191,17 @@ fn a_streams_pixels_are_shaped_as_its_container_or_its_pictures_say() {
     );
     assert_eq!(shapes((0, 1), (1, 0)), (None, None));
     assert_eq!(shapes((-4, 3), (4, -3)), (None, None));
+}
+
+#[test]
+fn a_streams_field_order_is_its_parameters() {
+    let mut parameters = ffmpeg_next::codec::Parameters::new();
+    let unknown = ffi::AVFieldOrder::AV_FIELD_UNKNOWN;
+    assert_eq!(field_order(&parameters), unknown as u32);
+    let top = ffi::AVFieldOrder::AV_FIELD_TT;
+    // SAFETY: a plain number of parameters of our own.
+    unsafe { (*parameters.as_mut_ptr()).field_order = top };
+    assert_eq!(field_order(&parameters), top as u32);
 }
 
 #[test]

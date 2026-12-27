@@ -1,60 +1,16 @@
-use std::io::{BufRead as _, BufReader};
-use std::process::{Child, Command, Stdio};
-
 use gpui::{Bounds, Pixels, size};
-use test_skipped::Need;
 use x11rb::CURRENT_TIME;
 use x11rb::NONE;
 use x11rb::protocol::xproto::{BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ImageFormat, MapState};
 use x11rb::protocol::xtest::ConnectionExt as _;
 
 use super::*;
+use crate::screens::xvfb::Server;
 
 const BLACK: u32 = 0;
 const WHITE: u32 = 0xff_ffff;
 
-/// An X server of a test's own, Xvfb, on a display it picked: one screen
-/// of 1600 by 1000 pixels. It's killed as it goes.
-struct Server {
-    xvfb: Child,
-    display: String,
-}
-
 impl Server {
-    /// Started and ready, or `None` where Xvfb can't start, said so.
-    fn start() -> Option<Self> {
-        Self::start_on(None)
-    }
-
-    /// As `start`, on `display`, or on the lowest one free.
-    fn start_on(display: Option<&str>) -> Option<Self> {
-        let started = Command::new("Xvfb")
-            .args(display)
-            .args(["-displayfd", "1", "-screen", "0", "1600x1000x24"])
-            .args(["-nolisten", "tcp"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-        let mut xvfb = match started {
-            Ok(xvfb) => xvfb,
-            Err(err) => {
-                test_skipped::skip(Need::X11, &format!("Xvfb can't start: {err}"));
-                return None;
-            }
-        };
-        // Its display's number, said once it takes connections.
-        let mut number = String::new();
-        BufReader::new(xvfb.stdout.take().unwrap())
-            .read_line(&mut number)
-            .unwrap();
-        assert!(!number.trim().is_empty(), "Xvfb said no display");
-        Some(Self {
-            xvfb,
-            display: format!(":{}", number.trim()),
-        })
-    }
-
     /// A connection to it of the test's own.
     fn connect(&self) -> X {
         connect(Some(&self.display)).unwrap()
@@ -66,13 +22,6 @@ impl Server {
             display: Some(self.display.clone()),
             ..Covers::default()
         }
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.xvfb.kill().ok();
-        self.xvfb.wait().ok();
     }
 }
 

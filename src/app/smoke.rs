@@ -30,6 +30,7 @@ use crate::block::Block;
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, TOOLBAR_SPACE};
 use crate::progress;
+use crate::screens::{self, refresh_rate::Rates};
 #[cfg(target_os = "macos")]
 use crate::settings::ControlsVisibility;
 use crate::settings::{FloatOnTop, Save, Settings};
@@ -78,6 +79,12 @@ const TIMING: Duration = Duration::from_millis(2);
 /// and its window fits it, a few frames: on macOS, where the window grows
 /// animated, and Xvfb's drawing, done on the CPU, isn't timed.
 const OPENING_HELD_UP: Duration = Duration::from_millis(100);
+/// How many frames must be on time on a screen that fits the video, in
+/// percent. The fixtures loop once meanwhile, which takes a frame or two.
+const EVEN_PERCENT: f64 = 85.0;
+/// How far from its time a frame may come, in seconds. Shown for one refresh
+/// less at 120 Hz, it is further off.
+const ON_TIME: f64 = 0.004;
 /// Where a file is left to resume, as a share of it: clip.mp4's 2 s at
 /// 1.5, between its keyframes.
 const LEFT_AT: f64 = 0.75;
@@ -165,11 +172,14 @@ pub enum Scenario {
     /// Drags the sides and a corner of a window that is locked to its media.
     /// The window must keep the shape of the video. macOS only.
     Locked,
+    /// Goes to full screen and back with "Match refresh rate" on. The screen
+    /// must fit the video there, and have its own rate again afterward.
+    RefreshRate,
 }
 
 impl Scenario {
     /// All scenarios, in the order in which `plays --smoke list` prints them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::FirstOpen,
         Self::Several,
         Self::Close,
@@ -191,6 +201,7 @@ impl Scenario {
         Self::Resume,
         Self::TrafficLights,
         Self::Locked,
+        Self::RefreshRate,
     ];
 
     /// Returns the name of the scenario on the command line.
@@ -217,6 +228,7 @@ impl Scenario {
             Self::Resume => "resume",
             Self::TrafficLights => "traffic-lights",
             Self::Locked => "locked",
+            Self::RefreshRate => "refresh-rate",
         }
     }
 
@@ -429,6 +441,7 @@ pub fn start(scenario: Scenario, cx: &mut App) {
             Scenario::Cli => cli(cx).await,
             Scenario::NextEpisode => next_episode(cx).await,
             Scenario::Resume => resume(cx).await,
+            Scenario::RefreshRate => refresh_rate(cx).await,
             #[cfg(target_os = "macos")]
             Scenario::HelpMenu => help_menu(cx).await,
             #[cfg(target_os = "macos")]
@@ -868,6 +881,84 @@ async fn step_back(cx: &mut AsyncApp) -> Result<(), String> {
         at = wait_for_frame(cx, at + step * FRAME).await?;
     }
     check_route(cx)
+}
+
+async fn refresh_rate(cx: &mut AsyncApp) -> Result<(), String> {
+    open(cx, &["clip.mp4"]).await?;
+    settle(cx).await?;
+    check_playing(cx).await?;
+    let own = rates(cx)?;
+    if !own.all.iter().any(|&rate| shows_evenly(rate)) {
+        println!("the screen has no rate for 25 frames a second: not checked");
+        return Ok(());
+    }
+    if shows_evenly(own.now) {
+        println!("the screen fits 25 frames a second as it is: only the way there is checked");
+    }
+    let uneven = evenness(cx).await?;
+    cx.update(|cx| Settings::update(cx, Save::Later, |to| to.match_refresh_rate = true))
+        .map_err(|_| "the app went away")?;
+    press_for(cx, "window.full_screen.toggle")?;
+    wait_for(cx, "the screen to fit the video", |cx| {
+        rates_now(cx).is_some_and(|rates| shows_evenly(rates.now))
+    })
+    .await?;
+    // The zoom to full screen passes frames over.
+    sleep(cx, SETTLED * 2).await;
+    check_playing(cx).await?;
+    let even = evenness(cx).await?;
+    println!(
+        "frames on time: {uneven:.0}% at {:.2} Hz, {even:.0}% at {:.2} Hz",
+        own.now,
+        rates(cx)?.now
+    );
+    if is_timed() && even < EVEN_PERCENT {
+        return Err(format!("only {even:.0}% of the frames were on time"));
+    }
+    press_for(cx, "window.full_screen.toggle")?;
+    wait_for(cx, "the screen to have its own rate again", |cx| {
+        rates_now(cx).is_some_and(|rates| rates.now == own.now)
+    })
+    .await?;
+    check_route(cx)
+}
+
+/// Whether a screen with this `rate` shows each frame of the fixtures for
+/// the same time.
+fn shows_evenly(rate: f64) -> bool {
+    let refreshes = rate * FRAME;
+    refreshes > 0.9 && (refreshes - refreshes.round()).abs() < 0.001 * refreshes
+}
+
+/// The refresh rates of the screen with the player window.
+fn rates(cx: &mut AsyncApp) -> Result<Rates, String> {
+    cx.update(rates_now)
+        .map_err(|_| "the app went away")?
+        .ok_or_else(|| "the screen says no refresh rate".into())
+}
+
+fn rates_now(cx: &mut App) -> Option<Rates> {
+    let window = player_window(cx)?;
+    let id = window
+        .update(cx, |_, window, cx| screens::of(window, cx))
+        .ok()??;
+    let mut connected = screens::connected(cx).into_iter();
+    screens::refresh_rate::rates(&connected.find(|screen| screen.id == id)?)
+}
+
+/// How many frames of the video in front came one frame's time after the
+/// one before, in percent, over `WATCH`.
+async fn evenness(cx: &mut AsyncApp) -> Result<f64, String> {
+    let (mut on_time, mut all) = (0, 0);
+    for _ in 0..2 {
+        sleep(cx, WATCH / 2).await;
+        let shown = with_player(cx, |view, _| view.player().shown_at())?;
+        let gaps = shown.windows(2).map(|pair| pair[1] - pair[0]);
+        let late = gaps.map(|gap| (gap.as_secs_f64() - FRAME).abs());
+        on_time += late.clone().filter(|&late| late < ON_TIME).count();
+        all += late.count();
+    }
+    Ok(100.0 * on_time as f64 / all.max(1) as f64)
 }
 
 async fn float_on_top(cx: &mut AsyncApp) -> Result<(), String> {

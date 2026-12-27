@@ -1,5 +1,6 @@
 use super::*;
 use crate::settings::Save;
+use media::details::VideoDetails;
 use media::hdr::ToneCurve;
 
 fn labels(reel: &Reel) -> Vec<&str> {
@@ -455,4 +456,41 @@ fn a_paused_block_decodes_its_picture_again_once_its_filtered_otherwise(
     assert_eq!(seeks(&cx), before + 1, "deblocked");
     video.update(&mut cx, |view, cx| view.set_deinterlace_quietly(true, cx));
     assert_eq!(seeks(&cx), before + 2, "deinterlaced");
+}
+
+/// Deinterlaced video shows each of its fields as a frame, so a screen must
+/// refresh for twice as many. Sound has no rate, nor has a file that can't
+/// play.
+#[gpui::test]
+fn a_block_says_how_many_frames_a_screen_must_show(cx: &mut gpui::TestAppContext) {
+    use crate::screens::refresh_rate::Shows;
+
+    let (blocks, mut cx) = opened(&["clip.mp4", "tone.m4a"], cx);
+    let [video, sound] = &blocks[..] else {
+        panic!("two blocks");
+    };
+    let shows = |block: &gpui::Entity<Block>, cx: &gpui::VisualTestContext| {
+        block.read_with(cx, |block, _| block.shows_on_screen())
+    };
+    assert_eq!(shows(video, &cx), Shows::Video(25.0));
+    assert_eq!(shows(sound, &cx), Shows::Nothing);
+    // Not interlaced, so there are no fields.
+    video.update(&mut cx, |view, cx| view.set_deinterlace_quietly(true, cx));
+    assert_eq!(shows(video, &cx), Shows::Video(25.0));
+}
+
+#[test]
+fn deinterlaced_fields_count_as_frames() {
+    let mut info = MediaInfo {
+        has_video: true,
+        frame_rate: Some(25.0),
+        video_details: Some(VideoDetails::default()),
+        ..MediaInfo::default()
+    };
+    assert_eq!(frames_shown(&info, true), Some(25.0));
+    info.video_details.as_mut().unwrap().interlaced = true;
+    assert_eq!(frames_shown(&info, true), Some(50.0));
+    assert_eq!(frames_shown(&info, false), Some(25.0));
+    info.frame_rate = None;
+    assert_eq!(frames_shown(&info, true), None);
 }

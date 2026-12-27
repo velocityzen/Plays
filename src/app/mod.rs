@@ -15,6 +15,7 @@ mod media_session;
 mod menu_bar_icon;
 mod menus;
 mod now_playing;
+mod refresh_rate;
 #[cfg(feature = "smoke")]
 pub mod smoke;
 pub mod updates;
@@ -89,6 +90,7 @@ pub fn run(
     updates::start(cx);
     blackout::watch(|window| PlayerWindowHandle::of(window).is_some(), cx);
     screens::watch(cx);
+    screens::refresh_rate::watch(cx);
 
     open_at_launch(sources, cx);
     save_place_on_quit(cx);
