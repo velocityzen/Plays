@@ -634,7 +634,10 @@ fn the_blocks_volume_scales_the_tvs_as_its_turned() {
     assert_eq!(tv.state().volume, 10, "half of its 20");
 
     tv.turn_volume(30);
-    playing(&mut *session);
+    // It says one thing at a time, so once it was heard to say that it's
+    // paused, its volume was taken in.
+    tv.state().transport = "PAUSED_PLAYBACK".into();
+    tv.turn_volume(30);
     session.set_volume(0.25, false).unwrap();
     assert_eq!(tv.state().volume, 15, "half of that");
 }
