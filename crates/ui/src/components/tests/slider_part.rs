@@ -1,0 +1,272 @@
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    Context, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, Window, div,
+    point, px,
+};
+
+use super::{DRAG_STARTS, PartDrag, PartEnd, PartEvent, taken};
+use crate::components::{ComponentSize, Slide, Slider, SliderEvent};
+use crate::testing::{drag_from, find, hold_from, painted, set_up, shows};
+use crate::theme::controls::{SLIDER_DOT, SLIDER_DOT_DRAGGED, SLIDER_KNOB};
+
+/// The furthest left its end goes.
+const LEAST_END: f32 = 0.4;
+
+/// A slider with a part marked, whose dots go where they're dragged, the
+/// end no further left than `LEAST_END`.
+struct Parted {
+    value: f32,
+    part: Option<(f32, Option<f32>)>,
+    drag: PartDrag,
+    dragging: Rc<Cell<bool>>,
+    /// What the drags of its dots reported, and those of its knob.
+    dots: Vec<PartEvent>,
+    knob: Vec<SliderEvent>,
+}
+
+impl Render for Parted {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().items_center().p_4().child(
+            Slider::new("bar", self.value, self.dragging.clone())
+                .when_some(self.part, |slider, (start, end)| slider.part(start, end))
+                .on_part_change(
+                    self.drag.clone(),
+                    cx.listener(|this, event: &PartEvent, _, cx| {
+                        this.dots.push(*event);
+                        match (event.end, &mut this.part) {
+                            (PartEnd::Start, Some((start, _))) => *start = event.value,
+                            (PartEnd::End, Some((_, Some(end)))) => {
+                                *end = event.value.max(LEAST_END);
+                            }
+                            _ => {}
+                        }
+                        cx.notify();
+                    }),
+                )
+                .tip(|at| Some(format!("{:.0}", at * 100.).into()))
+                .on_change(cx.listener(|this, event: &SliderEvent, _, cx| {
+                    this.knob.push(*event);
+                    this.value = event.value;
+                    cx.notify();
+                })),
+        )
+    }
+}
+
+/// A window with the slider, from a quarter to three quarters marked, and
+/// its knob in the middle.
+fn open(cx: &mut TestAppContext) -> (gpui::Entity<Parted>, &mut VisualTestContext) {
+    cx.update(set_up);
+    let (view, cx) = cx.add_window_view(|_, _| Parted {
+        value: 0.5,
+        part: Some((0.25, Some(0.75))),
+        drag: PartDrag::default(),
+        dragging: Rc::default(),
+        dots: Vec::new(),
+        knob: Vec::new(),
+    });
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// How far the knob's center goes, from one end to the other.
+fn travel(cx: &mut VisualTestContext) -> Pixels {
+    find(cx, "bar").size.width - ComponentSize::Medium.pick(SLIDER_KNOB)
+}
+
+fn right_by(by: Pixels) -> Point<Pixels> {
+    point(by, px(0.))
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+/// The number in the slider's tip.
+fn tip(cx: &mut VisualTestContext) -> String {
+    let tip = find(cx, "bar-tip");
+    painted(cx)
+        .into_iter()
+        .find(|(_, at)| tip.contains(&at.center()))
+        .map(|(text, _)| text.to_string())
+        .expect("a tip")
+}
+
+#[test]
+fn a_press_takes_the_nearest_dot_but_the_knob_lies_over_them() {
+    let (start, end) = ((PartEnd::Start, px(100.)), (PartEnd::End, px(110.)));
+    let far = (px(300.), px(5.));
+    let at = |mouse: f32, knob| taken(px(mouse), &[start, end], knob, px(8.));
+    assert_eq!(at(91., far), None);
+    assert_eq!(at(92., far), Some(start));
+    assert_eq!(at(104., far), Some(start));
+    assert_eq!(at(106., far), Some(end));
+    assert_eq!(at(118., far), Some(end));
+    assert_eq!(at(119., far), None);
+    assert_eq!(at(101., (px(100.), px(5.))), None, "on the knob");
+    assert_eq!(at(94., (px(100.), px(5.))), Some(start), "beside it");
+
+    // Both in one place, either can still be dragged away from the other.
+    let both = [(PartEnd::Start, px(100.)), (PartEnd::End, px(100.))];
+    let at = |mouse: f32| taken(px(mouse), &both, far, px(8.)).map(|(end, _)| end);
+    assert_eq!(at(97.), Some(PartEnd::Start));
+    assert_eq!(at(103.), Some(PartEnd::End));
+    assert_eq!(taken(px(100.), &[], far, px(8.)), None);
+}
+
+#[gpui::test]
+fn its_dots_are_round_and_the_one_held_is_larger(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    let [rest, held] = [SLIDER_DOT, SLIDER_DOT_DRAGGED].map(|dot| ComponentSize::Medium.pick(dot));
+    let widths = |cx: &mut VisualTestContext| {
+        ["part-start", "part-end"].map(|dot| {
+            let dot = find(cx, dot).size;
+            assert_eq!(dot.width, dot.height, "round");
+            dot.width
+        })
+    };
+    assert_eq!(widths(cx), [rest, rest]);
+    let from = find(cx, "part-end").center();
+    let at = hold_from(cx, from, right_by(px(20.)));
+    assert_eq!(widths(cx), [rest, held]);
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(widths(cx), [rest, rest]);
+}
+
+#[gpui::test]
+fn a_dot_dragged_follows_the_mouse_and_the_knob_stays(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let share = 40. / f32::from(travel(cx));
+    for (dot, end, before) in [
+        ("part-start", PartEnd::Start, 0.25),
+        ("part-end", PartEnd::End, 0.75),
+    ] {
+        view.update(cx, |view, _| view.dots.clear());
+        // Taken beside its center, it stays that far from the mouse.
+        let from = find(cx, dot).center() + right_by(px(3.));
+        drag_from(cx, from, right_by(px(40.)));
+        view.read_with(cx, |view, _| {
+            assert!(view.dots.iter().all(|event| event.end == end), "{dot}");
+            let slides: Vec<Slide> = view.dots.iter().map(|event| event.slide).collect();
+            assert_eq!(slides.first(), Some(&Slide::Start), "{dot}");
+            assert_eq!(slides.last(), Some(&Slide::End), "{dot}");
+            let ends = slides.iter().filter(|&&slide| slide == Slide::End);
+            let starts = slides.iter().filter(|&&slide| slide == Slide::Start);
+            assert_eq!((starts.count(), ends.count()), (1, 1), "{dot}");
+            let last = view.dots.last().unwrap().value;
+            assert!(near(last, before + share), "{dot}: {last}");
+            assert!(!view.drag.is_dragging());
+            assert!(view.knob.is_empty(), "{dot}: the knob stays");
+        });
+    }
+}
+
+#[gpui::test]
+fn a_dot_only_clicked_moves_the_knob_to_it(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let at = find(cx, "part-end").center() + right_by(px(3.));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    // A hand is never quite still.
+    let shaken = at + right_by(DRAG_STARTS);
+    cx.simulate_mouse_move(shaken, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(shaken, MouseButton::Left, Modifiers::none());
+    view.read_with(cx, |view, _| {
+        assert!(view.dots.is_empty(), "{:?}", view.dots);
+        let on_it = SliderEvent {
+            value: 0.75,
+            slide: Slide::End,
+        };
+        assert_eq!(view.knob, [on_it], "once");
+    });
+
+    // To the last digit, wherever it is, so it's never beside it.
+    for step in 1_u8..40 {
+        let at = f32::from(step) / 41.;
+        view.update(cx, |view, cx| {
+            (view.value, view.part) = (1., Some((at, None)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let dot = find(cx, "part-start").center() + right_by(px(1.3));
+        cx.simulate_mouse_down(dot, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(dot, MouseButton::Left, Modifiers::none());
+        assert_eq!(view.read_with(cx, |view, _| view.value), at);
+    }
+}
+
+#[gpui::test]
+fn on_a_dot_the_knob_is_dragged_away_not_the_dot(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    view.update(cx, |view, cx| {
+        view.value = 0.75;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let from = find(cx, "bar-knob").center();
+    drag_from(cx, from, right_by(px(-40.)));
+    view.read_with(cx, |view, _| {
+        assert!(view.dots.is_empty());
+        assert!(view.value < 0.75);
+    });
+}
+
+/// Where the dot stops, not where the mouse goes on to.
+#[gpui::test]
+fn the_tip_is_of_the_dot_dragged(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx);
+    let by = travel(cx) * -0.45;
+    let from = find(cx, "part-end").center();
+    let at = hold_from(cx, from, right_by(by));
+    assert_eq!(tip(cx), "40");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(tip(cx), "30", "of the mouse again");
+}
+
+#[gpui::test]
+fn a_button_let_go_unseen_ends_the_drag(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    let from = find(cx, "part-end").center();
+    let at = hold_from(cx, from, right_by(px(20.)));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    view.read_with(cx, |view, _| {
+        assert!(!view.drag.is_dragging());
+        assert_eq!(view.dots.last().map(|event| event.slide), Some(Slide::End));
+    });
+}
+
+#[gpui::test]
+fn a_part_cleared_during_a_drag_lets_go(cx: &mut TestAppContext) {
+    let (view, cx) = open(cx);
+    for left in [None, Some((0.25, None))] {
+        view.update(cx, |view, cx| {
+            view.part = Some((0.25, Some(0.75)));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let from = find(cx, "part-end").center();
+        let at = hold_from(cx, from, right_by(px(20.)));
+        view.update(cx, |view, cx| {
+            assert!(view.drag.is_dragging());
+            view.part = left;
+            view.dots.clear();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(!shows(cx, "part-end"));
+        let further = at + right_by(px(20.));
+        cx.simulate_mouse_move(further, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(further, MouseButton::Left, Modifiers::none());
+        view.read_with(cx, |view, _| {
+            assert!(!view.drag.is_dragging());
+            assert!(view.dots.is_empty(), "{:?}", view.dots);
+            assert_eq!(view.part, left);
+        });
+    }
+}

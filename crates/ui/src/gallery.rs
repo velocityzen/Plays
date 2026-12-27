@@ -373,6 +373,9 @@ impl GalleryView {
                 row("Slider, loaded", theme, &|size, id| {
                     slider(size, id, &|slider| slider.loaded(value..0.8))
                 }),
+                row("Slider, part", theme, &|size, id| {
+                    slider(size, id, &|slider| slider.part(0.25, Some(0.75)))
+                }),
                 row("Meter", theme, &|size, _| {
                     Meter::new(value)
                         .w(FILL_WIDTH)

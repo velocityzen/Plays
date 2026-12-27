@@ -1,6 +1,10 @@
-use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
+};
 
 use super::{Control, PRIORITY, by_priority, clearance, compact_width, fitting, height, row_width};
+use crate::block::Block;
+use crate::block::block_view::BlockView;
 use crate::settings::{ControlsSize, ControlsVisibility, Save, Settings};
 use crate::testing::{self, find, fixture, shows};
 use crate::time::Seconds;
@@ -361,4 +365,138 @@ fn the_seek_bar_marks_the_part_that_repeats(cx: &mut TestAppContext) {
     assert!(start.center().x < end.center().x);
     block.update(&mut cx, |block, cx| block.clear_ab_loop(cx));
     assert_eq!(marked(&mut cx), [false; 3]);
+}
+
+/// A block of 6 s, paused at `at`, with its part from `a` to `b` set to
+/// repeat, and the view that draws it.
+fn with_a_part(
+    (a, b): (f64, f64),
+    at: f64,
+    cx: &mut TestAppContext,
+) -> (Entity<Block>, Entity<BlockView>, VisualTestContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip-one-key.mp4")], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
+    let block = window
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
+        .unwrap();
+    block.update(&mut cx, |block, cx| {
+        block.pause();
+        block.seek(Seconds(at));
+        block.set_point_a(Some(Seconds(a)), cx).unwrap();
+        block.set_point_b(Some(Seconds(b)), cx).unwrap();
+    });
+    let view = testing::view_of(window, &block, &cx);
+    (block, view, cx)
+}
+
+fn points(block: &Entity<Block>, cx: &VisualTestContext) -> (f64, f64) {
+    match block.read_with(cx, |block, _| block.ab_loop().points()) {
+        (Some(a), Some(b)) => (a, b),
+        points => panic!("both set: {points:?}"),
+    }
+}
+
+/// Whether anything on the seek bar moves.
+fn sparkles(view: &Entity<BlockView>, cx: &mut VisualTestContext) -> bool {
+    find(cx, "seek");
+    view.read_with(cx, |view, cx| view.controls.effects.is_running(ui::now(cx)))
+}
+
+fn right_by(by: Pixels) -> gpui::Point<Pixels> {
+    point(by, px(0.))
+}
+
+#[gpui::test]
+fn a_point_of_the_loop_is_dragged_along_the_seek_bar(cx: &mut TestAppContext) {
+    let (block, view, mut cx) = with_a_part((1.0, 3.0), 2.0, cx);
+    assert!(!sparkles(&view, &mut cx));
+    let bar = find(&mut cx, "seek").size.width;
+    let second = bar / block.read_with(&cx, |block, _| block.duration().unwrap()) as f32;
+    let from = find(&mut cx, "part-end").center();
+    let at = testing::hold_from(&mut cx, from, right_by(second));
+    assert!(sparkles(&view, &mut cx), "it throws sparkles as it moves");
+    let shows = view.read_with(&cx, |view, cx| view.controls.in_use(cx));
+    assert!(shows, "the controls stay meanwhile");
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    let (a, b) = points(&block, &cx);
+    assert_eq!(a, 1.0);
+    assert!((b - 4.0).abs() < 0.1, "a second further: {b}");
+    let (position, note) = block.read_with(&cx, |block, _| (block.bar_position(), block.noted()));
+    assert_eq!(position, 2.0, "playback stays where it is");
+    assert_eq!(note.as_deref(), Some("A-B loop: 0:01 to 0:04"));
+
+    // A stops at B, however far the mouse goes on.
+    testing::drag_by(&mut cx, "part-start", right_by(second * 4.5));
+    let (a, still) = points(&block, &cx);
+    assert_eq!(still, b);
+    assert!(a < b && b - a < 0.11, "{a} to {b}");
+}
+
+#[gpui::test]
+fn the_seek_handle_snaps_to_both_points(cx: &mut TestAppContext) {
+    let (block, view, mut cx) = with_a_part((1.1, 3.3), 2.0, cx);
+    let position = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.bar_position());
+    let near = super::controls::SEEK_SNAP - px(1.);
+    for (dot, by, on) in [("part-start", -near, 1.1), ("part-end", near, 3.3)] {
+        let to = find(&mut cx, dot).center() + right_by(by);
+        let from = find(&mut cx, "seek-knob").center();
+        let at = testing::hold_from(&mut cx, from, to - from);
+        assert_eq!(position(&cx), on, "{dot}, to the last digit");
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        assert_eq!(position(&cx), on, "{dot}");
+        // A is only passed, B holds it.
+        assert_eq!(sparkles(&view, &mut cx), dot == "part-end", "{dot}");
+    }
+    assert!(
+        block.read_with(&cx, |block, _| block.ab_loop().repeats()),
+        "B is in it"
+    );
+
+    // A click on one is on it too.
+    testing::click(&mut cx, "part-start");
+    assert_eq!(position(&cx), 1.1);
+    testing::click(&mut cx, "part-end");
+    assert_eq!(position(&cx), 3.3);
+    assert!(block.read_with(&cx, |block, _| block.ab_loop().repeats()));
+
+    // Further away, it's where the mouse is.
+    let from = find(&mut cx, "seek-knob").center();
+    testing::drag_from(&mut cx, from, right_by(px(12.)));
+    assert!(position(&cx) > 3.3);
+}
+
+#[gpui::test]
+fn each_time_a_part_repeats_the_seek_bar_shows_it(cx: &mut TestAppContext) {
+    let (block, view, mut cx) = with_a_part((1.0, 1.5), 1.0, cx);
+    let repeats = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.loop_repeats());
+    assert!(!sparkles(&view, &mut cx), "a loop set hits nothing yet");
+    block.update(&mut cx, |block, _| block.play());
+    for round in 1..=2 {
+        let went_back = testing::play_until(&mut cx, |cx| {
+            // Drawn, it plays on, so whether it went back is looked at after.
+            let moves = sparkles(&view, cx);
+            let back = repeats(cx) >= round;
+            assert!(back || !moves || round > 1, "not before B");
+            back
+        });
+        assert!(went_back);
+        assert!(sparkles(&view, &mut cx), "round {round}");
+    }
+
+    // With motion reduced, it goes back to A and nothing else moves.
+    cx.update(|_, cx| ui::motion::set_reduced(true, cx));
+    block.update(&mut cx, |block, _| block.pause());
+    cx.executor().advance_clock(ui::theme::motion::TRACK_WAVE);
+    assert!(!sparkles(&view, &mut cx));
+    block.update(&mut cx, |block, _| block.play());
+    let round = repeats(&cx) + 1;
+    assert!(testing::play_until(&mut cx, |cx| repeats(cx) >= round));
+    assert!(!sparkles(&view, &mut cx));
 }

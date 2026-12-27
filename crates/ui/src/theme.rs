@@ -701,6 +701,12 @@ pub mod motion {
     /// The part of its height that the echo of the sound wave keeps in each
     /// frame, while it falls.
     pub const ECHO_FALLOFF: f32 = 0.95;
+    /// How long the sparkles on a slider fly.
+    pub const SPARKS: Duration = Duration::from_millis(500);
+    /// The shortest time between the sparkles of a point that the user drags.
+    pub const SPARKS_EVERY: Duration = Duration::from_millis(30);
+    /// The time that a wave takes along the track of a slider.
+    pub const TRACK_WAVE: Duration = Duration::from_millis(700);
     /// The time to turn the cover of a sound file over to the cover of the
     /// next file, and to fade between their colors.
     pub const COVER_TURN: Duration = Duration::from_millis(700);
@@ -940,6 +946,23 @@ pub mod controls {
     pub const METER_HEIGHT: [Pixels; 3] = [px(3.), px(4.), px(6.)];
     /// The width of a notch in the track of a slider.
     pub const SLIDER_NOTCH: Pixels = px(2.);
+    /// The diameter of a dot that marks an end of a part of a slider, by size.
+    pub const SLIDER_DOT: [Pixels; 3] = [px(6.), px(8.), px(10.)];
+    /// The diameter of such a dot during a drag, by size.
+    pub const SLIDER_DOT_DRAGGED: [Pixels; 3] = [px(8.), px(10.), px(12.)];
+    /// The distance from the center of such a dot at which the mouse takes it.
+    pub const SLIDER_DOT_REACH: Pixels = px(8.);
+    /// The distance at which the knob of the seek bar snaps to a point of the
+    /// A-B loop.
+    pub const SEEK_SNAP: Pixels = px(8.);
+    /// The largest diameter of a sparkle on a slider.
+    pub const SPARK_SIZE: Pixels = px(3.);
+    /// The largest distance that a sparkle on a slider flies.
+    pub const SPARK_REACH: Pixels = px(20.);
+    /// The largest distance that a wave moves the track of a slider up.
+    pub const WAVE_HEIGHT: Pixels = px(3.);
+    /// The width of a wave along the track of a slider.
+    pub const WAVE_WIDTH: Pixels = px(96.);
     /// The gap between a slider and its tip.
     pub const SLIDER_TIP_GAP: Pixels = px(12.);
     /// The gap between the tip of a slider and the element above the tip.

@@ -343,7 +343,7 @@ impl Render for Notched {
                 }))
         };
         let [snapping, free] = self.dragging.clone();
-        let snapping = slider("snapping", &snapping, cx).snap(px(6.));
+        let snapping = slider("snapping", &snapping, cx).snap(NOTCHES.to_vec(), px(6.));
         let free = slider("free", &free, cx);
         div()
             .size_full()

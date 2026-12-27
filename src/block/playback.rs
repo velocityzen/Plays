@@ -308,6 +308,12 @@ impl Playback {
         self.turn_ab_loop(self.ab_loop.sought(time));
     }
 
+    /// Returns the number of times that a part went back from B to A, here or
+    /// on the device.
+    pub fn repeats(&self) -> u64 {
+        self.repeats
+    }
+
     /// Returns the A-B loop of the file.
     pub fn ab_loop(&self) -> AbLoop {
         self.ab_loop

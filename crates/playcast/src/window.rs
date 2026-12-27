@@ -1011,14 +1011,15 @@ impl PlayCast {
             .map_or_else(|| "None".to_owned(), rate);
         let this = cx.entity().downgrade();
         let marks = Rc::new(self.speed_marks());
+        let notches: Vec<f32> = marks.iter().map(|mark| mark.at).collect();
         let slider = Slider::new(
             "speed",
             self.settings.speed.share() as f32,
             Rc::clone(&self.dragging),
         )
         .small()
-        .notches(marks.iter().map(|mark| mark.at).collect())
-        .snap(SNAP)
+        .notches(notches.clone())
+        .snap(notches, SNAP)
         .tip({
             let marks = Rc::clone(&marks);
             move |at| {

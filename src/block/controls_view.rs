@@ -15,6 +15,7 @@ use gpui::{AnyElement, App, Context, Corner, Div, Pixels, SharedString, Window, 
 use serde_json::{Value, json};
 
 use super::block::Block;
+use super::block::ab_loop::LoopPoint;
 use super::block_view::{BlockView, Reveal};
 use super::graveyard::Graveyard;
 use super::seek_picture::SeekPicture;
@@ -27,7 +28,8 @@ use media::chapters::{self, Chapter};
 use media::decoder::MediaInfo;
 use media::player::LIVE_NEAR;
 use ui::components::{
-    Button, ComponentSize, MenuFade, Panel, Popover, Sizable, Slide, Slider, SliderEvent, Tooltip,
+    Button, ComponentSize, MenuFade, Panel, PartDrag, PartEnd, PartEvent, Popover, Sizable, Slide,
+    Slider, SliderEffects, SliderEvent, Tooltip,
 };
 use ui::theme::player::{
     CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, TRANSPORT_GAP, VOLUME_WIDTH,
@@ -211,6 +213,12 @@ pub(super) fn measure(width: Rc<Cell<Option<Pixels>>>) -> impl IntoElement {
 pub struct BlockControlsView {
     /// The seek bar is being dragged.
     seek_drag: Rc<Cell<bool>>,
+    /// The drag of a point of the A-B loop on the seek bar.
+    point_drag: PartDrag,
+    /// The sparkles and the waves on the seek bar.
+    effects: SliderEffects,
+    /// How often a part went back to A, as last looked at.
+    repeats: Option<u64>,
     /// The volume slider is being dragged.
     volume_drag: Rc<Cell<bool>>,
     /// How wide the row under the seek bar was as it was last drawn, for
@@ -235,10 +243,26 @@ impl BlockControlsView {
     /// meanwhile.
     pub(super) fn in_use(&self, cx: &App) -> bool {
         self.seek_drag.get()
+            || self.point_drag.is_dragging()
             || self.volume_drag.get()
             || self.tracks_menu.is_visible(cx)
             || self.cast_menu.is_visible(cx)
             || self.time_menu.is_visible(cx)
+    }
+
+    /// Have B throw sparkles as the part that repeats is held there, and a
+    /// wave run from A to B as it starts again, each time `block` went back
+    /// to A since the last look.
+    pub(super) fn follow_loop(&mut self, block: &Block, cx: &App) {
+        let repeats = block.loop_repeats();
+        let went_back = (self.repeats.replace(repeats)).is_some_and(|before| before != repeats);
+        if !went_back {
+            return;
+        }
+        if let (Some(a), Some(b)) = points_along(block) {
+            self.effects.hit(b, 1.0, cx);
+            self.effects.wave(a, b, cx);
+        }
     }
 
     /// They're hidden: the mouse isn't over them, and no menu is open from
@@ -290,11 +314,8 @@ impl BlockControlsView {
             Some(d) if cx.global::<Settings>().chapter_marks => chapters::marks(chapters, d),
             _ => Vec::new(),
         };
-        // Nowhere to mark it on a bar of no known length.
-        let part = match (duration, block.ab_loop().points()) {
-            (Some(_), (Some(a), b)) => Some((along(a), b.map(along))),
-            _ => None,
-        };
+        let (start, end) = points_along(block);
+        let part = start.map(|start| (start, end));
         let tip = seek_tip(block, duration, cx);
         let over_tip = (!live)
             .then(|| {
@@ -352,8 +373,9 @@ impl BlockControlsView {
 
     /// The seek bar, brighter where the device it casts to has loaded
     /// ahead, with a notch where each chapter starts, the `part` that
-    /// repeats marked, and the time under the mouse, with the name of its
-    /// chapter, under a picture of the frame there.
+    /// repeats marked with a dot at A and at B to drag and to snap to, and
+    /// the time under the mouse, with the name of its chapter, under a
+    /// picture of the frame there.
     fn render_seek_bar(
         &self,
         progress: f32,
@@ -370,7 +392,15 @@ impl BlockControlsView {
             Slider::new("seek", progress, self.seek_drag.clone())
                 .when_some(loaded, Slider::loaded)
                 .notches(notches)
-                .when_some(part, |slider, (start, end)| slider.part(start, end))
+                .when_some(part, |slider, (start, end)| {
+                    let points = [Some(start), end].into_iter().flatten().collect();
+                    slider.part(start, end).snap(points, controls::SEEK_SNAP)
+                })
+                .on_part_change(
+                    self.point_drag.clone(),
+                    cx.listener(BlockView::on_loop_point),
+                )
+                .effects(self.effects.clone())
                 .when_some(tip, Slider::tip)
                 .when_some(over_tip, Slider::over_tip)
                 .on_change(cx.listener(BlockView::on_seek)),
@@ -606,10 +636,21 @@ fn render_transport(keys: [Key; 5], shown: &[Control], cx: &Context<BlockView>) 
 
 impl BlockView {
     fn on_seek(&mut self, event: &SliderEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(duration) = self.block.read(cx).duration() else {
+        let block = self.block.read(cx);
+        let Some(duration) = block.duration() else {
             return;
         };
-        let time = Seconds(f64::from(event.value) * duration);
+        // On a point of the A-B loop, it's there to the last digit.
+        let (start, end) = points_along(block);
+        let time = Seconds(match block.ab_loop().points() {
+            (Some(a), _) if start == Some(event.value) => a,
+            (_, Some(b)) if end == Some(event.value) => b,
+            _ => f64::from(event.value) * duration,
+        });
+        if let Some(end) = end.filter(|end| *end == event.value) {
+            let moved = time.0 - block.bar_position();
+            self.controls.effects.hit(end, moved as f32, cx);
+        }
         // Dragged, it follows here; let go, it seeks.
         let starts = match event.slide {
             Slide::Start => true,
@@ -618,6 +659,36 @@ impl BlockView {
         };
         self.block
             .update(cx, |block, cx| block.scrub(time, starts, cx));
+    }
+
+    /// A point of the A-B loop follows the mouse, throwing sparkles behind
+    /// it; let go, a note says where the part is.
+    fn on_loop_point(&mut self, event: &PartEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(duration) = self.block.read(cx).duration() else {
+            return;
+        };
+        let point = match event.end {
+            PartEnd::Start => LoopPoint::A,
+            PartEnd::End => LoopPoint::B,
+        };
+        let along = |view: &Self, cx: &App| {
+            let (a, b) = points_along(view.block.read(cx));
+            match point {
+                LoopPoint::A => a,
+                LoopPoint::B => b,
+            }
+        };
+        let before = along(self, cx);
+        let time = Seconds(f64::from(event.value) * duration);
+        self.block.update(cx, |block, cx| {
+            block.drag_point(point, time, cx);
+            if event.slide == Slide::End {
+                block.let_go_of_point(cx);
+            }
+        });
+        if let (Some(before), Some(now)) = (before, along(self, cx)) {
+            self.controls.effects.rub(now, now - before, cx);
+        }
     }
 
     /// The seek bar is let go at `time`, and the block seeks there: the
@@ -640,6 +711,17 @@ impl BlockView {
                 .update(cx, |block, cx| block.set_volume_to(event.value, cx)),
         }
     }
+}
+
+/// Where A and B of the A-B loop of `block` are along its seek bar, from 0
+/// to 1: neither on a bar of no known length.
+fn points_along(block: &Block) -> (Option<f32>, Option<f32>) {
+    let Some(duration) = block.duration().filter(|duration| *duration > 0.0) else {
+        return (None, None);
+    };
+    let (a, b) = block.ab_loop().points();
+    let along = |time: f64| (time / duration) as f32;
+    (a.map(along), b.map(along))
 }
 
 /// The name of the chapter `time` is in, for a file of several.

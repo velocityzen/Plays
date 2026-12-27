@@ -6,7 +6,7 @@ use std::time::Duration;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
-use super::{AbLoop, MIN_PART, Refused};
+use super::{AbLoop, LoopPoint, MIN_PART, Refused};
 use crate::api::{self, Error, Invocation, Target};
 use crate::block::Block;
 use crate::cast::fake::{Call, FakeTarget};
@@ -120,16 +120,76 @@ fn a_part_repeats_at_b_till_its_sought_past() {
     assert_eq!(PART.played(1.9, true), (PART, Some(1.0)), "the end is B");
     assert_eq!(PART.sought(1.9), PART);
     assert_eq!(PART.sought(0.0), PART, "before A, it plays up to B");
-    assert_eq!(PART.sought(2.0), PASSED);
+    assert_eq!(PART.sought(2.0), PART, "B is a part of it");
+    assert_eq!(PART.sought(2.1), PASSED);
     assert_eq!(PASSED.played(5.0, false), (PASSED, None));
     assert_eq!(PASSED.played(5.0, true), (PASSED, None));
     assert_eq!(PASSED.sought(3.0), PASSED);
     assert_eq!(PASSED.sought(1.5), PART);
+    assert_eq!(PASSED.sought(2.0), PART);
     assert_eq!(PASSED.played(0.0, false), (PART, None), "round again");
     for never in [AbLoop::Off, AbLoop::Starts(1.0)] {
         assert_eq!(never.played(5.0, true), (never, None));
         assert_eq!(never.sought(5.0), never);
     }
+}
+
+#[test]
+fn a_point_moves_up_to_the_other_and_no_further() {
+    let (a, b) = (LoopPoint::A, LoopPoint::B);
+    assert_eq!(PART.moved(a, 0.5), AbLoop::Repeats { a: 0.5, b: 2.0 });
+    assert_eq!(PART.moved(b, 3.0), AbLoop::Repeats { a: 1.0, b: 3.0 });
+    assert_eq!(
+        PASSED.moved(b, 3.0),
+        AbLoop::Passed { a: 1.0, b: 3.0 },
+        "past B till it's played"
+    );
+    for (point, to) in [(a, 1.95), (a, 5.0), (b, 1.05), (b, 0.0)] {
+        for before in [PART, PASSED] {
+            let (Some(a), Some(b)) = before.moved(point, to).points() else {
+                panic!("both stay")
+            };
+            assert!((MIN_PART..MIN_PART + 1e-9).contains(&(b - a)), "{a} to {b}");
+        }
+    }
+    // What isn't set isn't there to move.
+    assert_eq!(AbLoop::Starts(1.0).moved(a, 3.0), AbLoop::Starts(3.0));
+    assert_eq!(AbLoop::Starts(1.0).moved(b, 3.0), AbLoop::Starts(1.0));
+    assert_eq!(AbLoop::Off.moved(a, 3.0), AbLoop::Off);
+    assert_eq!(AbLoop::Off.moved(b, 3.0), AbLoop::Off);
+}
+
+#[gpui::test]
+fn a_seek_to_b_itself_goes_back_to_a(cx: &mut TestAppContext) {
+    let (_, block, mut cx) = playing(&["clip-one-key.mp4"], cx);
+    repeat(1.0, 2.0, &mut cx);
+    run("block.playback.seek", json!({ "time": 2.0 }), &mut cx).unwrap();
+    let (_, least, most) = played(&block, 10, &mut cx);
+    assert_eq!(ab_loop(&block, &cx), PART);
+    assert!(least >= 1.0 && most <= 2.0 + LATE, "{least} to {most}");
+}
+
+#[gpui::test]
+fn a_point_dragged_is_noted_once_let_go(cx: &mut TestAppContext) {
+    let (_, block, mut cx) = playing(&["clip-one-key.mp4"], cx);
+    repeat(1.0, 2.0, &mut cx);
+    let before = noted(&block, &cx);
+    block.update(&mut cx, |block, cx| {
+        block.drag_point(LoopPoint::B, Seconds(3.0), cx);
+        block.drag_point(LoopPoint::B, Seconds(4.0), cx);
+    });
+    assert_eq!(noted(&block, &cx), before);
+    assert_eq!(ab_loop(&block, &cx).points(), (Some(1.0), Some(4.0)));
+    block.update(&mut cx, |block, cx| {
+        // Past the end is the end, before the start the start.
+        block.drag_point(LoopPoint::B, Seconds(1e6), cx);
+        block.drag_point(LoopPoint::A, Seconds(-1.0), cx);
+        block.let_go_of_point(cx);
+        let end = block.duration();
+        assert_eq!(block.ab_loop().points(), (Some(0.0), end));
+    });
+    let note = noted(&block, &cx).expect("a note");
+    assert!(note.starts_with("A-B loop: 0:00 to "), "{note}");
 }
 
 #[gpui::test]

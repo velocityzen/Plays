@@ -27,6 +27,9 @@ mod popover;
 mod segmented;
 mod sheet;
 mod slider;
+mod slider_effects;
+mod slider_part;
+mod slider_wave;
 mod switch;
 mod tooltip;
 
@@ -42,6 +45,8 @@ pub use popover::{Dismiss, MenuFade, Popover};
 pub use segmented::Segmented;
 pub use sheet::Sheet;
 pub use slider::{Slide, Slider, SliderEvent};
+pub use slider_effects::SliderEffects;
+pub use slider_part::{PartDrag, PartEnd, PartEvent};
 pub use switch::Switch;
 pub use tooltip::Tooltip;
 

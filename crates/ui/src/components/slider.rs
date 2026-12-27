@@ -4,16 +4,22 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Corner, CursorStyle, DispatchPhase, ElementId, Entity, Hitbox, HitboxBehavior,
-    Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, SharedString, Window, anchored, canvas, deferred, div, px, relative,
+    AnyElement, App, Bounds, Corner, CursorStyle, DispatchPhase, Div, ElementId, Entity, Hitbox,
+    HitboxBehavior, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, anchored, canvas, deferred,
+    div, px, relative,
 };
 
+use super::slider_effects::{SliderEffects, render_effects};
+use super::slider_part::{
+    PartDrag, PartEvent, PartHandler, Sizes, bright, dot_area, render_dots, render_part,
+};
+use super::slider_wave::{Bend, Track, render_bent};
 use super::{ComponentSize, Meter, Panel, Sizable};
 use crate::focus::{self, KeyFocus};
 use crate::theme::controls::{
-    METER_HEIGHT, SLIDER_HEIGHT, SLIDER_KNOB, SLIDER_KNOB_DRAGGED, SLIDER_MIN_WIDTH, SLIDER_NOTCH,
-    SLIDER_OVER_TIP_GAP, SLIDER_TIP_GAP,
+    METER_HEIGHT, SLIDER_DOT, SLIDER_DOT_DRAGGED, SLIDER_HEIGHT, SLIDER_KNOB, SLIDER_KNOB_DRAGGED,
+    SLIDER_MIN_WIDTH, SLIDER_NOTCH, SLIDER_OVER_TIP_GAP, SLIDER_TIP_GAP,
 };
 use crate::theme::text::TextStyle;
 use crate::theme::{Theme, menu};
@@ -25,13 +31,13 @@ pub enum Slide {
     Start,
     /// The user moved the mouse during a drag.
     Move,
-    /// The user released the mouse button, or moved the slider with an arrow
-    /// key.
+    /// The user released the mouse button, moved the slider with an arrow key,
+    /// or clicked a dot of its part.
     End,
 }
 
 /// A change that a slider reports.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SliderEvent {
     /// The new value, from 0 to 1.
     pub value: f32,
@@ -39,12 +45,10 @@ pub struct SliderEvent {
     pub slide: Slide,
 }
 
-type ChangeHandler = Rc<dyn Fn(&SliderEvent, &mut Window, &mut App) + 'static>;
+pub(super) type ChangeHandler = Rc<dyn Fn(&SliderEvent, &mut Window, &mut App) + 'static>;
 
 /// How far an arrow moves a slider, from 0 to 1.
 const KEY_STEP: f32 = 0.05;
-/// How much brighter a part marked is than the rest of the track.
-const PART_OPACITY: f32 = 0.35;
 type Tip = Box<dyn Fn(f32) -> Option<SharedString> + 'static>;
 type OverTip = Box<dyn Fn(f32, &mut Window, &mut App) -> Option<AnyElement> + 'static>;
 
@@ -66,10 +70,13 @@ pub struct Slider {
     loaded: Option<Range<f32>>,
     /// Where notches are cut across the track, from 0 to 1.
     notches: Vec<f32>,
-    /// How near a notch the mouse lands it on the notch.
-    snap: Option<Pixels>,
+    /// Points from 0 to 1, and how near one the mouse lands it on the point.
+    snap: Option<(Vec<f32>, Pixels)>,
     /// Where a part of the track marked starts and ends, from 0 to 1.
     part: Option<(f32, Option<f32>)>,
+    /// The drag of its ends, and who hears of it.
+    part_drag: Option<(PartDrag, PartHandler)>,
+    effects: Option<SliderEffects>,
     tip: Option<Tip>,
     over_tip: Option<OverTip>,
     size: ComponentSize,
@@ -93,6 +100,8 @@ impl Slider {
             notches: Vec::new(),
             snap: None,
             part: None,
+            part_drag: None,
+            effects: None,
             tip: None,
             over_tip: None,
             size: ComponentSize::Medium,
@@ -126,22 +135,43 @@ impl Slider {
         self
     }
 
-    /// Makes the slider snap to its [`notches`](Self::notches).
+    /// Makes the slider snap to `points`, which are from 0 to 1.
     ///
-    /// If the mouse is at most `within` from a notch, the value and the tip
-    /// are those of the notch.
-    pub fn snap(mut self, within: Pixels) -> Self {
-        self.snap = Some(within);
+    /// If the mouse is at most `within` from a point, the value and the tip
+    /// are exactly those of the point.
+    pub fn snap(mut self, points: Vec<f32>, within: Pixels) -> Self {
+        self.snap = Some((points, within));
         self
     }
 
     /// Marks a part of the track, such as the part of a video that repeats.
     ///
-    /// `start` and `end` are from 0 to 1. Each has a mark across the track,
-    /// and the track between them is brighter. Without an `end`, only the mark
-    /// at the start shows.
+    /// `start` and `end` are from 0 to 1. Each has a dot on the track, and
+    /// the track between them is brighter. Without an `end`, only the dot at
+    /// the start shows.
     pub fn part(mut self, start: f32, end: Option<f32>) -> Self {
         self.part = Some((start, end));
+        self
+    }
+
+    /// Lets the user drag the dots of the [`part`](Self::part), and sets the
+    /// function to call when they do.
+    ///
+    /// Store `drag` in the view, because it must live longer than one frame.
+    /// A click on a dot does not call the function. It moves the knob to the
+    /// dot. A drag ends if the slider is drawn without the dot.
+    pub fn on_part_change(
+        mut self,
+        drag: PartDrag,
+        handler: impl Fn(&PartEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.part_drag = Some((drag, Rc::new(handler)));
+        self
+    }
+
+    /// Shows the sparkles and the waves of `effects` on the track.
+    pub fn effects(mut self, effects: SliderEffects) -> Self {
+        self.effects = Some(effects);
         self
     }
 
@@ -211,6 +241,12 @@ impl RenderOnce for Slider {
         // The knob's center travels between half its resting size from
         // either end; dragged, it grows about that center.
         let inset = size.pick(SLIDER_KNOB) / 2.;
+        let dots = Sizes {
+            height,
+            bar,
+            dot: size.pick(SLIDER_DOT),
+            dot_dragged: size.pick(SLIDER_DOT_DRAGGED),
+        };
         let knob = size.pick(if dragging.get() {
             SLIDER_KNOB_DRAGGED
         } else {
@@ -221,8 +257,11 @@ impl RenderOnce for Slider {
             .tip
             .is_some()
             .then(|| window.use_keyed_state(self.id.clone(), cx, |_, _| None::<f32>));
+        let part_drag = self.part_drag.as_ref().map(|(drag, _)| drag.clone());
+        let held = part_drag.as_ref().and_then(|drag| drag.held(self.part));
         let tip = self.tip.zip(mouse.as_ref()).and_then(|(tip, mouse)| {
-            let at = (*mouse.read(cx))?;
+            // Of the dot it drags, wherever that stops.
+            let at = held.or(*mouse.read(cx))?;
             tip(at).map(|text| (at, text))
         });
         let over_tip = (self.over_tip)
@@ -232,7 +271,16 @@ impl RenderOnce for Slider {
         // Tests find a slider by its id, and its knob and tip by names
         // made from it, which only test builds make.
         let selector = self.id.clone();
-        let snap = self.snap.map(|within| (self.notches.clone(), within));
+        let track = Track {
+            track: theme.track,
+            loaded: self.loaded,
+            value: (value, fill),
+            notches: (self.notches, theme.background),
+            part: self.part.and_then(|part| bright(part, theme.text)),
+        };
+        let bend = (self.effects.as_ref()).and_then(|effects| effects.bend(crate::now(cx)));
+        let dot_area = (self.part.zip(self.part_drag))
+            .map(|(part, drag)| dot_area(part, drag, inset, (value, knob / 2.), on_change.clone()));
         div()
             .id(self.id)
             .debug_selector(|| selector.to_string())
@@ -242,44 +290,19 @@ impl RenderOnce for Slider {
             .h(height)
             .w_full()
             .min_w(SLIDER_MIN_WIDTH)
+            .children(render_track(track, bend, inset, dots, size))
+            .children((self.effects).map(|effects| {
+                render_effects(effects, inset, dots.dot, [theme.accent, theme.text])
+            }))
             .child(
-                Meter::new(value)
-                    // Over the track, so as bright again.
-                    .when_some(self.loaded, |meter, part| meter.loaded(part, theme.track))
-                    .fill(fill)
-                    .with_size(size),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left(inset)
-                    .right(inset)
-                    .children(self.notches.iter().enumerate().map(|(index, &at)| {
-                        div()
-                            .debug_selector(move || format!("notch-{index}"))
-                            .absolute()
-                            .top((height - bar) / 2.)
-                            .left(relative(at.clamp(0.0, 1.0)))
-                            .ml(-SLIDER_NOTCH / 2.)
-                            .w(SLIDER_NOTCH)
-                            .h(bar)
-                            .bg(theme.background)
-                    }))
-                    .children(self.part.map(|(start, end)| {
-                        render_part(start, end, (height, bar, inset * 2.), theme.text)
-                    }))
+                over_travel(inset)
+                    .children(
+                        (self.part)
+                            .map(|part| render_dots(part, part_drag.as_ref(), dots, theme.text)),
+                    )
                     .child(
-                        div()
+                        render_knob(value, knob, height, fill)
                             .debug_selector(|| format!("{selector}-knob"))
-                            .absolute()
-                            .top((height - knob) / 2.)
-                            .left(relative(value))
-                            .ml(-knob / 2.)
-                            .size(knob)
-                            .rounded_full()
-                            .bg(fill)
                             .when(ringed, |this| {
                                 this.child(focus::ring(knob / 2., window, cx))
                             }),
@@ -288,52 +311,79 @@ impl RenderOnce for Slider {
                         this.child(render_tip(text, over_tip, at, &selector))
                     }),
             )
-            .child(drag_area(inset, snap, dragging, mouse, on_change))
+            .child(drag_area(
+                inset,
+                self.snap,
+                (dragging, part_drag),
+                mouse,
+                on_change,
+            ))
+            // Over the slide's, so a press on a dot is the dot's.
+            .children(dot_area)
             .when(stop.is_some(), |this| this.on_key_down(arrows))
             .key_focus(stop.as_ref(), None, window, cx)
     }
 }
 
-/// The part of a track marked from `start` to `end`, from 0 to 1, in
-/// `color`: a mark across the track at each, as tall as the knob at rest,
-/// and the track between them brighter; the mark at its start alone with no
-/// end. In a slider and a track as high as `sizes` say, and a knob.
-fn render_part(
-    start: f32,
-    end: Option<f32>,
-    sizes: (Pixels, Pixels, Pixels),
-    color: Hsla,
-) -> impl IntoElement {
-    let (height, bar, knob) = sizes;
-    let start = start.clamp(0.0, 1.0);
-    let end = end.map(|end| end.clamp(start, 1.0));
-    let mark = |name: &'static str, at: f32| {
+/// The area over a slider that its knob's center goes along, `inset` from
+/// either end, for what's placed by a value.
+fn over_travel(inset: Pixels) -> Div {
+    div().absolute().top_0().bottom_0().left(inset).right(inset)
+}
+
+/// The `track` of a slider: elements at rest, and drawn as one while a wave
+/// bends it.
+fn render_track(
+    track: Track,
+    bend: Option<Bend>,
+    inset: Pixels,
+    sizes: Sizes,
+    size: ComponentSize,
+) -> Vec<AnyElement> {
+    if let Some(bend) = bend {
+        return vec![render_bent(track, bend, inset, sizes.bar).into_any_element()];
+    }
+    let (value, fill) = track.value;
+    let (notches, gap) = track.notches;
+    let meter = Meter::new(value)
+        .track(track.track)
+        // Over the track, so as bright again.
+        .when_some(track.loaded, |meter, part| meter.loaded(part, track.track))
+        .fill(fill)
+        .with_size(size);
+    let over = over_travel(inset)
+        .children(render_notches(&notches, sizes, gap))
+        .children((track.part).map(|(part, color)| render_part(part, sizes, color)));
+    vec![meter.into_any_element(), over.into_any_element()]
+}
+
+/// A gap in the track at each of `notches`, from 0 to 1, in `color`.
+fn render_notches(notches: &[f32], sizes: Sizes, color: Hsla) -> impl Iterator<Item = Div> {
+    let Sizes { height, bar, .. } = sizes;
+    notches.iter().enumerate().map(move |(index, &at)| {
         div()
-            .debug_selector(move || name.into())
+            .debug_selector(move || format!("notch-{index}"))
             .absolute()
-            .top((height - knob) / 2.)
-            .left(relative(at))
+            .top((height - bar) / 2.)
+            .left(relative(at.clamp(0.0, 1.0)))
             .ml(-SLIDER_NOTCH / 2.)
             .w(SLIDER_NOTCH)
-            .h(knob)
-            .rounded_full()
+            .h(bar)
             .bg(color)
-    };
+    })
+}
+
+/// The knob of a slider as high as `height`, `width` wide, its center at
+/// `value`, in `color`.
+fn render_knob(value: f32, width: Pixels, height: Pixels, color: Hsla) -> Div {
     div()
         .absolute()
-        .size_full()
-        .children(end.map(|end| {
-            div()
-                .debug_selector(|| "part".into())
-                .absolute()
-                .top((height - bar) / 2.)
-                .left(relative(start))
-                .w(relative(end - start))
-                .h(bar)
-                .bg(color.opacity(PART_OPACITY))
-        }))
-        .child(mark("part-start", start))
-        .children(end.map(|end| mark("part-end", end)))
+        .top((height - width) / 2.)
+        .left(relative(value))
+        .ml(-width / 2.)
+        .size(width)
+        .rounded_full()
+        .bg(color)
 }
 
 /// What an arrow does to a slider at `value`: moves it a step, ← or ↓
@@ -400,17 +450,17 @@ fn render_tip(
         ))
 }
 
-/// `value` on the notch nearest it within `within`, all from 0 to 1, if
-/// any is: the first of two as near.
-fn snapped(value: f32, notches: &[f32], within: f32) -> f32 {
-    let distance = |notch: f32| (notch - value).abs();
-    notches
+/// `value` on the one of `points` nearest it within `within`, all from 0 to
+/// 1, if any is: the first of two as near.
+fn snapped(value: f32, points: &[f32], within: f32) -> f32 {
+    let distance = |point: f32| (point - value).abs();
+    points
         .iter()
         .copied()
-        .filter(|&notch| distance(notch) <= within)
-        .reduce(|nearest, notch| {
-            if distance(notch) < distance(nearest) {
-                notch
+        .filter(|&point| distance(point) <= within)
+        .reduce(|nearest, point| {
+            if distance(point) < distance(nearest) {
+                point
             } else {
                 nearest
             }
@@ -418,13 +468,44 @@ fn snapped(value: f32, notches: &[f32], within: f32) -> f32 {
         .unwrap_or(value)
 }
 
+/// Where the center of a slider's knob goes, from one end to the other.
+#[derive(Clone, Copy)]
+pub(super) struct Travel {
+    left: Pixels,
+    width: Pixels,
+}
+
+impl Travel {
+    /// Between `inset` from either end of `bounds`.
+    pub(super) fn within(bounds: Bounds<Pixels>, inset: Pixels) -> Self {
+        Self {
+            left: bounds.left() + inset,
+            width: (bounds.size.width - inset * 2.).max(px(0.)),
+        }
+    }
+
+    /// The value with the knob's center at `x`, from 0 to 1.
+    pub(super) fn value(self, x: Pixels) -> f32 {
+        if self.width <= px(0.) {
+            return 0.0;
+        }
+        ((x - self.left) / self.width).clamp(0.0, 1.0)
+    }
+
+    /// Where the knob's center is at `value`, from 0 to 1.
+    pub(super) fn x(self, value: f32) -> Pixels {
+        self.left + self.width * value
+    }
+}
+
 /// Where the mouse drags the slider: a press on it starts a slide, which
 /// follows the mouse wherever it goes until the button is let go. With
-/// `snap`, its notches and how near, a point near a notch is the notch.
+/// `snap`, some points and how near, the mouse near a point is on it. The
+/// tip follows a drag of a dot too.
 fn drag_area(
     inset: Pixels,
     snap: Option<(Vec<f32>, Pixels)>,
-    dragging: Rc<Cell<bool>>,
+    (dragging, part_drag): (Rc<Cell<bool>>, Option<PartDrag>),
     mouse: Option<Entity<Option<f32>>>,
     on_change: ChangeHandler,
 ) -> impl IntoElement {
@@ -433,23 +514,25 @@ fn drag_area(
         move |bounds, hitbox, window, _| {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
             // Where the knob's center would be under the mouse.
+            let travel = Travel::within(bounds, inset);
             let fraction = Rc::new(move |position: Point<Pixels>| -> f32 {
-                let travel = bounds.size.width - inset * 2.;
-                if travel <= px(0.) {
-                    return 0.0;
-                }
-                let value = ((position.x - bounds.left() - inset) / travel).clamp(0.0, 1.0);
+                let value = travel.value(position.x);
                 match &snap {
-                    Some((notches, within)) => snapped(value, notches, *within / travel),
-                    None => value,
+                    Some((points, within)) if travel.width > px(0.) => {
+                        snapped(value, points, *within / travel.width)
+                    }
+                    _ => value,
                 }
             });
             if let Some(mouse) = mouse {
                 let fraction = fraction.clone();
+                let dragging = dragging.clone();
+                let drags =
+                    move || dragging.get() || part_drag.as_ref().is_some_and(PartDrag::is_dragging);
                 follow_mouse(
                     mouse,
                     hitbox.clone(),
-                    dragging.clone(),
+                    drags,
                     move |position| fraction(position),
                     window,
                 );
@@ -521,21 +604,21 @@ fn drag_area(
 }
 
 /// Keep `mouse` where the mouse is along the slider, as `fraction` has
-/// it, while it's over the slider or drags it, and nowhere otherwise.
+/// it, while it's over the slider or `drags` it, and nowhere otherwise.
 /// Listening before the slide does, it hears the mouse after it, as
 /// listeners hear the mouse from the last: by then, a slide let go has
 /// ended.
 fn follow_mouse(
     mouse: Entity<Option<f32>>,
     hitbox: Hitbox,
-    dragging: Rc<Cell<bool>>,
+    drags: impl Fn() -> bool + 'static,
     fraction: impl Fn(Point<Pixels>) -> f32 + 'static,
     window: &mut Window,
 ) {
     let follow = Rc::new(
         move |position: Option<Point<Pixels>>, window: &Window, cx: &mut App| {
             let at = position
-                .filter(|_| hitbox.is_hovered(window) || dragging.get())
+                .filter(|_| hitbox.is_hovered(window) || drags())
                 .map(&fraction);
             mouse.update(cx, |mouse, cx| {
                 if *mouse != at {

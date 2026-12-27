@@ -477,6 +477,7 @@ impl BlockView {
         self.controls.seek_picture.settle(&self.graveyard);
         self.note_see_through(cx);
         self.follow_cover(window, cx);
+        self.controls.follow_loop(self.block.read(cx), cx);
         // Bars hidden aren't drawn, so the mouse isn't over them, and no
         // menu is open from them.
         let shown = self.over_video(self.block.read(cx));

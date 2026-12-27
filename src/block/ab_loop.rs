@@ -27,6 +27,15 @@ pub enum AbLoop {
     Passed { a: f64, b: f64 },
 }
 
+/// A point of the A-B loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopPoint {
+    /// Where the part starts.
+    A,
+    /// Where the part ends.
+    B,
+}
+
 impl AbLoop {
     /// Returns A and B, each `None` if it is not set.
     pub fn points(self) -> (Option<f64>, Option<f64>) {
@@ -69,6 +78,33 @@ impl AbLoop {
         (b - a >= MIN_PART).then_some(Self::Repeats { a, b })
     }
 
+    /// Returns the loop with `point` moved to `to`, as the user drags it.
+    ///
+    /// The point stops [`MIN_PART`] before it reaches the other one. A point
+    /// that is not set stays so. If playback is past B, it stays past B.
+    #[must_use]
+    pub fn moved(self, point: LoopPoint, to: f64) -> Self {
+        // One step further apart, as either sum may be rounded.
+        let before = |b: f64| (b - MIN_PART).next_down().max(0.0);
+        let after = |a: f64| (a + MIN_PART).next_up();
+        let part = |a: f64, b: f64| match point {
+            LoopPoint::A => (to.min(before(b)), b),
+            LoopPoint::B => (a, to.max(after(a))),
+        };
+        match self {
+            Self::Starts(_) if point == LoopPoint::A => Self::Starts(to),
+            Self::Off | Self::Starts(_) => self,
+            Self::Repeats { a, b } => {
+                let (a, b) = part(a, b);
+                Self::Repeats { a, b }
+            }
+            Self::Passed { a, b } => {
+                let (a, b) = part(a, b);
+                Self::Passed { a, b }
+            }
+        }
+    }
+
     /// Returns the loop after the user marks the position `at`.
     ///
     /// The first mark sets A, the second sets B, and the third clears both. If
@@ -92,8 +128,8 @@ impl AbLoop {
         }
     }
 
-    /// Returns the loop when playback is at `position`, or moves there: a
-    /// position before B makes the part repeat again.
+    /// Returns the loop when playback is at `position`: a position before B
+    /// makes the part repeat again.
     #[must_use]
     fn before_b_again(self, position: f64) -> Self {
         match self {
@@ -103,11 +139,14 @@ impl AbLoop {
     }
 
     /// Returns the loop after the user moved playback to `time`.
+    ///
+    /// B is a part of the loop, so playback goes back to A from there. Only a
+    /// time after B is past it.
     #[must_use]
     pub fn sought(self, time: f64) -> Self {
         match self {
-            Self::Repeats { b, .. } if time >= b => self.passed(),
-            _ => self.before_b_again(time),
+            Self::Repeats { a, b } | Self::Passed { a, b } if time <= b => Self::Repeats { a, b },
+            other => other.passed(),
         }
     }
 
@@ -150,6 +189,13 @@ impl Block {
         self.playback.ab_loop()
     }
 
+    /// Returns the number of times that playback went back from B to A.
+    ///
+    /// The number grows from file to file, so compare it with an earlier one.
+    pub fn loop_repeats(&self) -> u64 {
+        self.playback.repeats()
+    }
+
     /// Marks the playback position for the A-B loop, and shows a note.
     ///
     /// The first mark sets A, the second sets B, and the third clears both. A
@@ -189,6 +235,23 @@ impl Block {
     ) -> Result<(), Refused> {
         let set = self.ab_loop().with_b(self.point_at(time));
         self.change_ab_loop(set.ok_or(Refused::TooShort), cx)
+    }
+
+    /// Moves `point` of the A-B loop to `time` while the user drags it.
+    ///
+    /// It stops before it reaches the other point. No note shows until
+    /// [`let_go_of_point`](Self::let_go_of_point).
+    pub fn drag_point(&mut self, point: LoopPoint, time: Seconds, cx: &mut Context<Self>) {
+        let to = self.point_at(Some(time)).max(0.0);
+        let moved = self.ab_loop().moved(point, to);
+        self.playback.set_ab_loop(moved);
+        cx.notify();
+    }
+
+    /// Shows a note with the points of the A-B loop after the user dragged
+    /// one.
+    pub fn let_go_of_point(&mut self, cx: &mut Context<Self>) {
+        self.note_ab_loop(cx);
     }
 
     /// Clears both points of the A-B loop, and shows a note. Playback
