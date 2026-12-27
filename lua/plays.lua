@@ -544,6 +544,8 @@ function plays.exec.start(argv, options) end
 ---| "block.playback.ab_loop.set_a" # Set A-B Loop Start
 ---| "block.playback.ab_loop.set_b" # Set A-B Loop End
 ---| "block.playback.ab_loop.clear" # Clear A-B Loop
+---| "block.playback.save_clip" # Save Clip…
+---| "block.playback.stop_clip" # Stop Saving Clip
 ---| "block.playback.faster" # Faster
 ---| "block.playback.slower" # Slower
 ---| "block.playback.normal_speed" # Normal Speed
@@ -1921,7 +1923,7 @@ do
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -2624,6 +2626,22 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.play_file(args) end
+
+  ---**Save Clip…**
+  ---
+  ---Save the part of the file between A and B as a file of its own, with all its sound and subtitle tracks. The A-B loop can be on or off. A clip is a copy, or it is exact. A copy has the quality of the file, but its video can start only at certain frames, so it can start before A. An exact clip starts at A and ends at B, and has your changes to the picture. For that, Plays encodes its video again, which needs a hardware encoder. With no path, Plays asks for all that you do not give. It fails if a point is not set, for a stream, and while another clip of the block is saved.
+  ---@param args? plays.block.playback.save_clip.Args
+  ---@return plays.block.playback.save_clip.Result? result {path, from, to, left_out} or null: the clip, which Plays sends once it is saved, or null if you cancel it. The times are in seconds from the start of the file. `left_out` is the number of tracks that the format of the clip cannot hold.
+  ---@return string? why Why not, if it failed.
+  function node.save_clip(args) end
+
+  ---**Stop Saving Clip**
+  ---
+  ---Stop saving the block's clip. Nothing is left of its file. It fails if no clip is being saved.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.stop_clip(args) end
 
   ---**Faster**
   ---
@@ -5087,6 +5105,21 @@ do
   ---@return string? why Why not, if it failed.
   function node.play_file(args) end
 
+  ---**Save Clip…**
+  ---
+  ---Save the part of the file between A and B as a file of its own, with all its sound and subtitle tracks. The A-B loop can be on or off. A clip is a copy, or it is exact. A copy has the quality of the file, but its video can start only at certain frames, so it can start before A. An exact clip starts at A and ends at B, and has your changes to the picture. For that, Plays encodes its video again, which needs a hardware encoder. With no path, Plays asks for all that you do not give. It fails if a point is not set, for a stream, and while another clip of the block is saved.
+  ---@param args? plays.Block.playback.save_clip.Args
+  ---@return plays.block.playback.save_clip.Result? result {path, from, to, left_out} or null: the clip, which Plays sends once it is saved, or null if you cancel it. The times are in seconds from the start of the file. `left_out` is the number of tracks that the format of the clip cannot hold.
+  ---@return string? why Why not, if it failed.
+  function node.save_clip(args) end
+
+  ---**Stop Saving Clip**
+  ---
+  ---Stop saving the block's clip. Nothing is left of its file. It fails if no clip is being saved.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.stop_clip() end
+
   ---**Faster**
   ---
   ---Play the block at the next higher speed, with its sound at the same pitch.
@@ -5809,7 +5842,7 @@ do
   ---**Inspect Block**
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. Last, `stays` tells whether going on to the next file is canceled (block.playback.stay).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -7289,9 +7322,16 @@ end
 ---@field visible any
 ---@field skip? plays.block.inspect.Result.skip
 ---@field stays any
+---@field saving_clip any
 
 ---@class plays.block.move_to_new_window.Result
 ---@field window any
+
+---@class plays.block.playback.save_clip.Result
+---@field path any
+---@field from any
+---@field to any
+---@field left_out any
 
 ---@class plays.block.playlist.ls.Result.items
 ---@field number any
@@ -7501,6 +7541,12 @@ end
 ---@field time? number Seconds from the start, where a time past the end means the end. Without it, the point is where the file is. At least 0.
 
 ---@class plays.block.playback.ab_loop.set_b.Args: plays.Block.playback.ab_loop.set_b.Args, plays.OnBlock
+
+---@class plays.Block.playback.save_clip.Args
+---@field path? string The full path of the new file. Its extension is the format: `.mp4`, `.mov` or `.mkv`, or `.m4a` or `.mka` for sound. With no extension, Plays adds that of the format that holds most tracks. If there is a file at the path, the command fails. With no path, you pick it in a dialog. From where the script runs, or from `~`.
+---@field exact? boolean True for an exact clip, and false for a copy. If it is not given, a clip with a path is a copy, and Plays asks for one without.
+
+---@class plays.block.playback.save_clip.Args: plays.Block.playback.save_clip.Args, plays.OnBlock
 
 ---@class plays.Block.playback.set_speed.Args
 ---@field speed number How fast to play: 1 is its own speed, 2 is twice as fast, and 0.5 is half as fast. From 0.25 to 4.

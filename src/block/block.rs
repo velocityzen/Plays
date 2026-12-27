@@ -56,6 +56,8 @@ pub(super) mod adding;
 pub(super) mod adjust;
 #[path = "cast.rs"]
 pub(super) mod cast;
+#[path = "clip.rs"]
+pub(super) mod clip;
 #[path = "commands.rs"]
 pub(super) mod commands;
 #[path = "console.rs"]
@@ -200,6 +202,9 @@ pub struct Block {
     hidden_subtitles: Option<usize>,
     /// Its subtitles being fitted to its sound, stopped as it's let go.
     pub(super) syncing: Option<sync::Syncing>,
+    /// The clip being saved, whatever it plays meanwhile, stopped as it's
+    /// let go.
+    clip: Option<clip::Saving>,
     /// The tracks picked in its file, since it opened or before, as
     /// `progress` keeps them for it.
     picked: Picked,
@@ -447,6 +452,7 @@ impl Block {
             overlays: Overlays::new(settings.over_video),
             hidden_subtitles: None,
             syncing: None,
+            clip: None,
             picked,
             added,
             carried: Carried::default(),

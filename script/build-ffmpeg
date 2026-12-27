@@ -2,8 +2,9 @@
 # Build the FFmpeg that Plays links into itself, so the app needs no FFmpeg
 # installed: static libraries under the LGPL (no --enable-gpl), with dav1d
 # for AV1. Decoding, plus what the stream server (crates/stream-server)
-# needs to repackage and re-encode for TVs and speakers: the MP4, MPEG-TS,
-# ADTS and FLAC muxers, the AAC, AC-3, E-AC-3 and FLAC encoders, and the
+# needs to repackage and re-encode for TVs and speakers, and to save clips:
+# the MP4, MPEG-TS, ADTS and FLAC muxers, the QuickTime and Matroska ones
+# for clips alone, the AAC, AC-3, E-AC-3 and FLAC encoders, and the
 # hardware video encoders (no software one). Of its protocols, only those
 # Plays opens: files, and the streams crates/media/src/source.rs takes, with what
 # they need (TLS, RTMP's tunnels). They go in a folder named for
@@ -180,7 +181,7 @@ PKG_CONFIG_PATH="$prefix/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" ./c
     --disable-encoders \
     --enable-encoder=aac,ac3,eac3,flac \
     --disable-muxers \
-    --enable-muxer=mp4,mpegts,adts,flac \
+    --enable-muxer=mp4,mov,matroska,mpegts,adts,flac \
     --disable-protocols \
     --enable-protocol=file,crypto,data,http,https,httpproxy,tcp,tls,udp,rtp,srtp,rtmp,rtmps,rtmpe,rtmpt,rtmpte,rtmpts,mmsh,mmst,ftp \
     --enable-libdav1d \

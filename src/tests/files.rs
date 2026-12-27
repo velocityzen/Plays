@@ -2,6 +2,8 @@ use std::io::Read;
 use std::sync::mpsc;
 use std::thread;
 
+use gpui::TestAppContext;
+
 use super::*;
 
 #[test]
@@ -475,4 +477,124 @@ fn what_isnt_taken_whole_is_kept_beside_its_file() {
     assert_eq!(fs::read(&path).unwrap(), b"{}", "the file left as it is");
     #[cfg(unix)]
     assert_eq!(mode(&aside), 0o600, "its owner's alone");
+}
+
+/// A folder of a test's own, there and empty.
+fn made_folder(name: &str) -> PathBuf {
+    let folder = test_folder(name);
+    fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// What's in `folder`, hidden or not.
+fn names_in(folder: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[gpui::test]
+fn a_new_file_has_its_name_once_it_is_whole(cx: &mut TestAppContext) {
+    let folder = made_folder("new-file");
+    let path = folder.join("clip.mp4");
+    for (contents, before) in [("new", None), ("newer", Some("new"))] {
+        let new = cx.update(|cx| NewFile::new(path.clone(), cx));
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), before);
+        let mut file = new.create().unwrap();
+        file.write_all(contents.as_bytes()).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).ok().as_deref(),
+            before,
+            "as it was, till the new one is whole"
+        );
+        drop(file);
+        new.finish().unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), contents);
+        assert_eq!(names_in(&folder), ["clip.mp4"], "nothing beside it");
+    }
+}
+
+#[gpui::test]
+fn a_new_file_that_is_not_finished_leaves_nothing(cx: &mut TestAppContext) {
+    let folder = made_folder("new-file-dropped");
+    let path = folder.join("clip.mp4");
+    let half = |cx: &mut TestAppContext| {
+        let new = cx.update(|cx| NewFile::new(path.clone(), cx));
+        let mut file = new.create().unwrap();
+        file.write_all(b"half").unwrap();
+        assert_eq!(names_in(&folder).len(), 1 + usize::from(path.exists()));
+        new
+    };
+    drop(half(cx));
+    assert_eq!(names_in(&folder), Vec::<String>::new());
+
+    fs::write(&path, "before").unwrap();
+    drop(half(cx));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "before");
+    assert_eq!(names_in(&folder), ["clip.mp4"]);
+
+    // The app quits while a thread writes it.
+    let new = half(cx);
+    cx.update(write_waiting);
+    assert_eq!(names_in(&folder), ["clip.mp4"]);
+    assert!(new.finish().is_err(), "it's gone");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "before");
+    // One begun later isn't written at all.
+    let late = cx.update(|cx| NewFile::new(folder.join("late.mp4"), cx));
+    assert!(late.create().is_err());
+    assert_eq!(names_in(&folder), ["clip.mp4"]);
+}
+
+/// A folder's file that the app may write, in a folder where it may write
+/// nothing else, is written where it is.
+#[cfg(unix)]
+#[gpui::test]
+fn a_new_file_is_written_only_where_it_can_be(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+
+    if !permissions_hold_here() {
+        return;
+    }
+    let folder = made_folder("new-file-refused");
+    let (theirs, locked) = (folder.join("theirs.mp4"), folder.join("locked.mp4"));
+    fs::write(&theirs, "before").unwrap();
+    fs::write(&locked, "before").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o444)).unwrap();
+    let new = |path: &Path| cx.update(|cx| NewFile::new(path.to_owned(), cx));
+
+    let refused = new(&locked).create().unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+    let refused = new(&folder.join("new.mp4")).create().map(drop);
+    let whole = new(&theirs);
+    let written = whole
+        .create()
+        .and_then(|mut file| file.write_all(b"after"))
+        .and_then(|()| whole.finish());
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    written.unwrap();
+    assert_eq!(fs::read_to_string(&theirs).unwrap(), "after");
+    assert_eq!(fs::read_to_string(&locked).unwrap(), "before");
+    assert_eq!(names_in(&folder), ["locked.mp4", "theirs.mp4"]);
+}
+
+/// A link's file is replaced, and the link stays.
+#[cfg(unix)]
+#[gpui::test]
+fn a_new_file_goes_where_a_link_says(cx: &mut TestAppContext) {
+    let folder = made_folder("new-file-link");
+    let (file, link) = (folder.join("file.mp4"), folder.join("link.mp4"));
+    fs::write(&file, "before").unwrap();
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+    assert!(is_same(&file, &link) && !is_same(&file, &folder.join("none.mp4")));
+    let new = cx.update(|cx| NewFile::new(link.clone(), cx));
+    new.create().unwrap().write_all(b"after").unwrap();
+    new.finish().unwrap();
+    assert_eq!(fs::read_link(&link).unwrap(), file);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "after");
 }

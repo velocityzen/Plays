@@ -25,7 +25,7 @@ use crate::adjust::Adjustments;
 use crate::http::{self, Body, Request, Response};
 use crate::job::{self, Live, Media, Vod};
 use crate::listening::{Kept, Places, Told, listen, local_address};
-use crate::media::{MediaInfo, Opened, Opener, Source, StreamKind};
+use crate::media::{MediaInfo, Opened, Opener, Source, StreamKind, open};
 use crate::mux::OFFSET;
 use crate::plan::{self, Delivery, Pick, Plan, VideoPlan};
 use crate::playlist::{self, SubtitlesRendition, Variant};
@@ -1425,19 +1425,6 @@ fn extension_in_url(path: &Path) -> Option<String> {
     let plain =
         (1..=8).contains(&extension.len()) && extension.chars().all(|c| c.is_ascii_alphanumeric());
     plain.then_some(extension)
-}
-
-/// `source`, opened with `opener` from its start, and what's in it. It's given
-/// up on once `cancel` is set.
-fn open(
-    opener: &Opener,
-    source: &Source,
-    cancel: &Arc<AtomicBool>,
-) -> Result<(Opened, MediaInfo), Error> {
-    let mut opened = opener.open_at(source, None, Arc::clone(cancel))?;
-    let mut info = MediaInfo::read(&opened.input, &source.location());
-    info.find_enhancements(&mut opened.input);
-    Ok((opened, info))
 }
 
 /// Where a file sent in HLS is cut into segments `segment` long: at its

@@ -711,3 +711,16 @@ fn subtitles_go_beside_a_file_or_in_hls_to_a_device_that_takes_them_only_there()
     let off = plan(&media, &request(None, playlist_only)).unwrap();
     assert_eq!(off.delivery, Delivery::File);
 }
+
+#[test]
+fn a_clip_has_more_bits_than_its_file_but_not_without_end() {
+    let cast = 8_000_000;
+    assert_eq!(clip_bit_rate(cast, Some(6_000_000)), 9_000_000);
+    assert_eq!(clip_bit_rate(cast, None), 16_000_000, "unknown");
+    assert_eq!(clip_bit_rate(cast, Some(0)), MIN_RATE);
+    for rate in [90_000_000, u64::MAX] {
+        assert_eq!(clip_bit_rate(cast, Some(rate)), 32_000_000);
+    }
+    // The smallest a cast has.
+    assert_eq!(clip_bit_rate(MIN_RATE, Some(1)), MIN_RATE);
+}

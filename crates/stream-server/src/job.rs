@@ -11,6 +11,7 @@
 //! - For a continuous MPEG-TS stream, a sound stream or a WAV file, a job
 //!   starts for each request.
 
+mod encoded;
 mod live;
 mod pipeline;
 mod stream;
@@ -27,6 +28,7 @@ use ffmpeg::Packet;
 use ffmpeg_next as ffmpeg;
 use subtitles::SubtitleStyle;
 
+pub(crate) use encoded::Encoded;
 pub(crate) use live::{Live, LiveWindow};
 #[cfg(test)]
 pub(crate) use pipeline::BREAKS;

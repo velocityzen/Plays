@@ -31,6 +31,11 @@
 //! also draw subtitles into video that it re-encodes. Bitmap subtitles are
 //! always drawn into the video. For text subtitles, see [`CastRequest::text`].
 //!
+//! # Clips
+//!
+//! A [`Clip`] is a part of a file, saved as a file of its own. It does not use
+//! the server, but the same code copies and re-encodes its tracks.
+//!
 //! # Access
 //!
 //! The server listens only while a cast has a URL of the server. Each cast has
@@ -67,8 +72,10 @@ mod avcc;
 #[cfg(any(not(target_os = "macos"), test, feature = "testing"))]
 mod blend;
 mod certificate;
+mod clip;
 #[cfg(target_os = "macos")]
 mod convert;
+mod decode_times;
 mod encode;
 mod error;
 mod hdr;
@@ -85,6 +92,7 @@ mod overlay;
 mod plan;
 mod playlist;
 mod profile;
+mod seeking;
 mod segments;
 mod server;
 mod subtitles;
@@ -109,6 +117,7 @@ mod hardware;
 mod samples;
 
 pub use adjust::Adjustments;
+pub use clip::{Clip, ClipFormat, ClipRequest, ClipWay, Saved};
 pub use error::Error;
 pub use media::{
     AudioInfo, Listed, MediaInfo, Opened, Opener, Place, Source, Stopped, StreamInfo, StreamKind,

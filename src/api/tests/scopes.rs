@@ -51,6 +51,14 @@ const ONLY: &[(&str, &str)] = &[
         "going on to the next file is one file's, called off as its own countdown shows it",
     ),
     (
+        "block.playback.save_clip",
+        "a clip is one file's, saved where it is said or picked for that one",
+    ),
+    (
+        "block.playback.stop_clip",
+        "a clip is one file's, stopped as its own progress shows it",
+    ),
+    (
         "block.audio.add_file",
         "a file is added to the one block it's picked for, as it plays with its file alone",
     ),

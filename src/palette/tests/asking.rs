@@ -269,7 +269,7 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "output": null,
         "visible": [],
         "skip": null,
-        "stays": false,
+        "stays": false, "saving_clip": null,
     })
 }
 

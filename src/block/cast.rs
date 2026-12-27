@@ -387,6 +387,12 @@ impl Block {
         }
     }
 
+    /// What the block does to `info`'s file as it plays it, for a clip of it
+    /// to have too.
+    pub(super) fn clip_changes(&self, info: &MediaInfo, cx: &App) -> Changes {
+        self.cast_changes(&self.casts(Some(info)), false, cx)
+    }
+
     /// Have a device playing the picture do what the block now does to
     /// it: its delays, adjustments, gamma and tone mapping.
     pub(in crate::block) fn send_cast_changes(&mut self, cx: &App) {

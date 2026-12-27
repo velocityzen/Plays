@@ -146,6 +146,7 @@ impl Block {
             "visible": self.over_video().visible(),
             "skip": self.skip_now(cx).map(skip_json),
             "stays": self.stays(),
+            "saving_clip": self.clip_done(),
         });
         if let Value::Object(more) = more {
             inspected.extend(more);

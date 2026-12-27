@@ -18,7 +18,7 @@ const MAX_HELD: usize = 16;
 const MAX_BESIDE: usize = 512;
 
 /// Gives a video stream's packets the times they lack, as they're read.
-pub(super) struct DecodeTimes {
+pub(crate) struct DecodeTimes {
     /// The stream's index.
     stream: usize,
     /// How many of its pictures are decoded before one shown before them,
@@ -37,7 +37,7 @@ pub(super) struct DecodeTimes {
 impl DecodeTimes {
     /// For `input`'s `video` stream; none where its pictures are shown as
     /// they come, which FFmpeg has decoded as they show.
-    pub(super) fn of(input: &Input, video: Option<usize>) -> Option<Self> {
+    pub(crate) fn of(input: &Input, video: Option<usize>) -> Option<Self> {
         let stream = input.stream(video?)?;
         let ticks = f64::from(stream.time_base()).recip();
         let frame = ffmpeg_safe::frame_rate(&stream)
@@ -58,7 +58,7 @@ impl DecodeTimes {
 
     /// Take a packet read, and pass on those that wait no longer, in the
     /// order they were read.
-    pub(super) fn pass(&mut self, mut packet: Packet) -> Vec<Packet> {
+    pub(crate) fn pass(&mut self, mut packet: Packet) -> Vec<Packet> {
         let pictured = packet.stream() == self.stream;
         let Some(held) = &mut self.held else {
             if pictured {
@@ -85,7 +85,7 @@ impl DecodeTimes {
     }
 
     /// Those still held, as none whose time is known comes, or not soon.
-    pub(super) fn rest(&mut self) -> Vec<Packet> {
+    pub(crate) fn rest(&mut self) -> Vec<Packet> {
         let held = self.held.as_deref().unwrap_or_default();
         let shown: Vec<(i64, i64)> = (held.iter())
             .filter(|packet| packet.stream() == self.stream)

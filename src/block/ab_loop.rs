@@ -369,7 +369,7 @@ impl Block {
     }
 
     /// How to set the points that aren't, by the keys Settings have for them.
-    fn how_to_set(&self, cx: &App) -> String {
+    pub(super) fn how_to_set(&self, cx: &App) -> String {
         let missing = [(LoopPoint::A, "A"), (LoopPoint::B, "B")]
             .into_iter()
             .filter(|&(point, _)| self.ab_loop().point(point).is_none());

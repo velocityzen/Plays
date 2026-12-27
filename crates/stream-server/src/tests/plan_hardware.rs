@@ -1434,3 +1434,70 @@ fn a_ladders_versions_draw_in_what_the_cast_does_and_no_more() {
         assert_eq!(version.subtitles, None);
     }
 }
+
+/// How a clip's video is encoded: into what, its size, its HDR, and how often
+/// its frame rate is halved.
+type ClipVideo = (VideoCodec, (u32, u32), Option<Hdr>, u32);
+
+/// How the video of a clip of `media` is encoded, with `adjustments`.
+fn clip_video(media: &MediaInfo, adjustments: Option<Adjustments>) -> Option<ClipVideo> {
+    let plan = for_a_clip(media, 0, adjustments, Filters::default())?;
+    match plan.video {
+        Some(VideoPlan::Encode {
+            to,
+            width,
+            height,
+            hdr,
+            halved,
+            ..
+        }) => Some((to, (width, height), hdr, halved)),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_clip_is_encoded_as_its_video_is() {
+    let video = |codec, change: fn(&mut VideoInfo)| {
+        let mut media = with_pictures(codec);
+        if let StreamKind::Video(video) = &mut media.streams[0].kind {
+            change(video);
+        }
+        media
+    };
+    if encodes_here(VideoCodec::H264, false) {
+        // At its own frame rate too, which casts halve for some devices.
+        let fast = video(VideoCodec::Hevc, |video| video.frame_rate = Some(120.0));
+        let as_it_is = Some((VideoCodec::H264, (1280, 720), None, 0));
+        assert_eq!(clip_video(&fast, None), as_it_is);
+        // Turned as its file says, and as the user turned it instead.
+        let turned = video(VideoCodec::H264, |video| {
+            video.own = Adjustments {
+                turns: 1,
+                ..Adjustments::default()
+            };
+        });
+        let size = |adjustments| clip_video(&turned, adjustments).unwrap().1;
+        assert_eq!(size(None), (720, 1280));
+        assert_eq!(size(Some(Adjustments::default())), (1280, 720));
+    }
+    if encodes_here(VideoCodec::Hevc, true) {
+        for hdr in [Hdr::Hdr10, Hdr::Hlg] {
+            let media = hdr_media(VideoCodec::Hevc, hdr, Some(hdr), false);
+            let kept = Some((VideoCodec::Hevc, (1280, 720), Some(hdr), 0));
+            assert_eq!(clip_video(&media, None), kept);
+        }
+        // Its colors have no meaning without its Dolby Vision.
+        let media = hdr_media(VideoCodec::Hevc, Hdr::DolbyVision, None, false);
+        assert_eq!(clip_video(&media, None), None);
+    }
+}
+
+/// None has the subtitles or the sound of the file to encode.
+#[test]
+fn only_video_is_encoded_for_a_clip() {
+    let media = with_pictures(VideoCodec::H264);
+    for stream in [1, 2, 99] {
+        let plan = for_a_clip(&media, stream, None, Filters::default());
+        assert!(plan.is_none(), "stream {stream}");
+    }
+}

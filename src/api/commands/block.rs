@@ -56,7 +56,7 @@ pub const COMMANDS: &[Spec] = &[
          upscaling, deinterlace, deblocking, tone_mapping}, \
          chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
          output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, \
-         stays}: the fields of block.ls, and the id and title of its window. Times are in seconds, \
+         stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, \
          and the duration is null for a live stream. The frame rate is in frames a second, or null \
          for sound alone. `buffering` tells whether the block waits for data to play from. It does \
          so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 \
@@ -76,8 +76,10 @@ pub const COMMANDS: &[Spec] = &[
          that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its \
          button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip \
          Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in \
-         the countdown to it. `countdown` is null while it does not count down. Last, `stays` \
-         tells whether going on to the next file is canceled (block.playback.stay).",
+         the countdown to it. `countdown` is null while it does not count down. `stays` \
+         tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` \
+         is the part of a clip that is saved, from 0 to 1, or null if none is being saved \
+         (block.playback.save_clip).",
         |_, target, cx| {
             let (window, block) = target::block(target, cx)?;
             target::read(window, cx)?

@@ -1,9 +1,11 @@
 //! A long video and sound put in `ignore/`.
 
-use super::tests::{before_the_end, comes_to, file, opened, opened_before, play_out, skip_at};
+use super::tests::{
+    before_the_end, comes_to, drawn_in, file, opened, opened_before, play_out, skip_at,
+};
 use std::path::PathBuf;
 
-use gpui::{Background, TestAppContext, VisualTestContext};
+use gpui::{TestAppContext, VisualTestContext};
 
 use super::*;
 use crate::block::playlist::Playlist;
@@ -234,23 +236,4 @@ fn a_sound_file_counts_nothing_down(cx: &mut TestAppContext) {
 /// A sound file over a minute long, where it's been put in `ignore/`.
 fn long_sound() -> Option<PathBuf> {
     testing::ignored("01 Рэп больше не кал.m4a")
-}
-
-/// What's drawn within `area`: the text, and the paths, with their colors.
-fn drawn_in(
-    area: Bounds<Pixels>,
-    cx: &mut VisualTestContext,
-) -> (Vec<String>, Vec<(Bounds<Pixels>, Background)>) {
-    let within = |bounds: &Bounds<Pixels>| area.contains(&bounds.center());
-    let text = testing::painted(cx)
-        .into_iter()
-        .filter(|(_, bounds)| within(bounds))
-        .map(|(text, _)| text.to_string())
-        .collect();
-    let paths = cx
-        .update(|window, _| window.painted_paths())
-        .into_iter()
-        .filter(|(bounds, _)| within(bounds))
-        .collect();
-    (text, paths)
 }

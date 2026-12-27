@@ -1105,6 +1105,74 @@ pub(crate) fn re_encode_video(
     Ok(())
 }
 
+/// How a clip that starts and ends exactly at its points re-encodes video
+/// `stream`: at its own size, frame rate, depth and HDR, with `adjustments`
+/// and `filters`. None where this computer has no hardware encoder that
+/// keeps those.
+pub(crate) fn for_a_clip(
+    media: &MediaInfo,
+    stream: usize,
+    adjustments: Option<Adjustments>,
+    filters: Filters,
+) -> Option<Plan> {
+    let info = media.video(stream)?;
+    let profile = Profile {
+        video: vec![VideoCodec::H264, VideoCodec::Hevc],
+        max_size: None,
+        max_bit_depth: 10,
+        hdr: vec![Hdr::Hdr10, Hdr::Hlg],
+        ..Profile::default()
+    };
+    let adjustments = adjustments_for(info, adjustments);
+    let encoding = Encoding {
+        stream,
+        segments: Segments::Fmp4,
+        adjustments: adjustments.as_ref(),
+        filters,
+        halved: 0,
+    };
+    let mut video = encoded_video(info, &profile, encoding).ok()?;
+    if let VideoPlan::Encode {
+        to,
+        width,
+        height,
+        hdr,
+        bit_rate,
+        halved,
+        ..
+    } = &mut video
+    {
+        if hdr.is_none() && info.hdr.is_some() {
+            return None;
+        }
+        // A file is not cut into HLS's segments, nor sent over a network.
+        *halved = 0;
+        *bit_rate = clip_bit_rate(
+            video_bit_rate(*width, *height, info.frame_rate, *to),
+            media.bit_rate,
+        );
+    }
+    let filters = filtered(media, Some(&video), filters);
+    Some(Plan {
+        delivery: Delivery::Hls(Segments::Fmp4),
+        video: Some(video),
+        audio: None,
+        subtitles: None,
+        audio_delay: 0.0,
+        adjustments,
+        tone: ToneMapping::default(),
+        filters,
+    })
+}
+
+/// The bits a second of a clip's video, where a cast's has `cast`: half as
+/// many again as its `file`, as it's kept, and encoded twice then. More than
+/// four times a cast's gain nothing that shows.
+fn clip_bit_rate(cast: u64, file: Option<u64>) -> u64 {
+    let rate = file.map_or(cast * 2, |rate| rate.saturating_mul(3) / 2);
+    rate.clamp(MIN_RATE, cast * 4)
+}
+
 /// The boxes the lighter versions of a ladder fit their pictures in,
 /// largest first, as Apple's HLS Authoring Specification has them (1.25),
 /// and whether H.264 is made at that size: few devices decode it at 4K.

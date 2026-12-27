@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{Background, Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
 use super::*;
@@ -433,4 +433,78 @@ fn a_file_without_a_playlist_goes_on_to_its_next_episode_as_settings_say(cx: &mu
 #[test]
 fn no_ring_is_drawn_none_of_the_way_round() {
     assert!(arc(Bounds::default(), 0.).is_none());
+}
+
+#[gpui::test]
+fn a_clip_shows_how_far_it_is_until_its_cross_stops_it(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    let block = opened(window, &fixture("clip.mp4"), &mut cx);
+    block.update(&mut cx, |view, cx| view.begin_clip_at(0.25, cx));
+    cx.run_until_parked();
+    assert_eq!(inspected(&block, &cx)["saving_clip"], json!(0.25));
+    assert!(!testing::shows(&mut cx, "stop-clip"), "it may be quick");
+
+    testing::step_clock(&mut cx, Duration::from_millis(400));
+    block.update(&mut cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let ring = testing::find(&mut cx, "stop-clip");
+    assert!(testing::find(&mut cx, "clip-note").contains(&ring.center()));
+    let (text, paths) = drawn_in(testing::find(&mut cx, "clip-note"), &mut cx);
+    assert_eq!(text, ["Saving clip 25%"]);
+    // A quarter of the way round, from its top to its right.
+    let (quarter, _) = paths[1];
+    let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+    assert!(near(quarter.top(), ring.top()) && near(quarter.right(), ring.right()));
+    assert!(quarter.left() > ring.center().x - px(0.5));
+
+    cx.update(|_, cx| crate::api::hooks::record(cx));
+    testing::click(&mut cx, "stop-clip");
+    let id = block.read_with(&cx, |view, _| view.id().to_string());
+    assert_eq!(
+        cx.update(|_, cx| crate::api::hooks::recorded(cx)),
+        [Invocation::new("block.playback.stop_clip").on_block(&id)]
+    );
+    assert!(!testing::shows(&mut cx, "clip-note"));
+    assert_eq!(inspected(&block, &cx)["saving_clip"], Value::Null);
+    assert_eq!(noted(&block, &cx).unwrap(), "Stopped saving the clip");
+}
+
+/// Over Skip's button, with room for both.
+#[gpui::test]
+fn a_clip_shows_above_the_skip_button(cx: &mut TestAppContext) {
+    let (first, _) = testing::episodes();
+    let (window, mut cx) = testing::start(cx);
+    let block = opened(window, &first, &mut cx);
+    assert!(skip_at(&block, 2.2, &mut cx).is_some());
+    let alone = testing::find(&mut cx, "skip-note");
+    block.update(&mut cx, |view, cx| view.begin_clip_at(0.5, cx));
+    testing::step_clock(&mut cx, Duration::from_millis(400));
+    block.update(&mut cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let (clip, skip) = (
+        testing::find(&mut cx, "clip-note"),
+        testing::find(&mut cx, "skip-note"),
+    );
+    assert_eq!(skip, alone, "where it was");
+    assert!(clip.bottom() < skip.top());
+    assert_eq!(clip.right(), skip.right());
+}
+
+/// What's drawn within `area`: the text, and the paths, with their colors.
+pub(super) fn drawn_in(
+    area: Bounds<Pixels>,
+    cx: &mut VisualTestContext,
+) -> (Vec<String>, Vec<(Bounds<Pixels>, Background)>) {
+    let within = |bounds: &Bounds<Pixels>| area.contains(&bounds.center());
+    let text = testing::painted(cx)
+        .into_iter()
+        .filter(|(_, bounds)| within(bounds))
+        .map(|(text, _)| text.to_string())
+        .collect();
+    let paths = cx
+        .update(|window, _| window.painted_paths())
+        .into_iter()
+        .filter(|(bounds, _)| within(bounds))
+        .collect();
+    (text, paths)
 }

@@ -251,6 +251,7 @@ fn ways(spec: &Spec, world: &World) -> Vec<Way> {
     let ways = forced_ways(&plan)
         .or_else(|| float_ways(&plan))
         .or_else(|| ab_loop_ways(&plan))
+        .or_else(|| clip_ways(&plan))
         .or_else(|| switch_ways(&plan));
     if let Some(ways) = ways {
         return ways;
@@ -308,6 +309,31 @@ fn ab_loop_ways(plan: &Plan) -> Option<Vec<Way>> {
         _ => return None,
     }
     Some(vec![way(before, vec![plan.it(), plan.it()])])
+}
+
+/// The part between A and B saved twice, each to a file of its own; saving
+/// stopped while the user is asked where to.
+fn clip_ways(plan: &Plan) -> Option<Vec<Way>> {
+    let save = || command("block.playback.save_clip");
+    let point = |name: &str, time: f64| {
+        command(&format!("block.playback.ab_loop.{name}")).with_args(json!({"time": time}))
+    };
+    let mut before = vec![point("set_a", 0.0), point("set_b", 0.5)];
+    let runs = match plan.id {
+        "block.playback.save_clip" => {
+            let folder = files::test_folder("tells-clip");
+            std::fs::create_dir_all(&folder).unwrap();
+            ["1", "2"]
+                .map(|name| plan.with(json!({"path": folder.join(name).display().to_string()})))
+                .into()
+        }
+        "block.playback.stop_clip" => {
+            before.push(save().with_args(json!({"exact": false})));
+            vec![plan.it()]
+        }
+        _ => return None,
+    };
+    Some(vec![way(before, runs)])
 }
 
 /// A block floated twice, and the one block left in the grid floated: the

@@ -8,8 +8,8 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 
 use gpui::{App, BackgroundExecutor, Global};
 use parking_lot::Mutex;
@@ -125,6 +125,116 @@ pub fn write_theirs(path: &Path, contents: &[u8]) -> io::Result<()> {
     replace(&path, &beside, file, contents)
 }
 
+/// A large file of the user that is written over some time.
+///
+/// It gets its name only when it is complete. Until then, it is hidden beside
+/// that name. If it is dropped before that, nothing is left of it, and a file
+/// that had the name before stays as it was. In a folder where the app can write
+/// only this file, it has its name from the start.
+pub struct NewFile {
+    path: PathBuf,
+    step: Arc<Mutex<Step>>,
+}
+
+/// How far a `NewFile` is.
+enum Step {
+    /// Nothing of it is on the disk.
+    New,
+    /// It's written at the path `at`, and goes `to` its own.
+    Written {
+        at: PathBuf,
+        to: PathBuf,
+        file: File,
+    },
+    /// It's finished, or removed.
+    Over,
+}
+
+impl Step {
+    /// Remove what's written, if anything is, for good.
+    fn discard(&mut self) {
+        if let Self::Written { at, file, .. } = std::mem::replace(self, Self::Over) {
+            drop(file);
+            if let Err(err) = remove(&at) {
+                log::warn!("could not remove {}: {err}", at.display());
+            }
+        }
+    }
+}
+
+impl NewFile {
+    /// Returns a file to be written for `path`. Nothing is on the disk yet.
+    ///
+    /// If the app quits before the file is finished, the file is removed.
+    pub fn new(path: PathBuf, cx: &mut App) -> Self {
+        let step = Arc::new(Mutex::new(Step::New));
+        Saver::of(cx).writer.discard_at_quit(&step);
+        Self { path, step }
+    }
+
+    /// Creates the file, and returns it to be written.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be created, for example because the
+    /// app quit.
+    pub fn create(&self) -> io::Result<File> {
+        let mut step = self.step.lock();
+        if !matches!(*step, Step::New) {
+            return Err(io::Error::other("the app quit"));
+        }
+        let to = through_link(&self.path);
+        if fs::metadata(&to).is_ok_and(|there| there.is_file()) {
+            // One that can't be written isn't to be replaced either.
+            drop(File::options().write(true).open(&to)?);
+        }
+        let beside = beside(&to);
+        let (at, file) = match File::create_new(&beside) {
+            Ok(file) => (beside, file),
+            // As in `write_theirs`.
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                (to.clone(), File::create(&to)?)
+            }
+            Err(err) => return Err(err),
+        };
+        let written = file.try_clone();
+        *step = Step::Written { at, to, file };
+        written
+    }
+
+    /// Writes the last of the file to the disk, and gives it its name.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if that fails. The file is then removed.
+    pub fn finish(self) -> io::Result<()> {
+        let mut step = self.step.lock();
+        let Step::Written { at, to, file } = &*step else {
+            return Err(io::Error::other("the app quit"));
+        };
+        file.sync_all()?;
+        if at != to {
+            fs::rename(at, to)?;
+        }
+        *step = Step::Over;
+        Ok(())
+    }
+}
+
+impl Drop for NewFile {
+    fn drop(&mut self) {
+        self.step.lock().discard();
+    }
+}
+
+/// Returns `true` if both paths are of the same file on the disk.
+pub fn is_same(one: &Path, other: &Path) -> bool {
+    match (fs::canonicalize(one), fs::canonicalize(other)) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
+}
+
 /// The folder `path` is in, if it names one.
 fn folder_of(path: &Path) -> Option<&Path> {
     path.parent()
@@ -180,6 +290,8 @@ struct Waiting {
     files: Mutex<HashMap<PathBuf, Pending>>,
     /// Held while writing.
     writing: Mutex<()>,
+    /// The user's files being written, to be removed as the app quits.
+    unfinished: Mutex<Vec<Weak<Mutex<Step>>>>,
     /// The app has quit, what was waiting written.
     quit: AtomicBool,
 }
@@ -206,6 +318,27 @@ impl Writer {
             if let Err(err) = done {
                 log::warn!("could not {doing} {}: {err}", path.display());
             }
+        }
+    }
+}
+
+impl Writer {
+    /// Discard `step`'s file as the app quits, or now if it has.
+    fn discard_at_quit(&self, step: &Arc<Mutex<Step>>) {
+        let mut unfinished = self.0.unfinished.lock();
+        unfinished.retain(|step| step.strong_count() > 0);
+        unfinished.push(Arc::downgrade(step));
+        drop(unfinished);
+        if self.0.quit.load(Ordering::SeqCst) {
+            self.discard();
+        }
+    }
+
+    /// Discard the user's files that aren't finished.
+    fn discard(&self) {
+        let unfinished = std::mem::take(&mut *self.0.unfinished.lock());
+        for step in unfinished.iter().filter_map(Weak::upgrade) {
+            step.lock().discard();
         }
     }
 }
@@ -287,13 +420,15 @@ pub fn remove_soon(path: PathBuf, cx: &mut App) {
     Saver::of(cx).remove_soon(path);
 }
 
-/// Writes everything that still waits. From then on, every write is immediate.
+/// Writes everything that still waits, and removes each [`NewFile`] that is not
+/// finished. From then on, every write is immediate.
 ///
 /// Call this when the app quits.
 pub fn write_waiting(cx: &mut App) {
     let writer = cx.default_global::<Writer>();
     writer.0.quit.store(true, Ordering::SeqCst);
     writer.write();
+    writer.discard();
 }
 
 /// Remove the file at `path`, there or not.

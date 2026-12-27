@@ -248,6 +248,7 @@ fn playback_menu(state: &MenuState) -> Menu {
             "block.playback.ab_loop.set_a",
             "block.playback.ab_loop.set_b",
             "block.playback.ab_loop.clear",
+            "block.playback.save_clip",
         ],
         state,
     );

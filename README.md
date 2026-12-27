@@ -35,6 +35,7 @@ GPU-accelerated UI framework of Zed.
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - The keys 1 to 9 seek to 10% to 90% of the file
 - Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. You can drag the points on the seek bar
+- Save Clip saves the part between A and B as a file of its own: as it is, or exactly from A to B on a hardware encoder
 - Two fingers on a trackpad: up and down change the volume, left and right seek. A mouse wheel does the same
 - Frame-accurate scrubbing and frame stepping
 - Hardware decoding: VideoToolbox on macOS, and VA-API, NVDEC or VDPAU on Linux

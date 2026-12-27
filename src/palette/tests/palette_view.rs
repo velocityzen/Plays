@@ -970,6 +970,7 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
             "block.rename",
             "block.playback.ab_loop.set_a",
             "block.playback.ab_loop.set_b",
+            "block.playback.save_clip",
             "window.playback.ab_loop.set_a",
             "window.playback.ab_loop.set_b",
             "app.playback.ab_loop.set_a",

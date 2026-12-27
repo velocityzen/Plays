@@ -364,7 +364,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
             "file": null,
         })
     };
-    let expected = json!({
+    let mut expected = json!({
         "id": subs,
         "label": "Subs",
         "title": "clip-subs.mkv",
@@ -408,6 +408,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "casting": null, "output": null,
         "visible": ["controls", "top_bar", "track_switcher", "notes"],
     });
+    expected["saving_clip"] = Value::Null;
     assert_eq!(
         on_block(&mut cx, "block.inspect", Value::Null, "Subs"),
         expected
@@ -415,12 +416,8 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
 
     // Its own output, once picked.
     cx.update(|_, cx| AudioEngine::set_devices(vec![device("desk", "Desk")], cx));
-    on_block(
-        &mut cx,
-        "output.set_block_device",
-        json!({"id": "desk"}),
-        "Subs",
-    );
+    let desk = json!({"id": "desk"});
+    on_block(&mut cx, "output.set_block_device", desk, "Subs");
     let inspected = on_block(&mut cx, "block.inspect", Value::Null, "Subs");
     assert_eq!(inspected["output"], json!({"id": "desk", "name": "Desk"}));
 }

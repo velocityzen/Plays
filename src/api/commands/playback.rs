@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{App, Context};
+use gpui::{App, AppContext as _, Context, Window};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -14,11 +14,12 @@ use crate::api::args::{Arg, Kind};
 use crate::api::events::{EventField, EventKind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target;
-use crate::api::{Error, Run};
-use crate::block::{Block, Direction, LoopPoint, Refused};
+use crate::api::{self, Error, Run};
+use crate::block::{Block, Direction, HowToSave, LoopPoint, Refused};
 use crate::player_window::all::{self, Blocks};
 use crate::settings::{Save, Settings};
 use crate::time::Seconds;
+use media::Source;
 use media::source::{self, contains_nul};
 use media::tempo::{MAX_SPEED, MIN_SPEED};
 
@@ -492,6 +493,38 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["repeat", "section", "part", "off", "stop"])
     .keys(&["alt-shift-l"])
     .in_window("Clear both points of the A-B loop of every file in {window}."),
+    Spec::block_with(
+        "block.playback.save_clip",
+        "Save Clip…",
+        "Save the part of the file between A and B as a file of its own, with all its sound and \
+         subtitle tracks. The A-B loop can be on or off. A clip is a copy, or it is exact. A copy \
+         has the quality of the file, but its video can start only at certain frames, so it can \
+         start before A. An exact clip starts at A and ends at B, and has your changes to the \
+         picture. For that, Plays encodes its video again, which needs a hardware encoder. With no \
+         path, Plays asks for all that you do not give. It fails if a point is not set, for a \
+         stream, and while another clip of the block is saved.",
+        CLIP,
+        save_clip,
+    )
+    .returns(
+        "{path, from, to, left_out} or null: the clip, which Plays sends once it is saved, or \
+         null if you cancel it. The times are in seconds from the start of the file. `left_out` is \
+         the number of tracks that the format of the clip cannot hold.",
+    )
+    .works_without_args()
+    .keywords(&["cut", "trim", "export", "extract", "part", "a-b"]),
+    Spec::block_with(
+        "block.playback.stop_clip",
+        "Stop Saving Clip",
+        "Stop saving the block's clip. Nothing is left of its file. It fails if no clip is being \
+         saved.",
+        &[],
+        |_, block, _, cx| match block.stop_clip(cx) {
+            true => done(),
+            false => Err(Error::failed("no clip is being saved")),
+        },
+    )
+    .keywords(&["cancel", "cut", "trim", "export"]),
     Spec::block(
         "block.playback.faster",
         "Faster",
@@ -755,6 +788,25 @@ const POINT: &[Arg] = &[Arg::optional(
      where the file is.",
 )];
 
+/// Where to save a clip, and how.
+const CLIP: &[Arg] = &[
+    Arg::optional(
+        "path",
+        Kind::Text,
+        "The full path of the new file. Its extension is the format: `.mp4`, `.mov` or `.mkv`, or \
+         `.m4a` or `.mka` for sound. With no extension, Plays adds that of the format that holds \
+         most tracks. If there is a file at the path, the command fails. With no path, you pick \
+         it in a dialog.",
+    )
+    .path(),
+    Arg::optional(
+        "exact",
+        Kind::Toggle,
+        "True for an exact clip, and false for a copy. If it is not given, a clip with a path is a \
+         copy, and Plays asks for one without.",
+    ),
+];
+
 /// How far through the file to play from.
 const PERCENT: &[Arg] = &[Arg::required(
     "percent",
@@ -824,6 +876,12 @@ struct Point {
 }
 
 #[derive(Deserialize)]
+struct Clip {
+    path: Option<PathBuf>,
+    exact: Option<bool>,
+}
+
+#[derive(Deserialize)]
 struct SeekPercent {
     percent: f64,
 }
@@ -861,6 +919,37 @@ fn turn_ab_loop(switch: Switch, block: &mut Block, cx: &mut Context<Block>) -> O
 }
 
 /// Set `point` of `block`, as `args` say.
+/// Save the part of `block`'s file between A and B, answering once it is.
+fn save_clip(
+    args: Args,
+    block: &mut Block,
+    window: &mut Window,
+    cx: &mut Context<Block>,
+) -> Outcome {
+    let Clip { path, exact } = args.read()?;
+    if let Some(path) = path.as_ref().filter(|path| !path.is_absolute()) {
+        let why = format!("{}: give a file's full path", path.display());
+        return Err(Error::bad_args(args.command, why));
+    }
+    let saving = block
+        .save_clip(HowToSave { path, exact }, window, cx)
+        .map_err(Error::failed)?;
+    let milliseconds = |seconds: f64| (seconds * 1000.0).round() / 1000.0;
+    let answer = cx.background_spawn(async move {
+        let saved = saving.await.map_err(Error::failed)?;
+        Ok(saved.map_or(Value::Null, |clip| {
+            json!({
+                "path": Source::File(clip.path).address(),
+                "from": milliseconds(clip.from),
+                "to": milliseconds(clip.to),
+                "left_out": clip.left_out,
+            })
+        }))
+    });
+    api::answer_later(answer, cx);
+    Ok(Value::Null)
+}
+
 fn set_point(point: LoopPoint, args: Args, block: &mut Block, cx: &mut Context<Block>) -> Outcome {
     let Point { time } = args.read()?;
     block.set_loop_point(point, time, cx).map_err(refused)?;

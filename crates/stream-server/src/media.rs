@@ -163,6 +163,19 @@ impl Opener {
     }
 }
 
+/// `source`, opened with `opener` from its start, and what's in it. It's given
+/// up on once `cancel` is set.
+pub(crate) fn open(
+    opener: &Opener,
+    source: &Source,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(Opened, MediaInfo), Error> {
+    let mut opened = opener.open_at(source, None, Arc::clone(cancel))?;
+    let mut info = MediaInfo::read(&opened.input, &source.location());
+    info.find_enhancements(&mut opened.input);
+    Ok((opened, info))
+}
+
 /// Whether what reads with `stop` is to stop. In tests, each time it's
 /// told to is counted for its flag (`told`): they see a read end because
 /// it was told, not on a timeout of its own.
