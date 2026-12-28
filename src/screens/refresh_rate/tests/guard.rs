@@ -1,6 +1,7 @@
 //! The process that changes the screens back, against an X server.
 
 use std::collections::BTreeMap;
+use std::fs::File;
 
 use super::super::fitting::{Mode, choose};
 use super::super::matching::{Changed, System as _};
@@ -91,7 +92,8 @@ fn a_rate_picked_since_stays_when_plays_ends() {
     assert_eq!(rate_of(&server, &name).round(), 50.0);
 }
 
-/// The process was killed: the next change starts another.
+/// The process was killed: the next change starts another, also while some
+/// other process still has its end of the pipe.
 #[test]
 fn a_process_that_ended_is_started_again() {
     let Some(server) = Server::start() else {
@@ -101,9 +103,11 @@ fn a_process_that_ended_is_started_again() {
     let (changed, name) = at_24_hz(&server);
     guard.keep(&changed);
     let started = guard.started.as_mut().unwrap();
+    let its_end = File::open(format!("/proc/{}/fd/0", started.child.id())).unwrap();
     started.child.kill().unwrap();
     started.child.wait().unwrap();
     guard.keep(&changed);
+    drop(its_end);
     end_plays(guard);
     assert_eq!(rate_of(&server, &name).round(), 60.0);
 }

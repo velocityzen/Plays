@@ -102,8 +102,15 @@ impl Guard {
     }
 
     /// Sends a line, if the process runs.
+    ///
+    /// The pipe alone does not tell that the process ended. Another process
+    /// that starts at that moment has a copy of its end, and the pipe then
+    /// takes the line for nobody.
     fn tell(&mut self, changed: &AllChanged) -> io::Result<()> {
         let started = self.started.as_mut().ok_or(io::ErrorKind::NotConnected)?;
+        if started.child.try_wait()?.is_some() {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
         let mut line = serde_json::to_string(changed)?;
         line.push('\n');
         started.pipe.write_all(line.as_bytes())
