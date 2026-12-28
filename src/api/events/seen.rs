@@ -207,11 +207,16 @@ fn effects_switched(was: Effects, is: Effects) -> impl Iterator<Item = &'static 
         "block.audio.same_loudness.off",
     ];
     let equalizer = ["block.audio.equalizer.on", "block.audio.equalizer.off"];
+    let skip_silence = [
+        "block.audio.skip_silence.on",
+        "block.audio.skip_silence.off",
+    ];
     [
         switched(was.night_mode, is.night_mode, night_mode),
         switched(was.dialogue_boost, is.dialogue_boost, dialogue_boost),
         switched(was.same_loudness, is.same_loudness, same_loudness),
         switched(was.equalizer.on, is.equalizer.on, equalizer),
+        switched(was.skip_silence, is.skip_silence, skip_silence),
     ]
     .into_iter()
     .flatten()

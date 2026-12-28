@@ -210,6 +210,17 @@ impl Stretch {
         &self.sum[self.taken * SOURCE_CHANNELS..self.ready * SOURCE_CHANNELS]
     }
 
+    /// Returns the speed of the sound that is ready to play.
+    pub fn ready_speed(&self) -> f64 {
+        self.ready_speed
+    }
+
+    /// Returns how long the sound of one [`step`](Self::step) is heard, in
+    /// seconds.
+    pub fn step_seconds(&self) -> f64 {
+        self.hop as f64 / f64::from(self.rate)
+    }
+
     /// Marks this number of [`ready`](Self::ready) frames as played.
     pub fn take(&mut self, frames: usize) {
         self.taken = self.taken.saturating_add(frames).min(self.ready);

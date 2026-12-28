@@ -865,6 +865,17 @@ fn as_fast_as_the_screen_refreshes_or_slower_or_paused_every_frame_shows() {
     assert!((0..12).all(|n| !superseded(n as f64 / 60.0, 1.0 / 60.0, &paused, 1.0 / 120.0)));
 }
 
+/// By the time the frame shows, the pause can be over.
+#[test]
+fn in_a_pause_that_is_skipped_every_frame_shows() {
+    let clock = Clock::on(Time::stepped(Instant::now()));
+    clock.set(-10.0);
+    clock.start();
+    clock.try_set_pace(4.0);
+    assert!(clock.runs_fast());
+    assert!((0..12).all(|n| !superseded(n as f64 / 60.0, 1.0 / 60.0, &clock, 1.0 / 60.0)));
+}
+
 #[test]
 fn decoded_behind_the_clock_every_frame_due_already_shows() {
     let clock = Clock::on(Time::stepped(Instant::now()));

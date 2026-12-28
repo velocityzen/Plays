@@ -1329,6 +1329,33 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: [`block.audio.same_loudness.off`](#blockaudiosame_loudnessoff).
 
+#### Skip Silence
+
+`block.audio.skip_silence.toggle`: Play the pauses in the sound at 4 times the speed, with the picture, or play them as long as they are. A pause is at least half a second long. This is not for live streams, and a cast device plays all pauses as long as they are. Plays keeps this with the file.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.on`](#blockaudioskip_silenceon), [`block.audio.skip_silence.off`](#blockaudioskip_silenceoff).
+
+#### Start Skipping Silence
+
+`block.audio.skip_silence.on`: Play the pauses in the sound at 4 times the speed, with the picture, unless they play so already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.on`](#blockaudioskip_silenceon).
+
+#### Stop Skipping Silence
+
+`block.audio.skip_silence.off`: Play the pauses in the sound as long as they are, unless they play so already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.off`](#blockaudioskip_silenceoff).
+
 #### Equalizer
 
 `block.audio.equalizer.toggle`: Change the sound as the bands of the equalizer say, or play it as it is. Plays keeps the bands with the file, also while the equalizer is off.
@@ -1580,6 +1607,33 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: [`block.audio.same_loudness.off`](#blockaudiosame_loudnessoff).
 
+#### Skip Silence in Window
+
+`window.audio.skip_silence.toggle`: Play the pauses in the sound of every file in the window faster, unless they are faster in all of them. If they are, play them as long as they are.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.on`](#blockaudioskip_silenceon), [`block.audio.skip_silence.off`](#blockaudioskip_silenceoff).
+
+#### Start Skipping Silence in Window
+
+`window.audio.skip_silence.on`: Play the pauses in the sound of every file in the window faster.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.on`](#blockaudioskip_silenceon).
+
+#### Stop Skipping Silence in Window
+
+`window.audio.skip_silence.off`: Play the pauses in the sound of every file in the window as long as they are.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.off`](#blockaudioskip_silenceoff).
+
 #### Equalizer in Window
 
 `window.audio.equalizer.toggle`: Turn on the equalizer of every file in the window, unless it is on for all of them. If it is, turn it off.
@@ -1824,6 +1878,33 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: [`block.audio.same_loudness.off`](#blockaudiosame_loudnessoff).
 
+#### Skip Silence in Every Window
+
+`app.audio.skip_silence.toggle`: Play the pauses in the sound of every file in every window faster, unless they are faster in all of them. If they are, play them as long as they are.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.on`](#blockaudioskip_silenceon), [`block.audio.skip_silence.off`](#blockaudioskip_silenceoff).
+
+#### Start Skipping Silence in Every Window
+
+`app.audio.skip_silence.on`: Play the pauses in the sound of every file in every window faster.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.on`](#blockaudioskip_silenceon).
+
+#### Stop Skipping Silence in Every Window
+
+`app.audio.skip_silence.off`: Play the pauses in the sound of every file in every window as long as they are.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.skip_silence.off`](#blockaudioskip_silenceoff).
+
 #### Equalizer in Every Window
 
 `app.audio.equalizer.toggle`: Turn on the equalizer of every file in every window, unless it is on for all of them. If it is, turn it off.
@@ -1983,6 +2064,24 @@ A block plays every file as loud as it is again.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.audio.same_loudness.toggle`](#same-loudness), [`block.audio.same_loudness.off`](#stop-same-loudness), [`window.audio.same_loudness.toggle`](#same-loudness-in-window), [`window.audio.same_loudness.off`](#stop-same-loudness-in-window), [`app.audio.same_loudness.toggle`](#same-loudness-in-every-window), or [`app.audio.same_loudness.off`](#stop-same-loudness-in-every-window).
+
+#### block.audio.skip_silence.on
+
+A block plays the pauses in its sound faster.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.skip_silence.toggle`](#skip-silence), [`block.audio.skip_silence.on`](#start-skipping-silence), [`window.audio.skip_silence.toggle`](#skip-silence-in-window), [`window.audio.skip_silence.on`](#start-skipping-silence-in-window), [`app.audio.skip_silence.toggle`](#skip-silence-in-every-window), or [`app.audio.skip_silence.on`](#start-skipping-silence-in-every-window).
+
+#### block.audio.skip_silence.off
+
+A block plays the pauses in its sound as long as they are again.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.skip_silence.toggle`](#skip-silence), [`block.audio.skip_silence.off`](#stop-skipping-silence), [`window.audio.skip_silence.toggle`](#skip-silence-in-window), [`window.audio.skip_silence.off`](#stop-skipping-silence-in-window), [`app.audio.skip_silence.toggle`](#skip-silence-in-every-window), or [`app.audio.skip_silence.off`](#stop-skipping-silence-in-every-window).
 
 ## Subtitles
 
@@ -4043,7 +4142,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness, equalizer: {on, bands}, skip_silence}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on, block.audio.equalizer.on, block.audio.skip_silence.on), and gives the gain of each band of the equalizer in decibels, also while it is off. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
 - Events: none.
 
 #### Go to Block

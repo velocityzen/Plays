@@ -323,6 +323,7 @@ fn night_mode_alone() -> Value {
     json!({
         "night_mode": true, "dialogue_boost": false, "same_loudness": false,
         "equalizer": {"on": false, "bands": media::Bands::FLAT},
+        "skip_silence": false,
     })
 }
 

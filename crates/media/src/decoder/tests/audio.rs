@@ -6,6 +6,7 @@ use ffmpeg::util::format::sample::Type;
 use super::*;
 use crate::audio::Mixer;
 use crate::clock::Clock;
+use crate::decoder::MediaInfo;
 use crate::decoder::shared::Shared;
 use crate::testing::fixture;
 
@@ -146,12 +147,85 @@ fn room_for_sound_is_known_without_the_queues_lock() {
         pos: 0,
         rate: 48_000,
         boosted: false,
+        pauses: Vec::new(),
     });
     assert!(!room(), "a second queued");
     let wait = until().as_secs_f64();
     assert!((wait - (1.0 - AUDIO_QUEUE_SECONDS)).abs() < 1e-6, "{wait}");
     source.clear(1);
     assert!(room(), "cleared");
+}
+
+/// With pauses to skip, there's as much queued as plays for as long in one, but
+/// it's asked for no sooner than it plays.
+#[test]
+fn more_is_queued_ahead_while_pauses_are_skipped() {
+    let (decoder, source) = decoder();
+    source.set_playing(true);
+    let push = |seconds: usize| {
+        source.push(AudioChunk {
+            pts: 0.0,
+            samples: vec![0.0; seconds * 48_000 * SOURCE_CHANNELS],
+            pos: 0,
+            rate: 48_000,
+            boosted: false,
+            pauses: Vec::new(),
+        });
+    };
+    push(2);
+    assert!(!decoder.has_room());
+    source.set_effects(effects::Effects {
+        skip_silence: true,
+        ..effects::Effects::default()
+    });
+    assert!(decoder.has_room());
+    push(2);
+    assert!(!decoder.has_room());
+    let wait = decoder.until_room().unwrap().as_secs_f64();
+    let want = 4.0 - AUDIO_QUEUE_SECONDS * MAX_SPEED;
+    assert!((wait - want).abs() < 1e-6, "{wait}");
+}
+
+/// The pauses that `source` has queued, as one where they go on.
+fn pauses(source: &AudioSource) -> Vec<std::ops::Range<f64>> {
+    let queue = source.queue.lock();
+    let mut all: Vec<std::ops::Range<f64>> = Vec::new();
+    for pause in queue.chunks.iter().flat_map(|chunk| &chunk.pauses) {
+        match all.last_mut() {
+            Some(last) if last.end == pause.start => last.end = pause.end,
+            _ => all.push(pause.clone()),
+        }
+    }
+    all
+}
+
+/// Its pauses are queued with it, whatever its effects: one that is turned on
+/// later is heard at once. A live stream has none.
+#[test]
+fn its_pauses_are_queued_with_it_but_for_a_live_streams() {
+    for live in [false, true] {
+        let (mut decoder, source) = decoder();
+        let shared = Arc::new(Shared::new(None, 1.0));
+        shared.set_info(MediaInfo {
+            live,
+            ..MediaInfo::default()
+        });
+        let session = session(&shared);
+        for index in 0..100 {
+            decoder.decoded = if (20..60).contains(&index) {
+                silence(2400, 48_000)
+            } else {
+                sine(2400, 48_000, index * 2400)
+            };
+            decoder.process(&session).unwrap();
+        }
+        let found = pauses(&source);
+        assert_eq!(found.len(), usize::from(!live), "{found:?}");
+        if let Some(pause) = found.first() {
+            assert!((pause.start - 1.15).abs() < 0.011, "{pause:?}");
+            assert!((pause.end - 2.85).abs() < 0.011, "{pause:?}");
+        }
+    }
 }
 
 /// Sound resampled to the rate it plays at is queued whole once its file

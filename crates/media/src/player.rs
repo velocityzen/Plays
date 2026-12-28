@@ -1446,8 +1446,12 @@ impl Player {
     /// Sets the sound effects that are on.
     ///
     /// Each one comes and goes in a tenth of a second, without a click. The
-    /// dialogue boost is heard after the sound that is already decoded, which
-    /// is less than a second.
+    /// dialogue boost is heard after the sound that is already decoded. This is
+    /// less than a second, or up to three while silence is skipped.
+    ///
+    /// While silence is skipped, the picture is faster in a pause too, but
+    /// [`speed`](Self::speed) stays the same. A live stream plays its pauses as
+    /// long as they are.
     pub fn set_effects(&mut self, effects: Effects) {
         self.effects = effects;
         if let Some(audio) = self.shared.audio() {

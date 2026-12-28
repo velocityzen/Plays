@@ -4850,3 +4850,76 @@ fn a_player_not_to_open_its_source_says_why_and_never_does() {
     ticked_till(&mut opened, |player| player.is_known());
     assert_eq!(opened.error(), None);
 }
+
+/// A tone, two seconds of silence, and the tone again, with a picture as long.
+fn with_a_pause() -> PathBuf {
+    let picture = halves("160x120", "25", "4");
+    let sound = "sine=frequency=440:sample_rate=48000:duration=4,\
+                 volume=0:enable='between(t,1,3)'";
+    let args = ["-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", sound];
+    let how = ["-c:v", "libx264", "-c:a", "flac", "-g", "25"];
+    made::media("kinds/pause.mkv", &[&args[..], &how].concat())
+}
+
+/// Plays the file of `with_a_pause` from `from` seconds at `speed` to its end,
+/// and says where the picture was after each step, and for how many seconds the
+/// tone was heard.
+fn played_with_a_pause(skip_silence: bool, from: f64, speed: f64) -> (Vec<f64>, f64) {
+    let mixer = Mixer::patient(48_000);
+    let effects = Effects {
+        skip_silence,
+        ..Effects::default()
+    };
+    let options = PlayerOptions {
+        effects,
+        ..stepped(true, false)
+    };
+    let source = Source::File(with_a_pause());
+    let mut player = Player::open(source, Some(mixer.clone()), options);
+    player.set_speed(speed);
+    if from > 0.0 {
+        player.seek(Seconds(from));
+    }
+    let (mut steps, mut sounded) = (Vec::new(), 0);
+    assert!(play_on(&mut player, Some(&mixer), STEP, |player, sound| {
+        steps.extend(player.frame_pts());
+        sounded += sound.iter().filter(|frame| frame[0].abs() > 0.01).count();
+        player.has_played_out()
+    }));
+    assert_eq!(player.speed(), speed, "its own speed is as it was");
+    (steps, sounded as f64 / 48_000.0)
+}
+
+/// A pause is over sooner, picture and sound, and what is around it plays as
+/// long as it did.
+#[test]
+fn a_pause_in_the_sound_plays_faster_with_its_picture() {
+    for (skip_silence, took) in [(false, 4.0), (true, 4.0 - 1.7 * 0.75)] {
+        let (steps, sounded) = played_with_a_pause(skip_silence, 0.0, 1.0);
+        let is = steps.len() as f64 * STEP.as_secs_f64();
+        assert!((is - took).abs() < 0.15, "{is} s, not {took}");
+        assert!((1.8..2.1).contains(&sounded), "{sounded} s of the tone");
+        let shows = |from: f64, to: f64| {
+            let steps = steps.iter().filter(|&&pts| pts >= from && pts < to);
+            steps.count() as f64 * STEP.as_secs_f64()
+        };
+        let in_pause = shows(1.4, 2.6);
+        let want = if skip_silence { 0.3 } else { 1.2 };
+        assert!((in_pause - want).abs() < 0.06, "{in_pause} s of the pause");
+        assert!((shows(0.0, 1.0) - 1.0).abs() < 0.1);
+        assert!((shows(3.0, 4.0) - 1.0).abs() < 0.15);
+    }
+}
+
+/// From the middle of the pause on, what is left of it is one too. At twice the
+/// speed, the pause plays no faster than at the usual one.
+#[test]
+fn a_pause_is_skipped_after_a_seek_into_it_and_at_another_speed() {
+    let left = 2.0 - 0.7 * 0.75;
+    let fast = (4.0 - 1.7) / 2.0 + 1.7 / 4.0;
+    for (from, speed, took) in [(2.0, 1.0, left), (0.0, 2.0, fast)] {
+        let (steps, _) = played_with_a_pause(true, from, speed);
+        let is = steps.len() as f64 * STEP.as_secs_f64();
+        assert!((is - took).abs() < 0.15, "{is} s, not {took}");
+    }
+}

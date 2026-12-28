@@ -10,12 +10,12 @@ fn the_mixer_never_waits_for_the_clock() {
     let clock = Arc::new(Clock::new());
     clock.start();
     let now = crate::tests::read_while_held(&clock.inner, || {
-        clock.sync(5.0, Instant::now());
+        clock.sync(5.0, 1.0, Instant::now());
         clock.try_now()
     });
     assert_eq!(now, None, "no time to tell while it's held");
     assert!(clock.now() < 1.0, "the nudge it skipped");
-    clock.sync(5.0, Instant::now());
+    clock.sync(5.0, 1.0, Instant::now());
     assert!((clock.now() - 5.0).abs() < 0.01, "and the next one");
 }
 
@@ -60,10 +60,37 @@ fn the_mixer_nudges_a_clock_at_a_rate_only_off_that_rate() {
     };
     // Heard a second on where twice the speed has it: nothing to nudge.
     let at = anchor + Duration::from_secs(1);
-    clock.sync(base + 2.0, at);
+    clock.sync(base + 2.0, 2.0, at);
     let inner = clock.inner.lock();
     assert!((inner.base - (base + 2.0)).abs() < 1e-9);
     assert_eq!(inner.anchor, Some(at));
+}
+
+/// In a pause that is skipped, the clock runs faster than its player plays. A
+/// new speed of the player ends that.
+#[test]
+fn it_runs_as_fast_as_the_mixer_says_and_its_rate_stays_its_players() {
+    let time = Time::stepped(Instant::now());
+    let clock = Clock::on(time.clone());
+    clock.start();
+    let runs = |clock: &Clock| {
+        let from = clock.now();
+        time.step(Duration::from_millis(500));
+        (
+            clock.rate(),
+            clock.pace(),
+            clock.runs_fast(),
+            clock.now() - from,
+        )
+    };
+    assert_eq!(runs(&clock), (1.0, 1.0, false, 0.5));
+    clock.sync(clock.now(), 4.0, time.now());
+    assert_eq!(runs(&clock), (1.0, 4.0, true, 2.0));
+    clock.try_set_pace(1.0);
+    assert_eq!(runs(&clock), (1.0, 1.0, false, 0.5));
+    clock.try_set_pace(4.0);
+    clock.set_rate(0.5);
+    assert_eq!(runs(&clock), (0.5, 0.5, false, 0.25));
 }
 
 #[test]

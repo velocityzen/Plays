@@ -64,6 +64,13 @@ fn allocations(f: impl FnOnce()) -> usize {
     SEEN.with(Cell::get)
 }
 
+impl AudioQueue {
+    /// Media time of the next frame that will be heard.
+    pub(super) fn read_pts(&self) -> Option<f64> {
+        self.heard_before(0.0, 1.0)
+    }
+}
+
 /// A playing player in `mixer`, a tenth of a second queued.
 fn playing_in(mixer: &Mixer) -> Arc<AudioSource> {
     let clock = Arc::new(Clock::new());
@@ -460,6 +467,7 @@ fn ramp(frames: usize, pts: f64, rate: u32) -> AudioChunk {
         pos: 0,
         rate,
         boosted: false,
+        pauses: Vec::new(),
     }
 }
 
@@ -564,6 +572,7 @@ fn what_a_mixer_plays_is_kept_to_look_at_at_any_speed() {
             pos: 0,
             rate: 48_000,
             boosted: false,
+            pauses: Vec::new(),
         });
         assert_eq!(bands_of(&source), [0.0; BANDS], "none played yet");
         let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
@@ -945,6 +954,7 @@ fn quiet(first: usize, frames: usize) -> AudioChunk {
         pos: 0,
         rate: 48_000,
         boosted: false,
+        pauses: Vec::new(),
     }
 }
 
@@ -975,6 +985,7 @@ fn above_full_volume_its_heard_louder_and_never_past_full_scale() {
         pos: 0,
         rate: 48_000,
         boosted: false,
+        pauses: Vec::new(),
     });
     let mut mix = vec![0.0; 512 * SOURCE_CHANNELS];
     let mut sound = Vec::new();
@@ -1252,6 +1263,7 @@ const NONE: Effects = Effects {
         on: false,
         bands: Bands::FLAT,
     },
+    skip_silence: false,
 };
 
 const NIGHT: Effects = Effects {
@@ -1272,6 +1284,7 @@ fn tone_heard(level: f32, mixes: usize, before: impl Fn(usize, &AudioSource)) ->
         pos: 0,
         rate: 48_000,
         boosted: false,
+        pauses: Vec::new(),
     });
     let mut heard = Vec::new();
     for index in 0..mixes {
@@ -1539,4 +1552,358 @@ fn the_meter_shows_the_level_at_the_loudness_its_heard() {
         mixer.mix(&mut mix, 0.0, Instant::now());
         assert_eq!(source.peak.load(), level);
     }
+}
+
+/// Skip silence, on.
+const SKIPS: Effects = Effects {
+    skip_silence: true,
+    ..NONE
+};
+
+/// As one mix of a `Playing` was made.
+struct Mixed {
+    /// Where the sound was, as it started.
+    from: f64,
+    /// Where the player's clock was then, and how fast it ran.
+    clock: (f64, f64),
+}
+
+/// A player whose sound is all queued, its clock running on a time that is
+/// stepped on as it's mixed.
+struct Playing {
+    mixer: Arc<Mixer>,
+    source: Arc<AudioSource>,
+    time: Time,
+    latency: f64,
+    /// How many frames are mixed at a time.
+    frames: usize,
+    /// What was heard, and how each mix was made.
+    heard: Vec<f32>,
+    mixed: Vec<Mixed>,
+}
+
+impl Playing {
+    /// Each of `parts` for so many seconds, a tone or silence, in chunks as a
+    /// decoder queues them, with the pauses it finds. It is heard `latency`
+    /// seconds after it's mixed.
+    fn of(parts: &[(f64, bool)], latency: f64) -> Self {
+        let mixer = Mixer::detached(48_000);
+        let (source, time) = on_a_time();
+        let source = Arc::new(source);
+        mixer.add_source(source.clone());
+        source.clock.set(-latency);
+        source.set_playing(true);
+        let level = parts.iter().flat_map(|&(seconds, sounds)| {
+            let level = if sounds { 0.2 } else { 0.0 };
+            std::iter::repeat_n(level, (seconds * 48_000.0) as usize)
+        });
+        let sound: Vec<f32> = (level.enumerate())
+            .flat_map(|(at, level)| [tone_at(at, level); 2])
+            .collect();
+        let mut finder = effects::Pauses::new();
+        for (index, samples) in sound.chunks(1024 * SOURCE_CHANNELS).enumerate() {
+            let pts = (index * 1024) as f64 / 48_000.0;
+            source.push(AudioChunk {
+                pts,
+                samples: samples.to_vec(),
+                pos: 0,
+                rate: 48_000,
+                boosted: false,
+                pauses: finder.hear(pts, samples, 48_000),
+            });
+        }
+        source.finish(0);
+        Self {
+            mixer,
+            source,
+            time,
+            latency,
+            frames: 480,
+            heard: Vec::new(),
+            mixed: Vec::new(),
+        }
+    }
+
+    /// Where the sound is that is mixed next, if there's more.
+    fn from(&self) -> Option<f64> {
+        self.source.queue.lock().read_pts()
+    }
+
+    fn mix(&mut self) {
+        let from = self.from();
+        let mut mix = vec![0.0; self.frames * SOURCE_CHANNELS];
+        self.mixer.mix(&mut mix, self.latency, self.time.now());
+        self.heard.extend(mix.iter().step_by(SOURCE_CHANNELS));
+        let clock = &self.source.clock;
+        self.mixed.extend(from.map(|from| Mixed {
+            from,
+            clock: (clock.now(), clock.pace()),
+        }));
+        let took = self.frames as f64 / 48_000.0;
+        self.time.step(Duration::from_secs_f64(took));
+    }
+
+    /// To the end of its sound.
+    fn mix_on(&mut self) {
+        while self.from().is_some() {
+            self.mix();
+        }
+    }
+
+    /// For how many hundredths of a second the tone was heard.
+    fn sounded(&self) -> usize {
+        let parts = self.heard.chunks(480);
+        parts.filter(|part| loudest(part) > 0.1).count()
+    }
+}
+
+/// A tone, a pause of two seconds, and the tone again.
+const PAUSE: [(f64, bool); 3] = [(1.0, true), (2.0, false), (1.0, true)];
+
+/// The pause is over in a quarter of its time, but for a moment at either end,
+/// and the sound around it plays as it is.
+#[test]
+fn a_pause_plays_faster_and_the_sound_around_it_as_it_is() {
+    let mut playing = Playing::of(&PAUSE, 0.0);
+    playing.source.set_effects(SKIPS);
+    playing.mix_on();
+    let took = playing.mixed.len() as f64 / 100.0;
+    assert!((took - (4.0 - 1.7 * 0.75)).abs() < 0.03, "{took} s");
+    let sounded = playing.sounded();
+    assert!((200..=202).contains(&sounded), "{sounded} hundredths");
+    let plain = tone_heard(0.2, 100, |_, _| {});
+    assert_eq!(playing.heard[..48_000], plain[..]);
+    let most = 0.21 * std::f32::consts::TAU / 48.0;
+    // The tone itself starts and ends with a step.
+    let steps = playing
+        .heard
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs());
+    assert_eq!(steps.filter(|&step| step > most).count(), 2, "a click");
+
+    for pair in playing.mixed.windows(2) {
+        let speed = (pair[1].from - pair[0].from) * 100.0;
+        let want = match pair[0].from {
+            from if from > 1.2 && from < 2.75 => 4.0,
+            from if from < 1.13 || from > 2.86 => 1.0,
+            _ => continue,
+        };
+        assert!((speed - want).abs() < 1e-6, "{speed} at {}", pair[0].from);
+    }
+}
+
+#[test]
+fn a_pause_plays_as_long_as_it_is_while_its_not_to_be_skipped() {
+    let mut playing = Playing::of(&PAUSE, 0.0);
+    playing.mix_on();
+    assert_eq!(playing.mixed.len(), 400);
+    let mut plain = tone_heard(0.2, 400, |_, _| {});
+    plain[48_000..3 * 48_000].fill(0.0);
+    assert_eq!(playing.heard, plain);
+}
+
+/// The picture goes by the clock. An output that plays the sound later, as a
+/// wireless speaker does, hears a pause later too.
+#[test]
+fn the_clock_runs_as_fast_as_what_is_heard() {
+    for latency in [0.0, 0.1, 2.0] {
+        // Long enough for its pause to be heard before it's all given.
+        let sound = [(1.0, true), (2.0, false), (3.0, true)];
+        let mut playing = Playing::of(&sound, latency);
+        playing.source.set_effects(SKIPS);
+        playing.mix_on();
+        let ago = (latency * 100.0) as usize;
+        let mut fast = 0;
+        for (now, then) in playing.mixed[ago..].iter().zip(&playing.mixed) {
+            let (at, rate) = now.clock;
+            let off = at - then.from;
+            // By no more than a pause plays in one mix.
+            assert!(off.abs() < 0.04, "{off} s off at {at}, {latency} s later");
+            fast += usize::from(rate == 4.0);
+        }
+        assert!((40..45).contains(&fast), "{fast} times, {latency} s later");
+        // Its sound over, the picture goes on at its own speed.
+        playing.mix();
+        assert_eq!(playing.source.clock.pace(), 1.0);
+    }
+}
+
+/// Played faster by the user, a pause is no slower than the rest.
+#[test]
+fn a_pause_is_as_fast_as_can_be_at_any_speed() {
+    for (speed, took) in [
+        (0.5, 2.0 * 2.3 + 1.7 / 4.0),
+        (2.0, 2.3 / 2.0 + 1.7 / 4.0),
+        (4.0, 1.0),
+    ] {
+        let mut playing = Playing::of(&PAUSE, 0.0);
+        playing.source.set_effects(SKIPS);
+        playing.source.speed.store(speed);
+        playing.mix_on();
+        let is = playing.mixed.len() as f64 / 100.0;
+        assert!((is - took).abs() < 0.05, "{is} s, not {took}, at {speed}");
+        assert_eq!(playing.mixed.last().unwrap().clock.1, f64::from(speed));
+    }
+}
+
+/// Turned on in the middle of a pause, the rest of it is faster, and turned
+/// off, as slow again, both at once.
+#[test]
+fn it_turns_on_and_off_in_a_pause() {
+    let mut playing = Playing::of(&PAUSE, 0.0);
+    for (effects, mixes) in [(NONE, 150), (SKIPS, 20), (NONE, 1)] {
+        playing.source.set_effects(effects);
+        for _ in 0..mixes {
+            playing.mix();
+        }
+    }
+    let at = |mix: usize| playing.mixed[mix].from;
+    assert!((at(150) - 1.5).abs() < 1e-6);
+    assert!((at(170) - 2.3).abs() < 0.021, "{}", at(170));
+    playing.mix_on();
+    let took = playing.mixed.len() as f64 / 100.0;
+    assert!((took - 3.4).abs() < 0.021, "{took} s");
+}
+
+/// The mixer goes through a pause without allocating.
+#[test]
+fn a_pause_is_skipped_without_allocating() {
+    let playing = Playing::of(&PAUSE, 0.0);
+    playing.source.set_effects(SKIPS);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    let seen = allocations(|| {
+        for _ in 0..200 {
+            playing.mixer.mix(&mut mix, 0.0, playing.time.now());
+        }
+    });
+    assert_eq!(seen, 0, "the mixer allocated or freed");
+    assert!(playing.from().unwrap() > 3.0);
+}
+
+/// Paused, the output plays all it was given. What is heard after that is no
+/// longer from the pause in the sound that it was in.
+#[test]
+fn paused_in_a_pause_its_clock_goes_on_from_where_it_was() {
+    let mut playing = Playing::of(&PAUSE, 0.5);
+    playing.source.set_effects(SKIPS);
+    while playing.from().unwrap() < 2.5 {
+        playing.mix();
+    }
+    let rate = playing.source.clock.pace();
+    playing.source.set_playing(false);
+    playing.mix();
+    playing.source.set_playing(true);
+    playing.mix();
+    let mixed = playing.mixed.last().unwrap();
+    let ago = mixed.from - mixed.clock.0;
+    assert_eq!((rate, mixed.clock.1), (1.0, 1.0));
+    assert!((ago - 0.5).abs() < 0.1, "{ago} s before");
+}
+
+/// After a seek, what is heard before the new sound is none of it: the clock
+/// starts as long before it as the output takes, at its own speed.
+#[test]
+fn after_a_seek_in_a_pause_its_clock_starts_at_its_own_speed() {
+    let mut playing = Playing::of(&PAUSE, 0.5);
+    playing.source.set_effects(SKIPS);
+    while playing.from().unwrap() < 2.8 {
+        playing.mix();
+    }
+    let source = &playing.source;
+    source.serial.store(1, Ordering::Release);
+    source.clear(1);
+    source.clock.set(9.5);
+    source.push(ramp(48_000, 10.0, 48_000));
+    playing.mix();
+    let mixed = playing.mixed.last().unwrap();
+    assert_eq!((mixed.from, mixed.clock.1), (10.0, 1.0));
+    assert!((mixed.clock.0 - 9.5).abs() < 1e-6, "{}", mixed.clock.0);
+}
+
+/// An output that plays the sound later hears another speed later too.
+#[test]
+fn a_change_of_speed_reaches_the_clock_when_it_is_heard() {
+    let mut playing = Playing::of(&[(4.0, true)], 1.0);
+    for _ in 0..150 {
+        playing.mix();
+    }
+    playing.source.speed.store(2.0);
+    for _ in 0..110 {
+        playing.mix();
+    }
+    let clock = |mix: usize| playing.mixed[mix].clock;
+    // What was given a second before is heard now.
+    for mix in 100..260 {
+        let off = clock(mix).0 - playing.mixed[mix - 100].from;
+        assert!(off.abs() < 0.03, "{off} s off at mix {mix}");
+    }
+    assert_eq!((clock(240).1, clock(259).1), (1.0, 2.0));
+}
+
+/// The clock runs in a mix as fast as the sound at its start is heard, also
+/// where the pause ends in the middle of it.
+#[test]
+fn the_clock_runs_as_fast_as_the_start_of_a_mix() {
+    for frames in [512, 700, 1024] {
+        let mut playing = Playing::of(&PAUSE, 0.0);
+        playing.frames = frames;
+        playing.source.set_effects(SKIPS);
+        playing.mix_on();
+        let mut ends = 0;
+        for [mix, next] in playing.mixed.array_windows() {
+            // How many times as long as the mix the sound in it is.
+            let long = (next.from - mix.from) * 48_000.0 / frames as f64;
+            if long < 1.001 {
+                assert_eq!(mix.clock.1, 1.0, "at {}", mix.from);
+            } else if long > 2.0 {
+                assert_eq!(mix.clock.1, 4.0, "at {}", mix.from);
+                ends += usize::from(long < 3.999);
+            }
+        }
+        assert_eq!(ends, 1, "in mixes of {frames} frames");
+    }
+}
+
+/// The sound over in a pause, the picture goes on at its own speed.
+#[test]
+fn sound_that_ends_in_a_pause_leaves_the_clock_at_its_own_speed() {
+    let mut playing = Playing::of(&PAUSE[..2], 0.3);
+    playing.source.set_effects(SKIPS);
+    playing.mix_on();
+    assert_eq!(playing.source.clock.pace(), 4.0, "still heard");
+    playing.mix();
+    assert_eq!(playing.source.clock.pace(), 1.0);
+}
+
+/// Back from a cast device, nothing of the pause is heard any more.
+#[test]
+fn back_from_a_cast_in_a_pause_its_clock_runs_at_its_own_speed() {
+    let mut playing = Playing::of(&PAUSE, 0.5);
+    playing.source.set_effects(SKIPS);
+    while playing.from().unwrap() < 2.85 {
+        playing.mix();
+    }
+    playing.source.set_elsewhere(true);
+    playing.mix();
+    playing.source.set_elsewhere(false);
+    playing.mix();
+    let mixed = playing.mixed.last().unwrap();
+    let ago = mixed.from - mixed.clock.0;
+    assert_eq!(mixed.clock.1, 1.0);
+    assert!((ago - 0.5).abs() < 0.1, "{ago} s before");
+}
+
+/// Heard on a cast device, which plays the pause as it is, the clock runs as
+/// that does.
+#[test]
+fn cast_in_a_pause_its_clock_runs_at_its_own_speed() {
+    let mut playing = Playing::of(&PAUSE, 0.0);
+    playing.source.set_effects(SKIPS);
+    while playing.from().unwrap() < 2.0 {
+        playing.mix();
+    }
+    assert_eq!(playing.source.clock.pace(), 4.0);
+    playing.source.set_elsewhere(true);
+    playing.mix();
+    assert_eq!(playing.source.clock.pace(), 1.0);
 }

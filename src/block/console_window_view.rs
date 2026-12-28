@@ -448,7 +448,7 @@ impl ConsoleWindowView {
     }
 
     /// The sound's effects, each with the switch that turns it on and off.
-    fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 4] {
+    fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 5] {
         let row = |id, label, on, disabled, [start, stop]: [&'static str; 2]| {
             let switch = Switch::new(id, on)
                 .small()
@@ -463,6 +463,7 @@ impl ConsoleWindowView {
             dialogue_boost,
             same_loudness,
             equalizer,
+            skip_silence,
         } = state.effects;
         [
             row(
@@ -494,6 +495,16 @@ impl ConsoleWindowView {
                 ],
             ),
             row(
+                "skip-silence",
+                "Skip silence",
+                skip_silence,
+                !state.can_skip_silence && !skip_silence,
+                [
+                    "block.audio.skip_silence.on",
+                    "block.audio.skip_silence.off",
+                ],
+            ),
+            row(
                 "equalizer",
                 "Equalizer",
                 equalizer.on,
@@ -514,6 +525,7 @@ struct State {
     effects: Effects,
     /// Whether its sound has a center channel.
     center: bool,
+    can_skip_silence: bool,
     fit: VideoFit,
     aspect: Option<Ratio>,
     crop: Option<Ratio>,
@@ -530,6 +542,7 @@ impl State {
             subtitle_speed: player.subtitle_speed(),
             effects: block.effects(),
             center: block.has_center_channel(),
+            can_skip_silence: block.can_skip_silence(),
             fit: block.fit(),
             aspect: adjustments.aspect,
             crop: adjustments.crop,

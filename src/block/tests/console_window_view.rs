@@ -394,6 +394,11 @@ fn turns_the_sounds_effects_on_and_off(cx: &mut TestAppContext) {
     assert!(same_loudness(&mut console));
     flip(&mut console, "same-loudness");
     assert!(!same_loudness(&mut console));
+    let skips = |console: &mut VisualTestContext| {
+        block.read_with(console, |block, _| block.effects().skip_silence)
+    };
+    flip(&mut console, "skip-silence");
+    assert!(skips(&mut console));
 
     // A mono file after it.
     block.update(&mut console, |block, cx| {
@@ -408,6 +413,9 @@ fn turns_the_sounds_effects_on_and_off(cx: &mut TestAppContext) {
     refreshed(&mut console);
     flip(&mut console, "dialogue-boost");
     assert_eq!(effects(&mut console), (false, false), "nothing to boost");
+    assert!(skips(&mut console), "for each file");
+    flip(&mut console, "skip-silence");
+    assert!(!skips(&mut console));
 }
 
 #[gpui::test]

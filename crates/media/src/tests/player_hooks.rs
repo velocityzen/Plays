@@ -145,7 +145,7 @@ impl Player {
         // More than plays in it, at its speed. Its time moved on to hear
         // all of it, its end not said, it would play out straight after,
         // or a step later, as soon as its decoder said so.
-        let heard = (next.as_secs_f64() * shared.clock().rate().max(1.0)).min(0.5);
+        let heard = (next.as_secs_f64() * shared.clock().pace().max(1.0)).min(0.5);
         // A stream buffering plays on by more than that (`done_waiting`).
         // Its time moved on meanwhile, it would buffer for as long as its
         // decoder takes.

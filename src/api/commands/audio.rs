@@ -322,6 +322,52 @@ pub const COMMANDS: &[Spec] = &[
         "Play every file in {window} as loud as it is.",
         |blocks, cx| blocks.turn_same_loudness(|on| Switch::Off.turn(on), cx),
     ),
+    Spec::block(
+        "block.audio.skip_silence.toggle",
+        "Skip Silence",
+        "Play the pauses in the sound at 4 times the speed, with the picture, or play them as long \
+         as they are. A pause is at least half a second long. This is not for live streams, and a \
+         cast device plays all pauses as long as they are. Plays keeps this with the file.",
+        |block, _, cx| block.turn_skip_silence(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&[
+        "block.audio.skip_silence.on",
+        "block.audio.skip_silence.off",
+    ])
+    .keywords(SKIP_SILENCE)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| json!(block.effects().skip_silence))
+    })
+    .in_window_by(
+        "Play the pauses in the sound of every file in {window} faster, unless they are faster in \
+         all of them. If they are, play them as long as they are.",
+        |blocks, cx| blocks.turn_skip_silence(|on| Switch::Toggle.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.skip_silence.on",
+        "Start Skipping Silence",
+        "Play the pauses in the sound at 4 times the speed, with the picture, unless they play so \
+         already.",
+        |block, _, cx| block.turn_skip_silence(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.audio.skip_silence.on"])
+    .keywords(SKIP_SILENCE)
+    .in_window_by(
+        "Play the pauses in the sound of every file in {window} faster.",
+        |blocks, cx| blocks.turn_skip_silence(|on| Switch::On.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.skip_silence.off",
+        "Stop Skipping Silence",
+        "Play the pauses in the sound as long as they are, unless they play so already.",
+        |block, _, cx| block.turn_skip_silence(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.audio.skip_silence.off"])
+    .keywords(SKIP_SILENCE)
+    .in_window_by(
+        "Play the pauses in the sound of every file in {window} as long as they are.",
+        |blocks, cx| blocks.turn_skip_silence(|on| Switch::Off.turn(on), cx),
+    ),
 ];
 
 /// Other words for the same loudness, to find its commands by.
@@ -334,6 +380,8 @@ const SAME_LOUDNESS: &[&str] = &[
     "volume",
     "sound",
 ];
+/// Other words for skip silence, to find its commands by.
+const SKIP_SILENCE: &[&str] = &["pauses", "gaps", "quiet", "podcast", "faster", "sound"];
 /// Other words for night mode, to find its commands by.
 const NIGHT_MODE: &[&str] = &[
     "compressor",
@@ -412,6 +460,16 @@ pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.audio.same_loudness.off",
         "A block plays every file as loud as it is again.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.skip_silence.on",
+        "A block plays the pauses in its sound faster.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.skip_silence.off",
+        "A block plays the pauses in its sound as long as they are again.",
         &[],
     ),
 ];

@@ -14,18 +14,23 @@ fn effects_take_over_those_that_were_on_before() {
         same_loudness: true,
         ..Effects::default()
     };
+    let skips = Effects {
+        skip_silence: true,
+        ..Effects::default()
+    };
     let all = Effects {
         night_mode: true,
         dialogue_boost: true,
         same_loudness: true,
         equalizer: Equalizer::default(),
+        skip_silence: true,
     };
     let none = Effects::default();
-    for effects in [night, dialogue, same, all] {
+    for effects in [night, dialogue, same, skips, all] {
         assert_eq!(effects.or(none), effects);
         assert_eq!(none.or(effects), effects);
     }
-    assert_eq!(night.or(dialogue).or(same), all);
+    assert_eq!(night.or(dialogue).or(same).or(skips), all);
     assert_eq!(none.or(none), none);
 }
 

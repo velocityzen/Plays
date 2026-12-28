@@ -6,6 +6,7 @@ use super::*;
 use crate::block::osd::Osd;
 use crate::settings::Save;
 use crate::testing::{self, fixture, silent_clip, surround_sound};
+use media::testing::{http, stream_media};
 
 const NONE: Effects = Effects {
     night_mode: false,
@@ -15,6 +16,7 @@ const NONE: Effects = Effects {
         on: false,
         bands: Bands::FLAT,
     },
+    skip_silence: false,
 };
 const NIGHT: Effects = Effects {
     night_mode: true,
@@ -30,10 +32,15 @@ pub(in crate::block::block) fn playing(
     file: PathBuf,
     cx: &mut TestAppContext,
 ) -> (Entity<Block>, VisualTestContext) {
+    playing_source(Source::File(file), cx)
+}
+
+/// A block playing `source`, once it's known.
+fn playing_source(source: Source, cx: &mut TestAppContext) -> (Entity<Block>, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |player_window, _, cx| {
-            player_window.open_paths(vec![file], cx)
+            player_window.open_sources(vec![source], cx)
         })
         .unwrap();
     testing::wait_until(&mut cx, |cx| {
@@ -109,6 +116,34 @@ fn the_same_loudness_turns_on_and_off_saying_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn skip_silence_turns_on_and_off_saying_so(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(fixture("tone.m4a"), cx);
+    let skips = Effects {
+        skip_silence: true,
+        ..NONE
+    };
+    block.update(&mut cx, |view, cx| view.turn_skip_silence(|on| !on, cx));
+    assert_eq!(effects(&block, &cx), (skips, said("Skip silence on")));
+    // The next file goes on with it, and one without sound still turns it off.
+    play(&block, silent_clip(), &mut cx);
+    assert_eq!(effects(&block, &cx).0, skips);
+    block.update(&mut cx, |view, cx| view.turn_skip_silence(|on| !on, cx));
+    assert_eq!(effects(&block, &cx), (NONE, said("Skip silence off")));
+}
+
+/// A live stream comes no faster than it plays, so nothing of it is skipped.
+#[gpui::test]
+fn a_live_stream_skips_no_silence(cx: &mut TestAppContext) {
+    let stream = http::serve_live(stream_media().join("stream.ts"), 4.0);
+    let live = Source::parse_url(&format!("http://{stream}/live.ts")).unwrap();
+    let (block, mut cx) = playing_source(live, cx);
+    assert!(block.read_with(&cx, |view, _| view.player().is_live()));
+    block.update(&mut cx, |view, cx| view.turn_skip_silence(|on| !on, cx));
+    let refused = said("A live stream can't skip silence");
+    assert_eq!(effects(&block, &cx), (NONE, refused));
+}
+
+#[gpui::test]
 fn a_dialogue_boost_is_for_sound_with_a_center_channel(cx: &mut TestAppContext) {
     let (block, mut cx) = playing(surround_sound(), cx);
     block.update(&mut cx, |view, cx| view.turn_dialogue_boost(|on| !on, cx));
@@ -131,6 +166,8 @@ fn a_file_with_no_sound_has_no_effects_to_turn_on(cx: &mut TestAppContext) {
     block.update(&mut cx, |view, cx| view.turn_dialogue_boost(|on| !on, cx));
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
     block.update(&mut cx, |view, cx| view.turn_same_loudness(|on| !on, cx));
+    assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
+    block.update(&mut cx, |view, cx| view.turn_skip_silence(|on| !on, cx));
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
     block.update(&mut cx, |view, cx| view.turn_equalizer(|on| !on, cx));
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));

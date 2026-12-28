@@ -702,7 +702,7 @@ impl VideoDecoder {
         if self.threading == Threading::One || !clock.is_running() {
             return;
         }
-        self.decoder.report_playing(clock.rate().max(1.0));
+        self.decoder.report_playing(clock.pace().max(1.0));
     }
 
     /// Whether `packet` is a leading picture of the keyframe decoding
@@ -1308,10 +1308,13 @@ impl VideoDecoder {
 /// frame or shorter never has. Those times are counted from
 /// `SLICES_FROM` of a frame in, so no frame falls on the line between two,
 /// where a rounding would take it for either. A frame due already isn't:
-/// decoded behind the clock, each refresh shows the frame out last.
+/// decoded behind the clock, each refresh shows the frame out last. It goes by
+/// the player's own speed: a pause that is skipped can be over by the time the
+/// frame shows.
 fn superseded(pts: f64, duration: f64, clock: &Clock, refresh: f64) -> bool {
-    let media = clock.rate() * refresh;
-    if !clock.runs_fast() || !media.is_finite() || pts < clock.now() {
+    let rate = clock.rate();
+    let media = rate * refresh;
+    if rate <= 1.0 || !clock.is_running() || !media.is_finite() || pts < clock.now() {
         return false;
     }
     let slice = |time: f64| ((time + SLICES_FROM * duration) / media).floor();

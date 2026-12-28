@@ -322,16 +322,15 @@ fn audio_rows(facts: &Facts, info: &MediaInfo, audio: &AudioDetails) -> Vec<Row>
         .unwrap_or_default();
     output.push(format!("{:.2} s queued", facts.stats.queued_audio));
     rows.push(("Output", joined(output)));
-    rows.extend(
-        effects_row(facts.effects, audio, info.loudness()).map(|effects| ("Effects", effects)),
-    );
+    rows.extend(effects_row(facts.effects, audio, info).map(|effects| ("Effects", effects)));
     rows.push((DELAY, seconds(facts.audio_delay, 2)));
     rows
 }
 
-/// The effects of the sound, as the console says them, `loudness` its own in
-/// LUFS; none where it plays as it is.
-fn effects_row(effects: Effects, audio: &AudioDetails, loudness: Option<f32>) -> Option<String> {
+/// The effects of the sound, as the console says them; none where it plays as
+/// it is.
+fn effects_row(effects: Effects, audio: &AudioDetails, info: &MediaInfo) -> Option<String> {
+    let (loudness, live) = (info.loudness(), info.live);
     let same_loudness = || match loudness {
         Some(loudness) => format!("same loudness ({loudness:.1} LUFS)"),
         None => "same loudness (not known yet)".to_owned(),
@@ -342,6 +341,7 @@ fn effects_row(effects: Effects, audio: &AudioDetails, loudness: Option<f32>) ->
             // One without a center channel has nothing to boost.
             (effects.dialogue_boost && audio.center).then(|| "dialogue boost".to_owned()),
             effects.same_loudness.then(same_loudness),
+            (effects.skip_silence && !live).then(|| "skip silence".to_owned()),
             effects.equalizer.on.then(|| "equalizer".to_owned()),
         ]
         .into_iter()

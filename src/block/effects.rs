@@ -55,6 +55,30 @@ impl Block {
         }
     }
 
+    /// Returns `true` if the block plays sound whose pauses can play faster. A
+    /// live stream comes no faster than it plays.
+    pub fn can_skip_silence(&self) -> bool {
+        let player = self.playback.local();
+        player.has_audio() && !player.is_live()
+    }
+
+    /// Turns skip silence on or off, and shows a note.
+    ///
+    /// `turn` gets the current state and returns the new one. If the block has
+    /// no sound, or plays a live stream, a note says so and skip silence does
+    /// not turn on.
+    pub fn turn_skip_silence(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
+        let on = turn(self.effects().skip_silence);
+        // One on since the file before still turns off.
+        if on && !self.can_skip_silence() {
+            if self.has_sound_to_change(cx) {
+                self.note("A live stream can't skip silence", cx);
+            }
+            return;
+        }
+        self.switch_effect("Skip silence", on, |effects| &mut effects.skip_silence, cx);
+    }
+
     /// Turns the equalizer on or off, and shows a note. Its bands stay.
     ///
     /// `turn` gets the current state and returns the new one. If the block has

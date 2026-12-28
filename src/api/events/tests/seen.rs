@@ -958,6 +958,16 @@ fn a_sound_effect_turned_on_or_off_is_told() {
         kinds(&block_changes(&same, &off)),
         ["block.audio.same_loudness.off"]
     );
+    let mut skips = off.clone();
+    skips.effects.skip_silence = true;
+    assert_eq!(
+        kinds(&block_changes(&off, &skips)),
+        ["block.audio.skip_silence.on"]
+    );
+    assert_eq!(
+        kinds(&block_changes(&skips, &off)),
+        ["block.audio.skip_silence.off"]
+    );
 }
 
 #[test]

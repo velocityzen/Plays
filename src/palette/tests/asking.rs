@@ -254,6 +254,7 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "effects": {
             "night_mode": false, "dialogue_boost": false, "same_loudness": false,
             "equalizer": {"on": false, "bands": media::Bands::FLAT},
+            "skip_silence": false,
         },
         "subtitle_speed": null,
         "picture": {

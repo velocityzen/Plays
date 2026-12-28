@@ -20,10 +20,11 @@ fn however_it_is_told_to_run_it_never_goes_back_nor_past_how_far_it_was_told(tc:
     let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(24));
     let (mut was, mut most) = (0.0, f64::INFINITY);
     for _ in 0..steps {
-        match tc.draw(gs::integers::<u8>().max_value(5)) {
+        match tc.draw(gs::integers::<u8>().max_value(6)) {
             0 => clock.pause(),
             1 => clock.start(),
             2 => clock.set_rate(tc.draw(gs::sampled_from(vec![0.25, 0.5, 1.0, 2.0, 4.0]))),
+            6 => clock.try_set_pace(tc.draw(gs::sampled_from(vec![0.25, 1.0, 4.0]))),
             3 => {
                 let until = Duration::from_millis(millis(&tc)).as_secs_f64();
                 clock.run_until(Some(until));

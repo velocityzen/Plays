@@ -96,6 +96,7 @@ mod moving;
 pub mod nudge;
 pub mod orientation;
 pub mod output;
+mod pace;
 pub mod picking;
 pub mod picture;
 pub mod player;

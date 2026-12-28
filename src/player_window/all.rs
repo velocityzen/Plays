@@ -291,6 +291,22 @@ impl Blocks {
         self.each_with_sound(cx, |view, cx| view.turn_same_loudness(|_| on, cx));
     }
 
+    /// Turns skip silence on or off for all blocks with sound, except live
+    /// streams.
+    ///
+    /// `turn` gets `true` if it is on for all these blocks, and returns the
+    /// new state.
+    pub fn turn_skip_silence(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let on = turn(self.all(cx, |view| {
+            !view.can_skip_silence() || view.effects().skip_silence
+        }));
+        self.each(cx, |view, cx| {
+            if view.can_skip_silence() {
+                view.turn_skip_silence(|_| on, cx);
+            }
+        });
+    }
+
     /// Turns the equalizer on or off for all blocks with sound.
     ///
     /// `turn` gets `true` if it is on for all these blocks, and returns the

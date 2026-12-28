@@ -115,6 +115,7 @@ fn effects_turn_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
             "dialogue_boost": false,
             "same_loudness": false,
             "equalizer": {"on": false, "bands": media::Bands::FLAT},
+            "skip_silence": false,
         })
     );
 }
@@ -168,7 +169,10 @@ fn effects_for_each_pass_over_blocks_they_dont_change(cx: &mut TestAppContext) {
             nothing.clone()
         ]
     );
-    let ways: [(&str, &str, IsOn); 3] = [
+    let ways: [(&str, &str, IsOn); 4] = [
+        ("skip_silence", "Skip silence", |effects| {
+            effects.skip_silence
+        }),
         ("equalizer", "Equalizer", |effects| effects.equalizer.on),
         ("night_mode", "Night mode", |effects| effects.night_mode),
         ("same_loudness", "Same loudness", |effects| {
@@ -187,10 +191,19 @@ fn effects_for_each_pass_over_blocks_they_dont_change(cx: &mut TestAppContext) {
     }
 }
 
-/// The same loudness turns on and off for one block, for each in a window,
-/// and for each everywhere.
 #[gpui::test]
 fn the_same_loudness_turns_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
+    turns_on_and_off_for_a_block_or_each("same_loudness", |effects| effects.same_loudness, cx);
+}
+
+#[gpui::test]
+fn skip_silence_turns_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
+    turns_on_and_off_for_a_block_or_each("skip_silence", |effects| effects.skip_silence, cx);
+}
+
+/// `effect` turns on and off for one block, for each in a window, and for each
+/// everywhere.
+fn turns_on_and_off_for_a_block_or_each(effect: &str, is_on: IsOn, cx: &mut TestAppContext) {
     let (blocks, cx) = playing(vec![fixture("tone.m4a"), fixture("tune.flac")], cx);
     let first = blocks[0].read_with(&cx, |view, _| view.id().to_string());
     let run = |command: &str| {
@@ -200,25 +213,25 @@ fn the_same_loudness_turns_on_and_off_for_a_block_or_each(cx: &mut TestAppContex
         };
         TestAppContext::update(&cx, |cx| api::run(ask(command), cx)).unwrap();
         cx.run_until_parked();
-        let on =
-            |block: &Entity<Block>| block.read_with(&cx, |view, _| view.effects().same_loudness);
-        let toggle = "block.audio.same_loudness.toggle";
-        let target = ask(toggle).target;
-        let state = TestAppContext::update(&cx, |cx| api::state(toggle, &target, cx));
+        let on = |block: &Entity<Block>| block.read_with(&cx, |view, _| is_on(view.effects()));
+        let toggle = format!("block.audio.{effect}.toggle");
+        let target = ask(&toggle).target;
+        let state = TestAppContext::update(&cx, |cx| api::state(&toggle, &target, cx));
         assert_eq!(state.unwrap(), Value::from(on(&blocks[0])));
         [on(&blocks[0]), on(&blocks[1])]
     };
-    for (command, is) in [
-        ("block.audio.same_loudness.toggle", [true, false]),
-        ("block.audio.same_loudness.on", [true, false]),
-        ("window.audio.same_loudness.toggle", [true, true]),
-        ("window.audio.same_loudness.toggle", [false, false]),
-        ("app.audio.same_loudness.on", [true, true]),
-        ("block.audio.same_loudness.off", [false, true]),
-        ("window.audio.same_loudness.off", [false, false]),
-        ("window.audio.same_loudness.on", [true, true]),
-        ("app.audio.same_loudness.off", [false, false]),
+    for (scope, way, is) in [
+        ("block", "toggle", [true, false]),
+        ("block", "on", [true, false]),
+        ("window", "toggle", [true, true]),
+        ("window", "toggle", [false, false]),
+        ("app", "on", [true, true]),
+        ("block", "off", [false, true]),
+        ("window", "off", [false, false]),
+        ("window", "on", [true, true]),
+        ("app", "off", [false, false]),
     ] {
-        assert_eq!(run(command), is, "{command}");
+        let command = format!("{scope}.audio.{effect}.{way}");
+        assert_eq!(run(&command), is, "{command}");
     }
 }

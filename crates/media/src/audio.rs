@@ -21,6 +21,10 @@
 //! A player that plays faster or slower keeps its pitch. A new speed is heard
 //! immediately, also for audio that is already queued.
 //!
+//! With [`Effects::skip_silence`], the pauses in the sound play at
+//! [`MAX_SPEED`]. The decoder finds them ([`AudioChunk::pauses`]). The clock
+//! runs as fast as what is heard, so the picture stays with the sound.
+//!
 //! # Effects
 //!
 //! With an effect on ([`AudioSource::set_effects`]), or a volume above 100%,
@@ -51,6 +55,7 @@
 //! moment.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -59,8 +64,9 @@ use effects::{Chain, Effects, MAX_FEED, Shape, loudness_gain};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
+use super::pace::Pace;
 use super::spectrum::Heard;
-use super::tempo::Stretch;
+use super::tempo::{MAX_SPEED, Stretch};
 use test_hooks::{Unhooked, changed};
 
 /// The number of channels of every source. The samples are interleaved: left,
@@ -110,6 +116,10 @@ pub struct AudioChunk {
     /// Whether the dialogue boost made the samples louder, so that some can be
     /// past full scale.
     pub boosted: bool,
+    /// The pauses that are known since this chunk, as media times in seconds. A
+    /// pause can start in the chunks before it, but it ends well before the end
+    /// of this one.
+    pub pauses: Vec<Range<f64>>,
 }
 
 impl AudioChunk {
@@ -130,6 +140,7 @@ impl AudioChunk {
             pos: 0,
             rate,
             boosted: self.boosted,
+            pauses: self.pauses.clone(),
         }
     }
 }
@@ -194,10 +205,10 @@ pub struct AudioQueue {
     /// The loudness of the sound in LUFS, if it's known, as the mixer last
     /// heard.
     loudness: Option<f32>,
-    /// The speed of what the chain holds, and the media time where that
-    /// ends.
-    held_speed: f64,
+    /// The media time where what the chain holds ends.
     held_to: f64,
+    /// How fast the last of what was taken for the output plays.
+    pace: Pace,
     coming: Coming,
     /// Sound before this goes unheard as it's queued, as a frame step
     /// moved the clock past it with no seek.
@@ -219,8 +230,8 @@ impl AudioQueue {
             block: vec![0.0; MAX_FEED * SOURCE_CHANNELS],
             effects: Effects::default(),
             loudness: None,
-            held_speed: 1.0,
             held_to: 0.0,
+            pace: Pace::new(),
             coming: Coming::default(),
             passed_to: None,
             until: None,
@@ -234,6 +245,7 @@ impl AudioQueue {
         self.serial = serial;
         self.stretch.reset();
         self.chain.reset();
+        self.pace.clear();
         self.coming = Coming::More;
         self.passed_to = None;
         self.until = None;
@@ -327,17 +339,56 @@ impl AudioQueue {
             + self.chain_seconds(chained)
     }
 
-    /// How much of the media `frames` that the chain holds are, in seconds.
+    /// How much of the media the last `frames` that the chain took are, in
+    /// seconds.
     fn chain_seconds(&self, frames: usize) -> f64 {
-        frames as f64 * self.held_speed / f64::from(self.rate)
+        self.pace.last(self.seconds(frames), 1.0).0
     }
 
-    /// Media time of the next frame that will be heard.
-    fn read_pts(&self) -> Option<f64> {
-        match self.chain.held() {
-            0 => self.next_pts(),
-            held => Some(self.held_to - self.chain_seconds(held)),
+    /// How long `frames` are heard, in seconds.
+    fn seconds(&self, frames: usize) -> f64 {
+        frames as f64 / f64::from(self.rate)
+    }
+
+    /// Media time of what was given to the output `latency` seconds before the
+    /// next frame: at `speed`, where it isn't known how fast that played.
+    fn heard_before(&self, latency: f64, speed: f64) -> Option<f64> {
+        let held = self.chain.held();
+        let to = match held {
+            0 => self.next_pts()?,
+            _ => self.held_to,
+        };
+        Some(to - self.pace.last(self.seconds(held) + latency, speed).0)
+    }
+
+    /// How fast that plays which was given to the output `latency` seconds
+    /// before the last `written` frames, as `heard_before`.
+    fn speed_before(&self, written: usize, latency: f64, speed: f64) -> f64 {
+        let since = self.seconds(self.chain.held() + written) + latency;
+        self.pace.last(since, speed).1
+    }
+
+    /// How fast what's next plays, its player playing at `speed`: a pause as
+    /// fast as can be, but no further than to its end.
+    fn next_speed(&self, speed: f64) -> f64 {
+        if !self.effects.skip_silence {
+            return speed;
         }
+        let Some(from) = self.next_pts() else {
+            return speed;
+        };
+        let step = self.stretch.step_seconds();
+        let waiting = self.chunks.iter().filter(|chunk| !chunk.played());
+        let mut to = from;
+        for pause in waiting.flat_map(|chunk| &chunk.pauses) {
+            if pause.start <= to {
+                to = to.max(pause.end);
+            }
+            if to - from >= step * MAX_SPEED {
+                break;
+            }
+        }
+        ((to - from) / step).min(MAX_SPEED).max(speed)
     }
 
     /// Media time of the next frame to take, which what the chain holds is
@@ -406,7 +457,6 @@ impl AudioQueue {
         speed: f64,
         heard: &Heard,
     ) -> (usize, f32) {
-        self.held_speed = speed;
         let mut block = std::mem::take(&mut self.block);
         let mut peak = 0.0f32;
         let mut written = 0;
@@ -440,7 +490,7 @@ impl AudioQueue {
     fn take_into(&mut self, mix: &mut [f32], gain: f32, speed: f64, heard: &Heard) -> (usize, f32) {
         // Once a stretch has some, it plays on through it, at its own speed
         // too, so what it holds is heard.
-        if speed != 1.0 || self.stretch.is_active() {
+        if speed != 1.0 || self.stretch.is_active() || self.next_speed(speed) != speed {
             self.stretch_into(mix, gain, speed, heard)
         } else {
             self.copy_into(mix, gain, heard)
@@ -468,6 +518,7 @@ impl AudioQueue {
             written += n;
             self.buffered_frames -= n;
         }
+        self.pace.played(self.seconds(written), 1.0);
         (written, peak)
     }
 
@@ -483,7 +534,7 @@ impl AudioQueue {
         let mut peak = 0.0f32;
         let mut written = 0;
         while written < frames {
-            if self.stretch.ready().is_empty() && !self.next_window(speed) {
+            if self.stretch.ready().is_empty() && !self.next_window(self.next_speed(speed)) {
                 break;
             }
             let ready = self.stretch.ready();
@@ -493,6 +544,8 @@ impl AudioQueue {
             peak = add(dst, ready, gain).max(peak);
             heard.keep(ready);
             self.stretch.take(n);
+            self.pace
+                .played(self.seconds(n), self.stretch.ready_speed());
             written += n;
         }
         (written, peak)
@@ -626,6 +679,8 @@ pub struct AudioSource {
     pub started_by_previous: AtomicBool,
     /// The serial that the previous source had when it ended.
     pub previous_serial: AtomicU64,
+    /// It doesn't play, so the output will have played all it was given of it.
+    rested: AtomicBool,
     /// It was run into in this mix, after the one before it ran out, and
     /// mixed from there: not again from the start.
     run_into_now: AtomicBool,
@@ -663,6 +718,7 @@ impl AudioSource {
             then: Mutex::new(None),
             started_by_previous: AtomicBool::new(false),
             previous_serial: AtomicU64::new(0),
+            rested: AtomicBool::new(false),
             run_into_now: AtomicBool::new(false),
         }
     }
@@ -710,8 +766,9 @@ impl AudioSource {
 
     /// Sets the effects that are on.
     ///
-    /// Night mode is heard at once. The dialogue boost is heard with the next
-    /// decoded sound, after what is queued.
+    /// Night mode is heard at once, and a pause is skipped from now on. The
+    /// dialogue boost is heard with the next decoded sound, after what is
+    /// queued.
     pub fn set_effects(&self, effects: Effects) {
         *self.effects.lock() = effects;
     }
@@ -1100,6 +1157,7 @@ impl Mixer {
             }
             if !source.playing.load(Ordering::Relaxed) {
                 source.peak.store(0.0);
+                source.rested.store(true, Ordering::Relaxed);
                 continue;
             }
             source.ring_if_due();
@@ -1113,23 +1171,34 @@ impl Mixer {
                 continue;
             }
             let delay = f64::from(source.delay.load());
+            let speed = f64::from(source.speed.load());
             if source.elsewhere.load(Ordering::Relaxed) {
                 if let Some(now) = source.clock.try_now() {
                     queue.skip_to(now - delay);
                     source.publish(queue);
                 }
+                source.clock.try_set_pace(speed);
+                source.rested.store(true, Ordering::Relaxed);
                 source.peak.store(0.0);
                 continue;
             }
-            let speed = f64::from(source.speed.load());
-            if let Some(pts) = queue.read_pts() {
-                // What we write now is heard `latency` seconds from now,
-                // as far again on at its speed, and goes with the picture
-                // `delay` seconds later.
-                source.clock.sync(pts - latency * speed + delay, now);
+            if source.rested.swap(false, Ordering::Relaxed) {
+                queue.pace.clear();
             }
+            // What we write now is heard `latency` seconds from now, and now
+            // what was written as long ago is. It goes with the picture `delay`
+            // seconds later.
+            let hears = queue.heard_before(latency, speed);
             source.heard.heard_in(latency, queue.rate);
             let written = play(source, queue, mix, master);
+            match hears {
+                Some(pts) => {
+                    let speed = queue.speed_before(written, latency, speed);
+                    source.clock.sync(pts + delay, speed, now);
+                }
+                // The picture goes on without sound.
+                None => source.clock.try_set_pace(speed),
+            }
             // Its file's sound ran out partway through: what it runs into
             // is heard from there. Or right at the end, nothing left: what
             // it runs into is heard from the next mix on, run into now, as

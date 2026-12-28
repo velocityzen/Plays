@@ -217,8 +217,12 @@ struct Inner {
     base: f64,
     /// When the clock is running, the instant `base` was recorded at.
     anchor: Option<Instant>,
-    /// Media seconds a second: 1 at the media's own speed.
+    /// Media seconds a second, as its player plays: 1 at the media's own
+    /// speed.
     rate: f64,
+    /// Media seconds a second now, as its sound is heard: more than `rate` in a
+    /// pause that is skipped.
+    pace: f64,
     /// As far as it runs on by itself, if there's such a time.
     until: Option<f64>,
 }
@@ -235,12 +239,24 @@ impl Inner {
 
     /// Media time at `at`, running from `anchor`, as far as it runs.
     fn at(&self, anchor: Instant, at: Instant) -> f64 {
-        let on = self.base + at.saturating_duration_since(anchor).as_secs_f64() * self.rate;
+        let on = self.base + at.saturating_duration_since(anchor).as_secs_f64() * self.pace;
         match self.until {
             // Set past it, it holds where it was set.
             Some(until) => on.min(until.max(self.base)),
             None => on,
         }
+    }
+
+    /// From `at`, it runs at `pace`.
+    fn set_pace(&mut self, pace: f64, at: Instant) {
+        if pace == self.pace {
+            return;
+        }
+        self.base = self.read_at(at);
+        if self.anchor.is_some() {
+            self.anchor = Some(at);
+        }
+        self.pace = pace;
     }
 }
 
@@ -269,6 +285,7 @@ impl Clock {
                 base: 0.0,
                 anchor: None,
                 rate: 1.0,
+                pace: 1.0,
                 until: None,
             }),
             time,
@@ -335,16 +352,28 @@ impl Clock {
         self.inner.lock().read_at(at)
     }
 
-    /// Returns `true` if the clock runs, and faster than the normal speed.
+    /// Returns `true` if the clock runs, and now faster than the normal speed.
     pub fn runs_fast(&self) -> bool {
         let inner = self.inner.lock();
-        inner.anchor.is_some() && inner.rate > 1.0
+        inner.anchor.is_some() && inner.pace > 1.0
     }
 
-    /// Returns the speed in media seconds per second. The value is also valid
-    /// while the clock is paused.
+    /// Returns the speed of the player in media seconds per second. The value is
+    /// also valid while the clock is paused.
+    ///
+    /// The clock can run faster than this for a moment. See
+    /// [`pace`](Self::pace).
     pub fn rate(&self) -> f64 {
         self.inner.lock().rate
+    }
+
+    /// Returns how fast the clock runs now, in media seconds per second. The
+    /// value is also valid while the clock is paused.
+    ///
+    /// This is the [`rate`](Self::rate), and more while the player skips a pause
+    /// in the sound.
+    pub fn pace(&self) -> f64 {
+        self.inner.lock().pace
     }
 
     /// Sets the media time where the clock holds, or `None` for no limit.
@@ -370,11 +399,20 @@ impl Clock {
     pub fn set_rate(&self, rate: f64) {
         let at = self.time.now();
         let mut inner = self.inner.lock();
-        inner.base = inner.read_at(at);
-        if inner.anchor.is_some() {
-            inner.anchor = Some(at);
-        }
+        inner.set_pace(rate, at);
         inner.rate = rate;
+    }
+
+    /// From now on, the clock runs at `pace`, in media seconds per second. The
+    /// [`rate`](Self::rate) of the player stays the same.
+    ///
+    /// The audio mixer uses this. If another thread uses the clock at this
+    /// moment, this does nothing, because the mixer must not wait.
+    pub fn try_set_pace(&self, pace: f64) {
+        let at = self.time.now();
+        if let Some(mut inner) = self.inner.try_lock() {
+            inner.set_pace(pace, at);
+        }
     }
 
     /// Moves the clock to the media time `time`. A running clock continues
@@ -404,13 +442,14 @@ impl Clock {
     }
 
     /// Aligns a running clock with the media time `time`, which is heard at
-    /// the instant `at`.
+    /// the instant `at`. From then on, the clock runs at `pace`, in media seconds
+    /// per second.
     ///
     /// The audio mixer calls this. A small difference is corrected in small
     /// steps, and a difference of more than 0.08 seconds at once. If another
     /// thread uses the clock at this moment, this does nothing, because the
     /// mixer must not wait. The next call then corrects the clock.
-    pub fn sync(&self, time: f64, at: Instant) {
+    pub fn sync(&self, time: f64, pace: f64, at: Instant) {
         let Some(mut inner) = self.inner.try_lock() else {
             return;
         };
@@ -419,6 +458,7 @@ impl Clock {
         };
         let current = inner.at(anchor, at);
         let drift = time - current;
+        inner.pace = pace;
         inner.base = if drift.abs() > SNAP_THRESHOLD {
             time
         } else {

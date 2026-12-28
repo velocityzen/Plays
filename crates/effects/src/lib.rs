@@ -9,7 +9,8 @@
 //! channel to stereo.
 //!
 //! A [`LoudnessMeter`] measures how loud a whole file is, and
-//! [`loudness_gain`] then makes all files equally loud.
+//! [`loudness_gain`] then makes all files equally loud. [`Pauses`] finds the
+//! parts without sound, so that the player can play them faster.
 //!
 //! The limiter looks a few milliseconds ahead, so it can turn the sound down
 //! before a loud moment. The chain therefore takes a little more sound than it
@@ -62,6 +63,7 @@ mod dialogue;
 mod equalizer;
 mod limiter;
 mod loudness;
+mod pauses;
 mod ramp;
 
 use serde::{Deserialize, Serialize};
@@ -70,6 +72,7 @@ pub use chain::{Chain, MAX_FEED, Shape};
 pub use dialogue::DialogueBoost;
 pub use equalizer::{BAND_FREQUENCIES, BANDS, Bands, Equalizer, MAX_BAND_GAIN};
 pub use loudness::{LoudnessMeter, loudness_gain};
+pub use pauses::Pauses;
 
 /// The number of channels of the sound. The samples are interleaved: left,
 /// then right.
@@ -90,6 +93,8 @@ pub struct Effects {
     pub same_loudness: bool,
     /// The equalizer, with its bands also while it is off.
     pub equalizer: Equalizer,
+    /// Whether pauses in the sound play faster.
+    pub skip_silence: bool,
 }
 
 impl Effects {
@@ -105,6 +110,7 @@ impl Effects {
             } else {
                 before.equalizer
             },
+            skip_silence: self.skip_silence || before.skip_silence,
         }
     }
 }

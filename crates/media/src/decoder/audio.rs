@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail};
+use effects::Pauses;
 use ffmpeg::util::{channel_layout::ChannelLayout, format::Sample};
 use ffmpeg::{Dictionary, Packet, codec, frame};
 use ffmpeg_next as ffmpeg;
@@ -17,6 +18,7 @@ use ffmpeg_safe::{Layout, Resampler};
 use super::center::Center;
 use super::{Session, StreamInfo, codec_name};
 use crate::audio::{AudioChunk, AudioSource, SOURCE_CHANNELS};
+use crate::tempo::MAX_SPEED;
 
 /// Decoded audio kept ahead of the playhead.
 const AUDIO_QUEUE_SECONDS: f64 = 0.75;
@@ -46,6 +48,8 @@ pub(super) struct AudioDecoder {
     resampler: Option<Resampler>,
     /// The center channel of what goes through the resampler, if it has one.
     center: Option<Center>,
+    /// Finds its pauses, which play faster if they're to be skipped.
+    pauses: Pauses,
     decoded: frame::Audio,
     next_pts: Option<f64>,
     /// Its sound is due from where playing started, or a seek went, so a
@@ -79,6 +83,7 @@ impl AudioDecoder {
             time_base: f64::from(stream.time_base),
             resampler: None,
             center: None,
+            pauses: Pauses::new(),
             decoded: frame::Audio::empty(),
             next_pts: None,
             due_from_the_start: false,
@@ -91,16 +96,25 @@ impl AudioDecoder {
         codec_name(self.decoder.id())
     }
 
-    /// How fast it plays, which it decodes ahead for.
+    /// How fast it plays.
     fn speed(&self) -> f64 {
         f64::from(self.source.speed.load())
     }
 
-    /// Whether there's room for more: as much as plays for as long at its
-    /// speed, faster or not.
+    /// How much of its sound is kept queued, in seconds: as much as plays for
+    /// as long at its speed, faster or not, and in its pauses.
+    fn ahead(&self) -> f64 {
+        let fastest = if self.source.effects().skip_silence {
+            MAX_SPEED
+        } else {
+            self.speed().max(1.0)
+        };
+        AUDIO_QUEUE_SECONDS * fastest
+    }
+
+    /// Whether there's room for more.
     pub(super) fn has_room(&self) -> bool {
-        let ahead = AUDIO_QUEUE_SECONDS * self.speed().max(1.0);
-        self.source.queued().1 < ahead
+        self.source.queued().1 < self.ahead()
     }
 
     /// How soon the mixer, playing, makes room for more.
@@ -108,9 +122,7 @@ impl AudioDecoder {
         if !self.source.playing.load(Ordering::Relaxed) {
             return None;
         }
-        let speed = self.speed();
-        let ahead = AUDIO_QUEUE_SECONDS * speed.max(1.0);
-        let over = (self.source.queued().1 - ahead) / speed;
+        let over = (self.source.queued().1 - self.ahead()) / self.speed();
         Some(Duration::from_secs_f64(over.max(0.0)).max(AUDIO_ROOM_WAIT))
     }
 
@@ -257,7 +269,7 @@ impl AudioDecoder {
     /// Queue `samples`, with more of their center in them if `boosted`, at
     /// `rate` from `pts`, but for what's before where the last seek went.
     fn push(
-        &self,
+        &mut self,
         mut pts: f64,
         mut samples: Vec<f32>,
         boosted: bool,
@@ -273,12 +285,18 @@ impl AudioDecoder {
             pts += skip as f64 / f64::from(rate);
         }
         if !samples.is_empty() {
+            let mut pauses = self.pauses.hear(pts, &samples, rate);
+            // A live stream comes no faster than it plays.
+            if !pauses.is_empty() && session.shared.info().is_some_and(|info| info.live) {
+                pauses.clear();
+            }
             self.source.push(AudioChunk {
                 pts,
                 samples,
                 pos: 0,
                 rate,
                 boosted,
+                pauses,
             });
         }
     }

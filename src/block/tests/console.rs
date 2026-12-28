@@ -1,5 +1,6 @@
 use super::*;
 use media::details::{AudioDetails, ContainerDetails, VideoDetails};
+use media::tracks::Track;
 
 #[test]
 fn numbers_read_as_people_write_them() {
@@ -275,6 +276,29 @@ fn says_the_sounds_effects_where_they_change_it() {
     assert_eq!(effects(false, false, true), None);
 }
 
+/// A file with this loudness.
+fn with_loudness(loudness: f32) -> MediaInfo {
+    MediaInfo {
+        tracks: vec![Track {
+            index: 1,
+            kind: TrackKind::Audio,
+            language: None,
+            title: None,
+            codec: "flac".to_owned(),
+            format: None,
+            default: true,
+            forced: false,
+            hearing_impaired: false,
+            file: None,
+            class: None,
+            loudness: Some(loudness),
+            captions: None,
+        }],
+        audio_track: Some(1),
+        ..MediaInfo::default()
+    }
+}
+
 /// Playing every file at the same loudness, it says the file's own.
 #[test]
 fn says_the_loudness_of_the_sound_once_its_known() {
@@ -283,22 +307,41 @@ fn says_the_loudness_of_the_sound_once_its_known() {
         same_loudness: true,
         ..Effects::default()
     };
-    let row = |loudness| effects_row(same, &sound, loudness).unwrap();
-    assert_eq!(row(Some(-9.26)), "same loudness (-9.3 LUFS)");
-    assert_eq!(row(None), "same loudness (not known yet)");
-    assert_eq!(effects_row(Effects::default(), &sound, Some(-9.0)), None);
+    let unknown = MediaInfo::default();
+    let known = with_loudness(-9.26);
+    let row = |info| effects_row(same, &sound, info).unwrap();
+    assert_eq!(row(&known), "same loudness (-9.3 LUFS)");
+    assert_eq!(row(&unknown), "same loudness (not known yet)");
+    assert_eq!(effects_row(Effects::default(), &sound, &known), None);
     let mut equalized = same;
     equalized.equalizer.on = true;
     assert_eq!(
-        effects_row(equalized, &sound, Some(-9.26)).unwrap(),
+        effects_row(equalized, &sound, &known).unwrap(),
         "same loudness (-9.3 LUFS) · equalizer"
     );
+}
+
+/// A live stream plays its pauses as long as they are.
+#[test]
+fn says_its_silence_is_skipped_but_not_a_live_streams() {
+    let skips = Effects {
+        skip_silence: true,
+        ..Effects::default()
+    };
+    let row = |live| {
+        let info = MediaInfo {
+            live,
+            ..MediaInfo::default()
+        };
+        effects_row(skips, &AudioDetails::default(), &info)
+    };
+    assert_eq!(row(false).unwrap(), "skip silence");
+    assert_eq!(row(true), None);
 }
 
 #[test]
 fn says_the_subtitles_speed_where_theyre_sped_up_or_slowed_down() {
     use media::fitting::speeds;
-    use media::tracks::Track;
 
     let info = MediaInfo {
         tracks: vec![Track {
