@@ -1,5 +1,6 @@
 use gpui::TestAppContext;
 
+use super::super::loudness::tests::tone;
 use super::super::tests::opened;
 use super::*;
 use crate::testing::{self, fixture};
@@ -7,6 +8,21 @@ use media::Orientation;
 use media::fitting::speeds;
 use media::framing::{ASPECT_RATIOS, CROPS};
 use media::hdr::ToneCurve;
+
+/// The file as it is.
+fn plain() -> PlayedAs {
+    PlayedAs {
+        picture: Adjustments::default(),
+        audio_delay: 0.0,
+        subtitle_delay: 0.0,
+        subtitle_speed: Speed::AsTimed,
+        tone: Tone::Auto,
+        deinterlace: false,
+        deblocking: Deblocking::Off,
+        effects: Effects::default(),
+        loudness: None,
+    }
+}
 
 #[gpui::test]
 fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppContext) {
@@ -30,6 +46,11 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         tone: Tone::Curve(ToneCurve::ALL[1]),
         deinterlace: true,
         deblocking: Deblocking::Strong,
+        effects: Effects {
+            night_mode: true,
+            ..Effects::default()
+        },
+        loudness: None,
     };
     block.update(&mut cx, |block, cx| block.play_as(played, cx));
     block.read_with(&cx, |block, _| {
@@ -41,19 +62,11 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         assert_eq!(block.tone(), played.tone);
         assert!(block.deinterlaces());
         assert_eq!(block.deblocking(), Deblocking::Strong);
+        assert_eq!(block.effects(), played.effects);
         assert!(block.osd().is_none(), "no note");
     });
 
-    let plain = PlayedAs {
-        picture: Adjustments::default(),
-        audio_delay: 0.0,
-        subtitle_delay: 0.0,
-        subtitle_speed: Speed::AsTimed,
-        tone: Tone::Auto,
-        deinterlace: false,
-        deblocking: Deblocking::Off,
-    };
-    block.update(&mut cx, |block, cx| block.play_as(plain, cx));
+    block.update(&mut cx, |block, cx| block.play_as(plain(), cx));
     block.read_with(&cx, |block, _| {
         assert_eq!(block.adjustments(), Adjustments::default());
         assert_eq!(block.player().audio_delay(), 0.0);
@@ -61,5 +74,79 @@ fn played_as_asked_a_block_takes_it_all_at_once_with_no_note(cx: &mut TestAppCon
         assert_eq!(block.tone(), Tone::Auto);
         assert!(!block.deinterlaces());
         assert_eq!(block.deblocking(), Deblocking::Off);
+        assert_eq!(block.effects(), Effects::default());
+    });
+}
+
+/// The loudness that the other Plays knows of a file is used once the file is
+/// open, for its own track alone, and what its tags say goes before it.
+#[gpui::test]
+fn a_file_is_as_loud_as_the_other_plays_says(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    let effects = Effects {
+        same_loudness: true,
+        ..Effects::default()
+    };
+    // As it's played before it's open.
+    let mut heard = |file: std::path::PathBuf, track: usize| {
+        block.update(&mut cx, |block, cx| {
+            block.open_in_place(media::Source::File(file), cx);
+            let played = PlayedAs {
+                effects,
+                loudness: Some(Measured {
+                    track,
+                    loudness: -30.0,
+                }),
+                ..plain()
+            };
+            assert!(!block.player().is_known());
+            block.play_as(played, cx);
+        });
+        testing::wait_until(&mut cx, |cx| {
+            block.update(cx, |block, cx| {
+                block.background_tick(cx);
+                block.player().is_known() && block.sent_loudness.is_none()
+            })
+        });
+        block.read_with(&cx, |block, _| {
+            assert_eq!(block.effects(), effects);
+            block.player().info().unwrap().loudness()
+        })
+    };
+    assert_eq!(heard(fixture("clip-subs.mkv"), 1), Some(-30.0));
+    let picture = heard(fixture("clip-chapters.mkv"), 0);
+    assert_ne!(picture, Some(-30.0), "its picture's");
+    let tags = ["REPLAYGAIN_TRACK_GAIN=+2.00 dB"];
+    let tagged = tone("received-10.flac", 10.0, &tags);
+    assert_eq!(heard(tagged, 0), Some(-20.0));
+}
+
+/// What it says of one file is not true of the next.
+#[gpui::test]
+fn another_file_is_not_as_loud_as_the_one_before(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    let block = opened(window, &mut cx);
+    block.update(&mut cx, |block, cx| {
+        let played = PlayedAs {
+            loudness: Some(Measured {
+                track: 1,
+                loudness: -30.0,
+            }),
+            ..plain()
+        };
+        block.play_as(played, cx);
+        block.play_instead(fixture("clip-subs.mkv"), cx);
+        assert_eq!(block.sent_loudness, None);
     });
 }

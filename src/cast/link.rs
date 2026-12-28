@@ -34,12 +34,13 @@ use super::target::{
 use crate::hooks::{Unhooked, changed};
 use crate::settings::SubtitleStyle;
 use crate::time::Seconds;
-use media::Tags;
 use media::decoder::pool;
 use media::framing;
 use media::hdr::ToneMapping;
+use media::loudness::Measured;
 use media::tempo::{MAX_SPEED, MIN_SPEED};
 use media::text_encoding;
+use media::{Effects, Tags};
 
 /// How often the device is asked what it's doing.
 pub(super) const STATUS_POLL: Duration = Duration::from_millis(500);
@@ -124,6 +125,11 @@ pub struct Changes {
     /// The filters for the video frames, which deinterlace and deblock. They
     /// run only if the video is re-encoded for another reason.
     pub filters: Filters,
+    /// The sound effects that are on. The stream server cannot skip silence.
+    pub effects: Effects,
+    /// The loudness of the audio track that is cast, if it is known, for the
+    /// effect that plays every file at the same loudness.
+    pub loudness: Option<Measured>,
 }
 
 impl Default for Changes {
@@ -137,6 +143,8 @@ impl Default for Changes {
             picture: framing::Adjustments::default(),
             tone: ToneMapping::default(),
             filters: Filters::default(),
+            effects: Effects::default(),
+            loudness: None,
         }
     }
 }
@@ -151,6 +159,8 @@ impl Changes {
             adjustments: self.adjustments,
             tone: self.tone,
             filters: self.filters,
+            effects: self.effects,
+            loudness: self.loudness.map(|measured| measured.loudness),
             ..request
         }
     }
@@ -189,6 +199,11 @@ pub enum Phase {
         deblocks: bool,
         /// Whether the sound has the same delay as here.
         delays_sound: bool,
+        /// Whether the sound has the same effects as here, except that its
+        /// pauses can be as long as they are.
+        changes_sound: bool,
+        /// Whether pauses play faster if they do here.
+        skips_silence: bool,
     },
     /// The cast is over, because the device is gone or cannot play the media.
     Over(Error),
@@ -222,6 +237,7 @@ enum Command {
     Reload {
         video: Pick,
         audio: Pick,
+        loudness: Option<Measured>,
         start: f64,
         autoplay: bool,
     },
@@ -651,12 +667,14 @@ impl Link {
     ///
     /// The device loads the media again at the current position. A device that
     /// plays the media itself changes the streams without loading it again.
-    pub fn reload(&mut self, video: Pick, audio: Pick) {
+    /// `loudness` is that of the new audio stream, if it is known.
+    pub fn reload(&mut self, video: Pick, audio: Pick, loudness: Option<Measured>) {
         let (position, playing) = self.shown();
         self.send(
             Command::Reload {
                 video,
                 audio,
+                loudness,
                 start: position,
                 autoplay: playing,
             },
@@ -1151,12 +1169,18 @@ impl Worker {
                 let subtitles = self.played_subtitles();
                 self.tell_played(|played| played.subtitles = subtitles)
             }
-            Command::Reload { video, audio, .. } if self.profile.is_player => {
+            Command::Reload {
+                video,
+                audio,
+                loudness,
+                ..
+            } if self.profile.is_player => {
                 self.item.request.video = video;
                 self.item.request.audio = audio;
                 self.tell_played(|played| {
                     played.video = video;
                     played.audio = audio;
+                    played.changes.loudness = loudness;
                 })
             }
             Command::Changes { changes, .. } if self.profile.is_player => {
@@ -1206,12 +1230,14 @@ impl Worker {
             Command::Reload {
                 video,
                 audio,
+                loudness,
                 start,
                 autoplay,
             } => {
                 let request = CastRequest {
                     video,
                     audio,
+                    loudness: loudness.map(|measured| measured.loudness),
                     ..self.item.request.clone()
                 };
                 self.serve_again(request, self.item.subtitles.clone(), start, autoplay)
@@ -1415,6 +1441,7 @@ impl Worker {
                     && plan.adjustments == served.adjustments
                     && plan.tone == served.tone
                     && plan.filters == served.filters
+                    && plan.effects == served.effects
             })
     }
 
@@ -1467,6 +1494,8 @@ fn on(cast: &Cast, profile: &Profile) -> Phase {
             adjusts_picture: true,
             deblocks: true,
             delays_sound: true,
+            changes_sound: true,
+            skips_silence: true,
         };
     }
     Phase::On {
@@ -1475,6 +1504,8 @@ fn on(cast: &Cast, profile: &Profile) -> Phase {
         adjusts_picture: plan.adjustments.is_some(),
         deblocks: plan.filters.deblock != Deblock::Off,
         delays_sound: plan.audio_delay != 0.0,
+        changes_sound: plan.effects.is_some(),
+        skips_silence: false,
     }
 }
 

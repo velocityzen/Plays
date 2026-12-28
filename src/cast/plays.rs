@@ -560,6 +560,13 @@ pub(crate) fn changes(changes: &Changes) -> peers::Changes {
             filters::Deblock::Strong => "strong",
         }
         .to_owned(),
+        effects: changes.effects,
+        loudness: changes.loudness.and_then(|measured| {
+            Some(peers::Loudness {
+                stream: u32::try_from(measured.track).ok()?,
+                lufs: measured.loudness,
+            })
+        }),
     }
 }
 

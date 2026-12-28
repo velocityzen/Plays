@@ -417,6 +417,7 @@ pub(super) fn audio_work(
                 sample_rate: *sample_rate,
                 bit_rate: *bit_rate,
                 global_header,
+                effects: media.plan.effects,
             })?;
             let out = OutStream {
                 parameters: encoder.parameters(),

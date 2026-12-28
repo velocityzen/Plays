@@ -33,7 +33,7 @@ impl Center {
         };
         Ok(Some(Self {
             channel,
-            boost: DialogueBoost::new(output.2),
+            boost: DialogueBoost::new(output.2, usize::from(output.1.channels() as u16)),
             resampler: Resampler::new(input, output, Dictionary::new())?,
         }))
     }

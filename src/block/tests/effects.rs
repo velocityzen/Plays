@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
 use super::*;
+use crate::block::block::loudness::tests::tone;
 use crate::block::osd::Osd;
 use crate::settings::Save;
 use crate::testing::{self, fixture, silent_clip, surround_sound};
@@ -301,4 +302,51 @@ fn a_file_opened_again_has_its_effects_if_settings_say_so(cx: &mut TestAppContex
         })
     });
     assert_eq!(again(&mut cx), NONE);
+}
+
+/// An effect that is on changes nothing in a sound that has nothing for it: no
+/// center channel, no flat equalizer, no loudness that is right already.
+/// Skip silence changes the time, not the sound.
+#[gpui::test]
+fn an_effect_changes_the_sound_only_where_it_does_something(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(fixture("tone.m4a"), cx);
+    let changes = |effects: Effects, cx: &mut VisualTestContext| {
+        block.update(cx, |view, cx| {
+            view.set_effects(effects, cx);
+            view.changes_sound()
+        })
+    };
+    let equalizer = |on, bands| Effects {
+        equalizer: Equalizer { on, bands },
+        ..NONE
+    };
+    let bass = Bands::FLAT.with_gain(0, 6.0);
+    let same_loudness = Effects {
+        same_loudness: true,
+        ..NONE
+    };
+    let skip_silence = Effects {
+        skip_silence: true,
+        ..NONE
+    };
+    for (effects, there) in [
+        (NONE, false),
+        (NIGHT, true),
+        (DIALOGUE, false),
+        (skip_silence, false),
+        (equalizer(true, bass), true),
+        (equalizer(true, Bands::FLAT), false),
+        (equalizer(false, bass), false),
+    ] {
+        assert_eq!(changes(effects, &mut cx), there, "{effects:?}");
+    }
+
+    play(&block, surround_sound(), &mut cx);
+    assert!(changes(DIALOGUE, &mut cx), "a center channel");
+    for (gain, there) in [("0.00", false), ("-6.00", true)] {
+        let tag = format!("REPLAYGAIN_TRACK_GAIN={gain} dB");
+        let name = format!("effects-gain{gain}.flac");
+        play(&block, tone(&name, 20.0, &[&tag]), &mut cx);
+        assert_eq!(changes(same_loudness, &mut cx), there, "{gain} dB");
+    }
 }

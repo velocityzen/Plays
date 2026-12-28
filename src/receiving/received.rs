@@ -33,6 +33,7 @@ use media::decoder;
 use media::fitting::{Speed, speeds};
 use media::framing::{ASPECT_RATIOS, Adjustments, CROPS, Ratio};
 use media::hdr::ToneCurve;
+use media::loudness::Measured;
 use media::picture::Tone;
 use media::tracks::TrackKind;
 use media::{Orientation, Source, Tags};
@@ -790,6 +791,11 @@ fn played_as(changes: &peers::Changes, tone: Tone, deblocking: Deblocking) -> Pl
         tone,
         deinterlace: changes.deinterlace,
         deblocking: Deblocking::from_key(&changes.deblock).unwrap_or(deblocking),
+        effects: changes.effects,
+        loudness: changes.loudness.map(|loudness| Measured {
+            track: loudness.stream as usize,
+            loudness: loudness.lufs,
+        }),
     }
 }
 

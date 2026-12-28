@@ -406,6 +406,9 @@ pub struct AudioInfo {
     /// This is also `true` for DSD, which has one bit for each sample but a
     /// much higher sample rate.
     pub deep: bool,
+    /// Whether one of several channels is the center, where films have most of
+    /// their dialogue.
+    pub center: bool,
 }
 
 /// The bits a second the master playlist of an HLS stream says that its
@@ -707,6 +710,9 @@ fn audio_info(parameters: &ffmpeg::codec::Parameters) -> AudioInfo {
                 parameters.id(),
                 Id::DSD_LSBF | Id::DSD_MSBF | Id::DSD_LSBF_PLANAR | Id::DSD_MSBF_PLANAR
             ),
+        center: ffmpeg_safe::Layout::of_parameters(parameters)
+            .center()
+            .is_some(),
     }
 }
 

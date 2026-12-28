@@ -32,8 +32,8 @@ pub use browser::{Browser, Found, Peer, SERVICE, advert, id_of};
 pub use capabilities::{Capabilities, Codec, Hdr, MAX_CHANNELS, MAX_PIXELS};
 pub use error::{Error, Result};
 pub use message::{
-    Changes, Command, Cover, Event, Load, MAX_CAST, PROTOCOL, Pick, State, Status, Subtitles,
-    cast_id, takes_class,
+    Changes, Command, Cover, Event, Load, Loudness, MAX_CAST, PROTOCOL, Pick, State, Status,
+    Subtitles, cast_id, takes_class,
 };
 pub use pairing::{Controller, Identity, Paired};
 pub use receiver::{Asked, Connection, Incoming, Receiver, Tells};

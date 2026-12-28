@@ -132,3 +132,46 @@ fn back_to_plain_it_settles_whatever_it_played(tc: TestCase) {
     let last = heard.len() - CHANNELS;
     assert_eq!(heard[last..], on[last..]);
 }
+
+/// Two of the channels of a surround sound, the others silent, are changed as
+/// the same stereo sound is. A sound of one channel is as loud as from two.
+#[hegel::test]
+fn sound_with_more_or_fewer_channels_is_changed_as_stereo_is(tc: TestCase) {
+    let sound = sound(&tc, 1.0, 4000);
+    let rate = rate(&tc);
+    let shapes = shapes(&tc);
+    let (frames, _) = sound.as_chunks::<CHANNELS>();
+    let heard = played_whole::<CHANNELS>(rate, &sound, &shapes);
+
+    let wide: Vec<f32> = (frames.iter())
+        .flat_map(|&[left, right]| [left, 0.0, 0.0, 0.0, right, 0.0])
+        .collect();
+    let wide = played_whole::<6>(rate, &wide, &shapes);
+    let of_two: Vec<f32> = (wide.as_chunks::<6>().0.iter())
+        .flat_map(|frame| [frame[0], frame[4]])
+        .collect();
+    assert_eq!(of_two, heard);
+
+    let left: Vec<f32> = frames.iter().map(|frame| frame[0]).collect();
+    let both: Vec<f32> = left.iter().flat_map(|&sample| [sample; 2]).collect();
+    let both = played_whole::<CHANNELS>(rate, &both, &shapes);
+    let alone = played_whole::<1>(rate, &left, &shapes);
+    let first: Vec<f32> = both.iter().copied().step_by(CHANNELS).collect();
+    assert_eq!(alone, first);
+}
+
+/// `sound` with `N` channels through a chain, shaped as the next of `shapes`
+/// every `MAX_FEED` frames.
+fn played_whole<const N: usize>(rate: u32, sound: &[f32], shapes: &[Shape]) -> Vec<f32> {
+    let mut chain = ChainOf::<N>::new(rate);
+    let mut heard = vec![0.0; sound.len()];
+    let mut taken = 0;
+    for (part, shape) in sound.chunks(MAX_FEED * N).zip(shapes.iter().cycle()) {
+        chain.feed(part, shape);
+        taken += chain.add_into(&mut heard[taken * N..]);
+    }
+    chain.finish();
+    taken += chain.add_into(&mut heard[taken * N..]);
+    assert_eq!(taken * N, sound.len());
+    heard
+}

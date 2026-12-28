@@ -55,6 +55,7 @@ not pause it or seek in it.
 | A file, unchanged    | Every song, in any format, stereo or surround                                      | ✅     |
 | A file it refuses    | Plays gives it again as a WAV of 16 or 24 bits. The next song goes as its own file | ✅     |
 | Another sound track  | A WAV, because the server plays the first track of a file                          | ✅     |
+| Sound effects        | A WAV with the effects                                                             | ✅     |
 | Seeking in either    | HTTP `Range`                                                                       | ✅     |
 | Sound with no length | The server refuses it, so live radio does not go                                   | —     |
 

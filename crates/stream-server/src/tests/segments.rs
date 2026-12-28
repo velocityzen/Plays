@@ -32,6 +32,7 @@ fn sound() -> Plan {
         audio: None,
         subtitles: None,
         audio_delay: 0.0,
+        effects: None,
         adjustments: None,
         tone: ::hdr::ToneMapping::default(),
         filters: filters::Filters::default(),

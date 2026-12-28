@@ -197,6 +197,13 @@ fn what_a_plays_asked_is_said_as_it_is() {
             ("Frame steps", "None".into()),
         ]
     );
+    let mut effects = Changes::default().effects;
+    effects.night_mode = true;
+    effects.dialogue_boost = true;
+    effects.same_loudness = true;
+    effects.skip_silence = true;
+    effects.equalizer.on = true;
+    effects.equalizer.bands = effects.equalizer.bands.with_gain(9, -1.5);
     let changed = Taken {
         volume: 0.25,
         muted: true,
@@ -218,6 +225,11 @@ fn what_a_plays_asked_is_said_as_it_is() {
             tone_curve: "bt2390".into(),
             deinterlace: true,
             deblock: "strong".into(),
+            effects,
+            loudness: Some(Loudness {
+                stream: 1,
+                lufs: -12.5,
+            }),
         },
         speed: 0.5,
         stepped: (3, 0),
@@ -232,7 +244,9 @@ fn what_a_plays_asked_is_said_as_it_is() {
                 "Changes",
                 "sound -0.5 s, subtitles +1.5 s, subtitles ×1.25, mirrored, turned 270°, \
                  aspect 2, cropped to 2.39, not by its own curves, tone curve bt2390, \
-                 deinterlaced, deblocked strong"
+                 deinterlaced, deblocked strong, night mode, dialogue boost, \
+                 same loudness, skip silence, equalizer 0 0 0 0 0 0 0 0 0 -1.5, \
+                 stream 1 at -12.5 LUFS"
                     .into()
             ),
             ("Speed", "×0.5".into()),

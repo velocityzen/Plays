@@ -2,16 +2,18 @@
 //! (`crate::receiving`).
 //!
 //! These are the picture adjustments, the delays, the speed of the subtitles,
-//! the tone mapping and the filters. The block sets them all at once, without
-//! notes.
+//! the tone mapping, the filters and the sound effects. The block sets them all
+//! at once, without notes.
 
 use gpui::Context;
 
 use super::Block;
 use crate::settings::Deblocking;
 use crate::time::Seconds;
+use media::Effects;
 use media::fitting::Speed;
 use media::framing::Adjustments;
+use media::loudness::Measured;
 use media::picture::Tone;
 
 /// How a block plays. [`Block::play_as`] sets all of it at once.
@@ -29,6 +31,9 @@ pub struct PlayedAs {
     pub tone: Tone,
     pub deinterlace: bool,
     pub deblocking: Deblocking,
+    pub effects: Effects,
+    /// The loudness of an audio track, if the other Plays knows it.
+    pub loudness: Option<Measured>,
 }
 
 impl Block {
@@ -52,6 +57,8 @@ impl Block {
         self.playback
             .set_subtitle_delay(milliseconds(played.subtitle_delay));
         self.tone.set(played.tone);
+        self.set_effects(played.effects, cx);
+        self.sent_loudness = played.loudness;
         self.refilter(
             filters::Filters {
                 deinterlace: played.deinterlace,

@@ -1,3 +1,4 @@
+use effects::{Bands, Equalizer};
 use hegel::TestCase;
 use hegel::generators as gs;
 
@@ -307,6 +308,20 @@ fn changes(tc: &TestCase, any: bool) -> Changes {
         tone_curve: word(tc),
         deinterlace: tc.draw(gs::booleans()),
         deblock: word(tc),
+        effects: Effects {
+            night_mode: tc.draw(gs::booleans()),
+            dialogue_boost: tc.draw(gs::booleans()),
+            same_loudness: tc.draw(gs::booleans()),
+            equalizer: Equalizer {
+                on: tc.draw(gs::booleans()),
+                bands: Bands::new(std::array::from_fn(|_| number(tc, -12.0, 12.0, any) as f32)),
+            },
+            skip_silence: tc.draw(gs::booleans()),
+        },
+        loudness: tc.draw(gs::booleans()).then(|| Loudness {
+            stream: tc.draw(gs::integers::<u32>()),
+            lufs: number(tc, -200.0, 200.0, any) as f32,
+        }),
     }
 }
 

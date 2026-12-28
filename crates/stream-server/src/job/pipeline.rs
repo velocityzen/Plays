@@ -946,14 +946,15 @@ const BEFORE: f64 = 3600.0;
 /// alone read, its `video` first, and the packets read of it already. It's
 /// opened there where it can be, reading none before; or, where that isn't
 /// where its playlist lists it, or it can't, at its start, and sought. Sound
-/// sent later is read from earlier on.
+/// sent later is read from earlier on, and so is sound with effects that go by
+/// what they heard.
 fn open_at(
     media: &Media,
     start: &Start,
     (video, keep): (Option<usize>, &[usize]),
     stop: &Arc<AtomicBool>,
 ) -> Result<(Input, VecDeque<Packet>), Error> {
-    let early = media.plan.audio_delay.max(0.0);
+    let early = media.plan.sound_before();
     if let Some(place) = place(start, media.info.start, early) {
         let opened = (media.opener).open_at(&media.source, Some(place), Arc::clone(stop))?;
         let mut input = opened.input;

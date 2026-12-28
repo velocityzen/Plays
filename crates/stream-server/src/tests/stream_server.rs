@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
+use effects::Effects;
 use ffmpeg::codec::Id;
 use ffmpeg::ffi;
 use ffmpeg::media::Type;
@@ -1172,8 +1173,15 @@ fn takes_wav() -> Profile {
 
 /// `name`'s sound alone to a speaker taking a WAV made of it.
 fn sound_in_wav(server: &Server, name: &str) -> crate::Cast {
+    sound_with(server, name, Effects::default())
+}
+
+/// The same with `effects`, the sound a quiet one.
+fn sound_with(server: &Server, name: &str, effects: Effects) -> crate::Cast {
     let mut request = CastRequest::new(Source::File(fixture(name)), takes_wav());
     request.video = Pick::Off;
+    request.effects = effects;
+    request.loudness = Some(-24.0);
     server.add(request, LOCALHOST).expect("the sound casts")
 }
 
@@ -1274,6 +1282,57 @@ fn a_wav_of_compressed_sound_goes_on_the_same_from_the_middle() {
     // The noise it's coded with differs; a sample out of place, by 250.
     assert!(furthest.unwrap() < 32, "off by {furthest:?}");
     assert_eq!(part.len(), whole.len());
+}
+
+/// Each sample is as much louder as the file is quieter than others, and the
+/// sound is as long.
+#[test]
+fn a_wav_of_quiet_sound_is_as_loud_as_others() {
+    let server = server();
+    let as_loud = Effects {
+        same_loudness: true,
+        ..Effects::default()
+    };
+    let body = |effects| get(&sound_with(&server, "clip.mp4", effects).url()).body;
+    let (plain, louder) = (body(Effects::default()), body(as_loud));
+    assert_eq!(plain.len(), louder.len());
+    assert_eq!(plain[..44], louder[..44], "the header");
+    let (plain, louder) = (samples(&plain[44..]), samples(&louder[44..]));
+    assert!(loudness(&plain) > 100.0, "the tone");
+    let gain = f64::from(effects::loudness_gain(-24.0));
+    for (at, (plain, louder)) in plain.iter().zip(&louder).enumerate() {
+        let expected = f64::from(*plain) * gain;
+        // Both are rounded.
+        assert!(
+            (f64::from(*louder) - expected).abs() <= 2.0 * gain,
+            "{louder} for {expected} at {at}"
+        );
+    }
+}
+
+/// Night mode goes by the sound before, also where a device asks for the
+/// middle.
+#[test]
+fn a_wav_with_effects_goes_on_the_same_from_the_middle() {
+    let server = server();
+    let night_mode = Effects {
+        night_mode: true,
+        ..Effects::default()
+    };
+    let cast = sound_with(&server, "clip.mp4", night_mode);
+    assert!(cast.plan().effects.is_some());
+    let whole = get(&cast.url()).body;
+    assert_eq!(whole.len(), 44 + 2 * 96_000);
+    let from = 44 + 96_000 + 1_234;
+    let part = range(&cast.url(), from, whole.len()).body;
+    let (part, whole) = (samples(&part), samples(&whole[from..]));
+    assert_eq!(part.len(), whole.len());
+    let furthest = part.iter().zip(&whole).map(|(a, b)| a.abs_diff(*b)).max();
+    let peak = whole.iter().map(|sample| sample.unsigned_abs()).max();
+    assert!(
+        furthest.unwrap() < peak.unwrap() / 50,
+        "off by {furthest:?} of {peak:?}"
+    );
 }
 
 /// A gap in the sound is silence as long, and what's after it at its time.
@@ -1574,6 +1633,38 @@ fn delays_the_sound_of_a_segment_made_from_there() {
             first > end && first - end < 0.03,
             "{name}: {end} then {first}"
         );
+    }
+}
+
+/// A TV that decodes the sound gets it re-encoded with the effects, from the
+/// same times on, in each segment.
+#[test]
+fn sound_with_effects_is_in_its_segments_as_ever() {
+    let server = server();
+    let cast = |effects| {
+        let mut request = CastRequest::new(Source::File(fixture("clip.mp4")), hls(Segments::Ts));
+        request.audio_delay = 0.25;
+        request.effects = effects;
+        server.add(request, LOCALHOST).unwrap()
+    };
+    let night_mode = Effects {
+        night_mode: true,
+        ..Effects::default()
+    };
+    let (plain, with) = (cast(Effects::default()), cast(night_mode));
+    assert!(matches!(plain.plan().audio, Some(AudioPlan::Copy { .. })));
+    assert!(matches!(with.plan().audio, Some(AudioPlan::Encode { .. })));
+    assert!(matches!(with.plan().video, Some(VideoPlan::Copy { .. })));
+    // The second first, made by a job that starts there.
+    for segment in [1, 0] {
+        let (video, sound) = fetch(&plain.url(), Segments::Ts, segment);
+        let (same_video, with) = fetch(&with.url(), Segments::Ts, segment);
+        assert_eq!(same_video.times, video.times);
+        let (sound, with) = (sound.unwrap(), with.unwrap());
+        assert_eq!(with.codec, Id::AAC);
+        // Within a frame of AAC or so.
+        let off = (sound.first() - with.first()).abs();
+        assert!(off < 0.05, "segment {segment} starts {off} s off");
     }
 }
 

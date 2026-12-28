@@ -353,6 +353,7 @@ fn sent(video: VideoPlan, audio: Option<AudioPlan>) -> Plan {
         audio,
         subtitles: None,
         audio_delay: 0.0,
+        effects: None,
         adjustments: None,
         tone: ::hdr::ToneMapping::default(),
         filters: filters::Filters::default(),

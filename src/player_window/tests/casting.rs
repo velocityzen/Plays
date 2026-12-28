@@ -713,7 +713,99 @@ fn a_device_that_takes_only_files_keeps_the_delay_and_adjustments_here(cx: &mut 
     wait(&mut cx, "the block to say they stay", |cx| {
         stays_here(window, cx) == [ADJUSTMENTS_STAY, DELAY_STAYS]
     });
+    view.update(&mut cx, |view, cx| view.turn_night_mode(|_| true, cx));
+    wait(&mut cx, "the block to say they all stay", |cx| {
+        stays_here(window, cx) == [ADJUSTMENTS_STAY, DELAY_STAYS, EFFECTS_STAY]
+    });
     assert_eq!(loads(&fake, &tv).len(), 1, "the file goes as it is");
+}
+
+const EFFECTS_STAY: &str = "The sound effects stay on this computer";
+const PAUSES_STAY: &str = "Skip silence stays on this computer";
+
+/// The sound effects go to a device that plays the picture and to one that
+/// plays the sound alone. Neither skips silence, and the block says so.
+#[gpui::test]
+fn sound_effects_reach_the_device(cx: &mut TestAppContext) {
+    for sound_only in [false, true] {
+        let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+        let device = match sound_only {
+            true => speaker(&fake, "Kitchen"),
+            false => tv,
+        };
+        let view = block(window, &cx);
+        let plain = cast(window, &mut cx, &fake, &device);
+        assert_eq!(plain.picture_here, sound_only);
+        assert_eq!(get(&plain.url).0, 200);
+
+        view.update(&mut cx, |view, cx| view.turn_night_mode(|_| true, cx));
+        wait(&mut cx, "it to load again", |_| {
+            loads(&fake, &device).len() == 2
+        });
+        let (status, _) = get(&loads(&fake, &device)[1].url);
+        assert_eq!(status, 200);
+        assert_eq!(stays_here(window, &mut cx), [""; 0]);
+
+        view.update(&mut cx, |view, cx| view.turn_skip_silence(|_| true, cx));
+        wait(&mut cx, "the block to say it stays", |cx| {
+            stays_here(window, cx) == [PAUSES_STAY]
+        });
+        cx.run_until_parked();
+        assert_eq!(loads(&fake, &device).len(), 2, "for nothing");
+
+        view.update(&mut cx, |view, cx| {
+            view.turn_skip_silence(|_| false, cx);
+            view.turn_night_mode(|_| false, cx);
+        });
+        wait(&mut cx, "it to load again", |_| {
+            loads(&fake, &device).len() == 3
+        });
+        assert_eq!(stays_here(window, &mut cx), [""; 0]);
+        let ended = view.update(&mut cx, |view, cx| view.end_cast(cx));
+        assert!(ended);
+    }
+}
+
+/// Effects that are on before the block casts go with it from the first, and
+/// so does what the block knows of how loud the file is.
+#[gpui::test]
+fn sound_effects_on_before_casting_go_from_the_first(cx: &mut TestAppContext) {
+    for sound_only in [false, true] {
+        let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+        let device = match sound_only {
+            true => speaker(&fake, "Kitchen"),
+            false => tv,
+        };
+        let view = block(window, &cx);
+        view.update(&mut cx, |view, cx| view.turn_same_loudness(|_| true, cx));
+        let loudness =
+            |cx: &VisualTestContext| view.read_with(cx, |view, _| view.player().info()?.loudness());
+        wait(&mut cx, "it to be measured", |cx| loudness(cx).is_some());
+        let load = cast(window, &mut cx, &fake, &device);
+        assert_eq!(load.picture_here, sound_only);
+        cx.run_until_parked();
+        assert_eq!(loads(&fake, &device).len(), 1);
+        assert_eq!(stays_here(window, &mut cx), [""; 0]);
+        let ended = view.update(&mut cx, |view, cx| view.end_cast(cx));
+        assert!(ended);
+    }
+}
+
+/// Measured while it's cast, the file is made as loud there as others are.
+#[gpui::test]
+fn how_loud_a_file_is_reaches_the_device_once_known(cx: &mut TestAppContext) {
+    let (window, mut cx, fake, tv) = start(cx, "clip.mp4", false);
+    let view = block(window, &cx);
+    cast(window, &mut cx, &fake, &tv);
+    view.update(&mut cx, |view, cx| view.turn_same_loudness(|_| true, cx));
+    wait(&mut cx, "it to load again", |_| {
+        loads(&fake, &tv).len() == 2
+    });
+    view.read_with(&cx, |view, _| {
+        let loudness = view.player().info().unwrap().loudness();
+        assert!(loudness.is_some_and(|loudness| loudness != -18.0));
+    });
+    assert_eq!(stays_here(window, &mut cx), [""; 0]);
 }
 
 const DEBLOCKING_STAYS: &str = "Deblocking stays on this computer";

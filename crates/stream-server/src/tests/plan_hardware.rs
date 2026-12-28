@@ -5,6 +5,7 @@ use super::*;
 use crate::testing::encodes_here;
 use crate::{FULL_HD, UHD};
 use ::hdr::ToneCurve;
+use effects::Effects;
 
 #[test]
 fn re_encodes_video_for_bitmap_subtitles_where_it_can() {
@@ -1104,6 +1105,32 @@ fn a_ladder_offers_lighter_versions_in_the_codec_and_range_it_sends() {
         assert_eq!(version.audio, top.audio);
         assert_eq!(version.subtitles, None);
         assert_eq!(version.shown_hdr(&media), Some(Hdr::Hdr10));
+    }
+}
+
+/// Each version has the sound effects that the cast has.
+#[test]
+fn a_ladder_has_the_sound_effects_of_the_cast() {
+    if !encodes_here(VideoCodec::Hevc, true) {
+        return;
+    }
+    let media = video_at(VideoCodec::Hevc, UHD, 59.94, Some(Hdr::Hdr10));
+    let request = CastRequest {
+        effects: Effects {
+            night_mode: true,
+            ..Effects::default()
+        },
+        ..cast_to(Profile {
+            max_size: Some(UHD),
+            ..apple_tv_4k()
+        })
+    };
+    let top = plan(&media, &request).unwrap();
+    assert!(top.effects.is_some());
+    let versions = ladder(&media, &request, &top);
+    assert!(!versions.is_empty());
+    for version in &versions {
+        assert_eq!(version.effects, top.effects);
     }
 }
 

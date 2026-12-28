@@ -5,6 +5,7 @@ use hegel::generators as gs;
 use super::*;
 use crate::cast::Changes;
 use media::hdr::ToneMapping;
+use media::{Bands, Effects, Equalizer};
 
 /// Whether `name` is one a file is kept by: of letters, digits, dots,
 /// dashes and underscores, at most 64 of them, not starting with a dot.
@@ -134,6 +135,11 @@ fn what_a_block_does_another_plays_does_the_same(tc: TestCase) {
         picture,
         tone,
         filters,
+        effects: effects(&tc),
+        loudness: tc.draw(gs::booleans()).then(|| Measured {
+            track: tc.draw(gs::integers::<usize>().max_value(100)),
+            loudness: tc.draw(gs::floats::<f32>().min_value(-70.0).max_value(10.0)),
+        }),
         ..Changes::default()
     };
 
@@ -170,8 +176,24 @@ fn what_a_block_does_another_plays_does_the_same(tc: TestCase) {
             Deblock::Light => Deblocking::Light,
             Deblock::Strong => Deblocking::Strong,
         },
+        effects: block.effects,
+        loudness: block.loudness,
     };
     assert_eq!(played, expected);
+}
+
+fn effects(tc: &TestCase) -> Effects {
+    let gain = || gs::floats::<f32>().min_value(-12.0).max_value(12.0);
+    Effects {
+        night_mode: tc.draw(gs::booleans()),
+        dialogue_boost: tc.draw(gs::booleans()),
+        same_loudness: tc.draw(gs::booleans()),
+        equalizer: Equalizer {
+            on: tc.draw(gs::booleans()),
+            bands: Bands::new(std::array::from_fn(|_| tc.draw(gain()))),
+        },
+        skip_silence: tc.draw(gs::booleans()),
+    }
 }
 
 /// A URL as a sender might give one: of the web, of any case, often with

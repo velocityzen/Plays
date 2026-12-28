@@ -36,6 +36,18 @@ fn a_layout_in_an_uncommon_order_outlives_its_frame() {
 }
 
 #[test]
+fn the_usual_layout_is_known_for_as_many_channels_as_have_one() {
+    for (channels, name) in [(1, "mono"), (2, "stereo"), (6, "5.1"), (8, "7.1")] {
+        assert_eq!(format!("{:?}", Layout::usual(channels)), name);
+    }
+    assert_eq!(Layout::usual(2), Layout::of(&mut frame_of("stereo")));
+    for channels in [0, 9, u16::MAX] {
+        let unknown = format!("{channels} channels");
+        assert_eq!(format!("{:?}", Layout::usual(channels)), unknown);
+    }
+}
+
+#[test]
 fn a_frame_with_no_layout_is_given_the_usual_one() {
     let mut frame = frame_of("2C");
     let layout = Layout::of(&mut frame);

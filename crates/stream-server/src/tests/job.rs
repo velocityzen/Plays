@@ -67,6 +67,7 @@ pub(super) fn copied_in(name: &str, segment: f64) -> Media {
         audio: None,
         subtitles: None,
         audio_delay: 0.0,
+        effects: None,
         adjustments: None,
         tone: ::hdr::ToneMapping::default(),
         filters: filters::Filters::default(),

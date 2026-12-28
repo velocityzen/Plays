@@ -497,7 +497,7 @@ fn other_tracks_subtitles_and_changes_are_told_and_nothing_is_served_again(
     let first = server.casts().remove(0).url();
     fake.wait_until(|played| played.loaded.is_some());
 
-    link.reload(Pick::Stream(0), Pick::Stream(1));
+    link.reload(Pick::Stream(0), Pick::Stream(1), None);
     let delayed = Changes {
         audio_delay: 0.25,
         subtitle_delay: -1.0,
@@ -645,6 +645,11 @@ fn a_track_too_far_to_tell_is_the_default() {
 
 #[test]
 fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
+    let effects = media::Effects {
+        dialogue_boost: true,
+        skip_silence: true,
+        ..Default::default()
+    };
     let block = Changes {
         audio_delay: -0.5,
         subtitle_delay: 2.0,
@@ -672,6 +677,11 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             deinterlace: true,
             deblock: filters::Deblock::Strong,
         },
+        effects,
+        loudness: Some(media::loudness::Measured {
+            track: 3,
+            loudness: -20.5,
+        }),
     };
     let told = changes(&block);
     assert_eq!(
@@ -688,6 +698,11 @@ fn what_the_block_does_is_what_another_plays_is_told_but_its_gamma() {
             tone_curve: "dolby-static-203".into(),
             deinterlace: true,
             deblock: "strong".into(),
+            effects,
+            loudness: Some(peers::Loudness {
+                stream: 3,
+                lufs: -20.5,
+            }),
         }
     );
     let taken = |told: peers::Changes| {

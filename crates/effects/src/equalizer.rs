@@ -4,7 +4,6 @@ use std::f64::consts::PI;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::CHANNELS;
 use crate::ramp::Ramp;
 
 /// The number of bands of the equalizer.
@@ -111,16 +110,16 @@ impl Equalizer {
 }
 
 /// The filters of an equalizer, which fade from the bands before to new ones.
-pub(crate) struct Filters {
+pub(crate) struct Filters<const N: usize> {
     rate: f64,
-    now: Bank,
-    before: Bank,
+    now: Bank<N>,
+    before: Bank<N>,
     /// How much of what's heard is of the bank now, the rest of the one before.
     part: Ramp,
     turn: usize,
 }
 
-impl Filters {
+impl<const N: usize> Filters<N> {
     pub(crate) fn new(rate: u32) -> Self {
         let flat = Bank::new(Bands::default(), f64::from(rate));
         Self {
@@ -160,7 +159,7 @@ impl Filters {
         self.part.is_settled() && self.now.bands.is_flat()
     }
 
-    pub(crate) fn next(&mut self, frame: [f32; CHANNELS]) -> [f32; CHANNELS] {
+    pub(crate) fn next(&mut self, frame: [f32; N]) -> [f32; N] {
         let settled = self.part.is_settled();
         let part = f64::from(self.part.next());
         let frame = frame.map(f64::from);
@@ -176,12 +175,12 @@ impl Filters {
 
 /// A filter for each band, one after another.
 #[derive(Clone)]
-struct Bank {
+struct Bank<const N: usize> {
     bands: Bands,
-    filters: [Filter; BANDS],
+    filters: [Filter<N>; BANDS],
 }
 
-impl Bank {
+impl<const N: usize> Bank<N> {
     fn new(bands: Bands, rate: f64) -> Self {
         let mut index = 0..;
         let filters = bands.0.map(|gain| {
@@ -202,11 +201,11 @@ impl Bank {
 
     fn reset(&mut self) {
         for filter in &mut self.filters {
-            (filter.taken, filter.given) = Default::default();
+            (filter.taken, filter.given) = ([[0.0; N]; 2], [[0.0; N]; 2]);
         }
     }
 
-    fn next(&mut self, frame: [f64; CHANNELS]) -> [f64; CHANNELS] {
+    fn next(&mut self, frame: [f64; N]) -> [f64; N] {
         (self.filters.iter_mut()).fold(frame, |frame, filter| filter.next(frame))
     }
 }
@@ -214,14 +213,14 @@ impl Bank {
 /// The filter of one band. It holds the last samples it took and gave, so that
 /// another with other numbers can go on from there.
 #[derive(Clone)]
-struct Filter {
+struct Filter<const N: usize> {
     b: [f64; 3],
     a: [f64; 2],
-    taken: [[f64; CHANNELS]; 2],
-    given: [[f64; CHANNELS]; 2],
+    taken: [[f64; N]; 2],
+    given: [[f64; N]; 2],
 }
 
-impl Filter {
+impl<const N: usize> Filter<N> {
     /// One that makes the sound around `hertz` louder by `gain` decibels, and
     /// leaves the rest.
     fn band(hertz: f64, gain: f64, rate: f64) -> Self {
@@ -234,15 +233,15 @@ impl Filter {
         Self {
             b: [(1.0 + width * half) / a0, middle, (1.0 - width * half) / a0],
             a: [middle, (1.0 - width / half) / a0],
-            taken: Default::default(),
-            given: Default::default(),
+            taken: [[0.0; N]; 2],
+            given: [[0.0; N]; 2],
         }
     }
 
-    fn next(&mut self, frame: [f64; CHANNELS]) -> [f64; CHANNELS] {
+    fn next(&mut self, frame: [f64; N]) -> [f64; N] {
         let (b, a) = (self.b, self.a);
         let (taken, given) = (self.taken, self.given);
-        let mut out = [0.0; CHANNELS];
+        let mut out = [0.0; N];
         for (channel, out) in out.iter_mut().enumerate() {
             *out = b[0] * frame[channel] + b[1] * taken[0][channel] + b[2] * taken[1][channel]
                 - a[0] * given[0][channel]

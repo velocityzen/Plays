@@ -24,6 +24,17 @@ unsafe impl Send for Layout {}
 unsafe impl Sync for Layout {}
 
 impl Layout {
+    /// Returns the usual layout for this number of channels, such as stereo for
+    /// two.
+    pub fn usual(channels: u16) -> Self {
+        let mut own = MaybeUninit::<ffi::AVChannelLayout>::zeroed();
+        // SAFETY: zeroed, it is an empty layout, which this fills in.
+        unsafe {
+            ffi::av_channel_layout_default(own.as_mut_ptr(), i32::from(channels));
+            Self(own.assume_init())
+        }
+    }
+
     /// Copies the layout of `frame`.
     ///
     /// A decoder can leave the layout unspecified, but a resampler needs one.

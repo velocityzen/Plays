@@ -1,6 +1,5 @@
-//! Dialogue boost: more of the center channel in the stereo mix.
+//! Dialogue boost: more of the center channel in the mix.
 
-use crate::CHANNELS;
 use crate::ramp::Ramp;
 
 /// How much of the center the boost adds to what the mix has: as much again,
@@ -9,12 +8,13 @@ const BOOST: f32 = 1.0;
 /// How long it takes to turn on or off, in seconds.
 const TURN: f64 = 0.1;
 
-/// Adds more of the center channel to a stereo mix, where films have most of
-/// their dialogue.
+/// Adds more of the center channel to a mix, where films have most of their
+/// dialogue.
 ///
 /// Mixed down, the center is as loud against the music and the noise as in a
 /// cinema, which is often too quiet at home.
 pub struct DialogueBoost {
+    channels: usize,
     boost: Ramp,
     turn: usize,
     /// Not told yet whether it's on.
@@ -22,9 +22,16 @@ pub struct DialogueBoost {
 }
 
 impl DialogueBoost {
-    /// Creates a boost, which is off, for sound with this sample rate in Hz.
-    pub fn new(rate: u32) -> Self {
+    /// Creates a boost, which is off, for a mix with this sample rate in Hz and
+    /// this number of channels.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there are no channels.
+    pub fn new(rate: u32, channels: usize) -> Self {
+        assert!(channels > 0, "a mix has channels");
         Self {
+            channels,
             boost: Ramp::new(0.0),
             turn: (f64::from(rate) * TURN) as usize,
             starts: true,
@@ -46,15 +53,14 @@ impl DialogueBoost {
         self.boost.is_settled() && self.boost.target() == 0.0
     }
 
-    /// Adds more of the center to `mix`, the next frames of a stereo mix.
+    /// Adds more of the center to `mix`, the next interleaved frames of the mix.
     ///
     /// `center` is what the center channel alone gives in that mix, frame for
     /// frame. The result can be past full scale, so it needs the limiter of a
     /// [`Chain`](crate::Chain).
     pub fn add(&mut self, mix: &mut [f32], center: &[f32]) {
-        let (mix, _) = mix.as_chunks_mut::<CHANNELS>();
-        let (center, _) = center.as_chunks::<CHANNELS>();
-        for (into, center) in mix.iter_mut().zip(center) {
+        let mix = mix.chunks_exact_mut(self.channels);
+        for (into, center) in mix.zip(center.chunks_exact(self.channels)) {
             let boost = self.boost.next();
             for (into, center) in into.iter_mut().zip(center) {
                 *into += center * boost;

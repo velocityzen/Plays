@@ -893,6 +893,11 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
     });
 
     let curve = media::hdr::ToneCurve::ALL[1];
+    let effects = media::Effects {
+        same_loudness: true,
+        skip_silence: true,
+        ..Default::default()
+    };
     let changes = peers::Changes {
         audio_delay: 0.25,
         subtitle_delay: -0.5,
@@ -906,6 +911,11 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         tone_curve: curve.key().into(),
         deinterlace: true,
         deblock: "strong".into(),
+        effects,
+        loudness: Some(peers::Loudness {
+            stream: other as u32,
+            lufs: -27.0,
+        }),
     };
     ask(&mut cx, &sender, move |s| s.set_changes(&changes)).unwrap();
     ask(&mut cx, &sender, move |s| {
@@ -931,6 +941,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         assert_eq!(info.audio_track, Some(other));
         assert_eq!(info.subtitle_track, Some(subtitle));
         assert!(block.shows_forced_alone());
+        assert_eq!(block.effects(), effects);
     });
 
     // What's left to it, it leaves as it plays; and back to the default.
@@ -949,6 +960,7 @@ fn changes_tracks_and_subtitles_are_played_as_told(cx: &mut TestAppContext) {
         assert_eq!(block.adjustments().crop, Some(CROPS[1]));
         assert_eq!(block.tone(), media::picture::Tone::Auto);
         assert_eq!(block.deblocking(), Deblocking::Strong, "left as it was");
+        assert_eq!(block.effects(), media::Effects::default());
         let info = block.player().info().unwrap();
         assert_eq!(info.audio_track, audio);
         assert_eq!(info.subtitle_track, None);

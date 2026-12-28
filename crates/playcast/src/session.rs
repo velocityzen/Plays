@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use airplay::receiver::{Heard, Start, Told};
 use futures::channel::mpsc::UnboundedSender;
-use peers::{Changes, Load, Pick, Subtitles};
+use peers::{Changes, Load, Loudness, Pick, Subtitles};
 use plist::Value;
 
 use crate::loader::Playback;
@@ -260,6 +260,26 @@ fn changed(changes: &Changes) -> String {
     }
     if !changes.deblock.is_empty() {
         said.push(format!("deblocked {}", changes.deblock));
+    }
+    let effects = changes.effects;
+    for (on, name) in [
+        (effects.night_mode, "night mode"),
+        (effects.dialogue_boost, "dialogue boost"),
+        (effects.same_loudness, "same loudness"),
+        (effects.skip_silence, "skip silence"),
+    ] {
+        if on {
+            said.push(name.into());
+        }
+    }
+    if effects.equalizer.on {
+        let gains = effects.equalizer.bands.gains();
+        let gains = gains.map(|gain| gain.to_string()).join(" ");
+        said.push(format!("equalizer {gains}"));
+    }
+    if let Some(loudness) = changes.loudness {
+        let Loudness { stream, lufs } = loudness;
+        said.push(format!("stream {stream} at {lufs} LUFS"));
     }
     match said.is_empty() {
         true => "None".into(),

@@ -8,7 +8,7 @@
 //! its own types. A receiver checks each command with [`Command::checked`]
 //! before it uses it.
 
-use effects::MAX_VOLUME;
+use effects::{Effects, MAX_VOLUME};
 use serde::{Deserialize, Serialize};
 
 /// The version of the protocol that this crate uses.
@@ -136,6 +136,20 @@ pub struct Changes {
     /// The name of the deblocking level. If it is empty, the receiver uses its
     /// own setting.
     pub deblock: String,
+    /// The sound effects that are on.
+    pub effects: Effects,
+    /// The loudness of the audio stream that plays, if the sender knows it.
+    /// The receiver cannot measure a file that comes over the network.
+    pub loudness: Option<Loudness>,
+}
+
+/// How loud an audio stream of the media is.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Loudness {
+    /// The index of the stream in the media.
+    pub stream: u32,
+    /// The loudness in LUFS.
+    pub lufs: f32,
 }
 
 impl Default for Changes {
@@ -152,6 +166,8 @@ impl Default for Changes {
             tone_curve: String::new(),
             deinterlace: false,
             deblock: String::new(),
+            effects: Effects::default(),
+            loudness: None,
         }
     }
 }
@@ -442,6 +458,11 @@ fn checked_changes(changes: Changes) -> Result<Changes, String> {
     }
     for word in [&changes.tone_curve, &changes.deblock] {
         word_checked(word)?;
+    }
+    if let Some(Loudness { lufs, .. }) = changes.loudness
+        && !lufs.is_finite()
+    {
+        return Err(format!("a loudness of {lufs} LUFS"));
     }
     Ok(changes)
 }

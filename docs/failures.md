@@ -62,7 +62,9 @@ Plays does not do yet but that are possible, see
 - Speed and frame steps do not apply while a block casts. The device plays
   on its own clock.
 - A device that takes only files gets them as they are, without delays,
-  picture adjustments or bitmap subtitles.
+  picture adjustments, sound effects or bitmap subtitles.
+- Only another Plays skips silence. Any other device plays the pauses as long
+  as they are.
 - A device that decodes nothing that this computer encodes gets the video as
   it is, without picture adjustments or bitmap subtitles. In MPEG-TS, the
   video from a phone plays sideways, because MPEG-TS cannot say that the

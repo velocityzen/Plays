@@ -65,8 +65,15 @@ impl Drop for Measuring {
 impl Block {
     /// Measure the loudness of the file that plays, and of the one opened
     /// ahead, where they need it and don't know it; or stop, where they no
-    /// longer do.
+    /// longer do. What another Plays says it is isn't measured.
     pub(super) fn follow_loudness(&mut self, cx: &mut Context<Self>) {
+        let player = self.playback.local();
+        if player.is_known()
+            && let Some(sent) = self.sent_loudness.take()
+        {
+            let source = player.source().clone();
+            self.playback.set_measured(&source, sent);
+        }
         let ahead = self.playback.next().map(|(_, player, _)| player);
         let wanted: Vec<Unmeasured> = [Some(self.playback.local()), ahead]
             .into_iter()
@@ -105,16 +112,30 @@ impl Block {
             // Closed meanwhile, there's no one to tell.
             let _ = this.update(cx, |block, cx| {
                 let track = of.track;
-                block
-                    .playback
-                    .set_measured(&of.source, Measured { track, loudness });
-                cx.notify();
+                block.now_measured(&of.source, Measured { track, loudness }, cx);
             });
         })
         .detach();
+    }
+
+    /// `source` was `measured`: the device it casts to is told too.
+    pub(super) fn now_measured(
+        &mut self,
+        source: &Source,
+        measured: Measured,
+        cx: &mut Context<Self>,
+    ) {
+        self.playback.set_measured(source, measured);
+        if self.playback.local().source() == source {
+            self.send_cast_effects(cx);
+        }
+        if self.playback.next_source() == Some(source) {
+            self.playback.give_next_again();
+        }
+        cx.notify();
     }
 }
 
 #[cfg(test)]
 #[path = "tests/loudness.rs"]
-mod tests;
+pub(super) mod tests;

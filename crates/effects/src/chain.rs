@@ -77,9 +77,12 @@ impl Shape {
 /// [`is_settled`](Self::is_settled) returns `true`. Then call
 /// [`let_go`](Self::let_go), take the rest of the sound, and call
 /// [`rest`](Self::rest).
-pub struct Chain {
+///
+/// The sound has `N` channels, which are interleaved. [`Chain`] is for stereo.
+/// All channels get the same gain, so that the sound stays where it is.
+pub struct ChainOf<const N: usize> {
     /// The sound taken in and not yet returned, in a ring of frames.
-    held: Vec<[f32; CHANNELS]>,
+    held: Vec<[f32; N]>,
     /// Where the first frame of it is, how many frames it is, and how many
     /// of them are ready to return.
     first: usize,
@@ -96,17 +99,20 @@ pub struct Chain {
     /// What's taken in next is of another file than what was before it.
     next_file: bool,
     night: Compressor,
-    equalizer: Filters,
+    equalizer: Filters<N>,
     limiter: Limiter,
 }
 
-impl Chain {
+/// The effects for a stereo sound.
+pub type Chain = ChainOf<CHANNELS>;
+
+impl<const N: usize> ChainOf<N> {
     /// Creates a chain for sound with this sample rate in Hz. It allocates all
     /// the memory that it needs.
     pub fn new(rate: u32) -> Self {
         let limiter = Limiter::new(rate);
         Self {
-            held: vec![[0.0; CHANNELS]; limiter.look_ahead() + 2 * MAX_FEED],
+            held: vec![[0.0; N]; limiter.look_ahead() + 2 * MAX_FEED],
             first: 0,
             count: 0,
             ready: 0,
@@ -197,7 +203,7 @@ impl Chain {
     /// Panics if there are more than [`MAX_FEED`] frames, or if the chain has
     /// no room for them because too few frames were taken out.
     pub fn feed(&mut self, sound: &[f32], shape: &Shape) -> f32 {
-        let (frames, _) = sound.as_chunks::<CHANNELS>();
+        let (frames, _) = sound.as_chunks::<N>();
         assert!(frames.len() <= MAX_FEED, "{} frames", frames.len());
         assert!(self.count + frames.len() <= self.held.len(), "no room");
         let starts = std::mem::take(&mut self.starts);
@@ -231,7 +237,9 @@ impl Chain {
                 frame = self.equalizer.next(frame);
             }
             let volume = self.volume.next();
-            let peak = frame[0].abs().max(frame[1].abs());
+            let peak = frame
+                .iter()
+                .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
             loudest = loudest.max(peak);
             let at = self.place(self.count);
             self.held[at] = frame.map(|sample| sample * volume);
@@ -286,7 +294,7 @@ impl Chain {
     /// Adds the sound that is ready into `mix`, as much as fits, and returns
     /// the number of frames.
     pub fn add_into(&mut self, mix: &mut [f32]) -> usize {
-        let (mix, _) = mix.as_chunks_mut::<CHANNELS>();
+        let (mix, _) = mix.as_chunks_mut::<N>();
         let frames = self.ready.min(mix.len());
         for (index, into) in mix[..frames].iter_mut().enumerate() {
             let frame = self.held[self.place(index)];

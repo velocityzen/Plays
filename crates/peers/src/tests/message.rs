@@ -1,3 +1,4 @@
+use effects::{Bands, Equalizer};
 use serde_json::json;
 
 use super::*;
@@ -20,6 +21,36 @@ fn a_load_left_short_plays_from_the_start_as_the_media_has_it() {
     assert_eq!(load.volume, 1.0);
     assert_eq!(load.changes.subtitle_speed, 1.0);
     assert!(load.changes.own_curves);
+}
+
+#[test]
+fn changes_can_have_effects_and_how_loud_the_sound_is() {
+    let louder = command(json!({
+        "do": "changes",
+        "effects": {
+            "night_mode": true,
+            // More than a band goes to.
+            "equalizer": {"on": true, "bands": [99.0, 0, 0, 0, 0, 0, 0, 0, 0, 1.5]}
+        },
+        "loudness": {"stream": 1, "lufs": -12.5}
+    }));
+    let mut bands = Bands::FLAT.with_gain(9, 1.5);
+    bands = bands.with_gain(0, 12.0);
+    assert_eq!(
+        louder,
+        Command::Changes(Changes {
+            effects: Effects {
+                night_mode: true,
+                equalizer: Equalizer { on: true, bands },
+                ..Effects::default()
+            },
+            loudness: Some(Loudness {
+                stream: 1,
+                lufs: -12.5
+            }),
+            ..Changes::default()
+        })
+    );
 }
 
 #[test]
@@ -416,6 +447,12 @@ fn numbers_out_of_their_range_are_refused() {
     assert!(load(|load| load.changes.crop = Some(0.01)).is_err());
     assert!(load(|load| load.changes.tone_curve = "../../x".into()).is_err());
     assert!(load(|load| load.changes.deblock = "a".repeat(33)).is_err());
+    fn loud(lufs: f32) -> Option<Loudness> {
+        Some(Loudness { stream: 1, lufs })
+    }
+    assert!(load(|load| load.changes.loudness = loud(f32::NAN)).is_err());
+    assert!(load(|load| load.changes.loudness = loud(f32::NEG_INFINITY)).is_err());
+    assert!(load(|load| load.changes.loudness = loud(-70.0)).is_ok());
     assert!(Command::Seek { time: -0.1 }.checked().is_err());
     assert!(
         Command::Volume {

@@ -95,6 +95,7 @@ mod profile;
 mod seeking;
 mod segments;
 mod server;
+mod sound;
 mod subtitles;
 mod sync;
 #[cfg(any(test, feature = "testing"))]
@@ -128,6 +129,7 @@ pub use metal_textures::Textures;
 pub use plan::{AudioPlan, Delivery, Pick, Plan, VideoPlan};
 pub use profile::{AudioCodec, Container, FULL_HD, Hdr, Profile, Segments, UHD, VideoCodec};
 pub use server::{Cast, CastRequest, Load, Server};
+pub use sound::SoundEffects;
 pub use subtitles::SubtitleSource;
 pub use text::TextDrawing;
 

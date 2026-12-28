@@ -135,7 +135,7 @@ in code. If a sample is missing, the tests skip it.
   other. A TV gets plain HTTP on the same port
 - HLS of MPEG-TS and fragmented MP4:
   - H.264 copied or re-encoded, FFV1 to HEVC 10-bit, AC-3 and E-AC-3
-    copied, sound to AAC or AC-3, delayed, and live
+    copied, sound to AAC or AC-3, delayed, with sound effects, and live
   - WebVTT renditions, and closed captions that the video carries too
   - Picture subtitles drawn in, from the media or from a `.sup` or `.mks`
     file

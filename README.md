@@ -104,7 +104,7 @@ GPU-accelerated UI framework of Zed.
 - Plays sends files as they are, repackaged or re-encoded, as the device needs
 - HDR10, HLG and Dolby Vision to devices that show them, fitted to SDR for other devices
 - Over HLS, lighter versions of the video for the device to pick from
-- Casts keep subtitles, delays and picture adjustments
+- Casts keep subtitles, delays, picture adjustments and sound effects
 - The seek bar shows how far a TV with AirPlay loaded the video
 - The sound of a video to a speaker, while its picture plays on this computer
 

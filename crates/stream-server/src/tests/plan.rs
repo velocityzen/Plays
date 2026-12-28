@@ -1,3 +1,5 @@
+use effects::Effects;
+
 use super::*;
 
 #[test]
@@ -71,6 +73,7 @@ pub(super) fn with_pictures(codec: VideoCodec) -> MediaInfo {
         sample_rate: 48_000,
         bit_rate: None,
         deep: false,
+        center: false,
     };
     MediaInfo {
         container: Container::Matroska,
@@ -509,6 +512,152 @@ fn a_player_is_sent_the_file_as_it_is_whatever_is_asked() {
     );
 }
 
+/// Night mode, which every sound can have.
+fn night_mode() -> Effects {
+    Effects {
+        night_mode: true,
+        ..Effects::default()
+    }
+}
+
+/// With an effect on, the sound is re-encoded though the device decodes it,
+/// and the picture is still copied.
+#[test]
+fn effects_have_the_sound_re_encoded() {
+    let mut mp4 = with_pictures(VideoCodec::H264);
+    mp4.container = Container::Mp4;
+    let request = |profile: Profile, effects| CastRequest {
+        effects,
+        ..CastRequest::new(Source::File("film.mp4".into()), profile)
+    };
+    let without = plan(&mp4, &request(Profile::default(), Effects::default())).unwrap();
+    assert_eq!((without.delivery, without.effects), (Delivery::File, None));
+
+    let with = plan(&mp4, &request(Profile::default(), night_mode())).unwrap();
+    assert_eq!(with.delivery, Delivery::Hls(Segments::Ts));
+    assert!(matches!(with.video, Some(VideoPlan::Copy { .. })));
+    assert!(matches!(
+        with.audio,
+        Some(AudioPlan::Encode {
+            to: AudioCodec::Aac,
+            channels: 2,
+            ..
+        })
+    ));
+    assert!(with.effects.unwrap().shape.night_mode);
+    assert_eq!(
+        with.describe(),
+        "repackaged, sound re-encoded to AAC, with sound effects"
+    );
+
+    // One that changes nothing in this sound has the file go as it is.
+    let no_center = Effects {
+        dialogue_boost: true,
+        same_loudness: true,
+        skip_silence: true,
+        ..Effects::default()
+    };
+    let as_is = plan(&mp4, &request(Profile::default(), no_center)).unwrap();
+    assert_eq!((as_is.delivery, as_is.effects), (Delivery::File, None));
+
+    // Neither has a picture alone.
+    let silent = CastRequest {
+        audio: Pick::Off,
+        ..request(Profile::default(), night_mode())
+    };
+    assert_eq!(plan(&mp4, &silent).unwrap().effects, None);
+}
+
+/// The device gets its own number of channels, the limiter on where that's
+/// fewer than there are.
+#[test]
+fn sound_with_effects_mixed_down_is_limited() {
+    let mut media = with_pictures(VideoCodec::H264);
+    if let StreamKind::Audio(audio) = &mut media.streams[1].kind {
+        audio.channels = 6;
+    }
+    for (max_channels, channels, limited) in [(2, 2, true), (6, 6, false), (8, 6, false)] {
+        let request = CastRequest {
+            effects: Effects {
+                same_loudness: true,
+                ..Effects::default()
+            },
+            loudness: Some(-10.0),
+            ..CastRequest::new(
+                Source::File("film.mkv".into()),
+                Profile {
+                    max_channels,
+                    ..Profile::default()
+                },
+            )
+        };
+        let sent = plan(&media, &request).unwrap();
+        assert!(
+            matches!(sent.audio, Some(AudioPlan::Encode { channels: to, .. }) if to == channels)
+        );
+        assert_eq!(sent.effects.unwrap().shape.too_loud, limited);
+    }
+}
+
+/// Its sound plays without them, and late as asked still.
+#[test]
+fn a_device_that_can_be_given_no_effects_plays_without_them() {
+    let mut mp4 = with_pictures(VideoCodec::H264);
+    mp4.container = Container::Mp4;
+    if let StreamKind::Audio(audio) = &mut mp4.streams[1].kind {
+        audio.codec = AudioCodec::Mp3;
+    }
+    let request = |profile: Profile, audio_delay| CastRequest {
+        audio_delay,
+        effects: night_mode(),
+        ..CastRequest::new(Source::File("film.mp4".into()), profile)
+    };
+    // It takes files alone, or decodes only what isn't encoded here.
+    let files = Profile {
+        hls: None,
+        audio: vec![AudioCodec::Mp3],
+        ..Profile::default()
+    };
+    let sent = plan(&mp4, &request(files, 0.0)).unwrap();
+    assert_eq!((sent.delivery, sent.effects), (Delivery::File, None));
+    let mp3 = Profile {
+        audio: vec![AudioCodec::Mp3],
+        ..Profile::default()
+    };
+    let sent = plan(&mp4, &request(mp3, 0.25)).unwrap();
+    assert_eq!(sent.delivery, Delivery::Hls(Segments::Ts));
+    assert_eq!((sent.audio_delay, sent.effects), (0.25, None));
+    assert!(matches!(sent.audio, Some(AudioPlan::Copy { .. })));
+}
+
+/// A job reads the sound from as much earlier as its effects go by, and as
+/// it's sent later.
+#[test]
+fn sound_with_effects_is_read_from_a_little_before() {
+    let media = with_pictures(VideoCodec::H264);
+    let before = |effects, loudness, audio_delay| {
+        let request = CastRequest {
+            effects,
+            loudness,
+            audio_delay,
+            ..CastRequest::new(Source::File("film.mkv".into()), Profile::default())
+        };
+        plan(&media, &request).unwrap().sound_before()
+    };
+    assert_eq!(before(Effects::default(), None, 0.0), 0.0);
+    assert_eq!(before(Effects::default(), None, 0.25), 0.25);
+    assert_eq!(before(night_mode(), None, 0.0), 0.5);
+    assert_eq!(before(night_mode(), None, 0.25), 0.75);
+    assert_eq!(before(night_mode(), None, -0.25), 0.5);
+    let as_loud = Effects {
+        same_loudness: true,
+        ..Effects::default()
+    };
+    // Turned down, it goes by nothing. Turned up, it's limited.
+    assert_eq!(before(as_loud, Some(-10.0), 0.0), 0.0);
+    assert_eq!(before(as_loud, Some(-25.0), 0.0), 0.5);
+}
+
 /// The profile of a device sent all as it is, which plays none of what is
 /// made for it but WAV.
 fn all_as_it_is() -> Profile {
@@ -556,6 +705,29 @@ fn a_device_sent_all_as_it_is_gets_the_file_untouched() {
         assert_eq!(sent.delivery, Delivery::File);
         assert_eq!(sent.describe(), "as is");
         assert_eq!(sent.audio_delay, 0.0);
+    }
+}
+
+/// Effects are made in the sound, as the device has none of its own.
+#[test]
+fn a_device_sent_all_as_it_is_gets_the_effects_in_a_wav() {
+    let asked = |effects| CastRequest {
+        effects,
+        ..CastRequest::new(Source::File("song.xyz".into()), all_as_it_is())
+    };
+    let sent = plan(&song(1), &asked(night_mode())).unwrap();
+    assert_eq!(sent.delivery, Delivery::Sound(Container::Wav));
+    assert!(sent.effects.is_some());
+    // None that changes it, or a song with no end, which no WAV holds.
+    let boost = Effects {
+        dialogue_boost: true,
+        ..Effects::default()
+    };
+    let mut endless = song(1);
+    endless.duration = None;
+    for (song, effects) in [(song(1), boost), (endless, night_mode())] {
+        let sent = plan(&song, &asked(effects)).unwrap();
+        assert_eq!((sent.delivery, sent.effects), (Delivery::File, None));
     }
 }
 

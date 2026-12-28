@@ -9,7 +9,7 @@ use crate::testing::fixture;
 use media::testing::made::media;
 
 /// A tone of two seconds as FLAC, `decibels` below full scale, with `tags`.
-fn tone(name: &str, decibels: f32, tags: &[&str]) -> PathBuf {
+pub(in crate::block::block) fn tone(name: &str, decibels: f32, tags: &[&str]) -> PathBuf {
     let level = 10.0f32.powf(-decibels / 20.0);
     let tone = format!("aevalsrc=exprs='{level}*sin(2*PI*1000*t)':s=48000:d=2");
     let mut args = vec!["-f", "lavfi", "-i", &tone, "-ac", "2"];

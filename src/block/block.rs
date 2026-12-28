@@ -41,6 +41,7 @@ use media::clock::Time;
 use media::decoder::MediaInfo;
 use media::filtering::SharedFilters;
 use media::framing::{Adjustments, BARS_CUT, Framing};
+use media::loudness::Measured;
 use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
@@ -193,6 +194,9 @@ pub struct Block {
     /// What another Plays casting here says of what it plays, where its
     /// tags say nothing (`tags`).
     sent_tags: Tags,
+    /// How loud a track is, as another Plays casting here says, till the file
+    /// is open and the player can be told (`follow_loudness`).
+    sent_loudness: Option<Measured>,
     /// What another Plays last cast here (`set_received`).
     received: Option<Source>,
     title: SharedString,
@@ -478,6 +482,7 @@ impl Block {
             held_sound: None,
             held_cover: None,
             sent_tags: Tags::default(),
+            sent_loudness: None,
             received: None,
             title,
             stem,
@@ -778,6 +783,7 @@ impl Block {
         };
         (self.title, self.stem) = names(&source);
         self.sent_tags = Tags::default();
+        self.sent_loudness = None;
         // The device is left as it is for the new file, which it plays in
         // the same place if it can.
         if casting.is_some() && !there {

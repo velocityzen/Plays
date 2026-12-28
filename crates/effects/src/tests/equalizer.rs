@@ -101,7 +101,7 @@ fn a_change_makes_no_click() {
     // The loudest tone's own, and the fade from the quiet one to it, as it
     // starts and ends.
     let own = 0.8 * (std::f32::consts::TAU * 62.5 / RATE as f32).powi(2);
-    let fade = 0.6 / Filters::new(RATE).turn as f32;
+    let fade = 0.6 / Filters::<2>::new(RATE).turn as f32;
     for (what, rough) in [("slider", slider), ("once", once), ("off", off)] {
         assert!(rough < own + fade, "{what}: {rough}, not {own} and {fade}");
     }

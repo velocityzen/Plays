@@ -5,6 +5,7 @@ use gpui::{App, Context};
 use super::Block;
 use crate::equalizer::{self, BAND_NAMES, Preset};
 use crate::settings::Settings;
+use media::loudness::loudness_gain;
 use media::{Bands, Effects, Equalizer, Source};
 
 /// The effects that a new block starts with, as Settings say.
@@ -154,6 +155,19 @@ impl Block {
         );
     }
 
+    /// Whether the effects that are on change the sound that plays, other than
+    /// its pauses.
+    pub(super) fn changes_sound(&self) -> bool {
+        let effects = self.effects();
+        let player = self.playback.local();
+        let loudness = player.info().and_then(|info| info.loudness());
+        let one = effects.night_mode
+            || effects.equalizer.heard() != Bands::FLAT
+            || (effects.dialogue_boost && self.has_center_channel())
+            || (effects.same_loudness && loudness.is_some_and(|loud| loudness_gain(loud) != 1.0));
+        one && player.has_audio()
+    }
+
     /// Whether there's sound for an effect to change: if not, a note says so.
     fn has_sound_to_change(&mut self, cx: &mut Context<Self>) -> bool {
         let has_audio = self.playback.local().has_audio();
@@ -177,11 +191,15 @@ impl Block {
         self.note_change(format!("{name} {}", if on { "on" } else { "off" }), cx);
     }
 
-    fn set_effects(&mut self, effects: Effects, cx: &mut Context<Self>) {
+    /// Set the effects, here, on the device it casts to, and for the file
+    /// opened ahead.
+    pub(super) fn set_effects(&mut self, effects: Effects, cx: &mut Context<Self>) {
         self.playback.set_effects(effects);
+        self.send_cast_effects(cx);
         if let Some(next) = self.playback.next_source().cloned() {
             let effects = self.effects_for(&next, cx);
             self.playback.set_next_effects(effects);
+            self.playback.give_next_again();
         }
         cx.notify();
     }

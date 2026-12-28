@@ -85,8 +85,10 @@ impl Compressor {
     }
 
     /// The gain of the next frame.
-    pub(crate) fn next(&mut self, frame: [f32; CHANNELS]) -> f32 {
-        let power = (frame[0] * frame[0] + frame[1] * frame[1]) / CHANNELS as f32;
+    pub(crate) fn next<const N: usize>(&mut self, frame: [f32; N]) -> f32 {
+        // As loud as a stereo mix of it, where all of it is heard from two.
+        let power: f32 = frame.iter().map(|sample| sample * sample).sum();
+        let power = power / N.min(CHANNELS) as f32;
         let power = power.min(HIGHEST);
         self.level += (power - self.level) * self.follow;
         if self.left == 0 {

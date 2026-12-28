@@ -1,15 +1,16 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::block::block::effects::tests::playing;
 use crate::cast::target::State;
-use crate::testing::fixture;
+use crate::testing::{fixture, silent_clip};
 use crate::time::Seconds;
 use hdr::ActiveArea;
-use media::Orientation;
 use media::details::VideoDetails;
 use media::framing::{ASPECT_RATIOS, BARS_CUT, CROPS};
 use media::picking::Wanted;
 use media::tracks::{FileStream, Track};
+use media::{Effects, Orientation};
 
 /// A video the file says to turn a quarter clockwise, sent with
 /// `transfer`.
@@ -205,6 +206,75 @@ fn sends_bitmap_subtitles_forced_events_alone_as_they_show_here(cx: &mut gpui::T
             );
         }
     });
+}
+
+/// Where the device takes no effects, the block says that they stay, but only
+/// those that change something: a video without sound has none to change.
+#[gpui::test]
+fn only_effects_that_do_something_are_said_to_stay_here(cx: &mut gpui::TestAppContext) {
+    let phase = Phase::On {
+        draws_subtitles: true,
+        adjusts_picture: true,
+        deblocks: true,
+        delays_sound: true,
+        changes_sound: false,
+        skips_silence: false,
+        serves: String::new(),
+    };
+    let files = [
+        (
+            fixture("tone.m4a"),
+            vec![
+                "The sound effects stay on this computer",
+                "Skip silence stays on this computer",
+            ],
+        ),
+        (silent_clip(), Vec::new()),
+    ];
+    for (file, there) in files {
+        let (block, mut cx) = playing(file, cx);
+        block.update(&mut cx, |block, cx| {
+            let effects = Effects {
+                night_mode: true,
+                skip_silence: true,
+                ..Effects::default()
+            };
+            block.set_effects(effects, cx);
+            assert_eq!(block.stays_here(&phase, cx), there);
+        });
+    }
+}
+
+/// The device plays a track of the media, so it is told how loud that one is:
+/// not another track, and not a file beside the media.
+#[test]
+fn the_loudness_sent_is_that_of_the_medias_own_track_playing() {
+    let sound = |index, loudness, file| Track {
+        kind: TrackKind::Audio,
+        loudness,
+        ..pictures(index, file)
+    };
+    let beside = FileStream {
+        path: "film.flac".into(),
+        stream: 0,
+    };
+    let playing = |audio_track| MediaInfo {
+        tracks: vec![
+            sound(1, Some(-12.0), None),
+            sound(2, None, None),
+            sound(3, Some(-9.0), Some(beside.clone())),
+        ],
+        audio_track,
+        ..MediaInfo::default()
+    };
+    let measured = Measured {
+        track: 1,
+        loudness: -12.0,
+    };
+    assert_eq!(loudness(&playing(Some(1))), Some(measured));
+    for unknown in [Some(2), Some(3), Some(4), None] {
+        assert_eq!(loudness(&playing(unknown)), None, "{unknown:?}");
+    }
 }
 
 #[test]
@@ -883,6 +953,70 @@ fn a_tv_is_given_what_is_next_now(cx: &mut gpui::TestAppContext) {
     let last = cast.given().pop().unwrap().expect("given again");
     assert_eq!(last.tags.title.as_deref(), Some("clip-languages.mkv"));
     assert!(cast.given().len() > 3);
+}
+
+/// The file the TV is to go on to has the effects that are on then too.
+#[gpui::test]
+fn a_tv_is_given_the_next_file_again_as_effects_change(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    assert_eq!(cast.next(&mut cx, 1).as_deref(), Some("clip-subs.mkv"));
+    let first = cast.given().pop().unwrap().unwrap();
+    (cast.block).update(&mut cx, |block, cx| block.turn_night_mode(|_| true, cx));
+    assert_eq!(cast.next(&mut cx, 2).as_deref(), Some("clip-subs.mkv"));
+    let again = cast.given().pop().unwrap().unwrap();
+    assert_ne!(again.url, first.url);
+    // It goes on to that, and nothing is loaded again for the effect there.
+    let loaded = cast.loaded().len();
+    cast.goes_on(&mut cx);
+    cast.settled(&mut cx);
+    assert_eq!(cast.playing(&mut cx).0, "clip-subs.mkv");
+    assert_eq!(cast.loaded().len(), loaded);
+    (cast.block).read_with(&cx, |block, _| assert!(block.effects().night_mode));
+}
+
+/// The next file is given again once it's known how loud it is, if that
+/// matters.
+#[gpui::test]
+fn a_tv_is_given_the_next_file_again_once_its_loudness_is_known(cx: &mut gpui::TestAppContext) {
+    let files = ["clip.mp4", "clip-subs.mkv"].map(fixture);
+    let (cast, mut cx) = Playlist::cast(cx, &files, Shows::Video);
+    assert_eq!(cast.next(&mut cx, 1).as_deref(), Some("clip-subs.mkv"));
+    let measured = cast.block.update(&mut cx, |block, cx| {
+        let source = block.playback.next_source().unwrap().clone();
+        let track = block.playback.next().unwrap().1.info().unwrap();
+        let track = track.audio_track.unwrap();
+        block.now_measured(
+            &source,
+            Measured {
+                track,
+                loudness: -10.0,
+            },
+            cx,
+        );
+        block.playback.next().unwrap().1.info().unwrap().loudness()
+    });
+    assert_eq!(measured, Some(-10.0));
+    assert_eq!(cast.next(&mut cx, 2).as_deref(), Some("clip-subs.mkv"));
+}
+
+/// A speaker isn't asked for what the picture here does. While it's asked for
+/// something, the picture waits.
+#[gpui::test]
+fn what_the_picture_does_is_not_asked_of_a_speaker(cx: &mut gpui::TestAppContext) {
+    let (cast, mut cx) = Playlist::cast(cx, &[fixture("clip.mp4")], Shows::Sound);
+    cast.at(&mut cx, 0.5);
+    cast.at(&mut cx, 1.0);
+    cast.block.update(&mut cx, |block, cx| {
+        assert!(block.casts_sound_only());
+        let moves = |block: &Block| block.playback.cast.as_ref().unwrap().link.is_moving();
+        assert!(moves(block));
+        block.shift_audio(Seconds(0.1), cx);
+        block.rotate(1, cx);
+        assert!(moves(block));
+        block.turn_night_mode(|_| true, cx);
+        assert!(!moves(block), "asked for the effect");
+    });
 }
 
 /// Where the block's playlist changed just as the TV went on, the TV plays

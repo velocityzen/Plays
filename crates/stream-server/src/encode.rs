@@ -24,6 +24,7 @@ use crate::convert::{self, Convert, Tone};
 use crate::hdr;
 use crate::layer::Layer;
 use crate::profile::{AudioCodec, Hdr, VideoCodec};
+use crate::sound::{self, Sound, SoundEffects};
 use crate::{Adjustments, Error, adjust};
 
 #[cfg(target_os = "macos")]
@@ -806,6 +807,8 @@ pub(crate) struct AudioSettings {
     pub sample_rate: u32,
     pub bit_rate: u64,
     pub global_header: bool,
+    /// What is done to the sound before it's encoded.
+    pub effects: Option<SoundEffects>,
 }
 
 /// How many samples of PCM are handed over at once.
@@ -837,6 +840,8 @@ pub(crate) struct AudioEncoder {
     rate: u32,
     frame_size: usize,
     resampler: Option<Resampler>,
+    /// The effects, which the sound goes through after the resampler.
+    pub(crate) effects: Option<Sound>,
     fifo: *mut ffi::AVAudioFifo,
     /// The next frame's timestamp, in samples.
     next_pts: Option<i64>,
@@ -935,18 +940,24 @@ impl AudioEncoder {
         if fifo.is_null() {
             return Err(Error::Encode("no memory for audio".into()));
         }
-        Ok(Self {
+        let mut encoder = Self {
             encoding,
             format,
             layout: ChannelLayout::default(i32::from(settings.channels)),
             rate: settings.sample_rate,
             frame_size,
             resampler: None,
+            effects: None,
             fifo,
             next_pts: None,
             skip: 0,
             made: VecDeque::new(),
-        })
+        };
+        let taken = (format, settings.channels, settings.sample_rate);
+        encoder.effects = (settings.effects.as_ref())
+            .map(|effects| Sound::new(effects, taken))
+            .transpose()?;
+        Ok(encoder)
     }
 
     /// Returns the parameters of the encoded stream, which are empty for PCM.
@@ -996,46 +1007,73 @@ impl AudioEncoder {
             // sound that overlaps what came before, past MAX_DRIFT; one
             // made partway carries on from where the sound sent so far
             // reaches, in its samples.
-            let mut options = Dictionary::new();
-            options.set("min_comp", "0.001");
-            options.set("min_hard_comp", &MAX_DRIFT.to_string());
             let reached = (self.reached() * in_rate).round() as i64;
-            options.set("first_pts", &reached.to_string());
-            let output = (self.format, self.layout, self.rate);
-            let resampler = Resampler::new(input, output, options)
-                .map_err(|err| Error::Encode(format!("resampling: {err}")))?;
-            self.resampler = Some(resampler);
+            let output = (self.mix_format(), self.layout, self.rate);
+            let resampler = |input| {
+                let mut options = Dictionary::new();
+                options.set("min_comp", "0.001");
+                options.set("min_hard_comp", &MAX_DRIFT.to_string());
+                options.set("first_pts", &reached.to_string());
+                Resampler::new(input, output, options)
+                    .map_err(|err| Error::Encode(format!("resampling: {err}")))
+            };
+            if let Some(effects) = &mut self.effects {
+                let same = (input.0, Layout::of(decoded), input.2);
+                effects.mixed_by(input.1.center(), || resampler(same))?;
+            }
+            self.resampler = Some(resampler(input)?);
         }
+        let mix_format = self.mix_format();
         let resampler = self
             .resampler
             .as_mut()
             .expect("the resampler was just made");
-        resampler.set_next_pts((time * in_rate * f64::from(self.rate)).round() as i64);
+        let pts = (time * in_rate * f64::from(self.rate)).round() as i64;
+        resampler.set_next_pts(pts);
         let pending = resampler
             .delay()
             .map_or(0, |delay| delay.output.max(0) as usize);
         let capacity =
             decoded.samples() * self.rate as usize / decoded.rate().max(1) as usize + pending + 64;
-        let mut resampled = frame::Audio::new(self.format, capacity, self.layout);
+        let mut resampled = frame::Audio::new(mix_format, capacity, self.layout);
         resampler
             .run(decoded, &mut resampled)
             .map_err(|err| Error::Encode(format!("resampling: {err}")))?;
+        if let Some(effects) = &mut self.effects {
+            resampled = effects.apply(decoded, pts, &resampled)?;
+        }
         self.push(&resampled)?;
         self.encode_whole_frames()
+    }
+
+    /// What the resampler makes: what the effects take, or the encoder.
+    fn mix_format(&self) -> Sample {
+        if self.effects.is_some() {
+            sound::FORMAT
+        } else {
+            self.format
+        }
     }
 
     /// Encode all the sound sent so far, the resampler's too, its last
     /// frame padded with silence, to go on from the next sound sent, at its
     /// time, with a resampler made anew.
     fn break_off(&mut self) -> Result<(), Error> {
+        let mut flushed = None;
         if let Some(mut resampler) = self.resampler.take()
             && let Some(delay) = resampler.delay()
         {
             let pending = delay.output.max(0) as usize;
-            let mut flushed = frame::Audio::new(self.format, pending + 64, self.layout);
+            let mut rest = frame::Audio::new(self.mix_format(), pending + 64, self.layout);
             resampler
-                .flush(&mut flushed)
+                .flush(&mut rest)
                 .map_err(|err| Error::Encode(format!("resampling: {err}")))?;
+            flushed = Some(rest);
+        }
+        if let Some(effects) = &mut self.effects {
+            flushed = Some(effects.finish(flushed.as_ref())?);
+        }
+        if let Some(flushed) = flushed {
             self.push(&flushed)?;
         }
         self.encode_whole_frames()?;
@@ -1050,11 +1088,13 @@ impl AudioEncoder {
     }
 
     /// Where the sound sent so far reaches, in seconds: the next frame's
-    /// time, and what's waiting to be encoded, less what's to be dropped.
-    fn reached(&self) -> f64 {
+    /// time, and what's waiting to be encoded or held by the effects, less
+    /// what's to be dropped.
+    pub(crate) fn reached(&self) -> f64 {
         // SAFETY: the FIFO is valid.
         let waiting = i64::from(unsafe { ffi::av_audio_fifo_size(self.fifo) });
-        let samples = self.next_pts.unwrap_or(0) + waiting - self.skip as i64;
+        let held = self.effects.as_ref().map_or(0, Sound::held) as i64;
+        let samples = self.next_pts.unwrap_or(0) + waiting + held - self.skip as i64;
         samples as f64 / f64::from(self.rate)
     }
 
@@ -1144,6 +1184,10 @@ impl AudioEncoder {
     ///
     /// Returns an error if the sound cannot be encoded.
     pub fn send_eof(&mut self) -> Result<(), Error> {
+        if let Some(effects) = &mut self.effects {
+            let rest = effects.finish(None)?;
+            self.push(&rest)?;
+        }
         self.encode_whole_frames()?;
         // SAFETY: the FIFO is valid.
         let left = unsafe { ffi::av_audio_fifo_size(self.fifo) }.max(0) as usize;

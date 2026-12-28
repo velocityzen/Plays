@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, Weak};
 use ::hdr::ToneMapping;
 use ::subtitles::SubtitleStyle;
 use decoders::pool::{self, Pool};
+use effects::Effects;
 use filters::Filters;
 use network::lock;
 #[cfg(test)]
@@ -63,6 +64,16 @@ pub struct CastRequest {
     /// A negative value plays the sound before the picture. The server cannot
     /// delay the sound of media that it sends as it is.
     pub audio_delay: f64,
+    /// The sound effects.
+    ///
+    /// The server re-encodes the sound to apply them. If it cannot, it sends
+    /// the sound without them. The dialogue boost does nothing in sound
+    /// without a center channel. Pauses always play as long as they are.
+    pub effects: Effects,
+    /// The loudness of the sound in LUFS, or `None` if it is not known.
+    ///
+    /// The effect "same loudness" does nothing without it.
+    pub loudness: Option<f32>,
     /// The delay of the subtitles in seconds.
     ///
     /// A negative value shows the subtitles earlier. The server first
@@ -116,6 +127,8 @@ impl CastRequest {
             audio: Pick::Best,
             subtitles: None,
             audio_delay: 0.0,
+            effects: Effects::default(),
+            loudness: None,
             subtitle_delay: 0.0,
             subtitle_speed: 1.0,
             adjustments: None,

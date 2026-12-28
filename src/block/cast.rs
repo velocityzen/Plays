@@ -32,6 +32,7 @@ use crate::settings::{Deblocking, Settings};
 use media::decoder::MediaInfo;
 use media::details::VideoDetails;
 use media::framing::{Adjustments, BARS_CUT, Framing};
+use media::loudness::Measured;
 use media::tracks::TrackKind;
 use media::{Player, Source, Tags};
 
@@ -362,18 +363,24 @@ impl Block {
     }
 
     /// What the block does to `casts` as it plays it, for a device playing
-    /// its picture to do too: its delays and its picture's adjustments.
-    /// With the picture here, it all happens here.
+    /// its picture to do too: its delays, its picture's adjustments and its
+    /// sound effects. With the picture here, all but the effects happens here.
     fn cast_changes(&self, casts: &Casts, picture_here: bool, cx: &App) -> Changes {
-        if picture_here {
-            return Changes::default();
-        }
         let Casts {
             player,
             info,
             adjustments,
             ..
         } = casts;
+        let effects = player.effects();
+        let loudness = info.and_then(loudness);
+        if picture_here {
+            return Changes {
+                effects,
+                loudness,
+                ..Changes::default()
+            };
+        }
         let settings = cx.global::<Settings>();
         Changes {
             audio_delay: player.audio_delay(),
@@ -384,6 +391,8 @@ impl Block {
             picture: *adjustments,
             tone: self.tone_mapping(),
             filters: self.filters(),
+            effects,
+            loudness,
         }
     }
 
@@ -394,10 +403,20 @@ impl Block {
     }
 
     /// Have a device playing the picture do what the block now does to
-    /// it: its delays, adjustments, gamma and tone mapping.
+    /// it: its delays, adjustments, gamma and tone mapping. One that plays
+    /// the sound alone has none of them.
     pub(in crate::block) fn send_cast_changes(&mut self, cx: &App) {
+        if !self.playback.casts_sound_only() {
+            self.send_cast_effects(cx);
+        }
+    }
+
+    /// Have the device do what the block now does to the sound too, whether
+    /// it plays the picture or not.
+    pub(in crate::block) fn send_cast_effects(&mut self, cx: &App) {
         let info = self.playback.local().info();
-        let changes = self.cast_changes(&self.casts(info.as_deref()), false, cx);
+        let picture_here = self.playback.casts_sound_only();
+        let changes = self.cast_changes(&self.casts(info.as_deref()), picture_here, cx);
         self.playback.set_cast_changes(changes);
     }
 
@@ -514,6 +533,8 @@ impl Block {
             adjusts_picture: adjusted,
             deblocks: deblocked,
             delays_sound: delayed,
+            changes_sound: changed,
+            skips_silence: skips,
             ..
         } = *phase
         else {
@@ -538,12 +559,15 @@ impl Block {
             });
         let deblocks = self.deblocking() != Deblocking::Off && self.playback.local().has_video();
         let delays = self.playback.local().audio_delay() != 0.0;
+        let pauses = self.effects().skip_silence && self.can_skip_silence();
         [
             (adjusts && !adjusted)
                 .then_some("Gamma, crop, rotation, flips and aspect ratio stay on this computer"),
             (deblocks && !deblocked).then_some("Deblocking stays on this computer"),
             bitmap_subtitles.then_some("Bitmap subtitles stay on this computer"),
             (delays && !delayed).then_some("The audio delay stays on this computer"),
+            (self.changes_sound() && !changed).then_some("The sound effects stay on this computer"),
+            (pauses && !skips).then_some("Skip silence stays on this computer"),
         ]
         .into_iter()
         .flatten()
@@ -572,6 +596,18 @@ pub(in crate::block) fn pick(info: Option<&MediaInfo>, kind: TrackKind) -> Pick 
             .then_some(index)
     })
     .map_or(Pick::Best, Pick::Stream)
+}
+
+/// How loud the sound that is cast (`pick`) is, if it's known: that of the
+/// track playing, but not where a file of its own has it.
+pub(in crate::block) fn loudness(info: &MediaInfo) -> Option<Measured> {
+    let track = info.audio_track?;
+    let mut tracks = info.tracks(TrackKind::Audio);
+    let playing = tracks.find(|playing| playing.index == track && playing.file.is_none())?;
+    Some(Measured {
+        track,
+        loudness: playing.loudness?,
+    })
 }
 
 /// What draws text subtitles into a cast's video, as screenshots draw

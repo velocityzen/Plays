@@ -27,6 +27,8 @@ ffmpeg-safe = { workspace = true }
 # Video decoded on the GPU where it can, on a thread of its own, as the
 # player decodes it, with decoders a pool the player shares keeps.
 decoders = { workspace = true }
+# The sound effects, as the player has them.
+effects = { workspace = true }
 # Dolby Vision profile 7's two layers composed, as the player composes them.
 enhancement = { workspace = true }
 # Frames deinterlaced and deblocked on the GPU as the player has them,

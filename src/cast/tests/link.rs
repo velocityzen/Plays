@@ -159,6 +159,7 @@ fn a_device_that_shows_covers_is_given_the_medias() {
             .apply(Command::Reload {
                 video: Pick::Off,
                 audio: Pick::Best,
+                loudness: None,
                 start: 1.0,
                 autoplay: true,
             })
@@ -190,6 +191,7 @@ fn media_served_again_keeps_its_tags() {
     let reload = Command::Reload {
         video: Pick::Off,
         audio: Pick::Best,
+        loudness: None,
         start: 1.0,
         autoplay: true,
     };
@@ -795,12 +797,15 @@ fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
             adjusts_picture: true,
             deblocks: true,
             delays_sound: true,
+            changes_sound: true,
+            skips_silence: true,
         } if serves == "as is"
     ));
 
     let reload = |video, audio| Command::Reload {
         video,
         audio,
+        loudness: None,
         start: 1.0,
         autoplay: true,
     };
@@ -816,6 +821,12 @@ fn a_player_is_told_how_to_play_the_file_as_it_is_and_of_each_change() {
 
     let other = Changes {
         subtitle_delay: -1.0,
+        effects: Effects {
+            night_mode: true,
+            skip_silence: true,
+            ..Effects::default()
+        },
+        loudness: as_loud_as(-20.0),
         ..delayed
     };
     worker.apply(changes(other)).unwrap();
@@ -1014,6 +1025,135 @@ fn serves_the_media_again_for_other_delays() {
     );
 }
 
+fn night_mode() -> Effects {
+    Effects {
+        night_mode: true,
+        ..Effects::default()
+    }
+}
+
+fn as_loud_as(loudness: f32) -> Option<Measured> {
+    Some(Measured { track: 1, loudness })
+}
+
+/// The media is served again to change its sound, but not for an effect that
+/// changes nothing in it, or that the server can't do.
+#[test]
+fn serves_the_media_again_for_other_sound_effects() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let (mut worker, shared) = worker(&fake, &device);
+    let changed = |shared: &Mutex<Shared>| match shared.lock().phase {
+        Phase::On {
+            changes_sound,
+            skips_silence,
+            ..
+        } => (changes_sound, skips_silence),
+        _ => panic!("not on"),
+    };
+    assert_eq!(changed(&shared), (false, false));
+    let as_loud = Effects {
+        same_loudness: true,
+        skip_silence: true,
+        ..Effects::default()
+    };
+    let mut asked = Changes {
+        effects: as_loud,
+        ..Changes::default()
+    };
+    let mut loads = 1;
+    for (effects, loudness, again) in [
+        (as_loud, None, false),
+        // As loud as all others are.
+        (as_loud, as_loud_as(-18.0), false),
+        (as_loud, as_loud_as(-10.0), true),
+        (as_loud, as_loud_as(-10.0), false),
+        (night_mode(), as_loud_as(-10.0), true),
+        // It matters no more.
+        (night_mode(), as_loud_as(-20.0), false),
+    ] {
+        asked = Changes {
+            effects,
+            loudness,
+            ..asked
+        };
+        worker.apply(changes(asked)).unwrap();
+        loads += usize::from(again);
+        let from = loaded_from(&fake, &device);
+        assert_eq!(from.len(), loads, "{effects:?} at {loudness:?}");
+        assert_eq!(worker.item.request.effects, effects);
+        let plan = worker.item.cast.plan();
+        assert_eq!(changed(&shared), (plan.effects.is_some(), false));
+        assert_eq!(plan.effects.is_some(), loads > 1);
+    }
+    worker.apply(changes(Changes::default())).unwrap();
+    assert_eq!(loaded_from(&fake, &device).len(), loads + 1);
+    assert_eq!(changed(&shared), (false, false));
+}
+
+/// Another track is as loud as that one is, from the first.
+#[test]
+fn another_track_goes_with_its_own_loudness() {
+    let fake = FakeTarget::default();
+    let device = fake.add("TV", Shows::Video);
+    let request = Request {
+        changes: Changes {
+            effects: Effects {
+                same_loudness: true,
+                ..Effects::default()
+            },
+            loudness: as_loud_as(-10.0),
+            ..Changes::default()
+        },
+        ..request()
+    };
+    let (mut worker, _) = worker_for(&fake, &device, request);
+    let gain = |worker: &Worker| {
+        let effects = worker.item.cast.plan().effects;
+        effects.map(|effects| 20.0 * effects.shape.loudness.log10())
+    };
+    assert!((gain(&worker).unwrap() + 8.0).abs() < 0.01);
+    for (loudness, turned) in [(as_loud_as(-24.0), Some(6.0)), (None, None)] {
+        let reload = Command::Reload {
+            video: Pick::Best,
+            audio: Pick::Best,
+            loudness,
+            start: 1.0,
+            autoplay: true,
+        };
+        worker.apply(reload).unwrap();
+        match (gain(&worker), turned) {
+            (Some(gain), Some(turned)) => assert!((gain - turned).abs() < 0.01, "{gain} dB"),
+            (gain, turned) => assert_eq!(gain, turned),
+        }
+    }
+    assert_eq!(loaded_from(&fake, &device), [0.0, 1.0, 1.0]);
+}
+
+/// A device that plays the media itself is told how loud the track is with
+/// the track.
+#[test]
+fn a_player_is_told_the_loudness_of_another_track() {
+    let fake = FakeTarget::default();
+    let device = fake.add("Plays", Shows::Video);
+    fake.screen(&device).lock().profile = Profile::player();
+    let (mut worker, _) = worker(&fake, &device);
+    let reload = Command::Reload {
+        video: Pick::Best,
+        audio: Pick::Stream(1),
+        loudness: as_loud_as(-24.0),
+        start: 1.0,
+        autoplay: true,
+    };
+    worker.apply(reload).unwrap();
+    let calls = calls(&fake, &device);
+    let [Call::Load(_), Call::Played(played)] = &calls[..] else {
+        panic!("{calls:?}");
+    };
+    assert_eq!(played.audio, Pick::Stream(1));
+    assert_eq!(played.changes.loudness, as_loud_as(-24.0));
+}
+
 /// An Apple TV 4K, as AirPlay says: Dolby Vision profiles 5 and 8, in
 /// fragmented MP4.
 pub(super) fn apple_tv_4k() -> Profile {
@@ -1082,6 +1222,8 @@ fn leaves_media_it_cant_change_as_it_is() {
             deinterlace: true,
             deblock: filters::Deblock::Light,
         },
+        effects: night_mode(),
+        loudness: as_loud_as(-20.0),
     };
     worker.apply(changes(asked)).unwrap();
     assert_eq!(loaded_from(&fake, &device), [0.0]);
@@ -1090,10 +1232,14 @@ fn leaves_media_it_cant_change_as_it_is() {
         Phase::On {
             delays_sound: false,
             adjusts_picture: false,
+            changes_sound: false,
+            skips_silence: false,
             ..
         }
     ));
     assert_eq!(worker.item.request.audio_delay, 0.5);
+    assert_eq!(worker.item.request.effects, asked.effects);
+    assert_eq!(worker.item.request.loudness, Some(-20.0));
     assert_eq!(worker.item.request.adjustments, asked.adjustments);
     assert_eq!(worker.item.request.filters, asked.filters);
     assert_eq!(worker.item.cast.plan().filters, filters::Filters::default());
@@ -1377,7 +1523,7 @@ fn a_device_goes_on_to_the_file_its_given_next(cx: &mut TestAppContext) {
     let served: Vec<String> = server.casts().iter().map(Cast::url).collect();
     assert_eq!(served, std::slice::from_ref(&next.url), "not {clip}");
 
-    link.reload(Pick::Best, Pick::Best);
+    link.reload(Pick::Best, Pick::Best, None);
     cx.run_until_parked();
     match calls(&fake, &device).pop() {
         Some(Call::Load(load)) => {
@@ -1407,7 +1553,7 @@ fn what_is_asked_of_the_file_before_isnt_done_to_the_next(cx: &mut TestAppContex
             audio_delay: 0.5,
             ..Changes::default()
         });
-        link.reload(Pick::Best, Pick::Best);
+        link.reload(Pick::Best, Pick::Best, None);
         link.step(true);
         link.set_next(Some(tone()));
         link.pause();

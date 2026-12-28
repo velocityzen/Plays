@@ -18,6 +18,25 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Surround sound has a center channel. Mono has none, as its one channel is
+/// all of the sound.
+#[test]
+fn finds_the_center_among_several_channels() {
+    crate::init();
+    for (name, center) in [("clip-sound-ac3.mkv", true), ("clip.mp4", false)] {
+        let source = Source::File(fixture(name));
+        let input = Opener::default().open(&source, Arc::default()).unwrap();
+        let info = MediaInfo::read(&input, &source.location());
+        let sounds: Vec<bool> = (info.streams.iter())
+            .filter_map(|stream| match &stream.kind {
+                StreamKind::Audio(audio) => Some(audio.center),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sounds, [center], "{name}");
+    }
+}
+
 /// A track named in Windows-1252, not UTF-8, as a Matroska file's may be,
 /// named as it says.
 #[test]

@@ -20,7 +20,7 @@ use stream_server::Pick;
 
 use super::Block;
 use super::ab_loop::AbLoop;
-use super::cast::{Cast, NextCast, pick, subtitle_choice};
+use super::cast::{Cast, NextCast, loudness, pick, subtitle_choice};
 use super::sync::Delays;
 use crate::cast::{Changes, Device, Phase, Request};
 use crate::time::Seconds;
@@ -805,14 +805,17 @@ impl Playback {
         // With the picture here, so are its subtitles: only the sound is
         // the device's.
         match (kind, cast.picture_here) {
-            (TrackKind::Audio, true) => cast
-                .link
-                .reload(Pick::Off, pick(info.as_deref(), TrackKind::Audio)),
+            (TrackKind::Audio, true) => cast.link.reload(
+                Pick::Off,
+                pick(info.as_deref(), TrackKind::Audio),
+                info.as_deref().and_then(loudness),
+            ),
             (_, true) => {}
             (TrackKind::Subtitle, false) => cast.link.set_subtitles(subtitles),
             (TrackKind::Video | TrackKind::Audio, false) => cast.link.reload(
                 pick(info.as_deref(), TrackKind::Video),
                 pick(info.as_deref(), TrackKind::Audio),
+                info.as_deref().and_then(loudness),
             ),
         }
     }
@@ -891,13 +894,21 @@ impl Playback {
         self.player.set_subtitle_speed(speed);
     }
 
-    /// Sends the delays, the adjustments and the filters to a device that
-    /// plays the picture.
+    /// Sends the delays, the adjustments, the filters and the sound effects to
+    /// the cast device.
     ///
     /// If they are different from before, the media is served again with them.
     pub fn set_cast_changes(&mut self, changes: Changes) {
-        if let Some(cast) = self.cast.as_mut().filter(|cast| !cast.picture_here) {
+        if let Some(cast) = &mut self.cast {
             cast.link.set_changes(changes);
+        }
+    }
+
+    /// Makes the block give the file opened ahead to the cast device again,
+    /// after a change to how it plays.
+    pub fn give_next_again(&mut self) {
+        if let Some(cast) = &mut self.cast {
+            cast.gave_next = false;
         }
     }
 

@@ -92,6 +92,7 @@ fn aac() -> AudioEncoder {
         sample_rate: 48_000,
         bit_rate: 128_000,
         global_header: false,
+        effects: None,
     })
     .unwrap()
 }

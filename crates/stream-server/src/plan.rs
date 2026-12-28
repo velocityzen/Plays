@@ -18,7 +18,7 @@
 //!   has another shape.
 //!
 //! A sound delay makes the server repackage the media instead of sending it as
-//! it is.
+//! it is. Sound effects make it re-encode the sound.
 
 use ::hdr::ToneMapping;
 use filters::{Deblock, Filters};
@@ -30,6 +30,7 @@ use crate::media::{MediaInfo, Source, StreamKind, Track, VideoInfo};
 use crate::mux::Format;
 use crate::profile::{AudioCodec, Container, Hdr, Profile, Segments, VideoCodec};
 use crate::server::CastRequest;
+use crate::sound::SoundEffects;
 use crate::subtitles::SubtitleSource;
 use crate::wav::Pcm;
 
@@ -189,6 +190,8 @@ pub struct Plan {
     /// A negative value plays the sound before the picture. This is 0 if the
     /// server cannot apply the delay of the request.
     pub audio_delay: f64,
+    /// The sound effects, or `None` if the server changes nothing in the sound.
+    pub effects: Option<SoundEffects>,
     /// The changes to the picture, or `None` if the server changes nothing or
     /// does not re-encode the video.
     pub adjustments: Option<Adjustments>,
@@ -269,6 +272,9 @@ impl Plan {
         }
         if self.subtitles.is_some() {
             said.push_str(", subtitles drawn in");
+        }
+        if self.effects.is_some() {
+            said.push_str(", with sound effects");
         }
         said
     }
@@ -361,6 +367,13 @@ impl Plan {
         self.audio.as_ref().map(|audio| match audio {
             AudioPlan::Copy { stream, .. } | AudioPlan::Encode { stream, .. } => *stream,
         })
+    }
+
+    /// How long before a job starts it reads the sound, in seconds: for sound
+    /// sent later, and for what its effects go by.
+    pub(crate) fn sound_before(&self) -> f64 {
+        let warm_up = self.effects.map_or(0.0, |effects| effects.warm_up());
+        self.audio_delay.max(0.0) + warm_up
     }
 
     pub(crate) fn segments(&self) -> Segments {
@@ -458,16 +471,22 @@ fn audio_name(codec: AudioCodec) -> &'static str {
 /// be given: bitmap subtitles, text ones the device can't show as here,
 /// adjustments (but a gamma alone, for Dolby Vision it shows), and a shape
 /// other than the screen's of a device that stretches it to fill that have
-/// the video re-encoded for them, and a sound delay has the media sent
-/// other than as it is.
+/// the video re-encoded for them, a sound delay has the media sent other than
+/// as it is, and effects have the sound re-encoded.
 pub(crate) fn plan(media: &MediaInfo, request: &CastRequest) -> Result<Plan, Error> {
     if request.profile.is_player {
         return to_a_player(media, request);
     }
-    if request.profile.sends_as_is
-        && let Some(plan) = untouched(media, request)
-    {
-        return Ok(plan);
+    if request.profile.sends_as_is {
+        // Its effects are made in the sound, where it takes that.
+        if let Ok(plan) = settled(media, request, false)
+            && plan.effects.is_some()
+        {
+            return Ok(plan);
+        }
+        if let Some(plan) = untouched(media, request) {
+            return Ok(plan);
+        }
     }
     let draw = bitmaps(media, request.subtitles.as_ref()).is_some()
         || draws_text(media, request)
@@ -494,17 +513,21 @@ fn bends_only(adjustments: &Adjustments) -> bool {
 }
 
 /// The plan for `request`, its video re-encoded to be drawn into where
-/// `draw` and it can be.
+/// `draw` and it can be, and its sound for the effects where that can be.
 fn settled(media: &MediaInfo, request: &CastRequest, draw: bool) -> Result<Plan, Error> {
     let delay = request.audio_delay != 0.0;
-    if draw
-        && let Ok(plan) = planned(media, request, Asked { draw: true, delay })
-        && matches!(plan.video, Some(VideoPlan::Encode { .. }))
-    {
-        return Ok(plan);
-    }
-    if delay && let Ok(plan) = planned(media, request, Asked::DELAY) {
-        return Ok(plan);
+    // First with all that's asked, then with less and less of it.
+    for (draw, effects) in [(draw, true), (draw, false), (false, true), (false, false)] {
+        let asked = Asked {
+            draw,
+            delay,
+            effects,
+        };
+        if let Ok(plan) = planned(media, request, asked)
+            && (!draw || matches!(plan.video, Some(VideoPlan::Encode { .. })))
+        {
+            return Ok(plan);
+        }
     }
     planned(media, request, Asked::NONE)
 }
@@ -516,16 +539,15 @@ struct Asked {
     draw: bool,
     /// The sound delayed.
     delay: bool,
+    /// The sound re-encoded, for the effects that change it.
+    effects: bool,
 }
 
 impl Asked {
     const NONE: Self = Self {
         draw: false,
         delay: false,
-    };
-    const DELAY: Self = Self {
-        draw: false,
-        delay: true,
+        effects: false,
     };
 }
 
@@ -538,8 +560,13 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
         return Err(Error::Unsupported("there is nothing to play in it".into()));
     }
     let delayed = asked.delay && audio.is_some();
+    let sound = audio.and_then(|stream| media.audio(stream));
+    let effects = sound
+        .filter(|_| asked.effects)
+        .and_then(|info| SoundEffects::of(request.effects, request.loudness, info));
     if !asked.draw
         && !delayed
+        && effects.is_none()
         && let Some(plan) = as_it_is(media, request, video, audio)
     {
         return Ok(plan);
@@ -568,13 +595,21 @@ fn planned(media: &MediaInfo, request: &CastRequest, asked: Asked) -> Result<Pla
             }
         })
         .transpose()?;
+    let audio = audio
+        .map(|stream| plan_audio(media, stream, request, delivery, effects.is_some()))
+        .transpose()?;
+    let effects = match (&audio, sound) {
+        (Some(AudioPlan::Encode { channels, .. }), Some(info)) if *channels < info.channels => {
+            effects.map(SoundEffects::mixed_down)
+        }
+        _ => effects,
+    };
     Ok(Plan {
         delivery,
         subtitles: drawn(media, video.as_ref(), request),
-        audio: audio
-            .map(|stream| plan_audio(media, stream, profile, format(delivery)))
-            .transpose()?,
+        audio,
         audio_delay: if delayed { request.audio_delay } else { 0.0 },
+        effects,
         adjustments: adjusted(video.as_ref(), adjustments),
         tone: fitted_tone(media, video.as_ref(), request.tone),
         filters: filtered(media, video.as_ref(), request.filters),
@@ -702,6 +737,7 @@ fn sent_as_it_is(
                 .unwrap_or(AudioCodec::Other),
         }),
         audio_delay: 0.0,
+        effects: None,
         adjustments: None,
         tone: ToneMapping::default(),
         filters: Filters::default(),
@@ -1159,6 +1195,7 @@ pub(crate) fn for_a_clip(
         audio: None,
         subtitles: None,
         audio_delay: 0.0,
+        effects: None,
         adjustments,
         tone: ToneMapping::default(),
         filters,
@@ -1250,6 +1287,7 @@ pub(crate) fn ladder(media: &MediaInfo, request: &CastRequest, top: &Plan) -> Ve
             subtitles: top.subtitles.clone(),
             audio: top.audio.clone(),
             audio_delay: top.audio_delay,
+            effects: top.effects,
             adjustments: adjusted(video.as_ref(), adjustments),
             tone: fitted_tone(media, video.as_ref(), request.tone),
             filters: filtered(media, video.as_ref(), request.filters),
@@ -1382,14 +1420,17 @@ fn encoded_video(
 fn plan_audio(
     media: &MediaInfo,
     stream: usize,
-    profile: &Profile,
-    format: Format,
+    request: &CastRequest,
+    delivery: Delivery,
+    changed: bool,
 ) -> Result<AudioPlan, Error> {
+    let (profile, format) = (&request.profile, format(delivery));
     let info = media
         .audio(stream)
         .ok_or_else(|| Error::Unsupported(format!("stream {stream} isn't sound")))?;
     // A WAV's is always made anew, as PCM comes in many kinds.
-    if profile.audio.contains(&info.codec)
+    if !changed
+        && profile.audio.contains(&info.codec)
         && info.channels <= profile.max_channels
         && format.carries_audio(info.codec)
         && format != Format::Wav

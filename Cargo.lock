@@ -6759,6 +6759,7 @@ dependencies = [
  "core-video",
  "decoders",
  "divan",
+ "effects",
  "enhancement",
  "ffmpeg-link",
  "ffmpeg-next",

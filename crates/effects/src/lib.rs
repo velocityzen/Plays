@@ -1,4 +1,4 @@
-//! Sound effects for stereo sound, in real time.
+//! Sound effects in real time.
 //!
 //! A [`Chain`] changes the sound of one player on its way to the output. It
 //! applies a gain for the loudness, night mode, the bands of the equalizer and
@@ -6,7 +6,7 @@
 //! scale. [`Effects`] says which effects are on.
 //!
 //! A [`DialogueBoost`] works before that, on the way from a sound with a center
-//! channel to stereo.
+//! channel to the mix that is heard.
 //!
 //! A [`LoudnessMeter`] measures how loud a whole file is, and
 //! [`loudness_gain`] then makes all files equally loud. [`Pauses`] finds the
@@ -18,7 +18,7 @@
 //! [`Chain::held`] frames that were already taken are still to be heard.
 //!
 //! The samples are interleaved: left, then right. A frame is one sample for
-//! each of the two channels.
+//! each of the channels. A [`ChainOf`] takes sound with more channels than two.
 //!
 //! # Real time
 //!
@@ -68,13 +68,13 @@ mod ramp;
 
 use serde::{Deserialize, Serialize};
 
-pub use chain::{Chain, MAX_FEED, Shape};
+pub use chain::{Chain, ChainOf, MAX_FEED, Shape};
 pub use dialogue::DialogueBoost;
 pub use equalizer::{BAND_FREQUENCIES, BANDS, Bands, Equalizer, MAX_BAND_GAIN};
 pub use loudness::{LoudnessMeter, loudness_gain};
 pub use pauses::Pauses;
 
-/// The number of channels of the sound. The samples are interleaved: left,
+/// The number of channels of a stereo sound. The samples are interleaved: left,
 /// then right.
 pub const CHANNELS: usize = 2;
 /// The highest volume of a player, where 1 is the volume of its file.

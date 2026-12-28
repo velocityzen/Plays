@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use anyhow::Result;
+pub use effects::loudness_gain;
 use effects::{CHANNELS, LoudnessMeter};
 use ffmpeg_next::ChannelLayout;
 use ffmpeg_next::format::context::Input;
