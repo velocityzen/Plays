@@ -96,3 +96,20 @@ fn turned_on_again_it_starts_anew() {
         assert_eq!(again.next([0.01; CHANNELS]), new.next([0.01; CHANNELS]));
     }
 }
+
+/// The gain moves a little with each frame, not in jumps, which would be heard
+/// as noise.
+#[test]
+fn the_gain_moves_evenly() {
+    let mut compressor = on();
+    let gains: Vec<f32> = (0..RATE / 10)
+        .map(|at| {
+            let level = if at < RATE / 20 { 0.001 } else { 0.9 };
+            compressor.next([level; CHANNELS])
+        })
+        .collect();
+    for (at, pair) in gains.windows(2).enumerate() {
+        let step = (pair[1] - pair[0]).abs();
+        assert!(step < 0.01, "a step of {step} at {at}");
+    }
+}

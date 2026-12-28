@@ -3,7 +3,16 @@
 use gpui::{App, Context};
 
 use super::Block;
+use crate::settings::Settings;
 use media::{Effects, Source};
+
+/// The effects that a new block starts with, as Settings say.
+pub(super) fn as_set(cx: &App) -> Effects {
+    Effects {
+        same_loudness: cx.global::<Settings>().same_loudness,
+        ..Effects::default()
+    }
+}
 
 impl Block {
     /// Returns the sound effects that are on.
@@ -34,6 +43,34 @@ impl Block {
                 "Night mode on"
             } else {
                 "Night mode off"
+            },
+            cx,
+        );
+    }
+
+    /// Turns the same loudness for every file on or off, and shows a note.
+    ///
+    /// `turn` gets the current state and returns the new one. If the block has
+    /// no sound, a note says so and nothing changes.
+    pub fn turn_same_loudness(&mut self, turn: impl FnOnce(bool) -> bool, cx: &mut Context<Self>) {
+        if !self.playback.local().has_audio() {
+            self.note("No audio", cx);
+            return;
+        }
+        let effects = self.effects();
+        let on = turn(effects.same_loudness);
+        self.set_effects(
+            Effects {
+                same_loudness: on,
+                ..effects
+            },
+            cx,
+        );
+        self.note_change(
+            if on {
+                "Same loudness on"
+            } else {
+                "Same loudness off"
             },
             cx,
         );
@@ -97,10 +134,13 @@ impl Block {
     /// The effects `source` opens with in place of this file: its own, and
     /// those that are on now.
     pub(super) fn effects_for(&self, source: &Source, cx: &App) -> Effects {
-        self.kept_of(source, cx).effects.or(self.effects())
+        match self.kept_of(source, cx).effects {
+            Some(own) => own.or(self.effects()),
+            None => self.effects(),
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "tests/effects.rs"]
-mod tests;
+pub(super) mod tests;

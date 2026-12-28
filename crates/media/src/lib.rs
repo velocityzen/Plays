@@ -90,6 +90,8 @@ pub mod frame_cache;
 pub mod framing;
 pub mod hdr;
 mod kept;
+mod listening;
+pub mod loudness;
 mod moving;
 pub mod nudge;
 pub mod orientation;

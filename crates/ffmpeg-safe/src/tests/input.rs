@@ -15,7 +15,7 @@ use ffmpeg_next::{Dictionary, Error, ffi, format};
 
 use super::{
     FILE_PROTOCOLS, NETWORK_PROTOCOLS, forget_length, input_file, input_file_with, input_stream,
-    network_options,
+    network_options, read_only,
 };
 use crate::tag;
 
@@ -97,6 +97,43 @@ fn to_the_network() -> Dictionary<'static> {
     let mut options = Dictionary::new();
     options.set("protocol_whitelist", "file,http,tcp");
     options
+}
+
+#[test]
+fn only_the_stream_asked_for_is_read() {
+    let streams = |only: Option<usize>| {
+        let mut input = input_file(&fixture("clip.mp4")).unwrap();
+        // Lets go of what was read as it opened.
+        input.seek(0, ..).unwrap();
+        if let Some(only) = only {
+            read_only(&mut input, only);
+        }
+        let mut read = Vec::new();
+        for (stream, _) in input.packets() {
+            read.push(stream.index());
+        }
+        read
+    };
+    let count = |read: &[usize], of| read.iter().filter(|&&stream| stream == of).count();
+    let all = streams(None);
+    let sound = streams(Some(1));
+    assert!(count(&all, 0) > 0 && count(&all, 1) > 0);
+    assert_eq!(count(&sound, 0), 0);
+    assert_eq!(count(&sound, 1), count(&all, 1), "all of it");
+    // Of a stream it doesn't have, there's nothing to read.
+    assert_eq!(streams(Some(9)), []);
+}
+
+/// Told another stream, it reads that one again, passed over before.
+#[test]
+fn a_stream_passed_over_can_be_read_again() {
+    let mut input = input_file(&fixture("clip.mp4")).unwrap();
+    input.seek(0, ..).unwrap();
+    read_only(&mut input, 1);
+    read_only(&mut input, 0);
+    let mut read = input.packets().map(|(stream, _)| stream.index());
+    assert_eq!(read.next(), Some(0));
+    assert!(read.all(|stream| stream == 0));
 }
 
 #[test]

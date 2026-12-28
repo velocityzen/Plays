@@ -18,6 +18,7 @@ use super::{MediaInfo, Partway};
 use crate::audio::{AudioSource, Rung};
 use crate::clock::{Clock, Time, Wake};
 use crate::frame_cache::{self, CACHE_BYTES, FrameCache, Place};
+use crate::loudness::Measured;
 use crate::nudge::Nudge;
 use crate::picture::Picture;
 use crate::tracks::{Track, TrackKind};
@@ -630,7 +631,10 @@ impl Shared {
     }
 
     pub(super) fn set_info(&self, info: MediaInfo) {
-        *self.info.lock() = Some(Arc::new(info));
+        let mut known = self.info.lock();
+        self.tell_loudness(&info);
+        *known = Some(Arc::new(info));
+        drop(known);
         self.nudge.nudge();
     }
 
@@ -638,8 +642,39 @@ impl Shared {
     /// known.
     pub(super) fn update_info(&self, change: impl FnOnce(&mut MediaInfo)) {
         if let Some(info) = self.info.lock().as_mut() {
-            change_info(&self.nudge, info, change);
+            self.change_info(info, change);
         }
+    }
+
+    /// Change what the file holds, `info`, on a copy, as anyone may be reading
+    /// it: new info only if it changed. Said again as it was, by a decoder
+    /// opened again or by what plays, it stays the info it was, so whoever
+    /// holds that, as a block does to tell the menus, finds no change.
+    fn change_info(&self, info: &mut Arc<MediaInfo>, change: impl FnOnce(&mut MediaInfo)) {
+        let mut changed = MediaInfo::clone(info);
+        change(&mut changed);
+        if changed != **info {
+            self.tell_loudness(&changed);
+            *info = Arc::new(changed);
+            self.nudge.nudge();
+        }
+    }
+
+    /// Have the sound know how loud it is, as `info` says, which is locked: so
+    /// what it knows is never of a track before.
+    fn tell_loudness(&self, info: &MediaInfo) {
+        if let Some(audio) = &self.audio {
+            audio.set_loudness(info.loudness());
+        }
+    }
+
+    /// Records the loudness that was measured of an audio track. The sound uses
+    /// it if [`Effects::same_loudness`](crate::Effects::same_loudness) is on.
+    ///
+    /// This does nothing if the tags of the file state the loudness, or if the
+    /// media is not open yet.
+    pub fn set_measured(&self, measured: Measured) {
+        self.update_info(|info| info.measured(measured));
     }
 
     /// Number tracks from `next` on, as it opens.
@@ -664,9 +699,7 @@ impl Shared {
         for track in tracks.iter_mut() {
             track.index = self.number_track();
         }
-        change_info(&self.nudge, info, |info| {
-            info.tracks.extend(tracks.iter().cloned())
-        });
+        self.change_info(info, |info| info.tracks.extend(tracks.iter().cloned()));
         true
     }
 
@@ -686,7 +719,7 @@ impl Shared {
         }
         let info = info.as_mut()?;
         if info.selected(kind) != index {
-            change_info(&self.nudge, info, |info| info.select(kind, index));
+            self.change_info(info, |info| info.select(kind, index));
         } else if !subtitles || self.subtitles_settled() {
             return None;
         }
@@ -727,7 +760,7 @@ impl Shared {
         let info = info
             .as_mut()
             .filter(|info| info.subtitle_track.is_some() && info.forced_subtitles != alone)?;
-        change_info(&self.nudge, info, |info| info.forced_subtitles = alone);
+        self.change_info(info, |info| info.forced_subtitles = alone);
         let slot = pick_slot(TrackKind::Subtitle);
         Some(self.picks[slot].fetch_add(1, Ordering::Relaxed) + 1)
     }
@@ -752,7 +785,7 @@ impl Shared {
             return;
         }
         if let Some(info) = info.as_mut() {
-            change_info(&self.nudge, info, |info| info.select(kind, index));
+            self.change_info(info, |info| info.select(kind, index));
         }
     }
 
@@ -765,7 +798,7 @@ impl Shared {
             return;
         }
         if let Some(info) = info.as_mut() {
-            change_info(&self.nudge, info, |info| {
+            self.change_info(info, |info| {
                 info.subtitle_track = index;
                 info.forced_subtitles = alone && index.is_some();
             });
@@ -1158,19 +1191,6 @@ impl Shared {
     /// test.
     pub(super) fn hooks(&self) -> &Hooked {
         &self.wake.hooks
-    }
-}
-
-/// Change what a file holds, `info`, on a copy, as anyone may be reading
-/// it: new info only if it changed. Said again as it was, by a decoder
-/// opened again or by what plays, it stays the info it was, so whoever
-/// holds that, as a block does to tell the menus, finds no change.
-fn change_info(nudge: &Nudge, info: &mut Arc<MediaInfo>, change: impl FnOnce(&mut MediaInfo)) {
-    let mut changed = MediaInfo::clone(info);
-    change(&mut changed);
-    if changed != **info {
-        *info = Arc::new(changed);
-        nudge.nudge();
     }
 }
 

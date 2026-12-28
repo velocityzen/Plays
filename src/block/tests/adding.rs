@@ -54,8 +54,8 @@ fn plays(
 /// What `block` keeps with its file: the files added and the audio and
 /// subtitles picked.
 fn kept(block: &Entity<Block>, cx: &TestAppContext) -> (Vec<Added>, Option<usize>, bool) {
-    block.read_with(cx, |view, _| {
-        let kept = view.progress().unwrap().kept;
+    block.read_with(cx, |view, cx| {
+        let kept = view.progress(cx).unwrap().kept;
         (
             kept.added,
             kept.picked.audio,

@@ -61,7 +61,7 @@ const AT_TARGET: f64 = 0.001;
 pub(super) const READ_AGAIN_WAIT: Duration = Duration::from_millis(4);
 /// The most reads in a row that find what can't be read, as a damaged
 /// part of a file, read past before it's taken as the end, as players do.
-const MAX_DAMAGED: u32 = 32;
+pub(crate) const MAX_DAMAGED: u32 = 32;
 
 pub(super) fn packet_time(packet: &Packet, time_base: f64) -> Option<f64> {
     packet

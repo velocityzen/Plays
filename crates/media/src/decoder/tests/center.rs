@@ -108,7 +108,8 @@ fn a_boost_of_resampled_sound_stays_in_step_with_it() {
         let turn = std::f32::consts::TAU * 16.0 * at as f32 / FRAME as f32;
         *sample = 0.4 * turn.sin();
     }
-    let (plain, _) = queued(&mixed(&frame, 40, |_| false));
+    let (plain, unmarked) = queued(&mixed(&frame, 40, |_| false));
+    assert!(unmarked.iter().all(|marked| !marked));
     let (boosted, _) = queued(&mixed(&frame, 40, |at| at >= 10));
     assert_eq!(plain.len(), boosted.len());
     let whole = 40.0 * FRAME as f64 * 48_000.0 / 44_100.0;

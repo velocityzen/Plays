@@ -550,22 +550,26 @@ fn subtitles_speed_is_saved_by_its_frame_rates_names_and_read_back() {
     );
     assert_eq!(serde_json::from_str::<Spot>(&saved).unwrap(), spot);
 
-    // The sound's effects, only while one is on.
+    // The sound's effects and loudness, where it has any of its own.
     let night = Spot {
         position: None,
         played: 5,
         kept: Kept {
-            effects: media::Effects {
+            effects: Some(media::Effects {
                 night_mode: true,
                 ..media::Effects::default()
-            },
+            }),
+            measured: Some(media::loudness::Measured {
+                track: 1,
+                loudness: -9.5,
+            }),
             ..Kept::default()
         },
     };
     let saved = serde_json::to_string(&night).unwrap();
     assert_eq!(
         saved,
-        r#"{"played":5,"effects":{"night_mode":true,"dialogue_boost":false}}"#
+        r#"{"played":5,"effects":{"night_mode":true,"dialogue_boost":false,"same_loudness":false},"measured":{"track":1,"loudness":-9.5}}"#
     );
     assert_eq!(serde_json::from_str::<Spot>(&saved).unwrap(), night);
 

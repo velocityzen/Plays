@@ -533,6 +533,15 @@ fn open_in(
     cx: &mut VisualTestContext,
 ) -> Entity<Block> {
     let paths = files.iter().map(|file| fixture(file)).collect();
+    open_paths_in(window, paths, cx)
+}
+
+/// Open the files at `paths` in `window`, as [`open_in`] does.
+fn open_paths_in(
+    window: PlayerWindowHandle,
+    paths: Vec<PathBuf>,
+    cx: &mut VisualTestContext,
+) -> Entity<Block> {
     window
         .update(cx, |player_window, _, cx| {
             player_window.open_paths(paths, cx)
@@ -795,7 +804,7 @@ fn a_sound_file_run_into_has_the_effects_that_are_on(cx: &mut TestAppContext) {
         position: 0.0,
         duration: 10.0,
         kept: Kept {
-            effects: own,
+            effects: Some(own),
             ..Kept::default()
         },
     };
@@ -812,7 +821,7 @@ fn a_sound_file_run_into_has_the_effects_that_are_on(cx: &mut TestAppContext) {
     };
     let both = Effects {
         night_mode: true,
-        dialogue_boost: true,
+        ..own
     };
     night(true, &mut cx);
     cued(&block, &mut cx);
@@ -823,6 +832,38 @@ fn a_sound_file_run_into_has_the_effects_that_are_on(cx: &mut TestAppContext) {
     assert_eq!(next(&cx), both);
     assert!(played_on_to(&block, "western-tags.wav", &mut cx), "no gap");
     assert_eq!(block.read_with(&cx, |view, _| view.effects()), both);
+}
+
+/// The file opened ahead is measured before it plays, so that it starts at the
+/// same loudness.
+#[gpui::test]
+fn a_sound_file_run_into_is_as_loud_as_the_others_from_its_start(cx: &mut TestAppContext) {
+    let (window, mut cx) = in_playlists(cx);
+    let tone = |name, volume| {
+        let volume = format!("volume={volume}");
+        let sine = "sine=frequency=1000:duration=1";
+        media(
+            name,
+            &["-f", "lavfi", "-i", sine, "-af", &volume, "-ac", "2"],
+        )
+    };
+    // The files of a sine are at an eighth of full scale.
+    let paths = vec![tone("ahead-loud.flac", 4), tone("ahead-quiet.flac", 1)];
+    let block = open_paths_in(window, paths, &mut cx);
+    block.update(&mut cx, |view, cx| view.turn_same_loudness(|_| true, cx));
+    let ahead = |view: &Block| view.opened_ahead()?.1.info()?.loudness();
+    let measured = ticked_until(&block, &mut cx, |view| ahead(view).is_some());
+    assert!(measured, "before it plays");
+    let (own, next) = block.read_with(&cx, |view, _| {
+        let own = view.player().info().unwrap().loudness();
+        let own = own.expect("the one that plays");
+        // Each has its own to keep.
+        let kept = [view.player(), view.opened_ahead().unwrap().1]
+            .map(|player| player.measured().unwrap().loudness);
+        assert_eq!(kept, [own, ahead(view).unwrap()]);
+        (own, kept[1])
+    });
+    assert!((own - next - 12.04).abs() < 0.1, "{own} and {next}");
 }
 
 /// The next file, longer than what was queued of it as it was opened ahead,
@@ -991,6 +1032,10 @@ fn a_block_tells_once_each_change_to_its_record(cx: &mut TestAppContext) {
         (
             "in another chapter",
             Box::new(|block, cx| block.go_to_chapter(1, cx)),
+        ),
+        (
+            "in night mode",
+            Box::new(|block, cx| block.turn_night_mode(|_| true, cx)),
         ),
         (
             "labeled",

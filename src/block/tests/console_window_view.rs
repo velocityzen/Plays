@@ -387,6 +387,13 @@ fn turns_the_sounds_effects_on_and_off(cx: &mut TestAppContext) {
     assert!(drawn(&mut console, "night mode · dialogue boost"));
     flip(&mut console, "night-mode");
     assert_eq!(effects(&mut console), (false, true));
+    let same_loudness = |console: &mut VisualTestContext| {
+        block.read_with(console, |block, _| block.effects().same_loudness)
+    };
+    flip(&mut console, "same-loudness");
+    assert!(same_loudness(&mut console));
+    flip(&mut console, "same-loudness");
+    assert!(!same_loudness(&mut console));
 
     // A mono file after it.
     block.update(&mut console, |block, cx| {

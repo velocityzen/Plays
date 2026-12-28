@@ -10,6 +10,10 @@ pub const MAX_FEED: usize = 256;
 
 /// How long a change of the volume takes, in seconds.
 const VOLUME_RAMP: f64 = 0.02;
+/// How long a change of the loudness takes, in seconds: slow, as what's heard
+/// changes by itself; or, where another file starts, soon after it does.
+const LOUDNESS_RAMP: f64 = 0.5;
+const NEXT_LOUDNESS_RAMP: f64 = 0.05;
 /// The loudest sample taken in. A louder one is from a broken file.
 const LOUDEST: f32 = 64.0;
 
@@ -18,6 +22,9 @@ const LOUDEST: f32 = 64.0;
 pub struct Shape {
     /// The volume. 1 is the volume of the file.
     pub volume: f32,
+    /// The gain that makes the file as loud as other files, from
+    /// [`loudness_gain`](crate::loudness_gain). 1 leaves it as it is.
+    pub loudness: f32,
     /// Whether loud parts are quieter, and quiet parts louder.
     pub night_mode: bool,
     /// Whether the sound can already be past full scale, as after a
@@ -30,6 +37,7 @@ impl Default for Shape {
     fn default() -> Self {
         Self {
             volume: 1.0,
+            loudness: 1.0,
             night_mode: false,
             too_loud: false,
         }
@@ -37,10 +45,15 @@ impl Default for Shape {
 }
 
 impl Shape {
-    /// Returns `true` if the sound needs no chain, because at most its volume
-    /// changes, and that not above 1.
+    /// Returns `true` if the sound needs no chain, because at most its
+    /// [`gain`](Self::gain) changes, and that is not above 1.
     pub fn is_plain(&self) -> bool {
-        self.volume <= 1.0 && !self.night_mode && !self.too_loud
+        self.gain() <= 1.0 && !self.night_mode && !self.too_loud
+    }
+
+    /// Returns the volume together with the gain for the loudness.
+    pub fn gain(&self) -> f32 {
+        self.volume * self.loudness
     }
 }
 
@@ -54,9 +67,10 @@ impl Shape {
 ///
 /// Call [`finish`](Self::finish) when no more sound comes.
 ///
-/// If no effect is on, the sound does not need the chain. To take the chain
-/// out of the sound without a click, continue to feed it with all effects off
-/// until [`is_settled`](Self::is_settled) returns `true`. Then call
+/// If the [`Shape`] of the sound is plain, the sound does not need the chain,
+/// except while it [`changes`](Self::changes). To take the chain out of the
+/// sound without a click, continue to feed it with a plain shape until
+/// [`is_settled`](Self::is_settled) returns `true`. Then call
 /// [`let_go`](Self::let_go), take the rest of the sound, and call
 /// [`rest`](Self::rest).
 pub struct Chain {
@@ -72,6 +86,11 @@ pub struct Chain {
     starts: bool,
     volume: Ramp,
     volume_ramp: usize,
+    loudness: Ramp,
+    loudness_ramp: usize,
+    next_loudness_ramp: usize,
+    /// What's taken in next is of another file than what was before it.
+    next_file: bool,
     night: Compressor,
     limiter: Limiter,
 }
@@ -89,6 +108,10 @@ impl Chain {
             starts: true,
             volume: Ramp::new(1.0),
             volume_ramp: (f64::from(rate) * VOLUME_RAMP) as usize,
+            loudness: Ramp::new(1.0),
+            loudness_ramp: (f64::from(rate) * LOUDNESS_RAMP) as usize,
+            next_loudness_ramp: (f64::from(rate) * NEXT_LOUDNESS_RAMP) as usize,
+            next_file: false,
             night: Compressor::new(rate),
             limiter,
         }
@@ -114,13 +137,31 @@ impl Chain {
         self.limiter.reset();
     }
 
-    /// Tells the chain that sound plays at `volume` without it.
+    /// Tells the chain that sound plays without it, but at the volume and the
+    /// loudness of `shape`.
     ///
-    /// If the sound goes through the chain next, the volume goes on from
-    /// there.
-    pub fn rest(&mut self, volume: f32) {
-        self.volume = Ramp::new(volume);
+    /// If the sound goes through the chain next, both go on from there.
+    pub fn rest(&mut self, shape: &Shape) {
+        self.volume = Ramp::new(shape.volume);
+        self.loudness = Ramp::new(shape.loudness);
         self.starts = false;
+        self.next_file = false;
+    }
+
+    /// Tells the chain that the sound of another file follows without a gap.
+    ///
+    /// The sound then gets to its new loudness soon, not slowly.
+    pub fn start_next_file(&mut self) {
+        self.next_file = true;
+    }
+
+    /// Returns `true` if the sound must go through the chain to get to `shape`
+    /// without a click, although `shape` is plain.
+    ///
+    /// The loudness is the reason. A change of the volume is small, or the user
+    /// makes it, so it needs no chain.
+    pub fn changes(&self, shape: &Shape) -> bool {
+        !self.starts && shape.loudness != self.loudness.target()
     }
 
     /// Returns how many frames to feed so that `frames` frames are ready.
@@ -136,7 +177,8 @@ impl Chain {
     /// Takes in the next frames of the sound.
     ///
     /// `shape` says how to change it from now on. The sound gets there in a few
-    /// milliseconds, or in a tenth of a second for an effect. Unless `shape` is
+    /// milliseconds, in a tenth of a second for night mode, or in half a second
+    /// for the loudness. Unless `shape` is
     /// plain ([`Shape::is_plain`]), no sample that the chain returns is past
     /// full scale. If it is, the limiter opens slowly, and then lets the sound
     /// through as it is.
@@ -155,13 +197,23 @@ impl Chain {
         let starts = std::mem::take(&mut self.starts);
         self.volume
             .go_to(shape.volume, if starts { 0 } else { self.volume_ramp });
+        let loudness_ramp = match std::mem::take(&mut self.next_file) {
+            _ if starts => 0,
+            true => self.next_loudness_ramp,
+            false => self.loudness_ramp,
+        };
+        self.loudness.go_to(shape.loudness, loudness_ramp);
         self.night.turn(shape.night_mode, starts);
         let compresses = !self.night.is_off();
         // On the way back to plain, too.
-        let limits = !shape.is_plain() || compresses || !self.volume.is_settled();
+        let limits = !shape.is_plain()
+            || compresses
+            || !self.volume.is_settled()
+            || !self.loudness.is_settled();
         let mut loudest = 0.0f32;
         for frame in frames {
-            let mut frame = frame.map(sane);
+            let loudness = self.loudness.next();
+            let mut frame = frame.map(|sample| sane(sample) * loudness);
             if compresses {
                 let gain = self.night.next(frame);
                 frame = frame.map(|sample| sample * gain);
@@ -203,7 +255,8 @@ impl Chain {
     /// volume of at most 1.
     pub fn is_settled(&self) -> bool {
         self.volume.is_settled()
-            && self.volume.target() <= 1.0
+            && self.loudness.is_settled()
+            && self.volume.target() * self.loudness.target() <= 1.0
             && self.night.is_off()
             && self.limiter.is_open()
     }

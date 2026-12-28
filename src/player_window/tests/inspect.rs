@@ -410,7 +410,8 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "visible": ["controls", "top_bar", "track_switcher", "notes"],
     });
     expected["saving_clip"] = Value::Null;
-    expected["effects"] = json!({"night_mode": true, "dialogue_boost": false});
+    expected["effects"] =
+        json!({"night_mode": true, "dialogue_boost": false, "same_loudness": false});
     assert_eq!(
         on_block(&mut cx, "block.inspect", Value::Null, "Subs"),
         expected

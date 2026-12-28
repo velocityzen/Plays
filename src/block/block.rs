@@ -71,6 +71,8 @@ pub(super) mod effects;
 pub(super) mod failed;
 #[path = "inspect.rs"]
 pub(super) mod inspect;
+#[path = "loudness.rs"]
+mod loudness;
 #[path = "osd.rs"]
 pub(super) mod osd;
 #[path = "playback.rs"]
@@ -208,6 +210,8 @@ pub struct Block {
     hidden_subtitles: Option<usize>,
     /// Its subtitles being fitted to its sound, stopped as it's let go.
     pub(super) syncing: Option<sync::Syncing>,
+    /// The sounds whose loudness is measured, stopped as they're let go of.
+    measuring: Vec<loudness::Measuring>,
     /// The clip being saved, whatever it plays meanwhile, stopped as it's
     /// let go.
     clip: Option<clip::Saving>,
@@ -404,6 +408,7 @@ fn wanted(kept: Kept, cx: &App) -> Wanted {
         subtitle_languages: languages.subtitles.clone(),
         forced_language: None,
         added: kept.added,
+        measured: kept.measured,
     }
 }
 
@@ -438,7 +443,7 @@ impl Block {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
         let kept = kept_of(&source, around.has_playlist(), cx);
-        let effects = kept.effects;
+        let effects = kept.effects.unwrap_or_else(|| effects::as_set(cx));
         let wanted = wanted(kept, cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
@@ -481,6 +486,7 @@ impl Block {
             overlays: Overlays::new(settings.over_video),
             hidden_subtitles: None,
             syncing: None,
+            measuring: Vec::new(),
             clip: None,
             picked,
             added,
@@ -707,7 +713,7 @@ impl Block {
             true => Opening::Playing,
             false => Opening::Paused,
         };
-        self.reopen_as(source, opening, self.progress(), cx);
+        self.reopen_as(source, opening, self.progress(cx), cx);
     }
 
     /// Opens `source` in place of the current file, paused, and ends the
@@ -719,7 +725,7 @@ impl Block {
     pub fn open_in_place(&mut self, source: Source, cx: &mut Context<Self>) {
         self.around.end_playlist();
         self.received = Some(source.clone());
-        self.reopen_as(source, Opening::Paused, self.progress(), cx);
+        self.reopen_as(source, Opening::Paused, self.progress(cx), cx);
     }
 
     /// `switch_to`, playing or not as `opening` says, the file it played
@@ -987,6 +993,7 @@ impl Block {
         self.follow_bars(cx);
         self.watch_cues(cx);
         self.tell_changes(cx);
+        self.follow_loudness(cx);
         if events::positions_wanted(cx) {
             events::moved(self.id, self.position(), cx);
         }
@@ -1080,7 +1087,7 @@ impl Block {
     /// picture adjustments, the delays, the sound effects and the added files.
     /// Returns `None` for
     /// a stream, or if the length of the file is not known.
-    pub fn progress(&self) -> Option<Note> {
+    pub fn progress(&self, cx: &App) -> Option<Note> {
         let player = self.playback.local();
         let Source::File(path) = player.source() else {
             return None;
@@ -1095,7 +1102,8 @@ impl Block {
                 audio_delay: player.audio_delay(),
                 subtitle_delay: player.subtitle_delay(),
                 subtitle_speed: player.subtitle_speed(),
-                effects: player.effects(),
+                effects: Some(player.effects()).filter(|&effects| effects != effects::as_set(cx)),
+                measured: player.measured(),
                 added: self.added.clone(),
             },
         })

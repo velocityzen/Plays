@@ -91,6 +91,8 @@ pub struct Settings {
     /// file.
     pub gapless: bool,
     pub loop_by_default: bool,
+    /// Whether new blocks play every file at the same loudness.
+    pub same_loudness: bool,
     /// Whether a file continues from its last position, with its last tracks
     /// and adjustments. The app keeps them for
     /// [`KEEP_DAYS`](crate::progress::KEEP_DAYS) days.
@@ -223,6 +225,7 @@ impl Default for Settings {
             next_episode_countdown: true,
             gapless: true,
             loop_by_default: false,
+            same_loudness: false,
             resume_files: true,
             resume_in_playlists: true,
             // How far the arrow keys seek.

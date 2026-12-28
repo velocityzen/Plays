@@ -278,8 +278,62 @@ pub const COMMANDS: &[Spec] = &[
         "Play the center channel of every file in {window} as it is.",
         |blocks, cx| blocks.turn_dialogue_boost(|on| Switch::Off.turn(on), cx),
     ),
+    Spec::block(
+        "block.audio.same_loudness.toggle",
+        "Same Loudness",
+        "Play every file at the same loudness, or as loud as it is. Plays takes the loudness from \
+         the ReplayGain or R128 tags of a file, or else measures it, and keeps this with the file.",
+        |block, _, cx| block.turn_same_loudness(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&[
+        "block.audio.same_loudness.on",
+        "block.audio.same_loudness.off",
+    ])
+    .keywords(SAME_LOUDNESS)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| json!(block.effects().same_loudness))
+    })
+    .in_window_by(
+        "Play every file in {window} at the same loudness, unless all of them play so. If they \
+         do, play them as loud as they are.",
+        |blocks, cx| blocks.turn_same_loudness(|on| Switch::Toggle.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.same_loudness.on",
+        "Start Same Loudness",
+        "Play every file at the same loudness, unless they play so already.",
+        |block, _, cx| block.turn_same_loudness(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.audio.same_loudness.on"])
+    .keywords(SAME_LOUDNESS)
+    .in_window_by(
+        "Play every file in {window} at the same loudness.",
+        |blocks, cx| blocks.turn_same_loudness(|on| Switch::On.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.same_loudness.off",
+        "Stop Same Loudness",
+        "Play every file as loud as it is, unless they play so already.",
+        |block, _, cx| block.turn_same_loudness(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.audio.same_loudness.off"])
+    .keywords(SAME_LOUDNESS)
+    .in_window_by(
+        "Play every file in {window} as loud as it is.",
+        |blocks, cx| blocks.turn_same_loudness(|on| Switch::Off.turn(on), cx),
+    ),
 ];
 
+/// Other words for the same loudness, to find its commands by.
+const SAME_LOUDNESS: &[&str] = &[
+    "replaygain",
+    "r128",
+    "lufs",
+    "normalize",
+    "level",
+    "volume",
+    "sound",
+];
 /// Other words for night mode, to find its commands by.
 const NIGHT_MODE: &[&str] = &[
     "compressor",
@@ -330,6 +384,16 @@ pub const EVENTS: &[EventKind] = &[
     EventKind::block(
         "block.audio.dialogue_boost.off",
         "A block plays the center channel as it is again.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.same_loudness.on",
+        "A block plays every file at the same loudness.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.same_loudness.off",
+        "A block plays every file as loud as it is again.",
         &[],
     ),
 ];

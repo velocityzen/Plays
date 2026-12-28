@@ -160,7 +160,7 @@ fn a_volume_it_starts_at_is_so_from_the_first_frame() {
 #[test]
 fn it_goes_on_from_the_volume_the_sound_had_without_it() {
     let mut chain = Chain::new(RATE);
-    chain.rest(0.5);
+    chain.rest(&at(0.5));
     let heard = heard_in(&mut chain, &[0.4; 4000], 512, |_| 1.5);
     assert!((heard[0] - 0.2).abs() < 0.001, "{}", heard[0]);
     assert_eq!(heard.last(), Some(&(0.4 * 1.5)));
@@ -178,7 +178,7 @@ fn turned_down_it_settles_and_lets_go_of_the_sound_with_no_step() {
     // Not as soon as its volume is there, but once the limiter lets go too.
     chain.reset();
     chain.feed(&[1.0; MAX_FEED * CHANNELS], &at(2.0));
-    chain.rest(1.0);
+    chain.rest(&at(1.0));
     assert!(!chain.is_settled());
     chain.reset();
     let both = [&loud[loud.len() / 2..], &quieter].concat();
@@ -355,6 +355,7 @@ fn turned_off_night_mode_settles() {
         if mix < 100 { night(1.0) } else { at(1.0) }
     });
     assert!(heard[40_000 * CHANNELS] > 0.05);
+    assert!(steepest(&heard) < 0.001, "{}", steepest(&heard));
     assert_eq!(heard[60_000 * CHANNELS..], sound[60_000 * CHANNELS..]);
     assert!(chain.is_settled());
 }
@@ -369,4 +370,132 @@ fn after_a_reset_night_mode_starts_anew() {
     let again = shaped_in(&mut used, &sound, 480, |_| night(1.0));
     let new = shaped_in(&mut Chain::new(48_000), &sound, 480, |_| night(1.0));
     assert_eq!(again, new);
+}
+
+/// The volume 1, and this gain for the loudness.
+fn as_loud(loudness: f32) -> Shape {
+    Shape {
+        loudness,
+        ..at(1.0)
+    }
+}
+
+#[test]
+fn a_shape_is_plain_if_the_volume_and_the_loudness_together_are_not_above_full() {
+    let both = |volume, loudness| Shape {
+        loudness,
+        ..at(volume)
+    };
+    assert!(both(0.5, 2.0).is_plain());
+    assert!(both(2.0, 0.5).is_plain());
+    assert!(!both(0.6, 2.0).is_plain());
+    assert_eq!(both(0.5, 3.0).gain(), 1.5);
+}
+
+/// A loudness that a file starts with is so at once, but one that comes while
+/// it's heard comes slowly.
+#[test]
+fn the_loudness_changes_slowly_once_sound_was_heard() {
+    let sound = [0.4; 48_000 * CHANNELS];
+    let heard = shaped_in(&mut Chain::new(RATE), &sound, 480, |mix| {
+        as_loud(if mix < 20 { 0.5 } else { 1.5 })
+    });
+    assert_eq!(heard[0], 0.2);
+    let at = |seconds: f64| heard[(seconds * f64::from(RATE)) as usize * CHANNELS];
+    assert!((at(0.45) - 0.4).abs() < 0.01, "halfway: {}", at(0.45));
+    assert_eq!(at(0.75), 0.4 * 1.5);
+    assert!(steepest(&heard) < 0.001, "{}", steepest(&heard));
+}
+
+/// The next file, heard with no gap, gets to its own loudness soon.
+#[test]
+fn the_next_files_loudness_comes_soon() {
+    let mut chain = Chain::new(RATE);
+    let sound = [0.4; 4800 * CHANNELS];
+    shaped_in(&mut chain, &sound, 480, |_| as_loud(0.5));
+    chain.start_next_file();
+    let next = shaped_in(&mut chain, &sound, 480, |_| as_loud(1.5));
+    assert!((next[0] - 0.2).abs() < 0.001);
+    assert_eq!(next[2500 * CHANNELS], 0.4 * 1.5);
+    assert!(steepest(&next) < 0.001, "{}", steepest(&next));
+    // Only the first change after it.
+    let after = shaped_in(&mut chain, &sound, 480, |_| as_loud(0.5));
+    assert!(after[4700 * CHANNELS] > 0.4);
+}
+
+/// The chain says when the sound must go through it for its loudness alone,
+/// and lets go of it once it's there.
+#[test]
+fn a_plain_change_of_the_loudness_goes_through_the_chain_and_out_again() {
+    let mut chain = Chain::new(RATE);
+    assert!(!chain.changes(&as_loud(0.5)), "nothing was heard yet");
+    chain.rest(&as_loud(0.5));
+    assert!(!chain.changes(&as_loud(0.5)));
+    assert!(chain.changes(&as_loud(0.8)));
+    let sound = [0.4; 48_000 * CHANNELS];
+    let heard = shaped_in(&mut chain, &sound[..4800], 480, |_| as_loud(0.8));
+    assert!((heard[0] - 0.2).abs() < 0.001, "{}", heard[0]);
+    assert!(!chain.is_settled(), "on its way");
+    let heard = shaped_in(&mut chain, &sound, 480, |_| as_loud(0.8));
+    assert_eq!(heard.last(), Some(&(0.4 * 0.8)));
+    assert!(chain.is_settled());
+    assert!(!chain.changes(&as_loud(0.8)));
+    // A file that rests before the next one starts is no reason to hurry.
+    chain.start_next_file();
+    chain.rest(&as_loud(0.8));
+    let slow = shaped_in(&mut chain, &sound[..4800], 480, |_| as_loud(0.4));
+    assert!(*slow.last().unwrap() > 0.28, "{:?}", slow.last());
+}
+
+/// Loud sound that a gain makes too loud is limited, also on the way to it.
+#[test]
+fn a_loudness_gain_never_goes_past_full_scale() {
+    let sound = vec![0.9; 48_000 * CHANNELS];
+    let heard = shaped_in(&mut Chain::new(RATE), &sound, 480, |mix| {
+        as_loud(if mix < 10 { 1.0 } else { 3.0 })
+    });
+    assert!(loudest(&heard) <= 1.0, "{}", loudest(&heard));
+    assert!(*heard.last().unwrap() > 0.99);
+}
+
+/// Night mode that fades after it was turned off still makes what's quiet
+/// louder, so a loud moment just then is limited too.
+#[test]
+fn a_loud_moment_while_night_mode_fades_is_limited() {
+    let off = 100 * 480;
+    let sound: Vec<f32> = (0..off + 4800)
+        .flat_map(|at| [if at < off + 480 { 0.01 } else { 1.0 }; CHANNELS])
+        .collect();
+    let heard = shaped_in(&mut Chain::new(RATE), &sound, 480, |mix| {
+        if mix < 100 { night(1.0) } else { at(1.0) }
+    });
+    assert!(loudest(&heard) <= 1.0, "{}", loudest(&heard));
+    assert!(loudest(&heard) > 0.99);
+}
+
+/// It doesn't call itself settled while an effect still changes the sound:
+/// the sound would jump, let go of then.
+#[test]
+fn it_isnt_settled_while_anything_changes_the_sound() {
+    let mut chain = Chain::new(RATE);
+    let quiet = [0.01; 480 * CHANNELS];
+    shaped_in(&mut chain, &quiet, 480, |_| night(1.0));
+    shaped_in(&mut chain, &quiet, 480, |_| at(1.0));
+    assert!(!chain.is_settled(), "night mode fades");
+    let mut chain = Chain::new(RATE);
+    shaped_in(&mut chain, &quiet, 480, |_| as_loud(2.0));
+    assert!(!chain.is_settled(), "it's louder");
+}
+
+/// On its way down from a gain above it, a loud moment is limited too.
+#[test]
+fn a_loud_moment_while_the_loudness_falls_is_limited() {
+    let sound: Vec<f32> = (0..9_600)
+        .flat_map(|at| [if at < 5_280 { 0.01 } else { 0.9 }; CHANNELS])
+        .collect();
+    let heard = shaped_in(&mut Chain::new(RATE), &sound, 480, |mix| {
+        as_loud(if mix < 10 { 4.0 } else { 1.0 })
+    });
+    assert!(loudest(&heard) <= 1.0, "{}", loudest(&heard));
+    assert!(loudest(&heard) > 0.99);
 }

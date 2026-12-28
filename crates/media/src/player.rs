@@ -28,6 +28,7 @@ use super::filtering::SharedFilters;
 use super::fitting::Speed;
 use super::frame_cache::{self, Found, Made};
 use super::kept::KeptFrames;
+use super::loudness::Measured;
 use super::moving::{Go, Moving};
 use super::nudge::Nudge;
 use super::picking::Wanted;
@@ -176,6 +177,7 @@ pub struct Player {
     muted: bool,
     volume: f32,
     effects: Effects,
+    measured: Option<Measured>,
     /// How fast it plays: 1 at its own speed.
     speed: f64,
     /// What the subtitles' times are multiplied by to show.
@@ -367,8 +369,10 @@ impl Player {
     /// The sound goes to `mixer`. With `None`, the player decodes no sound.
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, mut options: PlayerOptions) -> Self {
         let wanted = std::mem::take(&mut options.wanted);
+        let measured = wanted.measured;
         let shared_with = (options.tone.clone(), options.filters.clone());
         let (mut player, commands) = Self::new(source, mixer, options);
+        player.measured = measured;
         // Its first frames are kept, paused.
         player.keep_frames();
         decoder::spawn(
@@ -487,6 +491,7 @@ impl Player {
             muted: false,
             volume,
             effects: options.effects,
+            measured: options.wanted.measured,
             speed: 1.0,
             subtitle_speed: Speed::AsTimed,
         };
@@ -1448,6 +1453,23 @@ impl Player {
         if let Some(audio) = self.shared.audio() {
             audio.set_effects(effects);
         }
+    }
+
+    /// Records the loudness that [`measure`](crate::loudness::measure) found
+    /// for an audio track, to play the file as loud as other files if
+    /// [`Effects::same_loudness`] is on.
+    ///
+    /// This does nothing if the tags of the file state the loudness, or if the
+    /// file is not open yet.
+    pub fn set_measured(&mut self, measured: Measured) {
+        self.measured = Some(measured);
+        self.shared.set_measured(measured);
+    }
+
+    /// Returns the loudness that was measured, now or when the file played
+    /// before. The tags of the file can state another one, which is then used.
+    pub fn measured(&self) -> Option<Measured> {
+        self.measured
     }
 
     /// Hold the clock until enough data is ready again, as it ran `dry` or

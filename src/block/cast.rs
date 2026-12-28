@@ -303,7 +303,7 @@ impl Block {
             return;
         };
         // The device played this one to its end.
-        let progress = self.progress().map(|note| Note {
+        let progress = self.progress(cx).map(|note| Note {
             position: note.duration,
             ..note
         });

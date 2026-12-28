@@ -15,6 +15,7 @@ fn track(index: usize, kind: TrackKind, language: Option<&str>) -> Track {
         hearing_impaired: false,
         file: None,
         class: None,
+        loudness: None,
         captions: None,
     }
 }
@@ -66,6 +67,7 @@ fn wanting(audio: &[&str], subtitles: &[&str]) -> Wanted {
         subtitle_languages: subtitles.iter().map(|&l| l.to_owned()).collect(),
         forced_language: None,
         added: Vec::new(),
+        measured: None,
     }
 }
 
@@ -337,6 +339,7 @@ fn a_file_plays_in_the_languages_carried_to_it_unless_picked_in_it() {
         subtitle_languages: languages(&["eng", "fre"]),
         forced_language: None,
         added: Vec::new(),
+        measured: None,
     };
     let tracks_for = |wanted: &Wanted| (wanted.audio_track(&tracks), wanted.whole(&tracks));
     let japanese_french = Carried {

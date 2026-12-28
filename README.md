@@ -35,6 +35,7 @@ GPU-accelerated UI framework of Zed.
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
 - Volume up to 200%, with a limiter that keeps loud moments from distorting
 - Night mode makes loud parts quieter and quiet parts louder. Dialogue boost makes the center channel of 5.1 and 7.1 sound louder. Each file keeps both
+- The same loudness for every file, from its ReplayGain or R128 tags, or measured. A setting turns it on for new files
 - The keys 1 to 9 seek to 10% to 90% of the file
 - Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. You can drag the points on the seek bar
 - Save Clip saves the part between A and B as a file of its own: as it is, or exactly from A to B on a hardware encoder

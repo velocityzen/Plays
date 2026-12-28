@@ -55,7 +55,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use effects::{Chain, Effects, MAX_FEED, Shape};
+use effects::{Chain, Effects, MAX_FEED, Shape, loudness_gain};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
@@ -191,6 +191,9 @@ pub struct AudioQueue {
     block: Vec<f32>,
     /// The effects that are on, as the mixer last heard.
     effects: Effects,
+    /// The loudness of the sound in LUFS, if it's known, as the mixer last
+    /// heard.
+    loudness: Option<f32>,
     /// The speed of what the chain holds, and the media time where that
     /// ends.
     held_speed: f64,
@@ -215,6 +218,7 @@ impl AudioQueue {
             chain: Chain::new(rate),
             block: vec![0.0; MAX_FEED * SOURCE_CHANNELS],
             effects: Effects::default(),
+            loudness: None,
             held_speed: 1.0,
             held_to: 0.0,
             coming: Coming::default(),
@@ -350,8 +354,10 @@ impl AudioQueue {
     /// How what's next is played at `volume`: with the effects that are on.
     fn shape(&self, volume: f32) -> Shape {
         let mut waiting = self.chunks.iter().filter(|chunk| !chunk.played());
+        let loudness = self.loudness.filter(|_| self.effects.same_loudness);
         Shape {
             volume,
+            loudness: loudness.map_or(1.0, loudness_gain),
             night_mode: self.effects.night_mode,
             too_loud: waiting.any(|chunk| chunk.boosted),
         }
@@ -367,11 +373,14 @@ impl AudioQueue {
         speed: f64,
         heard: &Heard,
     ) -> (usize, f32) {
-        let gain = shape.volume;
-        let chained = !shape.is_plain();
+        let plainly = |queue: &mut Self, mix: &mut [f32]| {
+            queue.chain.rest(shape);
+            let (written, peak) = queue.take_into(mix, shape.gain(), speed, heard);
+            (written, peak * shape.loudness)
+        };
+        let chained = !shape.is_plain() || self.chain.changes(shape);
         if !chained && self.chain.held() == 0 && self.chain.is_settled() {
-            self.chain.rest(gain);
-            return self.take_into(mix, gain, speed, heard);
+            return plainly(self, mix);
         }
         if chained || !self.chain.is_settled() {
             return self.chain_into(mix, shape, speed, heard);
@@ -384,8 +393,7 @@ impl AudioQueue {
         if rest.is_empty() {
             return (held, 0.0);
         }
-        self.chain.rest(gain);
-        let (written, peak) = self.take_into(rest, gain, speed, heard);
+        let (written, peak) = plainly(self, rest);
         (held + written, peak)
     }
 
@@ -583,6 +591,8 @@ pub struct AudioSource {
     /// The effects that are on. The mixer only tries this lock, and plays on
     /// with those it knows.
     effects: Mutex<Effects>,
+    /// The loudness of the sound in LUFS, or NaN while it isn't known.
+    loudness: AtomicF32,
     /// The playback speed. 1 is the normal speed.
     pub speed: AtomicF32,
     /// How many seconds after the picture the sound is heard. A negative value
@@ -643,6 +653,7 @@ impl AudioSource {
             volume: AtomicF32::new(volume),
             muted: AtomicBool::new(false),
             effects: Mutex::default(),
+            loudness: AtomicF32::new(f32::NAN),
             speed: AtomicF32::new(1.0),
             delay: AtomicF32::new(0.0),
             peak: AtomicF32::new(0.0),
@@ -702,6 +713,20 @@ impl AudioSource {
     /// decoded sound, after what is queued.
     pub fn set_effects(&self, effects: Effects) {
         *self.effects.lock() = effects;
+    }
+
+    /// Returns the loudness of the sound in LUFS, or `None` if it is not known.
+    pub fn loudness(&self) -> Option<f32> {
+        Some(self.loudness.load()).filter(|loudness| !loudness.is_nan())
+    }
+
+    /// Sets the loudness of the sound in LUFS, or `None` if it is not known.
+    ///
+    /// If [`Effects::same_loudness`] is on, the sound gets a gain that makes it
+    /// as loud as other files. If it plays already, it gets there in half a
+    /// second.
+    pub fn set_loudness(&self, loudness: Option<f32>) {
+        self.loudness.store(loudness.unwrap_or(f32::NAN));
     }
 
     /// Ring its decoder, if the mixer started it and is yet to.
@@ -1135,6 +1160,7 @@ fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f
     if let Some(effects) = source.effects.try_lock() {
         queue.effects = *effects;
     }
+    queue.loudness = source.loudness();
     let shape = queue.shape(gain);
     let (written, peak) = queue.play_into(mix, &shape, speed, &source.heard);
     source.publish(queue);
@@ -1177,6 +1203,7 @@ fn run_on(
     }
     if queue.rate == ended.rate {
         std::mem::swap(&mut queue.chain, &mut ended.chain);
+        queue.chain.start_next_file();
     }
     next.previous_serial.store(ended.serial, Ordering::Relaxed);
     next.started_by_previous.store(true, Ordering::Release);

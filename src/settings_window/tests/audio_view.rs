@@ -77,3 +77,24 @@ fn each_screen_is_listed_to_pick_what_its_speakers_do(cx: &mut TestAppContext) {
         "the TVs', listed still"
     );
 }
+
+#[gpui::test]
+fn new_files_play_at_the_same_loudness_if_its_turned_on(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let on = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().same_loudness);
+    click(&mut settings, "pane-Audio");
+    testing::scroll_to(&mut settings, "same-loudness");
+    assert!(!on(&mut settings), "off by default");
+    click(&mut settings, "same-loudness");
+    assert!(on(&mut settings));
+    click(&mut settings, "same-loudness");
+    assert!(!on(&mut settings));
+
+    // Set to what isn't on or off, it's left as it was.
+    let set = crate::api::Invocation::new("app.settings.set")
+        .with_args(serde_json::json!({"key": "same_loudness", "value": -18}));
+    let done = TestAppContext::update(&settings, |cx| crate::api::run(set, cx));
+    assert!(done.is_err(), "refused: {done:?}");
+    assert!(!on(&mut settings));
+}

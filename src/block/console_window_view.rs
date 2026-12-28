@@ -439,7 +439,7 @@ impl ConsoleWindowView {
     }
 
     /// The sound's effects, each with the switch that turns it on and off.
-    fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 2] {
+    fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 3] {
         let row = |id, label, on, disabled, [start, stop]: [&'static str; 2]| {
             let switch = Switch::new(id, on)
                 .small()
@@ -452,6 +452,7 @@ impl ConsoleWindowView {
         let Effects {
             night_mode,
             dialogue_boost,
+            same_loudness,
         } = state.effects;
         [
             row(
@@ -470,6 +471,16 @@ impl ConsoleWindowView {
                 [
                     "block.audio.dialogue_boost.on",
                     "block.audio.dialogue_boost.off",
+                ],
+            ),
+            row(
+                "same-loudness",
+                "Same loudness",
+                same_loudness,
+                false,
+                [
+                    "block.audio.same_loudness.on",
+                    "block.audio.same_loudness.off",
                 ],
             ),
         ]

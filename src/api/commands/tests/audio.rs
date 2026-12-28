@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -5,27 +7,25 @@ use crate::api::{self, Invocation};
 use crate::block::Block;
 use crate::testing::{self, fixture, surround_sound};
 use media::Effects;
+use media::testing::made::media;
 
 fn effects(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<(bool, bool)> {
     blocks
         .iter()
         .map(|block| {
-            let Effects {
-                night_mode,
-                dialogue_boost,
-            } = block.read_with(cx, |view, _| view.effects());
-            (night_mode, dialogue_boost)
+            let effects: Effects = block.read_with(cx, |view, _| view.effects());
+            (effects.night_mode, effects.dialogue_boost)
         })
         .collect()
 }
 
-/// Night mode and the dialogue boost turn on and off for one block, for each
-/// in a window, and for each everywhere: the boost where there's a center
-/// channel.
-#[gpui::test]
-fn effects_turn_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
+/// Blocks playing `paths` in a window, once each file is known.
+fn playing(
+    paths: Vec<PathBuf>,
+    cx: &mut TestAppContext,
+) -> (Vec<Entity<Block>>, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
-    let paths = vec![surround_sound(), fixture("tone.m4a")];
+    let count = paths.len();
     window
         .update(&mut cx, |player_window, _, cx| {
             player_window.open_paths(paths, cx)
@@ -38,12 +38,20 @@ fn effects_turn_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
     };
     testing::wait_until(&mut cx, |cx| {
         let blocks = blocks(cx);
-        blocks.len() == 2
+        blocks.len() == count
             && blocks
                 .iter()
                 .all(|block| block.read_with(cx, |view, _| view.player().is_known()))
     });
-    let blocks = blocks(&cx);
+    (blocks(&cx), cx)
+}
+
+/// Night mode and the dialogue boost turn on and off for one block, for each
+/// in a window, and for each everywhere: the boost where there's a center
+/// channel.
+#[gpui::test]
+fn effects_turn_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
+    let (blocks, cx) = playing(vec![surround_sound(), fixture("tone.m4a")], cx);
     let surround = blocks[0].read_with(&cx, |view, _| view.id().to_string());
     let ask = |command: &str| {
         let invocation = Invocation::new(command);
@@ -103,6 +111,111 @@ fn effects_turn_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
     let inspected = TestAppContext::update(&cx, |cx| api::run(ask("block.inspect"), cx)).unwrap();
     assert_eq!(
         inspected["effects"],
-        json!({"night_mode": false, "dialogue_boost": false})
+        json!({"night_mode": false, "dialogue_boost": false, "same_loudness": false})
     );
+}
+
+/// Whether an effect is one of these.
+type IsOn = fn(Effects) -> bool;
+
+/// A block that has nothing to change isn't told to: it would only say so.
+#[gpui::test]
+fn effects_for_each_pass_over_blocks_they_dont_change(cx: &mut TestAppContext) {
+    let clip = fixture("clip.mp4");
+    let silent = media(
+        "clip-silent.mp4",
+        &["-i", clip.to_str().unwrap(), "-an", "-c", "copy"],
+    );
+    let (blocks, cx) = playing(vec![surround_sound(), fixture("tone.m4a"), silent], cx);
+    // What each block says of it, and whether the effect is on in it.
+    let run = |command: &str, is_on: IsOn| {
+        TestAppContext::update(&cx, |cx| {
+            for block in &blocks {
+                block.update(cx, |view, cx| view.note("Nothing", cx));
+            }
+            api::run(Invocation::new(command), cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+        blocks
+            .iter()
+            .map(|block| {
+                block.read_with(&cx, |view, _| {
+                    (view.noted().unwrap(), is_on(view.effects()))
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let says = |text: &str, on| (text.to_owned(), on);
+    let nothing = says("Nothing", false);
+
+    let boost = |effects: Effects| effects.dialogue_boost;
+    assert_eq!(
+        run("window.audio.dialogue_boost.toggle", boost),
+        [
+            says("Dialogue boost on", true),
+            nothing.clone(),
+            nothing.clone()
+        ]
+    );
+    assert_eq!(
+        run("window.audio.dialogue_boost.toggle", boost),
+        [
+            says("Dialogue boost off", false),
+            nothing.clone(),
+            nothing.clone()
+        ]
+    );
+    let ways: [(&str, &str, IsOn); 2] = [
+        ("night_mode", "Night mode", |effects| effects.night_mode),
+        ("same_loudness", "Same loudness", |effects| {
+            effects.same_loudness
+        }),
+    ];
+    for (command, name, is_on) in ways {
+        for (state, on) in [("on", true), ("off", false)] {
+            let said = says(&format!("{name} {state}"), on);
+            assert_eq!(
+                run(&format!("window.audio.{command}.toggle"), is_on),
+                [said.clone(), said, nothing.clone()],
+                "{command}: one without sound doesn't count"
+            );
+        }
+    }
+}
+
+/// The same loudness turns on and off for one block, for each in a window,
+/// and for each everywhere.
+#[gpui::test]
+fn the_same_loudness_turns_on_and_off_for_a_block_or_each(cx: &mut TestAppContext) {
+    let (blocks, cx) = playing(vec![fixture("tone.m4a"), fixture("tune.flac")], cx);
+    let first = blocks[0].read_with(&cx, |view, _| view.id().to_string());
+    let run = |command: &str| {
+        let ask = |command: &str| match command.starts_with("block.") {
+            true => Invocation::new(command).on_block(first.clone()),
+            false => Invocation::new(command),
+        };
+        TestAppContext::update(&cx, |cx| api::run(ask(command), cx)).unwrap();
+        cx.run_until_parked();
+        let on =
+            |block: &Entity<Block>| block.read_with(&cx, |view, _| view.effects().same_loudness);
+        let toggle = "block.audio.same_loudness.toggle";
+        let target = ask(toggle).target;
+        let state = TestAppContext::update(&cx, |cx| api::state(toggle, &target, cx));
+        assert_eq!(state.unwrap(), Value::from(on(&blocks[0])));
+        [on(&blocks[0]), on(&blocks[1])]
+    };
+    for (command, is) in [
+        ("block.audio.same_loudness.toggle", [true, false]),
+        ("block.audio.same_loudness.on", [true, false]),
+        ("window.audio.same_loudness.toggle", [true, true]),
+        ("window.audio.same_loudness.toggle", [false, false]),
+        ("app.audio.same_loudness.on", [true, true]),
+        ("block.audio.same_loudness.off", [false, true]),
+        ("window.audio.same_loudness.off", [false, false]),
+        ("window.audio.same_loudness.on", [true, true]),
+        ("app.audio.same_loudness.off", [false, false]),
+    ] {
+        assert_eq!(run(command), is, "{command}");
+    }
 }

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::audio::{Mixer, SOURCE_CHANNELS};
 use super::clock::Time;
 use super::external;
+use super::loudness::Measured;
 use super::orientation::Orientation;
 use super::output::{self, AudioOutput};
 use super::picking::{Picked, Subtitles, Wanted};
@@ -1680,6 +1681,7 @@ fn opens_with_the_tracks_wanted() {
         subtitle_languages: subtitles.iter().map(|&l| l.to_owned()).collect(),
         forced_language: None,
         added: Vec::new(),
+        measured: None,
     };
     let (_, audio, subtitles) = opened_wanting(Wanted::default(), &mixer);
     assert_eq!((audio, subtitles), (Some(1), None), "as the file has it");
@@ -3722,4 +3724,142 @@ fn hdr_stills_keep_their_signal() {
         }
     }
     assert!(worst <= 3, "kept HDR tone maps {worst} levels off");
+}
+
+/// Two seconds of a tone as FLAC, with these tags.
+fn tagged_tone(name: &str, tags: &[&str]) -> PathBuf {
+    let mut args = vec!["-f", "lavfi", "-i", "sine=frequency=1000:duration=2"];
+    for tag in tags {
+        args.extend(["-metadata", tag]);
+    }
+    media(name, &args)
+}
+
+/// The loudness of the sound that plays in `path`, opened as `wanted` says,
+/// and what its sound was told.
+fn loudness_of(path: PathBuf, wanted: Wanted) -> (Player, Option<f32>, Option<f32>) {
+    let mixer = Mixer::detached(48_000);
+    let options = PlayerOptions {
+        wanted,
+        ..options(false, false)
+    };
+    let mut player = Player::open(Source::File(path), Some(mixer), options);
+    until(|| {
+        player.tick();
+        player.is_known()
+    });
+    let known = player.info().unwrap().loudness();
+    let told = player.shared().audio().unwrap().loudness();
+    (player, known, told)
+}
+
+/// What was measured of the first track.
+fn measured_as(loudness: f32) -> Wanted {
+    Wanted {
+        measured: Some(Measured { track: 0, loudness }),
+        ..Wanted::default()
+    }
+}
+
+#[test]
+fn a_files_tags_say_its_loudness_as_it_opens() {
+    let path = tagged_tone("gain.flac", &["REPLAYGAIN_TRACK_GAIN=-8.00 dB"]);
+    let (mut player, known, told) = loudness_of(path.clone(), Wanted::default());
+    assert_eq!((known, told), (Some(-10.0), Some(-10.0)));
+    assert_eq!(player.measured(), None);
+    // They're heeded over what was measured, before or now.
+    player.set_measured(Measured {
+        track: 0,
+        loudness: -20.0,
+    });
+    assert_eq!(player.info().unwrap().loudness(), Some(-10.0));
+    let (_, known, _) = loudness_of(path, measured_as(-20.0));
+    assert_eq!(known, Some(-10.0));
+}
+
+#[test]
+fn a_file_with_no_such_tags_has_the_loudness_measured_of_it() {
+    let path = tagged_tone("no-gain.flac", &["TITLE=Tone"]);
+    let (mut player, known, told) = loudness_of(path.clone(), Wanted::default());
+    assert_eq!((known, told), (None, None));
+    let told = |player: &Player| player.shared().audio().unwrap().loudness();
+    // Of another track, which it doesn't have.
+    player.set_measured(Measured {
+        track: 3,
+        loudness: -20.0,
+    });
+    assert_eq!(told(&player), None);
+    player.set_measured(Measured {
+        track: 0,
+        loudness: -20.0,
+    });
+    assert_eq!(player.info().unwrap().loudness(), Some(-20.0));
+    assert_eq!(told(&player), Some(-20.0));
+    assert_eq!(player.measured(), measured_as(-20.0).measured, "to keep");
+    // Known from before, it's so as it opens.
+    let (player, known, told) = loudness_of(path, measured_as(-15.0));
+    assert_eq!((known, told), (Some(-15.0), Some(-15.0)));
+    assert_eq!(player.measured(), measured_as(-15.0).measured, "to keep");
+}
+
+/// What a track's own tags say goes before what the file's do.
+#[test]
+fn a_tracks_own_tags_go_before_the_files() {
+    let sine = "sine=frequency=1000:duration=2";
+    let path = media(
+        "gain-of-both.mka",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            sine,
+            "-metadata",
+            "REPLAYGAIN_TRACK_GAIN=-8.00 dB",
+            "-metadata:s:a:0",
+            "REPLAYGAIN_TRACK_GAIN=-4.00 dB",
+        ],
+    );
+    let (_, known, _) = loudness_of(path, Wanted::default());
+    assert_eq!(known, Some(-14.0));
+}
+
+/// With several audio tracks, each has a loudness of its own, and the sound is
+/// told that of the one picked.
+#[test]
+fn the_loudness_is_that_of_the_track_that_plays() {
+    let (mut player, known, _) = loudness_of(tracks_media(), Wanted::default());
+    assert_eq!(known, None);
+    player.set_measured(Measured {
+        track: 1,
+        loudness: -20.0,
+    });
+    let told = |player: &Player| player.shared().audio().unwrap().loudness();
+    assert_eq!(told(&player), Some(-20.0));
+    player.select_track(TrackKind::Audio, Some(2));
+    assert_eq!(told(&player), None);
+    player.select_track(TrackKind::Audio, Some(1));
+    assert_eq!(told(&player), Some(-20.0));
+}
+
+/// The sound has the effects a player opens with, and those set later.
+#[test]
+fn a_players_sound_has_its_effects() {
+    let night = Effects {
+        night_mode: true,
+        ..Effects::default()
+    };
+    let options = PlayerOptions {
+        effects: night,
+        ..options(false, false)
+    };
+    let source = Source::File(tracks_media());
+    let mut player = Player::open(source, Some(Mixer::detached(48_000)), options);
+    let sound = player.shared().audio().unwrap().clone();
+    assert_eq!((player.effects(), sound.effects()), (night, night));
+    let both = Effects {
+        dialogue_boost: true,
+        ..night
+    };
+    player.set_effects(both);
+    assert_eq!((player.effects(), sound.effects()), (both, both));
 }

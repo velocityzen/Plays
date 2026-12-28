@@ -948,6 +948,16 @@ fn a_sound_effect_turned_on_or_off_is_told() {
         kinds(&block_changes(&other, &off)),
         ["block.audio.dialogue_boost.off"]
     );
+    let mut same = off.clone();
+    same.effects.same_loudness = true;
+    assert_eq!(
+        kinds(&block_changes(&off, &same)),
+        ["block.audio.same_loudness.on"]
+    );
+    assert_eq!(
+        kinds(&block_changes(&same, &off)),
+        ["block.audio.same_loudness.off"]
+    );
 }
 
 #[test]

@@ -25,6 +25,7 @@ use super::sync::Delays;
 use crate::cast::{Changes, Device, Phase, Request};
 use crate::time::Seconds;
 use media::fitting::Speed;
+use media::loudness::Measured;
 use media::player::Tick;
 use media::tracks::{Track, TrackKind};
 use media::{Effects, Mixer, Picture, Player, PlayerOptions, Source};
@@ -221,6 +222,17 @@ impl Playback {
         }
     }
 
+    /// Records the loudness that was measured of `source`, for the file that
+    /// plays and the one opened ahead, whichever it is.
+    pub fn set_measured(&mut self, source: &Source, measured: Measured) {
+        let ahead = self.next.as_mut().and_then(|next| next.player.as_mut());
+        for player in [Some(&mut self.player), ahead].into_iter().flatten() {
+            if player.source() == source {
+                player.set_measured(measured);
+            }
+        }
+    }
+
     /// Returns the player of the file opened ahead, if the cast device does
     /// not have that file yet.
     pub fn next_to_give(&self) -> Option<&Player> {
@@ -249,7 +261,6 @@ impl Playback {
     /// is set to run into it.
     ///
     /// Returns `None` if no file is open ahead.
-    #[cfg(test)]
     pub fn next(&self) -> Option<(&Source, &Player, bool)> {
         let next = self.next.as_ref()?;
         Some((&next.source, next.player.as_ref()?, next.cued))

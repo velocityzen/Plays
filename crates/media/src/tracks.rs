@@ -15,6 +15,8 @@ use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::DolbyVision;
 use subtitles::captions::Kind;
 
+use super::loudness;
+
 /// The kind of a track.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TrackKind {
@@ -65,6 +67,10 @@ pub struct Track {
     /// The separate file that the track plays from. `None` for a stream of the
     /// file itself.
     pub file: Option<FileStream>,
+    /// The loudness of the sound in LUFS, as the tags of the file state it or
+    /// as it was measured ([`loudness`](crate::loudness)). `None` if it is not
+    /// known, and for other kinds of tracks.
+    pub loudness: Option<f32>,
     /// The class of the paragraphs that the track shows, if a SAMI file has
     /// several classes. A class is usually one language.
     pub class: Option<String>,
@@ -127,6 +133,9 @@ impl Track {
             forced: disposition.contains(Disposition::FORCED),
             hearing_impaired: disposition.contains(Disposition::HEARING_IMPAIRED),
             file: None,
+            loudness: (kind == TrackKind::Audio)
+                .then(|| loudness::tagged(tag))
+                .flatten(),
             class: None,
             captions: None,
         })
@@ -150,6 +159,7 @@ impl Track {
             forced: false,
             hearing_impaired: false,
             file: None,
+            loudness: None,
             class: None,
             captions: Some((video, kind)),
         }
@@ -170,6 +180,7 @@ impl Track {
             forced: false,
             hearing_impaired: false,
             file: None,
+            loudness: None,
             class: None,
             captions: None,
         }

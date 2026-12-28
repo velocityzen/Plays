@@ -579,6 +579,7 @@ settings! {
     HARDWARE_DECODING = ("hardware_decoding", "Hardware decoding", "Video", Kind::Toggle),
     MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
     DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Audio", PERCENT),
+    SAME_LOUDNESS = ("same_loudness", "Same loudness for new files", "Audio", Kind::Toggle),
     AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output device", "Audio", Kind::Output),
     AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
         "audio_output.wait_for_device",

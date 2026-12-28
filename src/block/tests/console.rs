@@ -255,6 +255,7 @@ fn says_the_sounds_effects_where_they_change_it() {
             effects: Effects {
                 night_mode,
                 dialogue_boost,
+                same_loudness: false,
             },
             ..facts(&info)
         };
@@ -272,6 +273,20 @@ fn says_the_sounds_effects_where_they_change_it() {
     );
     assert_eq!(effects(false, true, true).unwrap(), "night mode");
     assert_eq!(effects(false, false, true), None);
+}
+
+/// Playing every file at the same loudness, it says the file's own.
+#[test]
+fn says_the_loudness_of_the_sound_once_its_known() {
+    let sound = AudioDetails::default();
+    let same = Effects {
+        same_loudness: true,
+        ..Effects::default()
+    };
+    let row = |loudness| effects_row(same, &sound, loudness).unwrap();
+    assert_eq!(row(Some(-9.26)), "same loudness (-9.3 LUFS)");
+    assert_eq!(row(None), "same loudness (not known yet)");
+    assert_eq!(effects_row(Effects::default(), &sound, Some(-9.0)), None);
 }
 
 #[test]
@@ -292,6 +307,7 @@ fn says_the_subtitles_speed_where_theyre_sped_up_or_slowed_down() {
             hearing_impaired: false,
             file: None,
             class: None,
+            loudness: None,
             captions: None,
         }],
         subtitle_track: Some(2),

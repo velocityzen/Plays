@@ -10,6 +10,7 @@ use media::testing::made::media;
 const NONE: Effects = Effects {
     night_mode: false,
     dialogue_boost: false,
+    same_loudness: false,
 };
 const NIGHT: Effects = Effects {
     night_mode: true,
@@ -21,7 +22,10 @@ const DIALOGUE: Effects = Effects {
 };
 
 /// A block playing `file`, once it's known.
-fn playing(file: PathBuf, cx: &mut TestAppContext) -> (Entity<Block>, VisualTestContext) {
+pub(in crate::block::block) fn playing(
+    file: PathBuf,
+    cx: &mut TestAppContext,
+) -> (Entity<Block>, VisualTestContext) {
     let (window, mut cx) = testing::start(cx);
     window
         .update(&mut cx, |player_window, _, cx| {
@@ -51,7 +55,11 @@ fn known(block: &Entity<Block>, cx: &mut VisualTestContext) {
 }
 
 /// Play `file` in `block`'s place, once it's known.
-fn play(block: &Entity<Block>, file: PathBuf, cx: &mut VisualTestContext) {
+pub(in crate::block::block) fn play(
+    block: &Entity<Block>,
+    file: PathBuf,
+    cx: &mut VisualTestContext,
+) {
     block.update(cx, |view, cx| view.play_instead(file, cx));
     known(block, cx);
 }
@@ -84,6 +92,19 @@ fn night_mode_turns_on_and_off_saying_so(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_same_loudness_turns_on_and_off_saying_so(cx: &mut TestAppContext) {
+    let (block, mut cx) = playing(fixture("tone.m4a"), cx);
+    let same = Effects {
+        same_loudness: true,
+        ..NONE
+    };
+    block.update(&mut cx, |view, cx| view.turn_same_loudness(|on| !on, cx));
+    assert_eq!(effects(&block, &cx), (same, said("Same loudness on")));
+    block.update(&mut cx, |view, cx| view.turn_same_loudness(|on| !on, cx));
+    assert_eq!(effects(&block, &cx), (NONE, said("Same loudness off")));
+}
+
+#[gpui::test]
 fn a_dialogue_boost_is_for_sound_with_a_center_channel(cx: &mut TestAppContext) {
     let (block, mut cx) = playing(surround_sound(), cx);
     block.update(&mut cx, |view, cx| view.turn_dialogue_boost(|on| !on, cx));
@@ -110,6 +131,8 @@ fn a_file_with_no_sound_has_no_effects_to_turn_on(cx: &mut TestAppContext) {
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
     block.update(&mut cx, |view, cx| view.turn_dialogue_boost(|on| !on, cx));
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
+    block.update(&mut cx, |view, cx| view.turn_same_loudness(|on| !on, cx));
+    assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
 }
 
 /// A file has the effects it had last, and those of the one before it.
@@ -124,7 +147,7 @@ fn each_file_keeps_its_effects(cx: &mut TestAppContext) {
     });
     let both = Effects {
         night_mode: true,
-        dialogue_boost: true,
+        ..DIALOGUE
     };
     play(&block, surround_sound(), &mut cx);
     assert_eq!(effects(&block, &cx).0, both, "its own, and the last one's");
@@ -144,7 +167,7 @@ fn a_file_opened_again_has_its_effects_if_settings_say_so(cx: &mut TestAppContex
 
     let (block, mut cx) = playing(fixture("tone.m4a"), cx);
     block.update(&mut cx, |view, cx| view.turn_night_mode(|_| true, cx));
-    let note = block.read_with(&cx, |view, _| view.progress());
+    let note = block.read_with(&cx, |view, cx| view.progress(cx));
     let again = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let source = Source::File(fixture("tone.m4a"));

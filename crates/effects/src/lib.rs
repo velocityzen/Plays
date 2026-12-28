@@ -1,11 +1,15 @@
 //! Sound effects for stereo sound, in real time.
 //!
 //! A [`Chain`] changes the sound of one player on its way to the output. It
-//! applies night mode and the volume, also above 100%, and a limiter keeps
-//! every sample within full scale. [`Effects`] says which effects are on.
+//! applies a gain for the loudness, night mode and the volume, also above
+//! 100%, and a limiter keeps every sample within full scale. [`Effects`] says
+//! which effects are on.
 //!
 //! A [`DialogueBoost`] works before that, on the way from a sound with a center
 //! channel to stereo.
+//!
+//! A [`LoudnessMeter`] measures how loud a whole file is, and
+//! [`loudness_gain`] then makes all files equally loud.
 //!
 //! The limiter looks a few milliseconds ahead, so it can turn the sound down
 //! before a loud moment. The chain therefore takes a little more sound than it
@@ -56,12 +60,14 @@ mod chain;
 mod compressor;
 mod dialogue;
 mod limiter;
+mod loudness;
 mod ramp;
 
 use serde::{Deserialize, Serialize};
 
 pub use chain::{Chain, MAX_FEED, Shape};
 pub use dialogue::DialogueBoost;
+pub use loudness::{LoudnessMeter, loudness_gain};
 
 /// The number of channels of the sound. The samples are interleaved: left,
 /// then right.
@@ -78,6 +84,8 @@ pub struct Effects {
     /// Whether a stereo mix gets more of the center channel, where films have
     /// their dialogue.
     pub dialogue_boost: bool,
+    /// Whether the sound of every file is equally loud.
+    pub same_loudness: bool,
 }
 
 impl Effects {
@@ -92,6 +100,11 @@ impl Effects {
         Self {
             night_mode: self.night_mode || before.night_mode,
             dialogue_boost: self.dialogue_boost || before.dialogue_boost,
+            same_loudness: self.same_loudness || before.same_loudness,
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/lib.rs"]
+mod tests;

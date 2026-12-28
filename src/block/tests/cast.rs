@@ -147,6 +147,7 @@ fn pictures(index: usize, file: Option<FileStream>) -> Track {
         hearing_impaired: false,
         file,
         class: None,
+        loudness: None,
         captions: None,
     }
 }
@@ -796,7 +797,7 @@ fn the_file_a_tv_went_on_from_doesnt_resume(cx: &mut gpui::TestAppContext) {
             crate::progress::recall(&files[0], true, cx)
         })
     };
-    cx.update(|_, cx| crate::progress::note(cast.block.read(cx).progress(), false, cx));
+    cx.update(|_, cx| crate::progress::note(cast.block.read(cx).progress(cx), false, cx));
     assert!(place(&mut cx).is_some_and(|place| place >= 50.0));
     cast.next(&mut cx, 1);
     // The TV is halfway through the next one as the block hears of it.

@@ -1244,6 +1244,7 @@ fn at_a_new_rate_the_effects_start_anew() {
 const NIGHT: Effects = Effects {
     night_mode: true,
     dialogue_boost: false,
+    same_loudness: false,
 };
 
 /// `mixes` mixes of 480 frames of a tone at `level`, before each of which
@@ -1270,9 +1271,10 @@ fn tone_heard(level: f32, mixes: usize, before: impl Fn(usize, &AudioSource)) ->
     heard
 }
 
-/// The `at`th sample of a tone of 1 kHz at `level`.
+/// The `at`th sample of a tone of 1 kHz at `level`, which is loudest where a
+/// mix starts, so that a gain that jumps there is heard.
 fn tone_at(at: usize, level: f32) -> f32 {
-    level * (std::f32::consts::TAU * (at % 48) as f32 / 48.0).sin()
+    level * (std::f32::consts::TAU * (at % 48) as f32 / 48.0).cos()
 }
 
 fn loudest(sound: &[f32]) -> f32 {
@@ -1329,6 +1331,25 @@ fn sound_plays_on_while_its_effects_are_held() {
     assert_eq!(heard(&mix, 479), quiet_at(479));
 }
 
+/// Boosted sound resampled for another output is limited still.
+#[test]
+fn boosted_sound_is_limited_after_the_outputs_rate_changes() {
+    let mut queue = AudioQueue::new(48_000);
+    queue.push(AudioChunk {
+        samples: vec![1.6; 4800 * SOURCE_CHANNELS],
+        boosted: true,
+        ..quiet(0, 0)
+    });
+    queue.set_rate(44_100);
+    assert!(queue.shape(1.0).too_loud);
+    queue.push(AudioChunk {
+        boosted: false,
+        ..quiet(0, 4800)
+    });
+    queue.skip_to(0.1);
+    assert!(!queue.shape(1.0).too_loud, "it was passed over");
+}
+
 /// What the dialogue boost made too loud is within full scale once it's heard,
 /// at 100% too, and what follows it is as it was.
 #[test]
@@ -1347,6 +1368,7 @@ fn boosted_sound_is_limited_at_any_volume() {
         mixer.mix(&mut mix, 0.0, Instant::now());
         let most = loudest(&mix);
         assert!(most <= 1.0, "{most} at {volume}");
+        assert_eq!(source.peak.load(), 1.0, "as the meter shows it");
         assert!(most > 0.95, "only {most} at {volume}");
         if volume > 1.0 {
             continue;
@@ -1357,5 +1379,107 @@ fn boosted_sound_is_limited_at_any_volume() {
         }
         assert_eq!(heard(&mix, 4799), quiet_at(57_599) * volume);
         assert_eq!(source.queue.lock().chain.held(), 0);
+    }
+}
+
+/// The same loudness for every file, on.
+const SAME: Effects = Effects {
+    night_mode: false,
+    dialogue_boost: false,
+    same_loudness: true,
+};
+
+#[test]
+fn a_file_is_brought_to_the_loudness_of_others_from_its_first_sample() {
+    let plain = tone_heard(0.2, 10, |_, _| {});
+    let at = |loudness, effects| {
+        tone_heard(0.2, 10, |_, source| {
+            source.set_loudness(loudness);
+            source.set_effects(effects);
+        })
+    };
+    let times = |gain: f32| -> Vec<f32> { plain.iter().map(|sample| sample * gain).collect() };
+    for (is, gain) in [
+        (at(Some(-8.0), SAME), loudness_gain(-8.0)),
+        (at(Some(-24.0), SAME), loudness_gain(-24.0)),
+        (at(None, SAME), 1.0),
+        (at(Some(-8.0), Effects::default()), 1.0),
+    ] {
+        for (at, (is, want)) in is.iter().zip(times(gain)).enumerate() {
+            assert!((is - want).abs() < 1e-6, "{at}: {is}, not {want}");
+        }
+    }
+}
+
+/// Measured while it plays, a file gets to its loudness slowly, without a
+/// click, and then plays without the chain again.
+#[test]
+fn a_loudness_found_while_it_plays_comes_without_a_click() {
+    let heard = tone_heard(0.4, 150, |index, source| {
+        source.set_effects(SAME);
+        source.set_loudness((index >= 50).then_some(-8.0));
+        if index == 149 {
+            assert_eq!(source.queue.lock().chain.held(), 0);
+        }
+    });
+    let plain = tone_heard(0.4, 150, |_, _| {});
+    assert_eq!(heard[..50 * 480], plain[..50 * 480]);
+    assert!(loudest(&heard[60 * 480..62 * 480]) > 0.3, "on its way");
+    let gain = loudness_gain(-8.0);
+    for at in 110 * 480..150 * 480 {
+        assert!((heard[at] - plain[at] * gain).abs() < 1e-6, "at {at}");
+    }
+    let most = 0.42 * std::f32::consts::TAU / 48.0;
+    for (at, pair) in heard.windows(2).enumerate() {
+        let step = (pair[1] - pair[0]).abs();
+        assert!(step < most, "a click of {step} at {at}");
+    }
+}
+
+/// The next file, run into, gets to its own loudness soon, without a click and
+/// without the mixer allocating.
+#[test]
+fn a_file_run_into_gets_to_its_own_loudness() {
+    let mixer = Mixer::detached(48_000);
+    let of = |frames: usize, loudness, playing| {
+        let source = queued_in(&mixer, 0, playing);
+        source.push(AudioChunk {
+            samples: vec![0.2; frames * SOURCE_CHANNELS],
+            ..quiet(0, 0)
+        });
+        source.set_effects(SAME);
+        source.set_loudness(Some(loudness));
+        source
+    };
+    let (first, next) = (of(1000, -8.0, true), of(9600, -18.0, false));
+    first.finish(0);
+    *first.then.lock() = Some(next.clone());
+    let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
+    let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+    assert_eq!(seen, 0, "the mixer allocated or freed");
+    let quieter = 0.2 * loudness_gain(-8.0);
+    assert_eq!(heard(&mix, 999), quieter);
+    assert!((heard(&mix, 1000) - quieter).abs() < 0.001);
+    assert_eq!(heard(&mix, 1000 + 2500), 0.2, "in a twentieth of a second");
+    for frame in 1..4800 {
+        let step = (heard(&mix, frame) - heard(&mix, frame - 1)).abs();
+        assert!(step < 0.001, "a click of {step} at {frame}");
+    }
+}
+
+#[test]
+fn the_meter_shows_the_level_at_the_loudness_its_heard() {
+    for (loudness, level) in [(-8.0, 0.5 * loudness_gain(-8.0)), (-30.0, 1.0)] {
+        let mixer = Mixer::detached(48_000);
+        let source = queued_in(&mixer, 0, true);
+        source.push(AudioChunk {
+            samples: vec![0.5; 4800 * SOURCE_CHANNELS],
+            ..quiet(0, 0)
+        });
+        source.set_effects(SAME);
+        source.set_loudness(Some(loudness));
+        let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        assert_eq!(source.peak.load(), level);
     }
 }

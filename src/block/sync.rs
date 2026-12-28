@@ -81,6 +81,24 @@ impl Drop for Syncing {
     }
 }
 
+/// Where track `index` of `info`, opened from `path`, is read from: a file, its
+/// stream, and where the media starts in that, in its timestamps. None for
+/// captions, which have no stream of their own.
+pub(super) fn stream_of(
+    path: &Path,
+    info: &MediaInfo,
+    index: usize,
+) -> Option<(PathBuf, usize, f64)> {
+    let track = info.tracks.iter().find(|track| track.index == index)?;
+    if track.captions.is_some() {
+        return None;
+    }
+    Some(match &track.file {
+        Some(file) => (file.path.clone(), file.stream, 0.0),
+        None => (path.to_path_buf(), index, info.start),
+    })
+}
+
 /// What's fitted: the subtitle track, by its index among the tracks; the
 /// sound's stream and the subtitles', each a file's stream and where the
 /// media starts in it, in its timestamps; and the video's frames a second.
@@ -95,16 +113,7 @@ impl Job {
     /// Fitting the subtitles playing in `info`, opened from `path`, to its
     /// sound playing; or why they can't be.
     fn of(path: &Path, info: &MediaInfo) -> Result<Self, &'static str> {
-        let stream = |index| {
-            let track = info.tracks.iter().find(|track| track.index == index)?;
-            if track.captions.is_some() {
-                return None;
-            }
-            Some(match &track.file {
-                Some(file) => (file.path.clone(), file.stream, 0.0),
-                None => (path.to_path_buf(), index, info.start),
-            })
-        };
+        let stream = |index| stream_of(path, info, index);
         let index = info.subtitle_track.ok_or("No subtitles showing")?;
         Ok(Self {
             index,

@@ -63,7 +63,7 @@ impl PlayerWindow {
             let block = self.blocks.remove(index);
             self.arrange_without(id);
             self.land(id);
-            let note = block.read(cx).progress();
+            let note = block.read(cx).progress(cx);
             progress::note(note, true, cx);
             Self::let_go_of_block_sound(&block, cx);
             cx.emit(PlayerWindowEvent::LetGo {
@@ -377,7 +377,7 @@ impl PlayerWindow {
     pub fn progress(&self, cx: &App) -> Vec<Note> {
         self.blocks
             .iter()
-            .filter_map(|block| block.read(cx).progress())
+            .filter_map(|block| block.read(cx).progress(cx))
             .collect()
     }
 

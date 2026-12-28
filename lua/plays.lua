@@ -192,6 +192,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.audio.night_mode.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.night_mode.off?, string?
 ---@overload fun(event: "block.audio.dialogue_boost.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.on?, string?
 ---@overload fun(event: "block.audio.dialogue_boost.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.off?, string?
+---@overload fun(event: "block.audio.same_loudness.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.on?, string?
+---@overload fun(event: "block.audio.same_loudness.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.off?, string?
 ---@overload fun(event: "block.subtitles.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.on?, string?
 ---@overload fun(event: "block.subtitles.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.off?, string?
 ---@overload fun(event: "block.subtitles.forced.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.forced.on?, string?
@@ -303,6 +305,8 @@ function plays.mark() end
 ---@overload fun(event: "block.audio.night_mode.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.night_mode.off))
 ---@overload fun(event: "block.audio.dialogue_boost.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.dialogue_boost.on))
 ---@overload fun(event: "block.audio.dialogue_boost.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.dialogue_boost.off))
+---@overload fun(event: "block.audio.same_loudness.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.same_loudness.on))
+---@overload fun(event: "block.audio.same_loudness.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.same_loudness.off))
 ---@overload fun(event: "block.subtitles.on", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.on))
 ---@overload fun(event: "block.subtitles.off", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.off))
 ---@overload fun(event: "block.subtitles.forced.on", handler: fun(ctx: plays.Context, event: plays.Event.block.subtitles.forced.on))
@@ -650,6 +654,9 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.dialogue_boost.toggle" # Dialogue Boost
 ---| "block.audio.dialogue_boost.on" # Start Dialogue Boost
 ---| "block.audio.dialogue_boost.off" # Stop Dialogue Boost
+---| "block.audio.same_loudness.toggle" # Same Loudness
+---| "block.audio.same_loudness.on" # Start Same Loudness
+---| "block.audio.same_loudness.off" # Stop Same Loudness
 ---| "window.audio.volume_up" # Volume Up in Window
 ---| "window.audio.volume_down" # Volume Down in Window
 ---| "window.audio.set_volume" # Set Volume in Window
@@ -668,6 +675,9 @@ function plays.exec.start(argv, options) end
 ---| "window.audio.dialogue_boost.toggle" # Dialogue Boost in Window
 ---| "window.audio.dialogue_boost.on" # Start Dialogue Boost in Window
 ---| "window.audio.dialogue_boost.off" # Stop Dialogue Boost in Window
+---| "window.audio.same_loudness.toggle" # Same Loudness in Window
+---| "window.audio.same_loudness.on" # Start Same Loudness in Window
+---| "window.audio.same_loudness.off" # Stop Same Loudness in Window
 ---| "app.audio.volume_up" # Volume Up in Every Window
 ---| "app.audio.volume_down" # Volume Down in Every Window
 ---| "app.audio.set_volume" # Set Volume in Every Window
@@ -686,6 +696,9 @@ function plays.exec.start(argv, options) end
 ---| "app.audio.dialogue_boost.toggle" # Dialogue Boost in Every Window
 ---| "app.audio.dialogue_boost.on" # Start Dialogue Boost in Every Window
 ---| "app.audio.dialogue_boost.off" # Stop Dialogue Boost in Every Window
+---| "app.audio.same_loudness.toggle" # Same Loudness in Every Window
+---| "app.audio.same_loudness.on" # Start Same Loudness in Every Window
+---| "app.audio.same_loudness.off" # Stop Same Loudness in Every Window
 ---| "block.subtitles.next_track" # Next Subtitles
 ---| "block.subtitles.previous_track" # Previous Subtitles
 ---| "block.subtitles.select_track" # Pick Subtitles
@@ -918,6 +931,8 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.night_mode.off" # A block plays loud and quiet parts as they are again.
 ---| "block.audio.dialogue_boost.on" # A block makes the center channel louder.
 ---| "block.audio.dialogue_boost.off" # A block plays the center channel as it is again.
+---| "block.audio.same_loudness.on" # A block plays every file at the same loudness.
+---| "block.audio.same_loudness.off" # A block plays every file as loud as it is again.
 ---| "block.subtitles.on" # A block's subtitles show. Before, no subtitle track was picked, and now one is.
 ---| "block.subtitles.off" # A block's subtitles hid. No subtitle track is picked now.
 ---| "block.subtitles.forced.on" # A block's bitmap subtitles show only their forced events.
@@ -1056,6 +1071,7 @@ do
   ---@field dialogue_boost plays.app.audio.dialogue_boost
   ---@field mute plays.app.audio.mute
   ---@field night_mode plays.app.audio.night_mode
+  ---@field same_loudness plays.app.audio.same_loudness
   local node = {}
 
   ---**Volume Up in Every Window**
@@ -1197,6 +1213,32 @@ do
   ---**Stop Night Mode in Every Window**
   ---
   ---Play the loud and the quiet parts of every file in every window as they are.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+end
+
+do
+  ---@class plays.app.audio.same_loudness
+  local node = {}
+
+  ---**Same Loudness in Every Window**
+  ---
+  ---Play every file in every window at the same loudness, unless all of them play so. If they do, play them as loud as they are.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Same Loudness in Every Window**
+  ---
+  ---Play every file in every window at the same loudness.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Same Loudness in Every Window**
+  ---
+  ---Play every file in every window as loud as it is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -2007,7 +2049,7 @@ do
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
   ---@param args? plays.OnBlock
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect(args) end
 
@@ -2129,6 +2171,7 @@ do
   ---@field dialogue_boost plays.block.audio.dialogue_boost
   ---@field mute plays.block.audio.mute
   ---@field night_mode plays.block.audio.night_mode
+  ---@field same_loudness plays.block.audio.same_loudness
   local node = {}
 
   ---**Volume Up**
@@ -2293,6 +2336,35 @@ do
   ---**Stop Night Mode**
   ---
   ---Play the loud and the quiet parts of the sound as they are, unless they play that way already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
+end
+
+do
+  ---@class plays.block.audio.same_loudness
+  local node = {}
+
+  ---**Same Loudness**
+  ---
+  ---Play every file at the same loudness, or as loud as it is. Plays takes the loudness from the ReplayGain or R128 tags of a file, or else measures it, and keeps this with the file.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Start Same Loudness**
+  ---
+  ---Play every file at the same loudness, unless they play so already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Stop Same Loudness**
+  ---
+  ---Play every file as loud as it is, unless they play so already.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -3773,6 +3845,7 @@ do
   ---@field dialogue_boost plays.window.audio.dialogue_boost
   ---@field mute plays.window.audio.mute
   ---@field night_mode plays.window.audio.night_mode
+  ---@field same_loudness plays.window.audio.same_loudness
   local node = {}
 
   ---**Volume Up in Window**
@@ -3929,6 +4002,35 @@ do
   ---**Stop Night Mode in Window**
   ---
   ---Play the loud and the quiet parts of every file in the window as they are.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
+end
+
+do
+  ---@class plays.window.audio.same_loudness
+  local node = {}
+
+  ---**Same Loudness in Window**
+  ---
+  ---Play every file in the window at the same loudness, unless all of them play so. If they do, play them as loud as they are.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Start Same Loudness in Window**
+  ---
+  ---Play every file in the window at the same loudness.
+  ---@param args? plays.OnWindow
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Stop Same Loudness in Window**
+  ---
+  ---Play every file in the window as loud as it is.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -4828,6 +4930,7 @@ do
   ---@field dialogue_boost plays.Block.audio.dialogue_boost
   ---@field mute plays.Block.audio.mute
   ---@field night_mode plays.Block.audio.night_mode
+  ---@field same_loudness plays.Block.audio.same_loudness
   local node = {}
 
   ---**Volume Up**
@@ -4977,6 +5080,32 @@ do
   ---**Stop Night Mode**
   ---
   ---Play the loud and the quiet parts of the sound as they are, unless they play that way already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+end
+
+do
+  ---@class plays.Block.audio.same_loudness
+  local node = {}
+
+  ---**Same Loudness**
+  ---
+  ---Play every file at the same loudness, or as loud as it is. Plays takes the loudness from the ReplayGain or R128 tags of a file, or else measures it, and keeps this with the file.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Same Loudness**
+  ---
+  ---Play every file at the same loudness, unless they play so already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Same Loudness**
+  ---
+  ---Play every file as loud as it is, unless they play so already.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -6093,6 +6222,8 @@ do
   ---@overload fun(event: "audio.night_mode.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.night_mode.off?, string?
   ---@overload fun(event: "audio.dialogue_boost.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.on?, string?
   ---@overload fun(event: "audio.dialogue_boost.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.dialogue_boost.off?, string?
+  ---@overload fun(event: "audio.same_loudness.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.on?, string?
+  ---@overload fun(event: "audio.same_loudness.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.off?, string?
   ---@overload fun(event: "subtitles.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.on?, string?
   ---@overload fun(event: "subtitles.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.off?, string?
   ---@overload fun(event: "subtitles.forced.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.subtitles.forced.on?, string?
@@ -6104,7 +6235,7 @@ do
   ---**Inspect Block**
   ---
   ---Tell all about the block: what it plays, where it is, and how it is set to play.
-  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+  ---@return plays.block.inspect.Result? result {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost, same_loudness}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on, block.audio.same_loudness.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
   ---@return string? why Why not, if it failed.
   function node.inspect() end
 
@@ -6256,6 +6387,8 @@ end
 ---| "audio.night_mode.off"
 ---| "audio.dialogue_boost.on"
 ---| "audio.dialogue_boost.off"
+---| "audio.same_loudness.on"
+---| "audio.same_loudness.off"
 ---| "subtitles.on"
 ---| "subtitles.off"
 ---| "subtitles.forced.on"
@@ -6282,6 +6415,7 @@ do
   ---@field dialogue_boost plays.Window.audio.dialogue_boost
   ---@field mute plays.Window.audio.mute
   ---@field night_mode plays.Window.audio.night_mode
+  ---@field same_loudness plays.Window.audio.same_loudness
   local node = {}
 
   ---**Volume Up in Window**
@@ -6423,6 +6557,32 @@ do
   ---**Stop Night Mode in Window**
   ---
   ---Play the loud and the quiet parts of every file in the window as they are.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
+end
+
+do
+  ---@class plays.Window.audio.same_loudness
+  local node = {}
+
+  ---**Same Loudness in Window**
+  ---
+  ---Play every file in the window at the same loudness, unless all of them play so. If they do, play them as loud as they are.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Start Same Loudness in Window**
+  ---
+  ---Play every file in the window at the same loudness.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Stop Same Loudness in Window**
+  ---
+  ---Play every file in the window as loud as it is.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.off() end
@@ -7587,6 +7747,7 @@ end
 ---@class plays.block.inspect.Result.effects
 ---@field night_mode any
 ---@field dialogue_boost any
+---@field same_loudness any
 
 ---@class plays.block.inspect.Result.picture
 ---@field turns any
@@ -8671,6 +8832,20 @@ end
 
 ---A block plays the center channel as it is again.
 ---@class plays.Event.block.audio.dialogue_boost.off
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block plays every file at the same loudness.
+---@class plays.Event.block.audio.same_loudness.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block plays every file as loud as it is again.
+---@class plays.Event.block.audio.same_loudness.off
 ---@field window_id string Its window's id.
 ---@field window_title string Its window's title, as its title bar shows it.
 ---@field block_id string Its block's id.

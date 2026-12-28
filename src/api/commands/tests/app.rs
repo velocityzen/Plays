@@ -203,7 +203,7 @@ fn clearing_the_saved_file_settings_forgets_every_file(cx: &mut TestAppContext) 
     let window = windows(&cx)[0];
     let shown = |cx: &mut TestAppContext| {
         let note = window.read_with(cx, |player_window, cx| {
-            player_window.all_blocks()[0].read(cx).progress()
+            player_window.all_blocks()[0].read(cx).progress(cx)
         });
         note.unwrap().map(|note| note.kept.audio_delay)
     };

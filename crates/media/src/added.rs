@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::decoder::open_file;
 use super::external;
+use super::loudness;
 use super::tracks::{FileStream, Track, TrackKind};
 
 /// A file that was added to a video by hand.
@@ -97,7 +98,7 @@ fn audio(path: &Path) -> Result<Vec<Track>> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned());
-    let tracks: Vec<Track> = input
+    let mut tracks: Vec<Track> = input
         .streams()
         .filter_map(|stream| Track::of(&stream))
         .filter(|track| track.kind == TrackKind::Audio)
@@ -115,6 +116,7 @@ fn audio(path: &Path) -> Result<Vec<Track>> {
     if tracks.is_empty() {
         bail!("it has no sound FFmpeg can decode");
     }
+    loudness::tag_only_track(&input, &mut tracks);
     Ok(tracks)
 }
 

@@ -36,6 +36,7 @@ fn shapes(tc: &TestCase) -> Vec<Shape> {
         .map(|_| {
             let plain = Shape {
                 volume: tc.draw(gs::floats::<f32>().min_value(0.0).max_value(2.0)),
+                loudness: tc.draw(gs::floats::<f32>().min_value(0.0).max_value(4.0)),
                 night_mode: tc.draw(gs::booleans()),
                 too_loud: false,
             };

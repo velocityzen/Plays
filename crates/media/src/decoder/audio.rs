@@ -236,10 +236,9 @@ impl AudioDecoder {
             return;
         }
         let rate = resampler.output_rate();
-        let on = self.source.effects().dialogue_boost;
         let last = flushed(&mut resampler).and_then(|mut samples| {
             let boosted = match center {
-                Some(mut center) => center.finish(&mut samples, on)?,
+                Some(mut center) => center.finish(&mut samples)?,
                 None => false,
             };
             Ok((samples, boosted))

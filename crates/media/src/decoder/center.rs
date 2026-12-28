@@ -57,8 +57,7 @@ impl Center {
     }
 
     /// As `boost`, for the last of the sound, which the resampler held back.
-    pub(super) fn finish(&mut self, mix: &mut [f32], on: bool) -> Result<bool> {
-        self.boost.turn(on);
+    pub(super) fn finish(&mut self, mix: &mut [f32]) -> Result<bool> {
         let center = flushed(&mut self.resampler)?;
         Ok(self.add(mix, &center))
     }

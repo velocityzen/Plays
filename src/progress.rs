@@ -26,6 +26,7 @@ use media::Effects;
 use media::added::Added;
 use media::fitting::Speed;
 use media::framing::Adjustments;
+use media::loudness::Measured;
 use media::picking::Picked;
 
 /// How many days the app remembers a position after the file last played.
@@ -57,9 +58,13 @@ pub struct Kept {
     /// factor before the delay is added.
     #[serde(with = "speed", skip_serializing_if = "speed::is_as_timed")]
     pub subtitle_speed: Speed,
-    /// The sound effects that are on.
-    #[serde(skip_serializing_if = "Effects::is_none")]
-    pub effects: Effects,
+    /// The sound effects that are on, if they are not the ones that Settings
+    /// give to new blocks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Effects>,
+    /// The loudness that was measured of the sound.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
     /// The files that the user added for their sound or their subtitles, in
     /// order.
     #[serde(skip_serializing_if = "Vec::is_empty")]

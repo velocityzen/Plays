@@ -271,6 +271,21 @@ impl Blocks {
         });
     }
 
+    /// Turns the same loudness on or off for all blocks with sound.
+    ///
+    /// `turn` gets `true` if it is on for all these blocks, and returns the
+    /// new state.
+    pub fn turn_same_loudness(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let on = turn(self.all(cx, |view| {
+            !view.player().has_audio() || view.effects().same_loudness
+        }));
+        self.each(cx, |view, cx| {
+            if view.player().has_audio() {
+                view.turn_same_loudness(|_| on, cx);
+            }
+        });
+    }
+
     /// Turns the dialogue boost on or off for all blocks whose sound has a
     /// center channel.
     ///

@@ -76,9 +76,9 @@ use subtitles::captions::Cea708;
 
 pub use convert::output_size;
 pub(super) use convert::{convert_pixels, set_aspect, set_colors, set_colorspace};
-pub(crate) use demux::EXACT_SKIP;
 #[cfg(any(test, feature = "testing"))]
 pub use demux::hooks::PANICS_IN_DEMUX;
+pub(crate) use demux::{EXACT_SKIP, MAX_DAMAGED};
 pub use downloads::Downloads;
 pub(crate) use open::open_file;
 pub use open::{Listed, OpenedAgain, Place, open_again, open_input};
@@ -97,6 +97,7 @@ use super::chapters::Chapters;
 use super::details::{AudioDetails, ContainerDetails, VideoDetails};
 use super::filtering::SharedFilters;
 use super::frame_cache::{self, Follow, Followed, Made};
+use super::loudness::{self, Measured};
 use super::orientation::Orientation;
 use super::picking::Wanted;
 use super::picture::{Look, SharedTone};
@@ -286,6 +287,24 @@ impl MediaInfo {
                 self.forced_subtitles &= self.subtitle_track == index;
                 self.subtitle_track = index;
             }
+        }
+    }
+
+    /// Returns the loudness in LUFS of the audio track that plays, if it is
+    /// known.
+    pub fn loudness(&self) -> Option<f32> {
+        let index = self.audio_track?;
+        self.tracks(TrackKind::Audio)
+            .find(|track| track.index == index)?
+            .loudness
+    }
+
+    /// Give an audio track the loudness it was `measured` to have, unless its
+    /// tags say it.
+    fn measured(&mut self, measured: Measured) {
+        let mut sounds = (self.tracks.iter_mut()).filter(|track| track.kind == TrackKind::Audio);
+        if let Some(track) = sounds.find(|track| track.index == measured.track) {
+            track.loudness.get_or_insert(measured.loudness);
         }
     }
 
@@ -571,6 +590,7 @@ fn run(
     let (input, switching) = open_playing(source, options.max_short_side, shared, stop)?;
     let name = source.name();
     let mut tracks: Vec<Track> = input.streams().filter_map(|s| Track::of(&s)).collect();
+    loudness::tag_only_track(&input, &mut tracks);
     let mut decoders = Decoders::new(&input, options, source);
     let looking = match looking {
         Some(looking) if waits_for_files(&wanted.added) => {
@@ -620,6 +640,9 @@ fn run(
     recorded.store(recorder.is_some(), Ordering::Relaxed);
     let mut info = media_info(source, &input, &decoders, tracks, start_offset);
     info.seeks_back |= recorder.is_some();
+    if let Some(measured) = wanted.measured {
+        info.measured(measured);
+    }
     // Where it starts, before it's known: its previews need both.
     shared.set_start_offset(start_offset);
     shared.set_partway((switching.as_ref()).and_then(|switching| switching.partway));

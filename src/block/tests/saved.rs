@@ -262,7 +262,7 @@ fn a_file_not_opened_goes_on_from_where_it_was(cx: &mut TestAppContext) {
     });
     let left = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
-            progress::note(block.read(cx).progress(), false, cx);
+            progress::note(block.read(cx).progress(cx), false, cx);
             progress::recall(&path, false, cx)
         })
     };

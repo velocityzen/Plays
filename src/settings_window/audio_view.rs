@@ -89,6 +89,13 @@ fn volume_rows(view: &mut SettingsView, s: &Settings) -> Vec<Row> {
                 s.default_volume(),
             ),
         ),
+        row_for(
+            &setting::SAME_LOUDNESS,
+            Some("Loud and quiet files sound equally loud".into()),
+            Switch::new("same-loudness", s.same_loudness)
+                .on_toggle(|&on, _, cx| set(&setting::SAME_LOUDNESS, on, cx)),
+        )
+        .found_by(["replaygain", "r128", "lufs", "normalize"]),
     ]
 }
 

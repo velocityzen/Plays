@@ -183,7 +183,7 @@ Plays is a Cargo workspace, with its crates in `crates/`.
 | `hdr` | PQ, HLG, tone mapping and Dolby Vision reshaping, on the CPU and as shader code for Metal and WGSL |
 | `enhancement` | Decodes the enhancement layer of Dolby Vision profile 7, and combines it with the base layer |
 | `filters` | Deinterlaces and deblocks video on the GPU |
-| `effects` | Sound effects in real time: night mode, dialogue boost, and the volume above 100% with a limiter |
+| `effects` | Sound effects in real time: night mode, dialogue boost, the same loudness for every file, and the volume above 100% with a limiter |
 | `decoders` | Decoders for the app and the stream server: video, on the GPU if possible, with a thread, a frame queue and a pool, and subtitles |
 | `ffmpeg-safe` | Memory-safe access to FFmpeg data that `ffmpeg-next` does not read safely, or does not read |
 | `ffmpeg-link` | Links the static FFmpeg |

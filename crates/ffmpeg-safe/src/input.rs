@@ -203,6 +203,28 @@ pub fn forget_length(input: &mut Input) {
     }
 }
 
+/// Tells `input` to read only the packets of the stream with the index
+/// `stream`.
+///
+/// Packets of the other streams are passed over. For many formats, they are
+/// then not even read from the disk. Those that were read as the file opened
+/// still come, until a seek.
+pub fn read_only(input: &mut Input, stream: usize) {
+    // SAFETY: the context is valid and borrowed mutably, and its streams,
+    // `nb_streams` of them, live as long as it does. What to pass over is a
+    // plain number.
+    unsafe {
+        let context = input.as_mut_ptr();
+        for at in 0..(*context).nb_streams as usize {
+            (**(*context).streams.add(at)).discard = if at == stream {
+                ffi::AVDiscard::AVDISCARD_DEFAULT
+            } else {
+                ffi::AVDiscard::AVDISCARD_ALL
+            };
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "tests/input.rs"]
 mod tests;

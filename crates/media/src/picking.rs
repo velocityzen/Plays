@@ -18,6 +18,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::added::Added;
+use super::loudness::Measured;
 use super::tracks::{Track, TrackKind, same_language};
 
 /// The tracks that the user picked in a file.
@@ -164,6 +165,8 @@ pub struct Wanted {
     /// The files that the user added to this file before. They are added again
     /// in this order, after the subtitle files next to it.
     pub added: Vec<Added>,
+    /// The loudness that was measured of a track of this file before.
+    pub measured: Option<Measured>,
 }
 
 /// Whether `track` is in `language`.
