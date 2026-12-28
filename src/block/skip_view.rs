@@ -25,6 +25,7 @@ use super::osd_view::note_button;
 use super::skip::{Skip, ring, seconds};
 use ui::components::{Button, ComponentSize, Icon, Panel};
 use ui::theme::player::{COUNTDOWN_RING_WIDTH, COUNTDOWN_SECONDS};
+use ui::theme::text::TextStyle;
 use ui::theme::{Theme, controls, panel};
 
 impl BlockView {
@@ -112,7 +113,19 @@ fn render_clip(done: f64, theme: &Theme, cx: &Context<BlockView>) -> Div {
         .gap_2()
         .pr(panel::NOTE_PADDING_Y)
         .child(stop)
-        .child(format!("Saving clip {}%", (done * 100.).floor()))
+        .child(render_percent(done))
+}
+
+/// The part `done` of a clip that's saved, in percent. It takes the room of
+/// 100% from the start, in digits all as wide as each other, so that the panel
+/// round it keeps its size.
+fn render_percent(done: f64) -> Div {
+    let text = |done: f64| format!("Saving clip {}%", (done * 100.).floor());
+    div()
+        .relative()
+        .text_figures_even()
+        .child(div().invisible().child(text(1.)))
+        .child(div().absolute().inset_0().child(text(done)))
 }
 
 /// A round button, as large as the ring round it.

@@ -469,6 +469,40 @@ fn a_clip_shows_how_far_it_is_until_its_cross_stops_it(cx: &mut TestAppContext) 
     assert_eq!(noted(&block, &cx).unwrap(), "Stopped saving the clip");
 }
 
+/// The panel is as wide at each percent as at 100%, and has room for it. The
+/// percent sign moves only as a digit is added.
+#[test]
+fn the_panel_of_a_clip_keeps_its_size() {
+    let cx = &mut TestAppContext::with_native_text();
+    let (window, mut cx) = testing::start(cx);
+    let block = opened(window, &fixture("clip.mp4"), &mut cx);
+    let mut panel_at = |percent: u32| {
+        block.update(&mut cx, |view, cx| {
+            // Halfway into the percent, as it's rounded down.
+            view.begin_clip_at((f64::from(percent) + 0.5) / 100., cx);
+        });
+        testing::step_clock(&mut cx, Duration::from_millis(400));
+        block.update(&mut cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let panel = testing::find(&mut cx, "clip-note");
+        let mut painted = testing::painted(&mut cx).into_iter();
+        let text = format!("Saving clip {percent}%");
+        let (_, over) = painted.find(|(drawn, _)| *drawn == text).unwrap();
+        assert!(
+            over.right() <= panel.right(),
+            "{text}: {over:?} in {panel:?}"
+        );
+        (panel, over.right())
+    };
+    let (last, _) = panel_at(100);
+    for alike in [&[0, 1, 9][..], &[10, 11, 47, 74, 99]] {
+        let (_, sign) = panel_at(alike[0]);
+        for &percent in alike {
+            assert_eq!(panel_at(percent), (last, sign), "{percent}%");
+        }
+    }
+}
+
 /// Over Skip's button, with room for both.
 #[gpui::test]
 fn a_clip_shows_above_the_skip_button(cx: &mut TestAppContext) {
