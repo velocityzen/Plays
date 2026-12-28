@@ -700,9 +700,17 @@ impl Playlist {
     fn next(&self, cx: &mut gpui::VisualTestContext, count: usize) -> Option<String> {
         self.at(cx, 80.0);
         self.settled(cx);
-        let mut given = self.given();
+        let mut given = self.titles_given();
         assert_eq!(given.len(), count, "{given:?}");
-        given.pop().unwrap().map(|next| next.tags.title.unwrap())
+        given.pop().unwrap()
+    }
+
+    /// The titles of what it was told to play next, in turn: None for
+    /// nothing.
+    fn titles_given(&self) -> Vec<Option<String>> {
+        (self.given().into_iter())
+            .map(|next| next.map(|next| next.tags.title.unwrap()))
+            .collect()
     }
 
     /// The TV goes on to what it was given by itself, and the block hears
@@ -944,15 +952,22 @@ fn a_tv_is_given_what_is_next_now(cx: &mut gpui::TestAppContext) {
     cast.block.update(&mut cx, |block, cx| {
         block.remove_from_playlist(&[2], cx);
     });
-    assert_eq!(cast.next(&mut cx, 3).as_deref(), Some("clip-languages.mkv"));
-    assert_eq!(cast.given()[1], None, "taken back first");
+    cast.at(&mut cx, 80.0);
+    cast.settled(&mut cx);
+    let given = cast.titles_given();
+    let languages = Some("clip-languages.mkv".to_owned());
+    // Nothing is next while that opens. Where it's open at once, as on a
+    // busy computer, both are asked for together, and the TV is told the last.
+    assert!(
+        matches!(&given[1..], [None, last] | [last] if *last == languages),
+        "{given:?}"
+    );
     cast.block.update(&mut cx, |block, cx| {
         block.select_track(TrackKind::Subtitle, None, cx)
     });
     cast.settled(&mut cx);
-    let last = cast.given().pop().unwrap().expect("given again");
-    assert_eq!(last.tags.title.as_deref(), Some("clip-languages.mkv"));
-    assert!(cast.given().len() > 3);
+    // It opens again only once that's taken back.
+    assert_eq!(cast.titles_given()[given.len()..], [None, languages]);
 }
 
 /// The file the TV is to go on to has the effects that are on then too.
