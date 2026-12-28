@@ -252,8 +252,8 @@ impl Speakers {
     /// the format that worked before. `on_event` receives what happens to the
     /// speaker later. This call waits for the network.
     ///
-    /// The volume of the speaker stays as it is. After that, the master volume
-    /// and the volume of each player control the level. Some speakers leave
+    /// The volume of the speaker stays as it is. After that, the volume of each
+    /// player controls the level. Some speakers leave
     /// the volume to the sender. Such a speaker starts at the volume that was
     /// last set on the speaker itself, or at full volume.
     ///

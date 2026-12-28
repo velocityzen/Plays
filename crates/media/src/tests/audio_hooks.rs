@@ -108,7 +108,7 @@ impl Mixer {
     /// A mixer with no audio device behind it: tests pull samples with
     /// [`Mixer::mix`].
     pub fn detached(sample_rate: u32) -> Arc<Self> {
-        Self::new(sample_rate, 1.0)
+        Self::new(sample_rate)
     }
 
     /// As `detached`, but it waits for each lock as long as another thread
@@ -122,11 +122,6 @@ impl Mixer {
             hooks,
             ..Arc::into_inner(Self::detached(sample_rate)).unwrap()
         })
-    }
-
-    /// Its master volume.
-    pub fn master_volume(&self) -> f32 {
-        self.master_volume.load()
     }
 
     /// How many times an output with nothing to hear it fell asleep.

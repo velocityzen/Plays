@@ -44,7 +44,6 @@ impl AudioEngine {
         let (events, _) = unbounded();
         cx.set_global(Self {
             main: Output::new(
-                settings,
                 settings.audio_output.clone(),
                 "Silent in tests",
                 &events,

@@ -477,10 +477,11 @@ impl Block {
             time: Time::of(cx.background_executor()),
             nudge: Nudge::of(cx),
         };
-        let playback = match trust {
+        let mut playback = match trust {
             Trust::Held => Playback::refuse(source, mixer, options, HELD.to_owned()),
             _ => Playback::open(source, mixer, options),
         };
+        playback.set_max_volume(settings.max_volume());
         Self {
             id: Id::next(),
             label: None,

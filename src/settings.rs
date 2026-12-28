@@ -31,7 +31,7 @@ pub use self::appearance::{
     BlockFocus, ControlsSize, ControlsVisibility, FileNames, FloatOnTop, FullScreen, IconColor,
     OverVideo, Panel,
 };
-pub use self::audio::{AudioDevice, AudioOutputSettings, ScreenSpeakers};
+pub use self::audio::{AudioDevice, AudioOutputSettings, MAX_VOLUME_RANGE, ScreenSpeakers};
 pub use self::casting::{CastingSettings, Protocol};
 pub use self::keys::ChangedKeys;
 pub use self::languages::Languages;
@@ -55,9 +55,9 @@ pub struct Settings {
     pub theme: ThemeMode,
     /// The color of the app icon.
     pub icon_color: IconColor,
-    /// The volume of the app, from 0.0 to 1.0. It is multiplied with the
-    /// volume of each player.
-    pub master_volume: f32,
+    /// The highest volume that a block can have. 1.0 is the volume of the
+    /// file. [`MAX_VOLUME_RANGE`] contains the values that the user can set.
+    pub max_volume: f32,
     pub audio_output: AudioOutputSettings,
     /// Whether the sound of a window follows it to another screen.
     ///
@@ -73,7 +73,7 @@ pub struct Settings {
     pub screen_speakers: BTreeMap<String, ScreenSpeakers>,
     pub music_mode: MusicMode,
     pub casting: CastingSettings,
-    /// The volume of a new player, from 0.0 to 1.0.
+    /// The volume of a new player, from 0.0 to [`max_volume`](Self::max_volume).
     pub default_volume: f32,
     pub autoplay: bool,
     /// What happens when the user opens several files.
@@ -220,7 +220,7 @@ impl Default for Settings {
         Self {
             theme: ThemeMode::System,
             icon_color: IconColor::Pink,
-            master_volume: 1.0,
+            max_volume: 1.0,
             audio_output: AudioOutputSettings::default(),
             sound_follows_screen: true,
             screen_speakers: BTreeMap::new(),
@@ -330,15 +330,17 @@ impl Settings {
         cx.refresh_windows();
     }
 
-    /// Returns the volume of the app, limited to the range from 0.0 to 1.0.
-    pub fn master_volume(&self) -> f32 {
-        self.master_volume.clamp(0.0, 1.0)
+    /// Returns the highest volume of a block, limited to
+    /// [`MAX_VOLUME_RANGE`].
+    pub fn max_volume(&self) -> f32 {
+        self.max_volume
+            .clamp(*MAX_VOLUME_RANGE.start(), *MAX_VOLUME_RANGE.end())
     }
 
     /// Returns the volume of a new player, limited to the range from 0.0 to
-    /// 1.0.
+    /// the maximum volume.
     pub fn default_volume(&self) -> f32 {
-        self.default_volume.clamp(0.0, 1.0)
+        self.default_volume.clamp(0.0, self.max_volume())
     }
 
     /// Returns the filters for the video of new blocks.

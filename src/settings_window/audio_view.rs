@@ -4,7 +4,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
 
-use super::form::{Group, Row, group, percent_slider, row, row_for, select_of, set};
+use super::form::{Group, Row, group, range_slider, row, row_for, select_of, set};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
@@ -15,7 +15,7 @@ use crate::equalizer;
 use crate::player_window::screen_speakers;
 use crate::screens;
 use crate::settings::fields::setting;
-use crate::settings::{AudioDevice, ScreenSpeakers, Settings, fields};
+use crate::settings::{AudioDevice, MAX_VOLUME_RANGE, ScreenSpeakers, Settings, fields};
 use ui::components::{Button, MenuRow, Panel, Popover, Segmented, Switch};
 use ui::theme::Theme;
 use ui::theme::menu;
@@ -74,23 +74,28 @@ fn volume_rows(view: &mut SettingsView, s: &Settings, cx: &mut Context<SettingsV
     let presets = std::iter::once((None, "Off".into())).chain(presets);
     vec![
         row_for(
-            &setting::MASTER_VOLUME,
-            None,
-            percent_slider(
+            &setting::MAX_VOLUME,
+            Some("Each volume slider goes up to this. Above 100% is louder than the file".into()),
+            range_slider(
                 view,
-                "master-volume",
-                &setting::MASTER_VOLUME,
-                s.master_volume(),
+                "max-volume",
+                &setting::MAX_VOLUME,
+                s.max_volume(),
+                MAX_VOLUME_RANGE,
+                20.0,
             ),
-        ),
+        )
+        .found_by(["master", "louder", "200%"]),
         row_for(
             &setting::DEFAULT_VOLUME,
             None,
-            percent_slider(
+            range_slider(
                 view,
                 "default-volume",
                 &setting::DEFAULT_VOLUME,
                 s.default_volume(),
+                0.0..=s.max_volume(),
+                100.0,
             ),
         ),
         row_for(

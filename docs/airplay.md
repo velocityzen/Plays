@@ -170,8 +170,7 @@ file, seek, skip, and change the volume of that block. An Apple TV that
 wakes pauses by itself in its first 30 seconds, without parameters. Plays
 ignores that pause.
 
-The volume of a block and the master volume scale the samples for every
-speaker. Most speakers also have a volume of their own, and Plays leaves it
+The volume of a block scales the samples for every speaker. Most speakers also have a volume of their own, and Plays leaves it
 where it is. A speaker with `sv=true` leaves its volume to the sender, and
 one with `sm=true` leaves only its mute. If such a speaker reports a volume
 that someone set on it, by DACP (`dmcp.device-volume`, `dmcp.volume`) or as

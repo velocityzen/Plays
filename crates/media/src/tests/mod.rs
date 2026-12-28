@@ -1291,7 +1291,7 @@ fn plays_on_in_time_with_no_device() {
     // Plays nowhere until told where: nothing asks it for sound, but the
     // test mixes it as it steps its time on.
     let (options, time) = stepped_options(true, false);
-    let mixer = output::mixer(1.0, time.clone());
+    let mixer = output::mixer(time.clone());
     let _output = AudioOutput::with_mixer(mixer.clone());
     let mut player = Player::open(Source::File(path), Some(mixer.clone()), options);
     // All of it queued, with its time standing: its decoder no longer

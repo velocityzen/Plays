@@ -666,6 +666,29 @@ fn what_a_sender_loads_plays_in_a_new_window_in_front_as_it_asks(cx: &mut TestAp
     });
 }
 
+/// The maximum volume of the Plays that plays it holds what a sender asks for.
+#[gpui::test]
+fn a_sender_makes_nothing_louder_than_the_maximum_volume(cx: &mut TestAppContext) {
+    let (_, mut cx) = app(cx, true);
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.max_volume = 0.5));
+    let (sender, _events) = connected(&mut cx);
+    let sender = std::sync::Arc::new(sender);
+    let load = Load {
+        volume: 0.9,
+        ..load_of("clip.mp4")
+    };
+    let asked = sender.clone();
+    meanwhile(&mut cx, move || asked.load(&load)).unwrap();
+    let (_, block) = received(&mut cx);
+    let volume = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.player().volume());
+    assert_eq!(volume(&cx), 0.5);
+    for (asks, plays) in [(0.2, 0.2), (2.0, 0.5)] {
+        let asked = sender.clone();
+        meanwhile(&mut cx, move || asked.set_volume(asks, false)).unwrap();
+        assert_eq!(volume(&cx), plays);
+    }
+}
+
 #[gpui::test]
 fn a_file_or_a_scheme_plays_doesnt_play_is_refused_and_opens_nothing(cx: &mut TestAppContext) {
     let (_, mut cx) = app(cx, true);

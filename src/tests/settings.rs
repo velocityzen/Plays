@@ -175,33 +175,55 @@ fn the_settings_file_keeps_whether_a_blur_of_the_cover_fills_a_sounds_block() {
 }
 
 #[test]
-fn volumes_in_the_file_are_read_as_full_at_most() {
-    let imported = Settings::import(r#"{ "default_volume": 3.0, "master_volume": 5.0 }"#).unwrap();
-    assert_eq!(
-        (imported.default_volume(), imported.master_volume()),
-        (1.0, 1.0)
-    );
-    let path = file(
-        "volumes",
-        r#"{ "default_volume": -0.5, "master_volume": -2.0 }"#,
-    );
-    let loaded = Settings::load_from(&path);
-    assert_eq!(
-        (loaded.default_volume(), loaded.master_volume()),
-        (0.0, 0.0)
-    );
-    let within = Settings::import(r#"{ "default_volume": 0.3, "master_volume": 0.6 }"#).unwrap();
-    assert_eq!(
-        (within.default_volume(), within.master_volume()),
-        (0.3, 0.6)
-    );
+fn volumes_in_the_file_are_read_within_their_limits() {
+    let volumes = |text: &str| {
+        let read = Settings::import(text).unwrap();
+        (read.default_volume(), read.max_volume())
+    };
+    let first = Settings::default();
+    assert_eq!((first.default_volume(), first.max_volume()), (0.8, 1.0));
+    for (text, read) in [
+        (
+            r#"{ "default_volume": 0.3, "max_volume": 0.6 }"#,
+            (0.3, 0.6),
+        ),
+        (
+            r#"{ "default_volume": 1.5, "max_volume": 1.75 }"#,
+            (1.5, 1.75),
+        ),
+        // A new file is no louder than the maximum.
+        (
+            r#"{ "default_volume": 0.9, "max_volume": 0.6 }"#,
+            (0.6, 0.6),
+        ),
+        (r#"{ "default_volume": 1.5 }"#, (1.0, 1.0)),
+        // Out of all limits.
+        (
+            r#"{ "default_volume": 3.0, "max_volume": 5.0 }"#,
+            (2.0, 2.0),
+        ),
+        (
+            r#"{ "default_volume": -0.5, "max_volume": -2.0 }"#,
+            (0.0, 0.1),
+        ),
+    ] {
+        assert_eq!(volumes(text), read, "{text}");
+        assert_eq!(
+            {
+                let loaded = Settings::load_from(&file("volumes", text));
+                (loaded.default_volume(), loaded.max_volume())
+            },
+            read,
+            "{text}"
+        );
+    }
 }
 
 #[test]
 fn missing_fields_fall_back_to_defaults() {
     let settings: Settings =
-        serde_json::from_str(r#"{ "master_volume": 0.5, "theme": "light" }"#).unwrap();
-    assert_eq!(settings.master_volume, 0.5);
+        serde_json::from_str(r#"{ "max_volume": 0.5, "theme": "light" }"#).unwrap();
+    assert_eq!(settings.max_volume, 0.5);
     assert_eq!(settings.theme, ThemeMode::Light);
     assert_eq!(settings.max_resolution, Settings::default().max_resolution);
 }
@@ -304,13 +326,10 @@ fn scaling_is_kept_as_fit_or_fill_as_the_commands_say_and_not_as_it_was() {
     assert_eq!(read(r#"{ "video_fit": "fit" }"#), Some(VideoFit::Fit));
     assert_eq!(read(r#"{ "video_fit": "fill" }"#), Some(VideoFit::Fill));
     // The old words aren't read: only the setting is lost, back to Fit.
-    let path = file(
-        "old-fit",
-        r#"{ "master_volume": 0.5, "video_fit": "cover" }"#,
-    );
+    let path = file("old-fit", r#"{ "max_volume": 0.5, "video_fit": "cover" }"#);
     let settings = Settings::load_from(&path);
     assert_eq!(
-        (settings.master_volume, settings.video_fit),
+        (settings.max_volume, settings.video_fit),
         (0.5, VideoFit::Fit)
     );
     assert!(kept_aside(&path).is_some(), "the file kept");
@@ -341,11 +360,11 @@ fn upscaling_starts_smooth_and_is_kept_as_the_commands_say_it() {
     assert_eq!(Upscaling::from_key("bicubic"), None);
     let path = file(
         "unknown-upscaling",
-        r#"{ "master_volume": 0.5, "upscaling": "bicubic" }"#,
+        r#"{ "max_volume": 0.5, "upscaling": "bicubic" }"#,
     );
     let settings = Settings::load_from(&path);
     assert_eq!(
-        (settings.master_volume, settings.upscaling),
+        (settings.max_volume, settings.upscaling),
         (0.5, Upscaling::Smooth)
     );
 }
@@ -395,12 +414,12 @@ fn deinterlacing_and_deblocking_start_off_and_are_kept_as_the_commands_say_them(
     assert_eq!(Deblocking::from_key("medium"), None);
     let path = file(
         "unknown-deblocking",
-        r#"{ "master_volume": 0.5, "deinterlace": "yadif", "deblocking": "medium" }"#,
+        r#"{ "max_volume": 0.5, "deinterlace": "yadif", "deblocking": "medium" }"#,
     );
     let settings = Settings::load_from(&path);
     assert_eq!(
         (
-            settings.master_volume,
+            settings.max_volume,
             settings.deinterlace,
             settings.deblocking
         ),
@@ -434,11 +453,11 @@ fn the_icon_starts_pink_and_is_kept_by_its_color() {
     // A color Plays has none of: only the setting is lost, back to Pink.
     let path = file(
         "unknown-icon-color",
-        r#"{ "master_volume": 0.5, "icon_color": "teal" }"#,
+        r#"{ "max_volume": 0.5, "icon_color": "teal" }"#,
     );
     let settings = Settings::load_from(&path);
     assert_eq!(
-        (settings.master_volume, settings.icon_color),
+        (settings.max_volume, settings.icon_color),
         (0.5, IconColor::Pink)
     );
 }

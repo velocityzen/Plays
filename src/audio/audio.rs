@@ -511,13 +511,7 @@ impl AudioEngine {
         let settings = cx.global::<Settings>();
         let (events, mut received) = unbounded();
         let engine = Self {
-            main: Output::new(
-                settings,
-                settings.audio_output.clone(),
-                "Not started",
-                &events,
-                time,
-            ),
+            main: Output::new(settings.audio_output.clone(), "Not started", &events, time),
             others: Vec::new(),
             generation: 0,
             listed: Vec::new(),
@@ -830,7 +824,7 @@ impl AudioEngine {
                 };
                 let output = Arc::new(DeviceOutput {
                     device: device.clone(),
-                    output: Mutex::new(Output::new(&settings, wanted, why, &engine.events, time)),
+                    output: Mutex::new(Output::new(wanted, why, &engine.events, time)),
                 });
                 engine.others.push(Arc::downgrade(&output));
                 engine.route_other(&output, settings.audio_output.wait_for_device);
@@ -840,17 +834,6 @@ impl AudioEngine {
         let mixer = output.output.lock().mixer.clone();
         cx.refresh_windows();
         Some(OutputLease { output, mixer })
-    }
-
-    /// Sets the volume of every output, from 0 to 1. The volume of each player
-    /// applies on top of it.
-    pub fn set_master_volume(volume: f32, cx: &App) {
-        if let Some(engine) = cx.try_global::<Self>() {
-            engine.main.mixer.set_master_volume(volume);
-            for other in engine.others() {
-                other.output.lock().mixer.set_master_volume(volume);
-            }
-        }
     }
 
     /// Sets what an AirPlay speaker shows about the media that plays.
@@ -1009,18 +992,16 @@ fn described(route: Option<&Route>) -> String {
 }
 
 impl Output {
-    /// One playing nowhere until routed, at the master volume `settings`
-    /// say, for `wanted`, with a device thread of its own, which says
-    /// through `events` where it routed it. Playing nowhere, it keeps
-    /// `time`.
+    /// One playing nowhere until routed, for `wanted`, with a device thread
+    /// of its own, which says through `events` where it routed it. Playing
+    /// nowhere, it keeps `time`.
     fn new(
-        settings: &Settings,
         wanted: AudioOutputSettings,
         why: &str,
         events: &UnboundedSender<Event>,
         time: Time,
     ) -> Self {
-        let mixer = output::mixer(settings.master_volume(), time);
+        let mixer = output::mixer(time);
         let showing = Arc::new(Showing::default());
         let (device, requests) = mpsc::channel();
         // Without it, routing it says so.

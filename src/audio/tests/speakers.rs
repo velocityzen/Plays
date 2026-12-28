@@ -19,7 +19,7 @@ fn found(receivers: Vec<airplay::Device>) -> Speakers {
 }
 
 fn output() -> AudioOutput {
-    AudioOutput::with_mixer(Mixer::new(48_000, 1.0))
+    AudioOutput::with_mixer(Mixer::new(48_000))
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn a_speaker_is_told_its_own_volume_once_as_it_starts() {
     speaker.state().volume_db = -12.0;
     let speakers = speakers(&[&speaker]);
     let id = &speakers.list()[0].id;
-    let mixer = Mixer::new(48_000, 1.0);
+    let mixer = Mixer::new(48_000);
     let mut output = AudioOutput::with_mixer(Arc::clone(&mixer));
     let playing = speakers.open(&mut output, id, |_| {}).expect("playing");
     assert_eq!(playing.name, "Fake Speaker");

@@ -145,19 +145,18 @@ fn the_volume_stops_at_all_and_none_and_turns_back_from_there_at_once(cx: &mut T
 }
 
 #[gpui::test]
-fn a_swipe_stops_at_full_and_the_next_one_goes_on_above_it(cx: &mut TestAppContext) {
+fn a_swipe_stops_at_the_maximum_volume(cx: &mut TestAppContext) {
     let (mut cx, block) = paused(cx);
-    swipe(&mut cx, &[(0., 1000.)]);
-    assert_eq!(volume(&cx, &block), 100.);
-    assert!(says(&mut cx, "Volume 100%"));
-    swipe(&mut cx, &[(0., 80.)]);
-    assert_eq!(volume(&cx, &block), 120.);
-    assert!(says(&mut cx, "Volume 120%"));
-    swipe(&mut cx, &[(0., 1000.)]);
-    assert_eq!(volume(&cx, &block), 200., "as high as it goes");
-    // From above, down below full and up again, in one.
-    swipe(&mut cx, &[(0., -500.), (0., 200.)]);
-    assert_eq!(volume(&cx, &block), 125.);
+    for (max, stops) in [(2.0, 200.), (0.6, 60.), (1.5, 150.)] {
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.max_volume = max));
+        cx.run_until_parked();
+        swipe(&mut cx, &[(0., 1000.)]);
+        assert_eq!(volume(&cx, &block), stops);
+        assert!(says(&mut cx, &format!("Volume {stops}%")));
+        // Turned back, it goes down from there at once.
+        swipe(&mut cx, &[(0., 1000.), (0., -40.)]);
+        assert_eq!(volume(&cx, &block), stops - 10.);
+    }
 }
 
 #[gpui::test]

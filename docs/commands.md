@@ -1122,7 +1122,7 @@ Another track of a file plays, or no track of its kind plays.
 
 #### Volume Up
 
-`block.audio.volume_up`: Turn up the volume of the block, and unmute it. The volume goes up to 200%. Above 100%, loud moments are limited so that they do not distort.
+`block.audio.volume_up`: Turn up the volume of the block, and unmute it. The volume goes up to the maximum volume, which you set in Settings. Above 100%, loud moments are limited so that they do not distort.
 
 - Acts on a block.
 - Keys: ↑
@@ -1142,7 +1142,7 @@ Another track of a file plays, or no track of its kind plays.
 
 #### Set Volume
 
-`block.audio.set_volume`: Set the volume of the block. If the volume is more than 0, also unmute the block.
+`block.audio.set_volume`: Set the volume of the block. If the volume is more than the maximum volume, which you set in Settings, the block gets the maximum volume. If the volume is more than 0, also unmute the block.
 
 - Acts on a block.
 - Arguments:
@@ -1963,7 +1963,7 @@ A block's volume changed.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `volume`: The volume of the block, in percent, as `block.audio.set_volume` takes it.
-- Caused by: [`block.audio.volume_up`](#volume-up), [`block.audio.volume_down`](#volume-down), [`block.audio.set_volume`](#set-volume), [`window.audio.volume_up`](#volume-up-in-window), [`window.audio.volume_down`](#volume-down-in-window), [`window.audio.set_volume`](#set-volume-in-window), [`app.audio.volume_up`](#volume-up-in-every-window), [`app.audio.volume_down`](#volume-down-in-every-window), or [`app.audio.set_volume`](#set-volume-in-every-window).
+- Caused by: [`block.audio.volume_up`](#volume-up), [`block.audio.volume_down`](#volume-down), [`block.audio.set_volume`](#set-volume), [`window.audio.volume_up`](#volume-up-in-window), [`window.audio.volume_down`](#volume-down-in-window), [`window.audio.set_volume`](#set-volume-in-window), [`app.audio.volume_up`](#volume-up-in-every-window), [`app.audio.volume_down`](#volume-down-in-every-window), [`app.audio.set_volume`](#set-volume-in-every-window), or a change of the maximum volume in Settings.
 
 #### block.audio.mute.on
 

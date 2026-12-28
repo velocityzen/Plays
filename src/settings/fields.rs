@@ -339,6 +339,9 @@ const fn range(range: &std::ops::RangeInclusive<f32>) -> Kind {
 
 const PERCENT: Kind = Kind::Number { min: 0.0, max: 1.0 };
 
+/// The highest maximum volume.
+const LOUDEST: f64 = media::MAX_VOLUME as f64;
+
 /// Each setting but whether a protocol looks for devices, as a `Field`
 /// named for its key in `setting`, and `FIELDS`, every one in the order
 /// given.
@@ -586,8 +589,19 @@ settings! {
         Kind::Choice(|| choices(&RESOLUTIONS)),
     ),
     HARDWARE_DECODING = ("hardware_decoding", "Hardware decoding", "Video", Kind::Toggle),
-    MASTER_VOLUME = ("master_volume", "Master volume", "Audio", PERCENT),
-    DEFAULT_VOLUME = ("default_volume", "Volume for new files", "Audio", PERCENT),
+    MAX_VOLUME = (
+        "max_volume",
+        "Maximum volume",
+        "Audio",
+        // As `MAX_VOLUME_RANGE`, but its start as an `f64` is over 0.1.
+        Kind::Number { min: 0.1, max: LOUDEST },
+    ),
+    DEFAULT_VOLUME = (
+        "default_volume",
+        "Volume for new files",
+        "Audio",
+        Kind::Number { min: 0.0, max: LOUDEST },
+    ),
     SAME_LOUDNESS = ("same_loudness", "Same loudness for new files", "Audio", Kind::Toggle),
     EQUALIZER = ("equalizer", "Equalizer for new files", "Audio", Kind::Preset),
     EQUALIZER_PRESETS = ("equalizer_presets", "Equalizer presets", "Audio", Kind::Presets),

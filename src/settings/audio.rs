@@ -1,6 +1,13 @@
 //! The settings on the Audio pane: the output, and the speakers of screens.
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
+
+/// The values of the maximum volume that the user can set.
+///
+/// It does not go down to 0, because then nothing could be heard at any volume.
+pub const MAX_VOLUME_RANGE: RangeInclusive<f32> = 0.1..=media::MAX_VOLUME;
 
 /// An audio output that the user selected in Settings → Audio.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

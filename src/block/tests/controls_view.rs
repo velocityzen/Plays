@@ -2,7 +2,10 @@ use gpui::{
     Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size,
 };
 
-use super::{Control, PRIORITY, by_priority, clearance, compact_width, fitting, height, row_width};
+use super::{
+    Control, PRIORITY, VOLUME_SNAP, by_priority, clearance, compact_width, fitting, height,
+    row_width,
+};
 use crate::block::block_view::BlockView;
 use crate::block::{Block, LoopPoint};
 use crate::settings::{ControlsSize, ControlsVisibility, Save, Settings};
@@ -271,7 +274,7 @@ fn each_control_says_what_it_does_and_its_keys_as_settings_have_them(cx: &mut Te
     assert_eq!(says(&mut cx, "mute"), ["Mute/Unmute", "M"]);
     assert_eq!(says(&mut cx, "loop"), ["Loop", "L"]);
     assert_eq!(says(&mut cx, "tracks"), ["Tracks"]);
-    assert_eq!(says(&mut cx, "volume"), ["Volume"]);
+    assert_eq!(says(&mut cx, "volume"), ["Volume 80%"]);
 
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |settings| {
@@ -563,4 +566,90 @@ fn each_time_a_part_repeats_the_seek_bar_shows_it(cx: &mut TestAppContext) {
     let round = repeats(&cx) + 1;
     assert!(testing::play_until(&mut cx, |cx| repeats(cx) >= round));
     assert!(!sparkles(&view, &mut cx));
+}
+
+/// A block that plays, its volume and what its slider's tooltip says.
+fn volumes(
+    cx: &mut TestAppContext,
+) -> (
+    VisualTestContext,
+    impl Fn(&mut VisualTestContext) -> (f32, Vec<String>),
+) {
+    let (window, mut cx) = testing::start(cx);
+    window
+        .update(&mut cx, |player_window, _, cx| {
+            player_window.open_paths(vec![fixture("clip.mp4")], cx)
+        })
+        .unwrap();
+    testing::wait_until(&mut cx, |cx| testing::tick_and_check_started(window, 1, cx));
+    let block = window
+        .read_with(&cx, |player_window, _| {
+            player_window.all_blocks()[0].clone()
+        })
+        .unwrap();
+    let now = move |cx: &mut VisualTestContext| {
+        testing::hover(cx, "block-0");
+        let says = testing::tooltip(cx, "volume");
+        let volume = block.read_with(cx, |block, _| block.player().volume());
+        (volume, says.iter().map(ToString::to_string).collect())
+    };
+    (cx, now)
+}
+
+fn set_max(max: f32, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.max_volume = max));
+    cx.run_until_parked();
+}
+
+/// Its right end is the maximum, its left none, its knob is where the volume
+/// is between them, and it says the volume that the block has.
+#[gpui::test]
+fn the_volume_slider_goes_from_none_to_the_maximum(cx: &mut TestAppContext) {
+    let (mut cx, now) = volumes(cx);
+    let knob = |cx: &mut VisualTestContext| find(cx, "volume-knob").center().x;
+    for (max, percent) in [(1.0, 100), (2.0, 200), (0.3, 30), (1.25, 125)] {
+        set_max(max, &mut cx);
+        testing::hover(&mut cx, "block-0");
+        testing::drag_by(&mut cx, "volume", point(px(500.), px(0.)));
+        assert_eq!(now(&mut cx), (max, vec![format!("Volume {percent}%")]));
+        let right = knob(&mut cx);
+        testing::drag_by(&mut cx, "volume", point(px(-500.), px(0.)));
+        assert_eq!(now(&mut cx), (0.0, vec!["Volume 0%".to_owned()]));
+        let left = knob(&mut cx);
+        // Half way it's half the maximum, to a whole percent.
+        testing::click(&mut cx, "volume");
+        let (volume, _) = now(&mut cx);
+        assert!((volume - max / 2.).abs() <= 0.02 * max.max(1.), "{volume}");
+        assert_eq!((volume * 100.).round() / 100., volume);
+        let between = left + (right - left) * (volume / max);
+        let off = (knob(&mut cx) - between).abs();
+        assert!(right > left && off <= px(1.), "{off} off at {max}");
+    }
+}
+
+/// Where a slider goes on above it, 100% has a notch, and the mouse near it
+/// lands on it.
+#[gpui::test]
+fn the_volume_slider_has_a_notch_at_full_only_where_it_goes_on(cx: &mut TestAppContext) {
+    let (mut cx, now) = volumes(cx);
+    for max in [1.0, 0.5] {
+        set_max(max, &mut cx);
+        testing::hover(&mut cx, "block-0");
+        assert!(!shows(&mut cx, "notch-0"), "{max}");
+    }
+    set_max(1.6, &mut cx);
+    testing::hover(&mut cx, "block-0");
+    let notch = find(&mut cx, "notch-0").center();
+    let knob = find(&mut cx, "volume-knob").center();
+    for (beside, lands) in [(VOLUME_SNAP, true), (-VOLUME_SNAP, true), (px(8.), false)] {
+        // The notch is drawn at a whole pixel.
+        let beside = beside * 0.7;
+        testing::hover(&mut cx, "block-0");
+        let from = find(&mut cx, "volume-knob").center();
+        let at = testing::hold_from(&mut cx, from, notch - from + right_by(beside));
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        let (volume, _) = now(&mut cx);
+        assert_eq!(volume == 1.0, lands, "{beside}: {volume}");
+    }
+    assert_eq!(knob.y, notch.y);
 }

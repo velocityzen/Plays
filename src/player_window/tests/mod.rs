@@ -450,8 +450,9 @@ fn shift_up_and_down_change_every_blocks_volume_from_its_own(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn up_goes_on_past_full_to_twice_that_exactly_through_full(cx: &mut TestAppContext) {
+fn up_stops_at_the_maximum_volume_exactly_through_full(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
+    cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.max_volume = 2.0));
     open(window, &mut cx, &["clip.mp4"], false);
     let block = window
         .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
@@ -464,7 +465,7 @@ fn up_goes_on_past_full_to_twice_that_exactly_through_full(cx: &mut TestAppConte
         press(&mut cx, "up");
     }
     assert_eq!(volume(&cx), 1.0, "exactly, where nothing changes the sound");
-    assert_eq!(slider(&mut cx), ["Volume"]);
+    assert_eq!(slider(&mut cx), ["Volume 100%"]);
     press(&mut cx, "up");
     assert_eq!(volume(&cx), 1.05);
     assert_eq!(slider(&mut cx), ["Volume 105%"]);

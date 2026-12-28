@@ -189,8 +189,8 @@ pub struct PlayerWindow {
     _outputs_subscription: Subscription,
 }
 
-/// What Settings start blocks with: how their pictures look, and whether
-/// they preview frames over the seek bar.
+/// What Settings start blocks with: how their pictures look, whether they
+/// preview frames over the seek bar, and how loud they can be.
 #[derive(Clone, Copy, PartialEq)]
 struct Starting {
     /// Gamma for SDR and HDR video.
@@ -201,6 +201,7 @@ struct Starting {
     deinterlace: bool,
     deblocking: Deblocking,
     previews: bool,
+    max_volume: f32,
 }
 
 impl Starting {
@@ -213,6 +214,7 @@ impl Starting {
             deinterlace: settings.deinterlace,
             deblocking: settings.deblocking,
             previews: settings.seek_preview,
+            max_volume: settings.max_volume(),
         }
     }
 
@@ -239,6 +241,9 @@ impl Starting {
         }
         if self.previews != was.previews {
             block.set_previews(self.previews);
+        }
+        if self.max_volume != was.max_volume {
+            block.set_max_volume_quietly(self.max_volume, cx);
         }
     }
 }
@@ -319,13 +324,12 @@ impl PlayerWindow {
         self.finish_moving(window, cx);
     }
 
-    /// Settings changed: how it goes full screen, the volume, and what
-    /// blocks start with, which each starts again as it changes.
+    /// Settings changed: how it goes full screen, and what blocks start with,
+    /// which each starts again as it changes.
     fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = cx.global::<Settings>();
         window.set_fullscreen_style(settings.full_screen.style());
-        let (volume, now) = (settings.master_volume(), Starting::of(settings));
-        AudioEngine::set_master_volume(volume, cx);
+        let now = Starting::of(settings);
         let was = std::mem::replace(&mut self.applied, now);
         if now.gamma != was.gamma {
             picture::set_gamma(now.gamma[0], now.gamma[1]);

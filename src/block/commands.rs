@@ -7,7 +7,6 @@ use super::osd::{Reel, Roll};
 use super::playback::Direction;
 use crate::block::tracks::{shows_forced, track_choices};
 use crate::time::Seconds;
-use media::MAX_VOLUME;
 use media::chapters::{self, Chapters};
 use media::tracks::TrackKind;
 
@@ -207,17 +206,17 @@ impl Block {
     /// Changes the volume by `delta`, where 1 is the volume of the file, and
     /// shows a note.
     ///
-    /// The volume goes up to [`MAX_VOLUME`], and is always a whole percent.
+    /// The volume goes up to the maximum volume, and is always a whole percent.
     ///
     /// If `delta` is positive, this also unmutes the block.
     pub fn change_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
         let volume = self.playback.local().volume() + delta;
         // Rounded, steps to full end exactly there, where nothing's limited.
-        let volume = ((volume * 100.0).round() / 100.0).clamp(0.0, MAX_VOLUME);
+        let volume = (volume * 100.0).round() / 100.0;
         self.turn_volume(volume, delta > 0.0, cx);
     }
 
-    /// Sets the volume, from 0 to [`MAX_VOLUME`], and shows a note.
+    /// Sets the volume, from 0 to the maximum volume, and shows a note.
     ///
     /// `up` says whether the volume goes up. If it is `true`, this also
     /// unmutes the block.
@@ -226,16 +225,23 @@ impl Block {
         if up && self.playback.local().is_muted() {
             self.set_muted(false);
         }
-        self.note_change(format!("Volume {}%", (volume * 100.0).round()), cx);
+        let volume = (self.playback.local().volume() * 100.0).round();
+        self.note_change(format!("Volume {volume}%"), cx);
     }
 
-    /// Sets the volume, from 0 to [`MAX_VOLUME`], without a note. A volume
+    /// Sets the volume, from 0 to the maximum volume, without a note. A volume
     /// above 0 also unmutes the block.
     pub fn set_volume_to(&mut self, volume: f32, cx: &mut Context<Self>) {
         self.set_volume(volume);
         if volume > 0.0 && self.playback.local().is_muted() {
             self.set_muted(false);
         }
+        cx.notify();
+    }
+
+    /// Sets the highest volume that the block can have, without a note.
+    pub fn set_max_volume_quietly(&mut self, max: f32, cx: &mut Context<Self>) {
+        self.playback.set_max_volume(max);
         cx.notify();
     }
 

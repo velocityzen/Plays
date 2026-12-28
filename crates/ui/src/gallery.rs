@@ -392,7 +392,6 @@ impl GalleryView {
                 row("Slider, loaded", theme, &|size, id| {
                     slider(size, id, &|slider| slider.loaded(value..0.8))
                 }),
-                row("Slider, over", theme, &|size, id| slider(size, id, &over)),
                 row("Slider, part", theme, &|size, id| {
                     slider(size, id, &|slider| slider.part(Some(0.25), Some(0.75)))
                 }),
@@ -453,11 +452,6 @@ impl GalleryView {
             ],
         )
     }
-}
-
-/// `slider`, whose value goes on over its end.
-fn over(slider: Slider) -> Slider {
-    slider.shows_over()
 }
 
 /// `slider` with a part marked that does nothing now.

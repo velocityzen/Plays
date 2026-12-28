@@ -40,7 +40,7 @@
 //! use media::picture::SharedTone;
 //! use media::{AudioOutput, Effects, Player, PlayerOptions, Source, output};
 //!
-//! let mixer = output::mixer(1.0, Time::System);
+//! let mixer = output::mixer(Time::System);
 //! let mut output = AudioOutput::with_mixer(mixer.clone());
 //! if let Err(err) = output.play_through(None, |_event| {}) {
 //!     eprintln!("The video plays without sound: {err}");

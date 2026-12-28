@@ -62,10 +62,9 @@ pub struct DeviceInfo {
 /// thread creates the output. The mixer starts at 48,000 Hz and changes to the
 /// sample rate of the device when the output opens it.
 ///
-/// `master_volume` is from 0.0 to 1.0. `time` is the clock for the times when
-/// the mixer plays nowhere.
-pub fn mixer(master_volume: f32, time: Time) -> Arc<Mixer> {
-    Mixer::on(FIRST_RATE, master_volume, time)
+/// `time` is the clock for the times when the mixer plays nowhere.
+pub fn mixer(time: Time) -> Arc<Mixer> {
+    Mixer::on(FIRST_RATE, time)
 }
 
 /// Returns every connected output device that can play.

@@ -457,13 +457,13 @@ fn a_file_this_process_cant_read_is_moved_aside() {
     }
     let folder = test_folder("set-aside-unreadable");
     let path = folder.join("settings.json");
-    write_whole(&path, b"{ \"master_volume\": 0.5 }").unwrap();
+    write_whole(&path, b"{ \"max_volume\": 0.5 }").unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
     assert_eq!(read_or_set_aside(&path), None);
     assert!(!path.exists(), "moved");
     let aside = with_suffix(&path, ".bad");
     fs::set_permissions(&aside, fs::Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(fs::read(&aside).unwrap(), b"{ \"master_volume\": 0.5 }");
+    assert_eq!(fs::read(&aside).unwrap(), b"{ \"max_volume\": 0.5 }");
 }
 
 #[test]

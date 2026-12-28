@@ -28,8 +28,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.audio.volume_up",
         "Volume Up",
-        "Turn up the volume of the block, and unmute it. The volume goes up to 200%. Above 100%, \
-         loud moments are limited so that they do not distort.",
+        "Turn up the volume of the block, and unmute it. The volume goes up to the maximum volume, \
+         which you set in Settings. Above 100%, loud moments are limited so that they do not \
+         distort.",
         |block, _, cx| block.change_volume(VOLUME_STEP, cx),
     )
     .tells(&["block.audio.volume_changed"])
@@ -56,7 +57,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.audio.set_volume",
         "Set Volume",
-        "Set the volume of the block. If the volume is more than 0, also unmute the block.",
+        "Set the volume of the block. If the volume is more than the maximum volume, which you set \
+         in Settings, the block gets the maximum volume. If the volume is more than 0, also unmute \
+         the block.",
         VOLUME,
         |args, block, _, cx| {
             block.set_volume_to(volume(args)?, cx);
@@ -410,7 +413,8 @@ pub const EVENTS: &[EventKind] = &[
             "volume",
             "The volume of the block, in percent, as `block.audio.set_volume` takes it.",
         )],
-    ),
+    )
+    .causes(&["a change of the maximum volume in Settings"]),
     EventKind::block("block.audio.mute.on", "A block was muted.", &[]),
     EventKind::block("block.audio.mute.off", "A block was unmuted.", &[])
         .causes(&["its volume going up"]),

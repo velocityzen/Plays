@@ -191,24 +191,6 @@ fn outputs_let_go_of_arent_kept(cx: &mut TestAppContext) {
     });
 }
 
-/// The master volume is every output's: the app's, and those of devices
-/// blocks and windows play through.
-#[gpui::test]
-fn the_master_volume_is_every_outputs(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.set_global(Settings::default());
-        AudioEngine::start_silent(cx);
-        let tv = AudioDevice {
-            id: "tv".into(),
-            name: "TV".into(),
-        };
-        let tv = AudioEngine::lease(&tv, cx).unwrap();
-        AudioEngine::set_master_volume(0.25, cx);
-        assert_eq!(tv.mixer().master_volume(), 0.25);
-        assert_eq!(AudioEngine::mixer(cx).unwrap().master_volume(), 0.25);
-    });
-}
-
 /// What plays goes to the output it plays through alone: the app's, or a
 /// device's; and no longer, once something else plays, or nothing.
 #[gpui::test]

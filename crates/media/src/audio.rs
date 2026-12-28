@@ -656,7 +656,7 @@ pub struct AudioSource {
     /// this time. Change the value with [`set_delay`](Self::set_delay).
     pub delay: AtomicF32,
     /// The peak level of the last mix, for the level meter. It includes the
-    /// volume of the player, but not the master volume.
+    /// volume of the player.
     pub peak: AtomicF32,
     /// The sound that was played last, before any volume is applied. The
     /// spectrum display uses it.
@@ -963,7 +963,6 @@ fn within_reach<T>(lock: &Mutex<T>, reach: Option<Duration>) -> Option<MutexGuar
 pub struct Mixer {
     sample_rate: AtomicU32,
     sources: Mutex<Vec<Arc<AudioSource>>>,
-    master_volume: AtomicF32,
     /// What it tells a test, and asks of it: how long it reaches for a
     /// lock, and whether an output with nothing to hear it sleeps.
     hooks: MixerHooked,
@@ -979,22 +978,20 @@ pub struct Mixer {
 impl Mixer {
     /// Creates a mixer without sources.
     ///
-    /// `sample_rate` is in Hz. `master_volume` is limited to the range from 0
-    /// to 1. Without an audio device, the mixer keeps time with the clock of
-    /// the system.
-    pub fn new(sample_rate: u32, master_volume: f32) -> Arc<Self> {
-        Self::on(sample_rate, master_volume, Time::System)
+    /// `sample_rate` is in Hz. Without an audio device, the mixer keeps time
+    /// with the clock of the system.
+    pub fn new(sample_rate: u32) -> Arc<Self> {
+        Self::on(sample_rate, Time::System)
     }
 
     /// Creates a mixer that keeps time with `time` while there is no audio
     /// device.
     ///
-    /// The other arguments are the same as for [`new`](Self::new).
-    pub fn on(sample_rate: u32, master_volume: f32, time: Time) -> Arc<Self> {
+    /// `sample_rate` is the same as for [`new`](Self::new).
+    pub fn on(sample_rate: u32, time: Time) -> Arc<Self> {
         Arc::new(Self {
             sample_rate: AtomicU32::new(sample_rate),
             sources: Mutex::new(Vec::with_capacity(SOURCES)),
-            master_volume: AtomicF32::new(master_volume.clamp(0.0, 1.0)),
             hooks: MixerHooked::default(),
             time,
             rung: Mutex::new(false),
@@ -1124,12 +1121,6 @@ impl Mixer {
         drop(removed);
     }
 
-    /// Sets the volume of the whole output. The value is limited to the range
-    /// from 0 to 1.
-    pub fn set_master_volume(&self, volume: f32) {
-        self.master_volume.store(volume.clamp(0.0, 1.0));
-    }
-
     /// Returns the number of sources, for tests and the telemetry window.
     #[cfg(any(test, feature = "testing", debug_assertions))]
     pub fn source_count(&self) -> usize {
@@ -1144,7 +1135,6 @@ impl Mixer {
     /// is heard.
     pub fn mix(&self, mix: &mut [f32], latency: f64, now: Instant) {
         mix.fill(0.0);
-        let master = self.master_volume.load();
 
         let Some(sources) = within_reach(&self.sources, self.reach()) else {
             return;
@@ -1190,7 +1180,7 @@ impl Mixer {
             // seconds later.
             let hears = queue.heard_before(latency, speed);
             source.heard.heard_in(latency, queue.rate);
-            let written = play(source, queue, mix, master);
+            let written = play(source, queue, mix);
             match hears {
                 Some(pts) => {
                     let speed = queue.speed_before(written, latency, speed);
@@ -1209,7 +1199,6 @@ impl Mixer {
                     source,
                     queue,
                     &mut mix[written * SOURCE_CHANNELS..],
-                    master,
                     self.reach(),
                 );
             }
@@ -1220,12 +1209,10 @@ impl Mixer {
     }
 }
 
-/// Add what `source` has queued (`queue`) into `mix` at its volume and the
-/// `master` one, at its speed: how many frames it added. The meter shows
-/// its own level, before the master volume.
-fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f32) -> usize {
-    let level_gain = source.gain();
-    let gain = level_gain * master;
+/// Add what `source` has queued (`queue`) into `mix` at its volume and its
+/// speed: how many frames it added.
+fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32]) -> usize {
+    let gain = source.gain();
     let speed = f64::from(source.speed.load());
     if let Some(effects) = source.effects.try_lock() {
         queue.effects = *effects;
@@ -1234,9 +1221,9 @@ fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f
     let shape = queue.shape(gain);
     let (written, peak) = queue.play_into(mix, &shape, speed, &source.heard);
     source.publish(queue);
-    let level = peak * level_gain;
+    let level = peak * gain;
     // Through the limiter, it's no louder than full.
-    let limited = level_gain > 1.0 || !shape.is_plain();
+    let limited = gain > 1.0 || !shape.is_plain();
     source
         .peak
         .store(if limited { level.min(1.0) } else { level });
@@ -1248,13 +1235,7 @@ fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f
 /// there, through the same effects with no break, and plays from then on. Not
 /// one that plays already, nor one with nothing queued yet. Locks are tried
 /// for `reach`.
-fn run_on(
-    source: &AudioSource,
-    ended: &mut AudioQueue,
-    rest: &mut [f32],
-    master: f32,
-    reach: Option<Duration>,
-) {
+fn run_on(source: &AudioSource, ended: &mut AudioQueue, rest: &mut [f32], reach: Option<Duration>) {
     let Some(then) = within_reach(&source.then, reach) else {
         return;
     };
@@ -1279,7 +1260,7 @@ fn run_on(
     next.started_by_previous.store(true, Ordering::Release);
     next.run_into_now.store(true, Ordering::Relaxed);
     next.start();
-    play(next, queue, rest, master);
+    play(next, queue, rest);
 }
 
 /// The hooks an audio source calls: none, but in a test.

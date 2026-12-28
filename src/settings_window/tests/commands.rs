@@ -175,7 +175,7 @@ fn a_slider_shows_its_setting_as_dragged_and_sets_it_once_let_go(cx: &mut TestAp
     cx.update(|_, cx| api::hooks::record(cx));
     let mut window = open_settings(&mut cx);
     click(&mut window, "pane-Audio");
-    let slider = find(&mut window, "master-volume");
+    let slider = find(&mut window, "max-volume");
     let (from, to) = (
         slider.center(),
         point(slider.left() + px(1.), slider.center().y),
@@ -185,19 +185,16 @@ fn a_slider_shows_its_setting_as_dragged_and_sets_it_once_let_go(cx: &mut TestAp
     window.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     window.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
     window.run_until_parked();
-    let dragged = settings(&mut window, |s| s.master_volume);
-    assert!(dragged < 0.1, "it follows the mouse: {dragged}");
+    let dragged = settings(&mut window, |s| s.max_volume);
+    assert_eq!(dragged, 0.1, "it follows the mouse to the lowest one");
     assert_eq!(recorded(&mut window), [], "nothing sent while dragged");
     assert_eq!(saved(&folder), None, "nor saved");
 
     window.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
     window.run_until_parked();
-    assert_eq!(
-        recorded(&mut window),
-        [set("master_volume", json!(dragged))]
-    );
+    assert_eq!(recorded(&mut window), [set("max_volume", json!(dragged))]);
     let file: Value = serde_json::from_str(&saved(&folder).expect("saved once let go")).unwrap();
-    assert_eq!(file["master_volume"], json!(dragged));
+    assert_eq!(file["max_volume"], json!(0.1));
 }
 
 #[gpui::test]

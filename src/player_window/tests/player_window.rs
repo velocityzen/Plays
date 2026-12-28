@@ -7,7 +7,7 @@ use super::open;
 use crate::block::Block;
 use crate::player_window::{PlayerWindow, PlayerWindowHandle};
 use crate::settings::{Deblocking, Save, Settings, Upscaling, VideoFit};
-use crate::testing::{self, find};
+use crate::testing::{self, find, fixture};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
 use ui::theme::layout::{TRAFFIC_LIGHTS, WINDOW_SIZE};
@@ -153,6 +153,68 @@ fn blocks_preview_frames_over_the_seek_bar_only_while_settings_say(cx: &mut Test
     change(&mut cx, |s| s.seek_preview = true);
     assert_eq!(previewing(&both, &cx), [true, true], "on again");
     assert_eq!(previewing(&one, &cx), [true]);
+}
+
+fn volumes(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<f32> {
+    blocks
+        .iter()
+        .map(|block| block.read_with(cx, |view, _| view.player().volume()))
+        .collect()
+}
+
+/// A lower maximum turns down the blocks above it at once, and only those. A
+/// higher one brings each back, unless its volume was set meanwhile.
+#[gpui::test]
+fn the_maximum_volume_holds_every_block_while_its_that_low(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4", "clip-subs.mkv"], false);
+    let both = blocks(window, &cx);
+    both[0].update(&mut cx, |block, cx| block.set_volume_to(1.0, cx));
+    both[1].update(&mut cx, |block, cx| block.set_volume_to(0.3, cx));
+    assert_eq!(volumes(&both, &cx), [1.0, 0.3]);
+    change(&mut cx, |s| s.max_volume = 0.5);
+    assert_eq!(volumes(&both, &cx), [0.5, 0.3]);
+    change(&mut cx, |s| s.max_volume = 0.1);
+    assert_eq!(volumes(&both, &cx), [0.1, 0.1]);
+    change(&mut cx, |s| s.max_volume = 2.0);
+    assert_eq!(volumes(&both, &cx), [1.0, 0.3], "as they were");
+
+    change(&mut cx, |s| s.max_volume = 0.5);
+    both[0].update(&mut cx, |block, cx| block.set_volume_to(0.8, cx));
+    both[1].update(&mut cx, |block, cx| block.change_volume(0.05, cx));
+    assert_eq!(volumes(&both, &cx), [0.5, 0.35]);
+    change(&mut cx, |s| s.max_volume = 2.0);
+    assert_eq!(volumes(&both, &cx), [0.5, 0.35], "set meanwhile");
+
+    // A window opened since starts its blocks no louder than it either.
+    change(&mut cx, |s| {
+        s.max_volume = 0.4;
+        s.default_volume = 0.9;
+    });
+    let later =
+        TestAppContext::update(&cx, |cx| PlayerWindow::open_window(WINDOW_SIZE, cx)).unwrap();
+    open(later, &mut cx, &["clip.mp4"], false);
+    assert_eq!(volumes(&blocks(later, &cx), &cx), [0.4]);
+}
+
+/// Another file in the block is held by the maximum as the one before was, and
+/// comes back with it.
+#[gpui::test]
+fn the_maximum_volume_holds_the_next_file_too(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let one = blocks(window, &cx);
+    change(&mut cx, |s| s.max_volume = 0.5);
+    one[0].update(&mut cx, |block, cx| {
+        block.play_instead(fixture("clip-opus.mkv"), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(volumes(&one, &cx), [0.5]);
+    one[0].update(&mut cx, |block, cx| block.change_volume(0.05, cx));
+    assert_eq!(volumes(&one, &cx), [0.5], "no higher");
+    change(&mut cx, |s| s.max_volume = 1.0);
+    one[0].update(&mut cx, |block, cx| block.change_volume(0.05, cx));
+    assert_eq!(volumes(&one, &cx), [0.55]);
 }
 
 fn upscalings(blocks: &[Entity<Block>], cx: &VisualTestContext) -> Vec<Upscaling> {

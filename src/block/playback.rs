@@ -88,6 +88,10 @@ pub(in crate::block) struct Playback {
     /// The file starts again at its end, unless a part of it repeats
     /// (`apply_looping`).
     looping: bool,
+    /// The volume set last. The maximum can hold the player below it since.
+    volume: f32,
+    /// The highest volume, as Settings say.
+    max_volume: f32,
     /// The part of the file that repeats.
     ab_loop: AbLoop,
     /// Counts the times it went back to A.
@@ -100,7 +104,8 @@ pub(in crate::block) struct Playback {
 }
 
 impl Playback {
-    /// Opens `source` in a new local player. The block does not cast yet.
+    /// Opens `source` in a new local player. The block does not cast yet, and
+    /// has no maximum volume but [`media::MAX_VOLUME`].
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
         let looping = options.looping;
         Self::with(Player::open(source, mixer, options), looping)
@@ -121,6 +126,8 @@ impl Playback {
     fn with(player: Player, looping: bool) -> Self {
         Self {
             looping,
+            volume: player.volume(),
+            max_volume: media::MAX_VOLUME,
             ab_loop: AbLoop::Unset,
             repeats: 0,
             player,
@@ -726,9 +733,31 @@ impl Playback {
         self.next.as_mut()?.player.as_mut()
     }
 
-    /// Sets the volume, from 0 to [`media::MAX_VOLUME`], here and on the cast
-    /// device.
+    /// Sets the volume, from 0 to the [maximum](Self::max_volume), here and on
+    /// the cast device.
     pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, self.max_volume);
+        self.apply_volume();
+    }
+
+    /// Returns the highest volume that the block can have.
+    pub fn max_volume(&self) -> f32 {
+        self.max_volume
+    }
+
+    /// Sets the highest volume that the block can have.
+    ///
+    /// A louder block gets quieter. If the maximum goes up again, and nothing
+    /// else changed the volume, the block is as loud as before.
+    pub fn set_max_volume(&mut self, max: f32) {
+        self.max_volume = max;
+        if self.player.volume() != self.volume.min(max) {
+            self.apply_volume();
+        }
+    }
+
+    fn apply_volume(&mut self) {
+        let volume = self.volume.min(self.max_volume);
         self.player.set_volume(volume);
         if let Some(player) = self.ahead() {
             player.set_volume(volume);
@@ -1235,10 +1264,15 @@ impl Block {
         self.playback.seek(time);
     }
 
-    /// Sets the volume, from 0 to [`media::MAX_VOLUME`], here and on the cast
+    /// Sets the volume, from 0 to the maximum volume, here and on the cast
     /// device.
     pub fn set_volume(&mut self, volume: f32) {
         self.playback.set_volume(volume);
+    }
+
+    /// Returns the highest volume that the block can have, as set in Settings.
+    pub fn max_volume(&self) -> f32 {
+        self.playback.max_volume()
     }
 
     /// Mutes or unmutes the sound, here and on the cast device.

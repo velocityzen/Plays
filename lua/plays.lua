@@ -2312,7 +2312,7 @@ do
 
   ---**Volume Up**
   ---
-  ---Turn up the volume of the block, and unmute it. The volume goes up to 200%. Above 100%, loud moments are limited so that they do not distort.
+  ---Turn up the volume of the block, and unmute it. The volume goes up to the maximum volume, which you set in Settings. Above 100%, loud moments are limited so that they do not distort.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2328,7 +2328,7 @@ do
 
   ---**Set Volume**
   ---
-  ---Set the volume of the block. If the volume is more than 0, also unmute the block.
+  ---Set the volume of the block. If the volume is more than the maximum volume, which you set in Settings, the block gets the maximum volume. If the volume is more than 0, also unmute the block.
   ---@param args plays.block.audio.set_volume.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5239,7 +5239,7 @@ do
 
   ---**Volume Up**
   ---
-  ---Turn up the volume of the block, and unmute it. The volume goes up to 200%. Above 100%, loud moments are limited so that they do not distort.
+  ---Turn up the volume of the block, and unmute it. The volume goes up to the maximum volume, which you set in Settings. Above 100%, loud moments are limited so that they do not distort.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.volume_up() end
@@ -5253,7 +5253,7 @@ do
 
   ---**Set Volume**
   ---
-  ---Set the volume of the block. If the volume is more than 0, also unmute the block.
+  ---Set the volume of the block. If the volume is more than the maximum volume, which you set in Settings, the block gets the maximum volume. If the volume is more than 0, also unmute the block.
   ---@param args plays.Block.audio.set_volume.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.

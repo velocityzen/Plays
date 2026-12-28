@@ -130,7 +130,7 @@ fn heard(mix: &[f32], frame: usize) -> f32 {
 #[test]
 fn a_mixer_a_test_drives_mixes_the_sound_of_each_step_its_time_takes_and_no_more() {
     let time = Time::stepped(Instant::now());
-    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let mixer = Mixer::on(48_000, time.clone());
     let source = queued_in(&mixer, 4800, true);
     let left = || source.queue.lock().buffered_frames;
     // Driven, a step of 30 ms mixes 30 ms of it.
@@ -152,7 +152,7 @@ fn a_mixer_a_test_drives_mixes_the_sound_of_each_step_its_time_takes_and_no_more
 fn a_mixer_a_test_drives_waits_for_a_lock_another_thread_holds() {
     use crate::tests::{read_waiting_on_held, read_while_held};
     let time = Time::stepped(Instant::now());
-    let mixer = Mixer::on(48_000, 1.0, time.clone());
+    let mixer = Mixer::on(48_000, time.clone());
     let source = queued_in(&mixer, 4800, true);
     let left = || source.queue.lock().buffered_frames;
     mixer.set_driven(true);
@@ -366,7 +366,7 @@ fn a_tests_mixer_reaches_as_the_apps_till_driven_and_tells_each_nap() {
     assert_eq!(mixer.reach(), Some(LOCK_REACH));
     assert!(!mixer.hand_to_test(), "on the system's time");
     assert_eq!(mixer.reach(), Some(LOCK_REACH));
-    let stepped = Mixer::on(48_000, 1.0, Time::stepped(Instant::now()));
+    let stepped = Mixer::on(48_000, Time::stepped(Instant::now()));
     assert!(stepped.hand_to_test());
     assert_eq!(stepped.reach(), None);
     stepped.let_go_by_test();
@@ -576,9 +576,8 @@ fn what_a_mixer_plays_is_kept_to_look_at_at_any_speed() {
         });
         assert_eq!(bands_of(&source), [0.0; BANDS], "none played yet");
         let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
-        // Its volume, and the master one, are not in what's kept.
+        // Its volume isn't in what's kept.
         source.volume.store(0.0);
-        mixer.set_master_volume(0.0);
         mixer.mix(&mut mix, 0.0, Instant::now());
         assert!(mix.iter().all(|&sample| sample == 0.0));
         let bands = bands_of(&source);

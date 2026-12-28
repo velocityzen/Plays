@@ -3,6 +3,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use super::super::tests::opened;
 use super::*;
 use crate::progress::{self, Kept, Note};
+use crate::settings::{Save, Settings};
 use crate::testing::{self, fixture, wait_until};
 
 /// The block of `saved`, saved to a file and read again.
@@ -220,16 +221,18 @@ fn a_file_not_opened_keeps_its_volume_as_it_opens(cx: &mut TestAppContext) {
     assert_eq!(again, Some(want), "not the next of its playlist");
 }
 
-/// A block that was louder than full comes back so, and none comes back
-/// louder than the most.
+/// A block comes back as loud as it was, but no louder than the maximum
+/// volume.
 #[gpui::test]
-fn a_block_louder_than_full_comes_back_so(cx: &mut TestAppContext) {
-    for (volume, comes_back) in [(1.5, 1.5), (7.0, 2.0)] {
+fn a_block_comes_back_no_louder_than_the_maximum(cx: &mut TestAppContext) {
+    for (volume, max, comes_back) in [(1.5, 2.0, 1.5), (1.5, 1.0, 1.0), (7.0, 2.0, 2.0)] {
         let was = SavedBlock {
             volume,
             ..saved(file("clip.mp4"))
         };
-        let (mut cx, block) = brought_back(&was, cx);
+        let (_, mut cx) = testing::start(cx);
+        cx.update(|_, cx| Settings::update(cx, Save::Later, |s| s.max_volume = max));
+        let block = cx.new(|cx| Block::bring_back(&was, None, cx));
         known(&block, &mut cx);
         let again = block.read_with(&cx, |block, _| block.saved(Saving::Quitting));
         assert_eq!(again.unwrap().volume, comes_back);

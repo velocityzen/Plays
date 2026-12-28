@@ -1015,6 +1015,8 @@ pub mod player {
     pub const TRANSPORT_GAP: Pixels = px(16.);
     /// The width of the volume slider.
     pub const VOLUME_WIDTH: Pixels = px(72.);
+    /// The distance at which the knob of the volume slider snaps to 100%.
+    pub const VOLUME_SNAP: Pixels = px(2.);
     /// The minimum width of the time under the seek bar, which is enough for
     /// "0:00 / 0:00".
     ///

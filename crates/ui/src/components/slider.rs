@@ -68,8 +68,6 @@ pub struct Slider {
     fill: Option<Hsla>,
     /// Where the filled part of the track starts, from 0 to 1.
     zero: Option<f32>,
-    /// Whether a value over 1 shows how far it is.
-    shows_over: bool,
     /// What's loaded, from 0 to 1.
     loaded: Option<Range<f32>>,
     /// Where notches are cut across the track, from 0 to 1.
@@ -103,7 +101,6 @@ impl Slider {
             dragging,
             fill: None,
             zero: None,
-            shows_over: false,
             loaded: None,
             notches: Vec::new(),
             snap: None,
@@ -131,16 +128,6 @@ impl Slider {
     /// `zero` is from 0 to 1. A [`part`](Self::part) takes precedence.
     pub fn zero(mut self, zero: f32) -> Self {
         self.zero = Some(zero);
-        self
-    }
-
-    /// Shows how far the value is above 1, such as a volume above 100%.
-    ///
-    /// The knob stays at the right end, and the track is filled again from the
-    /// left, in [`Theme::accent`]. At a value of 2, all of it is. The user can
-    /// only drag the knob to values up to 1.
-    pub fn shows_over(mut self) -> Self {
-        self.shows_over = true;
         self
     }
 
@@ -259,7 +246,6 @@ impl RenderOnce for Slider {
         let theme = Theme::get(window, cx);
         let fill = self.fill.unwrap_or(theme.accent);
         let value = self.value.clamp(0.0, 1.0);
-        let over = (self.shows_over).then_some((self.value - 1.0, theme.accent));
         let dragging = self.dragging;
         // A tab stop where it changes something, an arrow moving it a step
         // and letting go there, as a drag does.
@@ -336,7 +322,7 @@ impl RenderOnce for Slider {
             .h(dots.height)
             .w_full()
             .min_w(SLIDER_MIN_WIDTH)
-            .children(render_track(track, over, bend, inset, dots, size))
+            .children(render_track(track, bend, inset, dots, size))
             .children((self.effects).map(|effects| {
                 render_effects(effects, inset, dots.dot, [theme.accent, theme.text])
             }))
@@ -374,11 +360,10 @@ fn over_travel(inset: Pixels) -> Div {
     div().absolute().top_0().bottom_0().left(inset).right(inset)
 }
 
-/// The `track` of a slider, a value `over` its end on it: elements at rest,
-/// and drawn as one while a wave bends it.
+/// The `track` of a slider: elements at rest, and drawn as one while a wave
+/// bends it.
 fn render_track(
     track: Track,
-    over: Option<(f32, Hsla)>,
     bend: Option<Bend>,
     inset: Pixels,
     sizes: Sizes,
@@ -396,7 +381,6 @@ fn render_track(
         // Over the track, so as bright again.
         .when_some(track.loaded, |meter, part| meter.loaded(part, track.track))
         .fill(fill)
-        .when_some(over, |meter, (over, color)| meter.over(over, color))
         .with_size(size);
     let filled = filled.filter(|filled| filled.start < filled.end);
     let over = over_travel(inset)

@@ -241,18 +241,41 @@ fn shown_by(cx: &mut VisualTestContext, slider: &'static str) -> String {
 }
 
 #[gpui::test]
-fn volumes_past_full_in_the_file_show_at_full(cx: &mut TestAppContext) {
+fn volumes_past_their_limits_in_the_file_show_at_them(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     cx.update(|_, cx| {
         Settings::update(cx, Save::Later, |settings| {
-            settings.master_volume = 5.0;
+            settings.max_volume = 5.0;
             settings.default_volume = 3.0;
         });
     });
     let mut settings = open_settings(&mut cx);
     click(&mut settings, "pane-Audio");
-    assert_eq!(shown_by(&mut settings, "master-volume"), "100%");
-    assert_eq!(shown_by(&mut settings, "default-volume"), "100%");
+    assert_eq!(shown_by(&mut settings, "max-volume"), "200%");
+    assert_eq!(shown_by(&mut settings, "default-volume"), "200%");
+}
+
+/// The slider for new files goes from none to the maximum, as the one of each
+/// block does, and a maximum below it holds it.
+#[gpui::test]
+fn the_volume_for_new_files_goes_up_to_the_maximum(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    click(&mut settings, "pane-Audio");
+    let end = |cx: &mut VisualTestContext, slider: &'static str, right: bool| {
+        let way = if right { 1_000. } else { -1_000. };
+        testing::drag_by(cx, slider, point(px(way), px(0.)));
+        cx.run_until_parked();
+    };
+    assert_eq!(shown_by(&mut settings, "max-volume"), "100%", "at first");
+    end(&mut settings, "max-volume", true);
+    assert_eq!(shown_by(&mut settings, "max-volume"), "200%");
+    assert_eq!(shown_by(&mut settings, "default-volume"), "80%", "it stays");
+    end(&mut settings, "default-volume", true);
+    assert_eq!(shown_by(&mut settings, "default-volume"), "200%");
+    end(&mut settings, "max-volume", false);
+    assert_eq!(shown_by(&mut settings, "max-volume"), "10%");
+    assert_eq!(shown_by(&mut settings, "default-volume"), "10%");
 }
 
 #[gpui::test]

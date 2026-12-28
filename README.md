@@ -33,7 +33,7 @@ GPU-accelerated UI framework of Zed.
 - Streams: HTTP(S), HLS, DASH, RTMP and RTSP. You can pause a live stream and seek back in it. An HLS stream starts where it asks to
 - Open URL takes many URLs and paths at once, one a line or separated by commas
 - Speed from 0.25× to 4×, with no change to the pitch of the sound
-- Volume up to 200%, with a limiter that keeps loud moments from distorting
+- Volume up to 200%, or up to a maximum that you set, with a limiter that keeps loud moments from distorting
 - Night mode makes loud parts quieter and quiet parts louder. Dialogue boost makes the center channel of 5.1 and 7.1 sound louder. Each file keeps both
 - The same loudness for every file, from its ReplayGain or R128 tags, or measured. A setting turns it on for new files
 - An equalizer with 10 bands, presets for it, and presets of your own. Each file keeps its bands

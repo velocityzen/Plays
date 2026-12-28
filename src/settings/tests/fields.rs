@@ -376,7 +376,7 @@ fn takes_what_the_window_offers() {
     assert!(!set("empty_window_at_launch", json!(false)).empty_window_at_launch);
     assert!(Settings::default().quit_with_last_window);
     assert!(!set("quit_with_last_window", json!(false)).quit_with_last_window);
-    assert_eq!(set("master_volume", json!(0.25)).master_volume, 0.25);
+    assert_eq!(set("max_volume", json!(0.25)).max_volume, 0.25);
     for (name, visualizer) in [("none", Visualizer::None), ("wave", Visualizer::Wave)] {
         let set = set("music_mode.visualizer", json!(name)).music_mode;
         assert_eq!(set.visualizer, visualizer);
@@ -489,8 +489,8 @@ fn turns_the_rest_away_saying_what_it_takes() {
         "subtitles.size is a number from 0.5 to 2"
     );
     assert_eq!(
-        set("master_volume", json!("loud")),
-        "master_volume is a number from 0 to 1"
+        set("max_volume", json!("loud")),
+        "max_volume is a number from 0.1 to 2"
     );
     assert!(
         set("subtitles.color", json!("#123456"))

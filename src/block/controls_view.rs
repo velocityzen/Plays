@@ -35,7 +35,7 @@ use ui::components::{
     Slider, SliderEffects, SliderEvent, Tooltip,
 };
 use ui::theme::player::{
-    CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, TRANSPORT_GAP, VOLUME_WIDTH,
+    CONTROLS_GAP, TIME_MIN_WIDTH, TRACK_MENU_OFFSET, TRANSPORT_GAP, VOLUME_SNAP, VOLUME_WIDTH,
 };
 use ui::theme::{Theme, controls, panel};
 
@@ -446,6 +446,13 @@ impl BlockControlsView {
         } else {
             "volume"
         };
+        let volume = match player.is_muted() {
+            true => 0.0,
+            false => player.volume(),
+        };
+        let most = block.max_volume();
+        // As loud as the file is, on a slider that goes on from there.
+        let full = (most > 1.0).then_some(vec![1.0 / most]);
         let view = cx.weak_entity();
         let tracks = info.filter(|_| shows(Control::Tracks));
         let looping = block.is_looping();
@@ -489,18 +496,12 @@ impl BlockControlsView {
                         .debug_selector(|| "volume".into())
                         .tooltip(move |_, cx| volume_tooltip(&view, cx))
                         .child(
-                            Slider::new(
-                                "volume",
-                                if player.is_muted() {
-                                    0.0
-                                } else {
-                                    player.volume()
-                                },
-                                self.volume_drag.clone(),
-                            )
-                            .fill(theme.text)
-                            .shows_over()
-                            .on_change(cx.listener(BlockView::on_volume)),
+                            Slider::new("volume", volume / most, self.volume_drag.clone())
+                                .fill(theme.text)
+                                .when_some(full, |slider, full| {
+                                    slider.notches(full.clone()).snap(full, VOLUME_SNAP)
+                                })
+                                .on_change(cx.listener(BlockView::on_volume)),
                         ),
                 )
             })
@@ -710,14 +711,10 @@ impl BlockView {
 
     /// Dragged, the volume follows; let go, it's set.
     fn on_volume(&mut self, event: &SliderEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let volume = (event.value * self.block.read(cx).max_volume() * 100.0).round();
         match event.slide {
-            Slide::End => {
-                let volume = f64::from(event.value) * 100.0;
-                self.send("block.audio.set_volume", json!({"volume": volume}), cx);
-            }
-            _ => self
-                .block
-                .update(cx, |block, cx| block.set_volume_to(event.value, cx)),
+            Slide::End => self.send("block.audio.set_volume", json!({"volume": volume}), cx),
+            _ => (self.block).update(cx, |block, cx| block.set_volume_to(volume / 100.0, cx)),
         }
     }
 }
@@ -741,14 +738,9 @@ fn volume_tooltip(view: &WeakEntity<BlockView>, cx: &mut App) -> AnyView {
     .into()
 }
 
-/// What the volume slider says over it: above full, how far, which it
-/// doesn't say to the percent.
+/// What the volume slider says over it.
 fn volume_says(volume: f32) -> SharedString {
-    if volume > 1.0 {
-        format!("Volume {}%", (volume * 100.0).round()).into()
-    } else {
-        "Volume".into()
-    }
+    format!("Volume {}%", (volume * 100.0).round()).into()
 }
 
 /// Where A and B of the A-B loop of `block` are along its seek bar, from 0

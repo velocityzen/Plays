@@ -190,7 +190,7 @@ fn play_by(
     events: Receiver<ReceiverEvent>,
     told: mpsc::Sender<DeviceEvent>,
 ) -> AudioOutput {
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000));
     output
         .play_to_speaker(
             stream,
@@ -245,7 +245,7 @@ fn a_speaker_plays_the_mix_and_what_it_says_it_adds_holds_the_clock_back() {
     let clock = network::clock::Clock::stepped(Instant::now());
     let (stream, events) = connect_by(&speaker, &clock);
     // On a time of its own, so none of it plays before the speaker does.
-    let mixer = Mixer::on(48_000, 1.0, Time::stepped(Instant::now()));
+    let mixer = Mixer::on(48_000, Time::stepped(Instant::now()));
     let source = playing_in(&mixer, 0.25, 10.0);
     let mut output = AudioOutput::with_mixer(mixer.clone());
     let playing = output
@@ -293,7 +293,7 @@ fn a_speaker_gets_the_mix_in_alac_that_ffmpeg_decodes() {
     let speaker = FakeReceiver::start(Kind::OldSpeaker);
     let (stream, events) = connect(&speaker);
     assert_eq!(stream.format(), airplay::Format::ALAC);
-    let mixer = Mixer::new(48_000, 1.0);
+    let mixer = Mixer::new(48_000);
     tone_in(&mixer, 10.0);
     let mut output = AudioOutput::with_mixer(mixer.clone());
     output
@@ -340,7 +340,7 @@ fn a_speaker_that_lists_alone_gets_the_mix_in(format: airplay::Format) {
     assert_eq!(stream.format(), format);
     let buffer = Duration::from_secs_f64(1.5);
     assert!(stream.latency() > buffer, "and the encoder's delay");
-    let mixer = Mixer::new(48_000, 1.0);
+    let mixer = Mixer::new(48_000);
     tone_in(&mixer, 10.0);
     let mut output = AudioOutput::with_mixer(mixer.clone());
     output
@@ -387,7 +387,7 @@ fn a_speaker_that_buffers_gets_the_mix_buffered() {
     let speaker = FakeReceiver::start(Kind::Speaker);
     let clock = network::clock::Clock::system();
     let (stream, events, _ptp) = connect_buffered(&speaker, &clock);
-    let mixer = Mixer::new(44_100, 1.0);
+    let mixer = Mixer::new(44_100);
     tone_in(&mixer, 10.0);
     let mut output = AudioOutput::with_mixer(mixer.clone());
     output
@@ -439,7 +439,7 @@ fn a_speaker_that_lists_48_khz_24_bit_gets_the_mix_in_it() {
             .list_formats(format.audio_format() | airplay::Format::ALAC.audio_format());
         let (stream, events) = connect(&speaker);
         assert_eq!(stream.format(), format);
-        let mixer = Mixer::new(44_100, 1.0);
+        let mixer = Mixer::new(44_100);
         tone_in(&mixer, 10.0);
         let mut output = AudioOutput::with_mixer(mixer.clone());
         let playing = output
@@ -517,25 +517,10 @@ fn a_speaker_lost_before_ten_seconds_never_settles() {
 }
 
 #[test]
-fn a_mixer_made_louder_than_full_plays_at_full() {
-    for (volume, heard) in [(5.0, 0.25), (-1.0, 0.0)] {
-        let mixer = Mixer::new(48_000, volume);
-        playing_in(&mixer, 0.25, 10.0);
-        let mut mix = vec![1.0; 512 * SOURCE_CHANNELS];
-        mixer.mix(&mut mix, 0.0, Instant::now());
-        assert!(
-            mix.iter().all(|&sample| sample == heard),
-            "made at {volume}, heard at {}, not {heard}",
-            mix[0]
-        );
-    }
-}
-
-#[test]
 fn a_speaker_going_away_is_heard_and_one_let_go_is_not() {
     let speaker = FakeReceiver::start(Kind::Speaker);
     let (stream, events) = connect(&speaker);
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000));
     let (told, heard) = mpsc::channel();
     output
         .play_to_speaker(
@@ -584,7 +569,7 @@ fn a_speaker_going_away_is_heard_and_one_let_go_is_not() {
 #[test]
 fn played_nowhere_on_a_time_a_test_steps_it_plays_as_the_test_mixes_it() {
     let time = Time::stepped(Instant::now());
-    let mixing = mixer(1.0, time.clone());
+    let mixing = mixer(time.clone());
     let output = AudioOutput::with_mixer(mixing.clone());
     let source = playing_in(&mixing, 0.25, 10.0);
     let queued = || source.queued().1;
@@ -607,7 +592,7 @@ fn played_nowhere_on_a_time_a_test_steps_it_plays_as_the_test_mixes_it() {
 /// it stops at once.
 #[test]
 fn played_nowhere_it_sleeps_while_nothing_plays() {
-    let mixing = Mixer::new(48_000, 1.0);
+    let mixing = Mixer::new(48_000);
     let source = playing_in(&mixing, 0.25, 10.0);
     mixing.set_playing(&source, false);
     let queued = || source.queued().1;
@@ -661,7 +646,7 @@ fn bluetooth_as_windows_and_alsa_describe_it() {
 fn plays_through_the_devices_here() {
     let devices = devices();
     eprintln!("outputs: {devices:#?}");
-    let mixer = mixer(0.0, Time::System);
+    let mixer = mixer(Time::System);
     let mut output = AudioOutput::with_mixer(mixer.clone());
     let playing = output
         .play_through(None, |_| {})
@@ -690,7 +675,7 @@ fn plays_through_the_devices_here() {
 /// filled whole, a part at a time, each heard after the one before.
 #[test]
 fn a_device_asking_for_more_than_is_mixed_at_once_is_filled_whole() {
-    let mixer = Mixer::new(48_000, 1.0);
+    let mixer = Mixer::new(48_000);
     let source = playing_in(&mixer, 0.25, 10.0);
     // A tenth of a second at a time, twice over and a part, into four
     // channels.
@@ -825,7 +810,7 @@ fn a_speaker_is_told_what_plays_through_its_output() {
     };
     let showing = Arc::new(Showing::default());
     showing.set(Some(song("First")));
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).with_showing(showing.clone());
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000)).with_showing(showing.clone());
     output
         .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
         .expect("playing through it");
@@ -853,7 +838,7 @@ fn what_a_speaker_asks_for_is_told() {
     let sender = Sender::new("Plays").with_remote(Arc::clone(&remote));
     let (stream, events) = AudioStream::connect(&speaker.device(), None, &sender).unwrap();
     let (told, heard) = mpsc::channel();
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000));
     output
         .play_to_speaker(
             stream,
@@ -886,7 +871,7 @@ fn the_volume_a_speaker_leaves_to_us_is_told() {
         device.leaves.volume = leaves;
         let (stream, events) = AudioStream::connect(&device, None, &sender).unwrap();
         let (told, heard) = mpsc::channel();
-        let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0));
+        let mut output = AudioOutput::with_mixer(Mixer::new(48_000));
         output
             .play_to_speaker(
                 stream,
@@ -914,7 +899,7 @@ fn a_speaker_that_turns_what_plays_down_plays_on() {
     speaker.state().refuse_shown = vec!["application/x-dmap-tagged", "text/parameters"];
     let (stream, events) = connect(&speaker);
     let showing = Arc::new(Showing::default());
-    let mut output = AudioOutput::with_mixer(Mixer::new(48_000, 1.0)).with_showing(showing.clone());
+    let mut output = AudioOutput::with_mixer(Mixer::new(48_000)).with_showing(showing.clone());
     output
         .play_to_speaker(stream, events, "airplay:old".into(), "Old".into(), |_| {})
         .expect("playing through it");

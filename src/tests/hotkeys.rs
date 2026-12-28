@@ -388,7 +388,7 @@ fn saves_only_changed_keys_so_new_defaults_arrive() {
 
 #[test]
 fn settings_read_keep_only_keys_that_commands_have() {
-    let file = r#"{"master_volume": 0.5, "hotkeys": {
+    let file = r#"{"max_volume": 0.5, "hotkeys": {
         "block.playback.play_pause": ["space", "p"],
         "block.playback.restart": ["shift-K", "bad key"],
         "dance": ["d"]
@@ -402,7 +402,7 @@ fn settings_read_keep_only_keys_that_commands_have() {
             &vec!["shift-k".to_owned()]
         )]
     );
-    assert_eq!(settings.master_volume, 0.5, "the rest left be");
+    assert_eq!(settings.max_volume, 0.5, "the rest left be");
     assert_eq!(settled(settings.clone()), settings, "settled once");
 }
 

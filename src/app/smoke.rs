@@ -399,7 +399,7 @@ pub fn start(scenario: Scenario, cx: &mut App) {
     // goes to the device all the same, but at no volume.
     Settings::update(cx, Save::Later, |settings| {
         settings.loop_by_default = true;
-        settings.master_volume = 0.0;
+        settings.default_volume = 0.0;
     });
     let started = Instant::now();
     cx.on_app_quit(move |cx| {
