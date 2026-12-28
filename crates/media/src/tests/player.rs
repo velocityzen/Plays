@@ -3754,11 +3754,13 @@ fn rested_and_let_go_its_decoder_sleeps_till_rung() {
 }
 
 /// Kept awake, paused with nothing to do, its decoder sleeps only till
-/// the frames kept go all the same; then till something rings it.
+/// the frames kept go all the same; then till something rings it. No
+/// subtitle file is beside the video: read once it plays, one would be
+/// something to do.
 #[test]
 fn kept_awake_and_let_go_its_decoder_sleeps_till_rung() {
     let mixer = Mixer::patient(48_000);
-    let path = crate::testing::fixture("clip.mp4");
+    let path = crate::testing::fixture("clip-one-key.mp4");
     let mut player = Player::open(
         Source::File(path),
         Some(mixer.clone()),
@@ -3768,6 +3770,7 @@ fn kept_awake_and_let_go_its_decoder_sleeps_till_rung() {
     player.shared.rest_after(REST, pictures);
     player.stay_awake(true);
     shown_till_landed(&mut player);
+    searched(&player);
     looked_again(&mut player);
     let most = player.shared.sleeps_at_most();
     assert!(most.is_some_and(|most| most <= REST + pictures), "{most:?}");
