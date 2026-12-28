@@ -20,6 +20,7 @@ use self::saved::{HELD, Trust};
 use self::sync::Delays;
 use super::around::{Around, Folders, Step};
 use super::console_window_view::ConsoleWindowView;
+use super::equalizer_window_view::EqualizerWindowView;
 use super::overlays::Overlays;
 use super::playlist::Playlist;
 use super::playlist_window_view::PlaylistWindowView;
@@ -68,6 +69,8 @@ pub(super) mod console;
 pub(super) mod console_window;
 #[path = "effects.rs"]
 pub(super) mod effects;
+#[path = "equalizer_window.rs"]
+pub(super) mod equalizer_window;
 #[path = "failed.rs"]
 pub(super) mod failed;
 #[path = "inspect.rs"]
@@ -172,6 +175,7 @@ struct Shown {
     effects: Effects,
     console: bool,
     console_window: bool,
+    equalizer_window: bool,
     playlist_window: bool,
     over_video: OverVideo,
 }
@@ -255,6 +259,8 @@ pub struct Block {
     copying: Option<Task<()>>,
     /// The console's window of its own, while it's open.
     console_window: Side<ConsoleWindowView>,
+    /// Its equalizer's window, while it's open.
+    equalizer_window: Side<EqualizerWindowView>,
     /// Its playlist's window, while it's open.
     playlist_window: Side<PlaylistWindowView>,
     /// Picture in Picture, as the view drawing it says.
@@ -513,6 +519,7 @@ impl Block {
             console: None,
             copying: None,
             console_window: Side::new(),
+            equalizer_window: Side::new(),
             playlist_window: Side::new(),
             picture_in_picture: PictureInPicture::Closed,
             routing: Routing::new(),
@@ -1075,6 +1082,7 @@ impl Block {
             effects: player.effects(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),
+            equalizer_window: self.shows_equalizer_window(),
             playlist_window: self.shows_playlist_window(),
             over_video: self.overlays.panels(),
         }

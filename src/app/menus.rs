@@ -427,6 +427,7 @@ fn audio_menu(outputs: Menu, block_outputs: Menu, state: &MenuState) -> Menu {
             "block.audio.same_loudness.toggle",
             "block.audio.skip_silence.toggle",
             "block.audio.equalizer.toggle",
+            "block.audio.equalizer.window.toggle",
             "",
             "app.audio.volume_up",
             "app.audio.volume_down",

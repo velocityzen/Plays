@@ -17,6 +17,7 @@ use super::place::{note_settings_place, save_settings_place, settings_place};
 use super::search::{Finder, narrow};
 use super::{PANES, default_player, file_view, languages_view, shortcuts_view, subtitles_view};
 use crate::api::socket::NotListening;
+use crate::block::{Edits, EqualizerView};
 use crate::cast::{AppPlaysPairings, Casting};
 use crate::player_window::float_with_players;
 use crate::receiving::Receiving;
@@ -58,6 +59,8 @@ pub struct SettingsView {
     pub(super) font_menu: subtitles_view::FontMenu,
     /// Whether the menu of audio outputs is open.
     pub(super) device_menu: MenuFade,
+    /// The equalizer that new files start with.
+    pub(super) equalizer: Entity<EqualizerView>,
     /// The menu of languages to add to a list, while it's open.
     pub(super) language_menu: Option<languages_view::Menu>,
     /// The field this Plays' name is typed in, once Plays on Plays shows.
@@ -186,6 +189,7 @@ impl SettingsView {
             selects: HashMap::new(),
             font_menu: subtitles_view::FontMenu::default(),
             device_menu: MenuFade::default(),
+            equalizer: cx.new(|cx| EqualizerView::new(Edits::NewFiles, cx)),
             language_menu: None,
             receive_name: None,
             row_pattern: None,
@@ -611,8 +615,10 @@ impl Render for SettingsView {
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(theme.font.clone())
+            .relative()
             .child(self.render_sidebar(&theme, window, cx))
-            .child(body);
+            .child(body)
+            .children((self.equalizer).update(cx, |view, cx| view.name_sheet(cx)));
         framed(root, true, window, &theme)
     }
 }

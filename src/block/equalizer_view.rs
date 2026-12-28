@@ -1,136 +1,271 @@
-//! The equalizer in the console window: its presets, and a slider for each
+//! The controls of an equalizer: a switch, the presets, and a fader for each
 //! band.
 //!
-//! They show while the equalizer is on. The menu of the presets also saves the
-//! bands as a preset of the user, and deletes such a preset.
+//! The view is the same for the equalizer of a block, in its equalizer window,
+//! and for the one that new files start with, in Settings ([`Edits`]). The
+//! user can also save the bands as a preset, load a preset from a file, and
+//! delete a preset. All changes are commands or settings.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AnyView, App, Context, Corner, Entity, SharedString, StyleRefinement, Subscription,
-    Window, div, point,
+    AnyElement, AnyView, App, Context, Corner, Entity, FocusHandle, PathPromptOptions, PromptLevel,
+    SharedString, StyleRefinement, Subscription, WeakEntity, Window, div, point,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::console_window_view::ConsoleWindowView;
+use super::Block;
 use crate::api::commands::equalizer::BAND_HERTZ;
-use crate::api::{self, Invocation};
-use crate::equalizer::{self, BAND_NAMES, Preset, gain_label};
-use crate::settings::Settings;
-use media::{BANDS, Bands, MAX_BAND_GAIN};
+use crate::api::{self, Error, Invocation};
+use crate::equalizer::{OwnPresets, Preset, gain_label, own_name, preset, preset_of, presets};
+use crate::settings::fields::setting;
+use crate::settings::{Save, Settings};
+use media::{BANDS, Bands, Equalizer, MAX_BAND_GAIN};
 use ui::components::name_sheet::{NameEvent, NameSheet};
 use ui::components::{
-    Button, FormRow, MenuFade, MenuRow, Panel, Popover, Sizable, Slider, SliderEvent,
+    Button, ComponentSize, Fader, FormRow, MenuFade, MenuRow, Panel, Popover, Slide, SliderEvent,
+    Switch,
 };
 use ui::theme::Theme;
-use ui::theme::console::{
-    BAND_GAIN_WIDTH, BAND_LABEL_WIDTH, BAND_SNAP, FONT, PRESET_MENU_TOP, PRESET_MENU_WIDTH,
-};
+use ui::theme::controls::{DISABLED, FADER_HEIGHT, SLIDER_KNOB};
+use ui::theme::equalizer::{BAND_SNAP, PRESET_MENU_WIDTH, SCALE_LINE, SCALE_WIDTH};
 use ui::theme::menu;
+use ui::theme::settings::MENU_TOP;
 
-/// How finely a slider sets a band, in decibels.
+/// How finely a fader sets a band, in decibels.
 const STEP: f32 = 0.5;
 
-/// What the controls of the equalizer keep between frames.
-#[derive(Default)]
-pub(super) struct EqualizerControls {
-    /// Whether the slider of each band is being dragged.
-    drags: [Rc<Cell<bool>>; BANDS],
-    presets: MenuFade,
-    /// The sheet that asks what to call a new preset.
-    naming: Option<(Entity<NameSheet>, Subscription)>,
+/// What each band is called under its fader, from the lowest to the highest.
+const SHORT_NAMES: [&str; BANDS] = [
+    "31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k",
+];
+
+/// The equalizer that an [`EqualizerView`] shows and changes.
+pub enum Edits {
+    /// The equalizer of a block.
+    Block(WeakEntity<Block>),
+    /// The equalizer that new files start with.
+    NewFiles,
 }
 
-impl ConsoleWindowView {
-    /// The preset that the bands are of, to pick another, and the bands.
-    pub(super) fn equalizer(
-        &self,
-        bands: Bands,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> [AnyElement; 2] {
-        [
-            FormRow::new("Preset", self.preset_picker(bands, theme, cx))
-                .small()
-                .into_any_element(),
-            self.bands(bands, theme, cx).into_any_element(),
-        ]
+/// The view with the controls of an equalizer.
+///
+/// Its owner also draws [`name_sheet`](Self::name_sheet) over the window.
+pub struct EqualizerView {
+    edits: Edits,
+    /// Whether the fader of each band is being dragged.
+    drags: [Rc<Cell<bool>>; BANDS],
+    presets: MenuFade,
+    /// The preset of the user that was picked or saved last, whose name a new
+    /// one starts with.
+    last: Option<String>,
+    naming: Option<Naming>,
+    /// Draws it again as the presets change. As its block changes, gpui does.
+    _changes: Subscription,
+}
+
+/// The sheet that asks what to call a new preset.
+struct Naming {
+    sheet: Entity<NameSheet>,
+    /// What the keys go back to once it closes.
+    back: Option<FocusHandle>,
+    _events: Subscription,
+}
+
+impl EqualizerView {
+    /// Creates the view, and reads the files of the presets again.
+    pub fn new(edits: Edits, cx: &mut Context<Self>) -> Self {
+        OwnPresets::refresh(cx);
+        Self {
+            edits,
+            drags: Default::default(),
+            presets: MenuFade::default(),
+            last: None,
+            naming: None,
+            _changes: cx.observe_global::<OwnPresets>(|_, cx| cx.notify()),
+        }
     }
 
-    /// The button that shows the preset of `bands`, and opens the menu of all
-    /// of them.
-    fn preset_picker(
+    /// The equalizer, and whether there's sound for it; `None` once its block
+    /// is gone.
+    fn equalizer(&self, cx: &App) -> Option<(Equalizer, bool)> {
+        match &self.edits {
+            Edits::Block(block) => {
+                let block = block.upgrade()?;
+                let block = block.read(cx);
+                Some((block.effects().equalizer, block.player().has_audio()))
+            }
+            Edits::NewFiles => Some((cx.global::<Settings>().equalizer, true)),
+        }
+    }
+
+    /// `command` with `args`, on its block if it has one.
+    fn on_block(&self, command: &str, args: Value, cx: &App) -> Option<Invocation> {
+        let Edits::Block(block) = &self.edits else {
+            return None;
+        };
+        let id = block.upgrade()?.read(cx).id();
+        let invocation = Invocation::new(command).with_args(args);
+        Some(invocation.on_block(id.to_string()))
+    }
+
+    fn turn(&self, on: bool, cx: &mut Context<Self>) {
+        match self.edits {
+            Edits::Block(_) => {
+                let command = if on {
+                    "block.audio.equalizer.on"
+                } else {
+                    "block.audio.equalizer.off"
+                };
+                if let Some(turn) = self.on_block(command, Value::Null, cx) {
+                    api::dispatch(turn, cx);
+                }
+            }
+            Edits::NewFiles => set_setting(&setting::EQUALIZER_ON, json!(on), cx),
+        }
+    }
+
+    /// Set the band at `index` to `gain`, as its fader is dragged there.
+    fn set_band(&self, index: usize, gain: f32, slide: Slide, cx: &mut Context<Self>) {
+        match self.edits {
+            Edits::Block(_) => {
+                let args = json!({ "band": BAND_HERTZ[index], "gain": gain });
+                if let Some(set) = self.on_block("block.audio.equalizer.set_band", args, cx) {
+                    api::dispatch(set, cx);
+                }
+            }
+            Edits::NewFiles => {
+                let bands = cx.global::<Settings>().equalizer.bands;
+                let bands = bands.with_gain(index, gain);
+                if slide == Slide::End {
+                    set_for_new_files(bands, cx);
+                } else {
+                    // Shown, but only saved once it's let go.
+                    Settings::update(cx, Save::Later, |settings| {
+                        settings.equalizer = Equalizer { on: true, bands };
+                    });
+                }
+            }
+        }
+    }
+
+    /// Set the bands as the preset `name` says.
+    fn pick(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(preset) = preset(name, OwnPresets::of(cx)) else {
+            return;
+        };
+        if preset.own {
+            self.last = Some(preset.name.clone());
+        }
+        match self.edits {
+            Edits::Block(_) => {
+                let args = json!({ "preset": preset.name });
+                if let Some(set) = self.on_block("block.audio.equalizer.set_preset", args, cx) {
+                    api::dispatch(set, cx);
+                }
+            }
+            Edits::NewFiles => set_for_new_files(preset.bands, cx),
+        }
+        cx.notify();
+    }
+
+    /// The presets: the button that shows the one with these `bands` and opens
+    /// the menu of all, and the buttons that save and load one.
+    fn preset_row(
         &self,
         bands: Bands,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let settings = cx.global::<Settings>();
-        let picked = equalizer::preset_of(bands, &settings.equalizer_presets);
+    ) -> impl IntoElement {
+        let room = window.viewport_size().height - menu::WINDOW_MARGIN * 2.;
+        let picked = preset_of(bands, OwnPresets::of(cx));
         let name = (picked.as_ref()).map_or("Custom", |preset| preset.name.as_str());
         let button = Button::new("equalizer-preset", name.to_owned())
-            .small()
             .icon_right("chevron-up-down")
             .w(PRESET_MENU_WIDTH)
-            .on_click(cx.listener(|this, _, _, cx| this.open_presets(true, cx)));
-        let open = self.equalizer.presets;
-        Popover::new("equalizer-presets-backdrop", button)
-            .anchor(Corner::TopRight, point(PRESET_MENU_WIDTH, PRESET_MENU_TOP))
+            .on_click(cx.listener(|this, _, _, cx| {
+                OwnPresets::refresh(cx);
+                this.open_presets(true, cx);
+            }));
+        let open = self.presets;
+        let menu = Popover::new("equalizer-presets-backdrop", button)
+            .anchor(Corner::TopLeft, point(gpui::Pixels::ZERO, MENU_TOP))
             .when(open.is_visible(cx), |this| {
-                this.menu(self.preset_menu(picked, theme, cx), open)
+                this.menu(self.preset_menu(picked, theme, cx).max_h(room), open)
             })
-            .on_dismiss(cx.listener(|this, _, _, cx| this.open_presets(false, cx)))
+            .on_dismiss(cx.listener(|this, _, _, cx| this.open_presets(false, cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .pb_2()
+            .child(menu)
+            .child(div().flex_1())
+            .child(
+                Button::new("equalizer-save-preset", "Save…")
+                    .tooltip("Save the bands as a preset")
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_name(window, cx))),
+            )
+            .child(
+                Button::new("equalizer-load-preset", "Load…")
+                    .tooltip("Load a preset from an Equalizer APO file")
+                    .on_click(cx.listener(|_, _, window, cx| ask_for_file(window, cx))),
+            )
     }
 
-    /// All presets, `picked` checked, and what saves the bands as one or
-    /// deletes the one picked, if it's the user's.
+    /// All presets, `picked` checked, and what deletes it, if it's the user's,
+    /// or shows the files.
     fn preset_menu(&self, picked: Option<Preset>, theme: &Theme, cx: &mut Context<Self>) -> Panel {
         let picked_name = picked.as_ref().map(|preset| preset.name.clone());
-        let presets = equalizer::presets(&cx.global::<Settings>().equalizer_presets);
-        let rows = presets.into_iter().map(|Preset { name, .. }| {
+        let rows = presets(OwnPresets::of(cx)).into_iter();
+        let rows = rows.map(|Preset { name, .. }| {
             let id = SharedString::from(format!("equalizer-preset-{name}"));
             MenuRow::new(id, name.clone())
-                .small()
                 .checked(picked_name.as_deref() == Some(name.as_str()))
                 .mx_1()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.open_presets(false, cx);
-                    this.send(
-                        "block.audio.equalizer.set_preset",
-                        json!({ "preset": name }),
-                        cx,
-                    );
+                    this.pick(&name, cx);
                 }))
         });
         let rows: Vec<_> = rows.collect();
-        let save = MenuRow::new("equalizer-save-preset", "Save as Preset…")
-            .small()
-            .mx_1()
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.open_presets(false, cx);
-                this.ask_preset_name(window, cx);
-            }));
         let delete = picked.filter(|preset| preset.own).map(|preset| {
             MenuRow::new(
                 "equalizer-delete-preset",
                 format!("Delete “{}”", preset.name),
             )
-            .small()
             .mx_1()
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_presets(false, cx);
                 let delete = Invocation::new("app.equalizer.delete_preset")
                     .with_args(json!({ "preset": preset.name }));
-                api::dispatch(delete, cx);
+                run_then(delete, window, cx, |_, done, window, cx| {
+                    if let Err(err) = done {
+                        warn(&err.to_string(), window, cx);
+                    }
+                });
             }))
         });
+        let reveal = MenuRow::new("equalizer-reveal-presets", "Show Preset Files")
+            .mx_1()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open_presets(false, cx);
+                api::dispatch(Invocation::new("app.equalizer.reveal_presets"), cx);
+            }));
         Panel::menu()
             .w(PRESET_MENU_WIDTH)
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .id("equalizer-presets")
+                    .debug_selector(|| "equalizer-presets".into())
+                    .min_h_0()
                     .max_h(menu::MAX_HEIGHT)
                     .overflow_y_scroll()
                     .py(menu::PADDING)
@@ -138,107 +273,161 @@ impl ConsoleWindowView {
             )
             .child(
                 div()
+                    .flex_none()
                     .border_t_1()
                     .border_color(theme.border)
                     .py(menu::PADDING)
-                    .child(save)
-                    .children(delete),
+                    .children(delete)
+                    .child(reveal),
             )
     }
 
     fn open_presets(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.equalizer.presets.set_open(open, cx);
+        self.presets.set_open(open, cx);
         cx.notify();
     }
 
-    /// A slider for each of `bands`, with its gain.
-    fn bands(
-        &self,
-        bands: Bands,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let sliders = (0..BANDS).map(|index| {
+    /// A fader for each of `bands`, its gain over it and its name under it,
+    /// beside the scale.
+    fn bands(&self, bands: Bands, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let line = |text: SharedString| {
+            let line = div().h(SCALE_LINE).line_height(SCALE_LINE).text_xs();
+            line.whitespace_nowrap().child(text)
+        };
+        let faders = (0..BANDS).map(|index| {
             let gain = bands.gains()[index];
             let position = (gain / MAX_BAND_GAIN + 1.) / 2.;
-            let drag = Rc::clone(&self.equalizer.drags[index]);
             let id = SharedString::from(format!("equalizer-band-{}", BAND_HERTZ[index]));
-            let slider = Slider::new(id, position, drag)
-                .small()
-                .zero(0.5)
-                .notches(vec![0.5])
-                .snap(vec![0.5], BAND_SNAP)
+            let fader = Fader::new(id, position, Rc::clone(&self.drags[index]))
+                .snap(BAND_SNAP)
                 .on_change(cx.listener(move |this, event: &SliderEvent, _, cx| {
                     let gain = (event.value * 2. - 1.) * MAX_BAND_GAIN;
                     let gain = (gain / STEP).round() * STEP;
-                    this.send(
-                        "block.audio.equalizer.set_band",
-                        json!({ "band": BAND_HERTZ[index], "gain": gain }),
-                        cx,
-                    );
+                    this.set_band(index, gain, event.slide, cx);
                 }));
-            let text = |text: SharedString| {
-                (div().flex_none().text_xs())
-                    .text_color(theme.text_muted)
-                    .child(text)
-            };
             div()
+                .flex_1()
+                .min_w_0()
                 .flex()
+                .flex_col()
                 .items_center()
-                .gap_2()
-                .child(text(BAND_NAMES[index].into()).w(BAND_LABEL_WIDTH))
-                .child(div().flex_1().child(slider))
-                .child(
-                    text(gain_label(gain).into())
-                        .w(BAND_GAIN_WIDTH)
-                        .font_family(FONT)
-                        .text_right(),
-                )
+                .gap_1()
+                .child(line(number(gain)))
+                .child(fader)
+                .child(line(SHORT_NAMES[index].into()).text_color(theme.text_muted))
         });
-        div()
-            .debug_selector(|| "equalizer-bands".into())
+        // Each line of the scale is beside where a knob is with that gain.
+        let size = ComponentSize::default();
+        let beside = (SCALE_LINE - size.pick(SLIDER_KNOB)) / 2.;
+        let scale = [MAX_BAND_GAIN, 0., -MAX_BAND_GAIN].map(|gain| line(number(gain)));
+        let scale = div()
+            .flex_none()
+            .w(SCALE_WIDTH)
             .flex()
             .flex_col()
             .gap_1()
+            .text_color(theme.text_muted)
+            .items_end()
+            .child(line("dB".into()))
+            .child(
+                div()
+                    .h(size.pick(FADER_HEIGHT) + beside * 2.)
+                    .my(-beside)
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .items_end()
+                    .children(scale),
+            )
+            .child(line("Hz".into()));
+        div()
+            .debug_selector(|| "equalizer-bands".into())
+            .flex()
             .px_3()
-            .py_2p5()
-            .children(sliders)
+            .pb_3()
+            .child(scale)
+            .children(faders)
     }
 
     /// Ask what to call the preset that the bands are saved as.
-    fn ask_preset_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let before = (self.equalizer.naming.as_ref()).map(|(sheet, _)| sheet.read(cx).sheet());
+    fn ask_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let before = (self.naming.as_ref()).map(|naming| naming.sheet.read(cx).sheet());
+        let back = window.focused(cx);
+        let last = self.last.clone();
         let sheet = cx.new(|cx| {
-            NameSheet::new("save-preset", "Save Preset", None, before, window, cx).saves(cx)
+            let name = last.as_deref();
+            NameSheet::new("save-preset", "Save Preset", name, before, window, cx).saves(cx)
         });
         let events = cx.subscribe_in(&sheet, window, |this, sheet, event, window, cx| {
-            if let NameEvent::Name(name) = event {
-                match equalizer::own_name(name) {
-                    Ok(name) => this.send(
-                        "block.audio.equalizer.save_preset",
-                        json!({ "name": name }),
-                        cx,
-                    ),
-                    Err(why) => {
-                        sheet.update(cx, |sheet, cx| sheet.show_error(format!("{why}."), cx));
-                        return;
-                    }
-                }
+            match event {
+                NameEvent::Name(name) => this.save(name, sheet, window, cx),
+                NameEvent::Dismiss => this.close_sheet(window, cx),
             }
-            sheet.update(cx, |sheet, cx| sheet.close(cx));
-            window.blur();
             cx.notify();
         });
-        self.equalizer.naming = Some((sheet, events));
+        self.naming = Some(Naming {
+            sheet,
+            back,
+            _events: events,
+        });
         cx.notify();
     }
 
-    /// The sheet over the window, while one is up.
-    pub(super) fn name_sheet(&mut self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let naming = &mut self.equalizer.naming;
-        naming.take_if(|(sheet, _)| sheet.read(cx).sheet().is_gone(cx));
-        naming.as_ref().map(|(sheet, _)| {
-            AnyView::from(sheet.clone()).cached(
+    /// Close the sheet that asks for a name, the keys going back to what had
+    /// them.
+    fn close_sheet(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(naming) = &self.naming else {
+            return;
+        };
+        naming.sheet.update(cx, |sheet, cx| sheet.close(cx));
+        match &naming.back {
+            Some(back) => window.focus(back),
+            None => window.blur(),
+        }
+        cx.notify();
+    }
+
+    /// Save the bands as the preset `name`, and close the `sheet` that asked
+    /// for it, or have it say why not.
+    fn save(
+        &self,
+        name: &str,
+        sheet: &Entity<NameSheet>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = match own_name(name) {
+            Ok(name) => name,
+            Err(why) => {
+                sheet.update(cx, |sheet, cx| sheet.show_error(format!("{why}."), cx));
+                return;
+            }
+        };
+        let args = json!({ "name": name });
+        let save = match self.edits {
+            Edits::Block(_) => self.on_block("block.audio.equalizer.save_preset", args, cx),
+            Edits::NewFiles => Some(Invocation::new("app.equalizer.save_preset").with_args(args)),
+        };
+        let Some(save) = save else {
+            return;
+        };
+        let sheet = sheet.clone();
+        run_then(save, window, cx, move |this, done, window, cx| match done {
+            Ok(_) => {
+                this.last = Some(name);
+                this.close_sheet(window, cx);
+            }
+            Err(err) => sheet.update(cx, |sheet, cx| sheet.show_error(err.to_string(), cx)),
+        });
+    }
+
+    /// Returns the sheet that asks for the name of a new preset, while it is
+    /// open. Draw it over all other content of the window.
+    pub fn name_sheet(&mut self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let naming = &mut self.naming;
+        naming.take_if(|naming| naming.sheet.read(cx).sheet().is_gone(cx));
+        naming.as_ref().map(|naming| {
+            AnyView::from(naming.sheet.clone()).cached(
                 StyleRefinement::default()
                     .absolute()
                     .top_0()
@@ -246,6 +435,107 @@ impl ConsoleWindowView {
                     .size_full(),
             )
         })
+    }
+}
+
+/// `gain` as its label has it, without the unit.
+fn number(gain: f32) -> SharedString {
+    gain_label(gain).replace(" dB", "").into()
+}
+
+/// Have new files start with the equalizer on, with these `bands`.
+fn set_for_new_files(bands: Bands, cx: &mut App) {
+    set_setting(&setting::EQUALIZER_BANDS, json!(bands), cx);
+    if !cx.global::<Settings>().equalizer.on {
+        set_setting(&setting::EQUALIZER_ON, json!(true), cx);
+    }
+}
+
+/// Set `field` as every control in Settings does.
+fn set_setting(field: &crate::settings::fields::Field, value: Value, cx: &mut App) {
+    let args = json!({"key": field.key, "value": value});
+    api::dispatch(Invocation::new("app.settings.set").with_args(args), cx);
+}
+
+/// Ask for a file with a preset, add it to the user's, and pick it.
+fn ask_for_file(window: &mut Window, cx: &mut Context<EqualizerView>) {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Load".into()),
+    });
+    cx.spawn_in(window, async move |this, cx| {
+        let path = paths.await.ok()?.ok()??.into_iter().next()?;
+        this.update_in(cx, |_, window, cx| load(&path, window, cx))
+            .ok()
+    })
+    .detach();
+}
+
+/// Add the preset in the file at `path` to the user's, and pick it.
+fn load(path: &Path, window: &mut Window, cx: &mut Context<EqualizerView>) {
+    let load = Invocation::new("app.equalizer.load_preset").with_args(json!({ "path": path }));
+    run_then(load, window, cx, |this, done, window, cx| match done {
+        Ok(name) => this.pick(name.as_str().unwrap_or_default(), cx),
+        Err(err) => warn(&err.to_string(), window, cx),
+    });
+}
+
+/// Run `command` once no window is held, and then `then` with its result.
+fn run_then(
+    command: Invocation,
+    window: &mut Window,
+    cx: &mut Context<EqualizerView>,
+    then: impl FnOnce(
+        &mut EqualizerView,
+        Result<Value, Error>,
+        &mut Window,
+        &mut Context<EqualizerView>,
+    ) + 'static,
+) {
+    let (window, view) = (window.window_handle(), cx.weak_entity());
+    cx.defer(move |cx| {
+        let done = api::run(command, cx);
+        // The window can be gone, for example if its block was closed.
+        let _ = window.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| then(view, done, window, cx))
+        });
+    });
+}
+
+/// Say in a dialog over `window` why a preset can't be loaded or deleted.
+fn warn(why: &str, window: &mut Window, cx: &mut App) {
+    // Nothing to do with the answer: the one button closes it.
+    drop(window.prompt(PromptLevel::Warning, why, None, &["OK"], cx));
+}
+
+impl Render for EqualizerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some((Equalizer { on, bands }, has_sound)) = self.equalizer(cx) else {
+            return div().into_any_element();
+        };
+        let theme = Theme::get(window, cx);
+        let (label, hint) = match self.edits {
+            Edits::Block(_) if !has_sound => ("Equalizer", Some("This file has no sound")),
+            Edits::Block(_) => ("Equalizer", None),
+            Edits::NewFiles => (setting::EQUALIZER_ON.title.as_ref(), None),
+        };
+        let switch = Switch::new("equalizer", on)
+            .disabled(!has_sound)
+            .on_toggle(cx.listener(|this, &on: &bool, _, cx| this.turn(on, cx)));
+        let faders: AnyElement = self
+            .bands(bands, &theme, cx)
+            .when(!on || !has_sound, |this| this.opacity(DISABLED))
+            .into_any_element();
+        div()
+            .debug_selector(|| "equalizer-controls".into())
+            .flex()
+            .flex_col()
+            .child(FormRow::new(label.to_owned(), switch).hint(hint))
+            .child(self.preset_row(bands, &theme, window, cx))
+            .child(faders)
+            .into_any_element()
     }
 }
 

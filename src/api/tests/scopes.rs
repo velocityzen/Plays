@@ -68,6 +68,22 @@ const ONLY: &[(&str, &str)] = &[
         "a preset has the bands of one block",
     ),
     (
+        "block.audio.equalizer.window.toggle",
+        "the window shows the equalizer of one block",
+    ),
+    (
+        "block.audio.equalizer.window.on",
+        "the window shows the equalizer of one block",
+    ),
+    (
+        "block.audio.equalizer.window.off",
+        "the window shows the equalizer of one block",
+    ),
+    (
+        "block.audio.equalizer.load_preset",
+        "a file is picked for the one block that asks for it; its preset is set for all by name",
+    ),
+    (
         "block.subtitles.add_file",
         "a file is added to the one block it's picked for, as it plays with its file alone",
     ),

@@ -309,17 +309,18 @@ fn a_blocks_tracks_are_picked_from_what_its_window_says_off_first_for_subtitles(
 
 #[test]
 fn an_equalizer_preset_is_picked_by_its_name() {
-    let preset =
-        |name: &str, own: bool| json!({"name": name, "bands": media::Bands::FLAT, "own": own});
+    let flat = media::Bands::FLAT;
+    let [rock, kitchen] = [flat.with_gain(0, 5.0), flat.with_gain(1, 2.0)];
+    let preset = |name: &str, bands: media::Bands, own: bool| json!({"name": name, "bands": bands, "own": own});
     let listed = json!([
-        preset("Flat", false),
-        preset("Rock", false),
-        preset("Kitchen", true)
+        preset("Flat", flat, false),
+        preset("Rock", rock, false),
+        preset("Kitchen", kitchen, true)
     ]);
     let mut told = Told::default()
         .query("app.equalizer.ls", None, listed)
         .state("block.audio.equalizer.set_preset", json!("Kitchen"))
-        .setting("equalizer", json!("Rock"));
+        .setting("equalizer.bands", json!(rock));
     let mut ask = |command: &str, args: Value| chosen(first(command, args, &mut told).unwrap());
 
     for command in [
@@ -334,10 +335,10 @@ fn an_equalizer_preset_is_picked_by_its_name() {
     let own = ask("app.equalizer.delete_preset", Value::Null);
     assert_eq!(labels(&own), ["Kitchen"], "only the user's");
 
-    let values = ask("app.settings.set", json!({"key": "equalizer"}));
-    assert_eq!(labels(&values), ["None", "Flat", "Rock", "Kitchen"]);
+    let values = ask("app.settings.set", json!({"key": "equalizer.bands"}));
+    assert_eq!(labels(&values), ["Flat", "Rock", "Kitchen"]);
     assert_eq!(current(&values), ["Rock"]);
-    assert_eq!(values[0].args["value"], Value::Null);
+    assert_eq!(values[2].args["value"], json!(kitchen));
 }
 
 #[test]
@@ -419,11 +420,6 @@ fn a_settings_value_is_picked_as_settings_offers_it_or_typed_as_it_takes_it() {
         keys.len() > set.len(),
         "the shortcuts can be put back, not typed"
     );
-    let lists = |choices: &[Choice]| {
-        let mut named = choices.iter().map(|choice| &choice.args["key"]);
-        named.any(|key| key == "equalizer_presets")
-    };
-    assert!(lists(&keys) && !lists(&set), "nor the equalizer's presets");
 }
 
 #[test]

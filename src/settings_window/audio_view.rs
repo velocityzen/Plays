@@ -4,14 +4,13 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, App, ClickEvent, Context, Corner, SharedString, Window, div, point};
 
-use super::form::{Group, Row, group, range_slider, row, row_for, select_of, set};
+use super::form::{Group, Row, group, range_slider, row, row_for, set};
 use super::languages::List;
 use super::languages_view::languages_group;
 use super::{Pane, SettingsView};
 use crate::api::commands::output;
 use crate::audio::outputs::{self, SYSTEM_DEFAULT};
 use crate::audio::{AudioEngine, Route};
-use crate::equalizer;
 use crate::player_window::screen_speakers;
 use crate::screens;
 use crate::settings::fields::setting;
@@ -55,10 +54,11 @@ impl Pane for AudioPane {
         .chain(screen_rows(s, cx))
         .collect();
         vec![
-            group(Some("Volume"), volume_rows(view, s, cx)),
+            group(Some("Volume"), volume_rows(view, s)),
             group(Some("Output"), output_rows(view, s, theme, cx)),
             group(Some("Screens"), screens),
             languages_group(view, List::Audio, s, theme, cx),
+            group(Some("Equalizer"), vec![equalizer_row(view)]),
         ]
     }
 
@@ -68,10 +68,7 @@ impl Pane for AudioPane {
 }
 
 /// The volume of everything, and what files open with.
-fn volume_rows(view: &mut SettingsView, s: &Settings, cx: &mut Context<SettingsView>) -> Vec<Row> {
-    let presets = equalizer::presets(&s.equalizer_presets).into_iter();
-    let presets = presets.map(|preset| (Some(preset.name.clone()), preset.name.into()));
-    let presets = std::iter::once((None, "Off".into())).chain(presets);
+fn volume_rows(view: &mut SettingsView, s: &Settings) -> Vec<Row> {
     vec![
         row_for(
             &setting::MAX_VOLUME,
@@ -105,20 +102,17 @@ fn volume_rows(view: &mut SettingsView, s: &Settings, cx: &mut Context<SettingsV
                 .on_toggle(|&on, _, cx| set(&setting::SAME_LOUDNESS, on, cx)),
         )
         .found_by(["replaygain", "r128", "lufs", "normalize"]),
-        row_for(
-            &setting::EQUALIZER,
-            None,
-            select_of(
-                view,
-                "equalizer",
-                &setting::EQUALIZER,
-                presets.collect(),
-                &s.equalizer,
-                cx,
-            ),
-        )
-        .found_by(["eq", "bass", "treble", "preset"]),
     ]
+}
+
+/// The controls of the equalizer that new files start with.
+fn equalizer_row(view: &SettingsView) -> Row {
+    let titles = [&setting::EQUALIZER_ON, &setting::EQUALIZER_BANDS];
+    Row::custom(
+        view.equalizer.clone(),
+        titles.map(|field| field.title.as_ref()),
+    )
+    .found_by(["eq", "bass", "treble", "preset", "save", "load"])
 }
 
 /// The output picked, whether Plays waits for it, and the one it plays

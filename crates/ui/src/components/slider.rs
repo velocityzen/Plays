@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Corner, CursorStyle, DispatchPhase, Div, ElementId, Entity, Hitbox,
-    HitboxBehavior, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent,
+    AnyElement, App, Axis, Bounds, Corner, CursorStyle, DispatchPhase, Div, ElementId, Entity,
+    Hitbox, HitboxBehavior, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseExitEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window, anchored, canvas, deferred,
     div, px, relative,
 };
@@ -341,6 +341,7 @@ impl RenderOnce for Slider {
                     }),
             )
             .child(drag_area(
+                Axis::Horizontal,
                 inset,
                 self.snap,
                 (dragging, part_drag),
@@ -421,7 +422,7 @@ fn render_knob(value: f32, width: Pixels, height: Pixels, color: Hsla) -> Div {
 
 /// What an arrow does to a slider at `value`: moves it a step, ← or ↓
 /// down and → or ↑ up, as far as its ends, and lets go there.
-fn arrows(
+pub(super) fn arrows(
     value: f32,
     on_change: ChangeHandler,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
@@ -511,9 +512,18 @@ pub(super) struct Travel {
 impl Travel {
     /// Between `inset` from either end of `bounds`.
     pub(super) fn within(bounds: Bounds<Pixels>, inset: Pixels) -> Self {
+        Self::along(Axis::Horizontal, bounds, inset)
+    }
+
+    /// Between `inset` from either end of `bounds`, to the right or up.
+    fn along(axis: Axis, bounds: Bounds<Pixels>, inset: Pixels) -> Self {
+        let (from, length) = match axis {
+            Axis::Horizontal => (bounds.origin, bounds.size.width),
+            Axis::Vertical => (bounds.bottom_left(), bounds.size.height),
+        };
         Self {
-            left: bounds.left() + inset,
-            width: (bounds.size.width - inset * 2.).max(px(0.)),
+            left: place(axis, from) + inset,
+            width: (length - inset * 2.).max(px(0.)),
         }
     }
 
@@ -531,11 +541,20 @@ impl Travel {
     }
 }
 
-/// Where the mouse drags the slider: a press on it starts a slide, which
+/// How far `position` is along `axis`, which goes to the right or up.
+fn place(axis: Axis, position: Point<Pixels>) -> Pixels {
+    match axis {
+        Axis::Horizontal => position.x,
+        Axis::Vertical => -position.y,
+    }
+}
+
+/// Where the mouse drags the slider along `axis`: a press on it starts a slide, which
 /// follows the mouse wherever it goes until the button is let go. With
 /// `snap`, some points and how near, the mouse near a point is on it. The
 /// tip follows a drag of a dot too.
-fn drag_area(
+pub(super) fn drag_area(
+    axis: Axis,
     inset: Pixels,
     snap: Option<(Vec<f32>, Pixels)>,
     (dragging, part_drag): (Rc<Cell<bool>>, Option<PartDrag>),
@@ -547,9 +566,9 @@ fn drag_area(
         move |bounds, hitbox, window, _| {
             window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
             // Where the knob's center would be under the mouse.
-            let travel = Travel::within(bounds, inset);
+            let travel = Travel::along(axis, bounds, inset);
             let fraction = Rc::new(move |position: Point<Pixels>| -> f32 {
-                let value = travel.value(position.x);
+                let value = travel.value(place(axis, position));
                 match &snap {
                     Some((points, within)) if travel.width > px(0.) => {
                         snapped(value, points, *within / travel.width)

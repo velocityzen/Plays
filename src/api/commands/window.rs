@@ -133,7 +133,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.close",
         "Close Window",
         "Close the window and the files in it. If you name no window, close the window in front, \
-         which can also be Settings, About or a block's console window.",
+         which can also be Settings, About, or a block's console or equalizer window.",
         Scope::AnyWindow,
         close,
     )
@@ -142,6 +142,7 @@ pub const COMMANDS: &[Spec] = &[
         "window.closed",
         "window.active_changed",
         "block.console.window.off",
+        "block.audio.equalizer.window.off",
     ])
     // ⌘W closes the file in front, and this where there's none.
     .keys(&["secondary-alt-w", "secondary-w"]),

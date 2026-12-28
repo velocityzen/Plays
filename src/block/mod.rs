@@ -26,6 +26,7 @@ mod cover_colors;
 mod cover_turn;
 mod drag_view;
 mod equalizer_view;
+mod equalizer_window_view;
 mod graveyard;
 mod header_view;
 mod osd_view;
@@ -54,7 +55,9 @@ pub use block::received::PlayedAs;
 pub use block::saved::{SavedBlock, Saving};
 pub use block::screenshot;
 pub use block::{Block, BlockEvent};
-use block::{cast, console, console_window, osd, playlist_editing, playlist_window, skip};
+use block::{
+    cast, console, console_window, equalizer_window, osd, playlist_editing, playlist_window, skip,
+};
 pub use block_view::{BlockLayout, BlockView, BlockViewEvent};
 #[cfg(test)]
 pub(crate) use cast::CAST_POLL;
@@ -64,6 +67,8 @@ pub use cast::cast_to;
 pub(crate) use cast::{pair_and_cast, trust_and_cast};
 pub use console_window::turn_console_window;
 pub use drag_view::{DraggedBlock, move_window_once_dragged};
+pub use equalizer_view::{Edits, EqualizerView};
+pub use equalizer_window::turn_equalizer_window;
 pub use graveyard::Graveyard;
 pub use osd_view::update_note;
 pub use playlist_editing::PlaylistRow;

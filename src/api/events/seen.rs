@@ -131,6 +131,8 @@ pub struct BlockSeen {
     pub console: bool,
     /// Whether the console window of the block is open.
     pub console_window: bool,
+    /// Whether the equalizer window of the block is open.
+    pub equalizer_window: bool,
     /// The files that the block plays one after another, in the form that
     /// `block.playlist.ls` returns.
     pub playlist: Arc<Value>,
@@ -493,6 +495,10 @@ fn block_changes(
     if let Some(old) = old {
         let console = ["block.console.on", "block.console.off"];
         let console_window = ["block.console.window.on", "block.console.window.off"];
+        let equalizer_window = [
+            "block.audio.equalizer.window.on",
+            "block.audio.equalizer.window.off",
+        ];
         let playlist_window = ["block.playlist.window.on", "block.playlist.window.off"];
         let looping = ["block.playback.loop.on", "block.playback.loop.off"];
         let ab_loops = ["block.playback.ab_loop.on", "block.playback.ab_loop.off"];
@@ -506,6 +512,11 @@ fn block_changes(
                 old.console_window,
                 block.console_window,
                 console_window,
+            ))
+            .chain(switched(
+                old.equalizer_window,
+                block.equalizer_window,
+                equalizer_window,
             ))
             .chain(switched(
                 old.playlist_window,

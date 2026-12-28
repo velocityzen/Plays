@@ -15,7 +15,7 @@ mod subtitles;
 pub mod video;
 pub mod window;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Context};
 use serde::Deserialize;
@@ -222,15 +222,18 @@ const ADD_FILE: &[Arg] = &[Arg::optional(
 )
 .path()];
 
+/// The error of a `path` that `command` can't tell the folder of.
+fn no_full_path(command: &'static str, path: &Path) -> Error {
+    let why = format!("{}: give a file's full path", path.display());
+    Error::bad_args(command, why)
+}
+
 /// Add the `kind` of tracks of the file `args` name, or of one asked for,
 /// and play the first, as `Block::add_file` does.
 fn add_file(args: Args, kind: TrackKind, block: &mut Block, cx: &mut Context<Block>) -> Outcome {
     let AddFile { path } = args.read()?;
     match path {
-        Some(path) if !path.is_absolute() => {
-            let why = format!("{}: give a file's full path", path.display());
-            Err(Error::bad_args(args.command, why))
-        }
+        Some(path) if !path.is_absolute() => Err(no_full_path(args.command, &path)),
         Some(path) => {
             block.add_file(path, kind, cx);
             done()

@@ -1,9 +1,9 @@
 //! The sound effects of a block, which each file keeps.
 
-use gpui::{App, Context};
+use gpui::{App, Context, PathPromptOptions};
 
 use super::Block;
-use crate::equalizer::{self, BAND_NAMES, Preset};
+use crate::equalizer::{self, BAND_NAMES, OwnPresets, Preset};
 use crate::settings::Settings;
 use media::loudness::loudness_gain;
 use media::{Bands, Effects, Equalizer, Source};
@@ -11,14 +11,9 @@ use media::{Bands, Effects, Equalizer, Source};
 /// The effects that a new block starts with, as Settings say.
 pub(super) fn as_set(cx: &App) -> Effects {
     let settings = cx.global::<Settings>();
-    let preset = (settings.equalizer.as_deref())
-        .and_then(|name| equalizer::preset(name, &settings.equalizer_presets));
     Effects {
         same_loudness: settings.same_loudness,
-        equalizer: preset.map_or_else(Equalizer::default, |preset| Equalizer {
-            on: true,
-            bands: preset.bands,
-        }),
+        equalizer: settings.equalizer,
         ..Effects::default()
     }
 }
@@ -97,6 +92,30 @@ impl Block {
     /// If the block has no sound, a note says so and nothing changes.
     pub fn set_equalizer_preset(&mut self, preset: &Preset, cx: &mut Context<Self>) {
         self.set_bands(preset.bands, format!("Equalizer: {}", preset.name), cx);
+    }
+
+    /// Asks the user for a file with a preset, adds it to the presets of the
+    /// user, and sets the equalizer as it says. If the file has no preset, a
+    /// note says so.
+    pub fn ask_for_equalizer_preset(&mut self, cx: &mut Context<Self>) {
+        if !self.has_sound_to_change(cx) {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Load".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let path = paths.await.ok()?.ok()??.into_iter().next()?;
+            this.update(cx, |block, cx| match OwnPresets::add_file(&path, cx) {
+                Ok(preset) => block.set_equalizer_preset(&preset, cx),
+                Err(why) => block.note(why, cx),
+            })
+            .ok()
+        })
+        .detach();
     }
 
     /// Sets the gain of the band at `index` in decibels, turns the equalizer

@@ -120,6 +120,7 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "app.notes.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.app.notes.on?, string?
 ---@overload fun(event: "app.notes.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.app.notes.off?, string?
 ---@overload fun(event: "app.quit", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.app.quit?, string?
+---@overload fun(event: "app.equalizer.presets_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.app.equalizer.presets_changed?, string?
 ---@overload fun(event: "window.created", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.created?, string?
 ---@overload fun(event: "window.closed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.closed?, string?
 ---@overload fun(event: "window.label_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.window.label_changed?, string?
@@ -196,6 +197,8 @@ function plays.sleep(seconds) end
 ---@overload fun(event: "block.audio.equalizer.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.on?, string?
 ---@overload fun(event: "block.audio.equalizer.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.off?, string?
 ---@overload fun(event: "block.audio.equalizer_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer_changed?, string?
+---@overload fun(event: "block.audio.equalizer.window.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.window.on?, string?
+---@overload fun(event: "block.audio.equalizer.window.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.window.off?, string?
 ---@overload fun(event: "block.audio.same_loudness.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.off?, string?
 ---@overload fun(event: "block.audio.skip_silence.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.skip_silence.on?, string?
 ---@overload fun(event: "block.audio.skip_silence.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.skip_silence.off?, string?
@@ -238,6 +241,7 @@ function plays.mark() end
 ---@overload fun(event: "app.notes.on", handler: fun(ctx: plays.Context, event: plays.Event.app.notes.on))
 ---@overload fun(event: "app.notes.off", handler: fun(ctx: plays.Context, event: plays.Event.app.notes.off))
 ---@overload fun(event: "app.quit", handler: fun(ctx: plays.Context, event: plays.Event.app.quit))
+---@overload fun(event: "app.equalizer.presets_changed", handler: fun(ctx: plays.Context, event: plays.Event.app.equalizer.presets_changed))
 ---@overload fun(event: "window.created", handler: fun(ctx: plays.Context, event: plays.Event.window.created))
 ---@overload fun(event: "window.closed", handler: fun(ctx: plays.Context, event: plays.Event.window.closed))
 ---@overload fun(event: "window.label_changed", handler: fun(ctx: plays.Context, event: plays.Event.window.label_changed))
@@ -314,6 +318,8 @@ function plays.mark() end
 ---@overload fun(event: "block.audio.equalizer.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer.on))
 ---@overload fun(event: "block.audio.equalizer.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer.off))
 ---@overload fun(event: "block.audio.equalizer_changed", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer_changed))
+---@overload fun(event: "block.audio.equalizer.window.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer.window.on))
+---@overload fun(event: "block.audio.equalizer.window.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.equalizer.window.off))
 ---@overload fun(event: "block.audio.same_loudness.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.same_loudness.off))
 ---@overload fun(event: "block.audio.skip_silence.on", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.skip_silence.on))
 ---@overload fun(event: "block.audio.skip_silence.off", handler: fun(ctx: plays.Context, event: plays.Event.block.audio.skip_silence.off))
@@ -428,7 +434,10 @@ function plays.exec.start(argv, options) end
 ---| "app.next_episode_countdown.toggle" # Show/Hide Next Episode Countdown
 ---| "app.next_episode_countdown.on" # Show Next Episode Countdown
 ---| "app.next_episode_countdown.off" # Hide Next Episode Countdown
+---| "app.equalizer.save_preset" # Save Equalizer Preset for New Files
+---| "app.equalizer.load_preset" # Add Equalizer Preset File
 ---| "app.equalizer.delete_preset" # Delete Equalizer Preset
+---| "app.equalizer.reveal_presets" # Show Equalizer Preset Files
 ---| "app.equalizer.ls" # List Equalizer Presets
 ---| "window.ls" # List Windows
 ---| "window.inspect" # Inspect Window
@@ -678,6 +687,10 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.equalizer.set_preset" # Equalizer Preset
 ---| "block.audio.equalizer.set_band" # Equalizer Band
 ---| "block.audio.equalizer.save_preset" # Save Equalizer Preset
+---| "block.audio.equalizer.load_preset" # Load Equalizer Preset…
+---| "block.audio.equalizer.window.toggle" # Show/Hide Equalizer Window
+---| "block.audio.equalizer.window.on" # Show Equalizer Window
+---| "block.audio.equalizer.window.off" # Close Equalizer Window
 ---| "window.audio.volume_up" # Volume Up in Window
 ---| "window.audio.volume_down" # Volume Down in Window
 ---| "window.audio.set_volume" # Set Volume in Window
@@ -897,6 +910,7 @@ function plays.exec.start(argv, options) end
 ---| "app.notes.on" # Every block now shows notes on what a shortcut changed, as Settings set it.
 ---| "app.notes.off" # Every block now shows no notes on what a shortcut changed, as Settings set it.
 ---| "app.quit" # Plays is quitting. This event comes last, after the closing event of each window that is still open.
+---| "app.equalizer.presets_changed" # Your own presets of the equalizer changed.
 ---| "window.created" # A player window opened.
 ---| "window.closed" # A player window closed. Plays tells this after it tells that each of its blocks closed.
 ---| "window.label_changed" # A window got a label, or lost its label.
@@ -973,6 +987,8 @@ function plays.exec.start(argv, options) end
 ---| "block.audio.equalizer.on" # The equalizer of a block was turned on.
 ---| "block.audio.equalizer.off" # The equalizer of a block was turned off.
 ---| "block.audio.equalizer_changed" # The bands of a block's equalizer changed.
+---| "block.audio.equalizer.window.on" # A block's equalizer window opened.
+---| "block.audio.equalizer.window.off" # A block's equalizer window closed, but the block did not close.
 ---| "block.audio.same_loudness.off" # A block plays every file as loud as it is again.
 ---| "block.audio.skip_silence.on" # A block plays the pauses in its sound faster.
 ---| "block.audio.skip_silence.off" # A block plays the pauses in its sound as long as they are again.
@@ -1388,6 +1404,22 @@ do
   ---@class plays.app.equalizer
   local node = {}
 
+  ---**Save Equalizer Preset for New Files**
+  ---
+  ---Save the equalizer bands that new files start with as a preset of your own. This replaces your preset with the same name.
+  ---@param args plays.app.equalizer.save_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.save_preset(args) end
+
+  ---**Add Equalizer Preset File**
+  ---
+  ---Copy a file with a preset to your own presets. The file has the text format of Equalizer APO, which many programs write.
+  ---@param args plays.app.equalizer.load_preset.Args
+  ---@return any? result The name of the preset: the name of the file, with a number if you have a different preset with that name.
+  ---@return string? why Why not, if it failed.
+  function node.load_preset(args) end
+
   ---**Delete Equalizer Preset**
   ---
   ---Delete an equalizer preset of your own. The files that use it keep their bands.
@@ -1395,6 +1427,13 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.delete_preset(args) end
+
+  ---**Show Equalizer Preset Files**
+  ---
+  ---Show the folder with your equalizer presets in the file manager of the system. Each preset is a text file of Equalizer APO, and each such file that you put there is a preset.
+  ---@return any? result The path of the folder.
+  ---@return string? why Why not, if it failed.
+  function node.reveal_presets() end
 
   ---**List Equalizer Presets**
   ---
@@ -2422,6 +2461,7 @@ end
 
 do
   ---@class plays.block.audio.equalizer
+  ---@field window plays.block.audio.equalizer.window
   local node = {}
 
   ---**Equalizer**
@@ -2471,6 +2511,43 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.save_preset(args) end
+
+  ---**Load Equalizer Preset…**
+  ---
+  ---Copy a file with a preset to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file has the text format of Equalizer APO, which many programs write. With no path, Plays asks for one.
+  ---@param args? plays.block.audio.equalizer.load_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.load_preset(args) end
+end
+
+do
+  ---@class plays.block.audio.equalizer.window
+  local node = {}
+
+  ---**Show/Hide Equalizer Window**
+  ---
+  ---Show the block's equalizer window beside the window that the block is in, or close it. There you can set each band, and pick, save, load and delete presets.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle(args) end
+
+  ---**Show Equalizer Window**
+  ---
+  ---Show the block's equalizer window beside the window that the block is in. There you can set each band, and pick, save, load and delete presets. If it is open already, it comes to the front.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on(args) end
+
+  ---**Close Equalizer Window**
+  ---
+  ---Close the block's equalizer window, unless it is closed already.
+  ---@param args? plays.OnBlock
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off(args) end
 end
 
 do
@@ -3983,7 +4060,7 @@ do
 
   ---**Close Window**
   ---
-  ---Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About or a block's console window.
+  ---Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About, or a block's console or equalizer window.
   ---@param args? plays.OnWindow
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5339,6 +5416,7 @@ end
 
 do
   ---@class plays.Block.audio.equalizer
+  ---@field window plays.Block.audio.equalizer.window
   local node = {}
 
   ---**Equalizer**
@@ -5385,6 +5463,40 @@ do
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.save_preset(args) end
+
+  ---**Load Equalizer Preset…**
+  ---
+  ---Copy a file with a preset to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file has the text format of Equalizer APO, which many programs write. With no path, Plays asks for one.
+  ---@param args? plays.Block.audio.equalizer.load_preset.Args
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.load_preset(args) end
+end
+
+do
+  ---@class plays.Block.audio.equalizer.window
+  local node = {}
+
+  ---**Show/Hide Equalizer Window**
+  ---
+  ---Show the block's equalizer window beside the window that the block is in, or close it. There you can set each band, and pick, save, load and delete presets.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.toggle() end
+
+  ---**Show Equalizer Window**
+  ---
+  ---Show the block's equalizer window beside the window that the block is in. There you can set each band, and pick, save, load and delete presets. If it is open already, it comes to the front.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.on() end
+
+  ---**Close Equalizer Window**
+  ---
+  ---Close the block's equalizer window, unless it is closed already.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.off() end
 end
 
 do
@@ -6613,6 +6725,8 @@ do
   ---@overload fun(event: "audio.equalizer.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.on?, string?
   ---@overload fun(event: "audio.equalizer.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.off?, string?
   ---@overload fun(event: "audio.equalizer_changed", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer_changed?, string?
+  ---@overload fun(event: "audio.equalizer.window.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.window.on?, string?
+  ---@overload fun(event: "audio.equalizer.window.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.equalizer.window.off?, string?
   ---@overload fun(event: "audio.same_loudness.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.same_loudness.off?, string?
   ---@overload fun(event: "audio.skip_silence.on", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.skip_silence.on?, string?
   ---@overload fun(event: "audio.skip_silence.off", filter?: plays.Filter, timeout?: number, mark?: integer): plays.Event.block.audio.skip_silence.off?, string?
@@ -6783,6 +6897,8 @@ end
 ---| "audio.equalizer.on"
 ---| "audio.equalizer.off"
 ---| "audio.equalizer_changed"
+---| "audio.equalizer.window.on"
+---| "audio.equalizer.window.off"
 ---| "audio.same_loudness.off"
 ---| "audio.skip_silence.on"
 ---| "audio.skip_silence.off"
@@ -8025,7 +8141,7 @@ do
 
   ---**Close Window**
   ---
-  ---Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About or a block's console window.
+  ---Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About, or a block's console or equalizer window.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.close() end
@@ -8398,6 +8514,12 @@ end
 ---@class plays.app.fit.Args
 ---@field fit "fit"|"fill" `fit` shows the whole picture. `fill` fills the block and crops the edges of the picture.
 
+---@class plays.app.equalizer.save_preset.Args
+---@field name string The name for the preset.
+
+---@class plays.app.equalizer.load_preset.Args
+---@field path string The path of the Equalizer APO file. From where the script runs, or from `~`.
+
 ---@class plays.app.equalizer.delete_preset.Args
 ---@field preset string The name of the preset, such as Bass Boost.
 
@@ -8644,6 +8766,11 @@ end
 
 ---@class plays.block.audio.equalizer.save_preset.Args: plays.Block.audio.equalizer.save_preset.Args, plays.OnBlock
 
+---@class plays.Block.audio.equalizer.load_preset.Args
+---@field path? string The path of the Equalizer APO file. With none, you pick the file in a dialog. From where the script runs, or from `~`.
+
+---@class plays.block.audio.equalizer.load_preset.Args: plays.Block.audio.equalizer.load_preset.Args, plays.OnBlock
+
 ---@class plays.Window.audio.set_volume.Args
 ---@field volume number How loud the sound is, in percent. 100 is the volume of the file. Above 100, loud moments are limited so that they do not distort. From 0 to 200.
 
@@ -8859,6 +8986,10 @@ end
 
 ---Plays is quitting. This event comes last, after the closing event of each window that is still open.
 ---@class plays.Event.app.quit
+
+---Your own presets of the equalizer changed.
+---@class plays.Event.app.equalizer.presets_changed
+---@field own any The names of your own presets, in the order of the alphabet.
 
 ---A player window opened.
 ---@class plays.Event.window.created
@@ -9380,6 +9511,20 @@ end
 ---@field block_id string Its block's id.
 ---@field block_title string Its block's title, as its header shows it.
 ---@field bands any The gain of each band in decibels, from 31 Hz to 16 kHz.
+
+---A block's equalizer window opened.
+---@class plays.Event.block.audio.equalizer.window.on
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
+
+---A block's equalizer window closed, but the block did not close.
+---@class plays.Event.block.audio.equalizer.window.off
+---@field window_id string Its window's id.
+---@field window_title string Its window's title, as its title bar shows it.
+---@field block_id string Its block's id.
+---@field block_title string Its block's title, as its header shows it.
 
 ---A block plays every file as loud as it is again.
 ---@class plays.Event.block.audio.same_loudness.off

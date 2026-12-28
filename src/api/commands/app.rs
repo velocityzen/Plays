@@ -646,6 +646,15 @@ pub const EVENTS: &[EventKind] = &[
         &[],
     )
     .causes(&["Plays quitting from the Dock or with the system"]),
+    EventKind::app(
+        "app.equalizer.presets_changed",
+        "Your own presets of the equalizer changed.",
+        &[EventField::new(
+            "own",
+            "The names of your own presets, in the order of the alphabet.",
+        )],
+    )
+    .causes(&["a change that Plays finds in the folder of the presets"]),
 ];
 
 /// Put `text` on the clipboard, handing it back.

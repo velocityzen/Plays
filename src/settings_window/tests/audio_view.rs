@@ -99,36 +99,31 @@ fn new_files_play_at_the_same_loudness_if_its_turned_on(cx: &mut TestAppContext)
     assert!(!on(&mut settings));
 }
 
+/// The equalizer for new files is set there, and kept in the settings.
 #[gpui::test]
-fn new_files_have_the_equalizer_preset_picked(cx: &mut TestAppContext) {
+fn new_files_have_the_equalizer_that_is_set(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
-    cx.update(|_, cx| {
-        Settings::update(cx, Save::Later, |s| {
-            let bands = media::Bands::FLAT.with_gain(3, 2.0);
-            s.equalizer_presets.insert("Kitchen".to_owned(), bands);
-        })
-    });
     let mut settings = open_settings(&mut cx);
-    let picked =
-        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().equalizer.clone());
+    let now = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().equalizer);
     click(&mut settings, "pane-Audio");
-    let pick = |cx: &mut VisualTestContext, row| {
-        testing::scroll_to(cx, "equalizer");
-        click(cx, "equalizer");
-        testing::scroll_to(cx, row);
-        click(cx, row);
-        cx.run_until_parked();
-        assert!(!shows(cx, row), "its menu closed");
-    };
-    assert_eq!(picked(&mut settings), None);
-    pick(&mut settings, "equalizer-Bass Boost");
-    assert_eq!(picked(&mut settings).as_deref(), Some("Bass Boost"));
-    pick(&mut settings, "equalizer-Kitchen");
-    assert_eq!(
-        picked(&mut settings).as_deref(),
-        Some("Kitchen"),
-        "the user's"
-    );
-    pick(&mut settings, "equalizer-Off");
-    assert_eq!(picked(&mut settings), None);
+    testing::scroll_to(&mut settings, "equalizer");
+    click(&mut settings, "equalizer");
+    settings.run_until_parked();
+    assert!(now(&mut settings).on);
+    testing::scroll_to(&mut settings, "equalizer-bands");
+    let up = gpui::point(px(0.), px(-20.));
+    testing::drag_by(&mut settings, "equalizer-band-62", up);
+    settings.run_until_parked();
+    let gains = now(&mut settings).bands.gains();
+    assert!(gains[1] > 1.0 && gains[2..] == [0.0; 8], "{gains:?}");
+
+    // What to call a preset is asked over all of Settings, not in the pane.
+    testing::scroll_to(&mut settings, "equalizer-save-preset");
+    click(&mut settings, "equalizer-save-preset");
+    settings.run_until_parked();
+    let sheet = testing::find(&mut settings, "save-preset");
+    let room = settings.update(|window, _| window.viewport_size());
+    assert!(sheet.top() >= px(0.) && sheet.bottom() <= room.height);
+    let middle = (sheet.center().x - room.width / 2.).abs();
+    assert!(middle < px(2.), "{sheet:?} in {room:?}");
 }

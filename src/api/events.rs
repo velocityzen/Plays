@@ -55,6 +55,7 @@ pub use seen::{
 
 use super::commands::{self, cast, output};
 use super::{Invocation, target};
+use crate::equalizer::OwnPresets;
 use crate::hotkeys::{self, Hotkeys};
 use crate::id::Id;
 use crate::settings::{FloatOnTop, Settings, fields};
@@ -245,6 +246,7 @@ impl Global for Events {}
 /// once, as the app starts.
 pub fn register(cx: &mut App) {
     cx.observe_global::<Settings>(settings_changed).detach();
+    cx.observe_global::<OwnPresets>(presets_changed).detach();
 }
 
 /// Starts to listen to the events of `scope`, and returns the receiver for
@@ -525,6 +527,13 @@ pub fn client_left(client: u64, cx: &App) {
         &Event::app("app.client_left", json!({"client_id": client})),
         cx,
     );
+}
+
+/// Tell that the user's presets of the equalizer changed.
+fn presets_changed(cx: &mut App) {
+    let names: Vec<&str> = OwnPresets::of(cx).iter().map(|(name, _)| name).collect();
+    let changed = Event::app("app.equalizer.presets_changed", json!({"own": names}));
+    tell(&changed, cx);
 }
 
 /// Each way player windows float on top, and the events of it starting

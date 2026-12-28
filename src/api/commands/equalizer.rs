@@ -1,18 +1,22 @@
 //! Commands for the equalizer of a block (`block.audio.equalizer.`), and for
-//! its presets.
+//! its presets (`app.equalizer.`).
+
+use std::io;
+use std::path::{Path, PathBuf};
 
 use gpui::App;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Switch, done};
+use super::{Switch, done, no_full_path};
 use crate::api::Error;
 use crate::api::args::{Arg, Kind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
-use crate::api::target;
-use crate::equalizer::{self, Preset};
+use crate::api::target::{self, Target};
+use crate::block::turn_equalizer_window;
+use crate::equalizer::{self, OwnPresets, Preset};
 use crate::player_window::all::Blocks;
-use crate::settings::{Save, Settings};
+use crate::settings::Settings;
 use media::{BANDS, Bands};
 
 /// The name of each band in the commands: its frequency in Hz.
@@ -45,9 +49,27 @@ const NAME: &[Arg] = &[Arg::required(
     Kind::Text,
     "The name for the preset.",
 )];
+const FILE: &[Arg] =
+    &[Arg::required("path", Kind::Text, "The path of the Equalizer APO file.").path()];
+const FILE_OR_ASK: &[Arg] = &[Arg::optional(
+    "path",
+    Kind::Text,
+    "The path of the Equalizer APO file. With none, you pick the file in a dialog.",
+)
+.path()];
 
 /// Other words for the equalizer, to find its commands by.
 const EQUALIZER: &[&str] = &["eq", "bass", "treble", "tone", "bands", "sound"];
+/// Other words for the files with presets.
+const FILES: &[&str] = &[
+    "eq",
+    "apo",
+    "autoeq",
+    "import",
+    "open",
+    "headphones",
+    "file",
+];
 
 /// The commands for the equalizer.
 pub const COMMANDS: &[Spec] = &[
@@ -142,12 +164,109 @@ pub const COMMANDS: &[Spec] = &[
         |args, block, _, cx| {
             let NameArgs { name } = args.read()?;
             let name = equalizer::own_name(&name).map_err(Error::failed)?;
-            save(&name, block.effects().equalizer.bands, cx);
+            let bands = block.effects().equalizer.bands;
+            OwnPresets::save(&name, bands, cx).map_err(failed("save"))?;
             done()
         },
     )
-    .tells(&["app.settings.changed"])
+    .tells(&["app.equalizer.presets_changed"])
     .keywords(EQUALIZER),
+    Spec::block_with(
+        "block.audio.equalizer.load_preset",
+        "Load Equalizer Preset…",
+        "Copy a file with a preset to your own presets, set all bands of the equalizer as it \
+         says, and turn the equalizer on. The file has the text format of Equalizer APO, which \
+         many programs write. With no path, Plays asks for one.",
+        FILE_OR_ASK,
+        |args, block, _, cx| {
+            let command = args.command;
+            let OptionalPathArgs { path } = args.read()?;
+            match path {
+                Some(path) => {
+                    let preset = add_file(command, &path, cx)?;
+                    block.set_equalizer_preset(&preset, cx);
+                }
+                None => block.ask_for_equalizer_preset(cx),
+            }
+            done()
+        },
+    )
+    .tells(&[
+        "app.equalizer.presets_changed",
+        "block.audio.equalizer_changed",
+        "block.audio.equalizer.on",
+    ])
+    .keywords(FILES),
+    Spec::custom(
+        "block.audio.equalizer.window.toggle",
+        "Show/Hide Equalizer Window",
+        "Show the block's equalizer window beside the window that the block is in, or close it. \
+         There you can set each band, and pick, save, load and delete presets.",
+        Scope::Block,
+        |_, target, cx| turn_window(Switch::Toggle, target, cx),
+    )
+    .tells(&[
+        "block.audio.equalizer.window.on",
+        "block.audio.equalizer.window.off",
+    ])
+    .keywords(EQUALIZER)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| json!(block.shows_equalizer_window()))
+    }),
+    Spec::custom(
+        "block.audio.equalizer.window.on",
+        "Show Equalizer Window",
+        "Show the block's equalizer window beside the window that the block is in. There you can \
+         set each band, and pick, save, load and delete presets. If it is open already, it comes \
+         to the front.",
+        Scope::Block,
+        |_, target, cx| turn_window(Switch::On, target, cx),
+    )
+    .tells(&["block.audio.equalizer.window.on"])
+    .keywords(EQUALIZER),
+    Spec::custom(
+        "block.audio.equalizer.window.off",
+        "Close Equalizer Window",
+        "Close the block's equalizer window, unless it is closed already.",
+        Scope::Block,
+        |_, target, cx| turn_window(Switch::Off, target, cx),
+    )
+    .tells(&["block.audio.equalizer.window.off"])
+    .keywords(EQUALIZER),
+    Spec::app_with(
+        "app.equalizer.save_preset",
+        "Save Equalizer Preset for New Files",
+        "Save the equalizer bands that new files start with as a preset of your own. This replaces \
+         your preset with the same name.",
+        NAME,
+        |args, cx| {
+            let NameArgs { name } = args.read()?;
+            let name = equalizer::own_name(&name).map_err(Error::failed)?;
+            let bands = cx.global::<Settings>().equalizer.bands;
+            OwnPresets::save(&name, bands, cx).map_err(failed("save"))?;
+            done()
+        },
+    )
+    .tells(&["app.equalizer.presets_changed"])
+    .keywords(EQUALIZER),
+    Spec::app_with(
+        "app.equalizer.load_preset",
+        "Add Equalizer Preset File",
+        "Copy a file with a preset to your own presets. The file has the text format of Equalizer \
+         APO, which many programs write.",
+        FILE,
+        |args, cx| {
+            let command = args.command;
+            let PathArgs { path } = args.read()?;
+            Ok(json!(add_file(command, &path, cx)?.name))
+        },
+    )
+    .tells(&["app.equalizer.presets_changed"])
+    .keywords(FILES)
+    .returns(
+        "The name of the preset: the name of the file, with a number if you have a different \
+         preset with that name.",
+    ),
     Spec::app_with(
         "app.equalizer.delete_preset",
         "Delete Equalizer Preset",
@@ -159,15 +278,28 @@ pub const COMMANDS: &[Spec] = &[
                 let message = format!("“{}” comes with Plays, so it stays", preset.name);
                 return Err(Error::failed(message));
             }
-            Settings::update(cx, Save::Now, |settings| {
-                settings.equalizer_presets.remove(&preset.name);
-                settings.equalizer.take_if(|name| *name == preset.name);
-            });
+            OwnPresets::delete(&preset.name, cx).map_err(failed("delete"))?;
             done()
         },
     )
-    .tells(&["app.settings.changed"])
+    .tells(&["app.equalizer.presets_changed"])
     .keywords(EQUALIZER),
+    Spec::app_with(
+        "app.equalizer.reveal_presets",
+        "Show Equalizer Preset Files",
+        "Show the folder with your equalizer presets in the file manager of the system. Each \
+         preset is a text file of Equalizer APO, and each such file that you put there is a preset.",
+        &[],
+        |_, cx| {
+            let folder = OwnPresets::folder(cx).map_err(failed("show"))?;
+            // gpui's test platform can't.
+            #[cfg(not(test))]
+            cx.reveal_path(&folder);
+            Ok(json!(folder.display().to_string()))
+        },
+    )
+    .keywords(FILES)
+    .returns("The path of the folder."),
     Spec::query(
         "app.equalizer.ls",
         "List Equalizer Presets",
@@ -176,7 +308,8 @@ pub const COMMANDS: &[Spec] = &[
         "[{name, bands, own}]: each preset, with the gain of each band in decibels from 31 Hz to \
          16 kHz. `own` is true for a preset that you saved.",
         |_, _, cx| {
-            let presets = equalizer::presets(&cx.global::<Settings>().equalizer_presets);
+            OwnPresets::refresh(cx);
+            let presets = equalizer::presets(OwnPresets::of(cx));
             let listed = presets.into_iter().map(
                 |preset| json!({"name": preset.name, "bands": preset.bands, "own": preset.own}),
             );
@@ -202,6 +335,16 @@ struct NameArgs {
     name: String,
 }
 
+#[derive(Deserialize)]
+struct PathArgs {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct OptionalPathArgs {
+    path: Option<PathBuf>,
+}
+
 /// The index of the band that `args` name, checked already to be one, and its
 /// gain.
 fn band(args: Args) -> Result<(usize, f32), Error> {
@@ -215,26 +358,36 @@ fn band(args: Args) -> Result<(usize, f32), Error> {
 }
 
 /// The preset that `args` name.
-fn named(args: Args, cx: &App) -> Result<Preset, Error> {
+fn named(args: Args, cx: &mut App) -> Result<Preset, Error> {
     let PresetArgs { preset } = args.read()?;
-    equalizer::preset(&preset, &cx.global::<Settings>().equalizer_presets)
+    OwnPresets::refresh(cx);
+    equalizer::preset(&preset, OwnPresets::of(cx))
         .ok_or_else(|| Error::not_found("equalizer preset", preset))
 }
 
 /// The name of the preset with these `bands`, if there's one.
 fn preset_name(bands: Bands, cx: &App) -> Option<String> {
-    equalizer::preset_of(bands, &cx.global::<Settings>().equalizer_presets)
-        .map(|preset| preset.name)
+    equalizer::preset_of(bands, OwnPresets::of(cx)).map(|preset| preset.name)
 }
 
-/// Keep `bands` as the user's preset `name`, in place of one named so but for
-/// upper and lower case.
-fn save(name: &str, bands: Bands, cx: &mut App) {
-    Settings::update(cx, Save::Now, |settings| {
-        let presets = &mut settings.equalizer_presets;
-        presets.retain(|own, _| own.to_lowercase() != name.to_lowercase());
-        presets.insert(name.to_owned(), bands);
-    });
+/// Copy the file at `path`, which `command` got, to the user's presets.
+fn add_file(command: &'static str, path: &Path, cx: &mut App) -> Result<Preset, Error> {
+    if !path.is_absolute() {
+        return Err(no_full_path(command, path));
+    }
+    OwnPresets::add_file(path, cx).map_err(Error::failed)
+}
+
+/// The error of a file of a preset that can't be `done` to what's asked.
+fn failed(done: &'static str) -> impl FnOnce(io::Error) -> Error {
+    move |err| Error::failed(format!("Can't {done} the preset: {err}"))
+}
+
+/// Open or close the window of the block that `target` names.
+fn turn_window(switch: Switch, target: &Target, cx: &mut App) -> Outcome {
+    let (window, block) = target::block(target, cx)?;
+    turn_equalizer_window(&block, window.into(), |open| switch.turn(open), cx);
+    done()
 }
 
 fn set_preset_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {

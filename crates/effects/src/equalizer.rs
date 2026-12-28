@@ -210,6 +210,18 @@ impl<const N: usize> Bank<N> {
     }
 }
 
+/// The numbers of a filter that makes the sound around a frequency louder:
+/// those of the sound that comes in, and of what went out. The frequency is
+/// `turn` of a circle for each sample, `half` is the square root of the gain,
+/// and `width` how wide the filter is.
+pub(crate) fn peaking(turn: f64, width: f64, half: f64) -> ([f64; 3], [f64; 3]) {
+    let middle = -2.0 * turn.cos();
+    (
+        [1.0 + width * half, middle, 1.0 - width * half],
+        [1.0 + width / half, middle, 1.0 - width / half],
+    )
+}
+
 /// The filter of one band. It holds the last samples it took and gave, so that
 /// another with other numbers can go on from there.
 #[derive(Clone)]
@@ -228,11 +240,10 @@ impl<const N: usize> Filter<N> {
         let turn = 2.0 * PI * hertz.min(rate * HIGHEST) / rate;
         let half = 10.0f64.powf(gain / 40.0);
         let width = turn.sin() / (2.0 * Q);
-        let a0 = 1.0 + width / half;
-        let middle = -2.0 * turn.cos() / a0;
+        let (b, [a0, a1, a2]) = peaking(turn, width, half);
         Self {
-            b: [(1.0 + width * half) / a0, middle, (1.0 - width * half) / a0],
-            a: [middle, (1.0 - width / half) / a0],
+            b: b.map(|b| b / a0),
+            a: [a1 / a0, a2 / a0],
             taken: [[0.0; N]; 2],
             given: [[0.0; N]; 2],
         }

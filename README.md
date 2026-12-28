@@ -36,7 +36,8 @@ GPU-accelerated UI framework of Zed.
 - Volume up to 200%, or up to a maximum that you set, with a limiter that keeps loud moments from distorting
 - Night mode makes loud parts quieter and quiet parts louder. Dialogue boost makes the center channel of 5.1 and 7.1 sound louder. Each file keeps both
 - The same loudness for every file, from its ReplayGain or R128 tags, or measured. A setting turns it on for new files
-- An equalizer with 10 bands, presets for it, and presets of your own. Each file keeps its bands
+- An equalizer with 10 bands and presets, in a window beside the video. Each file keeps its bands. Settings has the equalizer for new files
+- Your own equalizer presets: save them, or load them from Equalizer APO files, such as those of AutoEq
 - Skip silence plays the pauses in the sound at 4 times the speed, with the picture. Each file keeps this
 - The keys 1 to 9 seek to 10% to 90% of the file
 - Loop (`L`) repeats the file. A-B Loop (⇧L) repeats the part between two points: `;` sets A, `'` sets B, and ⌥⇧L clears both. You can drag the points on the seek bar
@@ -169,6 +170,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md#building).
 - Subtitle files beside `Movie.mkv` become its tracks: `Movie.srt`, `Movie.en.srt`, `Movie.English.forced.ass`. They can also be in a `Subs` or `Subtitles` folder.
 - For cover art, Plays uses the art in the sound file. If there is none, it uses `cover.jpg` or `cover.png` beside the file, or `folder.jpg` or `folder.png`.
 - Settings are in `~/Library/Application Support/plays/settings.json` on macOS and in `~/.config/plays/settings.json` on Linux.
+- Your equalizer presets are in the folder `equalizer-presets` beside `settings.json`, each in a `.txt` file. A file that you copy there is a preset too.
 - Only one Plays runs at a time. `plays FILE…` gives the files to the running Plays.
 - To send a log of a cast that fails, quit Plays and start it from a terminal. On Linux, use `plays` instead of the path. The log goes to `plays.log`.
 

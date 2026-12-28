@@ -35,6 +35,7 @@ fn block(id: Id) -> BlockSeen {
         effects: Effects::default(),
         console: false,
         console_window: false,
+        equalizer_window: false,
         playlist: json!({"items": [], "playing": null, "next": null}).into(),
         in_playlist: false,
         playlist_window: false,
@@ -901,6 +902,7 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         deinterlace: true,
         console: true,
         console_window: true,
+        equalizer_window: true,
         playlist_window: true,
         ..here.clone()
     };
@@ -909,6 +911,7 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         [
             "block.console.on",
             "block.console.window.on",
+            "block.audio.equalizer.window.on",
             "block.playlist.window.on",
             "block.playback.loop.on",
             "block.video.deinterlace.on"
@@ -919,6 +922,7 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
         [
             "block.console.off",
             "block.console.window.off",
+            "block.audio.equalizer.window.off",
             "block.playlist.window.off",
             "block.playback.loop.off",
             "block.video.deinterlace.off"

@@ -5,6 +5,7 @@ use super::*;
 use crate::api::commands::audio::tests::playing;
 use crate::api::{self, Invocation};
 use crate::block::Block;
+use crate::files::{Folder, test_folder};
 use crate::testing::{fixture, silent_clip};
 use media::Equalizer;
 
@@ -59,8 +60,7 @@ fn bands_and_presets_are_set_for_a_block_or_each(cx: &mut TestAppContext) {
 
     let rock = json!({"preset": "rock"});
     ask("block.audio.equalizer.set_preset", rock.clone());
-    let preset = cx
-        .read(|cx| equalizer::preset("Rock", &cx.global::<Settings>().equalizer_presets).unwrap());
+    let preset = cx.read(|cx| equalizer::preset("Rock", OwnPresets::of(cx)).unwrap());
     assert_eq!(equalizers(&blocks, &cx), [off, bass, on(preset.bands)]);
     run("app.audio.equalizer.set_preset", rock, &cx).unwrap();
     let rocks = on(preset.bands);
@@ -165,22 +165,100 @@ fn the_users_presets_are_saved_and_deleted(cx: &mut TestAppContext) {
     let refused = delete("Rock").unwrap_err().to_string();
     assert_eq!(refused, "“Rock” comes with Plays, so it stays");
 
-    // Deleted, new files have none, and the file keeps its bands.
-    let starts_with = |name: Option<&str>| {
-        let args = json!({"key": "equalizer", "value": name});
-        run("app.settings.set", args, &cx).unwrap();
-    };
-    let new_files = || cx.read(|cx| cx.global::<Settings>().equalizer.clone());
-    starts_with(Some("kitchen"));
-    assert_eq!(new_files().as_deref(), Some("KITCHEN"));
+    // Deleted, the file keeps its bands.
     delete("kitchen").unwrap();
-    assert_eq!((own(), new_files()), (Vec::new(), None));
+    assert_eq!(own(), []);
+    assert!(delete("kitchen").unwrap_err().is_not_found());
     let bass = on(Bands::FLAT.with_gain(0, -2.0));
     assert_eq!(equalizers(&blocks, &cx), [bass]);
+}
 
-    // One that new files don't have leaves them theirs.
-    save("Attic").unwrap();
-    starts_with(Some("Jazz"));
-    delete("Attic").unwrap();
-    assert_eq!(new_files().as_deref(), Some("Jazz"));
+/// The bands of new files are a preset to save too, not those of a file.
+#[gpui::test]
+fn the_bands_for_new_files_are_saved_as_a_preset(cx: &mut TestAppContext) {
+    let (blocks, cx) = playing(vec![fixture("tone.m4a")], cx);
+    let bands = Bands::FLAT.with_gain(9, -3.0);
+    let set = json!({"key": "equalizer.bands", "value": bands});
+    run("app.settings.set", set, &cx).unwrap();
+    let save = |name: &str| run("app.equalizer.save_preset", json!({"name": name}), &cx);
+    save("Kitchen").unwrap();
+    assert!(save("Rock").is_err(), "it comes with Plays");
+    let own: Vec<_> = cx.read(|cx| {
+        let own = OwnPresets::of(cx).iter();
+        own.map(|(name, bands)| (name.to_owned(), bands)).collect()
+    });
+    assert_eq!(own, [("Kitchen".to_owned(), bands)]);
+    assert_eq!(equalizers(&blocks, &cx), [Equalizer::default()]);
+}
+
+/// A file with a preset is loaded for a block, or only added to the presets.
+#[gpui::test]
+fn a_preset_is_loaded_from_a_file(cx: &mut TestAppContext) {
+    let (blocks, mut cx) = playing(vec![fixture("tone.m4a")], cx);
+    let folder = test_folder("equalizer-load");
+    std::fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, gain: i32| {
+        let path = folder.join(name);
+        let text = format!("GraphicEQ: 20 {gain}; 1000 {gain}; 20000 {gain}");
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let quiet = write("Quiet.txt", -6);
+    let added = run("app.equalizer.load_preset", json!({"path": quiet}), &cx);
+    assert_eq!(added.unwrap(), json!("Quiet"));
+    assert_eq!(equalizers(&blocks, &cx), [Equalizer::default()]);
+    let other = folder.join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::rename(write("Quiet.txt", -3), other.join("Quiet.txt")).unwrap();
+    let load = json!({"path": other.join("Quiet.txt")});
+    run("block.audio.equalizer.load_preset", load, &cx).unwrap();
+    let quieter = on(cx.read(|cx| {
+        equalizer::preset("Quiet 2", OwnPresets::of(cx))
+            .unwrap()
+            .bands
+    }));
+    assert_eq!(equalizers(&blocks, &cx), [quieter]);
+
+    // With no path, the user picks the file, or none.
+    let ask = |cx: &mut VisualTestContext, answer: Option<PathBuf>| {
+        run("block.audio.equalizer.load_preset", Value::Null, cx).unwrap();
+        cx.simulate_paths_selection(|_| answer.map(|path| vec![path]));
+        cx.run_until_parked();
+    };
+    ask(&mut cx, None);
+    assert_eq!(equalizers(&blocks, &cx), [quieter]);
+    ask(&mut cx, Some(write("Loud.txt", 5)));
+    let loud = on(cx.read(|cx| equalizer::preset("Loud", OwnPresets::of(cx)).unwrap().bands));
+    assert_eq!(equalizers(&blocks, &cx), [loud]);
+    ask(&mut cx, Some(fixture("tone.m4a")));
+    assert_eq!(equalizers(&blocks, &cx), [loud], "no preset in it");
+    let said = blocks[0].read_with(&cx, |view, _| view.noted());
+    let said = said.expect("why not");
+    assert!(said.starts_with("Can't load tone.m4a: "), "{said}");
+
+    for (path, why) in [
+        ("Quiet.txt", "give a file's full path"),
+        ("/gone/Quiet.txt", "Can't load Quiet.txt: No such file"),
+    ] {
+        for command in [
+            "app.equalizer.load_preset",
+            "block.audio.equalizer.load_preset",
+        ] {
+            let refused = run(command, json!({"path": path}), &cx).unwrap_err();
+            assert!(refused.to_string().contains(why), "{command}: {refused}");
+        }
+    }
+    assert_eq!(equalizers(&blocks, &cx), [loud]);
+}
+
+/// Without a folder, as here, there's none to show.
+#[gpui::test]
+fn the_folder_of_the_presets_is_shown_if_there_is_one(cx: &mut TestAppContext) {
+    let (_, cx) = playing(vec![fixture("tone.m4a")], cx);
+    let show = || run("app.equalizer.reveal_presets", Value::Null, &cx);
+    assert!(show().is_err());
+    let folder = Folder::for_test("equalizer-reveal");
+    TestAppContext::update(&cx, |cx| cx.set_global(OwnPresets::load(&folder)));
+    let shown = show().unwrap();
+    assert!(std::path::Path::new(shown.as_str().unwrap()).is_dir());
 }

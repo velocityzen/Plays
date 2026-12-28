@@ -1,18 +1,14 @@
 //! The presets of the equalizer: those that Plays comes with, and the user's
-//! own, which Settings keep.
+//! own ([`OwnPresets`]).
 //!
 //! A preset is a name for the gain of each band. The names that Plays comes
 //! with are taken: no preset of the user can have one of them.
 
-use std::collections::BTreeMap;
-
+use super::OwnPresets;
 use media::{BANDS, Bands};
 
-/// The presets of the user, by name.
-pub type OwnPresets = BTreeMap<String, Bands>;
-
 /// The largest number of bytes in the name of a preset.
-const MAX_NAME_BYTES: usize = 63;
+pub(super) const MAX_NAME_BYTES: usize = 63;
 
 /// What each band is called, from the lowest to the highest.
 pub const BAND_NAMES: [&str; BANDS] = [
@@ -77,8 +73,8 @@ pub struct Preset {
 /// Returns all presets: those that Plays comes with, then those of the user by
 /// name.
 pub fn presets(own: &OwnPresets) -> Vec<Preset> {
-    let own = own.iter().map(|(name, &bands)| Preset {
-        name: name.clone(),
+    let own = own.iter().map(|(name, bands)| Preset {
+        name: name.to_owned(),
         bands,
         own: true,
     });
@@ -93,10 +89,14 @@ pub fn presets(own: &OwnPresets) -> Vec<Preset> {
         .collect()
 }
 
-/// Returns the preset with this name. Upper and lower case are the same.
+/// Returns the preset with this name. Upper and lower case are the same, but a
+/// preset with exactly this name comes first.
 pub fn preset(name: &str, own: &OwnPresets) -> Option<Preset> {
-    let name = name.trim().to_lowercase();
-    (presets(own).into_iter()).find(|preset| preset.name.to_lowercase() == name)
+    let name = name.trim();
+    let lower = name.to_lowercase();
+    let mut presets = presets(own);
+    presets.sort_by_key(|preset| preset.name != name);
+    (presets.into_iter()).find(|preset| preset.name.to_lowercase() == lower)
 }
 
 /// Returns the preset with exactly these bands. If there are several, the first
@@ -105,7 +105,8 @@ pub fn preset_of(bands: Bands, own: &OwnPresets) -> Option<Preset> {
     (presets(own).into_iter()).find(|preset| preset.bands == bands)
 }
 
-/// Returns `name` as the name of a preset of the user.
+/// Returns `name` as the name of a preset of the user. It is also the name of
+/// its file.
 ///
 /// # Errors
 ///
@@ -119,6 +120,9 @@ pub fn own_name(name: &str) -> Result<String, String> {
         return Err(format!(
             "A name has at most {MAX_NAME_BYTES} bytes and no control characters"
         ));
+    }
+    if name.contains('/') || name.starts_with('.') {
+        return Err("A name has no slash and does not start with a dot".to_owned());
     }
     let taken = |&&(own, _): &&(&str, _)| own.to_lowercase() == name.to_lowercase();
     match PRESETS.iter().find(taken) {
@@ -138,5 +142,5 @@ pub fn gain_label(gain: f32) -> String {
 }
 
 #[cfg(test)]
-#[path = "tests/equalizer.rs"]
+#[path = "tests/presets.rs"]
 mod tests;

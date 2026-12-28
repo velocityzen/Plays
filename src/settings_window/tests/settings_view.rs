@@ -402,11 +402,11 @@ fn every_setting_shows_on_its_pane_by_its_title_in_the_order_listed() {
         let mut above = px(0.);
         for field in fields.iter().filter(|field| field.pane == pane.name()) {
             listed.push(field.key.clone());
-            // Each screen's are by its own name, and the presets are in the
-            // console window.
+            // Each screen's are by its own name, and the bands are the faders
+            // of the equalizer.
             let elsewhere = [
                 &fields::setting::SCREEN_SPEAKERS,
-                &fields::setting::EQUALIZER_PRESETS,
+                &fields::setting::EQUALIZER_BANDS,
             ];
             if elsewhere.iter().any(|setting| setting.key == field.key) {
                 continue;

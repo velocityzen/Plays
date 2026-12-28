@@ -13,6 +13,11 @@ impl Folder {
     pub fn for_test(name: &str) -> Self {
         Self(Some(test_folder(name)))
     }
+
+    /// The folder at `path`, as it is.
+    pub fn for_path(path: &Path) -> Self {
+        Self(Some(path.to_owned()))
+    }
 }
 
 /// Who may do what with the file at `path`, as its permission bits say.

@@ -217,6 +217,7 @@ impl Block {
             effects: self.effects(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),
+            equalizer_window: self.shows_equalizer_window(),
             playlist: self.playlist_listed(),
             in_playlist: self.has_playlist(),
             playlist_window: self.shows_playlist_window(),

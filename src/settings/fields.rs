@@ -13,7 +13,6 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::equalizer;
 use crate::pattern::{self, MAX_PATTERN_CHARS};
 use media::hdr::ToneCurve;
 use media::picture::Tone;
@@ -237,10 +236,9 @@ pub enum Kind {
     /// A choice for each screen, by the name of the screen: `default`, `never`
     /// or `always`.
     Screens,
-    /// The name of a preset of the equalizer, or `null` for none.
-    Preset,
-    /// The equalizer presets of the user: the gain of each band, by name.
-    Presets,
+    /// The gain of each band of the equalizer in decibels, from 31 Hz to
+    /// 16 kHz.
+    Bands,
     /// The shortcuts that the user changed, by command.
     Keys,
     /// A list of languages in the order of preference. Each one is a name or a
@@ -288,8 +286,7 @@ impl Kind {
             Self::Folder => "folder",
             Self::Output => "output",
             Self::Screens => "screens",
-            Self::Preset => "equalizer preset",
-            Self::Presets => "equalizer presets",
+            Self::Bands => "equalizer bands",
             Self::Keys => "keys",
             Self::Languages => "languages",
             Self::Name => "name",
@@ -603,8 +600,6 @@ settings! {
         Kind::Number { min: 0.0, max: LOUDEST },
     ),
     SAME_LOUDNESS = ("same_loudness", "Same loudness for new files", "Audio", Kind::Toggle),
-    EQUALIZER = ("equalizer", "Equalizer for new files", "Audio", Kind::Preset),
-    EQUALIZER_PRESETS = ("equalizer_presets", "Equalizer presets", "Audio", Kind::Presets),
     AUDIO_OUTPUT_DEVICE = ("audio_output.device", "Output device", "Audio", Kind::Output),
     AUDIO_OUTPUT_WAIT_FOR_DEVICE = (
         "audio_output.wait_for_device",
@@ -620,6 +615,13 @@ settings! {
     ),
     SCREEN_SPEAKERS = ("screen_speakers", "Each screen's speakers", "Audio", Kind::Screens),
     LANGUAGES_AUDIO = ("languages.audio", "Audio languages", "Audio", Kind::Languages),
+    EQUALIZER_ON = ("equalizer.on", "Equalizer for new files", "Audio", Kind::Toggle),
+    EQUALIZER_BANDS = (
+        "equalizer.bands",
+        "Equalizer bands for new files",
+        "Audio",
+        Kind::Bands,
+    ),
     MUSIC_MODE_VISUALIZER = (
         "music_mode.visualizer",
         "Visualizer",
@@ -855,20 +857,9 @@ pub fn with(
         {
             return takes("a choice for each screen, by its name: default, never or always");
         }
-        Kind::Preset if value.is_null() => {}
-        Kind::Preset => {
-            let named = value.as_str();
-            match named.and_then(|name| equalizer::preset(name, &settings.equalizer_presets)) {
-                Some(preset) => value = Value::from(preset.name),
-                None => {
-                    return takes("a preset of the equalizer, like \"Rock\", or null for none");
-                }
-            }
-        }
-        Kind::Presets if !is_presets(&value) => {
+        Kind::Bands if !is_bands(&value) => {
             return takes(&format!(
-                "the gains of {BANDS} bands for each preset by its name, each from \
-                 -{MAX_BAND_GAIN} to {MAX_BAND_GAIN}"
+                "the gains of {BANDS} bands, each from -{MAX_BAND_GAIN} to {MAX_BAND_GAIN}"
             ));
         }
         Kind::Keys if !value.is_object() => return takes("the shortcuts changed, by command"),
@@ -900,30 +891,18 @@ pub fn with(
                 pattern::tags()
             ));
         }
-        Kind::Toggle
-        | Kind::Output
-        | Kind::Screens
-        | Kind::Presets
-        | Kind::Keys
-        | Kind::Pattern => {}
+        Kind::Toggle | Kind::Output | Kind::Screens | Kind::Bands | Kind::Keys | Kind::Pattern => {}
     }
     let mut json = serde_json::to_value(settings).map_err(|err| err.to_string())?;
     put(&mut json, key, value);
     serde_json::from_value(json).map_err(|err| format!("{key} can't be that: {err}"))
 }
 
-/// Whether `value` is presets of the user, each with a name that it can have
-/// and a gain for each band.
-fn is_presets(value: &Value) -> bool {
+/// Whether `value` is a gain for each band of the equalizer.
+fn is_bands(value: &Value) -> bool {
     let gains = -f64::from(MAX_BAND_GAIN)..=f64::from(MAX_BAND_GAIN);
     let is_gain = |gain: &Value| gain.as_f64().is_some_and(|gain| gains.contains(&gain));
-    let is_bands = |bands: &Value| {
-        (bands.as_array()).is_some_and(|bands| bands.len() == BANDS && bands.iter().all(is_gain))
-    };
-    value.as_object().is_some_and(|presets| {
-        (presets.iter())
-            .all(|(name, bands)| equalizer::own_name(name).as_ref() == Ok(name) && is_bands(bands))
-    })
+    (value.as_array()).is_some_and(|bands| bands.len() == BANDS && bands.iter().all(is_gain))
 }
 
 /// Converts a list of languages, by name or by code, into a list of codes

@@ -950,6 +950,8 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
         typed,
         [
             "app.open",
+            "app.equalizer.save_preset",
+            "app.equalizer.load_preset",
             "block.playback.seek",
             "window.playback.seek",
             "app.playback.seek",
@@ -980,6 +982,7 @@ fn every_argument_is_picked_from_a_list_but_times_volumes_paths_and_names(cx: &m
             "block.playlist.copy",
             "block.playlist.save",
             "block.audio.add_file",
+            "block.audio.equalizer.load_preset",
             "block.subtitles.add_file"
         ],
         "these ask for a name, or a file, themselves, copy all, or go by where the file is"

@@ -15,8 +15,8 @@ use gpui::{
 
 use super::APP_ID;
 use super::components::{
-    Badge, Button, ButtonVariant, Card, ComponentSize, Icon, MenuRow, Meter, Panel, Segmented,
-    Sizable, Slider, SliderEvent, Switch,
+    Badge, Button, ButtonVariant, Card, ComponentSize, Fader, Icon, MenuRow, Meter, Panel,
+    Segmented, Sizable, Slider, SliderEvent, Switch,
 };
 use super::frame::{framed, title_bar};
 use super::text_input::TextInput;
@@ -376,6 +376,14 @@ impl GalleryView {
                 )
                 .into_any_element()
         };
+        let fader = |size, id: &str| {
+            let slid = slid.clone();
+            let id = SharedString::from(format!("{id}-fader"));
+            Fader::new(id, value, dragging.clone())
+                .with_size(size)
+                .on_change(move |event, window, cx| slid(event, window, cx))
+                .into_any_element()
+        };
         section(
             "Sliders",
             theme,
@@ -398,6 +406,7 @@ impl GalleryView {
                 row("Slider, part dimmed", theme, &|size, id| {
                     slider(size, id, &dimmed_part)
                 }),
+                row("Fader", theme, &fader),
                 row("Meter", theme, &|size, _| {
                     Meter::new(value)
                         .w(FILL_WIDTH)

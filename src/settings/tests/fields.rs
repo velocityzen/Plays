@@ -571,49 +571,33 @@ fn takes_a_choice_for_each_screen_by_its_name() {
 }
 
 #[test]
-fn takes_a_preset_of_the_equalizer_or_none() {
+fn takes_a_gain_for_each_band_of_the_equalizer() {
     let mut settings = Settings::default();
-    let own = media::Bands::FLAT.with_gain(0, 1.5);
-    settings.equalizer_presets.insert("Kitchen".to_owned(), own);
-    let field = find("equalizer", &[]).unwrap();
-    let set = |value: Value| with(&settings, &field, value, &[]).map(|s| s.equalizer);
-    assert_eq!(set(json!("Rock")), Ok(Some("Rock".to_owned())));
-    assert_eq!(set(json!("KITCHEN")), Ok(Some("Kitchen".to_owned())));
-    assert_eq!(set(Value::Null), Ok(None));
-    for wrong in [json!("Polka"), json!(""), json!(true), json!({"on": true})] {
-        assert_eq!(
-            set(wrong.clone()).unwrap_err(),
-            "equalizer is a preset of the equalizer, like \"Rock\", or null for none",
-            "{wrong}"
-        );
-    }
-}
-
-#[test]
-fn takes_presets_with_a_gain_for_each_band() {
-    let field = find("equalizer_presets", &[]).unwrap();
-    let set =
-        |value: Value| with(&Settings::default(), &field, value, &[]).map(|s| s.equalizer_presets);
+    let set = |key: &str, value: Value, settings: &Settings| {
+        with(settings, &find(key, &[]).unwrap(), value, &[])
+    };
     let mut gains = [0.0; 10];
     gains[9] = -12.0;
-    let taken = set(json!({"Kitchen": gains})).unwrap();
-    assert_eq!(taken["Kitchen"].gains()[9], -12.0);
-    assert!(set(json!({})).unwrap().is_empty());
+    settings = set("equalizer.bands", json!(gains), &settings).unwrap();
+    assert!(!settings.equalizer.on, "that's a setting of its own");
+    settings = set("equalizer.on", json!(true), &settings).unwrap();
+    assert!(settings.equalizer.on);
+    assert_eq!(
+        settings.equalizer.bands.gains(),
+        gains.map(|gain| gain as f32)
+    );
     for wrong in [
-        json!([gains]),
-        json!({"Kitchen": [1, 2, 3]}),
-        json!({"Kitchen": [0, 0, 0, 0, 0, 0, 0, 0, 0, 12.5]}),
-        json!({"Kitchen": [0, 0, 0, 0, 0, 0, 0, 0, 0, "loud"]}),
-        json!({"Kitchen": null}),
-        json!({"Rock": gains}),
-        json!({" Kitchen": gains}),
-        json!({"": gains}),
+        json!([1, 2, 3]),
+        json!([0, 0, 0, 0, 0, 0, 0, 0, 0, 12.5]),
+        json!([0, 0, 0, 0, 0, 0, 0, 0, 0, "loud"]),
+        json!("Rock"),
+        json!({"on": true}),
+        Value::Null,
     ] {
-        let refused = set(wrong.clone()).unwrap_err();
+        let refused = set("equalizer.bands", wrong.clone(), &settings);
         assert_eq!(
-            refused,
-            "equalizer_presets is the gains of 10 bands for each preset by its name, each from \
-             -12 to 12",
+            refused.unwrap_err(),
+            "equalizer.bands is the gains of 10 bands, each from -12 to 12",
             "{wrong}"
         );
     }

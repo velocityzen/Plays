@@ -15,6 +15,7 @@ use crate::api::events::{self, Event, Scope as Heard};
 use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
+use crate::equalizer::OwnPresets;
 use crate::files::{self, Folder};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
@@ -60,7 +61,7 @@ fn heard_here(id: &str, kind: &str) -> bool {
 }
 
 /// Events commands tell that can't be heard here, and why.
-const NOT_HEARD: [(&str, &str, &str); 15] = [
+const NOT_HEARD: [(&str, &str, &str); 16] = [
     (
         "block.picture_in_picture.toggle",
         "block.picture_in_picture.on",
@@ -135,6 +136,11 @@ const NOT_HEARD: [(&str, &str, &str); 15] = [
         "window.close",
         "block.console.window.off",
         "a player window is in front here, not a console window",
+    ),
+    (
+        "window.close",
+        "block.audio.equalizer.window.off",
+        "a player window is in front here, not an equalizer window",
     ),
 ];
 
@@ -388,6 +394,8 @@ fn window_ways(plan: &Plan) -> Option<Vec<Way>> {
                 vec![ip()],
             ),
         ],
+        "app.equalizer.save_preset" => Plan::twice(plan.with(json!({"name": "Kitchen"}))),
+        "app.equalizer.load_preset" => Plan::twice(plan.with(json!({"path": preset_file()}))),
         "app.equalizer.delete_preset" => vec![way(
             vec![
                 command("block.audio.equalizer.save_preset").with_args(json!({"name": "Kitchen"})),
@@ -653,6 +661,15 @@ fn playlist_ways(plan: &Plan) -> Option<Vec<Way>> {
     })
 }
 
+/// A file with a preset of the equalizer.
+fn preset_file() -> std::path::PathBuf {
+    let folder = files::test_folder("tells-preset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Desk.txt");
+    std::fs::write(&path, "GraphicEQ: 20 3; 1000 0; 20000 0").unwrap();
+    path
+}
+
 fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
     let device = || json!({"device": plan.world.device});
     Some(match plan.id {
@@ -671,6 +688,9 @@ fn other_ways(plan: &Plan) -> Option<Vec<Way>> {
         | "window.audio.equalizer.set_preset"
         | "app.audio.equalizer.set_preset" => Plan::twice(plan.with(json!({"preset": "Rock"}))),
         "block.audio.equalizer.save_preset" => Plan::twice(plan.with(json!({"name": "Kitchen"}))),
+        "block.audio.equalizer.load_preset" => {
+            Plan::twice(plan.with(json!({"path": preset_file()})))
+        }
         // Shown, then none.
         "block.subtitles.select_track"
         | "window.subtitles.select_track"
@@ -934,7 +954,9 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
     let tv = fake.add("Living Room", Shows::Video);
     cx.update(|cx| {
         // Settings kept in a file, to reveal and read again.
-        cx.set_global(Folder::for_test(&format!("tells-{namespace}")));
+        let folder = Folder::for_test(&format!("tells-{namespace}"));
+        cx.set_global(OwnPresets::load(&folder));
+        cx.set_global(folder);
         Settings::update(cx, Save::Later, |settings| {
             settings.autoplay = false;
             // Each file starts at its start, with the tracks it says.

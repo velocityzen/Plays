@@ -475,3 +475,20 @@ fn a_blocks_keys_work_in_its_playlist_window_but_while_typing_there() {
     assert_eq!(run("h", &list), None);
     assert_eq!(run("shift-space", &list), None);
 }
+
+/// Where Tab, the arrows and Space are for the controls, no command has a key
+/// that types, though ⌘W closes the window.
+#[test]
+fn keys_that_type_are_for_the_controls_of_a_window_that_has_them() {
+    let keymap = Keymap::new(read(json!({"window.next": ["up"]})).bindings());
+    let run = |key: &str, place: &str| {
+        let contexts = [KeyContext::new_with_defaults(), context(place)];
+        bound(&keymap, key, &contexts)
+    };
+    assert_eq!(run("up", "About").as_deref(), Some("window.next"));
+    for place in ["Settings", "EqualizerWindow"] {
+        assert_eq!(run("up", place), None, "{place}");
+        let close = run("secondary-w", place);
+        assert_eq!(close.as_deref(), Some("window.close"), "{place}");
+    }
+}

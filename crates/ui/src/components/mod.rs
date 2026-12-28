@@ -17,6 +17,7 @@
 mod badge;
 mod button;
 mod card;
+mod fader;
 mod form;
 mod icon;
 mod menu_row;
@@ -36,6 +37,7 @@ mod tooltip;
 pub use badge::Badge;
 pub use button::{Button, ButtonVariant};
 pub use card::Card;
+pub use fader::Fader;
 pub use form::{FormGroup, FormRow, LabeledSlider};
 pub use icon::Icon;
 pub use menu_row::MenuRow;

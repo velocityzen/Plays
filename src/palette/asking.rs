@@ -704,23 +704,34 @@ fn presets(own: bool, on: &mut On) -> Vec<Choice> {
 
 /// The names of the presets of the equalizer, or only of the user's `own`.
 fn preset_names(own: bool, on: &mut On) -> Vec<String> {
+    preset_bands(on)
+        .into_iter()
+        .filter(|(_, _, is_own)| !own || *is_own)
+        .map(|(name, ..)| name)
+        .collect()
+}
+
+/// The name of each preset of the equalizer, its bands, and whether it's the
+/// user's.
+fn preset_bands(on: &mut On) -> Vec<(String, Value, bool)> {
     let listed = on.query("app.equalizer.ls");
-    let listed = listed.as_array().into_iter().flatten();
-    listed
-        .filter(|preset| !own || preset["own"] == true)
-        .filter_map(|preset| Some(text(&preset["name"])?.to_owned()))
+    (listed.as_array().into_iter().flatten())
+        .filter_map(|preset| {
+            let name = text(&preset["name"])?.to_owned();
+            Some((name, preset["bands"].clone(), preset["own"] == true))
+        })
         .collect()
 }
 
 /// Every setting, as Settings calls it, by its pane; with the shortcuts and
-/// each screen's speakers and the equalizer's presets, which can't be typed
-/// here but can be read and put back, if `keys`.
+/// each screen's speakers, which can't be typed here but can be read and put
+/// back, if `keys`.
 fn settings(keys: bool, lookup: &dyn Lookup) -> Vec<Choice> {
     fields::all(&lookup.protocols())
         .into_iter()
         .filter(|field| {
-            use fields::Kind::{Keys, Presets, Screens};
-            keys || !matches!(field.kind, Keys | Screens | Presets)
+            use fields::Kind::{Keys, Screens};
+            keys || !matches!(field.kind, Keys | Screens)
         })
         .map(|field| {
             Choice::new(field.title.to_string(), json!({ "key": field.key }))
@@ -780,13 +791,12 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
                 )
                 .collect()
         }
-        fields::Kind::Preset => std::iter::once(value("None", Value::Null))
-            .chain((preset_names(false, on).iter()).map(|name| value(name, json!(name))))
+        fields::Kind::Bands => (preset_bands(on).into_iter())
+            .map(|(name, bands, _)| value(&name, bands))
             .collect(),
         fields::Kind::Number { .. }
         | fields::Kind::Folder
         | fields::Kind::Screens
-        | fields::Kind::Presets
         | fields::Kind::Keys
         | fields::Kind::Languages
         | fields::Kind::Name

@@ -64,6 +64,7 @@ mod equalizer;
 mod limiter;
 mod loudness;
 mod pauses;
+mod preset_file;
 mod ramp;
 
 use serde::{Deserialize, Serialize};
@@ -73,6 +74,7 @@ pub use dialogue::DialogueBoost;
 pub use equalizer::{BAND_FREQUENCIES, BANDS, Bands, Equalizer, MAX_BAND_GAIN};
 pub use loudness::{LoudnessMeter, loudness_gain};
 pub use pauses::Pauses;
+pub use preset_file::PresetFileError;
 
 /// The number of channels of a stereo sound. The samples are interleaved: left,
 /// then right.

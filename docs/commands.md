@@ -1412,7 +1412,44 @@ Another track of a file plays, or no track of its kind plays.
 - Arguments:
   - `name` (text): The name for the preset.
 - Returns: nothing.
-- Events: [`app.settings.changed`](#appsettingschanged).
+- Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed).
+
+#### Load Equalizer Preset…
+
+`block.audio.equalizer.load_preset`: Copy a file with a preset to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file has the text format of Equalizer APO, which many programs write. With no path, Plays asks for one.
+
+- Acts on a block.
+- Arguments:
+  - `path` (text, optional): The path of the Equalizer APO file. With none, you pick the file in a dialog.
+- Returns: nothing.
+- Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed), [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
+
+#### Show/Hide Equalizer Window
+
+`block.audio.equalizer.window.toggle`: Show the block's equalizer window beside the window that the block is in, or close it. There you can set each band, and pick, save, load and delete presets.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.window.on`](#blockaudioequalizerwindowon), [`block.audio.equalizer.window.off`](#blockaudioequalizerwindowoff).
+
+#### Show Equalizer Window
+
+`block.audio.equalizer.window.on`: Show the block's equalizer window beside the window that the block is in. There you can set each band, and pick, save, load and delete presets. If it is open already, it comes to the front.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.window.on`](#blockaudioequalizerwindowon).
+
+#### Close Equalizer Window
+
+`block.audio.equalizer.window.off`: Close the block's equalizer window, unless it is closed already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.equalizer.window.off`](#blockaudioequalizerwindowoff).
 
 ### Audio in a window
 
@@ -2035,7 +2072,7 @@ The equalizer of a block was turned on.
 - Heard by listeners to the events of its window.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
-- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.on`](#start-equalizer), [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.on`](#start-equalizer-in-window), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), [`app.audio.equalizer.on`](#start-equalizer-in-every-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
+- Caused by: [`block.audio.equalizer.toggle`](#equalizer), [`block.audio.equalizer.on`](#start-equalizer), [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), [`window.audio.equalizer.toggle`](#equalizer-in-window), [`window.audio.equalizer.on`](#start-equalizer-in-window), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.toggle`](#equalizer-in-every-window), [`app.audio.equalizer.on`](#start-equalizer-in-every-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
 
 #### block.audio.equalizer.off
 
@@ -2054,7 +2091,25 @@ The bands of a block's equalizer changed.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
   - `bands`: The gain of each band in decibels, from 31 Hz to 16 kHz.
-- Caused by: [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
+- Caused by: [`block.audio.equalizer.set_preset`](#equalizer-preset), [`block.audio.equalizer.set_band`](#equalizer-band), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), [`window.audio.equalizer.set_preset`](#equalizer-preset-in-window), [`window.audio.equalizer.set_band`](#equalizer-band-in-window), [`app.audio.equalizer.set_preset`](#equalizer-preset-in-every-window), or [`app.audio.equalizer.set_band`](#equalizer-band-in-every-window).
+
+#### block.audio.equalizer.window.on
+
+A block's equalizer window opened.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.equalizer.window.toggle`](#showhide-equalizer-window), or [`block.audio.equalizer.window.on`](#show-equalizer-window).
+
+#### block.audio.equalizer.window.off
+
+A block's equalizer window closed, but the block did not close.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`window.close`](#close-window), [`block.audio.equalizer.window.toggle`](#showhide-equalizer-window), [`block.audio.equalizer.window.off`](#close-equalizer-window), or the window's own close button.
 
 #### block.audio.same_loudness.off
 
@@ -4783,13 +4838,13 @@ A block's playlist window closed, and the block stays open.
 
 #### Close Window
 
-`window.close`: Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About or a block's console window.
+`window.close`: Close the window and the files in it. If you name no window, close the window in front, which can also be Settings, About, or a block's console or equalizer window.
 
 - Acts on a window, including Settings and About.
 - Keys: ⌥⌘W, ⌘W
 - Arguments: none.
 - Returns: nothing.
-- Events: [`block.closed`](#blockclosed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed), [`block.console.window.off`](#blockconsolewindowoff).
+- Events: [`block.closed`](#blockclosed), [`window.closed`](#windowclosed), [`window.active_changed`](#windowactive_changed), [`block.console.window.off`](#blockconsolewindowoff), [`block.audio.equalizer.window.off`](#blockaudioequalizerwindowoff).
 
 #### Close Other Windows
 
@@ -5455,7 +5510,7 @@ Settings changed.
 - Heard by listeners to the events of the app.
 - Payload:
   - `keys`: The keys of the settings that changed, as `app.settings.get` takes them.
-- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`app.equalizer.delete_preset`](#delete-equalizer-preset), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.audio.equalizer.save_preset`](#save-equalizer-preset), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
+- Caused by: [`app.ui.toggle`](#showhide-all-in-every-window), [`app.ui.on`](#show-all-in-every-window), [`app.ui.off`](#hide-all-in-every-window), [`app.controls.toggle`](#showhide-controls-in-every-window), [`app.controls.on`](#show-controls-in-every-window), [`app.controls.off`](#hide-controls-in-every-window), [`app.top_bar.toggle`](#showhide-top-bar-in-every-window), [`app.top_bar.on`](#show-top-bar-in-every-window), [`app.top_bar.off`](#hide-top-bar-in-every-window), [`app.track_switcher.toggle`](#showhide-switcher-in-every-window), [`app.track_switcher.on`](#show-switcher-in-every-window), [`app.track_switcher.off`](#hide-switcher-in-every-window), [`app.notes.toggle`](#showhide-notes-in-every-window), [`app.notes.on`](#show-notes-in-every-window), [`app.notes.off`](#hide-notes-in-every-window), [`app.next_episode_countdown.toggle`](#showhide-next-episode-countdown), [`app.next_episode_countdown.on`](#show-next-episode-countdown), [`app.next_episode_countdown.off`](#hide-next-episode-countdown), [`window.float_on_top.toggle`](#float-on-top), [`window.float_on_top.on`](#start-floating-on-top), [`window.float_on_top.off`](#stop-floating-on-top), [`window.float_on_top_while_playing.toggle`](#float-on-top-while-playing), [`window.float_on_top_while_playing.on`](#start-floating-on-top-while-playing), [`window.float_on_top_while_playing.off`](#stop-floating-on-top-while-playing), [`block.subtitles.bigger`](#bigger-subtitles), [`block.subtitles.smaller`](#smaller-subtitles), [`block.subtitles.up`](#move-subtitles-up), [`block.subtitles.down`](#move-subtitles-down), [`cast.receiving.toggle`](#let-other-plays-cast-herestop), [`cast.receiving.on`](#let-other-plays-cast-here), [`cast.receiving.off`](#stop-letting-other-plays-cast-here), [`output.set_device`](#output-device), [`app.settings.set`](#change-setting), [`app.settings.reset`](#reset-setting), [`app.settings.reload`](#reload-settings), or Settings moving a slider, importing a settings file or resetting every setting.
 
 #### app.settings.keymap_changed
 
@@ -5648,6 +5703,26 @@ The keys that run commands changed.
 - Returns: nothing.
 - Events: [`app.settings.changed`](#appsettingschanged).
 
+#### Save Equalizer Preset for New Files
+
+`app.equalizer.save_preset`: Save the equalizer bands that new files start with as a preset of your own. This replaces your preset with the same name.
+
+- Acts on the app.
+- Arguments:
+  - `name` (text): The name for the preset.
+- Returns: nothing.
+- Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed).
+
+#### Add Equalizer Preset File
+
+`app.equalizer.load_preset`: Copy a file with a preset to your own presets. The file has the text format of Equalizer APO, which many programs write.
+
+- Acts on the app.
+- Arguments:
+  - `path` (text): The path of the Equalizer APO file.
+- Returns: The name of the preset: the name of the file, with a number if you have a different preset with that name.
+- Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed).
+
 #### Delete Equalizer Preset
 
 `app.equalizer.delete_preset`: Delete an equalizer preset of your own. The files that use it keep their bands.
@@ -5656,7 +5731,16 @@ The keys that run commands changed.
 - Arguments:
   - `preset` (text): The name of the preset, such as Bass Boost.
 - Returns: nothing.
-- Events: [`app.settings.changed`](#appsettingschanged).
+- Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed).
+
+#### Show Equalizer Preset Files
+
+`app.equalizer.reveal_presets`: Show the folder with your equalizer presets in the file manager of the system. Each preset is a text file of Equalizer APO, and each such file that you put there is a preset.
+
+- Acts on the app.
+- Arguments: none.
+- Returns: The path of the folder.
+- Events: none.
 
 #### List Equalizer Presets
 
@@ -5706,6 +5790,15 @@ Plays is quitting. This event comes last, after the closing event of each window
 - Heard by every listener.
 - Payload: none.
 - Caused by: [`app.quit`](#quit-plays), or Plays quitting from the Dock or with the system.
+
+#### app.equalizer.presets_changed
+
+Your own presets of the equalizer changed.
+
+- Heard by listeners to the events of the app.
+- Payload:
+  - `own`: The names of your own presets, in the order of the alphabet.
+- Caused by: [`app.equalizer.save_preset`](#save-equalizer-preset-for-new-files), [`app.equalizer.load_preset`](#add-equalizer-preset-file), [`app.equalizer.delete_preset`](#delete-equalizer-preset), [`block.audio.equalizer.save_preset`](#save-equalizer-preset), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), or a change that Plays finds in the folder of the presets.
 
 ## Command line
 

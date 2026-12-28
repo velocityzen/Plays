@@ -1,5 +1,5 @@
-//! A window that belongs to a block and opens beside the video: the console
-//! window or the playlist window.
+//! A window that belongs to a block and opens beside the video: the console,
+//! the playlist or the equalizer.
 //!
 //! A block has at most one window of each kind. This module opens and closes
 //! it (`turn`), makes its title from the name of the block (`title`), and

@@ -18,7 +18,6 @@ use super::block::{self, Block};
 use super::console::{DELAY, Row, Topic};
 use super::console_view::lines;
 use super::controls_view::{self, command_tooltip};
-use super::equalizer_view::EqualizerControls;
 use super::side::{self, Side, SideView};
 use super::tracks::{track_choices, track_heading};
 use super::tracks_view::{select_command, track_row};
@@ -46,7 +45,6 @@ pub struct ConsoleWindowView {
     id: Id,
     /// Its window's title, as last set.
     title: SharedString,
-    pub(super) equalizer: EqualizerControls,
     /// Keeps what it shows up to date.
     _refresh: Task<()>,
     /// Closes it as its block closes.
@@ -84,7 +82,6 @@ impl SideView for ConsoleWindowView {
             block: block.downgrade(),
             id: block.read(cx).id(),
             title,
-            equalizer: EqualizerControls::default(),
             _refresh: refresh,
             _closes: closes,
         }
@@ -132,8 +129,7 @@ impl Render for ConsoleWindowView {
                     .flex_col()
                     .gap_4()
                     .children(groups),
-            )
-            .children(self.name_sheet(cx));
+            );
         framed(content, true, window, &theme)
     }
 }
@@ -258,10 +254,6 @@ impl ConsoleWindowView {
         }
         if kind == TrackKind::Audio && info.has_audio {
             group = group.children(self.effects(state, cx));
-            let equalizer = state.effects.equalizer;
-            if equalizer.on {
-                group = group.children(self.equalizer(equalizer.bands, theme, cx));
-            }
         }
         group
     }
@@ -449,13 +441,8 @@ impl ConsoleWindowView {
 
     /// The sound's effects, each with the switch that turns it on and off.
     fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 5] {
-        let row = |id, label, on, disabled, [start, stop]: [&'static str; 2]| {
-            let switch = Switch::new(id, on)
-                .small()
-                .disabled(disabled)
-                .on_toggle(cx.listener(move |this, &on: &bool, _, cx| {
-                    this.send(if on { start } else { stop }, Value::Null, cx);
-                }));
+        let mut row = |id, label, on, disabled, commands| {
+            let switch = effect_switch(id, on, commands, cx).disabled(disabled);
             FormRow::new(label, switch).small()
         };
         let Effects {
@@ -504,15 +491,42 @@ impl ConsoleWindowView {
                     "block.audio.skip_silence.off",
                 ],
             ),
-            row(
-                "equalizer",
-                "Equalizer",
-                equalizer.on,
-                false,
-                ["block.audio.equalizer.on", "block.audio.equalizer.off"],
-            ),
+            FormRow::new("Equalizer", self.equalizer(equalizer.on, cx)).small(),
         ]
     }
+
+    /// What turns the equalizer on or off, and what opens its window, where
+    /// its bands are.
+    fn equalizer(&self, on: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let commands = ["block.audio.equalizer.on", "block.audio.equalizer.off"];
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .child(
+                Button::new("equalizer-window", "Bands…")
+                    .small()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.send("block.audio.equalizer.window.on", Value::Null, cx);
+                    })),
+            )
+            .child(effect_switch("equalizer", on, commands, cx))
+    }
+}
+
+/// The switch of an effect that's `on` now, and what starts and stops it.
+fn effect_switch(
+    id: &'static str,
+    on: bool,
+    [start, stop]: [&'static str; 2],
+    cx: &mut Context<ConsoleWindowView>,
+) -> Switch {
+    Switch::new(id, on)
+        .small()
+        .on_toggle(cx.listener(move |this, &on: &bool, _, cx| {
+            this.send(if on { start } else { stop }, Value::Null, cx);
+        }))
 }
 
 /// What the controls show of the block: how it plays now.

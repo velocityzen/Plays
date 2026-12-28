@@ -462,6 +462,17 @@ pub const EVENTS: &[EventKind] = &[
         )],
     ),
     EventKind::block(
+        "block.audio.equalizer.window.on",
+        "A block's equalizer window opened.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.equalizer.window.off",
+        "A block's equalizer window closed, but the block did not close.",
+        &[],
+    )
+    .causes(&["the window's own close button"]),
+    EventKind::block(
         "block.audio.same_loudness.off",
         "A block plays every file as loud as it is again.",
         &[],

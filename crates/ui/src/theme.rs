@@ -936,6 +936,8 @@ pub mod controls {
     pub const REVEAL_MARGIN: Pixels = px(12.);
     /// The height of a slider, by size.
     pub const SLIDER_HEIGHT: [Pixels; 3] = [px(12.), px(16.), px(20.)];
+    /// The height of a fader, by size.
+    pub const FADER_HEIGHT: [Pixels; 3] = [px(120.), px(144.), px(180.)];
     /// The minimum width of a slider.
     pub const SLIDER_MIN_WIDTH: Pixels = px(32.);
     /// The diameter of the knob of a slider, by size.
@@ -1127,16 +1129,6 @@ pub mod console {
 
     /// The width of the column with the labels.
     pub const LABEL_WIDTH: Pixels = px(72.);
-    /// The width of the names of the bands of the equalizer.
-    pub const BAND_LABEL_WIDTH: Pixels = px(44.);
-    /// The width of the gains of the bands of the equalizer.
-    pub const BAND_GAIN_WIDTH: Pixels = px(64.);
-    /// How close to the middle the mouse lands the slider of a band on it.
-    pub const BAND_SNAP: Pixels = px(5.);
-    /// The width of the menu of the equalizer presets, and of its button.
-    pub const PRESET_MENU_WIDTH: Pixels = px(180.);
-    /// The distance from the top of that button to its menu.
-    pub const PRESET_MENU_TOP: Pixels = px(28.);
     /// The maximum width of the panel.
     pub const MAX_WIDTH: Pixels = px(560.);
     /// The monospaced font, which keeps the numbers in place when they change.
@@ -1164,6 +1156,27 @@ pub mod console {
     pub const WINDOW_SIZE: Size<Pixels> = size(px(488.), px(640.));
     /// The minimum size of the window.
     pub const WINDOW_MIN_SIZE: Size<Pixels> = size(MIN_WIDTH, px(240.));
+}
+
+/// The sizes of the equalizer, in its window and in Settings.
+pub mod equalizer {
+    use gpui::{Pixels, Size, px, size};
+
+    /// The width of the scale beside the faders.
+    pub const SCALE_WIDTH: Pixels = px(28.);
+    /// The height of a line of the scale.
+    pub const SCALE_LINE: Pixels = px(16.);
+    /// How close to the middle the mouse lands the fader of a band on it.
+    pub const BAND_SNAP: Pixels = px(4.);
+    /// The width of the menu of the presets, and of its button.
+    pub const PRESET_MENU_WIDTH: Pixels = px(200.);
+    /// The height of the title bar of the window on macOS. The traffic lights
+    /// are vertically centered in it.
+    pub const TOP: Pixels = super::settings::TITLE_HEIGHT;
+    /// The initial size of the window.
+    pub const WINDOW_SIZE: Size<Pixels> = size(px(520.), px(340.));
+    /// The minimum size of the window.
+    pub const WINDOW_MIN_SIZE: Size<Pixels> = size(px(480.), px(300.));
 }
 
 /// The playlist window of a block.
