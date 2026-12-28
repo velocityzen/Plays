@@ -404,7 +404,7 @@ fn numbers_out_of_their_range_are_refused() {
     };
     assert!(load(|load| load.start = f64::NAN).is_err());
     assert!(load(|load| load.start = -1.0).is_err());
-    assert!(load(|load| load.volume = 1.5).is_err());
+    assert!(load(|load| load.volume = 2.01).is_err());
     assert!(load(|load| load.volume = f32::NAN).is_err());
     assert!(load(|load| load.changes.audio_delay = f64::INFINITY).is_err());
     assert!(load(|load| load.changes.subtitle_delay = -4000.0).is_err());

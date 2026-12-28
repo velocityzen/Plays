@@ -929,3 +929,310 @@ fn its_clock_is_held_by_the_sound_of_its_latest_seek_alone() {
     time.step(Duration::from_secs(4));
     assert_eq!(at(&source), 3.1);
 }
+
+/// `frames` of stereo from `first` on, each frame's samples its index but too
+/// quiet to be limited.
+fn quiet(first: usize, frames: usize) -> AudioChunk {
+    AudioChunk {
+        pts: first as f64 / 48_000.0,
+        samples: (first..first + frames)
+            .flat_map(|i| [quiet_at(i); 2])
+            .collect(),
+        pos: 0,
+        rate: 48_000,
+    }
+}
+
+fn quiet_at(index: usize) -> f32 {
+    index as f32 / 65_536.0
+}
+
+/// As `queued_in`, but what's queued is `quiet`, at `volume`.
+fn quiet_in(mixer: &Mixer, frames: usize, playing: bool, volume: f32) -> Arc<AudioSource> {
+    let source = queued_in(mixer, 0, playing);
+    source.volume.store(volume);
+    source.push(quiet(0, frames));
+    source
+}
+
+#[test]
+fn above_full_volume_its_heard_louder_and_never_past_full_scale() {
+    let mixer = Mixer::detached(48_000);
+    let source = queued_in(&mixer, 0, true);
+    source.volume.store(2.0);
+    // A tone as loud as sound can be, after a quiet one.
+    let tone = |at: usize| (at as f32 * std::f32::consts::TAU / 48.0).sin();
+    source.push(AudioChunk {
+        pts: 0.0,
+        samples: (0..24_000)
+            .flat_map(|at| [tone(at) * if at < 9600 { 0.2 } else { 1.0 }; 2])
+            .collect(),
+        pos: 0,
+        rate: 48_000,
+    });
+    let mut mix = vec![0.0; 512 * SOURCE_CHANNELS];
+    let mut sound = Vec::new();
+    for _ in 0..40 {
+        let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+        assert_eq!(seen, 0, "the mixer allocated or freed");
+        sound.extend_from_slice(&mix);
+        assert!(
+            source.peak.load() <= 1.0,
+            "the meter shows no more than full"
+        );
+    }
+    let loudest = |part: &[f32]| part.iter().fold(0.0f32, |most, x| most.max(x.abs()));
+    let quiet = loudest(&sound[..9000 * SOURCE_CHANNELS]);
+    assert!((quiet - 0.4).abs() < 1e-3, "twice as loud: {quiet}");
+    let loud = loudest(&sound[9600 * SOURCE_CHANNELS..]);
+    assert!((0.95..=1.0).contains(&loud), "{loud}");
+}
+
+#[test]
+fn turned_above_full_and_back_no_sound_is_lost_or_late() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 24_000, true, 1.0);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    let now = Instant::now();
+    for round in 0..45 {
+        // Loud from the 10th mix to the 20th.
+        let volume = if (10..20).contains(&round) { 2.0 } else { 1.0 };
+        source.volume.store(volume);
+        let start = round * 480;
+        // What's heard next, whatever it holds.
+        let pts = source.queue.lock().read_pts().unwrap();
+        assert!((pts - start as f64 / 48_000.0).abs() < 1e-9, "{pts}");
+        let seen = allocations(|| mixer.mix(&mut mix, 0.0, now));
+        assert_eq!(seen, 0, "the mixer allocated or freed");
+        for frame in 0..480 {
+            let whole = quiet_at(start + frame);
+            let is = heard(&mix, frame);
+            // On its way from one volume to the other for a fiftieth of a
+            // second.
+            match round {
+                10..12 | 20..23 => assert!((whole..=whole * 2.0).contains(&is)),
+                12..20 => assert_eq!(is, whole * 2.0, "{round}: {frame}"),
+                _ => assert_eq!(is, whole, "{round}: {frame}"),
+            }
+        }
+    }
+    assert_eq!(source.queue.lock().chain.held(), 0);
+}
+
+#[test]
+fn above_full_volume_a_files_last_sound_is_heard_and_the_next_straight_after() {
+    for (frames, chained_next) in [(1000, true), (1000, false), (960, true), (1200, true)] {
+        let mixer = Mixer::detached(48_000);
+        let first = quiet_in(&mixer, frames, true, 2.0);
+        let volume = if chained_next { 2.0 } else { 0.5 };
+        let next = quiet_in(&mixer, 24_000, false, volume);
+        first.finish(0);
+        *first.then.lock() = Some(next.clone());
+        let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+        let mut sound = Vec::new();
+        for _ in 0..10 {
+            let seen = allocations(|| mixer.mix(&mut mix, 0.0, Instant::now()));
+            assert_eq!(seen, 0, "the mixer allocated or freed");
+            sound.extend((0..480).map(|frame| heard(&mix, frame)));
+        }
+        for (at, sample) in sound[..frames].iter().enumerate() {
+            assert_eq!(*sample, quiet_at(at) * 2.0, "{at}");
+        }
+        assert!(next.started_by_previous.load(Ordering::Relaxed));
+        // From its own volume on, once it's there: a fiftieth of a second.
+        for (at, sample) in sound[frames..].iter().enumerate() {
+            let whole = quiet_at(at);
+            if chained_next || at >= 960 {
+                assert_eq!(*sample, whole * volume, "{at}");
+            } else {
+                assert!((whole * 0.5..=whole * 2.0).contains(sample), "{at}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_seek_or_a_frame_step_lets_go_of_what_the_effects_hold() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 6000, true, 2.0);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert!(source.queue.lock().chain.held() > 0);
+    source.serial.store(1, Ordering::Release);
+    source.clear(1);
+    source.push(quiet(18_000, 6000));
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 0), quiet_at(18_000) * 2.0);
+    assert_eq!(heard(&mix, 479), quiet_at(18_479) * 2.0);
+
+    source.pass_over(0.4375);
+    // Where it stepped to, but for a frame's rounding.
+    let frame = (queued_from(&source).0.unwrap() * 48_000.0).round() as usize;
+    assert!((20_999..=21_000).contains(&frame), "{frame}");
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 0), quiet_at(frame) * 2.0);
+}
+
+#[test]
+fn a_stream_run_dry_says_so_above_full_volume_too_and_loses_nothing() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 1000, true, 2.0);
+    let mut mix = vec![0.0; 2000 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(source.queued(), (0, 0.0), "nothing it can play on with");
+    let played = mix.iter().rposition(|&sample| sample != 0.0).unwrap() / SOURCE_CHANNELS + 1;
+    assert!((700..1000).contains(&played), "{played}");
+    let at = source.queue.lock().read_pts().unwrap();
+    assert!((at - played as f64 / 48_000.0).abs() < 1e-9, "{at}");
+    // More comes: it goes on from the frame it stopped at.
+    source.push(quiet(1000, 3000));
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    for frame in 0..2000 {
+        assert_eq!(heard(&mix, frame), quiet_at(played + frame) * 2.0);
+    }
+    // None comes any more: it's heard to its end.
+    source.end(0);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let left = 4000 - played - 2000;
+    assert_eq!(heard(&mix, left - 1), quiet_at(3999) * 2.0);
+    assert_eq!(heard(&mix, left), 0.0);
+    assert_eq!(source.queue.lock().read_pts(), None);
+}
+
+#[test]
+fn muted_above_full_volume_its_silent_and_comes_back_as_loud() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 24_000, true, 2.0);
+    let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    source.muted.store(true, Ordering::Relaxed);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    // What it held is heard, and then it goes quiet.
+    assert!(mix[1200 * SOURCE_CHANNELS..].iter().all(|&x| x == 0.0));
+    source.muted.store(false, Ordering::Relaxed);
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 4799), quiet_at(3 * 4800 - 1) * 2.0);
+}
+
+#[test]
+fn turned_above_full_and_back_loud_sound_has_no_step() {
+    let mixer = Mixer::detached(48_000);
+    let source = queued_in(&mixer, 0, true);
+    source.push(AudioChunk {
+        samples: vec![0.8; 96_000 * SOURCE_CHANNELS],
+        ..quiet(0, 0)
+    });
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    let mut sound: Vec<f32> = Vec::new();
+    // Half as loud, twice as loud, which the limiter turns down, and back.
+    for (volume, rounds, is) in [(0.5, 10, 0.4), (2.0, 30, 1.0), (0.5, 100, 0.4)] {
+        source.volume.store(volume);
+        for _ in 0..rounds {
+            mixer.mix(&mut mix, 0.0, Instant::now());
+            sound.extend((0..480).map(|frame| heard(&mix, frame)));
+        }
+        let last = *sound.last().unwrap();
+        assert!((last - is).abs() < 1e-3, "{volume}: {last}");
+    }
+    for (at, pair) in sound.windows(2).enumerate() {
+        let step = (pair[1] - pair[0]).abs();
+        assert!(step < 0.01, "{at}: {pair:?}");
+    }
+}
+
+#[test]
+fn after_a_loud_file_the_next_ones_quiet_sound_comes_up_slowly() {
+    let mixer = Mixer::detached(48_000);
+    let steady = |level: f32, frames: usize, playing: bool| {
+        let source = queued_in(&mixer, 0, playing);
+        source.volume.store(2.0);
+        source.push(AudioChunk {
+            samples: vec![level; frames * SOURCE_CHANNELS],
+            ..quiet(0, 0)
+        });
+        source
+    };
+    let first = steady(1.0, 960, true);
+    let next = steady(0.1, 48_000, false);
+    first.finish(0);
+    *first.then.lock() = Some(next);
+    let mut mix = vec![0.0; 9600 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let at = |frame: usize| heard(&mix, frame);
+    assert!((0.99..=1.0).contains(&at(959)), "{}", at(959));
+    // Turned down half as the loud sound was, and most of the way up again
+    // after a tenth of a second.
+    assert!((0.1..0.12).contains(&at(960)), "{}", at(960));
+    assert!((0.15..0.19).contains(&at(960 + 4800)), "{}", at(5760));
+}
+
+#[test]
+fn the_time_is_that_of_the_sound_heard_whatever_the_effects_hold() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 960, true, 2.0);
+    // The media goes on ten seconds later.
+    source.push(AudioChunk {
+        pts: 10.0,
+        ..quiet(960, 6000)
+    });
+    let mut mix = vec![0.0; 64 * SOURCE_CHANNELS];
+    for round in 1..60_u32 {
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        let at = source.queue.lock().read_pts().unwrap();
+        let played = f64::from(round) * 64.0 / 48_000.0;
+        // Of the frames it holds from before, only the time isn't told.
+        let ahead = 240.0 / 48_000.0;
+        if played < 0.02 - ahead {
+            assert!((at - played).abs() < 1e-9, "{round}: {at}");
+        } else {
+            let want = played - 0.02 + 10.0;
+            assert!((at - want).abs() < 1e-9, "{round}: {at}, not {want}");
+        }
+    }
+}
+
+#[test]
+fn what_the_effects_hold_counts_at_the_speed_it_plays_at() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 24_000, true, 2.0);
+    source.speed.store(2.0);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    for _ in 0..10 {
+        mixer.mix(&mut mix, 0.0, Instant::now());
+    }
+    let queue = source.queue.lock();
+    let held = queue.next_pts().unwrap() - queue.read_pts().unwrap();
+    assert_eq!(queue.chain.held(), 240);
+    assert!((held - 2.0 * 240.0 / 48_000.0).abs() < 1e-9, "{held}");
+}
+
+#[test]
+fn sound_the_effects_hold_at_the_end_is_still_to_play() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 1200, true, 2.0);
+    source.end(0);
+    // It takes all there is, and holds the last of it.
+    let mut mix = vec![0.0; 960 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let left = source.queue.lock().buffered_seconds();
+    assert!((left - 240.0 / 48_000.0).abs() < 1e-9, "{left}");
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    assert_eq!(heard(&mix, 239), quiet_at(1199) * 2.0);
+    assert_eq!(source.queue.lock().buffered_seconds(), 0.0);
+}
+
+#[test]
+fn at_a_new_rate_the_effects_start_anew() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 24_000, true, 2.0);
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    let mut queue = source.queue.lock();
+    assert_eq!((queue.chain.held(), queue.chain.wants(1)), (240, 1));
+    queue.set_rate(96_000);
+    // It looks as far ahead, which is twice the frames.
+    assert_eq!((queue.chain.held(), queue.chain.wants(256)), (0, 256));
+    let feed = [0.0; 256 * SOURCE_CHANNELS];
+    queue.chain.feed(&feed, 2.0);
+    assert_eq!(queue.chain.wants(1), 1 + 480 - 256);
+}

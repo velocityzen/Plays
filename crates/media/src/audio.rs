@@ -21,6 +21,13 @@
 //! A player that plays faster or slower keeps its pitch. A new speed is heard
 //! immediately, also for audio that is already queued.
 //!
+//! # Effects
+//!
+//! If the volume is above 100%, the sound goes through an effect chain
+//! ([`effects::Chain`]), after the change of the speed. Otherwise the samples
+//! do not change, except for the volume. The chain takes sound from the queue
+//! a few milliseconds early, so its look-ahead does not delay the sound.
+//!
 //! # Playback without gaps
 //!
 //! A source can continue with the source of the next file, which is set in
@@ -44,6 +51,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use effects::{Chain, MAX_FEED};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
@@ -169,6 +177,14 @@ pub struct AudioQueue {
     pub rate: u32,
     /// What's heard faster or slower goes through, at the queue's rate.
     stretch: Stretch,
+    /// What's heard with an effect goes through, after the stretch, and
+    /// what's on its way there.
+    chain: Chain,
+    block: Vec<f32>,
+    /// The speed of what the chain holds, and the media time where that
+    /// ends.
+    held_speed: f64,
+    held_to: f64,
     coming: Coming,
     /// Sound before this goes unheard as it's queued, as a frame step
     /// moved the clock past it with no seek.
@@ -186,6 +202,10 @@ impl AudioQueue {
             buffered_frames: 0,
             rate,
             stretch: Stretch::new(rate),
+            chain: Chain::new(rate),
+            block: vec![0.0; MAX_FEED * SOURCE_CHANNELS],
+            held_speed: 1.0,
+            held_to: 0.0,
             coming: Coming::default(),
             passed_to: None,
             until: None,
@@ -198,6 +218,7 @@ impl AudioQueue {
         self.buffered_frames = 0;
         self.serial = serial;
         self.stretch.reset();
+        self.chain.reset();
         self.coming = Coming::More;
         self.passed_to = None;
         self.until = None;
@@ -238,6 +259,7 @@ impl AudioQueue {
     /// Pass over what plays before `time`, unheard.
     fn skip_to(&mut self, time: f64) {
         self.stretch.reset();
+        self.chain.reset();
         let rate = f64::from(self.rate);
         for chunk in self.chunks.iter_mut().filter(|chunk| !chunk.played()) {
             let left = chunk.frames() - chunk.pos;
@@ -270,19 +292,42 @@ impl AudioQueue {
         self.rate = rate;
         // What it held is let go of: a moment of sound.
         self.stretch = Stretch::new(rate);
+        self.chain = Chain::new(rate);
     }
 
     /// Returns how many seconds of audio still wait for playback.
     ///
     /// This includes the audio that is inside the time stretcher, which
-    /// changes the speed.
+    /// changes the speed, and inside the effect chain.
     pub fn buffered_seconds(&self) -> f64 {
+        let ending = self.coming != Coming::More;
+        // Of a chain that waits for more, only what it can play without it.
+        let chained = if ending {
+            self.chain.held()
+        } else {
+            self.chain.ready()
+        };
         self.buffered_frames as f64 / f64::from(self.rate)
-            + self.stretch.queued(self.coming != Coming::More)
+            + self.stretch.queued(ending)
+            + self.chain_seconds(chained)
+    }
+
+    /// How much of the media `frames` that the chain holds are, in seconds.
+    fn chain_seconds(&self, frames: usize) -> f64 {
+        frames as f64 * self.held_speed / f64::from(self.rate)
     }
 
     /// Media time of the next frame that will be heard.
     fn read_pts(&self) -> Option<f64> {
+        match self.chain.held() {
+            0 => self.next_pts(),
+            held => Some(self.held_to - self.chain_seconds(held)),
+        }
+    }
+
+    /// Media time of the next frame to take, which what the chain holds is
+    /// heard before.
+    fn next_pts(&self) -> Option<f64> {
         self.stretch.read_pts().or_else(|| {
             self.chunks
                 .iter()
@@ -291,10 +336,84 @@ impl AudioQueue {
         })
     }
 
+    /// Add what's next into `mix` at `gain` and `speed`, through the chain
+    /// where it's needed, `heard` keeping it: how many frames it added, and
+    /// the loudest sample before `gain`.
+    fn play_into(&mut self, mix: &mut [f32], gain: f32, speed: f64, heard: &Heard) -> (usize, f32) {
+        let chained = gain > 1.0;
+        if !chained && self.chain.held() == 0 && self.chain.is_settled() {
+            self.chain.rest(gain);
+            return self.take_into(mix, gain, speed, heard);
+        }
+        if chained || !self.chain.is_settled() {
+            return self.chain_into(mix, gain, speed, heard);
+        }
+        // It does nothing any more: the sound goes on without it, once what
+        // it holds is heard.
+        self.chain.let_go();
+        let held = self.chain.add_into(mix);
+        let rest = &mut mix[held * SOURCE_CHANNELS..];
+        if rest.is_empty() {
+            return (held, 0.0);
+        }
+        self.chain.rest(gain);
+        let (written, peak) = self.take_into(rest, gain, speed, heard);
+        (held + written, peak)
+    }
+
+    /// As `play_into`, through the chain.
+    fn chain_into(
+        &mut self,
+        mix: &mut [f32],
+        gain: f32,
+        speed: f64,
+        heard: &Heard,
+    ) -> (usize, f32) {
+        self.held_speed = speed;
+        let mut block = std::mem::take(&mut self.block);
+        let mut peak = 0.0f32;
+        let mut written = 0;
+        while written < mix.len() {
+            let left = (mix.len() - written) / SOURCE_CHANNELS;
+            let wanted = &mut block[..self.chain.wants(left) * SOURCE_CHANNELS];
+            wanted.fill(0.0);
+            let from = self.next_pts().unwrap_or(self.held_to);
+            let (taken, _) = self.take_into(wanted, 1.0, speed, heard);
+            // At its end, the stretch plays on a little past it.
+            let to = from + self.chain_seconds(taken);
+            self.held_to = self.next_pts().unwrap_or(to);
+            peak = (self.chain)
+                .feed(&wanted[..taken * SOURCE_CHANNELS], gain)
+                .max(peak);
+            if taken == 0 && self.coming != Coming::More {
+                self.chain.finish();
+            }
+            let ready = self.chain.add_into(&mut mix[written..]);
+            written += ready * SOURCE_CHANNELS;
+            if taken == 0 && ready == 0 {
+                break;
+            }
+        }
+        self.block = block;
+        (written / SOURCE_CHANNELS, peak)
+    }
+
+    /// Add what's next of what's queued into `mix` at `gain` and `speed`,
+    /// `heard` keeping it: how many frames it added, and the loudest sample.
+    fn take_into(&mut self, mix: &mut [f32], gain: f32, speed: f64, heard: &Heard) -> (usize, f32) {
+        // Once a stretch has some, it plays on through it, at its own speed
+        // too, so what it holds is heard.
+        if speed != 1.0 || self.stretch.is_active() {
+            self.stretch_into(mix, gain, speed, heard)
+        } else {
+            self.copy_into(mix, gain, heard)
+        }
+    }
+
     /// Add what's next into `mix` (interleaved stereo) at `gain`, as it
     /// is, `heard` keeping it; how many frames it added, and the loudest
     /// sample.
-    fn play_into(&mut self, mix: &mut [f32], gain: f32, heard: &Heard) -> (usize, f32) {
+    fn copy_into(&mut self, mix: &mut [f32], gain: f32, heard: &Heard) -> (usize, f32) {
         let frames = mix.len() / SOURCE_CHANNELS;
         let mut peak = 0.0f32;
         let mut written = 0;
@@ -315,7 +434,7 @@ impl AudioQueue {
         (written, peak)
     }
 
-    /// As `play_into`, but at `speed`, through the stretch.
+    /// As `copy_into`, but at `speed`, through the stretch.
     fn stretch_into(
         &mut self,
         mix: &mut [f32],
@@ -428,7 +547,8 @@ pub struct AudioSource {
     /// Whether the source plays. Change it with [`Mixer::set_playing`], which
     /// also wakes the threads that need to know.
     pub playing: AtomicBool,
-    /// The volume of the player, from 0 to 1.
+    /// The volume of the player, from 0 to [`effects::MAX_VOLUME`]. Above 1, a
+    /// limiter keeps the sound within full scale.
     pub volume: AtomicF32,
     /// Whether the sound of the player is muted.
     pub muted: AtomicBool,
@@ -474,7 +594,7 @@ impl AudioSource {
     ///
     /// `serial` is the number of the latest seek, which the player shares with
     /// the source. `sample_rate` is the rate of the mixer in Hz, and `volume`
-    /// is from 0 to 1.
+    /// is from 0 to [`effects::MAX_VOLUME`].
     pub fn new(clock: Arc<Clock>, serial: Arc<AtomicU64>, sample_rate: u32, volume: f32) -> Self {
         Self {
             queue: Mutex::new(AudioQueue::new(sample_rate)),
@@ -947,7 +1067,7 @@ impl Mixer {
             if ran_out && queue.coming == Coming::NoneForGood {
                 run_on(
                     source,
-                    queue.serial,
+                    queue,
                     &mut mix[written * SOURCE_CHANNELS..],
                     master,
                     self.reach(),
@@ -967,25 +1087,25 @@ fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f
     let level_gain = source.gain();
     let gain = level_gain * master;
     let speed = f64::from(source.speed.load());
-    // Once a stretch has some, it plays on through it, at its own speed
-    // too, so what it holds is heard.
-    let (written, peak) = if speed != 1.0 || queue.stretch.is_active() {
-        queue.stretch_into(mix, gain, speed, &source.heard)
-    } else {
-        queue.play_into(mix, gain, &source.heard)
-    };
+    let (written, peak) = queue.play_into(mix, gain, speed, &source.heard);
     source.publish(queue);
-    source.peak.store(peak * level_gain);
+    let level = peak * level_gain;
+    // Above full, the limiter has it no louder than that.
+    let limited = level_gain > 1.0;
+    source
+        .peak
+        .store(if limited { level.min(1.0) } else { level });
     written
 }
 
-/// `source`'s file's sound ran out at the seek `serial`, as far into the
-/// mix as `rest` starts: what it runs into (`AudioSource::then`), waiting,
-/// is heard from there, and plays from then on. Not one that plays
-/// already, nor one with nothing queued yet. Locks are tried for `reach`.
+/// `source`'s file's sound (`ended`) ran out as far into the mix as `rest`
+/// starts: what it runs into (`AudioSource::then`), waiting, is heard from
+/// there, through the same effects with no break, and plays from then on. Not
+/// one that plays already, nor one with nothing queued yet. Locks are tried
+/// for `reach`.
 fn run_on(
     source: &AudioSource,
-    serial: u64,
+    ended: &mut AudioQueue,
     rest: &mut [f32],
     master: f32,
     reach: Option<Duration>,
@@ -1006,7 +1126,10 @@ fn run_on(
     if queue.serial != next.serial.load(Ordering::Acquire) || queue.buffered_frames == 0 {
         return;
     }
-    next.previous_serial.store(serial, Ordering::Relaxed);
+    if queue.rate == ended.rate {
+        std::mem::swap(&mut queue.chain, &mut ended.chain);
+    }
+    next.previous_serial.store(ended.serial, Ordering::Relaxed);
     next.started_by_previous.store(true, Ordering::Release);
     next.run_into_now.store(true, Ordering::Relaxed);
     next.start();
@@ -1064,3 +1187,7 @@ pub mod hooks;
 #[cfg(test)]
 #[path = "tests/audio.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/audio_properties.rs"]
+mod properties;

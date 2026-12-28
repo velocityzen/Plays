@@ -2,7 +2,7 @@
 //!
 //! A swipe up or down changes the volume. A swipe to the right or to the left
 //! moves playback forward or back. They work like a drag of the volume slider
-//! or of the seek bar.
+//! or of the seek bar. A swipe up stops at 100%, and a second one goes above.
 
 use std::time::Duration;
 
@@ -17,6 +17,7 @@ use super::block::Block;
 use super::block_view::BlockView;
 use crate::settings::Settings;
 use crate::time::Seconds;
+use media::MAX_VOLUME;
 
 /// How far fingers go before it's clear which way they do.
 const SLACK: Pixels = px(8.);
@@ -44,9 +45,9 @@ pub(super) struct Swipe {
 enum Way {
     /// It isn't clear yet: how far right and up it went.
     Unsure(Point<Pixels>),
-    /// Up or down: the volume it's at, from 0 to 1, not rounded as the
-    /// block's is.
-    Volume(f32),
+    /// Up or down: the volume it's at, not rounded as the block's is, and
+    /// the highest it goes to.
+    Volume(f32, f32),
     /// Right or left: where the seek bar is, in seconds.
     Seek(f64),
     /// Right or left, with no length to seek in.
@@ -89,7 +90,7 @@ impl BlockView {
         match self.swipe.take().map(|swipe| swipe.way) {
             Some(Way::Seek(time)) => self.let_go_of_bar(Seconds(time), cx),
             // Turned down, it may be muted still, which setting it ends.
-            Some(Way::Volume(volume)) if !self.block.read(cx).is_muted() => {
+            Some(Way::Volume(volume, _)) if !self.block.read(cx).is_muted() => {
                 let volume = percent(volume);
                 self.send("block.audio.set_volume", json!({"volume": volume}), cx);
             }
@@ -116,9 +117,11 @@ impl Way {
                 if went.magnitude() <= f64::from(slack) {
                     Self::Unsure(went)
                 } else if went.x.abs() <= went.y.abs() {
-                    let volume = louder(block.player().volume(), went.y);
+                    let before = block.player().volume();
+                    let most = highest(before);
+                    let volume = louder(before, went.y, most);
                     block.turn_volume(percent(volume) / 100., went.y > Pixels::ZERO, cx);
-                    Self::Volume(volume)
+                    Self::Volume(volume, most)
                 } else if let Some(time) = sought(block.bar_position(), went.x, block, cx) {
                     block.swipe_to(Seconds(time), true, cx);
                     Self::Seek(time)
@@ -126,12 +129,12 @@ impl Way {
                     Self::Nowhere
                 }
             }
-            Self::Volume(before) => {
-                let volume = louder(before, went.y);
+            Self::Volume(before, most) => {
+                let volume = louder(before, went.y, most);
                 if percent(volume) != percent(before) {
                     block.turn_volume(percent(volume) / 100., volume > before, cx);
                 }
-                Self::Volume(volume)
+                Self::Volume(volume, most)
             }
             Self::Seek(before) => {
                 let time = sought(before, went.x, block, cx).unwrap_or(before);
@@ -157,10 +160,17 @@ fn went(event: &ScrollWheelEvent) -> Point<Pixels> {
     }
 }
 
-/// `volume` turned up by a swipe that went `up`, or down by one less than
-/// none.
-fn louder(volume: f32, up: Pixels) -> f32 {
-    (volume + up / VOLUME_SPAN).clamp(0., 1.)
+/// The highest volume a swipe that starts at `volume` turns it to. It stops
+/// at full, and only the next one goes on from there: fingers go too far more
+/// easily than a key does.
+fn highest(volume: f32) -> f32 {
+    if volume < 1. { 1. } else { MAX_VOLUME }
+}
+
+/// `volume` turned up by a swipe that went `up`, but no higher than `most`,
+/// or down by one less than none.
+fn louder(volume: f32, up: Pixels, most: f32) -> f32 {
+    (volume + up / VOLUME_SPAN).clamp(0., most)
 }
 
 fn percent(volume: f32) -> f32 {

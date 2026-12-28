@@ -149,6 +149,45 @@ fn what_s_loaded_is_drawn_from_where_it_starts_to_where_it_ends(cx: &mut TestApp
     }
 }
 
+/// A slider across the window at this value, which shows how far over its
+/// end that is.
+struct Over(f32);
+
+impl Render for Over {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .child(Slider::new("bar", self.0, Rc::default()).shows_over())
+    }
+}
+
+#[gpui::test]
+fn how_far_a_value_is_over_its_end_fills_it_again_from_the_left(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let shown = [
+        (0.5, None),
+        (1., None),
+        (f32::NAN, None),
+        (1.25, Some(0.25)),
+        (2., Some(1.)),
+        (9., Some(1.)),
+    ];
+    for (value, over) in shown {
+        let (_, cx) = cx.add_window_view(|_, _| Over(value));
+        cx.run_until_parked();
+        let bar = find(cx, "bar");
+        let drawn = cx.debug_bounds("over").map(|drawn| {
+            assert_eq!(drawn.left(), bar.left());
+            (drawn.size.width / bar.size.width * 100.).round() / 100.
+        });
+        assert_eq!(drawn, over, "at {value}");
+        if value >= 1. {
+            let knob = find(cx, "bar-knob");
+            assert_eq!(knob.right(), bar.right(), "its knob stays at the end");
+        }
+    }
+}
+
 /// A slider across the window, whose tip says what `said` makes of
 /// where along it the mouse is.
 struct Saying(fn(f32) -> String, Rc<Cell<bool>>);

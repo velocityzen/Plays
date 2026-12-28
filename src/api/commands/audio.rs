@@ -15,6 +15,7 @@ use crate::api::registry::{Args, Outcome, Spec};
 use crate::api::target;
 use crate::player_window::all::Blocks;
 use crate::time::Seconds;
+use media::MAX_VOLUME;
 use media::tracks::TrackKind;
 
 /// How far the volume commands change a block's volume.
@@ -27,7 +28,8 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.audio.volume_up",
         "Volume Up",
-        "Turn up the volume of the block, and unmute it.",
+        "Turn up the volume of the block, and unmute it. The volume goes up to 200%. Above 100%, \
+         loud moments are limited so that they do not distort.",
         |block, _, cx| block.change_volume(VOLUME_STEP, cx),
     )
     .tells(&["block.audio.volume_changed"])
@@ -209,9 +211,10 @@ const VOLUME: &[Arg] = &[Arg::required(
     "volume",
     Kind::Number {
         min: 0.0,
-        max: Some(100.0),
+        max: Some(MAX_VOLUME as f64 * 100.0),
     },
-    "How loud the sound is, from 0 to 100.",
+    "How loud the sound is, in percent. 100 is the volume of the file. Above 100, loud moments are \
+     limited so that they do not distort.",
 )];
 
 /// An audio track to play.
@@ -226,10 +229,10 @@ struct Volume {
     volume: f64,
 }
 
-/// The volume `args` set, from 0 to 1.
+/// The volume `args` set, where 1 is the volume of the file.
 fn volume(args: Args) -> Result<f32, Error> {
     let Volume { volume } = args.read()?;
-    #[expect(clippy::cast_possible_truncation, reason = "0 to 1")]
+    #[expect(clippy::cast_possible_truncation, reason = "0 to 2")]
     Ok((volume / 100.0) as f32)
 }
 

@@ -250,7 +250,7 @@ fn taken(tc: &TestCase) -> Command {
                     .then(|| cover(tc, web_url(tc), false)),
                 start: number(tc, 0.0, 1e6, false),
                 autoplay: tc.draw(gs::booleans()),
-                volume: number(tc, 0.0, 1.0, false) as f32,
+                volume: number(tc, 0.0, f64::from(effects::MAX_VOLUME), false) as f32,
                 muted: tc.draw(gs::booleans()),
                 speed: number(tc, 0.25, 4.0, false),
                 video: played(tc),
@@ -312,7 +312,7 @@ fn changes(tc: &TestCase, any: bool) -> Changes {
 
 /// A command, its numbers in range, else any where `any`.
 pub(crate) fn command(tc: &TestCase, any: bool) -> Command {
-    let volume = |tc: &TestCase| number(tc, 0.0, 1.0, any) as f32;
+    let volume = |tc: &TestCase| number(tc, 0.0, f64::from(effects::MAX_VOLUME), any) as f32;
     let speed = |tc: &TestCase| number(tc, 0.25, 4.0, any);
     match tc.draw(gs::integers::<u8>().max_value(11)) {
         0 => {
@@ -486,7 +486,7 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             assert!(on(load.video, load.audio), "{load:?}");
             assert!(at(&load.url, file_types::STREAM_SCHEMES), "{}", load.url);
             assert!(load.start.is_finite() && load.start >= 0.0);
-            assert!((0.0..=1.0).contains(&load.volume));
+            assert!((0.0..=effects::MAX_VOLUME).contains(&load.volume));
             assert!(a_speed(load.speed), "{}", load.speed);
             assert!(changes_hold(&load.changes));
             assert!(load.cast.len() <= MAX_CAST, "{}", load.cast.len());
@@ -521,7 +521,9 @@ fn a_command_checked_is_one_a_receiver_can_act_on(tc: TestCase) {
             assert!(class.as_deref().is_none_or(a_class), "{class:?}");
         }
         Command::Seek { time } => assert!(time.is_finite() && *time >= 0.0),
-        Command::Volume { volume, .. } => assert!((0.0..=1.0).contains(volume)),
+        Command::Volume { volume, .. } => {
+            assert!((0.0..=effects::MAX_VOLUME).contains(volume))
+        }
         Command::Speed { speed } => assert!(a_speed(*speed), "{speed}"),
         Command::Changes(changes) => assert!(changes_hold(changes)),
         Command::Tracks { video, audio } => {

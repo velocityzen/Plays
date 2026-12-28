@@ -273,7 +273,8 @@ pub struct Load {
     /// The position where playback starts, in seconds.
     pub start: f64,
     pub autoplay: bool,
-    /// The volume of the block, from 0 to 1.
+    /// The volume of the block, from 0 to [`media::MAX_VOLUME`]. Only another
+    /// Plays plays louder than 1. Any other device then plays at 1.
     pub volume: f32,
     pub muted: bool,
     pub subtitles: Option<Subtitles>,
@@ -435,7 +436,8 @@ pub trait Session: Send {
     /// Moves playback to `time`.
     fn seek(&mut self, time: Seconds) -> Result<(), Error>;
 
-    /// Sets the volume, from 0 to 1, and whether the sound is muted.
+    /// Sets the volume, and whether the sound is muted. The volume has the
+    /// range of [`Load::volume`].
     ///
     /// If the protocol has a separate volume for the media, this changes that
     /// one and not the volume of the device.

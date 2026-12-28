@@ -145,6 +145,22 @@ fn the_volume_stops_at_all_and_none_and_turns_back_from_there_at_once(cx: &mut T
 }
 
 #[gpui::test]
+fn a_swipe_stops_at_full_and_the_next_one_goes_on_above_it(cx: &mut TestAppContext) {
+    let (mut cx, block) = paused(cx);
+    swipe(&mut cx, &[(0., 1000.)]);
+    assert_eq!(volume(&cx, &block), 100.);
+    assert!(says(&mut cx, "Volume 100%"));
+    swipe(&mut cx, &[(0., 80.)]);
+    assert_eq!(volume(&cx, &block), 120.);
+    assert!(says(&mut cx, "Volume 120%"));
+    swipe(&mut cx, &[(0., 1000.)]);
+    assert_eq!(volume(&cx, &block), 200., "as high as it goes");
+    // From above, down below full and up again, in one.
+    swipe(&mut cx, &[(0., -500.), (0., 200.)]);
+    assert_eq!(volume(&cx, &block), 125.);
+}
+
+#[gpui::test]
 fn a_muted_block_plays_its_sound_again_turned_up_and_not_down(cx: &mut TestAppContext) {
     let (mut cx, block) = paused(cx);
     let muted = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.is_muted());

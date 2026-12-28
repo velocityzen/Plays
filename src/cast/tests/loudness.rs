@@ -12,6 +12,15 @@ fn set(loudness: &mut Loudness, block: f32) -> Option<f32> {
 }
 
 #[test]
+fn above_full_the_block_leaves_the_device_where_full_does() {
+    let mut loud = at(0.4, 1.5);
+    assert_eq!(set(&mut loud, 1.0), None, "as loud as it was");
+    assert_eq!(set(&mut loud, 2.0), None);
+    assert_eq!(set(&mut loud, 0.5), Some(0.2));
+    assert_eq!(set(&mut loud, 1.75), Some(0.4));
+}
+
+#[test]
 fn the_blocks_volume_scales_the_devices() {
     let mut half = at(0.3, 0.5);
     assert_eq!(set(&mut half, 0.5), None, "where it was, when cast");

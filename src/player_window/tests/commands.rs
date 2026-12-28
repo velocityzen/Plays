@@ -176,13 +176,13 @@ fn set_volume_sets_it_in_percent_and_unmutes_unless_none(cx: &mut TestAppContext
         &mut cx,
         &block,
         "block.audio.set_volume",
-        json!({"volume": 101}),
+        json!({"volume": 201}),
     );
     assert_eq!(
         loud,
         Err(Error::bad_args(
             "block.audio.set_volume",
-            "volume is at most 100"
+            "volume is at most 200"
         ))
     );
 }

@@ -606,6 +606,32 @@ fn given(url: &str, file: bool, start: f64) -> Load {
     }
 }
 
+/// Louder than full here, a TV plays at its full volume, the most it takes.
+#[test]
+fn above_full_volume_a_tv_is_told_full() {
+    use ::airplay::fake::{FakeReceiver, Kind};
+
+    let tv = FakeReceiver::start(Kind::OldTv);
+    let pairings = Arc::new(Pairings::load(&crate::files::Folder::app(), None));
+    let target = AirPlayTarget::with(vec![tv.device()], pairings);
+    let device = target.devices().remove(0);
+    let mut session = target.connect(&device).unwrap();
+    let loud = Load {
+        volume: 1.5,
+        ..given(HLS_URL, false, 0.0)
+    };
+    session.load(&loud).unwrap();
+    session.set_volume(0.5, false).unwrap();
+    session.set_volume(2.0, false).unwrap();
+    let state = tv.state();
+    let told: Vec<_> = (state.requests.iter())
+        .filter(|request| request.method == "SET_PARAMETER")
+        .map(|request| String::from_utf8_lossy(&request.body).trim().to_owned())
+        .collect();
+    // It plays at full from the start, so it isn't told so.
+    assert_eq!(told, ["volume: -15.000000", "volume: 0.000000"]);
+}
+
 /// `tv` says it can't play what it was given.
 fn cant_play(tv: &::airplay::fake::FakeReceiver) {
     let mut error = plist::Dictionary::new();

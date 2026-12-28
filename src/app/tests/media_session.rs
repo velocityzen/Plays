@@ -313,7 +313,8 @@ fn what_the_system_asks_for_runs_its_command() {
         (Ask::SeekBy(-90.0), "block.playback.seek", at(0.0)),
         (Ask::SetVolume(0.5), "block.audio.set_volume", volume(50.0)),
         (Ask::SetVolume(-1.0), "block.audio.set_volume", volume(0.0)),
-        (Ask::SetVolume(7.0), "block.audio.set_volume", volume(100.0)),
+        (Ask::SetVolume(1.5), "block.audio.set_volume", volume(150.0)),
+        (Ask::SetVolume(7.0), "block.audio.set_volume", volume(200.0)),
         (Ask::SetSpeed(1.5), "block.playback.set_speed", speed(1.5)),
         (
             Ask::SetSpeed(100.0),

@@ -11,7 +11,10 @@ use std::rc::Rc;
 use std::time::SystemTime;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Corner, Div, Pixels, SharedString, Window, canvas, div, px};
+use gpui::{
+    AnyElement, AnyView, App, Context, Corner, Div, Entity, Pixels, SharedString, WeakEntity,
+    Window, canvas, div, px,
+};
 use serde_json::{Value, json};
 
 use super::block::Block;
@@ -443,6 +446,7 @@ impl BlockControlsView {
         } else {
             "volume"
         };
+        let view = cx.weak_entity();
         let tracks = info.filter(|_| shows(Control::Tracks));
         let looping = block.is_looping();
         div()
@@ -483,7 +487,7 @@ impl BlockControlsView {
                         .w(VOLUME_WIDTH)
                         .pr_1()
                         .debug_selector(|| "volume".into())
-                        .tooltip(|_, cx| Tooltip::new("Volume").view(cx))
+                        .tooltip(move |_, cx| volume_tooltip(&view, cx))
                         .child(
                             Slider::new(
                                 "volume",
@@ -495,6 +499,7 @@ impl BlockControlsView {
                                 self.volume_drag.clone(),
                             )
                             .fill(theme.text)
+                            .shows_over()
                             .on_change(cx.listener(BlockView::on_volume)),
                         ),
                 )
@@ -714,6 +719,35 @@ impl BlockView {
                 .block
                 .update(cx, |block, cx| block.set_volume_to(event.value, cx)),
         }
+    }
+}
+
+/// The tooltip of `view`'s volume slider, which goes on saying how loud its
+/// block is as the keys change that under it.
+fn volume_tooltip(view: &WeakEntity<BlockView>, cx: &mut App) -> AnyView {
+    let says = |block: &Entity<Block>, cx: &App| volume_says(block.read(cx).player().volume());
+    let Some(block) = view.upgrade().map(|view| view.read(cx).block.clone()) else {
+        return Tooltip::new(volume_says(1.0)).view(cx);
+    };
+    let tooltip = Tooltip::new(says(&block, cx));
+    cx.new(|cx| {
+        cx.observe(&block, move |tooltip: &mut Tooltip, block, cx| {
+            *tooltip = Tooltip::new(says(&block, cx));
+            cx.notify();
+        })
+        .detach();
+        tooltip
+    })
+    .into()
+}
+
+/// What the volume slider says over it: above full, how far, which it
+/// doesn't say to the percent.
+fn volume_says(volume: f32) -> SharedString {
+    if volume > 1.0 {
+        format!("Volume {}%", (volume * 100.0).round()).into()
+    } else {
+        "Volume".into()
     }
 }
 

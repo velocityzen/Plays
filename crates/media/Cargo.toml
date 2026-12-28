@@ -48,6 +48,8 @@ filters = { workspace = true }
 hdr = { workspace = true }
 # Video decoded on the GPU, and the pool of its decoders.
 decoders = { workspace = true }
+# The volume above full, which the mixer limits.
+effects = { workspace = true }
 # Dolby Vision profile 7's two layers composed.
 enhancement = { workspace = true }
 gpui = { workspace = true }

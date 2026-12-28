@@ -1,0 +1,14 @@
+[package]
+name = "effects"
+version = "0.1.0"
+edition = "2024"
+description = "Sound effects of a player and a stream server alike: volume above full, with a limiter"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+# The property tests.
+hegeltest = { workspace = true }

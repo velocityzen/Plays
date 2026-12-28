@@ -220,6 +220,22 @@ fn a_file_not_opened_keeps_its_volume_as_it_opens(cx: &mut TestAppContext) {
     assert_eq!(again, Some(want), "not the next of its playlist");
 }
 
+/// A block that was louder than full comes back so, and none comes back
+/// louder than the most.
+#[gpui::test]
+fn a_block_louder_than_full_comes_back_so(cx: &mut TestAppContext) {
+    for (volume, comes_back) in [(1.5, 1.5), (7.0, 2.0)] {
+        let was = SavedBlock {
+            volume,
+            ..saved(file("clip.mp4"))
+        };
+        let (mut cx, block) = brought_back(&was, cx);
+        known(&block, &mut cx);
+        let again = block.read_with(&cx, |block, _| block.saved(Saving::Quitting));
+        assert_eq!(again.unwrap().volume, comes_back);
+    }
+}
+
 /// Its place in the file stays saved while it isn't open, and it goes on from
 /// there as it's played.
 #[gpui::test]

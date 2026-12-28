@@ -20,6 +20,8 @@ pub struct Meter {
     loaded: Option<(Range<f32>, Hsla)>,
     track: Option<Hsla>,
     fill: Option<Hsla>,
+    /// How far it's over full, from 0 to 1, and the color of that.
+    over: Option<(f32, Hsla)>,
     size: ComponentSize,
     style: StyleRefinement,
 }
@@ -33,6 +35,7 @@ impl Meter {
             loaded: None,
             track: None,
             fill: None,
+            over: None,
             size: ComponentSize::Medium,
             style: StyleRefinement::default(),
         }
@@ -60,6 +63,15 @@ impl Meter {
         self.fill = Some(color);
         self
     }
+
+    /// Shows how far a value is above 1, such as a volume above 100%.
+    ///
+    /// The bar is filled again from the left, up to `over`, in `color`. Values
+    /// from 0 to 1 show; larger ones are clamped.
+    pub fn over(mut self, over: f32, color: Hsla) -> Self {
+        self.over = Some((over, color));
+        self
+    }
 }
 
 impl Sizable for Meter {
@@ -84,6 +96,7 @@ impl RenderOnce for Meter {
                 (from, to, color)
             })
             .filter(|(from, to, _)| from < to);
+        let over = (self.over).filter(|(over, _)| *over > 0.0);
         let mut meter = div()
             .relative()
             .w_full()
@@ -106,7 +119,18 @@ impl RenderOnce for Meter {
                     .w(relative(self.value.clamp(0.0, 1.0)))
                     .rounded_full()
                     .bg(self.fill.unwrap_or(theme.accent)),
-            );
+            )
+            .children(over.map(|(over, color)| {
+                div()
+                    .debug_selector(|| "over".into())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .h_full()
+                    .w(relative(over.min(1.0)))
+                    .rounded_full()
+                    .bg(color)
+            }));
         meter.style().refine(&self.style);
         meter
     }

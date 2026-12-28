@@ -388,7 +388,7 @@ fn a_command_taking_a_value_asks_for_it_typed_until_it_will_do(cx: &mut TestAppC
     );
     assert!(shows(&mut cx, "palette-prompt"), "it says what to type");
     assert!(painted(&mut cx, "OK"), "Return takes what's typed");
-    type_in(&mut cx, "150");
+    type_in(&mut cx, "250");
     press_and_wait(&mut cx, "enter");
     assert!(shows(&mut cx, "palette-error"), "too loud");
     assert!(palette(window, &cx).is_some(), "it asks again");

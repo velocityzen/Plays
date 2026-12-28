@@ -49,6 +49,7 @@ socket2 = "0.6"
 url = "2.5.9"
 # The crates beside Plays that others use.
 decoders = { path = "crates/decoders" }
+effects = { path = "crates/effects" }
 enhancement = { path = "crates/enhancement" }
 ffmpeg-link = { path = "crates/ffmpeg-link" }
 ffmpeg-safe = { path = "crates/ffmpeg-safe" }

@@ -574,7 +574,8 @@ impl Link {
         );
     }
 
-    /// Sets the volume, from 0 to 1, and whether the sound is muted.
+    /// Sets the volume, from 0 to [`media::MAX_VOLUME`], and whether the sound
+    /// is muted.
     pub fn set_volume(&mut self, volume: f32, muted: bool) {
         let (position, playing) = self.shown();
         self.send(

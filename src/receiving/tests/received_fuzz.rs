@@ -39,11 +39,20 @@ fn time(tc: &TestCase) -> f64 {
     ))
 }
 
-/// Any volume: often from 0 to 1, at its ends, or not a number.
+/// Any volume: often from 0 to 2, at its ends, or not a number.
 fn volume(tc: &TestCase) -> f32 {
     tc.draw(hegel::one_of!(
-        gs::sampled_from(vec![0.0f32, -0.0, 1.0, -0.1, 1.5, f32::NAN, f32::INFINITY]),
-        gs::floats::<f32>().min_value(0.0).max_value(1.0),
+        gs::sampled_from(vec![
+            0.0f32,
+            -0.0,
+            1.0,
+            2.0,
+            -0.1,
+            2.5,
+            f32::NAN,
+            f32::INFINITY
+        ]),
+        gs::floats::<f32>().min_value(0.0).max_value(2.0),
         gs::floats::<f32>(),
     ))
 }
@@ -99,9 +108,9 @@ fn a_time(time: f64) -> bool {
     time.is_finite() && time >= 0.0
 }
 
-/// Whether a receiver takes `volume`: 0 to 1.
+/// Whether a receiver takes `volume`: 0 to 2.
 fn a_volume(volume: f32) -> bool {
-    (0.0..=1.0).contains(&volume)
+    (0.0..=2.0).contains(&volume)
 }
 
 /// Whether a receiver plays at `speed`: no more than 4 times faster or

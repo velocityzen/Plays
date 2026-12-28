@@ -7,6 +7,9 @@
 /// How near two levels are the same: half a step of a hundred, as many
 /// devices have.
 const NEAR: f32 = 0.005;
+/// The block's volume at which the device is as loud as it can get. A louder
+/// block leaves it there.
+const FULL: f32 = 1.0;
 
 /// The volume of a device, 0 to 1, with the block's.
 #[derive(Clone, Debug)]
@@ -28,6 +31,7 @@ pub(super) struct Loudness {
 impl Loudness {
     /// A device heard at `level` with the block at `block`.
     pub(super) fn new(level: f32, muted: bool, block: f32) -> Self {
+        let block = block.min(FULL);
         Self {
             full: Self::full_at(level, block),
             block,
@@ -69,6 +73,7 @@ impl Loudness {
     /// if elsewhere than it is, where it goes to `rounded` of what it's
     /// told.
     pub(super) fn set(&mut self, block: f32, rounded: impl Fn(f32) -> f32) -> Option<f32> {
+        let block = block.min(FULL);
         if (block - self.block).abs() <= f32::EPSILON {
             return None;
         }

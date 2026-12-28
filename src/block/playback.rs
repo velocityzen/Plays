@@ -688,7 +688,8 @@ impl Playback {
         self.next.as_mut()?.player.as_mut()
     }
 
-    /// Sets the volume, from 0 to 1, here and on the cast device.
+    /// Sets the volume, from 0 to [`media::MAX_VOLUME`], here and on the cast
+    /// device.
     pub fn set_volume(&mut self, volume: f32) {
         self.player.set_volume(volume);
         if let Some(player) = self.ahead() {
@@ -1180,7 +1181,8 @@ impl Block {
         self.playback.seek(time);
     }
 
-    /// Sets the volume, from 0 to 1, here and on the cast device.
+    /// Sets the volume, from 0 to [`media::MAX_VOLUME`], here and on the cast
+    /// device.
     pub fn set_volume(&mut self, volume: f32) {
         self.playback.set_volume(volume);
     }

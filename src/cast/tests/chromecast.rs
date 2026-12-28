@@ -359,6 +359,23 @@ fn at_full_volume_a_tv_that_went_on_isnt_told_so() {
     assert_eq!(sent(&tv, "SET_VOLUME"), 0);
 }
 
+/// Louder than full here, a TV plays at its full volume, the most it takes.
+#[test]
+fn above_full_volume_a_tv_is_told_full() {
+    let tv = FakeDevice::start(Kind::Tv);
+    let mut session = session_with(&tv);
+    let loud = Load {
+        volume: 1.5,
+        ..clip("first.mp4")
+    };
+    session.load(&loud).unwrap();
+    assert_eq!(tv.state().playing.as_ref().unwrap().volume, 1.0);
+    session.set_volume(0.5, false).unwrap();
+    assert_eq!(tv.state().playing.as_ref().unwrap().volume, 0.5);
+    session.set_volume(2.0, false).unwrap();
+    assert_eq!(tv.state().playing.as_ref().unwrap().volume, 1.0);
+}
+
 /// Loaded again, as with other subtitles, a TV is given what's next again.
 #[test]
 fn a_tv_loaded_again_is_given_whats_next_again() {

@@ -1133,7 +1133,7 @@ fn drain_each_side(
 }
 
 #[test]
-fn a_player_opened_louder_than_full_plays_at_full() {
+fn a_player_opened_louder_than_the_most_plays_at_the_most() {
     // An eighth of full scale, spread over two channels: 0.088 at its
     // loudest.
     let path = media(
@@ -1168,7 +1168,7 @@ fn a_player_opened_louder_than_full_plays_at_full() {
             ..options
         },
     );
-    assert_eq!(player.volume(), 1.0);
+    assert_eq!(player.volume(), crate::MAX_VOLUME);
 
     // A tenth of a second of it, heard.
     let (mut loudest, mut heard) = (0.0f32, 0);
@@ -1179,8 +1179,8 @@ fn a_player_opened_louder_than_full_plays_at_full() {
         }
     }
     assert!(
-        (0.08..0.1).contains(&loudest),
-        "heard as it is, at {loudest}"
+        (0.16..0.2).contains(&loudest),
+        "heard twice as loud as it is, at {loudest}"
     );
 }
 

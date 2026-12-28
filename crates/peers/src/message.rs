@@ -8,6 +8,7 @@
 //! its own types. A receiver checks each command with [`Command::checked`]
 //! before it uses it.
 
+use effects::MAX_VOLUME;
 use serde::{Deserialize, Serialize};
 
 /// The version of the protocol that this crate uses.
@@ -200,7 +201,7 @@ pub struct Load {
     /// loaded and paused.
     #[serde(default = "yes")]
     pub autoplay: bool,
-    /// The volume, from 0.0 to 1.0.
+    /// The volume, from 0.0 to [`MAX_VOLUME`]. 1.0 is the volume of the media.
     #[serde(default = "full")]
     pub volume: f32,
     /// Whether the sound is muted.
@@ -302,7 +303,7 @@ pub enum Command {
     },
     /// Change the volume.
     Volume {
-        /// The new volume, from 0.0 to 1.0.
+        /// The new volume, from 0.0 to [`MAX_VOLUME`].
         volume: f32,
         /// Whether the sound is muted.
         muted: bool,
@@ -517,7 +518,7 @@ fn at_or_past_start(time: f64, what: &str) -> Result<(), String> {
 }
 
 fn volume_checked(volume: f32) -> Result<(), String> {
-    if (0.0..=1.0).contains(&volume) {
+    if (0.0..=MAX_VOLUME).contains(&volume) {
         Ok(())
     } else {
         Err(format!("a volume of {volume}"))

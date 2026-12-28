@@ -297,7 +297,6 @@ impl GalleryView {
     fn controls(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let on = self.on;
         let segment = self.segment;
-        let value = self.value;
         let toggled = Rc::new(cx.listener(|this, on: &bool, _, cx| {
             this.on = *on;
             cx.notify();
@@ -306,26 +305,6 @@ impl GalleryView {
             this.segment = *segment;
             cx.notify();
         }));
-        let slid = Rc::new(cx.listener(|this, event: &SliderEvent, _, cx| {
-            this.value = event.value;
-            cx.notify();
-        }));
-        let dragging = &self.dragging;
-        let slider = |size, id: &str, dress: &dyn Fn(Slider) -> Slider| {
-            let slid = slid.clone();
-            div()
-                .w(FILL_WIDTH)
-                .child(
-                    dress(Slider::new(
-                        SharedString::from(format!("{id}-slider")),
-                        value,
-                        dragging.clone(),
-                    ))
-                    .with_size(size)
-                    .on_change(move |event, window, cx| slid(event, window, cx)),
-                )
-                .into_any_element()
-        };
         section(
             "Controls",
             theme,
@@ -364,6 +343,43 @@ impl GalleryView {
                     .with_size(size)
                     .into_any_element()
                 }),
+                row("Text field", theme, &|size, _| {
+                    let input = SIZES
+                        .iter()
+                        .position(|(each, _)| *each == size)
+                        .map(|ix| self.inputs[ix].clone());
+                    div().w(FILL_WIDTH).children(input).into_any_element()
+                }),
+            ],
+        )
+    }
+
+    fn sliders(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let value = self.value;
+        let slid = Rc::new(cx.listener(|this, event: &SliderEvent, _, cx| {
+            this.value = event.value;
+            cx.notify();
+        }));
+        let dragging = &self.dragging;
+        let slider = |size, id: &str, dress: &dyn Fn(Slider) -> Slider| {
+            let slid = slid.clone();
+            div()
+                .w(FILL_WIDTH)
+                .child(
+                    dress(Slider::new(
+                        SharedString::from(format!("{id}-slider")),
+                        value,
+                        dragging.clone(),
+                    ))
+                    .with_size(size)
+                    .on_change(move |event, window, cx| slid(event, window, cx)),
+                )
+                .into_any_element()
+        };
+        section(
+            "Sliders",
+            theme,
+            vec![
                 row("Slider", theme, &|size, id| {
                     slider(size, id, &|slider| slider)
                 }),
@@ -373,6 +389,7 @@ impl GalleryView {
                 row("Slider, loaded", theme, &|size, id| {
                     slider(size, id, &|slider| slider.loaded(value..0.8))
                 }),
+                row("Slider, over", theme, &|size, id| slider(size, id, &over)),
                 row("Slider, part", theme, &|size, id| {
                     slider(size, id, &|slider| slider.part(Some(0.25), Some(0.75)))
                 }),
@@ -384,13 +401,6 @@ impl GalleryView {
                         .w(FILL_WIDTH)
                         .with_size(size)
                         .into_any_element()
-                }),
-                row("Text field", theme, &|size, _| {
-                    let input = SIZES
-                        .iter()
-                        .position(|(each, _)| *each == size)
-                        .map(|ix| self.inputs[ix].clone());
-                    div().w(FILL_WIDTH).children(input).into_any_element()
                 }),
             ],
         )
@@ -442,6 +452,11 @@ impl GalleryView {
     }
 }
 
+/// `slider`, whose value goes on over its end.
+fn over(slider: Slider) -> Slider {
+    slider.shows_over()
+}
+
 /// `slider` with a part marked that does nothing now.
 fn dimmed_part(slider: Slider) -> Slider {
     slider.part(Some(0.25), Some(0.75)).part_dimmed(true)
@@ -456,6 +471,7 @@ impl Render for GalleryView {
             Self::badges(&theme),
             Self::icons(&theme),
             self.controls(&theme, cx),
+            self.sliders(&theme, cx),
             self.surfaces(&theme, cx),
         ];
         let gallery = div()

@@ -7,6 +7,7 @@ use super::osd::{Reel, Roll};
 use super::playback::Direction;
 use crate::block::tracks::{shows_forced, track_choices};
 use crate::time::Seconds;
+use media::MAX_VOLUME;
 use media::chapters::{self, Chapters};
 use media::tracks::TrackKind;
 
@@ -198,16 +199,20 @@ impl Block {
         }
     }
 
-    /// Changes the volume by `delta`, where the full volume is 1, and shows a
-    /// note.
+    /// Changes the volume by `delta`, where 1 is the volume of the file, and
+    /// shows a note.
+    ///
+    /// The volume goes up to [`MAX_VOLUME`], and is always a whole percent.
     ///
     /// If `delta` is positive, this also unmutes the block.
     pub fn change_volume(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let volume = (self.playback.local().volume() + delta).clamp(0.0, 1.0);
+        let volume = self.playback.local().volume() + delta;
+        // Rounded, steps to full end exactly there, where nothing's limited.
+        let volume = ((volume * 100.0).round() / 100.0).clamp(0.0, MAX_VOLUME);
         self.turn_volume(volume, delta > 0.0, cx);
     }
 
-    /// Sets the volume, from 0 to 1, and shows a note.
+    /// Sets the volume, from 0 to [`MAX_VOLUME`], and shows a note.
     ///
     /// `up` says whether the volume goes up. If it is `true`, this also
     /// unmutes the block.
@@ -219,8 +224,8 @@ impl Block {
         self.note_change(format!("Volume {}%", (volume * 100.0).round()), cx);
     }
 
-    /// Sets the volume, from 0 to 1, without a note. A volume above 0 also
-    /// unmutes the block.
+    /// Sets the volume, from 0 to [`MAX_VOLUME`], without a note. A volume
+    /// above 0 also unmutes the block.
     pub fn set_volume_to(&mut self, volume: f32, cx: &mut Context<Self>) {
         self.set_volume(volume);
         if volume > 0.0 && self.playback.local().is_muted() {

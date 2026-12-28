@@ -26,6 +26,7 @@ use crate::block::Block;
 use crate::id::Id;
 use crate::player_window::PlayerWindowHandle;
 use airplay::NowPlaying;
+use media::MAX_VOLUME;
 use media::tempo::{MAX_SPEED, MIN_SPEED};
 
 /// The media that the system shows.
@@ -44,7 +45,7 @@ pub struct Showing {
     pub beside: Beside,
     /// The playback speed, also during a pause. The value 1.0 is normal speed.
     pub speed: f64,
-    /// The volume, from 0 to 1.
+    /// The volume. 1 is the volume of the file.
     pub volume: f64,
 }
 
@@ -132,7 +133,7 @@ pub enum Ask {
     SeekTo(f64),
     /// Move by this number of seconds. A negative number moves back.
     SeekBy(f64),
-    /// Set the volume, from 0 to 1.
+    /// Set the volume, where 1 is the volume of the file.
     SetVolume(f64),
     /// Set the playback speed. The value 0 pauses.
     SetSpeed(f64),
@@ -290,7 +291,7 @@ fn run_for(ask: Ask, position: f64) -> Option<(&'static str, Value)> {
         Ask::SetVolume(volume) => with(
             "block.audio.set_volume",
             "volume",
-            volume.clamp(0.0, 1.0) * 100.0,
+            volume.clamp(0.0, f64::from(MAX_VOLUME)) * 100.0,
         ),
         Ask::SetSpeed(speed) if speed <= 0.0 => plain("block.playback.pause"),
         Ask::SetSpeed(speed) => with(

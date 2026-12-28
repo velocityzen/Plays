@@ -450,6 +450,34 @@ fn shift_up_and_down_change_every_blocks_volume_from_its_own(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn up_goes_on_past_full_to_twice_that_exactly_through_full(cx: &mut TestAppContext) {
+    let (window, mut cx) = testing::start(cx);
+    open(window, &mut cx, &["clip.mp4"], false);
+    let block = window
+        .read_with(&cx, |player_window, _| player_window.blocks()[0].clone())
+        .unwrap();
+    let volume = |cx: &VisualTestContext| block.read_with(cx, |block, _| block.player().volume());
+    let slider = |cx: &mut VisualTestContext| testing::tooltip(cx, "volume");
+    hover(&mut cx, "block-0");
+    block.update(&mut cx, |block, _| block.set_volume(0.0));
+    for _ in 0..20 {
+        press(&mut cx, "up");
+    }
+    assert_eq!(volume(&cx), 1.0, "exactly, where nothing changes the sound");
+    assert_eq!(slider(&mut cx), ["Volume"]);
+    press(&mut cx, "up");
+    assert_eq!(volume(&cx), 1.05);
+    assert_eq!(slider(&mut cx), ["Volume 105%"]);
+    for _ in 0..25 {
+        press(&mut cx, "up");
+    }
+    assert_eq!(volume(&cx), 2.0, "no higher");
+    assert_eq!(slider(&mut cx), ["Volume 200%"]);
+    press(&mut cx, "down");
+    assert_eq!(volume(&cx), 1.95);
+}
+
+#[gpui::test]
 fn a_file_with_chapters_goes_from_one_to_the_next_and_marks_them(cx: &mut TestAppContext) {
     let (window, mut cx) = testing::start(cx);
     open(window, &mut cx, &["clip-chapters.mkv"], false);

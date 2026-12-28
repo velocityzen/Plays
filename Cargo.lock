@@ -1967,6 +1967,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "effects"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4105,6 +4112,7 @@ dependencies = [
  "decoders",
  "dirs 5.0.1",
  "earshot",
+ "effects",
  "encoding_rs",
  "enhancement",
  "event-listener 5.4.2",
@@ -5051,6 +5059,7 @@ dependencies = [
 name = "peers"
 version = "0.1.0"
 dependencies = [
+ "effects",
  "file-types",
  "hegeltest",
  "log",

@@ -36,6 +36,7 @@ use super::source::Source;
 use super::spectrum::{BANDS, Spectrum};
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::{Track, TrackKind};
+use crate::MAX_VOLUME;
 use crate::time::Seconds;
 use test_hooks::Unhooked;
 
@@ -70,7 +71,7 @@ pub struct PlayerOptions {
     pub autoplay: bool,
     /// Whether playback starts again at the end.
     pub looping: bool,
-    /// The volume, from 0.0 to 1.0.
+    /// The volume, from 0.0 to [`MAX_VOLUME`]. 1.0 is the volume of the file.
     pub volume: f32,
     /// The largest size of the shorter side of the decoded pictures, in
     /// pixels. Larger video is scaled down. `None` sets no limit.
@@ -409,7 +410,7 @@ impl Player {
         mixer: Option<Arc<Mixer>>,
         options: PlayerOptions,
     ) -> (Self, mpsc::Receiver<Command>) {
-        let volume = options.volume.clamp(0.0, 1.0);
+        let volume = options.volume.clamp(0.0, MAX_VOLUME);
         // Its file's frame cache is joined on its decode thread.
         let shared = Arc::new(
             Shared::caching(
@@ -748,7 +749,7 @@ impl Player {
         self.mixer = mixer;
     }
 
-    /// Returns the volume, from 0.0 to 1.0.
+    /// Returns the volume, from 0.0 to [`MAX_VOLUME`].
     pub fn volume(&self) -> f32 {
         self.volume
     }
@@ -1418,9 +1419,10 @@ impl Player {
         }
     }
 
-    /// Sets the volume. The value is limited to the range from 0.0 to 1.0.
+    /// Sets the volume. The value is limited to the range from 0.0 to
+    /// [`MAX_VOLUME`]. Above 1.0, a limiter keeps the sound from distorting.
     pub fn set_volume(&mut self, volume: f32) {
-        self.volume = volume.clamp(0.0, 1.0);
+        self.volume = volume.clamp(0.0, MAX_VOLUME);
         if let Some(audio) = self.shared.audio() {
             audio.volume.store(self.volume);
         }

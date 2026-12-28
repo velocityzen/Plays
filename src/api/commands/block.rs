@@ -59,8 +59,8 @@ pub const COMMANDS: &[Spec] = &[
          stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, \
          and the duration is null for a live stream. The frame rate is in frames a second, or null \
          for sound alone. `buffering` tells whether the block waits for data to play from. It does \
-         so just after it opens or seeks, or after a stream runs out of data. The volume is from 0 \
-         to 100. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. \
+         so just after it opens or seeks, or after a stream runs out of data. The volume is in \
+         percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. \
          `behind_live` is how many seconds a live stream plays behind its live edge, and null for \
          a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and \
          whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked \

@@ -95,7 +95,7 @@ pub struct BlockSeen {
     pub duration: Option<f64>,
     /// The number of video frames in a second. `None` for sound without video.
     pub frame_rate: Option<f64>,
-    /// The volume in percent, from 0 to 100.
+    /// The volume in percent, from 0 to 200.
     pub volume: f64,
     pub muted: bool,
     /// The playback speed. Normal speed is 1.

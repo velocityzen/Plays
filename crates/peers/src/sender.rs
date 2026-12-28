@@ -280,7 +280,8 @@ impl Sender {
         self.tell(Command::Step { forward })
     }
 
-    /// Changes the volume, from 0.0 to 1.0, and mutes or unmutes the sound.
+    /// Changes the volume, from 0.0 to [`effects::MAX_VOLUME`], and mutes or
+    /// unmutes the sound.
     ///
     /// # Errors
     ///

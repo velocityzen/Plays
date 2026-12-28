@@ -424,6 +424,27 @@ fn a_file_goes_to_another_plays_as_it_is_with_how_to_play_it(cx: &mut TestAppCon
     assert!(matches!(link.phase(), Phase::On { serves, .. } if serves == "as is"));
 }
 
+/// Another Plays has its own limiter, so it's told of a volume above full.
+#[gpui::test]
+fn another_plays_goes_above_full_volume_itself(cx: &mut TestAppContext) {
+    let fake = Fake::start();
+    let loud = Request {
+        volume: 1.5,
+        ..request(Source::File(fixture("clip.mp4")))
+    };
+    let (mut link, _server) = casting(cx, &fake, able(&[Codec::H264], &[]), loud);
+    let played = fake.wait_until(|played| played.loaded.is_some());
+    assert_eq!(played.loaded.as_ref().unwrap().volume, 1.5);
+    drop(played);
+    link.set_volume(2.0, false);
+    cx.run_until_parked();
+    let louder = peers::Command::Volume {
+        volume: 2.0,
+        muted: false,
+    };
+    fake.wait_until(|played| played.commands.contains(&louder));
+}
+
 #[gpui::test]
 fn a_stream_goes_to_another_plays_by_its_own_url(cx: &mut TestAppContext) {
     let fake = Fake::start();
