@@ -91,11 +91,13 @@ pub trait Protocol: 'static {
 }
 
 /// A record kept: when it was first resolved and last, so a device's
-/// newest wins and the first claim to an id keeps it.
+/// newest wins and the first claim to an id keeps it, and that id, as all
+/// of them are gone through for each record resolved.
 #[derive(Clone)]
 struct Kept {
     first: u64,
     newest: u64,
+    id: String,
     record: Record,
 }
 
@@ -178,8 +180,7 @@ impl<P: Protocol> Directory<P> {
                 Room::Free => {}
                 Room::Of(oldest) => {
                     log::debug!("{}: {oldest} makes room for {fullname}", P::NAME);
-                    let kept = records.remove(&oldest);
-                    made_room = kept.and_then(|kept| P::id(service, &kept.record));
+                    made_room = records.remove(&oldest).map(|kept| kept.id);
                 }
                 Room::None(ip) => {
                     log::debug!("{}: too many records at {ip}; not {fullname}", P::NAME);
@@ -190,7 +191,7 @@ impl<P: Protocol> Directory<P> {
         self.resolutions += 1;
         let resolution = self.resolutions;
         let (first, before) = match records.get(&fullname) {
-            Some(kept) => (kept.first, P::id(service, &kept.record)),
+            Some(kept) => (kept.first, Some(kept.id.clone())),
             None => (resolution, None),
         };
         records.insert(
@@ -198,6 +199,7 @@ impl<P: Protocol> Directory<P> {
             Kept {
                 first,
                 newest: resolution,
+                id: id.clone(),
                 record,
             },
         );
@@ -222,10 +224,7 @@ impl<P: Protocol> Directory<P> {
         else {
             return Vec::new();
         };
-        match P::id(service, &kept.record) {
-            Some(id) => self.refresh(&id),
-            None => Vec::new(),
-        }
+        self.refresh(&kept.id)
     }
 
     /// Returns the devices, sorted by id.
@@ -295,7 +294,7 @@ impl<P: Protocol> Directory<P> {
             .iter()
             .enumerate()
             .flat_map(|(service, records)| records.values().map(move |kept| (service, kept)))
-            .filter(|(service, kept)| P::id(*service, &kept.record).as_deref() == Some(id))
+            .filter(|(_, kept)| kept.id == id)
             .collect();
         records.sort_by_key(|(service, kept)| (kept.first, *service));
         let mut claims: Vec<Claim<'_>> = Vec::new();

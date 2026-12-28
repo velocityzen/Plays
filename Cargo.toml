@@ -363,6 +363,10 @@ split-debuginfo = "packed"
 [profile.dev.package."*"]
 opt-level = 3
 
+# It draws and blurs subtitles pixel by pixel.
+[profile.dev.package.subtitles]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 
