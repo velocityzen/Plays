@@ -81,15 +81,7 @@ impl Place {
     /// This is the screen with the same id, or else the only screen with the
     /// same name. Returns `None` if there is none.
     pub fn find_screen(&self, connected: &[Screen]) -> Option<u32> {
-        if connected.iter().any(|screen| screen.id == self.screen) {
-            return Some(self.screen);
-        }
-        let name = self.name.as_deref()?;
-        let mut named = connected.iter().filter(|screen| screen.name == name);
-        match (named.next(), named.next()) {
-            (Some(screen), None) => Some(screen.id),
-            _ => None,
-        }
+        screens::known_again(self.screen, self.name.as_deref(), connected)
     }
 }
 
@@ -173,8 +165,8 @@ impl PlayerWindow {
     }
 
     /// Open a window at `place`, on its screen and as much of it as fits;
-    /// centered on the screen in use, at its size, when its screen is
-    /// gone; or as a new window opens, without one.
+    /// centered on the screen in use, at its size as far as that has room,
+    /// when its screen is gone; or as a new window opens, without one.
     pub(crate) fn open_window_where(
         place: Option<Place>,
         cx: &mut App,
@@ -184,7 +176,12 @@ impl PlayerWindow {
         };
         match place.on_its_screen(cx) {
             Some((screen, bounds)) => Self::open_window_at(Some(screen), bounds, cx),
-            None => Self::open_window(place.bounds().size, cx),
+            None => {
+                let screen = screens::in_use(cx);
+                let room = Bounds::maximized(screen, cx);
+                let size = place.bounds().size.min(&room.size);
+                Self::open_window(size, cx)
+            }
         }
     }
 

@@ -842,8 +842,13 @@ screen any more is centered on the window's screen, as much of it as fits
 (`on_screens`). A window leaving its own Space is full screen until macOS
 says it has left (`windowDidExitFullScreen:`), then says it moved: macOS
 puts it back in the Space it came from at the end, and one moved to
-another display before that was in neither. The test window keeps the
-style.
+another display before that was in neither. On its way there,
+`Window::is_entering_fullscreen` is true until macOS says it is there or
+could not go (`windowDidEnterFullScreen:`,
+`windowDidFailToEnterFullScreen:`), then the window says it moved: macOS
+takes only one window there at a time. The test window keeps the style, and
+goes there at once or, with `TestAppContext::set_slow_fullscreen`, at
+`VisualTestContext::finish_fullscreen`.
 
 `src/window/held_shape.rs`, hooked into `src/window.rs`,
 `src/platform.rs` and every platform's window: `Window::hold_shape` has a
@@ -892,7 +897,9 @@ moved it. The Wayland client forgets an output once the compositor removes
 its global, and releases it, so a display unplugged leaves `displays()`
 too. An output's size is its mode in use, not the last of those it lists,
 and it keeps up with changes after its first `done`: a mode, a scale, a
-place.
+place. A Wayland window tells gpui that it moved when it is on another
+output, or on its first, as gpui asks for its display only then, and an
+output it left is not its display while it is on another.
 
 `src/platform.rs`, `src/platform/linux/wayland/display.rs`,
 `src/platform/linux/x11/display.rs`, `src/platform/test/display.rs` and

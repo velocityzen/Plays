@@ -403,6 +403,12 @@ settings! {
         Kind::Choice(|| choices(&FULL_SCREENS)),
     ),
     BLACK_OUT_SCREENS = ("black_out_screens", "Black out other screens", "Windows", Kind::Toggle),
+    BRING_BACK_WINDOWS = (
+        "bring_back_windows",
+        "Bring back windows at launch",
+        "Windows",
+        Kind::Toggle,
+    ),
     EMPTY_WINDOW_AT_LAUNCH = (
         "empty_window_at_launch",
         "Open an empty window at launch",

@@ -110,6 +110,15 @@ impl Around {
         }
     }
 
+    /// Creates the state for a file that plays with `playlist`, which can be at
+    /// any place. The folder is not listed yet.
+    pub fn with(playlist: Option<Playlist>) -> Self {
+        Self {
+            playlist: playlist.filter(|playlist| !playlist.is_redundant()),
+            ..Self::new(Vec::new())
+        }
+    }
+
     /// Returns the playlist, or `None` if the block plays only its file.
     pub fn playlist(&self) -> Option<&Playlist> {
         self.playlist.as_ref()

@@ -361,7 +361,54 @@ impl Player {
     /// the source cannot play.
     ///
     /// The sound goes to `mixer`. With `None`, the player decodes no sound.
-    pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
+    pub fn open(source: Source, mixer: Option<Arc<Mixer>>, mut options: PlayerOptions) -> Self {
+        let wanted = std::mem::take(&mut options.wanted);
+        let shared_with = (options.tone.clone(), options.filters.clone());
+        let (mut player, commands) = Self::new(source, mixer, options);
+        // Its first frames are kept, paused.
+        player.keep_frames();
+        decoder::spawn(
+            player.source.clone(),
+            player.shared.clone(),
+            player.decoding,
+            wanted,
+            commands,
+            shared_with,
+        );
+        // Opening, it changes by itself till it shows its first frame.
+        player.nudge();
+        player
+    }
+
+    /// Creates a player that failed for the reason `why`, and that never reads
+    /// `source`.
+    ///
+    /// Use this for a source that is not safe to open. To play the source, open
+    /// it in a new player.
+    pub fn unopened(
+        source: Source,
+        mixer: Option<Arc<Mixer>>,
+        options: PlayerOptions,
+        why: String,
+    ) -> Self {
+        // The previews and the frames kept in advance read the source too.
+        let options = PlayerOptions {
+            previews: false,
+            prefetch: false,
+            ..options
+        };
+        let (mut player, _) = Self::new(source, mixer, options);
+        player.fail(why);
+        player
+    }
+
+    /// A player with nothing that decodes for it yet, and the commands for
+    /// what will.
+    fn new(
+        source: Source,
+        mixer: Option<Arc<Mixer>>,
+        options: PlayerOptions,
+    ) -> (Self, mpsc::Receiver<Command>) {
         let volume = options.volume.clamp(0.0, 1.0);
         // Its file's frame cache is joined on its decode thread.
         let shared = Arc::new(
@@ -399,7 +446,7 @@ impl Player {
         let on_screen = Arc::new(Mutex::new(OnScreen::default()));
         #[cfg(target_os = "macos")]
         let feed = Arc::new(os::PlayerFeed::new(shared.clone(), on_screen.clone()));
-        let mut player = Self {
+        let player = Self {
             source,
             nudge: options.nudge.clone(),
             decoding,
@@ -437,19 +484,7 @@ impl Player {
             speed: 1.0,
             subtitle_speed: Speed::AsTimed,
         };
-        // Its first frames are kept, paused.
-        player.keep_frames();
-        decoder::spawn(
-            player.source.clone(),
-            player.shared.clone(),
-            decoding,
-            options.wanted,
-            receiver,
-            (options.tone, options.filters),
-        );
-        // Opening, it changes by itself till it shows its first frame.
-        player.nudge();
-        player
+        (player, receiver)
     }
 
     /// Returns what the source contains, or `None` if it is not known yet.

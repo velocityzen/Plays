@@ -16,6 +16,7 @@ mod menu_bar_icon;
 mod menus;
 mod now_playing;
 mod refresh_rate;
+mod session;
 #[cfg(feature = "smoke")]
 pub mod smoke;
 pub mod updates;
@@ -41,6 +42,7 @@ pub(crate) use windows::{
 
 use crate::api::{self, Invocation, Target};
 use crate::audio::{self, AudioEngine};
+use crate::block::Saving;
 use crate::cast::{
     self, AppPairings, AppPlaysPairings, AppRoonServers, Casting, Certificates, HlsOnly, Known,
     Looker, Pairings, PlaysPairings, RoonServers,
@@ -61,8 +63,9 @@ use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 /// Starts the app inside gpui, and opens the first window.
 ///
 /// - `settings` are the settings from the folder of the app.
-/// - `sources` are the files and streams to open. If there are none, the
-///   settings decide whether an empty window opens.
+/// - `sources` are the files and streams to open, in a window of their own. If
+///   there are none and no windows come back, the settings decide whether an
+///   empty window opens.
 /// - `opened` receives the URLs that the system asks the app to open.
 /// - `listener` is the socket for requests from the command line and from
 ///   other processes of Plays. It is `None` if this process does not own the
@@ -70,8 +73,8 @@ use ui::theme::{Look, UiFont, pick_ui_font, refresh_system_colors};
 pub fn run(
     cx: &mut App,
     settings: Settings,
-    sources: Vec<Source>,
-    opened: UnboundedReceiver<Vec<String>>,
+    mut sources: Vec<Source>,
+    mut opened: UnboundedReceiver<Vec<String>>,
     listener: Option<api::socket::Listener>,
 ) {
     cx.set_global(Folder::app());
@@ -92,6 +95,10 @@ pub fn run(
     screens::watch(cx);
     screens::refresh_rate::watch(cx);
 
+    // Launched from Finder with files, they wait here already.
+    while let Ok(urls) = opened.try_recv() {
+        sources.extend(urls.iter().filter_map(|url| from_system(url)));
+    }
     open_at_launch(sources, cx);
     save_place_on_quit(cx);
     open_from_system(cx, opened);
@@ -108,13 +115,21 @@ pub fn run(
     cx.activate(true);
 }
 
-/// The first window, as Plays launches: one for `sources`, if it was given
-/// any, else an empty one, as Settings say (`empty_window_at_launch`).
+/// The windows as Plays launches: those open when it ended, and one of their
+/// own for `sources`, in front, if it was given any. With neither, an empty
+/// one, as Settings say (`empty_window_at_launch`).
 fn open_at_launch(sources: Vec<Source>, cx: &mut App) {
-    if sources.is_empty() && !cx.global::<Settings>().empty_window_at_launch {
-        return;
+    let back = session::bring_back(cx);
+    let window = match &back {
+        Some(back) if sources.is_empty() => Ok(back.front),
+        Some(back) => PlayerWindow::to_open_in(back.front, Some(true), cx),
+        None if sources.is_empty() && !cx.global::<Settings>().empty_window_at_launch => return,
+        None => PlayerWindow::open_first_window(cx),
+    };
+    let window = window.expect("opening the first window");
+    if let Some(back) = back {
+        back.go_full_screen(window, cx);
     }
-    let window = PlayerWindow::open_first_window(cx).expect("opening the first window");
     if !sources.is_empty() {
         window
             .update(cx, |player_window, _, cx| {
@@ -275,10 +290,10 @@ pub fn set_up_for_tests(cx: &mut App) {
     Fades::NONE.set(cx);
 }
 
-/// Note where every open file is, and save it, every
+/// Save where every open file is, and the open windows (`session`), every
 /// `progress::SAVE_EVERY` and as the app quits.
 fn keep_progress(cx: &mut App) {
-    fn note_all(cx: &mut App) {
+    fn note_all(saving: Saving, cx: &mut App) {
         let notes: Vec<progress::Note> = cx
             .windows()
             .into_iter()
@@ -287,11 +302,12 @@ fn keep_progress(cx: &mut App) {
             .flatten()
             .collect();
         progress::note(notes, true, cx);
+        session::note(saving, cx);
     }
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(progress::SAVE_EVERY).await;
-            if cx.update(note_all).is_err() {
+            if cx.update(|cx| note_all(Saving::Running, cx)).is_err() {
                 break;
             }
         }
@@ -299,7 +315,7 @@ fn keep_progress(cx: &mut App) {
     .detach();
     // Files waiting to be written are written now: the app won't wait.
     cx.on_app_quit(|cx| {
-        note_all(cx);
+        note_all(Saving::Quitting, cx);
         files::write_waiting(cx);
         async {}
     })
@@ -338,15 +354,8 @@ pub(crate) fn stop_all_casts(cx: &mut App) -> Vec<gpui::Task<()>> {
 fn open_from_system(cx: &mut App, mut opened: UnboundedReceiver<Vec<String>>) {
     cx.spawn(async move |cx| {
         while let Some(urls) = opened.next().await {
-            let urls: Vec<String> = urls
-                .into_iter()
-                .filter(|url| {
-                    let opens = Source::from_open_url(url).is_some();
-                    if !opens {
-                        log::warn!("can't open a URL the system sent");
-                    }
-                    opens
-                })
+            let urls: Vec<String> = (urls.into_iter())
+                .filter(|url| from_system(url).is_some())
                 .collect();
             if urls.is_empty() {
                 continue;
@@ -356,6 +365,15 @@ fn open_from_system(cx: &mut App, mut opened: UnboundedReceiver<Vec<String>>) {
         }
     })
     .detach();
+}
+
+/// The file or the stream that the system sent as `url`.
+fn from_system(url: &str) -> Option<Source> {
+    let source = Source::from_open_url(url);
+    if source.is_none() {
+        log::warn!("can't open a URL the system sent");
+    }
+    source
 }
 
 #[cfg(test)]

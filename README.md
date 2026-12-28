@@ -53,6 +53,7 @@ GPU-accelerated UI framework of Zed.
 - Move between blocks and windows with the keyboard: ⌘1 to ⌘9 go to the blocks of a window, and ⌥⌘1 to ⌥⌘9 to the windows
 - Lock a window to its media: resized, it keeps the shape of its videos, with no black bars
 - Name blocks and windows
+- Open windows come back at launch, paused, with their blocks and playlists, also after an update or a crash
 - Float on top, always or only during playback
 - Keeps running with no window open, as you set: an icon in the menu bar controls it, and it can leave the Dock (macOS)
 - The menu of the Dock icon has the same controls as the menu bar icon (macOS)

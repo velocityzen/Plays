@@ -60,6 +60,29 @@ fn locking_windows_to_their_media_is_turned_on_and_off(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn bringing_back_windows_at_launch_is_turned_off_and_on(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let on =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().bring_back_windows);
+    let says = |cx: &mut VisualTestContext, words: &str| {
+        testing::painted(cx).iter().any(|(text, _)| text == words)
+    };
+    const INSTEAD: &str = "If there are no windows to bring back";
+    // Tall enough for every row.
+    settings.simulate_resize(gpui::size(gpui::px(720.), gpui::px(4000.)));
+    click(&mut settings, "pane-Windows");
+    assert!(says(&mut settings, "Bring back windows at launch"));
+    assert!(on(&mut settings), "on till it's turned off");
+    assert!(says(&mut settings, INSTEAD));
+    click(&mut settings, "bring-back-windows");
+    assert!(!on(&mut settings));
+    assert!(!says(&mut settings, INSTEAD), "an empty one either way");
+    click(&mut settings, "bring-back-windows");
+    assert!(on(&mut settings), "and on again");
+}
+
+#[gpui::test]
 fn an_empty_window_at_launch_and_quitting_with_the_last_are_turned_off_and_on(
     cx: &mut TestAppContext,
 ) {

@@ -4816,3 +4816,34 @@ fn what_is_due_waits_for_its_search_for_the_files_beside_it_unless_a_test_holds_
     caught_up(&mut player, STEP);
     assert!(player.shared.looked_for_files());
 }
+
+/// A player whose source isn't opened says why, and does nothing else: played,
+/// it asks to be drawn, for its owner to open the source in another.
+#[test]
+fn a_player_not_to_open_its_source_says_why_and_never_does() {
+    let source = Source::File(crate::testing::fixture("clip.mp4"));
+    let why = "not now".to_owned();
+    let options = PlayerOptions {
+        prefetch: true,
+        previews: true,
+        ..stepped(true, false)
+    };
+    let mut player = Player::unopened(source.clone(), None, options, why.clone());
+    assert_eq!(player.source(), &source);
+    assert_eq!(player.error(), Some(why.clone()));
+    assert!(!player.is_known());
+    assert!(!player.is_playing() && !player.is_changing());
+    assert!(player.preview.is_none(), "it reads the source too");
+    assert!(!player.tick().animate);
+
+    player.pause();
+    assert!(!player.failed_playing());
+    player.play();
+    assert!(player.failed_playing(), "for its owner to see");
+    assert_eq!(player.error(), Some(why));
+
+    // Opened after all, by another player.
+    let mut opened = Player::open(source, None, stepped(false, false));
+    ticked_till(&mut opened, |player| player.is_known());
+    assert_eq!(opened.error(), None);
+}

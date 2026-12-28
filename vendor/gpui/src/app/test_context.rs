@@ -377,6 +377,12 @@ impl TestAppContext {
         self.test_platform.activations.get()
     }
 
+    /// Plays: have windows take a while to go full screen from now on, as
+    /// macOS does, till `VisualTestContext::finish_fullscreen`.
+    pub fn set_slow_fullscreen(&self) {
+        self.test_platform.slow_fullscreen.set(true);
+    }
+
     /// Plays: how many times the app was asked to quit with `cx.quit()`
     /// during this test, which the test platform doesn't do.
     pub fn quits(&self) -> usize {
@@ -1005,6 +1011,12 @@ impl VisualTestContext {
             .find(|display| display.id() == id)
             .expect("a display connected");
         self.test_window(self.window).simulate_move_to(display);
+    }
+
+    /// Plays: the window gets to full screen, or is `refused` it, after
+    /// `TestAppContext::set_slow_fullscreen`; told it moved.
+    pub fn finish_fullscreen(&self, refused: bool) {
+        self.test_window(self.window).finish_fullscreen(refused);
     }
 
     /// Plays: how many times the window was moved, as

@@ -184,6 +184,23 @@ pub fn on_change(cx: &mut App, mut then: impl FnMut(&mut App) + 'static) -> Subs
     cx.observe_global::<Connected>(move |cx| then(cx))
 }
 
+/// Returns the id that a screen has now, if it had the id `id` before.
+///
+/// The system can give a screen a new id. The screen is then the only one with
+/// the same `name`. Returns `None` if there is none in `connected`.
+pub fn known_again(id: u32, name: Option<&str>, connected: &[Screen]) -> Option<u32> {
+    if connected.iter().any(|screen| screen.id == id) {
+        return Some(id);
+    }
+    let mut named = connected
+        .iter()
+        .filter(|screen| Some(&*screen.name) == name);
+    match (named.next(), named.next()) {
+        (Some(screen), None) => Some(screen.id),
+        _ => None,
+    }
+}
+
 /// Returns the gpui id of the screen `id`, or `None` if it is not connected.
 pub fn find(id: u32, cx: &App) -> Option<DisplayId> {
     cx.displays()

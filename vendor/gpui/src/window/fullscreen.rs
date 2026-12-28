@@ -16,6 +16,14 @@ impl Window {
         self.platform_window.fullscreen_style()
     }
 
+    /// Whether the window is on its way to full screen, from when it was
+    /// told to go there until it is there, or macOS couldn't take it there.
+    /// Only macOS takes a while, with a Space of its own. As it ends, those
+    /// who observe the window's bounds are told.
+    pub fn is_entering_fullscreen(&self) -> bool {
+        self.platform_window.is_entering_fullscreen()
+    }
+
     /// Go full screen on `display` rather than where the window is. On
     /// X11 the window moves there first, as window managers put a window
     /// full screen on the monitor it is on; on Wayland the compositor is

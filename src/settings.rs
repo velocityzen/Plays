@@ -156,7 +156,11 @@ pub struct Settings {
     pub full_screen: FullScreen,
     /// Whether the other screens are black while a window is full screen.
     pub black_out_screens: bool,
-    /// Whether the app opens an empty window when it starts without a file.
+    /// Whether the windows that were open when the app ended open again when it
+    /// starts, with their blocks and playlists.
+    pub bring_back_windows: bool,
+    /// Whether the app opens an empty window when it starts without a file, and
+    /// brings back no windows.
     pub empty_window_at_launch: bool,
     /// Whether the app quits when the last player window closes.
     ///
@@ -249,6 +253,7 @@ impl Default for Settings {
             float_on_top: FloatOnTop::Off,
             full_screen: FullScreen::OwnSpace,
             black_out_screens: false,
+            bring_back_windows: true,
             empty_window_at_launch: true,
             quit_with_last_window: true,
             menu_bar_icon: false,

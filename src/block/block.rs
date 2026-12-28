@@ -16,6 +16,7 @@ use gpui::{App, Context, EventEmitter, RenderImage, SharedString, Task};
 
 use self::ab_loop::AbLoop;
 use self::playback::Playback;
+use self::saved::{HELD, Trust};
 use self::sync::Delays;
 use super::around::{Around, Folders, Step};
 use super::console_window_view::ConsoleWindowView;
@@ -78,6 +79,8 @@ pub(super) mod playlist_editing;
 pub(super) mod playlist_window;
 #[path = "received.rs"]
 pub(super) mod received;
+#[path = "saved.rs"]
+pub mod saved;
 #[path = "screenshot.rs"]
 pub mod screenshot;
 #[path = "skip.rs"]
@@ -241,6 +244,8 @@ pub struct Block {
     picture_in_picture: PictureInPicture,
     /// Where its sound goes: an output of its own, or its window's.
     routing: Routing,
+    /// Whether its file can end Plays, as far as that is known.
+    trust: Trust,
     /// Its change record, as last told (`tell_changes`).
     told: Told,
     /// What a test makes of it: nothing outside tests.
@@ -408,9 +413,22 @@ impl Block {
         mixer: Option<Arc<Mixer>>,
         cx: &App,
     ) -> Self {
+        let around = Around::new(playlist);
+        Self::with(source, around, autoplay, Trust::New, mixer, cx)
+    }
+
+    /// A block of `source`, which plays `around` it, opened unless it's
+    /// `Trust::Held`.
+    fn with(
+        source: Source,
+        around: Around,
+        autoplay: bool,
+        trust: Trust,
+        mixer: Option<Arc<Mixer>>,
+        cx: &App,
+    ) -> Self {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
-        let around = Around::new(playlist);
         let wanted = wanted(&source, around.has_playlist(), cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
@@ -418,25 +436,25 @@ impl Block {
         tone.set(settings.tone_mapping);
         let filters = SharedFilters::default();
         filters.set(settings.filters());
-        let playback = Playback::open(
-            source,
-            mixer,
-            PlayerOptions {
-                autoplay,
-                looping: settings.loop_by_default,
-                volume: settings.default_volume(),
-                max_short_side: settings.max_resolution.short_side(),
-                hardware_decoding: settings.hardware_decoding,
-                live_recording: settings.live_recording(),
-                wanted,
-                tone: tone.clone(),
-                filters: filters.clone(),
-                prefetch: true,
-                previews: settings.seek_preview,
-                time: Time::of(cx.background_executor()),
-                nudge: Nudge::of(cx),
-            },
-        );
+        let options = PlayerOptions {
+            autoplay,
+            looping: settings.loop_by_default,
+            volume: settings.default_volume(),
+            max_short_side: settings.max_resolution.short_side(),
+            hardware_decoding: settings.hardware_decoding,
+            live_recording: settings.live_recording(),
+            wanted,
+            tone: tone.clone(),
+            filters: filters.clone(),
+            prefetch: true,
+            previews: settings.seek_preview,
+            time: Time::of(cx.background_executor()),
+            nudge: Nudge::of(cx),
+        };
+        let playback = match trust {
+            Trust::Held => Playback::refuse(source, mixer, options, HELD.to_owned()),
+            _ => Playback::open(source, mixer, options),
+        };
         Self {
             id: Id::next(),
             label: None,
@@ -467,6 +485,7 @@ impl Block {
             playlist_window: Side::new(),
             picture_in_picture: PictureInPicture::Closed,
             routing: Routing::new(),
+            trust,
             told: Told::default(),
             hooks: Hooked::default(),
         }
@@ -747,6 +766,7 @@ impl Block {
             self.playback.pass_on_cast();
         }
         self.playback.reopen(source, options, there);
+        self.trust = Trust::New;
         self.adjustments = Adjustments::default();
         self.resume(cx);
         self.carry_delays(delays);
@@ -952,6 +972,7 @@ impl Block {
     /// anything moves.
     pub(super) fn tick(&mut self, cx: &mut Context<Self>) -> Tick {
         self.hooks.ticking();
+        self.open_held(cx);
         let tick = self.playback.tick();
         self.follow_bars(cx);
         self.watch_cues(cx);

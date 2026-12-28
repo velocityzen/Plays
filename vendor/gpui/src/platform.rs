@@ -551,6 +551,11 @@ pub(crate) trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn fullscreen_style(&self) -> FullscreenStyle {
         FullscreenStyle::default()
     }
+    /// Plays: whether the window is on its way to full screen, which takes
+    /// a while in a Space of its own on macOS.
+    fn is_entering_fullscreen(&self) -> bool {
+        false
+    }
     /// Plays: go full screen on `display` rather than where the window is,
     /// as far as the system lets apps choose.
     fn fullscreen_on(&self, _display: DisplayId) {

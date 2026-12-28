@@ -361,6 +361,8 @@ fn takes_what_the_window_offers() {
     assert!(!set("play_next_episode", json!(false)).play_next_episode);
     assert!(Settings::default().next_episode_countdown);
     assert!(!set("next_episode_countdown", json!(false)).next_episode_countdown);
+    assert!(Settings::default().bring_back_windows);
+    assert!(!set("bring_back_windows", json!(false)).bring_back_windows);
     assert!(Settings::default().empty_window_at_launch);
     assert!(!set("empty_window_at_launch", json!(false)).empty_window_at_launch);
     assert!(Settings::default().quit_with_last_window);

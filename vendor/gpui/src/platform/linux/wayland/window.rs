@@ -213,7 +213,9 @@ impl WaylandWindowState {
 
     pub fn primary_output_scale(&mut self) -> i32 {
         let mut scale = 1;
-        let mut current_output = self.display.take();
+        // Plays: not one it left, while it is on another.
+        let mut current_output = (self.display.take())
+            .filter(|(id, _)| self.outputs.is_empty() || self.outputs.contains_key(id));
         for (id, output) in self.outputs.iter() {
             if let Some((_, output_data)) = &current_output {
                 if output.scale > output_data.scale {
@@ -645,6 +647,19 @@ impl WaylandWindowStatePtr {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Plays: the output it is on, as far as the compositor told.
+    pub fn output(&self) -> Option<ObjectId> {
+        let state = self.state.borrow();
+        state.display.as_ref().map(|(id, _)| id.clone())
+    }
+
+    /// Plays: it is on another output, for gpui to ask which.
+    pub fn moved(&self) {
+        if let Some(ref mut fun) = self.callbacks.borrow_mut().moved {
+            fun();
         }
     }
 

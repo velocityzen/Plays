@@ -38,6 +38,8 @@ pub(super) mod over_video;
 pub(super) mod pairing;
 #[path = "place.rs"]
 pub(super) mod place;
+#[path = "saved.rs"]
+pub mod saved;
 #[path = "screen.rs"]
 pub(super) mod screen;
 #[path = "sound.rs"]

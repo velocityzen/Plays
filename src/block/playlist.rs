@@ -43,6 +43,18 @@ impl Playlist {
         }
     }
 
+    /// Creates a playlist of `sources` while `source` plays.
+    ///
+    /// `at` is the index of `source`. If `source` is not there, it plays
+    /// outside the playlist.
+    pub fn around(source: &Source, sources: Vec<Source>, at: Option<usize>) -> Self {
+        let at = at.filter(|&at| sources.get(at) == Some(source));
+        Self {
+            sources,
+            place: at.map_or(Place::Out, Place::In),
+        }
+    }
+
     /// Returns the files and streams of the playlist, in order.
     pub fn sources(&self) -> &[Source] {
         &self.sources

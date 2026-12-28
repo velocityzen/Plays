@@ -342,6 +342,14 @@ unsafe fn build_window_class(name: &'static str, superclass: &Class) -> *const C
             window_will_exit_fullscreen as extern "C" fn(&Object, Sel, id),
         );
         decl.add_method(
+            sel!(windowDidEnterFullScreen:),
+            window_entered_fullscreen as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
+            sel!(windowDidFailToEnterFullScreen:),
+            window_entered_fullscreen as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
             sel!(windowDidExitFullScreen:),
             window_left_fullscreen as extern "C" fn(&Object, Sel, id),
         );
@@ -470,6 +478,8 @@ struct MacWindowState {
     // back in the one it came from: a window moved to another display
     // meanwhile is put back in that one's, where it isn't.
     leaving_fullscreen: bool,
+    // Plays: on its way to a Space of its own.
+    entering_fullscreen: bool,
     // Plays: the renderer left the last frame out, no drawable coming in
     // time: the next step presents it again.
     frame_left_out: bool,
@@ -850,6 +860,7 @@ impl MacWindow {
                 covering: None,
                 shape_hold: Default::default(),
                 leaving_fullscreen: false,
+                entering_fullscreen: false,
                 frame_left_out: false,
                 idle: false,
                 idling: Arc::new(AtomicBool::new(false)),
@@ -1506,7 +1517,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn toggle_fullscreen(&self) {
-        let this = self.0.lock();
+        let mut this = self.0.lock();
         let window = this.native_window;
         // Plays: over its display, or back from there, at once; otherwise
         // in a Space of its own, or back from there.
@@ -1517,6 +1528,7 @@ impl PlatformWindow for MacWindow {
         };
         let cover = this.covering.is_some()
             || (!in_space && this.fullscreen_style == crate::FullscreenStyle::OverDisplay);
+        this.entering_fullscreen = !in_space && !cover;
         let state = self.0.clone();
         this.executor
             .spawn(async move {
@@ -1544,6 +1556,11 @@ impl PlatformWindow for MacWindow {
     // Plays.
     fn fullscreen_style(&self) -> crate::FullscreenStyle {
         self.0.lock().fullscreen_style
+    }
+
+    // Plays.
+    fn is_entering_fullscreen(&self) -> bool {
+        self.0.lock().entering_fullscreen
     }
 
     // Plays: a window full screen stays at the normal level, so it can go
@@ -2272,6 +2289,16 @@ extern "C" fn window_will_exit_fullscreen(this: &Object, _: Sel, _: id) {
     if on_top {
         unsafe { window.setLevel_(NSFloatingWindowLevel) };
     }
+}
+
+/// Plays: in its Space, or staying out of one: told it moved, gpui asks how
+/// it is.
+extern "C" fn window_entered_fullscreen(this: &Object, _: Sel, _: id) {
+    // SAFETY: AppKit calls it on the window it is the delegate of, whose
+    // state is set as it is made.
+    let window_state = unsafe { get_window_state(this) };
+    window_state.as_ref().lock().entering_fullscreen = false;
+    window_did_move(this, sel!(windowDidMove:), nil);
 }
 
 /// Plays: out of full screen, or staying in it, the window is where it

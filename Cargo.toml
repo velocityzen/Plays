@@ -116,7 +116,7 @@ mlua = { version = "0.12", features = ["lua54", "vendored", "serialize"] }
 parking_lot = { workspace = true }
 png = "0.18"
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 stream-server = { path = "crates/stream-server" }
 # Subtitles' cues, ASS scripts, layout and drawing.
 subtitles = { workspace = true, features = ["gpui"] }

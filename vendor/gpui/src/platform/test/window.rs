@@ -30,6 +30,8 @@ pub(crate) struct TestWindowState {
     input_handler: Option<PlatformInputHandler>,
     is_fullscreen: bool,
     fullscreen_style: crate::FullscreenStyle,
+    // Plays: on its way to full screen, till `finish_fullscreen`.
+    entering_fullscreen: bool,
     // Plays: the shape it holds as the user resizes it.
     shape_hold: crate::ShapeHold,
     // Plays.
@@ -109,6 +111,7 @@ impl TestWindow {
             input_handler: None,
             is_fullscreen: false,
             fullscreen_style: Default::default(),
+            entering_fullscreen: false,
             shape_hold: Default::default(),
             on_top: false,
             zoomed: false,
@@ -182,12 +185,26 @@ impl TestWindow {
     /// Plays: dragged onto `display`, and told it moved, as a system tells
     /// it.
     pub fn simulate_move_to(&self, display: Rc<dyn PlatformDisplay>) {
+        self.0.lock().display = display;
+        self.tell_it_moved();
+    }
+
+    /// Plays: at the end of its way to full screen: there, or `refused`, and
+    /// told so as macOS tells it.
+    pub fn finish_fullscreen(&self, refused: bool) {
         let mut lock = self.0.lock();
-        lock.display = display;
-        let Some(mut callback) = lock.moved_callback.take() else {
+        assert!(lock.entering_fullscreen, "on its way to full screen");
+        lock.entering_fullscreen = false;
+        lock.is_fullscreen = !refused;
+        drop(lock);
+        self.tell_it_moved();
+    }
+
+    /// Plays.
+    fn tell_it_moved(&self) {
+        let Some(mut callback) = self.0.lock().moved_callback.take() else {
             return;
         };
-        drop(lock);
         callback();
         self.0.lock().moved_callback = Some(callback);
     }
@@ -372,6 +389,13 @@ impl PlatformWindow for TestWindow {
 
     fn toggle_fullscreen(&self) {
         let mut lock = self.0.lock();
+        // Plays: at once, unless a test has it take a while.
+        let slow = lock.platform.upgrade();
+        let slow = slow.is_some_and(|platform| platform.slow_fullscreen.get());
+        if slow && !lock.is_fullscreen {
+            lock.entering_fullscreen = true;
+            return;
+        }
         lock.is_fullscreen = !lock.is_fullscreen;
     }
 
@@ -422,6 +446,11 @@ impl PlatformWindow for TestWindow {
     // Plays.
     fn fullscreen_style(&self) -> crate::FullscreenStyle {
         self.0.lock().fullscreen_style
+    }
+
+    // Plays.
+    fn is_entering_fullscreen(&self) -> bool {
+        self.0.lock().entering_fullscreen
     }
 
     // Plays: full screen on that display, as Linux has it, the move told

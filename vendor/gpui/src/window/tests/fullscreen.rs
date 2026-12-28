@@ -75,3 +75,33 @@ fn a_window_moved_is_where_it_was_last_asked_to_be(cx: &mut TestAppContext) {
     cx.update(|window, _| window.set_frame(then));
     assert_eq!(cx.update(|window, _| window.bounds()), then);
 }
+
+/// A window that takes a while to go full screen is on its way until it is
+/// there, or can't go, and then tells those who observe its bounds.
+#[crate::test]
+fn a_window_is_on_its_way_to_full_screen_until_it_is_there(cx: &mut TestAppContext) {
+    use std::{cell::Cell, rc::Rc};
+    for refused in [false, true] {
+        cx.set_slow_fullscreen();
+        let told = Rc::new(Cell::new(0));
+        let window = cx.add_window({
+            let told = told.clone();
+            move |window, cx| {
+                cx.observe_window_bounds(window, move |_, _, _| told.set(told.get() + 1))
+                    .detach();
+                Blank
+            }
+        });
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let how = |cx: &mut VisualTestContext| {
+            cx.update(|window, _| (window.is_entering_fullscreen(), window.is_fullscreen()))
+        };
+        assert_eq!(how(&mut cx), (false, false));
+        cx.update(|window, _| window.toggle_fullscreen());
+        assert_eq!(how(&mut cx), (true, false));
+        let before = told.get();
+        cx.finish_fullscreen(refused);
+        assert_eq!(how(&mut cx), (false, !refused));
+        assert_eq!(told.get(), before + 1);
+    }
+}

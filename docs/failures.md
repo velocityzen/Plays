@@ -7,8 +7,8 @@ Plays does not do yet but that are possible, see
 
 ## Wayland
 
-- Plays cannot make windows float on top or place them. Wayland leaves both
-  to the compositor.
+- Plays cannot make windows float on top or place them, also those that it
+  brings back at launch. Wayland leaves both to the compositor.
 - Full screen on another screen depends on the compositor.
 - Plays blacks out other screens only where the compositor has wlr
   layer-shell (Sway, KDE, Hyprland), and not on GNOME.

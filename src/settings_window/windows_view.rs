@@ -102,15 +102,21 @@ fn full_screen_rows(s: &Settings) -> Vec<Row> {
     mode.into_iter().chain([black_out]).collect()
 }
 
-/// An empty window as Plays launches with nothing to open, or none;
-/// quitting as the last player window closes, or running on with none; and
-/// on macOS, running on, the icon in the menu bar and, with it, leaving the
-/// Dock.
+/// The windows of the last time as Plays launches, or none; an empty window
+/// with nothing to open or to bring back, or none; quitting as the last player
+/// window closes, or running on with none; and on macOS, running on, the icon
+/// in the menu bar and, with it, leaving the Dock.
 fn launch_rows(s: &Settings) -> Vec<Row> {
     let mac = cfg!(target_os = "macos");
+    let back = row_for(
+        &setting::BRING_BACK_WINDOWS,
+        Some("With their files and playlists, paused".into()),
+        Switch::new("bring-back-windows", s.bring_back_windows)
+            .on_toggle(|&on, _, cx| set(&setting::BRING_BACK_WINDOWS, on, cx)),
+    );
     let launch = row_for(
         &setting::EMPTY_WINDOW_AT_LAUNCH,
-        None,
+        (s.bring_back_windows).then(|| "If there are no windows to bring back".into()),
         Switch::new("empty-window-at-launch", s.empty_window_at_launch)
             .on_toggle(|&on, _, cx| set(&setting::EMPTY_WINDOW_AT_LAUNCH, on, cx)),
     );
@@ -136,7 +142,10 @@ fn launch_rows(s: &Settings) -> Vec<Row> {
                 .on_toggle(|&on, _, cx| set(&setting::HIDE_FROM_DOCK, on, cx)),
         )
     });
-    [launch, quit].into_iter().chain(icon).chain(dock).collect()
+    ([back, launch, quit].into_iter())
+        .chain(icon)
+        .chain(dock)
+        .collect()
 }
 
 /// The screensaver on or off and, on, how long the window rests first;

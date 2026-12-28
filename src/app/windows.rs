@@ -139,7 +139,8 @@ pub(crate) fn step(step: isize, cx: &mut App) {
     }
 }
 
-fn activate(window: AnyWindowHandle, cx: &mut App) {
+/// Bring `window` to the front.
+pub(super) fn activate(window: AnyWindowHandle, cx: &mut App) {
     window
         .update(cx, |_, window, _| window.activate_window())
         .inspect_err(|err| log::warn!("can't bring a window to the front: {err:#}"))

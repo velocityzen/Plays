@@ -1068,7 +1068,12 @@ impl Dispatch<wl_surface::WlSurface, ()> for WaylandClientStatePtr {
         let outputs = state.outputs.clone();
         drop(state);
 
+        // Plays: gpui asks for its display only once told it moved.
+        let before = window.output();
         window.handle_surface_event(event, outputs);
+        if window.output() != before {
+            window.moved();
+        }
     }
 }
 

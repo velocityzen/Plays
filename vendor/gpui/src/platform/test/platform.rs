@@ -30,6 +30,8 @@ pub(crate) struct TestPlatform {
     active_display: Rc<dyn PlatformDisplay>,
     /// Plays: displays connected after the first, the main one.
     pub(crate) other_displays: RefCell<Vec<Rc<dyn PlatformDisplay>>>,
+    /// Plays: whether windows take a while to go full screen.
+    pub(crate) slow_fullscreen: Cell<bool>,
     /// Plays: what hears `add_display` and `remove_display`.
     pub(crate) displays_change: RefCell<Option<Box<dyn FnMut()>>>,
     active_cursor: Mutex<CursorStyle>,
@@ -150,6 +152,7 @@ impl TestPlatform {
             active_cursor: Default::default(),
             active_display: Rc::new(TestDisplay::new()),
             other_displays: Default::default(),
+            slow_fullscreen: Default::default(),
             displays_change: Default::default(),
             active_window: Default::default(),
             current_clipboard_item: Mutex::new(None),

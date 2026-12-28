@@ -100,11 +100,28 @@ pub(in crate::block) struct Playback {
 impl Playback {
     /// Opens `source` in a new local player. The block does not cast yet.
     pub fn open(source: Source, mixer: Option<Arc<Mixer>>, options: PlayerOptions) -> Self {
+        let looping = options.looping;
+        Self::with(Player::open(source, mixer, options), looping)
+    }
+
+    /// Does not open `source`, for the reason `why`. The local player shows
+    /// this reason, and [`reopen`](Self::reopen) opens the source.
+    pub fn refuse(
+        source: Source,
+        mixer: Option<Arc<Mixer>>,
+        options: PlayerOptions,
+        why: String,
+    ) -> Self {
+        let looping = options.looping;
+        Self::with(Player::unopened(source, mixer, options, why), looping)
+    }
+
+    fn with(player: Player, looping: bool) -> Self {
         Self {
-            looping: options.looping,
+            looping,
             ab_loop: AbLoop::Unset,
             repeats: 0,
-            player: Player::open(source, mixer, options),
+            player,
             cast: None,
             next_cast: None,
             resume_after_scrub: false,
@@ -1097,7 +1114,7 @@ impl Block {
     /// This is the case if its media plays, waits or moves, or if the block
     /// casts.
     pub fn changes(&self) -> bool {
-        self.playback.changes()
+        self.playback.changes() || self.opens_held()
     }
 
     /// Returns `true` if the media plays and has moved since playback was

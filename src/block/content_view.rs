@@ -56,6 +56,11 @@ impl BlockView {
     ) -> AnyElement {
         let player = block.player();
         if let Some(error) = player.error() {
+            let (heading, color) = match (block.is_held(), player.is_network()) {
+                (true, _) => ("Not opened", theme.text),
+                (false, true) => ("Can't play this stream", theme.danger),
+                (false, false) => ("Can't play this file", theme.danger),
+            };
             return div()
                 .flex()
                 .flex_col()
@@ -64,16 +69,7 @@ impl BlockView {
                 .max_w(ERROR_MAX_WIDTH)
                 .px_4()
                 .text_center()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(theme.danger)
-                        .child(if player.is_network() {
-                            "Can't play this stream"
-                        } else {
-                            "Can't play this file"
-                        }),
-                )
+                .child(div().text_sm().text_color(color).child(heading))
                 .child(div().text_xs().text_color(theme.text_muted).child(error))
                 .into_any_element();
         }

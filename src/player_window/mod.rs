@@ -16,6 +16,7 @@ mod mouse_view;
 #[allow(clippy::module_inception)]
 mod player_window;
 mod player_window_view;
+mod saved_arrangement;
 mod screensaver;
 mod sheets_view;
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub use opening::{Opening, expanded};
 pub use over_video::follow_settings as follow_over_video_settings;
 pub use place::{Place, save_place_on_quit};
 pub use player_window::all;
+pub use player_window::saved::SavedWindow;
 pub use player_window::{Ask, PlayerWindow, PlayerWindowEvent};
 use player_window::{
     blocks, fit, floating, focus, naming, on_top, opening, over_video, pairing, place, sound,

@@ -8,6 +8,7 @@
 use std::ops::RangeInclusive;
 
 use gpui::{Bounds, EntityId, Pixels, Point, ResizeEdge, Size, point, px, size};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::arrangement::Node;
@@ -33,7 +34,7 @@ pub struct Home {
 }
 
 /// The position and the size of a floating block.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
     /// The horizontal position in percent of the free space beside the block:
     /// 0 is at the left, 50 in the middle, and 100 at the right.
@@ -45,6 +46,7 @@ pub struct Frame {
     pub width: f64,
     /// The height in percent of the height of the window. `None` means the
     /// height of the picture at this width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
 }
 
@@ -208,6 +210,18 @@ impl Frame {
             Toward::Up => back(self.y).map(|y| Self { y, ..self }),
             Toward::Down => on(self.y).map(|y| Self { y, ..self }),
             Toward::Previous | Toward::Next => None,
+        }
+    }
+
+    /// Returns the frame with each number in its range, for one that was read
+    /// from a file.
+    pub fn in_range(self) -> Self {
+        let percent = |at: f64| at.clamp(0., 100.);
+        Self {
+            x: percent(self.x),
+            y: percent(self.y),
+            width: percent(self.width),
+            height: self.height.map(percent),
         }
     }
 

@@ -50,6 +50,7 @@ pub use block::ab_loop::{LoopPoint, Refused};
 pub use block::clip::HowToSave;
 pub use block::playback::Direction;
 pub use block::received::PlayedAs;
+pub use block::saved::{SavedBlock, Saving};
 pub use block::screenshot;
 pub use block::{Block, BlockEvent};
 use block::{cast, console, console_window, osd, playlist_editing, playlist_window, skip};
