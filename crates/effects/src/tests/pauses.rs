@@ -179,6 +179,8 @@ fn only_what_is_quiet_is_found_and_all_of_it(tc: TestCase) {
 
     let mut from = 0.0;
     for (seconds, level) in parts {
+        // The sound has whole frames: 0.4995 s can be half a second in it.
+        let seconds = (seconds * f64::from(rate)).round() / f64::from(rate);
         let to = from + seconds;
         let in_it: f64 = (found.iter())
             .map(|pause| (pause.end.min(to) - pause.start.max(from)).max(0.0))
