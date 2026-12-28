@@ -320,19 +320,15 @@ fn added(notes: &Path, updates: &[String], deltas: &[String]) -> Result<Release>
 
 /// A `gh` in `scratch` that says a file is attested but one named forged,
 /// and keeps what it's asked in `asked`.
+///
+/// It's a link to one that no test writes. Linux starts no program that is
+/// open to write anywhere, and a process that another test starts just then has
+/// what this one writes open too.
 #[cfg(unix)]
 fn gh(scratch: &Scratch) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
+    let own = concat!(env!("CARGO_MANIFEST_DIR"), "/src/bin/updater/tests/gh");
     let gh = scratch.join("gh");
-    let asked = scratch.join("asked");
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n\
-         case \"$3\" in *forged*) echo 'no attestations found' >&2; exit 1;; esac\n",
-        asked.display()
-    );
-    fs::write(&gh, script).unwrap();
-    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(own, &gh).unwrap();
     gh
 }
 

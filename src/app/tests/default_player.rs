@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use file_types::format_of;
@@ -8,6 +8,7 @@ use file_types::format_of;
 use super::xdg::Xdg;
 use super::*;
 use crate::files::test_folder;
+use crate::testing::fixture;
 
 fn format(extension: &str) -> &'static Format {
     format_of(extension).unwrap()
@@ -68,23 +69,13 @@ fn a_format_says_who_opens_its_files() {
 /// desktop file in `folder/defaults`, a line each, the last one winning;
 /// setting fails, as on a read-only config, if `folder/read-only` is
 /// there. Also its `applications`, with VLC's desktop file in it.
+///
+/// The program is a link to one that no test writes. Linux starts no program
+/// that is open to write anywhere, and a process that another test starts just
+/// then has what this one writes open too.
 fn stand_in(folder: &Path) -> Xdg {
     let program = folder.join("xdg-mime");
-    fs::write(
-        &program,
-        r#"#!/bin/sh
-here=$(dirname "$0")
-case $1 in
-query) grep "^$3 " "$here/defaults" 2>/dev/null | tail -n 1 | cut -d ' ' -f 2 ;;
-default)
-    if [ -e "$here/read-only" ]; then echo "mimeapps.list: Read-only file system" >&2; exit 4; fi
-    id=$2; shift 2
-    for mime in "$@"; do echo "$mime $id" >>"$here/defaults"; done ;;
-esac
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    symlink(fixture("xdg-mime"), &program).unwrap();
     let applications = folder.join("applications");
     fs::create_dir_all(&applications).unwrap();
     fs::write(

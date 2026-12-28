@@ -1,0 +1,3 @@
+#!/bin/sh
+printf '%s\n' "$@" >>"$(dirname "$0")/asked"
+case "$3" in *forged*) echo 'no attestations found' >&2; exit 1 ;; esac
