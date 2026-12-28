@@ -349,16 +349,22 @@ fn a_file_gets_a_name_that_is_free(tc: TestCase) {
     let mut own = OwnPresets::default();
     for gain in 0..tc.draw(gs::integers::<u8>().min_value(1).max_value(5)) {
         let stem: String = tc.draw(hegel::one_of!(
-            gs::sampled_from(vec!["Rock".to_owned(), "a".repeat(63), "ß".to_owned()]),
+            gs::sampled_from(vec![
+                "Rock".to_owned(),
+                "a".repeat(63),
+                "ß".to_owned(),
+                ". \u{3000}Rock ".to_owned(),
+            ]),
             gs::text().max_size(90),
         ));
         let bands = bass(f32::from(gain));
-        let (name, is_there) = free_name(&stem, bands, &own);
+        let base = name_for(Path::new(&format!("{stem}.txt")));
+        let (name, is_there) = free_name(&base, bands, &own);
         assert!(!is_there, "no other has these bands");
         assert_eq!(own_name(&name).as_ref(), Ok(&name));
         let before = own.iter().count();
         own.keep(&name, bands, &[]).unwrap();
         assert_eq!(own.iter().count(), before + 1);
-        assert_eq!(free_name(&stem, bands, &own), (name, true));
+        assert_eq!(free_name(&base, bands, &own), (name, true));
     }
 }

@@ -129,6 +129,14 @@ pub enum Command {
         #[arg(required = true, value_name = "FILE|URL", value_hint = ValueHint::AnyPath)]
         paths: Vec<OsString>,
     },
+    /// Print the equalizer presets in files of Equalizer APO, Winamp (.eqf),
+    /// foobar2000 (.feq) or EasyEffects (.json): the gain of each band in
+    /// decibels, read here without Plays and not added to your presets. With
+    /// --json, {name, bands} for each, a list of them for more than one.
+    Preset {
+        #[arg(required = true, value_name = "FILE", value_hint = ValueHint::FilePath)]
+        paths: Vec<PathBuf>,
+    },
     /// Save a frame of a video as a screenshot, read and converted here
     /// without Plays, as Plays saves them: at the video's full size, turned
     /// as it shows, HDR tone mapped for an SDR screen. Prints the file

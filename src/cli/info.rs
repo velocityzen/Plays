@@ -39,15 +39,11 @@ pub fn info(out: &mut dyn Write, err: &mut dyn Write, json: bool, paths: &[OsStr
         }
     }
     if json {
-        let mut values: Vec<Value> = probes
+        let values: Vec<Value> = probes
             .iter()
             .map(|probe| serde_json::to_value(probe).map_err(std::io::Error::other))
             .collect::<Result<_, _>>()?;
-        match values.len() {
-            0 => {}
-            1 if sources.len() == 1 => show::pretty(out, &values.remove(0))?,
-            _ => show::pretty(out, &Value::Array(values))?,
-        }
+        show::files(out, values, sources.len())?;
     } else {
         let texts: Vec<String> = probes.iter().map(text).collect();
         write!(out, "{}", texts.join("\n"))?;

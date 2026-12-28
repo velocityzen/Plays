@@ -150,8 +150,7 @@ impl OwnPresets {
         let bands = bands_in(&bytes).map_err(cant)?;
         Self::refresh(cx);
         let mut own = Self::of(cx).clone();
-        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let (name, is_there) = free_name(&stem, bands, &own);
+        let (name, is_there) = free_name(&name_for(path), bands, &own);
         if !is_there {
             let text = match PresetFormat::of(&bytes) {
                 PresetFormat::EqualizerApo => bytes,
@@ -235,6 +234,20 @@ impl OwnPresets {
     }
 }
 
+/// Reads the preset in the file at `path`, and returns its name and its bands.
+///
+/// The file can be one of any program that [`OwnPresets::add_file`] takes. This
+/// function does not add it to the presets of the user.
+///
+/// # Errors
+///
+/// Returns the reason, for the user, if the file has no preset, more than one,
+/// or cannot be read.
+pub fn read_preset(path: &Path) -> Result<(String, Bands), String> {
+    let bytes = read(path).map_err(|err| err.to_string())?;
+    Ok((name_for(path), bands_in(&bytes)?))
+}
+
 /// The name of the preset in the file at `path`, if it can have one.
 fn name_of(path: &Path) -> Option<String> {
     let extension = path.extension()?;
@@ -284,13 +297,18 @@ fn bands_in(bytes: &[u8]) -> Result<Bands, String> {
     Bands::from_preset_file(bytes).map_err(|err| err.to_string())
 }
 
-/// What to call the preset of a file named `stem` with these `bands`, and
-/// whether it's there already: the same name, with a number once a different
-/// preset has it.
-fn free_name(stem: &str, bands: Bands, own: &OwnPresets) -> (String, bool) {
-    let shown = network::shown_name(stem).replace('/', " ");
-    let shown = shown.trim_start_matches(['.', ' ']);
-    let base = if shown.is_empty() { "Preset" } else { shown };
+/// What to call the preset in the file at `path`: as the file, without its
+/// extension and what no preset's name can have.
+fn name_for(path: &Path) -> String {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let shown = network::shown_name(&stem);
+    let shown = shown.trim_start_matches(|letter: char| letter == '.' || letter.is_whitespace());
+    if shown.is_empty() { "Preset" } else { shown }.to_owned()
+}
+
+/// What to call a preset with these `bands`, and whether it's there already:
+/// `base`, with a number once a different preset has that name.
+fn free_name(base: &str, bands: Bands, own: &OwnPresets) -> (String, bool) {
     let taken = presets(own);
     for number in 1_u64.. {
         let end = match number {

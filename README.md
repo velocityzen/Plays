@@ -190,6 +190,7 @@ plays ls                                        # windows, each with its blocks
 plays open ~/Movies/film.mkv                    # in the window in front
 plays info ~/Movies/film.mkv                    # its streams, colors, HDR, chapters
 plays screenshot ~/Movies/film.mkv --at 1:30    # that frame saved here, without Plays
+plays preset --json ~/Music/Rock.eqf            # the bands of an equalizer preset file
 plays do block.playback.seek time=90            # any command, by its id
 plays -b 2 do block.audio.set_volume volume=40  # on the second block
 plays do seek.lua time=90                       # a Lua script

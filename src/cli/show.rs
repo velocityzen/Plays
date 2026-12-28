@@ -38,6 +38,18 @@ pub fn pretty(out: &mut dyn Write, value: &Value) -> io::Result<()> {
     writeln!(out, "{text}")
 }
 
+/// Prints the `values` of `asked` files as JSON.
+///
+/// This is one value if the user asked for one file, and a list for more. It
+/// prints nothing if there are no values.
+pub fn files(out: &mut dyn Write, mut values: Vec<Value>, asked: usize) -> io::Result<()> {
+    match values.len() {
+        0 => Ok(()),
+        1 if asked == 1 => pretty(out, &values.remove(0)),
+        _ => pretty(out, &Value::Array(values)),
+    }
+}
+
 /// Prints a table with the titles `header` and the lines `rows`.
 ///
 /// Each column is as wide as its longest cell, with two spaces between

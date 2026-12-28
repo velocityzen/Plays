@@ -6,5 +6,5 @@
 mod own_presets;
 mod presets;
 
-pub use own_presets::OwnPresets;
+pub use own_presets::{OwnPresets, read_preset};
 pub use presets::{BAND_NAMES, Preset, gain_label, own_name, preset, preset_of, presets};

@@ -26,8 +26,9 @@
 //! # Commands without the app
 //!
 //! `plays do` can also run a Lua script. The script runs in this process, and
-//! controls the app through the same socket (`lua`). `plays info` and `plays
-//! screenshot` do not need the app, because they read the files themselves.
+//! controls the app through the same socket (`lua`). `plays info`, `plays
+//! preset` and `plays screenshot` do not need the app, because they read the
+//! files themselves.
 //!
 //! `plays FILE…` without a subcommand starts the app with these files. If the
 //! app runs already, it opens them there.
@@ -38,6 +39,7 @@ mod events;
 mod info;
 mod keyboard;
 mod lua;
+mod preset;
 mod reference;
 mod screenshot;
 mod show;
@@ -298,6 +300,9 @@ impl Session<'_> {
             Command::Block(block) => windows::block(self, block),
             Command::Open { paths, new_window } => self.open(&paths, new_window),
             Command::Info { paths } => info::info(self.out, self.err, self.options.json, &paths),
+            Command::Preset { paths } => {
+                preset::preset(self.out, self.err, self.options.json, &paths)
+            }
             Command::Screenshot {
                 path,
                 at,
