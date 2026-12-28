@@ -11,8 +11,9 @@ workspace = true
 
 [dependencies]
 serde = { workspace = true }
+# Presets of the equalizer.
+serde_json = { workspace = true }
 
 [dev-dependencies]
 # The property tests.
 hegeltest = { workspace = true }
-serde_json = { workspace = true }

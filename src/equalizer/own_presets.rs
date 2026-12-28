@@ -16,7 +16,7 @@ use gpui::{App, Global};
 
 use super::presets::{MAX_NAME_BYTES, Preset, own_name, presets};
 use crate::files::{self, Folder};
-use media::Bands;
+use media::{Bands, PresetFormat};
 
 /// The folder with the files, in the folder of the app.
 const FOLDER: &str = "equalizer-presets";
@@ -131,15 +131,18 @@ impl OwnPresets {
         Ok(())
     }
 
-    /// Copies the file at `path` to the presets, and returns its preset.
+    /// Copies the preset in the file at `path` to the presets, and returns it.
+    ///
+    /// A file of Equalizer APO is copied as it is. One of another program
+    /// becomes a file of Equalizer APO with the same bands.
     ///
     /// The preset gets the name of the file, with a number if there is already
     /// a different preset with this name. The file stays as it is.
     ///
     /// # Errors
     ///
-    /// Returns the reason, for the user, if the file has no preset or cannot
-    /// be read or copied.
+    /// Returns the reason, for the user, if the file has no preset, more than
+    /// one, or cannot be read or copied.
     pub fn add_file(path: &Path, cx: &mut App) -> Result<Preset, String> {
         let shown = files::name(path);
         let cant = |why: String| format!("Can't load {shown}: {why}");
@@ -150,7 +153,11 @@ impl OwnPresets {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
         let (name, is_there) = free_name(&stem, bands, &own);
         if !is_there {
-            (own.keep(&name, bands, &bytes)).map_err(|err| cant(err.to_string()))?;
+            let text = match PresetFormat::of(&bytes) {
+                PresetFormat::EqualizerApo => bytes,
+                _ => bands.to_preset_file().into_bytes(),
+            };
+            (own.keep(&name, bands, &text)).map_err(|err| cant(err.to_string()))?;
             cx.set_global(own);
         }
         Ok(Preset {
@@ -274,8 +281,7 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
 
 /// The bands that a file with `bytes` says.
 fn bands_in(bytes: &[u8]) -> Result<Bands, String> {
-    // What the format needs is ASCII, whatever a comment is written in.
-    Bands::from_preset_file(&String::from_utf8_lossy(bytes)).map_err(|err| err.to_string())
+    Bands::from_preset_file(bytes).map_err(|err| err.to_string())
 }
 
 /// What to call the preset of a file named `stem` with these `bands`, and

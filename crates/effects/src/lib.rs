@@ -74,7 +74,7 @@ pub use dialogue::DialogueBoost;
 pub use equalizer::{BAND_FREQUENCIES, BANDS, Bands, Equalizer, MAX_BAND_GAIN};
 pub use loudness::{LoudnessMeter, loudness_gain};
 pub use pauses::Pauses;
-pub use preset_file::PresetFileError;
+pub use preset_file::{PresetFileError, PresetFormat};
 
 /// The number of channels of a stereo sound. The samples are interleaved: left,
 /// then right.

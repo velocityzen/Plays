@@ -1416,11 +1416,11 @@ Another track of a file plays, or no track of its kind plays.
 
 #### Load Equalizer Preset…
 
-`block.audio.equalizer.load_preset`: Copy a file with a preset to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file has the text format of Equalizer APO, which many programs write. With no path, Plays asks for one.
+`block.audio.equalizer.load_preset`: Copy the preset in a file to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
 
 - Acts on a block.
 - Arguments:
-  - `path` (text, optional): The path of the Equalizer APO file. With none, you pick the file in a dialog.
+  - `path` (text, optional): The path of the file with the preset. With none, you pick the file in a dialog.
 - Returns: nothing.
 - Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed), [`block.audio.equalizer_changed`](#blockaudioequalizer_changed), [`block.audio.equalizer.on`](#blockaudioequalizeron).
 
@@ -5715,11 +5715,11 @@ The keys that run commands changed.
 
 #### Add Equalizer Preset File
 
-`app.equalizer.load_preset`: Copy a file with a preset to your own presets. The file has the text format of Equalizer APO, which many programs write.
+`app.equalizer.load_preset`: Copy the preset in a file to your own presets. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json).
 
 - Acts on the app.
 - Arguments:
-  - `path` (text): The path of the Equalizer APO file.
+  - `path` (text): The path of the file with the preset.
 - Returns: The name of the preset: the name of the file, with a number if you have a different preset with that name.
 - Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed).
 

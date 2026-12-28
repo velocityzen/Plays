@@ -50,11 +50,11 @@ const NAME: &[Arg] = &[Arg::required(
     "The name for the preset.",
 )];
 const FILE: &[Arg] =
-    &[Arg::required("path", Kind::Text, "The path of the Equalizer APO file.").path()];
+    &[Arg::required("path", Kind::Text, "The path of the file with the preset.").path()];
 const FILE_OR_ASK: &[Arg] = &[Arg::optional(
     "path",
     Kind::Text,
-    "The path of the Equalizer APO file. With none, you pick the file in a dialog.",
+    "The path of the file with the preset. With none, you pick the file in a dialog.",
 )
 .path()];
 
@@ -174,9 +174,10 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.audio.equalizer.load_preset",
         "Load Equalizer Preset…",
-        "Copy a file with a preset to your own presets, set all bands of the equalizer as it \
-         says, and turn the equalizer on. The file has the text format of Equalizer APO, which \
-         many programs write. With no path, Plays asks for one.",
+        "Copy the preset in a file to your own presets, set all bands of the equalizer as it \
+         says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format \
+         many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). \
+         With no path, Plays asks for one.",
         FILE_OR_ASK,
         |args, block, _, cx| {
             let command = args.command;
@@ -252,8 +253,9 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app_with(
         "app.equalizer.load_preset",
         "Add Equalizer Preset File",
-        "Copy a file with a preset to your own presets. The file has the text format of Equalizer \
-         APO, which many programs write.",
+        "Copy the preset in a file to your own presets. The file can be one of Equalizer APO, \
+         whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of \
+         EasyEffects (.json).",
         FILE,
         |args, cx| {
             let command = args.command;

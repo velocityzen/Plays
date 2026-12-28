@@ -1,19 +1,19 @@
-//! Files with a preset of the equalizer, in the text format of Equalizer APO.
+//! Files with a preset of the equalizer, in the formats of other programs.
 //!
-//! Many programs read and write this format. Each line is a command and what
-//! it sets, for example `Filter 1: ON PK Fc 1000 Hz Gain 3 dB Q 1.41` or
-//! `GraphicEQ: 100 3; 1000 0; 10000 -2`. All other lines are ignored, as
-//! Equalizer APO does.
-//!
-//! A file written here has a filter for each band, which other programs play
-//! exactly as the equalizer does. A file with other filters or with a curve
-//! becomes the bands that sound most like it.
+//! A file is written in the text format of Equalizer APO, which most programs
+//! read. It has a filter for each band, which they play exactly as the
+//! equalizer does. A file with other filters or with a curve becomes the bands
+//! that sound most like it.
+
+mod easy_effects;
+mod equalizer_apo;
+mod foobar2000;
+mod winamp;
 
 use std::error::Error;
 use std::f64::consts::{LN_2, PI, SQRT_2};
 use std::fmt::{self, Display, Formatter};
 use std::ops::RangeInclusive;
-use std::str::SplitWhitespace;
 use std::sync::LazyLock;
 
 use crate::equalizer::{BAND_FREQUENCIES, BANDS, Bands, MAX_BAND_GAIN, peaking};
@@ -32,8 +32,6 @@ const WIDEST: f64 = 1e6;
 /// How far from a band a filter can be to be that band, as a part of its
 /// frequency and of its Q. Programs round 31.25 Hz to 31, and 62.5 Hz to 63.
 const SAME: f64 = 0.02;
-/// How steep a shelf is if its line does not say it. 1 is 12 dB per octave.
-const SHELF_SLOPE: f64 = 0.9;
 /// How many points of an octave are compared.
 const POINTS_PER_OCTAVE: usize = 6;
 /// How many points are compared below the lowest band, and above the highest:
@@ -53,26 +51,68 @@ static SHAPES: LazyLock<[[f64; POINTS]; BANDS]> = LazyLock::new(|| {
     })
 });
 
+/// The program whose format a file with a preset has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PresetFormat {
+    /// The text format of Equalizer APO, which many programs write.
+    EqualizerApo,
+    /// An `.eqf` file of Winamp.
+    Winamp,
+    /// A `.feq` file of foobar2000.
+    Foobar2000,
+    /// A JSON file of EasyEffects, or of PulseEffects, as its name was before.
+    EasyEffects,
+}
+
+impl PresetFormat {
+    /// Returns the format of the contents of a file.
+    ///
+    /// Equalizer APO ignores each line that it does not know. A file that has
+    /// none of the other formats is therefore one of Equalizer APO.
+    pub fn of(file: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(file);
+        let text = without_mark(&text).trim_start();
+        if winamp::is_in(file) {
+            Self::Winamp
+        } else if text.starts_with('{') {
+            Self::EasyEffects
+        } else if foobar2000::is_in(text) {
+            Self::Foobar2000
+        } else {
+            Self::EqualizerApo
+        }
+    }
+}
+
 /// The reason why a file has no preset of the equalizer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PresetFileError {
-    /// No line sets a filter or a curve.
+    /// The file sets no filter and no curve.
     Nothing,
-    /// The line with this number, counted from 1, is not complete.
+    /// A part of the file is missing, or is not what its format has there.
+    Damaged,
+    /// The line with this number, counted from 1, cannot be read.
     Line(usize),
+    /// The band with this name cannot be read.
+    Band(String),
     /// A filter has this type, which the bands cannot sound like.
     Filter(String),
     /// Some channels sound different from others.
     Channels,
+    /// The file has this many presets, not one.
+    Several(usize),
 }
 
 impl Display for PresetFileError {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         match self {
             Self::Nothing => write!(f, "it has no filters of an equalizer"),
-            Self::Line(number) => write!(f, "line {number} isn't complete"),
+            Self::Damaged => write!(f, "it's damaged or not complete"),
+            Self::Line(number) => write!(f, "line {number} can't be read"),
+            Self::Band(name) => write!(f, "{name} can't be read"),
             Self::Filter(kind) => write!(f, "it has a filter that Plays doesn't have: {kind}"),
-            Self::Channels => write!(f, "it has filters for some channels only"),
+            Self::Channels => write!(f, "its channels have different filters"),
+            Self::Several(count) => write!(f, "it has {count} presets, not one"),
         }
     }
 }
@@ -80,19 +120,31 @@ impl Display for PresetFileError {
 impl Error for PresetFileError {}
 
 impl Bands {
-    /// Reads the bands from the text of an Equalizer APO file.
+    /// Reads the bands from the contents of a file, which can have any
+    /// [`PresetFormat`].
     ///
     /// If each filter in the file is one of the bands, the gains are exactly
     /// those of the filters. If not, the bands sound as close as they can to
-    /// all filters and curves of the file together. The function ignores
-    /// `Preamp`, because the volume of a player is not a part of its bands.
+    /// all filters and curves of the file together. The function ignores the
+    /// preamp, because the volume of a player is not a part of its bands.
     ///
     /// # Errors
     ///
-    /// Returns an error if the file sets no filter and no curve, or one that
+    /// Returns an error if the file has no preset, more than one, or one that
     /// cannot be read.
-    pub fn from_preset_file(text: &str) -> Result<Self, PresetFileError> {
-        let changes = read(text)?;
+    pub fn from_preset_file(file: &[u8]) -> Result<Self, PresetFileError> {
+        // What the formats need is ASCII, whatever a comment is written in.
+        let text = String::from_utf8_lossy(file);
+        let text = without_mark(&text);
+        let changes = match PresetFormat::of(file) {
+            PresetFormat::EqualizerApo => equalizer_apo::read(text),
+            PresetFormat::Winamp => winamp::read(file),
+            PresetFormat::Foobar2000 => foobar2000::read(text),
+            PresetFormat::EasyEffects => easy_effects::read(text),
+        }?;
+        if changes.is_empty() {
+            return Err(PresetFileError::Nothing);
+        }
         Ok(exactly(&changes).unwrap_or_else(|| closest_to(&changes)))
     }
 
@@ -116,18 +168,24 @@ impl Bands {
     }
 }
 
+/// `text` without the mark that some editors begin a file with.
+fn without_mark(text: &str) -> &str {
+    text.trim_start_matches('\u{feff}')
+}
+
 /// The frequencies that are compared, in Hz, from the lowest to the highest.
 fn points() -> [f64; POINTS] {
     let octave = |point: usize| (point as f64 - OUTSIDE as f64) / POINTS_PER_OCTAVE as f64;
     std::array::from_fn(|point| f64::from(BAND_FREQUENCIES[0]) * octave(point).exp2())
 }
 
-/// What a line of a file does to the sound.
+/// What a part of a file does to the sound.
 #[derive(Debug, PartialEq)]
 enum Change {
     Filter(Filter),
     /// The gain in decibels at some frequencies in Hz, from the lowest to the
-    /// highest. It goes straight from one to the next.
+    /// highest. It goes straight from one to the next, and steps where a
+    /// frequency is there twice.
     Curve(Vec<(f64, f64)>),
 }
 
@@ -246,114 +304,14 @@ impl Filter {
     }
 }
 
-/// What the lines of `text` do to the sound.
-fn read(text: &str) -> Result<Vec<Change>, PresetFileError> {
-    let mut changes = Vec::new();
-    for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
-        let Some((command, rest)) = line.split_once(':') else {
-            continue;
-        };
-        let command = command.split_whitespace().next().unwrap_or_default();
-        let incomplete = PresetFileError::Line(index + 1);
-        match command.to_ascii_lowercase().as_str() {
-            "filter" => changes.extend(read_filter(rest, incomplete)?.map(Change::Filter)),
-            "graphiceq" => changes.push(read_curve(rest).ok_or(incomplete)?),
-            "channel" if !rest.trim().eq_ignore_ascii_case("all") => {
-                return Err(PresetFileError::Channels);
-            }
-            _ => {}
-        }
-    }
-    if changes.is_empty() {
-        return Err(PresetFileError::Nothing);
-    }
-    Ok(changes)
-}
-
-/// The filter that `text` sets, or `None` for one that's off. It's `incomplete`
-/// without a number that the filter needs.
-fn read_filter(text: &str, incomplete: PresetFileError) -> Result<Option<Filter>, PresetFileError> {
-    let mut words = text.split_whitespace();
-    let state = words.next().unwrap_or_default();
-    let name = words.next().unwrap_or("None");
-    if state.eq_ignore_ascii_case("off") || name.eq_ignore_ascii_case("none") {
-        return Ok(None);
-    }
-    if !state.eq_ignore_ascii_case("on") {
-        return Err(incomplete);
-    }
-    let kind = match name.to_ascii_uppercase().as_str() {
-        "PK" | "PEQ" | "MODAL" => Kind::Peak,
-        "LS" | "LSC" => Kind::LowShelf,
-        "HS" | "HSC" => Kind::HighShelf,
-        _ => {
-            let shown = name.chars().filter(char::is_ascii_graphic).take(16);
-            return Err(PresetFileError::Filter(shown.collect()));
-        }
-    };
-    let (mut hertz, mut gain, mut width) = (None, None, None);
-    // The slope of a shelf comes first, without a name: `LSC 10.8 dB Fc …`.
-    if kind != Kind::Peak {
-        width = Some(Width::Slope(SHELF_SLOPE));
-        if let Some(slope) = number(&mut words.clone()) {
-            words.next();
-            if !name.ends_with(['C', 'c']) {
-                // Such a shelf counts from its corner, not from its middle.
-                return Err(PresetFileError::Filter(format!("{name} {slope} dB")));
-            }
-            width = Some(Width::Slope((slope / 12.0).clamp(*QS.start(), 1.0)));
-        }
-    }
-    while let Some(word) = words.next() {
-        match word.to_ascii_lowercase().as_str() {
-            "fc" => hertz = Some(number(&mut words)),
-            "gain" => gain = Some(number(&mut words)),
-            "q" => width = number(&mut words).map(|q| Width::Q(clamped(q, &QS))),
-            "oct" => {
-                width = number(&mut words).map(|octaves| Width::Octaves(clamped(octaves, &QS)));
-            }
-            _ => {}
-        }
-    }
-    let filter = || {
-        Some(Filter {
-            kind,
-            hertz: clamped(hertz??, &FREQUENCIES),
-            gain: gain??.clamp(-MAX_GAIN, MAX_GAIN),
-            width: width?,
-        })
-    };
-    filter().map(Some).ok_or(incomplete)
-}
-
-/// The curve through the points that `text` sets, such as `100 3; 1000 0`.
-fn read_curve(text: &str) -> Option<Change> {
-    let mut points = Vec::new();
-    for point in text.split(';').filter(|point| !point.trim().is_empty()) {
-        let mut words = point.split_whitespace();
-        let (hertz, gain) = (number(&mut words)?, number(&mut words)?);
-        points.push((
-            clamped(hertz, &FREQUENCIES),
-            gain.clamp(-MAX_GAIN, MAX_GAIN),
-        ));
-    }
-    points.sort_by(|(one, _), (other, _)| one.total_cmp(other));
-    (!points.is_empty()).then_some(Change::Curve(points))
-}
-
-/// The number that comes next in `words`, also with its unit right after it, as
-/// in `100Hz`.
-fn number(words: &mut SplitWhitespace) -> Option<f64> {
-    let word = words.next()?;
-    let number = word.trim_end_matches(|letter: char| letter.is_ascii_alphabetic());
-    number
-        .parse()
-        .ok()
-        .filter(|number: &f64| number.is_finite())
-}
-
 fn clamped(number: f64, within: &RangeInclusive<f64>) -> f64 {
     number.clamp(*within.start(), *within.end())
+}
+
+/// The type of a filter as a file has it, short enough to show.
+fn unknown(kind: &str) -> PresetFileError {
+    let shown = kind.chars().filter(char::is_ascii_graphic).take(16);
+    PresetFileError::Filter(shown.collect())
 }
 
 /// The bands that `changes` are, if each is one, and none twice.
@@ -397,5 +355,5 @@ fn closest_to(changes: &[Change]) -> Bands {
 }
 
 #[cfg(test)]
-#[path = "tests/preset_file.rs"]
+#[path = "tests/mod.rs"]
 mod tests;

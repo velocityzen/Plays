@@ -229,6 +229,50 @@ fn a_file_is_copied_as_it_is_under_a_name_of_its_own(cx: &mut TestAppContext) {
     );
 }
 
+/// A file of another program is kept as one of Equalizer APO, which is what
+/// the folder has.
+#[gpui::test]
+fn a_file_of_another_program_becomes_one_of_equalizer_apo(cx: &mut TestAppContext) {
+    let folder = with_folder("own-presets-converted", cx);
+    let elsewhere = Folder::for_test("own-presets-others").file("in").unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    let mut winamp = b"Winamp EQ library file v1.1\x1a!--Entry1".to_vec();
+    winamp.resize(31 + 257, 0);
+    winamp.extend([47; 11]);
+    let band = r#"{"type": "Bell", "frequency": 1000, "gain": -6, "q": 1.5, "mute": false}"#;
+    let easy_effects =
+        format!(r#"{{"output": {{"equalizer#0": {{"left": {{"band0": {band}}}}}}}}}"#);
+    for (name, contents) in [
+        ("Quiet.eqf", winamp.clone()),
+        ("Quieter.feq", "-6\r\n".repeat(18).into_bytes()),
+        ("Softer.json", easy_effects.into_bytes()),
+    ] {
+        let path = elsewhere.join(name);
+        fs::write(&path, &contents).unwrap();
+        let added = cx.update(|cx| OwnPresets::add_file(&path, cx)).unwrap();
+        assert_eq!(added.name, name.split('.').next().unwrap());
+        assert!(added.bands.gains()[5] < -1.0, "{added:?}");
+        let kept = folder.join(&added.name).with_extension("txt");
+        let kept = fs::read_to_string(kept).unwrap();
+        assert_eq!(kept, added.bands.to_preset_file(), "{name}");
+        assert_eq!(fs::read(&path).unwrap(), contents, "it stays as it is");
+        assert_eq!(bands_in(kept.as_bytes()), Ok(added.bands), "{name}");
+        // The same again is that one.
+        let again = cx.update(|cx| OwnPresets::add_file(&path, cx));
+        assert_eq!(again, Ok(added));
+    }
+    assert_eq!(names(cx), ["Quiet", "Quieter", "Softer"]);
+    assert_eq!(files_in(&folder).len(), 3);
+
+    // A library has more than one, so it's not clear which is meant.
+    let library = [&winamp[..], &winamp[31..]].concat();
+    let path = elsewhere.join("winamp.q1");
+    fs::write(&path, library).unwrap();
+    let why = cx.update(|cx| OwnPresets::add_file(&path, cx)).unwrap_err();
+    assert_eq!(why, "Can't load winamp.q1: it has 2 presets, not one");
+    assert_eq!(files_in(&folder).len(), 3);
+}
+
 #[gpui::test]
 fn a_file_without_a_preset_isnt_added_saying_why(cx: &mut TestAppContext) {
     let folder = with_folder("own-presets-refused", cx);

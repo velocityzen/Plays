@@ -1414,7 +1414,7 @@ do
 
   ---**Add Equalizer Preset File**
   ---
-  ---Copy a file with a preset to your own presets. The file has the text format of Equalizer APO, which many programs write.
+  ---Copy the preset in a file to your own presets. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json).
   ---@param args plays.app.equalizer.load_preset.Args
   ---@return any? result The name of the preset: the name of the file, with a number if you have a different preset with that name.
   ---@return string? why Why not, if it failed.
@@ -2514,7 +2514,7 @@ do
 
   ---**Load Equalizer Preset…**
   ---
-  ---Copy a file with a preset to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file has the text format of Equalizer APO, which many programs write. With no path, Plays asks for one.
+  ---Copy the preset in a file to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
   ---@param args? plays.block.audio.equalizer.load_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5466,7 +5466,7 @@ do
 
   ---**Load Equalizer Preset…**
   ---
-  ---Copy a file with a preset to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file has the text format of Equalizer APO, which many programs write. With no path, Plays asks for one.
+  ---Copy the preset in a file to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
   ---@param args? plays.Block.audio.equalizer.load_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -8518,7 +8518,7 @@ end
 ---@field name string The name for the preset.
 
 ---@class plays.app.equalizer.load_preset.Args
----@field path string The path of the Equalizer APO file. From where the script runs, or from `~`.
+---@field path string The path of the file with the preset. From where the script runs, or from `~`.
 
 ---@class plays.app.equalizer.delete_preset.Args
 ---@field preset string The name of the preset, such as Bass Boost.
@@ -8767,7 +8767,7 @@ end
 ---@class plays.block.audio.equalizer.save_preset.Args: plays.Block.audio.equalizer.save_preset.Args, plays.OnBlock
 
 ---@class plays.Block.audio.equalizer.load_preset.Args
----@field path? string The path of the Equalizer APO file. With none, you pick the file in a dialog. From where the script runs, or from `~`.
+---@field path? string The path of the file with the preset. With none, you pick the file in a dialog. From where the script runs, or from `~`.
 
 ---@class plays.block.audio.equalizer.load_preset.Args: plays.Block.audio.equalizer.load_preset.Args, plays.OnBlock
 

@@ -213,7 +213,7 @@ impl EqualizerView {
             )
             .child(
                 Button::new("equalizer-load-preset", "Load…")
-                    .tooltip("Load a preset from an Equalizer APO file")
+                    .tooltip("Load an Equalizer APO, .eqf, .feq or EasyEffects file")
                     .on_click(cx.listener(|_, _, window, cx| ask_for_file(window, cx))),
             )
     }
