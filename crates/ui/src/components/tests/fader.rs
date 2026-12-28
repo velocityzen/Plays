@@ -135,3 +135,35 @@ fn arrows_move_it_a_step_and_stop_at_its_ends(cx: &mut TestAppContext) {
     press(cx, "secondary-up");
     assert!((value(cx) - 0.05).abs() < 1e-6, "a shortcut's");
 }
+
+/// Faders in a column of a height, one that grows and one that doesn't.
+struct Column(f32);
+
+impl Render for Column {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let column = |fader| div().h(px(self.0)).flex().flex_col().child(fader);
+        div()
+            .flex()
+            .child(column(Fader::new("grows", 0.5, Rc::default()).grow()))
+            .child(column(Fader::new("stays", 0.5, Rc::default())))
+    }
+}
+
+#[gpui::test]
+fn it_grows_with_its_column_if_told_but_never_gets_shorter(cx: &mut TestAppContext) {
+    cx.update(set_up);
+    let (column, cx) = cx.add_window_view(|_, _| Column(400.));
+    let resting = crate::theme::controls::FADER_HEIGHT[1];
+    for (height, grown) in [(400., px(400.)), (100., resting), (900., px(900.))] {
+        column.update(cx, |column, cx| {
+            column.0 = height;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let fader = find(cx, "grows");
+        assert_eq!(fader.size.height, grown);
+        assert_eq!(find(cx, "stays").size.height, resting);
+        let knob = find(cx, "grows-knob").center().y;
+        assert!((knob - fader.center().y).abs() < px(1.), "in the middle");
+    }
+}

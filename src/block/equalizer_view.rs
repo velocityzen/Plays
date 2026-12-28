@@ -29,8 +29,8 @@ use crate::settings::{Save, Settings};
 use media::{BANDS, Bands, Equalizer, MAX_BAND_GAIN};
 use ui::components::name_sheet::{NameEvent, NameSheet};
 use ui::components::{
-    Button, ComponentSize, Fader, FormRow, MenuFade, MenuRow, Panel, Popover, Slide, SliderEvent,
-    Switch,
+    Button, ButtonVariant, ComponentSize, Fader, FormRow, MenuFade, MenuRow, Panel, Popover, Slide,
+    SliderEvent, Switch,
 };
 use ui::frame;
 use ui::theme::Theme;
@@ -57,6 +57,17 @@ pub enum Edits {
     Block(WeakEntity<Block>),
     /// The equalizer in Settings, for all blocks without one of their own.
     Settings,
+}
+
+impl Edits {
+    /// How its buttons look: see-through in the window of a block, as that has
+    /// the background of the block.
+    fn button(&self) -> ButtonVariant {
+        match self {
+            Self::Block(_) => ButtonVariant::Clear,
+            Self::Settings => ButtonVariant::Normal,
+        }
+    }
 }
 
 /// The view with the controls of an equalizer.
@@ -222,7 +233,9 @@ impl EqualizerView {
             (_, Some(preset)) => preset.name.as_str(),
             (_, None) => "Custom",
         };
+        let look = self.edits.button();
         let button = Button::new("equalizer-preset", name.to_owned())
+            .variant(look)
             .icon_right("chevron-up-down")
             .w(PRESET_MENU_WIDTH)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -247,11 +260,13 @@ impl EqualizerView {
             .child(div().flex_1())
             .child(
                 Button::new("equalizer-save-preset", "Save…")
+                    .variant(look)
                     .tooltip("Save the bands as a preset")
                     .on_click(cx.listener(|this, _, window, cx| this.ask_name(window, cx))),
             )
             .child(
                 Button::new("equalizer-load-preset", "Load…")
+                    .variant(look)
                     .tooltip("Load an Equalizer APO, .eqf, .feq or EasyEffects file")
                     .on_click(cx.listener(|_, _, window, cx| ask_for_file(window, cx))),
             )
@@ -347,7 +362,8 @@ impl EqualizerView {
     }
 
     /// A fader for each of `bands`, its gain over it and its name under it,
-    /// beside the scale.
+    /// beside the scale. All of them grow alike with the room there is, which
+    /// in Settings is only what they need.
     fn bands(&self, bands: Bands, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let line = |text: SharedString| {
             let line = div().h(SCALE_LINE).line_height(SCALE_LINE).text_xs();
@@ -359,6 +375,7 @@ impl EqualizerView {
             let id = SharedString::from(format!("equalizer-band-{}", BAND_HERTZ[index]));
             let fader = Fader::new(id, position, Rc::clone(&self.drags[index]))
                 .snap(BAND_SNAP)
+                .grow()
                 .on_change(cx.listener(move |this, event: &SliderEvent, _, cx| {
                     let gain = (event.value * 2. - 1.) * MAX_BAND_GAIN;
                     let gain = (gain / STEP).round() * STEP;
@@ -375,7 +392,8 @@ impl EqualizerView {
                 .child(fader)
                 .child(line(SHORT_NAMES[index].into()).text_color(theme.text_muted))
         });
-        // Each line of the scale is beside where a knob is with that gain.
+        // Each line of the scale is beside where a knob is with that gain, the
+        // outer ones a little past the ends of the faders.
         let size = ComponentSize::default();
         let beside = (SCALE_LINE - size.pick(SLIDER_KNOB)) / 2.;
         let scale = [MAX_BAND_GAIN, 0., -MAX_BAND_GAIN].map(|gain| line(number(gain)));
@@ -390,17 +408,29 @@ impl EqualizerView {
             .child(line("dB".into()))
             .child(
                 div()
-                    .h(size.pick(FADER_HEIGHT) + beside * 2.)
-                    .my(-beside)
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .items_end()
-                    .children(scale),
+                    .relative()
+                    .flex_none()
+                    .flex_grow()
+                    .w_full()
+                    .h(size.pick(FADER_HEIGHT))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(-beside)
+                            .bottom(-beside)
+                            .right_0()
+                            .flex()
+                            .flex_col()
+                            .justify_between()
+                            .items_end()
+                            .children(scale),
+                    ),
             )
             .child(line("Hz".into()));
         div()
             .debug_selector(|| "equalizer-bands".into())
+            .flex_none()
+            .flex_grow()
             .flex()
             .px_3()
             .pb_3()
@@ -599,6 +629,8 @@ impl Render for EqualizerView {
             .into_any_element();
         div()
             .debug_selector(|| "equalizer-controls".into())
+            .flex_none()
+            .flex_grow()
             .flex()
             .flex_col()
             .child(FormRow::new(label.to_owned(), switch).hint(hint))

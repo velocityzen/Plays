@@ -191,6 +191,8 @@ impl Render for EqualizerWindowView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
                     .px_3()
                     .pb_3()
                     .when(!cfg!(target_os = "macos"), |this| this.pt_3())

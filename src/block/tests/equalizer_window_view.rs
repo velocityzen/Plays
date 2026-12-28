@@ -93,6 +93,45 @@ fn the_controls_fit_in_the_window(cx: &mut TestAppContext) {
     }
 }
 
+/// The bands take all the height there is, with each line of the scale beside
+/// where a knob is with its gain. They're never too short to be set.
+#[gpui::test]
+fn the_bands_fill_the_window(cx: &mut TestAppContext) {
+    let (block, mut cx) = equalizer_of(cx, "tone.m4a");
+    let gains = [-12., 0., 12., 0., 0., 0., 0., 0., 0., 0.];
+    let own = crate::equalizer::OwnPresets::holding([("Ends", media::Bands::new(gains))]);
+    let ends = crate::equalizer::preset("Ends", &own).unwrap();
+    block.update(&mut cx, |block, cx| block.set_equalizer_preset(&ends, cx));
+    let mut under = Vec::new();
+    for height in [340., 341., 500., 1_200.] {
+        cx.simulate_resize(size(WINDOW_SIZE.width, px(height)));
+        cx.run_until_parked();
+        let bands = find(&mut cx, "equalizer-bands");
+        let fader = find(&mut cx, "equalizer-band-31");
+        under.push(px(height) - bands.bottom());
+        assert!(bands.bottom() - fader.bottom() < px(40.), "{height}");
+        let scale = painted(&mut cx);
+        for (line, knob) in [
+            ("−12", "equalizer-band-31-knob"),
+            ("0", "equalizer-band-62-knob"),
+            ("+12", "equalizer-band-125-knob"),
+        ] {
+            let knob = find(&mut cx, knob).center();
+            let mut lines = scale.iter().filter(|(text, _)| text == line);
+            let (_, at) = lines.find(|(_, at)| at.right() < fader.left()).unwrap();
+            let beside = (at.center().y - knob.y).abs();
+            assert!(beside <= px(1.), "{line} is {beside} off, {height} high");
+        }
+    }
+    assert!(under.iter().all(|room| *room == under[0]), "{under:?}");
+
+    cx.simulate_resize(WINDOW_MIN_SIZE);
+    cx.run_until_parked();
+    let fader = find(&mut cx, "equalizer-band-31");
+    let shortest = ui::theme::controls::FADER_HEIGHT[1];
+    assert!(fader.size.height >= shortest, "{fader:?}");
+}
+
 /// The longest gains and names have room beside each other, however small the
 /// window is, and so have the lines of the scale.
 #[test]

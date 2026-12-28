@@ -160,9 +160,12 @@ fn each_band_has_a_fader(cx: &mut TestAppContext) {
             assert!(on && set % STEP == 0.0 && gains[..9] == [0.0; 9]);
             assert!(right.map_or(set > 1.0, |right| set == right), "{by}: {set}");
         }
-        let label = gain_label(both.now()[0].bands.gains()[9]).replace(" dB", "");
+        // The faders of the window are taller, so each has its own gain.
+        let gains = both.now().map(|equalizer| equalizer.bands.gains()[9]);
+        let mut labels = gains.map(number).into_iter();
         let name = if right == Some(0.0) { "Flat" } else { "Custom" };
         both.in_each(|cx| {
+            let label = labels.next().unwrap();
             assert!(drawn(cx, &label), "{label}");
             assert_eq!(picked(cx), name);
         });
@@ -569,4 +572,53 @@ fn the_menu_of_a_block_has_the_equalizer_in_settings(cx: &mut TestAppContext) {
     click(&mut both.settings, "equalizer-preset");
     both.settings.run_until_parked();
     assert!(!shows(&mut both.settings, row), "it is that in Settings");
+}
+
+/// The background of the block shows through the buttons in its window. In
+/// Settings, they're as all others there.
+#[gpui::test]
+fn the_buttons_blend_into_the_window_of_a_block(cx: &mut TestAppContext) {
+    let mut equalizers = Equalizers::new(fixture("tone.m4a"), cx);
+    let mut fills = Vec::new();
+    equalizers.in_each(|cx| {
+        scroll_to(cx, "equalizer-preset");
+        let ids = [
+            "equalizer-preset",
+            "equalizer-save-preset",
+            "equalizer-load-preset",
+        ];
+        let buttons = ids.map(|id| find(cx, id));
+        fills.push(cx.update(|window, cx| {
+            let theme = Theme::get(window, cx);
+            let look = [theme.field, theme.surface].map(gpui::Background::from);
+            let drawn = window.painted_quads();
+            buttons.map(|button| {
+                let fill = drawn.iter().find(|(at, _)| *at == button).unwrap().1;
+                look.map(|look| fill == look)
+            })
+        }));
+    });
+    let (see_through, opaque) = ([true, false], [false, true]);
+    assert_eq!(fills, [[see_through; 3], [opaque; 3]]);
+}
+
+/// More room makes the bands taller in the window of a block only. In
+/// Settings, they're no taller than they need to be.
+#[gpui::test]
+fn the_bands_grow_in_the_window_of_a_block_only(cx: &mut TestAppContext) {
+    let mut both = Equalizers::new(fixture("tone.m4a"), cx);
+    let more = px(150.);
+    let (mut grown, mut last) = (Vec::new(), px(0.));
+    both.in_each(|cx| {
+        let height = |cx: &mut VisualTestContext| find(cx, "equalizer-band-1000").size.height;
+        let before = height(cx);
+        let mut room = cx.update(|window, _| window.viewport_size());
+        room.height += more;
+        cx.simulate_resize(room);
+        cx.run_until_parked();
+        last = height(cx);
+        grown.push(last - before);
+    });
+    assert_eq!(grown, [more, px(0.)]);
+    assert_eq!(last, ComponentSize::default().pick(FADER_HEIGHT));
 }

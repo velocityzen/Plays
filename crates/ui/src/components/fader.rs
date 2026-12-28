@@ -28,6 +28,7 @@ pub struct Fader {
     fill: Option<Hsla>,
     /// How near the middle the mouse lands it there.
     snap: Pixels,
+    grows: bool,
     size: ComponentSize,
     on_change: Option<ChangeHandler>,
 }
@@ -48,6 +49,7 @@ impl Fader {
             dragging,
             fill: None,
             snap: Pixels::ZERO,
+            grows: false,
             size: ComponentSize::Medium,
             on_change: None,
         }
@@ -64,6 +66,15 @@ impl Fader {
     /// from it.
     pub fn snap(mut self, within: Pixels) -> Self {
         self.snap = within;
+        self
+    }
+
+    /// Makes the fader take the spare height of the flex column that it is in.
+    ///
+    /// It is never shorter than the height of its size, which is its height
+    /// without this.
+    pub fn grow(mut self) -> Self {
+        self.grows = true;
         self
     }
 
@@ -116,6 +127,7 @@ impl RenderOnce for Fader {
             .flex_none()
             .w(width)
             .h(self.size.pick(FADER_HEIGHT))
+            .when(self.grows, |this| this.flex_grow())
             .child(stripe().top_0().bottom_0().rounded_full().bg(theme.track))
             .child(
                 div()
