@@ -60,6 +60,24 @@ pub fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Makes a sound file of two seconds in 5.1, with a tone in its center channel,
+/// and returns its path.
+pub fn surround_sound() -> PathBuf {
+    media(
+        "surround.m4a",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=2",
+            "-ac",
+            "6",
+            "-c:a",
+            "aac",
+        ],
+    )
+}
+
 /// Makes a folder with a sound file and a cover image, and returns the path of
 /// the sound file.
 ///

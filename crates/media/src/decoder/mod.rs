@@ -37,6 +37,7 @@
 
 mod audio;
 mod captions;
+mod center;
 mod convert;
 pub(crate) mod cover_file;
 mod cover_tag;

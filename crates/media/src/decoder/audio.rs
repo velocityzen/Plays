@@ -1,7 +1,8 @@
 //! Decodes audio packets.
 //!
 //! The sound is resampled to interleaved stereo `f32` at the sample rate of
-//! the mixer, and then goes into the audio source of the player.
+//! the mixer, and then goes into the audio source of the player. The dialogue
+//! boost adds more of the center channel to it.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -13,6 +14,7 @@ use ffmpeg::{Dictionary, Packet, codec, frame};
 use ffmpeg_next as ffmpeg;
 use ffmpeg_safe::{Layout, Resampler};
 
+use super::center::Center;
 use super::{Session, StreamInfo, codec_name};
 use crate::audio::{AudioChunk, AudioSource, SOURCE_CHANNELS};
 
@@ -42,6 +44,8 @@ pub(super) struct AudioDecoder {
     source: Arc<AudioSource>,
     pub(super) time_base: f64,
     resampler: Option<Resampler>,
+    /// The center channel of what goes through the resampler, if it has one.
+    center: Option<Center>,
     decoded: frame::Audio,
     next_pts: Option<f64>,
     /// Its sound is due from where playing started, or a seek went, so a
@@ -74,6 +78,7 @@ impl AudioDecoder {
             source,
             time_base: f64::from(stream.time_base),
             resampler: None,
+            center: None,
             decoded: frame::Audio::empty(),
             next_pts: None,
             due_from_the_start: false,
@@ -121,6 +126,7 @@ impl AudioDecoder {
     pub(super) fn reset(&mut self) {
         self.decoder.flush();
         self.resampler = None;
+        self.center = None;
         self.next_pts = None;
         self.due_from_the_start = true;
         self.finished = false;
@@ -178,6 +184,8 @@ impl AudioDecoder {
             .is_none_or(|r| *r.input() != input || r.output_rate() != out_rate)
         {
             let output = (OUTPUT_FORMAT, ChannelLayout::STEREO, out_rate);
+            let same = (input.0, Layout::of(&mut self.decoded), in_rate);
+            self.center = Center::new(same, output)?;
             self.resampler = Some(Resampler::new(input, output, Dictionary::new())?);
         }
 
@@ -196,17 +204,21 @@ impl AudioDecoder {
             && pts - due > GAP
         {
             let silence = ((pts - due).min(MAX_SILENCE) * f64::from(out_rate)) as usize;
-            self.push(due, vec![0.0; silence * SOURCE_CHANNELS], out_rate, session);
+            let silence = vec![0.0; silence * SOURCE_CHANNELS];
+            self.push(due, silence, false, out_rate, session);
         }
 
         let resampler = self.resampler.as_mut().expect("resampler was just created");
-        // Leave room for everything the resampler may still be holding.
-        let pending = resampler.delay().map_or(0, |d| d.output.max(0) as usize);
-        let capacity = in_samples * out_rate as usize / in_rate as usize + pending + 64;
-        let mut output = frame::Audio::new(OUTPUT_FORMAT, capacity, ChannelLayout::STEREO);
-        resampler.run(&self.decoded, &mut output)?;
-
-        self.push(pts, samples(&output), out_rate, session);
+        let mut samples = resampled(resampler, &self.decoded)?;
+        let boosted = match &mut self.center {
+            Some(center) => center.boost(
+                &self.decoded,
+                &mut samples,
+                self.source.effects().dialogue_boost,
+            )?,
+            None => false,
+        };
+        self.push(pts, samples, boosted, out_rate, session);
         Ok(())
     }
 
@@ -219,25 +231,40 @@ impl AudioDecoder {
         let Some(mut resampler) = self.resampler.take() else {
             return;
         };
-        let Some(delay) = resampler.delay() else {
-            return;
-        };
-        let rate = resampler.output_rate();
-        let capacity = delay.output.max(0) as usize + 64;
-        let mut output = frame::Audio::new(OUTPUT_FORMAT, capacity, ChannelLayout::STEREO);
-        if let Err(err) = resampler.flush(&mut output) {
-            log::warn!("audio conversion failed at its end: {err}");
+        let center = self.center.take();
+        if resampler.delay().is_none() {
             return;
         }
-        // It ends where the sound it was given does.
-        let end = self.next_pts.unwrap_or(0.0);
-        let pts = end - output.samples() as f64 / f64::from(rate);
-        self.push(pts, samples(&output), rate, session);
+        let rate = resampler.output_rate();
+        let on = self.source.effects().dialogue_boost;
+        let last = flushed(&mut resampler).and_then(|mut samples| {
+            let boosted = match center {
+                Some(mut center) => center.finish(&mut samples, on)?,
+                None => false,
+            };
+            Ok((samples, boosted))
+        });
+        match last {
+            Ok((samples, boosted)) => {
+                // It ends where the sound it was given does.
+                let end = self.next_pts.unwrap_or(0.0);
+                let pts = end - (samples.len() / SOURCE_CHANNELS) as f64 / f64::from(rate);
+                self.push(pts, samples, boosted, rate, session);
+            }
+            Err(err) => log::warn!("audio conversion failed at its end: {err:#}"),
+        }
     }
 
-    /// Queue `samples`, at `rate` from `pts`, but for what's before where
-    /// the last seek went.
-    fn push(&self, mut pts: f64, mut samples: Vec<f32>, rate: u32, session: &Session) {
+    /// Queue `samples`, with more of their center in them if `boosted`, at
+    /// `rate` from `pts`, but for what's before where the last seek went.
+    fn push(
+        &self,
+        mut pts: f64,
+        mut samples: Vec<f32>,
+        boosted: bool,
+        rate: u32,
+        session: &Session,
+    ) {
         if let Some(target) = session.seek_target
             && pts < target
         {
@@ -252,9 +279,33 @@ impl AudioDecoder {
                 samples,
                 pos: 0,
                 rate,
+                boosted,
             });
         }
     }
+}
+
+/// What `resampler`, which mixes down to stereo, makes of `frame`.
+pub(super) fn resampled(resampler: &mut Resampler, frame: &frame::Audio) -> Result<Vec<f32>> {
+    let (from, to) = (resampler.input().2, resampler.output_rate());
+    // Leave room for everything the resampler may still be holding.
+    let pending = resampler.delay().map_or(0, |d| d.output.max(0) as usize);
+    let capacity = frame.samples() * to as usize / from as usize + pending + 64;
+    let mut output = frame::Audio::new(OUTPUT_FORMAT, capacity, ChannelLayout::STEREO);
+    resampler.run(frame, &mut output)?;
+    Ok(samples(&output))
+}
+
+/// What `resampler` still holds of the sound it was given, which ends: none if
+/// it holds nothing.
+pub(super) fn flushed(resampler: &mut Resampler) -> Result<Vec<f32>> {
+    let Some(delay) = resampler.delay() else {
+        return Ok(Vec::new());
+    };
+    let capacity = delay.output.max(0) as usize + 64;
+    let mut output = frame::Audio::new(OUTPUT_FORMAT, capacity, ChannelLayout::STEREO);
+    resampler.flush(&mut output)?;
+    Ok(samples(&output))
 }
 
 /// The samples `output`, resampled, holds: interleaved stereo.
@@ -270,7 +321,7 @@ fn samples(output: &frame::Audio) -> Vec<f32> {
 
 #[cfg(test)]
 #[path = "tests/audio.rs"]
-mod tests;
+pub(super) mod tests;
 
 #[cfg(test)]
 #[path = "tests/audio_properties.rs"]

@@ -128,6 +128,7 @@ impl Block {
                 Speed::AsTimed => Value::Null,
                 Speed::Rates { from, to, .. } => json!({"from": from, "to": to}),
             },
+            "effects": self.effects(),
             "picture": {
                 "turns": adjustments.orientation.clockwise_turns(),
                 "mirrored": adjustments.orientation.is_mirrored(),
@@ -213,6 +214,7 @@ impl Block {
             ab_loop: self.ab_loop().points(),
             ab_loops: self.ab_loop().is_on(),
             deinterlace: self.deinterlaces(),
+            effects: self.effects(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),
             playlist: self.playlist_listed(),

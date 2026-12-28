@@ -44,6 +44,7 @@ fn playing(mixer: &Mixer, samples: Vec<f32>, pts: f64) -> Arc<AudioSource> {
         samples,
         pos: 0,
         rate: 48_000,
+        boosted: false,
     });
     source.playing.store(true, Ordering::Relaxed);
     mixer.add_source(source.clone());

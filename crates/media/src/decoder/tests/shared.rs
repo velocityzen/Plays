@@ -111,6 +111,7 @@ fn sound_queued_before_a_seek_is_not_counted_after_it() {
         samples: vec![0.0; RATE as usize * 2],
         pos: 0,
         rate: RATE,
+        boosted: false,
     });
     assert_eq!(shared.queued_audio(), 1.0);
     let queued = || read_while_held(&audio.queue, || shared.queued_audio());

@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use super::Event;
 use crate::id::Id;
 use crate::settings::OverVideo;
+use media::Effects;
 
 /// The names of the kinds of tracks, in the order of [`BlockSeen::tracks`].
 /// Events use these names.
@@ -123,6 +124,8 @@ pub struct BlockSeen {
     pub ab_loops: bool,
     /// Whether the block shows interlaced video as one frame for each field.
     pub deinterlace: bool,
+    /// The sound effects that are on.
+    pub effects: Effects,
     /// Whether the block shows its console, which lists details of the file
     /// and the playback, over the picture.
     pub console: bool,
@@ -190,6 +193,21 @@ pub fn panels_switched(old: OverVideo, new: OverVideo, kinds: &PanelEvents) -> V
 /// if it did not change.
 pub fn switched(was: bool, is: bool, [on, off]: [&'static str; 2]) -> Option<&'static str> {
     (was != is).then_some(if is { on } else { off })
+}
+
+/// The event types for the sound effects that were turned on or off.
+fn effects_switched(was: Effects, is: Effects) -> impl Iterator<Item = &'static str> {
+    let night_mode = ["block.audio.night_mode.on", "block.audio.night_mode.off"];
+    let dialogue_boost = [
+        "block.audio.dialogue_boost.on",
+        "block.audio.dialogue_boost.off",
+    ];
+    [
+        switched(was.night_mode, is.night_mode, night_mode),
+        switched(was.dialogue_boost, is.dialogue_boost, dialogue_boost),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 impl BlockSeen {
@@ -484,7 +502,8 @@ fn block_changes(
             ))
             .chain(switched(old.looping, block.looping, looping))
             .chain(switched(old.ab_loops, block.ab_loops, ab_loops))
-            .chain(switched(old.deinterlace, block.deinterlace, deinterlace));
+            .chain(switched(old.deinterlace, block.deinterlace, deinterlace))
+            .chain(effects_switched(old.effects, block.effects));
         for kind in switches {
             tell(kind, json!({}));
         }

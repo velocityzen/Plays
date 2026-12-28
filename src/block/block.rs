@@ -45,7 +45,7 @@ use media::nudge::Nudge;
 use media::picking::{Carried, Picked, Wanted};
 use media::picture::SharedTone;
 use media::player::Tick;
-use media::{Mixer, Picture, PlayerOptions, Source, Tags};
+use media::{Effects, Mixer, Picture, PlayerOptions, Source, Tags};
 
 // The model's own files, which alone reach its fields besides this one:
 // what draws it goes through its methods.
@@ -65,6 +65,8 @@ pub(super) mod commands;
 pub(super) mod console;
 #[path = "console_window.rs"]
 pub(super) mod console_window;
+#[path = "effects.rs"]
+pub(super) mod effects;
 #[path = "failed.rs"]
 pub(super) mod failed;
 #[path = "inspect.rs"]
@@ -162,6 +164,7 @@ struct Shown {
     looping: bool,
     ab_loop: AbLoop,
     deinterlace: bool,
+    effects: Effects,
     console: bool,
     console_window: bool,
     playlist_window: bool,
@@ -381,14 +384,19 @@ pub(super) enum Opening {
     There,
 }
 
-/// The tracks to play as `source` opens: those picked in it before, with
-/// the files added to it, if Settings say to resume it, in a playlist or
-/// not (`in_playlist`), else in the languages Settings prefer.
-fn wanted(source: &Source, in_playlist: bool, cx: &App) -> Wanted {
-    let kept = match source {
+/// How `source` was set to play when it played last, if Settings say to resume
+/// it, in a playlist or not (`in_playlist`).
+fn kept_of(source: &Source, in_playlist: bool, cx: &App) -> Kept {
+    match source {
         Source::File(path) => progress::kept(path, in_playlist, cx),
         Source::Url(_) => Kept::default(),
-    };
+    }
+}
+
+/// The tracks to play as a file opens: those picked in it before, with the
+/// files added to it, as was `kept` of it, else in the languages Settings
+/// prefer.
+fn wanted(kept: Kept, cx: &App) -> Wanted {
     let languages = &cx.global::<Settings>().languages;
     Wanted {
         picked: kept.picked,
@@ -429,7 +437,9 @@ impl Block {
     ) -> Self {
         let (title, stem) = names(&source);
         let settings = cx.global::<Settings>();
-        let wanted = wanted(&source, around.has_playlist(), cx);
+        let kept = kept_of(&source, around.has_playlist(), cx);
+        let effects = kept.effects;
+        let wanted = wanted(kept, cx);
         let (picked, added) = (wanted.picked, wanted.added.clone());
         // As Settings start blocks; B and Shift+B change it from there.
         let tone = SharedTone::default();
@@ -440,6 +450,7 @@ impl Block {
             autoplay,
             looping: settings.loop_by_default,
             volume: settings.default_volume(),
+            effects,
             max_short_side: settings.max_resolution.short_side(),
             hardware_decoding: settings.hardware_decoding,
             live_recording: settings.live_recording(),
@@ -736,12 +747,13 @@ impl Block {
             .map_or(&[][..], |info| info.tracks.as_slice());
         self.carried = std::mem::take(&mut self.carried).updated_by(self.picked, tracks);
         let delays = Delays::of(player);
-        let wanted = wanted(&source, self.around.has_playlist(), cx);
+        let effects = self.effects_for(&source, cx);
+        let wanted = wanted(self.kept_of(&source, cx), cx);
         // Those picked in it, not those carried, are kept for it.
         self.picked = wanted.picked;
         self.added.clone_from(&wanted.added);
         let wanted = wanted.carrying(&self.carried);
-        let options = self.options(wanted, autoplay && casting.is_none(), cx);
+        let options = self.options(wanted, effects, autoplay && casting.is_none(), cx);
         let muted = player.is_muted();
         // What showed as its cover shows on till the new file's is known.
         let (known, failed) = (player.cover_known(), player.error().is_some());
@@ -789,16 +801,17 @@ impl Block {
         cx.notify();
     }
 
-    /// How a file opens in place of this one: with `wanted`'s tracks,
-    /// playing from the moment it opens if `autoplay`, as loud and looping
-    /// as this one, as Settings say.
-    fn options(&self, wanted: Wanted, autoplay: bool, cx: &App) -> PlayerOptions {
+    /// How a file opens in place of this one: with `wanted`'s tracks and
+    /// `effects`, playing from the moment it opens if `autoplay`, as loud and
+    /// looping as this one, as Settings say.
+    fn options(&self, wanted: Wanted, effects: Effects, autoplay: bool, cx: &App) -> PlayerOptions {
         let settings = cx.global::<Settings>();
         let player = self.playback.local();
         PlayerOptions {
             autoplay,
             looping: self.is_looping(),
             volume: player.volume(),
+            effects,
             max_short_side: settings.max_resolution.short_side(),
             hardware_decoding: settings.hardware_decoding,
             live_recording: settings.live_recording(),
@@ -877,8 +890,8 @@ impl Block {
                 .as_deref()
                 .map_or(&[][..], |info| info.tracks.as_slice());
             let carried = self.carried.clone().updated_by(self.picked, tracks);
-            let wanted = wanted(&next, self.around.has_playlist(), cx).carrying(&carried);
-            let options = self.options(wanted, false, cx);
+            let wanted = wanted(self.kept_of(&next, cx), cx).carrying(&carried);
+            let options = self.options(wanted, self.effects_for(&next, cx), false, cx);
             self.playback.open_next(&next, options);
             if casting {
                 let before = Delays::of(self.playback.local());
@@ -895,10 +908,7 @@ impl Block {
 
     /// How `source` was set to play, for the block to play it so.
     pub(super) fn kept_of(&self, source: &Source, cx: &App) -> Kept {
-        match source {
-            Source::File(path) => progress::kept(path, self.around.has_playlist(), cx),
-            Source::Url(_) => Kept::default(),
-        }
+        kept_of(source, self.around.has_playlist(), cx)
     }
 
     /// Hear and show its file with `delays`, the one's it played before,
@@ -1038,6 +1048,7 @@ impl Block {
             looping: self.is_looping(),
             ab_loop: self.ab_loop(),
             deinterlace: self.deinterlaces(),
+            effects: player.effects(),
             console: self.shows_console(),
             console_window: self.shows_console_window(),
             playlist_window: self.shows_playlist_window(),
@@ -1066,7 +1077,8 @@ impl Block {
     /// Returns what is needed to resume the file later.
     ///
     /// This is the position, the length of the file, the selected tracks, the
-    /// picture adjustments, the delays and the added files. Returns `None` for
+    /// picture adjustments, the delays, the sound effects and the added files.
+    /// Returns `None` for
     /// a stream, or if the length of the file is not known.
     pub fn progress(&self) -> Option<Note> {
         let player = self.playback.local();
@@ -1083,6 +1095,7 @@ impl Block {
                 audio_delay: player.audio_delay(),
                 subtitle_delay: player.subtitle_delay(),
                 subtitle_speed: player.subtitle_speed(),
+                effects: player.effects(),
                 added: self.added.clone(),
             },
         })
@@ -1093,8 +1106,8 @@ impl Block {
     ///
     /// This depends on Settings, which have separate options for files in a
     /// playlist. The file must have played within the last
-    /// `progress::KEEP_DAYS` days. The tracks are not part of this, because
-    /// they are selected when the file opens.
+    /// `progress::KEEP_DAYS` days. The tracks and the sound effects are not part
+    /// of this, because they are set when the file opens.
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         let Source::File(path) = self.playback.local().source() else {
             return;

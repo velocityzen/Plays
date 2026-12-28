@@ -22,6 +22,7 @@ use serde_json::Value;
 
 use crate::files::{self, Folder};
 use crate::settings::Settings;
+use media::Effects;
 use media::added::Added;
 use media::fitting::Speed;
 use media::framing::Adjustments;
@@ -56,6 +57,9 @@ pub struct Kept {
     /// factor before the delay is added.
     #[serde(with = "speed", skip_serializing_if = "speed::is_as_timed")]
     pub subtitle_speed: Speed,
+    /// The sound effects that are on.
+    #[serde(skip_serializing_if = "Effects::is_none")]
+    pub effects: Effects,
     /// The files that the user added for their sound or their subtitles, in
     /// order.
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -11,7 +11,7 @@ use crate::testing::fixture;
 
 /// A decoder of `tone.m4a`'s sound, resampling to 48 kHz into a source of
 /// its own.
-pub(super) fn decoder() -> (AudioDecoder, Arc<AudioSource>) {
+pub(in crate::decoder) fn decoder() -> (AudioDecoder, Arc<AudioSource>) {
     decoder_playing_at(48_000)
 }
 
@@ -63,6 +63,16 @@ fn sine(samples: usize, rate: u32, from: usize) -> frame::Audio {
     frame
 }
 
+/// Have `decoder` take `frame` as what it decoded next.
+pub(in crate::decoder) fn take(
+    decoder: &mut AudioDecoder,
+    session: &Session,
+    frame: &frame::Audio,
+) {
+    decoder.decoded = frame.clone();
+    decoder.process(session).unwrap();
+}
+
 /// Decode `samples` of the tone as frames of an MP3's 1152 samples at
 /// most, at 44.1 kHz, starting with its `from`th.
 fn decode_tone(decoder: &mut AudioDecoder, session: &Session, from: usize, samples: usize) {
@@ -75,7 +85,7 @@ fn decode_tone(decoder: &mut AudioDecoder, session: &Session, from: usize, sampl
     }
 }
 
-pub(super) fn session(shared: &Arc<Shared>) -> Session<'_> {
+pub(in crate::decoder) fn session(shared: &Arc<Shared>) -> Session<'_> {
     let serial = shared.serial();
     shared.reset_queues(serial);
     Session {
@@ -135,6 +145,7 @@ fn room_for_sound_is_known_without_the_queues_lock() {
         samples: vec![0.0; 48_000 * 2],
         pos: 0,
         rate: 48_000,
+        boosted: false,
     });
     assert!(!room(), "a second queued");
     let wait = until().as_secs_f64();

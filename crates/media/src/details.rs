@@ -8,7 +8,7 @@ use ffmpeg::util::{color, format::Pixel, format::Sample};
 use ffmpeg::{codec, ffi};
 use ffmpeg_next as ffmpeg;
 
-use ffmpeg_safe::{Colors, DolbyVision};
+use ffmpeg_safe::{Colors, DolbyVision, Layout};
 use subtitles::{Matrix, YCbCr};
 
 use super::probe::first_field;
@@ -80,6 +80,9 @@ pub struct AudioDetails {
     pub channels: u16,
     /// The channel layout, such as "5.1(side)", if it is known.
     pub layout: Option<String>,
+    /// Whether one of several channels is the center channel at the front,
+    /// where films have most of their dialogue.
+    pub center: bool,
     /// The sample format in the notation of FFmpeg, such as "fltp", if it is
     /// known.
     pub sample_format: Option<&'static str>,
@@ -159,6 +162,9 @@ impl AudioDetails {
             sample_rate: decoder.rate(),
             channels: decoder.channels(),
             layout: layout(decoder),
+            center: Layout::of_parameters(&codec::Parameters::from(decoder))
+                .center()
+                .is_some(),
             sample_format: Some(decoder.format())
                 .filter(|format| *format != Sample::None)
                 .map(|format| format.name()),

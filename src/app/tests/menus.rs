@@ -556,6 +556,31 @@ fn the_video_menu_checks_deinterlace_where_the_block_in_front_deinterlaces() {
 }
 
 #[test]
+fn the_audio_menu_checks_the_effects_that_are_on() {
+    let checked_with = |on: &[&'static str]| {
+        let mut menu_state = MenuState::default();
+        for toggle in on {
+            menu_state.states.insert(toggle, json!(true));
+        }
+        let outputs = || Menu {
+            name: "Output".into(),
+            items: Vec::new(),
+        };
+        let menu = audio_menu(outputs(), outputs(), &menu_state);
+        ["Night Mode", "Dialogue Boost"].map(|name| {
+            let listed = listed(&menu);
+            let (_, checked) = listed.iter().find(|(listed, _)| listed == name).unwrap();
+            *checked
+        })
+    };
+    assert_eq!(checked_with(&[]), [false, false]);
+    let night = "block.audio.night_mode.toggle";
+    assert_eq!(checked_with(&[night]), [true, false]);
+    let dialogue = "block.audio.dialogue_boost.toggle";
+    assert_eq!(checked_with(&[dialogue]), [false, true]);
+}
+
+#[test]
 fn the_video_menu_picks_the_upscaling_checking_the_block_in_fronts() {
     let upscaling = |menu: &Menu| {
         menu.items.iter().find_map(|item| match item {

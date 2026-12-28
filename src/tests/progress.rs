@@ -550,6 +550,25 @@ fn subtitles_speed_is_saved_by_its_frame_rates_names_and_read_back() {
     );
     assert_eq!(serde_json::from_str::<Spot>(&saved).unwrap(), spot);
 
+    // The sound's effects, only while one is on.
+    let night = Spot {
+        position: None,
+        played: 5,
+        kept: Kept {
+            effects: media::Effects {
+                night_mode: true,
+                ..media::Effects::default()
+            },
+            ..Kept::default()
+        },
+    };
+    let saved = serde_json::to_string(&night).unwrap();
+    assert_eq!(
+        saved,
+        r#"{"played":5,"effects":{"night_mode":true,"dialogue_boost":false}}"#
+    );
+    assert_eq!(serde_json::from_str::<Spot>(&saved).unwrap(), night);
+
     // As they're timed where the names aren't of a speed tried, and where
     // they're not names.
     for saved in [

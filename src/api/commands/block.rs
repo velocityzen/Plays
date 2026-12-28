@@ -52,7 +52,7 @@ pub const COMMANDS: &[Spec] = &[
          volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, \
          tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, \
          default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, \
-         subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, \
+         subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost}, picture: {turns, mirrored, aspect_ratio, crop, fit, \
          upscaling, deinterlace, deblocking, tone_mapping}, \
          chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, \
          output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, \
@@ -67,7 +67,8 @@ pub const COMMANDS: &[Spec] = &[
          tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles \
          on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives \
          the frame rate that the subtitles were timed for, and the frame rate of the video. It is \
-         null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is \
+         null for subtitles that play as timed. `effects` tells which sound effects are on \
+         (block.audio.night_mode.on, block.audio.dialogue_boost.on). `turns` counts quarter turns clockwise. `fit` is \
          fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. \
          `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), \
          `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as \

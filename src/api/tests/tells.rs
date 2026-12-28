@@ -249,6 +249,7 @@ fn four() -> Invocation {
 fn ways(spec: &Spec, world: &World) -> Vec<Way> {
     let plan = Plan { id: spec.id, world };
     let ways = forced_ways(&plan)
+        .or_else(|| dialogue_ways(&plan))
         .or_else(|| float_ways(&plan))
         .or_else(|| ab_loop_ways(&plan))
         .or_else(|| clip_ways(&plan))
@@ -290,6 +291,22 @@ fn forced_ways(plan: &Plan) -> Option<Vec<Way>> {
     ];
     if switch == "off" {
         before.push(command("block.subtitles.forced.on"));
+    }
+    Some(vec![way(before, vec![plan.it(), plan.it()])])
+}
+
+/// The dialogue boost turned on and off for sound with a center channel, in
+/// a third block in the front window, the one keys go to; `.off` from it
+/// turned on.
+fn dialogue_ways(plan: &Plan) -> Option<Vec<Way>> {
+    let (_, switch) = plan.id.split_once(".audio.dialogue_boost.")?;
+    let surround = testing::surround_sound().display().to_string();
+    let mut before = vec![
+        command("app.open").with_args(json!({"urls": [surround]})),
+        command("block.focus").on_block("3"),
+    ];
+    if switch == "off" {
+        before.push(command("block.audio.dialogue_boost.on"));
     }
     Some(vec![way(before, vec![plan.it(), plan.it()])])
 }

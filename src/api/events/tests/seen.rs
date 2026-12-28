@@ -32,6 +32,7 @@ fn block(id: Id) -> BlockSeen {
         ab_loop: (None, None),
         ab_loops: false,
         deinterlace: false,
+        effects: Effects::default(),
         console: false,
         console_window: false,
         playlist: json!({"items": [], "playing": null, "next": null}).into(),
@@ -922,6 +923,30 @@ fn casts_and_picture_in_picture_are_told_as_they_start_and_end() {
             "block.playback.loop.off",
             "block.video.deinterlace.off"
         ]
+    );
+}
+
+#[test]
+fn a_sound_effect_turned_on_or_off_is_told() {
+    let id = Id::next();
+    let (off, mut on) = (block(id), block(id));
+    on.effects.night_mode = true;
+    assert_eq!(
+        kinds(&block_changes(&off, &on)),
+        ["block.audio.night_mode.on"]
+    );
+    let mut other = off.clone();
+    other.effects.dialogue_boost = true;
+    assert_eq!(
+        kinds(&block_changes(&on, &other)),
+        [
+            "block.audio.night_mode.off",
+            "block.audio.dialogue_boost.on"
+        ]
+    );
+    assert_eq!(
+        kinds(&block_changes(&other, &off)),
+        ["block.audio.dialogue_boost.off"]
     );
 }
 

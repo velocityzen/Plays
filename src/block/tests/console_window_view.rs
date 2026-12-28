@@ -365,6 +365,44 @@ fn moves_the_delays_earlier_later_and_back(cx: &mut TestAppContext) {
     assert_eq!(delays(&mut console).1, 0);
 }
 
+/// Each effect of the sound has a switch: the boost of the center channel
+/// only where there is one, or where it's still on.
+#[gpui::test]
+fn turns_the_sounds_effects_on_and_off(cx: &mut TestAppContext) {
+    let (_, block, mut console) = console_at(cx, testing::surround_sound());
+    let effects = |console: &mut VisualTestContext| {
+        block.read_with(console, |block, _| {
+            (block.effects().night_mode, block.effects().dialogue_boost)
+        })
+    };
+    let flip = |console: &mut VisualTestContext, switch| {
+        scroll_to(console, switch);
+        click(console, switch);
+        console.run_until_parked();
+    };
+    flip(&mut console, "night-mode");
+    assert_eq!(effects(&mut console), (true, false));
+    flip(&mut console, "dialogue-boost");
+    assert_eq!(effects(&mut console), (true, true));
+    assert!(drawn(&mut console, "night mode · dialogue boost"));
+    flip(&mut console, "night-mode");
+    assert_eq!(effects(&mut console), (false, true));
+
+    // A mono file after it.
+    block.update(&mut console, |block, cx| {
+        block.play_instead(fixture("tone.m4a"), cx)
+    });
+    testing::wait_until(&mut console, |cx| {
+        block.read_with(cx, |block, _| block.player().is_known())
+    });
+    refreshed(&mut console);
+    flip(&mut console, "dialogue-boost");
+    assert_eq!(effects(&mut console), (false, false), "it still turns off");
+    refreshed(&mut console);
+    flip(&mut console, "dialogue-boost");
+    assert_eq!(effects(&mut console), (false, false), "nothing to boost");
+}
+
 #[gpui::test]
 fn keeps_up_with_what_changes_elsewhere(cx: &mut TestAppContext) {
     let (mut player, block, mut console) = console_of(cx, "clip-languages.mkv");
@@ -579,6 +617,7 @@ fn at_its_smallest_each_row_fits() {
         ("Video", "Aspect ratio", "aspect-ratio"),
         ("Video", "Crop", "crop"),
         ("Audio", DELAY, "audio-reset-delay"),
+        ("Audio", "Dialogue boost", "dialogue-boost"),
         ("Subtitles", "Subtitles tracks", "subtitles-track-1"),
     ] {
         scroll_to(&mut console, control);

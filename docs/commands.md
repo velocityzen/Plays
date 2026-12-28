@@ -1248,6 +1248,60 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: none.
 
+#### Night Mode
+
+`block.audio.night_mode.toggle`: Make the loud parts of the sound quieter and the quiet parts louder, or play them as they are. Plays keeps this with the file.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.on`](#blockaudionight_modeon), [`block.audio.night_mode.off`](#blockaudionight_modeoff).
+
+#### Start Night Mode
+
+`block.audio.night_mode.on`: Make the loud parts of the sound quieter and the quiet parts louder, unless they are already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.on`](#blockaudionight_modeon).
+
+#### Stop Night Mode
+
+`block.audio.night_mode.off`: Play the loud and the quiet parts of the sound as they are, unless they play that way already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.off`](#blockaudionight_modeoff).
+
+#### Dialogue Boost
+
+`block.audio.dialogue_boost.toggle`: Make the center channel louder, where films have most of their dialogue, or play it as it is. This is for sound with a center channel, such as 5.1 or 7.1. Plays keeps this with the file.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.on`](#blockaudiodialogue_booston), [`block.audio.dialogue_boost.off`](#blockaudiodialogue_boostoff).
+
+#### Start Dialogue Boost
+
+`block.audio.dialogue_boost.on`: Make the center channel louder, where films have most of their dialogue, unless it is louder already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.on`](#blockaudiodialogue_booston).
+
+#### Stop Dialogue Boost
+
+`block.audio.dialogue_boost.off`: Play the center channel as it is, unless it plays that way already.
+
+- Acts on a block.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.off`](#blockaudiodialogue_boostoff).
+
 ### Audio in a window
 
 #### Volume Up in Window
@@ -1359,6 +1413,60 @@ Another track of a file plays, or no track of its kind plays.
 - Arguments: none.
 - Returns: nothing.
 - Events: none.
+
+#### Night Mode in Window
+
+`window.audio.night_mode.toggle`: Turn on night mode for every file in the window, unless it is on for all of them. If it is, turn it off.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.on`](#blockaudionight_modeon), [`block.audio.night_mode.off`](#blockaudionight_modeoff).
+
+#### Start Night Mode in Window
+
+`window.audio.night_mode.on`: Make the loud parts quieter and the quiet parts louder in every file in the window.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.on`](#blockaudionight_modeon).
+
+#### Stop Night Mode in Window
+
+`window.audio.night_mode.off`: Play the loud and the quiet parts of every file in the window as they are.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.off`](#blockaudionight_modeoff).
+
+#### Dialogue Boost in Window
+
+`window.audio.dialogue_boost.toggle`: Make the center channel louder in every file in the window that has one, unless it is louder in all of them. If it is, play it as it is.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.on`](#blockaudiodialogue_booston), [`block.audio.dialogue_boost.off`](#blockaudiodialogue_boostoff).
+
+#### Start Dialogue Boost in Window
+
+`window.audio.dialogue_boost.on`: Make the center channel louder in every file in the window that has one.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.on`](#blockaudiodialogue_booston).
+
+#### Stop Dialogue Boost in Window
+
+`window.audio.dialogue_boost.off`: Play the center channel of every file in the window as it is.
+
+- Acts on every block in a window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.off`](#blockaudiodialogue_boostoff).
 
 ### Audio in every window
 
@@ -1475,6 +1583,60 @@ Another track of a file plays, or no track of its kind plays.
 - Returns: nothing.
 - Events: none.
 
+#### Night Mode in Every Window
+
+`app.audio.night_mode.toggle`: Turn on night mode for every file in every window, unless it is on for all of them. If it is, turn it off.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.on`](#blockaudionight_modeon), [`block.audio.night_mode.off`](#blockaudionight_modeoff).
+
+#### Start Night Mode in Every Window
+
+`app.audio.night_mode.on`: Make the loud parts quieter and the quiet parts louder in every file in every window.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.on`](#blockaudionight_modeon).
+
+#### Stop Night Mode in Every Window
+
+`app.audio.night_mode.off`: Play the loud and the quiet parts of every file in every window as they are.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.night_mode.off`](#blockaudionight_modeoff).
+
+#### Dialogue Boost in Every Window
+
+`app.audio.dialogue_boost.toggle`: Make the center channel louder in every file in every window that has one, unless it is louder in all of them. If it is, play it as it is.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.on`](#blockaudiodialogue_booston), [`block.audio.dialogue_boost.off`](#blockaudiodialogue_boostoff).
+
+#### Start Dialogue Boost in Every Window
+
+`app.audio.dialogue_boost.on`: Make the center channel louder in every file in every window that has one.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.on`](#blockaudiodialogue_booston).
+
+#### Stop Dialogue Boost in Every Window
+
+`app.audio.dialogue_boost.off`: Play the center channel of every file in every window as it is.
+
+- Acts on every block in every window.
+- Arguments: none.
+- Returns: nothing.
+- Events: [`block.audio.dialogue_boost.off`](#blockaudiodialogue_boostoff).
+
 ### Audio events
 
 #### block.audio.volume_changed
@@ -1504,6 +1666,42 @@ A block was unmuted.
 - Payload:
   - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
 - Caused by: [`block.audio.mute.toggle`](#muteunmute), [`block.audio.mute.off`](#unmute), [`window.audio.mute.toggle`](#muteunmute-in-window), [`window.audio.mute.off`](#unmute-in-window), [`app.audio.mute.toggle`](#muteunmute-in-every-window), [`app.audio.mute.off`](#unmute-in-every-window), or its volume going up.
+
+#### block.audio.night_mode.on
+
+A block makes loud parts quieter and quiet parts louder.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.night_mode.toggle`](#night-mode), [`block.audio.night_mode.on`](#start-night-mode), [`window.audio.night_mode.toggle`](#night-mode-in-window), [`window.audio.night_mode.on`](#start-night-mode-in-window), [`app.audio.night_mode.toggle`](#night-mode-in-every-window), or [`app.audio.night_mode.on`](#start-night-mode-in-every-window).
+
+#### block.audio.night_mode.off
+
+A block plays loud and quiet parts as they are again.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.night_mode.toggle`](#night-mode), [`block.audio.night_mode.off`](#stop-night-mode), [`window.audio.night_mode.toggle`](#night-mode-in-window), [`window.audio.night_mode.off`](#stop-night-mode-in-window), [`app.audio.night_mode.toggle`](#night-mode-in-every-window), or [`app.audio.night_mode.off`](#stop-night-mode-in-every-window).
+
+#### block.audio.dialogue_boost.on
+
+A block makes the center channel louder.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.dialogue_boost.toggle`](#dialogue-boost), [`block.audio.dialogue_boost.on`](#start-dialogue-boost), [`window.audio.dialogue_boost.toggle`](#dialogue-boost-in-window), [`window.audio.dialogue_boost.on`](#start-dialogue-boost-in-window), [`app.audio.dialogue_boost.toggle`](#dialogue-boost-in-every-window), or [`app.audio.dialogue_boost.on`](#start-dialogue-boost-in-every-window).
+
+#### block.audio.dialogue_boost.off
+
+A block plays the center channel as it is again.
+
+- Heard by listeners to the events of its window.
+- Payload:
+  - `window_id`, `window_title`, `block_id`, `block_title`: the values for its window and its block.
+- Caused by: [`block.audio.dialogue_boost.toggle`](#dialogue-boost), [`block.audio.dialogue_boost.off`](#stop-dialogue-boost), [`window.audio.dialogue_boost.toggle`](#dialogue-boost-in-window), [`window.audio.dialogue_boost.off`](#stop-dialogue-boost-in-window), [`app.audio.dialogue_boost.toggle`](#dialogue-boost-in-every-window), or [`app.audio.dialogue_boost.off`](#stop-dialogue-boost-in-every-window).
 
 ## Subtitles
 
@@ -3564,7 +3762,7 @@ A block shows no notes on what a shortcut changed. Notes on what is wrong still 
 
 - Acts on a block.
 - Arguments: none.
-- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
+- Returns: {as block.ls, window, window_title, position, duration, frame_rate, ended, buffering, volume, muted, speed, behind_live, looping, ab_loop: {a, b, on} or null, tracks: {video, audio, subtitles: [{number, label, language, title, codec, format, default, forced, hearing_impaired, file}]}, picked: {video, audio, subtitles}, forced_subtitles, delays: {audio, subtitles}, subtitle_speed: {from, to} or null, effects: {night_mode, dialogue_boost}, picture: {turns, mirrored, aspect_ratio, crop, fit, upscaling, deinterlace, deblocking, tone_mapping}, chapter, chapters: [{number, name, start, end}], casting: {id, kind, name} or null, output: {id, name} or null, visible, skip: {label, to} or {label, countdown} or null, stays, saving_clip}: the fields of block.ls, and the id and title of its window. Times are in seconds, and the duration is null for a live stream. The frame rate is in frames a second, or null for sound alone. `buffering` tells whether the block waits for data to play from. It does so just after it opens or seeks, or after a stream runs out of data. The volume is in percent, from 0 to 200. The speed is 1 at the file's own speed, as block.playback.set_speed takes it. `behind_live` is how many seconds a live stream plays behind its live edge, and null for a file. `ab_loop` gives the points of the A-B loop, each null if it is not set, and whether the loop is on. Without points, it is null. Tracks and chapters have numbers from 1. `picked` and `chapter` give the picked tracks and the chapter by number, or null. `forced_subtitles` tells whether the subtitles on screen show only their forced events. Delays are in seconds. `subtitle_speed` gives the frame rate that the subtitles were timed for, and the frame rate of the video. It is null for subtitles that play as timed. `effects` tells which sound effects are on (block.audio.night_mode.on, block.audio.dialogue_boost.on). `turns` counts quarter turns clockwise. `fit` is fit or fill, as block.fit takes it. `upscaling` is as block.video.set_upscaling takes it. `deinterlace` tells whether the block deinterlaces its video (block.video.deinterlace.on), `deblocking` is as block.video.set_deblocking takes it, and `tone_mapping` is as block.video.set_tone_mapping takes its curve. `output` is the output of its own that the block plays through. `visible` lists the panels over its video that it shows, from controls, top_bar, track_switcher and notes. `skip` gives Skip as its button shows it and as block.playback.skip does it. Its label is Skip Intro or Skip Credits, which skip to `to`. The label can also be Next Episode, with the seconds left in the countdown to it. `countdown` is null while it does not count down. `stays` tells whether going on to the next file is canceled (block.playback.stay). `saving_clip` is the part of a clip that is saved, from 0 to 1, or null if none is being saved (block.playback.save_clip).
 - Events: none.
 
 #### Go to Block

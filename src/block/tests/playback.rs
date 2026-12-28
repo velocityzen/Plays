@@ -18,7 +18,7 @@ use media::clock::Time;
 use media::filtering::SharedFilters;
 use media::picking::Wanted;
 use media::picture::SharedTone;
-use media::{Mixer, PlayerOptions, Source};
+use media::{Effects, Mixer, PlayerOptions, Source};
 
 /// The fixture's frames a second.
 const FPS: f64 = 25.0;
@@ -38,6 +38,7 @@ fn opened_on(name: &str, time: Time) -> Playback {
             autoplay: false,
             looping: false,
             volume: 1.0,
+            effects: Effects::default(),
             max_short_side: None,
             hardware_decoding: false,
             live_recording: Settings::default().live_recording(),

@@ -1,8 +1,11 @@
 //! Sound effects for stereo sound, in real time.
 //!
 //! A [`Chain`] changes the sound of one player on its way to the output. It
-//! applies the volume, also above 100%, and a limiter keeps every sample
-//! within full scale.
+//! applies night mode and the volume, also above 100%, and a limiter keeps
+//! every sample within full scale. [`Effects`] says which effects are on.
+//!
+//! A [`DialogueBoost`] works before that, on the way from a sound with a center
+//! channel to stereo.
 //!
 //! The limiter looks a few milliseconds ahead, so it can turn the sound down
 //! before a loud moment. The chain therefore takes a little more sound than it
@@ -20,18 +23,22 @@
 //! # Examples
 //!
 //! ```
-//! use effects::{CHANNELS, Chain};
+//! use effects::{CHANNELS, Chain, Shape};
 //!
 //! /// Plays `sound` at twice its volume.
 //! fn twice_as_loud(sound: &[f32], rate: u32) -> Vec<f32> {
 //!     let mut chain = Chain::new(rate);
+//!     let shape = Shape {
+//!         volume: 2.0,
+//!         ..Shape::default()
+//!     };
 //!     let mut heard = vec![0.0; sound.len()];
 //!     let (mut fed, mut taken) = (0, 0);
 //!     while taken < sound.len() {
 //!         let left = (sound.len() - taken) / CHANNELS;
 //!         let end = (fed + chain.wants(left) * CHANNELS).min(sound.len());
 //!         if fed < end {
-//!             chain.feed(&sound[fed..end], 2.0);
+//!             chain.feed(&sound[fed..end], &shape);
 //!             fed = end;
 //!         } else {
 //!             chain.finish();
@@ -46,13 +53,45 @@
 //! ```
 
 mod chain;
+mod compressor;
+mod dialogue;
 mod limiter;
 mod ramp;
 
-pub use chain::{Chain, MAX_FEED};
+use serde::{Deserialize, Serialize};
+
+pub use chain::{Chain, MAX_FEED, Shape};
+pub use dialogue::DialogueBoost;
 
 /// The number of channels of the sound. The samples are interleaved: left,
 /// then right.
 pub const CHANNELS: usize = 2;
 /// The highest volume of a player, where 1 is the volume of its file.
 pub const MAX_VOLUME: f32 = 2.0;
+
+/// The effects that are on for the sound of one player. By default, none is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Effects {
+    /// Whether loud parts are quieter, and quiet parts louder.
+    pub night_mode: bool,
+    /// Whether a stereo mix gets more of the center channel, where films have
+    /// their dialogue.
+    pub dialogue_boost: bool,
+}
+
+impl Effects {
+    /// Returns `true` if no effect is on.
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Returns these effects, with those of `before` in place of the ones that
+    /// are off.
+    pub fn or(self, before: Self) -> Self {
+        Self {
+            night_mode: self.night_mode || before.night_mode,
+            dialogue_boost: self.dialogue_boost || before.dialogue_boost,
+        }
+    }
+}

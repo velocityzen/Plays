@@ -46,3 +46,37 @@ fn a_frame_with_no_layout_is_given_the_usual_one() {
     // SAFETY: a layout in native order is a mask.
     assert_eq!(unsafe { given.u.mask }, ffi::AV_CH_LAYOUT_STEREO);
 }
+
+#[test]
+fn parameters_with_no_layout_have_the_usual_one() {
+    let of = |name| {
+        let mut parameters = ffmpeg_next::codec::Parameters::new();
+        let frame = frame_of(name);
+        // SAFETY: both are valid, and the parameters' layout theirs to set.
+        unsafe {
+            let layout = &mut (*parameters.as_mut_ptr()).ch_layout;
+            assert_eq!(
+                ffi::av_channel_layout_copy(layout, &(*frame.as_ptr()).ch_layout),
+                0
+            );
+        }
+        format!("{:?}", Layout::of_parameters(&parameters))
+    };
+    assert_eq!(of("5.1(side)"), "5.1(side)");
+    assert_eq!(of("2C"), "stereo");
+    assert_eq!(of("6C"), "5.1");
+}
+
+#[test]
+fn a_layout_says_where_its_center_is() {
+    let center = |name| Layout::of(&mut frame_of(name)).center();
+    assert_eq!(center("5.1"), Some(2));
+    assert_eq!(center("7.1"), Some(2));
+    assert_eq!(center("3.0"), Some(2));
+    assert_eq!(center("FC+FL+FR"), Some(0));
+    assert_eq!(center("stereo"), None);
+    assert_eq!(center("quad"), None);
+    assert_eq!(center("ambisonic 1"), None);
+    // All there is is no center of anything.
+    assert_eq!(center("mono"), None);
+}

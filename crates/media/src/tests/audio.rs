@@ -457,6 +457,7 @@ fn ramp(frames: usize, pts: f64, rate: u32) -> AudioChunk {
         samples: (0..frames).flat_map(|i| [i as f32; 2]).collect(),
         pos: 0,
         rate,
+        boosted: false,
     }
 }
 
@@ -560,6 +561,7 @@ fn what_a_mixer_plays_is_kept_to_look_at_at_any_speed() {
             samples: (0..24_000).flat_map(|at| [sine(at); 2]).collect(),
             pos: 0,
             rate: 48_000,
+            boosted: false,
         });
         assert_eq!(bands_of(&source), [0.0; BANDS], "none played yet");
         let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
@@ -940,6 +942,7 @@ fn quiet(first: usize, frames: usize) -> AudioChunk {
             .collect(),
         pos: 0,
         rate: 48_000,
+        boosted: false,
     }
 }
 
@@ -969,6 +972,7 @@ fn above_full_volume_its_heard_louder_and_never_past_full_scale() {
             .collect(),
         pos: 0,
         rate: 48_000,
+        boosted: false,
     });
     let mut mix = vec![0.0; 512 * SOURCE_CHANNELS];
     let mut sound = Vec::new();
@@ -1233,6 +1237,125 @@ fn at_a_new_rate_the_effects_start_anew() {
     // It looks as far ahead, which is twice the frames.
     assert_eq!((queue.chain.held(), queue.chain.wants(256)), (0, 256));
     let feed = [0.0; 256 * SOURCE_CHANNELS];
-    queue.chain.feed(&feed, 2.0);
+    queue.chain.feed(&feed, &Shape::default());
     assert_eq!(queue.chain.wants(1), 1 + 480 - 256);
+}
+
+const NIGHT: Effects = Effects {
+    night_mode: true,
+    dialogue_boost: false,
+};
+
+/// `mixes` mixes of 480 frames of a tone at `level`, before each of which
+/// `source`, whose tone is all queued, is given to `before`.
+fn tone_heard(level: f32, mixes: usize, before: impl Fn(usize, &AudioSource)) -> Vec<f32> {
+    let mixer = Mixer::detached(48_000);
+    let source = queued_in(&mixer, 0, true);
+    // More than is heard, for what the chain looks ahead at.
+    let frames = (mixes + 2) * 480;
+    source.push(AudioChunk {
+        pts: 0.0,
+        samples: (0..frames).flat_map(|at| [tone_at(at, level); 2]).collect(),
+        pos: 0,
+        rate: 48_000,
+        boosted: false,
+    });
+    let mut heard = Vec::new();
+    for index in 0..mixes {
+        before(index, &source);
+        let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        heard.extend(mix.iter().step_by(SOURCE_CHANNELS));
+    }
+    heard
+}
+
+/// The `at`th sample of a tone of 1 kHz at `level`.
+fn tone_at(at: usize, level: f32) -> f32 {
+    level * (std::f32::consts::TAU * (at % 48) as f32 / 48.0).sin()
+}
+
+fn loudest(sound: &[f32]) -> f32 {
+    sound
+        .iter()
+        .fold(0.0, |most, sample| sample.abs().max(most))
+}
+
+#[test]
+fn night_mode_turns_loud_sound_down_and_quiet_sound_up() {
+    let night = |level| {
+        let heard = tone_heard(level, 100, |_, source| source.set_effects(NIGHT));
+        // Once it follows the sound.
+        loudest(&heard[24_000..])
+    };
+    let (loud, quiet) = (night(0.9), night(0.01));
+    assert!(loud < 0.6, "{loud} of 0.9");
+    assert!(quiet > 0.03, "{quiet} of 0.01");
+}
+
+/// Turned on and off while it plays, it comes and goes without a click, and
+/// once it's gone the sound is as it was, sample for sample.
+#[test]
+fn night_mode_comes_and_goes_without_a_click() {
+    let heard = tone_heard(0.02, 250, |index, source| {
+        source.set_effects(if (50..150).contains(&index) {
+            NIGHT
+        } else {
+            Effects::default()
+        });
+    });
+    let plain = tone_heard(0.02, 250, |_, _| {});
+    assert_eq!(heard[..50 * 480], plain[..50 * 480]);
+    assert!(loudest(&heard[140 * 480..150 * 480]) > 0.06);
+    // At its loudest, the tone itself moves this far from sample to sample.
+    let most = 0.09 * std::f32::consts::TAU / 48.0;
+    for (at, pair) in heard.windows(2).enumerate() {
+        let step = (pair[1] - pair[0]).abs();
+        assert!(step < most, "a click of {step} at {at}");
+    }
+    assert_eq!(heard[200 * 480..], plain[200 * 480..]);
+}
+
+/// The mixer doesn't wait for whoever sets the effects: it plays on with those
+/// it knows.
+#[test]
+fn sound_plays_on_while_its_effects_are_held() {
+    let mixer = Mixer::detached(48_000);
+    let source = quiet_in(&mixer, 4800, true, 1.0);
+    let held = source.effects.lock();
+    let mut mix = vec![0.0; 480 * SOURCE_CHANNELS];
+    mixer.mix(&mut mix, 0.0, Instant::now());
+    drop(held);
+    assert_eq!(heard(&mix, 479), quiet_at(479));
+}
+
+/// What the dialogue boost made too loud is within full scale once it's heard,
+/// at 100% too, and what follows it is as it was.
+#[test]
+fn boosted_sound_is_limited_at_any_volume() {
+    for volume in [0.9, 1.0, 2.0] {
+        let mixer = Mixer::detached(48_000);
+        let source = queued_in(&mixer, 0, true);
+        source.volume.store(volume);
+        source.push(AudioChunk {
+            samples: vec![1.6; 4800 * SOURCE_CHANNELS],
+            boosted: true,
+            ..quiet(0, 0)
+        });
+        source.push(quiet(4800, 57_600));
+        let mut mix = vec![0.0; 4800 * SOURCE_CHANNELS];
+        mixer.mix(&mut mix, 0.0, Instant::now());
+        let most = loudest(&mix);
+        assert!(most <= 1.0, "{most} at {volume}");
+        assert!(most > 0.95, "only {most} at {volume}");
+        if volume > 1.0 {
+            continue;
+        }
+        for _ in 0..11 {
+            mix.fill(0.0);
+            mixer.mix(&mut mix, 0.0, Instant::now());
+        }
+        assert_eq!(heard(&mix, 4799), quiet_at(57_599) * volume);
+        assert_eq!(source.queue.lock().chain.held(), 0);
+    }
 }

@@ -15,7 +15,7 @@ use media::fitting::Speed;
 use media::picture::Frame;
 use media::player::PlaybackStats;
 use media::raw::Developed;
-use media::{Picture, tracks::TrackKind};
+use media::{Effects, Picture, tracks::TrackKind};
 use ui::theme::console::REFRESH;
 
 /// A line of the console: what it is about, and what is known.
@@ -83,6 +83,7 @@ impl Block {
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed(),
             filters: self.filters(),
+            effects: self.effects(),
             buffering: player.is_buffering(),
             network: player.is_network(),
         })
@@ -105,6 +106,8 @@ pub(in crate::block) struct Facts<'a> {
     pub(in crate::block) subtitle_speed: Speed,
     /// How frames are deinterlaced and deblocked as they're decoded.
     pub(in crate::block) filters: Filters,
+    /// How the sound is changed as it's played.
+    pub(in crate::block) effects: Effects,
     pub(in crate::block) buffering: bool,
     pub(in crate::block) network: bool,
 }
@@ -319,8 +322,25 @@ fn audio_rows(facts: &Facts, info: &MediaInfo, audio: &AudioDetails) -> Vec<Row>
         .unwrap_or_default();
     output.push(format!("{:.2} s queued", facts.stats.queued_audio));
     rows.push(("Output", joined(output)));
+    rows.extend(effects_row(facts.effects, audio).map(|effects| ("Effects", effects)));
     rows.push((DELAY, seconds(facts.audio_delay, 2)));
     rows
+}
+
+/// The effects of the sound, as the console says them; none where it plays as
+/// it is.
+fn effects_row(effects: Effects, audio: &AudioDetails) -> Option<String> {
+    let row = joined(
+        [
+            effects.night_mode.then_some("night mode"),
+            // One without a center channel has nothing to boost.
+            (effects.dialogue_boost && audio.center).then_some("dialogue boost"),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::to_owned),
+    );
+    (!row.is_empty()).then_some(row)
 }
 
 /// The subtitles showing, and their delay; and their speed, where they're

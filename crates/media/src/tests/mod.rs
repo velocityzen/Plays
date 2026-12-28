@@ -15,6 +15,7 @@ use super::picking::{Picked, Subtitles, Wanted};
 use super::player::{Player, PlayerOptions};
 use super::source::Source;
 use super::tracks::TrackKind;
+use crate::Effects;
 use crate::testing::{Gate, until};
 use crate::time::Seconds;
 use enhancement::testing::{Layout, pq_media, profile_7_media, set_dovi_configuration};
@@ -37,6 +38,7 @@ pub(super) fn options(autoplay: bool, looping: bool) -> PlayerOptions {
         autoplay,
         looping,
         volume: 1.0,
+        effects: Effects::default(),
         max_short_side: None,
         hardware_decoding: false,
         live_recording: 2048 * 1024 * 1024,
@@ -919,6 +921,26 @@ fn reads_a_songs_tags_and_bits() {
     ));
     assert_eq!(lossy.audio_details.as_ref().unwrap().bits, None);
     assert_eq!(lossy.tags.title, None);
+}
+
+/// Its details say whether sound has a center channel among others.
+#[test]
+fn a_sound_files_details_say_whether_it_has_a_center_channel() {
+    for (channels, center) in [("1", false), ("2", false), ("6", true)] {
+        let info = info_of(media(
+            &format!("channels-{channels}.wav"),
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=0.3",
+                "-ac",
+                channels,
+            ],
+        ));
+        let audio = info.audio_details.as_ref().unwrap();
+        assert_eq!(audio.center, center, "{channels} channels: {audio:?}");
+    }
 }
 
 /// PCM keeps no count of its bits but its codec's own.

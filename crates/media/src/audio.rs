@@ -23,10 +23,14 @@
 //!
 //! # Effects
 //!
-//! If the volume is above 100%, the sound goes through an effect chain
-//! ([`effects::Chain`]), after the change of the speed. Otherwise the samples
-//! do not change, except for the volume. The chain takes sound from the queue
-//! a few milliseconds early, so its look-ahead does not delay the sound.
+//! With an effect on ([`AudioSource::set_effects`]), or a volume above 100%,
+//! the sound goes through an effect chain ([`effects::Chain`]), after the
+//! change of the speed. Otherwise the samples do not change, except for the
+//! volume. The chain takes sound from the queue a few milliseconds early, so
+//! its look-ahead does not delay the sound.
+//!
+//! The dialogue boost works in the decoder, where the sound still has its
+//! center channel. The chain only limits what it made too loud.
 //!
 //! # Playback without gaps
 //!
@@ -51,7 +55,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use effects::{Chain, MAX_FEED};
+use effects::{Chain, Effects, MAX_FEED, Shape};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 
 use super::clock::{Clock, Time};
@@ -103,6 +107,9 @@ pub struct AudioChunk {
     pub pos: usize,
     /// The sample rate of `samples`, in Hz.
     pub rate: u32,
+    /// Whether the dialogue boost made the samples louder, so that some can be
+    /// past full scale.
+    pub boosted: bool,
 }
 
 impl AudioChunk {
@@ -122,6 +129,7 @@ impl AudioChunk {
             samples: resample(rest, self.rate, rate),
             pos: 0,
             rate,
+            boosted: self.boosted,
         }
     }
 }
@@ -181,6 +189,8 @@ pub struct AudioQueue {
     /// what's on its way there.
     chain: Chain,
     block: Vec<f32>,
+    /// The effects that are on, as the mixer last heard.
+    effects: Effects,
     /// The speed of what the chain holds, and the media time where that
     /// ends.
     held_speed: f64,
@@ -204,6 +214,7 @@ impl AudioQueue {
             stretch: Stretch::new(rate),
             chain: Chain::new(rate),
             block: vec![0.0; MAX_FEED * SOURCE_CHANNELS],
+            effects: Effects::default(),
             held_speed: 1.0,
             held_to: 0.0,
             coming: Coming::default(),
@@ -336,17 +347,34 @@ impl AudioQueue {
         })
     }
 
-    /// Add what's next into `mix` at `gain` and `speed`, through the chain
-    /// where it's needed, `heard` keeping it: how many frames it added, and
-    /// the loudest sample before `gain`.
-    fn play_into(&mut self, mix: &mut [f32], gain: f32, speed: f64, heard: &Heard) -> (usize, f32) {
-        let chained = gain > 1.0;
+    /// How what's next is played at `volume`: with the effects that are on.
+    fn shape(&self, volume: f32) -> Shape {
+        let mut waiting = self.chunks.iter().filter(|chunk| !chunk.played());
+        Shape {
+            volume,
+            night_mode: self.effects.night_mode,
+            too_loud: waiting.any(|chunk| chunk.boosted),
+        }
+    }
+
+    /// Add what's next into `mix`, as `shape` has it, at `speed`, through the
+    /// chain where it's needed, `heard` keeping it: how many frames it added,
+    /// and the loudest sample before its volume.
+    fn play_into(
+        &mut self,
+        mix: &mut [f32],
+        shape: &Shape,
+        speed: f64,
+        heard: &Heard,
+    ) -> (usize, f32) {
+        let gain = shape.volume;
+        let chained = !shape.is_plain();
         if !chained && self.chain.held() == 0 && self.chain.is_settled() {
             self.chain.rest(gain);
             return self.take_into(mix, gain, speed, heard);
         }
         if chained || !self.chain.is_settled() {
-            return self.chain_into(mix, gain, speed, heard);
+            return self.chain_into(mix, shape, speed, heard);
         }
         // It does nothing any more: the sound goes on without it, once what
         // it holds is heard.
@@ -365,7 +393,7 @@ impl AudioQueue {
     fn chain_into(
         &mut self,
         mix: &mut [f32],
-        gain: f32,
+        shape: &Shape,
         speed: f64,
         heard: &Heard,
     ) -> (usize, f32) {
@@ -383,7 +411,7 @@ impl AudioQueue {
             let to = from + self.chain_seconds(taken);
             self.held_to = self.next_pts().unwrap_or(to);
             peak = (self.chain)
-                .feed(&wanted[..taken * SOURCE_CHANNELS], gain)
+                .feed(&wanted[..taken * SOURCE_CHANNELS], shape)
                 .max(peak);
             if taken == 0 && self.coming != Coming::More {
                 self.chain.finish();
@@ -552,6 +580,9 @@ pub struct AudioSource {
     pub volume: AtomicF32,
     /// Whether the sound of the player is muted.
     pub muted: AtomicBool,
+    /// The effects that are on. The mixer only tries this lock, and plays on
+    /// with those it knows.
+    effects: Mutex<Effects>,
     /// The playback speed. 1 is the normal speed.
     pub speed: AtomicF32,
     /// How many seconds after the picture the sound is heard. A negative value
@@ -611,6 +642,7 @@ impl AudioSource {
             playing: AtomicBool::new(false),
             volume: AtomicF32::new(volume),
             muted: AtomicBool::new(false),
+            effects: Mutex::default(),
             speed: AtomicF32::new(1.0),
             delay: AtomicF32::new(0.0),
             peak: AtomicF32::new(0.0),
@@ -657,6 +689,19 @@ impl AudioSource {
         } else {
             self.volume.load()
         }
+    }
+
+    /// Returns the effects that are on.
+    pub fn effects(&self) -> Effects {
+        *self.effects.lock()
+    }
+
+    /// Sets the effects that are on.
+    ///
+    /// Night mode is heard at once. The dialogue boost is heard with the next
+    /// decoded sound, after what is queued.
+    pub fn set_effects(&self, effects: Effects) {
+        *self.effects.lock() = effects;
     }
 
     /// Ring its decoder, if the mixer started it and is yet to.
@@ -1087,11 +1132,15 @@ fn play(source: &AudioSource, queue: &mut AudioQueue, mix: &mut [f32], master: f
     let level_gain = source.gain();
     let gain = level_gain * master;
     let speed = f64::from(source.speed.load());
-    let (written, peak) = queue.play_into(mix, gain, speed, &source.heard);
+    if let Some(effects) = source.effects.try_lock() {
+        queue.effects = *effects;
+    }
+    let shape = queue.shape(gain);
+    let (written, peak) = queue.play_into(mix, &shape, speed, &source.heard);
     source.publish(queue);
     let level = peak * level_gain;
-    // Above full, the limiter has it no louder than that.
-    let limited = level_gain > 1.0;
+    // Through the limiter, it's no louder than full.
+    let limited = level_gain > 1.0 || !shape.is_plain();
     source
         .peak
         .store(if limited { level.min(1.0) } else { level });

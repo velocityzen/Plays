@@ -38,6 +38,7 @@ fn facts(info: &MediaInfo) -> Facts<'_> {
         subtitle_delay: 0.0,
         subtitle_speed: Speed::AsTimed,
         filters: Filters::default(),
+        effects: Effects::default(),
         buffering: false,
         network: false,
     }
@@ -77,6 +78,7 @@ fn shows_the_file_its_streams_and_how_they_play() {
             channels: 2,
             layout: Some("stereo".to_owned()),
             sample_format: Some("fltp"),
+            center: false,
             bits: None,
             bit_rate: Some(128_000),
         }),
@@ -234,6 +236,42 @@ fn says_how_frames_are_filtered_where_they_are() {
         rows(true, Deblock::Strong),
         [video, "Filters: deinterlaced · deblocked strongly"]
     );
+}
+
+/// The sound says its effects, after what it's played as: nothing where none
+/// is on, nor a boost of a center channel it doesn't have.
+#[test]
+fn says_the_sounds_effects_where_they_change_it() {
+    let effects = |center, night_mode, dialogue_boost| {
+        let info = MediaInfo {
+            audio_codec: Some("ac3".to_owned()),
+            audio_details: Some(AudioDetails {
+                center,
+                ..AudioDetails::default()
+            }),
+            ..MediaInfo::default()
+        };
+        let facts = Facts {
+            effects: Effects {
+                night_mode,
+                dialogue_boost,
+            },
+            ..facts(&info)
+        };
+        sections(&facts)
+            .into_iter()
+            .flat_map(|(_, rows)| rows)
+            .find(|&(label, _)| label == "Effects")
+            .map(|(_, value)| value)
+    };
+    assert_eq!(effects(true, false, false), None);
+    assert_eq!(effects(true, true, false).unwrap(), "night mode");
+    assert_eq!(
+        effects(true, true, true).unwrap(),
+        "night mode · dialogue boost"
+    );
+    assert_eq!(effects(false, true, true).unwrap(), "night mode");
+    assert_eq!(effects(false, false, true), None);
 }
 
 #[test]

@@ -27,11 +27,12 @@ use crate::folded;
 use crate::id::Id;
 use crate::settings::VideoFit;
 use crate::settings::fields::FITS;
+use media::Effects;
 use media::decoder::MediaInfo;
 use media::fitting::Speed;
 use media::framing::{ASPECT_RATIOS, CROPS, Ratio};
 use media::tracks::TrackKind;
-use ui::components::{Button, FormGroup, FormRow, Segmented, Sizable};
+use ui::components::{Button, FormGroup, FormRow, Segmented, Sizable, Switch};
 use ui::frame::{buttons_room, drawn_by_app, framed, moves_window};
 use ui::theme::Theme;
 use ui::theme::console::{FONT, REFRESH, TOP, WINDOW_MIN_SIZE, WINDOW_SIZE};
@@ -250,6 +251,9 @@ impl ConsoleWindowView {
         if kind == TrackKind::Video && info.has_video {
             group = group.children(self.picture(state, cx));
         }
+        if kind == TrackKind::Audio && info.has_audio {
+            group = group.children(self.effects(state, cx));
+        }
         group
     }
 
@@ -433,6 +437,43 @@ impl ConsoleWindowView {
             .small(),
         ]
     }
+
+    /// The sound's effects, each with the switch that turns it on and off.
+    fn effects(&self, state: &State, cx: &mut Context<Self>) -> [FormRow; 2] {
+        let row = |id, label, on, disabled, [start, stop]: [&'static str; 2]| {
+            let switch = Switch::new(id, on)
+                .small()
+                .disabled(disabled)
+                .on_toggle(cx.listener(move |this, &on: &bool, _, cx| {
+                    this.send(if on { start } else { stop }, Value::Null, cx);
+                }));
+            FormRow::new(label, switch).small()
+        };
+        let Effects {
+            night_mode,
+            dialogue_boost,
+        } = state.effects;
+        [
+            row(
+                "night-mode",
+                "Night mode",
+                night_mode,
+                false,
+                ["block.audio.night_mode.on", "block.audio.night_mode.off"],
+            ),
+            row(
+                "dialogue-boost",
+                "Dialogue boost",
+                dialogue_boost,
+                // One on since the file before still turns off.
+                !state.center && !dialogue_boost,
+                [
+                    "block.audio.dialogue_boost.on",
+                    "block.audio.dialogue_boost.off",
+                ],
+            ),
+        ]
+    }
 }
 
 /// What the controls show of the block: how it plays now.
@@ -442,6 +483,9 @@ struct State {
     audio_delay: f64,
     subtitle_delay: f64,
     subtitle_speed: Speed,
+    effects: Effects,
+    /// Whether its sound has a center channel.
+    center: bool,
     fit: VideoFit,
     aspect: Option<Ratio>,
     crop: Option<Ratio>,
@@ -456,6 +500,8 @@ impl State {
             audio_delay: player.audio_delay(),
             subtitle_delay: player.subtitle_delay(),
             subtitle_speed: player.subtitle_speed(),
+            effects: block.effects(),
+            center: block.has_center_channel(),
             fit: block.fit(),
             aspect: adjustments.aspect,
             crop: adjustments.crop,

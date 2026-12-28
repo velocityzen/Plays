@@ -5,6 +5,7 @@
 //! block's does to one.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{App, Entity, TestAppContext, VisualTestContext};
@@ -254,13 +255,15 @@ impl Case<'_> {
     }
 
     /// The file each window's first block plays: HDR, for video, as only
-    /// it is tone mapped; a VobSub with forced events, for them; else a
-    /// file of several audio and subtitle tracks.
-    fn first(&self) -> &'static str {
+    /// it is tone mapped; a VobSub with forced events, for them; sound with
+    /// a center channel, to boost it; else a file of several audio and
+    /// subtitle tracks.
+    fn first(&self) -> PathBuf {
         match self.feature {
-            "video" => "clip-hdr10.mkv",
-            "subtitles" if self.name.starts_with("forced.") => "clip-dvdsub.mkv",
-            _ => "clip-languages.mkv",
+            "video" => fixture("clip-hdr10.mkv"),
+            "subtitles" if self.name.starts_with("forced.") => fixture("clip-dvdsub.mkv"),
+            "audio" if self.name.starts_with("dialogue_boost.") => testing::surround_sound(),
+            _ => fixture("clip-languages.mkv"),
         }
     }
 
@@ -408,9 +411,12 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
             settings.resume_files = false;
         })
     });
-    let blocks: [(&[&str], SeveralFiles); 2] = [
-        (&[case.first()], SeveralFiles::Together),
-        (&["clip-chapters.mkv", "clip.mp4"], SeveralFiles::Playlist),
+    let blocks = [
+        (vec![case.first()], SeveralFiles::Together),
+        (
+            ["clip-chapters.mkv", "clip.mp4"].map(fixture).to_vec(),
+            SeveralFiles::Playlist,
+        ),
     ];
     let windows: Vec<PlayerWindowHandle> = (0..2)
         .map(|_| {
@@ -420,7 +426,7 @@ fn world(case: &Case, cx: &mut TestAppContext) -> Vec<PlayerWindowHandle> {
             for (count, (files, several)) in blocks.iter().enumerate() {
                 let sources = files
                     .iter()
-                    .map(|file| Source::File(fixture(file)))
+                    .map(|file| Source::File(file.clone()))
                     .collect();
                 let opening = Opening {
                     autoplay: Some(false),

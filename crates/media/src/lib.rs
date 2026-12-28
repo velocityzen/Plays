@@ -38,7 +38,7 @@
 //! use media::nudge::Nudge;
 //! use media::picking::Wanted;
 //! use media::picture::SharedTone;
-//! use media::{AudioOutput, Player, PlayerOptions, Source, output};
+//! use media::{AudioOutput, Effects, Player, PlayerOptions, Source, output};
 //!
 //! let mixer = output::mixer(1.0, Time::System);
 //! let mut output = AudioOutput::with_mixer(mixer.clone());
@@ -50,6 +50,7 @@
 //!     autoplay: true,
 //!     looping: false,
 //!     volume: 1.0,
+//!     effects: Effects::default(),
 //!     max_short_side: None,
 //!     hardware_decoding: true,
 //!     live_recording: 0,
@@ -125,7 +126,7 @@ pub mod videotoolbox;
 pub mod yuv;
 
 pub use audio::Mixer;
-pub use effects::MAX_VOLUME;
+pub use effects::{Effects, MAX_VOLUME};
 pub use external::text_encoding;
 pub use orientation::Orientation;
 pub use output::AudioOutput;

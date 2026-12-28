@@ -29,14 +29,39 @@ fn mixes(tc: &TestCase) -> Vec<usize> {
     )
 }
 
-/// Plays `sound` through `chain` in `mixes`, each at one of `volumes`, both
-/// gone round.
-fn play(chain: &mut Chain, sound: &[f32], mixes: &[usize], volumes: &[f32]) -> Vec<f32> {
+/// Shapes that aren't plain, to go round.
+fn shapes(tc: &TestCase) -> Vec<Shape> {
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(8));
+    (0..count)
+        .map(|_| {
+            let plain = Shape {
+                volume: tc.draw(gs::floats::<f32>().min_value(0.0).max_value(2.0)),
+                night_mode: tc.draw(gs::booleans()),
+                too_loud: false,
+            };
+            Shape {
+                too_loud: plain.is_plain() || tc.draw(gs::booleans()),
+                ..plain
+            }
+        })
+        .collect()
+}
+
+fn at(volume: f32) -> Shape {
+    Shape {
+        volume,
+        ..Shape::default()
+    }
+}
+
+/// Plays `sound` through `chain` in `mixes`, each as one of `shapes` has it,
+/// both gone round.
+fn play(chain: &mut Chain, sound: &[f32], mixes: &[usize], shapes: &[Shape]) -> Vec<f32> {
     let mut heard = vec![0.0; sound.len()];
     let (mut fed, mut taken) = (0, 0);
-    let mut turns = mixes.iter().cycle().zip(volumes.iter().cycle());
+    let mut turns = mixes.iter().cycle().zip(shapes.iter().cycle());
     while taken < heard.len() {
-        let (&mix, &volume) = turns.next().expect("they go round");
+        let (&mix, shape) = turns.next().expect("they go round");
         let mix_end = (taken + mix * CHANNELS).min(heard.len());
         while taken < mix_end {
             let wants = chain.wants((mix_end - taken) / CHANNELS) * CHANNELS;
@@ -44,7 +69,7 @@ fn play(chain: &mut Chain, sound: &[f32], mixes: &[usize], volumes: &[f32]) -> V
             if fed == end {
                 chain.finish();
             } else {
-                chain.feed(&sound[fed..end], volume);
+                chain.feed(&sound[fed..end], shape);
                 fed = end;
             }
             taken += chain.add_into(&mut heard[taken..mix_end]) * CHANNELS;
@@ -55,15 +80,11 @@ fn play(chain: &mut Chain, sound: &[f32], mixes: &[usize], volumes: &[f32]) -> V
 }
 
 #[hegel::test]
-fn no_sound_at_any_volumes_above_full_goes_past_full_scale(tc: TestCase) {
+fn no_sound_goes_past_full_scale_however_its_shaped(tc: TestCase) {
     let mut chain = Chain::new(rate(&tc));
     let sound = sound(&tc, 4.0, 5000);
-    let volumes = tc.draw(
-        gs::vecs(gs::floats::<f32>().min_value(1.001).max_value(2.0))
-            .min_size(1)
-            .max_size(8),
-    );
-    for sample in play(&mut chain, &sound, &mixes(&tc), &volumes) {
+    let shapes = shapes(&tc);
+    for sample in play(&mut chain, &sound, &mixes(&tc), &shapes) {
         assert!((-1.0..=1.0).contains(&sample), "{sample}");
     }
 }
@@ -74,16 +95,19 @@ fn sound_that_needs_no_limiter_is_as_it_was_times_the_volume(tc: TestCase) {
     let sound = sound(&tc, 0.5, 5000);
     let volume = tc.draw(gs::floats::<f32>().min_value(0.0).max_value(2.0));
     let expected: Vec<f32> = sound.iter().map(|sample| sample * volume).collect();
-    assert_eq!(play(&mut chain, &sound, &mixes(&tc), &[volume]), expected);
+    assert_eq!(
+        play(&mut chain, &sound, &mixes(&tc), &[at(volume)]),
+        expected
+    );
 }
 
 #[hegel::test]
-fn turned_down_to_full_it_settles_whatever_it_played(tc: TestCase) {
+fn back_to_plain_it_settles_whatever_it_played(tc: TestCase) {
     let rate = rate(&tc);
     let mut chain = Chain::new(rate);
     let loud = sound(&tc, 4.0, 3000);
     let mixes = mixes(&tc);
-    play(&mut chain, &loud, &mixes, &[2.0]);
+    play(&mut chain, &loud, &mixes, &shapes(&tc));
     // Two seconds on, however loud it goes on.
     let on: Vec<f32> = loud
         .iter()
@@ -91,7 +115,7 @@ fn turned_down_to_full_it_settles_whatever_it_played(tc: TestCase) {
         .cycle()
         .take(rate as usize * 4)
         .collect();
-    let heard = play(&mut chain, &on, &mixes, &[1.0]);
+    let heard = play(&mut chain, &on, &mixes, &[at(1.0)]);
     assert!(chain.is_settled());
     let last = heard.len() - CHANNELS;
     assert_eq!(heard[last..], on[last..]);

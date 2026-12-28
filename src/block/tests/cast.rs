@@ -760,7 +760,7 @@ fn a_tv_isnt_to_go_on_to_a_file_that_failed(cx: &mut gpui::TestAppContext) {
     cast.block.update(&mut cx, |block, cx| {
         assert!(block.opened_ahead().is_none(), "it loops");
         block.set_looping(false);
-        let options = block.options(Wanted::default(), false, cx);
+        let options = block.options(Wanted::default(), media::Effects::default(), false, cx);
         let next = Source::File(files[1].clone());
         block.playback.open_next(&next, options);
         let player = block.playback.next_player().expect("just opened");

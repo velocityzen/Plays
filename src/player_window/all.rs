@@ -256,6 +256,37 @@ impl Blocks {
         });
     }
 
+    /// Turns night mode on or off for all blocks with sound.
+    ///
+    /// `turn` gets `true` if it is on for all these blocks, and returns the
+    /// new state.
+    pub fn turn_night_mode(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let on = turn(self.all(cx, |view| {
+            !view.player().has_audio() || view.effects().night_mode
+        }));
+        self.each(cx, |view, cx| {
+            if view.player().has_audio() {
+                view.turn_night_mode(|_| on, cx);
+            }
+        });
+    }
+
+    /// Turns the dialogue boost on or off for all blocks whose sound has a
+    /// center channel.
+    ///
+    /// `turn` gets `true` if it is on for all these blocks, and returns the
+    /// new state.
+    pub fn turn_dialogue_boost(&self, turn: impl FnOnce(bool) -> bool, cx: &mut App) {
+        let on = turn(self.all(cx, |view| {
+            !view.has_center_channel() || view.effects().dialogue_boost
+        }));
+        self.each(cx, |view, cx| {
+            if view.has_center_channel() {
+                view.turn_dialogue_boost(|_| on, cx);
+            }
+        });
+    }
+
     /// Mutes or unmutes all blocks.
     ///
     /// `turn` gets `true` if all blocks are muted, and returns the new state.

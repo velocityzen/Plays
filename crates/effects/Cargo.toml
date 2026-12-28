@@ -2,12 +2,15 @@
 name = "effects"
 version = "0.1.0"
 edition = "2024"
-description = "Sound effects of a player and a stream server alike: volume above full, with a limiter"
+description = "Sound effects of a player and a stream server alike: night mode, dialogue boost, and volume above full, with a limiter"
 license = "MIT"
 publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+serde = { workspace = true }
 
 [dev-dependencies]
 # The property tests.

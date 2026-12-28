@@ -8,6 +8,7 @@ use std::ffi::{CStr, c_char};
 use std::fmt;
 use std::mem::MaybeUninit;
 
+use ffmpeg_next::codec::Parameters;
 use ffmpeg_next::{ChannelLayout, ffi, frame};
 
 /// A channel layout that owns its memory.
@@ -43,6 +44,43 @@ impl Layout {
             }
             Self::copy(layout)
         }
+    }
+
+    /// Returns the index of the center channel at the front, where films have
+    /// most of their dialogue.
+    ///
+    /// Returns `None` if there is none, or if it is the only channel.
+    pub fn center(&self) -> Option<usize> {
+        if self.0.nb_channels < 2 {
+            return None;
+        }
+        // SAFETY: the layout is valid.
+        let index = unsafe {
+            ffi::av_channel_layout_index_from_channel(&self.0, ffi::AVChannel::AV_CHAN_FRONT_CENTER)
+        };
+        usize::try_from(index).ok()
+    }
+
+    /// Copies the layout of sound with these parameters.
+    ///
+    /// If the layout is unspecified, the result is the usual one for the
+    /// number of channels.
+    ///
+    /// # Panics
+    ///
+    /// Panics if there is no memory for the copy.
+    pub fn of_parameters(parameters: &Parameters) -> Self {
+        // SAFETY: the parameters are valid, and only read.
+        let mut layout = unsafe { Self::copy(&(*parameters.as_ptr()).ch_layout) };
+        if layout.0.order == ffi::AVChannelOrder::AV_CHANNEL_ORDER_UNSPEC {
+            let channels = layout.0.nb_channels;
+            // SAFETY: the layout is this one's own.
+            unsafe {
+                ffi::av_channel_layout_uninit(&mut layout.0);
+                ffi::av_channel_layout_default(&mut layout.0, channels);
+            }
+        }
+        layout
     }
 
     /// # Safety

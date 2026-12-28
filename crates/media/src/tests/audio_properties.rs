@@ -55,6 +55,7 @@ fn playing(mixer: &Mixer, chunks: &[Vec<f32>]) -> (Arc<AudioSource>, usize) {
             samples: samples.clone(),
             pos: 0,
             rate: 48_000,
+            boosted: false,
         });
         frames += samples.len() / SOURCE_CHANNELS;
     }

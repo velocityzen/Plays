@@ -251,6 +251,7 @@ fn inspected(tracks: Value, picked: Value) -> Value {
         "picked": picked,
         "forced_subtitles": false,
         "delays": {"audio": 0.0, "subtitles": 0.0},
+        "effects": {"night_mode": false, "dialogue_boost": false},
         "subtitle_speed": null,
         "picture": {
             "turns": 0,

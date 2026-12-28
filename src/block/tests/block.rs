@@ -781,6 +781,50 @@ fn a_sound_file_runs_straight_into_the_next_in_its_playlist(cx: &mut TestAppCont
     close_front(&mut cx);
 }
 
+/// The file opened ahead has the effects of the one before it and its own,
+/// as they're turned on and off.
+#[gpui::test]
+fn a_sound_file_run_into_has_the_effects_that_are_on(cx: &mut TestAppContext) {
+    let (window, mut cx) = in_playlists(cx);
+    let own = Effects {
+        dialogue_boost: true,
+        ..Effects::default()
+    };
+    let note = Note {
+        file: fixture("western-tags.wav"),
+        position: 0.0,
+        duration: 10.0,
+        kept: Kept {
+            effects: own,
+            ..Kept::default()
+        },
+    };
+    cx.update(|_, cx| progress::note(Some(note), true, cx));
+    let block = open_in(window, &BOTH, &mut cx);
+    let night = |on, cx: &mut VisualTestContext| {
+        block.update(cx, |view, cx| view.turn_night_mode(|_| on, cx));
+    };
+    let next = |cx: &VisualTestContext| {
+        block.read_with(cx, |view, _| {
+            let (_, player, _) = view.opened_ahead().expect("opened ahead");
+            player.effects()
+        })
+    };
+    let both = Effects {
+        night_mode: true,
+        dialogue_boost: true,
+    };
+    night(true, &mut cx);
+    cued(&block, &mut cx);
+    assert_eq!(next(&cx), both, "as it's opened");
+    night(false, &mut cx);
+    assert_eq!(next(&cx), own);
+    night(true, &mut cx);
+    assert_eq!(next(&cx), both);
+    assert!(played_on_to(&block, "western-tags.wav", &mut cx), "no gap");
+    assert_eq!(block.read_with(&cx, |view, _| view.effects()), both);
+}
+
 /// The next file, longer than what was queued of it as it was opened ahead,
 /// plays to its end.
 #[gpui::test]

@@ -335,6 +335,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         ("block.audio.set_volume", json!({"volume": 50})),
         ("block.audio.mute.toggle", Value::Null),
         ("block.audio.later", Value::Null),
+        ("block.audio.night_mode.on", Value::Null),
         ("block.subtitles.earlier", Value::Null),
         ("block.subtitles.select_track", json!({"number": 1})),
         // Mirrored, then turned: as kept.
@@ -409,6 +410,7 @@ fn block_inspect_says_how_a_block_plays(cx: &mut TestAppContext) {
         "visible": ["controls", "top_bar", "track_switcher", "notes"],
     });
     expected["saving_clip"] = Value::Null;
+    expected["effects"] = json!({"night_mode": true, "dialogue_boost": false});
     assert_eq!(
         on_block(&mut cx, "block.inspect", Value::Null, "Subs"),
         expected

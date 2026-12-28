@@ -27,7 +27,7 @@ use crate::time::Seconds;
 use media::fitting::Speed;
 use media::player::Tick;
 use media::tracks::{Track, TrackKind};
-use media::{Mixer, Picture, Player, PlayerOptions, Source};
+use media::{Effects, Mixer, Picture, Player, PlayerOptions, Source};
 
 /// A picture that followed the sound on a device is taken to be where the
 /// device was when the cast ends, this near, in seconds.
@@ -206,6 +206,18 @@ impl Playback {
             player.set_audio_delay(Seconds(delays.audio));
             player.set_subtitle_delay(Seconds(delays.subtitles));
             player.set_subtitle_speed(delays.subtitle_speed);
+        }
+    }
+
+    /// Returns the source of the file that was opened ahead.
+    pub fn next_source(&self) -> Option<&Source> {
+        self.next.as_ref().map(|next| &next.source)
+    }
+
+    /// Sets the sound effects of the file that was opened ahead.
+    pub fn set_next_effects(&mut self, effects: Effects) {
+        if let Some(player) = self.ahead() {
+            player.set_effects(effects);
         }
     }
 
@@ -705,6 +717,11 @@ impl Playback {
             player.set_muted(muted);
         }
         self.volume_changed();
+    }
+
+    /// Sets the sound effects that are on.
+    pub fn set_effects(&mut self, effects: Effects) {
+        self.player.set_effects(effects);
     }
 
     fn volume_changed(&mut self) {

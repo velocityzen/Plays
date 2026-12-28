@@ -36,8 +36,8 @@ use super::source::Source;
 use super::spectrum::{BANDS, Spectrum};
 use super::tempo::{MAX_SPEED, MIN_SPEED};
 use super::tracks::{Track, TrackKind};
-use crate::MAX_VOLUME;
 use crate::time::Seconds;
+use crate::{Effects, MAX_VOLUME};
 use test_hooks::Unhooked;
 
 /// Network streams start (and resume after running dry) once this many
@@ -73,6 +73,8 @@ pub struct PlayerOptions {
     pub looping: bool,
     /// The volume, from 0.0 to [`MAX_VOLUME`]. 1.0 is the volume of the file.
     pub volume: f32,
+    /// The sound effects that are on.
+    pub effects: Effects,
     /// The largest size of the shorter side of the decoded pictures, in
     /// pixels. Larger video is scaled down. `None` sets no limit.
     pub max_short_side: Option<u32>,
@@ -173,6 +175,7 @@ pub struct Player {
     looping: bool,
     muted: bool,
     volume: f32,
+    effects: Effects,
     /// How fast it plays: 1 at its own speed.
     speed: f64,
     /// What the subtitles' times are multiplied by to show.
@@ -423,6 +426,7 @@ impl Player {
         );
         let opened = options.time.now();
         if let (Some(mixer), Some(audio)) = (&mixer, shared.audio()) {
+            audio.set_effects(options.effects);
             mixer.add_source(audio.clone());
         }
         let name = source.name();
@@ -482,6 +486,7 @@ impl Player {
             looping: options.looping,
             muted: false,
             volume,
+            effects: options.effects,
             speed: 1.0,
             subtitle_speed: Speed::AsTimed,
         };
@@ -1425,6 +1430,23 @@ impl Player {
         self.volume = volume.clamp(0.0, MAX_VOLUME);
         if let Some(audio) = self.shared.audio() {
             audio.volume.store(self.volume);
+        }
+    }
+
+    /// Returns the sound effects that are on.
+    pub fn effects(&self) -> Effects {
+        self.effects
+    }
+
+    /// Sets the sound effects that are on.
+    ///
+    /// Each one comes and goes in a tenth of a second, without a click. The
+    /// dialogue boost is heard after the sound that is already decoded, which
+    /// is less than a second.
+    pub fn set_effects(&mut self, effects: Effects) {
+        self.effects = effects;
+        if let Some(audio) = self.shared.audio() {
+            audio.set_effects(effects);
         }
     }
 

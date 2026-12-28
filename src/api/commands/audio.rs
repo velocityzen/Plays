@@ -1,7 +1,7 @@
 //! Commands and events for the sound of a block (`block.audio.`).
 //!
 //! They change the volume, mute the block, select an audio track, add one from
-//! a file, and change the delay of the sound.
+//! a file, change the delay of the sound, and turn its effects on and off.
 
 use gpui::App;
 use serde::Deserialize;
@@ -189,6 +189,114 @@ pub const COMMANDS: &[Spec] = &[
     .keywords(&["sync", "offset"])
     .keys(&["ctrl-backspace"])
     .in_window("Play the sound of every file in {window} with its picture again."),
+    Spec::block(
+        "block.audio.night_mode.toggle",
+        "Night Mode",
+        "Make the loud parts of the sound quieter and the quiet parts louder, or play them as they \
+         are. Plays keeps this with the file.",
+        |block, _, cx| block.turn_night_mode(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&["block.audio.night_mode.on", "block.audio.night_mode.off"])
+    .keywords(NIGHT_MODE)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| json!(block.effects().night_mode))
+    })
+    .in_window_by(
+        "Turn on night mode for every file in {window}, unless it is on for all of them. If it \
+         is, turn it off.",
+        |blocks, cx| blocks.turn_night_mode(|on| Switch::Toggle.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.night_mode.on",
+        "Start Night Mode",
+        "Make the loud parts of the sound quieter and the quiet parts louder, unless they are \
+         already.",
+        |block, _, cx| block.turn_night_mode(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.audio.night_mode.on"])
+    .keywords(NIGHT_MODE)
+    .in_window_by(
+        "Make the loud parts quieter and the quiet parts louder in every file in {window}.",
+        |blocks, cx| blocks.turn_night_mode(|on| Switch::On.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.night_mode.off",
+        "Stop Night Mode",
+        "Play the loud and the quiet parts of the sound as they are, unless they play that way \
+         already.",
+        |block, _, cx| block.turn_night_mode(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.audio.night_mode.off"])
+    .keywords(NIGHT_MODE)
+    .in_window_by(
+        "Play the loud and the quiet parts of every file in {window} as they are.",
+        |blocks, cx| blocks.turn_night_mode(|on| Switch::Off.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.dialogue_boost.toggle",
+        "Dialogue Boost",
+        "Make the center channel louder, where films have most of their dialogue, or play it as it \
+         is. This is for sound with a center channel, such as 5.1 or 7.1. Plays keeps this with \
+         the file.",
+        |block, _, cx| block.turn_dialogue_boost(|on| Switch::Toggle.turn(on), cx),
+    )
+    .tells(&[
+        "block.audio.dialogue_boost.on",
+        "block.audio.dialogue_boost.off",
+    ])
+    .keywords(DIALOGUE_BOOST)
+    .state(|target, cx| {
+        target::read_block(target, cx, |block, _| json!(block.effects().dialogue_boost))
+    })
+    .in_window_by(
+        "Make the center channel louder in every file in {window} that has one, unless it is \
+         louder in all of them. If it is, play it as it is.",
+        |blocks, cx| blocks.turn_dialogue_boost(|on| Switch::Toggle.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.dialogue_boost.on",
+        "Start Dialogue Boost",
+        "Make the center channel louder, where films have most of their dialogue, unless it is \
+         louder already.",
+        |block, _, cx| block.turn_dialogue_boost(|on| Switch::On.turn(on), cx),
+    )
+    .tells(&["block.audio.dialogue_boost.on"])
+    .keywords(DIALOGUE_BOOST)
+    .in_window_by(
+        "Make the center channel louder in every file in {window} that has one.",
+        |blocks, cx| blocks.turn_dialogue_boost(|on| Switch::On.turn(on), cx),
+    ),
+    Spec::block(
+        "block.audio.dialogue_boost.off",
+        "Stop Dialogue Boost",
+        "Play the center channel as it is, unless it plays that way already.",
+        |block, _, cx| block.turn_dialogue_boost(|on| Switch::Off.turn(on), cx),
+    )
+    .tells(&["block.audio.dialogue_boost.off"])
+    .keywords(DIALOGUE_BOOST)
+    .in_window_by(
+        "Play the center channel of every file in {window} as it is.",
+        |blocks, cx| blocks.turn_dialogue_boost(|on| Switch::Off.turn(on), cx),
+    ),
+];
+
+/// Other words for night mode, to find its commands by.
+const NIGHT_MODE: &[&str] = &[
+    "compressor",
+    "dynamic range",
+    "loud",
+    "quiet",
+    "late",
+    "sound",
+];
+/// Other words for the dialogue boost, to find its commands by.
+const DIALOGUE_BOOST: &[&str] = &[
+    "speech",
+    "voice",
+    "center channel",
+    "clear",
+    "surround",
+    "sound",
 ];
 
 /// The events for the sound of a block.
@@ -204,6 +312,26 @@ pub const EVENTS: &[EventKind] = &[
     EventKind::block("block.audio.mute.on", "A block was muted.", &[]),
     EventKind::block("block.audio.mute.off", "A block was unmuted.", &[])
         .causes(&["its volume going up"]),
+    EventKind::block(
+        "block.audio.night_mode.on",
+        "A block makes loud parts quieter and quiet parts louder.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.night_mode.off",
+        "A block plays loud and quiet parts as they are again.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.dialogue_boost.on",
+        "A block makes the center channel louder.",
+        &[],
+    ),
+    EventKind::block(
+        "block.audio.dialogue_boost.off",
+        "A block plays the center channel as it is again.",
+        &[],
+    ),
 ];
 
 /// A volume to set.
@@ -242,3 +370,7 @@ fn set_volume_of_each(args: Args, blocks: &Blocks, cx: &mut App) -> Outcome {
     blocks.each(cx, |block, cx| block.set_volume_to(volume, cx));
     done()
 }
+
+#[cfg(test)]
+#[path = "tests/audio.rs"]
+mod tests;

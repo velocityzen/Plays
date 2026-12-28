@@ -14,7 +14,7 @@
 //! - [`Colors`], [`plane()`] and [`frame()`] read a video frame. [`coded`]
 //!   reads the metadata of a stream.
 //! - [`SubtitleText`] and [`subtitle_decoder`] read subtitles.
-//! - [`Layout`] and [`Resampler`] work with sound.
+//! - [`Layout`], [`Resampler`] and [`only_channel`] work with sound.
 //! - [`BitstreamFilter`] rewrites encoded packets.
 //!
 //! To use the crate:
@@ -53,6 +53,7 @@
 
 mod bitstream;
 mod captions;
+mod channel;
 mod colors;
 mod init;
 mod input;
@@ -69,6 +70,7 @@ mod tag;
 
 pub use bitstream::BitstreamFilter;
 pub use captions::{CaptionPacket, caption_parameters};
+pub use channel::only_channel;
 pub use colors::{Colors, Tags, is_rgb};
 pub use init::init;
 pub use input::{

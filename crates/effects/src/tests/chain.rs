@@ -10,6 +10,24 @@ fn heard_in(
     mix: usize,
     volume: impl Fn(usize) -> f32,
 ) -> Vec<f32> {
+    shaped_in(chain, sound, mix, |index| at(volume(index)))
+}
+
+/// Nothing but a volume.
+fn at(volume: f32) -> Shape {
+    Shape {
+        volume,
+        ..Shape::default()
+    }
+}
+
+/// As `heard_in`, shaped as `shape` says for each mix.
+fn shaped_in(
+    chain: &mut Chain,
+    sound: &[f32],
+    mix: usize,
+    shape: impl Fn(usize) -> Shape,
+) -> Vec<f32> {
     let mut heard = vec![0.0; sound.len()];
     let mut fed = 0;
     for (index, mix) in heard.chunks_mut(mix * CHANNELS).enumerate() {
@@ -20,7 +38,7 @@ fn heard_in(
             if fed == end {
                 chain.finish();
             } else {
-                chain.feed(&sound[fed..end], volume(index));
+                chain.feed(&sound[fed..end], &shape(index));
                 fed = end;
             }
             taken += chain.add_into(&mut mix[taken..]) * CHANNELS;
@@ -91,7 +109,7 @@ fn it_holds_what_it_looks_ahead_at_and_says_so() {
     assert_eq!(chain.held(), 0);
     assert_eq!(chain.wants(10), 250);
     let sound = tone(440.0, 0.5, 250);
-    chain.feed(&sound, 2.0);
+    chain.feed(&sound, &at(2.0));
     let mut mix = [0.0; 64 * CHANNELS];
     assert_eq!(chain.add_into(&mut mix), 10);
     assert_eq!(chain.held(), 240);
@@ -105,7 +123,7 @@ fn it_holds_what_it_looks_ahead_at_and_says_so() {
 #[test]
 fn it_adds_to_what_the_mix_has() {
     let mut chain = Chain::new(RATE);
-    chain.feed(&[0.25; 64], 1.0);
+    chain.feed(&[0.25; 64], &at(1.0));
     chain.finish();
     let mut mix = [0.5; 64];
     assert_eq!(chain.add_into(&mut mix), 32);
@@ -159,7 +177,7 @@ fn turned_down_it_settles_and_lets_go_of_the_sound_with_no_step() {
     assert!(chain.is_settled());
     // Not as soon as its volume is there, but once the limiter lets go too.
     chain.reset();
-    chain.feed(&[1.0; MAX_FEED * CHANNELS], 2.0);
+    chain.feed(&[1.0; MAX_FEED * CHANNELS], &at(2.0));
     chain.rest(1.0);
     assert!(!chain.is_settled());
     chain.reset();
@@ -169,7 +187,7 @@ fn turned_down_it_settles_and_lets_go_of_the_sound_with_no_step() {
     assert!(quieter[last..] == sound[last..], "as it is in the end");
 
     // What it held is let go of as it is.
-    chain.feed(&sound[..400], 1.0);
+    chain.feed(&sound[..400], &at(1.0));
     chain.let_go();
     let mut rest = vec![0.0; 400];
     assert_eq!(chain.add_into(&mut rest), 200);
@@ -250,8 +268,8 @@ fn the_next_files_sound_goes_on_from_the_last_ones() {
 #[test]
 fn it_says_how_loud_the_sound_was_before_the_volume() {
     let mut chain = Chain::new(RATE);
-    assert_eq!(chain.feed(&[0.1, -0.7, 0.3, 0.2], 2.0), 0.7);
-    assert_eq!(chain.feed(&[], 2.0), 0.0);
+    assert_eq!(chain.feed(&[0.1, -0.7, 0.3, 0.2], &at(2.0)), 0.7);
+    assert_eq!(chain.feed(&[], &at(2.0)), 0.0);
 }
 
 #[test]
@@ -273,6 +291,82 @@ fn samples_that_arent_sound_do_no_harm() {
 fn fed_more_than_it_wants_it_says_so() {
     let mut chain = Chain::new(RATE);
     for _ in 0..10 {
-        chain.feed(&[0.0; MAX_FEED * CHANNELS], 1.0);
+        chain.feed(&[0.0; MAX_FEED * CHANNELS], &at(1.0));
     }
+}
+
+fn night(volume: f32) -> Shape {
+    Shape {
+        night_mode: true,
+        ..at(volume)
+    }
+}
+
+#[test]
+fn a_shape_is_plain_with_nothing_on_and_no_volume_above_full() {
+    assert!(Shape::default().is_plain());
+    assert!(at(0.0).is_plain());
+    assert!(!at(1.01).is_plain());
+    assert!(!night(0.5).is_plain());
+    let too_loud = Shape {
+        too_loud: true,
+        ..at(0.5)
+    };
+    assert!(!too_loud.is_plain());
+}
+
+/// Night mode turns quiet sound up, and yet a loud moment right after it stays
+/// within full scale.
+#[test]
+fn a_loud_moment_after_a_quiet_part_at_night_is_limited() {
+    let mut sound = vec![0.01; 48_000 * CHANNELS];
+    sound.extend([1.0; 4800 * CHANNELS]);
+    let heard = shaped_in(&mut Chain::new(48_000), &sound, 512, |_| night(1.0));
+    assert!(heard[47_000 * CHANNELS] > 0.03);
+    let most = heard
+        .iter()
+        .fold(0.0f32, |most, sample| most.max(sample.abs()));
+    assert!((0.9..=1.0).contains(&most), "{most}");
+}
+
+/// Sound past full scale is limited at any volume, if the shape says so, and
+/// is else as it is.
+#[test]
+fn sound_that_can_be_too_loud_is_limited() {
+    let sound = vec![1.5; 4800 * CHANNELS];
+    let heard = |too_loud| {
+        let shape = Shape {
+            too_loud,
+            ..at(1.0)
+        };
+        shaped_in(&mut Chain::new(48_000), &sound, 512, |_| shape)
+    };
+    assert!(heard(true).iter().all(|sample| *sample <= 1.0));
+    assert_eq!(heard(false), sound);
+}
+
+/// Night mode turned off is still limited while it goes, and once gone, the
+/// chain does nothing any more.
+#[test]
+fn turned_off_night_mode_settles() {
+    let mut chain = Chain::new(48_000);
+    let sound = vec![0.02; 96_000 * CHANNELS];
+    let heard = shaped_in(&mut chain, &sound, 480, |mix| {
+        if mix < 100 { night(1.0) } else { at(1.0) }
+    });
+    assert!(heard[40_000 * CHANNELS] > 0.05);
+    assert_eq!(heard[60_000 * CHANNELS..], sound[60_000 * CHANNELS..]);
+    assert!(chain.is_settled());
+}
+
+/// A chain set back, as after a seek, starts with night mode on at once.
+#[test]
+fn after_a_reset_night_mode_starts_anew() {
+    let mut used = Chain::new(48_000);
+    shaped_in(&mut used, &[0.9; 9600], 480, |_| night(1.0));
+    used.reset();
+    let sound = [0.1; 9600];
+    let again = shaped_in(&mut used, &sound, 480, |_| night(1.0));
+    let new = shaped_in(&mut Chain::new(48_000), &sound, 480, |_| night(1.0));
+    assert_eq!(again, new);
 }
