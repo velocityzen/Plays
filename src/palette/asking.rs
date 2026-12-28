@@ -286,13 +286,13 @@ const LISTED: [(&str, &str, &str, List); 31] = [
         "block.audio.equalizer.set_preset",
         "preset",
         "Preset",
-        |_, _, on| Some(presets(false, on)),
+        |_, _, on| Some(presets(on)),
     ),
     (
         "app.equalizer.delete_preset",
         "preset",
         "Preset",
-        |_, _, on| Some(presets(true, on)),
+        |_, _, on| Some(presets(on)),
     ),
     ("cast.to", "device", "Device", |_, _, on| Some(devices(on))),
     ("cast.pair", "device", "Device", |_, _, on| {
@@ -690,35 +690,24 @@ fn outputs(command: &str, none: &str, on: &mut On) -> Vec<Choice> {
     std::iter::once(default).chain(connected).collect()
 }
 
-/// The presets of the equalizer, or only the user's `own`; the one with the
-/// bands of the front block now.
-fn presets(own: bool, on: &mut On) -> Vec<Choice> {
+/// The presets of the equalizer; the one with the bands of the front block now.
+fn presets(on: &mut On) -> Vec<Choice> {
     let picked = on.state("block.audio.equalizer.set_preset");
-    (preset_names(own, on).into_iter())
-        .map(|name| {
+    (preset_bands(on).into_iter())
+        .map(|(name, _)| {
             let current = picked == name.as_str();
             Choice::new(name.clone(), json!({ "preset": name })).current(current)
         })
         .collect()
 }
 
-/// The names of the presets of the equalizer, or only of the user's `own`.
-fn preset_names(own: bool, on: &mut On) -> Vec<String> {
-    preset_bands(on)
-        .into_iter()
-        .filter(|(_, _, is_own)| !own || *is_own)
-        .map(|(name, ..)| name)
-        .collect()
-}
-
-/// The name of each preset of the equalizer, its bands, and whether it's the
-/// user's.
-fn preset_bands(on: &mut On) -> Vec<(String, Value, bool)> {
+/// The name of each preset of the equalizer, and its bands.
+fn preset_bands(on: &mut On) -> Vec<(String, Value)> {
     let listed = on.query("app.equalizer.ls");
     (listed.as_array().into_iter().flatten())
         .filter_map(|preset| {
             let name = text(&preset["name"])?.to_owned();
-            Some((name, preset["bands"].clone(), preset["own"] == true))
+            Some((name, preset["bands"].clone()))
         })
         .collect()
 }
@@ -792,7 +781,7 @@ fn setting_values(args: &Map<String, Value>, on: &mut On) -> Option<Vec<Choice>>
                 .collect()
         }
         fields::Kind::Bands => (preset_bands(on).into_iter())
-            .map(|(name, bands, _)| value(&name, bands))
+            .map(|(name, bands)| value(&name, bands))
             .collect(),
         fields::Kind::Number { .. }
         | fields::Kind::Folder

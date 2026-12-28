@@ -55,7 +55,7 @@ pub use seen::{
 
 use super::commands::{self, cast, output};
 use super::{Invocation, target};
-use crate::equalizer::OwnPresets;
+use crate::equalizer::Presets;
 use crate::hotkeys::{self, Hotkeys};
 use crate::id::Id;
 use crate::settings::{FloatOnTop, Settings, fields};
@@ -246,7 +246,7 @@ impl Global for Events {}
 /// once, as the app starts.
 pub fn register(cx: &mut App) {
     cx.observe_global::<Settings>(settings_changed).detach();
-    cx.observe_global::<OwnPresets>(presets_changed).detach();
+    cx.observe_global::<Presets>(presets_changed).detach();
 }
 
 /// Starts to listen to the events of `scope`, and returns the receiver for
@@ -529,10 +529,10 @@ pub fn client_left(client: u64, cx: &App) {
     );
 }
 
-/// Tell that the user's presets of the equalizer changed.
+/// Tell that the presets of the equalizer changed.
 fn presets_changed(cx: &mut App) {
-    let names: Vec<&str> = OwnPresets::of(cx).iter().map(|(name, _)| name).collect();
-    let changed = Event::app("app.equalizer.presets_changed", json!({"own": names}));
+    let names: Vec<&str> = Presets::of(cx).iter().map(|(name, _)| name).collect();
+    let changed = Event::app("app.equalizer.presets_changed", json!({"presets": names}));
     tell(&changed, cx);
 }
 

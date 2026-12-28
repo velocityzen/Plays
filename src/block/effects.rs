@@ -3,7 +3,7 @@
 use gpui::{App, Context, PathPromptOptions};
 
 use super::Block;
-use crate::equalizer::{self, BAND_NAMES, BlockEqualizer, OwnPresets, Preset};
+use crate::equalizer::{self, BAND_NAMES, BlockEqualizer, Preset, Presets};
 use crate::progress::Kept;
 use crate::settings::Settings;
 use media::loudness::loudness_gain;
@@ -153,9 +153,9 @@ impl Block {
         self.set_bands(preset.bands, format!("Equalizer: {}", preset.name), cx);
     }
 
-    /// Asks the user for a file with a preset, adds it to the presets of the
-    /// user, and sets the equalizer as it says. If the file has no preset, a
-    /// note says so.
+    /// Asks the user for a file with a preset, adds it to the presets, and
+    /// sets the equalizer as it says. If the file has no preset, a note says
+    /// so.
     pub fn ask_for_equalizer_preset(&mut self, cx: &mut Context<Self>) {
         if !self.has_sound_to_change(cx) {
             return;
@@ -168,7 +168,7 @@ impl Block {
         });
         cx.spawn(async move |this, cx| {
             let path = paths.await.ok()?.ok()??.into_iter().next()?;
-            this.update(cx, |block, cx| match OwnPresets::add_file(&path, cx) {
+            this.update(cx, |block, cx| match Presets::add_file(&path, cx) {
                 Ok(preset) => block.set_equalizer_preset(&preset, cx),
                 Err(why) => block.note(why, cx),
             })

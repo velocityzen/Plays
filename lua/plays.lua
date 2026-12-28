@@ -437,6 +437,7 @@ function plays.exec.start(argv, options) end
 ---| "app.equalizer.save_preset" # Save Equalizer Preset of Settings
 ---| "app.equalizer.load_preset" # Add Equalizer Preset File
 ---| "app.equalizer.delete_preset" # Delete Equalizer Preset
+---| "app.equalizer.add_default_presets" # Add Default Equalizer Presets
 ---| "app.equalizer.reveal_presets" # Show Equalizer Preset Files
 ---| "app.equalizer.ls" # List Equalizer Presets
 ---| "window.ls" # List Windows
@@ -913,7 +914,7 @@ function plays.exec.start(argv, options) end
 ---| "app.notes.on" # Every block now shows notes on what a shortcut changed, as Settings set it.
 ---| "app.notes.off" # Every block now shows no notes on what a shortcut changed, as Settings set it.
 ---| "app.quit" # Plays is quitting. This event comes last, after the closing event of each window that is still open.
----| "app.equalizer.presets_changed" # Your own presets of the equalizer changed.
+---| "app.equalizer.presets_changed" # The presets of the equalizer changed.
 ---| "window.created" # A player window opened.
 ---| "window.closed" # A player window closed. Plays tells this after it tells that each of its blocks closed.
 ---| "window.label_changed" # A window got a label, or lost its label.
@@ -1416,7 +1417,7 @@ do
 
   ---**Save Equalizer Preset of Settings**
   ---
-  ---Save the bands of the equalizer in Settings as a preset of your own. This replaces your preset with the same name.
+  ---Save the bands of the equalizer in Settings as a preset. This replaces the preset with the same name.
   ---@param args plays.app.equalizer.save_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -1424,7 +1425,7 @@ do
 
   ---**Add Equalizer Preset File**
   ---
-  ---Copy the preset in a file to your own presets. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json).
+  ---Copy the preset in a file to your presets. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json).
   ---@param args plays.app.equalizer.load_preset.Args
   ---@return any? result The name of the preset: the name of the file, with a number if you have a different preset with that name.
   ---@return string? why Why not, if it failed.
@@ -1432,11 +1433,18 @@ do
 
   ---**Delete Equalizer Preset**
   ---
-  ---Delete an equalizer preset of your own. The files that use it keep their bands.
+  ---Delete an equalizer preset. The files that use it keep their bands.
   ---@param args plays.app.equalizer.delete_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.delete_preset(args) end
+
+  ---**Add Default Equalizer Presets**
+  ---
+  ---Add the equalizer presets that Plays comes with and that are missing, for example because you deleted them. Your presets with the same names stay as they are.
+  ---@return true? ok
+  ---@return string? why Why not, if it failed.
+  function node.add_default_presets() end
 
   ---**Show Equalizer Preset Files**
   ---
@@ -1448,7 +1456,7 @@ do
   ---**List Equalizer Presets**
   ---
   ---List the presets of the equalizer.
-  ---@return plays.app.equalizer.ls.Item[]? result [{name, bands, own}]: each preset, with the gain of each band in decibels from 31 Hz to 16 kHz. `own` is true for a preset that you saved.
+  ---@return plays.app.equalizer.ls.Item[]? result [{name, bands}]: each preset, with the gain of each band in decibels from 31 Hz to 16 kHz.
   ---@return string? why Why not, if it failed.
   function node.ls() end
 end
@@ -2524,7 +2532,7 @@ do
 
   ---**Save Equalizer Preset**
   ---
-  ---Save the bands of the equalizer as a preset of your own. This replaces your preset with the same name.
+  ---Save the bands of the equalizer as a preset. This replaces the preset with the same name.
   ---@param args plays.block.audio.equalizer.save_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -2532,7 +2540,7 @@ do
 
   ---**Load Equalizer Preset…**
   ---
-  ---Copy the preset in a file to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
+  ---Copy the preset in a file to your presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
   ---@param args? plays.block.audio.equalizer.load_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5491,7 +5499,7 @@ do
 
   ---**Save Equalizer Preset**
   ---
-  ---Save the bands of the equalizer as a preset of your own. This replaces your preset with the same name.
+  ---Save the bands of the equalizer as a preset. This replaces the preset with the same name.
   ---@param args plays.Block.audio.equalizer.save_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5499,7 +5507,7 @@ do
 
   ---**Load Equalizer Preset…**
   ---
-  ---Copy the preset in a file to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
+  ---Copy the preset in a file to your presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
   ---@param args? plays.Block.audio.equalizer.load_preset.Args
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -8275,7 +8283,6 @@ end
 ---@class plays.app.equalizer.ls.Item
 ---@field name any
 ---@field bands any
----@field own any
 
 ---@class plays.window.ls.Item
 ---@field id any
@@ -9027,9 +9034,9 @@ end
 ---Plays is quitting. This event comes last, after the closing event of each window that is still open.
 ---@class plays.Event.app.quit
 
----Your own presets of the equalizer changed.
+---The presets of the equalizer changed.
 ---@class plays.Event.app.equalizer.presets_changed
----@field own any The names of your own presets, in the order of the alphabet.
+---@field presets any The names of all presets, in the order of the alphabet.
 
 ---A player window opened.
 ---@class plays.Event.window.created

@@ -1,13 +1,13 @@
 //! The equalizer of a block, the presets, and the names of the bands.
 //!
 //! [`BlockEqualizer`] says whether a block has the equalizer of Settings or one
-//! of its own. [`presets`] lists the presets that Plays comes with, and those of the user,
-//! which [`OwnPresets`] keeps in files.
+//! of its own. [`Presets`] keeps each [`Preset`] in a file, also those that
+//! Plays comes with.
 
 mod block_equalizer;
-mod own_presets;
+mod preset;
 mod presets;
 
 pub use block_equalizer::BlockEqualizer;
-pub use own_presets::{OwnPresets, read_preset};
-pub use presets::{BAND_NAMES, Preset, gain_label, own_name, preset, preset_of, presets};
+pub use preset::{BAND_NAMES, Preset, gain_label, valid_name};
+pub use presets::{Presets, read_preset};

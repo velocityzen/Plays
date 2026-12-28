@@ -15,7 +15,7 @@ use crate::api::events::{self, Event, Scope as Heard};
 use crate::audio::AudioEngine;
 use crate::cast::fake::FakeTarget;
 use crate::cast::{Casting, Shows};
-use crate::equalizer::OwnPresets;
+use crate::equalizer::Presets;
 use crate::files::{self, Folder};
 use crate::player_window::PlayerWindow;
 use crate::player_window::PlayerWindowHandle;
@@ -421,6 +421,10 @@ fn window_ways(plan: &Plan) -> Option<Vec<Way>> {
                 command("block.audio.equalizer.save_preset").with_args(json!({"name": "Kitchen"})),
             ],
             vec![plan.with(json!({"preset": "Kitchen"}))],
+        )],
+        "app.equalizer.add_default_presets" => vec![way(
+            vec![command("app.equalizer.delete_preset").with_args(json!({"preset": "Rock"}))],
+            vec![plan.it()],
         )],
         "window.focus" => Plan::twice(plan.back()),
         "window.rename" => Plan::twice(plan.with(json!({"label": "Den"}))),
@@ -975,7 +979,7 @@ fn check(namespace: &str, cx: &mut TestAppContext) {
     cx.update(|cx| {
         // Settings kept in a file, to reveal and read again.
         let folder = Folder::for_test(&format!("tells-{namespace}"));
-        cx.set_global(OwnPresets::load(&folder));
+        cx.set_global(Presets::load(&folder));
         cx.set_global(folder);
         Settings::update(cx, Save::Later, |settings| {
             settings.autoplay = false;

@@ -174,7 +174,7 @@ fn a_file_with_no_sound_has_no_effects_to_turn_on(cx: &mut TestAppContext) {
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
     block.update(&mut cx, |view, cx| view.set_equalizer_band(0, 3.0, cx));
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
-    let rock = cx.update(|_, cx| equalizer::preset("Rock", OwnPresets::of(cx)).unwrap());
+    let rock = cx.update(|_, cx| Presets::of(cx).named("Rock").unwrap());
     block.update(&mut cx, |view, cx| view.set_equalizer_preset(&rock, cx));
     assert_eq!(effects(&block, &cx), (NONE, said("No audio")));
 }
@@ -208,7 +208,7 @@ fn the_equalizer_is_set_saying_so(cx: &mut TestAppContext) {
     let set = (equalized(true, both), said("16 kHz: −12 dB"));
     assert_eq!(effects(&block, &cx), set);
 
-    let rock = cx.update(|_, cx| equalizer::preset("Rock", OwnPresets::of(cx)).unwrap());
+    let rock = cx.update(|_, cx| Presets::of(cx).named("Rock").unwrap());
     block.update(&mut cx, |view, cx| view.set_equalizer_preset(&rock, cx));
     let set = (equalized(true, rock.bands), said("Equalizer: Rock"));
     assert_eq!(effects(&block, &cx), set);

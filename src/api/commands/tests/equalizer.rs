@@ -1,3 +1,5 @@
+use std::os::unix::fs::PermissionsExt;
+
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
 
@@ -5,7 +7,7 @@ use super::*;
 use crate::api::commands::audio::tests::playing;
 use crate::api::{self, Invocation};
 use crate::block::Block;
-use crate::files::{Folder, test_folder};
+use crate::files::{Folder, permissions_hold_here, test_folder};
 use crate::testing::{fixture, silent_clip};
 use media::Equalizer;
 
@@ -60,7 +62,7 @@ fn bands_and_presets_are_set_for_a_block_or_each(cx: &mut TestAppContext) {
 
     let rock = json!({"preset": "rock"});
     ask("block.audio.equalizer.set_preset", rock.clone());
-    let preset = cx.read(|cx| equalizer::preset("Rock", OwnPresets::of(cx)).unwrap());
+    let preset = cx.read(|cx| Presets::of(cx).named("Rock").unwrap());
     assert_eq!(equalizers(&blocks, &cx), [off, bass, on(preset.bands)]);
     run("app.audio.equalizer.set_preset", rock, &cx).unwrap();
     let rocks = on(preset.bands);
@@ -116,7 +118,7 @@ fn what_no_band_or_preset_takes_is_refused(cx: &mut TestAppContext) {
 /// The bands are saved as a preset, which is then listed, picked and deleted
 /// as the others are.
 #[gpui::test]
-fn the_users_presets_are_saved_and_deleted(cx: &mut TestAppContext) {
+fn presets_are_saved_and_deleted(cx: &mut TestAppContext) {
     let (blocks, cx) = playing(vec![fixture("tone.m4a")], cx);
     let set = |band: &str, gain: f64| {
         let args = json!({"band": band, "gain": gain});
@@ -129,16 +131,21 @@ fn the_users_presets_are_saved_and_deleted(cx: &mut TestAppContext) {
             &cx,
         )
     };
-    let own = || -> Vec<(String, Value)> {
+    let listed = || -> Vec<(String, Value)> {
         let listed = run("app.equalizer.ls", Value::Null, &cx).unwrap();
         let listed = listed.as_array().unwrap().iter();
         listed
-            .filter(|preset| preset["own"] == true)
             .map(|preset| {
                 let name = preset["name"].as_str().unwrap();
                 (name.to_owned(), preset["bands"][0].clone())
             })
             .collect()
+    };
+    let defaults = listed();
+    let own = || -> Vec<(String, Value)> {
+        let mut listed = listed();
+        listed.retain(|preset| !defaults.contains(preset));
+        listed
     };
     let picked = || {
         let command = "block.audio.equalizer.set_preset";
@@ -157,20 +164,54 @@ fn the_users_presets_are_saved_and_deleted(cx: &mut TestAppContext) {
     save("KITCHEN").unwrap();
     assert_eq!(own(), [("KITCHEN".to_owned(), json!(-2.0))]);
 
-    // Those that come with Plays stay, and so do their names.
-    for name in ["Rock", "flat", "", "   "] {
+    for name in ["", "   ", "a/b"] {
         assert!(save(name).is_err(), "{name:?}");
     }
-    let delete = |name: &str| run("app.equalizer.delete_preset", json!({"preset": name}), &cx);
-    let refused = delete("Rock").unwrap_err().to_string();
-    assert_eq!(refused, "“Rock” comes with Plays, so it stays");
 
     // Deleted, the file keeps its bands.
+    let delete = |name: &str| run("app.equalizer.delete_preset", json!({"preset": name}), &cx);
     delete("kitchen").unwrap();
-    assert_eq!(own(), []);
+    assert_eq!(listed(), defaults);
     assert!(delete("kitchen").unwrap_err().is_not_found());
     let bass = on(Bands::FLAT.with_gain(0, -2.0));
     assert_eq!(equalizers(&blocks, &cx), [bass]);
+
+    // Those that Plays comes with are changed and deleted as all others, and
+    // added again, but not over one that's there.
+    save("Rock").unwrap();
+    assert_eq!(own(), [("Rock".to_owned(), json!(-2.0))]);
+    delete("Flat").unwrap();
+    delete("Jazz").unwrap();
+    assert_eq!(listed().len(), defaults.len() - 2);
+    let add = || run("app.equalizer.add_default_presets", Value::Null, &cx).unwrap();
+    add();
+    assert_eq!(own(), [("Rock".to_owned(), json!(-2.0))]);
+    assert_eq!(listed().len(), defaults.len());
+    delete("Rock").unwrap();
+    add();
+    assert_eq!(listed(), defaults);
+}
+
+/// Where the files can't be written, adding the default presets says why.
+#[gpui::test]
+fn default_presets_that_cant_be_added_say_why(cx: &mut TestAppContext) {
+    if !permissions_hold_here() {
+        return;
+    }
+    let (_, cx) = playing(vec![fixture("tone.m4a")], cx);
+    let folder = Folder::for_test("equalizer-add-locked");
+    let presets = folder.file("equalizer-presets").unwrap();
+    std::fs::create_dir_all(&presets).unwrap();
+    TestAppContext::update(&cx, |cx| cx.set_global(Presets::load(&folder)));
+    let lock = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&presets, mode).unwrap();
+    };
+    lock(0o500);
+    let refused = run("app.equalizer.add_default_presets", Value::Null, &cx);
+    lock(0o700);
+    let why = refused.unwrap_err().to_string();
+    assert!(why.starts_with("Can't add the default presets: "), "{why}");
 }
 
 /// The bands in Settings are a preset to save too, not those of a block with
@@ -185,12 +226,8 @@ fn the_bands_in_settings_are_saved_as_a_preset(cx: &mut TestAppContext) {
     run("app.settings.set", set, &cx).unwrap();
     let save = |name: &str| run("app.equalizer.save_preset", json!({"name": name}), &cx);
     save("Kitchen").unwrap();
-    assert!(save("Rock").is_err(), "it comes with Plays");
-    let own: Vec<_> = cx.read(|cx| {
-        let own = OwnPresets::of(cx).iter();
-        own.map(|(name, bands)| (name.to_owned(), bands)).collect()
-    });
-    assert_eq!(own, [("Kitchen".to_owned(), bands)]);
+    let saved = cx.read(|cx| Presets::of(cx).named("Kitchen"));
+    assert_eq!(saved.unwrap().bands, bands);
     let bass = on(Bands::FLAT.with_gain(0, 2.0));
     assert_eq!(equalizers(&blocks, &cx), [bass]);
 
@@ -223,11 +260,7 @@ fn a_preset_is_loaded_from_a_file(cx: &mut TestAppContext) {
     std::fs::rename(write("Quiet.txt", -3), other.join("Quiet.txt")).unwrap();
     let load = json!({"path": other.join("Quiet.txt")});
     run("block.audio.equalizer.load_preset", load, &cx).unwrap();
-    let quieter = on(cx.read(|cx| {
-        equalizer::preset("Quiet 2", OwnPresets::of(cx))
-            .unwrap()
-            .bands
-    }));
+    let quieter = on(cx.read(|cx| Presets::of(cx).named("Quiet 2").unwrap().bands));
     assert_eq!(equalizers(&blocks, &cx), [quieter]);
 
     // With no path, the user picks the file, or none.
@@ -239,7 +272,7 @@ fn a_preset_is_loaded_from_a_file(cx: &mut TestAppContext) {
     ask(&mut cx, None);
     assert_eq!(equalizers(&blocks, &cx), [quieter]);
     ask(&mut cx, Some(write("Loud.txt", 5)));
-    let loud = on(cx.read(|cx| equalizer::preset("Loud", OwnPresets::of(cx)).unwrap().bands));
+    let loud = on(cx.read(|cx| Presets::of(cx).named("Loud").unwrap().bands));
     assert_eq!(equalizers(&blocks, &cx), [loud]);
     ask(&mut cx, Some(fixture("tone.m4a")));
     assert_eq!(equalizers(&blocks, &cx), [loud], "no preset in it");
@@ -269,7 +302,7 @@ fn the_folder_of_the_presets_is_shown_if_there_is_one(cx: &mut TestAppContext) {
     let show = || run("app.equalizer.reveal_presets", Value::Null, &cx);
     assert!(show().is_err());
     let folder = Folder::for_test("equalizer-reveal");
-    TestAppContext::update(&cx, |cx| cx.set_global(OwnPresets::load(&folder)));
+    TestAppContext::update(&cx, |cx| cx.set_global(Presets::load(&folder)));
     let shown = show().unwrap();
     assert!(std::path::Path::new(shown.as_str().unwrap()).is_dir());
 }

@@ -209,7 +209,7 @@ Plays is a Cargo workspace, with its crates in `crates/`.
 | `cli/` | The command line `plays`, which is a client of the socket, and Lua (`lua/`) |
 | `app/` | Startup, menus, keymap, About, the default player, updates, smoke runs |
 | `audio/` | The audio engine and its outputs: devices, AirPlay speakers, Bluetooth |
-| `equalizer/` | The equalizer of a block, the presets, and the files of the user's own |
+| `equalizer/` | The equalizer of a block, and the presets with their files |
 | `player_window/` | A player window: its blocks, toolbar, grid, size, position and sound |
 | `block/` | A block: what it plays and how it looks |
 | `cast/` | Casts blocks to TVs, speakers and other copies of Plays |

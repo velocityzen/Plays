@@ -99,8 +99,10 @@ fn the_controls_fit_in_the_window(cx: &mut TestAppContext) {
 fn the_bands_fill_the_window(cx: &mut TestAppContext) {
     let (block, mut cx) = equalizer_of(cx, "tone.m4a");
     let gains = [-12., 0., 12., 0., 0., 0., 0., 0., 0., 0.];
-    let own = crate::equalizer::OwnPresets::holding([("Ends", media::Bands::new(gains))]);
-    let ends = crate::equalizer::preset("Ends", &own).unwrap();
+    let ends = crate::equalizer::Preset {
+        name: "Ends".to_owned(),
+        bands: media::Bands::new(gains),
+    };
     block.update(&mut cx, |block, cx| block.set_equalizer_preset(&ends, cx));
     let mut under = Vec::new();
     for height in [340., 341., 500., 1_200.] {
@@ -138,9 +140,10 @@ fn the_bands_fill_the_window(cx: &mut TestAppContext) {
 fn no_label_covers_another() {
     let mut cx = TestAppContext::with_native_text();
     let (block, mut cx) = equalizer_of(&mut cx, "tone.m4a");
-    let bands = media::Bands::new([-11.5; media::BANDS]);
-    let own = crate::equalizer::OwnPresets::holding([("Quiet", bands)]);
-    let quiet = crate::equalizer::preset("Quiet", &own).unwrap();
+    let quiet = crate::equalizer::Preset {
+        name: "Quiet".to_owned(),
+        bands: media::Bands::new([-11.5; media::BANDS]),
+    };
     block.update(&mut cx, |block, cx| block.set_equalizer_preset(&quiet, cx));
     cx.simulate_resize(WINDOW_MIN_SIZE);
     cx.run_until_parked();

@@ -80,10 +80,17 @@ fn pick(cx: &mut VisualTestContext, row: &'static str) {
     assert!(!shows(cx, row), "the menu closed");
 }
 
+/// The rows of the menu that are under the list of the presets, in their order.
+const UNDER_THE_LIST: [&str; 3] = [
+    "equalizer-delete-preset",
+    "equalizer-reveal-presets",
+    "equalizer-add-default-presets",
+];
+
 /// Scroll the list of the open menu until all of `row` shows, unless it's
 /// one of the rows under the list, which always show.
 fn show_in_menu(cx: &mut VisualTestContext, row: &'static str) {
-    if ["equalizer-delete-preset", "equalizer-reveal-presets"].contains(&row) {
+    if UNDER_THE_LIST.contains(&row) {
         return;
     }
     let list = find(cx, "equalizer-presets");
@@ -113,11 +120,21 @@ fn drawn(cx: &mut VisualTestContext, text: &str) -> bool {
     painted(cx).iter().any(|(drawn, _)| drawn == text)
 }
 
-fn own(cx: &VisualTestContext) -> Vec<String> {
+fn names(cx: &VisualTestContext) -> Vec<String> {
     cx.read(|cx| {
-        let own = OwnPresets::of(cx).iter();
-        own.map(|(name, _)| name.to_owned()).collect()
+        let presets = Presets::of(cx).iter();
+        presets.map(|(name, _)| name.to_owned()).collect()
     })
+}
+
+/// Delete all presets but those `kept`.
+fn keep_only(kept: &[&str], cx: &mut VisualTestContext) {
+    for name in names(cx) {
+        if !kept.contains(&name.as_str()) {
+            cx.update(|_, cx| Presets::delete(&name, cx)).unwrap();
+        }
+    }
+    cx.run_until_parked();
 }
 
 const OFF: Equalizer = Equalizer {
@@ -172,30 +189,90 @@ fn each_band_has_a_fader(cx: &mut TestAppContext) {
     }
 }
 
-/// A new preset starts with the name of the user's that was picked last. A
-/// built-in one gives no name: it can't be saved over.
+/// A new preset starts with the name of the one that was picked last, also if
+/// Plays comes with it, and then takes its place.
 #[gpui::test]
-fn a_new_preset_is_named_after_the_users_own_only(cx: &mut TestAppContext) {
+fn a_new_preset_is_named_after_the_one_picked_last(cx: &mut TestAppContext) {
     let mut both = Equalizers::new(fixture("tone.m4a"), cx);
-    let presets = OwnPresets::holding([("Desk", Bands::FLAT.with_gain(0, 3.))]);
-    both.window.update(|_, cx| cx.set_global(presets));
+    let before = names(&both.window);
     both.in_each(|cx| {
         pick(cx, "equalizer-preset-Rock");
-        click(cx, "equalizer-save-preset");
-        cx.run_until_parked();
-        press(cx, "enter");
-        assert!(drawn(cx, "Type a name for the preset."));
-        press(cx, "escape");
-        cx.run_until_parked();
-
-        pick(cx, "equalizer-preset-Desk");
+        scroll_to(cx, "equalizer-bands");
+        drag_by(cx, "equalizer-band-31", point(px(0.), px(5_000.)));
+        assert_eq!(picked(cx), "Custom");
         scroll_to(cx, "equalizer-save-preset");
         click(cx, "equalizer-save-preset");
         cx.run_until_parked();
         press(cx, "enter");
         cx.run_until_parked();
         assert!(!shows(cx, "save-preset"), "saved over it");
-        assert_eq!(own(cx), ["Desk"]);
+        assert_eq!(picked(cx), "Rock");
+        assert_eq!(names(cx), before);
+        let rock = cx.read(|cx| Presets::of(cx).named("Rock")).unwrap();
+        assert_eq!(rock.bands.gains()[0], -MAX_BAND_GAIN);
+        // Deleted and added again, it is as it was at first.
+        pick(cx, "equalizer-delete-preset");
+        pick(cx, "equalizer-add-default-presets");
+        let rock = cx.read(|cx| Presets::of(cx).named("Rock")).unwrap();
+        assert!(rock.bands.gains()[0] > 0.0, "{rock:?}");
+    });
+}
+
+/// Each preset can be deleted, down to the last. The last row of the menu then
+/// adds those that Plays comes with, and takes no click while none is missing.
+#[gpui::test]
+fn the_default_presets_are_deleted_and_added_again(cx: &mut TestAppContext) {
+    let mut both = Equalizers::new(fixture("tone.m4a"), cx);
+    let defaults = names(&both.window);
+    let add = "equalizer-add-default-presets";
+    both.in_each(|cx| {
+        scroll_to(cx, "equalizer-preset");
+        click(cx, "equalizer-preset");
+        cx.run_until_parked();
+        assert!(find(cx, add).top() >= find(cx, "equalizer-reveal-presets").bottom());
+        click(cx, add);
+        cx.run_until_parked();
+        assert!(shows(cx, add), "none is missing, so a click does nothing");
+        press(cx, "escape");
+        cx.run_until_parked();
+        pick(cx, "equalizer-preset-Rock");
+        pick(cx, "equalizer-delete-preset");
+        assert_eq!(names(cx).len(), defaults.len() - 1);
+        assert_eq!(picked(cx), "Custom", "the bands stay");
+        keep_only(&["Flat"], cx);
+        pick(cx, "equalizer-preset-Flat");
+        pick(cx, "equalizer-delete-preset");
+        assert_eq!(names(cx), [""; 0]);
+        pick(cx, add);
+        assert_eq!(names(cx), defaults);
+        assert_eq!(picked(cx), "Flat");
+    });
+}
+
+/// Of two presets with the same bands, the one that was picked is shown,
+/// checked and deleted. Once it's gone, that's the other.
+#[gpui::test]
+fn the_one_picked_is_shown_though_another_has_its_bands(cx: &mut TestAppContext) {
+    let mut both = Equalizers::new(fixture("tone.m4a"), cx);
+    both.in_each(|cx| {
+        cx.update(|_, cx| Presets::save("My Preset", Bands::FLAT, cx))
+            .unwrap();
+        assert_eq!(picked(cx), "Flat", "the first by name");
+        pick(cx, "equalizer-preset-My Preset");
+        assert_eq!(picked(cx), "My Preset");
+        click(cx, "equalizer-preset");
+        cx.run_until_parked();
+        assert!(testing::checked(cx, "equalizer-preset-My Preset"));
+        assert!(!testing::checked(cx, "equalizer-preset-Flat"));
+        press(cx, "escape");
+        cx.run_until_parked();
+        pick(cx, "equalizer-delete-preset");
+        assert_eq!(picked(cx), "Flat");
+        assert!(!names(cx).contains(&"My Preset".to_owned()));
+
+        // With other bands, it isn't that one.
+        pick(cx, "equalizer-preset-Rock");
+        assert_eq!(picked(cx), "Rock");
     });
 }
 
@@ -236,7 +313,7 @@ fn the_switch_and_the_presets_set_their_own_equalizer(cx: &mut TestAppContext) {
     let mut both = Equalizers::new(fixture("tone.m4a"), cx);
     let bass = both
         .window
-        .read(|cx| preset("Bass Boost", OwnPresets::of(cx)))
+        .read(|cx| Presets::of(cx).named("Bass Boost"))
         .unwrap()
         .bands;
     let boosted = Equalizer {
@@ -265,7 +342,6 @@ fn the_switch_and_the_presets_set_their_own_equalizer(cx: &mut TestAppContext) {
         click(cx, "equalizer-preset");
         cx.run_until_parked();
         assert!(testing::checked(cx, "equalizer-preset-Bass Boost"));
-        assert!(!shows(cx, "equalizer-delete-preset"), "not the user's");
         press(cx, "escape");
         cx.run_until_parked();
         assert!(!shows(cx, "equalizer-reveal-presets"));
@@ -273,8 +349,8 @@ fn the_switch_and_the_presets_set_their_own_equalizer(cx: &mut TestAppContext) {
     assert_eq!(both.now(), [kept; 2]);
 }
 
-/// The bands are saved under the name typed, not under one that's taken, and
-/// the preset is deleted again. The bands stay.
+/// The bands are saved under the name typed, not under one that no preset can
+/// have, and the preset is deleted again. The bands stay.
 #[gpui::test]
 fn the_bands_are_saved_as_a_preset_and_deleted(cx: &mut TestAppContext) {
     let mut both = Equalizers::new(fixture("tone.m4a"), cx);
@@ -283,6 +359,7 @@ fn the_bands_are_saved_as_a_preset_and_deleted(cx: &mut TestAppContext) {
         drag_by(cx, "equalizer-band-31", point(px(0.), px(-20.)));
     });
     let bands = both.now();
+    keep_only(&[], &mut both.window);
     both.in_each(|cx| {
         scroll_to(cx, "equalizer-save-preset");
         click(cx, "equalizer-save-preset");
@@ -291,21 +368,22 @@ fn the_bands_are_saved_as_a_preset_and_deleted(cx: &mut TestAppContext) {
         press(cx, "escape");
         cx.run_until_parked();
         assert!(!shows(cx, "save-preset"));
-        assert_eq!(own(cx), [""; 0]);
+        assert_eq!(names(cx), [""; 0]);
 
         click(cx, "equalizer-save-preset");
         cx.run_until_parked();
         press(cx, "enter");
         assert!(drawn(cx, "Type a name for the preset."));
-        cx.simulate_input("Rock");
+        cx.simulate_input("Rock/");
         press(cx, "enter");
         cx.run_until_parked();
-        assert!(shows(cx, "save-preset-error"), "it's taken");
+        assert!(shows(cx, "save-preset-error"), "no file has this name");
+        press(cx, "backspace");
         cx.simulate_input(" at Home");
         click(cx, "name-confirm");
         cx.run_until_parked();
         assert!(!shows(cx, "save-preset"));
-        assert_eq!(own(cx), ["Rock at Home"]);
+        assert_eq!(names(cx), ["Rock at Home"]);
         assert_eq!(picked(cx), "Rock at Home");
 
         // Changed and saved again, its name is there already.
@@ -315,10 +393,10 @@ fn the_bands_are_saved_as_a_preset_and_deleted(cx: &mut TestAppContext) {
         press(cx, "enter");
         cx.run_until_parked();
         assert!(!shows(cx, "save-preset"));
-        assert_eq!(own(cx), ["Rock at Home"]);
+        assert_eq!(names(cx), ["Rock at Home"]);
 
         pick(cx, "equalizer-delete-preset");
-        assert_eq!(own(cx), [""; 0]);
+        assert_eq!(names(cx), [""; 0]);
         assert_eq!(picked(cx), "Custom");
     });
     assert_eq!(both.now(), bands);
@@ -329,6 +407,7 @@ fn the_bands_are_saved_as_a_preset_and_deleted(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_preset_is_loaded_from_a_file(cx: &mut TestAppContext) {
     let mut both = Equalizers::new(fixture("tone.m4a"), cx);
+    keep_only(&[], &mut both.window);
     let folder = test_folder("equalizer-view-load");
     std::fs::create_dir_all(&folder).unwrap();
     let write = |name: &str, text: &str| {
@@ -366,7 +445,7 @@ fn a_preset_is_loaded_from_a_file(cx: &mut TestAppContext) {
     both.in_each(|cx| {
         ask(cx, Some(&file));
         assert!(!cx.has_pending_prompt());
-        assert_eq!(own(cx), ["HD 600"]);
+        assert_eq!(names(cx), ["HD 600"]);
         assert_eq!(picked(cx), "HD 600");
     });
     for Equalizer { on, bands } in both.now() {
@@ -382,7 +461,7 @@ fn the_menu_has_the_files_as_they_are(cx: &mut TestAppContext) {
     let folder = Folder::for_test("equalizer-view-files");
     let presets = folder.file("equalizer-presets").unwrap();
     std::fs::create_dir_all(&presets).unwrap();
-    let store = OwnPresets::load(&folder);
+    let store = Presets::load(&folder);
     both.window.update(|_, cx| cx.set_global(store));
     std::fs::write(presets.join("Desk.txt"), "GraphicEQ: 20 6; 1000 0; 20000 0").unwrap();
     pick(&mut both.window, "equalizer-preset-Desk");
@@ -399,7 +478,14 @@ fn the_menu_has_the_files_as_they_are(cx: &mut TestAppContext) {
     lock(0o700);
     let (why, _) = both.window.pending_prompt().expect("a warning");
     assert!(why.contains("Can't delete the preset"), "{why}");
-    assert_eq!(own(&both.window), ["Desk"]);
+    both.window.simulate_prompt_answer("Ok");
+    both.window.run_until_parked();
+    lock(0o500);
+    pick(&mut both.window, "equalizer-add-default-presets");
+    lock(0o700);
+    let (why, _) = both.window.pending_prompt().expect("a warning");
+    assert!(why.contains("Can't add the default presets"), "{why}");
+    assert_eq!(names(&both.window), ["Desk"]);
 }
 
 /// With more presets than fit, their menu scrolls, and all of it is in the
@@ -409,7 +495,7 @@ fn the_menu_of_many_presets_stays_in_the_window(cx: &mut TestAppContext) {
     let mut both = Equalizers::new(fixture("tone.m4a"), cx);
     let many: Vec<String> = (0..40).map(|number| format!("Own {number:02}")).collect();
     let bands = (0..40).map(|number| Bands::FLAT.with_gain(0, number as f32 / 10.));
-    let presets = OwnPresets::holding(many.iter().map(String::as_str).zip(bands));
+    let presets = Presets::holding(many.iter().map(String::as_str).zip(bands));
     both.window.update(|_, cx| cx.set_global(presets));
     both.window.simulate_resize(WINDOW_MIN_SIZE);
     both.in_each(|cx| {
@@ -421,7 +507,7 @@ fn the_menu_of_many_presets_stays_in_the_window(cx: &mut TestAppContext) {
         let height = cx.update(|window, _| window.viewport_size().height);
         let list = find(cx, "equalizer-presets");
         let delete = find(cx, "equalizer-delete-preset");
-        let last = find(cx, "equalizer-reveal-presets");
+        let last = find(cx, "equalizer-add-default-presets");
         // Not over the title bar, where the buttons of the window are.
         assert!(list.top() >= TOP, "{list:?}");
         assert!(list.bottom() <= delete.top() && delete.bottom() <= last.top());
@@ -509,7 +595,7 @@ fn it_shows_what_changed_elsewhere(cx: &mut TestAppContext) {
     TestAppContext::update(&both.window, |cx| api::run(set, cx)).unwrap();
     both.window.run_until_parked();
     drew(&mut both.window, "Custom");
-    let presets = OwnPresets::holding([("Mine", both.now()[0].bands)]);
+    let presets = Presets::holding([("Mine", both.now()[0].bands)]);
     both.window.update(|_, cx| cx.set_global(presets));
     both.window.run_until_parked();
     drew(&mut both.window, "Mine");

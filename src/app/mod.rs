@@ -47,7 +47,7 @@ use crate::cast::{
     self, AppPairings, AppPlaysPairings, AppRoonServers, Casting, Certificates, HlsOnly, Known,
     Looker, Pairings, PlaysPairings, RoonServers,
 };
-use crate::equalizer::OwnPresets;
+use crate::equalizer::Presets;
 use crate::files::{self, Folder};
 use crate::player_window::PlayerWindowHandle;
 use crate::player_window::{PlayerWindow, follow_over_video_settings, save_place_on_quit};
@@ -190,7 +190,7 @@ fn set_up(
     cx.default_global::<Nudge>();
     let folder = Folder::of(cx);
     cx.set_global(Progress::load(&folder));
-    cx.set_global(OwnPresets::load(&folder));
+    cx.set_global(Presets::load(&folder));
     // Speakers are paired with as TVs are.
     let keys = cast::pairings::system_keys(cast::pairings::SERVICE);
     let pairings = Pairings::load(&folder, keys);

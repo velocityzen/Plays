@@ -311,11 +311,11 @@ fn a_blocks_tracks_are_picked_from_what_its_window_says_off_first_for_subtitles(
 fn an_equalizer_preset_is_picked_by_its_name() {
     let flat = media::Bands::FLAT;
     let [rock, kitchen] = [flat.with_gain(0, 5.0), flat.with_gain(1, 2.0)];
-    let preset = |name: &str, bands: media::Bands, own: bool| json!({"name": name, "bands": bands, "own": own});
+    let preset = |name: &str, bands: media::Bands| json!({"name": name, "bands": bands});
     let listed = json!([
-        preset("Flat", flat, false),
-        preset("Rock", rock, false),
-        preset("Kitchen", kitchen, true)
+        preset("Flat", flat),
+        preset("Kitchen", kitchen),
+        preset("Rock", rock)
     ]);
     let mut told = Told::default()
         .query("app.equalizer.ls", None, listed)
@@ -326,19 +326,18 @@ fn an_equalizer_preset_is_picked_by_its_name() {
     for command in [
         "block.audio.equalizer.set_preset",
         "window.audio.equalizer.set_preset",
+        "app.equalizer.delete_preset",
     ] {
         let presets = ask(command, Value::Null);
-        assert_eq!(labels(&presets), ["Flat", "Rock", "Kitchen"]);
+        assert_eq!(labels(&presets), ["Flat", "Kitchen", "Rock"]);
         assert_eq!(current(&presets), ["Kitchen"]);
-        assert_eq!(presets[1].args["preset"], json!("Rock"));
+        assert_eq!(presets[2].args["preset"], json!("Rock"));
     }
-    let own = ask("app.equalizer.delete_preset", Value::Null);
-    assert_eq!(labels(&own), ["Kitchen"], "only the user's");
 
     let values = ask("app.settings.set", json!({"key": "equalizer.bands"}));
-    assert_eq!(labels(&values), ["Flat", "Rock", "Kitchen"]);
+    assert_eq!(labels(&values), ["Flat", "Kitchen", "Rock"]);
     assert_eq!(current(&values), ["Rock"]);
-    assert_eq!(values[2].args["value"], json!(kitchen));
+    assert_eq!(values[1].args["value"], json!(kitchen));
 }
 
 #[test]

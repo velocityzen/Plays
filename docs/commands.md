@@ -1416,7 +1416,7 @@ Another track of a file plays, or no track of its kind plays.
 
 #### Save Equalizer Preset
 
-`block.audio.equalizer.save_preset`: Save the bands of the equalizer as a preset of your own. This replaces your preset with the same name.
+`block.audio.equalizer.save_preset`: Save the bands of the equalizer as a preset. This replaces the preset with the same name.
 
 - Acts on a block.
 - Arguments:
@@ -1426,7 +1426,7 @@ Another track of a file plays, or no track of its kind plays.
 
 #### Load Equalizer Preset…
 
-`block.audio.equalizer.load_preset`: Copy the preset in a file to your own presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
+`block.audio.equalizer.load_preset`: Copy the preset in a file to your presets, set all bands of the equalizer as it says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). With no path, Plays asks for one.
 
 - Acts on a block.
 - Arguments:
@@ -5734,7 +5734,7 @@ The keys that run commands changed.
 
 #### Save Equalizer Preset of Settings
 
-`app.equalizer.save_preset`: Save the bands of the equalizer in Settings as a preset of your own. This replaces your preset with the same name.
+`app.equalizer.save_preset`: Save the bands of the equalizer in Settings as a preset. This replaces the preset with the same name.
 
 - Acts on the app.
 - Arguments:
@@ -5744,7 +5744,7 @@ The keys that run commands changed.
 
 #### Add Equalizer Preset File
 
-`app.equalizer.load_preset`: Copy the preset in a file to your own presets. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json).
+`app.equalizer.load_preset`: Copy the preset in a file to your presets. The file can be one of Equalizer APO, whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json).
 
 - Acts on the app.
 - Arguments:
@@ -5754,11 +5754,20 @@ The keys that run commands changed.
 
 #### Delete Equalizer Preset
 
-`app.equalizer.delete_preset`: Delete an equalizer preset of your own. The files that use it keep their bands.
+`app.equalizer.delete_preset`: Delete an equalizer preset. The files that use it keep their bands.
 
 - Acts on the app.
 - Arguments:
   - `preset` (text): The name of the preset, such as Bass Boost.
+- Returns: nothing.
+- Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed).
+
+#### Add Default Equalizer Presets
+
+`app.equalizer.add_default_presets`: Add the equalizer presets that Plays comes with and that are missing, for example because you deleted them. Your presets with the same names stay as they are.
+
+- Acts on the app.
+- Arguments: none.
 - Returns: nothing.
 - Events: [`app.equalizer.presets_changed`](#appequalizerpresets_changed).
 
@@ -5777,7 +5786,7 @@ The keys that run commands changed.
 
 - Acts on the app.
 - Arguments: none.
-- Returns: [{name, bands, own}]: each preset, with the gain of each band in decibels from 31 Hz to 16 kHz. `own` is true for a preset that you saved.
+- Returns: [{name, bands}]: each preset, with the gain of each band in decibels from 31 Hz to 16 kHz.
 - Events: none.
 
 ### App events
@@ -5822,12 +5831,12 @@ Plays is quitting. This event comes last, after the closing event of each window
 
 #### app.equalizer.presets_changed
 
-Your own presets of the equalizer changed.
+The presets of the equalizer changed.
 
 - Heard by listeners to the events of the app.
 - Payload:
-  - `own`: The names of your own presets, in the order of the alphabet.
-- Caused by: [`app.equalizer.save_preset`](#save-equalizer-preset-of-settings), [`app.equalizer.load_preset`](#add-equalizer-preset-file), [`app.equalizer.delete_preset`](#delete-equalizer-preset), [`block.audio.equalizer.save_preset`](#save-equalizer-preset), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), or a change that Plays finds in the folder of the presets.
+  - `presets`: The names of all presets, in the order of the alphabet.
+- Caused by: [`app.equalizer.save_preset`](#save-equalizer-preset-of-settings), [`app.equalizer.load_preset`](#add-equalizer-preset-file), [`app.equalizer.delete_preset`](#delete-equalizer-preset), [`app.equalizer.add_default_presets`](#add-default-equalizer-presets), [`block.audio.equalizer.save_preset`](#save-equalizer-preset), [`block.audio.equalizer.load_preset`](#load-equalizer-preset), or a change that Plays finds in the folder of the presets.
 
 ## Command line
 

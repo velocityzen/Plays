@@ -5,7 +5,8 @@
 //! and for the one of all blocks, in Settings ([`Edits`]). A change is heard at
 //! once, also while the user drags a fader. A double click on a fader sets its
 //! band to zero. The user can also save the bands as a preset, load a preset
-//! from a file, and delete a preset. All changes are commands or settings.
+//! from a file, delete a preset, and add the default presets again. All changes
+//! are commands or settings.
 
 use std::cell::Cell;
 use std::path::Path;
@@ -21,9 +22,7 @@ use serde_json::{Value, json};
 use super::Block;
 use crate::api::commands::equalizer::BAND_HERTZ;
 use crate::api::{self, Error, Invocation};
-use crate::equalizer::{
-    BlockEqualizer, OwnPresets, Preset, gain_label, own_name, preset, preset_of, presets,
-};
+use crate::equalizer::{BlockEqualizer, Preset, Presets, gain_label, valid_name};
 use crate::settings::fields::setting;
 use crate::settings::{Save, Settings};
 use media::{BANDS, Bands, Equalizer, MAX_BAND_GAIN};
@@ -78,8 +77,8 @@ pub struct EqualizerView {
     /// Whether the fader of each band is being dragged.
     drags: [Rc<Cell<bool>>; BANDS],
     presets: MenuFade,
-    /// The preset of the user that was picked or saved last, whose name a new
-    /// one starts with.
+    /// The preset that was picked or saved last, whose name a new one starts
+    /// with.
     last: Option<String>,
     naming: Option<Naming>,
     /// Draws it again as the presets change. As its block changes, gpui does.
@@ -104,14 +103,14 @@ struct Naming {
 impl EqualizerView {
     /// Creates the view, and reads the files of the presets again.
     pub fn new(edits: Edits, cx: &mut Context<Self>) -> Self {
-        OwnPresets::refresh(cx);
+        Presets::refresh(cx);
         Self {
             edits,
             drags: Default::default(),
             presets: MenuFade::default(),
             last: None,
             naming: None,
-            _changes: cx.observe_global::<OwnPresets>(|_, cx| cx.notify()),
+            _changes: cx.observe_global::<Presets>(|_, cx| cx.notify()),
         }
     }
 
@@ -196,12 +195,10 @@ impl EqualizerView {
 
     /// Set the bands as the preset `name` says.
     fn pick(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(preset) = preset(name, OwnPresets::of(cx)) else {
+        let Some(preset) = Presets::of(cx).named(name) else {
             return;
         };
-        if preset.own {
-            self.last = Some(preset.name.clone());
-        }
+        self.last = Some(preset.name.clone());
         match self.edits {
             Edits::Block(_) => {
                 let args = json!({ "preset": preset.name });
@@ -212,6 +209,14 @@ impl EqualizerView {
             Edits::Settings => set_for_all(preset.bands, cx),
         }
         cx.notify();
+    }
+
+    /// The preset with these `bands`: the one picked last, if several have them.
+    fn picked(&self, bands: Bands, cx: &App) -> Option<Preset> {
+        let presets = Presets::of(cx);
+        let last = self.last.as_deref().and_then(|name| presets.named(name));
+        last.filter(|preset| preset.bands == bands)
+            .or_else(|| presets.with_bands(bands))
     }
 
     /// The presets: the button that shows the one with these `bands` and opens
@@ -226,7 +231,7 @@ impl EqualizerView {
         let follows = self.follows_settings(cx);
         let picked = match follows {
             Some(Follows::Yes) => None,
-            _ => preset_of(bands, OwnPresets::of(cx)),
+            _ => self.picked(bands, cx),
         };
         let name = match (follows, &picked) {
             (Some(Follows::Yes), _) => AS_IN_SETTINGS,
@@ -239,7 +244,7 @@ impl EqualizerView {
             .icon_right("chevron-up-down")
             .w(PRESET_MENU_WIDTH)
             .on_click(cx.listener(|this, _, _, cx| {
-                OwnPresets::refresh(cx);
+                Presets::refresh(cx);
                 this.open_presets(true, cx);
             }));
         let open = self.presets;
@@ -272,9 +277,10 @@ impl EqualizerView {
             )
     }
 
-    /// All presets, `picked` checked, and what deletes it, if it's the user's,
-    /// or shows the files. Before them, for a block, the equalizer in Settings
-    /// while it's on, checked if the block `follows` it.
+    /// All presets, `picked` checked, and what deletes it, shows the files, or
+    /// adds the default presets if some are missing. Before them, for a block,
+    /// the equalizer in Settings while it's on, checked if the block `follows`
+    /// it.
     fn preset_menu(
         &self,
         picked: Option<Preset>,
@@ -295,8 +301,10 @@ impl EqualizerView {
                 }))
         });
         let picked_name = picked.as_ref().map(|preset| preset.name.clone());
-        let rows = presets(OwnPresets::of(cx)).into_iter();
-        let rows = rows.map(|Preset { name, .. }| {
+        let presets = Presets::of(cx);
+        let misses_defaults = presets.misses_defaults();
+        let names: Vec<_> = presets.iter().map(|(name, _)| name.to_owned()).collect();
+        let rows = names.into_iter().map(|name| {
             let id = SharedString::from(format!("equalizer-preset-{name}"));
             MenuRow::new(id, name.clone())
                 .checked(picked_name.as_deref() == Some(name.as_str()))
@@ -307,7 +315,7 @@ impl EqualizerView {
                 }))
         });
         let rows: Vec<_> = rows.collect();
-        let delete = picked.filter(|preset| preset.own).map(|preset| {
+        let delete = picked.map(|preset| {
             MenuRow::new(
                 "equalizer-delete-preset",
                 format!("Delete “{}”", preset.name),
@@ -317,11 +325,7 @@ impl EqualizerView {
                 this.open_presets(false, cx);
                 let delete = Invocation::new("app.equalizer.delete_preset")
                     .with_args(json!({ "preset": preset.name }));
-                run_then(delete, window, cx, |_, done, window, cx| {
-                    if let Err(err) = done {
-                        warn(&err.to_string(), window, cx);
-                    }
-                });
+                run_then(delete, window, cx, warn_if_failed);
             }))
         });
         let reveal = MenuRow::new("equalizer-reveal-presets", "Show Preset Files")
@@ -330,6 +334,17 @@ impl EqualizerView {
                 this.open_presets(false, cx);
                 api::dispatch(Invocation::new("app.equalizer.reveal_presets"), cx);
             }));
+        let add_defaults =
+            MenuRow::new("equalizer-add-default-presets", "Add Default Presets").mx_1();
+        let add_defaults = if misses_defaults {
+            add_defaults.on_click(cx.listener(|this, _, window, cx| {
+                this.open_presets(false, cx);
+                let add = Invocation::new("app.equalizer.add_default_presets");
+                run_then(add, window, cx, warn_if_failed);
+            }))
+        } else {
+            add_defaults.opacity(DISABLED)
+        };
         Panel::menu()
             .w(PRESET_MENU_WIDTH)
             .flex()
@@ -352,7 +367,8 @@ impl EqualizerView {
                     .border_color(theme.border)
                     .py(menu::PADDING)
                     .children(delete)
-                    .child(reveal),
+                    .child(reveal)
+                    .child(add_defaults),
             )
     }
 
@@ -485,7 +501,7 @@ impl EqualizerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = match own_name(name) {
+        let name = match valid_name(name) {
             Ok(name) => name,
             Err(why) => {
                 sheet.update(cx, |sheet, cx| sheet.show_error(format!("{why}."), cx));
@@ -553,7 +569,7 @@ fn set_setting(field: &crate::settings::fields::Field, value: Value, cx: &mut Ap
     api::dispatch(Invocation::new("app.settings.set").with_args(args), cx);
 }
 
-/// Ask for a file with a preset, add it to the user's, and pick it.
+/// Ask for a file with a preset, add it to the presets, and pick it.
 fn ask_for_file(window: &mut Window, cx: &mut Context<EqualizerView>) {
     let paths = cx.prompt_for_paths(PathPromptOptions {
         files: true,
@@ -569,7 +585,7 @@ fn ask_for_file(window: &mut Window, cx: &mut Context<EqualizerView>) {
     .detach();
 }
 
-/// Add the preset in the file at `path` to the user's, and pick it.
+/// Add the preset in the file at `path` to the presets, and pick it.
 fn load(path: &Path, window: &mut Window, cx: &mut Context<EqualizerView>) {
     let load = Invocation::new("app.equalizer.load_preset").with_args(json!({ "path": path }));
     run_then(load, window, cx, |this, done, window, cx| match done {
@@ -600,7 +616,20 @@ fn run_then(
     });
 }
 
-/// Say in a dialog over `window` why a preset can't be loaded or deleted.
+/// Say why what the menu of the presets ran wasn't `done`, if so.
+fn warn_if_failed(
+    _: &mut EqualizerView,
+    done: Result<Value, Error>,
+    window: &mut Window,
+    cx: &mut Context<EqualizerView>,
+) {
+    if let Err(err) = done {
+        warn(&err.to_string(), window, cx);
+    }
+}
+
+/// Say in a dialog over `window` why a preset can't be loaded, deleted or
+/// added.
 fn warn(why: &str, window: &mut Window, cx: &mut App) {
     // Nothing to do with the answer: the one button closes it.
     drop(window.prompt(PromptLevel::Warning, why, None, &["OK"], cx));

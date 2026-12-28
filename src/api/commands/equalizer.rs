@@ -14,7 +14,7 @@ use crate::api::args::{Arg, Kind};
 use crate::api::registry::{Args, Outcome, Scope, Spec};
 use crate::api::target::{self, Target};
 use crate::block::turn_equalizer_window;
-use crate::equalizer::{self, OwnPresets, Preset};
+use crate::equalizer::{self, Preset, Presets};
 use crate::player_window::all::Blocks;
 use crate::settings::Settings;
 use media::{BANDS, Bands};
@@ -180,14 +180,13 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.audio.equalizer.save_preset",
         "Save Equalizer Preset",
-        "Save the bands of the equalizer as a preset of your own. This replaces your preset with \
-         the same name.",
+        "Save the bands of the equalizer as a preset. This replaces the preset with the same name.",
         NAME,
         |args, block, _, cx| {
             let NameArgs { name } = args.read()?;
-            let name = equalizer::own_name(&name).map_err(Error::failed)?;
+            let name = equalizer::valid_name(&name).map_err(Error::failed)?;
             let bands = block.effects().equalizer.bands;
-            OwnPresets::save(&name, bands, cx).map_err(failed("save"))?;
+            Presets::save(&name, bands, cx).map_err(failed("save"))?;
             done()
         },
     )
@@ -196,7 +195,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block_with(
         "block.audio.equalizer.load_preset",
         "Load Equalizer Preset…",
-        "Copy the preset in a file to your own presets, set all bands of the equalizer as it \
+        "Copy the preset in a file to your presets, set all bands of the equalizer as it \
          says, and turn the equalizer on. The file can be one of Equalizer APO, whose text format \
          many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of EasyEffects (.json). \
          With no path, Plays asks for one.",
@@ -260,14 +259,14 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app_with(
         "app.equalizer.save_preset",
         "Save Equalizer Preset of Settings",
-        "Save the bands of the equalizer in Settings as a preset of your own. This replaces your \
-         preset with the same name.",
+        "Save the bands of the equalizer in Settings as a preset. This replaces the preset with \
+         the same name.",
         NAME,
         |args, cx| {
             let NameArgs { name } = args.read()?;
-            let name = equalizer::own_name(&name).map_err(Error::failed)?;
+            let name = equalizer::valid_name(&name).map_err(Error::failed)?;
             let bands = cx.global::<Settings>().equalizer.bands;
-            OwnPresets::save(&name, bands, cx).map_err(failed("save"))?;
+            Presets::save(&name, bands, cx).map_err(failed("save"))?;
             done()
         },
     )
@@ -276,7 +275,7 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app_with(
         "app.equalizer.load_preset",
         "Add Equalizer Preset File",
-        "Copy the preset in a file to your own presets. The file can be one of Equalizer APO, \
+        "Copy the preset in a file to your presets. The file can be one of Equalizer APO, \
          whose text format many programs write, of Winamp (.eqf), of foobar2000 (.feq), or of \
          EasyEffects (.json).",
         FILE,
@@ -295,15 +294,26 @@ pub const COMMANDS: &[Spec] = &[
     Spec::app_with(
         "app.equalizer.delete_preset",
         "Delete Equalizer Preset",
-        "Delete an equalizer preset of your own. The files that use it keep their bands.",
+        "Delete an equalizer preset. The files that use it keep their bands.",
         PRESET,
         |args, cx| {
             let preset = named(args, cx)?;
-            if !preset.own {
-                let message = format!("“{}” comes with Plays, so it stays", preset.name);
-                return Err(Error::failed(message));
-            }
-            OwnPresets::delete(&preset.name, cx).map_err(failed("delete"))?;
+            Presets::delete(&preset.name, cx).map_err(failed("delete"))?;
+            done()
+        },
+    )
+    .tells(&["app.equalizer.presets_changed"])
+    .keywords(EQUALIZER),
+    Spec::app_with(
+        "app.equalizer.add_default_presets",
+        "Add Default Equalizer Presets",
+        "Add the equalizer presets that Plays comes with and that are missing, for example \
+         because you deleted them. Your presets with the same names stay as they are.",
+        &[],
+        |_, cx| {
+            let failed =
+                |err: io::Error| Error::failed(format!("Can't add the default presets: {err}"));
+            Presets::add_defaults(cx).map_err(failed)?;
             done()
         },
     )
@@ -316,7 +326,7 @@ pub const COMMANDS: &[Spec] = &[
          preset is a text file of Equalizer APO, and each such file that you put there is a preset.",
         &[],
         |_, cx| {
-            let folder = OwnPresets::folder(cx).map_err(failed("show"))?;
+            let folder = Presets::folder(cx).map_err(failed("show"))?;
             // gpui's test platform can't.
             #[cfg(not(test))]
             cx.reveal_path(&folder);
@@ -330,14 +340,11 @@ pub const COMMANDS: &[Spec] = &[
         "List Equalizer Presets",
         "List the presets of the equalizer.",
         Scope::App,
-        "[{name, bands, own}]: each preset, with the gain of each band in decibels from 31 Hz to \
-         16 kHz. `own` is true for a preset that you saved.",
+        "[{name, bands}]: each preset, with the gain of each band in decibels from 31 Hz to 16 kHz.",
         |_, _, cx| {
-            OwnPresets::refresh(cx);
-            let presets = equalizer::presets(OwnPresets::of(cx));
-            let listed = presets.into_iter().map(
-                |preset| json!({"name": preset.name, "bands": preset.bands, "own": preset.own}),
-            );
+            Presets::refresh(cx);
+            let presets = Presets::of(cx).iter();
+            let listed = presets.map(|(name, bands)| json!({"name": name, "bands": bands}));
             Ok(Value::from_iter(listed))
         },
     )
@@ -385,22 +392,21 @@ fn band(args: Args) -> Result<(usize, f32), Error> {
 /// The preset that `args` name.
 fn named(args: Args, cx: &mut App) -> Result<Preset, Error> {
     let PresetArgs { preset } = args.read()?;
-    OwnPresets::refresh(cx);
-    equalizer::preset(&preset, OwnPresets::of(cx))
-        .ok_or_else(|| Error::not_found("equalizer preset", preset))
+    Presets::refresh(cx);
+    (Presets::of(cx).named(&preset)).ok_or_else(|| Error::not_found("equalizer preset", preset))
 }
 
 /// The name of the preset with these `bands`, if there's one.
 fn preset_name(bands: Bands, cx: &App) -> Option<String> {
-    equalizer::preset_of(bands, OwnPresets::of(cx)).map(|preset| preset.name)
+    (Presets::of(cx).with_bands(bands)).map(|preset| preset.name)
 }
 
-/// Copy the file at `path`, which `command` got, to the user's presets.
+/// Copy the file at `path`, which `command` got, to the presets.
 fn add_file(command: &'static str, path: &Path, cx: &mut App) -> Result<Preset, Error> {
     if !path.is_absolute() {
         return Err(no_full_path(command, path));
     }
-    OwnPresets::add_file(path, cx).map_err(Error::failed)
+    Presets::add_file(path, cx).map_err(Error::failed)
 }
 
 /// The error of a file of a preset that can't be `done` to what's asked.
