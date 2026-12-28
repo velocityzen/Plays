@@ -525,7 +525,12 @@ fn playback_ways(plan: &Plan) -> Option<Vec<Way>> {
         "seek_forward" | "next_chapter" => {
             vec![way(vec![chapters()], vec![on_chapters(), on_chapters()])]
         }
-        "seek_backward" | "restart" | "previous_chapter" => {
+        // The second shows the subtitles, which are off.
+        "seek_backward" => vec![
+            way(vec![chapters(), at(1.5).on_block("3")], vec![on_chapters()]),
+            way(vec![at(1.5)], vec![it()]),
+        ],
+        "restart" | "previous_chapter" => {
             vec![way(
                 vec![chapters(), at(1.5).on_block("3")],
                 vec![on_chapters()],

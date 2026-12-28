@@ -134,13 +134,19 @@ pub const COMMANDS: &[Spec] = &[
     Spec::block(
         "block.playback.seek_backward",
         "Seek Backward",
-        "Skip back by the seek step set in Settings.",
+        "Skip back by the seek step set in Settings. If the subtitles are off, one or two skips \
+         back show them for twice that time, unless Settings say otherwise.",
         |block, _, cx| {
             let step = seek_step(cx);
             block.seek_by(Seconds(-step.0), cx);
         },
     )
-    .tells(&["block.playback.seeked", "block.playback.chapter_changed"])
+    .tells(&[
+        "block.playback.seeked",
+        "block.playback.chapter_changed",
+        "block.playback.track_changed",
+        "block.subtitles.on",
+    ])
     .keywords(&["skip", "back", "rewind", "jump"])
     .keys(&["left"])
     .in_window("Skip every file in {window} back by the seek step.")

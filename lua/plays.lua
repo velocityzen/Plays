@@ -2959,7 +2959,7 @@ do
 
   ---**Seek Backward**
   ---
-  ---Skip back by the seek step set in Settings.
+  ---Skip back by the seek step set in Settings. If the subtitles are off, one or two skips back show them for twice that time, unless Settings say otherwise.
   ---@param args? plays.OnBlock
   ---@return true? ok
   ---@return string? why Why not, if it failed.
@@ -5781,7 +5781,7 @@ do
 
   ---**Seek Backward**
   ---
-  ---Skip back by the seek step set in Settings.
+  ---Skip back by the seek step set in Settings. If the subtitles are off, one or two skips back show them for twice that time, unless Settings say otherwise.
   ---@return true? ok
   ---@return string? why Why not, if it failed.
   function node.seek_backward() end

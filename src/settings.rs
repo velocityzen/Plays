@@ -118,6 +118,9 @@ pub struct Settings {
     /// Whether a small picture of the frame shows when the mouse is over the
     /// seek bar.
     pub seek_preview: bool,
+    /// Whether subtitles that are off show for a while after the user goes
+    /// back once or twice.
+    pub recap_subtitles: bool,
     /// How a picture fits into a new block.
     pub video_fit: VideoFit,
     /// How new blocks enlarge a picture. A change also applies to all open
@@ -241,6 +244,7 @@ impl Default for Settings {
             live_recording_megabytes: 2048,
             chapter_marks: true,
             seek_preview: true,
+            recap_subtitles: true,
             video_fit: VideoFit::Fit,
             upscaling: Upscaling::Smooth,
             deinterlace: false,

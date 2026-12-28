@@ -84,6 +84,7 @@ GPU-accelerated UI framework of Zed.
 - Subtitle files beside the video, also in legacy encodings
 - Subtitle and sound files that you add from anywhere, kept with the video
 - Preferred audio and subtitle languages
+- Subtitles for a line that you missed: they show for a while after you go back
 - Audio and subtitle delay, kept for the next file
 - Subtitles synced to the speech in the sound, also subtitles timed for another frame rate
 

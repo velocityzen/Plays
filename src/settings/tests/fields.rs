@@ -116,6 +116,15 @@ fn the_seek_bars_settings_are_on_playback_together() {
 }
 
 #[test]
+fn takes_whether_subtitles_show_after_going_back() {
+    let (settings, field) = (Settings::default(), find("recap_subtitles", &[]).unwrap());
+    assert!(settings.recap_subtitles);
+    let off = with(&settings, &field, json!(false), &[]).unwrap();
+    assert!(!off.recap_subtitles);
+    assert!(with(&settings, &field, json!("sometimes"), &[]).is_err());
+}
+
+#[test]
 fn takes_whether_the_seek_bar_previews_frames() {
     let (settings, field) = (Settings::default(), find("seek_preview", &[]).unwrap());
     assert!(settings.seek_preview);

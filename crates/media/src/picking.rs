@@ -177,6 +177,46 @@ fn in_language(track: &Track, language: &str) -> bool {
         .is_some_and(|its| same_language(its, language))
 }
 
+/// The whole subtitles in `language` to show, which aren't forced ones: those
+/// of a file next to the video first, then the default ones, then the first.
+fn whole_in<'t>(tracks: &'t [Track], language: &str) -> Option<&'t Track> {
+    best(tracks, |track| in_language(track, language))
+}
+
+/// As `whole_in`, of those that are `right`.
+fn best(tracks: &[Track], right: impl Fn(&Track) -> bool) -> Option<&Track> {
+    let whole =
+        || (tracks.iter()).filter(|t| t.kind == TrackKind::Subtitle && !t.forced && right(t));
+    whole()
+        .find(|t| t.file.is_some())
+        .or_else(|| whole().find(|t| t.default))
+        .or_else(|| whole().next())
+}
+
+/// Returns the index of the subtitle track that has every line, for a viewer
+/// who did not understand one. `audio` is the index of the audio track that
+/// plays.
+///
+/// The track is in the first of `languages` that the file has, or else in the
+/// language of the audio, or else in any language. Returns `None` if the file
+/// has only forced subtitles, or none.
+pub fn whole_subtitles(
+    languages: &[String],
+    tracks: &[Track],
+    audio: Option<usize>,
+) -> Option<usize> {
+    let spoken = || {
+        let audio =
+            (tracks.iter()).find(|t| t.kind == TrackKind::Audio && Some(t.index) == audio)?;
+        whole_in(tracks, audio.language.as_deref()?)
+    };
+    (languages.iter())
+        .find_map(|language| whole_in(tracks, language))
+        .or_else(spoken)
+        .or_else(|| best(tracks, |_| true))
+        .map(|track| track.index)
+}
+
 /// `languages` with `language` first, and not again after.
 fn first(languages: &mut Vec<String>, language: &str) {
     languages.retain(|its| !same_language(its, language));
@@ -277,13 +317,7 @@ impl Wanted {
             return Some(forced(track));
         }
         let preferred = self.subtitle_languages.iter().find_map(|language| {
-            let written = || subtitles().filter(|t| in_language(t, language));
-            let whole = || written().filter(|t| !t.forced);
-            whole()
-                .find(|t| t.file.is_some())
-                .or_else(|| whole().find(|t| t.default))
-                .or_else(|| whole().next())
-                .or_else(|| written().next())
+            whole_in(tracks, language).or_else(|| subtitles().find(|t| in_language(t, language)))
         });
         let files = || subtitles().filter(|t| t.file.is_some() && !t.forced);
         let spoken = || {

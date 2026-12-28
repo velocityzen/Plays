@@ -82,6 +82,8 @@ pub(super) mod playback;
 pub(super) mod playlist_editing;
 #[path = "playlist_window.rs"]
 pub(super) mod playlist_window;
+#[path = "recap.rs"]
+mod recap;
 #[path = "received.rs"]
 pub(super) mod received;
 #[path = "saved.rs"]
@@ -212,6 +214,8 @@ pub struct Block {
     overlays: Overlays,
     /// The subtitles hidden with a shortcut, to show again.
     hidden_subtitles: Option<usize>,
+    /// The subtitles that show for a while after the user went back.
+    recap: recap::Recap,
     /// Its subtitles being fitted to its sound, stopped as it's let go.
     pub(super) syncing: Option<sync::Syncing>,
     /// The sounds whose loudness is measured, stopped as they're let go of.
@@ -492,6 +496,7 @@ impl Block {
             scrub: None,
             overlays: Overlays::new(settings.over_video),
             hidden_subtitles: None,
+            recap: recap::Recap::default(),
             syncing: None,
             measuring: Vec::new(),
             clip: None,
@@ -801,6 +806,7 @@ impl Block {
         self.playback.set_muted(muted);
         self.scrub = None;
         self.hidden_subtitles = None;
+        self.recap = recap::Recap::default();
         self.syncing = None;
         self.overlays.opened();
         self.around.reset_stay();
@@ -999,6 +1005,7 @@ impl Block {
         self.hooks.ticking();
         self.open_held(cx);
         let tick = self.playback.tick();
+        self.follow_recap(cx);
         self.follow_bars(cx);
         self.watch_cues(cx);
         self.tell_changes(cx);

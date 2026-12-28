@@ -68,6 +68,21 @@ fn a_long_font_name_is_cut_short_and_its_sample_shows(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn subtitles_after_going_back_are_turned_off_and_on(cx: &mut TestAppContext) {
+    let (_, mut cx) = testing::start(cx);
+    let mut settings = open_settings(&mut cx);
+    let on =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Settings>().recap_subtitles);
+    click(&mut settings, "pane-Subtitles");
+    testing::scroll_to(&mut settings, "recap-subtitles");
+    assert!(on(&mut settings), "on till it's turned off");
+    click(&mut settings, "recap-subtitles");
+    assert!(!on(&mut settings));
+    click(&mut settings, "recap-subtitles");
+    assert!(on(&mut settings), "and on again");
+}
+
+#[gpui::test]
 fn keys_go_through_the_fonts_from_the_one_picked_and_pick_one(cx: &mut TestAppContext) {
     let (_, mut cx) = testing::start(cx);
     let mut settings = open_settings(&mut cx);

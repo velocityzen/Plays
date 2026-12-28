@@ -190,6 +190,7 @@ impl Block {
     ) {
         // Another device picked meanwhile is the one it casts to.
         self.playback.next_cast = None;
+        self.end_recap(cx);
         if self.playback.local().error().is_some() {
             self.note("Can't cast a file that doesn't play", cx);
             return;

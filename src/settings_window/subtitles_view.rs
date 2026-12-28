@@ -78,6 +78,7 @@ impl Pane for SubtitlesPane {
             text_group(view, &style, theme, cx),
             edges_group(view, &style),
             position_group(view, &style),
+            recap_group(s),
             languages_group(view, List::Subtitles, s, theme, cx),
         ]
     }
@@ -215,6 +216,23 @@ fn position_group(view: &mut SettingsView, style: &SubtitleStyle) -> Group {
                     100.0,
                 ),
             ),
+        ],
+    )
+}
+
+/// Whether subtitles that are off show for what the user goes back to hear
+/// again.
+fn recap_group(s: &Settings) -> Group {
+    group(
+        Some("When off"),
+        vec![
+            row_for(
+                &setting::RECAP_SUBTITLES,
+                Some("If you go back once or twice, for twice that time".into()),
+                Switch::new("recap-subtitles", s.recap_subtitles)
+                    .on_toggle(|&on, _, cx| set(&setting::RECAP_SUBTITLES, on, cx)),
+            )
+            .found_by(["rewind", "seek", "missed"]),
         ],
     )
 }

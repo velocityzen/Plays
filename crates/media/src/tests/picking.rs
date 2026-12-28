@@ -186,6 +186,34 @@ fn subtitles_in_a_language_are_a_file_beside_else_the_default_else_the_first_who
 }
 
 #[test]
+fn whole_subtitles_are_in_a_language_preferred_else_spoken_else_any() {
+    let whole = |languages: &[&str], tracks: &[Track]| {
+        let languages: Vec<_> = languages.iter().map(|&code| code.to_owned()).collect();
+        whole_subtitles(&languages, tracks, Some(1))
+    };
+    let tracks = [
+        audio(0, "ger"),
+        audio(1, "eng"),
+        forced(default(subtitles(2, "eng"))),
+        subtitles(3, "ger"),
+        subtitles(4, "eng"),
+        default(subtitles(5, "fre")),
+    ];
+    assert_eq!(whole(&["ita", "fr", "de"], &tracks), Some(5));
+    assert_eq!(whole(&["ita"], &tracks), Some(4), "the sound's");
+    assert_eq!(whole(&[], &tracks), Some(4), "the sound's");
+    // In no language wanted: the default ones, else the first, but none that
+    // are forced.
+    assert_eq!(whole(&["ita"], &tracks[..4]), Some(3));
+    let others = [subtitles(3, "ger"), default(subtitles(5, "fre"))];
+    assert_eq!(whole(&["ita"], &others), Some(5));
+    let others = [default(subtitles(3, "ger")), beside(subtitles(5, "fre"))];
+    assert_eq!(whole(&["ita"], &others), Some(5), "a file beside");
+    assert_eq!(whole(&["eng"], &tracks[..3]), None, "only forced ones");
+    assert_eq!(whole(&["eng"], &tracks[..2]), None);
+}
+
+#[test]
 fn subtitles_with_no_language_preferred_are_as_the_file_wants() {
     let none = wanting(&[], &[]);
     let show = |tracks: &[Track]| none.whole(tracks);

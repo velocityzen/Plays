@@ -69,17 +69,37 @@ impl Screen {
 type Found = Vec<(Device, Arc<Mutex<Screen>>)>;
 
 /// The fake protocol, with the devices that the test added.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct FakeTarget {
+    kind: Protocol,
     devices: Arc<Mutex<Found>>,
 }
 
+impl Default for FakeTarget {
+    fn default() -> Self {
+        Self {
+            kind: Protocol::Fake,
+            devices: Arc::default(),
+        }
+    }
+}
+
 impl FakeTarget {
+    /// Returns the protocol of devices that play the media themselves, as
+    /// another Plays does. A device needs the [`Screen::profile`] of such a
+    /// player too.
+    pub fn of_players() -> Self {
+        Self {
+            kind: Protocol::Plays,
+            ..Self::default()
+        }
+    }
+
     /// Adds a device on this computer.
     pub fn add(&self, name: &str, shows: Shows) -> Device {
         let mut devices = self.devices.lock();
         let device = Device {
-            kind: Protocol::Fake,
+            kind: self.kind,
             id: format!("fake-{}", devices.len()),
             name: name.to_owned(),
             shows,
@@ -133,7 +153,7 @@ impl FakeTarget {
 
 impl Target for FakeTarget {
     fn kind(&self) -> Protocol {
-        Protocol::Fake
+        self.kind
     }
 
     fn devices(&self) -> Vec<Device> {

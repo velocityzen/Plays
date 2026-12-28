@@ -29,9 +29,14 @@ impl Block {
     /// Moves playback by a number of seconds. A negative number moves it back.
     ///
     /// The local player lands on the nearest keyframe in that direction. A
-    /// cast device seeks to the exact time.
+    /// cast device seeks to the exact time. After one or two moves back, the
+    /// subtitles can show for a while, as set in Settings.
     pub fn seek_by(&mut self, by: Seconds, cx: &mut Context<Self>) {
-        self.playback.seek_by(by);
+        if by.0 < 0.0 {
+            self.go_back(by, cx);
+        } else {
+            self.playback.seek_by(by);
+        }
         cx.notify();
     }
 
@@ -381,7 +386,7 @@ impl Block {
             return;
         }
         let alone = turn(info.forced_subtitles);
-        if alone == info.forced_subtitles {
+        if alone == info.forced_subtitles && !self.recap.is_showing() {
             return;
         }
         self.show_forced(alone, cx);
@@ -411,12 +416,13 @@ impl Block {
                 return;
             }
             (None, true) => {}
+            (Some(_), true) if self.recap.is_showing() => {}
             _ => return,
         }
         let tracks: Vec<_> = info.tracks(TrackKind::Subtitle).collect();
-        let shown = self
-            .hidden_subtitles
-            .take()
+        let hidden = self.hidden_subtitles.take();
+        let shown = shown
+            .or(hidden)
             .and_then(|index| tracks.iter().position(|t| t.index == index))
             .or((!tracks.is_empty()).then_some(0));
         match shown {

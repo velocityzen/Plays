@@ -547,6 +547,7 @@ settings! {
         "Subtitles",
         range(&SUBTITLE_POSITION_RANGE),
     ),
+    RECAP_SUBTITLES = ("recap_subtitles", "Show after going back", "Subtitles", Kind::Toggle),
     LANGUAGES_SUBTITLES = (
         "languages.subtitles",
         "Subtitle languages",

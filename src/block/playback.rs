@@ -21,6 +21,7 @@ use stream_server::Pick;
 use super::Block;
 use super::ab_loop::AbLoop;
 use super::cast::{Cast, NextCast, loudness, pick, subtitle_choice};
+use super::recap::Recap;
 use super::sync::Delays;
 use crate::cast::{Changes, Device, Phase, Request};
 use crate::time::Seconds;
@@ -605,6 +606,22 @@ impl Playback {
         self.player.seek(time);
     }
 
+    /// The position, or where a seek on its way goes, with the skips that wait
+    /// for it.
+    pub(super) fn heading_to(&self) -> f64 {
+        let heading = (self.casting().is_none()).then(|| self.player.seeking_to());
+        heading.flatten().unwrap_or_else(|| self.position())
+    }
+
+    /// Whether other subtitles show at once: here, or on a device that plays
+    /// the media itself. Another device can have to load the media again.
+    pub(super) fn changes_subtitles_at_once(&self) -> bool {
+        self.casts_sound_only()
+            || self
+                .casting()
+                .is_none_or(|device| device.kind.plays_itself())
+    }
+
     /// Moves playback by a number of seconds. A negative number moves it back.
     ///
     /// The local player lands on the nearest keyframe in that direction. A
@@ -616,11 +633,9 @@ impl Playback {
         if self.casting().is_some() {
             self.seek(Seconds(self.position() + seconds));
         } else {
-            // About there: it lands on a keyframe. From where skips
-            // waiting for a seek on its way go. A live stream may go back
+            // About there: it lands on a keyframe. A live stream may go back
             // to before it was opened.
-            let from = self.player.seeking_to().unwrap_or_else(|| self.position());
-            let mut time = from + seconds;
+            let mut time = self.heading_to() + seconds;
             if !self.player.is_live() {
                 time = time.max(0.0);
             }
@@ -1248,6 +1263,14 @@ impl Block {
     /// The block remembers the choice, and uses it when the file opens again.
     pub fn select_track(&mut self, kind: TrackKind, index: Option<usize>, cx: &App) {
         self.playback.select_track(kind, index, cx);
+        self.keep_pick(kind, index);
+    }
+
+    /// Keeps the track that the user picked. Subtitles picked stay on.
+    pub(super) fn keep_pick(&mut self, kind: TrackKind, index: Option<usize>) {
+        if kind == TrackKind::Subtitle {
+            self.recap = Recap::default();
+        }
         self.picked.pick(kind, index);
     }
 
@@ -1266,6 +1289,7 @@ impl Block {
             return;
         };
         self.playback.show_forced(alone, cx);
+        self.recap = Recap::default();
         self.picked.pick_forced(index, alone);
     }
 }
